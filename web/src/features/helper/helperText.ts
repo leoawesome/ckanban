@@ -76,6 +76,8 @@ export interface ItemState {
   state: "open" | "answered" | "removed";
   at?: string | null;
   how?: "answered" | "seen" | "done";
+  /** When the user opened the ticket (a "seen" wait); older servers put it in `at` only. */
+  openedAt?: string | null;
 }
 
 /** The itemState key of a message item or summary row: its wait's key, else "<board>/<ticketId>". */
@@ -93,6 +95,30 @@ export function itemStateLabel(st: ItemState | undefined, time: (iso: string) =>
 export function anyItemOpen(m: Pick<Message, "items" | "itemState">): boolean {
   if (!m.itemState || !m.items.length) return true;
   return m.items.some((i) => (m.itemState![itemStateKey(i)]?.state ?? "open") === "open");
+}
+
+/**
+ * An alert whose every ticket is settled and at least one by the user opening it: "You opened the ticket at 11:52. No
+ * more reminders." (the latest open). null while a ticket is still open, or none was settled by opening.
+ */
+export function openedLine(m: Pick<Message, "items" | "itemState">, time: (iso: string) => string = clock): string | null {
+  if (!m.itemState || !m.items.length || anyItemOpen(m)) return null;
+  const seen = m.items.map((i) => m.itemState![itemStateKey(i)]).filter((st) => st?.state === "answered" && st.how === "seen");
+  if (!seen.length) return null;
+  const at = seen.map((st) => st!.openedAt ?? st!.at ?? "").sort().at(-1);
+  const what = m.items.length === 1 ? "the ticket" : "the tickets";
+  return `You opened ${what}${at ? ` at ${time(at)}` : ""}. No more reminders.`;
+}
+
+/**
+ * A reminder's text once the user opened the ticket, read as history: "Reminder 1 of 2, not opened yet." becomes
+ * "Reminder 1 of 2, sent before you opened it.", and the "Next reminder on …" / "This is the last reminder." line goes.
+ */
+export function asOpenedHistory(text: string): string {
+  return text
+    .replace(/^Reminder (\d+) of (\d+), not opened yet\./, "Reminder $1 of $2, sent before you opened it.")
+    .replace(/\n*(?:Next reminder on [^\n]*|This is the last reminder\.)\s*$/, "")
+    .trim();
 }
 
 // ---- words ----

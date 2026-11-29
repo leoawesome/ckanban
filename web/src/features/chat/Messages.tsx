@@ -1,13 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import {
   anyItemOpen, appendRows, hashMoved, asksNight, asTab, clock, dayLabel, emptyLine, entryKey, entryLines, entryRows, foldByDay, helperApi, isFresh, levelLabel, levelTone, loadingMoreLine,
-  MESSAGE_TABS, messageHash, nightQuestion, prependRows, rowIcon, rowsByBoard, itemStateKey, itemStateLabel, setHelperStatus, setUnread, stillWaitingLine, tapWord, useHelper,
+  MESSAGE_TABS, messageHash, nightQuestion, prependRows, rowIcon, rowsByBoard, itemStateKey, itemStateLabel, openedLine, asOpenedHistory, setHelperStatus, setUnread, stillWaitingLine, tapWord, useHelper,
   userTrail, withoutLinks, type HelperStatus, type ItemState, type ListEntry, type Message, type MessageRow, type MessageTab, type SummaryRow, type SummaryView,
 } from "../helper/helper";
-import { ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, InboxIcon } from "../../components/icons";
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, InboxIcon } from "../../components/icons";
 import { KeyHint } from "../../components/KeyHint";
 import { isTyping, panelStep } from "../../app/keynav";
-import { openFromList, stepTo } from "./msgNav";
+import { backLabel, openFromList, stepTo } from "./msgNav";
 import { useSwipeBack } from "../../lib/sheet";
 import { useNow } from "../../hooks/useNow";
 import { usePhone } from "../../hooks/usePhone";
@@ -460,7 +460,7 @@ export function MessagePage({ id, onBack, onOpenTicket }: { id: string; onBack: 
   if (error) {
     return (
       <main className="messages-page message-page" ref={pageRef} {...swipe}>
-        <div className="messages-top"><button className="link-btn msg-back" onClick={onBack}>‹ Messages</button><span /><span /></div>
+        <div className="messages-top"><button className="link-btn msg-back" onClick={onBack}>{backLabel(history.state)}</button><span /><span /></div>
         <div className="messages-body"><p className="muted">{error}</p></div>
       </main>
     );
@@ -470,15 +470,18 @@ export function MessagePage({ id, onBack, onOpenTicket }: { id: string; onBack: 
   // The morning's "Held overnight" line has its own card at the top.
   const raw = withoutLinks(m.text);
   const text = m.heldOvernight && raw.startsWith(m.heldOvernight) ? raw.slice(m.heldOvernight.length).trim() : raw;
-  const body = text.startsWith(m.oneLine) ? text.slice(m.oneLine.length).trim() : text;
+  const alert = m.level === "urgent" || m.level === "reminder" || !!m.practice;
+  // Settled by the user opening the ticket: a green line in place of Got it / Not urgent, the reminder text as history.
+  const opened = alert && !m.tapped ? openedLine(m) : null;
+  const plain = text.startsWith(m.oneLine) ? text.slice(m.oneLine.length).trim() : text;
+  const body = opened ? asOpenedHistory(plain) : plain;
   const view = m.level === "summary" ? m.summary ?? null : null;
   const open = (r: SummaryRow) => onOpenTicket(r.board, r.ticketId);
   const boards = [...new Set(m.items.map((i) => i.boardName))];
-  const alert = m.level === "urgent" || m.level === "reminder" || !!m.practice;
   return (
     <main className="messages-page message-page" ref={pageRef} {...swipe}>
       <div className="messages-top">
-        <button className="link-btn msg-back" onClick={onBack}>‹ Messages</button>
+        <button className="link-btn msg-back" onClick={onBack}>{backLabel(history.state)}</button>
         <span />
         {navButtons}
       </div>
@@ -494,6 +497,7 @@ export function MessagePage({ id, onBack, onOpenTicket }: { id: string; onBack: 
           </div>
         )}
         <h1 className="msg-big">{m.oneLine}</h1>
+        {opened && <div className="msg-opened" role="status"><CheckIcon size={16} />{opened}</div>}
         {view ? <SummaryBody view={view} states={m.itemState} onOpen={open} /> : body && <div className="msg-text">{body}</div>}
         {m.why && !view && m.level !== "summary" && (
           <div className="msg-card msg-why">

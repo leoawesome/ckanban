@@ -68,6 +68,12 @@ pub fn steps_used(r: &Rec) -> f64 {
 pub fn is_open(r: &Rec) -> bool {
     ro(r, "closedAt").is_none()
 }
+/// When the user opened the ticket after `at` (a message's time), the open: that message is settled for this wait,
+/// since opening the ticket is the user seeing what it was about. None when not opened, or opened before `at`.
+pub fn opened_after<'a>(r: &'a Rec, at: &str) -> Option<&'a str> {
+    let o = ro(r, "openedAt")?;
+    (parse_date(o)? > parse_date(at)?).then_some(o)
+}
 /// `closedAt === null` (an open record under that key).
 pub fn closed_null(r: Option<&Rec>) -> bool {
     r.is_some_and(|r| matches!(r.get("closedAt"), Some(Value::Null)))
@@ -485,5 +491,53 @@ impl WaitStore {
         self.records.retain(|_, r| r.as_object().is_none_or(|r| !(ro(r, "closedAt").is_some() && rms(r, "closedAt") < cut)));
         let day = now - 24.0 * 3_600_000.0;
         self.notify_user_at.retain(|_, at| !at.as_f64().is_some_and(|a| a < day));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rec(opened: Option<&str>) -> Rec {
+        let mut r = Map::new();
+        r.insert("openedAt".into(), opened.map(|o| Value::String(o.into())).unwrap_or(Value::Null));
+        r
+    }
+
+    #[test]
+    fn opened_after_the_message_settles_it() {
+        let r = rec(Some("2026-11-29T03:52:00.000Z"));
+        assert_eq!(opened_after(&r, "2026-11-29T03:36:00.000Z"), Some("2026-11-29T03:52:00.000Z"));
+        assert_eq!(opened_after(&r, "2026-11-29T03:46:00.000Z"), Some("2026-11-29T03:52:00.000Z"));
+    }
+
+    #[test]
+    fn opened_before_the_message_or_never_leaves_it_open() {
+        assert_eq!(opened_after(&rec(Some("2026-11-29T03:30:00.000Z")), "2026-11-29T03:36:00.000Z"), None);
+        assert_eq!(opened_after(&rec(Some("2026-11-29T03:36:00.000Z")), "2026-11-29T03:36:00.000Z"), None);
+        assert_eq!(opened_after(&rec(None), "2026-11-29T03:36:00.000Z"), None);
+        assert_eq!(opened_after(&rec(Some("2026-11-29T03:52:00.000Z")), ""), None);
+    }
+
+    #[test]
+    fn opening_drops_pending_steps_and_keeps_the_wait_open() {
+        let dir = std::env::temp_dir().join(format!("waits-opened-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let t = Arc::new(std::sync::atomic::AtomicU64::new(parse_date("2026-11-29T03:36:00.000Z").unwrap() as u64));
+        let c = t.clone();
+        let mut w = WaitStore::new(&dir, Arc::new(move || c.load(std::sync::atomic::Ordering::SeqCst) as f64));
+        let nw = NewWait { board: "p".into(), ticket_id: "t".into(), kind: "review".into(), identity: "review".into(), question: String::new(), label: String::new(), since: String::new(), urgent: true, why: None };
+        let key = rs(&w.add(&nw, false, Some("helper")), "key").to_string();
+        w.update(&key, vec![("reminders", json!([{ "channel": "push", "dueAt": "2026-11-29T03:36:00.000Z", "sentAt": "2026-11-29T03:36:00.000Z" }, { "channel": "telegram", "dueAt": "2026-11-29T03:46:00.000Z" }]))]);
+        t.fetch_add(16 * 60_000, std::sync::atomic::Ordering::SeqCst);
+        w.opened("p", "t");
+        let r = w.get(&key).unwrap().clone();
+        assert!(is_open(&r) && !pending(&r));
+        assert_eq!(rs(&r, "remindersStopped"), "opened");
+        assert_eq!(opened_after(&r, "2026-11-29T03:46:00.000Z"), Some("2026-11-29T03:52:00.000Z"));
+        // Nothing left to expire, so the runner sends no "I've stopped reminding you" for it.
+        assert!(!w.stop_reminders(&key, "expired"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

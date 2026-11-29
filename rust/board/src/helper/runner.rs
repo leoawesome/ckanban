@@ -1017,11 +1017,14 @@ impl HelperRunner {
             self.fire_step(recs, index).await;
         }
         for (_, recs) in expired {
-            {
+            // Only the records whose reminders this stopped: one the user opened meanwhile (an earlier step's send
+            // awaited) had its reminders stopped already, and gets no "stopped reminding you" message.
+            let recs: Vec<Rec> = {
                 let mut st = self.core.lock();
-                for r in &recs {
-                    st.waits.stop_reminders(rs(r, "key"), "expired");
-                }
+                recs.into_iter().filter(|r| st.waits.stop_reminders(rs(r, "key"), "expired")).collect()
+            };
+            if recs.is_empty() {
+                continue;
             }
             let items: Vec<Value> = recs.iter().map(|r| self.core.item(r)).collect();
             let names = items.iter().map(|i| text::s(i, "title")).collect::<Vec<_>>().join(", ");
@@ -1036,6 +1039,15 @@ impl HelperRunner {
     }
 
     async fn fire_step(&self, recs: Vec<Rec>, index: usize) {
+        // Still due now: the user may have opened the ticket (its pending steps dropped) or it closed while an
+        // earlier step was being sent.
+        let recs: Vec<Rec> = {
+            let st = self.core.lock();
+            recs.into_iter().filter(|r| st.waits.get(rs(r, "key")).is_some_and(|f| is_open(f) && reminders(f).get(index).is_some_and(|x| !step_sent(x)))).collect()
+        };
+        if recs.is_empty() {
+            return;
+        }
         let now = self.now();
         let first = &recs[0];
         let orig = ro(first, "messageId").and_then(|id| self.core.message(id));
@@ -1158,7 +1170,7 @@ impl HelperRunner {
         };
         let fresh: Vec<Rec> = named.into_iter().filter(|r| ro(r, "toldAt").is_none() && ro(r, "seenInChatAt").is_none()).collect();
         let fresh_keys: HashSet<String> = fresh.iter().map(|r| rs(r, "key").to_string()).collect();
-        let still: Vec<Rec> = open.into_iter().filter(|r| (ro(r, "toldAt").is_some() || ro(r, "seenInChatAt").is_some()) && !fresh_keys.contains(rs(r, "key")) && !g.snoozed.contains(rs(r, "key"))).collect();
+        let still: Vec<Rec> = open.into_iter().filter(|r| (ro(r, "toldAt").is_some() || ro(r, "seenInChatAt").is_some()) && !fresh_keys.contains(rs(r, "key")) && !g.snoozed.contains(rs(r, "key")) && ro(r, "openedAt").is_none()).collect();
         let new_checks: Vec<Value> = check_keys.iter().filter_map(|k| self.checkin_item(k)).collect();
         if fresh.is_empty() && !new_checks.iter().any(|c| !self.is_named(text::s(c, "key"))) {
             return None;

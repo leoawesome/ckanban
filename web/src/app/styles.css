@@ -5040,6 +5040,9 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
 .msg-actions { position: sticky; bottom: 0; background: var(--bg); padding: var(--sp-3h) 0 var(--sp-2); display: flex; flex-direction: column; gap: var(--sp-3); }
 .btn.big { padding: var(--sp-4) var(--sp-5); font-size: var(--fs-md); border-radius: var(--r-md); justify-content: center; }
 .msg-done { margin: 0; color: var(--ok); font-weight: 600; }
+/* An alert the user settled by opening its ticket: "✓ You opened the ticket at 11:52. No more reminders." */
+.msg-opened { display: flex; align-items: center; gap: var(--sp-3h); padding: var(--sp-4); border-radius: var(--r-md); background: var(--ok-soft); color: var(--ok); font-size: var(--fs-md); font-weight: 600; line-height: 1.4; }
+.msg-opened svg { flex: none; }
 .tell-helper textarea, .tell-helper input { width: 100%; }
 .tell-row { display: flex; gap: var(--sp-3); }
 .tell-row input { flex: 1; }

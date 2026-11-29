@@ -334,6 +334,9 @@ impl HelperCore {
                     _ => "done",
                 };
                 json!({ "state": "answered", "at": r.get("closedAt").cloned().unwrap_or(Value::Null), "how": how })
+            } else if let Some(o) = rec.as_ref().and_then(|r| waits::opened_after(r, rs(m, "at"))) {
+                // Still open (a review or question the user hasn't acted on), but opened after this message: settled for it.
+                json!({ "state": "answered", "at": o, "how": "seen", "openedAt": o })
             } else {
                 json!({ "state": "open" })
             };
@@ -355,7 +358,7 @@ impl HelperCore {
             let base = key.split('#').next().unwrap_or("");
             let list = by_base.get(base)?;
             let rec = waits::record_for_message(list.iter().copied(), key, rs(m, "id"), rs(m, "at"))?;
-            if !is_open(rec) || board.ticket(rs(rec, "board"), rs(rec, "ticketId")).is_none() {
+            if !is_open(rec) || waits::opened_after(rec, rs(m, "at")).is_some() || board.ticket(rs(rec, "board"), rs(rec, "ticketId")).is_none() {
                 return None;
             }
             Some(rs(rec, "key").to_string())

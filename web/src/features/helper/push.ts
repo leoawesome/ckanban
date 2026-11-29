@@ -1,6 +1,8 @@
 // Phone notifications on this device (Web Push, src/helper/push.ts): what this browser supports, turning it on/off,
 // and the heartbeat that tells the daemon when the board is on screen here (no push while you look at it).
 import { api, type DroppedPushDevice, type PushDevice } from "../../lib/api";
+import { openFromNotification } from "../chat/msgNav";
+import { hashMoved } from "./helper";
 
 /** ok: can turn on; insecure: not https/localhost; ios-browser: iPhone/iPad Safari tab (needs Home Screen first). */
 export type PushSupport = "ok" | "insecure" | "ios-browser" | "unsupported";
@@ -144,7 +146,11 @@ export function startPushClient(): () => void {
     beat();
   }).catch(() => {});
   const onMessage = (e: MessageEvent) => {
-    if (e.data?.type === "open" && typeof e.data.hash === "string" && e.data.hash) window.location.hash = e.data.hash;
+    if (e.data?.type !== "open" || typeof e.data.hash !== "string" || !e.data.hash) return;
+    // A message opens over the page the user is on (marked, so its Back returns there); other pages just open.
+    const from = location.href;
+    if (openFromNotification(history, e.data.hash, location.hash)) hashMoved(from);
+    else window.location.hash = e.data.hash;
   };
   // Signing up again fires CHANGED, which refreshes the endpoint.
   void reconnect().catch(() => {}).finally(refresh);

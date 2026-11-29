@@ -276,8 +276,11 @@ export function App() {
 
   // Browser Back/Forward and pasted links drive the open board and ticket.
   useEffect(() => {
-    // A Messages page opened by a fresh load (a notification, a link): the list and the board go under it, so Back works.
-    settleMessagesEntry(history, location.hash, null, hashFor(slugRef.current));
+    // A Messages page opened by a fresh load (a link): the list and the board go under it, so Back works. A notification
+    // that launched the app (sw.js adds ?from=notif) puts only the board under its message: Back returns to the board.
+    const fromNotif = new URLSearchParams(location.search).get("from") === "notif";
+    if (fromNotif) history.replaceState(history.state, "", location.pathname + location.hash);
+    settleMessagesEntry(history, location.hash, null, hashFor(slugRef.current), fromNotif);
     setMsgRoute(messagesRoute(location.hash));
     const onHash = (e: HashChangeEvent) => {
       takeReadFromHash();
@@ -1016,7 +1019,7 @@ export function App() {
       {!msgRoute && profile && <h1 className="sr-only">{profile.name}</h1>}
       {msgRoute ? (
         msgRoute.id
-          ? <MessagePage key={msgRoute.id} id={msgRoute.id} onBack={() => { if (backToList(history) === "replace") hashMoved(); }} onOpenTicket={openFrom} />
+          ? <MessagePage key={msgRoute.id} id={msgRoute.id} onBack={() => { if (backToList(history, hashFor(slug)) === "replace") hashMoved(); }} onOpenTicket={openFrom} />
           : <MessagesHistory onBack={() => { if (backToBoard(history, hashFor(slug)) === "replace") hashMoved(); }} />
       ) : profiles === null ? (
         <div className="empty"><span className="spinner" /> Loading boards…</div>

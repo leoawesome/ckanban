@@ -60,7 +60,8 @@ self.addEventListener("notificationclick", (e) => {
     hash = new URL(data.url, location.origin).hash;
   } catch {}
   if (data.messageId && !/^#\/~messages\/|\?read=/.test(hash)) hash = `#/~messages/${encodeURIComponent(data.messageId)}`;
-  const target = `${location.origin}/${hash}`;
+  // ?from=notif: the app launched by this tap puts the board under the message, so Back lands there (App.tsx).
+  const target = `${location.origin}/?from=notif${hash}`;
   e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (list) => {
     const open = list.find((c) => new URL(c.url).origin === location.origin);
     if (open) {
