@@ -532,6 +532,21 @@ impl Watcher {
         let (_, results) = self.core.send(m, out, None).await;
         first_error(&results)
     }
+
+    /// A one-time job failed after the ticket that scheduled it was deleted: there is no ticket to note it on, so the
+    /// user hears it the way a failed run is told (every channel that is on, when "failed" alerts are on). A click
+    /// opens the board. None: sent (or "failed" alerts are off); Some: the first channel error.
+    pub async fn job_failed(&self, slug: &str, title: &str, body: &str) -> Option<String> {
+        if !kind_on(&self.core.settings(), "failed") {
+            return None;
+        }
+        let board_name = self.core.board.board_name(slug);
+        let text = format!("{title} ({board_name})\n\n{body}");
+        let m = NewMessage::new("message", js::head16(&format!("{title}: {body}"), 240).to_string(), text.clone());
+        let out = OutBody::new("message", title, body, &text, Some(self.core.link(slug, None)));
+        let (_, results) = self.core.send(m, out, None).await;
+        first_error(&results)
+    }
 }
 
 /// The first error worth showing (not the Mac banner, not "no phone turned push on").

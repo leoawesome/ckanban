@@ -474,6 +474,17 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     // A plan done: only on this Mac.
     let (mc, hc) = (channels.clone(), helper.core.clone());
     runs.set_mac_only(Arc::new(move |title: &str, body: &str, slug: &str, id: &str| mc.mac_only(title, body, &hc.link(slug, Some(id)))));
+    // A deleted ticket's failed command job: told like a failed run (phone push, Telegram, the Mac...). The job's
+    // command finishes on a plain thread, so the send goes to this runtime by its handle.
+    let (w, rt) = (helper.watch.clone(), tokio::runtime::Handle::current());
+    schedules.set_alert(Arc::new(move |title: &str, body: &str, slug: &str| {
+        let (w, title, body, slug) = (w.clone(), title.to_string(), body.to_string(), slug.to_string());
+        rt.spawn(async move {
+            if let Some(e) = w.job_failed(&slug, &title, &body).await {
+                eprintln!("[schedules] {slug}: job failure notice: {e}");
+            }
+        });
+    }));
     let _ = helper_runner.set(helper.runner.clone());
     let (w, broot) = (helper.watch.clone(), root.to_path_buf());
     browsers.board_browsers.set_on_logged_out(Arc::new(move |bid: &str, name: &str, site: Option<&str>| {

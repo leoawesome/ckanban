@@ -6,19 +6,22 @@
 // (`at` must be in the future), so the test writes its file straight into the jobs folder, as an outside edit; the
 // next check sees it.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Daemon, startDaemon, until } from "./daemon";
+import { Scripts, scriptDir } from "./runs";
 
 let d: Daemon;
+// Fake Claude scripts: a main ticket's run held open while the test acts as that run (tool tickets, deletes).
+const scripts = new Scripts(scriptDir(mkdtempSync(join(tmpdir(), "ck-contract-jobs-"))));
 const SLUG = "jobs";
 const P = `/api/profiles/${SLUG}`;
 const RUN = "x-ckanban-run";
 const HUDDLE = "x-ckanban-huddle-agent";
 
 beforeAll(async () => {
-  d = await startDaemon({ env: { CKANBAN_TICK_MS: "500" } });
+  d = await startDaemon({ env: { CKANBAN_TICK_MS: "500", FAKE_SCRIPT_DIR: scripts.dir } });
   expect((await d.api("POST", "/api/profiles", { name: "Jobs", path: d.project })).status).toBe(201);
 }, 60_000);
 
@@ -330,4 +333,137 @@ describe("deleting the ticket that scheduled a job", () => {
     expect((await getJob(topJob.id)).sourceGone).toBe(true);
     expect((await getJob(memberJob.id)).sourceGone).toBeUndefined();
   });
+
+  // A main ticket whose run is working (held until `release`): only then may it act as that run.
+  const liveMain = async (title: string, name: string) => {
+    const gate = scripts.gate(name);
+    const r = await d.api("POST", `${P}/tickets`, { title, body: `x ${scripts.set(name, [{ waitFile: gate.file }])}`, main: true, status: "ready", mode: "auto" });
+    expect(r.status).toBe(201);
+    await until(async () => (await d.api("GET", `${P}/tickets/${r.data.id}`)).data?.running, 20_000, `${title}'s run to start`);
+    return { main: r.data, release: gate.release };
+  };
+  // A main ticket's run adds tool tickets to its family by creating them with its run header.
+  const toolOf = async (mainId: string, title: string) => {
+    const r = await d.api("POST", `${P}/tickets`, { title, body: "b" }, { [RUN]: `${SLUG}/${mainId}` });
+    expect(r.status).toBe(201);
+    expect(r.data).toMatchObject({ tool: true, parentId: mainId });
+    return r.data;
+  };
+
+  test("a main ticket with tool tickets: a plain delete keeps all their jobs; cancelJobs cancels the chosen ones of the family", async () => {
+    const { main, release } = await liveMain("Feature with tasks", "feat1");
+    const ta = await toolOf(main.id, "Task A");
+    const tb = await toolOf(main.id, "Task B");
+    const jm = await jobOf(main.id, "Main post");
+    const ja = await jobOf(ta.id, "Task A post");
+    const jb = await jobOf(tb.id, "Task B post");
+    // The main ticket's waiting jobs count its tool tickets', which its delete takes with it.
+    expect((await waiting([main.id])).map((x) => x.id).sort()).toEqual([jm.id, ja.id, jb.id].sort());
+
+    expect((await d.api("DELETE", `${P}/tickets/${main.id}`)).status).toBe(204);
+    for (const t of [main, ta, tb]) expect((await d.api("GET", `${P}/tickets/${t.id}`)).status).toBe(404);
+    for (const j of [jm, ja, jb]) expect(await getJob(j.id)).toMatchObject({ state: "scheduled", sourceGone: true });
+
+    // A list: only those, each saying which ticket's delete chose it.
+    release();
+    const { main: main2, release: release2 } = await liveMain("Second feature", "feat2");
+    const tc = await toolOf(main2.id, "Task C");
+    const td = await toolOf(main2.id, "Task D");
+    const jm2 = await jobOf(main2.id, "Main 2 post");
+    const jc = await jobOf(tc.id, "Task C post");
+    const jd = await jobOf(td.id, "Task D post");
+    const r = await d.api("DELETE", `${P}/tickets/${main2.id}`, { cancelJobs: [jc.id, jm2.id] });
+    expect(r.status).toBe(200);
+    expect(r.data.cancelledJobs.map((x: any) => x.id).sort()).toEqual([jc.id, jm2.id].sort());
+    expect((await getJob(jc.id)).result.message).toBe('cancelled because you chose to when deleting "Task C"');
+    expect((await getJob(jm2.id)).result.message).toBe('cancelled because you chose to when deleting "Second feature"');
+    expect((await getJob(jd.id)).state).toBe("scheduled");
+    for (const t of [main2, tc, td]) expect((await d.api("GET", `${P}/tickets/${t.id}`)).status).toBe(404);
+
+    // All: every waiting job of the main ticket and its tool tickets.
+    release2();
+    const { main: main3, release: release3 } = await liveMain("Third feature", "feat3");
+    const te = await toolOf(main3.id, "Task E");
+    const jm3 = await jobOf(main3.id, "Main 3 post");
+    const je = await jobOf(te.id, "Task E post");
+    release3();
+    const all = await d.api("DELETE", `${P}/tickets/${main3.id}`, { cancelJobs: true });
+    expect(all.status).toBe(200);
+    expect(all.data.cancelledJobs.map((x: any) => [x.id, x.state]).sort()).toEqual([[jm3.id, "cancelled"], [je.id, "cancelled"]].sort());
+    // The first feature's jobs are untouched.
+    for (const j of [jm, ja, jb, jd]) expect((await getJob(j.id)).state).toBe("scheduled");
+  }, 90_000);
+
+  test("a main ticket's run deleting its own tool ticket: cancelJobs says its main ticket chose to; other runs are refused", async () => {
+    const { main, release } = await liveMain("Feature that prunes", "prune");
+    const keep = await toolOf(main.id, "Kept task");
+    const drop = await toolOf(main.id, "Dropped task");
+    const jk = await jobOf(keep.id, "Kept post");
+    const jd = await jobOf(drop.id, "Dropped post");
+    const mainRun = { [RUN]: `${SLUG}/${main.id}` };
+
+    // Another ticket's run may not delete it.
+    const other = await newTicket("Bystander");
+    expect((await d.api("DELETE", `${P}/tickets/${drop.id}`, { cancelJobs: true }, { [RUN]: `${SLUG}/${other.id}` })).status).toBe(403);
+    expect((await getJob(jd.id)).state).toBe("scheduled");
+
+    const r = await d.api("DELETE", `${P}/tickets/${drop.id}`, { cancelJobs: true }, mainRun);
+    expect(r.status).toBe(200);
+    expect(r.data.cancelledJobs.map((x: any) => x.id)).toEqual([jd.id]);
+    const c = await getJob(jd.id);
+    expect(c).toMatchObject({ state: "cancelled", result: { message: 'cancelled because its main ticket chose to when deleting "Dropped task"' } });
+    expect(c.changedBy).toMatchObject({ ticketId: main.id, action: "cancelled" });
+    expect((await getJob(jk.id)).state).toBe("scheduled");
+    expect((await d.api("GET", `${P}/tickets/${main.id}`)).status).toBe(200);
+
+    // Without cancelJobs the main run's delete keeps the job.
+    const jk2 = await jobOf(keep.id, "Kept post 2");
+    expect((await d.api("DELETE", `${P}/tickets/${keep.id}`, undefined, mainRun)).status).toBe(204);
+    for (const j of [jk, jk2]) expect(await getJob(j.id)).toMatchObject({ state: "scheduled", sourceGone: true });
+    release();
+  }, 45_000);
+
+  test("cancelJobs in both the address and the body is refused and deletes nothing", async () => {
+    const src = await newTicket("Twice asked");
+    const j = await jobOf(src.id, "Twice post");
+    const r = await d.api("DELETE", `${P}/tickets/${src.id}?cancelJobs=all`, { cancelJobs: [j.id] });
+    expect(r.status).toBe(400);
+    expect(r.data.error).toBe("cancelJobs is in both the address and the body: send it in one place");
+    expect((await d.api("GET", `${P}/tickets/${src.id}`)).status).toBe(200);
+    expect((await getJob(j.id)).state).toBe("scheduled");
+  });
+
+  test("a failing command job of a deleted ticket tells the user through the helper's send (saved with the messages)", async () => {
+    const src = await newTicket("Command scheduler");
+    const j = await jobOf(src.id, "Broken script", new Date(Date.now() + 2_000).toISOString(), { kind: "command", command: "exit 3" });
+    expect((await d.api("DELETE", `${P}/tickets/${src.id}`)).status).toBe(204);
+    await until(async () => (await getJob(j.id)).state === "failed", 20_000, "the command to fail");
+    const messages = join(d.home, "messages.json");
+    const m = await until(() => {
+      if (!existsSync(messages)) return null;
+      return (JSON.parse(readFileSync(messages, "utf8")).messages as any[]).find((x) => String(x.text).includes("Scheduled job 'Broken script' failed"));
+    }, 10_000, "the failure message");
+    expect(m.text).toContain('exited with code 3. It was scheduled by "Command scheduler", which has been deleted.');
+  }, 40_000);
+
+  test("the chain guard counts a chain through a deleted ticket (chainDepth saved on each job)", async () => {
+    const src = await newTicket("Chain start");
+    const j1 = await jobOf(src.id, "Link 1");
+    expect(JSON.parse(readFileSync(jobFile(j1.id), "utf8")).chainDepth).toBe(1);
+    // Pretend this job is already the 10th link of a chain (an outside edit of a waiting job is seen at once).
+    const file = JSON.parse(readFileSync(jobFile(j1.id), "utf8"));
+    writeFileSync(jobFile(j1.id), `${JSON.stringify({ ...file, chainDepth: 10 }, null, 2)}\n`);
+    const fired = (await d.api("POST", `${P}/jobs/${j1.id}/run`, {})).data;
+    expect(fired.chainDepth).toBe(10);
+    const made = fired.result.ticketId;
+    await ranOnce(made);
+    // The ticket before is gone, so walking the tickets back would count 1; the saved depth still stops the chain.
+    expect((await d.api("DELETE", `${P}/tickets/${src.id}`)).status).toBe(204);
+    const refused = await d.api("POST", `${P}/jobs`, { name: "Link 11", at: inAnHour(), action: ticketJob() }, { [RUN]: `${SLUG}/${made}` });
+    expect(refused.status).toBe(409);
+    expect(refused.data.error).toContain("is the end of a chain of 10 tickets");
+    // A command job isn't a link (it makes no ticket); it is saved with its place all the same.
+    const cmd = await jobOf(made, "Side command", inAnHour(), { kind: "command", command: "true" });
+    expect(JSON.parse(readFileSync(jobFile(cmd.id), "utf8")).chainDepth).toBe(11);
+  }, 45_000);
 });

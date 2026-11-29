@@ -79,8 +79,13 @@ pub struct Grant {
     pub rate_limit_ms: f64,
 }
 
+/// Tells the user something with no ticket to put it on (title, body, board): the helper's send to every channel
+/// that is on. Set once the helper exists; called from any thread (it hands the send to the runtime itself).
+pub type Alert = Arc<dyn Fn(&str, &str, &str) + Send + Sync>;
+
 pub struct Schedules {
     pub d: Deps,
+    alert: std::sync::OnceLock<Alert>,
     pub files: Arc<Files>,
     /// Ticket spend, for a schedule's spend over 7 days.
     spend: ckanban_core::spend::SpendIndex,
@@ -133,11 +138,24 @@ pub(crate) fn js_str(v: &Value) -> String {
 }
 
 impl Schedules {
+    pub fn set_alert(&self, f: Alert) {
+        let _ = self.alert.set(f);
+    }
+
+    /// `alert` when set, else the log (tests, or before the helper starts).
+    pub(crate) fn alert(&self, title: &str, body: &str, slug: &str) {
+        match self.alert.get() {
+            Some(f) => f(title, body, slug),
+            None => eprintln!("[schedules] {slug}: {title}: {body}"),
+        }
+    }
+
     pub fn new(d: Deps) -> Arc<Schedules> {
         let files = Files::new(&d.root);
         let spend = ckanban_core::spend::SpendIndex::new(ckanban_core::DataDir::new(&d.root));
         let s = Arc::new(Schedules {
             d,
+            alert: std::sync::OnceLock::new(),
             files,
             spend,
             fire_lock: Mutex::new(()),

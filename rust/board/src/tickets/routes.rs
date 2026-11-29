@@ -898,9 +898,14 @@ impl Writes {
         }
         // Waiting jobs the tickets scheduled stay scheduled unless the request asks to cancel them (`cancelJobs`: the
         // query or the JSON body); a list may only name those tickets' waiting jobs, checked before anything goes.
+        // Both at once is refused: which one meant it isn't ours to guess.
+        let has_body = req.body.iter().any(|b| !b.is_ascii_whitespace());
         let pick = match param(&req.query, "cancelJobs") {
+            Some(_) if has_body && body_obj(req).is_ok_and(|b| b.contains_key("cancelJobs")) => {
+                return Err(bad("cancelJobs is in both the address and the body: send it in one place".to_string()));
+            }
             Some(q) => Some(Value::String(q)),
-            None if req.body.iter().any(|b| !b.is_ascii_whitespace()) => body_obj(req)?.get("cancelJobs").cloned(),
+            None if has_body => body_obj(req)?.get("cancelJobs").cloned(),
             None => None,
         };
         let pick = super::hooks::CancelJobs::parse(pick.as_ref()).map_err(bad)?;

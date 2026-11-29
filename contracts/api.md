@@ -687,7 +687,7 @@ Prefix `/api/profiles/:slug/tickets`. Ticket ids look like `t_...`. A route with
 | POST | `/tickets` | see below | 201 `TicketView` plus `gather?`, `planPaused?`, `note?` | 400, 403, 409 |
 | GET | `/tickets/:id` | | 200 `TicketView` | 404 |
 | PATCH | `/tickets/:id` | see below | 200 `TicketView` (plus `selfMove` for a self move) | 400, 403, 409 (with `confirm` for UI source) |
-| DELETE | `/tickets/:id` | optional `cancelJobs` (query, or JSON body `{ "cancelJobs": ... }`) | 204; with `cancelJobs`: 200 `{ cancelledJobs: [job view] }` | 400 bad `cancelJobs` or a job id that is no job on the board (nothing deleted), 403 from a run (except a main ticket deleting its own tool ticket), 409 merge running or delete failed |
+| DELETE | `/tickets/:id` | optional `cancelJobs` (query, or JSON body `{ "cancelJobs": ... }`) | 204; with `cancelJobs`: 200 `{ cancelledJobs: [job view] }` | 400 bad `cancelJobs`, a job id that is no job on the board, or `cancelJobs` in both the query and the body (nothing deleted), 403 from a run (except a main ticket deleting its own tool ticket), 409 merge running or delete failed |
 
 **GET scopes.**
 - none: every ticket as a JSON array of `TicketView` (old clients).
@@ -710,7 +710,7 @@ cancels only the listed jobs that are waiting jobs of the tickets it deletes and
 ticket's job, one that already ran), so a delete never cancels another ticket's job. Only an id that is no job on
 the board refuses the whole delete (400, nothing deleted). Each cancelled job is saved `cancelled` with `result.message` "cancelled because you
 chose to when deleting \"<ticket title>\"" ("its main ticket chose to" with `changedBy` when a main ticket's run deletes
-its tool ticket). A command job whose ticket was deleted and that fails sends the user a notification (there is no ticket to comment on). Without `cancelJobs` nothing is cancelled. A `propose_delete` card's chat entry is `deletion: { ids,
+its tool ticket). A command job whose ticket was deleted and that fails sends the user a notification like a failed run (every channel that is on: the Mac, phone push, a JSON address, Telegram; only while "failed" alerts are on; a tap opens the board), since there is no ticket to comment on. Without `cancelJobs` nothing is cancelled. A `propose_delete` card's chat entry is `deletion: { ids,
 reason, cancelJobs? }`: `cancelJobs` (true or job ids) only when Claude proposed cancelling them too; the card looks
 up the waiting jobs itself and only the user's click cancels anything.
 

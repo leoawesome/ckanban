@@ -236,12 +236,33 @@ impl Schedules {
         out
     }
 
-    fn check_chain(&self, slug: &str, action: &Value, source: Option<&str>) -> Result<(), Fail> {
+    /// How many jobs led to this ticket: the walk back through `jobId` and `sourceTicketId`, stopping at the first job
+    /// that saved its own `chainDepth` (so the count holds when a ticket further back was deleted).
+    fn chain_depth(&self, slug: &str, ticket_id: &str) -> usize {
+        let mut n = 0;
+        let mut seen = std::collections::HashSet::new();
+        let mut t = self.d.tickets.get(slug, ticket_id);
+        while let Some(job_id) = t.as_ref().and_then(|t| t.s("jobId")).filter(|j| !j.is_empty()).map(str::to_string) {
+            if !seen.insert(job_id.clone()) {
+                break;
+            }
+            let Some(job) = self.files.get_job(slug, &job_id) else { break };
+            if let Some(d) = job.get("chainDepth").and_then(Value::as_u64) {
+                return n + d as usize;
+            }
+            n += 1;
+            t = job.get("sourceTicketId").and_then(Value::as_str).filter(|s| !s.is_empty()).and_then(|s| self.d.tickets.get(slug, s));
+        }
+        n
+    }
+
+    /// `known`: the source's depth as a job saved it (its `chainDepth` - 1), for a source that may be gone.
+    fn check_chain(&self, slug: &str, action: &Value, source: Option<&str>, known: usize) -> Result<(), Fail> {
         let Some(source) = source.filter(|s| !s.is_empty()) else { return Ok(()) };
         if action.get("kind").and_then(Value::as_str) != Some("ticket") {
             return Ok(());
         }
-        let depth = self.job_chain(slug, Some(source)).len();
+        let depth = self.chain_depth(slug, source).max(known);
         if depth >= MAX_CHAIN {
             return Err(fail(
                 409,
@@ -263,7 +284,7 @@ impl Schedules {
         }
         let at = self.future_at(input.get("at"))?;
         let action = self.job_action(input.get("action"), None)?;
-        self.check_chain(slug, &action, source)?;
+        self.check_chain(slug, &action, source, 0)?;
         let now = now_iso();
         let j = obj(json!({
             "id": ckanban_core::atomic::new_id(), "name": name, "at": at, "action": action, "state": "scheduled",
@@ -273,6 +294,11 @@ impl Schedules {
         // Kept with the job, so it can still say who scheduled it once that ticket is deleted.
         if let Some(t) = source.filter(|s| !s.is_empty()).and_then(|s| self.title_of(slug, s)) {
             j.insert("sourceTicketTitle".into(), t.into());
+        }
+        // This job's place in a chain of jobs (1: its ticket wasn't made by a job), kept so the runaway guard still
+        // counts it once a ticket in the chain is deleted.
+        if let Some(s) = source.filter(|s| !s.is_empty()) {
+            j.insert("chainDepth".into(), (self.chain_depth(slug, s) + 1).into());
         }
         Ok(self.save_job(slug, &j))
     }
@@ -313,11 +339,12 @@ impl Schedules {
         if input.contains_key("action") {
             let a = self.job_action(input.get("action"), j.get("action")).map_err(|(s, m)| if s == 400 { (400, format!("{m}: {WHOLE_ACTION}")) } else { (s, m) })?;
             let source = j.get("sourceTicketId").and_then(Value::as_str);
-            self.check_chain(slug, &a, source)?;
+            let known = j.get("chainDepth").and_then(Value::as_u64).map_or(0, |d| d.saturating_sub(1) as usize);
+            self.check_chain(slug, &a, source, known)?;
             if let Some(b) = by
                 && Some(b) != source
             {
-                self.check_chain(slug, &a, Some(b))?;
+                self.check_chain(slug, &a, Some(b), 0)?;
             }
             next.insert("action".into(), a);
         }
@@ -352,10 +379,9 @@ impl Schedules {
         let command = j.get("action").and_then(|a| a.get("kind")).and_then(Value::as_str) == Some("command");
         // Its ticket was deleted: no ticket to note it on, so the user gets a notification instead.
         if let Some(src) = source.filter(|s| command && self.d.tickets.get(slug, s).is_none()) {
-            use crate::families::board::PlanRuns;
             let by = j.get("sourceTicketTitle").and_then(Value::as_str).map(|t| format!("\"{t}\"")).unwrap_or_else(|| src.to_string());
             let msg = result.get("message").and_then(Value::as_str).unwrap_or("unknown error");
-            self.d.runs.notify(&format!("Scheduled job '{}' failed", st(j, "name")), &format!("{msg}. It was scheduled by {by}, which has been deleted."), slug, "");
+            self.alert(&format!("Scheduled job '{}' failed", st(j, "name")), &format!("{msg}. It was scheduled by {by}, which has been deleted."), slug);
         }
         if let Some(src) = source.filter(|s| command && self.d.tickets.get(slug, s).is_some()) {
             let output = result.get("output").and_then(Value::as_str).unwrap_or("");

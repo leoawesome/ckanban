@@ -625,7 +625,7 @@ chat.
   skipped, or cancelled because the user chose to when deleting its ticket ("cancelled because you chose to when
   deleting \"<title>\""). Deleting a ticket by itself never cancels its jobs. A job a ticket scheduled also saves
   `sourceTicketTitle` (that ticket's title then, written after `result`), so it can still say who scheduled it once the
-  ticket is gone; a job without a source has no such key. A change, cancel or run now from a board run adds
+  ticket is gone; a job without a source has no such key. It also saves `chainDepth` (after that): how many jobs led to it, itself included (1 when its ticket wasn't made by a job), so the 10-deep chain guard still counts a chain after a ticket in it was deleted. A change, cancel or run now from a board run adds
   `changedBy: { ticketId, action: "changed" | "cancelled" | "run now", at }`; the user's next change removes it.
 - **Load-time migration:** an old `state: "missed"` reads as `skipped` with `result.message` "was due while the
   computer was off" (nothing written).
