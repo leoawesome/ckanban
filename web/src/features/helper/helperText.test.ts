@@ -103,6 +103,11 @@ test("an alert settled by opening its ticket says when, and its reminder text re
     "b/t_1|q": { state: "answered", how: "seen", at: "2026-11-29T11:52:00" }, "b/t_2|q": { state: "answered", how: "seen", at: "2026-11-29T11:58:00" },
   } });
   expect(openedLine(two, time)).toBe("You opened the tickets at 11:58. No more reminders.");
+  // Two waits of the same ticket in one alert: still "the ticket".
+  const sameTicket = msg({ items: [item, { ...item, key: "b/t_1|review" }], itemState: {
+    "b/t_1|q": { state: "answered", how: "seen", at: "2026-11-29T13:10:00" }, "b/t_1|review": { state: "answered", how: "seen", at: "2026-11-29T13:16:00" },
+  } });
+  expect(openedLine(sameTicket, time)).toBe("You opened the ticket at 13:16. No more reminders.");
   expect(asOpenedHistory("Reminder 1 of 2, not opened yet.\n\nBody text\n\nNext reminder on Phone at 12:01, until 13:00 at most."))
     .toBe("Reminder 1 of 2, sent before you opened it.\n\nBody text");
   expect(asOpenedHistory("Reminder 1 of 1, not opened yet.\n\nBody\n\nThis is the last reminder.")).toBe("Reminder 1 of 1, sent before you opened it.\n\nBody");

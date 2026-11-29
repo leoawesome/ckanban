@@ -106,7 +106,8 @@ export function openedLine(m: Pick<Message, "items" | "itemState">, time: (iso: 
   const seen = m.items.map((i) => m.itemState![itemStateKey(i)]).filter((st) => st?.state === "answered" && st.how === "seen");
   if (!seen.length) return null;
   const at = seen.map((st) => st!.openedAt ?? st!.at ?? "").sort().at(-1);
-  const what = m.items.length === 1 ? "the ticket" : "the tickets";
+  // Two waits of one ticket (a review and a question) are still "the ticket".
+  const what = new Set(m.items.map((i) => `${i.board}/${i.ticketId}`)).size === 1 ? "the ticket" : "the tickets";
   return `You opened ${what}${at ? ` at ${time(at)}` : ""}. No more reminders.`;
 }
 
