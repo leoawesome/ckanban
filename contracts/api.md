@@ -363,10 +363,12 @@ from a board sets `frontDesk` to that board.
 
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
-| GET | `/api/avatars` | | 200 the saved avatar set (avatars.ts) | |
-| PUT | `/api/avatars/:name` | avatar choice object | 200 the new set | 403 run/huddle header, 400 invalid JSON, `AvatarError` status |
-| DELETE | `/api/avatars/:name` | | 200 the new set | 403, `AvatarError` |
-| PUT | `/api/avatars/claude/name` | `{name: string \| null}` ("" or "Claude" resets) | 200 the new set | 400 body not `{name}`, 403, `AvatarError` |
+| GET | `/api/avatars` | | 200 the saved avatar set: name -> `{animal?, tile?, name?}` | |
+| PUT | `/api/avatars/:name` | `{animal?, tile?}` | 200 the new set | 403 run/huddle header, 400 invalid JSON, 400 bad name, 400 `nothing to save: pick a known animal or tile`, 400 over 500 avatars |
+| DELETE | `/api/avatars/:name` | | 200 the new set | 403, 400 bad name |
+| PUT | `/api/avatars/claude/name` | `{name: string \| null}` ("" or "Claude" resets) | 200 the new set | 400 body not `{name}`, 403, 400 over 500 avatars |
+
+Each bot (`claude`, `you` or a teammate in handle form: lowercase letters, digits and dashes, at most 64 characters) has one look: `animal` is one of `penguin, lion, tiger, fox, panda, owl, cat, bear, rabbit, koala, frog, dog` and `tile` one of `black, white, sky, navy, teal, forest, mint, sand, coral, violet` (both lists in the picker's order). Values must match exactly: lowercase, no trimming, strings only. A PUT replaces that bot's look with the valid fields it sends and drops everything else (unknown fields, the old cartoon fields `face, color, hair, hairColor, hat, accessory, eyes, detail, background`, unknown animals or tiles); it answers 400 when nothing valid is left. Both fields are optional: a missing one means that bot's default, which the browser fills in. `name` is only kept on `claude` and only set through `/api/avatars/claude/name`; a PUT or DELETE of `claude` keeps it. Reads clean the file the same way, so an old cartoon entry reads as nothing (and Claude's as only its name) until the next save writes the clean set. Rule: `rust/board/src/tickets/files.rs`; schema `schemas/avatars.schema.json`.
 
 ## Connections: MCP servers, agents, snippets, passes
 

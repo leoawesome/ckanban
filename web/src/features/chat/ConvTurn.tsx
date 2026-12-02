@@ -17,9 +17,10 @@ import { stillOffscreen } from "./stillOffscreen";
  * turn show no avatar or name (screen readers still hear the name).
  */
 
-/** Claude's face (the user's saved choice or the default robot); a turn's avatar rests (idle). */
-export function ClaudeFace({ mood = "idle", size }: { mood?: AvatarMood; size: number }) {
-  return <AvatarFace look={useAvatar("claude")} mood={mood} size={size} />;
+/** Claude's face (the user's saved choice or the default animal); a turn's avatar rests (idle). `live`: drawn in live 3D
+ *  (the working row), not as a baked loop. */
+export function ClaudeFace({ mood = "idle", size, live }: { mood?: AvatarMood; size: number; live?: boolean }) {
+  return <AvatarFace look={useAvatar("claude")} mood={mood} size={size} live={live} />;
 }
 
 /**
@@ -164,7 +165,7 @@ export function StepsLine({ items, running, activity, old, children }: {
 }
 
 /**
- * Claude's place while it works: its face (44px, thinking or working), what it is doing and for how long. It takes the
+ * Claude's place while it works: its face (44px, thinking or working, live 3D that looks toward the pointer), what it is doing and for how long. It takes the
  * whole width under the replies, so it shows no turn avatar or name line of its own (screen readers still hear Claude's name).
  */
 export function WorkingRow({ start, activity, startedAt, stalled, children }: {
@@ -181,7 +182,7 @@ export function WorkingRow({ start, activity, startedAt, stalled, children }: {
   return (
     <Turn start={false} className={`working${start ? " start" : ""}`}>
       <div className={`working-row${stalled ? " stalled" : ""}`}>
-        <ClaudeFace mood={mood} size={44} />
+        <ClaudeFace mood={mood} size={44} live />
         {/* The one live line while Claude works; the ticking time stays outside it so it isn't read every second. */}
         <span role="status" className="working-say">
           {stalled ? <span>No output for {stalled} min</span>

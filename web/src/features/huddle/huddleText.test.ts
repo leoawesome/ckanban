@@ -325,18 +325,6 @@ test("a huddle quiet for hours looks finished, until Keep open or new activity",
   expect(huddleIdle(h, now, at(IDLE_HUDDLE_MS * 3))).toBe(true);
 });
 
-test("faceLook: preset, numbered handle and role words pick a role's look; others a stable colour", async () => {
-  const { faceLook } = await import("./huddleText");
-  expect(faceLook({ handle: "qa-2" }).badge).toBe("🧪");
-  expect(faceLook({ handle: "x", preset: "security" }).badge).toBe("🛡");
-  expect(faceLook({ handle: "bob", role: "Code reviewer" }).badge).toBe("🔍");
-  expect(faceLook({ handle: "you", kind: "human" }).you).toBe(true);
-  const a = faceLook({ handle: "demo-video-producer" });
-  expect(a).toEqual(faceLook({ handle: "demo-video-producer" }));
-  expect(a.badge).toBe("💡");
-  expect(faceLook({ handle: "t-abc", kind: "ticket-main" }).badge).toBe("📌");
-});
-
 test("rosterNoise and handInLine", async () => {
   const { rosterNoise, handInLine } = await import("./huddleText");
   expect(rosterNoise("@main added @qa (QA tester).")).toBe(true);

@@ -1260,7 +1260,7 @@ export function App() {
         />
       )}
       <ParallelConfirm />
-      <AvatarEditorHost />
+      <AvatarEditorHost slug={slug} />
       <Toaster />
     </div>
   );

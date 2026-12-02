@@ -1,5 +1,6 @@
 //! Files next to the tickets, as Bun keeps them: pasted attachments (`src/board/attachments.ts`, `<data>/attachments/`),
-//! the user's avatar choices (`src/board/avatars.ts`, `<data>/avatars.json`) and prompt snippets
+//! each bot's avatar choice (an animal and a tile colour, `<data>/avatars.json`; the web side keeps the same lists in
+//! `web/src/features/avatar/`) and prompt snippets
 //! (`src/board/snippets.ts`, `<data>/snippets.json`). Pure file work; the routes are in `routes.rs`.
 
 use std::path::{Path, PathBuf};
@@ -202,19 +203,15 @@ pub fn encode_uri_component(s: &str) -> String {
 
 // ---- Avatars ----
 
-const FACES: [&str; 7] = ["robot", "person", "critter", "cat", "bear", "alien", "ghost"];
-const HAIRS: [&str; 10] = ["none", "short", "ponytail", "bun", "spiky", "long", "curly", "mohawk", "pigtails", "fringe"];
-const HATS: [&str; 8] = ["none", "crown", "bow", "cap", "beanie", "wizard", "party", "tophat"];
-const ACCESSORIES: [&str; 9] = ["none", "glasses", "headset", "magnifier", "sunglasses", "bowtie", "scarf", "flower", "eyepatch"];
-const EYES: [&str; 5] = ["dots", "round", "big", "sleepy", "lashes"];
-const DETAILS: [&str; 5] = ["none", "blush", "freckles", "moustache", "beard"];
-const BACKGROUNDS: [&str; 5] = ["plain", "fade", "stripes", "dots", "stars"];
+/// The 3D animals a bot can be, in the order the web picker shows them (keep in step with `web/src/features/avatar/`).
+const ANIMALS: [&str; 12] = ["penguin", "lion", "tiger", "fox", "panda", "owl", "cat", "bear", "rabbit", "koala", "frog", "dog"];
+/// The tile colours behind the animal, in the picker's order.
+const TILES: [&str; 10] = ["black", "white", "sky", "navy", "teal", "forest", "mint", "sand", "coral", "violet"];
 const MAX_AVATARS: usize = 500;
 pub const CLAUDE_KEY: &str = "claude";
 const MAX_CLAUDE_NAME: usize = 24;
 
 static AVATAR_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z0-9]+(?:-[a-z0-9]+)*$").unwrap());
-static HEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^#[0-9a-fA-F]{6}$").unwrap());
 
 pub fn is_avatar_name(v: &str) -> bool {
     v.encode_utf16().count() <= 64 && AVATAR_NAME.is_match(v)
@@ -257,45 +254,17 @@ fn one_of(list: &[&str], v: Option<&Value>) -> Option<String> {
     v.and_then(Value::as_str).filter(|s| list.contains(s)).map(str::to_string)
 }
 
-/// `cleanLook`: the known, valid fields of one look, in Bun's order.
+/// One saved look: a known `animal` and `tile` (exact, lowercase values) and, on Claude's entry only, its display
+/// name. Everything else, the old cartoon parts included, is dropped; a missing field means that bot's default, which
+/// the browser fills in.
 pub fn clean_look(v: &Value, key: Option<&str>) -> Map<String, Value> {
     let mut out = Map::new();
     let Value::Object(x) = v else { return out };
-    let hex = |k: &str| x.get(k).and_then(Value::as_str).filter(|s| HEX.is_match(s)).map(|s| s.to_lowercase());
-    if let Some(f) = one_of(&FACES, x.get("face")) {
-        out.insert("face".into(), f.into());
+    if let Some(a) = one_of(&ANIMALS, x.get("animal")) {
+        out.insert("animal".into(), a.into());
     }
-    if let Some(c) = hex("color") {
-        out.insert("color".into(), c.into());
-    }
-    if let Some(h) = one_of(&HAIRS, x.get("hair")) {
-        out.insert("hair".into(), h.into());
-    }
-    if let Some(c) = hex("hairColor") {
-        out.insert("hairColor".into(), c.into());
-    }
-    if let Some(h) = one_of(&HATS, x.get("hat")) {
-        out.insert("hat".into(), h.into());
-    }
-    if let Some(a) = one_of(&ACCESSORIES, x.get("accessory")) {
-        out.insert("accessory".into(), a.into());
-    }
-    if let Some(e) = one_of(&EYES, x.get("eyes")) {
-        out.insert("eyes".into(), e.into());
-    }
-    if let Some(d) = one_of(&DETAILS, x.get("detail")) {
-        out.insert("detail".into(), d.into());
-    }
-    if let Some(b) = one_of(&BACKGROUNDS, x.get("background")) {
-        out.insert("background".into(), b.into());
-    }
-    if !out.contains_key("hat") {
-        if let Some(old) = one_of(&["crown", "bow"], x.get("accessory")) {
-            out.insert("hat".into(), old.into());
-            out.insert("accessory".into(), "none".into());
-        } else if out.contains_key("accessory") {
-            out.insert("hat".into(), "none".into());
-        }
+    if let Some(t) = one_of(&TILES, x.get("tile")) {
+        out.insert("tile".into(), t.into());
     }
     if key == Some(CLAUDE_KEY) {
         let name = clean_claude_name(x.get("name"));
@@ -306,7 +275,7 @@ pub fn clean_look(v: &Value, key: Option<&str>) -> Map<String, Value> {
     out
 }
 
-/// `cleanAvatars`.
+/// Every saved look cleaned: bad names skipped, empty looks dropped, at most 500.
 pub fn clean_avatars(v: &Value) -> Map<String, Value> {
     let mut out = Map::new();
     let Value::Object(m) = v else { return out };
@@ -329,7 +298,7 @@ fn avatars_file(root: &Path) -> PathBuf {
     root.join("avatars.json")
 }
 
-/// `Store.listAvatars`.
+/// The saved looks, cleaned on every read (the file itself only changes on a save).
 pub fn list_avatars(root: &Path) -> Map<String, Value> {
     match std::fs::read_to_string(avatars_file(root)).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
         Some(v) => clean_avatars(&v),
@@ -337,7 +306,7 @@ pub fn list_avatars(root: &Path) -> Map<String, Value> {
     }
 }
 
-/// `Store.saveAvatars`: pretty, final newline.
+/// Saves the looks cleaned: pretty, final newline, atomic.
 pub fn save_avatars(root: &Path, map: &Map<String, Value>) -> Result<(), Refusal> {
     let clean = clean_avatars(&Value::Object(map.clone()));
     write_json(&avatars_file(root), &Value::Object(clean), formats::AVATARS).map_err(|e| (500, e.to_string()))
@@ -351,7 +320,7 @@ fn kept_name(map: &Map<String, Value>, name: &str) -> Option<String> {
     (!n.is_empty()).then_some(n)
 }
 
-/// `withAvatar`.
+/// One bot's look saved; Claude's display name stays.
 pub fn with_avatar(map: &Map<String, Value>, name: &str, look: &Value) -> Result<Map<String, Value>, Refusal> {
     if !is_avatar_name(name) {
         return Err(bad("name may only use lowercase letters, digits and dashes"));
@@ -359,7 +328,7 @@ pub fn with_avatar(map: &Map<String, Value>, name: &str, look: &Value) -> Result
     let mut clean = clean_look(look, Some(name));
     clean.remove("name");
     if clean.is_empty() {
-        return Err(bad("nothing to save: use known parts and #rrggbb colours"));
+        return Err(bad("nothing to save: pick a known animal or tile"));
     }
     if !map.contains_key(name) && map.len() >= MAX_AVATARS {
         return Err(bad(format!("at most {MAX_AVATARS} avatars can be saved")));
@@ -386,7 +355,7 @@ pub fn without_avatar(map: &Map<String, Value>, name: &str) -> Map<String, Value
     out
 }
 
-/// `withClaudeName`.
+/// Claude's display name set or reset; its animal and tile stay.
 pub fn with_claude_name(map: &Map<String, Value>, raw: Option<&Value>) -> Result<Map<String, Value>, Refusal> {
     if let Some(v) = raw
         && !v.is_null()
@@ -580,15 +549,26 @@ mod tests {
     }
 
     #[test]
-    fn avatars_like_bun() {
-        let look = json!({ "face": "cat", "color": "#AABBCC", "accessory": "crown", "x": 1 });
-        assert_eq!(Value::Object(clean_look(&look, None)), json!({ "face": "cat", "color": "#aabbcc", "hat": "crown", "accessory": "none" }));
+    fn avatars_animal_and_tile() {
+        let look = json!({ "animal": "fox", "tile": "teal", "face": "cat", "x": 1 });
+        assert_eq!(Value::Object(clean_look(&look, None)), json!({ "animal": "fox", "tile": "teal" }));
+        // Exact values only: no other case, no trimming, no wrong types, no unknown animals or tiles.
+        let bad = json!({ "animal": "Fox", "tile": " teal" });
+        assert!(clean_look(&bad, None).is_empty());
+        assert!(clean_look(&json!({ "animal": 3, "tile": ["sky"] }), None).is_empty());
+        assert!(clean_look(&json!({ "animal": "unicorn", "tile": "gold" }), None).is_empty());
+        // An old cartoon file keeps only Claude's name.
+        let old = json!({ "qa": { "face": "cat", "color": "#aabbcc", "hat": "crown" }, "claude": { "face": "robot", "name": "Clawd" } });
+        assert_eq!(Value::Object(clean_avatars(&old)), json!({ "claude": { "name": "Clawd" } }));
         let m = with_claude_name(&Map::new(), Some(&json!("  Clawd\u{200B} "))).unwrap();
         assert_eq!(Value::Object(m.clone()), json!({ "claude": { "name": "Clawd" } }));
-        let m = with_avatar(&m, "claude", &json!({ "face": "robot" })).unwrap();
-        assert_eq!(Value::Object(m.clone()), json!({ "claude": { "face": "robot", "name": "Clawd" } }));
-        assert_eq!(Value::Object(without_avatar(&m, "claude")), json!({ "claude": { "name": "Clawd" } }));
-        assert!(with_avatar(&m, "Bad Name", &json!({ "face": "cat" })).is_err());
+        let m = with_avatar(&m, "claude", &json!({ "animal": "owl", "name": "Other" })).unwrap();
+        assert_eq!(Value::Object(m.clone()), json!({ "claude": { "animal": "owl", "name": "Clawd" } }));
+        let m = with_avatar(&m, "qa", &json!({ "tile": "sand" })).unwrap();
+        assert_eq!(Value::Object(m.clone()), json!({ "claude": { "animal": "owl", "name": "Clawd" }, "qa": { "tile": "sand" } }));
+        assert_eq!(Value::Object(without_avatar(&m, "claude")), json!({ "claude": { "name": "Clawd" }, "qa": { "tile": "sand" } }));
+        assert_eq!(with_avatar(&m, "qa", &json!({ "face": "cat" })).unwrap_err().1, "nothing to save: pick a known animal or tile");
+        assert!(with_avatar(&m, "Bad Name", &json!({ "animal": "cat" })).is_err());
         assert_eq!(clean_claude_name(Some(&json!("claude"))), "");
     }
 }

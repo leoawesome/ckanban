@@ -452,7 +452,7 @@
   "value": {
    "what": "avatar",
    "status": 200,
-   "data": "{\"qa\":{\"accessory\":\"none\",\"color\":\"#aabbcc\",\"face\":\"cat\",\"hat\":\"crown\"}}"
+   "data": "{\"qa\":{\"animal\":\"fox\",\"tile\":\"teal\"}}"
   }
  },
  {
@@ -460,7 +460,7 @@
   "value": {
    "what": "claude name",
    "status": 200,
-   "data": "{\"claude\":{\"name\":\"Clawd\"},\"qa\":{\"accessory\":\"none\",\"color\":\"#aabbcc\",\"face\":\"cat\",\"hat\":\"crown\"}}"
+   "data": "{\"claude\":{\"name\":\"Clawd\"},\"qa\":{\"animal\":\"fox\",\"tile\":\"teal\"}}"
   }
  },
  {
@@ -476,7 +476,7 @@
   "value": {
    "what": "avatars",
    "status": 200,
-   "data": "{\"claude\":{\"name\":\"Clawd\"},\"qa\":{\"accessory\":\"none\",\"color\":\"#aabbcc\",\"face\":\"cat\",\"hat\":\"crown\"}}"
+   "data": "{\"claude\":{\"name\":\"Clawd\"},\"qa\":{\"animal\":\"fox\",\"tile\":\"teal\"}}"
   }
  },
  {
@@ -563,7 +563,7 @@
  },
  {
   "label": "file avatars.json",
-  "value": "{\n  \"qa\": {\n    \"face\": \"cat\",\n    \"color\": \"#aabbcc\",\n    \"hat\": \"crown\",\n    \"accessory\": \"none\"\n  },\n  \"claude\": {\n    \"name\": \"Clawd\"\n  }\n}\n"
+  "value": "{\n  \"qa\": {\n    \"animal\": \"fox\",\n    \"tile\": \"teal\"\n  },\n  \"claude\": {\n    \"name\": \"Clawd\"\n  }\n}\n"
  },
  {
   "label": "file profiles/writes/profile.json",

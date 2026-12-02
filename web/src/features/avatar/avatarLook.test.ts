@@ -1,0 +1,114 @@
+import { expect, test } from "bun:test";
+import { ANIMALS, animalMarkup, tileOf } from "./animals";
+import {
+  AVATAR_ANIMALS, AVATAR_MOODS, AVATAR_TILES, avatarFor, avatarKey, CLAUDE_LOOK, claudeName, cleanAvatarLook, cleanClaudeName, defaultAvatar, hashedLook, TEAMMATE_LOOKS, YOU_LOOK,
+} from "./avatarLook";
+
+test("the lists, in the order the server has them", () => {
+  expect([...AVATAR_ANIMALS]).toEqual(["penguin", "lion", "tiger", "fox", "panda", "owl", "cat", "bear", "rabbit", "koala", "frog", "dog"]);
+  expect([...AVATAR_TILES]).toEqual(["black", "white", "sky", "navy", "teal", "forest", "mint", "sand", "coral", "violet"]);
+});
+
+test("defaults: Claude, you and every built-in teammate", () => {
+  expect(defaultAvatar("claude")).toEqual({ animal: "fox", tile: "navy" });
+  expect(defaultAvatar("you")).toEqual({ animal: "penguin", tile: "sky" });
+  expect(defaultAvatar({ handle: "x", kind: "human" })).toEqual(YOU_LOOK);
+  const want: Record<string, string> = {
+    main: "lion/navy", facilitator: "koala/mint", reviewer: "owl/violet", qa: "cat/teal", "qa-lead": "cat/navy", engineer: "bear/sky",
+    designer: "rabbit/coral", security: "tiger/forest", researcher: "panda/forest", "ux-critic": "frog/white", "blast-radius": "dog/sand",
+    breaker: "tiger/black", ponytail: "rabbit/violet",
+  };
+  for (const [who, l] of Object.entries(want)) expect(`${defaultAvatar(who).animal}/${defaultAvatar(who).tile}`).toBe(l);
+  // A numbered handle, a preset and a custom role's words find the built-in look.
+  expect(defaultAvatar("qa-2")).toEqual(TEAMMATE_LOOKS.qa);
+  expect(defaultAvatar({ handle: "bob", preset: "reviewer" })).toEqual(TEAMMATE_LOOKS.reviewer);
+  expect(defaultAvatar({ handle: "sec", role: "Security reviewer" })).toEqual(TEAMMATE_LOOKS.security);
+});
+
+test("teammates sharing an animal have different tiles, and none looks like Claude or you", () => {
+  const seen = new Set<string>();
+  for (const l of Object.values(TEAMMATE_LOOKS)) {
+    const k = `${l.animal}/${l.tile}`;
+    expect(seen.has(k)).toBe(false);
+    seen.add(k);
+    expect(k).not.toBe(`${CLAUDE_LOOK.animal}/${CLAUDE_LOOK.tile}`);
+    expect(k).not.toBe(`${YOU_LOOK.animal}/${YOU_LOOK.tile}`);
+  }
+});
+
+test("an unknown teammate gets a stable look from its name, never Claude's or yours", () => {
+  const a = defaultAvatar("visionary");
+  expect(defaultAvatar("visionary")).toEqual(a);
+  expect(defaultAvatar("visionary-3")).toEqual(a);
+  expect(defaultAvatar({ handle: "visionary-2", role: "Product visionary" })).toEqual(a);
+  expect(AVATAR_ANIMALS).toContain(a.animal);
+  expect(AVATAR_TILES).toContain(a.tile);
+  const looks = new Set<string>();
+  for (let i = 0; i < 2000; i++) {
+    const l = hashedLook(`helper${i}`);
+    looks.add(`${l.animal}/${l.tile}`);
+    expect(l).not.toEqual(CLAUDE_LOOK);
+    expect(l).not.toEqual(YOU_LOOK);
+  }
+  // The name spreads over the animals and tiles (not stuck on a few).
+  expect(new Set([...looks].map((k) => k.split("/")[0])).size).toBe(AVATAR_ANIMALS.length);
+  expect(new Set([...looks].map((k) => k.split("/")[1])).size).toBe(AVATAR_TILES.length);
+});
+
+test("the clean rule: a known animal and tile only, exact match", () => {
+  expect(cleanAvatarLook({ animal: "owl", tile: "mint" })).toEqual({ animal: "owl", tile: "mint" });
+  expect(cleanAvatarLook({ animal: "Owl", tile: "MINT" })).toEqual({});
+  expect(cleanAvatarLook({ animal: "unicorn", tile: "gold", extra: 1 })).toEqual({});
+  expect(cleanAvatarLook({ animal: "cat" })).toEqual({ animal: "cat" });
+  expect(cleanAvatarLook(null)).toEqual({});
+  expect(cleanAvatarLook(["owl"])).toEqual({});
+  expect(cleanAvatarLook("owl")).toEqual({});
+});
+
+test("a saved choice goes over the default, field by field; a missing field is the bot's default", () => {
+  expect(avatarFor("claude", { claude: { animal: "owl" } })).toEqual({ animal: "owl", tile: "navy" });
+  expect(avatarFor("qa", { qa: { tile: "coral" } })).toEqual({ animal: "cat", tile: "coral" });
+  // Saved under the handle without -N, and under the preset.
+  expect(avatarFor("qa-2", { qa: { animal: "dog" } })).toEqual({ animal: "dog", tile: "teal" });
+  expect(avatarFor({ handle: "bob", preset: "reviewer" }, { reviewer: { animal: "frog" } }).animal).toBe("frog");
+  expect(avatarKey({ handle: "bob-2", preset: "reviewer" })).toBe("reviewer");
+  expect(avatarKey("qa-2")).toBe("qa-2");
+  expect(avatarFor("claude", null)).toEqual(CLAUDE_LOOK);
+});
+
+test("an old cartoon entry shows the bot's default animal", () => {
+  const old = { face: "robot", color: "#2b5fb8", hair: "short", hat: "crown", accessory: "glasses", eyes: "big", detail: "blush", background: "fade" };
+  expect(avatarFor("reviewer", { reviewer: old as never })).toEqual(TEAMMATE_LOOKS.reviewer);
+  expect(avatarFor("claude", { claude: { ...old, name: "Max" } as never })).toEqual(CLAUDE_LOOK);
+});
+
+test("Claude's name is kept as before", () => {
+  expect(claudeName({ claude: { name: "Max" } })).toBe("Max");
+  expect(claudeName({ claude: { name: "Max", animal: "owl" } })).toBe("Max");
+  expect(claudeName({ claude: { name: "claude" } })).toBe("Claude");
+  expect(claudeName({})).toBe("Claude");
+  expect(claudeName(null)).toBe("Claude");
+  expect(cleanClaudeName("  Max\n  the   bot ")).toBe("Max the bot");
+  expect(cleanClaudeName("x".repeat(40))).toHaveLength(24);
+  expect(cleanClaudeName(5)).toBe("");
+});
+
+test("every animal draws in every mood, and every tile has its colours", () => {
+  for (const a of AVATAR_ANIMALS) {
+    expect(AVATAR_TILES).toContain(ANIMALS[a].tile);
+    for (const m of AVATAR_MOODS) expect(animalMarkup(a, m)).toMatch(/^<.*>$/s);
+  }
+  for (const t of AVATAR_TILES) {
+    const c = tileOf(t);
+    expect(c.a).toMatch(/^#[0-9a-f]{6}$/);
+    expect(c.b).toMatch(/^#[0-9a-f]{6}$/);
+  }
+  expect(tileOf("white").edge).toBeTruthy();
+});
+
+test("every animal a bot can pick has a 3D model, and no 3D model is left out of the picker", async () => {
+  // An animal added to one list only would stay flat forever (or never be pickable).
+  const { ANIMALS_3D_NAMES, ANIMALS_3D } = await import("./three/animals3d");
+  expect([...ANIMALS_3D_NAMES].sort()).toEqual([...AVATAR_ANIMALS].sort());
+  for (const a of AVATAR_ANIMALS) expect(ANIMALS_3D[a]).toBeTruthy();
+});

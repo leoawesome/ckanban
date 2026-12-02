@@ -38,6 +38,7 @@ Names are the CSS variables. Contrast is measured against the token in the "on" 
 | `--me-bubble` | `#f1efe9` | `var(--accent-soft)` | The user's own chat bubble | muted 4.83 / 4.74 |
 | `--scrim` **new** | `rgba(20, 18, 15, 0.42)` | `rgba(0, 0, 0, 0.55)` | Behind dialogs, sheets, confirm, ticket panel on phone | |
 | `--scrim-soft` **new** | `rgba(20, 18, 15, 0.2)` | `rgba(0, 0, 0, 0.35)` | Behind the desktop ticket panel and task sheet (board stays readable) | |
+| `--av-dark-edge` **new** | `transparent` | `#4a4742` | The faint edge round the black avatar tile, so it still reads as a circle on a dark page (the white tile has its own edge) | |
 
 ### Same in both themes
 

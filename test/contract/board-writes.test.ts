@@ -146,9 +146,9 @@ async function script(d: Daemon, check: boolean): Promise<Step[]> {
   expectStatus(await call("B is gone", "GET", B), 404, "B gone");
 
   // Avatars and snippets.
-  expectStatus(await call("avatar", "PUT", "/api/avatars/qa", { face: "cat", color: "#AABBCC", accessory: "crown" }), 200, "avatar");
+  expectStatus(await call("avatar", "PUT", "/api/avatars/qa", { animal: "fox", tile: "teal", face: "cat", color: "#AABBCC" }), 200, "avatar");
   expectStatus(await call("claude name", "PUT", "/api/avatars/claude/name", { name: "  Clawd " }), 200, "claude name");
-  expectStatus(await call("avatar from a run", "PUT", "/api/avatars/qa", { face: "cat" }, { "x-ckanban-run": `${SLUG}/${a.data.id}` }), 403, "avatar run");
+  expectStatus(await call("avatar from a run", "PUT", "/api/avatars/qa", { animal: "cat" }, { "x-ckanban-run": `${SLUG}/${a.data.id}` }), 403, "avatar run");
   await call("avatars", "GET", "/api/avatars");
   const sn = await call("snippet", "POST", "/api/snippets", { name: "@greet", text: "hello", scope: SLUG });
   expectStatus(sn, 201, "snippet");
