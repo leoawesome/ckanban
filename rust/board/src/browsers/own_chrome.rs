@@ -24,6 +24,7 @@ const DISPLAY_NAME: &str = "Board Chrome";
 /// Written last: a copy without it was cut short and is made again.
 const READY: &str = ".ready";
 
+static MAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static VERSION_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<key>CFBundleShortVersionString</key>\s*<string>([0-9][0-9.]*)</string>").unwrap());
 
 /// The `.app` folder a Chrome binary sits in (`…/Google Chrome.app/Contents/MacOS/Google Chrome`), or None for a bare
@@ -56,6 +57,8 @@ fn run(argv: &[&str]) -> Result<(), String> {
 
 /// The copy's binary for this Chrome binary, made first if needed. Blocking. `bin` must sit in a `.app`.
 pub fn ensure(data_root: &Path, bin: &Path) -> Result<PathBuf, String> {
+    // One copy at a time: browsers starting together would otherwise build into the same folder.
+    let _one = MAKING.lock().unwrap_or_else(|e| e.into_inner());
     let src = app_of(bin).ok_or("Chrome isn't inside an app folder")?;
     let version = version_of(&src).ok_or("Chrome's version is unreadable")?;
     let root = data_root.join(COPY_DIR);
