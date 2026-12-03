@@ -254,6 +254,9 @@ routes.
 
 - `devices.rs`: shared devices, takes all-or-nothing and first come first served, `devices.json` like Bun.
 - `chromes.rs`: named Chromes (`browsers.json`), `ChromeWatch` for a run's stream (R7a feeds it), browser picks.
+- `own_chrome.rs`: the board's own copy of Chrome ("Board Chrome", `<data>/browser-chrome/<version>/`), a renamed
+  clone board browsers run from, so the Dock's Chrome icon never wakes a hidden board browser instead of the user's
+  Chrome. Logins use `--use-mock-keychain`, since the copy is signed for this Mac only.
 - `board_browsers.rs`, `cdp.rs`, `sign_in.rs`: board browsers on their own Chrome, the debugging port client, the
   sign-in check and screen. Chromes are detached (own session), so they outlive any daemon. At start (`init`) Rust
   adopts every Chrome still running on a board browser's folder, Bun's included: it reads Bun's

@@ -168,6 +168,8 @@ impl Runtime {
 pub struct PortOwner {
     pub pid: u32,
     pub headless: bool,
+    /// Runs from the board's own Chrome copy (`own_chrome`), not the user's Chrome.
+    pub own_copy: bool,
 }
 
 type Fut<T> = BoxFuture<'static, T>;
@@ -182,6 +184,9 @@ type Ops = Mutex<HashMap<String, (Arc<tokio::sync::Mutex<()>>, usize)>>;
 pub struct BrowserDeps {
     /// Google Chrome's binary, or None when it isn't installed.
     pub chrome_bin: Arc<dyn Fn() -> Option<String> + Send + Sync>,
+    /// The binary to start for `chrome_bin` (data folder, binary): the board's own copy of Chrome (`own_chrome`), made
+    /// first if needed, or `chrome_bin` itself when no copy can be made.
+    pub own_bin: Arc<dyn Fn(PathBuf, String) -> Fut<String> + Send + Sync>,
     /// Starts Chrome detached (its own session: a daemon stop never takes it down); its pid.
     pub spawn: SpawnFn,
     /// Which process listens on the port: bound to this Mac only, and Chrome on this data folder.
@@ -208,6 +213,7 @@ impl BrowserDeps {
     pub fn real() -> Self {
         BrowserDeps {
             chrome_bin: Arc::new(find_chrome),
+            own_bin: Arc::new(|root, bin| Box::pin(real_own_bin(root, bin))),
             spawn: Arc::new(spawn_detached),
             owner: Arc::new(|port, dir| Box::pin(real_owner(port, dir))),
             alive: Arc::new(pid_alive),
@@ -235,6 +241,21 @@ pub fn find_chrome() -> Option<String> {
         Some(format!("{home}/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")),
     ];
     candidates.into_iter().flatten().find(|p| Path::new(p).exists())
+}
+
+/// The board's own Chrome copy for `bin`, or `bin` when it can't be made (logged; browsers still work, only the Dock
+/// mix-up stays).
+async fn real_own_bin(root: PathBuf, bin: String) -> String {
+    let b = bin.clone();
+    let made = tokio::task::spawn_blocking(move || super::own_chrome::ensure(&root, Path::new(&b))).await;
+    match made {
+        Ok(Ok(exe)) => exe.to_string_lossy().to_string(),
+        Ok(Err(e)) => {
+            eprintln!("board browsers: using Google Chrome itself, its own copy couldn't be made: {e}");
+            bin
+        }
+        Err(_) => bin,
+    }
 }
 
 /// `kill(pid, 0)`: alive, or alive but not ours (EPERM).
@@ -330,7 +351,7 @@ async fn real_owner(port: u16, dir: PathBuf) -> Result<PortOwner, String> {
     if !has_data_dir(cmd, &dir.to_string_lossy()) {
         return Err("its port belongs to another program".into());
     }
-    Ok(PortOwner { pid: pids[0], headless: HEADLESS_RE.is_match(cmd) })
+    Ok(PortOwner { pid: pids[0], headless: HEADLESS_RE.is_match(cmd), own_copy: super::own_chrome::runs_copy(cmd) })
 }
 
 async fn real_chrome_major(bin: Option<String>) -> Option<String> {
@@ -353,6 +374,9 @@ pub fn chrome_args(bin: &str, dir: &str, mode: Mode, major: Option<&str>, url: O
         "--remote-debugging-port=0".into(),
         "--no-first-run".into(),
         "--no-default-browser-check".into(),
+        // Logins are locked with a key of the board's own, not the Mac keychain's Chrome key: the board's copy of
+        // Chrome (`own_chrome`) is signed for this Mac only, and the keychain would ask the user about it.
+        "--use-mock-keychain".into(),
     ];
     if mode == Mode::Hidden {
         a.extend(["--headless=new".to_string(), format!("--user-agent={}", user_agent(major)), format!("--window-size={WINDOW}")]);
@@ -485,6 +509,8 @@ struct State {
     checked_at: HashMap<String, String>,
     out_ticks: HashMap<String, u32>,
     login_tab: HashMap<String, String>,
+    /// Running from Google Chrome itself, started before the board had its own copy: moved over once nothing uses it.
+    old_bin: HashSet<String>,
 }
 
 impl State {
@@ -735,6 +761,37 @@ impl BoardBrowsers {
             let me = self.clone();
             tokio::spawn(async move { me.keep_alive(&id).await });
         }
+        self.move_to_own_copy();
+    }
+
+    /// Hidden browsers still running from Google Chrome itself (started before the board had its own copy) are closed
+    /// cleanly and started again from the copy, so the Dock's Chrome icon never wakes them. One in use by a run, or
+    /// with a window open, is left alone: it moves the next time it starts.
+    fn move_to_own_copy(self: &Arc<Self>) {
+        let ids: Vec<String> = {
+            let s = self.state.lock();
+            s.old_bin.iter().filter(|id| s.in_use(id) == 0 && s.rt(id).is_some_and(|r| r.mode == Mode::Hidden)).cloned().collect()
+        };
+        if ids.is_empty() || (self.d.chrome_bin)().and_then(|b| super::own_chrome::app_of(Path::new(&b))).is_none() {
+            return;
+        }
+        for id in ids {
+            let me = self.clone();
+            tokio::spawn(async move {
+                let closed = me
+                    .serial(&id, async {
+                        if me.in_use(&id) > 0 || !me.state.lock().old_bin.contains(&id) {
+                            return false;
+                        }
+                        me.close_now(&id, "moving to the board's own copy of Chrome").await.unwrap_or(false)
+                    })
+                    .await;
+                if closed {
+                    me.state.lock().old_bin.remove(&id);
+                    me.keep_alive(&id).await;
+                }
+            });
+        }
     }
 
     /// A Chrome on this folder that already runs: used when its port checks out (`adopt`). A port that fails a check
@@ -760,6 +817,11 @@ impl BoardBrowsers {
                 let mut s = self.state.lock();
                 let started_at = s.rt(id).map(|r| r.started_at.clone()).unwrap_or_else(now_iso);
                 let mode = if owner.headless { Mode::Hidden } else { Mode::Visible };
+                if owner.own_copy {
+                    s.old_bin.remove(id);
+                } else {
+                    s.old_bin.insert(id.to_string());
+                }
                 s.set_rt(id, Runtime { pid: Some(owner.pid), port: pf.port, path: pf.path, mode, started_at });
                 true
             }
@@ -820,6 +882,7 @@ impl BoardBrowsers {
         let Some(bin) = (self.d.chrome_bin)() else {
             return Err(err(409, "Google Chrome isn't installed on this Mac. Board browsers need it: install it from google.com/chrome."));
         };
+        let bin = (self.d.own_bin)(self.root.clone(), bin).await;
         let dir = self.folder(id)?;
         self.state.lock().busy.insert(id.to_string(), "starting");
         (self.on_change)();
@@ -1890,6 +1953,7 @@ mod tests {
     fn fake(started: Arc<Mutex<Vec<Vec<String>>>>) -> BrowserDeps {
         BrowserDeps {
             chrome_bin: Arc::new(|| Some("/stub/chrome".into())),
+            own_bin: Arc::new(|_, bin| Box::pin(async move { bin })),
             spawn: Arc::new(move |argv| {
                 started.lock().push(argv.to_vec());
                 Ok(4_000_000)
@@ -1933,7 +1997,7 @@ mod tests {
             c2.store(true, Ordering::SeqCst);
             Box::pin(async { Ok(()) })
         });
-        deps.owner = Arc::new(|_, _| Box::pin(async { Ok(PortOwner { pid: 777, headless: true }) }));
+        deps.owner = Arc::new(|_, _| Box::pin(async { Ok(PortOwner { pid: 777, headless: true, own_copy: true }) }));
         deps.alive = Arc::new(move |pid| pid == 777 && !c3.load(Ordering::SeqCst));
         deps.now = Arc::new(move || *clock.lock());
         let bb = BoardBrowsers::new(d, Arc::new(|| {}), deps);
@@ -2044,6 +2108,7 @@ mod tests {
         let a = chrome_args("/c", "/d", Mode::Hidden, None, None);
         assert_eq!(a.last().unwrap(), "about:blank");
         assert!(a.contains(&"--headless=new".to_string()));
+        assert!(a.contains(&"--use-mock-keychain".to_string()));
         assert_eq!(encode_uri_component("https://a.b/c?d=e f"), "https%3A%2F%2Fa.b%2Fc%3Fd%3De%20f");
     }
 
@@ -2142,7 +2207,7 @@ mod tests {
         let started = Arc::new(Mutex::new(Vec::new()));
         let mut deps = fake(started.clone());
         deps.matches = Arc::new(|pf| Box::pin(async move { pf.port == 53111 }));
-        deps.owner = Arc::new(|_, _| Box::pin(async { Ok(PortOwner { pid: 777, headless: true }) }));
+        deps.owner = Arc::new(|_, _| Box::pin(async { Ok(PortOwner { pid: 777, headless: true, own_copy: true }) }));
         deps.alive = Arc::new(|pid| pid == 777);
         let bb = BoardBrowsers::new(d.path(), Arc::new(|| {}), deps);
         bb.init().await;

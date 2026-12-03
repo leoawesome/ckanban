@@ -17,6 +17,7 @@ pub mod cdp;
 pub mod chromes;
 pub mod devices;
 pub mod js;
+pub mod own_chrome;
 pub mod routes;
 pub mod shell;
 pub mod sign_in;
