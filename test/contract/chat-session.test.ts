@@ -18,6 +18,7 @@ const SCRIPT = "export const meta = { name: 'review', description: 'Review', pha
 
 writeFileSync(PLAN_FILE, JSON.stringify([
   { match: "LONG", text: LONG },
+  { match: "QUICK", text: 'Shall I send it?\n<ckanban-replies>["ok send", "Make it shorter"]</ckanban-replies>' },
   { match: "SUBAGENT", tools: [{ name: "Agent", input: { description: "Look around", prompt: "List the files", subagent_type: "Explore" } }] },
   { match: "WORKFLOW", tools: [{ name: "Workflow", input: { script: SCRIPT } }] },
 ]));
@@ -159,6 +160,18 @@ test("an Agent call shows as an agent row; a Workflow call as a workflow row wit
   expect((await d.api("POST", tp(t.id, `/workflow/${id}/stop`), {}, RUN(t.id))).status).toBe(403);
   expect((await d.api("POST", tp(t.id, `/workflow/${id}/stop`), {})).status).toBe(400);
 }, 45_000);
+
+describe("quick replies", () => {
+  test("a reply's hidden replies block is cut from its text and kept as the message's replies", async () => {
+    const t = (await d.api("POST", `/api/profiles/${SLUG}/tickets`, { title: "Quick", body: "" })).data;
+    await chat(t.id, "QUICK draft");
+    await idle(t.id);
+    const reply = await until(async () => (await conversation(t.id)).entries.find((e: any) => e.role === "assistant" && e.kind === "text" && e.text.includes("Shall I")), 10_000, "the reply");
+    expect(reply.text).not.toContain("ckanban-replies");
+    expect(reply.text).toContain("Shall I send it?\n\nCKANBAN_RESULT:");
+    expect(reply.replies).toEqual(["ok send", "Make it shorter"]);
+  }, 30_000);
+});
 
 describe("rewind and fork", () => {
   test("rewind: preview, cut the chat back to a message, then undo; a plain folder has no files to restore", async () => {

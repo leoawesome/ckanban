@@ -186,6 +186,57 @@ pub fn strip_mockups(text: &str) -> (String, Vec<String>) {
     (out, names)
 }
 
+/// Most quick replies a message keeps, and the longest one (UTF-16 units): longer ones need real typing.
+pub const MAX_REPLIES: usize = 3;
+pub const MAX_REPLY_LEN: usize = 80;
+
+static REPLIES_BLOCK: LazyLock<Regex> = LazyLock::new(|| js_re(r"<ckanban-replies\s*>((?s:.)*?)</ckanban-replies\s*>"));
+/// An unfinished block at the end of a reply (cut off, or Claude forgot the closing tag): `<ckanban-replies>` then a
+/// JSON array (or a fence), not the tag named in prose.
+static REPLIES_OPEN: LazyLock<Regex> = LazyLock::new(|| js_re(r"<ckanban-replies\s*>\s*(?:```(?:json)?\s*)?(?:\[|$)"));
+
+/// The replies in one block's JSON array: strings only, trimmed, without empty, too long or repeated ones, at most 3.
+fn parse_replies(body: &str) -> Vec<String> {
+    let json = FENCE_CLOSE.replace(js::trim(body), "").into_owned();
+    let json = REPLIES_FENCE.replace(js::trim(&json), "").into_owned();
+    let Ok(Value::Array(list)) = serde_json::from_str::<Value>(js::trim(&json)) else { return Vec::new() };
+    let mut out: Vec<String> = Vec::new();
+    for v in &list {
+        let Some(r) = v.as_str().map(|s| js::trim(s).split_whitespace().collect::<Vec<_>>().join(" ")) else { continue };
+        if r.is_empty() || js::len16(&r) > MAX_REPLY_LEN || out.iter().any(|o| o.eq_ignore_ascii_case(&r)) {
+            continue;
+        }
+        out.push(r);
+        if out.len() == MAX_REPLIES {
+            break;
+        }
+    }
+    out
+}
+static REPLIES_FENCE: LazyLock<Regex> = LazyLock::new(|| js_re(r"^```(?:json)?\s*"));
+
+/// The reply without its quick reply blocks (`<ckanban-replies>["ok send", "Make it shorter"]</ckanban-replies>`, and
+/// an unfinished one at the end), plus the replies of the last block that has any. A block that doesn't read is cut
+/// too: buttons are a shortcut, so a broken one is simply not shown.
+pub fn strip_replies(text: &str) -> (String, Vec<String>) {
+    if !text.contains("<ckanban-replies") {
+        return (text.to_string(), Vec::new());
+    }
+    let replies = REPLIES_BLOCK.captures_iter(text).map(|c| parse_replies(&c[1])).filter(|r| !r.is_empty()).last().unwrap_or_default();
+    let mut out = REPLIES_BLOCK.replace_all(text, "").into_owned();
+    // An unclosed block runs to the end, or to the result line Claude still wrote after it.
+    if let Some(open) = REPLIES_OPEN.find_iter(&out).last().map(|m| m.start())
+        && !out[open + 1..].contains("<ckanban-")
+    {
+        let end = out[open..].find(RESULT_PREFIX).map(|i| out[..open + i].rfind('\n').map_or(open, |n| n.max(open)));
+        match end {
+            Some(end) => out.replace_range(open..end, ""),
+            None => out.truncate(open),
+        }
+    }
+    (out, replies)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -197,5 +248,32 @@ mod tests {
         assert_eq!(local_command_output("<local-command-stdout>x</local-command-stderr>"), None);
         assert_eq!(starred_title("⭐️ ⭐ Fix"), ("Fix", true));
         assert_eq!(mockup_name(" a.HTM "), Some("a.HTM"));
+    }
+
+    fn replies(text: &str) -> (String, Vec<String>) {
+        strip_replies(text)
+    }
+
+    #[test]
+    fn quick_replies_are_read_and_cut() {
+        let (t, r) = replies("Draft ready.\n\n<ckanban-replies>[\"ok send\", \"Make it shorter\"]</ckanban-replies>\nCKANBAN_RESULT: {}");
+        assert_eq!(t, "Draft ready.\n\n\nCKANBAN_RESULT: {}");
+        assert_eq!(r, vec!["ok send", "Make it shorter"]);
+        // A fence, spaces, repeats, empty, too long and non-string items; never more than 3.
+        let long = "x".repeat(MAX_REPLY_LEN + 1);
+        let (t, r) = replies(&format!("A <ckanban-replies>\n```json\n[\" go  ahead \", \"Go ahead\", \"\", 3, \"{long}\", \"b\", \"c\", \"d\"]\n```\n</ckanban-replies> B"));
+        assert_eq!((t.as_str(), r), ("A  B", vec!["go ahead".to_string(), "b".into(), "c".into()]));
+        // Unreadable JSON: cut, no buttons.
+        assert_eq!(replies("Hi <ckanban-replies>[ok send]</ckanban-replies>"), ("Hi ".to_string(), vec![]));
+        // Unfinished at the end (still streaming, or no closing tag): cut.
+        assert_eq!(replies("Hi\n<ckanban-replies>[\"ok"), ("Hi\n".to_string(), vec![]));
+        // Unclosed but the result line follows: only the block goes.
+        assert_eq!(replies("Hi\n<ckanban-replies>[\"ok\"]\nCKANBAN_RESULT: {}"), ("Hi\n\nCKANBAN_RESULT: {}".to_string(), vec![]));
+        // Named in prose: kept as written.
+        assert_eq!(replies("I add <ckanban-replies> blocks"), ("I add <ckanban-replies> blocks".to_string(), vec![]));
+        // No block: unchanged.
+        assert_eq!(replies("plain"), ("plain".to_string(), vec![]));
+        // Two blocks: the last one with replies wins, both cut.
+        assert_eq!(replies("<ckanban-replies>[\"a\"]</ckanban-replies>x<ckanban-replies>[\"b\"]</ckanban-replies>"), ("x".to_string(), vec!["b".to_string()]));
     }
 }

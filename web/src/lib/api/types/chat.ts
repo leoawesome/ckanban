@@ -119,6 +119,8 @@ export interface SessionEntry {
   keys?: KeysAsk;
   /** Mockups Claude sent in this reply, saved as outputs/mockups/<name>. */
   mockups?: string[];
+  /** Quick replies Claude suggested for this message (1 to 3, likely first): buttons under the latest message. */
+  replies?: string[];
   moved?: "planning";
   /** A board block whose JSON couldn't be read (left visible as text). "tickets": an old reply's proposed tickets (no Resend). */
   unreadable?: "questions" | "proposal" | "tickets";

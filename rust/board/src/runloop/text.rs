@@ -13,9 +13,11 @@ static MOVE_TO_PLANNING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"<ckanb
 static STAY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<ckanban-stay\s*/?>(?:\s*</ckanban-stay>)?").unwrap());
 static BULLET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[#>*\-\s]+").unwrap());
 
-/// `finalText.replace(/^.*CKANBAN_RESULT:.*$/gm, "").replace(MOVE_TO_PLANNING_RE, "")` (not trimmed).
+/// `finalText.replace(/^.*CKANBAN_RESULT:.*$/gm, "").replace(MOVE_TO_PLANNING_RE, "")` (not trimmed), without the
+/// quick reply buttons' block.
 pub fn result_body(text: &str) -> String {
-    let no_result = RESULT_LINE.replace_all(text, "");
+    let (text, _) = crate::sessions::text::strip_replies(text);
+    let no_result = RESULT_LINE.replace_all(&text, "");
     MOVE_TO_PLANNING.replacen(&no_result, 1, "").into_owned()
 }
 
