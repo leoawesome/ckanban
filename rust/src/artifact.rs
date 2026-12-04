@@ -59,6 +59,9 @@ pub const ERR_EXITED: &str = "Claude Code closed before publishing finished. Ope
 pub const ERR_NOT_INSTALLED: &str = "Claude Code isn't installed or can't be found. Install it from claude.com/code, then try again.";
 pub const ERR_NO_ARTIFACT_TOOL: &str = "Your Claude Code can't publish artifacts. Update Claude Code and check you are logged in with a claude.ai account, then try again.";
 
+/// How long the next prompt waits for Claude to finish the turn whose tool call already answered.
+const TURN_GRACE: Duration = Duration::from_secs(15);
+
 fn err_timeout(secs: u64, kind: Kind) -> String {
     let what = if kind == Kind::Read { "Reading the artifact" } else { "Publishing" };
     format!("{what} took too long (over {secs}s) and was stopped. Try again in a minute.")
@@ -108,7 +111,48 @@ fn job_prompts(job: &Job) -> Vec<String> {
     }
 }
 
+/// The publish prompt once the read is done. Newer Claude Code drops the Artifact tool after a read and offers
+/// mcp__claude-artifacts__publish_files instead, which wants the artifact's full id (not the short one in the url) and
+/// the version it read; both are in the read's result, so they go straight into the prompt.
+fn publish_after_read(prompt: &str, file: &str, ids: Option<(String, String)>) -> String {
+    let (slug, ver) = ids.unwrap_or_else(|| ("<the full artifact id the read named>".into(), "<the version the read named>".into()));
+    let files = json!([{ "as": "index.html", "path": file }]).to_string();
+    format!(
+        "{prompt} If the Artifact tool is no longer available, call mcp__claude-artifacts__publish_files instead (load it with ToolSearch if needed) with slug {slug}, base_version {ver}, files {files}, keeping the page's current title and sharing; it reads the file from disk itself, so you still don't read it."
+    )
+}
+
+/// The full artifact id and version a read returned (`toolUseResult.artifactRead`), if the transcript has one.
+fn read_ids(raw: &str) -> Option<(String, String)> {
+    raw.split('\n').filter(|l| l.contains("artifactRead")).find_map(|line| {
+        let ev = serde_json::from_str::<Value>(line).ok()?;
+        let r = ev.get("toolUseResult")?.get("artifactRead")?;
+        Some((r.get("slug")?.as_str()?.to_string(), r.get("ver")?.as_str()?.to_string()))
+    })
+}
+
+/// Whether Claude has answered in text after its last tool result, so its turn is over and the next message can be
+/// typed. Typing while it was still answering the read lost the next prompt on 4 Dec 2026 (three helper sessions sat
+/// idle after the read until the deadline).
+fn turn_ended(raw: &str) -> bool {
+    let mut ended = false;
+    for line in raw.split('\n') {
+        let Ok(ev) = serde_json::from_str::<Value>(line) else { continue };
+        let Some(content) = ev.get("message").and_then(|m| m.get("content")).and_then(Value::as_array) else { continue };
+        for b in content {
+            match b.get("type").and_then(Value::as_str) {
+                Some("tool_result") => ended = false,
+                Some("text") if ev.get("type").and_then(Value::as_str) == Some("assistant") => ended = true,
+                _ => {}
+            }
+        }
+    }
+    ended
+}
+
 static PUBLISHED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"Published (\S+) at (https://claude\.ai/(?:code/)?artifact/[A-Za-z0-9-]+)").unwrap());
+/// Tools newer Claude Code offers for publishing once the Artifact tool is gone (after a read).
+const MCP_PUBLISH: [&str; 2] = ["mcp__claude-artifacts__publish_files", "mcp__claude-artifacts__publish_version"];
 static NO_TOOL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"No such tool available: Artifact|Artifact exists but is not enabled").unwrap());
 static LOGIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)Select login method|Please run /login|Not logged in|Invalid API key").unwrap());
 static TOOL_ERR_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"</?tool_use_error>").unwrap());
@@ -156,8 +200,10 @@ pub fn extract_read_html(text: &str) -> Option<String> {
 }
 
 /// findOutcome: the helper session's answer to the job, or None while it is still working.
-fn find_outcome(raw: &str, kind: Kind) -> Option<Outcome> {
+/// `url` is the link the job updates, if any: an MCP publish keeps it.
+fn find_outcome(raw: &str, kind: Kind, url: Option<&str>) -> Option<Outcome> {
     let mut uses: HashMap<String, Value> = HashMap::new();
+    let mut mcp_uses: HashMap<String, Value> = HashMap::new();
     for line in raw.split('\n') {
         if line.is_empty() {
             continue;
@@ -170,14 +216,39 @@ fn find_outcome(raw: &str, kind: Kind) -> Option<Outcome> {
                 let id = b.get("id").map(|v| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string())).unwrap_or_default();
                 uses.insert(id, b.get("input").filter(|v| !v.is_null()).cloned().unwrap_or_else(|| json!({})));
             }
+            if ty == Some("tool_use") && b.get("name").and_then(Value::as_str).is_some_and(|n| MCP_PUBLISH.contains(&n)) {
+                let id = b.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+                mcp_uses.insert(id, b.get("input").cloned().unwrap_or_else(|| json!({})));
+            }
             if ty != Some("tool_result") {
                 continue;
             }
             let text = result_text(b.get("content"));
             if NO_TOOL.is_match(&text) {
+                // After a read the Artifact tool may be gone on purpose and the MCP publish tool in its place.
+                if kind == Kind::Publish && url.is_some() {
+                    continue;
+                }
                 return Some(Outcome::Failed(ERR_NO_ARTIFACT_TOOL.into()));
             }
             let id = b.get("tool_use_id").map(|v| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string())).unwrap_or_default();
+            if kind == Kind::Publish
+                && let Some(input) = mcp_uses.get(&id)
+            {
+                // An error here (a short id instead of the full one, say) is one the helper usually fixes and
+                // retries, so only a success ends the job; a helper that gives up runs into the deadline.
+                if b.get("is_error").is_some_and(truthy) || text.contains("<tool_use_error>") {
+                    continue;
+                }
+                let answer = serde_json::from_str::<Value>(text.split('\n').next().unwrap_or("")).ok();
+                let field = |k: &str| answer.as_ref().and_then(|a| a.get(k)).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
+                let link = field("url")
+                    .or_else(|| url.map(str::to_string))
+                    .or_else(|| field("slug").map(|s| format!("https://claude.ai/artifact/{s}")));
+                let Some(link) = link else { continue };
+                let file = input.get("files").and_then(|f| f.get(0)).and_then(|f| f.get("path")).and_then(Value::as_str).unwrap_or("the page");
+                return Some(Outcome::Published { text: format!("Published {file} at {link}"), url: link });
+            }
             let Some(input) = uses.get(&id) else { continue };
             let action = input.get("action").and_then(Value::as_str).unwrap_or("publish");
             let file_path = input.get("file_path").filter(|v| truthy(v));
@@ -479,6 +550,10 @@ pub fn run_job(job: &Job, o: &Options) -> Outcome {
     let env = helper_env(&base);
     let projects = ckanban_board::sessions::files::projects_dir(base.get("CLAUDE_CONFIG_DIR").map(Path::new));
     let prompts = job_prompts(job);
+    let job_url = match job {
+        Job::Publish { url, .. } => url.as_deref(),
+        Job::Read { .. } => None,
+    };
     let bin = o.bin.clone().filter(|b| !b.is_empty()).unwrap_or_else(|| "claude".into());
     let model = o.model.clone().filter(|m| !m.is_empty()).unwrap_or_else(|| "haiku".into());
     let mut session = match Session::start(&bin, &cwd, &session_id, &model, &prompts[0], &env) {
@@ -491,11 +566,15 @@ pub fn run_job(job: &Job, o: &Options) -> Outcome {
     let mut step = 0;
     // Once Claude writes its transcript it got past startup, so a login screen is no longer the question.
     let mut started = false;
-    let transcript = |step: usize, started: &mut bool| -> Option<Outcome> {
+    let transcript = |step: usize, started: &mut bool| -> Option<(Outcome, String)> {
         let file = ckanban_board::sessions::files::find_session_file(&projects, &session_id)?;
         *started = true;
-        find_outcome(&std::fs::read_to_string(file).unwrap_or_default(), steps[step])
+        let raw = std::fs::read_to_string(file).unwrap_or_default();
+        find_outcome(&raw, steps[step], job_url).map(|o| (o, raw))
     };
+    // A step's tool call has answered but Claude may still be finishing that turn: the next prompt waits for its
+    // reply (or a few seconds at most).
+    let mut answered: Option<Instant> = None;
     let deadline = Instant::now() + o.timeout;
     let mut trusted = false;
     let result = loop {
@@ -505,17 +584,27 @@ pub fn run_job(job: &Job, o: &Options) -> Outcome {
         std::thread::sleep(o.poll);
         let outcome = transcript(step, &mut started);
         match outcome {
-            Some(out) if matches!(out, Outcome::Failed(_)) || step == last => break friendly(out),
-            Some(_) => {
-                step += 1;
-                session.type_text(&prompts[step]);
-                continue;
+            Some((out, _)) if matches!(out, Outcome::Failed(_)) || step == last => break friendly(out),
+            Some((_, raw)) => {
+                let since = *answered.get_or_insert_with(Instant::now);
+                if turn_ended(&raw) || since.elapsed() >= TURN_GRACE {
+                    answered = None;
+                    step += 1;
+                    let mut prompt = prompts[step].clone();
+                    if let Job::Publish { file, url: Some(_), .. } = job
+                        && step == last
+                    {
+                        prompt = publish_after_read(&prompt, file, read_ids(&raw));
+                    }
+                    session.type_text(&prompt);
+                    continue;
+                }
             }
             None => {}
         }
         let Some(screen) = session.screen() else {
             // It may have written its answer just before it closed.
-            match transcript(step, &mut started) {
+            match transcript(step, &mut started).map(|(o, _)| o) {
                 Some(out) if matches!(out, Outcome::Failed(_)) || step == last => break friendly(out),
                 _ => break Outcome::Failed(ERR_EXITED.into()),
             }
@@ -692,17 +781,62 @@ mod tests {
             published,
         ]
         .join("\n");
-        assert_eq!(find_outcome(&raw, Kind::Publish), Some(Outcome::Published { url: URL.into(), text: format!("Published /o/p.html at {URL}") }));
-        assert_eq!(find_outcome(&raw, Kind::Read), Some(Outcome::Read { html: "<title>Page</title>\n<h1>Hi</h1>\n".into() }));
+        assert_eq!(find_outcome(&raw, Kind::Publish, None), Some(Outcome::Published { url: URL.into(), text: format!("Published /o/p.html at {URL}") }));
+        assert_eq!(find_outcome(&raw, Kind::Read, None), Some(Outcome::Read { html: "<title>Page</title>\n<h1>Hi</h1>\n".into() }));
 
-        assert_eq!(find_outcome(&use_("p", json!({ "file_path": "/o/p.html" })), Kind::Publish), None);
-        assert_eq!(find_outcome("garbage\n", Kind::Publish), None);
+        assert_eq!(find_outcome(&use_("p", json!({ "file_path": "/o/p.html" })), Kind::Publish, None), None);
+        assert_eq!(find_outcome("garbage\n", Kind::Publish, None), None);
         let refused = [use_("p", json!({ "file_path": "/o/p.html", "url": URL })), result("p", json!("You hadn't viewed the live version of this artifact, so the publish was refused."), false)].join("\n");
-        assert_eq!(find_outcome(&refused, Kind::Publish), Some(Outcome::Failed("You hadn't viewed the live version of this artifact, so the publish was refused.".into())));
+        assert_eq!(find_outcome(&refused, Kind::Publish, None), Some(Outcome::Failed("You hadn't viewed the live version of this artifact, so the publish was refused.".into())));
         let missing = [use_("p", json!({ "file_path": "/o/p.html" })), result("p", json!("<tool_use_error>Error: No such tool available: Artifact</tool_use_error>"), true)].join("\n");
-        assert_eq!(find_outcome(&missing, Kind::Publish), Some(Outcome::Failed(ERR_NO_ARTIFACT_TOOL.into())));
+        assert_eq!(find_outcome(&missing, Kind::Publish, None), Some(Outcome::Failed(ERR_NO_ARTIFACT_TOOL.into())));
         let errored = [use_("p", json!({ "file_path": "/o/p.html" })), result("p", json!("<tool_use_error>file too big</tool_use_error>"), true)].join("\n");
-        assert_eq!(find_outcome(&errored, Kind::Publish), Some(Outcome::Failed("file too big".into())));
+        assert_eq!(find_outcome(&errored, Kind::Publish, None), Some(Outcome::Failed("file too big".into())));
+    }
+
+    #[test]
+    fn mcp_publish() {
+        const UUID: &str = "3b352907-948e-4af9-bac0-6c8f4c1d74a4";
+        let mcp = |id: &str, slug: &str| json!({ "type": "assistant", "message": { "role": "assistant", "content": [{ "type": "tool_use", "id": id, "name": "mcp__claude-artifacts__publish_files", "input": { "slug": slug, "base_version": "v1", "files": [{ "as": "index.html", "path": "/o/p.html" }] } }] } }).to_string();
+        let answer = |url: &str| json!([{ "type": "text", "text": json!({ "appliedOver": "v1", "history": ["v2", "v1"], "seq": 5, "slug": UUID, "url": url }).to_string() }, { "type": "text", "text": "Once this session's watch connects..." }]);
+        let short_id = "The files could not be attached: invalid slug: this tool does not take a short id alone. The short id you sent and this UUID are two spellings of the same id, so send this as the slug instead: 3b352907-948e-4af9-bac0-6c8f4c1d74a4";
+        let mut lines = vec![
+            use_("r", json!({ "action": "read", "url": URL })),
+            result("r", json!(READ), false),
+            use_("a", json!({ "file_path": "/o/p.html", "url": URL })),
+            result("a", json!("<tool_use_error>Error: No such tool available: Artifact</tool_use_error>"), true),
+            mcp("m1", "NJd6w5oY733D1GdTJsrhHB"),
+            result("m1", json!(short_id), true),
+        ];
+        // The short-id error and the missing Artifact tool don't end an update: the helper is still working.
+        assert_eq!(find_outcome(&lines.join("\n"), Kind::Publish, Some(URL)), None);
+        lines.push(mcp("m2", UUID));
+        lines.push(result("m2", answer(""), false));
+        let want = Outcome::Published { url: URL.into(), text: format!("Published /o/p.html at {URL}") };
+        assert_eq!(find_outcome(&lines.join("\n"), Kind::Publish, Some(URL)), Some(want.clone()));
+        // A new page (no link given): the link the answer names, or one made from the slug. A missing Artifact tool
+        // still fails a new page, so those lines go.
+        lines.drain(2..4);
+        lines.pop();
+        lines.push(result("m2", answer(URL), false));
+        assert_eq!(find_outcome(&lines.join("\n"), Kind::Publish, None), Some(want));
+        lines.pop();
+        lines.push(result("m2", answer(""), false));
+        assert!(matches!(find_outcome(&lines.join("\n"), Kind::Publish, None), Some(Outcome::Published { url, .. }) if url == format!("https://claude.ai/artifact/{UUID}")));
+        // A read job ignores publishes.
+        assert!(matches!(find_outcome(&lines.join("\n"), Kind::Read, None), Some(Outcome::Read { .. })));
+    }
+
+    #[test]
+    fn after_read() {
+        let read = json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "r", "content": READ }] }, "toolUseResult": { "artifactRead": { "slug": "3b35-uuid", "ver": "v9" } } }).to_string();
+        assert_eq!(read_ids(&read), Some(("3b35-uuid".into(), "v9".into())));
+        assert_eq!(read_ids("nothing"), None);
+        let done = json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": "DONE" }] } }).to_string();
+        assert!(!turn_ended(&[use_("r", json!({ "action": "read" })), read.clone()].join("\n")));
+        assert!(turn_ended(&[use_("r", json!({ "action": "read" })), read, done].join("\n")));
+        let p = publish_after_read("Now publish.", "/o/p.html", Some(("3b35-uuid".into(), "v9".into())));
+        assert!(p.contains("slug 3b35-uuid") && p.contains("base_version v9") && p.contains(r#""path":"/o/p.html""#) && !p.contains('\n'));
     }
 
     #[test]
@@ -739,11 +873,20 @@ pub() {
 }
 case "$FAKE_MODE" in
   publish) pub ;;
-  republish)
+  republish|mcp)
     echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"r","name":"Artifact","input":{"action":"read","url":"u"}}]}}' >> "$f"
-    printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"r","content":"<cowritten-artifact-html>\nx\n</cowritten-artifact-html>"}]}}' >> "$f"
+    printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"r","content":"<cowritten-artifact-html>\nx\n</cowritten-artifact-html>"}]},"toolUseResult":{"artifactRead":{"slug":"full-uuid","ver":"v1"}}}' >> "$f"
+    sleep 0.3
+    echo '{"type":"assistant","message":{"content":[{"type":"text","text":"DONE"}]}}' >> "$f"
     while read line; do case "$line" in *"Now publish"*) break ;; esac; done
-    pub ;;
+    case "$line" in *"slug full-uuid, base_version v1"*) ;; *) exit 3 ;; esac
+    if [ "$FAKE_MODE" = republish ]; then pub; else
+      echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"m1","name":"mcp__claude-artifacts__publish_files","input":{"slug":"short","files":[{"as":"index.html","path":"/o/p.html"}]}}]}}' >> "$f"
+      echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"m1","is_error":true,"content":"invalid slug: this tool does not take a short id alone"}]}}' >> "$f"
+      sleep 0.3
+      echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"m2","name":"mcp__claude-artifacts__publish_files","input":{"slug":"full-uuid","files":[{"as":"index.html","path":"/o/p.html"}]}}]}}' >> "$f"
+      echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"m2","content":[{"type":"text","text":"{\"seq\":5,\"slug\":\"full-uuid\"}"}]}]}}' >> "$f"
+    fi ;;
   login) echo "Not logged in · Please run /login" ;;
   echo) echo "❯ $prev"; sleep 0.3; pub ;;
   exit) exit 0 ;;
@@ -806,6 +949,10 @@ sleep 60
         let (_d, o, _) = fixture("republish");
         let r = run_job(&Job::Publish { file: "/o/p.html".into(), url: Some(URL.into()), title: None }, &o);
         assert!(matches!(r, Outcome::Published { ref url, .. } if url == "https://claude.ai/artifact/abc"), "{r:?}");
+
+        let (_d, o, _) = fixture("mcp");
+        let r = run_job(&Job::Publish { file: "/o/p.html".into(), url: Some(URL.into()), title: None }, &o);
+        assert_eq!(r, Outcome::Published { url: URL.into(), text: format!("Published /o/p.html at {URL}") });
 
         let (_d, mut o, pid) = fixture("hang");
         o.timeout = Duration::from_secs(3);
