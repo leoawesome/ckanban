@@ -280,6 +280,21 @@ impl WaitStore {
 
     /// Opens a record (or returns the open one with that key). told: already told another way.
     pub fn add(&mut self, w: &NewWait, seeded: bool, told: Option<&str>) -> Rec {
+        self.add_seen(w, seeded, told, None)
+    }
+
+    /// When the user last opened this ticket, as the waits know it: the latest `openedAt` of any of its records,
+    /// open or closed (a closed one renamed to `key#since` still counts). Only this ticket's records count; the
+    /// list is the in-memory one, which `prune` keeps to open records and a week of closed ones.
+    pub fn last_opened(&self, board: &str, ticket: &str) -> Option<f64> {
+        self.all().filter(|r| rs(r, "board") == board && rs(r, "ticketId") == ticket).map(|r| rms(r, "openedAt")).filter(|t| t.is_finite()).reduce(f64::max)
+    }
+
+    /// `add`, also knowing when the user last opened the ticket (its `seenAt`). A new wait whose `since` is at or
+    /// before the user's last open of the ticket starts opened: the user already saw what it is about, so it gets
+    /// `openedAt`, counts as told ("opened") and has no fallback or digest, and a passed-on message closes, as
+    /// `opened` leaves them. A wait from after the last open alerts as usual.
+    pub fn add_seen(&mut self, w: &NewWait, seeded: bool, told: Option<&str>, seen_at: Option<f64>) -> Rec {
         let key = record_key(&w.board, &w.ticket_id, &w.identity);
         if let Some(have) = self.records.get_mut(&key).and_then(Value::as_object_mut)
             && is_open(have)
@@ -301,6 +316,8 @@ impl WaitStore {
             self.records.insert(k, Value::Object(have));
         }
         let now = (self.now)();
+        let last_open = self.last_opened(&w.board, &w.ticket_id).into_iter().chain(seen_at.filter(|t| t.is_finite())).reduce(f64::max);
+        let seen = last_open.filter(|o| parse_date(&w.since).is_some_and(|since| *o >= since));
         let mut r = Map::new();
         r.insert("key".into(), key.clone().into());
         r.insert("board".into(), w.board.clone().into());
@@ -324,9 +341,21 @@ impl WaitStore {
         r.insert("digestAt".into(), if quiet { Value::Null } else { iso(now + DIGEST_MS).into() });
         r.insert("reminders".into(), json!([]));
         r.insert("closedAt".into(), Value::Null);
-        self.records.insert(key, Value::Object(r.clone()));
+        if let Some(o) = seen {
+            r.insert("openedAt".into(), iso(o).into());
+            if told.is_none() {
+                r.insert("toldAt".into(), iso(now).into());
+                r.insert("toldVia".into(), "opened".into());
+            }
+            r.insert("fallbackAt".into(), Value::Null);
+            r.insert("digestAt".into(), Value::Null);
+        }
+        self.records.insert(key.clone(), Value::Object(r.clone()));
         self.prune();
         self.save();
+        if seen.is_some() && w.kind == "message" {
+            return self.close(&[key], "opened").pop().unwrap_or(r);
+        }
         r
     }
 
@@ -538,6 +567,57 @@ mod tests {
         assert_eq!(opened_after(&r, "2026-11-29T03:46:00.000Z"), Some("2026-11-29T03:52:00.000Z"));
         // Nothing left to expire, so the runner sends no "I've stopped reminding you" for it.
         assert!(!w.stop_reminders(&key, "expired"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn store(name: &str, at: &str) -> (WaitStore, Arc<std::sync::atomic::AtomicU64>, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("waits-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let t = Arc::new(std::sync::atomic::AtomicU64::new(parse_date(at).unwrap() as u64));
+        let c = t.clone();
+        (WaitStore::new(&dir, Arc::new(move || c.load(std::sync::atomic::Ordering::SeqCst) as f64)), t, dir)
+    }
+
+    fn wait(kind: &str, since: &str) -> NewWait {
+        NewWait { board: "p".into(), ticket_id: "t".into(), kind: kind.into(), identity: kind.into(), question: "q".into(), label: String::new(), since: since.into(), urgent: true, why: None }
+    }
+
+    #[test]
+    fn a_new_wait_from_before_the_last_open_starts_opened_even_after_its_old_record_is_renamed() {
+        let (mut w, t, dir) = store("renamed", "2026-12-04T06:51:42.000Z");
+        w.add(&wait("review", "2026-12-04T06:51:42.000Z"), false, None);
+        t.fetch_add(36 * 60_000, std::sync::atomic::Ordering::SeqCst);
+        w.opened("p", "t");
+        w.close(&["p/t|review".into()], "cleared");
+        // Same key again: the old record moves to `key#since` and its openedAt still counts.
+        let r = w.add(&wait("review", "2026-12-04T06:51:42.000Z"), false, None);
+        assert!(w.get("p/t|review#2026-12-04T06:51:42.000Z").is_some());
+        assert_eq!(rs(&r, "openedAt"), "2026-12-04T07:27:42.000Z");
+        assert_eq!(rs(&r, "toldVia"), "opened");
+        assert!(ro(&r, "fallbackAt").is_none() && ro(&r, "digestAt").is_none() && is_open(&r));
+        assert_eq!(w.last_opened("p", "t"), parse_date("2026-12-04T07:27:42.000Z"));
+        assert_eq!(w.last_opened("p", "other"), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_tickets_seen_at_counts_and_a_passed_on_message_closes() {
+        let (mut w, _t, dir) = store("seen", "2026-12-04T08:00:00.000Z");
+        let seen = parse_date("2026-12-04T07:30:00.000Z");
+        let r = w.add_seen(&wait("message", "2026-12-04T07:00:00.000Z"), false, None, seen);
+        assert_eq!(rs(&r, "closedWhy"), "opened");
+        assert_eq!(rs(&r, "openedAt"), "2026-12-04T07:30:00.000Z");
+        // Told another way already: that stays as it was.
+        let r = w.add_seen(&wait("review", "2026-12-04T07:30:00.000Z"), false, Some("restart"), seen);
+        assert_eq!(rs(&r, "toldVia"), "restart");
+        assert_eq!(rs(&r, "openedAt"), "2026-12-04T07:30:00.000Z");
+        // From after the open: alerts as before.
+        let r = w.add_seen(&wait("questions", "2026-12-04T07:31:00.000Z"), false, None, seen);
+        assert!(ro(&r, "openedAt").is_none() && ro(&r, "toldAt").is_none() && ro(&r, "fallbackAt").is_some() && ro(&r, "digestAt").is_some());
+        // No since: as before.
+        let r = w.add_seen(&wait("limit", ""), false, None, seen);
+        assert!(ro(&r, "openedAt").is_none() && ro(&r, "fallbackAt").is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -257,3 +257,54 @@ async fn a_later_summary_leaves_the_opened_wait_out_of_still_waiting() {
     assert!(text.contains("p/t3|review"), "the second summary went out: {text}");
     assert!(!text.contains(KEY), "it doesn't list the opened t2 as still waiting: {text}");
 }
+
+/// The real case (4 Dec 2026): a "Claude replied" wait from 14:51, the user opens the ticket at 15:27, the reply
+/// wait closes, and a "Ready for review" wait arrives with the same older `since`. It starts opened and never alerts.
+async fn replay_reply_then_review(rig: &Rig, review_since: &str) {
+    let since = "2026-11-29T03:00:00.000Z";
+    let reply = NewWait { board: "p".into(), ticket_id: "t2".into(), kind: "reply".into(), identity: "reply".into(), question: "Claude replied".into(), label: "Read the reply".into(), since: since.into(), urgent: false, why: None };
+    rig.h.core.route(reply).await;
+    rig.advance(30 * MIN);
+    rig.h.core.opened("p", "t2");
+    rig.advance(MIN / 10);
+    rig.h.core.settled("p", "t2", None, &[]);
+    let review = NewWait { board: "p".into(), ticket_id: "t2".into(), kind: "review".into(), identity: "review".into(), question: "Check the quote".into(), label: "Review".into(), since: review_since.into(), urgent: true, why: Some("[URGENT] in the title".into()) };
+    rig.h.core.route(review).await;
+}
+
+#[tokio::test]
+async fn a_review_wait_queued_after_the_open_with_an_older_since_never_alerts() {
+    let rig = Rig::new("replay");
+    replay_reply_then_review(&rig, "2026-11-29T03:00:00.000Z").await;
+    let rec = rig.h.core.lock().waits.get(KEY).cloned().unwrap();
+    let opened = rig.h.core.lock().waits.get("p/t2|reply").and_then(|r| r.get("openedAt").cloned()).unwrap();
+    assert_eq!(rec.get("openedAt"), Some(&opened), "{rec:?}");
+    assert_eq!(rec.get("toldVia"), Some(&json!("opened")));
+    assert_eq!(rec.get("fallbackAt"), Some(&Value::Null));
+    assert_eq!(rec.get("digestAt"), Some(&Value::Null));
+    assert_eq!(rec.get("closedAt"), Some(&Value::Null), "the review itself is still to do");
+    // Even a wake that wants to alert it can't: the checks refuse an opened wait.
+    rig.reply(json!({ "sends": [{ "level": "urgent", "oneLine": "Kitchen quote needs your review", "why": "client waits", "itemKeys": [KEY], "escalation": [{ "channel": "push", "afterMin": 0 }, { "channel": "telegram", "afterMin": 10 }] }], "nextWakeIn": 30, "notes": "", "log": "urgent" }));
+    for _ in 0..8 {
+        rig.h.runner.tick().await;
+        rig.advance(15 * MIN);
+    }
+    let texts = rig.texts();
+    assert!(rig.messages().iter().all(|m| m.get("level").and_then(Value::as_str) != Some("urgent")), "{texts:?}");
+    assert!(!texts.iter().any(|t| t.starts_with("Reminder")), "{texts:?}");
+    let rec = rig.h.core.lock().waits.get(KEY).cloned().unwrap();
+    assert!(rec.get("reminders").and_then(Value::as_array).is_some_and(|a| a.is_empty()), "{rec:?}");
+}
+
+#[tokio::test]
+async fn a_review_wait_from_after_the_last_open_still_alerts() {
+    let rig = Rig::new("after-open");
+    // The open was at 04:06:00; this review is from 3 seconds later.
+    replay_reply_then_review(&rig, "2026-11-29T04:06:03.000Z").await;
+    let rec = rig.h.core.lock().waits.get(KEY).cloned().unwrap();
+    assert!(rec.get("openedAt").is_none_or(|v| v.is_null()), "{rec:?}");
+    assert_eq!(rec.get("toldAt"), Some(&Value::Null));
+    rig.reply(json!({ "sends": [{ "level": "urgent", "oneLine": "Kitchen quote needs your review", "why": "client waits", "itemKeys": [KEY], "escalation": [{ "channel": "push", "afterMin": 0 }, { "channel": "telegram", "afterMin": 10 }] }], "nextWakeIn": 30, "notes": "", "log": "urgent" }));
+    rig.h.runner.tick().await;
+    assert!(rig.messages().iter().any(|m| m.get("level").and_then(Value::as_str) == Some("urgent")), "{:?}", rig.texts());
+}
