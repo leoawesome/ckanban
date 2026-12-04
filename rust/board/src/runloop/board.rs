@@ -18,7 +18,7 @@ use parking_lot::{Mutex, ReentrantMutex};
 use serde_json::{Map, Value, json};
 use tokio::sync::watch;
 
-use super::rules::{self, THINKING_LINE};
+use super::rules::{self, ONE_SESSION_MOVED, ONE_SESSION_STOPPED, THINKING_LINE};
 use super::types::{Chat, ChatOptions};
 use crate::api::{DeviceInfo, HuddleInfo, Satellite, SessionInfo};
 use crate::browsers::Browsers;
@@ -769,6 +769,7 @@ impl RunLoop {
             return;
         }
         self.apply_self_move(&run).await;
+        self.apply_one_session(&run).await;
         let me = self.clone();
         let r = run.clone();
         let _ = tokio::task::spawn_blocking(move || {
@@ -858,6 +859,63 @@ impl RunLoop {
             }
         })
         .await;
+    }
+
+    /// The one-session switch a main ticket's run asked for (`oneSessionAsked` on the ticket), now that the run is over:
+    /// the ticket becomes plain and a work run continues the same session (through Ready, so it waits for a slot like
+    /// any work run). Kept for recovery when the daemon is shutting down, and for the end of a newer run of the ticket.
+    async fn apply_one_session(self: &Arc<Self>, run: &Arc<ActiveRun>) {
+        let (stopped, target) = {
+            let st = run.st.lock();
+            (st.stop_requested, st.target_status.clone())
+        };
+        if self.shutting_down() || self.is_running(&run.slug, &run.id) {
+            return;
+        }
+        let me = self.clone();
+        let r = run.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            let Some(t) = me.get(&r.slug, &r.id) else { return };
+            if !t.is("oneSessionAsked") {
+                return;
+            }
+            let dropped = if target.is_some() {
+                Some(ONE_SESSION_MOVED)
+            } else if stopped {
+                Some(ONE_SESSION_STOPPED)
+            } else {
+                None
+            };
+            if let Some(why) = dropped {
+                me.patch_quiet(&r.slug, &r.id, obj(json!({ "oneSessionAsked": null })));
+                me.note(&r.slug, &r.id, why);
+                return;
+            }
+            if me.switch_to_one_session(&r.slug, &t) {
+                let patch = obj(json!({ "status": "ready" }));
+                if let Err((_, e)) = me.tickets.update(&r.slug, &r.id, &patch, false) {
+                    me.note(&r.slug, &r.id, &format!("Couldn't start the work as one session: {e}"));
+                }
+            }
+        })
+        .await;
+    }
+
+    /// Blocking. Switches a ticket that asked for one session (`oneSessionAsked`); true when it switched and its work
+    /// should start. Moved to Done meanwhile: the request just goes. Refused: the request goes with a note saying why.
+    pub(super) fn switch_to_one_session(&self, slug: &str, t: &Tk) -> bool {
+        if t.status == "done" {
+            self.patch_quiet(slug, &t.id, obj(json!({ "oneSessionAsked": null })));
+            return false;
+        }
+        match self.families.make_one_session(slug, &t.id) {
+            Ok(_) => true,
+            Err(e) => {
+                self.patch_quiet(slug, &t.id, obj(json!({ "oneSessionAsked": null })));
+                self.note(slug, &t.id, &format!("Couldn't run it as one session: {e}"));
+                false
+            }
+        }
     }
 
     /// `begin`: the card shows the run starting.
@@ -1106,6 +1164,86 @@ mod self_move_tests {
         run.st.lock().stop_requested = true;
         b.runs.apply_self_move(&run).await;
         assert_eq!(status(&b, &id), "review");
+    }
+
+    fn notes(b: &Board, id: &str) -> Vec<String> {
+        b.core.tickets.comments("b", id).iter().filter_map(|c| c.get("text").and_then(Value::as_str).map(str::to_string)).collect()
+    }
+
+    /// A main ticket whose run asked for one session (saved on the ticket, as `request_one_session` does).
+    fn asked(b: &Board) -> (String, Arc<ActiveRun>) {
+        let (id, run) = ended(b, json!({ "main": true, "status": "review", "outcome": "done", "sessionId": "s-1", "oneSessionAsked": true }), false);
+        run.st.lock().self_move = None;
+        (id, run)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_one_session_request_saved_on_the_ticket_switches_it_when_the_run_ends() {
+        let b = board();
+        let (id, run) = asked(&b);
+        // Nothing in memory: the run's state carries no request, the ticket does.
+        b.runs.apply_one_session(&run).await;
+        let t = b.core.tickets.get("b", &id).unwrap();
+        assert!(!t.main && !t.is("oneSessionAsked") && t.is("oneSessionStart"));
+        assert_eq!((t.status.as_str(), t.s("sessionId")), ("ready", Some("s-1")));
+        assert!(notes(&b, &id).iter().any(|n| n == crate::families::board::ONE_SESSION_NOTE));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stopped_or_moved_run_drops_the_request_with_a_note() {
+        for (stop, target, note) in [(true, None, ONE_SESSION_STOPPED), (true, Some("backlog"), ONE_SESSION_MOVED)] {
+            let b = board();
+            let (id, run) = asked(&b);
+            {
+                let mut st = run.st.lock();
+                st.stop_requested = stop;
+                st.target_status = target.map(str::to_string);
+            }
+            b.runs.apply_one_session(&run).await;
+            let t = b.core.tickets.get("b", &id).unwrap();
+            assert!(t.main && !t.is("oneSessionAsked") && !t.is("oneSessionStart"), "{note}");
+            assert_eq!(t.status, "review");
+            assert!(notes(&b, &id).iter().any(|n| n == note), "{:?}", notes(&b, &id));
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_refused_switch_clears_the_request_and_says_why() {
+        let b = board();
+        let (id, run) = asked(&b);
+        let mut m = Map::new();
+        m.insert("title".into(), "Task".into());
+        m.insert("body".into(), "".into());
+        let task = b.core.tickets.create("b", m).unwrap().id.clone();
+        b.core.tickets.patch("b", &task, obj(json!({ "tool": true, "kind": "build", "parentId": id, "status": "ready" }))).unwrap();
+        b.runs.apply_one_session(&run).await;
+        let t = b.core.tickets.get("b", &id).unwrap();
+        assert!(t.main && !t.is("oneSessionAsked"));
+        assert_eq!(t.status, "review");
+        assert!(notes(&b, &id).iter().any(|n| n.starts_with("Couldn't run it as one session:") && n.contains("already has tickets in its family")));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_shutdown_keeps_the_request_and_recovery_applies_it_after_the_restart() {
+        let b = board();
+        let (id, run) = asked(&b);
+        // The daemon went down while the run was going: the card was left In Progress and the request kept.
+        b.core.tickets.patch("b", &id, obj(json!({ "status": "in_progress", "outcome": null, "runStartedAt": "2026-12-04T00:00:00.000Z" }))).unwrap();
+        b.runs.state.lock().shutting_down = true;
+        b.runs.apply_one_session(&run).await;
+        assert!(b.core.tickets.get("b", &id).unwrap().is("oneSessionAsked"));
+        // The next daemon (no project folder here, so nothing is dispatched and the card stays where recovery put it).
+        b.runs.state.lock().shutting_down = false;
+        let project = b.runs.board_path("b").unwrap();
+        std::fs::remove_dir_all(&project).unwrap();
+        let runs = b.runs.clone();
+        tokio::task::spawn_blocking(move || runs.recover()).await.unwrap();
+        let t = b.core.tickets.get("b", &id).unwrap();
+        assert!(!t.main && !t.is("oneSessionAsked") && t.is("oneSessionStart") && !t.is("plan") && !t.is("runStartedAt"));
+        assert_eq!((t.status.as_str(), t.s("sessionId")), ("ready", Some("s-1")));
+        let n = notes(&b, &id);
+        assert!(n.iter().any(|n| n == rules::ONE_SESSION_RECOVERED) && n.iter().any(|n| n == crate::families::board::ONE_SESSION_NOTE), "{n:?}");
+        assert!(!n.iter().any(|n| n.starts_with("Interrupted by daemon restart")), "{n:?}");
     }
 }
 

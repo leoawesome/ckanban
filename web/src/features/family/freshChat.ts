@@ -6,7 +6,7 @@
 
 /** The parts of a ticket and a proposal this needs (structural, so the test doesn't load the API client). */
 interface WithCache { session?: { cache?: { tokens: number; coldTokens?: number } | null } | null }
-interface ProposalFields { title?: string; description?: string; important?: boolean }
+interface ProposalFields { title?: string; description?: string; important?: boolean; oneSession?: boolean }
 
 export const PLANNING_FRESH_TOKENS = 50_000;
 
@@ -38,6 +38,7 @@ export function freshNote(d: { tokens: number | null; on?: boolean }): string {
 /**
  * The one update "Apply" sends: the proposal's fields, and with "Apply & start work" the move to Ready plus the box's
  * choice (fresh: true starts the work in a fresh chat, false keeps the planning chat). "Apply only" sends no choice.
+ * A small job (the proposal's oneSession) starts as one session: the main ticket does the work itself, without tasks.
  */
 export function proposalPatch(p: ProposalFields, start?: { fresh: boolean }) {
   return {
@@ -45,5 +46,6 @@ export function proposalPatch(p: ProposalFields, start?: { fresh: boolean }) {
     ...(p.description ? { body: p.description } : {}),
     ...(p.important ? { important: true } : {}),
     ...(start ? { status: "ready" as const, freshChat: start.fresh } : {}),
+    ...(start && p.oneSession ? { oneSession: true as const } : {}),
   };
 }

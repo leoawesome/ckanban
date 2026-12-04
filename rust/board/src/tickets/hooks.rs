@@ -98,6 +98,15 @@ pub trait BoardHooks: Send + Sync {
     fn request_self_move(&self, _slug: &str, _id: &str, _status: &str) -> SelfMove {
         SelfMove::Refused
     }
+    /// A main ticket's own run asks to run as one session: stored for when the run ends (`request_one_session`).
+    fn request_one_session(&self, _slug: &str, _id: &str) -> Result<(), String> {
+        Err(format!("running as one session is {NOT_YET}"))
+    }
+    /// The user starts a Planning proposal's work as one session: the main ticket becomes plain now, before it goes to
+    /// Ready (`Families::make_one_session`).
+    fn one_session(&self, _slug: &str, _id: &str) -> Result<(), String> {
+        Err(format!("running as one session is {NOT_YET}"))
+    }
     /// Stops the ticket's run with `target` as the status it ends in, and waits for it (R7a).
     fn stop_run(&self, _slug: &str, _id: &str, _target: Option<&str>) -> BoxFuture<'_, ()> {
         Box::pin(async {})

@@ -198,6 +198,25 @@ impl RunHooks {
         kind
     }
 
+    /// `requestOneSession`: a main ticket's own run asks to do the job itself as one session. Saved on the ticket
+    /// (`oneSessionAsked`) for when the run ends (`apply_one_session`), or for recovery when the daemon restarts first:
+    /// the run's edit tools were fixed when it started. Refused for a ticket with tasks.
+    pub fn request_one_session(&self, slug: &str, id: &str) -> Result<(), String> {
+        let Some(r) = self.runs.run_of(slug, id) else { return Err("only this ticket's own run can ask to run as one session".into()) };
+        // Planning starts no work: there the proposal card carries it and the user's start switches the ticket.
+        if r.st.lock().chat.as_ref().is_some_and(|c| c.refine()) {
+            return Err("in Planning, propose it with propose_ticket and oneSession: true; the user's start of the work switches it".into());
+        }
+        if let Some(why) = self.runs.families.one_session_refused(slug, id) {
+            return Err(why);
+        }
+        drop(r);
+        match self.runs.patch_quiet(slug, id, serde_json::Map::from_iter([("oneSessionAsked".to_string(), serde_json::Value::Bool(true))])) {
+            Some(_) => Ok(()),
+            None => Err("couldn't save the request on the ticket".into()),
+        }
+    }
+
     /// The user moved a running ticket: its run stops and ends in `target`; waits for its end.
     pub fn stop_run(&self, slug: &str, id: &str, target: Option<&str>) -> BoxFuture<'static, ()> {
         let r = self.runs.run_of(slug, id);

@@ -252,10 +252,16 @@ async fn update_ticket(a: &Value, cx: &Ctx) -> R<String> {
     if let Some(b) = js::bool_of(a, "showOnBoard") {
         patch.insert("showOnBoard".into(), json!(b));
     }
+    if js::is_true(a, "oneSession") {
+        patch.insert("oneSession".into(), json!(true));
+    }
     if patch.is_empty() {
         return err("nothing to change: pass title, body, status, mode, dependsOn, needs, tags, important, release or showOnBoard");
     }
     let tk = cx.client.update_ticket(&slug, req_str(a, "id")?, &Value::Object(patch), cx.run_env()).await?;
+    if sh(&tk, "oneSession") == "requested" {
+        return Ok(format!("{}: when this run ends, the board turns it into a plain ticket and continues this session with the work (the project's files editable). Finish this reply now; don't start the change in this run.", sh(&tk, "id")));
+    }
     Ok(format!("Updated {}: {}", sh(&tk, "id"), ticket_line(&tk)))
 }
 

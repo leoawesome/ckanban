@@ -374,4 +374,6 @@ export interface Proposal {
   description: string;
   important?: true;
   partOf?: string | null;
+  /** A small job: starting the work makes this main ticket do it itself as one session. */
+  oneSession?: true;
 }

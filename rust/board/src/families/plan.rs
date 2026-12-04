@@ -20,6 +20,8 @@ pub const RESULTS_KEEP: usize = 60;
 pub const NO_PROGRESS_WAKES: f64 = 3.0;
 /// The tool ticket's report, in its outputs folder.
 pub const REPORT_FILE: &str = "report.md";
+/// The main ticket's research notes in its outputs folder, handed to its tasks by path.
+pub const NOTES_FILE: &str = "notes.md";
 
 /// A value as a JS template literal shows it (`${v}`): undefined, null, numbers as JS writes them.
 pub fn tpl(v: Option<&Value>) -> String {

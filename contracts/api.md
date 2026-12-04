@@ -744,7 +744,8 @@ else is 400: planned tickets are retired. From a run, an unsuitable
 **PATCH body.** Any of: `status`, `title`, `body`, `expectedBody`, `mode`, `order`, `notice: null`, `dependsOn`,
 `needs`, `tags`, `suggestedTags`, `parentId: null` (only clearing), `partOf` (id or null), `parentSuggestion: null`,
 `showOnBoard`, `important`, `pinned`, `runCapUsd` (user only), `model`, `effort`, `ultracode` (user only), `chrome`,
-`browsers` (user only), `confirmParallel`, `freshChat` (true or false, else 400). Notes:
+`browsers` (user only), `confirmParallel`, `freshChat` (true or false, else 400), `oneSession` (only `true`, else 400).
+Notes:
 - A move from `planning` or `backlog` to `ready` (any path: this PATCH, a drag, `move_ticket`, the CLI, a chat's own
   move) starts the work in a fresh chat when the planning chat is over 50k tokens (`coldTokens`, else `tokens`, of the
   session summary's `cache`), and keeps it when shorter or unknown. `freshChat` (sent by "Apply & start work") overrides
@@ -757,6 +758,25 @@ else is 400: planned tickets are retired. From a run, an unsuitable
   isn't a chat reply (a Ready or scheduled run; not a tool or main ticket) may send `{status: "done"}`: the answer
   adds `selfMoveOnDone: true`, and the card moves only if the run ends in Review with outcome `done` and no huddle
   open (blocked, questions, failed, stopped or limit runs stay where the run's end put them). Other own changes: 403.
+- `oneSession: true` (a small job runs as one session; only a main ticket with no tickets in its family that isn't
+  part of another feature). From the user it goes with `status: "ready"` (else 400; a proposal card's start sends
+  it): when that move starts the work from Planning or Backlog, before the status is written the ticket gets
+  `main: false`, `plan`, `statusAt`, `startSha` and `oneSessionAsked` cleared, the board's `mainModel` and `effort`
+  written when it has no `model`/`effort` of its own, `oneSessionStart: true`, and the chat note "Small job: this
+  ticket now runs as one session and does the work itself, without tasks."; refused (it has tasks, isn't a main
+  ticket, is a sub-feature), a "Couldn't run it as one session: …" note is written and the move goes on. A move that
+  doesn't start the work from Planning or Backlog switches nothing and writes "Couldn't run it as one session: it
+  switches only when its work starts from Planning or Backlog.". From the ticket's own run it must be alone in the
+  body: 200 `TicketView` plus `oneSession: "requested"` (409 with the reason when the ticket has tasks, isn't a main
+  ticket, is a sub-feature or the run is a Planning chat). The request is saved on the ticket as
+  `oneSessionAsked: true`; when the run ends the same switch happens and the ticket moves to `ready`, so a work run
+  continues the same session and copy. A run that was stopped or whose card was moved drops it with a chat note
+  ("Didn't switch to one session: …"); a refused switch drops it with the refusal note; a daemon that stops first
+  keeps it, and the next start switches the ticket in recovery (note "The board restarted before the switch…") and
+  moves it to `ready`. Any other run or a huddle: 403. The first run with `oneSessionStart` gets the one-session line:
+  a work run after the plain first-run prompt (even in an existing session), an act chat reply with the plain rules
+  for where it works and how it lands; the mark is cleared when that run starts (set again if the session never
+  started).
 - A run moving another ticket to `done` gets 409 while it runs or has unsaved changes.
 - Moving to `ready`/`in_progress` while a user huddle is live: 409 with `confirm: "huddle-open"` (UI source only).
 

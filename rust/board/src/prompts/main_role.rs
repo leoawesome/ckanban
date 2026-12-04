@@ -24,6 +24,14 @@ fn milestone_rule(r: &MainRole) -> &'static str {
 
 pub const MAIN_GO_AHEAD: &str = "Discussion is not a go-ahead. When the user asks a question, gives an opinion or asks \"what do you think\", \"should we\" or \"why not\", answer it, give your recommendation and ask whether to go ahead (ask_questions or a direct question); don't create build, fix, test, round or other tool tickets that change files or start real work yet. Start them only when the user, in a message they typed, clearly says to go ahead (\"do it\", \"go ahead\", \"start it\", or a start option in a form), or when the message itself tells you to make a change (\"fix X\", \"add Y\"). You may start explore or review steps right away when the user asks you to look into or check something, and keep running the steps of a plan the user already approved (as when a step's result wakes you).";
 
+pub const MAIN_NOTES_RULE: &str = "Keep one short notes file, `notes.md` in your outputs folder (next to `status.md`), in Planning and in every later run: what you found that a tool ticket would otherwise look up again (files and lines, values, commands that worked, decisions, dead ends). Update that file instead of writing new ones, and keep it short. The board gives its path to every tool ticket in its first prompt, so don't paste the notes into descriptions; when a report says a note was wrong, fix the note.";
+
+/// A main ticket with no tasks yet (its rules and chat note): a small job runs as one session.
+pub const MAIN_ONE_SESSION_RULE: &str = "Small job: this ticket has no tasks yet. If the job is small (one change that one session can research, make and check, with no parts that could run side by side, no live step with the user and no separate review), or the user asks to do it in one session, don't create tool tickets: say in plain words that you'll do it yourself in one session, call `update_ticket` on this ticket with only oneSession: true, and end this reply without changing files. When this run ends, the board turns this ticket into a plain one and continues this session with the work, the project's files editable. If the user asks to split it into tasks, plan tool tickets as usual. Judge what the user means, not exact words. Once the ticket has tasks it can't switch (the board refuses).";
+
+/// A main ticket with tasks, in its chat: it never switches to one session.
+pub const MAIN_HAS_TASKS_RULE: &str = "This ticket already has tasks, so it can't switch to running as one session: if the user asks for that, say so in your reply and keep working through tool tickets.";
+
 pub const MAIN_PAUSED: &str = "- Your tasks are paused because the user pressed Stop: tool tickets you create now won't start until the user moves this ticket to ready or writes in this chat. Never say a task is queued or started while they are paused; tell the user it waits for them. If the user asks you to go on, call `plan_control` with action \"resume\".";
 
 /// The fixed rules of every main ticket run (`mainTicketRules`).
@@ -35,7 +43,10 @@ pub fn main_ticket_rules(r: &MainRole) -> String {
     cat!(
         "# This ticket is a main ticket\nThe user talks to you here: you decide, and you keep the feature's status. Tool tickets in this ticket's family do the work (exploring, building, testing, reviewing). Tool tickets have no card on the board unless the user turns on \"Show on board\" for one (its questions still come here): the user sees only this ticket (its card names the current task and any task that needs them; its Tasks tab lists them all), so tell the user here what they need to know. Tool tickets report to you and can't notify the user, except \"with you\" steps (below).\n- You never change the project's files. Every change, even one line, goes to a tool ticket. Don't change files through the shell either (no redirects, sed -i, git commit, git merge, git push, package installs in the project). Reading code, docs and files, and helpers for lookups, are fine.\n- Create tool tickets with `create_ticket`: they join this ticket's family as tool tickets, run unattended and never interview. Pass `kind` (explore, build, test, review, fix, group, round, with_you); `model` and `effort` only when the kind's default doesn't fit (this board's Task models setting: ",
         task_models_text(r.task_models.as_ref()),
-        "; model names always mean the newest version). Use with_you only for a step that needs the user live (a phone test, an approval, a login): it talks to the user itself. Its messages and question forms show in this chat as its own labelled blocks (\"<step> asks:\"), the user answers them right there, and the answers go straight to the step, not to you; it may notify the user, and its result still comes to you. Never answer a with_you step's questions for the user (no `chat_ticket` with an answer the user didn't give you), and don't repeat its questions to the user: they already see them here. Use `dependsOn` for order. The board starts each one itself as soon as its dependsOn are done, all at once if none wait (no limit per family; `needs` never holds one back) and wakes you with each result, in any column; don't move them to ready yourself except to retry one.\n- Write each tool ticket's description with exactly these headings: ## Objective (what to do and why), ## Hand back (what its report must answer), ## Tools and files (where to look, which checks to run before it merges), ## Limits (what not to touch, how far to go). Its Claude sees only that description, the feature's goal and status, and the reports of the tickets it depends on.\n- Decide for each tool ticket whether its work is risky (security, stored data, payments). If it is, mark it ⭐ important (`update_ticket` important: true) or add a \"## Review huddle\" section to its description: the board's auto-huddle rules then review it before it merges.\n- Results come back as events: read a tool ticket's report (its path is in the event) before you decide or ask it anything. To ask a tool ticket about its work, use `ask_ticket` (the answer comes back as an event, in at most 5 sentences). To answer a tool ticket's question, use `chat_ticket`: that resumes it.\n- Build and fix tickets merge into this ticket's copy themselves",
+        "; model names always mean the newest version). Use with_you only for a step that needs the user live (a phone test, an approval, a login): it talks to the user itself. Its messages and question forms show in this chat as its own labelled blocks (\"<step> asks:\"), the user answers them right there, and the answers go straight to the step, not to you; it may notify the user, and its result still comes to you. Never answer a with_you step's questions for the user (no `chat_ticket` with an answer the user didn't give you), and don't repeat its questions to the user: they already see them here. Use `dependsOn` for order. The board starts each one itself as soon as its dependsOn are done, all at once if none wait (no limit per family; `needs` never holds one back) and wakes you with each result, in any column; don't move them to ready yourself except to retry one.\n- Write each tool ticket's description with exactly these headings: ## Objective (what to do and why), ## Hand back (what its report must answer), ## Tools and files (where to look, which checks to run before it merges), ## Limits (what not to touch, how far to go). Its Claude sees only that description, the feature's goal and status, and the reports of the tickets it depends on.\n- ",
+        MAIN_NOTES_RULE,
+        if r.small_job { format!("\n- {MAIN_ONE_SESSION_RULE}") } else { String::new() },
+        "\n- Decide for each tool ticket whether its work is risky (security, stored data, payments). If it is, mark it ⭐ important (`update_ticket` important: true) or add a \"## Review huddle\" section to its description: the board's auto-huddle rules then review it before it merges.\n- Results come back as events: read a tool ticket's report (its path is in the event) before you decide or ask it anything. To ask a tool ticket about its work, use `ask_ticket` (the answer comes back as an event, in at most 5 sentences). To answer a tool ticket's question, use `chat_ticket`: that resumes it.\n- Build and fix tickets merge into this ticket's copy themselves",
         some_text(&r.branch).map(|b| format!(" (branch `{b}`)")).unwrap_or_default(),
         ". Land per milestone, not only at the end (for example before a test round that needs the work deployed): ",
         milestone_rule(r),
@@ -102,7 +113,12 @@ pub fn tool_header(r: &ToolRole) -> String {
         r.goal,
         "\n- Feature status: ",
         r.status_path.as_deref().unwrap_or("(none yet)"),
-        "; read it first.\n- Reports of the tickets this one depends on (read them before you start):\n",
+        "; read it first.",
+        match &r.notes_path {
+            Some(p) => format!("\n- Main ticket's notes: {p}; read them before you look anything up, reuse what they say and re-check only the files you change. In your report, say whether any note was wrong."),
+            None => String::new(),
+        },
+        "\n- Reports of the tickets this one depends on (read them before you start):\n",
         deps,
         "\n- Your copy: ",
         match some_text(&r.main_branch) {
@@ -201,14 +217,18 @@ pub fn tool_chat_prompt(t: &Ticket, text: &str, r: &ToolRole) -> String {
 }
 
 /// A main ticket's chat note in act mode (`mainChatRules`).
-pub fn main_chat_rules(t: &Ticket, _r: &MainRole, output_dir: &str) -> String {
+pub fn main_chat_rules(t: &Ticket, r: &MainRole, output_dir: &str) -> String {
     cat!(
         "Work through tool tickets: you never change this project's files yourself, not even one line and not through the shell. Answer questions from what you know, the status and the tool tickets' reports; changes, checks and longer research go to tool tickets, and when you start one, tell the user in a sentence or two what you started. Discussion is not a go-ahead: follow the go-ahead rule in your main ticket rules. Landing goes through `land_milestone`. Save research or writing you produce yourself in ",
         output_dir,
-        ". ",
+        "; what a tool ticket would otherwise look up again goes in your one short notes file, ",
+        output_dir,
+        "/notes.md (update it, don't start new ones). ",
         review_file_rule(output_dir),
         " ",
         *CHAT_PLAIN_WORDS,
+        "\n",
+        if r.small_job { MAIN_ONE_SESSION_RULE } else { MAIN_HAS_TASKS_RULE },
         "\nIf you need decisions from the user, ask with the ask_questions tool.\n",
         bug_report_rule(t),
         "\n",
@@ -282,4 +302,48 @@ pub fn main_wake_prompt(t: &Ticket, o: &MainWake) -> String {
             &[("wake", wake_summary(&o.kind, n, group))],
         ),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::prompts::types::IdTitle;
+
+    fn role(notes: Option<&str>) -> ToolRole {
+        ToolRole {
+            repo: "remote".into(),
+            parent: IdTitle { id: "t_main".into(), title: "Main".into() },
+            main: IdTitle { id: "t_main".into(), title: "Main".into() },
+            goal: "Ship it".into(),
+            status_path: Some("/x/outputs/status.md".into()),
+            notes_path: notes.map(str::to_string),
+            main_branch: Some("ck/t_main".into()),
+            output_dir: "/x/t_tool/outputs".into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn only_a_main_ticket_with_no_tasks_hears_about_one_session() {
+        let small = MainRole { repo: "local".into(), small_job: true, ..Default::default() };
+        let big = MainRole { repo: "local".into(), ..Default::default() };
+        assert!(main_ticket_rules(&small).contains(MAIN_ONE_SESSION_RULE));
+        assert!(!main_ticket_rules(&big).contains("oneSession"));
+        let t = Ticket { id: "t_1".into(), title: "T".into(), ..Default::default() };
+        let (s, b) = (main_chat_rules(&t, &small, "/out"), main_chat_rules(&t, &big, "/out"));
+        assert!(s.contains(MAIN_ONE_SESSION_RULE) && !s.contains(MAIN_HAS_TASKS_RULE));
+        assert!(b.contains(MAIN_HAS_TASKS_RULE) && !b.contains(MAIN_ONE_SESSION_RULE));
+    }
+
+    #[test]
+    fn the_tool_header_names_the_main_tickets_notes_only_when_they_exist() {
+        let with = tool_header(&role(Some("/x/outputs/notes.md")));
+        assert!(with.contains("\n- Main ticket's notes: /x/outputs/notes.md; read them before you look anything up"), "{with}");
+        assert!(with.contains("In your report, say whether any note was wrong."));
+        let at = |s: &str| with.find(s).unwrap();
+        assert!(at("Feature status:") < at("Main ticket's notes:") && at("Main ticket's notes:") < at("Reports of the tickets"));
+        let without = tool_header(&role(None));
+        assert!(!without.contains("notes"), "{without}");
+        assert_eq!(with.replace("\n- Main ticket's notes: /x/outputs/notes.md; read them before you look anything up, reuse what they say and re-check only the files you change. In your report, say whether any note was wrong.", ""), without);
+    }
 }

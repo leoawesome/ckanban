@@ -28,5 +28,8 @@ describe("Start work in a fresh chat", () => {
     expect(proposalPatch(p, { fresh: true })).toEqual({ title: "T", body: "D", status: "ready", freshChat: true });
     expect(proposalPatch(p, { fresh: false })).toEqual({ title: "T", body: "D", status: "ready", freshChat: false });
     expect(proposalPatch(p)).toEqual({ title: "T", body: "D" });
+    // A small job starts as one session; "Apply only" never switches it.
+    expect(proposalPatch({ ...p, oneSession: true }, { fresh: false })).toEqual({ title: "T", body: "D", status: "ready", freshChat: false, oneSession: true });
+    expect(proposalPatch({ ...p, oneSession: true })).toEqual({ title: "T", body: "D" });
   });
 });

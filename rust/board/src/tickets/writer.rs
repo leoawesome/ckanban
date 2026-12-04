@@ -27,6 +27,9 @@ use crate::index::family::{feature_rows, main_of};
 use crate::index::store::Index;
 use crate::index::ticket::Tk;
 
+/// The chat note when the user asks for one session with a move that doesn't start the work from Planning or Backlog.
+pub const ONE_SESSION_NOT_STARTING: &str = "Couldn't run it as one session: it switches only when its work starts from Planning or Backlog.";
+
 /// A refusal: the HTTP status and Bun's message.
 pub type Refusal = (u16, String);
 
@@ -543,8 +546,16 @@ impl Tickets {
         }
         // Planning to work: the work may start in a fresh chat; decided before the status is written, so the first work
         // run already uses the new session. Every move (the UI, a drag, the CLI, move_ticket, a chat's own move) comes here.
+        let one_session = patch.get("oneSession") == Some(&Value::Bool(true));
         if new_status.as_deref() == Some("ready") && matches!(current.status.as_str(), "planning" | "backlog") {
+            // Started as one session (a proposal card's choice): the main ticket becomes plain first, so the work run
+            // is a plain one. Refused (it has tasks, isn't a main ticket): it stays as it is and its chat says why.
+            if one_session && let Err(e) = self.hooks().one_session(slug, id) {
+                self.note(slug, id, &format!("Couldn't run it as one session: {e}"));
+            }
             self.hooks().fresh_for_work(slug, id, patch.get("freshChat").and_then(Value::as_bool));
+        } else if one_session {
+            self.note(slug, id, ONE_SESSION_NOT_STARTING);
         }
         let shaping = matches!(new_status.as_deref(), Some("planning" | "backlog"));
         if shaping && matches!(current.status.as_str(), "review" | "done") {
@@ -992,6 +1003,23 @@ mod tests {
         assert_eq!((moved.status.as_str(), moved.get("sessionId"), moved.get("freshSession")), ("ready", Some(&json!("new")), Some(&json!(true))));
         assert_eq!((unticked.status.as_str(), unticked.title.as_str(), unticked.get("freshChat")), ("ready", "Applied", None));
         assert_eq!(unticked.get("sessionId").and_then(Value::as_str) == Some("new"), false);
+    }
+
+    #[test]
+    fn a_one_session_start_that_does_not_start_the_work_says_so() {
+        let (_d, t) = board();
+        let notes = |id: &str| -> Vec<String> { t.comments("b", id).iter().filter_map(|c| c.get("text").and_then(Value::as_str).map(str::to_string)).collect() };
+        let start = json!({ "status": "ready", "oneSession": true }).as_object().unwrap().clone();
+        // Already past Planning: nothing switches, and the chat says why.
+        let r = t.create("b", input("In review", "review")).unwrap();
+        let moved = t.update("b", &r.id, &start, true).unwrap();
+        assert_eq!(moved.status, "ready");
+        assert_eq!(notes(&r.id), vec![ONE_SESSION_NOT_STARTING.to_string()]);
+        assert!(moved.get("oneSession").is_none());
+        // From Planning the switch is asked for even on a plain ticket, so its refusal shows too.
+        let p = t.create("b", input("Plain", "planning")).unwrap();
+        t.update("b", &p.id, &start, true).unwrap();
+        assert!(notes(&p.id).iter().any(|n| n.starts_with("Couldn't run it as one session:")), "{:?}", notes(&p.id));
     }
 
     #[test]

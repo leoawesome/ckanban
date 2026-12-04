@@ -113,6 +113,9 @@ fn proposal_error(a: &Value) -> Option<String> {
     if get(a, "important").is_some_and(|v| !v.is_boolean()) {
         return Some("important must be true or false".into());
     }
+    if get(a, "oneSession").is_some_and(|v| !v.is_boolean()) {
+        return Some("oneSession must be true or false".into());
+    }
     if get(a, "partOf").is_some_and(|p| !p.is_null() && !is_text(Some(p))) {
         return Some("partOf must be a ticket id, or \"none\" to take the ticket out of its family".into());
     }

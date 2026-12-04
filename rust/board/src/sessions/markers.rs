@@ -195,6 +195,9 @@ pub fn parse_proposal(v: &Value) -> Option<Value> {
     if let Some(p) = part_of {
         out.insert("partOf".into(), p);
     }
+    if get(v, "oneSession") == Some(&Value::Bool(true)) {
+        out.insert("oneSession".into(), true.into());
+    }
     Some(Value::Object(out))
 }
 

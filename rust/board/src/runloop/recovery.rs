@@ -405,6 +405,16 @@ impl RunLoop {
         for slug in self.boards() {
             let list = self.tickets.list(&slug);
             for t in list.tickets.iter() {
+                // A run asked to do the job as one session and the daemon stopped before that run's end switched it:
+                // switch it now and continue the same session as a work run (instead of waking it as a main ticket).
+                if t.is("oneSessionAsked") && !self.is_running(&slug, &t.id) {
+                    if self.switch_to_one_session(&slug, t) {
+                        self.note(&slug, &t.id, rules::ONE_SESSION_RECOVERED);
+                        let p = obj(json!({ "status": "ready", "outcome": null, "lastActivity": null, "runStartedAt": null, "interrupted": null, "waitingOn": null, "stalled": null, "followUpRun": null }));
+                        self.patch_quiet(&slug, &t.id, p);
+                    }
+                    continue;
+                }
                 if t.status != "in_progress" || t.is("slotWait") || t.is("autoHuddle") || self.is_running(&slug, &t.id) {
                     continue;
                 }

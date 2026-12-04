@@ -13,7 +13,7 @@ use std::sync::{Arc, Weak};
 use parking_lot::{Mutex, ReentrantMutex, RwLock};
 use serde_json::{Map, Value, json};
 
-use super::plan::{children, family_sig, finished_line, kid_waits_on_user, or_empty, plan_problem, plan_step, progress_step, stuck_cleared, wake_table, REPORT_FILE, RESULTS_KEEP};
+use super::plan::{children, family_sig, finished_line, kid_waits_on_user, or_empty, plan_problem, plan_step, progress_step, stuck_cleared, wake_table, NOTES_FILE, REPORT_FILE, RESULTS_KEEP};
 use super::rules::{MAX_LEVEL, Moved, groups_of, is_feature, link_problem, next_round_title, subtree_ids, would_loop, without_plan_link};
 use super::status::{
     FEATURE_TRAILER, SAVED_CHANGES_FILE, STATUS_NOTE_MAX, SubFacts, apply_patch, read_status, saved_changes_markdown, status_md, status_facts,
@@ -137,6 +137,49 @@ fn msg((_, e): Refusal) -> String {
 /// The plan in a ticket's front matter (`t.plan`, when set).
 fn plan_in(meta: &Map<String, Value>) -> Option<Map<String, Value>> {
     meta.get("plan").filter(|p| ckanban_core::jsnum::truthy(Some(p))).and_then(Value::as_object).cloned()
+}
+
+/// The chat note when a main ticket starts running as one session (`make_one_session`).
+pub const ONE_SESSION_NOTE: &str = "Small job: this ticket now runs as one session and does the work itself, without tasks.";
+
+/// Why a ticket can't switch to one session: only a main ticket with no tickets in its family may (the same family
+/// check `role_of` uses for "it already has tickets in its family"), and not one inside another feature.
+pub fn one_session_refusal(list: &BoardList, t: &Tk) -> Option<String> {
+    if !t.main {
+        return Some(format!("\"{}\" is not a main ticket: it already runs as one session", t.title));
+    }
+    // A sub-feature would become a plain card inside the feature above it, counted as one of its tasks.
+    if t.parent_link().is_some() {
+        return Some(format!("\"{}\" is part of another feature, so it stays a main ticket there", t.title));
+    }
+    if feature_rows(list, &t.id).len() > 1 {
+        return Some(format!("\"{}\" already has tickets in its family, so it stays a main ticket and its tasks do the work", t.title));
+    }
+    None
+}
+
+/// What a main ticket becomes when it runs as one session: plain, without its plan, status time or start point, and
+/// marked so its next work run gets the plain first-run prompt. It keeps the model and effort its session used (a
+/// main ticket's run uses the board's `mainModel`): written onto the ticket only when it has none of its own.
+pub fn one_session_patch(t: &Tk, profile: Option<&Map<String, Value>>) -> Map<String, Value> {
+    let text = |v: Option<&Value>| v.and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
+    let mut p = Map::new();
+    p.insert("main".into(), false.into());
+    for k in ["plan", "statusAt", "startSha", "oneSessionAsked"] {
+        p.insert(k.into(), Value::Null);
+    }
+    p.insert("oneSessionStart".into(), true.into());
+    if text(t.get("model")).is_none()
+        && let Some(m) = profile.and_then(|p| text(p.get("mainModel")))
+    {
+        p.insert("model".into(), m.into());
+    }
+    if text(t.get("effort")).is_none()
+        && let Some(e) = profile.and_then(|p| text(p.get("effort")))
+    {
+        p.insert("effort".into(), e.into());
+    }
+    p
 }
 
 /// The same plan, compared as JSON text (a number written and read back may differ in its Rust form only).
@@ -307,6 +350,29 @@ impl Families {
             p.insert("main".into(), true.into());
         }
         p
+    }
+
+    /// `makeOneSession`: a main ticket with no tasks becomes a plain ticket that does a small job itself, in the same
+    /// copy of the project and the same Claude session. Refused once it has tickets in its family. Callers make sure
+    /// no run of the ticket is going on (its edit tools are fixed when a run starts).
+    pub fn make_one_session(&self, slug: &str, id: &str) -> Result<Arc<Tk>, String> {
+        let lock = self.link_lock(slug);
+        let _links = lock.lock();
+        let t = self.get(slug, id).ok_or_else(|| Self::not_found(id))?;
+        let list = self.list(slug);
+        if let Some(why) = one_session_refusal(&list, &t) {
+            return Err(why);
+        }
+        let profile = self.profile(slug);
+        let out = self.patch(slug, id, one_session_patch(&t, profile.as_ref()))?;
+        self.note(slug, id, ONE_SESSION_NOTE);
+        Ok(out)
+    }
+
+    /// Why the ticket can't run as one session now (None: it can).
+    pub fn one_session_refused(&self, slug: &str, id: &str) -> Option<String> {
+        let Some(t) = self.get(slug, id) else { return Some(Self::not_found(id)) };
+        one_session_refusal(&self.list(slug), &t)
     }
 
     /// `makeOwnWork`: a task becomes a main ticket with its own card and chat (a sub-feature while still linked).
@@ -893,6 +959,12 @@ impl Families {
     pub fn report_of(&self, slug: &str, id: &str) -> Option<String> {
         let f = self.outputs_path(slug, id).join(REPORT_FILE);
         f.exists().then(|| f.to_string_lossy().into_owned())
+    }
+
+    /// The path of a main ticket's research notes (`outputs/notes.md`), only when the file exists.
+    pub fn notes_of(&self, slug: &str, main_id: &str) -> Option<String> {
+        let f = self.outputs_path(slug, main_id).join(NOTES_FILE);
+        f.is_file().then(|| f.to_string_lossy().into_owned())
     }
 
     fn repo_plain(&self, slug: &str) -> bool {
@@ -1625,4 +1697,90 @@ fn copy_duplicates(cwd: &Path, grep: &str, base_refs: &[String], branch: &str, a
 /// The parent a ticket hangs under now (for callers outside: `parentLink(t)?.id`).
 pub fn parent_id_of(list: &BoardList, t: &Tk) -> Option<String> {
     parent_in(list, t).map(|(p, _)| list.at(p).id.clone())
+}
+
+#[cfg(test)]
+mod one_session_tests {
+    use super::*;
+    use crate::core::{Core, Services};
+
+    fn setup(profile_extra: Value) -> (tempfile::TempDir, Arc<Core>, Arc<Families>) {
+        let d = tempfile::tempdir().unwrap();
+        let project = d.path().join("project");
+        std::fs::create_dir_all(d.path().join("profiles/b/tickets")).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        let mut profile = json!({ "name": "B", "slug": "b", "path": project, "workspace": "folder", "createdAt": "2026-11-01T00:00:00.000Z" });
+        profile.as_object_mut().unwrap().extend(profile_extra.as_object().unwrap().clone());
+        std::fs::write(d.path().join("profiles/b/profile.json"), profile.to_string()).unwrap();
+        let core = Core::new(d.path(), Services::stand_ins());
+        let f = Families::new(core.tickets.clone(), core.reads.clone());
+        (d, core, f)
+    }
+
+    fn make(core: &Core, title: &str, fields: Value) -> String {
+        let mut m = Map::new();
+        m.insert("title".into(), title.into());
+        m.insert("body".into(), "".into());
+        let id = core.tickets.create("b", m).unwrap().id.clone();
+        core.tickets.patch("b", &id, fields.as_object().unwrap().clone()).unwrap();
+        id
+    }
+
+    #[test]
+    fn a_main_ticket_with_no_tasks_turns_plain_and_keeps_the_main_model_and_effort() {
+        let (_d, core, f) = setup(json!({ "mainModel": "opus", "model": "sonnet", "effort": "high" }));
+        let id = make(&core, "Small", json!({ "main": true, "status": "in_progress", "plan": { "state": "running" }, "statusAt": "2026-12-04T00:00:00.000Z", "startSha": "abc", "sessionId": "s-1", "worktree": "/tmp/w", "branch": "ck/x" }));
+        let t = f.make_one_session("b", &id).unwrap();
+        assert!(!t.main);
+        for k in ["plan", "statusAt", "startSha"] {
+            assert!(!t.is(k), "{k} is cleared");
+        }
+        assert_eq!(t.s("model"), Some("opus"));
+        assert_eq!(t.s("effort"), Some("high"));
+        assert!(t.is("oneSessionStart"));
+        // Same session and the same copy of the project.
+        assert_eq!((t.s("sessionId"), t.s("worktree"), t.s("branch")), (Some("s-1"), Some("/tmp/w"), Some("ck/x")));
+        let notes: Vec<String> = core.tickets.comments("b", &id).iter().filter_map(|c| c.get("text").and_then(Value::as_str).map(str::to_string)).collect();
+        assert!(notes.iter().any(|n| n == ONE_SESSION_NOTE), "{notes:?}");
+    }
+
+    #[test]
+    fn its_own_model_and_effort_stay_and_nothing_is_written_without_a_board_choice() {
+        let (_d, core, f) = setup(json!({ "mainModel": "opus", "effort": "high" }));
+        let own = make(&core, "Own", json!({ "main": true, "model": "haiku", "effort": "low" }));
+        let t = f.make_one_session("b", &own).unwrap();
+        assert_eq!((t.s("model"), t.s("effort")), (Some("haiku"), Some("low")));
+        let (_d2, core2, f2) = setup(json!({}));
+        let bare = make(&core2, "Bare", json!({ "main": true }));
+        let t = f2.make_one_session("b", &bare).unwrap();
+        assert!(!t.main && !t.is("model") && !t.is("effort"));
+    }
+
+    #[test]
+    fn a_main_ticket_with_tasks_or_a_plain_ticket_is_refused() {
+        let (_d, core, f) = setup(json!({ "mainModel": "opus" }));
+        let main = make(&core, "Big", json!({ "main": true, "plan": { "state": "running" } }));
+        make(&core, "Task", json!({ "tool": true, "kind": "build", "parentId": main, "status": "ready" }));
+        let e = f.make_one_session("b", &main).unwrap_err();
+        assert!(e.contains("already has tickets in its family"), "{e}");
+        assert_eq!(f.one_session_refused("b", &main), Some(e));
+        let t = core.tickets.get("b", &main).unwrap();
+        assert!(t.main && t.is("plan") && !t.is("model") && !t.is("oneSessionStart"));
+        assert!(core.tickets.comments("b", &main).iter().all(|c| c.get("text").and_then(Value::as_str) != Some(ONE_SESSION_NOTE)));
+        let plain = make(&core, "Plain", json!({}));
+        assert!(f.make_one_session("b", &plain).unwrap_err().contains("not a main ticket"));
+    }
+
+    #[test]
+    fn a_sub_feature_is_refused_and_a_switch_clears_the_saved_request() {
+        let (_d, core, f) = setup(json!({}));
+        let top = make(&core, "Top", json!({ "main": true }));
+        let sub = make(&core, "Sub", json!({ "main": true, "partOf": top }));
+        let e = f.make_one_session("b", &sub).unwrap_err();
+        assert!(e.contains("is part of another feature"), "{e}");
+        assert!(core.tickets.get("b", &sub).unwrap().main);
+        let asked = make(&core, "Asked", json!({ "main": true, "oneSessionAsked": true }));
+        let t = f.make_one_session("b", &asked).unwrap();
+        assert!(!t.main && !t.is("oneSessionAsked"));
+    }
 }

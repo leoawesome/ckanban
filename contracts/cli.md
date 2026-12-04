@@ -640,7 +640,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `search_chat` | GET `{p}/chat/search?q=&ticket=&tools=1` | search earlier chat messages of a ticket |
 | `read_chat` | GET `{p}/chat/read?ref=&before=&after=` | messages around a `search_chat` hit |
 | `create_ticket` | POST `{t}` | create a ticket (optionally a main ticket that gathers others) |
-| `update_ticket` | PATCH `{t}/{id}` | change title, body, status, mode, deps, needs, tags, important, pinned, plan link, showOnBoard |
+| `update_ticket` | PATCH `{t}/{id}` | change title, body, status, mode, deps, needs, tags, important, pinned, plan link, showOnBoard; `oneSession` from a main ticket's own run asks to run as one session |
 | `move_ticket` | PATCH `{t}/{id}` body `{status}` | move a ticket to a column |
 | `suggest_tags` | GET `{t}/{id}`, PATCH `{t}/{id}` body `{suggestedTags}` | suggest tags the user keeps or drops |
 | `chat_ticket` | POST `{t}/{id}/chat` | send a chat message to a ticket (may start a run) |
@@ -674,7 +674,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `propose_helper_rule` | GET `{t}/{own}` (in a run) | card: suggest a line for the helper's notes; refused outside a run |
 | `ask_questions` | GET `{t}/{own}` (in a run) | form: ask the user questions in the ticket chat |
 | `ask_keys` | GET `{t}/{own}`, GET `/api/passes` | form: ask the user for keys (secrets) the work needs |
-| `propose_ticket` | none | card: improved title and description for this ticket |
+| `propose_ticket` | none | card: improved title and description for this ticket (`oneSession`: starting it runs the small job as one session) |
 | `propose_branch` | none | card: start a branch ticket from this chat |
 | `propose_delete` | GET `{t}?scope=ids&ids=...`, GET `{p}/jobs?scheduledBy=...` | card: ask the user to delete tickets; the answer lists their waiting jobs |
 | `propose_automation` | none | card: an automation (check script) to save |
@@ -718,7 +718,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `search_chat` | `profile` string, `query`* string, `ticket` string, `includeTools` boolean | yes |
 | `read_chat` | `profile` string, `ref`* string, `before` number, `after` number | yes |
 | `create_ticket` | `profile` string, `title`* string, `body` string, `status` string (backlog\|planning\|ready\|in_progress\|review\|done), `mode` string (interview\|auto), `key` string, `dependsOn` string[], `needs` string[], `tags` string[], `kind` string (explore\|build\|test\|review\|fix\|group\|round\|with_you), `partOf` string, `model` string, `effort` string (low\|medium\|high\|xhigh\|max), `partOfThisTicket` boolean, `main` boolean, `gather` object[], `newGroup` string |  |
-| `update_ticket` | `profile` string, `id`* string, `title` string, `body` string, `status` string (backlog\|planning\|ready\|in_progress\|review\|done), `mode` string (interview\|auto), `dependsOn` string[], `needs` string[], `tags` string[], `important` boolean, `release` boolean, `showOnBoard` boolean |  |
+| `update_ticket` | `profile` string, `id`* string, `title` string, `body` string, `status` string (backlog\|planning\|ready\|in_progress\|review\|done), `mode` string (interview\|auto), `dependsOn` string[], `needs` string[], `tags` string[], `important` boolean, `release` boolean, `showOnBoard` boolean, `oneSession` boolean |  |
 | `suggest_tags` | `tags`* string[], `profile` string, `id` string |  |
 | `follow_up` | `after` string, `at` string, `note`* string, `cancelOnReply` boolean, `profile` string |  |
 | `cancel_follow_up` | `reason`* string, `profile` string |  |
@@ -741,7 +741,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `ask_questions` | `questions`* object[], `urgent` boolean, `why` string, `about` string[] | yes |
 | `ask_keys` | `keys`* object[], `reason`* string, `replace` boolean | yes |
 | `backup_file` | `path`* string, `profile` string |  |
-| `propose_ticket` | `title`* string, `description`* string, `important` boolean, `partOf` string | yes |
+| `propose_ticket` | `title`* string, `description`* string, `important` boolean, `partOf` string, `oneSession` boolean | yes |
 | `propose_branch` | `reason` string | yes |
 | `propose_delete` | `ids`* string[], `reason`* string, `cancelJobs` boolean\|array | yes |
 | `propose_teammate` | `name`* string, `prompt`* string, `role` string, `model` string, `mode` string (tagged\|monitor), `lead` boolean, `canEdit` boolean, `workspace` string (shared\|own), `why`* string | yes |

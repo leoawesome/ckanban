@@ -159,7 +159,8 @@ impl RunLoop {
         let list = self.tickets.list(slug);
         if t.main {
             let now = list.get(&t.id).cloned().unwrap_or_else(|| Arc::new(t.clone()));
-            let planned = if feature_rows(&list, &now.id).len() > 1 {
+            let has_tasks = feature_rows(&list, &now.id).len() > 1;
+            let planned = if has_tasks {
                 Some("it already has tickets in its family".to_string())
             } else if now.is("statusAt") {
                 Some("its \"Where we are\" status is already written".to_string())
@@ -175,6 +176,8 @@ impl RunLoop {
                 paused: (now.plan_state() == Some("paused")).then_some(true),
                 planned,
                 sub_feature_of: above.map(|a| IdTitle { id: a.id.clone(), title: a.title.clone() }),
+                // Not a sub-feature: switching to one session is refused there (`one_session_refusal`).
+                small_job: !has_tasks && now.parent_link().is_none(),
                 task_models: profile.as_ref().and_then(|p| p.get("taskModels")).filter(|v| !v.is_null()).cloned(),
             }));
         }
@@ -197,6 +200,7 @@ impl RunLoop {
         });
         let mut role: ToolRole = serde_json::from_value(v).ok()?;
         role.dep_reports = dep_reports;
+        role.notes_path = self.families.notes_of(slug, &main.id);
         Some(RunRole::Tool(role))
     }
 
@@ -674,5 +678,66 @@ mod tests {
         let main = crate::prompts::chat::planning_fresh_note(Some(&f));
         assert!(main.starts_with(&plain));
         assert!(main.contains("# Where we are (the feature's status.md)\nStep 2 of 4 done") && main.contains("| a | done |"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn every_task_gets_the_main_tickets_notes_path_only_when_the_file_exists() {
+        use super::super::board::{RunLoopDeps, RunLoopOptions};
+        use crate::api::StandIn;
+        use crate::core::{Core, Services};
+        use crate::families::Families;
+        use crate::git::landing::Git;
+        use crate::git::ops::mem::MemBoard;
+
+        let d = tempfile::tempdir().unwrap();
+        let project = d.path().join("project");
+        std::fs::create_dir_all(d.path().join("profiles/b/tickets")).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        let profile = json!({ "name": "B", "slug": "b", "path": project, "workspace": "folder", "createdAt": "2026-11-01T00:00:00.000Z" });
+        std::fs::write(d.path().join("profiles/b/profile.json"), profile.to_string()).unwrap();
+        let mem = MemBoard::default();
+        mem.profiles.lock().push(profile);
+        let core = Core::new(d.path(), Services::stand_ins());
+        let runs = RunLoop::new(RunLoopDeps {
+            root: d.path().to_path_buf(),
+            tickets: core.tickets.clone(),
+            bus: core.bus.clone(),
+            families: Families::new(core.tickets.clone(), core.reads.clone()),
+            git: Git::new(d.path(), Arc::new(mem)),
+            sessions: Arc::new(StandIn),
+            huddles: Arc::new(StandIn),
+            browsers: None,
+            devices: Arc::new(StandIn),
+            satellite: Arc::new(StandIn),
+            opts: RunLoopOptions::new("claude"),
+        });
+        let make = |title: &str, fields: Value| {
+            let mut m = serde_json::Map::new();
+            m.insert("title".into(), title.into());
+            m.insert("body".into(), "".into());
+            let id = core.tickets.create("b", m).unwrap().id.clone();
+            core.tickets.patch("b", &id, fields.as_object().unwrap().clone()).unwrap();
+            id
+        };
+        let main = make("Main", json!({ "main": true, "status": "review" }));
+        let task = make("Task", json!({ "tool": true, "kind": "group", "partOf": main, "status": "in_progress" }));
+        let sub = make("Sub task", json!({ "tool": true, "kind": "build", "parentId": task, "status": "ready" }));
+        let notes_of = |id: &str| {
+            let t = runs.tickets.list("b").get(id).cloned().unwrap();
+            match runs.role_of("b", &t, "plain", true) {
+                Some(RunRole::Tool(r)) => (r.parent.id.clone(), r.main.id.clone(), r.notes_path.clone()),
+                other => panic!("not a tool role: {other:?}"),
+            }
+        };
+        // No notes file yet: no path.
+        assert_eq!(notes_of(&sub).2, None);
+        assert_eq!(runs.families.notes_of("b", &main), None);
+        let file = runs.outputs_dir("b", &main).join("notes.md");
+        std::fs::write(&file, "# Notes\n").unwrap();
+        let want = Some(file.to_string_lossy().into_owned());
+        assert_eq!(runs.families.notes_of("b", &main), want);
+        // A task right under the main ticket, and one started under another task: both get the main ticket's notes.
+        assert_eq!(notes_of(&task), (main.clone(), main.clone(), want.clone()));
+        assert_eq!(notes_of(&sub), (task.clone(), main.clone(), want.clone()));
     }
 }

@@ -150,6 +150,8 @@ pub struct MainRole {
     pub paused: Option<bool>,
     pub planned: Option<String>,
     pub sub_feature_of: Option<IdTitle>,
+    /// No tickets in its family yet and not a sub-feature: it may decide the job is small and run as one session.
+    pub small_job: bool,
     /// The board's Task models setting as stored (each kind's `{model, effort}`); checked like Bun's `validPick`.
     pub task_models: Option<Value>,
 }
@@ -171,6 +173,8 @@ pub struct ToolRole {
     pub main: IdTitle,
     pub goal: String,
     pub status_path: Option<String>,
+    /// The family's main ticket's `notes.md`, only when the file exists (`Families::notes_of`).
+    pub notes_path: Option<String>,
     pub dep_reports: Vec<DepReport>,
     pub main_branch: Option<String>,
     pub output_dir: String,

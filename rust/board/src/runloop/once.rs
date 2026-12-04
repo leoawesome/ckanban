@@ -32,6 +32,9 @@ struct Prep {
     refine: bool,
     quiet: bool,
     run_no: f64,
+    /// The first run after the switch to one session, a work run or a chat reply: its `oneSessionStart` mark goes when
+    /// the run starts (and comes back if the session never started).
+    one_session_start: bool,
     output_dir: PathBuf,
     profile: Map<String, Value>,
     ticket: Arc<Tk>,
@@ -262,7 +265,14 @@ impl RunLoop {
         // The work's first run after a fresh start from Planning: a first run still gets the first-run prompt (its
         // rules, a main ticket's role), in the new session, with a line on where the planning chat is.
         let planning_fresh = t.is("freshFromPlanning") && t.is("freshSession") && !session.existed && !refine;
-        let fresh_prompt = fresh && !(planning_fresh && run_count == 0.0);
+        // The first work run after a main ticket switched to one session: the plain first-run prompt (where to work,
+        // landing, checks), even in the session the main ticket already used.
+        let one_session_mark = t.is("oneSessionStart") && !t.main && !refine && !quiet;
+        let one_session_start = one_session_mark && chat.is_none();
+        // A chat reply comes first instead (the user typed while it waited): it hears the same line, with the plain
+        // rules for where it works and how it lands (the main ticket's session never got them).
+        let one_session_chat = one_session_mark && chat.as_ref().is_some_and(|c| c.act() && c.slash.is_none());
+        let fresh_prompt = fresh && !one_session_start && !(planning_fresh && run_count == 0.0);
         let mut texts: Vec<Option<&str>> = vec![Some(&t.body), chat.as_ref().map(|c| c.text.as_str())];
         let comment_texts: Vec<String> = new_comments.iter().filter_map(|c| s(c, "text")).collect();
         texts.extend(comment_texts.iter().map(|c| Some(c.as_str())));
@@ -328,7 +338,7 @@ impl RunLoop {
                         r,
                         &crate::prompts::main_role::ToolContext { comments: Some(comments.clone()), auto_huddles: Some(auto_huddles_on(Some(&profile))), artifacts: Some(artifacts), recall: Some(recall.clone()) },
                     )
-                } else if run_count == 0.0 || !session.existed {
+                } else if run_count == 0.0 || !session.existed || one_session_start {
                     let linked = t.is("workdir");
                     let cs: Vec<pt::Comment> = if linked || run_count > 0.0 { comments.clone() } else { comments.iter().filter(|c| c.is_note()).cloned().collect() };
                     let main = match &role {
@@ -352,9 +362,24 @@ impl RunLoop {
                 } else {
                     crate::prompts::chat::resume_prompt(&pticket, &comments, &out_s, auto_huddles_on(Some(&profile)), artifacts, repo, session.in_place, Some(&home), role.as_ref())
                 };
+                let body = if one_session_start {
+                    format!("{body}\n\n{}", super::rules::ONE_SESSION_LINE)
+                } else if one_session_chat {
+                    let in_place = session.in_place || !crate::prompts::rules::can_commit(repo);
+                    let where_ = crate::prompts::rules::where_rule(&pticket, repo, t.is("workdir"), in_place);
+                    let land = crate::prompts::rules::land_rule(repo, in_place, false, Some(&home));
+                    format!("{body}\n\n{}", super::rules::one_session_chat_line(&where_, &land))
+                } else {
+                    body
+                };
                 let body = if planning_fresh {
                     // A chat's fresh-chat context already has the status; a work run's prompt doesn't.
-                    format!("{body}\n\n{}", self.planning_fresh_context(slug, &t, !fresh_chat))
+                    let body = format!("{body}\n\n{}", self.planning_fresh_context(slug, &t, !fresh_chat));
+                    // Research saved in Planning (`notes.md`): a fresh session reads it instead of looking it all up again.
+                    match self.families.notes_of(slug, &t.id) {
+                        Some(path) => format!("{body}\n\n{}", super::rules::planning_notes_line(&path)),
+                        None => body,
+                    }
                 } else {
                     body
                 };
@@ -388,7 +413,8 @@ impl RunLoop {
             }
         }
         let _ = run_no;
-        Some(Prep { prompt, system_prompt, fresh, fresh_chat, refine, quiet, run_no, output_dir, profile, ticket: t })
+        let one_session_start = one_session_start || one_session_chat;
+        Some(Prep { prompt, system_prompt, fresh, fresh_chat, refine, quiet, run_no, one_session_start, output_dir, profile, ticket: t })
     }
 
     /// The notes on top of the prompt and the claude process (blocking): from the browsers to `startRun`.
@@ -505,6 +531,10 @@ impl RunLoop {
         o.on_waiting = Some(Box::new(move |tasks: Option<&[BackgroundTask]>| me.on_waiting(&r, &lv, tasks)));
         let handle = Arc::new(runner::start_run(o));
         run.st.lock().handle = Some(handle.clone());
+        // The one-session line is in this run's prompt: a restart during the run resumes with the normal resume prompt.
+        if prep.one_session_start && !resumed {
+            self.patch_quiet(&slug, &id, obj(json!({ "oneSessionStart": null })));
+        }
         // A local command is never echoed back: it was read once it was written.
         if slash.as_deref() == Some("local") && !resumed {
             let pid = run.st.lock().prompt_msg_id.take();
@@ -734,6 +764,10 @@ impl RunLoop {
             base.insert("freshSession".into(), Value::Bool(false));
             base.insert("freshAuto".into(), Value::Null);
             base.insert("freshFromPlanning".into(), Value::Null);
+        }
+        // The session never started: the next run still needs the one-session prompt.
+        if prep.one_session_start && !started {
+            base.insert("oneSessionStart".into(), Value::Bool(true));
         }
         if !refine && !quiet {
             base.insert("lastRunAt".into(), Value::String(started_at.to_string()));
@@ -1064,3 +1098,115 @@ pub(super) enum Next {
 
 #[allow(dead_code)]
 fn _unused(_: HashMap<String, String>) {}
+
+#[cfg(test)]
+mod one_session_prompt_tests {
+    use super::super::board::{ActiveRun, RunLoopDeps, RunLoopOptions, RunSt};
+    use super::super::types::Chat;
+    use super::*;
+    use crate::api::StandIn;
+    use crate::core::{Core, Services};
+    use crate::families::Families;
+    use crate::git::landing::Git;
+    use crate::git::ops::mem::MemBoard;
+    use tokio::sync::watch;
+
+    fn board() -> (tempfile::TempDir, Arc<Core>, Arc<RunLoop>) {
+        let d = tempfile::tempdir().unwrap();
+        let project = d.path().join("project");
+        std::fs::create_dir_all(d.path().join("profiles/b/tickets")).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        let profile = json!({ "name": "B", "slug": "b", "path": project, "workspace": "folder", "createdAt": "2026-11-01T00:00:00.000Z" });
+        std::fs::write(d.path().join("profiles/b/profile.json"), profile.to_string()).unwrap();
+        let mem = MemBoard::default();
+        mem.profiles.lock().push(profile);
+        let core = Core::new(d.path(), Services::stand_ins());
+        let runs = RunLoop::new(RunLoopDeps {
+            root: d.path().to_path_buf(),
+            tickets: core.tickets.clone(),
+            bus: core.bus.clone(),
+            families: Families::new(core.tickets.clone(), core.reads.clone()),
+            git: Git::new(d.path(), Arc::new(mem)),
+            sessions: Arc::new(StandIn),
+            huddles: Arc::new(StandIn),
+            browsers: None,
+            devices: Arc::new(StandIn),
+            satellite: Arc::new(StandIn),
+            opts: RunLoopOptions::new("/nonexistent/claude-for-tests"),
+        });
+        (d, core, runs)
+    }
+
+    fn make(core: &Core, fields: Value) -> String {
+        let mut m = Map::new();
+        m.insert("title".into(), "Small".into());
+        m.insert("body".into(), "Change one line.".into());
+        let id = core.tickets.create("b", m).unwrap().id.clone();
+        core.tickets.patch("b", &id, fields.as_object().unwrap().clone()).unwrap();
+        id
+    }
+
+    /// The prompt a run of `id` would get, in a plain folder edited in place.
+    async fn prompt_of(runs: &Arc<RunLoop>, id: &str, chat: Option<Chat>, existed: bool) -> (String, bool) {
+        let st = RunSt { chat, ..Default::default() };
+        let run = Arc::new(ActiveRun { slug: "b".into(), id: id.into(), no_edit: false, st: Mutex::new(st), done: watch::channel(false).0 });
+        let dir = runs.board_path("b").map(PathBuf::from).unwrap();
+        let session = Session { dir, session_id: "s-1".into(), existed, is_git: false, repo: RepoKind::Plain, in_place: true };
+        let me = runs.clone();
+        let p = tokio::task::spawn_blocking(move || me.prepare(&run, &session, None)).await.unwrap().unwrap();
+        (p.prompt, p.one_session_start)
+    }
+
+    fn act(text: &str) -> Chat {
+        Chat { text: text.into(), mode: "act".into(), user: true, ..Default::default() }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_fresh_work_session_after_planning_gets_the_notes_line_only_when_notes_md_exists() {
+        let (_d, core, runs) = board();
+        let fresh = json!({ "status": "in_progress", "freshSession": true, "freshFromPlanning": true });
+        let id = make(&core, fresh.clone());
+        let (prompt, _) = prompt_of(&runs, &id, None, false).await;
+        assert!(prompt.contains("Board started work on the ticket"));
+        assert!(!prompt.contains("Your research notes from Planning"), "{prompt}");
+        let notes = runs.outputs_dir("b", &id).join("notes.md");
+        std::fs::create_dir_all(notes.parent().unwrap()).unwrap();
+        std::fs::write(&notes, "# Notes\n").unwrap();
+        let (prompt, _) = prompt_of(&runs, &id, None, false).await;
+        assert!(prompt.contains(&super::super::rules::planning_notes_line(&notes.to_string_lossy())), "{prompt}");
+        // Not a fresh session after Planning: no line, even with the file.
+        let other = make(&core, json!({ "status": "in_progress", "runCount": 1, "sessionStarted": true }));
+        let notes2 = runs.outputs_dir("b", &other).join("notes.md");
+        std::fs::create_dir_all(notes2.parent().unwrap()).unwrap();
+        std::fs::write(&notes2, "# Notes\n").unwrap();
+        let (prompt, _) = prompt_of(&runs, &other, None, true).await;
+        assert!(!prompt.contains("Your research notes from Planning"), "{prompt}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_first_run_after_the_switch_gets_the_one_session_line_as_a_work_run_or_a_chat_reply() {
+        let (_d, core, runs) = board();
+        let switched = json!({ "status": "ready", "oneSessionStart": true, "runCount": 2, "sessionStarted": true });
+        // A work run: the plain first-run prompt and the line, in the session the main ticket used.
+        let work = make(&core, switched.clone());
+        let (prompt, marked) = prompt_of(&runs, &work, None, true).await;
+        assert!(marked);
+        assert!(prompt.contains("Board started work on the ticket") && prompt.contains(super::super::rules::ONE_SESSION_LINE), "{prompt}");
+        // A chat reply first: the same news, with where it works and how it lands (plain folder rules).
+        let chat = make(&core, switched);
+        let (prompt, marked) = prompt_of(&runs, &chat, Some(act("Please go ahead")), true).await;
+        assert!(marked);
+        let pt = prompt_ticket(&core.tickets.get("b", &chat).unwrap());
+        let want = super::super::rules::one_session_chat_line(&crate::prompts::rules::where_rule(&pt, "plain", false, true), &crate::prompts::rules::land_rule("plain", true, false, None));
+        assert!(prompt.contains(&want), "{prompt}");
+        assert!(prompt.contains("You are working directly in the project folder. It has no version history"));
+        // Without the mark (or for a Planning chat) nothing is added.
+        let plain = make(&core, json!({ "status": "review", "runCount": 2, "sessionStarted": true }));
+        let (prompt, marked) = prompt_of(&runs, &plain, Some(act("Hi")), true).await;
+        assert!(!marked && !prompt.contains("This ticket now runs as one session"));
+        let planning = make(&core, json!({ "status": "planning", "oneSessionStart": true, "runCount": 2, "sessionStarted": true }));
+        let refine = Chat { text: "Hi".into(), mode: "refine".into(), user: true, ..Default::default() };
+        let (prompt, marked) = prompt_of(&runs, &planning, Some(refine), true).await;
+        assert!(!marked && !prompt.contains("This ticket now runs as one session"));
+    }
+}

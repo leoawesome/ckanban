@@ -578,6 +578,31 @@ impl Writes {
         let own = req.run.as_deref() == Some(format!("{slug}/{id}").as_str()) && !req.huddle;
         let only_own = !b.is_empty() && b.keys().all(|k| k == "important" || k == "suggestedTags");
         let status_in = b.get("status").and_then(Value::as_str);
+        // One session: the ticket's own run asks for it alone (applied when the run ends); the user sends it with the
+        // move from Planning to Ready (a proposal card's start), applied before the status is written.
+        let one_session = match b.get("oneSession") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(true)) => true,
+            Some(_) => return Err(bad("oneSession can only be true")),
+        };
+        if one_session && own {
+            if b.len() != 1 {
+                return Err(bad("send oneSession on its own"));
+            }
+            self.hooks().request_one_session(slug, id).map_err(|e| (409, e))?;
+            let mut v = match self.view(slug, &target) {
+                Value::Object(m) => m,
+                _ => Map::new(),
+            };
+            v.insert("oneSession".into(), "requested".into());
+            return Ok(Reply::Json(200, Value::Object(v)));
+        }
+        if one_session && (req.run.is_some() || req.huddle) {
+            return Err((403, "only the ticket's own run or the user can make it run as one session".into()));
+        }
+        if one_session && status_in != Some("ready") {
+            return Err(bad("oneSession goes with status \"ready\" (starting the work)"));
+        }
         let self_move = match own_move(req.run.as_deref(), req.huddle, slug, id, &b) {
             Some(s) => self.hooks().request_self_move(slug, id, s),
             None => SelfMove::Refused,
@@ -652,6 +677,9 @@ impl Writes {
                 }
                 patch.insert(k.into(), v.clone());
             }
+        }
+        if one_session {
+            patch.insert("oneSession".into(), true.into());
         }
         if let Some(v) = b.get("freshChat") {
             if !v.is_boolean() {
@@ -774,7 +802,7 @@ impl Writes {
         if changer {
             let what: Vec<String> = patch
                 .iter()
-                .filter(|(k, _)| k.as_str() != "freshChat")
+                .filter(|(k, _)| k.as_str() != "freshChat" && k.as_str() != "oneSession")
                 .map(|(k, v)| match k.as_str() {
                     "status" => format!("moved it to {}", js_string(Some(v), "")),
                     "parentId" => format!("released it from plan {}", js_string(target.get("parentId"), "undefined")),

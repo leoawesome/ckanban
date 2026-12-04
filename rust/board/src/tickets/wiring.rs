@@ -85,6 +85,20 @@ impl BoardHooks for Wired {
         self.runs.as_ref().map_or(super::hooks::SelfMove::Refused, |r| r.request_self_move(slug, id, status))
     }
 
+    fn request_one_session(&self, slug: &str, id: &str) -> Result<(), String> {
+        match &self.runs {
+            Some(r) => r.request_one_session(slug, id),
+            None => Err(format!("running as one session is {}", super::hooks::NOT_YET)),
+        }
+    }
+
+    fn one_session(&self, slug: &str, id: &str) -> Result<(), String> {
+        match &self.families {
+            Some(f) => f.make_one_session(slug, id).map(|_| ()),
+            None => Err(format!("running as one session is {}", super::hooks::NOT_YET)),
+        }
+    }
+
     fn stop_run(&self, slug: &str, id: &str, target: Option<&str>) -> BoxFuture<'_, ()> {
         match &self.runs {
             Some(r) => r.stop_run(slug, id, target),

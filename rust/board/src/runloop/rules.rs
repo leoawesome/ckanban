@@ -42,6 +42,25 @@ pub const WORKFLOW_CAP_POLL_MS: u64 = 5_000;
 /// Why a message or a second rewind waits while a rewind, undo or fork runs.
 pub const REWINDING: &str = "The chat is being rewound, undone or forked right now. Try again in a moment.";
 pub const SESSION_OPEN_MSG: &str = "This ticket's Claude session is still open in a terminal. Exit it there (Ctrl+D or /exit), then try again.";
+/// The first work run after a main ticket switched to one session gets this after the plain first-run prompt.
+pub const ONE_SESSION_LINE: &str = "This ticket now runs as one session: the earlier rule that you never change the project's files no longer applies. Do the work yourself, run the checks and land it as the rules above say.";
+
+/// A chat reply that is the first run after the switch to one session: the same line, with the plain rules for
+/// where it works and how it lands (the main ticket's session never got them).
+pub fn one_session_chat_line(where_: &str, land: &str) -> String {
+    format!("This ticket now runs as one session: the earlier rule that you never change the project's files no longer applies. When this message asks for the work, do it yourself, run the checks and land it:\n- {where_}\n- {land}")
+}
+
+/// A work run in a fresh session after Planning learns where the research notes from Planning are.
+pub fn planning_notes_line(path: &str) -> String {
+    format!("Your research notes from Planning: {path}. Read them first, reuse what they say and re-check only the files you change.")
+}
+
+/// The chat notes when a run's request to switch to one session is dropped because the run didn't end on its own.
+pub const ONE_SESSION_STOPPED: &str = "Didn't switch to one session: the run was stopped before it ended. Ask again in the chat to do the job as one session.";
+pub const ONE_SESSION_RECOVERED: &str = "The board restarted before the switch to one session that was asked for; switched now, and the work continues in the same session.";
+pub const ONE_SESSION_MOVED: &str = "Didn't switch to one session: the card was moved while the run was going. Ask again in the chat to do the job as one session.";
+
 /// The chat note when a cold, large main or feature chat starts its next turn fresh.
 pub const AUTO_FRESH_NOTE: &str = "Started a fresh chat to keep this cheap: Claude starts from the status and can look up earlier messages.";
 /// Telegram marks kept per ticket (telegramIn, telegramOut).
