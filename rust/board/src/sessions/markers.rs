@@ -199,9 +199,10 @@ pub fn parse_proposal(v: &Value) -> Option<Value> {
 }
 
 /// Split an assistant text block into visible text + structured blocks. Keys in order: text, questions?, proposal?,
-/// mockups?, moved?, unreadable? (an unreadable block stays visible and is flagged).
+/// mockups?, moved?, unreadable? (an unreadable block stays visible and is flagged), replies? (quick reply buttons).
 pub fn assistant_block(input: &str) -> Obj {
-    let (rest, mockups) = text::strip_mockups(input);
+    let (input, replies) = text::strip_replies(input);
+    let (rest, mockups) = text::strip_mockups(&input);
     let mut out = rest;
     let mut moved = false;
     if MOVE_TO_PLANNING_RE.is_match(&out) {
@@ -243,6 +244,9 @@ pub fn assistant_block(input: &str) -> Obj {
     }
     if let Some(u) = unreadable {
         o.insert("unreadable".into(), u.into());
+    }
+    if !replies.is_empty() {
+        o.insert("replies".into(), replies.into());
     }
     o
 }
@@ -569,7 +573,7 @@ pub fn card_entry(block: &Value) -> Option<Obj> {
 
 #[cfg(test)]
 mod tests {
-    use super::card_entry;
+    use super::{assistant_block, card_entry};
     use serde_json::{Value, json};
 
     fn deletion(input: Value) -> Option<Value> {
@@ -582,5 +586,13 @@ mod tests {
         assert_eq!(deletion(json!({ "ids": ["t_1"], "reason": "r", "cancelJobs": true })), Some(json!({ "ids": ["t_1"], "reason": "r", "cancelJobs": true })));
         assert_eq!(deletion(json!({ "ids": ["t_1"], "reason": "r", "cancelJobs": [" j1 ", ""] })), Some(json!({ "ids": ["t_1"], "reason": "r", "cancelJobs": ["j1"] })));
         assert_eq!(deletion(json!({ "ids": ["t_1"], "reason": "r", "cancelJobs": false })), Some(json!({ "ids": ["t_1"], "reason": "r" })));
+    }
+
+    #[test]
+    fn assistant_block_keeps_quick_replies() {
+        let o = assistant_block("Send this?\n<ckanban-replies>[\"ok send\", \"No\"]</ckanban-replies>\n<ckanban-stay/>");
+        assert_eq!(serde_json::Value::Object(o), json!({ "text": "Send this?", "replies": ["ok send", "No"] }));
+        let o = assistant_block("Just an answer.");
+        assert_eq!(serde_json::Value::Object(o), json!({ "text": "Just an answer." }));
     }
 }

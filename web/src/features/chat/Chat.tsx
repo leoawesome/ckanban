@@ -71,6 +71,9 @@ import { useStop } from "./useStop";
 import { WaitingCard, UserText, WakeNote, type Block, speaker, OLD_LINE_MIN_TOKENS, before, CARDS, group, HANDOFF_RETRY_MS, SENDING_RECHECK_MS, UNREADABLE, RESEND, RETRY, REFINE, ChatFiles, delivered, OPEN_REUSE_MS, SIDE_WAIT_MS, StepsWorking } from "./ChatParts";
 import { useChatForms } from "./useChatForms";
 import { useChatSend } from "./useChatSend";
+import { useQuickReply } from "./useQuickReply";
+import { QuickReplies } from "./QuickReplies";
+import { quickReplies } from "./quickReplyRules";
 import { useQueuedEdits } from "./useQueuedEdits";
 import { useChatRewind } from "./useChatRewind";
 
@@ -435,11 +438,31 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   };
 
   const {
-    asking, old, send, sendFresh, submit,
+    asking, old, send, sendFresh: sendFreshNow, submit: submitNow,
   } = useChatSend({
     commands, draft, images, onError, running, setDraft, setPending, setUndo, setUndone, slug, stickToBottom,
     stopping, ticket,
   });
+  // A tapped quick reply waits a few seconds for Undo; anything the user sends meanwhile goes after it.
+  const quick = useQuickReply((t) => send(t));
+  const submit = () => {
+    quick.flush();
+    submitNow();
+  };
+  const sendFresh = () => {
+    quick.flush();
+    sendFreshNow();
+  };
+  /** Hold on a quick reply: it goes into the message box to edit before sending. */
+  const editQuick = (t: string) => {
+    setDraft(t);
+    requestAnimationFrame(() => {
+      const box = composer.current;
+      if (!box) return;
+      box.focus();
+      box.setSelectionRange(t.length, t.length);
+    });
+  };
 
   const loadEarlier = async () => {
     if (!page || page.start === 0) return;
@@ -814,6 +837,15 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   });
   // The user's own messages the board still holds, as bubbles at the end of the chat.
   const userQueued = queued.filter((q) => fromUser(q) && !heldByReply(q, pending) && !inSession(q, entries));
+  // Quick reply buttons: only under the newest reply, once Claude's turn has ended and nothing newer was sent.
+  const quickBlock = newestReply >= 0 ? blocks[newestReply] : undefined;
+  const quickEntry = quickBlock?.kind === "entry" ? quickBlock.e : undefined;
+  const quickShown = quickEntry ? quickReplies({
+    replies: quickEntry.replies,
+    later: blocks.slice(newestReply + 1).map(speaker),
+    busy: running || stopping || !!live || waitingHandoff.length > 0 || pending.length > 0 || userQueued.length > 0 || !!ticket.interrupted?.partial,
+    old: before(quickEntry, bp?.at),
+  }) : [];
   const userBubble = (q: QueuedMessage) => {
     tail = "user";
     return (
@@ -946,6 +978,12 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
               {layout[i].divider && <TimeDivider label={layout[i].divider!} />}
               {/* Drawn again only when its deps change (see blockDeps). */}
               <MemoBlock deps={blockDeps(b, old, layout[i], newest)} render={() => renderBlock(b, old, layout[i], newest)} />
+              {i === newestReply && quickShown.length > 0 && (
+                <Turn start={false}>
+                  <QuickReplies key={quickEntry!.uuid} replies={quickShown} phone={phone} onTap={(t) => quick.hold(quickEntry!.uuid, t)}
+                    held={quick.held?.key === quickEntry!.uuid ? quick.held : null} onEdit={editQuick} onUndo={quick.undo} />
+                </Turn>
+              )}
             </Fragment>
           );
         })}

@@ -707,7 +707,7 @@ impl RunLoop {
         };
         if !(handle.stopped() && restart_requested && !stop_requested) {
             let sat = self.satellite.clone();
-            let (s2, i2, text) = (slug.to_string(), id.to_string(), (self.opts.mask)(&final_text));
+            let (s2, i2, text) = (slug.to_string(), id.to_string(), (self.opts.mask)(&crate::sessions::text::strip_replies(&final_text).0));
             self.rt.spawn(async move {
                 if let Err(e) = sat.turn_ended(&s2, &i2, &text).await {
                     eprintln!("[board] turnEnded {s2}/{i2}: {e}");

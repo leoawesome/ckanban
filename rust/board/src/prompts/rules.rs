@@ -308,12 +308,15 @@ pub static WRITING_RULE: LazyLock<String> = LazyLock::new(|| {
     )
 });
 
-pub static REPLY_RULE: LazyLock<String> = LazyLock::new(|| cat!("# How to write your reply\n", *WRITING_RULE));
+/// Quick reply buttons under Claude's message in the ticket chat (`sessions::text::strip_replies` reads the block).
+pub const QUICK_REPLIES_RULE: &str = "Quick replies: when your message ends waiting on the user and their answer is likely short (ok, go ahead, send it, or a pick between two or three options), end it with one block of 1 to 3 replies they can tap, the likely one first, each a few words written as the user would type them, for example <ckanban-replies>[\"ok send\", \"Make it shorter\"]</ckanban-replies> (before the result line, if any). The board hides the block and shows buttons; a tap sends that text as the user's message. Leave it out when the answer needs real typing, when you ask with ask_questions, and when nothing waits on the user.";
+
+pub static REPLY_RULE: LazyLock<String> = LazyLock::new(|| cat!("# How to write your reply\n", *WRITING_RULE, "\n", QUICK_REPLIES_RULE));
 
 pub const KEYS_RULE: &str = "When you need a key or token from the user (an API key, a personal access token), don't ask them to paste it in the chat or into a file: call the ckanban `ask_keys` tool with a name for it (like SENTRY_AUTH_TOKEN), a plain label, and where to create one, then end your turn. The board keeps it on this Mac for this board, and every later run here gets it as an environment variable under that name (a tool ticket can't show the box: it ends with status \"questions\" naming the key, and its parent asks). Put a key where it belongs with shell commands that use the variable, for example write \"$SENTRY_AUTH_TOKEN\" into the config file, or `gh secret set NAME --body \"$NAME\"`. Never print, echo, cat or log a value, and don't read back a file you wrote one into. Before putting a key into a file that already exists, call the ckanban `backup_file` tool with its path, so the board keeps a private copy; then change only that key's line (add it if it is missing) instead of rewriting the file, and never print the file. If the user pastes a key in the chat anyway, use it as they asked, and suggest the key box next time.";
 
 const NOT_TECHNICAL: &str = "The user may not be technical: explain results in plain words; if there's no git, just edit the files and list what changed.";
-pub static PLAIN_WORDS: LazyLock<String> = LazyLock::new(|| cat!(NOT_TECHNICAL, " ", *WRITING_RULE, " ", KEYS_RULE));
+pub static PLAIN_WORDS: LazyLock<String> = LazyLock::new(|| cat!(NOT_TECHNICAL, " ", *WRITING_RULE, " ", KEYS_RULE, " ", QUICK_REPLIES_RULE));
 pub static CHAT_PLAIN_WORDS: LazyLock<String> = LazyLock::new(|| cat!(NOT_TECHNICAL, " ", KEYS_RULE));
 
 /// The folder has commits to branch from, snapshot and land.
