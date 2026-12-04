@@ -115,6 +115,8 @@ The installer registers a macOS launch agent, so the board:
 - restarts itself if it crashes,
 - keeps running when you close the browser or terminal.
 
+When a new version is out, a banner offers **Update now**: the board downloads it, checks its checksum, its Apple signature and that it starts, and only then replaces itself (a failure changes nothing). It then restarts at the first moment no ticket is running; new work keeps starting meanwhile, and *Restart now* goes at once. If the board isn't quiet within 6 hours, new work waits and it restarts within 2 minutes. A board started in a terminal instead of the background service asks you to restart it yourself.
+
 Tickets that were **In Progress** when the Mac shut down or the service restarted go back to Ready and resume the same Claude session automatically. A chat or Planning reply that a restart cut off keeps what Claude had written so far (greyed out) and continues on its own after the restart. Nothing needs to stay open except your Mac being on.
 
 ## Use the board from Claude Code / Codex

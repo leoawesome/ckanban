@@ -1,6 +1,6 @@
 //! Stop, restart and resume (`src/board/board-recovery.ts`): Stop on a run, a main ticket's family Stop, the
-//! restart gate (`requestRestart`: no new run starts while it waits, at most 2 minutes), shutdown (runs cut off are
-//! marked so the next start resumes them), `recover` (what the last daemon left: Bun's leftovers and Rust's are the
+//! restart gate (`requestRestart`: restarts once no work is active; after 6 hours it holds new work and restarts
+//! within 2 minutes), shutdown (runs cut off are marked so the next start resumes them), `recover` (what the last daemon left: Bun's leftovers and Rust's are the
 //! same files), and the one-click session fixes (fresh session, fresh chat, take over).
 
 use std::sync::Arc;
@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use super::board::{ActiveRun, RunError, RunLoop, corrupt, now_iso, obj, ts, uuid};
 use super::rules;
 use super::types::Chat;
+use ckanban_core::time::{iso as iso_ms, now_ms as epoch_ms};
 use crate::index::family::feature_rows;
 use crate::index::ticket::Tk;
 
@@ -214,7 +215,10 @@ impl RunLoop {
 
     /// `busyBoards`: the board of each piece of active work, repeats included.
     pub fn busy_boards(&self) -> Vec<String> {
-        let mut out: Vec<String> = self.state.lock().runs.values().map(|r| r.slug.clone()).collect();
+        let mut out: Vec<String> = {
+            let st = self.state.lock();
+            st.runs.values().map(|r| r.slug.clone()).chain(st.ending.iter().cloned()).collect()
+        };
         let fs: Vec<_> = self.restart_busy.lock().clone();
         for f in fs {
             out.extend(f());
@@ -227,9 +231,27 @@ impl RunLoop {
         self.busy_boards().len()
     }
 
-    /// `restartState`.
+    /// The restart's state for the page (`GET /api/restart`, `restart.updated`): `pending` true while it holds new
+    /// work; `mode` "quiet" (waits for a moment with no run active, holds nothing), "holding" (the backstop or Restart
+    /// now) or null; `waiting` the work active now; `since` when it was asked for and `holdAt` when a quiet wait turns
+    /// into holding (ISO, null without a restart).
     pub fn restart_state(&self) -> Value {
-        json!({ "pending": self.restart_pending(), "waiting": self.active_work() })
+        let (want, holding) = {
+            let st = self.state.lock();
+            (st.restart_want, st.restart_pending)
+        };
+        let mode = match (want, holding) {
+            (_, true) => json!("holding"),
+            (Some(_), false) => json!("quiet"),
+            (None, false) => Value::Null,
+        };
+        json!({
+            "pending": holding,
+            "waiting": self.active_work(),
+            "mode": mode,
+            "since": want.map(|w| iso_ms(w.since_ms)),
+            "holdAt": want.map(|w| iso_ms(w.hold_at_ms)),
+        })
     }
 
     /// `emitRestart`.
@@ -241,41 +263,139 @@ impl RunLoop {
         self.bus.emit_json(Value::Object(e));
     }
 
-    /// `restartWorkChanged`.
+    /// `restartWorkChanged`: a piece of work ended (or a quick chat reply) while a restart is wanted.
     pub fn restart_work_changed(&self) {
-        if self.restart_pending() {
+        if self.restart_wanted() {
             self.emit_restart();
         }
     }
 
-    /// `requestRestart`: restart once no work is active, at most `max_wait_ms` from now; nothing new starts meanwhile
-    /// except replies to messages the user types. (running, already pending).
-    pub fn request_restart(self: &Arc<Self>, on_idle: Arc<dyn Fn() + Send + Sync>, max_wait_ms: u64) -> (usize, bool) {
+    /// Asks for a restart when the board is quiet: nothing is held, and `on_idle` runs at the first moment no work is
+    /// active on any board. If that hasn't happened `quiet_max_ms` from now, the restart holds new work (as
+    /// `restart_pending`) and runs `on_idle` once the work ends, at most `hold_max_ms` later (cut-off runs carry on
+    /// after the restart). Requests while one waits merge into it. (running now, a restart was already wanted).
+    pub fn request_restart(self: &Arc<Self>, on_idle: Arc<dyn Fn() + Send + Sync>, quiet_max_ms: u64, hold_max_ms: u64) -> (usize, bool) {
         let running = self.active_work();
+        let now = epoch_ms();
         {
             let mut st = self.state.lock();
-            if st.restart_pending {
+            if st.restart_want.is_some() {
                 return (running, true);
             }
-            st.restart_pending = true;
+            st.restart_want = Some(super::board::RestartWant { since_ms: now, hold_at_ms: now + quiet_max_ms as f64 });
         }
         self.emit_restart();
         let me = self.clone();
         self.rt.spawn(async move {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(max_wait_ms);
+            use std::time::Duration;
+            // Wall clock (as `holdAt` on the page), so a Mac asleep meanwhile doesn't stretch the waits.
+            let mut hold_end: Option<f64> = None;
+            let mut last = running;
             loop {
-                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-                if me.active_work() == 0 || std::time::Instant::now() >= deadline {
-                    break;
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                if me.state.lock().restart_fired {
+                    // Restart now went ahead.
+                    return;
+                }
+                // Polled: a run ending between two looks is never missed, and no lock is held across the sleep.
+                let n = me.active_work();
+                if n == 0 {
+                    if hold_end.is_some() {
+                        break;
+                    }
+                    // Quiet: hold new work and look again in one step under `decide`, where every starter checks the
+                    // hold and registers its run, so nothing starts in the moment before the restart and gets cut off
+                    // seconds in. Something started in between: back to the quiet wait. On the blocking pool: decide
+                    // may be held through a git check.
+                    let m = me.clone();
+                    let quiet = tokio::task::spawn_blocking(move || m.hold_if_quiet()).await.unwrap_or(false);
+                    if quiet {
+                        break;
+                    }
+                    continue;
+                }
+                let t = epoch_ms();
+                let hold_at = me.state.lock().restart_want.map(|w| w.hold_at_ms);
+                match hold_end {
+                    None if hold_at.is_some_and(|h| t >= h) => {
+                        me.state.lock().restart_pending = true;
+                        hold_end = Some(t + hold_max_ms as f64);
+                        eprintln!("restart: no quiet moment in {}s; holding new work, restarting within {}s", quiet_max_ms / 1000, hold_max_ms / 1000);
+                        me.emit_restart();
+                        last = n;
+                        continue;
+                    }
+                    Some(end) if t >= end => {
+                        eprintln!("restart: {n} run(s) still active after {}s; restarting anyway", hold_max_ms / 1000);
+                        break;
+                    }
+                    _ => {}
+                }
+                // Runs started or ended without an event of their own: keep the page's count right.
+                if n != last {
+                    last = n;
+                    me.emit_restart();
                 }
             }
-            let left = me.active_work();
-            if left > 0 {
-                eprintln!("restart: {left} run(s) still active after {}s; restarting anyway", max_wait_ms / 1000);
+            if me.fire_restart() {
+                on_idle();
             }
-            on_idle();
         });
         (running, false)
+    }
+
+    /// The quiet wait's last look, atomic with every starter (they check `restart_pending` and register their run
+    /// under `decide`): holds new work, then true when no work is active; else lets new work start again (unless the
+    /// backstop or Restart now holds it meanwhile) and false. Blocking: takes `decide` (never while asking the other
+    /// work's counts).
+    pub(crate) fn hold_if_quiet(&self) -> bool {
+        let g = self.decide.lock();
+        let runs_active = {
+            let mut st = self.state.lock();
+            st.restart_pending = true;
+            !st.runs.is_empty() || !st.ending.is_empty()
+        };
+        // The other work (quick chats, huddle helpers, schedule commands) is counted outside `decide`: their locks are
+        // their own, and they see the hold already.
+        drop(g);
+        if !runs_active && self.active_work() == 0 {
+            return true;
+        }
+        let _g = self.decide.lock();
+        let mut st = self.state.lock();
+        let now_asked = st.restart_fired || st.restart_want.is_some_and(|w| w.hold_at_ms <= epoch_ms());
+        if !now_asked {
+            st.restart_pending = false;
+        }
+        false
+    }
+
+    /// Restart now: holds new work and runs `on_idle` at once (after a moment, so the answer to the asker goes out);
+    /// a quiet wait in progress is dropped. Runs cut off carry on after the restart.
+    pub fn restart_now(self: &Arc<Self>, on_idle: Arc<dyn Fn() + Send + Sync>) -> usize {
+        let running = self.active_work();
+        let now = epoch_ms();
+        {
+            let mut st = self.state.lock();
+            st.restart_pending = true;
+            let want = st.restart_want.get_or_insert(super::board::RestartWant { since_ms: now, hold_at_ms: now });
+            want.hold_at_ms = want.hold_at_ms.min(now);
+        }
+        self.emit_restart();
+        let me = self.clone();
+        self.rt.spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            if me.fire_restart() {
+                on_idle();
+            }
+        });
+        running
+    }
+
+    /// Marks the restart as gone ahead: true for the first caller only, so it runs once.
+    fn fire_restart(&self) -> bool {
+        let mut st = self.state.lock();
+        !std::mem::replace(&mut st.restart_fired, true)
     }
 
     /// `recover`: what the last daemon left: work runs to resume, follow-up wakes, main tickets to wake from their
@@ -573,6 +693,163 @@ mod tests {
     use crate::families::Families;
     use crate::git::landing::Git;
     use crate::git::ops::mem::MemBoard;
+
+    fn test_loop(d: &std::path::Path) -> Arc<RunLoop> {
+        let core = Core::new(d, Services::stand_ins());
+        let git = Git::new(d, Arc::new(MemBoard::default()));
+        RunLoop::new(RunLoopDeps {
+            root: d.to_path_buf(),
+            tickets: core.tickets.clone(),
+            bus: core.bus.clone(),
+            families: Families::new(core.tickets.clone(), core.reads.clone()),
+            git,
+            sessions: Arc::new(StandIn),
+            huddles: Arc::new(StandIn),
+            browsers: None,
+            devices: Arc::new(StandIn),
+            satellite: Arc::new(StandIn),
+            opts: RunLoopOptions::new("claude"),
+        })
+    }
+
+    fn add_run(runs: &RunLoop, id: &str) {
+        let run = Arc::new(ActiveRun { slug: "b".into(), id: id.into(), no_edit: false, st: Mutex::new(RunSt::default()), done: watch::channel(false).0 });
+        runs.state.lock().runs.insert(RunLoop::key("b", id), run);
+    }
+
+    fn end_run(runs: &RunLoop, id: &str) {
+        runs.state.lock().runs.remove(&RunLoop::key("b", id));
+    }
+
+    /// An `on_idle` that counts its calls.
+    fn counter() -> (Arc<std::sync::atomic::AtomicUsize>, Arc<dyn Fn() + Send + Sync>) {
+        let n = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let n2 = n.clone();
+        (n, Arc::new(move || {
+            n2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }))
+    }
+
+    async fn wait_for(what: &str, f: impl Fn() -> bool) {
+        let t0 = Instant::now();
+        while !f() {
+            assert!(t0.elapsed() < Duration::from_secs(10), "timed out waiting for {what}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_quiet_restart_holds_nothing_merges_requests_and_goes_when_the_last_run_ends() {
+        let d = tempfile::tempdir().unwrap();
+        let runs = test_loop(d.path());
+        add_run(&runs, "t1");
+        let (fired, on_idle) = counter();
+        assert_eq!(runs.request_restart(on_idle.clone(), 60_000, 1_000), (1, false));
+        let st = runs.restart_state();
+        assert_eq!((st["pending"].clone(), st["mode"].clone(), st["waiting"].clone()), (json!(false), json!("quiet"), json!(1)));
+        assert!(st["since"].is_string() && st["holdAt"].is_string());
+        assert!(!runs.restart_pending(), "a quiet wait holds no new work");
+        // A second request merges into the first.
+        assert_eq!(runs.request_restart(on_idle.clone(), 60_000, 1_000), (1, true));
+        // New work starts meanwhile; the restart waits for it too.
+        add_run(&runs, "t2");
+        end_run(&runs, "t1");
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert_eq!(fired.load(std::sync::atomic::Ordering::SeqCst), 0);
+        end_run(&runs, "t2");
+        wait_for("the restart", || fired.load(std::sync::atomic::Ordering::SeqCst) == 1).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(fired.load(std::sync::atomic::Ordering::SeqCst), 1, "merged requests restart once");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_run_starting_in_the_quiet_moment_is_never_cut_off() {
+        let d = tempfile::tempdir().unwrap();
+        let runs = test_loop(d.path());
+        add_run(&runs, "t1");
+        let (fired, on_idle) = counter();
+        runs.request_restart(on_idle, 60_000, 1_000);
+        // A starter holds `decide`: it has checked the hold (none yet) and is about to register its run.
+        let (r2, (go_tx, go_rx)) = (runs.clone(), std::sync::mpsc::channel::<()>());
+        let (held_tx, held_rx) = std::sync::mpsc::channel::<()>();
+        let starter = std::thread::spawn(move || {
+            let _g = r2.decide.lock();
+            assert!(!r2.restart_pending());
+            held_tx.send(()).unwrap();
+            go_rx.recv().unwrap();
+            add_run(&r2, "t2");
+        });
+        held_rx.recv().unwrap();
+        // The last run ends: the quiet look can't finish while the starter is mid-start.
+        end_run(&runs, "t1");
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert_eq!(fired.load(std::sync::atomic::Ordering::SeqCst), 0, "fired while a run was starting");
+        go_tx.send(()).unwrap();
+        starter.join().unwrap();
+        // The run it started is counted: no restart, and new work isn't held.
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert_eq!(fired.load(std::sync::atomic::Ordering::SeqCst), 0, "cut off the run that just started");
+        assert!(!runs.restart_pending());
+        end_run(&runs, "t2");
+        wait_for("the restart", || fired.load(std::sync::atomic::Ordering::SeqCst) == 1).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_runs_end_leaves_the_restart_once_and_only_its_own_entry() {
+        let d = tempfile::tempdir().unwrap();
+        let runs = test_loop(d.path());
+        let run = Arc::new(ActiveRun { slug: "b".into(), id: "t1".into(), no_edit: false, st: Mutex::new(RunSt::default()), done: watch::channel(false).0 });
+        runs.state.lock().ending.push("b".into());
+        run.st.lock().ending = true;
+        assert_eq!(runs.active_work(), 1);
+        runs.end_ending(&run);
+        assert_eq!(runs.active_work(), 0);
+        // Only once, and never another run's entry.
+        runs.state.lock().ending.push("b".into());
+        runs.end_ending(&run);
+        assert_eq!(runs.active_work(), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn with_no_quiet_moment_the_backstop_holds_new_work_and_restarts_anyway() {
+        let d = tempfile::tempdir().unwrap();
+        let runs = test_loop(d.path());
+        add_run(&runs, "t1");
+        let (fired, on_idle) = counter();
+        runs.request_restart(on_idle, 300, 700);
+        wait_for("holding", || runs.restart_pending()).await;
+        assert_eq!(runs.restart_state()["mode"], json!("holding"));
+        assert_eq!(runs.restart_state()["pending"], json!(true));
+        // The run never ends: the restart goes anyway once the hold wait is over.
+        wait_for("the restart", || fired.load(std::sync::atomic::Ordering::SeqCst) == 1).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn restart_now_wins_over_a_quiet_wait() {
+        let d = tempfile::tempdir().unwrap();
+        let runs = test_loop(d.path());
+        add_run(&runs, "t1");
+        let (quiet, on_quiet) = counter();
+        let (now, on_now) = counter();
+        runs.request_restart(on_quiet, 60_000, 1_000);
+        assert_eq!(runs.restart_now(on_now), 1);
+        assert_eq!(runs.restart_state()["mode"], json!("holding"));
+        wait_for("restart now", || now.load(std::sync::atomic::Ordering::SeqCst) == 1).await;
+        // The quiet wait stops: ending the run later doesn't restart a second time.
+        end_run(&runs, "t1");
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert_eq!(quiet.load(std::sync::atomic::Ordering::SeqCst), 0);
+        // A request after Restart now merges into it.
+        let (_, again) = counter();
+        assert!(runs.request_restart(again, 60_000, 1_000).1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn no_restart_wanted_reads_as_null() {
+        let d = tempfile::tempdir().unwrap();
+        let runs = test_loop(d.path());
+        assert_eq!(runs.restart_state(), json!({ "pending": false, "waiting": 0, "mode": null, "since": null, "holdAt": null }));
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn stopping_a_run_and_the_shutdown_never_wait_on_a_wedged_setups_lock() {

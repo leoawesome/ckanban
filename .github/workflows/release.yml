@@ -53,10 +53,6 @@ jobs:
           [ -n "$prev" ] && printf '\n**Full Changelog**: https://github.com/%s/compare/%s...%s\n' "${GITHUB_REPOSITORY}" "$prev" "${TAG}" >> notes.md
           cat notes.md
       - run: bun run test
-      - name: Build binaries (web UI embedded)
-        # Rust release builds of ckanban-rs for arm64 and x64 with web/dist built in (rust/build.rs, embed-web);
-        # older tags build Bun's binaries with their own script.
-        run: bun scripts/build-bin.ts "${TAG}"
       # Developer ID signing + notarization: macOS remembers folder access (Desktop, Documents...) by the
       # signing identity, so users click Allow once instead of after every update. Without the secrets
       # (forks, or before they are set) it falls back to ad-hoc signing so a release never breaks.
@@ -98,6 +94,14 @@ jobs:
           fi
           echo "identity=$ID" >> "$GITHUB_OUTPUT"
           echo "keychain=$KC" >> "$GITHUB_OUTPUT"
+      - name: Build binaries (web UI embedded)
+        # Rust release builds of ckanban-rs for arm64 and x64 with web/dist built in (rust/build.rs, embed-web);
+        # older tags build Bun's binaries with their own script.
+        env:
+          # Baked into the binary: Update now accepts only downloads signed by this Apple team (rust/src/self_update.rs).
+          # Empty when signing ad-hoc (no Apple secrets): then it pins to the running binary's own team.
+          CKANBAN_TEAM_ID: ${{ steps.cert.outputs.identity != '' && secrets.APPLE_TEAM_ID || '' }}
+        run: bun scripts/build-bin.ts "${TAG}"
       - name: Sign macOS binaries
         env:
           IDENTITY: ${{ steps.cert.outputs.identity }}
@@ -123,6 +127,8 @@ jobs:
           done
       - name: Verify signatures
         if: steps.cert.outputs.identity != ''
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           for f in dist/ckanban-darwin-*; do
             codesign --verify --strict --verbose=2 "$f"
@@ -130,6 +136,8 @@ jobs:
             echo "$info" | grep -E '^(Identifier|Authority|TeamIdentifier|Timestamp|CodeDirectory)'
             echo "$info" | grep -q '^Authority=Developer ID Application' || { echo "::error::$f is not signed with Developer ID"; exit 1; }
             echo "$info" | grep -q 'flags=.*runtime' || { echo "::error::$f lacks the hardened runtime"; exit 1; }
+            # The team baked in for Update now's signature pin must be the one that signed it.
+            echo "$info" | grep -qx "TeamIdentifier=${APPLE_TEAM_ID}" || { echo "::error::$f is not signed by the team baked in (APPLE_TEAM_ID)"; exit 1; }
           done
       - name: Smoke test
         run: |

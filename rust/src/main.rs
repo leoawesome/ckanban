@@ -15,6 +15,7 @@ mod outside;
 mod passes;
 mod phone;
 mod routes;
+mod self_update;
 mod settings;
 mod web;
 

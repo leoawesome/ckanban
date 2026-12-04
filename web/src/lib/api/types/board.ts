@@ -7,7 +7,7 @@ import type { McpState } from "./connections";
 import type { Huddle, HuddleMessage } from "./huddle";
 import type { Job, Schedule } from "./schedules";
 import type { Ticket, Workspace } from "./ticket";
-import type { DiskSpace, FreeUp } from "./disk";
+import type { DiskSpace, FreeUp, RestartState, UpdateInstall } from "./disk";
 import type { ClaudeSignInState } from "./claudeSignin";
 
 export type { Status } from "../../../features/board/columns";
@@ -129,7 +129,8 @@ export type BusEvent =
   | { type: "loop.updated"; profile: string; id: string; loop: Loop | null }
   | { type: "integration.updated" }
   | { type: "job.updated"; profile: string; id: string; job: Job | null }
-  | { type: "restart.updated"; pending: boolean; waiting: number }
+  | ({ type: "restart.updated" } & RestartState)
+  | ({ type: "update.updated" } & UpdateInstall)
   | { type: "awake.updated"; held: boolean }
   | { type: "disk.space"; space: DiskSpace }
   | { type: "disk.freeup"; status: FreeUp }

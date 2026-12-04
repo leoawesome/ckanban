@@ -130,6 +130,8 @@ pub struct BoardMode {
     root: PathBuf,
     remote: RemoteFile,
     updates: UpdateChecker,
+    /// Update now (`POST /api/update`): one update at a time, its progress in `install` of `/api/version`.
+    installer: Arc<crate::self_update::Installer>,
     /// `learnedVersions` for `claude/defaults` (`<data>/model-versions.json`; R7a's runs will share one).
     versions: ModelVersions,
     /// P2: the outside services (MCP servers, passes and sign-ins, phone access, agents, bug reports), once the server
@@ -235,6 +237,20 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     let _ = sessions.board.set(core.tickets.clone());
     let ops = Arc::new(TicketOps { tickets: core.tickets.clone(), families: Default::default(), runs: Default::default() });
     let landing = git::landing::Git::new(root, ops.clone());
+    // Update now: its progress goes out as `update.updated` (the state's fields, as `restart.updated` does).
+    // Run in the foreground (`ckanban dev` in a terminal, not the launchd job): nobody starts it again after it exits,
+    // so Update now doesn't restart it; the page says to restart it yourself.
+    let under_launchd = std::env::var("XPC_SERVICE_NAME").is_ok_and(|v| v == crate::cli::launchd::LABEL);
+    let installer = crate::self_update::Installer::for_daemon(root, ckanban_board::gate::update::VERSION, under_launchd);
+    let bus = core.bus.clone();
+    installer.on_change(move |st| {
+        let mut e = serde_json::Map::new();
+        e.insert("type".into(), json!("update.updated"));
+        if let Value::Object(o) = st {
+            e.extend(o.clone());
+        }
+        bus.emit_json(Value::Object(e));
+    });
     // Free space for the low-disk banner: read again every minute (sent only when it moves) and when Free up space ends.
     let disk = Arc::new(git::disk::DiskSpace::new(root));
     let (bus, d) = (core.bus.clone(), disk.clone());
@@ -545,6 +561,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         root: root.to_path_buf(),
         remote: RemoteFile::new(root),
         updates: UpdateChecker::new(),
+        installer,
         versions: ModelVersions::new(Some(root.join("model-versions.json"))),
         helper,
         telegram,
@@ -658,14 +675,18 @@ pub enum Own {
     ClaudeProjects,
     ClaudeDefaults,
     PickFolder,
-    /// `GET`/`POST /api/restart` (R7a: the restart gate).
+    /// `GET`/`POST /api/restart` (R7a: the restart gate; POST restarts once no run is active).
     Restart,
+    /// `POST /api/restart/now`: Restart now, the user only.
+    RestartNow,
     /// `GET /api/awake`.
     Awake,
     /// `GET`/`POST /api/disk/free-up`: Free up space (the low-disk banner), its progress and result.
     FreeUp,
     /// `GET /api/disk`: free space (kept a minute) for the low-disk banner.
     Disk,
+    /// `POST /api/update`: Update now, the user only.
+    Update,
 }
 
 
@@ -680,11 +701,13 @@ pub fn own_route(method: &Method, path: &str) -> Option<Own> {
         ("debug", Some("profile")) if post => Own::Profile,
         ("events", _) if get => Own::Events,
         ("version", _) if get => Own::Version,
+        ("update", None) if post && parts.len() == 1 => Own::Update,
         ("cron", Some("preview")) if get && parts.len() == 2 => Own::CronPreview,
         ("claude", Some("projects")) if get => Own::ClaudeProjects,
         ("claude", Some("defaults")) if get => Own::ClaudeDefaults,
         ("pick-folder", _) if post => Own::PickFolder,
         ("restart", None) if (get || post) && parts.len() == 1 => Own::Restart,
+        ("restart", Some("now")) if post && parts.len() == 2 => Own::RestartNow,
         ("awake", None) if get && parts.len() == 1 => Own::Awake,
         ("disk", None) if get && parts.len() == 1 => Own::Disk,
         ("disk", Some("free-up")) if (get || post) && parts.len() == 2 => Own::FreeUp,
@@ -722,6 +745,34 @@ fn refused(text: &str) -> Response<Body> {
 }
 
 impl BoardMode {
+    /// Asks the daemon to restart once no run is active on any board, holding nothing meanwhile (after
+    /// `RESTART_QUIET_MAX_MS`, or `CKANBAN_RESTART_QUIET_MAX_MS`, it holds new work and restarts within
+    /// `RESTART_MAX_WAIT_MS`). Requests while one waits merge into it. (runs active now, a restart was already wanted).
+    /// `POST /api/restart` and the in-process update flow call this.
+    pub fn restart_when_quiet(&self) -> (usize, bool) {
+        let exit = self.exit.clone();
+        self.runs.request_restart(Arc::new(move || exit.notify_one()), ckanban_board::runloop::rules::restart_quiet_max_ms(), ckanban_board::runloop::rules::RESTART_MAX_WAIT_MS)
+    }
+
+    /// The user's own browser on this Mac or their phone through phone access (the owner-only rule of Restart now and
+    /// Update now); never a replayed front desk request (`peer_port` 0), a run, a script or another program.
+    async fn is_owner(&self, h: &HeaderMap, via: Listener, peer_port: u16) -> bool {
+        if peer_port == 0 {
+            false
+        } else if via == Listener::Remote {
+            guard::phone_user(h, peer_port, self.remote_port).await
+        } else {
+            guard::user_only(h, peer_port).await
+        }
+    }
+
+    /// Restarts at once (a moment after, so the answer goes out), winning over a quiet wait. Runs cut off carry on
+    /// after the restart. The runs active now.
+    pub fn restart_now(&self) -> usize {
+        let exit = self.exit.clone();
+        self.runs.restart_now(Arc::new(move || exit.notify_one()))
+    }
+
     /// The answer when the Rust board answers this request itself; None: it goes on (Rust's other routes, then Bun).
     /// The event stream, and the board's read routes (R1: boards, ticket lists and scopes, one ticket, the command
     /// bar's rows, the Inbox), worked out on the blocking pool.
@@ -1332,7 +1383,7 @@ impl BoardMode {
         if !wants_upgrade(req.headers())
             && let Some(own) = own_route(req.method(), req.uri().path())
         {
-            return self.own(own, req.map(|b| b.boxed()), via).await;
+            return self.own(own, req.map(|b| b.boxed()), via, peer.port()).await;
         }
         // 3b. The outside services (P2), on both listeners: the phone is the user after its gate, as in Bun.
         let req = match self.answer_outside(req, peer, via).await {
@@ -1570,7 +1621,7 @@ impl BoardMode {
     }
 
     /// An own route after the gate: the front desk's gate and the JSON-only rule first, as Bun's `api()` does.
-    async fn own(self: &Arc<Self>, own: Own, req: Request<Body>, via: Listener) -> Response<Body> {
+    async fn own(self: &Arc<Self>, own: Own, req: Request<Body>, via: Listener, peer_port: u16) -> Response<Body> {
         let (parts, body) = req.into_parts();
         let h = &parts.headers;
         if let Some(desk) = request::header_text(h, FRONT_DESK_HEADER) {
@@ -1602,7 +1653,12 @@ impl BoardMode {
         match own {
             Own::Events => events::stream(&self.core.bus, self.hooks.clone(), events::PING_EVERY),
             Own::Health => self.json_at(StatusCode::OK, &system::health().await),
-            Own::Version => self.json_at(StatusCode::OK, &self.updates.status().await),
+            Own::Version => {
+                let mut v = self.updates.status().await;
+                v["install"] = self.installer.state();
+                v["justUpdated"] = self.installer.just_updated();
+                self.json_at(StatusCode::OK, &v)
+            }
             Own::CronPreview => {
                 let expr = query_value(query, "expr");
                 let v = tokio::task::spawn_blocking(move || cron::preview(expr.as_deref())).await.unwrap_or(Value::Null);
@@ -1630,9 +1686,30 @@ impl BoardMode {
             }
             Own::Restart if parts.method == Method::GET => self.json_at(StatusCode::OK, &self.runs.restart_state()),
             Own::Restart => {
-                let exit = self.exit.clone();
-                let (running, pending) = self.runs.request_restart(Arc::new(move || exit.notify_one()), ckanban_board::runloop::rules::RESTART_MAX_WAIT_MS);
+                let (running, pending) = self.restart_when_quiet();
                 self.json_at(StatusCode::OK, &json!({ "running": running, "alreadyPending": pending }))
+            }
+            Own::RestartNow => {
+                if !self.is_owner(h, via, peer_port).await {
+                    return self.error(StatusCode::FORBIDDEN, &guard::refusal("Restart now"));
+                }
+                let running = self.restart_now();
+                self.json_at(StatusCode::OK, &json!({ "running": running }))
+            }
+            Own::Update => {
+                if !self.is_owner(h, via, peer_port).await {
+                    return self.error(StatusCode::FORBIDDEN, &guard::refusal("Update now"));
+                }
+                let me = self.clone();
+                match self.installer.start(Arc::new(move || {
+                    me.restart_when_quiet();
+                })) {
+                    Ok((mut st, started)) => {
+                        st["alreadyRunning"] = json!(!started);
+                        self.json_at(if started { StatusCode::ACCEPTED } else { StatusCode::OK }, &st)
+                    }
+                    Err(e) => self.error(StatusCode::CONFLICT, &e),
+                }
             }
             Own::Profile => {
                 let host = request::header_text(h, "host");
@@ -1748,7 +1825,8 @@ impl BoardMode {
         // through, which runs above.
         let _ = peer;
         let res = match own_route(&m, path) {
-            Some(own) => self.own(own, req, Listener::Local).await,
+            // Port 0: a replayed request isn't the user's browser, so user-only own routes refuse it.
+            Some(own) => self.own(own, req, Listener::Local, 0).await,
             None => self.send_again(req).await,
         };
         let status = res.status().as_u16();

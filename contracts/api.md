@@ -125,7 +125,21 @@ and sends `: ping` every 15 s. Each bus event is one `data: <json>` message. Eve
 `learned.updated`, `huddle.updated`, `huddle.message`, `huddle.activity`, `huddle.session`, `chat.updated`,
 `chat.draft`, `chat.activity`, `context.updated`, `claude-signin.updated`, `disk.freeup` (`{status}`: Free up space moved on, the same object
 as `GET /api/disk/free-up`), `disk.space` (`{space}`: the same object as `GET /api/disk`, sent when the free space
-moves by a tenth of a GB at the minute check, or after Free up space finishes).
+moves by a tenth of a GB at the minute check, or after Free up space finishes), `update.updated` (the fields of
+`UpdateInstall`, flat like `restart.updated`: sent on each change of Update now).
+
+`UpdateInstall` (`install` of `GET /api/version`, `POST /api/update`, `update.updated`):
+`{state, from, version, error, changed, startedAt, finishedAt, autoRestart}`. `state`: `"idle"` (none since the daemon started),
+`"downloading"`, `"checking"` (checksum, signature, that it starts), `"installed"` (swapped in; the daemon restarts
+once nothing is running, see `GET /api/restart`), `"upToDate"` (already the latest; nothing changed) or `"failed"`.
+`from`: this daemon's version; `version`: the release being installed (null until it is known); `error`: for
+`"failed"`, plain words ending `Nothing was changed.` (e.g. `The download didn't match its checksum, so it may be
+damaged or tampered with. Nothing was changed.`), else null; `changed`: true only for `"installed"` (a failure never
+replaces anything); `startedAt`/`finishedAt`: ISO or null; `autoRestart`: false when the daemon runs in the foreground
+(not as the launchd job `io.ckanban.daemon`), where `"installed"` asks for no restart and the page says to restart it
+yourself. A failed or up-to-date one can be started again. Downloads are https only (redirects too), capped in size
+(release JSON 2 MB, SHA256SUMS 1 MB, binary 200 MB), and the binary must be signed by the Apple team built into
+release binaries (else this binary's own team; an unreadable one fails the update).
 - `ticket.updated`: `ticket` is replaced by its `TicketView`.
 - `session.updated` and `huddle.updated` are followed by an extra `ticket.updated` message for the affected ticket.
 - `activity`: long strings inside `event` are cut (`liveCut.ts`).
@@ -152,7 +166,8 @@ The upgrade needs an `Origin` equal to the board's own origin (local) or the tai
 | GET | `/api/health` | | 200 `{claude, git, gh, pty}`, all booleans (whether each can be found or used) | |
 | POST | `/api/debug/profile` | query `seconds` (default 15, 1 to 120) | 200 `{file, hot: [{fn, where, selfMs, totalMs}]}`: the report in `<data>/debug/` (Bun: a `.cpuprofile`; the Rust board: a macOS `sample` report, `totalMs` = `selfMs`) | 403 with `x-ckanban-run`, Host not localhost/127.0.0.1, Host on the remote port or the phone access listener; 500 a profile is already being taken |
 | GET | `/api/events` | | event stream (above) | |
-| GET | `/api/version` | | 200 `{version, latest, updateAvailable, url}` (update.ts): GitHub's latest release, asked at most every 6 hours. **Test hook:** `CKANBAN_RELEASES_URL` replaces GitHub's releases address | |
+| GET | `/api/version` | | 200 `{version, latest, updateAvailable, url, install, justUpdated}` (update.ts): GitHub's latest release, asked at most every 6 hours. `install` is Update now's state (`UpdateInstall`, below); `justUpdated` is `{from, to, at}` (`at` ISO) when this daemon is the version the last update installed (from the board or `ckanban update`, `last-update.json`) at most 7 days ago, else null: the page shows "You're on v`to`" once per `at`. **Test hook:** `CKANBAN_RELEASES_URL` replaces GitHub's releases address | |
+| POST | `/api/update` | body ignored; the user only (as `/api/restart/now`: the user's browser on this Mac or their phone through phone access) | 202 `UpdateInstall` with `state: "downloading"`, `alreadyRunning: false`: Update now started in the background (`rust/src/self_update.rs`, the same steps as `ckanban update`): the latest release's binary for this Mac's chip is downloaded and checked against the release's `SHA256SUMS`, its signature and that it starts and reports the release's version, then swapped in for the running binary, and a quiet restart is asked for (as `POST /api/restart`). Progress: `install` of `GET /api/version` and the `update.updated` event. 200 `UpdateInstall` with `alreadyRunning: true` when one is downloading or checking, or is installed and waits for the restart (single flight: nothing new starts) | 403 `{error}` not the user (a run, script, other program or a front desk replay); 409 `{error}` a build from source ("dev"): `This board runs from source, so it can't update itself from the board. …` |
 | GET | `/api/usage` | query `fresh=1` asks Anthropic now (still at most one call a minute) | 200 `UsageView` (usage-cache.ts), see "Plan usage" below | |
 | GET | `/api/spend` | | 200 `SpendIndex.recent()` (spend.ts): `{ day, costUsd, boards }`, see "Today's spend" below | |
 | GET | `/api/team-usage` | | 200 `{teammates: {name: Usage}, templates: {name: Usage}}`, `Usage {huddles, lastUsed, costUsd, recent: [{board, huddle, ticket, title, at, costUsd}]}` (newest first, at most 5), over every board's huddles, closed ones included | |
@@ -160,8 +175,9 @@ The upgrade needs an `Origin` equal to the board's own origin (local) or the tai
 | GET | `/api/disk` | | 200 `{freeBytes, low, lowBelowBytes, checkedAt}`: free space on the disk holding the data folder (and the ticket copies), read with `statvfs` and kept a minute; `low` is `freeBytes < lowBelowBytes` (10 GB); `freeBytes` null (not low) when it can't be read. `CKANBAN_FAKE_FREE_GB` replaces the reading (tests) | |
 | GET | `/api/disk/free-up` | | 200 `FreeUp {state: "idle" \| "running" \| "done", phase: "removing" \| "trimming" \| null, reportOnly, startedAt, finishedAt, bytesFreed, foldersRemoved, foldersTrimmed}`: the last Free up space (`state: "idle"` before any since the start) | |
 | POST | `/api/disk/free-up` | body ignored (`{}`) | 202 `FreeUp` with `state: "running"`, `alreadyRunning: false`: started in the background: clean copies of Done and deleted tickets removed (the start-up sweep), then every kept Done copy's packages removed without the 3-day wait (`git/trim.rs`). `bytesFreed` adds up the sizes of what was removed; `reportOnly` true (with `CKANBAN_RUST_DELETE=0`) removes nothing and frees 0 (`foldersRemoved`/`foldersTrimmed` then count what would go). `error` is set when it stopped early. Progress: `GET` or the `disk.freeup` event | 200 `FreeUp` with `alreadyRunning: true` when one is running |
-| GET | `/api/restart` | | 200 `Board.restartState()` | |
-| POST | `/api/restart` | body ignored | 200 `{running, alreadyPending}` | 501 not running as the daemon |
+| GET | `/api/restart` | | 200 `{pending, waiting, mode, since, holdAt}` (see Runs below) | |
+| POST | `/api/restart` | body ignored | 200 `{running, alreadyPending}`: restart once no run is active (quiet), merged into a restart already wanted (`alreadyPending: true`) | 501 not running as the daemon |
+| POST | `/api/restart/now` | body ignored; the user only | 200 `{running}`: holds new work and restarts at once (a moment after answering); wins over a quiet wait. Runs cut off carry on after the restart | 403 `{error}` not the user (a run, script or other program) |
 | GET | `/api/claude/projects` | | 200 list of Claude Code projects (`listClaudeProjects`) each with `hasProfile` | |
 | GET | `/api/claude/defaults` | | 200 `claudeDefaults()` plus `versions` (learned model versions) | |
 | POST | `/api/pick-folder` | body ignored | 200 `{path}` from the native folder picker | |
@@ -803,8 +819,17 @@ Run facts the contract tests pin down (`test/contract/runs-*.test.ts`):
   session (fresh chat and fresh session start a new id).
 - `activity` events on the stream are `{type: "activity", profile, id, run, event}`. `GET /activity` pages are at most
   512 KB; `before` is null on the page that starts the file.
-- POST `/api/restart` answers `{running, alreadyPending}`; `GET /api/restart` `{pending, waiting}`; a
-  `restart.updated` event carries the same. New runs wait; the daemon exits once no run is active.
+- POST `/api/restart` answers `{running, alreadyPending}`; `GET /api/restart` answers
+  `{pending, waiting, mode, since, holdAt}` and a `restart.updated` event carries the same fields:
+  - `mode`: null (no restart wanted), `"quiet"` (waits for the first moment no work is active on any board; holds
+    nothing, so new tickets, huddle wakes, Planning interviews and scheduled jobs start as usual) or `"holding"` (the
+    backstop or Restart now: new work waits, except replies to messages the user types, and the daemon exits once no
+    run is active, at most 2 minutes later; runs cut off carry on after the restart).
+  - `pending`: true only while holding (it no longer means "a restart is wanted": `mode` says that).
+  - `waiting`: the work active now (runs, huddle helpers mid-turn, quick chat replies); updated while a restart waits.
+  - `since`: when the restart was asked for; `holdAt`: when a quiet wait turns into holding (`since` + 6 hours,
+    `RESTART_QUIET_MAX_MS`; `CKANBAN_RESTART_QUIET_MAX_MS` overrides it, for tests). ISO strings, null without one.
+  - Requests while one waits merge into it; Restart now and the backstop win over a quiet wait.
 
 ## Ticket cards, family, plans and work
 

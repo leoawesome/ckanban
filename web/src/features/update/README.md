@@ -1,0 +1,12 @@
+# update
+
+The update banner under the header on a released board (a build from source, version "dev", shows none):
+a new version with Update now (`POST /api/update`) and What's new, Downloading and checking, installed and waiting
+for running tickets with Restart now (`POST /api/restart/now`), Restarting, "You're on vX" (`justUpdated` of
+`GET /api/version`, once per update in this browser) and a failure with its reason and Try again. Progress comes from
+`install` of `GET /api/version`, kept current by App from the `update.updated` event.
+
+`updateText.ts` also words the header's restart pill (an installed update or `ckanban restart`): a quiet wait keeps
+new work going; only the 6 hour backstop or Restart now holds it.
+
+Components are PascalCase `.tsx`, the rest camelCase. Unit tests sit next to their source (`*.test.ts`).

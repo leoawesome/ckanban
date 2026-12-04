@@ -11,8 +11,10 @@ use super::agents::{Agent, Registry};
 use super::{board_port, home, out};
 
 pub const LABEL: &str = "io.ckanban.daemon";
-/// How long the daemon may take to restart once its runs end (`RESTART_MAX_WAIT_MS` in `src/board/board.ts`), in min.
-const RESTART_MAX_WAIT_MIN: u32 = 2;
+/// How long a restart that holds new work waits for runs to end (`RESTART_MAX_WAIT_MS`), in minutes.
+const RESTART_MAX_WAIT_MIN: u64 = ckanban_board::runloop::rules::RESTART_MAX_WAIT_MS / 60_000;
+/// How long a restart waits for a quiet moment before it holds new work (`RESTART_QUIET_MAX_MS`), in hours.
+const RESTART_QUIET_MAX_H: u64 = ckanban_board::runloop::rules::RESTART_QUIET_MAX_MS / 3_600_000;
 /// Each uninstall step's limit (`STEP_LIMIT_MS`).
 const STEP_LIMIT: Duration = Duration::from_secs(15);
 
@@ -159,7 +161,8 @@ pub fn install() -> u8 {
     0
 }
 
-/// Asks the daemon to restart once no run is active: how many runs it waits for, or None when it can't be asked.
+/// Asks the daemon to restart once no run is active (new work keeps starting meanwhile): how many runs are active
+/// now, or None when it can't be asked.
 fn graceful_restart() -> Option<u32> {
     let port = board_port();
     let headers = [("content-type".to_string(), "application/json".to_string())];
@@ -178,8 +181,8 @@ fn graceful_restart() -> Option<u32> {
     Some(if n.is_finite() && n > 0.0 { n as u32 } else { 0 })
 }
 
-/// After `ckanban update` swapped the binary: whether the daemon is installed, and how many runs its restart waits for
-/// (None: it couldn't be asked, so launchd restarted it at once).
+/// After `ckanban update` swapped the binary: whether the daemon is installed, and how many runs are active while its
+/// quiet restart waits (None: it couldn't be asked, so launchd restarted it at once).
 pub fn restart_after_update() -> (bool, Option<u32>) {
     if quiet("launchctl", &["print", &target()]) != 0 {
         return (false, None);
@@ -206,12 +209,17 @@ pub fn restart(now: bool) -> u8 {
             out(&format!("Restarted. Board: {}", board_url()));
         }
         Some(0) => out(&format!("Restarting. Board: {}", board_url())),
-        Some(n) => out(&format!(
-            "Restart pending: waiting for {n} active run{} to finish (at most {RESTART_MAX_WAIT_MIN} min).\nNew runs, huddle wakes and Planning interviews start after the restart; your chat messages are answered as usual. Use `ckanban restart --now` to restart at once.",
-            if n == 1 { "" } else { "s" }
-        )),
+        Some(n) => out(&restart_waiting(n)),
     }
     0
+}
+
+/// What `ckanban restart` says while the restart waits for `n` active runs.
+pub fn restart_waiting(n: u32) -> String {
+    let (runs, are) = if n == 1 { ("run", "is") } else { ("runs", "are") };
+    format!(
+        "Restart waiting: {n} {runs} {are} active. New work keeps starting; the board restarts as soon as nothing is running (after {RESTART_QUIET_MAX_H} hours it holds new work and restarts within {RESTART_MAX_WAIT_MIN} minutes). Use `ckanban restart --now` to restart at once."
+    )
 }
 
 pub fn open() -> u8 {

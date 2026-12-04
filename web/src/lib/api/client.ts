@@ -9,7 +9,7 @@ import { isImageFile } from "../attachText";
 import { req } from "./request";
 import type { Health, Profile, RepoKind, SetupDetection, Snippet, SnippetInput, TicketPage, TicketRow, VersionHistory } from "./types/board";
 import type { BrowsersState, DeviceView } from "./types/browsers";
-import type { DiskSpace, FreeUp } from "./types/disk";
+import type { DiskSpace, FreeUp, RestartState, UpdateInstall, VersionInfo } from "./types/disk";
 import type { ClaudeSignInState } from "./types/claudeSignin";
 import type { AgentInfo, ClaudeProject, ClaudeSession, HelpCard, HelpKind, QuickChat, SessionEntry, ToolDetail, WorkflowAgentDetail } from "./types/chat";
 import type { AgentStatus, McpAddInput, McpConfig, McpState } from "./types/connections";
@@ -60,9 +60,10 @@ export const api = {
   usage: (fresh = false) => req<UsageResult>("GET", `/api/usage${fresh ? "?fresh=1" : ""}`),
   /** What every board spent today (local day). */
   spend: () => req<TodaySpend>("GET", "/api/spend"),
-  version: () => req<{ version: string; latest: string | null; updateAvailable: boolean; url: string | null }>("GET", "/api/version"),
+  version: () => req<VersionInfo>("GET", "/api/version"),
+  /** Update now: the user only; 202 started, 200 with `alreadyRunning` when one runs or waits for its restart. */
+  updateNow: () => req<UpdateInstall & { alreadyRunning: boolean }>("POST", "/api/update", {}),
   health: () => req<Health>("GET", "/api/health"),
-  /** pending: a daemon restart holds new runs until the `waiting` active runs finish. */
   remote: () => req<RemoteState>("GET", "/api/remote"),
   setRemote: (enabled: boolean) => req<RemoteState>("POST", "/api/remote", { enabled }),
   browsers: () => req<BrowsersState>("GET", "/api/browsers"),
@@ -104,7 +105,11 @@ export const api = {
   pushRemove: (key: { id: string } | { endpoint: string }) => req<{ removed: boolean; devices: PushDevice[] }>("POST", "/api/push/remove", key),
   pushTest: (id: string, profile: string | null) => req<{ ok: boolean; error: string | null }>("POST", "/api/push/test", profile ? { id, profile } : { id }),
   pushVisible: (endpoint: string, visible: boolean) => req<{ ok: boolean }>("POST", "/api/push/visible", { endpoint, visible }),
-  restartState: () => req<{ pending: boolean; waiting: number }>("GET", "/api/restart"),
+  /** pending: the restart holds new runs (backstop or Restart now) until the `waiting` active runs finish; mode
+   * "quiet": it waits for a moment with no run active and holds nothing; null: no restart wanted. */
+  restartState: () => req<RestartState>("GET", "/api/restart"),
+  /** Restart now (the user only): restarts at once; runs cut off carry on after the restart. */
+  restartNow: () => req<{ running: number }>("POST", "/api/restart/now", {}),
   awakeState: () => req<{ held: boolean }>("GET", "/api/awake"),
   /** Free space for the low-disk banner. */
   diskSpace: () => req<DiskSpace>("GET", "/api/disk"),

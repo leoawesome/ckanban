@@ -48,8 +48,9 @@ and HTTP calls, as `contracts/cli.md` writes them. The CLI contract tests run it
 - `src/cli/browser_mcp/`: `browser-mcp`, one run's stdio MCP server for a board browser (its tool list and page
   scripts are Bun's own files, on `ckanban_board::browsers::cdp::Cdp`). `src/cli/remote.rs`: `remote on|off|status`
   on `outside::phone` (the terminal QR code is `qr_terminal`, checked against Bun's). `src/cli/update.rs`: `update`; a release binary
-  downloads the latest release, checks SHA256SUMS, the signature and `--version`, swaps itself and restarts the daemon;
-  a build from source says how to update from source. `uninstall` turns phone access off with this binary's `remote off`.
+  runs `src/self_update.rs` (downloads the latest release, checks SHA256SUMS, the signature and `--version`, swaps
+  itself in; the board's Update now, `POST /api/update`, runs the same steps through its `Installer`, one at a time in
+  the background), then asks for a quiet restart; a build from source says how to update from source. `uninstall` turns phone access off with this binary's `remote off`.
 - `src/cli/artifact.rs`: `artifact publish|read|publish-output` on `src/artifact.rs` (the port of `runArtifactJob`:
   Claude Code on a pty, and the Markdown page with `comrak`). No command hands anything to Bun any more (P3).
 

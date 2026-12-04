@@ -29,6 +29,9 @@ import { QuickChatPane } from "../features/quickchat/QuickChat";
 import { usePhone } from "../hooks/usePhone";
 import { StatusPill, UsageBox } from "../features/usage/UsagePill";
 import { LowDiskBanner } from "../features/disk/LowDiskBanner";
+import { UpdateBanner } from "../features/update/UpdateBanner";
+import { restartPill } from "../features/update/updateText";
+import type { RestartState, VersionInfo } from "../lib/api/types/disk";
 import { ClaudeSignInStrip } from "../features/claudeSignin/ClaudeSignInStrip";
 import { useUsage } from "../hooks/useUsage";
 import { Board, useCollapsedColumns } from "../features/board/Board";
@@ -234,7 +237,9 @@ export function App() {
   }, []);
   // Phone notifications: tell the daemon while the board is on screen here, open tapped notifications' tickets.
   useEffect(() => startPushClient(), []);
-  const [version, setVersion] = useState<{ version: string; latest: string | null; updateAvailable: boolean } | null>(null);
+  const [version, setVersion] = useState<VersionInfo | null>(null);
+  const versionRef = useRef(version);
+  versionRef.current = version;
 
   const loadProfiles = useCallback(async () => {
     const ps = await api.profiles();
@@ -372,8 +377,9 @@ export function App() {
   }, [slug]);
 
   // After the daemon restarts or the laptop wakes, events were missed: reload everything.
-  // A pending daemon restart holds new runs on every board: show it so queued cards don't look stuck.
-  const [restart, setRestart] = useState({ pending: false, waiting: 0 });
+  // A daemon restart waits for a quiet moment (new work keeps going) or, at its backstop or after Restart now, holds
+  // new runs on every board: the pill says which, so queued cards don't look stuck.
+  const [restart, setRestart] = useState<RestartState>({ pending: false, waiting: 0 });
   useEffect(() => { api.restartState().then(setRestart).catch(() => {}); }, []);
   // The daemon keeps the Mac awake while work runs (board setting): said quietly in the running pill's tooltip.
   const [awake, setAwake] = useState(false);
@@ -381,6 +387,12 @@ export function App() {
 
   useEffect(() => onReconnect(() => {
     api.restartState().then(setRestart).catch(() => {});
+    // Back after a restart into another version (Update now): load that version's page.
+    api.version().then((v) => {
+      const was = versionRef.current?.version;
+      if (was && was !== v.version) location.reload();
+      else setVersion(v);
+    }).catch(() => {});
     api.awakeState().then((s) => setAwake(s.held)).catch(() => {});
     loadProfiles().catch(() => {});
     loadInbox();
@@ -489,7 +501,13 @@ export function App() {
           return;
         }
         if (e.type === "restart.updated") {
-          setRestart({ pending: e.pending, waiting: e.waiting });
+          const { type: _type, ...state } = e;
+          setRestart(state);
+          return;
+        }
+        if (e.type === "update.updated") {
+          const { type: _type, ...install } = e;
+          setVersion((v) => (v ? { ...v, install } : v));
           return;
         }
         if (e.type === "awake.updated") {
@@ -719,6 +737,7 @@ export function App() {
   const knownTags = useMemo(() => boardTags(tickets), [tickets]);
 
   const updateKey = `update:${version?.latest}`;
+  const pill = restartPill(restart, version?.install.state === "installed");
   const pathKey = `path:${missing.join(",")}`;
   const folderKey = `folder:${profile?.slug}`;
   const toggleFilter = (id: FilterId) => setFilters((f) => {
@@ -916,11 +935,7 @@ export function App() {
         )}
         <StatusPill state={usage} openRequest={usageRequest}
           board={!profile ? undefined : !ticketsLoaded ? null : { ...running, queued, awake }} />
-        {restart.pending && (
-          <span className="pill warn" title="The daemon restarts once every active run (on any board) has finished, or after 2 minutes; runs it cuts off carry on after it. Until then queued tickets, huddle wakes and Planning interviews wait; your own chat messages are answered as usual.">
-            Restart pending{restart.waiting > 0 ? ` · waiting for ${restart.waiting} ${restart.waiting === 1 ? "run" : "runs"}` : ""}
-          </span>
-        )}
+        {pill && <span className="pill warn" title={pill.title}>{pill.text}</span>}
         <div className="spacer" />
         <Inbox items={inbox} snoozed={snoozed} openRequest={inboxRequest} onPick={(i) => openFrom(i.profile, i.id)}
           onMarkDone={(i) => void inboxDone(i)} onSnooze={(i, on, len) => void inboxSnooze(i, on, len)} onSnoozeAll={(l) => void inboxSnoozeAll(l)}
@@ -966,12 +981,7 @@ export function App() {
 
       <ClaudeSignInStrip />
       <LowDiskBanner />
-      {version?.updateAvailable && !dismissed.has(updateKey) && (
-        <div className="banner info" role="status">
-          <span>ckanban v{version.latest} is available (you have v{version.version}). Run <code>ckanban update</code> in a terminal.</span>
-          <button className="icon-btn" aria-label="Dismiss" title="Hide until next time" onClick={() => dismiss(updateKey)}><CloseIcon size={12} /></button>
-        </div>
-      )}
+      <UpdateBanner version={version} restart={restart} newHidden={dismissed.has(updateKey)} onHideNew={() => dismiss(updateKey)} />
       {missing.length > 0 && !dismissed.has(pathKey) && (
         <div className="banner info" role="status">
           <span>

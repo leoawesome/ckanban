@@ -133,12 +133,11 @@ describe("restart", () => {
     expect(req.headers.origin).toBeUndefined();
     expect(newCalls(before)).toEqual([`launchctl print ${JOB}`]);
 
-    for (const [n, word] of [[1, "run"], [3, "runs"]] as const) {
+    for (const [n, words] of [[1, "run is"], [3, "runs are"]] as const) {
       fb.reset(() => ({ json: { running: n } }));
       const p = await run([]);
       expect(p.code).toBe(0);
-      expect(p.stdout).toBe(`Restart pending: waiting for ${n} active ${word} to finish (at most 2 min).
-New runs, huddle wakes and Planning interviews start after the restart; your chat messages are answered as usual. Use \`ckanban restart --now\` to restart at once.\n`);
+      expect(p.stdout).toBe(`Restart waiting: ${n} ${words} active. New work keeps starting; the board restarts as soon as nothing is running (after 6 hours it holds new work and restarts within 2 minutes). Use \`ckanban restart --now\` to restart at once.\n`);
     }
   });
 

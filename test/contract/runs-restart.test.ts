@@ -1,5 +1,7 @@
-// Outside-in contract: the daemon restart and runs. POST /api/restart holds new runs until the active ones finish, then
-// the daemon exits (launchd starts it again; here the test does, on the same data folder). A daemon stopped (SIGTERM)
+// Outside-in contract: the daemon restart and runs. POST /api/restart waits for a moment with no run active, holding
+// nothing (new tickets start meanwhile), then the daemon exits (launchd starts it again; here the test does, on the same
+// data folder). Past the quiet wait (6 h; CKANBAN_RESTART_QUIET_MAX_MS shortens it here) it holds new runs until the
+// active ones finish. A daemon stopped (SIGTERM)
 // while runs are going resumes them after its next start: a work run in the same session, a follow-up wake as a
 // follow-up, a main ticket woken again from its saved events. See contracts/api.md (System: /api/restart) and
 // contracts/data-files.md (ticket.md, comments.jsonl).
@@ -53,37 +55,107 @@ async function create(title: string, body: string, status = "ready", main = fals
   return r.data;
 }
 
+// A second board with its own folder: on one plain folder, runs that edit wait for each other (folderWait), which
+// would hold a new ticket for a reason other than the restart.
+const QB = "restart-q";
+let qbReady = false;
+async function quietBoard(): Promise<void> {
+  if (qbReady) return;
+  const qDir = join(root, "q-project");
+  mkdirSync(qDir);
+  expect((await d.api("POST", "/api/profiles", { name: QB, path: qDir })).status).toBe(201);
+  qbReady = true;
+}
+const NO_RESTART = { pending: false, waiting: expect.any(Number), mode: null, since: null, holdAt: null };
+const USER_ONLY = "Restart now is for the user only, from the board in a browser: a board run, a check script or another program can't do it. Ask the user to do it in the board.";
+
 describe("POST /api/restart", () => {
-  test("waits for the active run, holds new runs meanwhile, then exits; the next start runs what was held", async () => {
+  test("waits for a moment with no run active, holding nothing: a new ticket starts meanwhile; requests merge", async () => {
+    await quietBoard();
     const ev = await events(d);
+    // Restart now is the user's only (a script or a run gets 403) and nothing changes.
+    const now = await d.api("POST", "/api/restart/now", {});
+    expect([now.status, now.data]).toEqual([403, { error: USER_ONLY }]);
+    expect((await d.api("GET", "/api/restart")).data).toEqual({ ...NO_RESTART, waiting: 0 });
+
     const gate = s.gate("busy");
     const busy = await create("Busy", `x ${s.set("busy", [{ waitFile: gate.file, summary: "Busy done." }])}`);
     await running(d, SLUG, busy.id, WAIT);
-    expect((await d.api("GET", "/api/restart")).data).toEqual({ pending: false, waiting: 1 });
+    expect((await d.api("GET", "/api/restart")).data).toEqual({ ...NO_RESTART, waiting: 1 });
 
     const r = await d.api("POST", "/api/restart", {});
     expect(r.status).toBe(200);
     expect(r.data).toEqual({ running: 1, alreadyPending: false });
-    expect((await d.api("GET", "/api/restart")).data).toEqual({ pending: true, waiting: 1 });
+    const st = (await d.api("GET", "/api/restart")).data;
+    expect(st).toEqual({ pending: false, waiting: 1, mode: "quiet", since: expect.any(String), holdAt: expect.any(String) });
+    // Six hours of quiet wait before the backstop.
+    expect(Date.parse(st.holdAt) - Date.parse(st.since)).toBe(6 * 3600_000);
+    // A second request merges into the first.
     expect((await d.api("POST", "/api/restart", {})).data).toEqual({ running: 1, alreadyPending: true });
-    await until(() => ev.all.some((e) => e.type === "restart.updated" && e.pending === true && e.waiting === 1), WAIT, "restart.updated");
+    await until(() => ev.all.some((e) => e.type === "restart.updated" && e.mode === "quiet" && e.pending === false && e.waiting === 1), WAIT, "restart.updated");
+
+    // A ticket moved to Ready now starts at once; the restart waits for it too.
+    const gate2 = s.gate("fresh");
+    const fresh = await create("Fresh", `x ${s.set("fresh", [{ waitFile: gate2.file, summary: "Fresh done." }])}`, "ready", false, QB);
+    await running(d, QB, fresh.id, WAIT);
+    await until(() => ev.all.some((e) => e.type === "restart.updated" && e.mode === "quiet" && e.waiting === 2), WAIT, "restart.updated waiting 2");
+
+    // The first run ends: the board isn't quiet yet, so no restart.
+    gate.release();
+    await settled(d, SLUG, busy.id, (x) => x.status === "review", WAIT);
+    expect(await Promise.race([d.exited(), Bun.sleep(1_500).then(() => "still running")])).toBe("still running");
+    // (Fresh still runs; the anchor's main ticket may be woken by Busy's end too.)
+    const mid = (await d.api("GET", "/api/restart")).data;
+    expect(mid.mode).toBe("quiet");
+    expect(mid.waiting).toBeGreaterThan(0);
+
+    // The last run ends: the daemon exits by itself.
+    gate2.release();
+    const code = await Promise.race([d.exited(), Bun.sleep(WAIT).then(() => "still running")]);
+    expect(code).toBe(0);
+    ev.close();
+    expect(meta(busy.id)).toMatchObject({ status: "review", outcome: "done" });
+    expect(meta(fresh.id)).toMatchObject({ status: "review", outcome: "done" });
+    expect(s.runs("fresh")).toHaveLength(1);
+
+    // The next test shortens the quiet wait (the backstop) to 2 s.
+    d.env.CKANBAN_RESTART_QUIET_MAX_MS = "2000";
+    await d.respawn();
+    expect((await d.api("GET", "/api/restart")).data).toEqual(NO_RESTART);
+  }, 480_000);
+
+  test("backstop: with no quiet moment it holds new work, then exits once the runs end; the next start runs what was held", async () => {
+    await quietBoard();
+    const ev = await events(d);
+    const gate = s.gate("busy2");
+    const busy = await create("Busy 2", `x ${s.set("busy2", [{ waitFile: gate.file, summary: "Busy 2 done." }])}`);
+    await running(d, SLUG, busy.id, WAIT);
+
+    expect((await d.api("POST", "/api/restart", {})).data).toEqual({ running: 1, alreadyPending: false });
+    const st = (await d.api("GET", "/api/restart")).data;
+    expect(Date.parse(st.holdAt) - Date.parse(st.since)).toBe(2_000);
+    await until(async () => (await d.api("GET", "/api/restart")).data.mode === "holding", WAIT, "the backstop");
+    expect((await d.api("GET", "/api/restart")).data).toEqual({ pending: true, waiting: 1, mode: "holding", since: st.since, holdAt: st.holdAt });
+    await until(() => ev.all.some((e) => e.type === "restart.updated" && e.mode === "holding" && e.pending === true), WAIT, "restart.updated holding");
+    // Requests while it holds merge into it.
+    expect((await d.api("POST", "/api/restart", {})).data).toEqual({ running: 1, alreadyPending: true });
 
     // A ticket moved to Ready now waits for the restart.
-    const held = await create("Held", `x ${s.set("held", [{ summary: "Held done." }])}`);
+    const held = await create("Held", `x ${s.set("held", [{ summary: "Held done." }])}`, "ready", false, QB);
     await Bun.sleep(1_000);
     expect(s.runs("held")).toHaveLength(0);
-    expect((await view(d, SLUG, held.id)).running).toBe(false);
+    expect((await view(d, QB, held.id)).running).toBe(false);
 
-    // The active run finishes; then the daemon exits by itself.
     gate.release();
     const code = await Promise.race([d.exited(), Bun.sleep(WAIT).then(() => "still running")]);
     expect(code).toBe(0);
     ev.close();
     expect(meta(busy.id)).toMatchObject({ status: "review", outcome: "done" });
 
+    delete d.env.CKANBAN_RESTART_QUIET_MAX_MS;
     await d.respawn();
-    expect((await d.api("GET", "/api/restart")).data).toEqual({ pending: false, waiting: expect.any(Number) });
-    const v = await settled(d, SLUG, held.id, (x) => x.status === "review", WAIT);
+    expect((await d.api("GET", "/api/restart")).data).toEqual(NO_RESTART);
+    const v = await settled(d, QB, held.id, (x) => x.status === "review", WAIT);
     expect(v.outcome).toBe("done");
     expect(s.runs("held")).toHaveLength(1);
   }, 480_000);

@@ -9,7 +9,7 @@ mod artifact;
 mod board;
 mod browser_mcp;
 mod http;
-mod launchd;
+pub(crate) mod launchd;
 mod remote;
 mod text;
 mod update;
@@ -62,12 +62,12 @@ Usage:
   ckanban dev          Run the server in the foreground
   ckanban start        Same as dev (used by launchd)
   ckanban install      Install and start the launchd background daemon (macOS)
-  ckanban restart      Restart the daemon once active runs finish (after pulling or building changes)
+  ckanban restart      Restart the daemon once no run is active (after pulling or building changes)
                        --now: restart at once (cut-off replies resume after the restart)
   ckanban uninstall    Stop and remove the launchd daemon, turn off phone access and remove the MCP
                        from Claude Code and Codex (your boards stay)
   ckanban open         Open the board in your browser
-  ckanban update       Update to the latest release and restart the daemon
+  ckanban update       Update to the latest release; the board restarts once nothing is running
   ckanban remote on|off|status
                        Phone access over Tailscale (tailnet only, your login only)
   ckanban artifact publish <file> [--url <artifact url>] [--title <title>]

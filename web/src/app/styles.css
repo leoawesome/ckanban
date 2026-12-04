@@ -353,6 +353,21 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
   .disk-banner > .btn { min-height: var(--tap); }
   .banner.disk-banner .icon-btn { width: var(--tap); height: var(--tap); }
 }
+/* Update now (features/update): a new version, its progress, the wait for running work, then the result. */
+.banner.update-banner { background: var(--surface-2); color: var(--text); }
+.banner.update-banner.wait { background: var(--warn-soft); }
+.banner.update-banner.done { background: var(--ok-soft); }
+.banner.update-banner.fail { background: var(--err-soft); color: var(--err); }
+.update-banner > .btn { flex: none; }
+.update-line { display: inline-flex; align-items: center; gap: var(--sp-2h); }
+.update-line .spinner { flex: none; }
+@media (max-width: 720px) {
+  /* Text on its own line, the button and × under it; both big enough to tap. */
+  .banner.update-banner { flex-wrap: wrap; row-gap: var(--sp-2); font-size: var(--fs-md); }
+  .banner.update-banner.has-action > span:first-child { flex-basis: 100%; }
+  .update-banner > .btn { min-height: var(--tap); }
+  .banner.update-banner .icon-btn { width: var(--tap); height: var(--tap); }
+}
 /* Claude's sign-in (features/claudeSignin): a rounded strip under the header, yellow before it runs out, red once
    signed out (the words say which, not only the colour); Sign in on the right. */
 .banner.cs-strip { margin: var(--sp-4); border: 0; border-radius: var(--r-md); padding: var(--sp-3) var(--sp-4); font-size: var(--fs-md); }

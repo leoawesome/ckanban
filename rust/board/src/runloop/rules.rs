@@ -23,8 +23,17 @@ pub const ANSWER_PREFIX: &str = "My answers:";
 pub const FOLDER_WAIT: &str = "waiting: another ticket is using the folder";
 /// What a stalled run's session is told when the user restarts it.
 pub const STALL_RESTART_TEXT: &str = "Your previous run stopped responding and the user restarted it. Continue where you left off.";
-/// A requested restart waits this long for active runs to finish, then restarts anyway.
+/// Once a restart holds new work (the backstop below), it waits this long for active runs to finish, then restarts
+/// anyway (cut-off runs carry on after the restart).
 pub const RESTART_MAX_WAIT_MS: u64 = 2 * 60_000;
+/// A requested restart waits this long for a moment with no run active on any board, holding nothing; then it holds
+/// new work and restarts within `RESTART_MAX_WAIT_MS`.
+pub const RESTART_QUIET_MAX_MS: u64 = 6 * 60 * 60_000;
+
+/// `RESTART_QUIET_MAX_MS`, or `CKANBAN_RESTART_QUIET_MAX_MS` when set (tests shorten it).
+pub fn restart_quiet_max_ms() -> u64 {
+    std::env::var("CKANBAN_RESTART_QUIET_MAX_MS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(RESTART_QUIET_MAX_MS)
+}
 pub const DRAFT_THROTTLE_MS: u64 = 120;
 /// What Claude is told when the user stops one of its workflows from the board.
 pub const WORKFLOW_STOPPED_TEXT: &str = "The user stopped your workflow from the board. Don't start it again; finish the task with the results you already have and say which parts the workflow didn't get to.";

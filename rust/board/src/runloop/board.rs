@@ -104,6 +104,8 @@ pub struct RunSt {
     pub draft: String,
     pub status_eligible: bool,
     pub nudged: bool,
+    /// Its end put its board in `State::ending` (taken out again once the end is over, even if the end panicked).
+    pub ending: bool,
 }
 
 pub struct ActiveRun {
@@ -126,12 +128,27 @@ impl ActiveRun {
     }
 }
 
+/// A wanted restart: asked for at `since_ms`; past `hold_at_ms` without a quiet moment it holds new work.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RestartWant {
+    pub since_ms: f64,
+    pub hold_at_ms: f64,
+}
+
 /// The board's state the loop keeps (`Board` fields).
 #[derive(Default)]
 pub struct State {
     pub runs: HashMap<String, Arc<ActiveRun>>,
     pub shutting_down: bool,
+    /// The restart holds new work (the backstop, or Restart now): nothing new starts except replies to the user.
     pub restart_pending: bool,
+    /// A restart is wanted (`POST /api/restart`): when it was asked for, and when its quiet wait ends.
+    pub restart_want: Option<RestartWant>,
+    /// Restart now went ahead: a quiet wait still going stops.
+    pub restart_fired: bool,
+    /// Boards of runs taken out of `runs` whose end (`after_run`: move on done, dispatch, plan wakes) is still going:
+    /// a restart counts them as active, so it can't cut that end short.
+    pub ending: Vec<String>,
     /// Per ticket: the last form answer taken and when (`recentAnswers`).
     pub recent_answers: HashMap<String, (String, f64)>,
     /// Latest live progress of each workflow by "slug/id/toolUseId" (`workflowLive`).
@@ -391,8 +408,14 @@ impl RunLoop {
         self.state.lock().shutting_down
     }
 
+    /// The restart holds new work (backstop or Restart now). A quiet wait holds nothing.
     pub fn restart_pending(&self) -> bool {
         self.state.lock().restart_pending
+    }
+
+    /// A restart is wanted, quiet or holding.
+    pub fn restart_wanted(&self) -> bool {
+        self.state.lock().restart_want.is_some()
     }
 
     pub(crate) fn profile(&self, slug: &str) -> Option<Map<String, Value>> {
@@ -681,10 +704,26 @@ impl RunLoop {
                 })
                 .await;
             }
-            me.clone().after_run(r.clone()).await;
+            // Its own task: a panic in the end still takes the board out of `ending`, so a quiet restart isn't left
+            // waiting for an end that is over.
+            if let Err(e) = tokio::spawn(me.clone().after_run(r.clone())).await {
+                eprintln!("[board] the end of run {}/{} crashed: {e}", r.slug, r.id);
+            }
+            me.end_ending(&r);
+            me.restart_work_changed();
             let _ = r.done.send(true);
         });
         None
+    }
+
+    /// Takes the run's board out of `State::ending` once its end is over (or crashed), if its end put it there.
+    pub(crate) fn end_ending(&self, r: &ActiveRun) {
+        if std::mem::take(&mut r.st.lock().ending) {
+            let mut st = self.state.lock();
+            if let Some(i) = st.ending.iter().position(|s| *s == r.slug) {
+                st.ending.swap_remove(i);
+            }
+        }
     }
 
     /// The end of a run (`start`'s `finally`).
@@ -697,7 +736,10 @@ impl RunLoop {
                 if st.runs.get(&Self::key(&r.slug, &r.id)).is_some_and(|x| Arc::ptr_eq(x, &r)) {
                     st.runs.remove(&Self::key(&r.slug, &r.id));
                 }
+                // Still active for a restart until this end is over (the caller takes it out).
+                st.ending.push(r.slug.clone());
             }
+            r.st.lock().ending = true;
             // The run may have changed the folder's history: ask git again next time.
             if let Some(path) = me.profile(&r.slug).and_then(|p| p.get("path").and_then(Value::as_str).map(PathBuf::from)) {
                 crate::git::repo::forget_repo_kind(Some(&path));
@@ -716,9 +758,7 @@ impl RunLoop {
             let me = self.clone();
             let slug = run.slug.clone();
             let _ = tokio::task::spawn_blocking(move || {
-                if me.restart_pending() {
-                    me.emit_restart();
-                }
+                me.restart_work_changed();
                 // A request to turn version history on goes first once the folder is free (then Ready tickets wait).
                 if let Some(path) = me.board_path(&slug) {
                     me.turn_on_when_free(&path);
@@ -735,9 +775,7 @@ impl RunLoop {
             // Under decide like Bun's one-step run end; advance_plans may check git here, which briefly holds up
             // other decisions (chat sends), as chat_now's own advance_plans call does.
             let _g = me.decide.lock();
-            if me.restart_pending() {
-                me.emit_restart();
-            }
+            me.restart_work_changed();
             let down = me.shutting_down();
             // A new run of the ticket that started meanwhile owns these fields now.
             let again = me.is_running(&r.slug, &r.id);
@@ -787,9 +825,7 @@ impl RunLoop {
         {
             eprintln!("[board] couldn't record the end of run {slug}/{id}: {e}");
         }
-        if self.restart_pending() {
-            self.emit_restart();
-        }
+        self.restart_work_changed();
         let _ = run.done.send(true);
     }
 

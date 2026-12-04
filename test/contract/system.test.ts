@@ -70,10 +70,24 @@ test("GET /api/health says what can be found", async () => {
 test("GET /api/version: the latest release, asked once and kept", async () => {
   const r = await d.api("GET", "/api/version");
   expect(r.status).toBe(200);
-  expect(r.data).toEqual({ version: "dev", latest: "999.1.0", updateAvailable: false, url: "https://example.invalid/releases/v999.1.0" });
+  expect(r.data).toEqual({
+    version: "dev", latest: "999.1.0", updateAvailable: false, url: "https://example.invalid/releases/v999.1.0",
+    install: { state: "idle", from: "dev", version: null, error: null, changed: false, startedAt: null, finishedAt: null, autoRestart: false },
+    justUpdated: null,
+  });
   const n = asked;
   expect((await d.api("GET", "/api/version")).data.latest).toBe("999.1.0");
   expect(asked).toBe(n);
+});
+
+test("POST /api/update: Update now is the user's only; a script gets 403 and nothing starts", async () => {
+  const r = await d.api("POST", "/api/update", {});
+  expect(r.status).toBe(403);
+  expect(r.data.error).toStartWith("Update now is for the user only");
+  expect((await d.api("GET", "/api/version")).data.install.state).toBe("idle");
+  // Only POST at /api/update itself.
+  expect((await d.api("GET", "/api/update")).status).toBe(404);
+  expect((await d.api("POST", "/api/update/x", {})).status).toBe(404);
 });
 
 test("GET /api/claude/defaults and /api/claude/projects", async () => {

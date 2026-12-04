@@ -111,6 +111,7 @@ it listed).
   messages.json  waits.json  helper-state.json  telegram-*.json  claude-signin.json                STATE
   session-summaries.json  usage-last.json  mcp-seen.json  claude-ai-connectors.json
   claude-commands.json  model-versions.json  automation-bin/ckanban                               CACHE
+  last-update.json                                                                                STATE (last update)
   daemon.log(.1,.2)  debug/  share-tmp/  side-calls/  artifact-helper/  signin/
   automation-tests/  browsers-removed/  browser-files/                                            scratch
 ```
@@ -196,6 +197,7 @@ mcp-seen.json
 claude-ai-connectors.json
 claude-commands.json
 model-versions.json
+last-update.json
 automation-bin/ckanban
 daemon.log
 daemon.log.1
@@ -753,6 +755,7 @@ Read once and held in memory; the daemon's next save overwrites outside edits.
 | `claude-ai-connectors.json` | compact JSON array of connector names | `mcp.ts`, plain write | read once |
 | `claude-commands.json` | pretty JSON `{ "bundledSkills": string[] }` | `commands.ts`, atomic | read once |
 | `model-versions.json` | pretty JSON `{ "versions": { "<family>": "5.5" } }` | `model-versions.ts`, atomic | read once |
+| `last-update.json` | pretty JSON +nl `{ "from": "<old version>", "to": "<new version>", "at": ISO }` | `rust/src/self_update.rs` (`record_swap`), atomic, after Update now or `ckanban update` swapped the binary in | read once at daemon start for `justUpdated` of `GET /api/version` |
 | `learned/scanned-at.json` | compact JSON +nl `{ "<slug>/<id>": updatedAt }` | `learner.ts`, atomic, 2 s after a change | read once |
 | `profiles/<slug>/run-logs-compressed.jsonl` | JSONL `{ id, key }` with `key` = `` `${doneAt ?? updatedAt}|${runCount ?? 0}` `` | `RunLogCompressor`, append | read once per board |
 | `automation-bin/ckanban` | `#!/bin/sh` + `exec '<ckanban argv>' "$@"`, mode `0755` | `integrations/script.ts`, plain write when it differs | |

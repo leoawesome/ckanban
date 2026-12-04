@@ -61,8 +61,8 @@ Tell them:
 ## Updating, restarting, uninstalling
 
 ```bash
-ckanban update      # get the latest release; the service restarts once active runs finish
-ckanban restart     # restart the service once active runs finish (--now: at once)
+ckanban update      # get the latest release; the service restarts once nothing is running
+ckanban restart     # restart the service once nothing is running (--now: at once)
 ckanban uninstall   # stop and remove the service, phone access and the Claude Code/Codex link; boards in ~/.claude-kanban are kept
 ```
 

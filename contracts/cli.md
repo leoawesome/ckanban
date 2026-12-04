@@ -77,12 +77,12 @@ Usage:
   ckanban dev          Run the server in the foreground
   ckanban start        Same as dev (used by launchd)
   ckanban install      Install and start the launchd background daemon (macOS)
-  ckanban restart      Restart the daemon once active runs finish (after pulling or building changes)
+  ckanban restart      Restart the daemon once no run is active (after pulling or building changes)
                        --now: restart at once (cut-off replies resume after the restart)
   ckanban uninstall    Stop and remove the launchd daemon, turn off phone access and remove the MCP
                        from Claude Code and Codex (your boards stay)
   ckanban open         Open the board in your browser
-  ckanban update       Update to the latest release and restart the daemon
+  ckanban update       Update to the latest release; the board restarts once nothing is running
   ckanban remote on|off|status
                        Phone access over Tailscale (tailnet only, your login only)
   ckanban artifact publish <file> [--url <artifact url>] [--title <title>]
@@ -164,14 +164,13 @@ The plist is written before `launchctl` runs, so it stays in place when bootstra
 3. Result:
    - null (or `--now`): `launchctl kickstart -k gui/<uid>/io.ckanban.daemon` (output inherited); non-zero exit is passed through as the exit code. Then stdout `Restarted. Board: http://localhost:<port>`.
    - `running == 0`: stdout `Restarting. Board: http://localhost:<port>`.
-   - `running == N > 0`: stdout (two lines):
+   - `running == N > 0`: stdout (one line):
 
 ```
-Restart pending: waiting for N active run(s) to finish (at most 2 min).
-New runs, huddle wakes and Planning interviews start after the restart; your chat messages are answered as usual. Use `ckanban restart --now` to restart at once.
+Restart waiting: N runs are active. New work keeps starting; the board restarts as soon as nothing is running (after 6 hours it holds new work and restarts within 2 minutes). Use `ckanban restart --now` to restart at once.
 ```
 
-  ("run" when N is 1, "runs" otherwise; 2 is `RESTART_MAX_WAIT_MS / 60000`.)
+  ("1 run is" when N is 1, "N runs are" otherwise; 6 is `RESTART_QUIET_MAX_MS / 3600000`, 2 is `RESTART_MAX_WAIT_MS / 60000`.)
 
 ### `ckanban uninstall`
 
@@ -187,13 +186,14 @@ Runs `open http://localhost:<port>`. Exit code: always 0 (the `open` exit code i
 ### `ckanban update`
 
 - From source (version `dev`, no `CKANBAN_VERSION` at build time): stdout ``Running from source: use `git pull && bun run build:web && scripts/build-rust.sh && ckanban restart`.``, exit 0. A release binary (`scripts/build-bin.ts`) does the rest below (`rust/src/cli/update.rs`).
-- Gets the latest release from `https://api.github.com/repos/leoawesome/ckanban/releases/latest`. Unreachable: stderr `Could not reach GitHub to check for updates.`, exit 1.
-- Same version: stdout `Already on the latest version (v<VERSION>).`
-- Needs assets `ckanban-darwin-<arch>` and `SHA256SUMS`; missing: stderr `No build for darwin-<arch> in release v<ver>.` or `Release v<ver> has no SHA256SUMS, so the download can't be verified. Not updated.`, exit 1.
+- The same steps as the board's Update now (`POST /api/update`), shared in `rust/src/self_update.rs`. Every failure exits 1 with one stderr line ending `Nothing was changed.`, and nothing is replaced.
+- Gets the latest release from `https://api.github.com/repos/leoawesome/ckanban/releases/latest`. Unreachable: stderr `Couldn't reach GitHub to check for updates. Nothing was changed.`
+- Not newer than this version (dotted numbers, as `/api/version`'s `updateAvailable`): stdout `Already on the latest version (v<VERSION>).`, exit 0.
+- Needs assets `ckanban-darwin-<arch>` and `SHA256SUMS`; missing: stderr `Release v<ver> has no version for this Mac's chip (<arch>). Nothing was changed.` or `Release v<ver> has no checksum list, so the download can't be checked. Nothing was changed.`
 - stdout `Updating v<old> → v<new>…` (arrow and ellipsis characters in the source).
-- Download error: stderr `Download failed: <status> <statusText>`, exit 1. Checksum mismatch: stderr `Checksum mismatch for <asset>: expected <a>, got <b>. The download may be corrupt or tampered with. Not updated.`; no entry: `SHA256SUMS has no entry for <asset>. Not updated.`, exit 1.
-- Writes `<execPath>.new`, chmod 755. Before the swap (Rust, new): on macOS `codesign --verify --strict` must accept it (stderr `The downloaded app's signature doesn't check out. Not updated.`), and `<new> --version` must print the release's version (stderr `The downloaded app reports version <v>, not v<new>. Not updated.` or `The downloaded app doesn't start. Not updated.`), exit 1 with `.new` removed. Then renames over `execPath`. If the launchd job exists: graceful restart as in `restart` (falls back to `kickstart -k`).
-- stdout `Updated to v<new>.` plus one of: nothing (daemon not installed), ` Daemon restarts once N active run(s) finish; then refresh the board.`, or ` Daemon restarted; refresh the board.`
+- Download error: stderr `The download failed (<status> <statusText>). Nothing was changed.` Checksum mismatch: stderr `The download didn't match its checksum, so it may be damaged or tampered with. Nothing was changed.`; no entry: `The release's checksum list has no entry for <asset>, so the download can't be checked. Nothing was changed.`
+- Holds an flock on `<execPath>.update.lock` for the swap (held by another update: stderr `Another update is running right now. Nothing was changed.`). Writes its own `<execPath>.new-<pid>-<nanos>` (a fresh file, never through a link), chmod 755. `codesign` and `--version` each get 30 seconds (then killed; a hanging `--version` is `doesn't start`). Before the swap: on macOS `codesign --verify --strict` must accept it, from the same Apple team as the running binary when that has a Developer ID (stderr `The downloaded app's signature doesn't check out. Nothing was changed.`), and `<new> --version` must print the release's version (stderr `The downloaded app says it is version <v>, not v<new>. Nothing was changed.` or `The downloaded app doesn't start. Nothing was changed.`), with `.new` removed. Then renames over `execPath` and writes `last-update.json` (`{from, to, at}`) in the data folder. If the launchd job exists: quiet restart as in `restart` (falls back to `kickstart -k`).
+- stdout `Updated to v<new>.` plus one of: nothing (daemon not installed), ` The board restarts as soon as nothing is running (N runs are active now; new work keeps starting meanwhile); then refresh the board.` ("1 run is" when N is 1), or ` The board restarts now; refresh it in a moment.`
 
 ### `ckanban --version` / `-v` / `version`
 
