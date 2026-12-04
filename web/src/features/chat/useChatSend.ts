@@ -46,7 +46,8 @@ export function useChatSend({
       capMap(oldChatOk, OLD_CHAT_OK_MAX);
     }
     setAskOld(false);
-    send(draft);
+    // An old chat the user confirmed (Send anyway, or Enter again): the server keeps it rather than starting fresh.
+    send(draft, { keep: !!old });
   };
   const sendingNow = useRef(new Set<string>());
   const sendFresh = () => {
@@ -56,10 +57,10 @@ export function useChatSend({
       capMap(oldChatOk, OLD_CHAT_OK_MAX);
     }
     setAskOld(false);
-    send(draft, true);
+    send(draft, { fresh: true });
   };
 
-  const send = async (text: string, fresh = false) => {
+  const send = async (text: string, how: { fresh?: boolean; keep?: boolean } = {}) => {
     // A command goes as `/name args`, the way the server queues it and the session shows it.
     const t = messageCommand(text, commands) ? text.trim().replace(/^(\S+)\s+/, "$1 ") : text.trim();
     if (!t || stopping || images.uploading) return;
@@ -67,12 +68,12 @@ export function useChatSend({
     if (sendingNow.current.has(t)) return;
     sendingNow.current.add(t);
     try {
-      await sendOnce(t, fresh);
+      await sendOnce(t, how);
     } finally {
       sendingNow.current.delete(t);
     }
   };
-  const sendOnce = async (t: string, fresh: boolean) => {
+  const sendOnce = async (t: string, how: { fresh?: boolean; keep?: boolean }) => {
     images.clearError();
     stickToBottom.current = true;
     const steer = running;
@@ -81,7 +82,7 @@ export function useChatSend({
     setUndo(null);
     setUndone(null);
     try {
-      const r = await api.chat(slug, ticket.id, t, fresh);
+      const r = await api.chat(slug, ticket.id, t, how);
       // Steering or waiting for a slot: the server queue now shows it. A reply it started keeps its plain bubble while the
       // board holds it until Claude reads it. /clear and /model: the board ran them, nothing reaches the session.
       if ((r.queued?.some((q) => q.text === t) && (steer || !r.running)) || messageCommand(t, commands)?.source === "board") setPending((ps) => ps.filter((p) => p.text !== t));

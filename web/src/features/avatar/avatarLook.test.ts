@@ -6,11 +6,11 @@ import {
 
 test("the lists, in the order the server has them", () => {
   expect([...AVATAR_ANIMALS]).toEqual(["penguin", "lion", "tiger", "fox", "panda", "owl", "cat", "bear", "rabbit", "koala", "frog", "dog"]);
-  expect([...AVATAR_TILES]).toEqual(["black", "white", "sky", "navy", "teal", "forest", "mint", "sand", "coral", "violet"]);
+  expect([...AVATAR_TILES]).toEqual(["black", "white", "cream", "sky", "navy", "teal", "forest", "mint", "sand", "coral", "violet"]);
 });
 
 test("defaults: Claude, you and every built-in teammate", () => {
-  expect(defaultAvatar("claude")).toEqual({ animal: "fox", tile: "navy" });
+  expect(defaultAvatar("claude")).toEqual({ animal: "fox", tile: "cream" });
   expect(defaultAvatar("you")).toEqual({ animal: "penguin", tile: "sky" });
   expect(defaultAvatar({ handle: "x", kind: "human" })).toEqual(YOU_LOOK);
   const want: Record<string, string> = {
@@ -52,7 +52,8 @@ test("an unknown teammate gets a stable look from its name, never Claude's or yo
   }
   // The name spreads over the animals and tiles (not stuck on a few).
   expect(new Set([...looks].map((k) => k.split("/")[0])).size).toBe(AVATAR_ANIMALS.length);
-  expect(new Set([...looks].map((k) => k.split("/")[1])).size).toBe(AVATAR_TILES.length);
+  // Every tile but cream, which came later: hashed looks keep the older list so none changed when it came.
+  expect(new Set([...looks].map((k) => k.split("/")[1])).size).toBe(AVATAR_TILES.length - 1);
 });
 
 test("the clean rule: a known animal and tile only, exact match", () => {
@@ -66,7 +67,7 @@ test("the clean rule: a known animal and tile only, exact match", () => {
 });
 
 test("a saved choice goes over the default, field by field; a missing field is the bot's default", () => {
-  expect(avatarFor("claude", { claude: { animal: "owl" } })).toEqual({ animal: "owl", tile: "navy" });
+  expect(avatarFor("claude", { claude: { animal: "owl" } })).toEqual({ animal: "owl", tile: "cream" });
   expect(avatarFor("qa", { qa: { tile: "coral" } })).toEqual({ animal: "cat", tile: "coral" });
   // Saved under the handle without -N, and under the preset.
   expect(avatarFor("qa-2", { qa: { animal: "dog" } })).toEqual({ animal: "dog", tile: "teal" });
@@ -111,4 +112,20 @@ test("every animal a bot can pick has a 3D model, and no 3D model is left out of
   const { ANIMALS_3D_NAMES, ANIMALS_3D } = await import("./three/animals3d");
   expect([...ANIMALS_3D_NAMES].sort()).toEqual([...AVATAR_ANIMALS].sort());
   for (const a of AVATAR_ANIMALS) expect(ANIMALS_3D[a]).toBeTruthy();
+});
+
+test("Claude's default is the fox on cream; a saved look still wins", () => {
+  expect(CLAUDE_LOOK).toEqual({ animal: "fox", tile: "cream" });
+  expect(avatarFor("claude", null)).toEqual({ animal: "fox", tile: "cream" });
+  expect(avatarFor("claude", { claude: { animal: "fox", tile: "navy" } })).toEqual({ animal: "fox", tile: "navy" });
+  // The cream gradient (its edge comes from styles.css, per theme).
+  expect(tileOf("cream")).toEqual({ a: "#fbf1e3", b: "#f1dcc0" });
+  // Lion and frog stay on navy, and no teammate's hashed look lands on cream or on Claude's old fox on navy.
+  expect(ANIMALS.lion.tile).toBe("navy");
+  expect(ANIMALS.frog.tile).toBe("navy");
+  for (let i = 0; i < 400; i++) {
+    const l = hashedLook(`bot${i}`);
+    expect(l.tile).not.toBe("cream");
+    expect(`${l.animal}/${l.tile}`).not.toBe("fox/navy");
+  }
 });

@@ -14,7 +14,7 @@ describe("animals", () => {
       for (const c of [a.eyeColor, a.rim, ...a.parts.map((p) => p[4])]) expect(c).toMatch(/^#[0-9a-f]{6}$/);
       expect(a.eye[0]).toBeGreaterThan(0);
       expect(a.eye[2]).toBeGreaterThan(0.08);
-      expect(["black", "white", "sky", "navy", "teal", "forest", "mint", "sand", "coral", "violet"]).toContain(a.tile);
+      expect(["black", "white", "cream", "sky", "navy", "teal", "forest", "mint", "sand", "coral", "violet"]).toContain(a.tile);
     }
   });
   test("parts stay inside the picture (the frame shows about ±1.55 head units)", () => {

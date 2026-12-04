@@ -84,6 +84,8 @@ pub struct ChatOptions {
     pub follow_up: bool,
     /// "Send in a fresh chat".
     pub fresh: bool,
+    /// "Send anyway" on an old chat: keep the chat as it is (no automatic fresh chat for this message).
+    pub keep: bool,
     /// From Telegram: `{updateId, tg}`.
     pub telegram: Option<Value>,
     /// Start a new run for it rather than steering one already going.

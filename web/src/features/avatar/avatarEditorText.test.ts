@@ -17,7 +17,7 @@ test("every built-in in the list has its own look", () => {
 });
 
 test("the look in words", () => {
-  expect(lookLine(CLAUDE_LOOK)).toBe("Fox · Navy");
+  expect(lookLine(CLAUDE_LOOK)).toBe("Fox · Cream");
   expect(lookLine({ animal: "panda", tile: "forest" })).toBe("Panda · Forest");
 });
 

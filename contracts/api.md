@@ -368,7 +368,7 @@ from a board sets `frontDesk` to that board.
 | DELETE | `/api/avatars/:name` | | 200 the new set | 403, 400 bad name |
 | PUT | `/api/avatars/claude/name` | `{name: string \| null}` ("" or "Claude" resets) | 200 the new set | 400 body not `{name}`, 403, 400 over 500 avatars |
 
-Each bot (`claude`, `you` or a teammate in handle form: lowercase letters, digits and dashes, at most 64 characters) has one look: `animal` is one of `penguin, lion, tiger, fox, panda, owl, cat, bear, rabbit, koala, frog, dog` and `tile` one of `black, white, sky, navy, teal, forest, mint, sand, coral, violet` (both lists in the picker's order). Values must match exactly: lowercase, no trimming, strings only. A PUT replaces that bot's look with the valid fields it sends and drops everything else (unknown fields, the old cartoon fields `face, color, hair, hairColor, hat, accessory, eyes, detail, background`, unknown animals or tiles); it answers 400 when nothing valid is left. Both fields are optional: a missing one means that bot's default, which the browser fills in. `name` is only kept on `claude` and only set through `/api/avatars/claude/name`; a PUT or DELETE of `claude` keeps it. Reads clean the file the same way, so an old cartoon entry reads as nothing (and Claude's as only its name) until the next save writes the clean set. Rule: `rust/board/src/tickets/files.rs`; schema `schemas/avatars.schema.json`.
+Each bot (`claude`, `you` or a teammate in handle form: lowercase letters, digits and dashes, at most 64 characters) has one look: `animal` is one of `penguin, lion, tiger, fox, panda, owl, cat, bear, rabbit, koala, frog, dog` and `tile` one of `black, white, cream, sky, navy, teal, forest, mint, sand, coral, violet` (both lists in the picker's order). Values must match exactly: lowercase, no trimming, strings only. A PUT replaces that bot's look with the valid fields it sends and drops everything else (unknown fields, the old cartoon fields `face, color, hair, hairColor, hat, accessory, eyes, detail, background`, unknown animals or tiles); it answers 400 when nothing valid is left. Both fields are optional: a missing one means that bot's default, which the browser fills in. `name` is only kept on `claude` and only set through `/api/avatars/claude/name`; a PUT or DELETE of `claude` keeps it. Reads clean the file the same way, so an old cartoon entry reads as nothing (and Claude's as only its name) until the next save writes the clean set. Rule: `rust/board/src/tickets/files.rs`; schema `schemas/avatars.schema.json`.
 
 ## Connections: MCP servers, agents, snippets, passes
 
@@ -750,7 +750,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
-| POST | `/chat` | `{text, fresh?}` | 202 `TicketView` (while a run works, the message is in `queued` and steers it; `/model` and `/effort` only set the ticket and its `notice`) | 400 no text, 403 run rights, 409 loop or conflict, 500 other refusals (see Quirks) |
+| POST | `/chat` | `{text, fresh?, keep?}` | 202 `TicketView` (while a run works, the message is in `queued` and steers it; `/model` and `/effort` only set the ticket and its `notice`) | 400 no text, 403 run rights, 409 loop or conflict, 500 other refusals (see Quirks) |
 | POST | `/queued/:msgId` | body ignored | 202 `TicketView` (sends a queued message now) | 404, 409 |
 | PATCH | `/queued/:msgId` | `{text}` | 200 `TicketView` | 400, 404, 409 |
 | DELETE | `/queued/:msgId` | | 200 `TicketView` | 404, 409 |
@@ -794,6 +794,11 @@ Run facts the contract tests pin down (`test/contract/runs-*.test.ts`):
   text without the result line. Chat messages are not comments.
 - Runs that edit the board's folder in place (a plain folder, or `workspace: "folder"`) run at the same time; a card shares the folder when a run of its own piece of work (its own run, or a run of a task under it) edits it in place while a run of another piece of work does too; then it has `folderShare: {others, offer, pending, path?}` (`others`: how many other cards' work edits the folder; `offer`: the newest sharing card, on a folder with no version history; `pending`: a request to turn version history on waits for these runs to end; `path` is set when `offer` or `pending`), else null. Every view carries the field. A card that isn't on the board (a hidden task) has null; its card above shows it. Each run start and end sends the affected cards again. With the profile's `folderTurns: true` they wait for each other instead (`folderWait`): one at a time per folder; a main ticket's view has `taskFolderWait: true` when a task of it with no card of its own waits so. A run edits the folder in place when its ticket has no copy of its own and the run may change project files: never a main ticket's own run (its tasks do the changes), nor a Planning chat's except a tool ticket's. The pill, `folderTurns` and `POST /api/version-history` all use this rule.
 - Messages sent while Claude runs reach it at its next step; those a Stop left unread stay in `queued` as `unsent`.
+- A user's `/chat` message to a main or feature ticket whose chat went cold and is over the profile's `freshChatTokens`
+  (default 150k; `coldTokens`, else `tokens`, of the session summary's `cache`) starts a fresh chat first ("Started a
+  fresh chat to keep this cheap…", `freshAuto: true`). `fresh: true` ("Send in a fresh chat") always starts one;
+  `keep: true` ("Send anyway") keeps the chat as it is for that message. Both count only from the user (not from a run
+  or another ticket's Claude); other values are ignored.
 - Every run is a new `claude -p` process: the ticket's first run uses `--session-id`, later ones `--resume` the same
   session (fresh chat and fresh session start a new id).
 - `activity` events on the stream are `{type: "activity", profile, id, run, event}`. `GET /activity` pages are at most

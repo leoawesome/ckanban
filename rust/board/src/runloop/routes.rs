@@ -305,13 +305,15 @@ fn chat(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str) -> Res
     };
     let sender = r.runner.clone().or(r.planner.clone()).or(r.requester.clone()).or(r.guest.as_ref().map(|g| g.ticket.clone()));
     let fresh = b.get("fresh") == Some(&Value::Bool(true)) && sender.is_none() && req.run.is_none();
+    // "Send anyway" on an old chat: the user chose to keep it, so no automatic fresh chat for this message.
+    let keep = b.get("keep") == Some(&Value::Bool(true)) && sender.is_none() && req.run.is_none();
     let waited = !runs.is_running(slug, id) && crate::index::attention::user_wait_reason(&target, target.s("sessionId").filter(|s| !s.is_empty()).and_then(|s| runs.sessions.summary(s)).as_ref()).is_some();
     let (body, opts) = match &sender {
         Some(x) => (
             format!("Message from ticket {} (\"{}\"): {text}", x.id, x.title),
-            ChatOptions { from_planner: true, from: Some(json!({ "ticketId": x.id, "title": x.title })), fresh, ..Default::default() },
+            ChatOptions { from_planner: true, from: Some(json!({ "ticketId": x.id, "title": x.title })), fresh, keep, ..Default::default() },
         ),
-        None => (text.clone(), ChatOptions { fresh, ..Default::default() }),
+        None => (text.clone(), ChatOptions { fresh, keep, ..Default::default() }),
     };
     let t = runs.chat(slug, id, &body, opts).map_err(err)?;
     if let Some(by) = started_by {

@@ -39,6 +39,7 @@ Names are the CSS variables. Contrast is measured against the token in the "on" 
 | `--scrim` **new** | `rgba(20, 18, 15, 0.42)` | `rgba(0, 0, 0, 0.55)` | Behind dialogs, sheets, confirm, ticket panel on phone | |
 | `--scrim-soft` **new** | `rgba(20, 18, 15, 0.2)` | `rgba(0, 0, 0, 0.35)` | Behind the desktop ticket panel and task sheet (board stays readable) | |
 | `--av-dark-edge` **new** | `transparent` | `#4a4742` | The faint edge round the black avatar tile, so it still reads as a circle on a dark page (the white tile has its own edge) | |
+| `--av-cream-edge` **new** | `#e6d3b8` | `#5a4c3c` | The warm edge round the cream avatar tile (Claude's default), so it reads as a circle on light and dark pages | |
 
 ### Same in both themes
 

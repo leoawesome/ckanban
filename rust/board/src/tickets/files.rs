@@ -206,7 +206,7 @@ pub fn encode_uri_component(s: &str) -> String {
 /// The 3D animals a bot can be, in the order the web picker shows them (keep in step with `web/src/features/avatar/`).
 const ANIMALS: [&str; 12] = ["penguin", "lion", "tiger", "fox", "panda", "owl", "cat", "bear", "rabbit", "koala", "frog", "dog"];
 /// The tile colours behind the animal, in the picker's order.
-const TILES: [&str; 10] = ["black", "white", "sky", "navy", "teal", "forest", "mint", "sand", "coral", "violet"];
+const TILES: [&str; 11] = ["black", "white", "cream", "sky", "navy", "teal", "forest", "mint", "sand", "coral", "violet"];
 const MAX_AVATARS: usize = 500;
 pub const CLAUDE_KEY: &str = "claude";
 const MAX_CLAUDE_NAME: usize = 24;
@@ -552,6 +552,8 @@ mod tests {
     fn avatars_animal_and_tile() {
         let look = json!({ "animal": "fox", "tile": "teal", "face": "cat", "x": 1 });
         assert_eq!(Value::Object(clean_look(&look, None)), json!({ "animal": "fox", "tile": "teal" }));
+        // Cream, Claude's default tile, saves like any other.
+        assert_eq!(Value::Object(clean_look(&json!({ "animal": "fox", "tile": "cream" }), None)), json!({ "animal": "fox", "tile": "cream" }));
         // Exact values only: no other case, no trimming, no wrong types, no unknown animals or tiles.
         let bad = json!({ "animal": "Fox", "tile": " teal" });
         assert!(clean_look(&bad, None).is_empty());

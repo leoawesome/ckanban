@@ -52,6 +52,13 @@ describe("avatars: an animal and a tile per bot", () => {
     expect((await d.api("GET", "/api/avatars")).data.dev).toEqual({ animal: "owl" });
   });
 
+  test("cream (Claude's default tile) saves like any other tile", async () => {
+    const r = await d.api("PUT", "/api/avatars/dev", { animal: "fox", tile: "cream" });
+    expect(r.status).toBe(200);
+    expect(r.data.dev).toEqual({ animal: "fox", tile: "cream" });
+    expect((await d.api("GET", "/api/avatars")).data.dev).toEqual({ animal: "fox", tile: "cream" });
+  });
+
   test("a PUT with only a tile or only an animal works and replaces the look", async () => {
     let r = await d.api("PUT", "/api/avatars/you", { tile: "coral" });
     expect(r.status).toBe(200);

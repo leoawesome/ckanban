@@ -6,7 +6,7 @@ import { faceLookKey, handleBase } from "../huddle/huddleText";
 /** The animals, in the editor's order. The server has the same list. */
 export const AVATAR_ANIMALS = ["penguin", "lion", "tiger", "fox", "panda", "owl", "cat", "bear", "rabbit", "koala", "frog", "dog"] as const;
 /** The tile colours behind the animal, in the editor's order. The server has the same list. */
-export const AVATAR_TILES = ["black", "white", "sky", "navy", "teal", "forest", "mint", "sand", "coral", "violet"] as const;
+export const AVATAR_TILES = ["black", "white", "cream", "sky", "navy", "teal", "forest", "mint", "sand", "coral", "violet"] as const;
 export const AVATAR_MOODS = ["idle", "thinking", "working", "waiting", "done", "failed"] as const;
 
 export type AvatarAnimal = (typeof AVATAR_ANIMALS)[number];
@@ -46,8 +46,8 @@ export function claudeName(saved?: SavedAvatars | null): string {
 
 const look = (animal: AvatarAnimal, tile: AvatarTile): AvatarLook => ({ animal, tile });
 
-/** The main Claude: a fox on navy. */
-export const CLAUDE_LOOK = look("fox", "navy");
+/** The main Claude: a fox on cream (light enough to read as a circle on light and dark pages). */
+export const CLAUDE_LOOK = look("fox", "cream");
 /** The human user: a penguin on sky. */
 export const YOU_LOOK = look("penguin", "sky");
 
@@ -87,6 +87,11 @@ export function cleanAvatarLook(v: unknown): Partial<AvatarLook> {
 
 const same = (a: AvatarLook, b: AvatarLook) => a.animal === b.animal && a.tile === b.tile;
 
+/** The tiles hashedLook picks from: the list before cream came, so a teammate's hashed look stayed the same when it did. */
+const HASH_TILES: readonly AvatarTile[] = ["black", "white", "sky", "navy", "teal", "forest", "mint", "sand", "coral", "violet"];
+/** Looks hashedLook never gives: Claude's, the user's and Claude's old fox on navy (skipped then, so still skipped). */
+const HASH_SKIP: AvatarLook[] = [CLAUDE_LOOK, YOU_LOOK, look("fox", "navy")];
+
 /** A stable look for a teammate with no built-in one: FNV-1a of its handle without -N picks the animal and the tile.
  * It never lands on Claude's or the user's look (the next tile instead). */
 export function hashedLook(handle: string): AvatarLook {
@@ -94,9 +99,9 @@ export function hashedLook(handle: string): AvatarLook {
   for (const c of handleBase(handle).replace(/-\d+$/, "")) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193);
   h >>>= 0;
   const animal = AVATAR_ANIMALS[h % AVATAR_ANIMALS.length];
-  let t = Math.floor(h / AVATAR_ANIMALS.length) % AVATAR_TILES.length;
-  while (same({ animal, tile: AVATAR_TILES[t] }, CLAUDE_LOOK) || same({ animal, tile: AVATAR_TILES[t] }, YOU_LOOK)) t = (t + 1) % AVATAR_TILES.length;
-  return look(animal, AVATAR_TILES[t]);
+  let t = Math.floor(h / AVATAR_ANIMALS.length) % HASH_TILES.length;
+  while (HASH_SKIP.some((s) => same({ animal, tile: HASH_TILES[t] }, s))) t = (t + 1) % HASH_TILES.length;
+  return look(animal, HASH_TILES[t]);
 }
 
 /** The default look: Claude, the user, a built-in teammate (by preset, handle without -N, or words in its role, as

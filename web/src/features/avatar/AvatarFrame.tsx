@@ -8,7 +8,8 @@ import { tileOf } from "./animals";
 import type { AvatarMood, AvatarTile } from "./avatarLook";
 
 /** The round tile: its colour as a gradient, and an edge on white (and on black in dark mode, where black would melt
- *  into the page: .av-edge-dark in styles.css). `id` must be unique on the page (useId). */
+ *  into the page: .av-edge-dark in styles.css; cream's warm edge follows the theme: .av-edge-cream). `id` must be
+ *  unique on the page (useId). */
 export function TileFill({ tile, id }: { tile: AvatarTile; id: string }) {
   const T = tileOf(tile);
   return (
@@ -19,6 +20,7 @@ export function TileFill({ tile, id }: { tile: AvatarTile; id: string }) {
       <circle cx="20" cy="20" r="20" fill={`url(#${id})`} />
       {T.edge && <circle cx="20" cy="20" r="19.5" fill="none" stroke={T.edge} />}
       {tile === "black" && <circle className="av-edge-dark" cx="20" cy="20" r="19.5" fill="none" />}
+      {tile === "cream" && <circle className="av-edge-cream" cx="20" cy="20" r="19.5" fill="none" />}
     </>
   );
 }

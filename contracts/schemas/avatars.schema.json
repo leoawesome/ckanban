@@ -38,6 +38,7 @@
           "enum": [
             "black",
             "white",
+            "cream",
             "sky",
             "navy",
             "teal",

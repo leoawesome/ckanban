@@ -580,7 +580,7 @@ impl RunLoop {
             let msg = self.queued_msg(&text, &opts);
             return self.append_queued(slug, id, msg, Map::new());
         }
-        if !opts.peer && !opts.fresh && opts.automation.is_none() {
+        if !opts.peer && !opts.fresh && !opts.keep && opts.automation.is_none() {
             t = self.auto_fresh(slug, t);
         }
         let mut m = obj(json!({ "text": text }));
@@ -1070,5 +1070,85 @@ mod self_move_tests {
         run.st.lock().stop_requested = true;
         b.runs.apply_self_move(&run).await;
         assert_eq!(status(&b, &id), "review");
+    }
+}
+
+#[cfg(test)]
+mod keep_tests {
+    use super::*;
+    use crate::api::{SessionInfo, StandIn};
+    use crate::core::{Core, Services};
+    use crate::git::ops::mem::MemBoard;
+
+    /// A session whose cache went cold two hours ago with 200k tokens in it (over the 150k default).
+    struct ColdBig;
+    impl SessionInfo for ColdBig {
+        fn summary(&self, _: &str) -> Option<Value> {
+            Some(json!({ "cache": { "at": "2026-01-01T00:00:00.000Z", "ttl": "1h", "tokens": 200_000, "coldTokens": 200_000 } }))
+        }
+        fn version(&self, _: &str) -> Option<String> {
+            None
+        }
+        fn entries(&self, _: &str) -> Vec<Value> {
+            Vec::new()
+        }
+    }
+
+    fn board() -> (tempfile::TempDir, Arc<Core>, Arc<RunLoop>) {
+        let d = tempfile::tempdir().unwrap();
+        let project = d.path().join("project");
+        std::fs::create_dir_all(d.path().join("profiles/b/tickets")).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        let profile = json!({ "name": "B", "slug": "b", "path": project, "workspace": "folder", "createdAt": "2026-11-01T00:00:00.000Z" });
+        std::fs::write(d.path().join("profiles/b/profile.json"), profile.to_string()).unwrap();
+        let mem = MemBoard::default();
+        mem.profiles.lock().push(profile);
+        let core = Core::new(d.path(), Services::stand_ins());
+        let git = Git::new(d.path(), Arc::new(mem));
+        let runs = RunLoop::new(RunLoopDeps {
+            root: d.path().to_path_buf(),
+            tickets: core.tickets.clone(),
+            bus: core.bus.clone(),
+            families: Families::new(core.tickets.clone(), core.reads.clone()),
+            git,
+            sessions: Arc::new(ColdBig),
+            huddles: Arc::new(StandIn),
+            browsers: None,
+            devices: Arc::new(StandIn),
+            satellite: Arc::new(StandIn),
+            opts: RunLoopOptions::new("/nonexistent/claude-for-tests"),
+        });
+        (d, core, runs)
+    }
+
+    /// A main ticket in Review with an old, big chat.
+    fn main_ticket(core: &Core) -> String {
+        let mut m = Map::new();
+        m.insert("title".into(), "Feature".into());
+        m.insert("body".into(), "".into());
+        m.insert("main".into(), Value::Bool(true));
+        let id = core.tickets.create("b", m).unwrap().id.clone();
+        core.tickets.patch("b", &id, obj(json!({ "status": "review", "sessionId": "s-old" }))).unwrap();
+        id
+    }
+
+    fn started_fresh(core: &Core, id: &str) -> bool {
+        core.tickets.get("b", id).unwrap().is("freshAuto")
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn send_anyway_keeps_an_old_big_main_chat() {
+        let (_d, core, runs) = board();
+        let id = main_ticket(&core);
+        let _ = runs.chat("b", &id, "carry on", ChatOptions { keep: true, ..Default::default() });
+        assert!(!started_fresh(&core, &id), "a kept message must not start a fresh chat");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_plain_message_on_an_old_big_main_chat_still_starts_fresh() {
+        let (_d, core, runs) = board();
+        let id = main_ticket(&core);
+        let _ = runs.chat("b", &id, "carry on", ChatOptions::default());
+        assert!(started_fresh(&core, &id), "without keep the cold, big chat starts fresh as before");
     }
 }
