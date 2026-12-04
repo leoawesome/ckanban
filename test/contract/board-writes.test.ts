@@ -196,7 +196,7 @@ function normalize(text: string): string {
     .replace(/[0-9a-f]{32}\.png/g, name("file"))
     .replace(/"id": ?"[0-9a-z]{8}"/g, name("id"))
     .replace(/^id: [0-9a-z]{8}$/gm, name("id"))
-    .replace(/\/tmp\/[^"\n]*|\/private\/var\/[^"\n]*|\/var\/folders\/[^"\n]*/g, "<path>")
+    .replace(/\/private\/tmp\/[^"\n]*|\/tmp\/[^"\n]*|\/private\/var\/[^"\n]*|\/var\/folders\/[^"\n]*/g, "<path>")
     // Bun's linker settles each new ticket (R12): its marks aren't R2a's.
     .replace(/^parentChecked: true\n/gm, "")
     .replace(/^parentSuggestion: null\n/gm, "")

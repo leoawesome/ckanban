@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Daemon, startDaemon, until } from "./daemon";
 import { parseTicketFile, readJsonl } from "./files";
-import { events, Scripts, scriptDir, running, settled, view } from "./runs";
+import { events, Scripts, scriptDir, running, sessionSaved, settled, view } from "./runs";
 
 let d: Daemon;
 let s: Scripts;
@@ -184,6 +184,8 @@ describe("runs cut off by a daemon stop resume after the next start", () => {
     // Stop the daemon only once each run has taken it, or the resumed run would take the "wait forever" step instead.
     await until(() => s.runs("cut").length === 1 && s.runs("main").length === 1, WAIT, "the cut runs to take their first step");
     const session = (await view(d, SLUG, work.id)).sessionId;
+    // Only a session Claude has saved can be resumed (otherwise the board rightly starts it again under the same id).
+    await sessionSaved(d, s.runs("cut")[0].cwd, session, WAIT);
 
     d.kill("SIGTERM");
     expect(await Promise.race([d.exited(), Bun.sleep(WAIT).then(() => "still running")])).toBe(0);

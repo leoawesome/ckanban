@@ -110,3 +110,13 @@ export function sh(cmd: string[], cwd: string): string {
   if (r.exitCode !== 0) throw new Error(`${cmd.join(" ")} failed in ${cwd}: ${r.stderr.toString()}${r.stdout.toString()}`);
   return r.stdout.toString().trim();
 }
+
+/**
+ * Waits until Claude (the fake) has saved session `session` of a run started in `cwd`. Only a saved session can be
+ * resumed: the fake records that it took its step a moment before it saves the transcript, so a test that stops a run
+ * (or the daemon) and then expects `--resume` waits for this first. The path is the real CLI's, as the fake uses it.
+ */
+export async function sessionSaved(d: Daemon, cwd: string, session: string, ms = 30_000): Promise<void> {
+  const file = join(d.env.CLAUDE_CONFIG_DIR, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"), `${session}.jsonl`);
+  await until(() => existsSync(file), ms, "the session's transcript");
+}

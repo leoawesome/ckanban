@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Daemon, startDaemon, until } from "./daemon";
 import { parseTicketFile, readJsonl } from "./files";
-import { Scripts, scriptDir, running, settled, view } from "./runs";
+import { Scripts, scriptDir, running, sessionSaved, settled, view } from "./runs";
 
 let d: Daemon;
 let s: Scripts;
@@ -48,6 +48,8 @@ describe("queued messages", () => {
     const t = await create("Queue", `x ${s.set("queue", [{ waitFile: gate.file }, { summary: "Answered the edited one." }])}`);
     // Claude itself is going (not only the board's setup before it).
     await until(() => s.runs("queue").length === 1, 30_000, "the fake to start");
+    // The Stop below must leave a saved session, or the sent message can't resume it.
+    await sessionSaved(d, s.runs("queue")[0].cwd, (await view(d, SLUG, t.id)).sessionId);
     const sent = await d.api("POST", `${T}/${t.id}/chat`, { text: "first note" });
     expect(sent.status).toBe(202);
     expect((await d.api("POST", `${T}/${t.id}/chat`, { text: "second note" })).status).toBe(202);

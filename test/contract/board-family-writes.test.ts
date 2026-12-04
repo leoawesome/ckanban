@@ -158,7 +158,7 @@ function normalize(text: string): string {
     .replace(/\b\d{4}-\d{2}-\d{2}\b(?!T)/g, (m) => (m.startsWith("9999") ? m : "<date>"))
     .replace(/"id": ?"[0-9a-z]{8}"/g, name("id"))
     .replace(/^id: [0-9a-z]{8}$/gm, name("id"))
-    .replace(/\/tmp\/[^"\n]*|\/private\/var\/[^"\n]*|\/var\/folders\/[^"\n]*/g, "<path>")
+    .replace(/\/private\/tmp\/[^"\n]*|\/tmp\/[^"\n]*|\/private\/var\/[^"\n]*|\/var\/folders\/[^"\n]*/g, "<path>")
     // Bun's linker settles each new ticket the user made (R12): its marks aren't R2b's.
     .replace(/^parentChecked: true\n/gm, "")
     .replace(/^parentSuggestion: null\n/gm, "")

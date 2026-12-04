@@ -77,5 +77,5 @@ export function runMasker(): (text: string) => string {
     .replace(/(localhost|127\.0\.0\.1):\d+/g, "$1:<port>")
     // The Mac's system version in a bug report (changes with every macOS update).
     .replace(/OS%3A\+[^%]+(%28[^%]*%29)?/g, "OS%3A+<os>")
-    .replace(/\/private\/var\/[^"\n\\ ]*|\/var\/folders\/[^"\n\\ ]*|\/tmp\/[^"\n\\ ]*/g, "<path>");
+    .replace(/\/private\/(?:var|tmp)\/[^"\n\\ ]*|\/var\/folders\/[^"\n\\ ]*|\/tmp\/[^"\n\\ ]*/g, "<path>");
 }

@@ -90,6 +90,12 @@ sign() {
   return 0
 }
 
+# A Unix socket path may be at most 104 bytes on macOS. A compiler wrapper set in the user's own cargo config (sccache)
+# puts a socket under TMPDIR when it starts its server, and a board run's temp folder is longer than that allows
+# ("path must be shorter than SUN_LEN"). Under a long TMPDIR, cargo runs with /tmp: a folder that stays, because a
+# server started here keeps using it after the build.
+T="${TMPDIR:-}"
+if [ "${#T}" -gt 60 ] && [ -d /tmp ] && [ -w /tmp ]; then export TMPDIR=/tmp/; fi
 (cd "$REPO/rust" && "$CARGO" build --release "$@") || exit $?
 [ -f "$BIN" ] || exit 0  # e.g. `--help` or a build of another package only
 sign
