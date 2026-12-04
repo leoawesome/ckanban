@@ -168,12 +168,13 @@ impl HelperCore {
     pub async fn route(self: &Arc<Self>, w: NewWait) -> Rec {
         let settings = self.settings();
         let key = waits::record_key(&w.board, &w.ticket_id, &w.identity);
+        let seen = self.seen_at(&w.board, &w.ticket_id);
         let (rec, existed, was_urgent) = {
             let mut st = self.lock();
             let before = st.waits.get(&key).cloned();
             let existed = before.as_ref().is_some_and(is_open);
             let was_urgent = existed && before.as_ref().is_some_and(|b| rb(b, "urgent"));
-            (st.waits.add(&w, false, None), existed, was_urgent)
+            (st.waits.add_seen(&w, false, None, seen), existed, was_urgent)
         };
         if self.active(&settings) {
             if !existed {
@@ -241,14 +242,21 @@ impl HelperCore {
         }
     }
 
+    /// When the user last opened the ticket (its `seenAt`, written only by the user's board, at most every 5
+    /// minutes), from the ticket index: no file read.
+    fn seen_at(&self, board: &str, ticket: &str) -> Option<f64> {
+        self.board.ticket(board, ticket).and_then(|t| t.json.get("seenAt").and_then(Value::as_str).and_then(parse_date))
+    }
+
     fn open_at_start(&self, w: &NewWait, plugged: bool) {
+        let seen = self.seen_at(&w.board, &w.ticket_id);
         let rec = {
             let mut st = self.lock();
             if waits::closed_null(st.waits.get(&waits::record_key(&w.board, &w.ticket_id, &w.identity))) {
                 return;
             }
             if st.waits.start == WaitsStart::Missing {
-                let rec = st.waits.add(w, plugged, if plugged { None } else { Some("seed") });
+                let rec = st.waits.add_seen(w, plugged, if plugged { None } else { Some("seed") }, seen);
                 if plugged {
                     if !st.waits.first_summary_pending() {
                         st.waits.set_first_summary_pending(true);
@@ -258,7 +266,7 @@ impl HelperCore {
                     None
                 }
             } else {
-                let rec = st.waits.add(w, false, if plugged { None } else { Some("restart") });
+                let rec = st.waits.add_seen(w, false, if plugged { None } else { Some("restart") }, seen);
                 plugged.then_some((rec, Reason::Restart))
             }
         };

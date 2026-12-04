@@ -324,6 +324,8 @@ fn helper_matches_bun() {
         let args: Vec<Value> = args.into_iter().map(ckanban_core::jsnum::normalize).collect();
         let got = js::stringify(&answer(fun, &args));
         let want = c["expect"].as_str().unwrap();
+        // Changed on purpose since Bun: the last `storeScript` "waits" case re-adds p/t1's review wait after the user
+        // opened t1, with the same older `since`, so its answer now has that record starting opened (Dec 2026).
         // Known gap (as in R3 and R5): a cut through an emoji keeps half of it in Bun (a lone surrogate) and drops it
         // in Rust, whose strings can't hold one.
         if want.contains("\\ud83") {
