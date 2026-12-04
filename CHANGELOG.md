@@ -4,6 +4,23 @@ What changed in each ckanban release. Get the latest with `ckanban update`.
 
 ## Unreleased
 
+## [0.21.0] - 2026-12-04
+
+### Updates
+- *Update now* on the board installs a new release with one click and shows its progress in the banner.
+- After an update or `ckanban restart`, the board restarts at the first moment nothing is running, so no ticket gets cut off. A *Restart now* button restarts at once if you'd rather not wait.
+- Updates are checked more strictly: the download must be signed by the ckanban release team, come over https and stay within a size limit.
+
+### Tickets and tasks
+- A ticket that splits work into tasks keeps short research notes, and each task reads them first, so tasks don't look the same things up again.
+- A small job now runs as one Claude session from start to finish instead of a planner plus a task, so it costs less (in a live test a one-line change cost $0.32). You can still say "split it into tasks" or "do it in one session".
+- When Claude's latest chat message waits on you, it can offer up to 3 quick reply buttons. One tap sends the reply, with 5 seconds to undo.
+
+### Fixed
+- Artifact updates finish again when Claude publishes them with its newer publishing tool.
+- An automation check saves what it found before it marks itself done.
+- If you already opened a ticket after its work was done, a new wait on it starts as opened and no longer sends you reminders.
+
 ## [0.20.0] - 2026-12-04
 
 ### Avatars
@@ -489,6 +506,7 @@ First release.
 - Terminal & file explorer panel, Connections panel for MCP servers, scheduled tickets on a cron, claude.ai artifacts from runs.
 - Standalone binary, installer, `ckanban update` and a background service that starts at login.
 
+[0.21.0]: https://github.com/leoawesome/ckanban/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/leoawesome/ckanban/compare/v0.19.1...v0.20.0
 [0.19.1]: https://github.com/leoawesome/ckanban/compare/v0.18.1...v0.19.1
 [0.18.1]: https://github.com/leoawesome/ckanban/compare/v0.18.0...v0.18.1
