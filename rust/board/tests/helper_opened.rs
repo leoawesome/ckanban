@@ -116,7 +116,14 @@ impl Rig {
         let dir = std::env::temp_dir().join(format!("helper-opened-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let clock = Arc::new(AtomicU64::new(ckanban_core::time::parse_date("2026-11-29T03:36:00.000Z").unwrap() as u64));
+        let start = ckanban_core::time::parse_date("2026-11-29T03:36:00.000Z").unwrap();
+        // "My night" is in this machine's time zone and the clock is a fixed UTC instant, so 03:36 UTC falls in the
+        // default 22:00-07:00 night on a UTC machine (CI) and holds every alert for the morning. Put a one-hour night
+        // twelve hours away from the start in local time: the tests (about four hours long) never reach it anywhere.
+        let h = (ckanban_board::helper::local::parts(start).hour + 12) % 24;
+        let night = json!({ "night": { "start": format!("{h:02}:00"), "end": format!("{:02}:00", (h + 1) % 24) } });
+        std::fs::write(dir.join("helper.json"), night.to_string()).unwrap();
+        let clock = Arc::new(AtomicU64::new(start as u64));
         let c = clock.clone();
         let now: Arc<dyn Fn() -> f64 + Send + Sync> = Arc::new(move || c.load(Ordering::SeqCst) as f64);
         let tk = |id: &str, title: &str| Arc::new(Tk::from_json(json!({ "id": id, "title": title, "status": "review", "createdAt": "2026-11-28T10:00:00.000Z", "updatedAt": "2026-11-28T10:00:00.000Z" }).as_object().unwrap().clone(), false));

@@ -501,13 +501,15 @@ impl Schedules {
         Ok(self.loop_view(slug, &self.get_loop(slug, id)?))
     }
 
+    /// State file first, then the loop file: `lastCheckedAt` lives in the loop file and `lastItems` in the state, so a
+    /// reader that sees the check as done (the loop file) also sees what it found, never a half-saved check.
     fn save_check(&self, slug: &str, id: &str, patch: Obj, st_patch: Obj) {
         let Some(mut cur) = self.files.get_loop(slug, id) else { return };
         cur.extend(patch);
-        let _ = self.files.save_loop(slug, &cur);
         let mut stt = self.files.loop_state(slug, id);
         stt.extend(st_patch);
         let _ = self.files.save_loop_state(slug, id, &stt);
+        let _ = self.files.save_loop(slug, &cur);
         self.emit_loop(slug, Some(&cur), id);
     }
 
