@@ -4,6 +4,28 @@ What changed in each ckanban release. Get the latest with `ckanban update`.
 
 ## Unreleased
 
+## [0.20.0] - 2026-12-04
+
+### Avatars
+- Claude, you and every teammate can each pick one of 12 small 3D animals and a tile colour in a new avatar editor. The faces react to what is happening and follow your pointer, and fall back to flat animals where 3D can't run.
+- Claude's fox sits on a light cream circle, so it stands out in light and dark.
+
+### Chats and questions
+- *Send anyway* on an old, long chat now carries on in that chat instead of starting a fresh one. *Send in a fresh chat* still starts fresh.
+- Questions forms are smoother: from a preview you can go back to the chat or pick an answer right there, a chip shows when a form waits for you, a phone shows one question at a time, and your answers read more clearly.
+- If you type a reply instead of filling in a form, the form closes and says so, and Claude asks again if it still needs the answers. A form that points to a missing mockup says it is missing.
+
+### Tickets, jobs and schedules
+- A scheduled or Ready run can move its own card to Done when it ends well, if its instructions say so.
+- Deleting a ticket no longer cancels the one-time jobs it scheduled. The delete card lists them and offers to cancel them too.
+- A feature plan marked stuck starts again by itself once nothing waits on you, so the red *Plan stuck* card only shows when you must act.
+
+### Fixed
+- A ticket whose pull request is merged stays out of Done while it still waits on you (questions, a form or a proposal).
+- Opening a ticket settles the alerts sent before it, so reminders don't repeat them. The message page says when you opened the ticket, and Back from a notification returns to the page you were on.
+- A failed command job from a deleted ticket still sends its alert, and the guard against endless job chains holds through deleted tickets.
+- Clicking Chrome in the Dock opens your own Chrome again when a board browser is running in the background. Board browsers now run from their own copy of Chrome, made one at a time so browsers starting together don't spoil it.
+
 ## [0.19.1] - 2026-11-23
 
 Version 0.19.0 was never published (its build failed); 0.19.1 is the same release.
@@ -467,6 +489,7 @@ First release.
 - Terminal & file explorer panel, Connections panel for MCP servers, scheduled tickets on a cron, claude.ai artifacts from runs.
 - Standalone binary, installer, `ckanban update` and a background service that starts at login.
 
+[0.20.0]: https://github.com/leoawesome/ckanban/compare/v0.19.1...v0.20.0
 [0.19.1]: https://github.com/leoawesome/ckanban/compare/v0.18.1...v0.19.1
 [0.18.1]: https://github.com/leoawesome/ckanban/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/leoawesome/ckanban/compare/v0.17.0...v0.18.0
