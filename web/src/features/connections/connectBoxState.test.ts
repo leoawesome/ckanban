@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { McpServer } from "../../lib/api/types/connections";
-import { connectBoxState } from "./connectBoxState";
+import { connectBoxState, reasonSentence } from "./connectBoxState";
 
 const srv = (name: string, over: Partial<McpServer> = {}): McpServer => ({
   name, target: "", transport: "http", scope: "user", status: "needs_auth", message: null, attention: false, login: null,
@@ -33,4 +33,12 @@ test("connectBoxState: asking, signing in, failed and connected", () => {
   // No sign-in can fix a program on this Mac, or a tool waiting for an approval.
   expect(one(srv("files", { transport: "stdio", status: "failed" }))).toBe("cant");
   expect(one(srv("proj", { status: "pending" }))).toBe("cant");
+});
+
+test("Claude's reason reads as its own sentence", () => {
+  expect(reasonSentence("to read the subject of the newest email in your inbox (read only)")).toBe("To read the subject of the newest email in your inbox (read only).");
+  expect(reasonSentence("I need it to find the invoice.")).toBe("I need it to find the invoice.");
+  expect(reasonSentence("  Can I read your mail?  ")).toBe("Can I read your mail?");
+  expect(reasonSentence('It said "done."')).toBe('It said "done."');
+  expect(reasonSentence("")).toBe("");
 });

@@ -61,7 +61,8 @@ test("the connect box: Connected marks it answered and resumes the ticket in a n
   // Answered once.
   expect((await phone(d, "POST", url, { state: "skipped" })).status).toBe(409);
   const next = await until(() => readJsonl(argsFile).slice(runsBefore).find((a) => a.prompt?.includes("is connected")), 20_000, "the run after Connected");
-  expect(next.prompt).toContain("claude.ai Gmail is connected.");
+  expect(next.prompt).toContain("Gmail is connected.");
+  expect(next.prompt).not.toContain("claude.ai Gmail");
 });
 
 test("the connect box: Skip resumes the ticket saying the user skipped it", async () => {
@@ -71,5 +72,5 @@ test("the connect box: Skip resumes the ticket saying the user skipped it", asyn
   expect(r.status).toBe(202);
   expect(r.data.connectCards.tu_connect).toMatchObject({ state: "skipped" });
   const next = await until(() => readJsonl(argsFile).slice(runsBefore).find((a) => a.prompt?.includes("skipped connecting")), 20_000, "the run after Skip");
-  expect(next.prompt).toContain("I skipped connecting claude.ai Gmail. Carry on without it");
+  expect(next.prompt).toContain("I skipped connecting Gmail. Carry on without it");
 });

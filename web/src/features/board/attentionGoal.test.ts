@@ -61,3 +61,12 @@ test("Answer Claude with no form leads to the message box, not a form", () => {
   expect(q.button).toBe("Answer questions");
   expect(q.targets[0]).toBe(".qcard:not(.answered)");
 });
+
+test("an open key box or connect box leads to the box with its own words", () => {
+  const c = attentionGoal({ kind: "questions", label: "Connect a service" })!;
+  expect(c.button).toBe("Connect a service");
+  expect(c.targets[0]).toBe(".connect-box:not(.done)");
+  const k = attentionGoal({ kind: "questions", label: "Add keys" })!;
+  expect(k.button).toBe("Add keys");
+  expect(k.targets[0]).toBe(".keys-box:not(.done):not(.connect-box)");
+});

@@ -550,7 +550,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
         )}
         {colHelp && (
           <p className="field-help">
-            {taskWait ? TASK_START_HINT[taskWait] : <>{col!.claude && <SparkIcon className="icon spark" />}{col!.hint}</>}
+            {taskWait ? TASK_START_HINT[taskWait] : att?.kind === "questions" ? `Your turn: ${turnReason(att)}`
+              : <>{col!.claude && <SparkIcon className="icon spark" />}{col!.hint}</>}
           </p>
         )}
 
@@ -733,7 +734,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const stepRun = turn?.kind === "goal" ? goTo : turn?.kind === "start" ? startWork : () => setStatus("done");
   // For questions, the chat hands in its own "show the open form" (the chip's), so the bar replaces the chip.
   const turnBar = phone && turn ? {
-    forForm: turn.kind === "goal" && att!.kind === "questions",
+    forForm: turn.kind === "goal" && goal?.targets[0] === ".qcard:not(.answered)",
     render: (openForm: (() => void) | null) => (
       <div className={`turn-bar tone-${turn.tone}`} role="status">
         <span className="turn-bar-text"><b>{att ? "Your turn:" : "Next:"}</b> {turn.text}</span>

@@ -1,0 +1,6 @@
+# A compiler wrapper from the user's own cargo config (sccache) starts its shared server with this process's TMPDIR:
+# it makes a Unix socket there (at most 104 bytes on macOS, so a board run's long temp folder fails with "path must be
+# shorter than SUN_LEN"), and the server keeps writing there after the run ends and its temp folder is deleted, which
+# breaks every later build. /tmp stays and is short. Same rule as scripts/build-rust.sh and scripts/test-server.ts.
+[env]
+TMPDIR = { value = "/tmp/", force = true }

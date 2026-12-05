@@ -43,11 +43,12 @@ export class Golden {
 }
 
 /**
- * A board run's own temp folder (`<temp>/ckanban-runs/<board>-<ticket>-<random>`, the TMPDIR of a test run started by
- * the board) holds that run's ticket id: left in, it takes the first ticket name and shifts every later one.
+ * A board run's own temp folder (`<temp>/ckanban-runs/srv-<key>/<board>-<ticket>-<random>`, or without the `srv-`
+ * level from servers before it, the TMPDIR of a test run started by the board) holds that run's ticket id: left in, it
+ * takes the first ticket name and shifts every later one.
  */
 export function dropRunTemp(text: string): string {
-  return text.replace(/\/ckanban-runs\/[^/"\n\\ ]+/g, "/ckanban-runs/run");
+  return text.replace(/\/ckanban-runs\/(?:srv-[^/"\n\\ ]+\/)?[^/"\n\\ ]+/g, "/ckanban-runs/run");
 }
 
 /**

@@ -1606,8 +1606,10 @@ pub fn keys_answer_text(asked: &[(String, Value)], saved: &[String], self_: bool
     s
 }
 
-/// The message a connect box's answer resumes the ticket with.
+/// The message a connect box's answer resumes the ticket with, with the name the box shows ("claude.ai Gmail" → "Gmail",
+/// as `shortName` in web/src/features/connections/claudeSignIn.ts).
 pub fn connect_answer_text(service: &str, state: &str) -> String {
+    let service = service.strip_prefix("claude.ai").filter(|r| r.starts_with(char::is_whitespace)).map_or(service, str::trim_start);
     if state == "connected" {
         format!("{service} is connected. Its tools are in this run: carry on with what you needed it for.")
     } else {
@@ -1621,8 +1623,10 @@ mod connect_card_tests {
 
     #[test]
     fn answers_resume_with_plain_messages() {
-        assert_eq!(connect_answer_text("claude.ai Gmail", "connected"), "claude.ai Gmail is connected. Its tools are in this run: carry on with what you needed it for.");
+        assert_eq!(connect_answer_text("claude.ai Gmail", "connected"), "Gmail is connected. Its tools are in this run: carry on with what you needed it for.");
         assert!(connect_answer_text("linear", "skipped").starts_with("I skipped connecting linear. Carry on without it"));
+        assert!(connect_answer_text("claude.ai Whimsical", "skipped").starts_with("I skipped connecting Whimsical. Carry on"));
+        assert!(connect_answer_text("claude.ai", "skipped").starts_with("I skipped connecting claude.ai. Carry on"));
         assert!(wanted("POST", "/api/profiles/b/tickets/t_1/connect-cards/u1"));
         assert!(!wanted("PUT", "/api/profiles/b/tickets/t_1/connect-cards/u1"));
     }

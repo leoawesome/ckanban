@@ -1777,6 +1777,9 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
   /* Shown on hover or focus (the space stays, so nothing jumps); always on the newest reply. */
   .reply-actions { opacity: 0; transition: opacity var(--dur-fast); }
   .turn:hover .reply-actions, .reply-actions:focus-within, .reply-actions.newest, .reply-actions.active { opacity: 1; }
+  /* A reply right above a key or connect box keeps no hidden row: it left an empty gap over the box (as on a phone,
+     where only a turn's last reply has the row). */
+  .turn:has(+ .turn:not(.start) > .turn-body > .keys-box) .reply-actions:not(.newest):not(.active) { display: none; }
 }
 @media (max-width: 720px), (hover: none) {
   /* Phone: under the last reply of each turn, big enough to tap. */
@@ -5210,6 +5213,8 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
 .keys-saved { font-size: var(--fs-xs); color: var(--ok); }
 /* Connect box (ask_connection): the key box's frame with Connect / Skip; on a phone the buttons share the row. */
 .connect-box .keys-sub { margin-bottom: 0; }
+/* In a chat turn the turn's own gap spaces a key or connect box (open or closed), like the other cards. */
+.turn-body > .keys-box { margin-top: 0; }
 .connect-box .keys-actions { flex-wrap: wrap; margin-top: var(--sp-2); }
 .connect-box .connect-note { color: var(--text); }
 .connect-box .conn-paste { margin-top: var(--sp-1); }

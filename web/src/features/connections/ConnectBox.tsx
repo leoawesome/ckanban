@@ -3,7 +3,7 @@ import { api, safeHref, subscribe, type ConnectAsk, type McpServer } from "../..
 import { openSignIn } from "./passConnect";
 import { CLAUDE_AI_CONNECTORS, shortName } from "./claudeSignIn";
 import { PasteRedirect } from "./PasteRedirect";
-import { CONNECTOR_POLL_FOR_MS, CONNECTOR_POLL_MS, connectBoxState } from "./connectBoxState";
+import { CONNECTOR_POLL_FOR_MS, CONNECTOR_POLL_MS, connectBoxState, reasonSentence } from "./connectBoxState";
 
 /**
  * Claude asked to connect one of its tools (ask_connection): "Connect <service>" and "Skip, carry on without it". The
@@ -31,6 +31,8 @@ export function ConnectBox({ slug, ticketId, uuid, ask, answered, old, onError }
   // The tab opened on the Connect click, waiting for the sign-in link (opened in the click so it isn't blocked).
   const tab = useRef<{ win: Window | null; seen: boolean } | null>(null);
   const told = useRef(false);
+  // The browser blocked the new tab (window.open gave nothing): the box says so instead of "opened in a new tab".
+  const [blocked, setBlocked] = useState(false);
 
   // Claude's tools, live (the same list the Connections window shows), only while the box can still be answered.
   useEffect(() => {
@@ -47,6 +49,7 @@ export function ConnectBox({ slug, ticketId, uuid, ask, answered, old, onError }
   const claudeAi = server ? server.scope === "claude.ai" : /^claude\.ai\s/.test(ask.service);
   const name = shortName({ name: ask.service, scope: claudeAi ? "claude.ai" : "user" });
   const state = connectBoxState({ answered, old, servers, service: ask.service, signing });
+  const reason = reasonSentence(ask.reason);
 
   const answer = async (kind: "connected" | "skipped") => {
     if (told.current) return;
@@ -126,6 +129,7 @@ export function ConnectBox({ slug, ticketId, uuid, ask, answered, old, onError }
     // The sign-in page must not be able to steer the board's tab.
     const win = window.open("about:blank", "_blank");
     if (win) win.opener = null;
+    setBlocked(!win);
     if (claudeAi) {
       // Always claude.ai's own connectors page: never a link from Claude.
       try {
@@ -173,18 +177,22 @@ export function ConnectBox({ slug, ticketId, uuid, ask, answered, old, onError }
           <div className="keys-sub" aria-live="polite">
             <span className="spinner" />{" "}
             {claudeAi
-              ? `claude.ai opened in a new tab. Connect ${name} there and this box updates by itself.`
-              : login?.url ? "A sign-in page opened in a new tab. Finish there and this box updates by itself." : "Starting the sign-in…"}
+              ? blocked
+                ? `Your browser blocked the new tab. Open claude.ai to connect ${name}.`
+                : `claude.ai opened in a new tab. Connect ${name} there and this box updates by itself.`
+              : login?.url ? blocked
+                ? "Your browser blocked the new tab. Open the sign-in page to finish."
+                : "A sign-in page opened in a new tab. Finish there and this box updates by itself." : "Starting the sign-in…"}
           </div>
           <div className="keys-actions">
-            {again && <a className="btn" href={again} target="_blank" rel="noopener noreferrer">{claudeAi ? "Open claude.ai again" : "Open the sign-in page again"}</a>}
+            {again && <a className="btn" href={again} target="_blank" rel="noopener noreferrer" onClick={() => setBlocked(false)}>{claudeAi ? (blocked ? "Open claude.ai" : "Open claude.ai again") : blocked ? "Open the sign-in page" : "Open the sign-in page again"}</a>}
             <button type="button" className="btn ghost" disabled={busy === "cancel"} onClick={() => void cancel()}>Cancel</button>
           </div>
           {!claudeAi && login?.canPaste && login.url && <PasteRedirect name={ask.service} />}
         </>
       ) : state === "ready" ? (
         <>
-          <div className="keys-sub">{ask.reason} {name} is connected now.</div>
+          <div className="keys-sub">{reason} {name} is connected now.</div>
           <div className="keys-actions">
             <button type="button" className="btn primary" disabled={!!busy} onClick={() => void answer("connected")}>Carry on</button>
           </div>
@@ -192,7 +200,7 @@ export function ConnectBox({ slug, ticketId, uuid, ask, answered, old, onError }
       ) : state === "missing" || state === "cant" ? (
         <>
           <div className="keys-sub">
-            {ask.reason}{" "}
+            {reason}{" "}
             {state === "missing"
               ? `${name} isn't in Connections any more, so it can't be connected from here. Add it in Connections (the ⋯ menu), or skip it.`
               : `${name} doesn't connect with a sign-in. Open Connections (the ⋯ menu) to see what it needs, or skip it.`}
@@ -201,7 +209,7 @@ export function ConnectBox({ slug, ticketId, uuid, ask, answered, old, onError }
         </>
       ) : (
         <>
-          <div className="keys-sub">{ask.reason} You sign in once, and every Claude run can use it after that.</div>
+          <div className="keys-sub">{reason} You sign in once, and every Claude run can use it after that.</div>
           {(state === "failed" || note) && (
             <div className="keys-sub connect-note" role="status">{note ?? "The last sign-in didn't finish. Try again, or skip it."}</div>
           )}

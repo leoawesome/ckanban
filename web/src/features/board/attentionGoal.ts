@@ -23,6 +23,9 @@ export function attentionGoal(att: { kind: string; label: string } | null | unde
       // "Answer Claude": Claude asked in words, with no form left to answer (also when the user typed instead of
       // answering one): the message box, unless a form is open after all.
       if (att.label === "Answer Claude") return { button: "Reply to Claude", tab: "chat", targets: [".qcard:not(.answered)", ".composer"] };
+      // A key box or a connect box waits in the chat: its own words, and the box itself (the newest open one).
+      if (att.label === "Connect a service") return { button: "Connect a service", tab: "chat", targets: [".connect-box:not(.done)", ".reply-text"] };
+      if (att.label === "Add keys") return { button: "Add keys", tab: "chat", targets: [".keys-box:not(.done):not(.connect-box)", ".reply-text"] };
       return { button: "Answer questions", tab: "chat", targets: [".qcard:not(.answered)", ".task-card", ".reply-text"] };
     case "proposal":
       return { button: att.label, tab: "chat", targets: [".proposal:not(.applied)", ".reply-text"] };

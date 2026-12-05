@@ -41,3 +41,14 @@ export function connectBoxState(o: {
 /** How often the box re-checks a claude.ai connector while the user connects it there, and for how long. */
 export const CONNECTOR_POLL_MS = 8_000;
 export const CONNECTOR_POLL_FOR_MS = 15 * 60_000;
+
+/**
+ * Claude's reason as its own sentence before the box's fixed words: a capital first letter and a full stop when it
+ * doesn't end with one ("to read your newest email" → "To read your newest email.").
+ */
+export function reasonSentence(reason: string): string {
+  const r = reason.trim();
+  if (!r) return "";
+  const s = r.charAt(0).toUpperCase() + r.slice(1);
+  return /[.!?…][)"'”’]*$/.test(s) ? s : `${s}.`;
+}
