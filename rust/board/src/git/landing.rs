@@ -110,6 +110,11 @@ pub struct Git {
     pub(super) on_free_up: Mutex<Option<Arc<dyn Fn(&Value) + Send + Sync>>>,
     /// Report-only trim: copies already logged by the hourly pass.
     pub(super) trim_reported: Mutex<HashSet<String>>,
+    /// Makes a task's instant copy of its feature copy (`feature_clone.rs`); tests give a failing one.
+    pub(super) cloner: Mutex<super::feature_clone::Cloner>,
+    /// This board's own `Arc`, for work a `&self` method starts on its own task (the project-folder setup after a
+    /// copy back).
+    pub(super) me: std::sync::Weak<Git>,
 }
 
 fn key(slug: &str, id: &str) -> String {
@@ -205,7 +210,7 @@ fn base_letter(c: char) -> Option<char> {
 /// ticket that already ran there, a board set to work in the folder). None: not known yet (the folder is being
 /// checked). Linked sessions are the user's own and don't count.
 pub fn runs_in_folder(t: &Value, profile: Option<&Value>, kind: Option<RepoKind>) -> Option<bool> {
-    if set(t, "workdir").is_some() || set(t, "worktree").is_some() || set(t, "branch").is_some() {
+    if set(t, "workdir").is_some() || set(t, "worktree").is_some() || set(t, "branch").is_some() || truthy(t, super::folder_copy::FOLDER_CLONE) {
         return Some(false);
     }
     if truthy(t, "sessionStarted") || t.get("runCount").and_then(Value::as_f64).is_some_and(|n| n > 0.0) {
@@ -246,7 +251,8 @@ impl Git {
     }
 
     pub fn with_open_pr(root: &Path, ops: Arc<dyn BoardOps>, open_pr: OpenPr) -> Arc<Git> {
-        Arc::new(Git {
+        Arc::new_cyclic(|me| Git {
+            me: me.clone(),
             root: root.to_path_buf(),
             ops,
             repos: Mutex::new(HashMap::new()),
@@ -262,6 +268,7 @@ impl Git {
             free_up: Mutex::new(json!({ "state": "idle", "phase": null, "reportOnly": !dryrun::deletes_on(), "startedAt": null, "finishedAt": null, "bytesFreed": 0, "foldersRemoved": 0, "foldersTrimmed": 0 })),
             on_free_up: Mutex::new(None),
             trim_reported: Mutex::new(HashSet::new()),
+            cloner: Mutex::new(super::feature_clone::default_cloner()),
         })
     }
 
@@ -385,6 +392,27 @@ impl Git {
         // A ticket that already ran in the folder stays there: its Claude session belongs to that folder.
         let ran_in_place = !has_wt && !has_branch && ran;
         let folder_mode = s(&profile, "workspace") == Some("folder") && !has_wt && !has_branch;
+        // A task of a feature on a plain-folder board: its own instant copy of the project folder (again at the same
+        // place once its last copy went), else the project folder itself as before.
+        let again = truthy(&t, super::folder_copy::FOLDER_CLONE);
+        // The board's folder got a version history since this task's last copy of the folder went: it runs where every
+        // ticket that already ran in the folder runs (the folder itself), so it no longer counts as a copy's task.
+        if again && kind != RepoKind::Plain && !exists(s(&t, "worktree")) {
+            patch.insert(super::folder_copy::FOLDER_CLONE.into(), Value::Null);
+            if set(&t, "worktree").is_some() {
+                patch.insert("worktree".into(), Value::Null);
+            }
+        }
+        if kind == RepoKind::Plain && set(&t, "workdir").is_none() && !folder_mode && !exists(s(&t, "worktree")) && (again || (!ran && !has_wt && !has_branch)) {
+            match self.try_folder_clone(slug, id, &t, &path).await {
+                Some((dir, main_id, pending)) => patch.extend(super::folder_copy::copy_patch(&dir, &main_id, pending)),
+                None if again || has_wt => {
+                    patch.insert("worktree".into(), Value::Null);
+                    patch.insert(super::folder_copy::FOLDER_CLONE.into(), Value::Null);
+                }
+                None => {}
+            }
+        }
         if is_git && set(&t, "workdir").is_none() && !ran_in_place && !folder_mode && !exists(s(&t, "worktree")) {
             let dir = repo::worktree_dir(&path, slug, id);
             let title = s(&t, "title").unwrap_or("");
@@ -400,6 +428,7 @@ impl Git {
                     }
                 }
             }
+            self.clear_half_clone_for(slug, id, &t, &path, &dir, &branch).await;
             let saved_base = s(&profile, "baseBranch").unwrap_or("").to_string();
             let base = if dir.exists() { Some(saved_base.clone()) } else { repo::resolve_base_branch(&path, &saved_base).await };
             match base {
@@ -417,10 +446,17 @@ impl Git {
                             patch.insert("notice".into(), json!(format!("Base branch \"{saved_base}\" was not found in this repo, so the board now uses \"{base}\".")));
                         }
                     }
-                    if !dir.exists() {
+                    // A task of a feature: an instant copy of the feature's copy, packages and build included.
+                    let cloned = if dir.exists() { None } else { self.try_feature_clone(slug, id, &t, &path, &dir, &branch).await };
+                    if let Some((main_id, pending)) = cloned {
+                        patch.insert("setupPending".into(), json!(pending));
+                        patch.insert(super::feature_clone::CLONED_FROM.into(), json!(main_id));
+                    } else if !dir.exists() {
                         // A new branch starts from the remote's latest base; a step builds on its main ticket's copy.
-                        let start_from = set(&t, "startFrom");
-                        let from = match start_from {
+                        // A task whose merged copy went (its branch may be gone too): the feature's branch again.
+                        let resumed = if set(&t, "startFrom").is_none() { self.ops.main_of(slug, id).and_then(|m| super::feature_clone::feature_branch_of(&t, &m).map(str::to_string)) } else { None };
+                        let start_from = set(&t, "startFrom").map(str::to_string).or(resumed);
+                        let from = match start_from.as_deref() {
                             Some(sf) if repo::branch_exists(&path, sf).await => sf.to_string(),
                             _ if kind == RepoKind::Remote && !repo::branch_exists(&path, &branch).await => repo::latest_base(&path, &base, repo::FETCH_TIMEOUT).await?,
                             _ => base.clone(),
@@ -491,7 +527,35 @@ impl Git {
     /// `runSetup`: runs the board's setup command in the ticket's copy when its Claude asks; calls while one runs share
     /// it; after a success it isn't run again for this copy. A failed command is a result, not an error. The command
     /// runs in its own task, so it goes on (and frees its entry) even when every caller hung up.
+    /// A task cloned from its feature's copy whose package lists match it installs once per feature: the setup runs in
+    /// the feature's copy (shared by every task asking), then the installed package folders are cloned in
+    /// (`feature_clone.rs`).
     pub async fn run_setup(self: &Arc<Self>, slug: &str, id: &str) -> Result<Value, Failure> {
+        if let Some((main_id, feature)) = self.shared_setup_source(slug, id).await {
+            let main = self.run_setup_in(slug, &main_id, None).await?;
+            let ok = match main["status"].as_str() {
+                Some("already-done") => true,
+                Some("ran") => main["result"]["ok"] == true,
+                _ => false,
+            };
+            if main["status"] == "ran" && !ok {
+                // The feature's install failed: the task's own would too; its answer says why.
+                return Ok(main);
+            }
+            return self.run_setup_in(slug, id, ok.then_some(feature)).await;
+        }
+        self.run_setup_in(slug, id, None).await
+    }
+
+    /// `run_setup` for one ticket. `deps_from`: clone the installed package folders from this (set up) feature copy
+    /// instead of running the command; the command still runs when that fails.
+    pub(super) async fn run_setup_in(self: &Arc<Self>, slug: &str, id: &str, deps_from: Option<PathBuf>) -> Result<Value, Failure> {
+        self.run_setup_at(slug, id, deps_from, false).await
+    }
+
+    /// `run_setup_in`; `in_project`: the setup runs in the board's project folder itself (a plain-folder feature's
+    /// own folder, after a task's copy back changed a package list), for a ticket that has no copy of its own.
+    pub(super) async fn run_setup_at(self: &Arc<Self>, slug: &str, id: &str, deps_from: Option<PathBuf>, in_project: bool) -> Result<Value, Failure> {
         let k = key(slug, id);
         // The setups list first, then the ticket: a setup clears `setupPending` before it leaves the list, so with no
         // entry here the ticket read below is never the stale `setupPending: true` of a setup that just finished.
@@ -500,7 +564,8 @@ impl Git {
         let (profile, t) = loop {
             let (Some(profile), Some(t)) = (self.ops.profile(slug), self.ops.ticket(slug, id)) else { return Err(format!("ticket {id} not found")) };
             let Some((run, dir, abort)) = running.take() else { break (profile, t) };
-            if s(&t, "worktree") == Some(dir.as_str()) {
+            // A ticket with no copy of its own works in the project folder: a setup running there is its own.
+            if s(&t, "worktree").or_else(|| set(&t, "worktree").is_none().then(|| s(&profile, "path")).flatten()) == Some(dir.as_str()) {
                 return run.await;
             }
             // It runs in a copy the ticket no longer uses (replaced since): its result can't count for the new copy.
@@ -510,7 +575,11 @@ impl Git {
             running = self.setups.lock().get(&k).map(|e| (e.run.clone(), e.dir.clone(), e.abort.clone()));
         };
         let command = s(&profile, "setupCommand").unwrap_or("").trim().to_string();
-        if !exists(s(&t, "worktree")) {
+        let project = s(&profile, "path").unwrap_or("").to_string();
+        if in_project && (set(&t, "worktree").is_some() || set(&t, "workdir").is_some() || !Path::new(&project).is_dir()) {
+            return Ok(json!({ "status": "no-worktree" }));
+        }
+        if !in_project && !exists(s(&t, "worktree")) {
             return Ok(json!({ "status": "no-worktree" }));
         }
         if command.is_empty() {
@@ -519,7 +588,7 @@ impl Git {
         if !truthy(&t, "setupPending") {
             return Ok(json!({ "status": "already-done" }));
         }
-        let dir = s(&t, "worktree").unwrap_or("").to_string();
+        let dir = if in_project { project } else { s(&t, "worktree").unwrap_or("").to_string() };
         let entry_dir = dir.clone();
         let abort = Arc::new(tokio::sync::Notify::new());
         let n = self.setup_n.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -533,14 +602,33 @@ impl Git {
             let _ = me.ops.patch(&slug2, &id2, super::ops::patch1("lastActivity", json!(INSTALLING)));
             let repo = PathBuf::from(s(&profile, "path").unwrap_or(""));
             let env_ticket = format!("{slug2}/{id2}");
-            let r = setup::prepare_worktree(&repo, Path::new(&dir), &json!({ "setupCommand": command }), Limit::Silence(silence), None, &[("CKANBAN_TICKET", &env_ticket)], Some(ab))
+            let cloned = match deps_from {
+                Some(f) => super::feature_clone::clone_deps_from(&slug2, &id2, &f, Path::new(&dir), &command).await,
+                None => None,
+            };
+            let r = match cloned {
+                Some(r) => r,
+                None => setup::prepare_worktree(&repo, Path::new(&dir), &json!({ "setupCommand": command }), Limit::Silence(silence), None, &[("CKANBAN_TICKET", &env_ticket)], Some(ab))
                 .await
-                .unwrap_or(Value::Null);
+                .unwrap_or(Value::Null),
+            };
             // The copy may have been removed or replaced meanwhile: only mark the one it ran in.
+            let locks = if r["ok"] == true && me.ops.ticket(&slug2, &id2).is_some_and(|t| truthy(&t, "main")) {
+                let d = PathBuf::from(&dir);
+                tokio::task::spawn_blocking(move || super::clone::LockSnapshot::take(&d)).await.ok()
+            } else {
+                None
+            };
             if let Some(now) = me.ops.ticket(&slug2, &id2) {
                 let mut p = Map::new();
-                if r["ok"] == true && s(&now, "worktree") == Some(dir.as_str()) {
+                let same = if in_project { set(&now, "worktree").is_none() } else { s(&now, "worktree") == Some(dir.as_str()) };
+                if r["ok"] == true && same {
                     p.insert("setupPending".into(), json!(false));
+                    // What a main ticket's folder has installed: a task's copy made later is set up again when its
+                    // package lists differ from it (`feature_clone.rs`, `folder_copy.rs`).
+                    if let Some(l) = locks.as_ref().and_then(|l| serde_json::to_value(l).ok()) {
+                        p.insert(super::clone::SETUP_LOCKS.into(), l);
+                    }
                     // Packages are back: a later Done may trim them again (`trim.rs`).
                     if truthy(&now, super::trim::TRIMMED_AT) {
                         p.insert(super::trim::TRIMMED_AT.into(), Value::Null);
@@ -622,6 +710,10 @@ impl Git {
                 }
             }
         });
+        // A copy of a plain project folder: removed only when everything in it is in the project folder.
+        if super::folder_copy::is_folder_copy(dir) {
+            return self.remove_folder_copy(profile, dir, before).await;
+        }
         repo::remove_worktree(&repo_path, dir, before).await
     }
 
@@ -634,17 +726,33 @@ impl Git {
     /// `cleanup_worktree` with the switch given (tests).
     pub async fn cleanup_worktree_with(&self, slug: &str, id: &str, deleting: bool) -> Result<(), Failure> {
         let (Some(profile), Some(t)) = (self.ops.profile(slug), self.ops.ticket(slug, id)) else { return Ok(()) };
+        // A feature is over: its tasks' instant copies go too (each kept if it has unsaved changes).
+        if truthy(&t, "main") {
+            self.cleanup_feature_clones(slug, id, deleting).await;
+        }
         let Some(wt) = set(&t, "worktree").map(PathBuf::from) else { return Ok(()) };
         if !deleting {
             let (action, reason) = would_remove(&wt).await;
             dryrun::report(&self.root, "done-cleanup", decision(slug, id, &wt, action, reason));
             return Ok(());
         }
-        let r = self.remove_ticket_worktree(&profile, &wt).await;
+        // A feature copy goes under its merge lock: a task's clone of it is never made from a half-removed folder.
+        let lock = truthy(&t, "main").then(|| self.merge_lock(slug, id));
+        let r = match &lock {
+            Some(l) => {
+                let _held = l.lock().await;
+                self.remove_ticket_worktree(&profile, &wt).await
+            }
+            None => self.remove_ticket_worktree(&profile, &wt).await,
+        };
+        if let Some(l) = &lock {
+            self.drop_merge_lock(slug, id, l);
+        }
         if r.removed {
             self.ops.patch(slug, id, super::ops::patch1("worktree", Value::Null))?;
         } else {
-            self.ops.add_comment(slug, id, "ai", &format!("Worktree kept at {}: {}", wt.display(), r.reason.unwrap_or_default()));
+            let what = if truthy(&t, super::folder_copy::FOLDER_CLONE) { "Copy of the folder" } else { "Worktree" };
+            self.ops.add_comment(slug, id, "ai", &format!("{what} kept at {}: {}", wt.display(), r.reason.unwrap_or_default()));
         }
         Ok(())
     }
@@ -682,7 +790,14 @@ impl Git {
             decisions.extend(h.decisions);
             removed_total += h.removed;
             bytes += h.bytes;
-            if full(removed_total) || !repo::is_git_repo(&path).await {
+            if full(removed_total) {
+                continue;
+            }
+            if !repo::is_git_repo(&path).await {
+                // A plain-folder board: its tasks' copies of the folder.
+                let f = self.sweep_folder_copies(&slug, &profile, &root, deleting, limit.map(|l| l - removed_total)).await;
+                decisions.extend(f.decisions);
+                removed_total += f.removed;
                 continue;
             }
             let real_root = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
@@ -714,7 +829,8 @@ impl Git {
                 }
                 let busy = self.ops.busy(&slug, &id) || self.busy(&slug, &id);
                 if let Some(t) = &t {
-                    if s(t, "status") != Some("done") || busy {
+                    // Done, or an instant copy of a feature copy whose feature is Done or deleted.
+                    if (s(t, "status") != Some("done") && !self.feature_over(&slug, t)) || busy {
                         continue;
                     }
                 }
@@ -742,7 +858,7 @@ impl Git {
                 let now = self.ops.ticket(&slug, &id);
                 let still = match (&t, &now) {
                     (None, None) => true,
-                    (Some(_), Some(n)) => s(n, "status") == Some("done") && !self.ops.busy(&slug, &id) && !self.setup_running(&slug, &id),
+                    (Some(_), Some(n)) => (s(n, "status") == Some("done") || self.feature_over(&slug, n)) && !self.ops.busy(&slug, &id) && !self.setup_running(&slug, &id),
                     _ => false,
                 };
                 if !still {
@@ -750,7 +866,10 @@ impl Git {
                     self.drop_session_lock(&slug, &id, &lock);
                     continue;
                 }
-                let r = self.remove_ticket_worktree(&profile, &dir).await;
+                let r = match &now {
+                    Some(n) if s(n, "status") != Some("done") && self.detached_clone(n, &dir).await => Removed { removed: false, reason: Some("its commits are not on a branch".into()) },
+                    _ => self.remove_ticket_worktree(&profile, &dir).await,
+                };
                 drop(held);
                 self.drop_session_lock(&slug, &id, &lock);
                 if !r.removed {
@@ -785,17 +904,26 @@ impl Git {
         }
         let main = self.ops.main_of(slug, tool_id).ok_or("this ticket has no main ticket to merge into")?;
         let main_id = s(&main, "id").unwrap_or("").to_string();
-        let k = key(slug, &main_id);
-        let lock = self.merge_locks.lock().entry(k.clone()).or_default().clone();
+        let lock = self.merge_lock(slug, &main_id);
         let out = {
             let _held = lock.lock().await;
             self.merge_now(slug, tool_id, &main_id).await
         };
+        self.drop_merge_lock(slug, &main_id, &lock);
+        out
+    }
+
+    /// The main ticket's merge lock: merges into its copy, and instant copies made of it, one at a time.
+    pub(super) fn merge_lock(&self, slug: &str, main_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.merge_locks.lock().entry(key(slug, main_id)).or_default().clone()
+    }
+
+    pub(super) fn drop_merge_lock(&self, slug: &str, main_id: &str, lock: &Arc<tokio::sync::Mutex<()>>) {
+        let k = key(slug, main_id);
         let mut locks = self.merge_locks.lock();
-        if locks.get(&k).is_some_and(|l| Arc::ptr_eq(l, &lock) && Arc::strong_count(l) == 2) {
+        if locks.get(&k).is_some_and(|l| Arc::ptr_eq(l, lock) && Arc::strong_count(l) == 2) {
             locks.remove(&k);
         }
-        out
     }
 
     async fn merge_now(&self, slug: &str, tool_id: &str, main_id: &str) -> Result<String, Failure> {
@@ -803,6 +931,13 @@ impl Git {
         let path = PathBuf::from(s(&profile, "path").unwrap_or(""));
         let tool = self.ops.ticket(slug, tool_id).ok_or_else(|| format!("ticket {tool_id} not found"))?;
         let main = self.ops.ticket(slug, main_id).ok_or_else(|| format!("ticket {main_id} not found"))?;
+        if super::folder_copy::works_in_folder_copy(&tool) {
+            let copy = PathBuf::from(set(&tool, "worktree").unwrap_or(""));
+            if !copy.is_dir() {
+                return Err("your copy of the folder is gone, so there is nothing to copy back; say so in your summary".into());
+            }
+            return self.copy_back(slug, tool_id, main_id, &copy).await;
+        }
         let (Some(tool_wt), Some(tool_branch)) = (set(&tool, "worktree"), set(&tool, "branch")) else {
             return Ok("Nothing to merge: you edit the project folder itself, so your changes are already where the main ticket sees them.".into());
         };
@@ -840,12 +975,21 @@ impl Git {
             self.ops.patch(slug, tool_id, done)?;
             return Ok("Nothing new to merge: the main ticket's copy already has your work.".into());
         }
+        let before = git(&["rev-parse", "--verify", "--quiet", main_branch], &path).await.out().to_string();
         let r = match set(&main, "worktree").filter(|w| Path::new(w).exists()) {
             Some(mw) => git(&["merge", "--ff-only", tool_branch], Path::new(mw)).await,
             None => git(&["branch", "-f", main_branch, tool_branch], &path).await,
         };
         if !r.ok() {
             return Err(format!("couldn't move the main ticket's copy forward: {}", last_lines(&r, 3)));
+        }
+        // A package list (lockfile) changed: the feature copy's installed packages are now stale, so its next setup
+        // (the shared install of the next task cloned from it) runs again.
+        if !before.is_empty() && !truthy(&main, "setupPending") {
+            let d = git(&["diff", "--name-only", "-z", &before, &sha], &path).await;
+            if !d.ok() || d.stdout.split('\0').any(super::clone::is_lockfile) {
+                self.ops.patch(slug, main_id, super::ops::patch1("setupPending", json!(true)))?;
+            }
         }
         self.ops.patch(slug, tool_id, done)?;
         let plural = if count == 1 { "" } else { "s" };
@@ -994,7 +1138,7 @@ async fn list_worktrees_quietly(repo_path: &Path) -> Vec<String> {
 
 /// What removing this copy would do now: "delete" when it is clean, else "keep" with the reason (as `removeWorktree`
 /// decides, without its cleanup command).
-async fn would_remove(dir: &Path) -> (&'static str, Option<String>) {
+pub(super) async fn would_remove(dir: &Path) -> (&'static str, Option<String>) {
     if !dir.exists() {
         return ("delete", Some("folder already gone".into()));
     }
@@ -1009,7 +1153,7 @@ async fn would_remove(dir: &Path) -> (&'static str, Option<String>) {
     ("delete", None)
 }
 
-fn decision(slug: &str, id: &str, dir: &Path, action: &str, reason: Option<String>) -> Map<String, Value> {
+pub(super) fn decision(slug: &str, id: &str, dir: &Path, action: &str, reason: Option<String>) -> Map<String, Value> {
     let mut m = Map::new();
     m.insert("board".into(), json!(slug));
     m.insert("ticket".into(), json!(id));

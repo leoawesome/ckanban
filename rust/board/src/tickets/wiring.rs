@@ -255,7 +255,12 @@ impl BoardHooks for Wired {
         if let Some(r) = &self.runs {
             r.runs.drop_rewind_copies(&slug, ticket);
         }
+        let main = ticket.get("main").is_some_and(|v| ckanban_core::jsnum::truthy(Some(v)));
         Box::pin(async move {
+            // A deleted feature: its tasks' instant copies of its copy go too (each kept if it has unsaved changes).
+            if let (true, Some(git)) = (main, &self.git) {
+                git.cleanup_feature_clones(&slug, &id, dryrun::deletes_on()).await;
+            }
             let (Some(wt), Some(git)) = (wt, &self.git) else { return };
             if !dryrun::deletes_on() {
                 let mut m = Map::new();

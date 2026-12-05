@@ -362,8 +362,17 @@ Ported from `src/board/board-families.ts`, `board-plans.ts`, `board-main.ts` (wi
   dependency folders 3 days after Done (`setupPending` brings them back). Each hour also runs a small sweep
   (`sweep_leftovers`, at most `SWEEP_BATCH` copies) and removes run temp folders older than a day; `free_up`
   (`/api/disk/free-up`) runs the full sweep and the trim at once.
-- Background deletes delete (`src/dryrun.rs`); with `CKANBAN_RUST_DELETE=0` the sweep, the Done cleanup and the trim
-  only append their decisions to `<data>/rust-board-dryrun.log` (plan 5.3).
+- At each run's end (`build_free.rs`, called after `after_run`): build output (`rust/target`, `target`, `.next`,
+  `node_modules/.cache`, and `build`/`dist` when git ignores them) is freed in task clones and in copies of tickets
+  outside a feature, never in an open feature's copy or the project folder, and only when nothing uses the copy.
+- Feature copies: on git boards a feature's task starts on an instant clone of the feature copy (`feature_clone.rs`,
+  built on `clone.rs`). On plain-folder boards (`folder_copy.rs`) a task gets an instant clone of the project folder
+  with a snapshot of its files (`.ckanban-folder-copy.json`); `merge_into_main` copies the task's added, changed and
+  deleted files back, copies nothing when a file also changed in the project folder (the project's version goes next
+  to the task's as `<file>.from-project-folder` to merge by hand), and a copy is removed only when everything in it is
+  in the project folder. Package and build folders (`SKIP_DIRS`) are never copied back.
+- Background deletes delete (`src/dryrun.rs`); with `CKANBAN_RUST_DELETE=0` the sweep, the Done cleanup, the trim and
+  the build free only append their decisions to `<data>/rust-board-dryrun.log` (plan 5.3).
 - Pure logic is checked against Bun: `tests/fixtures/git.json` (written by `test/rust-git-fixtures.test.ts`,
   `UPDATE_RUST_FIXTURES=1`).
 

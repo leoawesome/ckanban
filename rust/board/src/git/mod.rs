@@ -17,9 +17,13 @@ pub mod routes;
 pub mod fileops;
 pub mod publish;
 pub mod trim;
+pub mod build_free;
 pub mod disk;
 pub mod huddle_sweep;
 pub mod pending;
+pub mod clone;
+pub mod feature_clone;
+pub mod folder_copy;
 
 use std::sync::Arc;
 

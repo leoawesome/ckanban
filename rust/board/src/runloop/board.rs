@@ -715,6 +715,12 @@ impl RunLoop {
             if let Err(e) = tokio::spawn(me.clone().after_run(r.clone())).await {
                 eprintln!("[board] the end of run {}/{} crashed: {e}", r.slug, r.id);
             }
+            // The run's copy, on its own task once nothing uses it: a task's clone whose work is merged into the
+            // feature copy goes (`git/feature_clone.rs`), else build output is freed in task clones and tickets
+            // outside a feature (`git/build_free.rs`).
+            if !me.shutting_down() {
+                me.git.tidy_copy_after_run(&r.slug, &r.id);
+            }
             me.end_ending(&r);
             me.restart_work_changed();
             let _ = r.done.send(true);

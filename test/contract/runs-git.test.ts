@@ -386,7 +386,8 @@ describe("files the chat mentions, and version history", () => {
     const folder = join(root, "later");
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, "notes.txt"), "hello\n");
-    expect((await d.api("POST", "/api/profiles", { name: "Later", path: folder })).status).toBe(201);
+    // Work in the folder itself: otherwise a feature's task on a plain folder gets its own copy of the folder.
+    expect((await d.api("POST", "/api/profiles", { name: "Later", path: folder, workspace: "folder" })).status).toBe(201);
     const [g1, g2] = [s.gate("later1"), s.gate("later2")];
     // The user's own two tickets (main tickets), each handing its work to one task that edits the folder in place.
     const t1 = s.set("later1", [{ waitFile: g1.file }]);

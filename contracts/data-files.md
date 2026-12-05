@@ -388,6 +388,14 @@ removes the whole folder (`Store.deleteTicket`).
 - **Package trim:** the board writes `setupPending: true` and `depsTrimmedAt: <iso>` on a Done ticket after removing
   the installed packages (`node_modules`, `.venv`, `__pycache__`...) from its kept copy of the folder
   (`rust/board/src/git/trim.rs`); a successful setup run sets `setupPending: false` and `depsTrimmedAt: null`.
+- **Feature copies** (`rust/board/src/git/feature_clone.rs`, `folder_copy.rs`): a task (tool ticket) of a feature
+  whose copy was made as an instant clone of its main ticket's folder gets `clonedFrom: <main ticket id>` (kept after
+  the copy goes, so a resumed task is cloned again at the feature's latest commit). On a plain-folder board it also
+  gets `folderClone: true` (its copy is a clone of the project folder whose work is copied back; cleared when the
+  folder has a version history by the next run). A main ticket whose setup succeeded gets `setupLocks:
+  { files: { <relative lockfile path>: { size, sha1 } } }`, the package lists (`package-lock.json`, `bun.lock`,
+  `Cargo.lock`, `uv.lock`...) its folder had then; a task's copy whose package lists differ from it is setup pending.
+  The board sets the main ticket's `setupPending: true` when a task's merge or copy back changes a package list.
 - **Outside edits:** **mtime/size**. `getTicket` stats the file on every call; board listings re-stat every ticket file
   in the background every 30 s (`TICKET_RECHECK_MS`) and re-read the folder when its mtime changes. Planning chats are
   given this file's path and may rewrite the body directly; that is expected.
@@ -790,5 +798,17 @@ Written by the daemon but not under `root`, listed so a port knows they exist:
   Only folders named like a ticket id are ever treated as left behind; a copy whose ticket is running or hosts a
   huddle that isn't closed is skipped (Free up space too). `CKANBAN_RUST_DELETE=0` makes all of this
   report-only (`<data>/rust-board-dryrun.log`).
+  Instant clones (feature copies) are made in a scratch folder `.ckclone-<pid>-<ns>/` (git) or
+  `.ckclone-plain-<ticket id>-<ns>/` (plain folder) next to the copies and renamed or registered into place; one left
+  by a stopped daemon is removed before the ticket's next copy. Python environments (a folder with `pyvenv.cfg`) are
+  never cloned into a task's copy.
+- Plain-folder task copies hold `.ckanban-folder-copy.json`: `{ v: 1, ticket, project, madeAt, files: { <relative
+  path>: { c?: St, p?: St, pc?: <ns>, clash?: <sha1 | "gone" | "link:<target>"> } } }`, where `St` is `[size,
+  mtime ns, kind (0 file, 1 symlink, 2 other), mode]`, `c` the file in the copy and `p` in the project folder when
+  both last agreed, `pc` the project file's status-change time. Written atomically (`<name>.tmp-<pid>` renamed); its
+  presence (and no `.git`) is what marks a folder as the board's copy. When a file changed on both sides, the project
+  folder's version is put next to the task's as `<file>.from-project-folder` for the task to merge by hand and
+  delete; a copy back refuses while any is left. Packages, version-control folders, `target`, `.next`, `.venv` and
+  Python environments are never copied either way.
 - Claude session transcripts: `$CLAUDE_CONFIG_DIR/projects/...` (default `~/.claude`), written only by fork and rewind.
 - The launchd job: `~/Library/LaunchAgents/<label>.plist` (`launchd.ts`, `ckanban install`).

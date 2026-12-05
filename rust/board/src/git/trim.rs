@@ -122,7 +122,7 @@ pub fn find_dependency_dirs(root: &Path) -> Vec<PathBuf> {
     out
 }
 
-fn git_in(root: &Path, args: &[&str], path: &Path) -> Option<std::process::Output> {
+pub(super) fn git_in(root: &Path, args: &[&str], path: &Path) -> Option<std::process::Output> {
     std::process::Command::new("git")
         .args(args)
         .arg(path)
@@ -160,7 +160,7 @@ fn ignored_only(root: &Path, dirs: Vec<PathBuf>) -> Option<Vec<PathBuf>> {
 
 /// Removes the dependency folders `dirs` (relative to `root`); the bytes they held. Each must still be a real folder
 /// (not a symlink) directly under the copy's real path.
-fn remove_dirs(root: &Path, dirs: &[PathBuf]) -> u64 {
+pub(super) fn remove_dirs(root: &Path, dirs: &[PathBuf]) -> u64 {
     let Ok(real_root) = fs::canonicalize(root) else { return 0 };
     let mut freed = 0;
     for rel in dirs {

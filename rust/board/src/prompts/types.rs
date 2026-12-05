@@ -179,6 +179,8 @@ pub struct ToolRole {
     pub main_branch: Option<String>,
     pub output_dir: String,
     pub with_you: Option<bool>,
+    /// It works in its own copy of a plain project folder (no version history); `merge_into_main` copies its work back.
+    pub folder_copy: bool,
 }
 
 impl ToolRole {

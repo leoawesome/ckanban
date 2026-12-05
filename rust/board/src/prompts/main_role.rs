@@ -69,8 +69,14 @@ pub fn main_where(r: &MainRole) -> String {
     )
 }
 
+/// Where a tool ticket in its own copy of a plain project folder works.
+pub const FOLDER_COPY_WHERE: &str = "You are working in your own copy of the project folder, made for this task (the project has no version history). Edit files here, not in the project folder itself: other tasks may work in their own copies at the same time.";
+
 fn tool_land_rule(r: &ToolRole) -> String {
     let list = "End with status \"done\" and list every file you created, changed or deleted in your summary.";
+    if r.folder_copy {
+        return format!("If it changes files: change them in your copy of the folder. Don't push or open a pull request; prUrl is null. When your work is done and the checks your instructions name pass, call the ckanban `merge_into_main` tool: it copies the files you added, changed or deleted back into the project folder. If a file also changed in the project folder since your copy was made, it copies nothing and puts the project folder's version next to yours as `<file>{}`: merge each by hand into your own file (keep both sides' changes), delete those files, re-run the checks and call `merge_into_main` again; after 3 failed tries end with status \"blocked\". Files in package and build folders (such as node_modules or target) are never copied back. {list}", crate::git::folder_copy::FROM_PROJECT);
+    }
     match some_text(&r.main_branch) {
         None => format!("If it changes files: edit them in place in the project folder (tool tickets edit it one at a time). Don't push or open a pull request; prUrl is null. {list}"),
         Some(b) => format!("If it changes files: commit them on this branch. Don't push, open a pull request or merge into the project folder: the main ticket lands the work. When your work is done: run `git merge {b}` in this worktree to bring in what other tool tickets merged meanwhile, sort out any clashes here in your copy, re-run the checks your instructions name, commit, then call the ckanban `merge_into_main` tool. If it says the main copy moved, merge again and retry; after 3 failed tries end with status \"blocked\". prUrl is null. {list}"),
@@ -122,6 +128,7 @@ pub fn tool_header(r: &ToolRole) -> String {
         deps,
         "\n- Your copy: ",
         match some_text(&r.main_branch) {
+            _ if r.folder_copy => "your own copy of the project folder, made when you started; `merge_into_main` copies your work back into the project folder.".into(),
             Some(b) => format!("this worktree starts from the main ticket's copy (branch `{b}`), and your work merges back into it."),
             None => "you edit the project folder itself (it has no copies to merge), one tool ticket at a time.".into(),
         },
@@ -171,7 +178,7 @@ pub fn tool_first_prompt(t: &Ticket, r: &ToolRole, ctx: &ToolContext) -> String 
             "\n",
             recall_section(ctx.recall.as_deref()),
             "# Rules\n- ",
-            where_rule(t, &r.repo, false, some_text(&r.main_branch).is_none()),
+            if r.folder_copy { FOLDER_COPY_WHERE.to_string() } else { where_rule(t, &r.repo, false, some_text(&r.main_branch).is_none()) },
             "\n",
             tool_rules(r),
             "\n- A missing git repository, remote or `gh` is never a reason to stop or report \"blocked\": work with what the folder has.\n- ",
@@ -333,6 +340,20 @@ mod tests {
         let (s, b) = (main_chat_rules(&t, &small, "/out"), main_chat_rules(&t, &big, "/out"));
         assert!(s.contains(MAIN_ONE_SESSION_RULE) && !s.contains(MAIN_HAS_TASKS_RULE));
         assert!(b.contains(MAIN_HAS_TASKS_RULE) && !b.contains(MAIN_ONE_SESSION_RULE));
+    }
+
+    #[test]
+    fn a_task_in_a_copy_of_a_plain_folder_is_told_how_its_work_goes_back() {
+        let r = ToolRole { repo: "plain".into(), main_branch: None, folder_copy: true, ..role(None) };
+        let t = Ticket { id: "t_1".into(), title: "T".into(), ..Default::default() };
+        let p = tool_first_prompt(&t, &r, &ToolContext::default());
+        assert!(p.contains(FOLDER_COPY_WHERE) && !p.contains("You are working directly in the project folder"), "{p}");
+        assert!(p.contains("call the ckanban `merge_into_main` tool: it copies the files you added, changed or deleted back into the project folder"));
+        assert!(p.contains("`<file>.from-project-folder`") && !p.contains("git merge") && !p.contains("worktree"), "{p}");
+        assert!(tool_header(&r).contains("Your copy: your own copy of the project folder"));
+        // In the folder itself, as before.
+        let r = ToolRole { folder_copy: false, ..r };
+        assert!(tool_first_prompt(&t, &r, &ToolContext::default()).contains("edit them in place in the project folder"));
     }
 
     #[test]
