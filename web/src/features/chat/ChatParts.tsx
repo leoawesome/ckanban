@@ -96,7 +96,7 @@ export const OLD_LINE_MIN_TOKENS = 100_000;
 
 export const before = (e: SessionEntry, at: string | undefined) => !!at && !!e.at && e.at < at;
 
-export const CARDS = ["questions", "proposal", "branch", "huddle", "deletion", "scheduleDeletion", "helperRule", "teammate", "squad", "automation", "keys"] as const;
+export const CARDS = ["questions", "proposal", "branch", "huddle", "deletion", "scheduleDeletion", "helperRule", "teammate", "squad", "automation", "keys", "connect"] as const;
 
 /**
  * Tool calls (and subagents) in a row fold into one block; a branch point (splitAt) starts a new one. A reply that

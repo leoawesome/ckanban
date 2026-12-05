@@ -446,6 +446,9 @@ export const api = {
   /** A key box's Save ({ keys: { NAME: value } }) or "I'll do it myself" ({ self: true }). */
   answerKeyCard: (slug: string, ticketId: string, uuid: string, answer: { keys: Record<string, string> } | { self: true }) =>
     req<Ticket>("POST", `/api/profiles/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(ticketId)}/key-cards/${encodeURIComponent(uuid)}`, answer),
+  /** A connect box's answer: the service is connected now, or the user skipped it. Either resumes the ticket. */
+  answerConnectCard: (slug: string, ticketId: string, uuid: string, state: "connected" | "skipped") =>
+    req<Ticket>("POST", `/api/profiles/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(ticketId)}/connect-cards/${encodeURIComponent(uuid)}`, { state }),
   answerAutomationCard: (slug: string, ticketId: string, uuid: string, loopId: string) =>
     req<Ticket>("PUT", `/api/profiles/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(ticketId)}/automation-cards/${encodeURIComponent(uuid)}`, { loopId }),
   loops: (slug: string) => req<Loop[]>("GET", lp(slug)),

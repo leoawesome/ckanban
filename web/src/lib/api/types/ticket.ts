@@ -291,6 +291,8 @@ export interface Ticket {
   automationCards?: Record<string, { loopId: string; at: string }>;
   /** Key boxes (ask_keys) answered, by entry uuid: the names saved, or self for "I'll do it myself". */
   keyCards?: Record<string, { saved: string[]; self?: boolean; at: string }>;
+  /** Connect boxes (ask_connection) answered, by entry uuid: connected, or skipped by the user. */
+  connectCards?: Record<string, { state: "connected" | "skipped"; service: string; at: string }>;
   /** Question forms closed without an answer, by entry uuid (questionForms.ts ClosedForms). */
   closedForms?: Record<string, { at: string; by?: "user" | "task"; taskId?: string }>;
   /** The last proposal card write (rust/board/src/tickets/proposal_write.rs): uuid is the card that wrote it (Undo puts

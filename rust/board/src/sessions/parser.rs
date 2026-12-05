@@ -51,7 +51,7 @@ pub struct Parsed {
     pub artifacts: Vec<Value>,
     pub last_message: Value,
     /// `pendingSince`: openQuestions, openForm, openAsk?, openFormId?, pendingProposal, pendingProposalId?, pendingTeammates,
-    /// pendingSquads, pendingAutomations, pendingKeys, pendingScheduleDeletes, pendingHelperRules.
+    /// pendingSquads, pendingAutomations, pendingKeys, pendingConnects, pendingScheduleDeletes, pendingHelperRules.
     pub pending: Obj,
     pub cache: Value,
 }
@@ -568,7 +568,7 @@ pub fn parse_session(raw: &str) -> Arc<Parsed> {
     p.result()
 }
 
-const CARD_KEYS: [&str; 10] = ["questions", "proposal", "branch", "deletion", "scheduleDeletion", "helperRule", "teammate", "squad", "automation", "keys"];
+const CARD_KEYS: [&str; 11] = ["questions", "proposal", "branch", "deletion", "scheduleDeletion", "helperRule", "teammate", "squad", "automation", "keys", "connect"];
 
 fn plural(n: usize, word: &str) -> String {
     format!("{n} {word}{}", if n > 1 { "s" } else { "" })
@@ -605,6 +605,8 @@ fn last_message(entries: &[Value]) -> Value {
         format!("Proposed squad \"{}\"", js::string_or_empty(last["squad"].get("squad").and_then(|q| q.get("label"))))
     } else if truthy(last.get("automation")) {
         format!("Proposed automation \"{}\"", js::string_or_empty(last["automation"].get("name")))
+    } else if truthy(last.get("connect")) {
+        format!("Asked to connect {}", js::string_or_empty(last["connect"].get("service")))
     } else {
         "Proposed an updated ticket".into()
     };
@@ -673,6 +675,11 @@ fn pending_since(entries: &[Value]) -> Obj {
     // key box replaces it. Answered ones are filtered out by callers through `keyCards`.
     let newest_keys: Vec<&Value> = all.iter().rev().find(|e| truthy(e.get("keys"))).into_iter().copied().collect();
     o.insert("pendingKeys".into(), uuids(&newest_keys, "keys"));
+    // Connect boxes the same way: the newest one, open until answered (`connectCards`) or replaced. Only when there is
+    // one, so a chat without one parses to the same answer as before.
+    if let Some(e) = all.iter().rev().find(|e| truthy(e.get("connect"))) {
+        o.insert("pendingConnects".into(), uuids(&[*e], "connect"));
+    }
     let deletes: Vec<Value> = all
         .iter()
         .filter_map(|e| {
@@ -717,5 +724,17 @@ mod tests {
         assert_eq!(pending_since(&list)["pendingKeys"], json!(["k2"]));
         // No key box: nothing pending.
         assert_eq!(pending_since(&[entry("u", "user", json!({}))])["pendingKeys"], json!([]));
+    }
+
+    #[test]
+    fn connect_box_stays_pending_until_a_newer_box() {
+        let c = |uuid: &str| entry(uuid, "assistant", json!({"connect": {"service": "claude.ai Gmail", "reason": "r"}}));
+        let mut list = vec![c("c1"), entry("u1", "user", json!({}))];
+        assert_eq!(pending_since(&list)["pendingConnects"], json!(["c1"]));
+        list.push(c("c2"));
+        assert_eq!(pending_since(&list)["pendingConnects"], json!(["c2"]));
+        assert_eq!(pending_since(&[entry("u", "user", json!({}))]).get("pendingConnects"), None);
+        let quiet = json!({"uuid": "c3", "role": "assistant", "kind": "text", "text": "", "at": "", "connect": {"service": "claude.ai Gmail", "reason": "r"}});
+        assert_eq!(last_message(&[quiet])["text"], json!("Asked to connect claude.ai Gmail"));
     }
 }

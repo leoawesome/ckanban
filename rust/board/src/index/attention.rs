@@ -318,6 +318,9 @@ fn own_attention(t: &Tk, s: Option<&Value>, running: bool, o: &Opts) -> Option<A
     if pending_unanswered(s, "pendingKeys", t, "keyCards") {
         return Some(Attention::new("questions", "Add keys", since));
     }
+    if pending_unanswered(s, "pendingConnects", t, "connectCards") {
+        return Some(Attention::new("questions", "Connect a service", since));
+    }
     if t.outcome_is("needs_input") && !closed {
         return Some(Attention::new("questions", "Answer Claude", since));
     }

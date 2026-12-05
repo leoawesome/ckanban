@@ -10,6 +10,7 @@ import { TeammateCard } from "../team/TeammateCard";
 import { SquadCard } from "../team/SquadCard";
 import { AutomationCard, openAutomations } from "../schedules/AutomationCard";
 import { KeysBox } from "../connections/KeysBox";
+import { ConnectBox } from "../connections/ConnectBox";
 import { ContextChip } from "./ContextPanel";
 import { autoGrow } from "../../lib/autoGrow";
 import { branchTicket } from "../../lib/branch";
@@ -676,6 +677,10 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
               {e.keys && (
                 <KeysBox slug={slug} ticketId={ticket.id} uuid={e.uuid} ask={e.keys} answered={ticket.keyCards?.[e.uuid]}
                   old={counts.lastKeys > b.index} onError={onError} />
+              )}
+              {e.connect && (
+                <ConnectBox slug={slug} ticketId={ticket.id} uuid={e.uuid} ask={e.connect} answered={ticket.connectCards?.[e.uuid]}
+                  old={counts.lastConnect > b.index} onError={onError} />
               )}
               {e.huddle && (
                 <HuddleCard slug={slug} ticket={ticket} tickets={tickets} uuid={e.uuid} at={e.at} roster={e.huddle.roster} reason={e.huddle.reason} template={e.huddle.template} maxCostUsd={e.huddle.maxCostUsd} topic={e.huddle.topic}

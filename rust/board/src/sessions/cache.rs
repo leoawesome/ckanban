@@ -733,7 +733,7 @@ impl SessionCache {
                 o.insert("pendingProposalId".into(), v.clone());
             }
         }
-        for k in ["pendingKeys", "pendingScheduleDeletes", "pendingHelperRules"] {
+        for k in ["pendingKeys", "pendingConnects", "pendingScheduleDeletes", "pendingHelperRules"] {
             if pending.get(k).and_then(Value::as_array).is_some_and(|a| !a.is_empty()) {
                 o.insert(k.into(), get(k));
             }

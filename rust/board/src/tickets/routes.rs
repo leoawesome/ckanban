@@ -95,7 +95,7 @@ pub fn wanted(method: &str, path: &str) -> bool {
         ("POST", ["profiles", _, "tickets", _, "move" | "seen"]) => true,
         ("GET" | "POST", ["profiles", _, "tickets", _, "comments"]) => true,
         ("POST" | "DELETE", ["profiles", _, "tickets", _, "snooze"]) => true,
-        ("POST", ["profiles", _, "tickets", _, "key-cards", _]) => true,
+        ("POST", ["profiles", _, "tickets", _, "key-cards" | "connect-cards", _]) => true,
         (m, ["profiles", _, "tickets", _, rest @ ..]) if crate::families::routes::wanted(m, rest) => true,
         (m, ["profiles", _, "tickets", _, rest @ ..]) if crate::runloop::routes::wanted(m, rest) => true,
         (m, ["profiles", _, "tickets", _, rest @ ..]) if crate::chat::routes::wanted(m, rest) => true,
@@ -1273,6 +1273,7 @@ impl Writes {
                 put(current()?.as_ref(), "helperRuleCards", c)
             }
             "key-cards" => self.key_card(req, slug, id, uuid),
+            "connect-cards" => self.connect_card(req, slug, id, uuid),
             "proposal-cards" => {
                 // The proposal card's "Update ticket" (action write, with the card's proposal), Start work's write (auto),
                 // Undo and Restore original (`tickets::proposal_write`; the card writes by itself in the run loop).
@@ -1385,6 +1386,41 @@ impl Writes {
             return Err((409, format!("The {what} saved, but Claude couldn't be told right now ({e}). Send it a message to carry on.")));
         }
         mark()?;
+        Ok(Reply::Json(202, self.view_now(slug, id)))
+    }
+
+    /// `POST .../connect-cards/<box>` `{state: "connected" | "skipped"}`: the connect box's answer, then the ticket goes
+    /// on in a new run (a tool connected now reaches only runs that start afterwards).
+    fn connect_card(&self, req: &Req, slug: &str, id: &str, uuid: &str) -> Result<Reply, Refusal> {
+        self.user_only(req, "Answering a connect box")?;
+        if uuid.is_empty() || uuid.encode_utf16().count() > 200 {
+            return Err(bad("the box's id is missing"));
+        }
+        let b = body_obj(req)?;
+        let state = match b.get("state").and_then(Value::as_str) {
+            Some(s @ ("connected" | "skipped")) => s.to_string(),
+            _ => return Err(bad("state must be connected or skipped")),
+        };
+        let flight = format!("{slug}/{id}/{uuid}");
+        if !self.in_flight.lock().insert(flight.clone()) {
+            return Err((409, "This connect box is being answered already".into()));
+        }
+        struct Release<'a>(&'a Writes, String);
+        impl Drop for Release<'_> {
+            fn drop(&mut self) {
+                self.0.in_flight.lock().remove(&self.1);
+            }
+        }
+        let _release = Release(self, flight);
+        let t = self.tickets.get(slug, id).ok_or_else(|| (404, format!("ticket {id} not found")))?;
+        if t.get("connectCards").and_then(|c| c.get(uuid)).is_some_and(|v| truthy(Some(v))) {
+            return Err((409, "This connect box was already answered".into()));
+        }
+        let Some(ask) = self.chat_entry(&t, uuid, "connect") else { return Err((404, "That connect box isn't in this chat any more".into())) };
+        let service = ask.get("service").and_then(Value::as_str).unwrap_or("the service").to_string();
+        let text = connect_answer_text(&service, &state);
+        block(self.hooks().chat_next_run(slug, id, &text)).map_err(|e| (500, e))?;
+        self.tickets.set_entry(slug, id, "connectCards", uuid, json!({ "state": state, "service": service, "at": now() }))?;
         Ok(Reply::Json(202, self.view_now(slug, id)))
     }
 
@@ -1568,6 +1604,28 @@ pub fn keys_answer_text(asked: &[(String, Value)], saved: &[String], self_: bool
         s.push_str(&format!(" Left empty, not saved: {}.", list(&skipped)));
     }
     s
+}
+
+/// The message a connect box's answer resumes the ticket with.
+pub fn connect_answer_text(service: &str, state: &str) -> String {
+    if state == "connected" {
+        format!("{service} is connected. Its tools are in this run: carry on with what you needed it for.")
+    } else {
+        format!("I skipped connecting {service}. Carry on without it: do what you can, and tell me what is left for when it is connected.")
+    }
+}
+
+#[cfg(test)]
+mod connect_card_tests {
+    use super::*;
+
+    #[test]
+    fn answers_resume_with_plain_messages() {
+        assert_eq!(connect_answer_text("claude.ai Gmail", "connected"), "claude.ai Gmail is connected. Its tools are in this run: carry on with what you needed it for.");
+        assert!(connect_answer_text("linear", "skipped").starts_with("I skipped connecting linear. Carry on without it"));
+        assert!(wanted("POST", "/api/profiles/b/tickets/t_1/connect-cards/u1"));
+        assert!(!wanted("PUT", "/api/profiles/b/tickets/t_1/connect-cards/u1"));
+    }
 }
 
 #[cfg(test)]

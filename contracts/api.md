@@ -914,6 +914,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
 | PUT | `/automation-cards/:uuid` | `{loopId}`; user only | 200 `TicketView` | 403, 400 unknown loop |
+| POST | `/connect-cards/:uuid` | `{state: "connected"\|"skipped"}`; user only | 202 `TicketView` with `connectCards[uuid] = {state, service, at}`; the ticket goes on in a new run with a message saying the service is connected or skipped | 403, 400 bad state, 409 in flight or already answered, 404 box gone |
 | POST | `/key-cards/:uuid` | `{keys: {NAME: value}}` or `{self: true}`; user only | 202 `TicketView` | 403, 409 in flight or already answered or saved but not delivered, 404 box gone, 400 no key |
 | PUT | `/squad-cards/:uuid` | `{state: "saved"\|"dismissed", name?, scope?}` | 200 `TicketView` | 403 run/huddle header, 400 |
 | PUT | `/teammate-cards/:uuid` | `{state: "saved"\|"dismissed", name?, scope?}` | 200 `TicketView` | 403 run/huddle header, 400 |
@@ -985,7 +986,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 - `PATCH /api/profiles/:slug` doesn't check `path` (a missing folder is saved) or `name` (an empty name is saved);
   only `POST` checks them.
 - `DELETE .../follow-up` answers 200 also when there is no follow-up to stop.
-- Status codes for similar actions differ: `POST .../chat`, `queued` POST, `key-cards`, `follow-up/now`,
+- Status codes for similar actions differ: `POST .../chat`, `queued` POST, `key-cards`, `connect-cards`, `follow-up/now`,
   `cap-continue`, `limit` continue, `pr/send-failures` and `pr/resolve-conflicts` answer 202; `pr/merge`, `stall`,
   `limit` auto, `plan` answer 200; `ask` answers 202; `move`, `branch`, `follow-up-work` and `follow-up` (set) answer
   201. `POST /api/mcp/refresh` and `/api/mcp/:name/login` answer 202.

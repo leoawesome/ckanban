@@ -67,6 +67,15 @@ test("laterCounts: a key box isn't old after a later user message, only once a n
   expect(laterCounts([]).lastKeys).toBe(-1);
 });
 
+test("laterCounts: a connect box is old only once a newer connect box exists", () => {
+  const box = (uuid: string) => e(uuid, "assistant", "text", "", { connect: { service: "claude.ai Gmail", reason: "r" } });
+  const list = [box("c1"), e("u1", "user", "text", "which account?"), e("r1")];
+  // ConnectBox gets old = lastConnect > its index.
+  expect(laterCounts(list).lastConnect > 0).toBe(false);
+  expect(laterCounts([...list, box("c2")]).lastConnect).toBe(3);
+  expect(laterCounts([]).lastConnect).toBe(-1);
+});
+
 test("capMap drops the oldest entries", () => {
   const m = new Map([[1, "a"], [2, "b"], [3, "c"]]);
   capMap(m, 2);

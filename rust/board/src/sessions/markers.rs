@@ -492,6 +492,9 @@ pub fn card_entry(block: &Value) -> Option<Obj> {
     if tool_is(&name, "ask_keys") {
         return cards::parse_keys_ask(input).map(|k| one("keys", k));
     }
+    if tool_is(&name, "ask_connection") {
+        return cards::parse_connect_ask(input).map(|c| one("connect", c));
+    }
     if tool_is(&name, "ask_questions") {
         let questions = parse_questions(inp("questions").unwrap_or(&Value::Null))?;
         let mut o = one("questions", questions);

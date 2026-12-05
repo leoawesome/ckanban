@@ -1,0 +1,218 @@
+import { useEffect, useRef, useState } from "react";
+import { api, safeHref, subscribe, type ConnectAsk, type McpServer } from "../../lib/api";
+import { openSignIn } from "./passConnect";
+import { CLAUDE_AI_CONNECTORS, shortName } from "./claudeSignIn";
+import { PasteRedirect } from "./PasteRedirect";
+import { CONNECTOR_POLL_FOR_MS, CONNECTOR_POLL_MS, connectBoxState } from "./connectBoxState";
+
+/**
+ * Claude asked to connect one of its tools (ask_connection): "Connect <service>" and "Skip, carry on without it". The
+ * board picks the sign-in: a tool added in Claude Code signs in with the board's own flow (as in Connections, with the
+ * paste fallback for a phone); a claude.ai connector opens claude.ai's connectors page and the box re-checks it until
+ * it is connected. Once connected (or skipped) the box tells the board, which resumes the ticket in a new run.
+ */
+export function ConnectBox({ slug, ticketId, uuid, ask, answered, old, onError }: {
+  slug: string;
+  ticketId: string;
+  uuid: string;
+  ask: ConnectAsk;
+  /** The ticket's connectCards entry for this box, once answered. */
+  answered?: { state: "connected" | "skipped" };
+  /** An unanswered box a newer connect box replaced: shown closed. */
+  old?: boolean;
+  onError: (m: string) => void;
+}) {
+  const live = !answered && !old;
+  const [servers, setServers] = useState<McpServer[] | null>(null);
+  // The user clicked Connect here: this sign-in tells Claude by itself once the tool is connected.
+  const [signing, setSigning] = useState(false);
+  const [busy, setBusy] = useState<"connect" | "skip" | "cancel" | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  // The tab opened on the Connect click, waiting for the sign-in link (opened in the click so it isn't blocked).
+  const tab = useRef<{ win: Window | null; seen: boolean } | null>(null);
+  const told = useRef(false);
+
+  // Claude's tools, live (the same list the Connections window shows), only while the box can still be answered.
+  useEffect(() => {
+    if (!live) return;
+    let on = true;
+    api.mcp().then((s) => on && setServers(s.servers), () => on && setServers([]));
+    const off = subscribe((e) => {
+      if (e.type === "mcp.updated") setServers(e.state.servers);
+    });
+    return () => { on = false; off(); };
+  }, [live]);
+
+  const server = servers?.find((s) => s.name === ask.service) ?? null;
+  const claudeAi = server ? server.scope === "claude.ai" : /^claude\.ai\s/.test(ask.service);
+  const name = shortName({ name: ask.service, scope: claudeAi ? "claude.ai" : "user" });
+  const state = connectBoxState({ answered, old, servers, service: ask.service, signing });
+
+  const answer = async (kind: "connected" | "skipped") => {
+    if (told.current) return;
+    told.current = true;
+    setBusy(kind === "skipped" ? "skip" : null);
+    try {
+      await api.answerConnectCard(slug, ticketId, uuid, kind);
+    } catch (e: any) {
+      told.current = false;
+      // Answered already (another tab or device): the ticket's update closes the box.
+      if (!/already answered|being answered/.test(e.message ?? "")) onError(e.message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  // Connected after this box's Connect: tell Claude.
+  useEffect(() => {
+    if (state === "ready" && signing) void answer("connected");
+  }, [state, signing]);
+
+  // Point the waiting tab at the board's sign-in link once it has one; close it if the sign-in ended without one.
+  useEffect(() => {
+    const t = tab.current;
+    if (!t) return;
+    const login = server?.login;
+    if (login?.state === "waiting" && login.url) {
+      tab.current = null;
+      try {
+        openSignIn(t.win, login.url);
+      } catch (e: any) {
+        onError(e.message);
+      }
+    } else if (login?.state === "waiting") t.seen = true;
+    else if (t.seen) {
+      tab.current = null;
+      t.win?.close();
+      if (login?.state !== "failed" && server?.status !== "connected") setSigning(false);
+    }
+  }, [server]);
+
+  // A claude.ai connector is connected on claude.ai: re-check it now and then until it is (or the box gives up).
+  useEffect(() => {
+    if (!signing || !claudeAi || !live) return;
+    let on = true;
+    const until = Date.now() + CONNECTOR_POLL_FOR_MS;
+    let timer: ReturnType<typeof setTimeout>;
+    const check = async () => {
+      if (!on) return;
+      if (Date.now() > until) {
+        setSigning(false);
+        setNote(`${name} isn't connected yet. Finish on claude.ai, then press Connect again.`);
+        return;
+      }
+      try {
+        const s = await api.mcpRecheck(ask.service);
+        if (on) setServers(s.servers);
+      } catch {}
+      if (on) timer = setTimeout(check, CONNECTOR_POLL_MS);
+    };
+    timer = setTimeout(check, CONNECTOR_POLL_MS);
+    return () => { on = false; clearTimeout(timer); };
+  }, [signing, claudeAi, live]);
+
+  if (state === "connected") {
+    return <div className="keys-box done connect-box"><span className="keys-saved">✓ {name} is connected. Claude is carrying on.</span></div>;
+  }
+  if (state === "skipped") {
+    return <div className="keys-box done connect-box"><span className="muted small">Skipped. Claude carries on without {name}.</span></div>;
+  }
+  if (state === "old") {
+    return <div className="keys-box done connect-box"><span className="muted small">🔌 Claude asked to connect {name} here; the newer connect box below replaces this one.</span></div>;
+  }
+
+  const connect = () => {
+    setNote(null);
+    // The sign-in page must not be able to steer the board's tab.
+    const win = window.open("about:blank", "_blank");
+    if (win) win.opener = null;
+    if (claudeAi) {
+      // Always claude.ai's own connectors page: never a link from Claude.
+      try {
+        openSignIn(win, CLAUDE_AI_CONNECTORS);
+      } catch {}
+      setSigning(true);
+      return;
+    }
+    tab.current?.win?.close();
+    tab.current = { win, seen: false };
+    setSigning(true);
+    setBusy("connect");
+    api.mcpLogin(ask.service).catch((e: any) => {
+      win?.close();
+      tab.current = null;
+      setSigning(false);
+      onError(e.message);
+    }).finally(() => setBusy(null));
+  };
+
+  const cancel = async () => {
+    setSigning(false);
+    tab.current?.win?.close();
+    tab.current = null;
+    if (claudeAi || server?.login?.state !== "waiting") return;
+    setBusy("cancel");
+    try {
+      await api.mcpCancelLogin(ask.service);
+    } catch (e: any) {
+      onError(e.message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const skip = <button type="button" className="btn ghost" disabled={!!busy} onClick={() => void answer("skipped")}>{busy === "skip" ? "Telling Claude…" : "Skip, carry on without it"}</button>;
+  const login = server?.login;
+  const again = claudeAi ? CLAUDE_AI_CONNECTORS : safeHref(login?.url);
+
+  return (
+    <div className="keys-box connect-box" role="group" aria-label={`Connect ${name}`}>
+      <div className="keys-title">🔌 Connect {name}</div>
+      {state === "signing" ? (
+        <>
+          <div className="keys-sub" aria-live="polite">
+            <span className="spinner" />{" "}
+            {claudeAi
+              ? `claude.ai opened in a new tab. Connect ${name} there and this box updates by itself.`
+              : login?.url ? "A sign-in page opened in a new tab. Finish there and this box updates by itself." : "Starting the sign-in…"}
+          </div>
+          <div className="keys-actions">
+            {again && <a className="btn" href={again} target="_blank" rel="noopener noreferrer">{claudeAi ? "Open claude.ai again" : "Open the sign-in page again"}</a>}
+            <button type="button" className="btn ghost" disabled={busy === "cancel"} onClick={() => void cancel()}>Cancel</button>
+          </div>
+          {!claudeAi && login?.canPaste && login.url && <PasteRedirect name={ask.service} />}
+        </>
+      ) : state === "ready" ? (
+        <>
+          <div className="keys-sub">{ask.reason} {name} is connected now.</div>
+          <div className="keys-actions">
+            <button type="button" className="btn primary" disabled={!!busy} onClick={() => void answer("connected")}>Carry on</button>
+          </div>
+        </>
+      ) : state === "missing" || state === "cant" ? (
+        <>
+          <div className="keys-sub">
+            {ask.reason}{" "}
+            {state === "missing"
+              ? `${name} isn't in Connections any more, so it can't be connected from here. Add it in Connections (the ⋯ menu), or skip it.`
+              : `${name} doesn't connect with a sign-in. Open Connections (the ⋯ menu) to see what it needs, or skip it.`}
+          </div>
+          <div className="keys-actions">{skip}</div>
+        </>
+      ) : (
+        <>
+          <div className="keys-sub">{ask.reason} You sign in once, and every Claude run can use it after that.</div>
+          {(state === "failed" || note) && (
+            <div className="keys-sub connect-note" role="status">{note ?? "The last sign-in didn't finish. Try again, or skip it."}</div>
+          )}
+          <div className="keys-actions">
+            <button type="button" className="btn primary" disabled={state === "loading" || !!busy} onClick={connect}>
+              {busy === "connect" ? "Starting…" : state === "failed" ? "Try again" : `Connect ${name}`}
+            </button>
+            {skip}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

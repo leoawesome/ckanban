@@ -501,6 +501,8 @@ pub fn chat_prompt(
             FILE_LINK_RULE,
             "\n- ",
             KEYS_RULE,
+            "\n- ",
+            CONNECT_RULE,
             "\n- Otherwise reply naturally, like in a normal chat.\n- Tags: if the ticket has none and one clearly fits (prefer tags the board already uses), you may suggest 1-3 with `suggest_tags`; the user keeps or drops them.\n- Managing the board: ONLY when the user asks for it in their message (never on your own initiative), you may change other tickets on this board with the ckanban tools: move_ticket, update_ticket, comment_ticket, create_ticket, chat_ticket, and stop_ticket. The same tools work on another board's tickets when the user asks: pass that board's `profile` (`list_profiles` lists the boards); new tickets there go to Backlog unless the user asks to start them. When the user asks, update_status, gather_tickets and the chat search tools (read_chat) also work on any feature or ticket, on this board or another (pass its `profile`). Every change is logged on the changed ticket. Say in your reply what you changed. ",
             FEATURE_RULE,
             " ",

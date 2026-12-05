@@ -2,6 +2,10 @@ import { useEffect, useId, useRef, useState } from "react";
 import { api, copy, safeHref, type AgentStatus, type McpAddInput, type McpConfig, type McpServer, type McpState, type McpTransport, type Pass } from "../../lib/api";
 import { boardCell } from "../schedules/automations";
 import { connectFromClaude, KeyForm, openSignIn } from "./passConnect";
+import { canLogin, CLAUDE_AI_CONNECTORS, shortName } from "./claudeSignIn";
+import { PasteRedirect } from "./PasteRedirect";
+
+export { canLogin };
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { CloseIcon, CopyIcon, PlugIcon, PlusIcon, TerminalIcon } from "../../components/icons";
 import { EmptyState, FormError, LoadState, SecretInput } from "../../components/formParts";
@@ -14,10 +18,6 @@ import { useNow } from "../../hooks/useNow";
 const SCOPE_LABEL: Record<McpServer["scope"], string> = {
   user: "user", local: "local", project: "project", "claude.ai": "claude.ai", board: "board", other: "other",
 };
-
-export function canLogin(s: McpServer): boolean {
-  return s.scope === "claude.ai" || s.transport === "http" || s.transport === "sse";
-}
 
 /** Quotes one word for a POSIX shell (only when needed). */
 export function shellQuote(s: string): string {
@@ -55,14 +55,9 @@ type BoardRef = { slug: string; name: string };
 const targetBoard = (s: McpServer, board: BoardRef | null | undefined) =>
   (board && s.boards.some((b) => b.slug === board.slug) ? board.slug : s.boards[0]?.slug) ?? "";
 
-const CLAUDE_AI_CONNECTORS = "https://claude.ai/settings/connectors";
-
 const looksLikeTty = (err: string | null | undefined) => !!err && /terminal|tty|stdin|interactive/i.test(err);
 
 const BOARD_TIP = "The board checks these by itself on a timer, for automations: free, without Claude. Each has its own sign-in or key, separate from Claude's.";
-
-/** Name without the "claude.ai " prefix: the card shows a claude.ai badge instead. */
-const shortName = (s: McpServer) => (s.scope === "claude.ai" ? s.name.replace(/^claude\.ai\s+/, "") : s.name);
 
 /** One status badge in plain words: [label, tone]. */
 export function statusBadge(s: McpServer): [string, string] {
@@ -640,38 +635,6 @@ export function ConnectionsDialog({ state, refreshKey = 0, onClose, onRunInTermi
         </ConfirmDialog>
       )}
     </Modal>
-  );
-}
-
-/** Signed in on another device: the page ends on this computer's localhost address, which only the CLI here can take. */
-function PasteRedirect({ name }: { name: string }) {
-  const [text, setText] = useState("");
-  const [err, setErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  return (
-    <details className="mcp-details conn-paste">
-      <summary>Signing in on another device, like your phone?</summary>
-      <form onSubmit={async (e) => {
-        e.preventDefault();
-        setBusy(true);
-        setErr(null);
-        try {
-          await api.mcpLoginPaste(name, text.trim());
-          setText("");
-        } catch (e: any) {
-          setErr(e.message);
-        } finally {
-          setBusy(false);
-        }
-      }}>
-        <span className="muted small">After you approve, the page may end on an error about "localhost". Copy that page's address and paste it here.</span>
-        <div className="conn-paste-row">
-          <input type="url" inputMode="url" value={text} onChange={(e) => setText(e.target.value)} placeholder="http://localhost:…/callback?code=…" aria-label="Address the sign-in page ended on" spellCheck={false} autoComplete="off" autoCapitalize="off" autoCorrect="off" />
-          <button className="btn small primary" disabled={busy || !text.trim()}>{busy ? "Sending…" : "Send"}</button>
-        </div>
-        <FormError>{err}</FormError>
-      </form>
-    </details>
   );
 }
 

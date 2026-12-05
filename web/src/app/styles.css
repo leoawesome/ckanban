@@ -5208,6 +5208,15 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
 .keys-field input { width: 100%; box-sizing: border-box; font-family: ui-monospace, Menlo, monospace; }
 .keys-actions { display: flex; gap: var(--sp-3); margin-top: var(--sp-3h); align-items: center; }
 .keys-saved { font-size: var(--fs-xs); color: var(--ok); }
+/* Connect box (ask_connection): the key box's frame with Connect / Skip; on a phone the buttons share the row. */
+.connect-box .keys-sub { margin-bottom: 0; }
+.connect-box .keys-actions { flex-wrap: wrap; margin-top: var(--sp-2); }
+.connect-box .connect-note { color: var(--text); }
+.connect-box .conn-paste { margin-top: var(--sp-1); }
+.connect-box a.btn { color: var(--text); text-decoration: none; display: inline-flex; align-items: center; }
+@media (max-width: 720px) {
+  .connect-box .keys-actions .btn { flex: 1 1 auto; min-height: var(--tap); display: inline-flex; align-items: center; justify-content: center; }
+}
 
 /* Context panel (ContextPanel.tsx): the chat footer's "N% used" chip and its popover (a bottom sheet on a phone). */
 .composer-meta { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; flex: 1 1 auto; }

@@ -344,6 +344,14 @@ if (process.env.FAKE_ASK_KEYS) {
   if (!process.env.FAKE_TRANSCRIPT && transcriptFile) appendFileSync(transcriptFile, JSON.stringify({ ...ask, sessionId, timestamp: new Date().toISOString() }) + "\n");
 }
 
+// FAKE_ASK_CONNECTION=<ask_connection input JSON>: every run calls ask_connection (tool use id FAKE_ASK_CONNECTION_ID, by
+// default tu_connect), saved in the transcript, so the chat shows a connect box.
+if (process.env.FAKE_ASK_CONNECTION) {
+  const ask = { type: "assistant", message: { content: [{ type: "tool_use", id: process.env.FAKE_ASK_CONNECTION_ID || "tu_connect", name: "mcp__ckanban__ask_connection", input: JSON.parse(process.env.FAKE_ASK_CONNECTION) }] } };
+  emit(ask);
+  if (!process.env.FAKE_TRANSCRIPT && transcriptFile) appendFileSync(transcriptFile, JSON.stringify({ ...ask, sessionId, timestamp: new Date().toISOString() }) + "\n");
+}
+
 planTools();
 
 // Calls the board's API the way a run's shell could: no run header, at CKANBAN_PORT as the run got it. FAKE_CALLS_FILE

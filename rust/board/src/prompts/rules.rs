@@ -328,9 +328,11 @@ pub static REPLY_RULE: LazyLock<String> = LazyLock::new(|| cat!("# How to write 
 
 pub const KEYS_RULE: &str = "When you need a key or token from the user (an API key, a personal access token), don't ask them to paste it in the chat or into a file: call the ckanban `ask_keys` tool with a name for it (like SENTRY_AUTH_TOKEN), a plain label, and where to create one, then end your turn. The board keeps it on this Mac for this board, and every later run here gets it as an environment variable under that name (a tool ticket can't show the box: it ends with status \"questions\" naming the key, and its parent asks). Put a key where it belongs with shell commands that use the variable, for example write \"$SENTRY_AUTH_TOKEN\" into the config file, or `gh secret set NAME --body \"$NAME\"`. Never print, echo, cat or log a value, and don't read back a file you wrote one into. Before putting a key into a file that already exists, call the ckanban `backup_file` tool with its path, so the board keeps a private copy; then change only that key's line (add it if it is missing) instead of rewriting the file, and never print the file. If the user pastes a key in the chat anyway, use it as they asked, and suggest the key box next time.";
 
+pub const CONNECT_RULE: &str = "When one of Claude's tools you need isn't connected (a service like Gmail or Linear that the user signs in to), don't tell the user to open Connections: call the ckanban `ask_connection` tool with its name as Connections lists it and one line on what you need it for, then end your turn. The chat shows a Connect box, and the board resumes you in a new run once it is connected (or tells you the user skipped it, and you carry on without it). If the reply says no box was shown, do what it says (a tool ticket ends with status \"questions\" naming the service, and its parent asks).";
+
 const NOT_TECHNICAL: &str = "The user may not be technical: explain results in plain words; if there's no git, just edit the files and list what changed.";
-pub static PLAIN_WORDS: LazyLock<String> = LazyLock::new(|| cat!(NOT_TECHNICAL, " ", *WRITING_RULE, " ", KEYS_RULE, " ", QUICK_REPLIES_RULE));
-pub static CHAT_PLAIN_WORDS: LazyLock<String> = LazyLock::new(|| cat!(NOT_TECHNICAL, " ", KEYS_RULE));
+pub static PLAIN_WORDS: LazyLock<String> = LazyLock::new(|| cat!(NOT_TECHNICAL, " ", *WRITING_RULE, " ", KEYS_RULE, " ", CONNECT_RULE, " ", QUICK_REPLIES_RULE));
+pub static CHAT_PLAIN_WORDS: LazyLock<String> = LazyLock::new(|| cat!(NOT_TECHNICAL, " ", KEYS_RULE, " ", CONNECT_RULE));
 
 /// The folder has commits to branch from, snapshot and land.
 pub fn can_commit(repo: &str) -> bool {

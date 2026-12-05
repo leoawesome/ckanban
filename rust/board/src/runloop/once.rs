@@ -1094,11 +1094,14 @@ impl RunLoop {
         s.get("openForm").and_then(Value::as_array).map_or(0, Vec::len)
     }
 
-    /// `keysOpen`: a key box in the chat still waits for the user.
+    /// `keysOpen`: a key box (or a connect box) in the chat still waits for the user.
     pub fn keys_open(&self, t: &Tk) -> bool {
-        let pending = ts(t, "sessionId").and_then(|s| self.sessions.summary(s)).and_then(|s| s.get("pendingKeys").and_then(Value::as_array).cloned()).unwrap_or_default();
-        let cards = t.get("keyCards");
-        pending.iter().filter_map(Value::as_str).any(|k| !js::truthy(cards.and_then(|c| c.get(k))))
+        let Some(s) = ts(t, "sessionId").and_then(|s| self.sessions.summary(s)) else { return false };
+        let open = |list: &str, cards: &str| {
+            let cards = t.get(cards);
+            s.get(list).and_then(Value::as_array).is_some_and(|a| a.iter().filter_map(Value::as_str).any(|k| !js::truthy(cards.and_then(|c| c.get(k)))))
+        };
+        open("pendingKeys", "keyCards") || open("pendingConnects", "connectCards")
     }
 
     /// `watchWorkflows`: keep a run's workflow progress for the chat, and what it spends for the cap.

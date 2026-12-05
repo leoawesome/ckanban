@@ -28,6 +28,7 @@
 {"name":"report_bug","changes":false,"allowInRun":false,"plannerScope":false},
 {"name":"ask_questions","changes":false,"allowInRun":false,"plannerScope":false},
 {"name":"ask_keys","changes":false,"allowInRun":false,"plannerScope":false},
+{"name":"ask_connection","changes":false,"allowInRun":false,"plannerScope":false},
 {"name":"backup_file","changes":false,"allowInRun":false,"plannerScope":false},
 {"name":"propose_ticket","changes":false,"allowInRun":false,"plannerScope":false},
 {"name":"propose_branch","changes":false,"allowInRun":false,"plannerScope":false},

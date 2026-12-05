@@ -1,7 +1,7 @@
 import type { AutomationProposal } from "../../../features/schedules/automationTypes";
 import type { ChatCacheInfo } from "../../../features/chat/cacheNote";
 import type { SetupResult } from "./board";
-import type { KeysAsk } from "./connections";
+import type { ConnectAsk, KeysAsk } from "./connections";
 import type { RosterEntry, SquadProposal, TeammateProposal } from "./huddle";
 import type { Proposal, Question } from "./ticket";
 
@@ -119,6 +119,8 @@ export interface SessionEntry {
   automation?: AutomationProposal;
   /** Claude asked for keys (ask_keys): a key box. Names only, never values. */
   keys?: KeysAsk;
+  /** Claude asked to connect one of its tools (ask_connection): a connect box. */
+  connect?: ConnectAsk;
   /** Mockups Claude sent in this reply, saved as outputs/mockups/<name>. */
   mockups?: string[];
   /** Quick replies Claude suggested for this message (1 to 3, likely first): buttons under the latest message. */

@@ -1,5 +1,5 @@
 //! `ckanban-rs mcp`: the stdio MCP server (newline-delimited JSON-RPC 2.0), the port of `ckanban mcp`
-//! (src/mcp/server.ts). Same protocol answers, the same 69 tools with the same names, descriptions and input schemas
+//! (src/mcp/server.ts). Same protocol answers, the same tools (69 then, ask_connection since) with the same names, descriptions and input schemas
 //! (tools.json, generated from Bun's TOOLS before P4, edited by hand since), and the same answers and refusals: the tools
 //! call the daemon over HTTP (client.rs) and build the same texts.
 //!
@@ -7,6 +7,7 @@
 
 mod artifact;
 mod client;
+mod connect;
 mod family;
 mod forms;
 mod huddles;
@@ -285,6 +286,9 @@ async fn run_tool(name: &str, a: &Value, cx: &Ctx) -> R<String> {
     if let Some(r) = keys::run(name, a, cx).await {
         return r;
     }
+    if let Some(r) = connect::run(name, a, cx).await {
+        return r;
+    }
     if let Some(r) = proposals::run(name, a, cx).await {
         return r;
     }
@@ -503,8 +507,8 @@ mod tests {
     #[test]
     fn tools_json_is_complete() {
         let list: Vec<Value> = serde_json::from_str(&format!("[{}]", tools_list())).unwrap();
-        assert_eq!(list.len(), 69);
-        assert_eq!(flags().len(), 69);
+        assert_eq!(list.len(), 70);
+        assert_eq!(flags().len(), 70);
         for t in &list {
             assert!(flags().contains_key(t["name"].as_str().unwrap()));
         }

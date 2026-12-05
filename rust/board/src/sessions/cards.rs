@@ -589,10 +589,41 @@ pub fn parse_keys_ask(input: &Value) -> Option<Value> {
     Some(Value::Object(out))
 }
 
+// ---------- connect boxes (ask_connection) ----------
+
+/// The connect box from ask_connection's input (`{service, reason}`), or None for input the tool refuses. The service
+/// is the tool's name as Connections lists it; the box looks it up there and the board picks the sign-in.
+pub fn parse_connect_ask(input: &Value) -> Option<Value> {
+    let service = js::squash_spaces(str_trim(get(input, "service")));
+    if service.is_empty() || service.encode_utf16().count() > 100 {
+        return None;
+    }
+    let reason = js::cut16(&js::squash_spaces(str_trim(get(input, "reason"))), 300).to_string();
+    if reason.is_empty() {
+        return None;
+    }
+    let mut out = Obj::new();
+    out.insert("service".into(), service.into());
+    out.insert("reason".into(), reason.into());
+    Some(Value::Object(out))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn connect_asks() {
+        assert_eq!(
+            parse_connect_ask(&json!({ "service": " claude.ai  Gmail ", "reason": " find the invoice " })),
+            Some(json!({ "service": "claude.ai Gmail", "reason": "find the invoice" }))
+        );
+        assert_eq!(parse_connect_ask(&json!({ "service": "linear" })), None);
+        assert_eq!(parse_connect_ask(&json!({ "service": " ", "reason": "r" })), None);
+        assert_eq!(parse_connect_ask(&json!({ "service": "x".repeat(101), "reason": "r" })), None);
+        assert_eq!(parse_connect_ask(&json!({ "service": 3, "reason": "r" })), None);
+    }
 
     #[test]
     fn names_and_numbers_like_js() {
