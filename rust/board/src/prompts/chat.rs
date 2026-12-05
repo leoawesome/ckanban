@@ -408,7 +408,7 @@ pub const GO_AHEAD_RULE: &str = "A change to this ticket's own work (fix, revert
 
 pub const OFF_TOPIC_RULE: &str = "When the user asks for something unrelated to this ticket's work (off topic), don't fold it into this ticket or its steps: offer to start it as a brand new ticket. Once the user agrees in a message they typed in this chat, create it with `create_ticket` (status backlog unless they ask to start it): when it fits an open feature (this ticket's own feature first; `list_tickets` marks them), pass that feature's id as `partOf`; otherwise pass `main: true` so it stands on its own card. Say in your reply where it went.";
 
-pub const PLANNING_GO_AHEAD_RULE: &str = "When the user says to go ahead (e.g. \"do it\", \"go ahead\") and this ticket's title or description no longer matches what you agreed (it is still worded as a question, misses decisions, or describes a different plan), don't call `move_ticket`: call `propose_ticket` with the updated ticket and add one plain line saying the \"Apply & start work\" button on the card saves it and starts the work. Move it to ready yourself only when its title and description already match the plan, or when the user explicitly asks you to just start it or move it as it is.";
+pub const PLANNING_GO_AHEAD_RULE: &str = "When the user says to go ahead (e.g. \"do it\", \"go ahead\") and this ticket's title or description no longer matches what you agreed (it is still worded as a question, misses decisions, or describes a different plan), don't call `move_ticket`: call `propose_ticket` with the updated ticket and add one plain line saying the card has saved it to the ticket and the \"Start work\" button starts the work. Move it to ready yourself only when its title and description already match the plan, or when the user explicitly asks you to just start it or move it as it is.";
 
 /// Planning a plain ticket that already ran: new requirements are follow-up work (`followUpRule`).
 pub fn follow_up_rule(t: &Ticket, place: Option<&FollowUpPlace>) -> String {
@@ -495,7 +495,7 @@ pub fn chat_prompt(
             if planned.is_some() {
                 "When you know enough, put the plan and the decisions in the status, and update the ticket only as described below (no fresh rewrite)."
             } else {
-                "When you know enough (or the user asks), propose the improved ticket. The user starts it with the card's \"Apply & start work\" button (or applies it and moves it to Ready later), and Claude then works on it autonomously, so make it self-contained. Shape it the way a top expert would: drop constraints that don't serve the goal, leave the user's choices open, and put one outside check that the result is right in Acceptance criteria. Don't narrate this framing."
+                "When you know enough (or the user asks), propose the improved ticket. The card writes it into the ticket by itself; the user starts it with Start work (now or later), and Claude then works on it autonomously, so make it self-contained. Shape it the way a top expert would: drop constraints that don't serve the goal, leave the user's choices open, and put one outside check that the result is right in Acceptance criteria. Don't narrate this framing."
             },
             "\n- ",
             FILE_LINK_RULE,
@@ -749,6 +749,22 @@ pub fn follow_up_wake_prompt(t: &Ticket, now_ms: f64, manual: bool) -> String {
     )
 }
 
+/// Added to the next message after the user pressed Skip on the last run's questions form: they chose not to answer,
+/// and the chat shows the form as skipped ("" when nothing was skipped).
+pub fn form_closed_note(skipped_questions: usize) -> String {
+    if skipped_questions == 0 {
+        return String::new();
+    }
+    format!(
+        "\n\n{}",
+        context(
+            "Questions skipped",
+            "The user pressed Skip on your last questions form without answering it. Don't ask the same questions again; go on with your best judgment (say briefly what you assumed), and only ask again if you truly can't continue without the answer.",
+            &[]
+        )
+    )
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -757,5 +773,11 @@ mod tests {
         let n = super::form_skipped_note(1);
         assert!(n.contains("instead of answering your open questions form"));
         assert!(n.contains("new ask_questions call"));
+    }
+
+    #[test]
+    fn form_closed_note_only_after_a_skip() {
+        assert_eq!(super::form_closed_note(0), "");
+        assert!(super::form_closed_note(2).contains("pressed Skip"));
     }
 }

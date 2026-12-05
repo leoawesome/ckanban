@@ -236,6 +236,9 @@ async fn huddle_close(a: &Value, cx: &Ctx) -> R<String> {
     if s(&h, "status") == Some("closed") {
         return Ok("Closed the auto huddle. Finish the run as usual (land the work if you haven't, then the result line).".into());
     }
+    if h.get("closeRequest").and_then(|c| c.get("closeAt")).is_some_and(|v| !v.is_null()) {
+        return Ok("Asked to close the huddle. It closes by itself in a few minutes once nothing waits for the user (a hand-in, an open finding, a learning to review, an unread message for them), unless the user keeps it open; they can also close it now.".into());
+    }
     Ok("Asked the user to close the huddle. Only they close it; until then the huddle stays open.".into())
 }
 

@@ -5,7 +5,7 @@ import { MOD } from "../../app/Shortcuts";
 import { ImportantStar } from "../../components/StarToggle";
 import { Markdown } from "../chat/Transcript";
 import type { FollowUpPlace } from "../ticket/followUp";
-import { freshNote, type FreshDefault } from "./freshChat";
+import { proposalNote, startedTag, type ProposalState } from "./proposalState";
 
 /**
  * A proposal on a plain ticket that already ran (Done, In review, or ran before): follow-up work, so the ticket keeps its
@@ -19,6 +19,8 @@ export interface FollowUp {
   onCreate: (start: boolean) => Promise<void>;
   onOpen: (id: string) => void;
 }
+
+type Busy = "apply" | "start" | "undo" | "restore" | null;
 
 /** The proposed description, clamped to 3 lines with "more", so the buttons stay on screen. */
 function ProposalBody({ text }: { text: string }) {
@@ -37,74 +39,71 @@ function ProposalBody({ text }: { text: string }) {
   );
 }
 
-/** Claude's proposed title/description; Apply replaces the ticket's fields, Apply & start work also queues it (status `ready`, shown in the In Progress column). */
-export function ProposalCard({ proposal, applied, started, onApply, onApplyStart, keyHint, followUp, family, freshChat }: {
+/**
+ * Claude's proposed title/description. In Backlog and Planning the server already wrote it into the ticket ("Ticket
+ * updated", with Undo here); otherwise, or when it was skipped (a hand edit, a family move), "Update ticket" writes it.
+ * Start work moves the ticket to Ready (writing the text first when it isn't yet), shown in the In Progress column.
+ */
+export function ProposalCard({ proposal, state, onUpdate, onStart, onUndo, onRestore, keyHint, followUp, family }: {
   proposal: Proposal;
-  applied: boolean;
-  /** Applied with "Apply & start work" in this session. */
-  started?: boolean;
-  onApply: () => Promise<void>;
-  /** Set when the ticket can start from here (Backlog/Planning, Claude idle). */
-  onApplyStart?: () => Promise<void>;
-  /** The newest unapplied proposal: ⌘⇧Enter in the panel applies this one (and starts work when it can). */
+  state: ProposalState;
+  /** "Update ticket": writes the card's text into the ticket. */
+  onUpdate: () => Promise<void>;
+  /** Set on the newest card when the ticket can start from here (Backlog/Planning, Claude idle). */
+  onStart?: () => Promise<void>;
+  /** Undo on the card that wrote the ticket. */
+  onUndo?: () => Promise<void>;
+  /** Restore original on the newest card that wrote the ticket (or the one just undone), when an older card already
+   *  wrote over the first text (only while Undo shows). */
+  onRestore?: () => Promise<void>;
+  /** The newest unwritten proposal: ⌘⇧Enter in the panel writes it (and starts work when it can). */
   keyHint?: boolean;
   /** Set on a plain ticket that already ran: the card offers follow-up work first (see FollowUp). */
   followUp?: FollowUp;
-  /** What Apply does to the ticket's family (proposal.partOf), e.g. Moves it under “Outbound calls”. */
+  /** What Update ticket does to the ticket's family (proposal.partOf), e.g. Moves it under “Outbound calls”. */
   family?: string;
-  /** "Start work in a fresh chat": the planning chat's size, whether the box is ticked (it goes with Apply & start work). */
-  freshChat?: FreshDefault & { onChange: (on: boolean) => void };
 }) {
-  const [busy, setBusy] = useState<"apply" | "start" | null>(null);
-  const run = (kind: "apply" | "start", fn: () => Promise<void>) => async () => {
+  const [busy, setBusy] = useState<Busy>(null);
+  const run = (kind: NonNullable<Busy>, fn: () => Promise<void>) => async () => {
     setBusy(kind);
     try { await fn(); } finally { setBusy(null); }
   };
   const hint = keyHint ? `${MOD}⇧Enter` : null;
-  if (followUp && !applied) return <FollowUpCard {...{ proposal, followUp, busy, run, onApply, keyHint, hint }} />;
+  const pending = state.kind === "pending";
+  if (followUp && pending) return <FollowUpCard {...{ proposal, followUp, busy, run, onApply: onUpdate, keyHint, hint }} />;
+  const done = state.kind !== "pending";
+  const tag = state.kind === "started" ? startedTag(state.stage) : done ? "Ticket updated" : "Proposed ticket";
   return (
-    <div className={`proposal ticket-proposal ${applied ? "applied" : ""}`}>
+    <div className={`proposal ticket-proposal ${done ? "applied" : ""}`}>
       <div className="proposal-head">
-        <span className="proposal-tag">Proposed ticket</span>
+        <span className={done ? "badge ok" : "proposal-tag"}>{tag}</span>
       </div>
       {proposal.title && <div className="proposal-title">{proposal.important && <ImportantStar />}{proposal.title}</div>}
       {proposal.description && <ProposalBody text={proposal.description} />}
-      {family && <div className="proposal-family muted small">{family}</div>}
-      {!applied && onApplyStart && freshChat && (
-        <label className="proposal-fresh">
-          <input type="checkbox" checked={freshChat.on} disabled={!!busy} onChange={(e) => freshChat.onChange(e.target.checked)} />
-          <span>
-            <b>Start work in a fresh chat</b>
-            <span className="muted">{freshNote(freshChat)}</span>
-          </span>
-        </label>
-      )}
+      {pending && family && <div className="proposal-family muted small">{family}</div>}
       <div className="proposal-actions">
-        {applied ? (
-          <span className="badge ok">{started ? "Applied · moved to In Progress" : "Applied to ticket"}</span>
-        ) : onApplyStart ? (
-          <>
-            <button className="btn primary small" disabled={!!busy} title={hint ? `Apply & start work (${hint})` : undefined}
-              onClick={run("start", onApplyStart)}>
-              {busy === "start" ? "Starting…" : "Apply & start work"}{keyHint && <KeyHint keys="⌘⇧↵" />}
-            </button>
-            <button className="btn small" disabled={!!busy} onClick={run("apply", onApply)}>
-              {busy === "apply" ? "Applying…" : "Apply only"}
-            </button>
-          </>
-        ) : (
-          <button className="btn primary small" disabled={!!busy} title={hint ? `Apply to ticket (${hint})` : undefined}
-            onClick={run("apply", onApply)}>
-            {busy === "apply" ? "Applying…" : "Apply to ticket"}{keyHint && <KeyHint keys="⌘⇧↵" />}
+        {state.kind !== "started" && onStart && (
+          <button className="btn primary small" disabled={!!busy} title={hint ? `Start work (${hint})` : undefined} onClick={run("start", onStart)}>
+            {busy === "start" ? "Starting…" : "Start work"}{keyHint && <KeyHint keys="⌘⇧↵" />}
           </button>
         )}
-        <span className="muted small">
-          {applied
-            ? started ? "Claude starts when a slot is free." : "You can still edit them in the details."
-            : onApplyStart
-              ? "Replaces the title and description. Start work moves it to In Progress; Claude starts when a slot is free."
-              : "Replaces the title and description. You can undo right after."}
-        </span>
+        {pending && (
+          <button className={`btn small ${onStart ? "" : "primary"}`} disabled={!!busy} title={!onStart && hint ? `Update ticket (${hint})` : undefined}
+            onClick={run("apply", onUpdate)}>
+            {busy === "apply" ? "Updating…" : "Update ticket"}{!onStart && keyHint && <KeyHint keys="⌘⇧↵" />}
+          </button>
+        )}
+        {state.kind === "written" && onUndo && (
+          <button className="link-btn proposal-undo" disabled={!!busy} title="Puts back the title and description from before this card" onClick={run("undo", onUndo)}>
+            {busy === "undo" ? "Undoing…" : "Undo"}
+          </button>
+        )}
+        {(state.kind === "written" || (state.kind === "pending" && state.why === "undone")) && onRestore && (
+          <button className="link-btn proposal-undo" disabled={!!busy} title="Puts back the title and description from before the first card" onClick={run("restore", onRestore)}>
+            {busy === "restore" ? "Restoring…" : "Restore original"}
+          </button>
+        )}
+        <span className="muted small">{proposalNote(state, !!onStart)}</span>
       </div>
     </div>
   );
@@ -116,22 +115,22 @@ function followUpWords(f: FollowUp): { tag: string; note: string; start: string;
   const p = f.place;
   if (p.as === "step") {
     return {
-      tag: "Proposed follow-up step", start: "Start as a step", done: "Step started",
+      tag: "Proposed follow-up step", start: "Start follow-up", done: "Follow-up started",
       note: `${was} It keeps its title and description; the work runs as a step of “${p.main.title}” and reports there, so you follow it on that card.`,
     };
   }
   if (p.as === "main") {
     return {
-      tag: "Proposed follow-up step", start: "Start as a step", done: "Step started",
+      tag: "Proposed follow-up step", start: "Start follow-up", done: "Follow-up started",
       note: `${was} You keep talking here: the work runs as its first step, and from then on steps do the work while Claude talks with you here.`,
     };
   }
-  return { tag: "Proposed follow-up ticket", start: "Create ticket & start work", done: "Ticket created", note: `${was} A new ticket next to this one keeps this one's title and description as they are.` };
+  return { tag: "Proposed follow-up ticket", start: "Start follow-up", done: "Follow-up started", note: `${was} A new ticket next to this one keeps this one's title and description as they are.` };
 }
 
 function FollowUpCard({ proposal, followUp, busy, run, onApply, keyHint, hint }: {
   proposal: Proposal; followUp: FollowUp;
-  busy: "apply" | "start" | null; run: (kind: "apply" | "start", fn: () => Promise<void>) => () => Promise<void>;
+  busy: Busy; run: (kind: NonNullable<Busy>, fn: () => Promise<void>) => () => Promise<void>;
   onApply: () => Promise<void>; keyHint?: boolean; hint: string | null;
 }) {
   const { created } = followUp;

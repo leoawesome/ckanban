@@ -211,6 +211,12 @@ huddle JSON pretty with a newline, the message log one masked line each, read on
   first board that can run them delivers them (`wake_if_owed` at the next start).
 - Hand-ins (`copies.rs`): saving what changed in a helper's copy and bringing it into the host's folder, all or
   nothing, a file both changed being a conflict.
+- A finished huddle closes itself (`closing.rs`): @main's or a lead's `close-request` on a user huddle stores
+  `closeRequest.closeAt` (10 min, `CKANBAN_HUDDLE_CLOSE_GRACE_MS`) in the huddle's file, so a restart keeps it; the idle
+  watchdog's 30 s sweep closes it once due and nothing waits for the user (a hand-in, an open finding, a learning to
+  review, an unread message for @you, a helper working). `keep-open` drops the timer. A close by the user, the timer
+  or a start adds a line with the summary to the host ticket's `boardNotes`; the user's and the timer's close wake the
+  ticket's Claude only when it is idle in Planning or Review.
 - Answered 503: "Save as squad…" (`generic-squad`, a side call, not ported yet). Lessons a helper proposes with done
   go to R12's learner (`Huddles::set_learn`).
 - `tests/huddles.rs` drives the routes on a temp data folder; `huddle.test.ts` and `huddle-team.test.ts` check the

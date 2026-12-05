@@ -11,6 +11,19 @@ import { canStartFromProposal } from "../../app/keynav";
 import { toast } from "../../components/toast";
 import { laterCounts } from "./chatMemo";
 import { freshDefault, proposalPatch } from "../family/freshChat";
+import { applySteps, familyBack } from "./applySteps";
+import { cardOffersStart, keyActsOnNewest, offersRestore, proposalState, startKeepsText } from "../family/proposalState";
+
+/**
+ * What the chat's newest proposal card offers the ticket panel. apply: ⌘⇧Enter writes it (and starts when it can).
+ * offersStart: the card shows its own Start work (the phone turn bar hides its copy). start: the panel's Start work
+ * starts through the card when the card only moves the ticket, so it keeps the card's oneSession and fresh-chat choice.
+ */
+export interface CardActions {
+  apply: ((start: boolean) => Promise<void>) | null;
+  offersStart: boolean;
+  start: (() => Promise<void>) | null;
+}
 
 /** Chat's forms and proposal cards: answered state, Apply, teammate cards and follow-up work (moved from Chat.tsx). */
 export function useChatForms({
@@ -19,7 +32,7 @@ export function useChatForms({
   entries: SessionEntry[];
   onError: (m: string) => void;
   onOpenTicket: (id: string) => void;
-  onPendingProposal: ((apply: ((start: boolean) => Promise<void>) | null) => void) | undefined;
+  onPendingProposal: ((card: CardActions | null) => void) | undefined;
   pending: Pending[];
   running: boolean;
   slug: string;
@@ -32,7 +45,7 @@ export function useChatForms({
   // "N later messages" and "answered after" for every message in one pass (a long chat has thousands loaded).
   const counts = useMemo(() => laterCounts(entries), [entries]);
   const answeredAfter = (index: number) => replying || counts.lastAnswer > index;
-  // Forms the user closed without answering (Close question), by uuid; the newest open one also when the ticket only
+  // Forms the user closed without answering (Skip), by uuid; the newest open one also when the ticket only
   // knows a close came after its last run (it closed by itself when they answered in its task's chat).
   const closedIds = useMemo(() => new Set(Object.keys(ticket.closedForms ?? {})), [ticket.closedForms]);
   const closeLatest = !running && askClosed(ticket);
@@ -51,55 +64,78 @@ export function useChatForms({
   const replacedBy = (index: number) => { const f = formState(index); return f.state === "replaced" ? f : undefined; };
   /** Where an open form saves its progress: shared with the earlier forms it asks again. */
   const openKey = (index: number) => { const f = formState(index); return f.state === "open" ? f.key : undefined; };
-  const isApplied = (p: Proposal) =>
-    (!p.title || p.title === ticket.title) && (!p.description || p.description.trim() === ticket.body.trim()) && (!p.important || !!ticket.important) &&
+  /** The ticket says what the card says (the title aside: appliedText). */
+  const isAppliedText = (p: Proposal) =>
+    (!p.description || p.description.trim() === ticket.body.trim()) && (!p.important || !!ticket.important) &&
     (p.partOf === undefined || (parentLink(ticket)?.id ?? null) === p.partOf);
-  /** What Apply does to the ticket's family, for the card; undefined when the proposal leaves it as it is. */
+  const isApplied = (p: Proposal) => (!p.title || p.title === ticket.title) && isAppliedText(p);
+  /** What Update ticket does to the ticket's family, for the card; undefined when the proposal leaves it as it is. */
   const familyNote = (p: Proposal) => {
     if (p.partOf === undefined || (parentLink(ticket)?.id ?? null) === p.partOf) return undefined;
-    if (p.partOf === null) return "Apply also takes this ticket out of the work it is part of, so it is no longer one of its tasks.";
+    if (p.partOf === null) return "Update ticket also takes this ticket out of the work it is part of, so it is no longer one of its tasks.";
     const to = tickets.find((t) => t.id === p.partOf);
-    return to ? `Apply also moves this ticket under “${to.title}”.` : undefined;
+    return to ? `Update ticket also moves this ticket under “${to.title}”.` : undefined;
   };
 
   // A questions form still waits for answers: the message box offers a note instead of a second way to answer.
   const formWaiting = [...forms.values()].some((f) => f.state === "open");
 
-  // Proposals applied with "Apply & start work" here, so their card says the ticket moved on.
+  // Proposals started from their card here, so the card says the ticket moved on.
   const [startedProposals, setStartedProposals] = useState<ReadonlySet<string>>(new Set());
-  // An already-planned main ticket's card offers "Apply & start work" too: moving it to Ready is the go-ahead for its plan
-  // (the user asked for it after finding only Apply there; plain Apply still never starts anything).
+  // An already-planned main ticket's card offers Start work too: moving it to Ready is the go-ahead for its plan
+  // (Update ticket never starts anything).
   const canStart = canStartFromProposal({ status: ticket.status, working: ticket.status === "in_progress" || running });
-  // "Start work in a fresh chat" on each card, by proposal uuid; untouched boxes follow the planning chat's size.
+  // The planning chat's size decides whether the work starts in a fresh chat, as the server does without a choice
+  // (freshChat.ts); the card no longer asks.
   const fresh = freshDefault(ticket);
-  const [freshChoice, setFreshChoice] = useState<ReadonlyMap<string, boolean>>(new Map());
-  const freshFor = (uuid: string) => freshChoice.get(uuid) ?? fresh.on;
-  const setFresh = (uuid: string, on: boolean) => setFreshChoice((m) => new Map(m).set(uuid, on));
-  const applyProposal = async (p: Proposal, start?: { uuid: string }) => {
-    const before = { title: ticket.title, body: ticket.body, important: !!ticket.important };
+  /**
+   * Start work on a card (start: the card's uuid) or "Update ticket". Start moves the ticket to Ready; when the card
+   * hadn't written the ticket yet it first writes it through the card route's "auto" write, which skips the text when the
+   * user changed the description or title since the last card (so their text stays) and keeps what was there for Undo.
+   * Update ticket writes through the card route too, whatever changed (the user's own choice).
+   */
+  const applyProposal = async (p: Proposal, opts: { uuid: string; start?: boolean }) => {
     try {
-      // The family move first: when it can't be made (a plan sibling depends on it), nothing changes.
-      if (familyNote(p)) await api.setPartOf(slug, ticket.id, p.partOf!);
-      // One update, so the ticket never sits in Ready with the old text.
-      await api.updateTicket(slug, ticket.id, proposalPatch(p, start && { fresh: freshFor(start.uuid) }));
-      // No Undo once it starts: Claude may already be working from the new text.
-      if (start) {
-        setStartedProposals((s) => new Set(s).add(start.uuid));
-        return void toast("Applied to the ticket and moved to Ready", { tone: "ok" });
-      }
-      toast("Applied to the ticket", {
-        tone: "ok",
-        action: {
-          label: "Undo",
-          run: () => api.updateTicket(slug, ticket.id, before).catch((err) => toast(`Undo failed: ${err.message}`, { tone: "error" })),
-        },
+      // The family move first. Not now in the start box (a huddle on the ticket), or any error after it, changes nothing:
+      // the text write is taken back and the family link from before goes back (familyBack).
+      const moved = familyNote(p) ? { move: () => api.setPartOf(slug, ticket.id, p.partOf!), moveBack: () => api.setPartOf(slug, ticket.id, familyBack(ticket)) } : {};
+      const st = stateOf(opts.uuid, p);
+      const keepText = startKeepsText(st);
+      const proposal = { title: p.title, description: p.description, ...(p.important ? { important: true as const } : {}) };
+      const done = await applySteps({
+        ...(opts.start && keepText ? {} : moved),
+        ...(opts.start && !keepText ? {
+          write: async () => {
+            const t = await api.proposalCard(slug, ticket.id, opts.uuid, { action: "auto", proposal });
+            // Its own write only (`prev`): an earlier write by the card itself stays, also with a stale chat.
+            return t.cardWrite?.uuid === opts.uuid && t.cardWrite.prev !== undefined;
+          },
+          unwrite: () => api.proposalCard(slug, ticket.id, opts.uuid, { action: "unwrite" }),
+        } : {}),
+        update: () => opts.start
+          ? api.updateTicket(slug, ticket.id, proposalPatch({ oneSession: p.oneSession }, { fresh: fresh.on }))
+          : api.proposalCard(slug, ticket.id, opts.uuid, { action: "write", proposal }),
+        isCancel: (e) => e instanceof NotStarted,
       });
+      if (done === "cancelled") return;
+      if (opts.start) setStartedProposals((s) => new Set(s).add(opts.uuid));
     } catch (err: any) {
-      // Start was cancelled (a huddle works on the ticket): still apply the text, without starting.
-      if (start && err instanceof NotStarted) return applyProposal(p);
       onError(err.message);
     }
   };
+  /** Undo shows only while the ticket is still being shaped (the server refuses it later too). */
+  const canUndo = ticket.status === "backlog" || ticket.status === "planning";
+  /** Undo on the card that wrote the ticket: the title and description from before it, exactly (the server checks). */
+  const undoProposal = (uuid: string) => api.proposalCard(slug, ticket.id, uuid, { action: "undo" }).then(() => {}, (err: Error) => onError(err.message));
+  /** Restore original on the newest written card, or the card just undone: the text from before the first card. */
+  const restoreOf = (uuid: string) => canUndo && offersRestore(uuid, ticket.cardWrite, ticket)
+    ? () => api.proposalCard(slug, ticket.id, uuid, { action: "restore" }).then(() => {}, (err: Error) => onError(err.message))
+    : undefined;
+  const newestUuid = entries.findLast((e) => e.proposal)?.uuid;
+  /** What a card shows (proposalState.ts). */
+  const stateOf = (uuid: string, p: Proposal) =>
+    proposalState({ uuid, applied: isApplied(p), appliedText: isAppliedText(p), started: startedProposals.has(uuid), family: !!familyNote(p), cardWrite: ticket.cardWrite,
+      status: ticket.status, newest: uuid === newestUuid });
 
   // Teammate cards: the board's teammates tell a new one from a change; reloaded after each save.
   const [presetsVersion, setPresetsVersion] = useState(0);
@@ -127,10 +163,11 @@ export function useChatForms({
       const where = runner?.plan?.state === "paused" ? "Step added; it waits until you press Resume on the Tasks tab"
         : place?.as === "step" ? "Step started; follow it on the feature's card"
         : place?.as === "main" ? "Step started; you keep talking here"
-        : start ? "Ticket created and moved to Ready" : "Ticket created in Backlog";
+        : start ? "Follow-up ticket created and queued" : "Ticket created in Backlog";
       toast(where, { tone: "ok", ...(place?.as === "ticket" ? { action: { label: "Open", run: () => onOpenTicket(f.id) } } : {}) });
     } catch (err: any) {
-      onError(err.message);
+      // Not now in the start box: a quiet cancel.
+      if (!(err instanceof NotStarted)) onError(err.message);
     }
   };
   const followUpOf = (p: Proposal): FollowUp | undefined => {
@@ -142,15 +179,32 @@ export function useChatForms({
     return { state: onState ?? null, place: at, created, onCreate: (start) => startFollowUp(p, start), onOpen: onOpenTicket };
   };
 
-  const pendingProposal = entries.findLast((e) => e.proposal && !isApplied(e.proposal) && !followUpFor(tickets, ticket.id, e.proposal.title));
+  // Start work shows on the newest card only (older ones keep Update ticket), and ⌘⇧Enter acts on the newest card only:
+  // when it is unwritten, or written and the ticket can start (its start keeps the card's oneSession). An older card
+  // never rewrites the ticket from the keyboard.
+  const newest = entries.findLast((e) => e.proposal);
+  const newestProposal = newest?.uuid;
+  const newestState = newest?.proposal ? stateOf(newest.uuid, newest.proposal) : undefined;
+  const pendingProposal = newest?.proposal && !followUpFor(tickets, ticket.id, newest.proposal.title)
+    && keyActsOnNewest(newestState, canStart) ? newest : undefined;
+  // The newest card shows its own Start work (Chat.tsx: onStart on the newest card, not once it started, not a follow-up card).
+  const offersStart = !!newest?.proposal && cardOffersStart(newestState, canStart, !!followUpOf(newest.proposal));
+  // Its Start only moves the ticket here (the text is in, or the user's text stays): the panel's Start does the same.
+  const startKeeps = offersStart && startKeepsText(newestState!);
   const applyPendingRef = useRef((_start: boolean) => Promise.resolve());
   applyPendingRef.current = (start) => (!pendingProposal?.proposal ? Promise.resolve()
     // ⌘⇧Enter on a follow-up card: start that work.
     : place ? startFollowUp(pendingProposal.proposal, true)
-    : applyProposal(pendingProposal.proposal, start && canStart ? { uuid: pendingProposal.uuid } : undefined));
+    : applyProposal(pendingProposal.proposal, { uuid: pendingProposal.uuid, start: start && canStart }));
+  const startNewestRef = useRef(() => Promise.resolve());
+  startNewestRef.current = () => (newest?.proposal ? applyProposal(newest.proposal, { uuid: newest.uuid, start: true }) : Promise.resolve());
   useEffect(() => {
-    onPendingProposal?.(pendingProposal ? (start) => applyPendingRef.current(start) : null);
-  }, [pendingProposal?.uuid]);
+    onPendingProposal?.(pendingProposal || offersStart ? {
+      apply: pendingProposal ? (start) => applyPendingRef.current(start) : null,
+      offersStart,
+      start: startKeeps ? () => startNewestRef.current() : null,
+    } : null);
+  }, [pendingProposal?.uuid, offersStart, startKeeps]);
   useEffect(() => () => onPendingProposal?.(null), []);
-  return { answerOf, answeredAfter, applyProposal, canStart, fresh, freshFor, setFresh, closeForm, counts, dismissTeammate, familyNote, followUpOf, formState, formWaiting, forms, isApplied, openKey, pendingProposal, presets, replacedBy, saveTeammate, setPresetsVersion, startedProposals };
+  return { answerOf, answeredAfter, applyProposal, canStart, closeForm, counts, dismissTeammate, familyNote, followUpOf, formState, formWaiting, forms, isApplied, openKey, pendingProposal, newestProposal, presets, replacedBy, restoreOf, saveTeammate, setPresetsVersion, stateOf, undoProposal, canUndo };
 }

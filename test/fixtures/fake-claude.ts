@@ -14,8 +14,9 @@
 // FAKE_SIDE_JSON=1: a side call (`-p --output-format json`, e.g. simplify or "help me understand") prints one JSON
 // result like the real CLI (text FAKE_SIDE_TEXT, cost $0.002) and exits; without it side calls get stream lines and fail.
 // FAKE_PLAN_FILE=<path>: JSON [{match, tools?: [{name, input}], text?, status?}]. A turn whose message contains `match` (the first
-// that does) calls those tools (tool use ids tu_plan_<n>) and adds `text` to its reply (ending with `status` when set); that turn's assistant messages
-// are saved in the transcript, so the chat shows forms, proposals and blocks (contract tests of the chat).
+// that does) calls those tools (tool use ids tu_plan_<run>_<n>, unique per run) and adds `text` to its reply (ending with `status` when set); that turn's assistant messages
+// are saved in the transcript, so the chat shows forms, proposals and blocks (contract tests of the chat). With `results: true`
+// each call gets its tool result back, like the real CLI.
 // FAKE_UUIDS=1: transcript lines carry a uuid and parentUuid like the real CLI's (rewind and fork need them).
 // FAKE_UUIDS=1: every line it saves in the transcript gets a uuid, like the real CLI's (rewind and fork cut there).
 // FAKE_TRANSCRIPT=1: it also thinks, runs a Bash call and posts to its huddle, and writes what it emits to the transcript.
@@ -162,7 +163,7 @@ if (process.env.FAKE_SCRIPT_DIR && process.env.CKANBAN_TICKET && !sideCall) {
     }
   }
 }
-type Plan = { match: string; tools?: { name: string; input: unknown }[]; text?: string; status?: string };
+type Plan = { match: string; tools?: { name: string; input: unknown }[]; text?: string; status?: string; results?: boolean };
 function planFor(msg: string | null): Plan | null {
   const f = process.env.FAKE_PLAN_FILE;
   if (!f || msg === null || !existsSync(f)) return null;
@@ -171,9 +172,15 @@ function planFor(msg: string | null): Plan | null {
 }
 let plan = planFor(first);
 let planTool = 0;
+// Unique per run (the counter restarts in every process), so two runs on one ticket never share a card id.
+const planRun = `${Date.now().toString(36)}${process.pid.toString(36)}`;
 /** The plan's tool calls for this turn, saved in the transcript by emit(). */
 function planTools() {
-  for (const t of plan?.tools ?? []) emit({ type: "assistant", message: { content: [{ type: "tool_use", id: `tu_plan_${++planTool}`, name: t.name, input: t.input }] } });
+  for (const t of plan?.tools ?? []) {
+    const id = `tu_plan_${planRun}_${++planTool}`;
+    emit({ type: "assistant", message: { content: [{ type: "tool_use", id, name: t.name, input: t.input }] } });
+    if (plan?.results) emit({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "Shown to the user." }] } });
+  }
 }
 // FAKE_BLOCK_MATCH: runs whose first prompt contains this text end "blocked" (per-ticket behaviour in one test).
 // FAKE_CALL_MATCH: only runs whose first prompt contains this text are in "call" mode; the others are "ok" (so the

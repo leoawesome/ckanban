@@ -50,7 +50,7 @@ pub struct Parsed {
     pub entries: Arc<Vec<Value>>,
     pub artifacts: Vec<Value>,
     pub last_message: Value,
-    /// `pendingSince`: openQuestions, openForm, openAsk?, openFormId?, pendingProposal, pendingTeammates,
+    /// `pendingSince`: openQuestions, openForm, openAsk?, openFormId?, pendingProposal, pendingProposalId?, pendingTeammates,
     /// pendingSquads, pendingAutomations, pendingKeys, pendingScheduleDeletes, pendingHelperRules.
     pub pending: Obj,
     pub cache: Value,
@@ -659,8 +659,13 @@ fn pending_since(entries: &[Value]) -> Obj {
     if let Some(f) = form {
         o.insert("openFormId".into(), f.get("uuid").cloned().unwrap_or(Value::Null));
     }
-    let proposal = after.iter().rev().find_map(|e| e.get("proposal").filter(|p| truthy(Some(p)))).cloned().unwrap_or(Value::Null);
-    o.insert("pendingProposal".into(), proposal);
+    let card = after.iter().rev().find(|e| truthy(e.get("proposal")));
+    o.insert("pendingProposal".into(), card.and_then(|e| e.get("proposal")).cloned().unwrap_or(Value::Null));
+    // The card's id (its propose_ticket call), so "needs you" can tell a card that wrote the ticket by itself or was
+    // undone (`cardWrite`, tickets/proposal_write.rs) from one still waiting. Only with a pending card.
+    if let Some(e) = card {
+        o.insert("pendingProposalId".into(), e.get("uuid").cloned().unwrap_or(Value::Null));
+    }
     o.insert("pendingTeammates".into(), uuids(&after, "teammate"));
     o.insert("pendingSquads".into(), uuids(&after, "squad"));
     o.insert("pendingAutomations".into(), uuids(&after, "automation"));

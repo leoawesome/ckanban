@@ -851,6 +851,15 @@ impl RunLoop {
             if on_done && !ended_well(&t, me.huddle_open(&r.slug, &r.id)) {
                 return;
             }
+            // Starting the work: a finished huddle is closed first; one that still holds the start keeps the card.
+            if status == "ready"
+                && !matches!(t.status.as_str(), "ready" | "in_progress")
+                && let Some(h) = crate::tickets::huddle_gate::start_gate(&*me.tickets.hooks(), &r.slug, &r.id, true)
+            {
+                let why = crate::tickets::huddle_gate::user_message(&h);
+                me.note(&r.slug, &r.id, &format!("Couldn't move it to ready as asked in the chat: {why} Close huddle {} (or let it finish), then start the work.", h.id));
+                return;
+            }
             let patch = obj(json!({ "status": status }));
             match me.tickets.update(&r.slug, &r.id, &patch, true) {
                 Ok(_) if on_done => me.note(&r.slug, &r.id, "Moved it to done by its own run (the run ended done)."),
@@ -1168,6 +1177,36 @@ mod self_move_tests {
 
     fn notes(b: &Board, id: &str) -> Vec<String> {
         b.core.tickets.comments("b", id).iter().filter_map(|c| c.get("text").and_then(Value::as_str).map(str::to_string)).collect()
+    }
+
+    /// One live huddle on every ticket; a close takes it away.
+    struct OneHuddle(Mutex<Option<crate::huddles::start::LiveHuddle>>);
+    impl crate::tickets::hooks::BoardHooks for OneHuddle {
+        fn live_huddles(&self, _slug: &str, _id: &str) -> Vec<crate::huddles::start::LiveHuddle> {
+            self.0.lock().clone().into_iter().collect()
+        }
+        fn close_huddle(&self, _slug: &str, _hid: &str, _why: Option<&str>) -> Result<(), String> {
+            *self.0.lock() = None;
+            Ok(())
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_runs_own_move_to_ready_closes_a_finished_huddle_and_waits_for_a_working_one() {
+        use crate::huddles::start::{CLOSE_REQUESTED, LiveHuddle, WORKING};
+        for (state, wait, moved) in [(CLOSE_REQUESTED, false, true), (CLOSE_REQUESTED, true, false), (WORKING, false, false)] {
+            let b = board();
+            let hooks = Arc::new(OneHuddle(Mutex::new(Some(LiveHuddle { id: "h1".into(), state, hand_in_waiting: wait, why: "" }))));
+            b.core.tickets.set_hooks(hooks.clone());
+            let (id, run) = ended(&b, json!({ "status": "planning" }), false);
+            run.st.lock().self_move = Some("ready".into());
+            b.runs.apply_self_move(&run).await;
+            assert_eq!(status(&b, &id), if moved { "ready" } else { "planning" }, "{state} {wait}");
+            assert_eq!(hooks.0.lock().is_none(), moved, "closed only when finished");
+            if !moved {
+                assert!(notes(&b, &id).iter().any(|n| n.starts_with("Couldn't move it to ready") && n.contains("huddle h1")), "{:?}", notes(&b, &id));
+            }
+        }
     }
 
     /// A main ticket whose run asked for one session (saved on the ticket, as `request_one_session` does).

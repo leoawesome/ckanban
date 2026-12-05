@@ -492,7 +492,8 @@ impl Telegram {
         out.say(text, Say::default()).await;
     }
 
-    /// After Got it / Not urgent: the tapped message keeps only its Open link, and a silent reply says what happened.
+    /// After Got it / Not urgent: the tapped message keeps only its Open link (and Mark done, Retry, Stop), and a
+    /// silent reply says what happened.
     async fn tapped(&self, chat_id: i64, msg: &Value, text: &str, buttons: Option<Value>) {
         let Some(message_id) = safe_i64(msg.get("message_id")) else { return };
         let keep: Vec<Value> = msg
@@ -505,8 +506,11 @@ impl Telegram {
                         row.as_array()
                             .map(|r| {
                                 r.iter()
-                                    .filter(|b| b.get("text").is_some_and(Value::is_string) && b.get("url").and_then(Value::as_str).is_some_and(|u| u.starts_with("https://")))
-                                    .map(|b| json!({ "text": b["text"], "url": b["url"] }))
+                                    .filter(|b| b.get("text").is_some_and(Value::is_string) && (b.get("url").and_then(Value::as_str).is_some_and(|u| u.starts_with("https://")) || b.get("callback_data").and_then(Value::as_str).is_some_and(ticket_button)))
+                                    .map(|b| match b.get("url") {
+                                        Some(u) => json!({ "text": b["text"], "url": u }),
+                                        None => json!({ "text": b["text"], "callback_data": b["callback_data"] }),
+                                    })
                                     .collect::<Vec<_>>()
                             })
                             .unwrap_or_default()
@@ -571,6 +575,12 @@ impl Telegram {
                 Tap::Night(k, id) => {
                     text = self.action(json!({ "action": "night", "messageId": id, "allow": *k == 'y' }));
                     eprintln!("telegram: night question on {id}: {}", if *k == 'y' { "yes" } else { "not at night" });
+                }
+                Tap::Ticket(k, id) => {
+                    let message_id = cq.get("message").and_then(|m| safe_i64(m.get("message_id"))).unwrap_or(0);
+                    let shown = cq.get("message").and_then(|m| m.get("text")).and_then(Value::as_str);
+                    text = self.on_ticket_tap(*k, id, chat_id, message_id, shown, safe_i64(u.get("update_id"))).await;
+                    eprintln!("telegram: ticket button {k} on {id}: {}", scrub(&text, &self.token()));
                 }
                 Tap::Pending(id, choice) => {
                     if t.get("takeMessages").and_then(Value::as_bool) == Some(false) {
@@ -761,6 +771,12 @@ impl Telegram {
         let message_id = m.get("messageId").and_then(Value::as_str).filter(|x| !x.is_empty()).map(str::to_string);
         let link = if self.phone_access() { Some(text::tap_url(m)) } else { None };
         let head = if get("text").starts_with(get("title")) { get("text").to_string() } else { format!("{}\n\n{}", get("title"), get("text")) };
+        // An alert about one ticket: Mark done, or Retry / Stop with what a retry may spend.
+        let (ticket_rows, cap_line) = message_id.as_deref().map(|id| self.alert_buttons(id)).unwrap_or_default();
+        let head = match cap_line {
+            Some(l) if !l.is_empty() => format!("{head}\n\n{l}"),
+            _ => head,
+        };
         let body_text = telegram_text(&head, if link.is_some() { "" } else { "\n\nAnswer on your Mac." });
         let level = get("level").to_string();
         let mut rows: Vec<Value> = Vec::new();
@@ -768,6 +784,7 @@ impl Telegram {
             if level == "urgent" || level == "reminder" || js::truthy(m.get("practice")) {
                 rows.push(json!([{ "text": "Got it", "callback_data": format!("g:{id}") }, { "text": "Not urgent", "callback_data": format!("n:{id}") }]));
             }
+            rows.extend(ticket_rows);
             if js::truthy(m.get("nightAsk")) {
                 rows.extend(night_buttons(id).as_array().cloned().unwrap_or_default());
             }
@@ -860,19 +877,33 @@ enum Tap {
     Alert(char, String),
     /// `y:` / `x:` the night question.
     Night(char, String),
+    /// `d:` Mark done, `o:` Reopen, `r:` Retry, `s:` Stop on an alert about one ticket (`buttons`).
+    Ticket(char, String),
     /// `p:<id>:<choice>`: a router, form or front desk button.
     Pending(String, String),
     None,
 }
 
+/// A stored helper message's id (`m_...`).
+fn msg_id(s: &str) -> bool {
+    s.starts_with("m_") && (3..=42).contains(&s.len()) && s[2..].bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+}
+
+/// Mark done, Reopen, Retry or Stop's data.
+fn ticket_button(data: &str) -> bool {
+    data.split_once(':').is_some_and(|(k, rest)| matches!(k, "d" | "o" | "r" | "s") && msg_id(rest))
+}
+
 fn parse_tap(data: &str) -> Tap {
-    let msg_id = |s: &str| s.starts_with("m_") && (3..=42).contains(&s.len()) && s[2..].bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
     if let Some((k, rest)) = data.split_once(':') {
         if (k == "g" || k == "n") && msg_id(rest) {
             return Tap::Alert(k.chars().next().unwrap(), rest.into());
         }
         if (k == "y" || k == "x") && msg_id(rest) {
             return Tap::Night(k.chars().next().unwrap(), rest.into());
+        }
+        if ticket_button(data) {
+            return Tap::Ticket(k.chars().next().unwrap(), rest.into());
         }
         if k == "p"
             && let Some((id, choice)) = rest.split_once(':')
@@ -900,6 +931,12 @@ mod tests {
         assert!(matches!(parse_tap("p:abcdefghij:y"), Tap::Pending(..)));
         assert!(matches!(parse_tap("p:abcdefghij:1234"), Tap::None));
         assert!(matches!(parse_tap("p:ABCDEFGHIJ:y"), Tap::None));
+        assert!(matches!(parse_tap("d:m_abc1"), Tap::Ticket('d', _)));
+        assert!(matches!(parse_tap("o:m_abc1"), Tap::Ticket('o', _)));
+        assert!(matches!(parse_tap("r:m_abc1"), Tap::Ticket('r', _)));
+        assert!(matches!(parse_tap("s:m_abc1"), Tap::Ticket('s', _)));
+        assert!(matches!(parse_tap("d:x_abc1"), Tap::None));
+        assert!(matches!(parse_tap("z:m_abc1"), Tap::None));
     }
 
     #[test]

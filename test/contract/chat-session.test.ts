@@ -142,8 +142,10 @@ test("an Agent call shows as an agent row; a Workflow call as a workflow row wit
   await idle(t.id);
   const agent = await until(async () => (await conversation(t.id)).entries.find((e: any) => e.kind === "agent"), 10_000, "the agent row");
   expect(agent).toMatchObject({ role: "assistant" });
-  expect(agent.agent).toMatchObject({ toolUseId: "tu_plan_1", description: "Look around", status: "running", steps: [] });
-  const detail = await d.api("GET", tp(t.id, "/agent/tu_plan_1"));
+  const toolUseId: string = agent.agent.toolUseId;
+  expect(toolUseId).toMatch(/^tu_plan_\w+_1$/);
+  expect(agent.agent).toMatchObject({ description: "Look around", status: "running", steps: [] });
+  const detail = await d.api("GET", tp(t.id, `/agent/${toolUseId}`));
   expect(detail.status).toBe(200);
 
   await chat(t.id, "WORKFLOW now");

@@ -208,14 +208,24 @@ impl Tickets {
         self.store_update_with(slug, id, keep_updated_at, |_| Ok(patch.clone()))
     }
 
-    /// `Store.updateTicket` with the patch worked out from the ticket as its file is now (the board's lock held), so a
-    /// read-modify-write of a field (a card map, a plan) can't lose a change made in between.
     fn store_update_with(
         &self,
         slug: &str,
         id: &str,
         keep_updated_at: bool,
         make: impl FnOnce(&Map<String, Value>) -> Result<Map<String, Value>, Refusal>,
+    ) -> Result<Arc<Tk>, Refusal> {
+        self.store_update_file(slug, id, keep_updated_at, |t| make(&t.meta))
+    }
+
+    /// `Store.updateTicket` with the patch worked out from the ticket as its file is now (the board's lock held), so a
+    /// read-modify-write of a field (a card map, a plan) can't lose a change made in between.
+    fn store_update_file(
+        &self,
+        slug: &str,
+        id: &str,
+        keep_updated_at: bool,
+        make: impl FnOnce(&Ticket) -> Result<Map<String, Value>, Refusal>,
     ) -> Result<Arc<Tk>, Refusal> {
         let file = self.ticket_file(slug, id);
         let current = match tfile::read(&file) {
@@ -224,7 +234,7 @@ impl Tickets {
             Ok(None) => return Err((404, format!("ticket {id} not found"))),
             Err(e) => return Err((500, e.to_string())),
         };
-        let patch = make(&current.meta)?;
+        let patch = make(&current)?;
         let next = tfile::apply_patch(&current, &patch, &now(), keep_updated_at, |st| self.entry_order(slug, st));
         tfile::write(&file, &next).map_err(|e| (500, e.to_string()))?;
         let last = current.meta.keys().next_back().cloned();
@@ -304,6 +314,27 @@ impl Tickets {
         let t = self.store_update_with(slug, id, false, make)?;
         self.emit(slug, &t);
         Ok(t)
+    }
+
+    /// As `update_with`, with the whole file (front matter and description) as it is now. An empty patch writes nothing.
+    pub fn update_with_file(&self, slug: &str, id: &str, make: impl FnOnce(&Ticket) -> Result<Map<String, Value>, Refusal>) -> Result<Option<Arc<Tk>>, Refusal> {
+        let lock = self.lock(slug);
+        let _g = lock.lock();
+        let mut empty = false;
+        let t = self.store_update_file(slug, id, false, |cur| {
+            let p = make(cur)?;
+            empty = p.is_empty();
+            // Nothing to change: stop before the write (the error never leaves this function).
+            if empty { Err((204, String::new())) } else { Ok(p) }
+        });
+        match t {
+            Err(_) if empty => Ok(None),
+            Err(e) => Err(e),
+            Ok(t) => {
+                self.emit(slug, &t);
+                Ok(Some(t))
+            }
+        }
     }
 
     /// `field[key] = value` on the ticket (a card's answer), merged under the board's lock and sent.

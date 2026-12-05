@@ -337,7 +337,7 @@ export function isFeature<T extends FeatureTicket>(tickets: T[], top: T): boolea
 /**
  * Why a main ticket counts as already planned, or null: any other ticket in its family (steps, gathered or added
  * tickets), or a written "Where we are" status (statusAt). Its Planning chat updates the ticket instead of rewriting
- * it; its card's plain Apply never starts work, "Apply & start work" is the go-ahead (prompts.ts mainPlannedRule, Chat.tsx).
+ * it; its card's Update ticket never starts work, Start work is the go-ahead (prompts.ts mainPlannedRule, Chat.tsx).
  */
 export function plannedMain<T extends FeatureTicket & { main?: boolean }>(tickets: T[], t: T): "family" | "status" | null {
   if (!t.main) return null;
@@ -567,7 +567,7 @@ export function familyState(t: FeatureTicket, needsYou = false): FamilyState {
   if (t.outcome === "limit") return "paused";
   if (t.outcome === "failed" || t.outcome === "blocked") return "failed";
   if (needsYou) return "needs_you";
-  // Its question was closed without an answer (Close question): it waits, but not on the user.
+  // Its question was closed without an answer (Skip): it waits, but not on the user.
   if (t.outcome === "needs_input" && askClosed(t)) return "waiting";
   // Only the Done column counts as finished: a ticket in Review is still open, however its last run ended.
   if (t.status === "review") return "in_review";
@@ -582,7 +582,7 @@ export function familyState(t: FeatureTicket, needsYou = false): FamilyState {
 export type ClosedForms = Record<string, { at: string; by?: "user" | "task"; taskId?: string; run?: string }>;
 
 /**
- * Whether the user closed what the ticket's last run asked (Close question, or answered in its task's chat): a close
+ * Whether the user closed what the ticket's last run asked (Skip, or answered in its task's chat): a close
  * made for that run. The ticket then no longer waits on the user for it, until a new run asks again; a close never
  * hides a newer run's question.
  */

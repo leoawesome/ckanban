@@ -872,6 +872,25 @@ impl Families {
         }
     }
 
+    /// A main ticket whose plan just finished ends like every ticket, in Review with Mark done. Its runs already land it
+    /// there (a wake returns to Review), so this only moves a card left In Progress with no run (Planning, Ready,
+    /// Backlog and Done are the user's or a run's own choice and stay). Checked under the board's lock, and only while
+    /// no run is active, so it can't undo a run's own move: that is applied when the run ends, to a card in Review.
+    fn finished_to_review(&self, slug: &str, id: &str) {
+        if self.is_running(slug, id) {
+            return;
+        }
+        let r = self.change(slug, id, |meta| {
+            if meta.get("status").and_then(Value::as_str) != Some("in_progress") {
+                return Ok(None);
+            }
+            Ok(Some(one("status", "review".into())))
+        });
+        if let Ok(Some(_)) = r {
+            self.note(slug, id, "Plan done: every task finished, so it moved to Review for you to mark it done.");
+        }
+    }
+
     /// A pass closes the plan it read (`closePlan`); false when the file's plan changed meanwhile (the pass goes again).
     fn close_plan(&self, slug: &str, planner: &Tk, from: &Map<String, Value>, comment: &str) -> bool {
         if !self.save_plan(slug, &planner.id, from, closed(from.clone())) {
@@ -1304,7 +1323,11 @@ impl Families {
                     plan.insert("awaiting".into(), Value::Null);
                     plan.insert("reason".into(), Value::Null);
                     plan.insert("finishedAt".into(), now().into());
-                    with_cards(self.save_plan(slug, &planner.id, &orig, plan), cards);
+                    let written = self.save_plan(slug, &planner.id, &orig, plan);
+                    if written {
+                        self.finished_to_review(slug, &planner.id);
+                    }
+                    with_cards(written, cards);
                     return false;
                 }
                 plan.insert("state".into(), "finishing".into());
@@ -1782,5 +1805,27 @@ mod one_session_tests {
         let asked = make(&core, "Asked", json!({ "main": true, "oneSessionAsked": true }));
         let t = f.make_one_session("b", &asked).unwrap();
         assert!(!t.main && !t.is("oneSessionAsked"));
+    }
+
+    #[test]
+    fn a_finished_plan_leaves_its_main_ticket_in_review_and_moves_only_a_card_left_in_progress() {
+        let (_d, core, f) = setup(json!({}));
+        let fin = |status: &str| {
+            let main = make(&core, status, json!({ "main": true, "status": status, "plan": { "state": "running" } }));
+            make(&core, "Task", json!({ "tool": true, "kind": "build", "parentId": main, "status": "done" }));
+            main
+        };
+        let stale = fin("in_progress");
+        let review = fin("review");
+        let planning = fin("planning");
+        let ready = fin("ready");
+        f.advance_plans("b");
+        for (id, want) in [(&stale, "review"), (&review, "review"), (&planning, "planning"), (&ready, "ready")] {
+            let t = core.tickets.get("b", id).unwrap();
+            assert_eq!(t.plan_state(), Some("done"), "{want}");
+            assert_eq!(t.status, want);
+        }
+        let moved = |id: &str| core.tickets.comments("b", id).iter().any(|c| c.get("text").and_then(Value::as_str).is_some_and(|t| t.contains("moved to Review")));
+        assert!(moved(&stale) && !moved(&review));
     }
 }

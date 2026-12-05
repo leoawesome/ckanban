@@ -122,9 +122,9 @@ test("shared folder pill: singular and plural", () => {
 
 test("waiting for the folder: the card's own wait, else its hidden task's, naming the setting", () => {
   expect(folderWaitPill({})).toBeNull();
-  expect(folderWaitPill({ folderWait: true })?.text).toBe("waiting: another ticket is using the folder");
+  expect(folderWaitPill({ folderWait: true })?.text).toBe("Queued: another ticket is using the folder");
   const task = folderWaitPill({ taskFolderWait: true });
-  expect(task?.text).toBe("a task is waiting for the folder");
+  expect(task?.text).toBe("a task is queued for the folder");
   expect(task?.title).toContain("One ticket at a time in my folder");
-  expect(folderWaitPill({ folderWait: true, taskFolderWait: true })?.text).toBe("waiting: another ticket is using the folder");
+  expect(folderWaitPill({ folderWait: true, taskFolderWait: true })?.text).toBe("Queued: another ticket is using the folder");
 });

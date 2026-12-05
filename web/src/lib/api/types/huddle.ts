@@ -214,7 +214,10 @@ export interface Huddle {
   /** The budget stopped it after its work was finished: Close is the next step, not Resume. */
   finishedAtStop?: boolean;
   /** @main or a lead asked the user to close the huddle (its summary is in the host's outputs). */
-  closeRequest?: { by: string; at: string; reason: string } | null;
+  /** @main or a lead asked to close. `closeAt`: a user huddle closes by itself then (once nothing waits for you); Keep open drops it. */
+  closeRequest?: { by: string; at: string; reason: string; closeAt?: string; keptOpenAt?: string } | null;
+  /** While `closeAt` is set: what still keeps it open, in plain words (null: nothing). */
+  closeWaitsFor?: string | null;
   /** The lead that runs the huddle instead of @main (it gets the idle nudges, notes and hand-ins); null: @main runs it. */
   host?: string | null;
   /** Live, nobody working, no unanswered tags, no open findings; idleSince: the last message or turn. */

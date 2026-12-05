@@ -259,7 +259,7 @@ fn route(hs: &Huddles, r: &Req) -> Out {
             }
         }
     }
-    if m == "POST" && handle.is_none() && matches!(action, Some("stop" | "resume" | "close")) {
+    if m == "POST" && handle.is_none() && matches!(action, Some("stop" | "resume" | "close" | "keep-open")) {
         let a = action.unwrap_or("");
         user_only(&format!("{a} the huddle"))?;
         let out = match a {
@@ -272,7 +272,8 @@ fn route(hs: &Huddles, r: &Req) -> Out {
                 };
                 hs.resume(slug, &hid, add)?
             }
-            _ => hs.close(slug, &hid, None, true)?,
+            "keep-open" => hs.keep_open(slug, &hid)?,
+            _ => hs.close_by_user(slug, &hid)?,
         };
         return Ok((200, hs.view(slug, &out)));
     }

@@ -727,6 +727,11 @@ impl SessionCache {
         }
         for k in ["pendingProposal", "pendingTeammates", "pendingSquads", "pendingAutomations"] {
             o.insert(k.into(), get(k));
+            if k == "pendingProposal"
+                && let Some(v) = pending.get("pendingProposalId")
+            {
+                o.insert("pendingProposalId".into(), v.clone());
+            }
         }
         for k in ["pendingKeys", "pendingScheduleDeletes", "pendingHelperRules"] {
             if pending.get(k).and_then(Value::as_array).is_some_and(|a| !a.is_empty()) {

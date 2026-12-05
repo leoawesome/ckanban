@@ -1,5 +1,5 @@
 // Outside-in contract: a ticket's chat beyond one message. Questions forms (the ask_questions tool and the older
-// <ckanban-questions> block) and their answers, Close question, proposals (propose_ticket) and Apply, follow-up work,
+// <ckanban-questions> block) and their answers, Skip (closing a form unanswered), proposals (propose_ticket) and Apply, follow-up work,
 // mockup blocks saved to outputs, a message sent while a run works (it steers the run), the streamed reply (`draft`
 // events), slash commands and the Planning chat. The fake Claude's FAKE_PLAN_FILE makes a turn call tools or add text
 // when its message contains a marker. See contracts/api.md ("Ticket chat, runs and conversation", "Ticket cards").
@@ -28,6 +28,10 @@ writeFileSync(PLAN_FILE, JSON.stringify([
   { match: "ASK-BLOCK", status: "questions", text: `Two things first.\n<ckanban-questions>${JSON.stringify(QUESTIONS)}</ckanban-questions>` },
   { match: "BAD-BLOCK", text: "<ckanban-questions>[{not json</ckanban-questions>" },
   { match: "PROPOSE", tools: [{ name: "mcp__ckanban__propose_ticket", input: { title: "⭐ Blue header", description: "## Goal\nMake the header blue." } }] },
+  // The real CLI's shape: the call has a uuid and gets its result, so the board writes the card into the ticket.
+  { match: "WRITE-ONE", results: true, tools: [{ name: "mcp__ckanban__propose_ticket", input: { title: "Written title", description: "## Goal\nWritten by the card." } }] },
+  { match: "WRITE-TWO", results: true, tools: [{ name: "mcp__ckanban__propose_ticket", input: { title: "Second title", description: "## Goal\nSecond card." } }] },
+  { match: "WRITE-MOVE", results: true, tools: [{ name: "mcp__ckanban__propose_ticket", input: { title: "Moved title", description: "Moves it.", partOf: "none" } }] },
   { match: "MOCKUP", text: `Here is the idea.\n${MOCKUP}` },
 ]));
 
@@ -136,7 +140,7 @@ describe("questions forms", () => {
     await entry(t.id, (e) => e.role === "user" && e.text === answer, "the answer in the conversation");
   }, 45_000);
 
-  test("Close question marks the form closed on the ticket; unknown or repeated closes are refused", async () => {
+  test("Skip marks the form closed on the ticket; unknown or repeated closes are refused", async () => {
     const t = await newTicket("Close me");
     await chat(t.id, "ASK-TOOL please");
     const form = await entry(t.id, (e) => e.questions, "the questions form");
@@ -154,6 +158,13 @@ describe("questions forms", () => {
     expect((await phone(d, "PUT", tp(t.id, `/closed-forms/${form.uuid}`), {})).status).toBe(200);
     // An id that is no form of this chat answers 409 (the 404 in api.md is only for a ticket without a chat).
     expect((await phone(d, "PUT", tp(t.id, "/closed-forms/no-such-form"), {})).status).toBe(409);
+    // Skip tells Claude: the next message's prompt says the form was skipped, once (the run after it moves on).
+    await chat(t.id, "carry on");
+    await idle(t.id);
+    expect((await runsOf(t.id)).at(-1).prompt).toContain("pressed Skip on your last questions form");
+    await chat(t.id, "and again");
+    await idle(t.id);
+    expect((await runsOf(t.id)).at(-1).prompt).not.toContain("pressed Skip");
   }, 30_000);
 
   test("the older <ckanban-questions> block becomes a form and leaves the text; a broken block stays visible", async () => {
@@ -192,6 +203,137 @@ describe("proposals", () => {
     expect(file.meta).toMatchObject({ title: "Blue header", important: true });
     expect(file.body.trim()).toBe("## Goal\nMake the header blue.");
   }, 30_000);
+
+  describe("the card writes the ticket by itself (Backlog and Planning)", () => {
+    const BEFORE = "\nMy own words.\n\n  - kept exactly  \n";
+    /** A Planning ticket starts its refine run when made: wait for it before chatting. */
+    const planning = async (title: string, body: string) => {
+      const t = await newTicket(title, { body, status: "planning" });
+      await idle(t.id);
+      return t;
+    };
+    const written = async (id: string, match: string) => {
+      await chat(id, match);
+      await idle(id);
+      return entry(id, (e) => e.proposal && e.uuid && JSON.stringify(e.proposal).includes(match === "WRITE-ONE" ? "Written" : match === "WRITE-TWO" ? "Second" : "Moved"), "the card");
+    };
+
+    test("in Planning it writes title and body at once; Undo puts the exact earlier text back, once", async () => {
+      const t = await planning("Planned", BEFORE);
+      const card = await written(t.id, "WRITE-ONE");
+      const after = (await d.api("GET", tp(t.id))).data;
+      expect(after).toMatchObject({ title: "Written title", body: "## Goal\nWritten by the card." });
+      expect(after.cardWrite).toMatchObject({ uuid: card.uuid, before: { title: "Planned", important: false } });
+      // Only the user undoes.
+      expect((await d.api("PUT", tp(t.id, `/proposal-cards/${card.uuid}`), { action: "undo" }, { "x-ckanban-run": `${SLUG}/${t.id}` })).status).toBe(403);
+      const undone = await phone(d, "PUT", tp(t.id, `/proposal-cards/${card.uuid}`), { action: "undo" });
+      expect(undone.status).toBe(200);
+      expect(ticketFile(t.id).meta.title).toBe("Planned");
+      expect(readFileSync(join(ticketDir(t.id), "ticket.md"), "utf8").endsWith(`---\n${BEFORE}`)).toBe(true);
+      expect((await phone(d, "PUT", tp(t.id, `/proposal-cards/${card.uuid}`), { action: "undo" })).status).toBe(409);
+      // "Update ticket" writes it again, with its own Undo.
+      const again = await phone(d, "PUT", tp(t.id, `/proposal-cards/${card.uuid}`), { action: "write", proposal: card.proposal });
+      expect(again.data).toMatchObject({ title: "Written title", cardWrite: { uuid: card.uuid } });
+      // Once the ticket moved on, the work may use this text: no Undo.
+      expect((await d.api("PATCH", tp(t.id), { status: "review" })).status).toBe(200);
+      expect((await phone(d, "PUT", tp(t.id, `/proposal-cards/${card.uuid}`), { action: "undo" })).status).toBe(409);
+    }, 45_000);
+
+    test("a description edited by hand since the last write is never overwritten", async () => {
+      const t = await planning("Edited", "start");
+      await written(t.id, "WRITE-ONE");
+      expect((await d.api("PATCH", tp(t.id), { body: "Written, then my own edit." })).status).toBe(200);
+      const card = await written(t.id, "WRITE-TWO");
+      const now = (await d.api("GET", tp(t.id))).data;
+      expect(now).toMatchObject({ title: "Written title", body: "Written, then my own edit." });
+      expect(now.cardWrite.skipped).toEqual({ uuid: card.uuid, why: "edited" });
+      // Undo of the first card would lose the edit.
+      expect((await phone(d, "PUT", tp(t.id, `/proposal-cards/${now.cardWrite.uuid}`), { action: "undo" })).status).toBe(409);
+    }, 45_000);
+
+    test("the text from before the first card stays restorable after two cards", async () => {
+      const t = await planning("Mine", BEFORE);
+      await written(t.id, "WRITE-ONE");
+      const two = await written(t.id, "WRITE-TWO");
+      const now = (await d.api("GET", tp(t.id))).data;
+      expect(now).toMatchObject({ title: "Second title", cardWrite: { uuid: two.uuid, before: { title: "Written title" }, original: { title: "Mine", body: BEFORE } } });
+      // Only the user restores, only from the newest written card.
+      expect((await d.api("PUT", tp(t.id, `/proposal-cards/${two.uuid}`), { action: "restore" }, { "x-ckanban-run": `${SLUG}/${t.id}` })).status).toBe(403);
+      const restored = await phone(d, "PUT", tp(t.id, `/proposal-cards/${two.uuid}`), { action: "restore" });
+      expect(restored.status).toBe(200);
+      expect(ticketFile(t.id).meta.title).toBe("Mine");
+      expect(readFileSync(join(ticketDir(t.id), "ticket.md"), "utf8").endsWith(`---\n${BEFORE}`)).toBe(true);
+      expect(restored.data.cardWrite).toMatchObject({ undone: two.uuid, restored: true, original: { body: BEFORE } });
+      expect((await phone(d, "PUT", tp(t.id, `/proposal-cards/${two.uuid}`), { action: "restore" })).status).toBe(409);
+    }, 60_000);
+
+    test("Start work's own write is taken back exactly (Not now); the earlier card keeps its Undo", async () => {
+      const t = await planning("Taken back", "rough");
+      const one = await written(t.id, "WRITE-ONE");
+      const before = (await d.api("GET", tp(t.id))).data.cardWrite;
+      // Undo, then Start on that card writes it again with prev; unwrite puts the Undo's state back.
+      await phone(d, "PUT", tp(t.id, `/proposal-cards/${one.uuid}`), { action: "undo" });
+      const undone = (await d.api("GET", tp(t.id))).data.cardWrite;
+      const w = await phone(d, "PUT", tp(t.id, `/proposal-cards/${one.uuid}`), { action: "auto", proposal: one.proposal });
+      expect(w.data.cardWrite).toMatchObject({ uuid: one.uuid, prev: undone });
+      const back = await phone(d, "PUT", tp(t.id, `/proposal-cards/${one.uuid}`), { action: "unwrite" });
+      expect(back.status).toBe(200);
+      expect(back.data.body.trim()).toBe("rough");
+      expect(back.data.cardWrite).toEqual(undone);
+      expect((await phone(d, "PUT", tp(t.id, `/proposal-cards/${one.uuid}`), { action: "unwrite" })).status).toBe(409);
+      expect(before.original.body).toBe("rough");
+      // A ticket's first card: no cardWrite before, none after.
+      const f = await newTicket("First card", { body: "first rough", status: "backlog" });
+      const fw = await phone(d, "PUT", tp(f.id, `/proposal-cards/c-first`), { action: "auto", proposal: one.proposal });
+      expect(fw.data.cardWrite).toMatchObject({ uuid: "c-first", prev: null });
+      const fb = await phone(d, "PUT", tp(f.id, `/proposal-cards/c-first`), { action: "unwrite" });
+      expect(fb.status).toBe(200);
+      expect(fb.data.body).toBe("first rough");
+      expect(fb.data.cardWrite ?? null).toBeNull();
+    }, 60_000);
+
+    test("a title renamed by hand stays when the next card writes", async () => {
+      const t = await planning("Renamed", "start");
+      await written(t.id, "WRITE-ONE");
+      expect((await d.api("PATCH", tp(t.id), { title: "My own title" })).status).toBe(200);
+      const two = await written(t.id, "WRITE-TWO");
+      const now = (await d.api("GET", tp(t.id))).data;
+      expect(now).toMatchObject({ title: "My own title", body: "## Goal\nSecond card.", cardWrite: { uuid: two.uuid, keptTitle: true } });
+    }, 60_000);
+
+    test("Start work on a card that found the ticket already saying it never writes over a later hand edit", async () => {
+      const t = await planning("Written title", "## Goal\nWritten by the card.");
+      const card = await written(t.id, "WRITE-ONE");
+      const same = (await d.api("GET", tp(t.id))).data;
+      expect(same.cardWrite).toMatchObject({ same: card.uuid });
+      expect(same.cardWrite.before).toBeUndefined();
+      expect((await d.api("PATCH", tp(t.id), { body: "My own edit." })).status).toBe(200);
+      // Start work's write (the card route's "auto"), then the move: the edit stays.
+      const auto = await phone(d, "PUT", tp(t.id, `/proposal-cards/${card.uuid}`), { action: "auto", proposal: card.proposal });
+      expect(auto.status).toBe(200);
+      expect(auto.data).toMatchObject({ title: "Written title", body: "My own edit.", cardWrite: { skipped: { uuid: card.uuid, why: "edited" } } });
+      // Unedited, the same route writes the card, with Undo.
+      const u = await planning("Rough", "rough idea");
+      const c2 = await written(u.id, "WRITE-ONE");
+      await phone(d, "PUT", tp(u.id, `/proposal-cards/${c2.uuid}`), { action: "undo" });
+      expect((await d.api("GET", tp(u.id))).data.body.trim()).toBe("rough idea");
+      const w = await phone(d, "PUT", tp(u.id, `/proposal-cards/${c2.uuid}`), { action: "auto", proposal: c2.proposal });
+      expect(w.data).toMatchObject({ body: "## Goal\nWritten by the card.", cardWrite: { uuid: c2.uuid, original: { body: "rough idea" } } });
+    }, 60_000);
+
+    test("no write on a family move, or in Review", async () => {
+      const feature = await newTicket("Its feature");
+      const moving = await newTicket("Moving", { body: "stay", partOf: feature.id });
+      await written(moving.id, "WRITE-MOVE");
+      expect((await d.api("GET", tp(moving.id))).data).toMatchObject({ title: "Moving", body: "stay" });
+      const review = await newTicket("In review", { body: "stay" });
+      expect((await d.api("PATCH", tp(review.id), { status: "review" })).status).toBe(200);
+      await written(review.id, "WRITE-ONE");
+      const r = (await d.api("GET", tp(review.id))).data;
+      expect(r).toMatchObject({ title: "In review", body: "stay" });
+      expect(r.cardWrite ?? null).toBeNull();
+    }, 45_000);
+  });
 
   test("follow-up work from a proposal card on a ticket that ran: a new ticket; a run can't start it", async () => {
     // The user's own new ticket is always a main ticket (main: false changes nothing), and a main ticket's card adds

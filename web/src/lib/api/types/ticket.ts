@@ -164,8 +164,9 @@ export interface Ticket {
   showOnBoard?: boolean | null;
   /** Tool tickets' results, shown in this chat as cards. */
   results?: ResultCard[];
-  /** Grey board notes in this chat (a "with you" step started waiting); they never wake Claude. */
-  boardNotes?: { at: string; ticketId: string; text: string }[];
+  /** Grey board notes in this chat (a "with you" step started waiting; a huddle closed, with `file`: its summary in the
+   * outputs); they never wake Claude by themselves. */
+  boardNotes?: { at: string; ticketId: string; text: string; huddleId?: string; file?: string }[];
   /** A main ticket: its tool tickets working now (the card shows In progress meanwhile). */
   familyWorking?: number;
   /** A main ticket: its steps (tool tickets) running now; a card in Done or Backlog shows In progress meanwhile. */
@@ -292,6 +293,18 @@ export interface Ticket {
   keyCards?: Record<string, { saved: string[]; self?: boolean; at: string }>;
   /** Question forms closed without an answer, by entry uuid (questionForms.ts ClosedForms). */
   closedForms?: Record<string, { at: string; by?: "user" | "task"; taskId?: string }>;
+  /** The last proposal card write (rust/board/src/tickets/proposal_write.rs): uuid is the card that wrote it (Undo puts
+   *  `before` back), skipped the newest card that didn't write because the description was edited since. */
+  cardWrite?: {
+    uuid?: string; at: string; text: string; title?: string; important?: boolean; before?: { title: string; body: string; important: boolean };
+    /** The text from before the first card, kept across cards: the newest written card's Restore original. */
+    original?: { title: string; body: string; important: boolean };
+    /** The user renamed the ticket: cards keep their title. */
+    keptTitle?: boolean;
+    undone?: string; restored?: boolean; skipped?: { uuid: string; why: "edited" }; same?: string;
+    /** Set by Start work's own write (the cardWrite it replaced, null: none): Not now takes it back exactly. */
+    prev?: unknown;
+  } | null;
   /** Made by Automations → Set up with Claude. */
   automationSetup?: boolean;
   /** Share menu publishes in progress (or the last one's error), per output file. */

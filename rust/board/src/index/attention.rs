@@ -121,8 +121,12 @@ pub fn huddle_busy(h: Option<&Value>) -> bool {
 /// What the ticket's huddle asks of the user (`huddleAsk`).
 pub fn huddle_ask(h: Option<&Value>) -> Option<String> {
     let h = h?;
-    if truthy(h.get("closeRequest")) {
-        return Some("Huddle asks to close".into());
+    // A requested close: the room says what it asks (`closeAsk`, `huddles::closing::close_ask`); nothing while
+    // its timed close counts down. States without `closeAsk` (older callers) keep the plain ask.
+    match h.get("closeAsk") {
+        Some(Value::String(ask)) if !ask.is_empty() => return Some(ask.clone()),
+        None if truthy(h.get("closeRequest")) => return Some("Huddle asks to close".into()),
+        _ => {}
     }
     let tagged = h.get("tagged").and_then(Value::as_f64).unwrap_or(0.0);
     if tagged > 0.0 {
@@ -352,11 +356,27 @@ fn own_attention(t: &Tk, s: Option<&Value>, running: bool, o: &Opts) -> Option<A
     None
 }
 
-/// A proposal that would change the ticket waits for the user's Apply.
+/// A proposal card still waits for the user. In Backlog and Planning a card writes the ticket by itself
+/// (`tickets/proposal_write.rs`); it waits only when it didn't: the description was edited by hand before it arrived
+/// (`cardWrite.skipped`), or it moves the ticket in its family. A card that wrote the ticket, that the user undid, or
+/// whose text the ticket changed from since it wrote, asks nothing.
 fn proposal_pending(t: &Tk, s: Option<&Value>) -> bool {
     let p = get(s, "pendingProposal");
     if !truthy(p) {
         return false;
+    }
+    let w = t.get("cardWrite");
+    if let Some(id) = get_str(s, "pendingProposalId").filter(|id| get_str(get(w, "skipped"), "uuid") != Some(id)) {
+        let this = |k: &str| get_str(w, k) == Some(id);
+        if (this("uuid") && truthy(get(w, "before"))) || this("undone") {
+            return false;
+        }
+    }
+    if let Some(to) = get(p, "partOf") {
+        let now = t.part_of.as_deref().filter(|x| !x.is_empty()).or(t.parent_id.as_deref().filter(|x| !x.is_empty()));
+        if to.as_str() != now {
+            return true;
+        }
     }
     let title = get(p, "title");
     let desc = get(p, "description");
@@ -479,6 +499,49 @@ mod tests {
             at(json!({"id": "a", "status": "planning"}), Some(json!({"lastMessage": {"role": "assistant", "at": "x"}}))).as_deref(),
             Some("Claude replied")
         );
+    }
+
+    #[test]
+    fn a_proposal_asks_only_when_its_card_did_not_write_the_ticket() {
+        let none = |_: &str| false;
+        let l = board(vec![]);
+        let at = |t: Value, s: Value| ticket_attention(&l, &tk(t), Some(&s), false, None, &none, &HashSet::new).map(|a| a.label);
+        let card = |id: &str, extra: Value| {
+            let mut p = json!({"title": "New", "description": "New body"});
+            p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            json!({"pendingProposal": p, "pendingProposalId": id})
+        };
+        let before = json!({"title": "Old", "body": "Old body", "important": false});
+        // Written by itself: the ticket says it, nothing to review.
+        let written = json!({"id": "a", "title": "New", "body": "New body", "status": "planning", "cardWrite": {"uuid": "c1", "text": "k", "before": before}});
+        assert_eq!(at(written, card("c1", json!({}))), None);
+        // Undone by the user, or changed after it wrote: no alert either.
+        let undone = json!({"id": "a", "title": "Old", "body": "Old body", "status": "planning", "cardWrite": {"undone": "c1", "text": "k"}});
+        assert_eq!(at(undone, card("c1", json!({}))), None);
+        let changed = json!({"id": "a", "title": "New", "body": "My edit", "status": "planning", "cardWrite": {"uuid": "c1", "text": "k", "before": before}});
+        assert_eq!(at(changed, card("c1", json!({}))), None);
+        // Skipped after a hand edit: still asks.
+        let edited = json!({"id": "a", "title": "Old", "body": "My edit", "status": "planning", "cardWrite": {"uuid": "c0", "text": "k", "before": before, "skipped": {"uuid": "c1", "why": "edited"}}});
+        assert_eq!(at(edited, card("c1", json!({}))).as_deref(), Some("Review proposal"));
+        // A card that moves the ticket in its family is never written by itself: asks, even with the same text.
+        let same = json!({"id": "a", "title": "New", "body": "New body", "status": "planning"});
+        assert_eq!(at(same.clone(), card("c2", json!({"partOf": "m"}))).as_deref(), Some("Review proposal"));
+        assert_eq!(at(json!({"id": "a", "title": "New", "body": "New body", "status": "planning", "partOf": "m"}), card("c2", json!({"partOf": "m"}))), None);
+        // An older summary with no card id: the text decides, as before.
+        assert_eq!(at(json!({"id": "a", "title": "Old", "body": "Old body", "status": "planning"}), json!({"pendingProposal": {"title": "New", "description": "x"}})).as_deref(), Some("Review proposal"));
+        // Other proposals keep their alert.
+        assert_eq!(at(same, json!({"pendingTeammates": ["t1"]})).as_deref(), Some("Review proposed teammate"));
+    }
+
+    #[test]
+    fn a_requested_close_asks_only_what_the_room_says() {
+        assert_eq!(huddle_ask(Some(&json!({"closeRequest": true}))).as_deref(), Some("Huddle asks to close"));
+        // Counting down (or kept open): nothing, and "N for you" / learnings still show.
+        assert_eq!(huddle_ask(Some(&json!({"closeRequest": true, "closeAsk": null}))), None);
+        assert_eq!(huddle_ask(Some(&json!({"closeRequest": true, "closeAsk": null, "tagged": 2}))).as_deref(), Some("Huddle: 2 for you"));
+        assert_eq!(huddle_ask(Some(&json!({"closeRequest": true, "closeAsk": null, "learnings": 1}))).as_deref(), Some("Review 1 learning"));
+        let held = json!({"closeRequest": true, "closeAsk": "Huddle stays open: a hand-in waits for your decision", "tagged": 1});
+        assert_eq!(huddle_ask(Some(&held)).as_deref(), Some("Huddle stays open: a hand-in waits for your decision"));
     }
 
     #[test]

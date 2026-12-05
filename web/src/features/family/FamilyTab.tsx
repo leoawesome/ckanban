@@ -43,7 +43,7 @@ const DONE_PAGE = 50;
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
-export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTicket, onError, onMoveToDone, onAddMore }: {
+export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTicket, onError, onMarkDone, onAddMore }: {
   slug: string;
   /** The board: its model, Main ticket model and effort fill in what a ticket leaves unset. */
   profile: Profile;
@@ -54,7 +54,7 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
   planTasks: Ticket[];
   onOpenTicket: (id: string) => void;
   onError: (m: string) => void;
-  onMoveToDone: () => void;
+  onMarkDone: () => void;
   onAddMore: () => void;
 }) {
   // Its own feature: a sub-feature is one row here, and opened it shows its own tasks.
@@ -235,7 +235,7 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
     <section className="family-tab">
       {feature.status && <StatusBlock slug={slug} ticket={ticket} tickets={tickets} status={feature.status} onChanged={feature.reload} onOpenTicket={onOpenTicket} />}
       {runsTasks(ticket) && planTasks.length > 0 && (
-        <PlanControls slug={slug} ticket={ticket} tasks={planTasks} onOpenTicket={onOpenTicket} onError={onError} onMoveToDone={onMoveToDone} onAddMore={onAddMore} countShown={!!feature.status} />
+        <PlanControls slug={slug} ticket={ticket} tasks={planTasks} onOpenTicket={onOpenTicket} onError={onError} onMarkDone={onMarkDone} onAddMore={onAddMore} countShown={!!feature.status} />
       )}
       <div className="family-tab-head">
         <b>Tasks</b>

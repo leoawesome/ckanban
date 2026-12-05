@@ -9,10 +9,14 @@
 //!   cleanup, shutdown and recovery), `auto` (auto huddles and the board's slot), `session` (a participant's session
 //!   viewer, `huddle.session` events), `workspace` (helpers' copies and snapshots), `output_copies` (project copies
 //!   left in outputs; report-only with `CKANBAN_RUST_DELETE=0`).
+//! - `closing`: a finished huddle closes itself after its grace (`closeAt`), Keep open, the close line in the ticket's
+//!   chat.
+//! - `start`: how far each live huddle is when its host ticket's work starts (`live_for_start`).
 //! - `routes`: `/api/profiles/:p/huddles...`.
 
 pub mod agents;
 pub mod auto;
+pub mod closing;
 pub mod copies;
 pub mod files;
 pub mod model;
@@ -20,6 +24,7 @@ pub mod output_copies;
 pub mod routes;
 pub mod service;
 pub mod session;
+pub mod start;
 pub mod workspace;
 
 pub use agents::{AgentOptions, Agents};

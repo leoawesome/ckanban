@@ -124,6 +124,7 @@
     "automationCards": { "$ref": "#/$defs/obj" },
     "keyCards": { "$ref": "#/$defs/obj" },
     "closedForms": { "$ref": "#/$defs/obj" },
+    "cardWrite": { "$ref": "#/$defs/obj" },
     "automationSetup": { "type": "boolean" },
     "checkinSetup": { "type": "boolean" }
   }

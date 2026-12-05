@@ -28,6 +28,9 @@ pub const MAX_PENDING_TEAMMATES: usize = 2;
 pub const HUDDLE_IDLE_MS: f64 = 5.0 * 60_000.0;
 /// How often the idle watchdog looks at the open huddles.
 pub const IDLE_SWEEP_MS: u64 = 30_000;
+/// A user huddle that @main or a lead asked to close closes by itself this long after the ask (`closing.rs`), unless
+/// something still waits for the user then. `CKANBAN_HUDDLE_CLOSE_GRACE_MS` changes it (live checks).
+pub const HUDDLE_CLOSE_GRACE_MS: f64 = 10.0 * 60_000.0;
 /// Longest one-line summary of a hand-in.
 pub const HANDIN_SUMMARY_MAX: usize = 300;
 /// The single summary file older huddles wrote.

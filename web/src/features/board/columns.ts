@@ -17,7 +17,7 @@ export const COLUMNS: { id: Status; label: string; hint: string; claude: boolean
   { id: "backlog", label: "Backlog", hint: "Park ideas. Nothing runs.", claude: false },
   { id: "planning", label: "Planning", hint: "Claude interviews you and shapes the ticket", claude: true },
   { id: "ready", label: "Queued", hint: "Claude starts the work on its own right away", claude: true },
-  { id: "in_progress", label: "In Progress", hint: "Claude is working, or waiting for the folder another ticket edits", claude: true },
+  { id: "in_progress", label: "In Progress", hint: "Claude is working, or queued until the folder is free", claude: true },
   { id: "review", label: "Review", hint: "Your turn: check the result", claude: false },
   { id: "done", label: "Done", hint: "Finished", claude: false },
 ];

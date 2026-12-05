@@ -1,6 +1,6 @@
 import type { useAppKeys } from "./useAppKeys";
 import { useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
-import { api, COLUMNS, type Status, type Ticket } from "../lib/api";
+import { api, COLUMNS, NotStarted, type Status, type Ticket } from "../lib/api";
 import { parkNeedsConfirm } from "../features/family/familyActions";
 import { toast } from "../components/toast";
 import { clearArrival } from "../features/board/arrivals";
@@ -37,7 +37,8 @@ export function useCardMoves({ live, loadTickets, setError, setTickets, slug, sl
         });
       }
     } catch (e: any) {
-      setError(`Couldn't move the ticket: ${e.message}`);
+      // Not now in the daemon's start box is a quiet cancel: the card just goes back.
+      if (!(e instanceof NotStarted)) setError(`Couldn't move the ticket: ${e.message}`);
       // Its id goes along: a Done card beyond the first page comes back where it was.
       loadTickets(board, [id]).catch(() => {});
     }

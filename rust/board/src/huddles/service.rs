@@ -21,6 +21,7 @@ use futures_util::future::BoxFuture;
 use parking_lot::{Mutex, ReentrantMutex, RwLock};
 use serde_json::{Map, Value, json};
 
+use super::closing::{close_ask, close_at, close_grace_ms};
 use super::copies;
 use super::files::HuddleFiles;
 use super::model::*;
@@ -202,7 +203,7 @@ type Hosted = Arc<HashMap<String, Vec<Arc<Obj>>>>;
 pub struct Huddles {
     me: std::sync::Weak<Huddles>,
     pub files: Arc<HuddleFiles>,
-    tickets: RwLock<Option<Arc<Tickets>>>,
+    pub(super) tickets: RwLock<Option<Arc<Tickets>>>,
     bus: RwLock<Option<Arc<Bus>>>,
     runs: RwLock<Option<Arc<dyn RunControl>>>,
     sessions: RwLock<Option<Arc<dyn SessionInfo>>>,
@@ -218,7 +219,7 @@ pub struct Huddles {
     /// Ticket sessions in monitor mode with messages waiting until their run ends, "<slug>/<hid>/<handle>".
     pub main_pending: Mutex<HashSet<String>>,
     /// Closed huddles whose summary @main was asked to write.
-    summary_owed: Mutex<HashSet<String>>,
+    pub(super) summary_owed: Mutex<HashSet<String>>,
     pub shutting_down: AtomicBool,
     /// `hostStates` per board, with when it was worked out; dropped on every change.
     states: Mutex<HashMap<String, (f64, HostStates)>>,
@@ -273,7 +274,7 @@ impl Huddles {
     pub fn set_learn(&self, l: Learn) {
         *self.learn.write() = Some(l);
     }
-    fn runner(&self) -> Arc<dyn HuddleRunner> {
+    pub(super) fn runner(&self) -> Arc<dyn HuddleRunner> {
         self.runner.read().clone()
     }
 
@@ -501,6 +502,9 @@ impl Huddles {
         out.insert("forYou".into(), num(for_you as f64));
         out.insert("forYouSince".into(), num(since));
         out.insert("learningsPending".into(), num(pending as f64));
+        if close_at(h).is_some() {
+            out.insert("closeWaitsFor".into(), self.close_waits_for(slug, h, &msgs).map(Value::from).unwrap_or(Value::Null));
+        }
         out.insert("summary".into(), self.summary_of(slug, h).map(Value::from).unwrap_or(Value::Null));
         Value::Object(out)
     }
@@ -548,7 +552,10 @@ impl Huddles {
             let hid = s(h, "id");
             let msgs = self.files.messages(slug, hid);
             let seen = user_seen_seq(h, &msgs);
-            let tagged: Vec<&Obj> = msgs.iter().filter_map(Value::as_object).filter(|m| is_for_you(m, seen)).collect();
+            // The board's own close ask isn't "for you": the close is its own alert (`close_ask`).
+            let ask_seq = h.get("closeRequest").and_then(|c| c.get("seq")).and_then(Value::as_f64);
+            let tagged: Vec<&Obj> =
+                msgs.iter().filter_map(Value::as_object).filter(|m| is_for_you(m, seen) && !(s(m, "kind") == "system" && Some(f(m, "seq")) == ask_seq)).collect();
             let learnings = pending_learnings(h);
             let live = s(h, "status") == "live";
             let agents: Vec<&Obj> = participants(h).into_iter().filter(|p| s(p, "kind") != "human").collect();
@@ -567,6 +574,7 @@ impl Huddles {
             }
             times.retain(|t| !t.is_empty());
             let helpers: Vec<&&Obj> = agents.iter().filter(|p| !is_coordinator(h, p)).collect();
+            let close_ask = close_ask(self, slug, h, &msgs, t);
             let working = if live { agents.iter().filter(|p| self.working(slug, h, p)).count() } else { 0 };
             let helpers_working = if live { helpers.iter().filter(|p| self.working(slug, h, p)).count() } else { 0 };
             out.insert(
@@ -575,6 +583,7 @@ impl Huddles {
                     "working": working, "queued": queued, "helpers": helpers.len(), "helpersWorking": helpers_working,
                     "findings": list(h, "findings").iter().filter(|x| s(x, "status") == "open").count(),
                     "tagged": tagged.len(), "learnings": learnings.len(), "closeRequest": h.get("closeRequest").is_some_and(|v| !v.is_null()),
+                    "closeAsk": close_ask,
                     "since": times.iter().min(), "latest": times.iter().max(),
                 }),
             );
@@ -1151,6 +1160,7 @@ impl Huddles {
             Self::check_status(by, st, reason.as_deref())?;
         }
         let m = self.append(slug, hid, s(by, "handle"), t, kind, &Self::handles(&h), can_manage(&h, by), Some(source), None)?;
+        self.drop_close_ask(slug, &h, by, &m)?;
         if s(&h, "status") == "live" && self.brakes(slug, hid, by)? {
             self.route(slug, hid, &m)?;
         }
@@ -1296,16 +1306,53 @@ impl Huddles {
         }
         let who = s(by, "handle").to_string();
         let w = why.clone();
+        // A user huddle closes by itself after the grace (closing.rs); an auto huddle's lead still asks the user.
+        let timed = !is_auto(&h);
+        let at_ms = ckanban_core::time::now_ms();
         self.update(slug, hid, |x| {
-            x.insert("closeRequest".into(), json!({ "by": who, "at": now(), "reason": w }));
+            let mut c = json!({ "by": who, "at": ckanban_core::time::iso(at_ms), "reason": w });
+            // The close ask's own message (the next one, under this lock): "needs you" leaves it out of "N for you".
+            c["seq"] = num(f(x, "seq") + 1.0);
+            if timed {
+                c["closeAt"] = Value::from(ckanban_core::time::iso(at_ms + close_grace_ms()));
+            }
+            x.insert("closeRequest".into(), c);
         })?;
+        let next = if timed {
+            format!(
+                "It closes by itself in {} min once nothing waits for @you (a hand-in, an open finding, a learning to review, an unread message). @you: press Keep open to keep it, or Close to end it now.",
+                js::num((close_grace_ms() / 60_000.0).round().max(1.0))
+            )
+        } else {
+            "@you: press Close huddle to end it; only you can close it.".to_string()
+        };
         self.system(
             slug,
             hid,
-            &format!("@{} asks to close the huddle: {why}. The summary is in the host ticket's outputs ({}). @you: press Close huddle to end it; only you can close it.", s(by, "handle"), summary_file(hid)),
+            &format!("@{} asks to close the huddle: {why}. The summary is in the host ticket's outputs ({}). {next}", s(by, "handle"), summary_file(hid)),
             &[USER_HANDLE],
         )?;
         self.get(slug, hid)
+    }
+
+    /// New work after a close ask calls it off: a message from @you, or one that tags a helper awake. Its timed close
+    /// would otherwise fire on the new round (`closing::close_check`); @main or a lead asks again when it is done.
+    fn drop_close_ask(&self, slug: &str, h: &Obj, by: &Obj, m: &Obj) -> R<()> {
+        if h.get("closeRequest").is_none_or(Value::is_null) || s(h, "status") != "live" {
+            return Ok(());
+        }
+        let from_you = s(by, "kind") == "human";
+        let wakes_helper = participants(h).into_iter().any(|p| !is_coordinator(h, p) && wakes(h, p, m) == Some("mention"));
+        if !from_you && !wakes_helper {
+            return Ok(());
+        }
+        let hid = s(h, "id");
+        self.update(slug, hid, |x| {
+            x.shift_remove("closeRequest");
+        })?;
+        let who = if from_you { "@you wrote" } else { "new work started" };
+        self.system(slug, hid, &format!("The ask to close is called off: {who} after it. @main or a lead asks again once the work is done."), &[])?;
+        Ok(())
     }
 
     /// `brakes`: counts a new message.
@@ -1630,6 +1677,7 @@ impl Huddles {
                     eprintln!("huddle idle check {slug}/{hid}: {}", e.message);
                 }
             }
+            self.close_due(&slug, now_ms);
         }
     }
 
@@ -2613,7 +2661,7 @@ fn list_outputs(dir: &Path) -> Vec<String> {
     out
 }
 
-fn spawn(f: impl std::future::Future<Output = ()> + Send + 'static) {
+pub(super) fn spawn(f: impl std::future::Future<Output = ()> + Send + 'static) {
     match tokio::runtime::Handle::try_current() {
         Ok(h) => {
             h.spawn(f);

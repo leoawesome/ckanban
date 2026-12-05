@@ -18,7 +18,7 @@ import type { DroppedPushDevice, InboxItem, NotifyPatch, NotifyState, PushDevice
 import type { GenericSquadResult, HandIn, Huddle, HuddleFinding, HuddleLearning, HuddleMessage, HuddleMode, HuddleNote, HuddleNotes, HuddleParticipant, HuddlePreset, HuddleTemplate, LayerInfo, Level, ParticipantSession, RosterEntry, SquadCardRef, SquadCardState, SquadDraft, TeammateCardState } from "./types/huddle";
 import type { CronPreview, Job, Schedule, ScheduleHistoryItem, ScheduleInput } from "./types/schedules";
 import type { BugBlock, BugBlockId, BugReportResult, LearnCandidate, LearnChange, LearnedView, RemoteState } from "./types/settings";
-import type { ActivityEntry, Comment, FamilyViewRow, FeatureStatus, RewindResult, RewindUndoState, Ticket, TicketMode, UndoRewindResult, Workspace } from "./types/ticket";
+import type { ActivityEntry, Comment, FamilyViewRow, FeatureStatus, Proposal, RewindResult, RewindUndoState, Ticket, TicketMode, UndoRewindResult, Workspace } from "./types/ticket";
 import type { TeamUsage, TodaySpend } from "./types/usage";
 
 const inTicket = (ticket?: string | null) => (ticket ? `&ticket=${encodeURIComponent(ticket)}` : "");
@@ -203,7 +203,7 @@ export const api = {
   restartHuddleParticipant: (slug: string, id: string, handle: string) =>
     req<Huddle>("POST", `${hud(slug, id)}/participants/${encodeURIComponent(handle)}/restart`),
   /** resume: addBudgetUsd raises the budget (needed once it is spent). */
-  huddleAction: (slug: string, id: string, action: "stop" | "resume" | "close", addBudgetUsd?: number) =>
+  huddleAction: (slug: string, id: string, action: "stop" | "resume" | "close" | "keep-open", addBudgetUsd?: number) =>
     req<Huddle>("POST", `${hud(slug, id)}/${action}`, addBudgetUsd ? { addBudgetUsd } : undefined),
   /** A participant's session, read-only: newest steps last (`before`: older page; `since`: every step from that index). */
   huddleSession: (slug: string, id: string, handle: string, q: { before?: number; since?: number; limit?: number } = {}) =>
@@ -352,8 +352,13 @@ export const api = {
   /** The user answered a teammate card (saved it, or dismissed it). */
   answerTeammateCard: (slug: string, id: string, uuid: string, card: Omit<TeammateCardState, "at">) =>
     req<Ticket>("PUT", `${t(slug, id)}/teammate-cards/${encodeURIComponent(uuid)}`, card),
-  /** Close question: the form closes without sending anything to Claude, and stops waiting on the user. */
+  /** Skip: the form closes without an answer and stops waiting on the user; Claude's next turn is told it was skipped. */
   closeForm: (slug: string, id: string, uuid: string) => req<Ticket>("PUT", `${t(slug, id)}/closed-forms/${encodeURIComponent(uuid)}`, {}),
+  /** The proposal card's "Update ticket" (write) and Undo. */
+  /** write: Update ticket. auto: Start work's write, never over a hand edit; unwrite takes it back exactly (Not now).
+   *  undo / restore: Undo, Restore original. */
+  proposalCard: (slug: string, id: string, uuid: string, body: { action: "undo" | "restore" | "unwrite" } | { action: "write" | "auto"; proposal: Pick<Proposal, "title" | "description" | "important"> }) =>
+    req<Ticket>("PUT", `${t(slug, id)}/proposal-cards/${encodeURIComponent(uuid)}`, body),
   /** The user dismissed a squad card (saving goes through saveSquad with the card). */
   answerSquadCard: (slug: string, id: string, uuid: string, card: Omit<SquadCardState, "at" | "teammates">) =>
     req<Ticket>("PUT", `${t(slug, id)}/squad-cards/${encodeURIComponent(uuid)}`, card),

@@ -1,7 +1,8 @@
 //! A ticket's question form answered from Telegram (`src/helper/tgforms.ts`). One message per question follows an
 //! alert that names a ticket waiting on a form: numbered buttons (up to 8), "Type my own", and on a form with a
-//! multi-select "Done, send my answers"; once every question has an answer the answers go to the ticket once, in the
-//! board's format. A form is a pending action (kind "form") kept on disk, so taps survive a restart.
+//! multi-select "Done, send my answers"; once every question has an answer and the last one given was a single choice
+//! (or a typed answer to one), the answers go to the ticket once, in the board's format, with no Done tap. Ticking a
+//! multi-select question waits for Done. A form is a pending action (kind "form") kept on disk, so taps survive a restart.
 
 use futures_util::future::BoxFuture;
 use serde_json::{Map, Value, json};
@@ -328,7 +329,9 @@ impl Telegram {
         self.pending.update(id, d.clone(), self.now());
         let mut a2 = a.clone();
         a2.insert("data".into(), d.clone());
-        if !has_multi(&d) && (0..n_questions(&d)).all(|i| answered(&d, i)) {
+        // Every question answered and this tap was a single choice: sent at once, no extra Done tap. Ticking a
+        // multi-choice question keeps Done (more ticks may follow).
+        if !multi(&question) && (0..n_questions(&d)).all(|i| answered(&d, i)) {
             return self.finish(&a2, update_id.unwrap_or(0), message_id, false).await;
         }
         self.redraw(&a2, q).await;
@@ -383,7 +386,7 @@ impl Telegram {
         self.pending.update(&id, d.clone(), self.now());
         let mut a2 = a.clone();
         a2.insert("data".into(), d.clone());
-        if !has_multi(&d) && (0..n_questions(&d)).all(|i| answered(&d, i)) {
+        if !is_multi && (0..n_questions(&d)).all(|i| answered(&d, i)) {
             self.finish(&a2, r.update_id, r.tg, false).await;
             return true;
         }

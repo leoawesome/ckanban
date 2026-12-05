@@ -943,6 +943,14 @@ textarea { resize: vertical; font-size: var(--fs-md); }
 .confirm-text p { margin: 0 0 var(--sp-3); font-size: var(--fs-md); }
 .confirm-text code { font-size: var(--fs-xs); background: var(--surface-2); padding: var(--sp-1) var(--sp-2); border-radius: var(--r-sm); overflow-wrap: anywhere; }
 .confirm-actions { padding: var(--sp-3) var(--sp-6) var(--sp-5); }
+/* The main button is Cancel ("Not now" while a huddle works): it sits where the confirm usually is, on the right. */
+.confirm-actions.cancel-main { flex-direction: row-reverse; justify-content: flex-start; }
+/* The start-anyway box on a phone: full-width buttons, the main one on top (ParallelConfirm.tsx). */
+@media (max-width: 720px) {
+  .start-box .confirm-actions { flex-direction: column-reverse; align-items: stretch; }
+  .start-box .confirm-actions.cancel-main { flex-direction: column; }
+  .start-box .confirm-actions .btn { min-height: var(--tap); justify-content: center; }
+}
 
 /* session picker */
 .picker-list.sessions { max-height: 380px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg); }
@@ -1318,17 +1326,13 @@ body > .output-view.reader { position: fixed; }
 .proposal-actions { display: flex; align-items: center; gap: var(--sp-3h); flex-wrap: wrap; }
 .proposal-note { font-size: var(--fs-xs); background: var(--surface-2); color: var(--text); border-radius: var(--r-sm); padding: var(--sp-2h) var(--sp-3h); }
 .proposal .btn.ghost { color: var(--muted); }
-/* "Start work in a fresh chat" above the buttons: a tinted row, the whole row is the tap target. */
-.proposal-fresh { display: flex; gap: var(--sp-3h); align-items: flex-start; min-height: 40px; margin: var(--sp-2h) 0 var(--sp-1); padding: var(--sp-3h) var(--sp-4); border-radius: var(--r-sm); background: var(--info-soft); cursor: pointer; }
-.proposal-fresh input { width: 20px; height: 20px; flex: none; margin: var(--sp-1) 0 0; accent-color: var(--accent-strong); }
-.proposal-fresh input:disabled { cursor: default; }
-.proposal-fresh > span { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; font-size: var(--fs-sm); }
-.proposal-fresh b { font-weight: 600; color: var(--text); }
+/* Undo on a card that wrote the ticket: a link with a full tap target. */
+.proposal-undo { min-height: 40px; padding: 0 var(--sp-1); font-size: var(--fs-sm); }
+@media (pointer: coarse) { .proposal-undo { min-height: var(--tap); } }
+/* Phone: the card's Start work, Update ticket and Undo are full tap targets. */
 @media (max-width: 720px) {
-  .proposal-fresh { min-height: var(--tap); }
-  .proposal-fresh input { width: 22px; height: 22px; }
-  .proposal-fresh b { font-size: var(--fs-lg); }
-  .proposal-fresh > span { font-size: var(--fs-md); }
+  .ticket-proposal .proposal-actions .btn, .ticket-proposal .proposal-undo { min-height: var(--tap); padding: 0 var(--sp-5); font-size: var(--fs-sm); }
+  .ticket-proposal .proposal-undo { padding: 0 var(--sp-2); }
 }
 /* propose_delete: the user confirms deleting tickets */
 .delete-card { border-color: var(--err); }
@@ -1423,7 +1427,7 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .plan-reason { color: var(--warn); }
 /* Tasks tab: same centred column as the chat. */
 .panel-scroll.panel-tasks { padding: var(--sp-6) max(var(--sp-7), calc((100% - var(--read-max)) / 2)); }
-/* A finished plan is normal success: a muted line, Move to Done and a text link, no green banner. */
+/* A finished plan is normal success: a muted line (Mark done in the Tasks tab while in Review) and a text link, no green banner. */
 .plan-finished { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2h) var(--sp-4); font-size: var(--fs-sm); }
 .plan-finished-line { color: var(--muted); }
 .action-stack .plan-finished > span:first-child { flex-basis: 100%; }
@@ -2004,6 +2008,14 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .qopt-row .qopt { flex: 1; min-width: 0; }
 .qpreview { flex: none; border: 1px solid var(--border); background: var(--bg); color: var(--accent-text); border-radius: var(--r-md); padding: 0 var(--sp-4); font-size: var(--fs-sm); font-weight: 600; cursor: pointer; }
 .qpreview:hover { border-color: var(--accent); }
+.qpreview.on { border-color: var(--accent); background: var(--accent-soft); }
+/* An option's mockup shown inside the form (Preview): Open full size on top, then a sandboxed frame that fits a phone. */
+.qopt-row > .qmock { flex-basis: 100%; }
+.qmock { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--r-md); overflow: hidden; background: var(--paper); }
+.qmock-frame { display: block; width: 100%; height: min(45vh, 440px); border: 0; background: var(--paper); }
+.qmock-note { padding: var(--sp-5); }
+.qmock-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-2) var(--sp-4); border-bottom: 1px solid var(--border); background: var(--surface); }
+@media (max-width: 720px) { .qmock-head .link-btn { min-height: var(--tap); } }
 .qother { font-size: var(--fs-sm); display: block; resize: none; line-height: 1.45; }
 /* "Or type your own": a plain text field under the options; its border shows the accent while it is the answer. */
 .qopts .qother { border-radius: var(--r-md); padding: var(--sp-3h) var(--sp-4); }
@@ -2021,7 +2033,7 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .qanswered .qcontext { font-size: var(--fs-xs); margin-top: var(--sp-1); }
 .qa-note { padding: 0 var(--sp-5) var(--sp-4); font-size: var(--fs-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
 .qfoot .qclose { color: var(--muted); }
-/* Narrow screens: with Close question in the footer, the keyboard hint has no room. */
+/* Narrow screens: with Skip in the footer, the keyboard hint has no room. */
 @media (max-width: 560px) { .qfoot .qclose + .qhint { display: none; } .qfoot .qclose { margin-right: auto; } }
 .qcard.closed .qcard-title { color: var(--muted); font-weight: 600; }
 /* Closed by a typed chat message ("Replied in chat instead"): muted title, the questions stay readable. */
@@ -5533,12 +5545,14 @@ button.composer-old:hover { color: var(--text); }
 .turn-bar { display: flex; align-items: center; gap: var(--sp-3); margin: 0 var(--sp-3) var(--sp-2h); padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4); border-radius: var(--r-md); background: var(--warn-soft); color: var(--warn); font-size: var(--fs-md); }
 .turn-bar.tone-ok { background: var(--ok-soft); color: var(--ok); }
 .turn-bar.tone-err { background: var(--err-soft); color: var(--err); }
+.turn-bar.tone-accent { background: var(--accent-soft); color: var(--accent-text); }
 .turn-bar-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .turn-bar .btn.turn-bar-btn { flex: none; min-height: 40px; padding: 0 var(--sp-5); border: 0; border-radius: var(--r-pill); background: currentColor; font-weight: 600; }
 .turn-bar .btn.turn-bar-btn { color: var(--surface); }
 .turn-bar.tone-ok .btn.turn-bar-btn { background: var(--ok); }
 .turn-bar.tone-warn .btn.turn-bar-btn { background: var(--warn); }
 .turn-bar.tone-err .btn.turn-bar-btn { background: var(--err); }
+.turn-bar.tone-accent .btn.turn-bar-btn { background: var(--accent-strong); color: var(--on-accent); }
 
 /* The phone ticket's details sheet (TicketSheet.tsx), from the header's title. */
 .ticket-sheet .modal-head h3 { overflow-wrap: anywhere; }

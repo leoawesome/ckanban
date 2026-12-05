@@ -37,7 +37,9 @@ bytes, images, the event stream, an HTML OAuth page, the WebSocket).
 
 **Error shape.** `{"error": "<text>"}`, sometimes with extra fields:
 - `confirm`: on a 409 from the "work at the same time" check (values `huddle-open` or `run-active`); the UI asks the
-  user and resends with `confirmParallel: true`.
+  user and resends with `confirmParallel: true` (or, for a ticket move, `closeHuddle: true`). A ticket move's
+  `huddle-open` also carries `huddleId`, `huddleState`, `handInWaiting` and, when working, `huddleWhy` (see the ticket
+  PATCH notes).
 - `code`: on errors from passes (`PassError.code`), when set.
 
 Status mapping of thrown errors: `HttpError` its own status; `ConflictError` 409; `McpError`, `AgentError`,
@@ -107,7 +109,8 @@ ticket PATCH.
 ### TicketView
 
 Most ticket routes return a `TicketView`: a `Ticket` plus these fields (built by `view()` in http.ts): `running`,
-`holdsSlot`, `resumeCommand`, `session` (`SessionSummary`, session.ts, or null), `links`, `outputDir`, `shareJobs`,
+`holdsSlot`, `resumeCommand`, `session` (`SessionSummary`, session.ts, or null; with a pending ticket proposal it
+also has `pendingProposalId`, the card's id), `links`, `outputDir`, `shareJobs`,
 `canCopyFile`, `terminalOpen`, `recovery`, `devices`, `chromeAbove`, `browsersAbove`, `folderWait`, `taskFolderWait` (main tickets), `folderShare`, `userWait`,
 `attention`, `snoozed`, `huddleBusy`, `huddleLine`, `costUsd`, `runCap`; for a main ticket also `familyWorking`,
 `stepsRunning`, `familyCard`; for a sub-feature `subFeatureOf`; for a tool ticket `mainTicket`. Board listings add
@@ -654,6 +657,7 @@ are `HuddleView` (huddle.ts); participant objects never include their `token`.
 | POST | `/huddles/:hid/stop` | user only | 200 `HuddleView` | 403 |
 | POST | `/huddles/:hid/resume` | `{addBudgetUsd?}`; user only | 200 `HuddleView` | 403 |
 | POST | `/huddles/:hid/close` | user only | 200 `HuddleView` | 403 |
+| POST | `/huddles/:hid/keep-open` | user only | 200 `HuddleView` | 403, 409 closed |
 | POST | `/huddles/:hid/seen` | `{seq}`; user only | 200 `HuddleView` | 403 |
 | POST | `/huddles/:hid/teammates` | proposed teammate | 201 proposal | `HuddleError` |
 | POST | `/huddles/:hid/squads` | proposed squad | 201 proposal | `HuddleError` |
@@ -680,7 +684,22 @@ Details the contract tests check (`test/contract/huddle.test.ts`, `huddle-team.t
   or from a non-helper; 409 the participant was stopped.
 - `POST .../close-request`: only @main or a lead (403); 409 until `outputs/huddles/<hid>/summary.md` exists in the host
   ticket's folder; sets `closeRequest {by, at, reason}` (a trailing full stop dropped) and tags @you; an auto
-  huddle's @main closes it at once.
+  huddle's @main closes it at once. A user huddle's request also gets `closeAt` (10 minutes later): the board closes
+  it then, or later once nothing waits for the user. While `closeAt` is set the view has `closeWaitsFor`: null, or
+  what keeps it open ("a hand-in waits for your decision", "a finding is still open", "a learning waits for your
+  review", "a message for you is unread", "a helper is still working", "the huddle is paused").
+- `keep-open`: drops `closeAt` and sets `closeRequest.keptOpenAt`; the huddle then waits for the user's Close.
+- New work after the ask calls it off: a message posted by the user, or one that tags a helper (not @main) awake,
+  drops `closeRequest` (with its `closeAt`) and adds the system line "The ask to close is called off: …". @main or a
+  lead asks again (`close-request`) for a new countdown.
+- `closeRequest.seq` is the close ask's own message (left out of the host ticket's "Huddle: N for you"). The first
+  sweep after `closeAt` that finds the close held sets `closeRequest.heldAt` once. The host ticket's `attention`
+  (kind `huddle`) is then "Huddle stays open: <closeWaitsFor>", except when only a helper is still working; nothing
+  is raised while the timer counts down or after Keep open. An ask with no timer (an auto huddle's lead) still raises
+  "Huddle asks to close".
+- A close by the user (`close`), by the timer, or by a start that closes it adds `{at, ticketId, text, huddleId, file}`
+  to the host ticket's `boardNotes` (`file`: the summary, relative to its outputs). The user's and the timer's close
+  also send the line to the ticket's Claude when the ticket is idle in Planning or Review.
 - Close writes `outputs/huddles/<hid>/summary.md` in the host ticket's folder: the board writes it at once when the
   host can't run (no session yet, or Done), otherwise @main is asked for it.
 - Participants: POST by the user, @main or a lead (403 otherwise), 400 bad entry, 409 full; PATCH `{mode}` by the user
@@ -744,7 +763,7 @@ else is 400: planned tickets are retired. From a run, an unsuitable
 **PATCH body.** Any of: `status`, `title`, `body`, `expectedBody`, `mode`, `order`, `notice: null`, `dependsOn`,
 `needs`, `tags`, `suggestedTags`, `parentId: null` (only clearing), `partOf` (id or null), `parentSuggestion: null`,
 `showOnBoard`, `important`, `pinned`, `runCapUsd` (user only), `model`, `effort`, `ultracode` (user only), `chrome`,
-`browsers` (user only), `confirmParallel`, `freshChat` (true or false, else 400), `oneSession` (only `true`, else 400).
+`browsers` (user only), `confirmParallel`, `closeHuddle` (user only; true or false, else 400), `freshChat` (true or false, else 400), `oneSession` (only `true`, else 400).
 Notes:
 - A move from `planning` or `backlog` to `ready` (any path: this PATCH, a drag, `move_ticket`, the CLI, a chat's own
   move) starts the work in a fresh chat when the planning chat is over 50k tokens (`coldTokens`, else `tokens`, of the
@@ -778,7 +797,29 @@ Notes:
   for where it works and how it lands; the mark is cleared when that run starts (set again if the session never
   started).
 - A run moving another ticket to `done` gets 409 while it runs or has unsaved changes.
-- Moving to `ready`/`in_progress` while a user huddle is live: 409 with `confirm: "huddle-open"` (UI source only).
+- Moving to `ready`/`in_progress` from another status while a live huddle the user started (not an auto huddle) is
+  hosted by the ticket, from any path (this PATCH from the UI, another run's `move_ticket`, the ticket's own move):
+  - Each live huddle has a state: `working` (a helper mid-turn, a ticket run, an unanswered tag or an open finding),
+    `closeRequested` (@main or a lead asked to close, the user didn't press Keep open, and nothing but a waiting
+    hand-in keeps the close from happening, see `closeWaitsFor`; working wins over it) or `quiet` (neither),
+    and `handInWaiting` (a hand-in with status `waiting`).
+  - Every live huddle `closeRequested` with no hand-in waiting: the board closes them (the normal close, note "The
+    huddle closed: it had asked to close and the ticket's work started.", summary kept) and the move goes on.
+  - Otherwise, from the UI source: 409 `{error, confirm: "huddle-open", huddleId, huddleState, handInWaiting}` for the
+    huddle that holds the start most (working, then quiet, then a waiting hand-in); nothing is closed. A `working`
+    huddle's body also has `huddleWhy`: `active` (a helper or ticket run works), `finding` (only an open finding holds
+    it) or `tag` (only an unanswered tag). Resend with
+    `confirmParallel: true` to start with the huddle left open, or `closeHuddle: true` to close every live huddle of the
+    ticket (as the user: "Huddle closed by @you.", summary kept) and start (409 when a close fails, and the same 409
+    body with nothing closed when a live huddle has a hand-in waiting).
+  - Huddles are closed only once the move's other checks pass (field types, a run's start limits), just before the
+    ticket is written; a refused move closes nothing.
+  - From a run or a huddle helper: the same 409 body with an `error` for Claude ("Not moved: huddle <id> on this ticket
+    is still open (…). …, then move the ticket again."); `confirmParallel` doesn't pass it, `closeHuddle` is 403. The
+    ticket's own move to `ready` is checked when asked (the same 409) and again after the reply: a finished huddle is
+    closed then; one that still holds the start keeps the card and writes "Couldn't move it to ready as asked in the
+    chat: …".
+  - Any other program (no run header, not the UI source): the move goes on as before.
 
 ## Ticket chat, runs and conversation
 
@@ -864,6 +905,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 | PUT | `/closed-forms/:uuid` | body ignored; user only | 200 `TicketView` with `closedForms[uuid] = {at, by: "user", run}`; closing it again answers 200 unchanged | 403, 400 bad id, 409 a run works or the id isn't the open form, 404 unknown ticket |
 | PUT | `/schedule-delete-cards/:uuid` | `{state: "deleted"\|"kept", scheduleId?}`; user only | 200 `TicketView` | 403, 400, 409 already answered, 404 schedule gone |
 | PUT | `/helper-rule-cards/:uuid` | `{state: "added"\|"dismissed", text?}`; user only | 200 `TicketView` | 403, 400, 404, 409 text changed or already answered or list full, 503 helper |
+| PUT | `/proposal-cards/:uuid` | `{action: "write", proposal: {title, description, important?}}` (the card's "Update ticket"), `{action: "auto", proposal}` (Start work on a card that hadn't written: the same write the card makes by itself), `{action: "undo"}`, `{action: "restore"}` (Restore original, on the newest written card or the card just undone) or `{action: "unwrite"}` (Not now after Start work: takes back an `auto` write exactly, putting back the `cardWrite` it kept in `prev`); user only. A successful `propose_ticket` in a run of a Backlog or Planning ticket writes the same way by itself (as does `auto`), unless the ticket already ran as a plain ticket, the proposal moves it in its family, or the description changed since the last card write (then `cardWrite.skipped = {uuid, why: "edited"}`); a title renamed by hand since the last card stays (`cardWrite.keptTitle`, kept for later cards); a card that finds the ticket already saying it sets `cardWrite.same = uuid` (starting a `cardWrite` when there is none) | 200 `TicketView`; a write sets title, body, the star and `cardWrite = {uuid, at, text, title, important, before: {title, body, important}, original, keptTitle?}`, where `original` is the text from before the first card, kept across cards, Undo and Restore (nothing to change: 200, unchanged); an Undo puts `before` back exactly (a title or star changed after the card stays) and sets `cardWrite = {at, text, title, important, undone, original}`; a Restore puts `original` back the same way and adds `restored: true` | 403, 400 bad id or action, 404 unknown ticket, 409 undo or restore: not Backlog or Planning, another card or an Undo changed it since (restore: not the newest written card, or no original kept), or the description changed after this card wrote it |
 | GET | `/family` | | 200 rows `{id, title, status, depth, how, parent, subFeature?/task?/showOnBoard?, sessionId, resumeCommand, prUrl, updatedAt, result}` | |
 | GET | `/family-view` | | 200 rows `{id, depth, parent, subFeature?, tasks?, model, effort, costUsd, needsYou, summary, finishedAt, report}` | |
 | GET | `/status` | | 200 `{topId, title, feature, saved, facts, sections, path}` | |

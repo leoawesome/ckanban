@@ -139,9 +139,13 @@ pub trait BoardHooks: Send + Sync {
     fn huddle_open(&self, _slug: &str, _id: &str) -> bool {
         false
     }
-    /// A live huddle the user started works on the ticket (R11a).
-    fn huddle_live(&self, _slug: &str, _id: &str) -> bool {
-        false
+    /// The live huddles the user started on the ticket, and how far each is, for a start of its work (R11a).
+    fn live_huddles(&self, _slug: &str, _id: &str) -> Vec<crate::huddles::start::LiveHuddle> {
+        Vec::new()
+    }
+    /// Closes one huddle the normal way (its runs stop, the summary is kept). `why`: None when the user closes it.
+    fn close_huddle(&self, _slug: &str, _hid: &str, _why: Option<&str>) -> Result<(), String> {
+        Err(format!("closing a huddle is {NOT_YET}"))
     }
     /// Where a new ticket goes in its family (`placeInFeature`, R2b): may retitle a round or move it under the
     /// feature's top; Err refuses the link. The stand-in refuses every link.

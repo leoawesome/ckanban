@@ -17,7 +17,7 @@ import { ticketTopicText } from "../team/squadText";
 import { autoGrow } from "../../lib/autoGrow";
 import { reducedMotion } from "../../lib/motion";
 import {
-  applyTemplate, brakeHeadline, BRIEF_MAX, handInLine, rosterNoise, budgetRaise, BUDGET_STEPS, clampSideWidth, clause, DEFAULT_BUDGET, handInGroups, handInStatus, participantRole, POST_MAX, SIDE_DEFAULT, stoppedWhenDone,
+  applyTemplate, brakeHeadline, BRIEF_MAX, handInLine, rosterNoise, budgetRaise, BUDGET_STEPS, clampSideWidth, clause, closeCountdown, DEFAULT_BUDGET, handInGroups, handInStatus, participantRole, POST_MAX, SIDE_DEFAULT, stoppedWhenDone,
 } from "./huddleText";
 import { ChevronDownIcon, ChevronRightIcon, CloseIcon, MoreIcon, HuddleIcon, CapIcon, WarnIcon, StopIcon } from "../../components/icons";
 import { KeyHint } from "../../components/KeyHint";
@@ -314,6 +314,14 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
   const handles = h.participants.map((p) => p.handle).concat("all");
   const resume = (add?: number) => run(api.huddleAction(slug, h.id, "resume", add));
   const openFindings = h.findings.filter((f) => f.status === "open").length;
+  // Close needs no confirm; only learnings still to review get the box (it offers "Review them first").
+  const [closing, setClosing] = useState(false);
+  const askClose = () => {
+    if (pending.length) return setConfirm("close");
+    setClosing(true);
+    api.huddleAction(slug, h.id, "close").catch((e) => onError((e as Error).message)).finally(() => setClosing(false));
+  };
+  const countdown = closed ? null : closeCountdown(h, now);
   const spenders = members(h).filter((p) => (p.costUsd ?? 0) > 0).sort((a, b) => (b.costUsd ?? 0) - (a.costUsd ?? 0));
 
   // ↓ next for you: the next highlighted message below the top of the feed, else the first one.
@@ -383,7 +391,7 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
         }
       }
     } else actions.push({ label: "■ Stop agents", danger: true, title: STOP_AGENTS_TIP, onSelect: () => setConfirm("stop") });
-    actions.push({ label: "Close huddle", onSelect: () => setConfirm("close") });
+    actions.push({ label: "Close huddle", onSelect: askClose });
   }
   const current = state.list[0];
   const roundItems: MenuItem[] = [
@@ -457,7 +465,7 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
             ) : (
               <button className="btn small ghost danger" onClick={() => setConfirm("stop")} title={STOP_AGENTS_TIP}>■ Stop agents</button>
             )}
-            <button className={`btn small${h.closeRequest || quiet ? " primary" : ""}`} onClick={() => setConfirm("close")}
+            <button className={`btn small${h.closeRequest || quiet ? " primary" : ""}`} onClick={askClose}
               title={h.closeRequest ? `@${h.closeRequest.by} asks to close: ${h.closeRequest.reason}` : undefined}>Close huddle</button>
           </>
         )}
@@ -475,19 +483,23 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
           title={idle ? `Every helper has been idle for ${idleFor(h.idleSince!, now)}, so it no longer counts as live. Check the result, then close it, or keep it open.`
             : "Nobody working, no open tags, no open findings. Check the result, then close."}>
           <span className="hd-banner-text">{idle ? <><b>Finished?</b> Idle for {idleFor(h.idleSince!, now)}</> : <><b>All quiet</b> · nothing open</>}</span>
-          <button className="btn small primary" onClick={() => setConfirm("close")}>Close</button>
+          <button className="btn small primary" onClick={askClose}>Close</button>
           {idle && <button className="btn small" onClick={() => keepHuddleOpen(h)} title="Count it as live again until it goes quiet next time">Keep open</button>}
         </div>
       )}
       {/* The brake dock already shows the close request when the budget stopped a finished huddle. */}
       {h.closeRequest && !closed && !doneStop && (
         // One line (tap to read it all) and Close; on a phone the summary is in the ⋯ sheet.
+        // A user huddle closes by itself after the grace: the line counts down, Keep open stops it.
         <div className={`huddle-close-ask compact${askOpen ? " open" : ""}`}>
           <button className="hd-ask-text" aria-expanded={askOpen} onClick={() => setAskOpen((o) => !o)}>
-            <b>@{h.closeRequest.by}</b> asks to close: {clause(h.closeRequest.reason)}
+            {countdown ? <><b>{countdown}</b> · @{h.closeRequest.by}: {clause(h.closeRequest.reason)}</>
+              : <><b>@{h.closeRequest.by}</b> asks to close: {clause(h.closeRequest.reason)}</>}
           </button>
           {!phone && h.summary && <button className="btn small" onClick={() => onOpenOutput(h.summary!)}>Summary</button>}
-          <button className="btn small primary" onClick={() => setConfirm("close")}>Close</button>
+          {countdown && <button className="btn small" onClick={() => run(api.huddleAction(slug, h.id, "keep-open"))}
+            title="Don't close it by itself; it stays open until you close it">Keep open</button>}
+          <button className="btn small primary" onClick={askClose} disabled={closing}>{closing ? "Closing…" : "Close"}</button>
         </div>
       )}
       {adding && !closed && <AddAgent key={seed?.n} slug={slug} huddle={h} preset={addSeed ?? undefined} onDone={() => setAdding(false)} onError={onError} />}
@@ -497,7 +509,7 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
           {brake && !closed ? (
             // A brake stopped it: the dock takes the message box's place (its unfolded part can still open the box).
             <BrakeDock slug={slug} ticket={ticket} huddle={h} reason={brake} spent={spent} max={max} done={doneStop} spenders={spenders} prefill={prefill}
-              onResume={resume} onClose={() => setConfirm("close")} onOpenOutput={onOpenOutput}>
+              onResume={resume} onClose={askClose} onOpenOutput={onOpenOutput}>
               <Composer slug={slug} ticket={ticket} huddle={h} onError={onError} prefill={prefill} onPrefilled={() => setPrefill(null)} onOpenOutput={onOpenOutput} />
             </BrakeDock>
           ) : (

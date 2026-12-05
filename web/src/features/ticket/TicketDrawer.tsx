@@ -3,7 +3,7 @@ import { hashIsTicket, readTabLink } from "./tabLink";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { setCoveredFrom } from "../board/cardMotion";
 import { parkNeedsConfirm, parkText, parkTitle, runningTools, stopTitle } from "../family/familyActions";
-import { api, COLUMNS, safeHref, startWorkTarget, type ClaudeSession, type Job, type Profile, type Status, type Ticket } from "../../lib/api";
+import { api, COLUMNS, NotStarted, safeHref, startWorkTarget, type ClaudeSession, type Job, type Profile, type Status, type Ticket } from "../../lib/api";
 import { boardColumnOf, menuPick, STATUS_MENU } from "../board/columns";
 import { StatusPill } from "../../components/StatusPill";
 import { PANEL_LEAVE_MS, reducedMotion } from "../../lib/motion";
@@ -20,6 +20,7 @@ import { BugReportDialog } from "../settings/BugReportDialog";
 import { Changes } from "../files/Changes";
 import { HelpMenu } from "../../app/HelpMenu";
 import { Chat } from "../chat/Chat";
+import type { CardActions } from "../chat/useChatForms";
 import { useStop } from "../chat/useStop";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { DeleteTicketDialog } from "./DeleteTicketDialog";
@@ -42,7 +43,7 @@ import { Outputs } from "../files/Outputs";
 import { PrBox } from "./PrBox";
 import { PrList } from "./PrList";
 import { Select } from "../../components/Select";
-import { attTone, phoneStatus, turnReason } from "./phoneStatus";
+import { phoneStatus, turnReason, turnStep } from "./phoneStatus";
 import { ClaudeFace } from "../chat/ConvTurn";
 import { useClaudeName } from "../avatar/AvatarFace";
 import { SessionPicker, sessionLabel } from "../../components/SessionPicker";
@@ -168,6 +169,15 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const plan = useMemo(() => planDone(ownTasks), [ownTasks]);
   const tally = useMemo(() => (runsTasks(ticket) ? plan : taskTally(featRows)), [ticket, plan, featRows]);
   const huddle = huddleState.latest;
+  // The shown huddle just closed (by you, by itself or by a start): back to the Chat, where its line and summary are.
+  const shownStatus = huddleState.huddle ? `${huddleState.huddle.id}:${huddleState.huddle.status}` : null;
+  const prevShown = useRef(shownStatus);
+  useEffect(() => {
+    const was = prevShown.current;
+    prevShown.current = shownStatus;
+    if (!was || !shownStatus || was.endsWith(":closed") || !shownStatus.endsWith(":closed")) return;
+    if (was.split(":")[0] === shownStatus.split(":")[0] && tabPick === "huddle") setTab("chat");
+  }, [shownStatus]);
   const {
     backToChat, diffState, formRequest, hasUsage, help, onTabKey, openOutput, openTab, outputCount, outputFocus, outputFrom, setLinkFile, setOutputCount,
     setOutputFocus, tab, tabs, ticketUsage, usage, whereShown,
@@ -221,7 +231,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   /** The ⋯ menu's Context item: a stamp the chat's Context chip opens on. */
   const [contextRequest, setContextRequest] = useState(0);
   const [reportingBug, setReportingBug] = useState(false);
-  const [confirmStart, setConfirmStart] = useState(false);
   const [confirmBranch, setConfirmBranch] = useState(false);
   // "Move to board…": the dialog, and the board picked in it.
   const [moveBoard, setMoveBoard] = useState<string | null>(null);
@@ -263,7 +272,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const revertTitle = useRef(false);
   // Leaving for the neighbouring ticket: keep a title edit, and don't drop an unsaved description edit.
   const step = (id: string | null | undefined, fresh = false) => {
-    if (!id || !nav || editing || confirmDelete || confirmStart || confirmBranch || moveBoard !== null || confirmStop || confirmPark || picking || reportingBug) return;
+    if (!id || !nav || editing || confirmDelete || confirmBranch || moveBoard !== null || confirmStop || confirmPark || picking || reportingBug) return;
     if (title !== ticket.title) saveTitle();
     nav.go(id, fresh);
   };
@@ -315,7 +324,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     try {
       await fn();
     } catch (e: any) {
-      onError(e.message);
+      // Not now in the daemon's start box: a quiet cancel, nothing changed.
+      if (!(e instanceof NotStarted)) onError(e.message);
     }
   };
   const saveTitle = async () => {
@@ -368,17 +378,26 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   // A task in Backlog: "start" waits for the user (Start this task), "waits" is started by its main ticket's plan.
   const taskWait = taskStart(ticket);
   const startTarget = startWorkTarget(ticket);
-  const startWork = () => (startTarget === "planning" ? setStatus("planning") : setConfirmStart(true));
+  // Start work starts at once from Backlog and Planning, like the card's (Stop undoes it); a huddle on the ticket still
+  // brings up the start box (the server's 409). When the newest proposal card only moves the ticket, Start work here starts through it (cardStartRef), so the card's
+  // oneSession and fresh-chat choice are kept, as with the card's own Start work.
+  const startWork = () => (startTarget === "planning" ? setStatus("planning")
+    : cardStartRef.current ? void cardStartRef.current() : setStatus("ready"));
   // The chat's newest unapplied proposal (Chat reports it), so ⌘⇧Enter can apply it and start work in one go.
   const applyProposalRef = useRef<((start: boolean) => Promise<void>) | null>(null);
+  const cardStartRef = useRef<(() => Promise<void>) | null>(null);
   const [proposalPending, setProposalPending] = useState(false);
-  const onPendingProposal = useCallback((apply: ((start: boolean) => Promise<void>) | null) => {
-    applyProposalRef.current = apply;
-    setProposalPending(!!apply);
+  // The newest proposal card shows its own Start work: the phone turn bar doesn't repeat it.
+  const [cardOffersStart, setCardOffersStart] = useState(false);
+  const onPendingProposal = useCallback((card: CardActions | null) => {
+    applyProposalRef.current = card?.apply ?? null;
+    cardStartRef.current = card?.start ?? null;
+    setProposalPending(!!card?.apply);
+    setCardOffersStart(!!card?.offersStart);
   }, []);
   const { goTo } = useGoTo({ goal, openTab, panelRef, slug, tabs, ticket, whereShown });
   const goalOnScreen = useGoalOnScreen(panelRef, goal?.targets ?? null);
-  // Every task of a main ticket's plan is done: Move to Done replaces Start work.
+  // Every task of a main ticket's plan is done: no Start work; the board moves it to Review, where Mark done shows.
   const finished = runsTasks(ticket) && plan.finished;
   // "/" (and ⌘K "Write a message"): the Chat tab, with the cursor in its message box.
   const focusComposer = () => {
@@ -544,10 +563,10 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
           )}
           {working && !familyBusy && <button className="btn danger outline" disabled={stopping} onClick={stop} title={`Stop ${claude} (${MOD}.)`}>{stopping ? "Stopping…" : `Stop ${claude}`}<KeyHint keys="⌘." /></button>}
           {familyBusy && <button className="btn danger outline" disabled={stopping} onClick={() => setConfirmStop(true)} title={`Stop this ticket and its running tasks (${MOD}.)`}>{stopping ? "Stopping…" : "Stop"}<KeyHint keys="⌘." /></button>}
-          {finished && <PlanFinished ticket={ticket} total={plan.total} onMoveToDone={() => setStatus("done")} onAddMore={addMoreTickets} />}
+          {finished && <PlanFinished ticket={ticket} total={plan.total} onAddMore={addMoreTickets} />}
           {!working && !finished && taskWait !== "waits" && (ticket.status === "backlog" || ticket.status === "planning") && (
             <button className={`btn ${goal ? "" : "primary"}`}
-              onClick={startWork} title={`${isTask ? "Claude works on it now, like its main ticket's other tasks" : startTarget === "planning" ? "Claude interviews you first" : "Claude works on its own"} (${proposalPending ? `${MOD}⇧Enter applies the proposal and starts` : `${MOD}⇧Enter`})`}>
+              onClick={startWork} title={`${isTask ? "Claude works on it now, like its main ticket's other tasks" : startTarget === "planning" ? "Claude interviews you first" : "Claude works on its own"} (${proposalPending ? `${MOD}⇧Enter starts with the proposed ticket` : `${MOD}⇧Enter`})`}>
               {isTask ? "Start this task" : "Start work"}{!proposalPending && <KeyHint keys="⌘⇧↵" />}
             </button>
           )}
@@ -556,8 +575,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
               Refine with Claude<KeyHint keys={startTarget === "planning" && !proposalPending ? "⌘⇧↵ · R" : "R"} />
             </button>
           )}
-          {ticket.status === "review" && !finished && (
-            <button className={`btn ${ticket.prUrl || goal || familyBusy ? "" : "primary"}`} onClick={() => setStatus("done")} title={`Mark done (${MOD}⇧Enter)`}>Mark done{!working && <KeyHint keys={proposalPending ? "⌘⇧↵ after Apply" : "⌘⇧↵"} />}</button>
+          {ticket.status === "review" && (
+            <button className={`btn ${ticket.prUrl || goal || familyBusy ? "" : "primary"}`} onClick={() => setStatus("done")} title={`Mark done (${MOD}⇧Enter)`}>Mark done{!working && <KeyHint keys={proposalPending ? "⌘⇧↵ after Update ticket" : "⌘⇧↵"} />}</button>
           )}
           {ticket.source?.url && (
             <a className="btn icon-label" href={safeHref(ticket.source.url)} target="_blank" rel="noreferrer" title={ticket.source.label}>
@@ -707,17 +726,18 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
       <span className="pw-status">{statusMark}<span className="pw-word">{shortStatus}</span>{reason && <span className="pw-reason">· {reason}</span>}</span>
     </div></div>
   );
-  // Phones, Chat tab: while the ticket waits on the user (and Claude isn't working), one slim line above the message
-  // box says what for, with its one button (the same handlers as the Ticket tab's).
-  const turnAction = !att || working ? null : goal ? { label: goal.button, run: goTo }
-    : ticket.status === "review" && !finished ? { label: "Mark done", run: () => setStatus("done") } : null;
+  // Phones, Chat tab: one slim line above the message box with the ticket's next step and its one button (the same
+  // handlers as the Ticket tab's): what "Your turn" waits on, else Start work / Mark done (turnStep).
+  const turn = turnStep({ status: ticket.status, working, att, goalLabel: goal?.button ?? null, reason, finished, isTask,
+    taskWaits: taskWait === "waits", proposalPending, cardOffersStart });
+  const stepRun = turn?.kind === "goal" ? goTo : turn?.kind === "start" ? startWork : () => setStatus("done");
   // For questions, the chat hands in its own "show the open form" (the chip's), so the bar replaces the chip.
-  const turnBar = phone && turnAction ? {
-    forForm: att!.kind === "questions",
+  const turnBar = phone && turn ? {
+    forForm: turn.kind === "goal" && att!.kind === "questions",
     render: (openForm: (() => void) | null) => (
-      <div className={`turn-bar tone-${attTone(att!.kind)}`} role="status">
-        <span className="turn-bar-text"><b>Your turn:</b> {reason}</span>
-        <button type="button" className="btn small turn-bar-btn" onClick={openForm ?? turnAction.run}>{turnAction.label}</button>
+      <div className={`turn-bar tone-${turn.tone}`} role="status">
+        <span className="turn-bar-text"><b>{att ? "Your turn:" : "Next:"}</b> {turn.text}</span>
+        <button type="button" className="btn small turn-bar-btn" onClick={openForm ?? stepRun}>{turn.label}</button>
       </div>
     ),
   } : null;
@@ -893,7 +913,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
             ) : tab === "family" ? (
               <div className="panel-scroll panel-tasks">
                 <FamilyTab slug={slug} profile={profile} ticket={ticket} tickets={tickets} planTasks={ownTasks} onOpenTicket={onOpenTicket} onError={onError}
-                  onMoveToDone={() => setStatus("done")} onAddMore={addMoreTickets} />
+                  onMarkDone={() => setStatus("done")} onAddMore={addMoreTickets} />
               </div>
             ) : tab === "huddle" ? (
               <HuddlePanel slug={slug} ticket={ticket} tickets={tickets} state={huddleState} onError={onError} seed={huddleSeed ?? null} onSelect={setHuddlePick}
@@ -929,15 +949,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
             onPick={(s) => act(async () => { await api.linkSession(slug, ticket.id, s.id); setPicking(false); })} />
         )}
         {ticket.error?.startsWith("corrupt") && <div className="banner error inline"><pre>{ticket.error}</pre></div>}
-        {confirmStart && (
-          <ConfirmDialog title={isTask ? "Start this task?" : "Start work?"} confirmLabel={isTask ? "Start task" : "Start work"} busyLabel="Starting…" tone="primary"
-            onCancel={() => setConfirmStart(false)}
-            onConfirm={async () => { await api.updateTicket(slug, ticket.id, { status: "ready" }); setConfirmStart(false); }}>
-            {isTask
-              ? <p>Claude works on it now on its own and reports to its main ticket, like its other tasks.</p>
-              : <p>Claude will work on this on its own. When working: <b>{ticket.mode === "interview" ? "Interview me first" : "Just do it"}</b>.</p>}
-          </ConfirmDialog>
-        )}
         {confirmStop && (
           <ConfirmDialog title={stopTitle(ticket, claude)} confirmLabel={familyBusy ? "Stop all" : `Stop ${claude}`} busyLabel="Stopping…"
             onCancel={() => setConfirmStop(false)}

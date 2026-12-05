@@ -12,7 +12,8 @@ import { useClaudeName } from "../avatar/AvatarFace";
 import { plainMarkdown } from "./miniMarkdown";
 import { usePhone } from "../../hooks/usePhone";
 import { reducedMotion } from "../../lib/motion";
-import { AUTO_NEXT_MS, autoNext, backStep, nextLabel, nextStep, progressText, segments, stepped } from "./formSteps";
+import { AUTO_NEXT_MS, autoNext, backStep, nextLabel, nextStep, progressText, segments, sendsOnPick, stepped } from "./formSteps";
+import { openInTab, withFit } from "../files/Outputs";
 
 /** Descriptions longer than this (characters) may be cut to 3 lines, so they get a "More" toggle. */
 const LONG_DESC = 140;
@@ -53,12 +54,12 @@ function AnswerBox({ value, onChange, onEnter, autoFocus, disabled, placeholder,
  * Claude's interview questions, one at a time (like Claude Code's question picker).
  * Keys: 1-9 pick an option, Enter goes next, Backspace/← goes back when not typing.
  */
-export function QuestionsForm({ questions, answered, answer, replaced, closed, replied, disabled: off, onSubmit, onClose, storageKey, onPreview }: {
+export function QuestionsForm({ questions, answered, answer, replaced, closed, replied, disabled: off, onSubmit, onClose, storageKey, onPreview, loadMockup }: {
   questions: Question[];
   answered: boolean;
   /** The message that answered it (its "My answers:" list pairs each question with its answer), when known. */
   answer?: string;
-  /** Closed without answering (Close question, or answered in its task's chat). */
+  /** Closed without answering (Skip, or answered in its task's chat). */
   closed?: boolean;
   /** The user typed a chat message instead of answering: shown as "Replied in chat instead", with the questions. */
   replied?: boolean;
@@ -67,10 +68,12 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
   disabled: boolean;
   /** Sends the answers; while its promise is pending the form can't send again (a double tap sends once). */
   onSubmit: (text: string) => void | Promise<unknown>;
-  /** Close question: closes the form without sending anything; omit to not offer it. */
+  /** Skip: closes the form without answering (Claude's next turn is told it was skipped); omit to not offer it. */
   onClose?: () => void | Promise<unknown>;
-  /** Open an option's mockup (file name in outputs/mockups) of question `step`; options with one get a Preview link. */
+  /** Open an option's mockup (file name in outputs/mockups) of question `step` elsewhere; used when loadMockup is omitted. */
   onPreview?: (mockup: string, step: number) => void;
+  /** An option's mockup HTML: its Preview opens it inside the form, with Open full size (a new tab). */
+  loadMockup?: (mockup: string) => Promise<string>;
   /** Where to keep unsent progress so it survives leaving the ticket; omit to not save. */
   storageKey?: string;
 }) {
@@ -127,9 +130,26 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
     return next;
   });
 
+  // The mockup shown inside the form ("step:label"), and the HTML loaded per mockup file (or why it couldn't load).
+  const [mockOpen, setMockOpen] = useState<string | null>(null);
+  const [mockHtml, setMockHtml] = useState<Record<string, { html?: string; error?: string }>>({});
+  const toggleMock = (k: string, mockup: string) => {
+    setMockOpen((cur) => (cur === k ? null : k));
+    if (mockHtml[mockup] || !loadMockup) return;
+    setMockHtml((m) => ({ ...m, [mockup]: {} }));
+    loadMockup(mockup).then((html) => setMockHtml((m) => ({ ...m, [mockup]: { html } })))
+      .catch((e: Error) => setMockHtml((m) => ({ ...m, [mockup]: { error: e.message } })));
+  };
+
   const update = (i: number, fn: (a: Answer) => Answer) => setAnswers((arr) => arr.map((x, j) => (j === i ? fn(x) : x)));
 
   const pick = (label: string) => {
+    // One question, one answer, nothing typed: the pick is the whole answer, so it sends at once.
+    if (sendsOnPick(total, q.multiSelect, a.other)) {
+      const picked = pickAnswer(a, label, false);
+      update(step, () => picked);
+      return send(answers.map((x, j) => (j === step ? picked : x)));
+    }
     update(step, (x) => pickAnswer(x, label, q.multiSelect));
     if (!steps) return;
     const to = autoNext(step, total, q.multiSelect, pickAnswer(a, label, q.multiSelect), label);
@@ -159,12 +179,12 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
       setSending(false);
     });
   };
-  const send = () => {
+  const send = (with_: Answer[] = answers) => {
     if (sendingRef.current || disabled) return;
     sendingRef.current = true;
     setSending(true);
     if (storageKey) forget(browserStore(), storageKey);
-    void Promise.resolve().then(() => onSubmit(answersMessage(questions, answers, note))).catch(() => {}).finally(() => {
+    void Promise.resolve().then(() => onSubmit(answersMessage(questions, with_, note))).catch(() => {}).finally(() => {
       sendingRef.current = false;
       setSending(false);
     });
@@ -183,7 +203,7 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
   if (closed) {
     return (
       <div className="qcard answered replaced closed">
-        <div className="qcard-head"><span className="qcard-title">Closed without answering</span></div>
+        <div className="qcard-head"><span className="qcard-title">Skipped</span></div>
       </div>
     );
   }
@@ -202,7 +222,7 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
       }
     } else if (e.key === "Enter") {
       e.preventDefault();
-      summary ? send() : next();
+      if (summary) send(); else next();
     } else if ((e.key === "ArrowLeft" || e.key === "Backspace") && step > 0) {
       e.preventDefault();
       setStep(step - 1);
@@ -266,6 +286,33 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
               );
               // A sibling, not inside the option: previewing must not pick it. Progress is saved, so leaving for the Outputs tab keeps it.
               if (more && !(o.mockup && onPreview)) return <div key={o.label} className="qopt-more">{option}{more}</div>;
+              if (o.mockup && loadMockup) {
+                const k = `${step}:${o.label}`;
+                const shown = mockOpen === k;
+                const m = mockHtml[o.mockup];
+                return (
+                  <div key={o.label} className="qopt-row">
+                    {option}
+                    <button type="button" className={`qpreview${shown ? " on" : ""}`} aria-expanded={shown}
+                      aria-label={`${shown ? "Hide" : "Show"} the mockup for ${plainMarkdown(o.label)}`} onClick={() => toggleMock(k, o.mockup!)}>
+                      {shown ? "Hide" : "Preview"}
+                    </button>
+                    {more}
+                    {shown && (
+                      <div className="qmock">
+                        <div className="qmock-head">
+                          <span className="muted small">Mockup</span>
+                          <button type="button" className="link-btn small" disabled={m?.html === undefined}
+                            onClick={() => m?.html !== undefined && openInTab(o.mockup!, m.html)}>Open full size</button>
+                        </div>
+                        {m?.html !== undefined
+                          ? <iframe className="qmock-frame" sandbox="allow-scripts" srcDoc={withFit(m.html)} title={`Mockup: ${plainMarkdown(o.label)}`} />
+                          : <div className="qmock-note muted small">{m?.error ? `Couldn't load the mockup: ${m.error}` : "Loading the mockup…"}</div>}
+                      </div>
+                    )}
+                  </div>
+                );
+              }
               return o.mockup && onPreview ? (
                 <div key={o.label} className="qopt-row">
                   {option}
@@ -315,11 +362,11 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
         <button className="btn ghost small qback" disabled={step === 0} onClick={() => setStep(backStep(step))}>Back</button>
         {onClose && (
           <button className="btn ghost small qclose" disabled={disabled} onClick={close}
-            title="Close this question without answering: nothing is sent to Claude, and it stops waiting on you">Close question</button>
+            title={`Skip without answering: ${claude} stops waiting on you, and is told you skipped it the next time it works`}>Skip</button>
         )}
-        <span className="muted small qhint">{summary ? "Enter to send" : "1-9 to pick · Enter for next"}</span>
+        <span className="muted small qhint">{summary ? "Enter to send" : sendsOnPick(total, q.multiSelect, a.other) ? "1-9 to pick and send" : "1-9 to pick · Enter for next"}</span>
         {summary || total === 1 ? (
-          <button className="btn primary small qmain" disabled={disabled} onClick={send}>Send answers</button>
+          <button className="btn primary small qmain" disabled={disabled} onClick={() => send()}>{sending ? "Sending…" : total === 1 ? "Send answer" : "Send answers"}</button>
         ) : steps ? (
           <button className="btn primary small qmain" disabled={disabled} onClick={() => setStep(nextStep(step, total))}>{nextLabel(a)}</button>
         ) : (

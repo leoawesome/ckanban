@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { taskStart, TASK_START_HINT } from "../ticket/taskStart";
 import {
-  api, onReconnect, subscribe, type Huddle, type OutputFile, type QueuedMessage, type SessionEntry, type Ticket,
+  api, NotStarted, onReconnect, subscribe, type Huddle, type OutputFile, type QueuedMessage, type SessionEntry, type Ticket,
 } from "../../lib/api";
 import { HuddleCard } from "../huddle/HuddleCard";
 import { HuddleDigest } from "../huddle/HuddleDigest";
@@ -69,7 +69,7 @@ import { keepSame, MemoBlock } from "./chatMemo";
 import { recentOutputs } from "../files/outputsOnce";
 import { useStop } from "./useStop";
 import { WaitingCard, UserText, WakeNote, type Block, speaker, OLD_LINE_MIN_TOKENS, before, CARDS, group, HANDOFF_RETRY_MS, SENDING_RECHECK_MS, UNREADABLE, RESEND, RETRY, REFINE, ChatFiles, delivered, OPEN_REUSE_MS, SIDE_WAIT_MS, StepsWorking } from "./ChatParts";
-import { useChatForms } from "./useChatForms";
+import { useChatForms, type CardActions } from "./useChatForms";
 import { useChatSend } from "./useChatSend";
 import { QuickReplies } from "./QuickReplies";
 import { quickReplies } from "./quickReplyRules";
@@ -99,7 +99,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   onError: (m: string) => void;
   /** The newest proposal card not applied yet, as its Apply action (null when none): ⌘⇧Enter in the panel applies it. */
   /** The newest unapplied proposal's apply; start: also move the ticket to Ready. */
-  onPendingProposal?: (apply: ((start: boolean) => Promise<void>) | null) => void;
+  onPendingProposal?: (card: CardActions | null) => void;
   /** The ticket's huddle, to tell whether a proposed one was started. */
   huddle?: Huddle | null;
   onOpenHuddle?: () => void;
@@ -466,9 +466,9 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   };
 
   const {
-    answerOf, answeredAfter, applyProposal, canStart, fresh, freshFor, setFresh, closeForm, counts, dismissTeammate,
-    familyNote, followUpOf, formState, formWaiting, forms, isApplied, openKey, pendingProposal, presets, replacedBy,
-    saveTeammate, setPresetsVersion, startedProposals,
+    answerOf, answeredAfter, applyProposal, canStart, closeForm, counts, dismissTeammate,
+    familyNote, followUpOf, formState, formWaiting, forms, newestProposal, openKey, pendingProposal, presets, replacedBy,
+    restoreOf, saveTeammate, setPresetsVersion, stateOf, undoProposal, canUndo,
   } = useChatForms({
     entries, onError, onOpenTicket, onPendingProposal, pending, running, slug, ticket, tickets,
   });
@@ -490,6 +490,9 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     return () => io.disconnect();
   }, [openAt, openCount, page === null, entries.length]);
   const barForForm = !!turnBar?.forForm && !!openCount;
+  // An option's mockup for the form's inline preview: in outputs/mockups/, or the outputs root as Claude sometimes saves it.
+  const loadMockup = useCallback((m: string) => api.outputText(slug, ticket.id, mockupPath(m))
+    .catch(() => api.outputText(slug, ticket.id, m)), [slug, ticket.id]);
   const chip = waitingChip(openCount, formOnScreen, barForForm);
 
 
@@ -628,13 +631,14 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
                   replaced={replacedBy(b.index)} closed={formState(b.index).state === "closed"} replied={formState(b.index).state === "replied"} onClose={() => closeForm(e.uuid)}
                   disabled={running} onSubmit={send}
                   onPreview={onOpenOutput && ((m, step) => onOpenOutput(mockupPath(m), { key: formKey(slug, ticket.id, openKey(b.index) ?? e.uuid), questions: e.questions!, step }))}
+                  loadMockup={loadMockup}
                   storageKey={formKey(slug, ticket.id, openKey(b.index) ?? e.uuid)} />
               )}
               {e.proposal && (
-                <ProposalCard proposal={e.proposal} applied={isApplied(e.proposal)} started={startedProposals.has(e.uuid)}
-                  onApply={() => applyProposal(e.proposal!)}
-                  onApplyStart={canStart ? () => applyProposal(e.proposal!, { uuid: e.uuid }) : undefined}
-                  freshChat={canStart ? { ...fresh, on: freshFor(e.uuid), onChange: (on) => setFresh(e.uuid, on) } : undefined}
+                <ProposalCard proposal={e.proposal} state={stateOf(e.uuid, e.proposal)}
+                  onUpdate={() => applyProposal(e.proposal!, { uuid: e.uuid })}
+                  onStart={canStart && e.uuid === newestProposal ? () => applyProposal(e.proposal!, { uuid: e.uuid, start: true }) : undefined}
+                  onUndo={canUndo ? () => undoProposal(e.uuid) : undefined} onRestore={restoreOf(e.uuid)}
                   keyHint={e === pendingProposal} followUp={followUpOf(e.proposal)} family={familyNote(e.proposal)} />
               )}
               {e.branch && (
@@ -729,8 +733,9 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const notesAt = placeByTime(feature.status?.saved?.notes ?? [], blockAts, page, ready);
   const resultsAt = placeByTime(ticket.results ?? [], blockAts, page, ready);
   // A step's messages in a row form one labelled block.
-  type Side = { kind: "note"; at: string; ticketId: string; text: string } | { kind: "step"; at: string; step: StepInfo; msgs: StepMsg[] };
-  const sideItems: ({ kind: "note"; at: string; ticketId: string; text: string } | { kind: "msg"; at: string; m: StepMsg })[] = [
+  type Note = { kind: "note"; at: string; ticketId: string; text: string; file?: string };
+  type Side = Note | { kind: "step"; at: string; step: StepInfo; msgs: StepMsg[] };
+  const sideItems: (Note | { kind: "msg"; at: string; m: StepMsg })[] = [
     ...(ticket.boardNotes ?? []).map((n) => ({ kind: "note" as const, ...n })),
     ...stepTalk.messages.map((m) => ({ kind: "msg" as const, at: m.at, m })),
   ].sort((a, b) => a.at.localeCompare(b.at));
@@ -759,7 +764,11 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // The task's chat itself opens in the side sheet.
   const sideView = (i: number) => sideAt.get(i)?.map((x) => {
     if (x.kind === "note") {
-      return <div key={`note-${x.ticketId}-${x.at}`} className="chat-note board-note"><QuestionText as="span" text={shortNote(x.text, tickets.find((t) => t.id === x.ticketId)?.title)} /><span title={fullTime(x.at)}> · {timeAgo(x.at)}</span></div>;
+      // A closed huddle's line opens its summary in Outputs.
+      const file = x.file;
+      return <div key={`note-${x.ticketId}-${x.at}`} className="chat-note board-note"><QuestionText as="span" text={shortNote(x.text, tickets.find((t) => t.id === x.ticketId)?.title)} />
+        {file && onOpenOutput && <> <button className="link-btn" onClick={() => onOpenOutput(file)} title={`Open ${file} in Outputs`}>Read the summary</button></>}
+        <span title={fullTime(x.at)}> · {timeAgo(x.at)}</span></div>;
     }
     const newest = x.msgs.some((m) => newestOf.get(x.step.id) === m.uuid);
     const open = (el: HTMLElement) => openSheet(x.step.id, el);
@@ -928,7 +937,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
               <>
                 <p><b>Waiting to start.</b> {TASK_START_HINT[taskStart(ticket) ?? "waits"]}</p>
                 {ticket.waitsForStart && (
-                  <button className="btn" onClick={() => api.updateTicket(slug, ticket.id, { status: "ready" }).catch((e) => onError(e.message))}>
+                  <button className="btn" onClick={() => api.updateTicket(slug, ticket.id, { status: "ready" }).catch((e) => { if (!(e instanceof NotStarted)) onError(e.message); })}>
                     Start this task
                   </button>
                 )}

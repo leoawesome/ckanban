@@ -1,9 +1,9 @@
 //! The Telegram front desk (`src/helper/frontdesk.ts`): Telegram text that isn't a reply to an alert goes to a quick
 //! chat on the board where the user paired, one chat a day ("Telegram · Nov 9"); its answer comes back as plain text.
 //! Its runs carry `CKANBAN_FRONTDESK=<board>/<chat id>/<secret>`; a request with that header goes through `gate`
-//! before any route: starting, stopping, moving, deleting, steering, plans, schedules and jobs are held as a pending
-//! action and shown in Telegram with Confirm / Cancel; a tap runs the held request once, as the user, after checking
-//! the state again. The secret is new each start and never written to disk. It also edits sent alerts when their waits
+//! before any route: starting, stopping, moving (but Review to Done, which runs at once), deleting, steering, plans,
+//! schedules and jobs are held as a pending action and shown in Telegram with Confirm / Cancel; a tap runs the held
+//! request once, as the user, after checking the state again. The secret is new each start and never written to disk. It also edits sent alerts when their waits
 //! close, marks waits it named as seen in its chat, keeps the daily spending cap and sends files.
 
 use std::collections::BTreeMap;
@@ -456,7 +456,7 @@ impl Telegram {
             "You are the user's Telegram front desk for ckanban. Every message here comes from the user's phone through Telegram, and your answer goes back there as plain text (no markdown, no tables), so keep it short.".to_string(),
             format!("This chat lives on the board \"{name}\", but you serve every board: list_profiles lists them, and every ckanban tool takes a profile."),
             "Each message ends with board context: the helper's latest Telegram messages and what waits on the user, with profile and ticket ids.".into(),
-            "Starting, stopping or moving work needs the user's Confirm tap in Telegram: create_ticket with a status other than backlog, move_ticket, stop_ticket, delete_ticket, chat_ticket, plan_control and running a schedule or job now come back \"sent for confirmation\". That is the expected answer: tell the user in one line to tap Confirm, don't call it again and don't say it happened.".into(),
+            "Starting, stopping or moving work needs the user's Confirm tap in Telegram: create_ticket with a status other than backlog, move_ticket, stop_ticket, delete_ticket, chat_ticket, plan_control and running a schedule or job now come back \"sent for confirmation\". That is the expected answer: tell the user in one line to tap Confirm, don't call it again and don't say it happened. Moving a ticket from Review to Done needs no Confirm: it happens at once.".into(),
             "To start new work, use create_ticket with status ready (on the board the user names, else ask which), a clear title and a self-contained body. Never offer Make ticket for this chat.".into(),
             "When the user types something that looks like an answer to a ticket that waits on them (the context lists them), without saying which: call chat_ticket with their exact words for that ticket. If two tickets could be meant, call it once for each: the user gets one button per ticket and picks.".into(),
             "Reading status, chats and tickets needs no Confirm: use list_tickets, get_ticket, read_chat, search_chat and get_family freely.".into(),
@@ -641,6 +641,9 @@ impl Telegram {
                 return Some((404, json!({ "error": format!("no schedule {sid} on this board. Check list_schedules.") })));
             }
         }
+        if let Some(now) = self.desk_done_now(&held, body).await {
+            return now;
+        }
         let Some(out) = self.out(chat_id, false) else {
             return Some((409, json!({ "error": "Telegram can't be reached right now, so the Confirm button couldn't be shown. Nothing was done." })));
         };
@@ -702,6 +705,18 @@ impl Telegram {
         self.pending.shown(&aid, tg, self.now());
         let what = if held.kind == "chat" { "a Send" } else { "a Confirm" };
         Some((202, json!({ "confirmation": format!("Sent for confirmation: the user sees {what} button in Telegram. Nothing happened yet and it runs only if they tap within 10 minutes; tell them that in one line and don't call this again.\n\nThe card they see:\n{card_text}") })))
+    }
+
+    /// A move from Review to Done (only the status, nothing else changed) is the user's approval and easy to undo:
+    /// Some(None) runs it at once, Some(answer) refuses it with the board's rules for closing a ticket from outside
+    /// (not while it works, not with unsaved changes). None: not such a move, it keeps the Confirm.
+    pub async fn desk_done_now(&self, held: &text::Held, body: &Value) -> Option<Option<(u16, Value)>> {
+        let (Some(sl), Some(tid)) = (&held.slug, &held.ticket_id) else { return None };
+        let only_done = body.as_object().is_some_and(|o| o.len() == 1) && body.get("status").and_then(Value::as_str) == Some("done");
+        if held.kind != "move" || !only_done || !self.ticket(sl, tid).is_some_and(|t| t.status == "review") {
+            return None;
+        }
+        Some(self.done_refusal(sl, tid).await.map(|why| (409, json!({ "error": why }))))
     }
 
     fn desk_name(&self, slug: Option<&str>, id: Option<&str>) -> (String, String) {

@@ -15,6 +15,7 @@ use serde_json::{Map, Value, json};
 
 use super::files::{self, js_string};
 use super::hooks::{BoardHooks, SelfMove};
+use super::huddle_gate;
 use super::norm::{SELF_MOVES, STATUSES, TICKET_KINDS, effort_help, kind_defaults, model_help, strings, valid_effort, valid_model};
 use super::rights::{Rights, Who, is_manager, split_run};
 use super::writer::{Refusal, Tickets, bad, block, now};
@@ -26,6 +27,9 @@ use crate::index::routes::{param, path_parts};
 use crate::index::text::js_trim;
 use crate::index::ticket::Tk;
 use crate::index::view::schedule_ids;
+
+/// Huddles a start closes once the move's checks pass, and the note they close with.
+type HuddleCloses = (Vec<String>, Option<&'static str>);
 
 pub const RUN_HEADER: &str = "x-ckanban-run";
 pub const HUDDLE_HEADER: &str = "x-ckanban-huddle-agent";
@@ -97,7 +101,7 @@ pub fn wanted(method: &str, path: &str) -> bool {
         (m, ["profiles", _, "tickets", _, rest @ ..]) if crate::chat::routes::wanted(m, rest) => true,
         (m, ["profiles", _, "tickets", _, rest @ ..]) if crate::chat::extras::wanted(m, rest) => true,
         ("GET", ["profiles", _, "commands"]) => true,
-        ("PUT", ["profiles", _, "tickets", _, "automation-cards" | "squad-cards" | "teammate-cards" | "closed-forms" | "schedule-delete-cards" | "helper-rule-cards", _]) => {
+        ("PUT", ["profiles", _, "tickets", _, "automation-cards" | "squad-cards" | "teammate-cards" | "closed-forms" | "schedule-delete-cards" | "helper-rule-cards" | "proposal-cards", _]) => {
             true
         }
         _ => false,
@@ -173,6 +177,51 @@ impl Writes {
 
     fn hooks(&self) -> Arc<dyn BoardHooks> {
         self.tickets.hooks()
+    }
+
+    /// A move that starts the ticket's work while it hosts a live huddle (`huddle_gate`): Err(409) holds it, Ok is
+    /// the huddles to close (and why) once the move's other checks pass (`close_for_start`, just before the update).
+    /// `closeHuddle: true` (the user only) closes every live huddle, unless a hand-in waits; `confirmParallel: true`
+    /// starts anyway.
+    fn huddle_gate(&self, req: &Req, slug: &str, id: &str, b: &Map<String, Value>) -> Result<Result<HuddleCloses, Reply>, Refusal> {
+        let by_claude = req.run.is_some() || req.huddle;
+        let close_all = match b.get("closeHuddle") {
+            None | Some(Value::Null | Value::Bool(false)) => false,
+            Some(Value::Bool(true)) => true,
+            Some(_) => return Err(bad("closeHuddle must be true or false")),
+        };
+        if close_all && by_claude {
+            return Err((403, "only the user can close a huddle to start the work; use huddle_close".into()));
+        }
+        let hooks = self.hooks();
+        if close_all {
+            let live = hooks.live_huddles(slug, id);
+            // The box may have shown before the hand-in came in: it would be lost with the close.
+            if let Some(h) = live.iter().find(|h| h.hand_in_waiting) {
+                return Ok(Err(Reply::Json(409, huddle_gate::body(h, &huddle_gate::hand_in_message(h)))));
+            }
+            return Ok(Ok((live.into_iter().map(|h| h.id).collect(), None)));
+        }
+        if !by_claude && b.get("confirmParallel") == Some(&Value::Bool(true)) {
+            return Ok(Ok(Default::default()));
+        }
+        let h = match huddle_gate::finished_ids(&*hooks, slug, id) {
+            Ok(ids) => return Ok(Ok((ids, Some(huddle_gate::FINISHED_WHY)))),
+            Err(h) => h,
+        };
+        if by_claude {
+            return Ok(Err(Reply::Json(409, huddle_gate::body(&h, &huddle_gate::run_message(&h)))));
+        }
+        // Only the user's browser can answer the box; other programs start as before (closing nothing).
+        if req.source.as_deref() == Some("ui") {
+            return Ok(Err(Reply::Json(409, huddle_gate::body(&h, &huddle_gate::user_message(&h)))));
+        }
+        Ok(Ok(Default::default()))
+    }
+
+    /// The huddles `huddle_gate` cleared for closing, closed now that the move passed its checks.
+    fn close_for_start(&self, slug: &str, (ids, why): &HuddleCloses) -> Result<(), Refusal> {
+        huddle_gate::close_each(&*self.hooks(), slug, ids, *why).map_err(|(hid, e)| (409, format!("couldn't close huddle {hid}: {e}")))
     }
 
     fn who(&self) -> Who<'_> {
@@ -603,6 +652,14 @@ impl Writes {
         if one_session && status_in != Some("ready") {
             return Err(bad("oneSession goes with status \"ready\" (starting the work)"));
         }
+        // A run's own move to Ready waits for its reply to end (`apply_self_move` closes a finished huddle then); a
+        // huddle that still holds the start refuses it now, so Claude hears why.
+        if own_move(req.run.as_deref(), req.huddle, slug, id, &b) == Some("ready")
+            && !matches!(target.status.as_str(), "ready" | "in_progress")
+            && let Some(h) = huddle_gate::start_gate(&*self.hooks(), slug, id, false)
+        {
+            return Ok(Reply::Json(409, huddle_gate::body(&h, &huddle_gate::run_message(&h))));
+        }
         let self_move = match own_move(req.run.as_deref(), req.huddle, slug, id, &b) {
             Some(s) => self.hooks().request_self_move(slug, id, s),
             None => SelfMove::Refused,
@@ -659,10 +716,12 @@ impl Writes {
         }
         let working = |s: Option<&str>| matches!(s, Some("ready" | "in_progress"));
         let new_status = patch.get("status").and_then(Value::as_str).map(str::to_string);
-        if working(new_status.as_deref()) && !working(Some(&target.status)) && self.hooks().huddle_live(slug, id)
-            && let Some(r) = parallel_work(req, &b)
-        {
-            return Ok(r);
+        let mut huddle_closes = HuddleCloses::default();
+        if working(new_status.as_deref()) && !working(Some(&target.status)) {
+            match self.huddle_gate(req, slug, id, &b)? {
+                Ok(c) => huddle_closes = c,
+                Err(r) => return Ok(r),
+            }
         }
         if let Some(o) = b.get("order").filter(|o| o.is_number()) {
             patch.insert("order".into(), o.clone());
@@ -766,6 +825,8 @@ impl Writes {
         {
             self.count_retry(slug, &pl.id, id)?;
         }
+        // Every check passed: the huddles the start closes go now, before anything is written.
+        self.close_for_start(slug, &huddle_closes)?;
         let mut t = target.clone();
         let hooks = self.hooks();
         if let Some(po) = b.get("partOf") {
@@ -1212,6 +1273,37 @@ impl Writes {
                 put(current()?.as_ref(), "helperRuleCards", c)
             }
             "key-cards" => self.key_card(req, slug, id, uuid),
+            "proposal-cards" => {
+                // The proposal card's "Update ticket" (action write, with the card's proposal), Start work's write (auto),
+                // Undo and Restore original (`tickets::proposal_write`; the card writes by itself in the run loop).
+                self.user_only(req, "Updating the ticket from a proposal card")?;
+                if uuid.is_empty() || uuid.encode_utf16().count() > 200 {
+                    return Err(bad("the card's id is missing"));
+                }
+                let b = body_obj(req)?;
+                let at = now();
+                let wrote = match b.get("action").and_then(Value::as_str) {
+                    Some("write") => {
+                        let p = b.get("proposal").and_then(crate::sessions::markers::parse_proposal).ok_or_else(|| bad("the card's proposal is missing"))?;
+                        self.tickets.update_with_file(slug, id, |t| Ok(crate::tickets::proposal_write::user_write(t, &p, uuid, &at)))?
+                    }
+                    // Start work on a card that hasn't written: the write the card makes by itself (never over a hand edit).
+                    Some("auto") => {
+                        let p = b.get("proposal").and_then(crate::sessions::markers::parse_proposal).ok_or_else(|| bad("the card's proposal is missing"))?;
+                        self.tickets.update_with_file(slug, id, |t| Ok(crate::tickets::proposal_write::start_write(t, &p, uuid, &at)))?
+                    }
+                    Some("undo") => self.tickets.update_with_file(slug, id, |t| crate::tickets::proposal_write::undo(t, uuid, &at).map_err(|e| (409, e)))?,
+                    Some("restore") => self.tickets.update_with_file(slug, id, |t| crate::tickets::proposal_write::restore(t, uuid, &at).map_err(|e| (409, e)))?,
+                    // Not now (or an error) after Start work's write: that write taken back exactly.
+                    Some("unwrite") => self.tickets.update_with_file(slug, id, |t| crate::tickets::proposal_write::unwrite(t, uuid).map_err(|e| (409, e)))?,
+                    _ => return Err(bad("action must be write, auto, undo, restore or unwrite")),
+                };
+                let t = match wrote {
+                    Some(t) => t,
+                    None => current()?,
+                };
+                Ok(Reply::Json(200, self.view(slug, &t)))
+            }
             _ => Err((404, "not found".into())),
         }
     }
@@ -1412,13 +1504,6 @@ pub fn starts_run(st: Option<&str>) -> bool {
     matches!(st, Some("ready" | "in_progress" | "planning"))
 }
 
-/// `parallelWork`: the UI asks "Start anyway?" before a run and a huddle work the same ticket (409 with `confirm`).
-fn parallel_work(req: &Req, b: &Map<String, Value>) -> Option<Reply> {
-    if req.source.as_deref() != Some("ui") || req.run.is_some() || b.get("confirmParallel") == Some(&Value::Bool(true)) {
-        return None;
-    }
-    Some(Reply::Json(409, json!({ "error": "A huddle is already working on this ticket.", "confirm": "huddle-open" })))
-}
 
 /// `Number(v)` for a JSON value.
 pub fn js_to_number(v: &Value) -> f64 {
@@ -1455,7 +1540,7 @@ pub fn cap_value(v: &Value, allow_zero: bool) -> Result<Value, Refusal> {
 }
 
 /// `hasUncommittedChanges`: the folder has changes its version history doesn't hold (or git can't say).
-fn has_uncommitted_changes(dir: &str) -> bool {
+pub fn has_uncommitted_changes(dir: &str) -> bool {
     if !std::path::Path::new(dir).exists() {
         return false;
     }
@@ -1509,5 +1594,155 @@ mod own_move_tests {
         assert_eq!(own_move(Some("b/t1"), false, "b", "t1", &body(json!({ "status": "review" }))), None);
         assert_eq!(own_move(Some("b/t1"), false, "b", "t1", &body(json!({ "status": "done", "title": "x" }))), None);
         assert_eq!(own_move(None, false, "b", "t1", &body(json!({ "status": "done" }))), None);
+    }
+}
+
+#[cfg(test)]
+mod huddle_gate_route_tests {
+    use super::*;
+    use crate::api::StandIn;
+    use crate::core::{Core, Services};
+    use crate::huddles::start::{CLOSE_REQUESTED, LiveHuddle, QUIET, WORKING};
+    use parking_lot::Mutex;
+
+    /// The ticket's live huddles; a close takes one away and is recorded with its reason.
+    struct Huddled {
+        live: Mutex<Vec<LiveHuddle>>,
+        closed: Mutex<Vec<(String, Option<String>)>>,
+    }
+    impl BoardHooks for Huddled {
+        fn live_huddles(&self, _slug: &str, _id: &str) -> Vec<LiveHuddle> {
+            self.live.lock().clone()
+        }
+        fn close_huddle(&self, _slug: &str, hid: &str, why: Option<&str>) -> Result<(), String> {
+            self.live.lock().retain(|h| h.id != hid);
+            self.closed.lock().push((hid.into(), why.map(str::to_string)));
+            Ok(())
+        }
+    }
+
+    struct Board {
+        _d: tempfile::TempDir,
+        core: Arc<Core>,
+        writes: Writes,
+        hooks: Arc<Huddled>,
+    }
+
+    fn board(state: &'static str, wait: bool) -> (Board, String) {
+        let d = tempfile::tempdir().unwrap();
+        let project = d.path().join("project");
+        std::fs::create_dir_all(d.path().join("profiles/b/tickets")).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        let profile = json!({ "name": "B", "slug": "b", "path": project, "workspace": "folder", "createdAt": "2026-11-01T00:00:00.000Z" });
+        std::fs::write(d.path().join("profiles/b/profile.json"), profile.to_string()).unwrap();
+        let core = Core::new(d.path(), Services::stand_ins());
+        let hooks = Arc::new(Huddled { live: Mutex::new(vec![LiveHuddle { id: "h1".into(), state, hand_in_waiting: wait, why: "" }]), closed: Mutex::new(vec![]) });
+        core.tickets.set_hooks(hooks.clone());
+        let writes = Writes::new(core.tickets.clone(), core.reads.clone(), Arc::new(StandIn), Arc::new(|_: &str, _: &[(String, Option<Value>, Value)]| Ok(vec![])));
+        let mut m = Map::new();
+        m.insert("title".into(), "Host".into());
+        m.insert("body".into(), "".into());
+        m.insert("status".into(), "backlog".into());
+        let id = core.tickets.create("b", m).unwrap().id.clone();
+        (Board { _d: d, core, writes, hooks }, id)
+    }
+
+    fn patch(b: &Board, id: &str, body: Value, run: Option<&str>, source: Option<&str>) -> (u16, Value) {
+        let req = Req {
+            method: "PATCH".into(),
+            path: format!("/api/profiles/b/tickets/{id}"),
+            query: String::new(),
+            run: run.map(str::to_string),
+            huddle: false,
+            source: source.map(str::to_string),
+            content_type: "application/json".into(),
+            file_name: None,
+            body: body.to_string().into_bytes(),
+            user: Arc::new(|| true),
+        };
+        match b.writes.answer(&req) {
+            Some(Reply::Json(st, v)) => (st, v),
+            _ => panic!("no JSON answer"),
+        }
+    }
+
+    fn status(b: &Board, id: &str) -> String {
+        b.core.tickets.get("b", id).unwrap().status.clone()
+    }
+
+    #[test]
+    fn the_409_names_the_huddle_and_its_state() {
+        for (state, wait) in [(WORKING, false), (QUIET, false), (CLOSE_REQUESTED, true)] {
+            let (b, id) = board(state, wait);
+            let (st, v) = patch(&b, &id, json!({ "status": "ready" }), None, Some("ui"));
+            assert_eq!(st, 409, "{state}");
+            assert_eq!((&v["confirm"], &v["huddleId"], &v["huddleState"], &v["handInWaiting"]), (&json!("huddle-open"), &json!("h1"), &json!(state), &json!(wait)));
+            assert!(v["error"].as_str().is_some_and(|e| !e.is_empty()));
+            assert_eq!(status(&b, &id), "backlog");
+            assert!(b.hooks.closed.lock().is_empty());
+        }
+    }
+
+    #[test]
+    fn a_huddle_that_asked_to_close_is_closed_and_the_work_starts() {
+        let (b, id) = board(CLOSE_REQUESTED, false);
+        let (st, v) = patch(&b, &id, json!({ "status": "ready" }), None, Some("ui"));
+        assert_eq!(st, 200, "{v}");
+        assert_eq!(status(&b, &id), "ready");
+        assert_eq!(*b.hooks.closed.lock(), vec![("h1".to_string(), Some(huddle_gate::FINISHED_WHY.to_string()))]);
+    }
+
+    #[test]
+    fn the_user_may_close_the_huddle_and_start_or_start_anyway() {
+        let (b, id) = board(WORKING, false);
+        assert_eq!(patch(&b, &id, json!({ "status": "ready", "closeHuddle": "yes" }), None, Some("ui")).0, 400);
+        assert_eq!(patch(&b, &id, json!({ "status": "ready", "closeHuddle": true }), None, Some("ui")).0, 200);
+        assert_eq!(status(&b, &id), "ready");
+        assert_eq!(*b.hooks.closed.lock(), vec![("h1".to_string(), None)]);
+
+        let (b, id) = board(WORKING, false);
+        assert_eq!(patch(&b, &id, json!({ "status": "in_progress", "confirmParallel": true }), None, Some("ui")).0, 200);
+        assert_eq!(status(&b, &id), "ready", "nothing runs here, so In progress waits in Ready");
+        assert!(b.hooks.closed.lock().is_empty(), "start anyway keeps the huddle");
+
+        // Another program (the CLI) starts as before.
+        let (b, id) = board(WORKING, false);
+        assert_eq!(patch(&b, &id, json!({ "status": "ready" }), None, None).0, 200);
+    }
+
+    #[test]
+    fn a_refused_move_closes_no_huddle() {
+        let (b, id) = board(CLOSE_REQUESTED, false);
+        assert_eq!(patch(&b, &id, json!({ "status": "ready", "important": "yes" }), None, Some("ui")).0, 400);
+        assert_eq!(patch(&b, &id, json!({ "status": "ready", "freshChat": 1 }), None, Some("ui")).0, 400);
+        assert_eq!(patch(&b, &id, json!({ "status": "ready", "closeHuddle": true, "important": "yes" }), None, Some("ui")).0, 400);
+        assert_eq!(status(&b, &id), "backlog");
+        assert!(b.hooks.closed.lock().is_empty());
+    }
+
+    #[test]
+    fn close_and_start_is_refused_while_a_hand_in_waits() {
+        for state in [WORKING, QUIET, CLOSE_REQUESTED] {
+            let (b, id) = board(state, true);
+            let (st, v) = patch(&b, &id, json!({ "status": "ready", "closeHuddle": true }), None, Some("ui"));
+            assert_eq!(st, 409, "{state}");
+            assert_eq!((&v["confirm"], &v["huddleId"], &v["handInWaiting"]), (&json!("huddle-open"), &json!("h1"), &json!(true)));
+            assert!(v["error"].as_str().unwrap().contains("hand-in"), "{v}");
+            assert_eq!(status(&b, &id), "backlog");
+            assert!(b.hooks.closed.lock().is_empty());
+        }
+    }
+
+    #[test]
+    fn a_runs_own_move_to_ready_is_refused_while_the_huddle_holds_it() {
+        let (b, id) = board(QUIET, false);
+        let run = format!("b/{id}");
+        let (st, v) = patch(&b, &id, json!({ "status": "ready" }), Some(&run), None);
+        assert_eq!(st, 409);
+        assert!(v["error"].as_str().unwrap().starts_with("Not moved: huddle h1"), "{v}");
+        assert_eq!(v["huddleState"], "quiet");
+        assert_eq!(patch(&b, &id, json!({ "status": "ready", "closeHuddle": true }), Some(&run), None).0, 403);
+        assert_eq!(status(&b, &id), "backlog");
+        assert!(b.hooks.closed.lock().is_empty());
     }
 }

@@ -304,7 +304,7 @@ pub fn is_setup_helper(command: &str) -> bool {
 }
 
 /// `name` is `tool` or ends with `__tool` (`/(?:^|__)tool$/`).
-fn tool_is(name: &str, tool: &str) -> bool {
+pub(crate) fn tool_is(name: &str, tool: &str) -> bool {
     name == tool || name.strip_suffix(tool).is_some_and(|p| p.ends_with("__"))
 }
 

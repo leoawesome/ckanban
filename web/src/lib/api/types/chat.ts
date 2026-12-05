@@ -73,6 +73,8 @@ export interface SessionSummary {
   updatedAt: string;
   openQuestions: number;
   pendingProposal: { title: string; description: string } | null;
+  /** The pending card's id (its propose_ticket call), only with a pending proposal. */
+  pendingProposalId?: string;
   pendingTeammates?: string[];
   /** Squad cards since the user's last message (Ticket.squadCards says which were answered). */
   pendingSquads?: string[];

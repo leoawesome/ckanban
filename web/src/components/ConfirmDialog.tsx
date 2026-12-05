@@ -5,11 +5,16 @@ import { KeyHint } from "./KeyHint";
 import { useBackEntry } from "../app/backEntry";
 import { usePhone } from "../hooks/usePhone";
 import { FormError } from "./formParts";
+import { NotStarted } from "../lib/api";
 
-export function ConfirmDialog({ title, children, confirmLabel, busyLabel = "Working…", tone = "danger", onConfirm, onCancel, backEntry = true, confirmDisabled }: {
+export function ConfirmDialog({ title, children, confirmLabel, cancelLabel = "Cancel", cancelPrimary = false, busyLabel = "Working…", tone = "danger", onConfirm, onCancel, backEntry = true, confirmDisabled, className }: {
   title: string;
   children: ReactNode;
   confirmLabel: string;
+  /** "Not now" in the start-anyway box. */
+  cancelLabel?: string;
+  /** The cancel button is the main one (filled, focused, Enter picks it) and the confirm button a plain one. */
+  cancelPrimary?: boolean;
   busyLabel?: string;
   tone?: "danger" | "primary";
   onConfirm: () => Promise<void> | void;
@@ -18,6 +23,8 @@ export function ConfirmDialog({ title, children, confirmLabel, busyLabel = "Work
   backEntry?: boolean;
   /** The confirm button stays off (e.g. until the board name is typed). */
   confirmDisabled?: boolean;
+  /** Extra class on the box. */
+  className?: string;
 }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -34,6 +41,8 @@ export function ConfirmDialog({ title, children, confirmLabel, busyLabel = "Work
     try {
       await onConfirm();
     } catch (e: any) {
+      // Not now in the daemon's start-anyway box on top: a quiet cancel, nothing changed and no error text.
+      if (e instanceof NotStarted) return onCancel();
       setErr(e.message);
       setBusy(false);
     }
@@ -41,16 +50,20 @@ export function ConfirmDialog({ title, children, confirmLabel, busyLabel = "Work
 
   return (
     <div className="overlay confirm-overlay" {...backdrop}>
-      <div ref={box} className="modal confirm" role="alertdialog" aria-modal="true" aria-labelledby={id}>
+      <div ref={box} className={`modal confirm${className ? ` ${className}` : ""}`} role="alertdialog" aria-modal="true" aria-labelledby={id}>
         <div className="confirm-body">
           <h3 id={id}>{title}</h3>
           <div className="confirm-text">{children}</div>
           <FormError>{err}</FormError>
         </div>
-        <div className="form-actions confirm-actions">
+        <div className={`form-actions confirm-actions${cancelPrimary ? " cancel-main" : ""}`}>
           {/* A primary (non-destructive) confirm takes the focus, so Enter confirms (e.g. ⌘⇧Enter then Enter starts work). */}
-          <button ref={cancelRef} className="btn ghost" onClick={onCancel} autoFocus={tone !== "primary"}>Cancel<KeyHint keys="Esc" /></button>
-          <button className={`btn ${tone}`} onClick={confirm} disabled={busy || confirmDisabled} autoFocus={tone === "primary"}>{busy ? busyLabel : confirmLabel}{tone === "primary" && <KeyHint keys="↵" />}</button>
+          <button ref={cancelRef} className={`btn ${cancelPrimary ? "primary" : "ghost"}`} onClick={onCancel} autoFocus={cancelPrimary || tone !== "primary"}>
+            {cancelLabel}<KeyHint keys="Esc" />
+          </button>
+          <button className={cancelPrimary ? "btn" : `btn ${tone}`} onClick={confirm} disabled={busy || confirmDisabled} autoFocus={!cancelPrimary && tone === "primary"}>
+            {busy ? busyLabel : confirmLabel}{!cancelPrimary && tone === "primary" && <KeyHint keys="↵" />}
+          </button>
         </div>
       </div>
     </div>

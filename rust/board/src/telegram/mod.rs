@@ -11,11 +11,13 @@
 //! - `bot`: the poller, the update queue, pairing, `/lock`, `/waiting`, taps, the channel's send, files.
 //! - `replies`: a reply to an alert into its ticket (Send / Confirm cards), and a ticket's answer sent back.
 //! - `forms`: a ticket's question form answered with buttons.
+//! - `buttons`: Mark done / Reopen, Retry / Stop on an alert about one ticket.
 //! - `desk`: the front desk (messages in, answers out, Confirm cards for held requests, closed alerts, files).
 //! - `text`: the pure text rules, checked against Bun's answers (`tests/telegram.rs`).
 
 pub mod api;
 pub mod bot;
+pub mod buttons;
 pub mod desk;
 pub mod forms;
 pub mod replies;

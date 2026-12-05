@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { resetTitle, scopeChip, usageText } from "../team/teamText";
 import {
-  applyProposedTemplate, huddleIdle, IDLE_HUDDLE_MS, applyTemplate, brakeLabel, brakeHeadline, budgetRaise, clause, stoppedWhenDone, digestPreview, digestSenders, parseDigest, draftError, draftTags, idleFor, isForYou, untaggedHint, draftSize, guestTickets, handleInitials, mentionCandidates, mentionQuery, mergeMessages, participantActivity, pickHuddle, huddleRound, huddleTitle, ticketHuddles, rosterDraft, rowHandle, sortHuddles, sourceLabel, upsertHuddle, withActivity, contextText, BIG_CONTEXT_TOKENS, participantRole, clampSideWidth, SIDE_DEFAULT, handInGroups, handInStatus,
+  applyProposedTemplate, huddleIdle, IDLE_HUDDLE_MS, applyTemplate, brakeLabel, brakeHeadline, budgetRaise, clause, closeCountdown, stoppedWhenDone, digestPreview, digestSenders, parseDigest, draftError, draftTags, idleFor, isForYou, untaggedHint, draftSize, guestTickets, handleInitials, mentionCandidates, mentionQuery, mergeMessages, participantActivity, pickHuddle, huddleRound, huddleTitle, ticketHuddles, rosterDraft, rowHandle, sortHuddles, sourceLabel, upsertHuddle, withActivity, contextText, BIG_CONTEXT_TOKENS, participantRole, clampSideWidth, SIDE_DEFAULT, handInGroups, handInStatus,
 } from "./huddleText";
 import { mergeSteps, modelLabel, sessionMeta, sessionState, shortSession, toolIcon } from "../chat/sessionText";
 
@@ -333,4 +333,16 @@ test("rosterNoise and handInLine", async () => {
   const files = [{ path: "a", change: "changed" as const }, { path: "b", change: "added" as const }];
   expect(handInLine({ files, status: "waiting" })).toEqual({ what: "changed 2 files", state: null });
   expect(handInLine({ files: files.slice(0, 1), status: "accepted" })).toEqual({ what: "changed 1 file", state: "✓ accepted" });
+});
+
+test("closeCountdown: minutes during the grace, then what keeps it open, nothing after Keep open", () => {
+  const at = Date.parse("2026-12-05T10:10:00.000Z");
+  const h = (closeWaitsFor: string | null = null, closeAt: string | undefined = "2026-12-05T10:10:00.000Z") => ({ closeRequest: { closeAt }, closeWaitsFor });
+  expect(closeCountdown(h(), at - 10 * 60_000)).toBe("Closing in 10 min");
+  expect(closeCountdown(h(), at - 61_000)).toBe("Closing in 2 min");
+  expect(closeCountdown(h(), at - 1_000)).toBe("Closing in 1 min");
+  expect(closeCountdown(h(), at)).toBe("Closing now");
+  expect(closeCountdown(h("a hand-in waits for your decision"), at + 1)).toBe("Closes once nothing waits: a hand-in waits for your decision");
+  expect(closeCountdown({ closeRequest: {}, closeWaitsFor: null }, at)).toBeNull();
+  expect(closeCountdown({ closeRequest: null }, at)).toBeNull();
 });

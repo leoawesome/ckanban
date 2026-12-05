@@ -213,8 +213,8 @@ const TURNS = "This board's setting “One ticket at a time in my folder” is o
  * it waits (taskFolderWait; a task shown on the board carries its own). Null when nothing waits.
  */
 export function folderWaitPill(t: { folderWait?: boolean; taskFolderWait?: boolean }): { text: string; title: string } | null {
-  if (t.folderWait) return { text: "waiting: another ticket is using the folder", title: `${TURNS} this ticket starts when the other one finishes` };
-  if (t.taskFolderWait) return { text: "a task is waiting for the folder", title: `${TURNS} a task of this ticket starts when the other ticket finishes` };
+  if (t.folderWait) return { text: "Queued: another ticket is using the folder", title: `${TURNS} this ticket starts when the other one finishes` };
+  if (t.taskFolderWait) return { text: "a task is queued for the folder", title: `${TURNS} a task of this ticket starts when the other ticket finishes` };
   return null;
 }
 

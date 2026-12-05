@@ -429,8 +429,8 @@ describe("huddles group", () => {
     mkdirSync(dirname(summary), { recursive: true });
     writeFileSync(summary, "# Summary\n\nAll checked.\n");
     const closed = await user.call("huddle_close", { huddle, reason: "done" });
-    // Only an auto huddle's host run closes it; anyone else asks the user.
-    expect(closed.text).toBe("Asked the user to close the huddle. Only they close it; until then the huddle stays open.");
+    // Only an auto huddle's host run closes it at once; a user huddle closes by itself after its grace.
+    expect(closed.text).toBe("Asked to close the huddle. It closes by itself in a few minutes once nothing waits for the user (a hand-in, an open finding, a learning to review, an unread message for them), unless the user keeps it open; they can also close it now.");
     expect((await d.api("GET", `${P}/huddles/${huddle}?limit=1`)).data.huddle.status).toBe("live");
   });
 

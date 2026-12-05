@@ -116,7 +116,7 @@ export const withFit = (html: string) => html + FIT_SCRIPT;
  * Claude-written HTML only ever runs in an opaque-origin frame (sandbox without allow-same-origin), so it can't
  * reach the board's API. A new tab gets a script-free page on a blob URL that wraps the same sandboxed frame.
  */
-function openInTab(name: string, html: string) {
+export function openInTab(name: string, html: string) {
   const page = `<!doctype html><meta charset="utf-8"><title>${escapeAttr(name)}</title>`
     + `<style>html,body{margin:0;height:100%}iframe{display:block;border:0;width:100%;height:100%}</style>`
     + `<iframe sandbox="allow-scripts" srcdoc="${escapeAttr(withFit(html))}"></iframe>`;

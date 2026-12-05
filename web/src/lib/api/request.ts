@@ -3,13 +3,10 @@ import { boardDown, isNoAnswer } from "../boardDown";
 import type { BusEvent } from "./types/board";
 import type { Ticket } from "./types/ticket";
 
-/** A question the daemon wants the user to answer before it goes on (e.g. a run and a huddle on the same ticket). */
-export interface ServerConfirm { kind: string; message: string }
-let askConfirm: ((q: ServerConfirm) => Promise<boolean>) | null = null;
-/** The user answered a ServerConfirm with Cancel: nothing changed. */
-export class NotStarted extends Error {
-  constructor() { super("Not started."); }
-}
+import { askAndResend, type ConfirmAnswer, type ServerConfirm } from "./confirm";
+
+export { NotStarted, serverConfirmOf, resendBody, type ConfirmAnswer, type ServerConfirm } from "./confirm";
+let askConfirm: ((q: ServerConfirm) => Promise<ConfirmAnswer>) | null = null;
 /** ParallelConfirm registers the dialog that answers ServerConfirm questions (null: unregister). */
 export function setServerConfirm(fn: typeof askConfirm) { askConfirm = fn; }
 
@@ -33,10 +30,9 @@ export async function req<T>(method: string, url: string, body?: unknown): Promi
   if (r.status === 204) return undefined as T;
   const data = await r.json().catch(() => ({}));
   // The daemon asks first (409 + confirm): resend with the user's yes, or stop with nothing started.
-  const confirm = (data as any).confirm;
-  if (r.status === 409 && typeof confirm === "string" && askConfirm && body && typeof body === "object") {
-    if (await askConfirm({ kind: confirm, message: (data as any).error ?? "" })) return req<T>(method, url, { ...body, confirmParallel: true });
-    throw new NotStarted();
+  if (r.status === 409 && askConfirm && body && typeof body === "object") {
+    const asked = await askAndResend(data, body, askConfirm, (again) => req<T>(method, url, again));
+    if (asked) return asked.value;
   }
   if (!r.ok) {
     const e = new Error((data as any).error ?? `${r.status} ${r.statusText}`) as Error & { code?: string };

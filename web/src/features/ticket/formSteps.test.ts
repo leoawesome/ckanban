@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { autoNext, backStep, isEmpty, nextLabel, nextStep, progressText, segments, stepped, waitingChip } from "./formSteps";
+import { autoNext, backStep, isEmpty, nextLabel, nextStep, progressText, segments, sendsOnPick, stepped, waitingChip } from "./formSteps";
 import { pickAnswer } from "./formPreview";
 import type { Answer } from "./questionForms";
 
@@ -63,4 +63,12 @@ describe("waiting form chip", () => {
     expect(waitingChip(3, false, true)).toBeNull();
     expect(waitingChip(3, false, false)).toBe("Answer 3 questions");
   });
+});
+
+test("one pick-one question with nothing typed sends on pick", () => {
+  expect(sendsOnPick(1, false, "")).toBe(true);
+  expect(sendsOnPick(1, undefined, "  ")).toBe(true);
+  expect(sendsOnPick(1, true, "")).toBe(false);
+  expect(sendsOnPick(1, false, "my own")).toBe(false);
+  expect(sendsOnPick(2, false, "")).toBe(false);
 });

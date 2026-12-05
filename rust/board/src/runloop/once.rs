@@ -48,6 +48,8 @@ struct Live {
     draft_gen: u64,
     draft_timer: bool,
     shows_interrupted: bool,
+    /// propose_ticket calls waiting for their result, by tool call id (also the card's id in the chat).
+    proposals: std::collections::HashMap<String, Value>,
 }
 
 fn s(v: &Value, k: &str) -> Option<String> {
@@ -321,6 +323,8 @@ impl RunLoop {
                     if c.user && c.slash.is_none() && !c.text.trim_start().starts_with(super::rules::ANSWER_PREFIX) {
                         x.push_str(&crate::prompts::chat::form_skipped_note(self.open_form(&t).len()));
                     }
+                    // The user pressed Skip on the last run's form: say so once (the next run moves runEndedAt on).
+                    x.push_str(&crate::prompts::chat::form_closed_note(self.skipped_form(&t)));
                     if !refine && !quiet {
                         let notes: Vec<pt::Comment> = comments.iter().filter(|c| c.is_note()).cloned().collect();
                         x.push_str(&crate::prompts::chat::chat_notes(&notes));
@@ -498,7 +502,7 @@ impl RunLoop {
             };
             self.append_activity(&slug, &id, prep.run_no, &json!({ "type": "ckanban_run", "kind": kind }));
         }
-        let live = Arc::new(Mutex::new(Live { last_write: 0.0, pending_activity: None, draft: DraftTracker::default(), draft_gen: 0, draft_timer: false, shows_interrupted: t.is("interrupted") }));
+        let live = Arc::new(Mutex::new(Live { last_write: 0.0, pending_activity: None, draft: DraftTracker::default(), draft_gen: 0, draft_timer: false, shows_interrupted: t.is("interrupted"), proposals: Default::default() }));
         let args = self.chat_args(&slug, &t, &prep.profile, prep.refine, &session.session_id, session.existed, prep.system_prompt.clone(), cap, browsers.as_ref());
         let me = self.clone();
         let r = run.clone();
@@ -617,6 +621,7 @@ impl RunLoop {
         if refine && ty == Some("assistant") {
             self.save_mockups(slug, id, ev);
         }
+        self.watch_proposals(slug, id, live, ev);
         let shows = live.lock().shows_interrupted;
         if shows && !self.shutting_down() && rules::has_text(ev) {
             live.lock().shows_interrupted = false;
@@ -645,6 +650,45 @@ impl RunLoop {
         };
         if write {
             self.patch_quiet(slug, id, obj(json!({ "lastActivity": sum })));
+        }
+    }
+
+    /// A proposal card writes the ticket by itself (`tickets::proposal_write`): a propose_ticket call is noted, and
+    /// written once its result came back without an error (a refused call shows no card, so it writes nothing).
+    fn watch_proposals(&self, slug: &str, id: &str, live: &Arc<Mutex<Live>>, ev: &Value) {
+        let ty = ev.get("type").and_then(Value::as_str);
+        if ev.get("parent_tool_use_id").is_some_and(|p| !p.is_null()) {
+            return;
+        }
+        let Some(Value::Array(content)) = ev.get("message").and_then(|m| m.get("content")) else { return };
+        if ty == Some("assistant") {
+            for b in content {
+                let call = b.get("type").and_then(Value::as_str) == Some("tool_use")
+                    && b.get("name").and_then(Value::as_str).is_some_and(|n| crate::sessions::markers::tool_is(n, "propose_ticket"));
+                let (true, Some(tid), Some(p)) = (call, b.get("id").and_then(Value::as_str), b.get("input").and_then(crate::sessions::markers::parse_proposal)) else { continue };
+                live.lock().proposals.insert(tid.to_string(), p);
+            }
+            return;
+        }
+        if ty != Some("user") {
+            return;
+        }
+        for b in content {
+            if b.get("type").and_then(Value::as_str) != Some("tool_result") {
+                continue;
+            }
+            let Some(tid) = b.get("tool_use_id").and_then(Value::as_str) else { continue };
+            let Some(p) = live.lock().proposals.remove(tid) else { continue };
+            if ckanban_core::jsnum::truthy(b.get("is_error")) {
+                continue;
+            }
+            let at = now_iso();
+            let wrote = self.tickets.update_with_file(slug, id, |t| match crate::tickets::proposal_write::auto_write(t, &p, tid, &at) {
+                Ok(patch) | Err((_, patch)) => Ok(patch),
+            });
+            if let Err((_, e)) = wrote {
+                eprintln!("[board] {slug}/{id}: proposal card write: {e}");
+            }
         }
     }
 
@@ -1033,6 +1077,21 @@ impl RunLoop {
             return Vec::new();
         }
         ts(t, "sessionId").and_then(|s| self.sessions.summary(s)).and_then(|s| s.get("openForm").and_then(Value::as_array).cloned()).unwrap_or_default()
+    }
+
+    /// How many questions the last run's form had when the user skipped it (Skip: `closedForms[id].by == "user"`
+    /// for this run); 0 when nothing was skipped.
+    pub fn skipped_form(&self, t: &Tk) -> usize {
+        let Some(s) = ts(t, "sessionId").and_then(|s| self.sessions.summary(s)) else { return 0 };
+        let Some(id) = s.get("openFormId").and_then(Value::as_str) else { return 0 };
+        let ended = ts(t, "runEndedAt").unwrap_or("");
+        let by_user = t.get("closedForms").and_then(|c| c.get(id)).is_some_and(|c| {
+            c.get("by").and_then(Value::as_str) == Some("user") && c.get("run").and_then(Value::as_str) == Some(ended)
+        });
+        if !by_user {
+            return 0;
+        }
+        s.get("openForm").and_then(Value::as_array).map_or(0, Vec::len)
     }
 
     /// `keysOpen`: a key box in the chat still waits for the user.

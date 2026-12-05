@@ -74,7 +74,7 @@ export type FormState =
   | { state: "open"; key: string }
   /** by: the index of the user's message that answered it, when it is in the chat (not while the answer is on its way). */
   | { state: "answered"; by?: number }
-  /** The user closed it without answering (Close question), or it closed by itself when they answered in its task's chat. */
+  /** The user closed it without answering (Skip), or it closed by itself when they answered in its task's chat. */
   | { state: "closed" }
   /** Asked again further down (a board update came in before the user answered): same says whether the questions match. */
   | { state: "replaced"; same: boolean }

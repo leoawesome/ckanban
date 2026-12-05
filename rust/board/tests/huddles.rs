@@ -294,3 +294,290 @@ fn reads_while_changing_never_look_like_an_outside_edit() {
     assert!(!messages(&b, &hid).iter().any(|m| m["text"].as_str().unwrap().contains("edited outside")));
     assert_eq!(on_disk(&b, &hid)["seq"], 61);
 }
+
+#[test]
+fn a_starts_view_of_each_live_huddle_working_quiet_or_asked_to_close() {
+    use ckanban_board::huddles::start::{CLOSE_REQUESTED, QUIET, WORKING};
+    let b = board();
+    let t = ticket(&b, "Start host");
+    assert!(b.hs.live_for_start("b", &t).is_empty());
+    let hid = call(&b, "POST", "", json!({ "ticketId": t, "roster": [{ "preset": "reviewer" }] }), None, None).1["id"].as_str().unwrap().to_string();
+    let state = || b.hs.live_for_start("b", &t).into_iter().map(|h| (h.id, h.state, h.hand_in_waiting)).collect::<Vec<_>>();
+    // The helper was tagged and hasn't answered: still working.
+    call(&b, "POST", &format!("/{hid}/messages"), json!({ "text": "@reviewer look at the login" }), None, None);
+    assert_eq!(state(), [(hid.clone(), WORKING, false)]);
+    // Everyone read everything: quiet, nobody asked to close.
+    for p in ["main", "reviewer"] {
+        b.hs.op(|hs| hs.update_p("b", &hid, p, ckanban_board::huddles::service::obj([("cursor", json!(999))]))).unwrap();
+    }
+    assert_eq!(state(), [(hid.clone(), QUIET, false)]);
+    // @main asks to close once the summary is written.
+    let summary = b.root.join(format!("profiles/b/tickets/{t}/outputs/huddles/{hid}/summary.md"));
+    fs::create_dir_all(summary.parent().unwrap()).unwrap();
+    fs::write(&summary, "# Summary\n").unwrap();
+    let (st, v) = call(&b, "POST", &format!("/{hid}/close-request"), json!({ "reason": "done" }), Some(&format!("b/{t}")), None);
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(state(), [(hid.clone(), CLOSE_REQUESTED, false)]);
+    assert!(b.hs.live_for_start("b", &t)[0].finished());
+    // A hand-in still waits: not finished.
+    b.hs.op(|hs| hs.update("b", &hid, |x| {
+        x.insert("handIns".into(), json!([{ "id": "c1", "from": "reviewer", "status": "waiting" }]));
+    })).unwrap();
+    assert_eq!(state(), [(hid.clone(), CLOSE_REQUESTED, true)]);
+    assert!(!b.hs.live_for_start("b", &t)[0].finished());
+    // Closed: nothing holds a start.
+    call(&b, "POST", &format!("/{hid}/close"), json!({}), None, None);
+    assert!(b.hs.live_for_start("b", &t).is_empty());
+}
+
+/// A huddle whose @main asked to close (summary written, everyone has read everything), and its host ticket.
+fn asked_to_close(b: &Board) -> (String, String) {
+    let t = ticket(b, "Close host");
+    let hid = call(b, "POST", "", json!({ "ticketId": t, "roster": [{ "preset": "reviewer" }] }), None, None).1["id"].as_str().unwrap().to_string();
+    for p in ["main", "reviewer"] {
+        b.hs.op(|hs| hs.update_p("b", &hid, p, ckanban_board::huddles::service::obj([("cursor", json!(999))]))).unwrap();
+    }
+    let summary = b.root.join(format!("profiles/b/tickets/{t}/outputs/huddles/{hid}/summary.md"));
+    fs::create_dir_all(summary.parent().unwrap()).unwrap();
+    fs::write(&summary, "# Summary\n").unwrap();
+    let (st, v) = call(b, "POST", &format!("/{hid}/close-request"), json!({ "reason": "done" }), Some(&format!("b/{t}")), None);
+    assert_eq!(st, 200, "{v}");
+    (t, hid)
+}
+
+fn close_at_ms(b: &Board, hid: &str) -> f64 {
+    let at = on_disk(b, hid)["closeRequest"]["closeAt"].as_str().unwrap().to_string();
+    chrono::DateTime::parse_from_rfc3339(&at).unwrap().timestamp_millis() as f64
+}
+
+fn waits_for(b: &Board, hid: &str) -> Value {
+    call(b, "GET", &format!("/{hid}"), Value::Null, None, None).1["huddle"]["closeWaitsFor"].clone()
+}
+
+#[test]
+fn a_requested_close_waits_its_grace_and_stays_open_while_something_waits_for_you() {
+    let b = board();
+    let (t, hid) = asked_to_close(&b);
+    let at = close_at_ms(&b, &hid);
+    let asked = chrono::DateTime::parse_from_rfc3339(on_disk(&b, &hid)["closeRequest"]["at"].as_str().unwrap()).unwrap().timestamp_millis() as f64;
+    assert_eq!(at - asked, 10.0 * 60_000.0);
+    assert!(messages(&b, &hid).last().unwrap()["text"].as_str().unwrap().contains("closes by itself in 10 min"));
+    // Inside the grace: nothing happens.
+    assert!(!b.hs.op(|hs| hs.close_check("b", &hid, at - 1.0)).unwrap());
+    let later = at + 1.0;
+    let check = || b.hs.op(|hs| hs.close_check("b", &hid, later)).unwrap();
+    let set = |k: &str, v: Value| {
+        let k = k.to_string();
+        b.hs.op(|hs| hs.update("b", &hid, move |x| {
+            x.insert(k, v);
+        }))
+        .unwrap();
+    };
+    // Each guard keeps it open, and says why.
+    set("handIns", json!([{ "id": "c1", "from": "reviewer", "status": "waiting" }]));
+    assert!(!check());
+    assert_eq!(waits_for(&b, &hid), "a hand-in waits for your decision");
+    set("handIns", json!([{ "id": "c1", "from": "reviewer", "status": "accepted" }]));
+    set("findings", json!([{ "id": "f1", "text": "x", "status": "open" }]));
+    assert!(!check());
+    assert_eq!(waits_for(&b, &hid), "a finding is still open");
+    set("findings", json!([{ "id": "f1", "text": "x", "status": "resolved" }]));
+    set("learnings", json!([{ "id": "l1", "from": "reviewer", "status": "pending", "teammate": { "name": "x" } }]));
+    assert!(!check());
+    assert_eq!(waits_for(&b, &hid), "a learning waits for your review");
+    set("learnings", json!([{ "id": "l1", "from": "reviewer", "status": "saved", "teammate": { "name": "x" } }]));
+    // A helper's message to the user, unread.
+    let agent = format!("{hid}/reviewer/{}", token(&b, &hid, "reviewer"));
+    let (st, m) = call(&b, "POST", &format!("/{hid}/messages"), json!({ "text": "@you one question before it closes" }), Some(&format!("b/{t}")), Some(&agent));
+    assert_eq!(st, 201, "{m}");
+    assert!(!check());
+    assert_eq!(waits_for(&b, &hid), "a message for you is unread");
+    call(&b, "POST", &format!("/{hid}/seen"), json!({ "seq": 999 }), None, None);
+    assert_eq!(waits_for(&b, &hid), Value::Null);
+    assert_eq!(on_disk(&b, &hid)["status"], "live");
+    // Nothing waits: the sweep closes it, and the ticket's chat gets one line with the summary.
+    b.hs.close_due("b", later);
+    assert_eq!(on_disk(&b, &hid)["status"], "closed");
+    let note = b.tickets.get("b", &t).unwrap().json["boardNotes"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(note["text"], "The huddle closed by itself: @main asked to close it (done) and nothing was waiting for you.");
+    assert_eq!(note["file"], format!("huddles/{hid}/summary.md"));
+    assert_eq!(note["ticketId"], t.as_str());
+}
+
+#[test]
+fn new_work_after_the_ask_calls_off_the_timed_close_and_a_fresh_ask_counts_down_again() {
+    let b = board();
+    let (t, hid) = asked_to_close(&b);
+    let run = format!("b/{t}");
+    let agent = format!("{hid}/reviewer/{}", token(&b, &hid, "reviewer"));
+    // A helper's message that wakes no helper keeps the ask.
+    assert_eq!(call(&b, "POST", &format!("/{hid}/messages"), json!({ "text": "@main all checked" }), Some(&run), Some(&agent)).0, 201);
+    assert!(on_disk(&b, &hid)["closeRequest"].is_object());
+    // The user re-engages a helper: the ask (and its timer, already past by then) goes.
+    let past = close_at_ms(&b, &hid) + 1.0;
+    call(&b, "POST", &format!("/{hid}/messages"), json!({ "text": "@reviewer also check the logout" }), None, None);
+    assert!(on_disk(&b, &hid)["closeRequest"].is_null());
+    assert!(messages(&b, &hid).iter().any(|m| m["text"].as_str().unwrap().starts_with("The ask to close is called off: @you wrote")));
+    assert!(!b.hs.op(|hs| hs.close_check("b", &hid, past)).unwrap());
+    b.hs.close_due("b", past);
+    assert_eq!(on_disk(&b, &hid)["status"], "live");
+    // A plain message from the user calls it off too.
+    for p in ["main", "reviewer"] {
+        b.hs.op(|hs| hs.update_p("b", &hid, p, ckanban_board::huddles::service::obj([("cursor", json!(999))]))).unwrap();
+    }
+    assert_eq!(call(&b, "POST", &format!("/{hid}/close-request"), json!({ "reason": "done again" }), Some(&run), None).0, 200);
+    call(&b, "POST", &format!("/{hid}/messages"), json!({ "text": "wait, one thing" }), None, None);
+    assert!(on_disk(&b, &hid)["closeRequest"].is_null());
+    // @main asks again once the round is done: a new countdown, and the sweep closes it when that passes.
+    for p in ["main", "reviewer"] {
+        b.hs.op(|hs| hs.update_p("b", &hid, p, ckanban_board::huddles::service::obj([("cursor", json!(999))]))).unwrap();
+    }
+    assert_eq!(call(&b, "POST", &format!("/{hid}/close-request"), json!({ "reason": "done for real" }), Some(&run), None).0, 200);
+    let at = close_at_ms(&b, &hid);
+    assert!(at > past);
+    b.hs.close_due("b", at + 1.0);
+    assert_eq!(on_disk(&b, &hid)["status"], "closed");
+}
+
+#[test]
+fn start_asks_instead_of_closing_a_huddle_kept_open_or_with_something_for_you() {
+    use ckanban_board::huddles::start::CLOSE_REQUESTED;
+    let b = board();
+    // Keep open: the ask stays, but a Start no longer counts it finished.
+    let (t, hid) = asked_to_close(&b);
+    assert!(b.hs.live_for_start("b", &t)[0].finished());
+    assert_eq!(call(&b, "POST", &format!("/{hid}/keep-open"), json!({}), None, None).0, 200);
+    let h = &b.hs.live_for_start("b", &t)[0];
+    assert!(h.state != CLOSE_REQUESTED && !h.finished(), "{h:?}");
+    // Each thing that waits for the user holds the start the same way.
+    let cases: [(&str, Value); 3] = [
+        ("findings", json!([{ "id": "f1", "text": "x", "status": "open" }])),
+        ("learnings", json!([{ "id": "l1", "from": "reviewer", "status": "pending", "teammate": { "name": "x" } }])),
+        ("handIns", json!([{ "id": "c1", "from": "reviewer", "status": "waiting" }])),
+    ];
+    for (k, v) in cases {
+        let (t, hid) = asked_to_close(&b);
+        b.hs.op(|hs| hs.update("b", &hid, |x| {
+            x.insert(k.into(), v.clone());
+        }))
+        .unwrap();
+        let h = &b.hs.live_for_start("b", &t)[0];
+        assert!(!h.finished(), "{k}: {h:?}");
+        // A waiting hand-in alone keeps the ask's state (the box says a hand-in waits).
+        assert_eq!(h.state == CLOSE_REQUESTED, k == "handIns", "{k}: {h:?}");
+    }
+    // An unread message for the user.
+    let (t, hid) = asked_to_close(&b);
+    let agent = format!("{hid}/reviewer/{}", token(&b, &hid, "reviewer"));
+    call(&b, "POST", &format!("/{hid}/messages"), json!({ "text": "@you one question first" }), Some(&format!("b/{t}")), Some(&agent));
+    let h = &b.hs.live_for_start("b", &t)[0];
+    assert!(h.state != CLOSE_REQUESTED && !h.finished(), "{h:?}");
+}
+
+#[test]
+fn the_needs_you_alert_waits_out_the_timed_close_and_says_what_holds_it() {
+    let b = board();
+    let (t, hid) = asked_to_close(&b);
+    let state = || b.hs.host_states("b")[&t].clone();
+    // Counting down: no close alert, and the board's own close ask isn't "1 for you".
+    assert_eq!(state()["closeRequest"], true);
+    assert_eq!(state()["closeAsk"], Value::Null);
+    assert_eq!(state()["tagged"], 0);
+    assert_eq!(messages(&b, &hid).last().unwrap()["seq"], on_disk(&b, &hid)["closeRequest"]["seq"]);
+    let set = |f: Box<dyn FnOnce(&mut serde_json::Map<String, Value>)>| b.hs.op(|hs| hs.update("b", &hid, f)).unwrap();
+    // A hand-in waits, still inside the grace: nothing yet.
+    set(Box::new(|x| {
+        x.insert("handIns".into(), json!([{ "id": "c1", "from": "reviewer", "status": "waiting" }]));
+    }));
+    assert_eq!(state()["closeAsk"], Value::Null);
+    // The close time passed and the hand-in holds it: the alert says so, and the sweep marks it once (an event).
+    let past = ckanban_core::time::iso(ckanban_core::time::now_ms() - 1000.0);
+    set(Box::new(move |x| {
+        x["closeRequest"]["closeAt"] = json!(past);
+    }));
+    assert_eq!(state()["closeAsk"], "Huddle stays open: a hand-in waits for your decision");
+    b.hs.close_due("b", ckanban_core::time::now_ms());
+    let held = on_disk(&b, &hid)["closeRequest"]["heldAt"].clone();
+    assert!(held.is_string());
+    b.hs.close_due("b", ckanban_core::time::now_ms() + 5.0);
+    assert_eq!(on_disk(&b, &hid)["closeRequest"]["heldAt"], held, "marked once");
+    // Only a working helper holds it: that clears by itself, no alert.
+    set(Box::new(|x| {
+        x.insert("handIns".into(), json!([{ "id": "c1", "from": "reviewer", "status": "accepted" }]));
+    }));
+    let seq = on_disk(&b, &hid)["seq"].clone();
+    b.hs.op(|hs| hs.update_p("b", &hid, "reviewer", ckanban_board::huddles::service::obj([("cursor", seq)]))).unwrap();
+    call(&b, "POST", &format!("/{hid}/messages"), json!({ "text": "@reviewer one more look" }), None, None);
+    // That tag called off the ask; @main asks again while the reviewer still works, and the time passes.
+    assert_eq!(call(&b, "POST", &format!("/{hid}/close-request"), json!({ "reason": "done" }), Some(&format!("b/{t}")), None).0, 200);
+    let past = ckanban_core::time::iso(ckanban_core::time::now_ms() - 1000.0);
+    set(Box::new(move |x| {
+        x["closeRequest"]["closeAt"] = json!(past);
+    }));
+    assert_eq!(waits_for(&b, &hid), "a helper is still working");
+    assert_eq!(state()["closeAsk"], Value::Null);
+    // Kept open by the user: no alert either.
+    b.hs.op(|hs| hs.update_p("b", &hid, "reviewer", ckanban_board::huddles::service::obj([("cursor", json!(999))]))).unwrap();
+    call(&b, "POST", &format!("/{hid}/keep-open"), json!({}), None, None);
+    assert_eq!(state()["closeAsk"], Value::Null);
+}
+
+#[test]
+fn keep_open_cancels_the_timed_close_and_a_restart_keeps_the_timer() {
+    let b = board();
+    let (_t, hid) = asked_to_close(&b);
+    let at = close_at_ms(&b, &hid);
+    // The time is in the huddle's file: a fresh room on the same folder (a restart) still closes it when due.
+    let team = Arc::new(Team::new(&b.root));
+    let again = Huddles::new(&b.root, team);
+    again.attach(b.tickets.clone(), Arc::new(ckanban_board::api::StandIn));
+    assert!(!again.op(|hs| hs.close_check("b", &hid, at - 1.0)).unwrap());
+    // Keep open: only the user; the ask stays, the timer goes.
+    assert_eq!(call(&b, "POST", &format!("/{hid}/keep-open"), json!({}), Some(&format!("b/{_t}")), None).0, 403);
+    let (st, v) = call(&b, "POST", &format!("/{hid}/keep-open"), json!({}), None, None);
+    assert_eq!(st, 200, "{v}");
+    assert!(v["closeRequest"].get("closeAt").is_none());
+    assert!(v["closeRequest"]["keptOpenAt"].is_string());
+    b.hs.close_due("b", at + 60_000.0);
+    assert!(!again.op(|hs| hs.close_check("b", &hid, at + 60_000.0)).unwrap());
+    assert_eq!(on_disk(&b, &hid)["status"], "live");
+    // The user's Close still works, with its line in the chat.
+    call(&b, "POST", &format!("/{hid}/close"), json!({}), None, None);
+    assert_eq!(on_disk(&b, &hid)["status"], "closed");
+    let notes = b.tickets.get("b", &_t).unwrap().json["boardNotes"].clone();
+    assert_eq!(notes.as_array().unwrap().last().unwrap()["text"], "You closed the huddle.");
+}
+
+#[test]
+fn the_ticket_is_woken_only_when_idle_in_planning_or_review() {
+    use std::sync::Mutex;
+    struct Spy(Mutex<Vec<String>>);
+    impl ckanban_board::huddles::HuddleRunner for Spy {
+        fn chat_ticket(&self, _slug: &str, ticket: &str, text: String) -> Option<futures_util::future::BoxFuture<'static, Result<(), String>>> {
+            self.0.lock().unwrap().push(format!("{ticket}: {text}"));
+            Some(Box::pin(std::future::ready(Ok(()))))
+        }
+    }
+    for (status, woken) in [("backlog", false), ("planning", true), ("review", true), ("in_progress", false)] {
+        let b = board();
+        let spy = Arc::new(Spy(Mutex::new(Vec::new())));
+        b.hs.set_runner(spy.clone());
+        let (t, hid) = asked_to_close(&b);
+        let mut patch = Map::new();
+        patch.insert("sessionStarted".into(), true.into());
+        b.tickets.update_with("b", &t, |_| Ok(patch)).unwrap();
+        b.tickets.update_with("b", &t, |_| {
+            let mut m = Map::new();
+            m.insert("status".into(), status.into());
+            Ok(m)
+        })
+        .unwrap();
+        let at = close_at_ms(&b, &hid);
+        assert!(b.hs.op(|hs| hs.close_check("b", &hid, at + 1.0)).unwrap());
+        let asks = spy.0.lock().unwrap().clone();
+        assert_eq!(asks.len(), usize::from(woken), "{status}: {asks:?}");
+        if woken {
+            assert!(asks[0].contains(&format!("huddles/{hid}/summary.md")), "{asks:?}");
+        }
+    }
+}

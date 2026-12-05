@@ -14,24 +14,26 @@ const STATE_LABEL: Record<string, [string, string]> = {
 
 const stateOf = (plan: Ticket["plan"]): [string, string] => plan ? STATE_LABEL[plan.state] ?? [plan.state, "stopped"] : ["Not started", "stopped"];
 
-/** Every task of a main ticket is done: a muted "Plan finished · 5 of 5" with Move to Done (while it isn't Done) and an Add more tasks link. */
-export function PlanFinished({ ticket, total, onMoveToDone, onAddMore }: {
+/** Every task of a main ticket is done: a muted "Plan finished · 5 of 5" and an Add more tasks link. The board moves a
+ * finished plan's ticket to Review, so it ends like every ticket, with Mark done: the ticket panel shows its own Mark
+ * done button; the Tasks tab passes onMarkDone for the same button there (shown only while the ticket is in Review). */
+export function PlanFinished({ ticket, total, onMarkDone, onAddMore }: {
   ticket: Ticket;
   total: number;
-  onMoveToDone: () => void;
+  onMarkDone?: () => void;
   onAddMore: () => void;
 }) {
   return (
     <div className="plan-finished" role="status">
       <span className="plan-finished-line">Plan finished · {total} of {total}</span>
-      {ticket.status !== "done" && <button className="btn primary small" onClick={onMoveToDone}>Move to Done</button>}
+      {onMarkDone && ticket.status === "review" && <button className="btn primary small" onClick={onMarkDone}>Mark done</button>}
       <button className="link-btn plan-add-more" onClick={onAddMore} title="Ask Claude in the chat for more tasks">Add more tasks</button>
     </div>
   );
 }
 
 /** The plan controls at the top of a main ticket's Tasks tab: state and Start / Pause / Resume. */
-export function PlanControls({ slug, ticket, tasks, onOpenTicket, onError, onMoveToDone, onAddMore, countShown }: {
+export function PlanControls({ slug, ticket, tasks, onOpenTicket, onError, onMarkDone, onAddMore, countShown }: {
   slug: string;
   /** The feature's status summary above already says "N of M done": leave the count off this line. */
   countShown?: boolean;
@@ -40,7 +42,7 @@ export function PlanControls({ slug, ticket, tasks, onOpenTicket, onError, onMov
   tasks: Ticket[];
   onOpenTicket: (id: string) => void;
   onError: (m: string) => void;
-  onMoveToDone: () => void;
+  onMarkDone: () => void;
   onAddMore: () => void;
 }) {
   const [busy, setBusy] = useState(false);
@@ -79,7 +81,7 @@ export function PlanControls({ slug, ticket, tasks, onOpenTicket, onError, onMov
       )}
       {!finished && plan?.state === "stuck" && plan.reason && <p className="field-help plan-reason">{plan.reason}</p>}
       {finished ? (
-        <PlanFinished ticket={ticket} total={total} onMoveToDone={onMoveToDone} onAddMore={onAddMore} />
+        <PlanFinished ticket={ticket} total={total} onMarkDone={onMarkDone} onAddMore={onAddMore} />
       ) : (
         <div className="plan-actions">
           {!plan || plan.state === "done" ? (

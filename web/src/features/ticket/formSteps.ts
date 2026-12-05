@@ -45,3 +45,6 @@ export function waitingChip(questions: number | null, formOnScreen: boolean, bar
   if (!questions || formOnScreen || barForForm) return null;
   return `Answer ${questions} question${questions > 1 ? "s" : ""}`;
 }
+
+/** A form of one pick-one question with nothing typed in "Or type your own": picking an option sends it at once. */
+export const sendsOnPick = (total: number, multiSelect: boolean | undefined, other: string) => total === 1 && !multiSelect && !other.trim();

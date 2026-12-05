@@ -5,7 +5,7 @@
 // broken, waiting on you and next step from Claude's update_status. The chat lists what waits on the user in its
 // "N waiting on you" button (TaskSheet.tsx).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
-import { api, type FeatureStatus, type Ticket } from "../../lib/api";
+import { api, NotStarted, type FeatureStatus, type Ticket } from "../../lib/api";
 import { familyOf, featureRows, isFeature, STATE_WORDS, shownState, workingInFamily, type FamilyState } from "../family/family";
 import { InfoIcon } from "../../components/icons";
 import { pausedLine } from "../usage/limitText";
@@ -104,7 +104,8 @@ function StepLine({ title, why, action, onOpen }: { title: string; why?: string;
     try {
       await action!.run();
     } catch (e) {
-      toast((e as Error).message, { tone: "error" });
+      // Not now in the daemon's start box: a quiet cancel.
+      if (!(e instanceof NotStarted)) toast((e as Error).message, { tone: "error" });
     } finally {
       setBusy(false);
     }

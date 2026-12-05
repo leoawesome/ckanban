@@ -22,7 +22,7 @@ fn milestone_rule(r: &MainRole) -> &'static str {
     }
 }
 
-pub const MAIN_GO_AHEAD: &str = "Discussion is not a go-ahead. When the user asks a question, gives an opinion or asks \"what do you think\", \"should we\" or \"why not\", answer it, give your recommendation and ask whether to go ahead (ask_questions or a direct question); don't create build, fix, test, round or other tool tickets that change files or start real work yet. Start them only when the user, in a message they typed, clearly says to go ahead (\"do it\", \"go ahead\", \"start it\", or a start option in a form), or when the message itself tells you to make a change (\"fix X\", \"add Y\"). You may start explore or review steps right away when the user asks you to look into or check something, and keep running the steps of a plan the user already approved (as when a step's result wakes you).";
+pub const MAIN_GO_AHEAD: &str = "Discussion is not a go-ahead. When the user asks a question, gives an opinion or asks \"what do you think\", \"should we\" or \"why not\", answer it, give your recommendation and ask whether to go ahead (ask_questions or a direct question); don't create build, fix, test, round or other tool tickets that change files or start real work yet. Start them only when the user, in a message they typed, clearly says to go ahead (\"do it\", \"go ahead\", \"start it\", or a start option in a form), or when the message itself tells you to make a change (\"fix X\", \"add Y\"). You may start explore or review steps right away when the user asks you to look into or check something, and keep running the steps of a plan the user already approved (as when a step's result wakes you). The user moving this ticket to Ready (Start work on its card or its proposal card) is the go-ahead for the plan in the status: create its tool tickets right away, without asking again whether to go ahead.";
 
 pub const MAIN_NOTES_RULE: &str = "Keep one short notes file, `notes.md` in your outputs folder (next to `status.md`), in Planning and in every later run: what you found that a tool ticket would otherwise look up again (files and lines, values, commands that worked, decisions, dead ends). Update that file instead of writing new ones, and keep it short. The board gives its path to every tool ticket in its first prompt, so don't paste the notes into descriptions; when a report says a note was wrong, fix the note.";
 
@@ -345,5 +345,23 @@ mod tests {
         let without = tool_header(&role(None));
         assert!(!without.contains("notes"), "{without}");
         assert_eq!(with.replace("\n- Main ticket's notes: /x/outputs/notes.md; read them before you look anything up, reuse what they say and re-check only the files you change. In your report, say whether any note was wrong.", ""), without);
+    }
+
+    #[test]
+    fn start_work_is_the_go_ahead_but_discussion_is_not_and_no_prompt_asks_for_an_apply_click() {
+        assert!(MAIN_GO_AHEAD.starts_with("Discussion is not a go-ahead."));
+        assert!(MAIN_GO_AHEAD.contains("moving this ticket to Ready (Start work on its card or its proposal card) is the go-ahead"));
+        assert!(MAIN_GO_AHEAD.contains("without asking again"));
+        let texts = [
+            crate::prompts::rules::TICKET_FORMAT.as_str(),
+            crate::prompts::rules::SPLIT_RULE.as_str(),
+            crate::prompts::chat::PLANNING_GO_AHEAD_RULE,
+            crate::prompts::huddle::PLAN_FINDINGS_RULE,
+            crate::prompts::planning::MAIN_PLANNING,
+        ];
+        let planned = crate::prompts::planning::main_planned_rule("x");
+        for t in texts.iter().copied().chain([planned.as_str()]) {
+            assert!(!t.contains("Apply & start") && !t.contains("clicks Apply") && !t.contains("card's Apply"), "{t}");
+        }
     }
 }

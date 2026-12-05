@@ -1,5 +1,6 @@
 //! A Telegram reply to an alert goes into that ticket's chat (`src/helper/tgreply.ts`): an answer to its open
-//! question gets a Send echo first (Settings can turn it off); anything else a Confirm; a usage limit, proposal or
+//! question gets a Send echo first (Settings can turn it off); a reply to a failed or blocked ticket's own alert goes
+//! at once (that setting is about answers to questions); anything else a Confirm; a usage limit, proposal or
 //! huddle "This needs the board."; an old or answered alert sends nothing (an answered one offers "Send anyway"); a
 //! summary about several tickets asks which one. Buttons are pending actions (single-use, ~10 minutes); every tap
 //! checks the ticket again. When a ticket that got a message from Telegram ends its turn, its reply goes back.
@@ -135,7 +136,7 @@ impl Telegram {
             self.pick(r, &items, out).await;
             return true;
         }
-        self.route(r, &items[0], out).await;
+        self.route(r, &items[0], out, true).await;
         true
     }
 
@@ -251,8 +252,23 @@ impl Telegram {
         "This isn't an answer to its question: it starts the ticket working."
     }
 
-    /// One ticket: stop, echo (answer), Confirm (steer) or "already answered" with Send anyway.
-    fn route<'a>(&'a self, r: &'a Incoming, t: &'a Value, out: &'a Out) -> futures_util::future::BoxFuture<'a, ()> {
+    /// A typed reply straight to this ticket's own failed or blocked alert goes at once: the user wrote it to that
+    /// alert on purpose, and the ticket isn't working, so nothing it does is changed. Review tickets ("looks good"
+    /// there would start work again; their Mark done button is the approval), running ones and replies picked from a
+    /// summary keep the Confirm; an old alert never gets here (`check` refuses it).
+    fn sends_at_once(&self, t: &Value) -> bool {
+        let (board, id) = (s(t, "board"), s(t, "ticketId"));
+        let Some(w) = t.get("key").and_then(Value::as_str).filter(|k| !k.is_empty()).and_then(|k| self.wait(k)) else { return false };
+        if js::truthy(w.get("closedAt")) || !matches!(kind_of(&w), "failed" | "blocked") {
+            return false;
+        }
+        let Some(ticket) = self.ticket(board, id) else { return false };
+        !self.running(board, id) && matches!(ticket.s("outcome").unwrap_or(""), "failed" | "blocked") && !js::truthy(ticket.get("stalled"))
+    }
+
+    /// One ticket: stop, echo (answer), Confirm (steer) or "already answered" with Send anyway. `direct`: a reply to
+    /// that ticket's own alert (not picked from a summary).
+    fn route<'a>(&'a self, r: &'a Incoming, t: &'a Value, out: &'a Out, direct: bool) -> futures_util::future::BoxFuture<'a, ()> {
         Box::pin(async move {
             match self.check(t, r) {
                 Check::Stop(text, url) => {
@@ -277,6 +293,10 @@ impl Telegram {
                     let target = with_key(t, key.as_deref());
                     let ask_typed = self.tg_settings().get("askTyped").and_then(Value::as_bool).unwrap_or(false);
                     if mode == "answer" && !ask_typed {
+                        self.deliver(r, &target, out, None).await;
+                        return;
+                    }
+                    if mode == "steer" && direct && self.sends_at_once(&target) {
                         self.deliver(r, &target, out, None).await;
                         return;
                     }
@@ -394,7 +414,7 @@ impl Telegram {
             };
             out.edit(message_id, &text, None).await;
             if ticket.is_some() {
-                self.route(&r, t, out).await;
+                self.route(&r, t, out, false).await;
             }
             return if ticket.is_some() { "OK".into() } else { "Gone".into() };
         }

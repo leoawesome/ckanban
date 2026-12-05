@@ -50,6 +50,8 @@ export function phoneStatus(t: StatusTicket, finish: FinishMark | null, att: { k
   if (t.huddleBusy) return { label: HUDDLE_WORKING, tone: "info", busy: true };
   if (t.autoHuddle && !t.running) return t.autoHuddle.state === "waiting" ? { label: "Waiting for huddle", tone: "warn" } : { label: "Auto huddle", tone: "info", busy: true };
   if (waitsForSlot({ id: "", order: 0, ...t })) return { label: "Queued", tone: "warn" };
+  // Queued (waiting for a slot): the same word as its card ("Queued · #N") and the In Progress column's queue.
+  if (t.status === "ready" && !t.running) return { label: "Queued", tone: "warn" };
   if (t.status === "in_progress") return { label: "Running", tone: "info", busy: true, mood: runMood(t.lastActivity) };
   if (t.running) return { label: "Replying", tone: "info", busy: true, mood: runMood(t.lastActivity) };
   if (t.error?.startsWith("corrupt")) return { label: "Corrupt file", tone: "err" };
@@ -71,4 +73,30 @@ export function turnReason(att: { kind: string; label: string } | null, limitLab
   if (att.kind === "review") return "review the result";
   const label = att.kind === "limit" ? limitLabel : att.label;
   return label.charAt(0).toLowerCase() + label.slice(1);
+}
+
+/** What the phone Chat tab's turn bar offers: the attention's own button, else the ticket's next step. */
+export type TurnStep = { kind: "goal" | "start" | "done"; text: string; label: string; tone: StatusTone | "accent" };
+
+/**
+ * The phone Chat tab's one-line bar above the message box, so a phone never needs the Ticket tab for the next step.
+ * "Your turn" (the attention, with its own button) wins; else Start work in Backlog/Planning (not while the chat's
+ * newest proposal card waits to be written or shows its own Start work, nor for a task its main ticket starts), else Mark done in Review or
+ * Mark done once every task of a main ticket's plan is done (the board moves it to Review then). Nothing while Claude works.
+ */
+export function turnStep(o: {
+  status: string; working: boolean; att: { kind: string; label: string } | null; goalLabel: string | null;
+  reason: string; finished: boolean; isTask: boolean; taskWaits: boolean; proposalPending: boolean;
+  /** The newest proposal card shows its own Start work ("Ticket updated" or "Proposed ticket", not started yet). */
+  cardOffersStart?: boolean;
+}): TurnStep | null {
+  if (o.working) return null;
+  if (o.att && o.goalLabel) return { kind: "goal", text: o.reason, label: o.goalLabel, tone: attTone(o.att.kind) };
+  if (o.status === "done") return null;
+  if (o.finished) return { kind: "done", text: o.reason || "every task is done", label: "Mark done", tone: "ok" };
+  if (o.status === "review") return { kind: "done", text: o.reason || "review the result", label: "Mark done", tone: o.att ? attTone(o.att.kind) : "ok" };
+  if ((o.status === "backlog" || o.status === "planning") && !o.taskWaits && !o.proposalPending && !o.cardOffersStart) {
+    return { kind: "start", text: o.reason || "ready when you are", label: o.isTask ? "Start this task" : "Start work", tone: o.att ? attTone(o.att.kind) : "accent" };
+  }
+  return null;
 }

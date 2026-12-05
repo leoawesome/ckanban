@@ -274,6 +274,18 @@ export function budgetRaise(spent: number, max: number, step: number): number {
 export const clause = (s: string) => s.trim().replace(/\.+$/, "");
 
 /**
+ * The timed close on the close-ask line: "Closing in 9 min" during the grace, then what still keeps it open, else
+ * "Closing now" (the board's next sweep, within 30 s). Null: no timed close (an auto huddle, or Keep open pressed).
+ */
+export function closeCountdown(h: { closeRequest?: { closeAt?: string } | null; closeWaitsFor?: string | null }, now: number): string | null {
+  const at = h.closeRequest?.closeAt ? Date.parse(h.closeRequest.closeAt) : NaN;
+  if (!Number.isFinite(at)) return null;
+  const left = at - now;
+  if (left > 0) return `Closing in ${Math.max(1, Math.ceil(left / 60_000))} min`;
+  return h.closeWaitsFor ? `Closes once nothing waits: ${h.closeWaitsFor}` : "Closing now";
+}
+
+/**
  * The budget stopped the huddle after its work was finished (a close request was open, or nothing was going on):
  * the brake dock then suggests Close, with Resume as the second choice.
  */

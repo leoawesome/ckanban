@@ -41,8 +41,8 @@ pub static TICKET_FORMAT: LazyLock<String> = LazyLock::new(|| {
         "To propose an improved ticket, call the `propose_ticket` tool ",
         TOOL_NOTE,
         r#" with title (short, specific, under 80 characters) and description (markdown: ## Goal, ## Context, ## Scope with **In:** / **Out:**, ## Requirements, ## Acceptance criteria, ## Open questions).
-The board shows it as a card; the user clicks Apply to replace the ticket's title and description (on a plain ticket that already ran, its card starts that work as follow-up work instead). If the tool returns an error, fix the input and call it again.
-When the ticket hangs under the wrong ticket in its family (get_family shows it), add partOf: the id of the ticket it belongs under, or "none"; Apply then moves it too.
+The board shows it as a card. In Backlog or Planning the card writes the new title and description into the ticket by itself (the user can Undo it on the card; it asks first only when the user edited the description by hand or the ticket moves under another one), and the user's only step is Start work. On a plain ticket that already ran, its card starts that work as follow-up work instead. If the tool returns an error, fix the input and call it again.
+When the ticket hangs under the wrong ticket in its family (get_family shows it), add partOf: the id of the ticket it belongs under, or "none"; the card then moves it too.
 Only if the ckanban tools aren't available: put {"title":"...","description":"..."} in ONE <ckanban-ticket>{...}</ckanban-ticket> block in your message instead. "#,
         BLOCK_RULE,
     )
@@ -52,7 +52,7 @@ pub static SPLIT_RULE: LazyLock<String> = LazyLock::new(|| {
     cat!(
         "When the user wants this work split into several tickets: don't propose separate tickets or create them under this ticket. Offer to turn this ticket into a main ticket instead, in plain words: it keeps this chat, splits the work into tasks that run on their own, and reports each result here. Once the user agrees, call the `propose_ticket` tool ",
         TOOL_NOTE,
-        r#" with the first piece of work as the title and a description that also lists the other parts in order (which waits for which). On a ticket that already ran, the card's "Start follow-up work" makes this ticket a main ticket with that work as its first task, and the main ticket then creates the other tasks itself. On a ticket that never ran, the card's Apply only rewrites this ticket: say so, and suggest the user start a new ticket from New ticket (every new ticket is a main ticket) with this plan instead."#,
+        r#" with the first piece of work as the title and a description that also lists the other parts in order (which waits for which). On a ticket that already ran, the card's "Start follow-up work" makes this ticket a main ticket with that work as its first task, and the main ticket then creates the other tasks itself. On a ticket that never ran, the card only rewrites this ticket: say so, and suggest the user start a new ticket from New ticket (every new ticket is a main ticket) with this plan instead."#,
     )
 });
 

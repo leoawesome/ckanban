@@ -1,12 +1,12 @@
 // The phone ticket header's one status button (web/src/features/ticket/phoneStatus.ts): its label and colour.
 import { expect, test } from "bun:test";
-import { phoneStatus } from "./phoneStatus";
+import { phoneStatus, turnStep } from "./phoneStatus";
 
 const t = (o: Record<string, unknown> = {}) => ({ status: "backlog" as const, outcome: null, ...o }) as Parameters<typeof phoneStatus>[0];
 
 test("no outcome: the column name in grey", () => {
   expect(phoneStatus(t(), null, null)).toEqual({ label: "Backlog", tone: "neutral" });
-  expect(phoneStatus(t({ status: "ready" }), null, null)).toEqual({ label: "In Progress", tone: "neutral" });
+  expect(phoneStatus(t({ status: "ready" }), null, null)).toEqual({ label: "Queued", tone: "warn" });
   expect(phoneStatus(t({ status: "done", outcome: "failed" }), null, null)).toEqual({ label: "Done", tone: "neutral" });
 });
 
@@ -38,4 +38,32 @@ test("a main ticket whose tasks still run says Working on tasks, not Ready for r
   expect(phoneStatus(t, null, { kind: "review", label: "Ready for review" })).toEqual({ label: "Working on tasks", tone: "info", busy: true });
   expect(phoneStatus(t, null, { kind: "questions", label: "Answer 2 questions" }).label).toBe("Answer 2 questions");
   expect(phoneStatus({ ...t, familyWorking: 0 }, null, null).label).toBe("Ready for review");
+});
+
+// The phone Chat tab's turn bar (turnStep): the next step without a switch to the Ticket tab.
+const ts = (o: Partial<Parameters<typeof turnStep>[0]> = {}) => turnStep({ status: "backlog", working: false, att: null, goalLabel: null,
+  reason: "", finished: false, isTask: false, taskWaits: false, proposalPending: false, ...o });
+
+test("turn bar: Your turn wins, nothing while Claude works", () => {
+  expect(ts({ att: { kind: "questions", label: "Answer 2 questions" }, goalLabel: "Answer", reason: "answer 2 questions" }))
+    .toEqual({ kind: "goal", text: "answer 2 questions", label: "Answer", tone: "warn" });
+  expect(ts({ working: true })).toBeNull();
+});
+
+test("turn bar: Start work in Backlog and Planning", () => {
+  expect(ts()).toEqual({ kind: "start", text: "ready when you are", label: "Start work", tone: "accent" });
+  expect(ts({ status: "planning" })?.label).toBe("Start work");
+  expect(ts({ isTask: true })?.label).toBe("Start this task");
+  expect(ts({ taskWaits: true })).toBeNull();
+  expect(ts({ status: "planning", proposalPending: true })).toBeNull();
+  // The newest proposal card shows its own Start work ("Ticket updated" or "Update ticket"): one Start on screen.
+  expect(ts({ cardOffersStart: true })).toBeNull();
+  expect(ts({ status: "planning", cardOffersStart: true })).toBeNull();
+  expect(ts({ status: "ready" })).toBeNull();
+});
+
+test("turn bar: Mark done in Review and when the plan is finished", () => {
+  expect(ts({ status: "review" })).toEqual({ kind: "done", text: "review the result", label: "Mark done", tone: "ok" });
+  expect(ts({ status: "review", finished: true })?.label).toBe("Mark done");
+  expect(ts({ status: "done" })).toBeNull();
 });

@@ -286,11 +286,19 @@ impl BoardHooks for Wired {
         }
     }
 
-    fn huddle_live(&self, slug: &str, id: &str) -> bool {
-        use crate::huddles::model::s;
-        self.huddles.as_ref().is_some_and(|h| {
-            h.files.open(slug).iter().any(|x| s(x, "hostTicket") == id && s(x, "status") == "live" && x.get("auto").is_none_or(|a| a.is_null() || a == false))
+    fn live_huddles(&self, slug: &str, id: &str) -> Vec<crate::huddles::start::LiveHuddle> {
+        self.huddles.as_ref().map(|h| h.live_for_start(slug, id)).unwrap_or_default()
+    }
+
+    fn close_huddle(&self, slug: &str, hid: &str, why: Option<&str>) -> Result<(), String> {
+        let Some(h) = &self.huddles else { return Err("huddles are not running".into()) };
+        h.op(|h| {
+            h.close(slug, hid, why, true)?;
+            // The ticket's work starts now, so its Claude isn't woken for the line.
+            h.close_note(slug, hid, &format!("The huddle closed: {}.", why.unwrap_or("you closed it to start the work")), false);
+            Ok::<_, crate::team::Fail>(())
         })
+        .map_err(|e| e.message)
     }
 
     fn huddle_open(&self, slug: &str, id: &str) -> bool {

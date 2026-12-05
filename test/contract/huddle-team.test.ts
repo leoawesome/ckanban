@@ -151,8 +151,21 @@ describe("huddle room", () => {
     expect(req.data.closeRequest).toMatchObject({ by: "main", reason: "the review is done" });
     expect(messages(h.id).at(-1)).toMatchObject({ kind: "system", mentions: ["you"] });
     expect(messages(h.id).at(-1).text).toStartWith("@main asks to close the huddle: the review is done.");
+    // A user huddle closes by itself after the grace (closeAt), unless something waits; Keep open drops the timer.
+    const closeAt = Date.parse(req.data.closeRequest.closeAt);
+    expect(closeAt - Date.parse(req.data.closeRequest.at)).toBe(10 * 60_000);
+    expect(req.data).toHaveProperty("closeWaitsFor");
+    expect((await d.api("POST", `${base}/huddles/${h.id}/keep-open`, {}, mainRun)).status).toBe(403);
+    const kept = await d.api("POST", `${base}/huddles/${h.id}/keep-open`, {});
+    expect(kept.status).toBe(200);
+    expect(kept.data.closeRequest.closeAt).toBeUndefined();
+    expect(kept.data.closeRequest.keptOpenAt).toBeString();
+    expect(kept.data.status).toBe("live");
     const closed = await d.api("POST", `${base}/huddles/${h.id}/close`, {});
     expect(closed.data).toMatchObject({ status: "closed", summary: `huddles/${h.id}/summary.md` });
+    // One line in the ticket's chat with the summary's file.
+    const host = (await d.api("GET", `${base}/tickets/${t.id}`)).data;
+    expect(host.boardNotes.at(-1)).toMatchObject({ ticketId: t.id, text: "You closed the huddle.", huddleId: h.id, file: `huddles/${h.id}/summary.md` });
     // The summary @main wrote is kept as it is.
     expect(readFileSync(summary, "utf8")).toBe("# Summary\n\nAll good.\n");
     expect((await d.api("POST", `${base}/huddles/${h.id}/participants/qa/restart`, {})).status).toBe(409);
