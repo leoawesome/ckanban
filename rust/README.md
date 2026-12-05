@@ -41,8 +41,8 @@ and HTTP calls, as `contracts/cli.md` writes them. The CLI contract tests run it
 - `src/cli/mod.rs`: dispatch, the usage text, the version (`CKANBAN_VERSION` at build time, else `dev`).
 - `src/cli/board.rs`: `profiles`, `ticket ...`/`tickets ...`, `call`; picking the board; `src/cli/text.rs`: what they
   print; `src/cli/http.rs`: the HTTP calls (always to 127.0.0.1, Host as Bun sends it, no Origin).
-- `src/cli/launchd.rs`: `install` (the plist byte for byte; program args are this binary), `restart`, `uninstall`,
-  `open`. `src/cli/agents.rs`: `mcp install|uninstall|status` (Claude Code and Codex; the registered command is this
+- `src/cli/launchd.rs`: `install` (the plist byte for byte; program args are this binary; plus the watchdog's
+  plist), `restart`, `uninstall`, `open`. `src/cli/watchdog.rs`: `watchdog` and `fix` (below, Life cycle). `src/cli/agents.rs`: `mcp install|uninstall|status` (Claude Code and Codex; the registered command is this
   binary plus `mcp`). `src/cli/args.rs`: argument parsing.
 - `dev` and `start` are the server (above); `mcp` alone is the stdio MCP server (`src/mcp/`).
 - `src/cli/browser_mcp/`: `browser-mcp`, one run's stdio MCP server for a board browser (its tool list and page
@@ -79,7 +79,20 @@ register `ckanban-rs mcp` (this binary). `test/contract/mcp.test.ts` and `mcp-pa
   With no Bun to fall back to, read `daemon.log` first, then see "Way back" below. (A start that keeps the page up and
   answers `/api/*` with 503 and the reason would be friendlier: not done yet.)
 - SIGTERM or SIGINT, or a restart the board asked for (`POST /api/restart`, once its runs are done): the runs stop
-  (marked so the next start resumes them), the core stops, the process exits 0 and launchd starts it again.
+  (marked so the next start resumes them), the core stops, the process exits 0 and launchd starts it again. It writes
+  `<data>/daemon-restarting` as it stops (so does `ckanban restart` before `kickstart -k`) and removes it once listening.
+- The watchdog: a second launchd job `io.ckanban.watchdog` (written by `install`, and by the daemon at start under
+  launchd and `ckanban fix` when it is missing or out of date, without touching the daemon's plist; removed by
+  `uninstall`) runs
+  `ckanban-rs watchdog` every 60 s, once per run. When the daemon doesn't answer on its port, its job is loaded, no
+  restart is under way (marker under 2 minutes old) and it has been down for 3 minutes, it unloads and loads the job
+  again (launchd got stuck once with exit 78 and "spawn scheduled"). At most 3 reloads in a row, then one Mac
+  notification and nothing until the board is back or `ckanban fix` runs (same check, reloads at once). A job that
+  isn't loaded was stopped on purpose and is left alone, unless the watchdog's own reload unloaded it. The port and
+  data folder come from the daemon plist's environment first. Each reload goes to `daemon.log` and
+  `<data>/watchdog-notices.json`, which the daemon sends as one helper message after it starts
+  (`BoardMode::send_watchdog_notices`). State: `<data>/watchdog.json`. Tests point it at a test job with
+  `CKANBAN_LAUNCHD_LABEL` and `CKANBAN_LAUNCHAGENTS` (contracts/cli.md).
 - An older plist or MCP registration that still runs `bun src/cli.ts ...` reaches this binary through `src/cli.ts`,
   which hands every command over. `ckanban-rs install` and `ckanban-rs mcp install` point them here directly (Leo's
   Claude Code still registers `bun src/cli.ts mcp`: run `rust/target/release/ckanban-rs mcp install` once).

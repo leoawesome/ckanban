@@ -194,6 +194,8 @@ Small numbers (0 to 7) only order parts inside one component (a resize handle ov
 
 **Something in use** (a board browser, a device): name who uses it, one line each, "Used now by <task> (<board>)" with the task a link that opens it (a huddle helper or quick chat is a plain label), then what the user's action does meanwhile. A `.chip`-style tag ("In use by a task") stays for a glance; the lines sit in a `--surface-2` box with `--r-md`.
 
+**Board not answering.** A strip under the header (`.banner.down-strip`, `features/offline`), the rest of the page at opacity 0.55. Amber `--warn-soft` with a spinner while the board restarts (shown after a few seconds down, never for a blip); red `--err-soft`/`--err` with Try again after about 5 minutes. Text `--fs-md`, `--fs-lg` on phone, the button 44px on phone. Error toasts are held while it shows, and it replaces the update banner.
+
 **Toasts.** Bottom centre (desktop) or above the bottom nav (phone). `role="status"` (`role="alert"` for errors), never takes focus. 4s for info, 8s when there is an Undo, errors stay until closed. Max 3 stacked. Close button 32px / 44px phone.
 
 **Empty and loading states.** Empty: what goes here, why it's empty, one action. Loading under 300ms shows nothing; under 1s a quiet spinner; longer shows skeletons; past 10s says what it is waiting for and offers Retry.

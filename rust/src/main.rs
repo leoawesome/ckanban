@@ -122,6 +122,12 @@ async fn dev() -> u8 {
     let native = routes::Native::new(root.clone(), public_port, notify);
     // P1c: Telegram and the front desk (held requests are replayed through these routes).
     board.connect_telegram();
+    // Up again: a restart is over (the watchdog's marker), and what the watchdog did while the board was down is told.
+    cli::watchdog::clear_restart_mark(&root);
+    board.send_watchdog_notices();
+    // Installs from before the watchdog get it now, without `install` rewriting the daemon's plist (launchd.rs).
+    // Only when launchd runs this process; launchctl and plutil calls, so off the async threads.
+    tokio::task::spawn_blocking(cli::launchd::ensure_watchdog_at_start);
     let phone_accept = phone.map(|l| tokio::spawn(phone::serve(l, web.clone(), native.clone(), board.clone())));
     let accept = tokio::spawn(serve(listener, web, native, board.clone()));
     // A restart the board asked for (`POST /api/restart`, once its work is done) ends this process like a SIGTERM;
@@ -132,6 +138,8 @@ async fn dev() -> u8 {
         _ = sigint.recv() => {}
         _ = exit.notified() => eprintln!("ckanban-rs: restarting"),
     }
+    // The watchdog leaves a board that is stopping alone for a moment (launchd starts it again).
+    cli::watchdog::mark_restart(&root);
     // Runs stop first (marked so the next start resumes them). Never waits forever: past the limit the process ends
     // anyway (the runtime is dropped with a short timeout), and launchd starts a fresh one.
     // A last guard for whatever comes after (a stop step stuck on a lock): the process ends regardless.

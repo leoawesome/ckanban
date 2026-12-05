@@ -219,6 +219,20 @@ test("leader's connection drops and comes back: every tab refetches", async () =
   expect(a.refetches()).toBe(1);
 });
 
+test("leader's connection drops: every tab hears it is lost", async () => {
+  const b = browser();
+  const a = openTab(b), x = openTab(b);
+  let lostA = 0, lostX = 0;
+  a.live.onLost(() => lostA++);
+  x.live.onLost(() => lostX++);
+  await tick();
+  const s = a.tab.sources[0];
+  s.onopen?.({});
+  expect([lostA, lostX]).toEqual([0, 0]);
+  s.onerror?.({});
+  expect([lostA, lostX]).toEqual([1, 1]);
+});
+
 test("no Web Locks or BroadcastChannel: each tab opens its own connection", async () => {
   const a = openTab(null), x = openTab(null);
   await tick();

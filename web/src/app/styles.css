@@ -368,6 +368,18 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
   .update-banner > .btn { min-height: var(--tap); }
   .banner.update-banner .icon-btn { width: var(--tap); height: var(--tap); }
 }
+/* The board not answering (features/offline): amber "restarting itself", red "couldn't restart" with Try again, over
+   the faded board (MASTER §9 Banners). Only the strip stays at full strength. */
+.banner.down-strip { background: var(--warn-soft); color: var(--text); font-size: var(--fs-md); }
+.banner.down-strip.fail { background: var(--err-soft); color: var(--err); }
+.down-strip > .btn { flex: none; color: inherit; border-color: currentColor; background: transparent; }
+.down-strip > .btn:hover:not(:disabled) { background: color-mix(in srgb, currentColor 12%, transparent); }
+.app-row.board-down .app-col > :not(.down-strip), .app-row.board-down > :not(.app-col) { opacity: 0.55; transition: opacity var(--dur-fast); }
+@media (max-width: 720px) {
+  .banner.down-strip { flex-wrap: wrap; row-gap: var(--sp-2); font-size: var(--fs-lg); }
+  .banner.down-strip.has-action > span:first-child { flex-basis: 100%; }
+  .down-strip > .btn { min-height: var(--tap); }
+}
 /* Claude's sign-in (features/claudeSignin): a rounded strip under the header, yellow before it runs out, red once
    signed out (the words say which, not only the colour); Sign in on the right. */
 .banner.cs-strip { margin: var(--sp-4); border: 0; border-radius: var(--r-md); padding: var(--sp-3) var(--sp-4); font-size: var(--fs-md); }

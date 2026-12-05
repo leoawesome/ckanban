@@ -1,5 +1,9 @@
 //! `ckanban install`, `restart`, `uninstall` and `open` (`src/cli/cli.ts`, `src/cli/launchd.ts`,
-//! `src/cli/uninstall-extras.ts`): the launchd job `io.ckanban.daemon`, its plist byte for byte as Bun writes it.
+//! `src/cli/uninstall-extras.ts`): the launchd job `io.ckanban.daemon`, its plist byte for byte as Bun writes it, and
+//! the watchdog job `io.ckanban.watchdog` next to it (watchdog.rs).
+//!
+//! Tests may point these at a test job: CKANBAN_LAUNCHD_LABEL (the daemon's label; the watchdog's is
+//! `<label>.watchdog`) and CKANBAN_LAUNCHAGENTS (the plist folder).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -11,6 +15,10 @@ use super::agents::{Agent, Registry};
 use super::{board_port, home, out};
 
 pub const LABEL: &str = "io.ckanban.daemon";
+/// The watchdog job (watchdog.rs): runs `ckanban-rs watchdog` every minute and exits.
+pub const WATCHDOG_LABEL: &str = "io.ckanban.watchdog";
+/// How often launchd runs the watchdog, in seconds.
+pub const WATCHDOG_INTERVAL_S: u32 = 60;
 /// How long a restart that holds new work waits for runs to end (`RESTART_MAX_WAIT_MS`), in minutes.
 const RESTART_MAX_WAIT_MIN: u64 = ckanban_board::runloop::rules::RESTART_MAX_WAIT_MS / 60_000;
 /// How long a restart waits for a quiet moment before it holds new work (`RESTART_QUIET_MAX_MS`), in hours.
@@ -18,8 +26,31 @@ const RESTART_QUIET_MAX_H: u64 = ckanban_board::runloop::rules::RESTART_QUIET_MA
 /// Each uninstall step's limit (`STEP_LIMIT_MS`).
 const STEP_LIMIT: Duration = Duration::from_secs(15);
 
+/// The daemon's launchd label: CKANBAN_LAUNCHD_LABEL (tests), else `io.ckanban.daemon`.
+pub fn label() -> String {
+    std::env::var("CKANBAN_LAUNCHD_LABEL").ok().filter(|l| !l.is_empty()).unwrap_or_else(|| LABEL.to_string())
+}
+
+/// The watchdog's label: `io.ckanban.watchdog`, or `<label>.watchdog` for a test label.
+pub fn watchdog_label() -> String {
+    let l = label();
+    if l == LABEL { WATCHDOG_LABEL.to_string() } else { format!("{l}.watchdog") }
+}
+
+/// The plists' folder: CKANBAN_LAUNCHAGENTS (tests), else ~/Library/LaunchAgents.
+fn agents_dir() -> PathBuf {
+    match std::env::var_os("CKANBAN_LAUNCHAGENTS") {
+        Some(d) if !d.is_empty() => PathBuf::from(d),
+        _ => PathBuf::from(home()).join("Library").join("LaunchAgents"),
+    }
+}
+
+pub fn plist_path_of(label: &str) -> PathBuf {
+    agents_dir().join(format!("{label}.plist"))
+}
+
 fn plist_path() -> PathBuf {
-    PathBuf::from(home()).join("Library").join("LaunchAgents").join(format!("{LABEL}.plist"))
+    plist_path_of(&label())
 }
 
 fn uid() -> u32 {
@@ -31,8 +62,12 @@ fn domain() -> String {
     format!("gui/{}", uid())
 }
 
+pub fn target_of(label: &str) -> String {
+    format!("{}/{label}", domain())
+}
+
 fn target() -> String {
-    format!("{}/{LABEL}", domain())
+    target_of(&label())
 }
 
 fn board_url() -> String {
@@ -43,8 +78,70 @@ fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
-/// `plistXml`: `program_args` is [binary] for a built CLI; "start" is appended.
-pub fn plist_xml(program_args: &[String], path: &str, log_file: &str, home: &str) -> String {
+
+/// The watchdog's plist: runs `<exe> watchdog` every WATCHDOG_INTERVAL_S seconds, once per run (no KeepAlive, no
+/// RunAtLoad); what it prints goes to the daemon's log. Same environment as the daemon's plist, so it finds the same
+/// data folder and port. For a test label (watchdog_test_env) the test's variables are added, so its watchdog never
+/// checks the real board.
+pub fn watchdog_plist_xml(label: &str, exe: &str, path: &str, log_file: &str, home: &str) -> String {
+    let extra: String = watchdog_test_env().iter().map(|(k, v)| format!("    <key>{k}</key>\n    <string>{}</string>\n", esc(v))).collect();
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>{}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>{}</string>
+    <string>watchdog</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>{}</string>
+    <key>HOME</key>
+    <string>{}</string>
+    <key>LANG</key>
+    <string>en_US.UTF-8</string>
+{extra}  </dict>
+  <key>StartInterval</key>
+  <integer>{WATCHDOG_INTERVAL_S}</integer>
+  <key>RunAtLoad</key>
+  <false/>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardOutPath</key>
+  <string>{}</string>
+  <key>StandardErrorPath</key>
+  <string>{}</string>
+</dict>
+</plist>
+"#,
+        esc(label),
+        esc(exe),
+        esc(path),
+        esc(home),
+        esc(log_file),
+        esc(log_file)
+    )
+}
+
+/// With a test label (CKANBAN_LAUNCHD_LABEL), the variables that point the watchdog at the test job and its data
+/// folder; empty for the real board.
+fn watchdog_test_env() -> Vec<(&'static str, String)> {
+    if label() == LABEL {
+        return Vec::new();
+    }
+    ["CKANBAN_LAUNCHD_LABEL", "CKANBAN_LAUNCHAGENTS", "CKANBAN_HOME", "CKANBAN_PORT"]
+        .into_iter()
+        .filter_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()).map(|v| (k, v)))
+        .collect()
+}
+
+/// `plistXml`: `program_args` is [binary] for a built CLI; "start" is appended. `label` is LABEL but in tests.
+pub fn plist_xml(label: &str, program_args: &[String], path: &str, log_file: &str, home: &str) -> String {
     let args: Vec<String> = program_args.iter().map(|a| format!("    <string>{}</string>", esc(a))).collect();
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -52,7 +149,7 @@ pub fn plist_xml(program_args: &[String], path: &str, log_file: &str, home: &str
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>{LABEL}</string>
+  <string>{}</string>
   <key>ProgramArguments</key>
   <array>
 {}
@@ -78,6 +175,7 @@ pub fn plist_xml(program_args: &[String], path: &str, log_file: &str, home: &str
 </dict>
 </plist>
 "#,
+        esc(label),
         args.join("\n"),
         esc(path),
         esc(home),
@@ -132,33 +230,243 @@ pub fn install() -> u8 {
     }
     let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     let log = root.join("daemon.log").to_string_lossy().into_owned();
-    if let Err(e) = std::fs::write(&plist, plist_xml(&[exe], &dirs.join(":"), &log, &h)) {
+    if let Err(e) = std::fs::write(&plist, plist_xml(&label(), std::slice::from_ref(&exe), &dirs.join(":"), &log, &h)) {
         eprintln!("{e}");
         return 1;
     }
     let plist_s = plist.to_string_lossy().into_owned();
-    quiet("launchctl", &["bootout", &target()]);
-    // bootout returns before the old job is gone; bootstrap fails until it is.
-    for _ in 0..50 {
-        if quiet("launchctl", &["print", &target()]) != 0 {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    let mut code = 1;
-    for _ in 0..5 {
-        code = quiet("launchctl", &["bootstrap", &domain(), &plist_s]);
-        if code == 0 {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(500));
-    }
+    let code = reload(&label(), &plist);
     if code != 0 {
         eprintln!("launchctl bootstrap failed");
         return exit(code);
     }
     out(&format!("Installed {plist_s}\nBoard: {}\nLogs: {log}", board_url()));
+    if let Some(why) = install_watchdog(&exe, &dirs.join(":"), &log, &h) {
+        eprintln!("Couldn't set up the watchdog that restarts the board when macOS can't ({why}); the board works without it.");
+    }
     0
+}
+
+/// Writes and loads the watchdog's plist (it never runs at load, so this doesn't touch the daemon). The reason when it
+/// didn't work.
+fn install_watchdog(exe: &str, path: &str, log: &str, home: &str) -> Option<String> {
+    let wl = watchdog_label();
+    let plist = plist_path_of(&wl);
+    if let Err(e) = std::fs::write(&plist, watchdog_plist_xml(&wl, exe, path, log, home)) {
+        return Some(e.to_string());
+    }
+    let code = reload(&wl, &plist);
+    (code != 0).then(|| format!("launchctl bootstrap exited with {code}"))
+}
+
+/// The longest a launchctl, plutil or osascript call from the watchdog, `fix` or `install` may take before it is
+/// killed: when launchd is wedged (the very case the watchdog is for) launchctl can hang, and a watchdog run that never
+/// exits is never started again (launchd doesn't overlap runs of a StartInterval job).
+pub const CHILD_LIMIT: Duration = Duration::from_secs(10);
+/// `launchctl bootout` may wait for the job's process to stop (launchd's own exit timeout is 20 s).
+const BOOTOUT_LIMIT: Duration = Duration::from_secs(30);
+
+/// Runs a command with a time limit: its exit code (1 when it can't start, 124 when it was killed at the limit) and
+/// its stdout when `capture`. Its stderr is dropped.
+pub fn run_limited(cmd: &str, args: &[&str], limit: Duration, capture: bool) -> (i32, Vec<u8>) {
+    let mut c = Command::new(cmd);
+    c.args(args).stdin(Stdio::null()).stderr(Stdio::null()).stdout(if capture { Stdio::piped() } else { Stdio::null() });
+    let mut child = match c.spawn() {
+        Ok(c) => c,
+        Err(_) => return (1, Vec::new()),
+    };
+    let reader = child.stdout.take().map(|mut so| {
+        std::thread::spawn(move || {
+            let mut b = Vec::new();
+            let _ = std::io::Read::read_to_end(&mut so, &mut b);
+            b
+        })
+    });
+    let deadline = std::time::Instant::now() + limit;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break Some(s),
+            Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    let stdout = reader.and_then(|r| r.join().ok()).unwrap_or_default();
+    match status {
+        Some(s) => (code_of(Ok(s)), stdout),
+        None => (124, stdout),
+    }
+}
+
+fn launchctl(args: &[&str]) -> i32 {
+    run_limited("launchctl", args, CHILD_LIMIT, false).0
+}
+
+/// Whether launchd has this job loaded (`launchctl print` succeeds).
+pub fn loaded(label: &str) -> bool {
+    quiet("launchctl", &["print", &target_of(label)]) == 0
+}
+
+/// `launchctl print gui/<uid>/<label>`'s text, or None when the job isn't loaded (or launchctl didn't answer within
+/// CHILD_LIMIT).
+pub fn print_text(label: &str) -> Option<String> {
+    let (code, out) = run_limited("launchctl", &["print", &target_of(label)], CHILD_LIMIT, true);
+    (code == 0).then(|| String::from_utf8_lossy(&out).into_owned())
+}
+
+/// Unloads the job (when loaded) and loads it again from its plist: bootout, then a wait of up to 5 s for it to be
+/// gone (bootout returns before it is, and bootstrap fails until then), then bootstrap up to 5 times, 500 ms apart.
+/// bootstrap's exit code. `install` uses this; the watchdog uses `reload_waiting` with a longer wait.
+pub fn reload(label: &str, plist: &Path) -> i32 {
+    reload_waiting(label, plist, Duration::from_secs(5), None)
+}
+
+/// `reload`, waiting up to `gone_wait` for the job to be gone after the bootout; with `kill_after`, a job still there
+/// that long after the bootout gets `launchctl kill SIGKILL` (a daemon whose shutdown hangs).
+pub fn reload_waiting(label: &str, plist: &Path, gone_wait: Duration, kill_after: Option<Duration>) -> i32 {
+    let target = target_of(label);
+    let plist_s = plist.to_string_lossy().into_owned();
+    let start = std::time::Instant::now();
+    run_limited("launchctl", &["bootout", &target], BOOTOUT_LIMIT, false);
+    let mut killed = false;
+    while start.elapsed() < gone_wait {
+        if launchctl(&["print", &target]) != 0 {
+            break;
+        }
+        if !killed && kill_after.is_some_and(|k| start.elapsed() >= k) {
+            launchctl(&["kill", "SIGKILL", &target]);
+            killed = true;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let mut code = 1;
+    for _ in 0..5 {
+        code = launchctl(&["bootstrap", &domain(), &plist_s]);
+        if code == 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    code
+}
+
+/// The daemon's plist as JSON (`plutil -convert json`, so XML and binary plists both work), None when it is missing
+/// or unreadable.
+pub fn daemon_plist_json() -> Option<Value> {
+    let plist = plist_path();
+    if !plist.exists() {
+        return None;
+    }
+    let p = plist.to_string_lossy().into_owned();
+    let (code, out) = run_limited("plutil", &["-convert", "json", "-o", "-", &p], CHILD_LIMIT, true);
+    if code != 0 {
+        return None;
+    }
+    serde_json::from_slice(&out).ok()
+}
+
+/// A variable as the daemon sees it: its plist's EnvironmentVariables first, else this process's environment.
+/// Empty values count as unset.
+pub fn daemon_var(plist: Option<&Value>, key: &str) -> Option<String> {
+    plist
+        .and_then(|j| j.get("EnvironmentVariables"))
+        .and_then(|e| e.get(key))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .or_else(|| std::env::var(key).ok())
+        .filter(|v| !v.is_empty())
+}
+
+/// The daemon's data folder and port, read as the daemon reads them (CKANBAN_HOME, else HOME/.claude-kanban; then
+/// CKANBAN_PORT, else config.json's `port`, else 7777), with its plist's EnvironmentVariables first, so the watchdog
+/// never checks a different port or folder than the daemon uses.
+pub fn daemon_root_and_port(plist: Option<&Value>) -> (PathBuf, u16) {
+    let root = match daemon_var(plist, "CKANBAN_HOME") {
+        Some(h) => PathBuf::from(h),
+        None => PathBuf::from(daemon_var(plist, "HOME").unwrap_or_default()).join(".claude-kanban"),
+    };
+    let config = std::fs::read_to_string(root.join("config.json")).ok();
+    let port = crate::settings::board_port(daemon_var(plist, "CKANBAN_PORT").as_deref(), config.as_deref());
+    (root, port)
+}
+
+/// What `ensure_watchdog` did.
+#[derive(Debug, PartialEq)]
+pub enum Ensured {
+    /// The daemon isn't installed (no plist): nothing.
+    NotInstalled,
+    /// The watchdog's plist was up to date and loaded.
+    Ready,
+    /// Its plist was written (missing or out of date) and loaded.
+    Written,
+    /// Its plist was up to date but not loaded: loaded.
+    Loaded,
+}
+
+/// Sets up the watchdog job on an install that predates it (or after its binary moved), without `install`, which
+/// rewrites the daemon's plist (a hand-edited one included). The daemon's plist is only read: the watchdog runs the
+/// daemon's binary (its ProgramArguments[0] when that is `ckanban-rs`, else this binary) with the daemon's PATH and
+/// HOME, its output going to the daemon's log. Run by the daemon at start under launchd (`ensure_watchdog_at_start`)
+/// and by `ckanban fix`. Blocking (launchctl, plutil): never on a request path.
+pub fn ensure_watchdog() -> Result<Ensured, String> {
+    if !plist_path().exists() {
+        return Ok(Ensured::NotInstalled);
+    }
+    let parsed = daemon_plist_json();
+    let j = parsed.as_ref();
+    let program = j
+        .and_then(|j| j.get("ProgramArguments"))
+        .and_then(|a| a.get(0))
+        .and_then(Value::as_str)
+        .filter(|p| Path::new(p).file_name().is_some_and(|f| f == "ckanban-rs"))
+        .map(str::to_string);
+    let exe = match program {
+        Some(p) => p,
+        None => std::env::current_exe().map_err(|e| e.to_string())?.to_string_lossy().into_owned(),
+    };
+    let path = daemon_var(j, "PATH").unwrap_or_default();
+    let h = daemon_var(j, "HOME").unwrap_or_else(home);
+    let (root, _) = daemon_root_and_port(j);
+    let log = root.join("daemon.log").to_string_lossy().into_owned();
+    let wl = watchdog_label();
+    let plist = plist_path_of(&wl);
+    let xml = watchdog_plist_xml(&wl, &exe, &path, &log, &h);
+    let same = std::fs::read_to_string(&plist).is_ok_and(|t| t == xml);
+    if !same {
+        if let Some(d) = plist.parent() {
+            std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(&plist, &xml).map_err(|e| e.to_string())?;
+    } else if launchctl(&["print", &target_of(&wl)]) == 0 {
+        return Ok(Ensured::Ready);
+    }
+    // The watchdog never runs at load, so loading it doesn't touch the daemon.
+    let code = reload(&wl, &plist);
+    if code != 0 {
+        return Err(format!("launchctl bootstrap exited with {code}"));
+    }
+    Ok(if same { Ensured::Loaded } else { Ensured::Written })
+}
+
+/// The daemon, at start: when launchd runs it (its job is loaded and the job's pid is this process or its parent, so a
+/// test daemon or one started by hand never touches the real jobs), `ensure_watchdog`, logged to stderr (the daemon's
+/// log) when it changed something or failed.
+pub fn ensure_watchdog_at_start() {
+    let Some(print) = print_text(&label()) else { return };
+    let pid = print.lines().find_map(|l| l.trim().strip_prefix("pid = ")).and_then(|p| p.trim().parse::<u32>().ok());
+    // SAFETY: getppid(2) can't fail.
+    let parent = unsafe { libc::getppid() } as u32;
+    if !pid.is_some_and(|p| p == std::process::id() || p == parent) {
+        return;
+    }
+    match ensure_watchdog() {
+        Ok(Ensured::Written | Ensured::Loaded) => eprintln!("ckanban-rs: set up the watchdog that restarts the board when macOS can't ({})", watchdog_label()),
+        Ok(_) => {}
+        Err(e) => eprintln!("ckanban-rs: couldn't set up the watchdog that restarts the board when macOS can't ({e})"),
+    }
 }
 
 /// Asks the daemon to restart once no run is active (new work keeps starting meanwhile): how many runs are active
@@ -184,24 +492,27 @@ fn graceful_restart() -> Option<u32> {
 /// After `ckanban update` swapped the binary: whether the daemon is installed, and how many runs are active while its
 /// quiet restart waits (None: it couldn't be asked, so launchd restarted it at once).
 pub fn restart_after_update() -> (bool, Option<u32>) {
-    if quiet("launchctl", &["print", &target()]) != 0 {
+    if !loaded(&label()) {
         return (false, None);
     }
     let waiting = graceful_restart();
     if waiting.is_none() {
+        super::watchdog::mark_restart(&crate::settings::data_root());
         quiet("launchctl", &["kickstart", "-k", &target()]);
     }
     (true, waiting)
 }
 
 pub fn restart(now: bool) -> u8 {
-    if quiet("launchctl", &["print", &target()]) != 0 {
+    if !loaded(&label()) {
         eprintln!("daemon not installed; run: ckanban install");
         return 1;
     }
     let waiting = if now { None } else { graceful_restart() };
     match waiting {
         None => {
+            // The watchdog leaves a board that is restarting alone (the daemon marks it too as it stops).
+            super::watchdog::mark_restart(&crate::settings::data_root());
             let code = sh("launchctl", &["kickstart", "-k", &target()]);
             if code != 0 {
                 return exit(code);
@@ -294,8 +605,13 @@ pub fn uninstall() -> u8 {
             eprintln!("Couldn't remove ckanban from {} ({why}); run \"ckanban mcp uninstall --{}\" later.", s.agent.label(), s.agent.id());
         }
     }
+    // The watchdog first, so it can't reload the daemon while it goes.
+    let wl = watchdog_label();
+    quiet("launchctl", &["bootout", &target_of(&wl)]);
+    let _ = std::fs::remove_file(plist_path_of(&wl));
     sh("launchctl", &["bootout", &target()]);
     let _ = std::fs::remove_file(plist_path());
+    super::watchdog::remove_files(&crate::settings::data_root());
     out("Uninstalled ckanban daemon");
     0
 }
@@ -306,9 +622,20 @@ mod tests {
 
     #[test]
     fn plist_escapes_values() {
-        let x = plist_xml(&["/a&b/ck".into()], "/x<y>", "/l.log", "/h");
+        let x = plist_xml(LABEL, &["/a&b/ck".into()], "/x<y>", "/l.log", "/h");
         assert!(x.contains("    <string>/a&amp;b/ck</string>\n    <string>start</string>"));
         assert!(x.contains("<string>/x&lt;y&gt;</string>"));
         assert!(x.ends_with("</plist>\n"));
+        assert!(x.contains("<string>io.ckanban.daemon</string>"));
+    }
+
+    #[test]
+    fn watchdog_plist_runs_every_minute_once() {
+        let x = watchdog_plist_xml("io.ckanban.watchdog", "/a&b/ck", "/p", "/l.log", "/h");
+        assert!(x.contains("<string>io.ckanban.watchdog</string>"));
+        assert!(x.contains("    <string>/a&amp;b/ck</string>\n    <string>watchdog</string>"));
+        assert!(x.contains("<key>StartInterval</key>\n  <integer>60</integer>"));
+        assert!(x.contains("<key>RunAtLoad</key>\n  <false/>"));
+        assert!(!x.contains("KeepAlive"));
     }
 }

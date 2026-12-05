@@ -15,7 +15,9 @@ Where something can't be told from the code, this file says so.
 | `dev`, `start` | run the daemon in the foreground (`startDaemon()` in `src/cli/daemon.ts`) |
 | `install` | write the launchd plist and start it |
 | `restart [--now]` | graceful or forced daemon restart |
-| `uninstall` | remove phone access, MCP registrations and launchd job |
+| `uninstall` | remove phone access, MCP registrations and launchd jobs |
+| `fix` | check the daemon and reload its launchd job at once when it isn't running (section 2) |
+| `watchdog` | one check by the watchdog launchd job (section 2) |
 | `open` | open the board in the browser |
 | `update` | self-update the release binary |
 | `remote on\|off\|status` | phone access over Tailscale |
@@ -81,6 +83,8 @@ Usage:
                        --now: restart at once (cut-off replies resume after the restart)
   ckanban uninstall    Stop and remove the launchd daemon, turn off phone access and remove the MCP
                        from Claude Code and Codex (your boards stay)
+  ckanban fix          The board isn't opening? Checks it and starts it again if macOS couldn't
+  ckanban watchdog     One check by the watchdog launchd runs every minute (used by launchd)
   ckanban open         Open the board in your browser
   ckanban update       Update to the latest release; the board restarts once nothing is running
   ckanban remote on|off|status
@@ -155,6 +159,10 @@ The plist (`plistXml` in `src/cli/launchd.ts`), exact. `{ARG}` stands for one li
 
 The plist is written before `launchctl` runs, so it stays in place when bootstrap fails.
 
+6. Then the watchdog job: writes `~/Library/LaunchAgents/io.ckanban.watchdog.plist` (`watchdog_plist_xml` in `rust/src/cli/launchd.rs`: program args `[execPath, "watchdog"]`, the same `PATH`, `HOME` and `LANG`, `StartInterval` 60, `RunAtLoad` false, no `KeepAlive`, output to `<root>/daemon.log`) and loads it the same way as step 3 (bootout, wait, bootstrap). Failure only warns on stderr: `Couldn't set up the watchdog that restarts the board when macOS can't (<reason>); the board works without it.`; the exit stays 0.
+
+Tests may set `CKANBAN_LAUNCHD_LABEL` (the daemon's label; the watchdog's becomes `<label>.watchdog`) and `CKANBAN_LAUNCHAGENTS` (the plists' folder) for `install`, `restart`, `uninstall`, `fix` and `watchdog`.
+
 ### `ckanban restart [--now]`
 
 `--now` is detected anywhere in argv.
@@ -176,8 +184,20 @@ Restart waiting: N runs are active. New work keeps starting; the board restarts 
 
 1. If phone access is on: turns it off (15 s limit). Failure: stderr `Couldn't turn off phone access (<reason>); run "ckanban remote off" later.`
 2. Checks Claude Code and Codex registrations (15 s limit); failure: stderr `Couldn't check Claude Code and Codex (<reason>); run "ckanban mcp uninstall" later.` For each registered agent (skipping Claude when its CLI isn't found) removes it; failure: stderr `Couldn't remove ckanban from <Claude Code|Codex> (<reason>); run "ckanban mcp uninstall --<claude|codex>" later.`
-3. `launchctl bootout gui/<uid>/io.ckanban.daemon` (output inherited, exit code ignored), deletes the plist.
+3. `launchctl bootout gui/<uid>/io.ckanban.watchdog` (silent) and deletes its plist; then `launchctl bootout gui/<uid>/io.ckanban.daemon` (output inherited, exit code ignored), deletes the plist, and deletes the watchdog's files in `<root>` (`watchdog.json`, `watchdog-notices.json`, `daemon-restarting`, `watchdog.lock`).
 4. stdout `Uninstalled ckanban daemon`, then `process.exit(0)`. Board data is kept.
+
+### `ckanban watchdog` and `ckanban fix`
+
+`rust/src/cli/watchdog.rs`. launchd runs `watchdog` every 60 s; it checks once and exits 0, printing nothing. The port and `<root>` are read as the daemon reads them, the daemon plist's `EnvironmentVariables` first (`plutil -convert json`), then this process's env: `CKANBAN_HOME` (else `HOME/.claude-kanban`), `CKANBAN_PORT` (else `port` in `<root>/config.json`, else 7777). Every `launchctl`, `plutil` and `osascript` call is killed after 10 s (`bootout` 30 s). Files in `<root>`: `watchdog.json` (state: `downSince`, `reloads`, `lastReloadAt`, `gaveUp`, `unloadedByWatchdog`, `healthySince`, `lastCheckAt`; removed when empty), `watchdog-notices.json` (queued notices `[{at, kind: "reload"|"reload-failed"|"gave-up", text}]`, at most 20), `daemon-restarting` (restart marker: epoch ms; written by `restart` before `kickstart -k` and by the daemon as it stops, removed when the daemon is listening again), `watchdog.lock` (flock: `watchdog` exits when another run holds it; `fix` waits up to 30 s, then prints `Another check of the board is running right now. Run ckanban fix again in a minute.`, exit 1).
+
+1. TCP connect to `127.0.0.1:<port>` (2 s). Accepted: healthy, `fix` prints `The board is running fine at http://localhost:<port>. Nothing to fix.` The state resets at once, or after reloads only once the board has answered for 5 minutes (`healthySince`), so a daemon that dies soon after each start is still capped at 3 reloads.
+2. `launchctl print gui/<uid>/io.ckanban.daemon` fails: the job isn't loaded (the user stopped it): `watchdog` does nothing, unless `unloadedByWatchdog` (its own reload booted it out and bootstrap failed): then it counts as down, as in 3. `fix` loads it from its plist (bootout, wait, bootstrap as in install) and prints `The board was stopped. Starting it again...`; no plist: `The board isn't set up to run in the background. Run: ckanban install`, exit 1.
+3. `watchdog` only: gave up earlier, or the restart marker is under 2 minutes old: nothing. Otherwise it reloads once the board has been down for 3 minutes across runs (and 3 minutes after the last reload), at most 3 reloads in a row. A gap of over 3 minutes since the last run that found it down (the Mac slept) restarts the 3 minutes. Still down 3 minutes after the third: it gives up (`gaveUp`), shows one macOS notification (`osascript`, title `ckanban`: `The board couldn't restart itself after 3 tries. Run ckanban fix or restart your Mac.`) and waits for the board to answer for 5 minutes or for `fix`.
+   A reload uses the plist in `launchctl print`'s `path = ...` (else `~/Library/LaunchAgents/<label>.plist`); a missing file is a failed reload with no bootout. Otherwise `bootout`, a wait of up to 42 s for the job to be gone (`launchctl kill SIGKILL` after 36 s: the daemon's shutdown may take 35 s), then `bootstrap` up to 5 times. Then it removes the restart marker (the daemon wrote it as the bootout stopped it). Bootstrap failing with the job not loaded sets `unloadedByWatchdog`.
+4. `fix` reloads at once (no wait, no marker check), resets the give-up, prints `The board isn't answering: <why>. Reloading it...`, then waits up to 20 s: `Done: the board is back at http://localhost:<port>.` (exit 0), or `Reloaded, but the board isn't answering yet. Check again in a minute; if it stays down, restart your Mac. Log: <root>/daemon.log` (exit 1). Reload failing: `macOS refused to start the board (<launchctl bootstrap exit N | its launchd file <path> is missing>). Restart your Mac, then run ckanban fix again. Log: <log>` (exit 1).
+5. Every reload and giving up appends a line `ckanban watchdog <local time>: ...` to `<root>/daemon.log` and queues a notice (with date and time, e.g. `Sat 5 Dec at 14:05`): `reload` only when bootstrap worked, else `reload-failed`. When the daemon starts it sends the queued notices as one helper message (the helper's channels: this Mac, phones, the web address, Telegram) and deletes the file; after a `gave-up` only it and later notices are told.
+6. Setting up the watchdog job (`ensure_watchdog` in `launchd.rs`): `fix` (after its check) and the daemon at start (only when `launchctl print` of its own job shows its pid or its parent's, i.e. launchd runs it; off the async threads) write `io.ckanban.watchdog.plist` when it is missing or differs (program: the daemon plist's `ProgramArguments[0]` when it is a `ckanban-rs`, else this binary; the daemon's `PATH` and `HOME`; output to the daemon's `<root>/daemon.log`) and load it (bootout, wait, bootstrap) when it was written or isn't loaded. The daemon's own plist is only read, never written. No daemon plist: nothing. Failure: `fix` warns on stderr `Couldn't set up the watchdog that restarts the board when macOS can't (<reason>); the board works without it.`; the daemon logs it.
 
 ### `ckanban open`
 

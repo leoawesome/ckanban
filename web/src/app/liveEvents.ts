@@ -56,7 +56,7 @@ export type LiveDeps<E> = {
   makeAbort?: (() => AbortLike) | null;
 };
 
-type Msg<E> = { type: "event"; event: E } | { type: "reconnected" } | { type: "beat" };
+type Msg<E> = { type: "event"; event: E } | { type: "reconnected" } | { type: "beat" } | { type: "lost" };
 export const LIVE_NAME = "ckanban-events";
 /** How often the leader says it is alive. */
 export const BEAT_MS = 1000;
@@ -77,6 +77,7 @@ const realTimers: TimersLike = {
 export function createLive<E>(deps: LiveDeps<E>) {
   const listeners = new Set<(e: E) => void>();
   const reconnectListeners = new Set<() => void>();
+  const lostListeners = new Set<() => void>();
   const parse = deps.parse ?? ((d: string) => JSON.parse(d) as E);
   const timers = deps.timers ?? realTimers;
   const page = deps.page ?? null;
@@ -100,6 +101,13 @@ export function createLive<E>(deps: LiveDeps<E>) {
   };
   const runReconnect = () => {
     for (const fn of reconnectListeners) {
+      try {
+        fn();
+      } catch {}
+    }
+  };
+  const runLost = () => {
+    for (const fn of lostListeners) {
       try {
         fn();
       } catch {}
@@ -140,8 +148,11 @@ export function createLive<E>(deps: LiveDeps<E>) {
     };
     // EventSource retries on its own; remember that we missed events meanwhile. After an error answer it gives
     // up (CLOSED) and would leave this tab, and every tab it relays to, without events: reopen it ourselves.
+    // Every tab hears it ("lost"), so a page that asks nothing meanwhile still checks whether the board answers.
     s.onerror = () => {
       lost = true;
+      post({ type: "lost" });
+      runLost();
       if (s.readyState !== 2) return;
       timers.setTimeout(() => {
         if (source === s && (role === "leader" || role === "solo")) open(true);
@@ -264,6 +275,7 @@ export function createLive<E>(deps: LiveDeps<E>) {
       lastHeard = timers.now();
       if (msg.type === "event") deliver(msg.event);
       else if (msg.type === "reconnected") runReconnect();
+      else if (msg.type === "lost") runLost();
     };
     timers.setInterval(watch, WATCH_MS);
     page?.on("visible", watch);
@@ -310,6 +322,14 @@ export function createLive<E>(deps: LiveDeps<E>) {
       start();
       return () => {
         reconnectListeners.delete(fn);
+      };
+    },
+    /** Called when the live connection drops (in the tab holding it, relayed to the others): the board may be down. */
+    onLost(fn: () => void): () => void {
+      lostListeners.add(fn);
+      start();
+      return () => {
+        lostListeners.delete(fn);
       };
     },
     /**

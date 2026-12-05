@@ -16,11 +16,13 @@ const seenAt = () => {
  * work (Restart now), the restart, then "You're on vX", or why it failed with Try again. A build from source shows none.
  * `version.install` comes with `GET /api/version` and App keeps it current from `update.updated` events.
  */
-export function UpdateBanner({ version, restart, newHidden, onHideNew }: {
+export function UpdateBanner({ version, restart, newHidden, onHideNew, hidden }: {
   version: VersionInfo | null;
   restart: RestartState;
   newHidden: boolean;
   onHideNew: () => void;
+  /** The board isn't answering: its own strip shows instead (this keeps its state for when the board is back). */
+  hidden?: boolean;
 }) {
   const [install, setInstall] = useState<UpdateInstall | null>(null);
   const [asking, setAsking] = useState(false);
@@ -51,7 +53,7 @@ export function UpdateBanner({ version, restart, newHidden, onHideNew }: {
       try { localStorage.setItem(SEEN, just.at); } catch {}
     }
   }, [view?.kind, just]);
-  if (!view) return null;
+  if (!view || hidden) return null;
 
   const start = async () => {
     setAsking(true);

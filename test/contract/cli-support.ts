@@ -58,7 +58,8 @@ function script(dir: string, name: string, body: string) {
 /**
  * A sandbox for one test file. `rootPrefix` may hold characters the plist must escape. Stubs log each call to
  * $STUB_LOG and exit with $LAUNCHCTL_<VERB> (launchctl), $OPEN_EXIT (open) or $CLAUDE_EXIT (claude, which also prints
- * $CLAUDE_STDERR to stderr). launchctl print fails unless LAUNCHCTL_PRINT says otherwise (no job loaded).
+ * $CLAUDE_STDERR to stderr). launchctl print fails unless LAUNCHCTL_PRINT says otherwise (no job loaded), and prints
+ * $LAUNCHCTL_PRINT_OUT. The `.gone` file next to $STUB_LOG marks a job booted out (LAUNCHCTL_GONE_AFTER_BOOTOUT).
  */
 export function sandbox(rootPrefix = "ck-cli-"): Sandbox {
   const root = realpathSync(mkdtempSync(join(tmpdir(), rootPrefix)));
@@ -72,10 +73,18 @@ export function sandbox(rootPrefix = "ck-cli-"): Sandbox {
   writeFileSync(log, "");
   script(bin, "launchctl", `echo "launchctl $*" >> "$STUB_LOG"
 case "$1" in
-  print) exit "\${LAUNCHCTL_PRINT:-113}";;
-  bootstrap) exit "\${LAUNCHCTL_BOOTSTRAP:-0}";;
+  print)
+    # LAUNCHCTL_GONE_AFTER_BOOTOUT=1: print fails once after a bootout (the job is gone), as launchd does; with
+    # LAUNCHCTL_GONE_STAYS=1 it keeps failing until a bootstrap works (a reload whose bootstrap failed).
+    if [ -n "$LAUNCHCTL_GONE_AFTER_BOOTOUT" ] && [ -f "$STUB_LOG.gone" ]; then [ -z "$LAUNCHCTL_GONE_STAYS" ] && rm -f "$STUB_LOG.gone"; exit 113; fi
+    [ -n "$LAUNCHCTL_PRINT_OUT" ] && printf '%s\n' "$LAUNCHCTL_PRINT_OUT"
+    exit "\${LAUNCHCTL_PRINT:-113}";;
+  bootstrap) code="\${LAUNCHCTL_BOOTSTRAP:-0}"; [ "$code" = 0 ] && rm -f "$STUB_LOG.gone"; exit "$code";;
   kickstart) exit "\${LAUNCHCTL_KICKSTART:-0}";;
-  bootout) exit "\${LAUNCHCTL_BOOTOUT:-0}";;
+  bootout) [ -n "$LAUNCHCTL_GONE_AFTER_BOOTOUT" ] && touch "$STUB_LOG.gone"
+    # LAUNCHCTL_BOOTOUT_MARK=<file>: the stopping daemon writes its restart marker (epoch ms) there.
+    [ -n "$LAUNCHCTL_BOOTOUT_MARK" ] && echo "$(date +%s)000" > "$LAUNCHCTL_BOOTOUT_MARK"
+    exit "\${LAUNCHCTL_BOOTOUT:-0}";;
 esac
 exit 0`);
   // Never a Mac banner, keep-awake or Tailscale change from a sandboxed command.

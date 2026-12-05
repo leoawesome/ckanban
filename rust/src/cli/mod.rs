@@ -13,6 +13,7 @@ pub(crate) mod launchd;
 mod remote;
 mod text;
 mod update;
+pub(crate) mod watchdog;
 
 use std::io::Write;
 
@@ -66,6 +67,8 @@ Usage:
                        --now: restart at once (cut-off replies resume after the restart)
   ckanban uninstall    Stop and remove the launchd daemon, turn off phone access and remove the MCP
                        from Claude Code and Codex (your boards stay)
+  ckanban fix          The board isn't opening? Checks it and starts it again if macOS couldn't
+  ckanban watchdog     One check by the watchdog launchd runs every minute (used by launchd)
   ckanban open         Open the board in your browser
   ckanban update       Update to the latest release; the board restarts once nothing is running
   ckanban remote on|off|status
@@ -121,6 +124,8 @@ pub fn run(argv: &[String]) -> Option<u8> {
         Some("install") => launchd::install(),
         Some("restart") => launchd::restart(rest.iter().any(|a| a == "--now")),
         Some("uninstall") => launchd::uninstall(),
+        Some("fix") => watchdog::run(true),
+        Some("watchdog") => watchdog::run(false),
         Some("open") => launchd::open(),
         Some("profiles") => board_cmd(board::profiles(rest, &client())),
         Some("ticket" | "tickets") => board_cmd(board::ticket(rest, &client())),

@@ -35,6 +35,8 @@ futures-util = "0.3"
 comrak = { version = "1", default-features = false }
 # `ckanban update`: the downloaded release binary is checked against the release's SHA256SUMS before it is swapped in.
 sha2 = "0.10"
+# `ckanban watchdog`: local times in its log lines and notices.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
 [features]
 # Release builds (scripts/build-bin.ts): the built web page (web/dist) goes into the binary (build.rs), as an installed

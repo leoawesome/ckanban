@@ -2,6 +2,7 @@ import { useSyncExternalStore, type CSSProperties, type ReactNode } from "react"
 import { CloseIcon } from "./icons";
 import { KeyHint } from "./KeyHint";
 import { reducedMotion } from "../lib/motion";
+import { boardDown } from "../lib/boardDown";
 
 type Tone = "info" | "ok" | "error";
 interface Toast {
@@ -75,6 +76,8 @@ function resume(id: number) {
 /** Small message at the bottom of the screen. Info goes after 4s, one with Undo after 8s; errors stay until closed. */
 export function toast(text: ReactNode, opts: { tone?: Tone; action?: Toast["action"]; ms?: number } = {}): number {
   const tone = opts.tone ?? "info";
+  // The board isn't answering: its strip under the header says so once, instead of an error per failed request.
+  if (tone === "error" && boardDown.state() !== "up") return 0;
   const id = nextId++;
   // 0 = stays until closed (errors, MASTER §9 Toasts).
   const ms = opts.ms ?? (tone === "error" ? 0 : opts.action ? 8000 : 4000);

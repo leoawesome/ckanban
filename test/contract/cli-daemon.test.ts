@@ -17,6 +17,7 @@ setDefaultTimeout(60_000);
 
 const UID = process.getuid!();
 const JOB = `gui/${UID}/io.ckanban.daemon`;
+const WATCHDOG = `gui/${UID}/io.ckanban.watchdog`;
 /** The command `ckanban mcp` and the plist run: this very CLI (its argv), plus `mcp` or `start`. */
 const SERVER_ARGV = [...CLI_CMD, "mcp"];
 
@@ -45,6 +46,7 @@ function assertSandboxed() {
 
 const newCalls = (before: number) => sb.calls().slice(before);
 const plistPath = () => join(sb.home, "Library", "LaunchAgents", "io.ckanban.daemon.plist");
+const watchdogPlist = () => join(sb.home, "Library", "LaunchAgents", "io.ckanban.watchdog.plist");
 
 describe("dispatch", () => {
   test("no command prints the usage text from the contract and exits 0; an unknown one exits 1", async () => {
@@ -82,7 +84,16 @@ describe("install", () => {
     expect(r.code).toBe(0);
     expect(r.stdout).toBe(`Installed ${plistPath()}\nBoard: http://localhost:7799\nLogs: ${join(data, "daemon.log")}\n`);
     expect(existsSync(data)).toBe(true);
-    expect(newCalls(before)).toEqual([`launchctl bootout ${JOB}`, `launchctl print ${JOB}`, `launchctl bootstrap gui/${UID} ${plistPath()}`]);
+    expect(newCalls(before)).toEqual([
+      `launchctl bootout ${JOB}`, `launchctl print ${JOB}`, `launchctl bootstrap gui/${UID} ${plistPath()}`,
+      `launchctl bootout ${WATCHDOG}`, `launchctl print ${WATCHDOG}`, `launchctl bootstrap gui/${UID} ${watchdogPlist()}`,
+    ]);
+    const wd = readFileSync(watchdogPlist(), "utf8");
+    expect(wd).toContain("<string>io.ckanban.watchdog</string>");
+    expect(wd).toContain("<string>watchdog</string>\n  </array>");
+    expect(wd).toContain("<key>StartInterval</key>\n  <integer>60</integer>");
+    expect(wd).toContain("<key>RunAtLoad</key>\n  <false/>");
+    expect(wd).not.toContain("KeepAlive");
 
     const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
     const wantPath = [sb.bin, "/usr/bin", "/bin", join(sb.home, ".local/bin"), join(sb.home, ".bun/bin"), "/opt/homebrew/bin", "/usr/local/bin"].join(":");
@@ -306,8 +317,9 @@ describe("uninstall", () => {
     const before = sb.calls().length;
     const r = await sb.run(["uninstall"]);
     expect(r).toEqual({ code: 0, stdout: "Uninstalled ckanban daemon\n", stderr: "" });
-    expect(newCalls(before)).toEqual(["claude mcp remove ckanban --scope user", `launchctl bootout ${JOB}`]);
+    expect(newCalls(before)).toEqual(["claude mcp remove ckanban --scope user", `launchctl bootout ${WATCHDOG}`, `launchctl bootout ${JOB}`]);
     expect(existsSync(plistPath())).toBe(false);
+    expect(existsSync(watchdogPlist())).toBe(false);
     expect(readFileSync(join(sb.codexDir, "config.toml"), "utf8")).toBe("[other]\nx = 1\n");
     expect(readFileSync(join(sb.data, "keep.txt"), "utf8")).toBe("board data");
   });
@@ -322,7 +334,7 @@ describe("uninstall", () => {
       stdout: "Uninstalled ckanban daemon\n",
       stderr: `Couldn't remove ckanban from Claude Code (claude mcp remove failed: boom); run "ckanban mcp uninstall --claude" later.\n`,
     });
-    expect(newCalls(before)).toEqual(["claude mcp remove ckanban --scope user", `launchctl bootout ${JOB}`]);
+    expect(newCalls(before)).toEqual(["claude mcp remove ckanban --scope user", `launchctl bootout ${WATCHDOG}`, `launchctl bootout ${JOB}`]);
   });
 
   test("nothing registered (Claude CLI missing): no agent calls", async () => {
@@ -332,7 +344,7 @@ describe("uninstall", () => {
     const before = sb.calls().length;
     const r = await sb.run(["uninstall"], { env: { CKANBAN_CLAUDE_BIN: join(sb.root, "no-such-claude") } });
     expect(r).toEqual({ code: 0, stdout: "Uninstalled ckanban daemon\n", stderr: "" });
-    expect(newCalls(before)).toEqual([`launchctl bootout ${JOB}`]);
+    expect(newCalls(before)).toEqual([`launchctl bootout ${WATCHDOG}`, `launchctl bootout ${JOB}`]);
   });
 });
 

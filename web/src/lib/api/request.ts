@@ -1,4 +1,5 @@
 import { type ChannelLike, LIVE_NAME, type LocksLike, type PageLike, type SourceLike, createLive } from "../../app/liveEvents";
+import { boardDown, isNoAnswer } from "../boardDown";
 import type { BusEvent } from "./types/board";
 import type { Ticket } from "./types/ticket";
 
@@ -14,12 +15,21 @@ export function setServerConfirm(fn: typeof askConfirm) { askConfirm = fn; }
 
 export async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   const hasBody = method === "POST" || method === "PATCH" || method === "PUT";
-  const r = await fetch(url, {
-    method,
-    // x-ckanban-source: the daemon records where huddle posts come from.
-    headers: hasBody ? { "content-type": "application/json", "x-ckanban-source": "ui" } : undefined,
-    body: hasBody ? JSON.stringify(body ?? {}) : undefined,
-  });
+  let r: Response;
+  try {
+    r = await fetch(url, {
+      method,
+      // x-ckanban-source: the daemon records where huddle posts come from.
+      headers: hasBody ? { "content-type": "application/json", "x-ckanban-source": "ui" } : undefined,
+      body: hasBody ? JSON.stringify(body ?? {}) : undefined,
+    });
+  } catch (e) {
+    // No answer at all: the board may be down (restarting). The page checks and shows its strip if it stays down.
+    if (!isNoAnswer(e)) throw e;
+    boardDown.suspect();
+    throw new Error("The board isn't answering.");
+  }
+  boardDown.answered();
   if (r.status === 204) return undefined as T;
   const data = await r.json().catch(() => ({}));
   // The daemon asks first (409 + confirm): resend with the user's yes, or stop with nothing started.
@@ -69,6 +79,11 @@ export function showTicket(profile: string, ticket: Ticket): void {
 /** Called after the live connection comes back (daemon restart, laptop sleep, leader tab closed): refetch state. */
 export function onReconnect(fn: () => void): () => void {
   return live.onReconnect(fn);
+}
+
+/** Called when the live connection drops (relayed to every tab): the board may be down. */
+export function onLost(fn: () => void): () => void {
+  return live.onLost(fn);
 }
 
 /** Only allow https links from untrusted data (e.g. PR URLs reported by Claude). */

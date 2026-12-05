@@ -30,6 +30,7 @@ import { usePhone } from "../hooks/usePhone";
 import { StatusPill, UsageBox } from "../features/usage/UsagePill";
 import { LowDiskBanner } from "../features/disk/LowDiskBanner";
 import { UpdateBanner } from "../features/update/UpdateBanner";
+import { BoardDownStrip, useBoardDown } from "../features/offline/BoardDownStrip";
 import { restartPill } from "../features/update/updateText";
 import type { RestartState, VersionInfo } from "../lib/api/types/disk";
 import { ClaudeSignInStrip } from "../features/claudeSignin/ClaudeSignInStrip";
@@ -146,6 +147,9 @@ export function App() {
     try { if (v) localStorage.setItem(SAMPLE_OFFER, v); else localStorage.removeItem(SAMPLE_OFFER); } catch {}
   };
   const setError = (msg: string) => toast(msg, { tone: "error" });
+  // The board (daemon) not answering: a strip under the header over the faded board, in place of the update banner.
+  const downState = useBoardDown();
+  const boardDown = downState === "down" || downState === "gaveUp";
   const [filters, setFilters] = useState<Set<FilterId>>(new Set());
   const { collapsed, setColumnCollapsed } = useCollapsedColumns();
   // A focused card's M (Move to column) and ⌘K Delete ticket…; cmdCard: the card focused when ⌘K opened.
@@ -976,12 +980,13 @@ export function App() {
       </header>
 
       {/* Below the header: the board column (banners, board) and, on computers, the side panel column. */}
-      <div className="app-row">
+      <div className={`app-row${boardDown ? " board-down" : ""}`}>
       <div className="app-col">
 
+      <BoardDownStrip state={downState} />
       <ClaudeSignInStrip />
       <LowDiskBanner />
-      <UpdateBanner version={version} restart={restart} newHidden={dismissed.has(updateKey)} onHideNew={() => dismiss(updateKey)} />
+      <UpdateBanner version={version} restart={restart} newHidden={dismissed.has(updateKey)} onHideNew={() => dismiss(updateKey)} hidden={boardDown} />
       {missing.length > 0 && !dismissed.has(pathKey) && (
         <div className="banner info" role="status">
           <span>

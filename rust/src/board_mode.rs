@@ -1507,6 +1507,26 @@ impl BoardMode {
         });
     }
 
+    /// What the watchdog did while the board was down (`ckanban watchdog`/`fix`, cli/watchdog.rs): its queued notices
+    /// sent as one helper message, a moment after start so Telegram is connected, then deleted. A small file
+    /// (at most 20 notices).
+    pub fn send_watchdog_notices(&self) {
+        use ckanban_board::helper::{core::OutBody, messages::NewMessage};
+        let (core, root) = (self.helper.core.clone(), self.root.clone());
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+            let r = root.clone();
+            let notices = tokio::task::spawn_blocking(move || crate::cli::watchdog::read_notices(&r)).await.unwrap_or_default();
+            let Some((title, body)) = crate::cli::watchdog::notice_message(&notices) else { return };
+            let text = format!("{title}. {body}");
+            let url = format!("{}/", core.board.base_url().trim_end_matches('/'));
+            let m = NewMessage::new("direct", title.clone(), text.clone());
+            let out = OutBody::new("direct", &title, &body, &text, Some(url)).with("tag", "watchdog");
+            core.send(m, out, None).await;
+            let _ = tokio::task::spawn_blocking(move || crate::cli::watchdog::clear_notices(&root)).await;
+        });
+    }
+
     /// Tells the helper whether any MCP server is connected, at start and when that changes.
     fn mirror_mcp(&self, mcp: Arc<crate::outside::mcp::Mcp>) {
         let mut rx = self.core.bus.subscribe();
