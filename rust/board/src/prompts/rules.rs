@@ -8,13 +8,26 @@ use super::js::{self, some_text};
 use super::types::{BoardBrowserChoice, ChromeChoice, Comment, Device, Home, Ticket};
 use crate::cat;
 
-pub const RESULT_RULE: &str = r#"When you finish this run, end your final message with exactly one line in this format (valid JSON, single line):
+/// How to wait for a long command: a `pgrep -f` watch can match the shell running it and never end, which kept runs
+/// open long after their result. Part of `RESULT_RULE`, so every run kind that ends with a result line gets it.
+macro_rules! wait_rule {
+    () => {
+        "To wait for a long command (tests, a build), run it with run_in_background and wait for its finish notice, or run it in the foreground with a timeout long enough for it. Never wait by matching process names (`pgrep -f`, `pkill -f`, in a loop or a Monitor watch): the match can find the shell running the wait itself, so the wait never ends. If you really need to watch a process, wait on that command's own process id. Stop any watch still running before you give the final result."
+    };
+}
+pub const WAIT_RULE: &str = wait_rule!();
+
+pub const RESULT_RULE: &str = concat!(
+    wait_rule!(),
+    "\n\n",
+    r#"When you finish this run, end your final message with exactly one line in this format (valid JSON, single line):
 CKANBAN_RESULT: {"status":"done"|"blocked"|"questions","prUrl":<string or null>,"summary":"<1-2 sentence summary for the user, outcome first>"}
 - "questions": you are waiting for the user's answers (ask them with the ask_questions tool in this final turn).
 - "blocked": you cannot continue without something from the user (explain what in summary).
 - "done": the task is complete.
 - "prUrl": the pull request this run opened or updated. If the work has several (for example one per repo), add "prUrls":[...] with all of them, so the board shows and watches each one.
-- A test ticket (one that checks whether something works) adds "verdict":"passed" or "verdict":"problem" (it found something wrong)."#;
+- A test ticket (one that checks whether something works) adds "verdict":"passed" or "verdict":"problem" (it found something wrong)."#
+);
 
 /// Keeps fallback blocks readable: the board parses the JSON right after the opening tag.
 const BLOCK_RULE: &str = "End the block with its own closing tag exactly as shown, and never write a board tag (like the closing tag) inside the JSON text.";

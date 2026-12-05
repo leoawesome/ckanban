@@ -447,7 +447,8 @@ if (process.env.FAKE_OUTPUT && process.env.CKANBAN_OUTPUT_DIR) {
 
 // Leaves a task running in the background past its result, like a long Bash call Claude backgrounded.
 const bgMs = Number(process.env.FAKE_BG_MS ?? 300);
-const background = mode === "background" || mode === "bgsilent";
+// FAKE_BG=1 leaves one in any mode (e.g. noresult). A stop_task for it ends it as "stopped", with no new turn.
+const background = mode === "background" || mode === "bgsilent" || process.env.FAKE_BG === "1";
 if (background) emit({ type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "bg1", task_type: "local_bash", description: "Count timeouts" }] });
 
 drain();
@@ -473,11 +474,22 @@ emit({ type: "result", subtype: "success", is_error: false, result: text, total_
 // (bgsilent: it doesn't, so the board has to end input itself).
 if (background) {
   const t0 = Date.now();
-  while (!eof && Date.now() - t0 < bgMs) await Bun.sleep(10);
-  const status = eof ? "killed" : "completed";
+  let stopped = false;
+  while (Date.now() - t0 < bgMs) {
+    // A stop written just before input ended still counts.
+    const stop = controls.findIndex((c) => c.request?.subtype === "stop_task" && c.request?.task_id === "bg1");
+    if (stop >= 0) {
+      emit({ type: "control_response", response: { subtype: "success", request_id: controls.splice(stop, 1)[0].request_id } });
+      stopped = true;
+      break;
+    }
+    if (eof) break;
+    await Bun.sleep(10);
+  }
+  const status = stopped ? "stopped" : eof ? "killed" : "completed";
   emit({ type: "system", subtype: "background_tasks_changed", tasks: [] });
   emit({ type: "system", subtype: "task_notification", task_id: "bg1", status });
-  if (!eof && mode === "background") {
+  if (!eof && !stopped && mode === "background") {
     emit({ type: "system", subtype: "init", session_id: sessionId, cwd: process.cwd(), ...initSkills });
     const reply = `Background result: ${status}\nCKANBAN_RESULT: ${JSON.stringify({ status: "done", prUrl: pr, summary: "bg done" })}`;
     emit({ type: "assistant", message: { content: [{ type: "text", text: reply }] } });

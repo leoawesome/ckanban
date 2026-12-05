@@ -258,6 +258,10 @@ fn every_prompt_is_buns_bytes() {
         let got = call(c["fn"].as_str().unwrap(), args.as_array().unwrap());
         let ok = match got {
             Out::Text(t) => {
+                // Ticket and build (tool ticket) runs are told how to wait for a long command.
+                if matches!(c["fn"].as_str(), Some("firstRunPrompt" | "toolFirstPrompt")) {
+                    assert!(t.contains(p::WAIT_RULE), "case {i} {name}: no wait rule");
+                }
                 let t = t.replace(&out_s, "@OUT@");
                 let ok = c["sha1"].as_str() == Some(sha1_hex(&t).as_str()) && c["len"].as_u64() == Some(t.len() as u64);
                 if !ok {

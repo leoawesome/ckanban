@@ -232,6 +232,46 @@ async fn input_still_ends_if_claude_starts_no_turn_after_its_last_background_tas
 }
 
 #[tokio::test]
+async fn tasks_left_after_the_result_line_are_stopped_after_a_grace_period() {
+    let Some(e) = env(&[("FAKE_MODE", "background"), ("FAKE_BG_MS", "30000")]) else { return };
+    let waits: Arc<Mutex<Vec<bool>>> = Arc::default();
+    let w = waits.clone();
+    let seen: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let s = seen.clone();
+    let t0 = Instant::now();
+    let mut o = opts(&e, stream_args(), Box::new(move |ev| s.lock().push(ev.clone())));
+    o.input = Some("scan".into());
+    o.result_grace_ms = Some(500);
+    o.on_waiting = Some(Box::new(move |t| w.lock().push(t.is_some())));
+    let r = runner::start_run(o).wait().await;
+    assert_eq!(r.code, 0);
+    assert!(t0.elapsed() < Duration::from_secs(15));
+    // It waited first, the fake got the stop_task request, and the stop is logged on the run.
+    assert_eq!(*waits.lock(), vec![true, false]);
+    assert_eq!(r.events.iter().find(|e| e["subtype"] == "task_notification").unwrap()["status"], "stopped");
+    let note = seen.lock().iter().find(|e| e["subtype"] == "ckanban_tasks_stopped").cloned().expect("stop logged");
+    assert_eq!(note["text"], "Stopped background tasks still running after the result: Count timeouts");
+    assert_eq!(note["tasks"][0]["id"], "bg1");
+    assert_eq!(results(&r.events).len(), 1);
+}
+
+#[tokio::test]
+async fn without_a_result_line_tasks_keep_the_run_waiting() {
+    let Some(e) = env(&[("FAKE_MODE", "noresult"), ("FAKE_BG", "1"), ("FAKE_BG_MS", "1500")]) else { return };
+    let t0 = Instant::now();
+    let mut o = opts(&e, stream_args(), Box::new(|_| {}));
+    o.input = Some("scan".into());
+    o.result_grace_ms = Some(100);
+    o.grace_ms = Some(100);
+    let r = runner::start_run(o).wait().await;
+    assert_eq!(r.code, 0);
+    // The task ran to its end; nothing was stopped.
+    assert!(t0.elapsed() >= Duration::from_millis(1500));
+    assert_eq!(r.events.iter().find(|e| e["subtype"] == "task_notification").unwrap()["status"], "completed");
+    assert!(!r.events.iter().any(|e| e["subtype"] == "ckanban_tasks_stopped"));
+}
+
+#[tokio::test]
 async fn stop_while_waiting_on_a_background_task_ends_the_run() {
     let Some(e) = env(&[("FAKE_MODE", "background"), ("FAKE_BG_MS", "30000")]) else { return };
     let waits: Arc<Mutex<Vec<bool>>> = Arc::default();

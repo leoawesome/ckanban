@@ -26,6 +26,9 @@ use super::{claude, connectors, js};
 pub const CONTROL_TIMEOUT_MS: u64 = 10_000;
 /// After Claude's last task finishes, how long to wait for the turn it starts before ending input anyway.
 pub const BACKGROUND_GRACE_MS: u64 = 10_000;
+/// After Claude's turn ended with a result line, how long background tasks still running may go on before the board
+/// stops them so the run can end (a watch that never ends, such as a `pgrep -f` loop matching its own shell).
+pub const RESULT_TASK_GRACE_MS: u64 = 60_000;
 /// How long a monitor-mode huddle session stays open between turns before it exits.
 pub const MONITOR_IDLE_MS: u64 = 30 * 60_000;
 /// Board setting "Stall after": minutes without stream output before a run counts as stalled (0: never).
@@ -241,6 +244,8 @@ pub struct RunOptions {
     /// Claude ended its turn but background tasks it waits on are still running; None once it works or is done again.
     pub on_waiting: Option<OnWaiting>,
     pub grace_ms: Option<u64>,
+    /// How long tasks left after a result line may run before they are stopped (default `RESULT_TASK_GRACE_MS`).
+    pub result_grace_ms: Option<u64>,
     /// Keep input open this long after Claude goes idle, so more messages reach the live session (huddle monitor
     /// mode); then end it. 0: end input as soon as Claude is idle with nothing unread.
     pub idle_ms: u64,
@@ -262,6 +267,7 @@ impl RunOptions {
             on_event,
             on_waiting: None,
             grace_ms: None,
+            result_grace_ms: None,
             idle_ms: 0,
             stall_ms: 0,
             on_stall: None,
@@ -427,6 +433,10 @@ struct Run {
     idle: bool,
     waiting: bool,
     grace: Option<Instant>,
+    /// The turn ended with a result line while tasks were still running: when to stop them.
+    sweep: Option<Instant>,
+    /// The text of Claude's last message in the main conversation (not a sub-agent's).
+    last_text: String,
     keep_ms: u64,
     idle_timer: Option<Instant>,
     stalled: bool,
@@ -492,6 +502,7 @@ impl Run {
         if !local {
             self.unread += 1;
             self.idle_timer = None;
+            self.sweep = None;
         }
         true
     }
@@ -517,6 +528,7 @@ impl Run {
             self.apply(c);
         }
         self.grace = None;
+        self.sweep = None;
         self.idle_timer = None;
         self.writer = None;
     }
@@ -645,11 +657,18 @@ impl Run {
             self.unread = (self.unread - 1).max(0);
         }
         self.track_tasks(&ev);
+        if ty == "assistant" && ev.get("parent_tool_use_id").is_none_or(Value::is_null) {
+            let blocks = ev.pointer("/message/content").and_then(Value::as_array);
+            if let Some(t) = blocks.and_then(|b| b.iter().rev().find_map(|b| b.get("text").and_then(Value::as_str).filter(|t| !js::trim(t).is_empty()))) {
+                self.last_text = t.to_string();
+            }
+        }
         if ty == "result" {
             self.idle = true;
         } else if ty == "assistant" || ty == "stream_event" || (ty == "system" && ev.get("subtype").and_then(Value::as_str) == Some("init")) {
             self.idle = false;
             self.grace = None;
+            self.sweep = None;
             self.idle_timer = None;
         }
         // Claude is done and nothing is waiting: end input so the process exits. Unread messages keep it open (Claude
@@ -660,14 +679,46 @@ impl Run {
             } else if self.tasks.is_empty() && self.grace.is_none() && self.idle_timer.is_none() {
                 // The last task finished after the result: Claude normally starts a turn for it at once.
                 self.grace = Some(Instant::now() + Duration::from_millis(self.opts.grace_ms.unwrap_or(BACKGROUND_GRACE_MS)));
+            } else if ty == "result" && !self.tasks.is_empty() && self.sweep.is_none() && self.has_result_line(&ev) {
+                // Claude reported its result but left tasks running: they get a grace period, then the board stops
+                // them. Without a result line Claude may still be waiting on real work, so it keeps waiting.
+                self.sweep = Some(Instant::now() + Duration::from_millis(self.opts.result_grace_ms.unwrap_or(RESULT_TASK_GRACE_MS)));
             }
         }
         self.report();
         (self.opts.on_event)(&ev);
     }
 
+    /// The turn's final text (the result's, else Claude's last message) holds a valid CKANBAN_RESULT line.
+    fn has_result_line(&self, result: &Value) -> bool {
+        let text = result.get("result").and_then(Value::as_str).filter(|t| !t.is_empty()).unwrap_or(&self.last_text);
+        crate::sessions::text::parse_result(text).is_some()
+    }
+
+    /// The result is in but tasks are still running: stop each one (a stop_task control request, written before
+    /// input ends), log it on the run, and finish as with no tasks.
+    fn stop_leftover_tasks(&mut self) {
+        let tasks = std::mem::take(&mut self.tasks);
+        for t in &tasks {
+            // Nobody waits for the answer: input ends right after, which also ends whatever is left.
+            let (reply, _) = oneshot::channel();
+            self.apply(Cmd::Control { request: json!({ "subtype": "stop_task", "task_id": t.id }), reply });
+        }
+        let names: Vec<&str> = tasks.iter().map(|t| t.description.as_str()).collect();
+        let ev = json!({
+            "type": "system",
+            "subtype": "ckanban_tasks_stopped",
+            "tasks": tasks.iter().map(BackgroundTask::to_json).collect::<Vec<_>>(),
+            "text": format!("Stopped background tasks still running after the result: {}", names.join(", ")),
+        });
+        self.events.push(ev.clone());
+        self.report();
+        (self.opts.on_event)(&ev);
+        self.finish();
+    }
+
     fn next_deadline(&self) -> Option<Instant> {
-        [self.stall_at, self.grace, self.idle_timer, self.kill_at].into_iter().flatten().chain(self.pending.values().map(|(_, at)| *at)).min()
+        [self.stall_at, self.grace, self.sweep, self.idle_timer, self.kill_at].into_iter().flatten().chain(self.pending.values().map(|(_, at)| *at)).min()
     }
 
     fn fire_timers(&mut self) {
@@ -689,6 +740,13 @@ impl Run {
             self.drain();
             if self.quiet() {
                 self.finish();
+            }
+        }
+        if self.sweep.is_some_and(|t| t <= now) {
+            self.sweep = None;
+            self.drain();
+            if self.idle && self.unread == 0 && !self.tasks.is_empty() && self.writer.is_some() {
+                self.stop_leftover_tasks();
             }
         }
         if self.idle_timer.is_some_and(|t| t <= now) {
@@ -771,6 +829,8 @@ async fn run(mut opts: RunOptions, ctl: Arc<Ctl>) -> RunOutput {
         idle: false,
         waiting: false,
         grace: None,
+        sweep: None,
+        last_text: String::new(),
         keep_ms,
         idle_timer: None,
         stalled: false,
