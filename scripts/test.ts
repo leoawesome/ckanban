@@ -12,13 +12,16 @@
 // `--related` runs only the test files a change can affect. See scripts/test-plan.ts. (The 10,000-ticket freeze check
 // is `bun run speedcheck` since P4 removed Bun's daemon.)
 //
-// The contract tests (test/contract) start the Rust server, so the run first builds it (scripts/build-rust.sh, a
-// no-op when nothing in rust/ changed; minutes the first time in a fresh copy). CKANBAN_TEST_NO_RUST_BUILD=1 skips
-// that (the binary must then be there already). `cargo test` (the Rust unit tests) is separate: see rust/README.md.
+// The contract tests (test/contract) start the Rust server, so the run first gets one (scripts/test-server.ts): the
+// already built server when rust/ is unchanged, otherwise a quick dev build that `cargo test` shares; the release
+// build (scripts/build-rust.sh) only in CI or with CKANBAN_TEST_RELEASE=1. It prints which. CKANBAN_TEST_NO_RUST_BUILD=1
+// skips that (the release binary must then be there already). `cargo test` (the Rust unit tests) is separate: see
+// rust/README.md.
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { changedFiles, codeKey, passedAt, recordPass, relatedBase, relatedPlan } from "./test-plan";
+import { chooseServer } from "./test-server";
 
 const cwd = process.cwd();
 let rest = process.argv.slice(2);
@@ -128,14 +131,20 @@ const fromEnv = Number(process.env.CKANBAN_TEST_WORKERS);
 const workers = fromEnv > 0 ? Math.floor(fromEnv) : Math.max(2, Math.floor(cores / (others + 1)));
 if (workers < cores) console.error(`${others > 1 ? `${others} other test runs are` : "Another test run is"} going on: using ${workers} of ${cores} cores.`);
 
-// The Rust server the contract tests start.
-if (process.env.CKANBAN_TEST_NO_RUST_BUILD !== "1") {
-  const build = Bun.spawnSync(["/bin/bash", join(cwd, "scripts", "build-rust.sh")], { cwd, stdout: "inherit", stderr: "inherit" });
-  if (build.exitCode !== 0) {
+// The Rust server the contract tests start (scripts/test-server.ts): reused when rust/ is unchanged, else a quick
+// build; a release build only in CI or with CKANBAN_TEST_RELEASE=1. A server set by hand (CKANBAN_CONTRACT_DAEMON)
+// or CKANBAN_TEST_NO_RUST_BUILD=1 skips this.
+if (process.env.CKANBAN_TEST_NO_RUST_BUILD !== "1" && !process.env.CKANBAN_CONTRACT_DAEMON) {
+  const server = chooseServer(cwd, !!process.env.CI || process.env.CKANBAN_TEST_RELEASE === "1");
+  console.error(server.line);
+  if (server.exitCode !== 0) {
     release();
     console.error("The Rust server didn't build (see above); the contract tests need it.");
-    process.exit(build.exitCode ?? 1);
+    process.exit(server.exitCode);
   }
+  // The test files read these when they load (test/contract/daemon.ts).
+  process.env.CKANBAN_CONTRACT_DAEMON = JSON.stringify([server.bin, "dev"]);
+  process.env.CKANBAN_CONTRACT_CLI = JSON.stringify([server.bin]);
 }
 
 let child: ReturnType<typeof Bun.spawn> | null = null;

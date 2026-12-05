@@ -51,3 +51,12 @@ default-members = [".", "core", "board"]
 [profile.release]
 opt-level = 3
 lto = "thin"
+
+# The quick build `bun run test` makes when rust/ changed (scripts/test-server.ts), shared with `cargo test` (the test
+# profile inherits dev), so a check compiles once. Line tables only: backtraces keep file and line, and the build
+# folder is far smaller than with full debug info (fewer files to write and for the Mac's scanners to check).
+# No incremental: each ticket copy builds from scratch, where incremental data only adds about 1 GB, and without it
+# sccache (~/.cargo/config.toml) can share the workspace's own unchanged crates (core, board) between copies.
+[profile.dev]
+debug = "line-tables-only"
+incremental = false

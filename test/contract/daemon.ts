@@ -1,7 +1,8 @@
 // Starts a real ckanban daemon as a separate process for the contract tests, and talks to it from the outside only:
 // HTTP, the CLI and the data folder's files. Nothing here (or in any test/contract file) imports from src/ or web/.
-// The server is the Rust binary (`rust/target/release/ckanban-rs`, built by scripts/build-rust.sh; `bun run test`
-// builds it first); CKANBAN_CONTRACT_DAEMON / CKANBAN_CONTRACT_CLI (below) point the tests at another one.
+// The server is the Rust binary: `bun run test` picks or builds one (scripts/test-server.ts) and points the tests at it
+// through CKANBAN_CONTRACT_DAEMON / CKANBAN_CONTRACT_CLI (below); a plain `bun test` uses the release binary
+// `rust/target/release/ckanban-rs` (scripts/build-rust.sh).
 //
 // Each daemon gets its own temp data folder (CKANBAN_HOME), temp HOME, temp Claude config folder, a fake `claude`
 // (test/fixtures/fake-claude.ts), stub osascript/caffeinate/open/tailscale/gh on PATH and a stub Google Chrome

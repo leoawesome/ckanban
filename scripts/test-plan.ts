@@ -21,7 +21,7 @@ const KEEP_DAYS = 7;
 const NOT_CODE = ["*.md", "test/timings.json"];
 
 /** A change to one of these can affect any test (setup, runner, dependencies), so `--related` runs them all. */
-const FULL_IF_CHANGED = ["package.json", "bun.lock", "bunfig.toml", "tsconfig.json", "scripts/test.ts", "scripts/test-plan.ts", "scripts/build-rust.sh", "test/preload.ts"];
+const FULL_IF_CHANGED = ["package.json", "bun.lock", "bunfig.toml", "tsconfig.json", "scripts/test.ts", "scripts/test-plan.ts", "scripts/test-server.ts", "scripts/build-rust.sh", "test/preload.ts"];
 /**
  * The server is the Rust binary (rust/): bun's import graph doesn't reach it, so a change there runs every contract
  * test (test/contract, which start the binary); its own unit tests are `cargo test`.
