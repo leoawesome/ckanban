@@ -18,7 +18,7 @@ import { useImagePaste } from "../../lib/imagePaste";
 import { KeyHint } from "../../components/KeyHint";
 import { escLeavesField, isTyping, quickChatKey, stepChat } from "../../app/keynav";
 import { expired, handoff as handoffOf, liveView, repeats, saved, withHandoff, type Handoff } from "../../lib/liveReply";
-import { norm } from "../../lib/pendingBubbles";
+import { liveProgress, norm } from "../../lib/pendingBubbles";
 import { UndoBar, UndoneNote, UserMessage, undoFromRewind, undoFromState, type UndoInfo } from "../chat/MessageActions";
 import { draftAfterUndo } from "../chat/messageText";
 import { MoreSheet } from "../../app/PhoneNav";
@@ -27,8 +27,8 @@ import { fullTime, timeAgo } from "../../lib/time";
 import { toast } from "../../components/toast";
 import { ToolRows } from "../chat/ToolRows";
 import { useClaudeName } from "../avatar/AvatarFace";
-import { ClaudeFace, ErrorTurn, ReplyActions, ReplyAnnouncer, SendOrStop, StepsLine, TimeDivider, Turn, WorkingRow } from "../chat/ConvTurn";
-import { layoutTurns, type TurnLayout } from "../chat/chatTurns";
+import { ClaudeFace, ErrorTurn, ReplyActions, ReplyAnnouncer, SendOrStop, StepsLine, TimeDivider, Turn, WorkingRow, useWorkingRing } from "../chat/ConvTurn";
+import { layoutTurns, mergeTurnSteps, type TurnLayout } from "../chat/chatTurns";
 import { keepSame, laterCounts, MemoBlock } from "../chat/chatMemo";
 import { useChatSimpler } from "../ticket/Simpler";
 import { replyText, simplifiable } from "../ticket/simplifyText";
@@ -695,6 +695,8 @@ function ChatThread({ slug, chat, phone, onCreated, onForked, onOpenTicket, onNe
   const onScreen = [...waitingHandoff.map((h) => h.text), entries.findLast((e) => e.role === "assistant" && e.kind === "text")?.text ?? ""];
   const activity = chat?.activity && chat.activity !== "Starting…" && !repeats(chat.activity, onScreen) ? chat.activity : null;
   const empty = page !== null && !entries.length && !pending.length && !running && !live;
+  // The ring around the avatar of the turn Claude works in.
+  useWorkingRing(scroller, running || !!live);
   const closed = !!chat?.ticketId;
 
   return (
@@ -718,13 +720,19 @@ function ChatThread({ slug, chat, phone, onCreated, onForked, onOpenTicket, onNe
           </div>
         )}
         {(() => {
-          const blocks = group(entries);
+          const grouped = group(entries);
           const isReply = (b: Block) => b.kind === "entry" && b.e.role === "assistant" && !b.e.commandOutput && !!replyText(b.e.text);
-          const layout = layoutTurns(blocks.map((b) => {
-            const first = b.kind === "entry" ? b.e : b.items[0];
-            const who = b.kind !== "entry" ? "claude" : b.e.kind === "board" ? "board" : b.e.role === "user" ? "user" : b.e.commandOutput ? "command" : "claude";
-            return { speaker: who, at: first.at, reply: isReply(b) };
-          }));
+          const who = (b: Block) => b.kind !== "entry" ? "claude" : b.e.kind === "board" ? "board" : b.e.role === "user" ? "user" : b.e.commandOutput ? "command" : "claude";
+          // A group of steps counts from its last step: a turn's steps merge into one line after its replies.
+          const at = (b: Block) => (b.kind === "entry" ? b.e.at : b.items.at(-1)!.at);
+          const starts = layoutTurns(grouped.map((b) => ({ speaker: who(b), at: at(b) }))).map((l) => l.start);
+          const blocks = mergeTurnSteps(grouped, starts, (gs): Block => ({ kind: "tools", items: gs.flatMap((g) => (g.kind === "entry" ? [] : g.items)) }));
+          const layout = layoutTurns(blocks.map((b) => ({ speaker: who(b), at: at(b), reply: isReply(b) })));
+          const { stepsLive, workingRow } = liveProgress({
+            running, streaming: !!live, lastBlock: grouped.at(-1)?.kind, turnSteps: blocks.at(-1)?.kind === "tools",
+            userAfter: false, waitingOn: false, stalled: false,
+          });
+          const liveActivity = stopping ? "Stopping…" : activity;
           const newest = blocks.findLastIndex(isReply);
           // The reply being written and the working row continue Claude's turn when Claude spoke last.
           let tail = blocks.length && layout.length && (blocks.at(-1)!.kind !== "entry" || (blocks.at(-1) as { e: SessionEntry }).e.role === "assistant") ? "claude" : "";
@@ -742,7 +750,7 @@ function ChatThread({ slug, chat, phone, onCreated, onForked, onOpenTicket, onNe
                 <Fragment key={b.items[0].uuid}>
                   {divider}
                   <Turn start={l.start} at={b.items[0].at}>
-                    <StepsLine items={b.items} running={running && !live && i === blocks.length - 1} activity={stopping ? "Stopping…" : activity}>
+                    <StepsLine items={b.items} live={i === blocks.length - 1 ? stepsLive : false} activity={liveActivity}>
                       <ToolRows slug={slug} ticketId={`chat:${id}`} live={running} load={loadTool}
                         items={b.items.map((t) => ({ key: t.uuid, label: t.text, toolUseId: t.toolUseId ?? t.agent?.toolUseId, error: t.error }))} />
                     </StepsLine>
@@ -802,12 +810,12 @@ function ChatThread({ slug, chat, phone, onCreated, onForked, onOpenTicket, onNe
             <>
               {blocks.map((b, i) => {
                 const l = layout[i];
-                const lastTools = b.kind === "tools" && running && !live && i === blocks.length - 1;
+                const lastTools = b.kind === "tools" && i === blocks.length - 1 ? stepsLive : false;
                 // Its "3m ago": the text, not the clock, so old messages aren't drawn again every 30 seconds.
                 const at = (b.kind === "tools" ? b.items[0] : b.e).at;
                 const base = [slug, id, at ? timeAgo(at) : "", l.start, l.lastReply, l.divider, i === newest];
                 // What the block shows that can change besides its entries: it is drawn again only then.
-                const deps = b.kind === "tools" ? [...base, running, lastTools, lastTools ? (stopping ? "Stopping…" : activity) : null, ...b.items]
+                const deps = b.kind === "tools" ? [...base, running, lastTools, lastTools ? liveActivity : null, ...b.items]
                   : b.e.role === "user" ? [...base, b.e, actionsOff, chat?.title, closed, counts.textAfter[b.index]]
                   : [...base, b.e, simpler.sig(b.e.uuid)];
                 return <MemoBlock key={b.kind === "tools" ? b.items[0].uuid : b.e.uuid} deps={deps} render={() => drawBlock(b, i, l)} />;
@@ -826,9 +834,7 @@ function ChatThread({ slug, chat, phone, onCreated, onForked, onOpenTicket, onNe
                 </Turn>
               )}
               <ReplyAnnouncer live={!!live} />
-              {running && !live && blocks.at(-1)?.kind !== "tools" && (
-                <WorkingRow start={tailStart()} startedAt={replyStartedAt} activity={stopping ? "Stopping…" : activity} />
-              )}
+              {workingRow && <WorkingRow start={tailStart()} startedAt={replyStartedAt} activity={liveActivity} />}
             </>
           );
         })()}

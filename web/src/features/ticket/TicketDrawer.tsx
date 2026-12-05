@@ -7,7 +7,7 @@ import { api, COLUMNS, NotStarted, safeHref, startWorkTarget, type ClaudeSession
 import { boardColumnOf, menuPick, STATUS_MENU } from "../board/columns";
 import { StatusPill } from "../../components/StatusPill";
 import { PANEL_LEAVE_MS, reducedMotion } from "../../lib/motion";
-import { finishBadge, huddleBadge, outcomeBadge, useFinishMark } from "../board/Card";
+import { Elapsed, finishBadge, huddleBadge, outcomeBadge, useFinishMark } from "../board/Card";
 import { featureBusy } from "../board/cardState";
 import { JobChip } from "../schedules/Jobs";
 import { CapActions } from "../../components/CapActions";
@@ -44,7 +44,6 @@ import { PrBox } from "./PrBox";
 import { PrList } from "./PrList";
 import { Select } from "../../components/Select";
 import { phoneStatus, turnReason, turnStep } from "./phoneStatus";
-import { ClaudeFace } from "../chat/ConvTurn";
 import { useClaudeName } from "../avatar/AvatarFace";
 import { SessionPicker, sessionLabel } from "../../components/SessionPicker";
 import { TicketMenu } from "./TicketMenu";
@@ -706,14 +705,14 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   // the details sheet (move, cost, memory, pin, alerts, rename, help). The title shrinks first, then the reason; the
   // status word itself is never cut.
   const reason = turnReason(att, attLabel);
-  const statusMark = ps.mood
-    ? <span className="pw-face" aria-hidden><ClaudeFace mood={ps.mood} size={18} /></span>
-    : <span className={`pw-dot${ps.busy ? " busy" : ""}${ps.icon ? " mark" : ""}`} aria-hidden>{ps.icon}</span>;
+  // Claude's own run: "Replying · 12s", words and time only (the chat's avatar ring is what moves).
+  const statusMark = ps.own ? null : <span className={`pw-dot${ps.busy ? " busy" : ""}${ps.icon ? " mark" : ""}`} aria-hidden>{ps.icon}</span>;
+  const runTime = ps.own && ticket.runStartedAt ? <Elapsed since={ticket.runStartedAt} /> : null;
   const phoneWho = (
     <button type="button" className={`phone-who tone-${ps.tone}`} onClick={() => setSheet("open")} aria-haspopup="dialog"
       aria-label={`${title || ticket.title}. ${shortStatus}${reason ? `: ${reason}` : ""}. Ticket details and move to a column`}>
       <b className="pw-title">{title || ticket.title}</b>
-      <span className="pw-status">{statusMark}<span className="pw-word">{shortStatus}</span>
+      <span className="pw-status">{statusMark}<span className="pw-word">{shortStatus}</span>{runTime}
         {reason && <span className="pw-reason">· {reason}</span>}<span className="pw-chev" aria-hidden>▾</span></span>
     </button>
   );
@@ -724,7 +723,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const phonePillRow = (
     <div className="head-pill-wrap" aria-hidden={slim || undefined}><div className={`head-pill-row tone-${ps.tone}`}>
       {pill}
-      <span className="pw-status">{statusMark}<span className="pw-word">{shortStatus}</span>{reason && <span className="pw-reason">· {reason}</span>}</span>
+      <span className="pw-status">{statusMark}<span className="pw-word">{shortStatus}</span>{runTime}{reason && <span className="pw-reason">· {reason}</span>}</span>
     </div></div>
   );
   // Phones, Chat tab: one slim line above the message box with the ticket's next step and its one button (the same
@@ -871,7 +870,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                   <span className="yt-dot" aria-hidden /><span className="yt-label">Your turn</span>
                 </span>
               )}
-              {!finish && !att && !featureBusy(ticket) && (ticket.huddleBusy ? huddleBadge(ticket) : outcomeBadge(ticket))}
+              {!finish && !att && !featureBusy(ticket) && (ticket.huddleBusy ? huddleBadge(ticket) : outcomeBadge(ticket, false))}
             </>}
             {!phone && costChip}
           </div>

@@ -46,6 +46,19 @@ test("Stop then send: the stopped reply's steps aren't live, the working row sho
     .toEqual({ stepsLive: false, workingRow: true });
 });
 
+test("one live line: the turn's steps line on a step and between steps, the working row before any step or when stalled", () => {
+  const base = { running: true, streaming: false, userAfter: false, waitingOn: false, stalled: false };
+  expect(liveProgress({ ...base, lastBlock: "tools", turnSteps: true })).toEqual({ stepsLive: "step", workingRow: false });
+  expect(liveProgress({ ...base, lastBlock: "entry", turnSteps: true })).toEqual({ stepsLive: "wait", workingRow: false });
+  expect(liveProgress({ ...base, lastBlock: "entry", turnSteps: false })).toEqual({ stepsLive: false, workingRow: true });
+  // Stalled: only the amber working row moves.
+  expect(liveProgress({ ...base, lastBlock: "tools", turnSteps: true, stalled: true })).toEqual({ stepsLive: false, workingRow: true });
+  // Waiting on tasks between steps: the waiting card, no live line.
+  expect(liveProgress({ ...base, lastBlock: "entry", turnSteps: true, waitingOn: true })).toEqual({ stepsLive: false, workingRow: false });
+  // Writing a reply: the reply is the live part.
+  expect(liveProgress({ ...base, streaming: true, lastBlock: "tools", turnSteps: true })).toEqual({ stepsLive: false, workingRow: false });
+});
+
 test("Stop then Send an unsent message: the board's copy is the new reply's prompt, the working row goes under it", () => {
   // sendQueued adds no plain bubble: the board's held copy shows until Claude reads it.
   const userAfter = userAfterSaved([], [{ text: "first", state: "queued", at }], savedSteps);
@@ -76,7 +89,7 @@ test("once the saved copy replaces the bubble, nothing counts after the saved co
 test("a reply's own newest steps stay the one live line; another ticket's message doesn't change that", () => {
   const userAfter = userAfterSaved([], [{ text: "hi", state: "queued", at, peer: true }, { text: "x", state: "queued", at, from: {} }], savedSteps);
   expect(userAfter).toBe(false);
-  expect(liveProgress({ running: true, streaming: false, lastBlock: "tools", userAfter, waitingOn: false, stalled: false })).toEqual({ stepsLive: true, workingRow: false });
+  expect(liveProgress({ running: true, streaming: false, lastBlock: "tools", userAfter, waitingOn: false, stalled: false })).toEqual({ stepsLive: "step", workingRow: false });
   // Stalled: the working row shows with the stall actions too.
   expect(liveProgress({ running: true, streaming: false, lastBlock: "tools", userAfter, waitingOn: false, stalled: true }).workingRow).toBe(true);
   // Finished or stopped: nothing is live.

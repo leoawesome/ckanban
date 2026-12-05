@@ -32,11 +32,15 @@ export const userAfterSaved = (pending: Pending[], queued: (Queued & { at: strin
   pending.length > 0 || queued.some((q) => !q.peer && !q.from && !q.automation && q.state === "queued" && !inSession(q, entries));
 
 /**
- * Where Claude's live progress shows while it works. The newest saved steps group is the live line only while nothing
- * the user sent shows below it: a newer message means those steps belong to an earlier (maybe stopped) reply, so the
- * working row shows under that message instead, until Claude's new steps or text appear.
+ * Where Claude's live progress shows while it works: the turn's one steps line, or the working row. stepsLive "step":
+ * the newest block is a group of steps, so the line names the step it is on; "wait": between steps (a reply or a card
+ * came after them), the same line says what the run does or that Claude is thinking (turnSteps: the turn has steps,
+ * merged into one line at its end). The steps are live only while nothing the user sent shows below them: a newer
+ * message means those steps belong to an earlier (maybe stopped) reply, so the working row shows under that message
+ * instead, until Claude's new steps or text appear. A stalled run shows the working row (amber, with what to do) only.
  */
-export function liveProgress(o: { running: boolean; streaming: boolean; lastBlock?: string; userAfter: boolean; waitingOn: boolean; stalled: boolean }) {
-  const stepsLive = o.running && !o.streaming && o.lastBlock === "tools" && !o.userAfter;
-  return { stepsLive, workingRow: o.running && !o.streaming && !o.waitingOn && (!stepsLive || o.stalled) };
+export function liveProgress(o: { running: boolean; streaming: boolean; lastBlock?: string; turnSteps?: boolean; userAfter: boolean; waitingOn: boolean; stalled: boolean }) {
+  const busy = o.running && !o.streaming && !o.userAfter && !o.stalled;
+  const stepsLive: "step" | "wait" | false = !busy ? false : o.lastBlock === "tools" ? "step" : o.turnSteps && !o.waitingOn ? "wait" : false;
+  return { stepsLive, workingRow: o.running && !o.streaming && !o.waitingOn && !stepsLive };
 }

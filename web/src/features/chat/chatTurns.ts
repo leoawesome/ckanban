@@ -93,12 +93,113 @@ export function plainStep(label: string): string {
   return arg ? plain(/^(?:~|\/)/.test(arg) ? arg.replace(/\/+$/, "").split("/").pop()! : arg) : tool;
 }
 
-export function stepsSummary(items: { text: string; error?: true }[], running: boolean, activity?: string | null): { text: string; failed: number } {
-  const plain = plainStep(items.at(-1)?.text ?? "");
+/** A shell command line's parts that do the work: split on && || ; |, without `cd` and leading VAR=value. */
+function commandParts(cmd: string): string[] {
+  return cmd.split(/&&|\|\||;|\|/).map((p) => p.trim().replace(/^(?:\w+=\S*\s+)+/, "")).filter((p) => p && !/^cd(?:\s|$)/.test(p));
+}
+const TEST_CMD = /^(?:(?:bun|npm|pnpm|yarn)(?: run)? test|npx (?:jest|vitest)|jest|vitest|pytest|go test|cargo test|\S*cargo test)\b/;
+/** Commands that only look at files. */
+const LOOKERS = new Set(["ls", "cat", "head", "tail", "less", "bat", "wc", "nl", "find", "grep", "rg", "ag", "tree", "stat", "file", "du", "pwd", "sed", "awk", "jq"]);
+
+/** What a shell command does, in plain words: the tests, looking through files, editing (sed -i), else running a command. */
+function plainCommand(cmd: string): string {
+  const parts = commandParts(cmd);
+  if (parts.some((p) => TEST_CMD.test(p))) return "Running the tests";
+  const first = parts[0]?.split(/\s+/) ?? [];
+  const word = (first[0] ?? "").split("/").pop()!;
+  if (word === "sed" && first.some((a) => a.startsWith("-i"))) return "Editing files";
+  if (LOOKERS.has(word)) return "Looking through files";
+  return "Running a command";
+}
+
+/** MCP servers named for what the user sees ("Using the browser"), else the server's name in plain words. */
+const PLAIN_SERVICE: Record<string, string> = { "claude-in-chrome": "the browser", ckanban: "the board", "plugin_playwright_playwright": "the browser", playwright: "the browser" };
+
+/** Built-in tools as what Claude is doing right now ("Looking through files"); the step list keeps the real names. */
+const PLAIN_ACTION: Record<string, string> = {
+  Read: "Looking through files", Glob: "Looking through files", Grep: "Looking through files", LS: "Looking through files",
+  Edit: "Editing files", MultiEdit: "Editing files", Write: "Editing files", NotebookEdit: "Editing files",
+  WebSearch: "Searching the web", WebFetch: "Searching the web",
+  BashOutput: "Checking on a command", Monitor: "Checking on a command", KillShell: "Stopping a command",
+  Task: "Working with a helper", Agent: "Working with a helper", TodoWrite: "Updating its plan", ToolSearch: "Getting tools ready",
+  Skill: "Using a skill", AskUserQuestion: "Asking you a question", EnterPlanMode: "Planning", ExitPlanMode: "Finishing the plan",
+};
+
+/**
+ * The live line's action for a step label ("<Tool>: <arg>", src/runs/subagents.ts toolLabel), in plain words for
+ * someone who doesn't know tool names: "Bash: ls" is "Looking through files", "mcp__claude-in-chrome__navigate: x" is
+ * "Using the browser". Never a raw tool name; null for an empty label.
+ */
+export function plainAction(label: string): string | null {
+  const m = /^([\w-]+)(?:: ([\s\S]*))?$/.exec(label.trim());
+  if (!m) return label.trim() ? "Working" : null;
+  const [, tool, arg = ""] = m;
+  const mcp = /^mcp__(.+?)__(.+)$/.exec(tool);
+  if (mcp) return `Using ${PLAIN_SERVICE[mcp[1]] ?? serviceName(mcp[1])}`;
+  if (tool === "Bash") return arg ? plainCommand(arg) : "Running a command";
+  return PLAIN_ACTION[tool] ?? "Working";
+}
+
+/**
+ * The run's live line from the server (rust/board/src/runs/activity.rs describe_tool: "Reading Card.tsx", "Running gh",
+ * "claude-in-chrome: computer") in the same plain words; null when it isn't a step (a sentence Claude wrote, the
+ * thinking marker), so the caller says "thinking". Starting, stopping and retry lines pass through as they are.
+ */
+export function plainActivity(activity: string | null | undefined): string | null {
+  const a = activity?.trim();
+  if (!a) return null;
+  if (a === "Starting…" || a === "Stopping…" || a.startsWith("Can't reach Claude's API")) return a;
+  if (a === "Running tests") return "Running the tests";
+  if (a === "Searching the web") return a;
+  if (/^(?:Editing|Writing) \S+$/.test(a)) return "Editing files";
+  // "Reading example.com" is a web page (WebFetch's host); anything else read is a file.
+  if (/^Reading \S+$/.test(a)) return /(?::\d+|\.(?:com|org|net|io|dev|app|ai|co|uk|my|gov|edu))$/.test(a) ? "Searching the web" : "Looking through files";
+  if (/^(?:Searching for ".*"|Finding \S+)$/.test(a)) return "Looking through files";
+  if (/^(?:Running \S+|Git: \S+|Bash: .*)$/.test(a)) return "Running a command";
+  if (/^Delegating: /.test(a)) return "Working with a helper";
+  if (a === "Updating the plan") return "Updating its plan";
+  // An MCP tool: "<server>: <tool>" with underscores as spaces ("claude-in-chrome: computer", "claude ai Gmail: search
+  // threads"). Lower case on both sides, so a sentence Claude wrote ("Plan: check it") doesn't count.
+  const mcp = /^(claude ai \w[\w-]*|[a-z0-9][\w-]*): ([a-z0-9][a-z0-9 -]*)$/.exec(a);
+  if (mcp) {
+    const raw = mcp[1].replace(/ /g, "_");
+    return `Using ${PLAIN_SERVICE[raw] ?? serviceName(raw)}`;
+  }
+  return null;
+}
+
+/** The steps line: done "Did 6 steps"; live on a step "Looking through files" with "step 3" beside it; live between
+ *  steps (thinking) the plain action from the run's live line, else null (the caller says "<name> is thinking…").
+ *  activity: the run's live line ("Running gh"), used when the step's own label says nothing plain. */
+export function stepsSummary(items: { text: string; error?: true }[], live: "step" | "wait" | false, activity?: string | null): { text: string | null; step: string; failed: number } {
   const failed = items.filter((t) => t.error).length;
   const n = items.length;
   // Done: only the count; the steps themselves are in the list it opens to.
-  return { text: running ? `Step ${n} · ${activity || plain}` : `Did ${n} step${n === 1 ? "" : "s"}`, failed };
+  if (!live) return { text: `Did ${n} step${n === 1 ? "" : "s"}`, step: "", failed };
+  if (live === "wait") return { text: plainActivity(activity), step: `${n} step${n === 1 ? "" : "s"} so far`, failed };
+  const own = plainAction(items.at(-1)?.text ?? "");
+  return { text: own && own !== "Working" ? own : plainActivity(activity) ?? own ?? "Working", step: `step ${n}`, failed };
+}
+
+/**
+ * One steps line per turn: every group of steps in a turn (start[i]: block i starts a turn) merges into one group,
+ * placed after the turn's last block, so a reply reads text first and "Did 14 steps" once at its end. merge builds the
+ * merged group from the turn's groups, in order. Other blocks keep their order.
+ */
+export function mergeTurnSteps<B extends { kind: string }>(blocks: readonly B[], start: readonly boolean[], merge: (groups: B[]) => B): B[] {
+  const out: B[] = [];
+  let groups: B[] = [];
+  const flush = () => {
+    if (groups.length) out.push(groups.length === 1 ? groups[0] : merge(groups));
+    groups = [];
+  };
+  blocks.forEach((b, i) => {
+    if (start[i]) flush();
+    if (b.kind === "tools") groups.push(b);
+    else out.push(b);
+  });
+  flush();
+  return out;
 }
 
 /** A message another ticket's Claude sent, as the board labels it (src/runs/session.ts fromTicketText): its sender and text. */

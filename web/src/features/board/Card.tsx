@@ -44,7 +44,7 @@ function PinButton({ pinned, onPin }: { pinned: boolean; onPin: (on: boolean) =>
 }
 
 /** Live running time: ticks every second for the first minute, then every 30s. */
-function Elapsed({ since, sep = true }: { since: string; sep?: boolean }) {
+export function Elapsed({ since, sep = true }: { since: string; sep?: boolean }) {
   const [now, setNow] = useState(Date.now);
   const fresh = now - new Date(since).getTime() < 60_000;
   useEffect(() => {
@@ -68,12 +68,14 @@ function useStepAge(at: string | null | undefined) {
   return age;
 }
 
-/** mood: Claude's face in that mood in place of the spinner (a huddle's helpers keep the spinner: no one face for them). */
-function workingBadge(label: string, since?: string | null, title = label, mood?: AvatarMood) {
+/** mood: Claude's face in that mood in place of the spinner (a huddle's helpers keep the spinner: no one face for them);
+ *  "plain": words and time only (the open ticket's header, where the chat's avatar ring already shows Claude working). */
+function workingBadge(label: string, since?: string | null, title = label, mood?: AvatarMood | "plain") {
   // The label hides in a phone's ticket header (just the face and time there); the title keeps it.
+  const mark = mood === "plain" ? null : mood ? <ClaudeFace mood={mood} size={20} /> : <span className="spinner" />;
   return (
-    <span className="badge running" title={title}>
-      {mood ? <ClaudeFace mood={mood} size={20} /> : <span className="spinner" />} <span className="badge-label">{label}</span>{since && <Elapsed since={since} />}
+    <span className={`badge running${mood === "plain" ? " plain" : ""}`} title={title}>
+      {mark}{mark && " "}<span className="badge-label">{label}</span>{since && <Elapsed since={since} />}
     </span>
   );
 }
@@ -149,11 +151,12 @@ export function huddleBadge(t: Ticket) {
 /** In Progress only because it waits for its auto huddle (no run right now). */
 export const autoHuddleIdle = (t: Ticket) => !!t.autoHuddle && !t.running;
 
-export function outcomeBadge(t: Ticket) {
+/** face false: the open ticket's header, where "Replying · 54s" shows no face (the chat's avatar ring is Claude working). */
+export function outcomeBadge(t: Ticket, face = true) {
   if (autoHuddleIdle(t)) return autoHuddleChip(t.autoHuddle!);
   if (waitsForSlot(t)) return <span className="badge queued" title="Your reply starts when the other ticket is done with the folder">Queued</span>;
-  if (t.status === "in_progress") return workingBadge("Running", t.runStartedAt, undefined, runMood(t.lastActivity));
-  if (t.running) return workingBadge("Replying", t.runStartedAt, undefined, runMood(t.lastActivity));
+  if (t.status === "in_progress") return workingBadge("Running", t.runStartedAt, undefined, face ? runMood(t.lastActivity) : "plain");
+  if (t.running) return workingBadge("Replying", t.runStartedAt, undefined, face ? runMood(t.lastActivity) : "plain");
   if (t.error?.startsWith("corrupt")) return <span className="badge failed">Corrupt file</span>;
   // Done means accepted: an old outcome there doesn't ask anything of the user.
   if (t.status === "done") return null;

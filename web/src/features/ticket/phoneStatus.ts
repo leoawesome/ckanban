@@ -1,7 +1,5 @@
 import { COLUMNS, familyBusy, waitsForSlot, type Status } from "../board/columns";
 import { HUDDLE_WORKING, type FinishMark } from "../board/cardState";
-import type { AvatarMood } from "../avatar/avatarLook";
-import { runMood } from "../avatar/avatarMood";
 
 /** The colour of the phone header's status button. */
 export type StatusTone = "ok" | "warn" | "err" | "info" | "neutral";
@@ -11,8 +9,8 @@ export interface PhoneStatus {
   tone: StatusTone;
   /** A run is going: the dot spins. */
   busy?: boolean;
-  /** Claude's own run (not a huddle's): its face in this mood in place of the spinning dot, as on the desktop pill. */
-  mood?: AvatarMood;
+  /** Claude's own run (not a huddle's): words and the run's time, no dot or face (the chat's avatar ring shows it working). */
+  own?: true;
   /** The just-finished mark (✓, ✕ or !) shown in place of the dot. */
   icon?: string;
 }
@@ -52,8 +50,8 @@ export function phoneStatus(t: StatusTicket, finish: FinishMark | null, att: { k
   if (waitsForSlot({ id: "", order: 0, ...t })) return { label: "Queued", tone: "warn" };
   // Queued (waiting for a slot): the same word as its card ("Queued · #N") and the In Progress column's queue.
   if (t.status === "ready" && !t.running) return { label: "Queued", tone: "warn" };
-  if (t.status === "in_progress") return { label: "Running", tone: "info", busy: true, mood: runMood(t.lastActivity) };
-  if (t.running) return { label: "Replying", tone: "info", busy: true, mood: runMood(t.lastActivity) };
+  if (t.status === "in_progress") return { label: "Running", tone: "info", busy: true, own: true };
+  if (t.running) return { label: "Replying", tone: "info", busy: true, own: true };
   if (t.error?.startsWith("corrupt")) return { label: "Corrupt file", tone: "err" };
   if (t.status === "done") return column;
   switch (t.outcome) {

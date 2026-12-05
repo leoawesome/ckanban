@@ -61,16 +61,6 @@ export function participantMood(p: { kind?: string | null; status?: string | nul
   }
 }
 
-/** A subagent or workflow row: thinking until its first step runs. */
-export function agentMood(status: string, current?: string | null): AvatarMood {
-  switch (status) {
-    case "running": return current ? "working" : "thinking";
-    case "done": return "done";
-    case "failed": return "failed";
-    default: return "idle";
-  }
-}
-
 /** A row in a feature's Tasks list (the list knows the state, not whether a tool runs: working). */
 export function familyMood(st: FamilyState): AvatarMood {
   switch (st) {

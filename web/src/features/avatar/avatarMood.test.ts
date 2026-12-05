@@ -1,6 +1,6 @@
 // Which mood each screen's avatar shows (web/src/features/avatar/avatarMood.ts).
 import { expect, test } from "bun:test";
-import { agentMood, familyMood, finishMood, isQuietLine, isThinkingLine, liveLine, participantMood, runMood, THINKING_LINE } from "./avatarMood";
+import { familyMood, finishMood, isQuietLine, isThinkingLine, liveLine, participantMood, runMood, THINKING_LINE } from "./avatarMood";
 // The server is the Rust binary now; this is the line the Bun server wrote (src/board/board-types.ts).
 const SERVER_THINKING_LINE = "Claude is thinking…";
 
@@ -32,12 +32,7 @@ test("huddle participants: the user rests, a closed huddle stops the motion, a s
   expect(participantMood({ kind: "agent", status: "idle" })).toBe("idle");
 });
 
-test("subagents and task rows", () => {
-  expect(agentMood("running")).toBe("thinking");
-  expect(agentMood("running", "Bash")).toBe("working");
-  expect(agentMood("done")).toBe("done");
-  expect(agentMood("failed")).toBe("failed");
-  expect(agentMood("stopped")).toBe("idle");
+test("task rows", () => {
   expect(familyMood("working")).toBe("working");
   expect(familyMood("needs_you")).toBe("waiting");
   expect(familyMood("in_review")).toBe("waiting");

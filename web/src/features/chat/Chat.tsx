@@ -46,8 +46,8 @@ import { TaskCard, TaskSheet, TaskTrail, useSheet, WaitingButton } from "../tick
 import { shortNote, waitingItems, type WaitingItem } from "../ticket/taskCards";
 import { useSimpler } from "../ticket/Simpler";
 import { replyText, simplifiable } from "../ticket/simplifyText";
-import { ClaudeFace, ErrorTurn, LetterAvatar, ReplyActions, ReplyAnnouncer, SendOrStop, StepsLine, TimeDivider, Turn, WorkingRow } from "./ConvTurn";
-import { fromAutomation, fromTicket, layoutTurns, placeByTime, telegramMarks, type TurnLayout } from "./chatTurns";
+import { ErrorTurn, LetterAvatar, ReplyActions, ReplyAnnouncer, SendOrStop, StepsLine, TimeDivider, Turn, WorkingRow, useWorkingRing } from "./ConvTurn";
+import { fromAutomation, fromTicket, layoutTurns, mergeTurnSteps, placeByTime, telegramMarks, type TurnLayout } from "./chatTurns";
 import { gapOf, jumpAfterScroll, stickAfterScroll } from "./chatFollow";
 import { useChatFollow } from "../../hooks/useChatFollow";
 import { StallActions, stallWait } from "../../components/StallActions";
@@ -76,6 +76,10 @@ import { QuickReplies } from "./QuickReplies";
 import { quickReplies } from "./quickReplyRules";
 import { useQueuedEdits } from "./useQueuedEdits";
 import { useChatRewind } from "./useChatRewind";
+
+/** When a block happened, for turns and placing notes: a group of steps counts from its last step (a turn's merged
+ *  steps sit after its replies). */
+const blockAt = (b: Block) => (b.kind === "entry" ? b.e.at : b.items.at(-1)!.at);
 
 /** A queued peer message that carries huddle messages (see the server's huddleMainPrompt). */
 const HUDDLE_TAG = /<ckanban-context[^>]* huddle="/;
@@ -512,7 +516,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     const first = b.kind === "entry" ? b.e : b.items[0];
     const base = [slug, ticket.id, first.at ? timeAgo(first.at) : "", old, l.start, l.lastReply, newest];
     if (b.kind === "tools") {
-      const live = !old && newest && stepsLive;
+      const live = !old && newest ? stepsLive : false;
       return [...base, running && !old, live, live ? activity : null, ...b.items];
     }
     if (b.kind !== "entry") return [...base, b.kind, ...b.items];
@@ -553,7 +557,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           if (b.kind === "tools") {
             return (
               <Turn key={b.items[0].uuid} start={l.start} at={b.items[0].at} className={inherited}>
-                <StepsLine items={b.items} running={!old && newest && stepsLive} activity={activity}>
+                <StepsLine items={b.items} live={!old && newest ? stepsLive : false} activity={activity}>
                   <ToolRows slug={slug} ticketId={ticket.id} live={running && !old}
                     items={b.items.map((t) => ({ key: t.uuid, label: t.text, toolUseId: t.toolUseId, error: t.error }))} />
                 </StepsLine>
@@ -725,14 +729,18 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // A branched ticket: a divider marks where the copied conversation ends.
   const bp = ticket.branchPoint ?? undefined;
   const branchedFrom = ticket.branchedFrom ? tickets.find((t) => t.id === ticket.branchedFrom) : undefined;
-  const blocks = group(entries, bp?.at);
+  const grouped = group(entries, bp?.at);
+  // One steps line per turn: a turn's groups of steps merge into one after its last block (a branch point ends a turn).
+  const groupedNew = bp ? grouped.findIndex((b) => !before(b.kind === "entry" ? b.e : b.items[0], bp.at)) : -1;
+  const turnStarts = layoutTurns(grouped.map((b) => ({ speaker: speaker(b), at: blockAt(b) }))).map((l, i) => l.start || i === groupedNew);
+  const blocks = mergeTurnSteps(grouped, turnStarts, (gs): Block => ({ kind: "tools", items: gs.flatMap((g) => (g.kind === "entry" ? [] : g.items)) }));
   // Divider before the first block after the branch point (after all of them while nothing new was said yet).
   const firstNew = bp ? blocks.findIndex((b) => !before(b.kind === "entry" ? b.e : b.items[0], bp.at)) : -1;
   const dividerAt = !bp || page === null || page.start > 0 && firstNew === 0 ? -1 : firstNew < 0 ? blocks.length : firstNew;
   // Help cards, the user's status notes, tool tickets' results, "with you" steps' messages and the board's grey notes go
   // before the first block that came after them, and only once the conversation and the steps' messages have loaded, so
   // they paint together with the messages instead of first, under the loading line.
-  const blockAts = blocks.map((b) => (b.kind === "entry" ? b.e : b.items[0]).at);
+  const blockAts = blocks.map(blockAt);
   const ready = page !== null && (stepTalk.loaded && feature.loaded || sideWaited);
   const helpAt = placeByTime(help?.cards ?? [], blockAts, page, ready);
   const notesAt = placeByTime(feature.status?.saved?.notes ?? [], blockAts, page, ready);
@@ -813,9 +821,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   };
   // Turns: avatar and name line on the first row of each; time dividers after long pauses.
   const layout = layoutTurns(blocks.map((b) => {
-    const first = b.kind === "entry" ? b.e : b.items[0];
     const reply = b.kind === "entry" && b.e.role === "assistant" && b.e.kind === "text" && !b.e.commandOutput && !!replyText(b.e.text);
-    return { speaker: speaker(b), at: first.at, reply };
+    return { speaker: speaker(b), at: blockAt(b), reply };
   }));
   const newestReply = layout.findLastIndex((_, i) => {
     const b = blocks[i];
@@ -835,9 +842,11 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // saved conversation (sent after Stop, sent again from unsent, or held for Claude's next step) makes those steps an
   // earlier reply's: the working row then shows under that message.
   const { stepsLive, workingRow } = liveProgress({
-    running, streaming: !!live, lastBlock: blocks.at(-1)?.kind, userAfter: userAfterSaved(pending, queued, entries),
-    waitingOn: !!ticket.waitingOn?.length, stalled: !!stalled,
+    running, streaming: !!live, lastBlock: grouped.at(-1)?.kind, turnSteps: blocks.at(-1)?.kind === "tools",
+    userAfter: userAfterSaved(pending, queued, entries), waitingOn: !!ticket.waitingOn?.length, stalled: !!stalled,
   });
+  // The ring around the avatar of the turn Claude works in.
+  useWorkingRing(scroller, running || !!live);
   // The user's own messages the board still holds, as bubbles at the end of the chat.
   const userQueued = queued.filter((q) => fromUser(q) && !heldByReply(q, pending) && !inSession(q, entries));
   // Quick reply buttons: only under the newest reply, once Claude's turn has ended and nothing newer was sent.
@@ -1013,14 +1022,14 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         {waitingHandoff.map((h) => (
           <Turn key={h.at} start={tailStart()} className="live">
             {liveView(h.text).text && <div className="reply-text"><Markdown text={liveView(h.text).text} drafts /></div>}
-            {liveView(h.text).preparing && <div className="working-row preparing"><ClaudeFace mood="working" size={24} /> <span>{liveView(h.text).preparing}</span></div>}
+            {liveView(h.text).preparing && <div className="live-line preparing"><span className="live-action">{liveView(h.text).preparing}</span></div>}
           </Turn>
         ))}
         {live && (
           <Turn start={tailStart()} className="live">
             <div aria-busy="true">
               {liveView(live).text && <div className="reply-text writing"><Markdown text={liveView(live).text} drafts /></div>}
-              {liveView(live).preparing && <div className="working-row preparing"><ClaudeFace mood="working" size={24} /> <span>{liveView(live).preparing}</span></div>}
+              {liveView(live).preparing && <div className="live-line preparing"><span className="live-action">{liveView(live).preparing}</span></div>}
             </div>
           </Turn>
         )}

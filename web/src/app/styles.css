@@ -1710,6 +1710,13 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .turn-av-btn { position: relative; padding: 0; border: 0; margin: 0; cursor: pointer; font: inherit; -webkit-tap-highlight-color: transparent;
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; transition: transform var(--dur-base) var(--ease-out), filter var(--dur-base) var(--ease-out); }
 .turn-av-btn::before { content: ""; position: absolute; inset: -4px; border-radius: 50%; }
+/* While Claude works: a thin accent ring turns around the avatar of the turn it works in (ConvTurn useWorkingRing), the
+   chat's one moving thing. Reduced motion: the ring stays still and whole. */
+.turn-av.ringing::after {
+  content: ""; position: absolute; inset: -3px; border-radius: 50%; pointer-events: none;
+  border: 2px solid transparent; border-top-color: var(--accent); border-right-color: var(--accent); animation: spin 1s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) { .turn-av.ringing::after { animation: none; border-color: color-mix(in srgb, var(--accent) 60%, transparent); } }
 .qc-thread .turn-av-btn::before { inset: -6px; }
 .turn-av-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (hover: hover) { .turn-av-btn:hover { transform: scale(1.06); filter: brightness(1.05); } }
@@ -1799,21 +1806,19 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .steps-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .steps-ok { color: var(--ok); flex: none; }
 .steps-failed { color: var(--err); flex: none; white-space: nowrap; }
-.steps-line .spinner, .steps-line .av { flex: none; }
+/* Live: plain text, the action in the text colour, the step and time muted (no icon: the avatar ring moves). */
+.steps-line.live .steps-text { color: var(--text); }
+.steps-meta { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .steps-line ul { margin: var(--sp-2) 0 var(--sp-2) var(--sp-7); padding: 0; }
-/* 24px for the face and the ✓ alike, so a step line doesn't move or change height when it finishes. */
-.steps-icon { flex: none; width: 24px; height: 24px; display: inline-flex; align-items: center; }
+.steps-icon { flex: none; display: inline-flex; align-items: center; }
 .steps-line li { overflow-wrap: anywhere; }
 
-/* Claude's place while it works: its 44px face and what it is doing, across the whole width (no turn avatar column). */
-.turn.working > .turn-body { grid-column: 1 / -1; }
-.working-row { display: flex; align-items: center; gap: var(--sp-4); font-size: var(--fs-md); color: var(--muted); min-height: 44px; }
-.working-row .av { flex: none; }
-/* "Preparing questions…" under a reply that is still streaming: a 24px face. */
-.working-row.preparing { min-height: 24px; gap: var(--sp-3); }
-.working-text { min-width: 0; overflow-wrap: anywhere; color: var(--accent-text); }
-.working-time { flex: none; font-variant-numeric: tabular-nums; }
-.working-row.stalled { color: var(--warn); font-weight: 600; }
+/* Claude's live line before the turn has steps, or when the run went quiet: plain text like the steps line (ConvTurn
+   WorkingRow); "Preparing questions…" under a reply that is still streaming uses the same line. */
+.live-line { display: flex; align-items: baseline; gap: var(--sp-2h); font-size: var(--fs-sm); color: var(--muted); padding: var(--sp-1) 0; min-width: 0; }
+.live-action { min-width: 0; overflow-wrap: anywhere; color: var(--text); }
+.live-meta, .working-time { flex: none; font-variant-numeric: tabular-nums; }
+.live-line.stalled, .live-line.stalled .live-action { color: var(--warn); font-weight: 600; }
 .turn.working .stall-actions, .turn.working .btn { align-self: flex-start; }
 /* A main ticket's steps working now (Chat.tsx StepsWorking): live, never a saved message */
 .steps-live { display: flex; align-items: baseline; gap: var(--sp-3); font-size: var(--fs-sm); color: var(--muted); padding: var(--sp-2) 0; min-width: 0; }
@@ -1867,6 +1872,7 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 /* 24px: the running face's room, so a row doesn't shift when its face becomes ✓, ✕ or ■. */
 .agent-icon { flex: none; width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; font-size: var(--fs-xs); }
 .agent-icon.done { color: var(--ok); }
+.agent-icon.running { color: var(--info); font-size: var(--fs-2xs); }
 .agent-icon.failed { color: var(--err); }
 .agent-icon.stopped { color: var(--muted); font-size: var(--fs-2xs); }
 .agent-name { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -5713,8 +5719,6 @@ button.composer-old:hover { color: var(--text); }
 
 /* ============ Batch B audit fixes (design-system/kanban/audit.md): ticket chat, Ask, Tasks, Plan, Outputs, message box ============
    Last in the file so these win over the older 40px rules at the same specificity. */
-/* B02: the working row's one live line (ConvTurn WorkingRow). */
-.working-say { min-width: 0; }
 /* B08: Stop is an outlined danger button; the filled red stays for the confirm step. */
 .btn.danger.outline { background: var(--surface); color: var(--err); border-color: var(--err); }
 .btn.danger.outline:hover:not(:disabled) { background: var(--err-soft); filter: none; }

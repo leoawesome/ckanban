@@ -1,12 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { copy } from "../../lib/api";
 import { avatarColor, avatarLetter } from "../avatar/avatar";
-import { stepsSummary } from "./chatTurns";
+import { plainActivity, stepsSummary } from "./chatTurns";
 import { CheckIcon, CopyIcon } from "../../components/icons";
 import { AvatarFace, useAvatar, useClaudeName } from "../avatar/AvatarFace";
 import { openAvatarEditor } from "../avatar/AvatarEditor";
 import type { AvatarMood } from "../avatar/avatarLook";
-import { liveLine, runMood } from "../avatar/avatarMood";
 import { elapsed, fullTime, timeAgo } from "../../lib/time";
 import { toast } from "../../components/toast";
 import { stillOffscreen } from "./stillOffscreen";
@@ -17,15 +16,16 @@ import { stillOffscreen } from "./stillOffscreen";
  * turn show no avatar or name (screen readers still hear the name).
  */
 
-/** Claude's face (the user's saved choice or the default animal); a turn's avatar rests (idle). `live`: drawn in live 3D
- *  (the working row), not as a baked loop. */
+/** Claude's face (the user's saved choice or the default animal); a turn's avatar rests (idle). `live`: drawn in live 3D,
+ *  not as a baked loop. */
 export function ClaudeFace({ mood = "idle", size, live }: { mood?: AvatarMood; size: number; live?: boolean }) {
   return <AvatarFace look={useAvatar("claude")} mood={mood} size={size} live={live} />;
 }
 
 /**
- * Claude's avatar at the start of its turn: its face, at rest (the working row below shows what it is doing). A tap
- * opens the avatar editor with Claude picked (name and face), the same one as the Team page.
+ * Claude's avatar at the start of its turn: its face, at rest. While Claude works, a thin ring turns around the avatar
+ * of the turn it is working in (useWorkingRing): the chat's one moving thing. A tap opens the avatar editor with Claude
+ * picked (name and face), the same one as the Team page.
  */
 export function ClaudeAvatar() {
   const label = `Change ${possessive(useClaudeName())} avatar`;
@@ -42,6 +42,30 @@ export function ClaudeAvatar() {
 
 /** "Claude's", "Max'": for the avatar button's label. */
 const possessive = (name: string) => (/s$/i.test(name) ? `${name}'` : `${name}'s`);
+
+/**
+ * While `on` (Claude works), the ring turns around the avatar of the chat log's last turn start, the turn the live line,
+ * reply or steps belong to. Found after each render by walking back from the log's end to the first turn start (a few
+ * rows), so the turns themselves don't need to know which one is live and memoized rows aren't drawn again.
+ */
+export function useWorkingRing(log: RefObject<HTMLElement | null>, on: boolean) {
+  const ringed = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    let av: Element | null = null;
+    if (on && log.current) {
+      for (let el = log.current.lastElementChild; el; el = el.previousElementSibling) {
+        if (el.classList.contains("turn") && el.classList.contains("start")) {
+          av = el.querySelector(":scope > .turn-av.claude");
+          break;
+        }
+      }
+    }
+    if (ringed.current && ringed.current !== av) ringed.current.classList.remove("ringing");
+    av?.classList.add("ringing");
+    ringed.current = av;
+  });
+  useEffect(() => () => ringed.current?.classList.remove("ringing"), []);
+}
 
 /** A letter avatar (another ticket, later a teammate): colour from `seed`, so it stays the same everywhere. */
 export function LetterAvatar({ seed, name }: { seed: string; name: string }) {
@@ -134,29 +158,30 @@ function useSecondTick(on: boolean) {
 }
 
 /**
- * A run of tool calls: one line under the reply, "✓ Did 6 steps · last step" in plain words; click to see each step by its
- * real tool name. While the run is on its last step this is the chat's one live line: Claude's working face, "Step 3 · Running gh"
- * and how long that step has been going.
+ * The steps of one reply: one line after its text, "✓ Did 14 steps · 1 failed"; click to see each step by its real tool
+ * name. While Claude works in this turn it is the chat's one live line, in plain words: live "step" names what the step
+ * does ("Looking through files · step 2 · 1s"), live "wait" is between steps ("Claude is thinking… · 6 steps so far").
  */
-export function StepsLine({ items, running, activity, old, children }: {
+export function StepsLine({ items, live, activity, old, children }: {
   items: { text: string; error?: true; at?: string }[];
-  /** The run is on this step right now: Claude's working face and "Step 4 · …". */
-  running: boolean;
-  /** The run's live description of the current step ("Running gh"); falls back to the step's plain name. */
+  live: "step" | "wait" | false;
+  /** The run's live line ("Running gh"); fills in when the step's own label says nothing plain. */
   activity?: string | null;
   old?: boolean;
   /** The step list (ToolRows). */
   children: ReactNode;
 }) {
-  useSecondTick(running);
-  const s = stepsSummary(items, running, liveLine(activity, useClaudeName()));
-  const since = running ? items.at(-1)?.at : undefined;
+  useSecondTick(live === "step");
+  const claude = useClaudeName();
+  const s = stepsSummary(items, live, activity);
+  const since = live === "step" ? items.at(-1)?.at : undefined;
   return (
-    <details className={`steps-line${old ? " inherited" : ""}${running ? " live" : ""}`}>
+    <details className={`steps-line${old ? " inherited" : ""}${live ? " live" : ""}`}>
       <summary>
-        <span className="steps-icon" aria-hidden>{running ? <ClaudeFace mood="working" size={24} /> : <CheckIcon size={14} className="icon steps-ok" />}</span>
-        <span className="steps-text">{s.text}</span>
-        {since && <span className="working-time" title={`This step started ${fullTime(since)}`}>· {elapsed(since)}</span>}
+        {!live && <span className="steps-icon" aria-hidden><CheckIcon size={14} className="icon steps-ok" /></span>}
+        {/* Only the action is read out as it changes; the ticking time stays outside it. */}
+        <span className="steps-text" role={live ? "status" : undefined}>{s.text ?? `${claude} is thinking…`}</span>
+        {live && <span className="steps-meta">· {s.step}{since && <span title={`This step started ${fullTime(since)}`}> · {elapsed(since)}</span>}</span>}
         {s.failed > 0 && <span className="steps-failed">· {s.failed} failed</span>}
       </summary>
       {children}
@@ -165,8 +190,9 @@ export function StepsLine({ items, running, activity, old, children }: {
 }
 
 /**
- * Claude's place while it works: its face (44px, thinking or working, live 3D that looks toward the pointer), what it is doing and for how long. It takes the
- * whole width under the replies, so it shows no turn avatar or name line of its own (screen readers still hear Claude's name).
+ * Claude's live line before the turn has steps (thinking, starting) or when the run went quiet: what it is doing in plain
+ * words and for how long, as plain text (the turn's avatar ring is what moves). When it starts a new turn it shows
+ * Claude's avatar and name, like any turn.
  */
 export function WorkingRow({ start, activity, startedAt, stalled, children }: {
   start: boolean;
@@ -176,19 +202,17 @@ export function WorkingRow({ start, activity, startedAt, stalled, children }: {
   stalled?: number | null;
   children?: ReactNode;
 }) {
+  useSecondTick(!!startedAt && !stalled);
   const since = startedAt ? elapsed(startedAt) : "";
-  const mood = runMood(activity);
   const claude = useClaudeName();
   return (
-    <Turn start={false} className={`working${start ? " start" : ""}`}>
-      <div className={`working-row${stalled ? " stalled" : ""}`}>
-        <ClaudeFace mood={mood} size={44} live />
+    <Turn start={start} at={start ? startedAt ?? undefined : undefined} className="working">
+      <div className={`live-line${stalled ? " stalled" : ""}`}>
         {/* The one live line while Claude works; the ticking time stays outside it so it isn't read every second. */}
-        <span role="status" className="working-say">
-          {stalled ? <span>No output for {stalled} min</span>
-            : <span className="working-text">{mood === "working" ? activity : liveLine(activity, claude) ?? "Thinking…"}</span>}
+        <span role="status" className="live-action">
+          {stalled ? `No output for ${stalled} min` : plainActivity(activity) ?? `${claude} is thinking…`}
         </span>
-        {since && !stalled && <span className="working-time" aria-hidden>{since}</span>}
+        {since && !stalled && <span className="live-meta" aria-hidden>· {since}</span>}
       </div>
       {children}
     </Turn>

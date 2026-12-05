@@ -82,7 +82,7 @@ export function ToolRow({ slug, ticketId, item, live, load: loadDetail }: {
         setOpen(isOpen);
       }}>
       <summary title={item.label}>
-        {error && <span className="tool-x">✗ </span>}{item.current && <><span className="spinner" /> </>}{item.label}
+        {error && <span className="tool-x">✗ </span>}{item.current && <span className="tool-now">now · </span>}{item.label}
         {item.out && <span className="tool-out">{item.out}</span>}
       </summary>
       {open && (

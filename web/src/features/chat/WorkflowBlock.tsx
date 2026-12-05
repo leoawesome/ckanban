@@ -3,7 +3,6 @@ import { api, type SessionEntry, type WorkflowAgent, type WorkflowAgentDetail, t
 import { duration, fullTime } from "../../lib/time";
 import { toast } from "../../components/toast";
 import { ToolRow } from "./ToolRows";
-import { ClaudeFace } from "./ConvTurn";
 import { Markdown } from "./Transcript";
 import { costText } from "../usage/usage";
 
@@ -164,9 +163,9 @@ function AgentLine({ slug, ticketId, w, a, now }: { slug: string; ticketId: stri
   );
 }
 
-/** A running workflow shows Claude's working face; finished ones keep their mark. */
+/** A running workflow shows a still dot (the turn's avatar ring is the chat's one moving thing); finished ones keep their mark. */
 function StatusIcon({ status }: { status: WorkflowInfo["status"] }) {
-  if (status === "running") return <span className="agent-icon face" role="img" aria-label="running"><ClaudeFace mood="working" size={24} /></span>;
+  if (status === "running") return <span className="agent-icon running" role="img" aria-label="running">●</span>;
   return <span className={`agent-icon ${status}`} aria-hidden>{status === "done" ? "✓" : status === "failed" ? "✕" : "■"}</span>;
 }
 
