@@ -64,13 +64,28 @@ pub fn plan_problem(children: &[Arc<Tk>]) -> Option<String> {
     crate::tickets::writer::find_cycle(children).map(|c| format!("dependency cycle: {}", c.join(" → ")))
 }
 
+/// The main ticket's field that says a task needing the user moved it from Done to Review (an ISO time). When the
+/// woken main ticket has nothing left for the user, it goes back to Done and the field is cleared; a move by hand
+/// clears it too.
+pub const WOKE_FROM_DONE: &str = "wokeFromDone";
+
+/// A schedule's or automation's task (`scheduleId` or `source.loopId`).
+pub fn loop_task(t: &Tk) -> bool {
+    t.is("scheduleId") || t.get("source").and_then(|s| s.get("loopId")).is_some_and(|v| ckanban_core::jsnum::truthy(Some(v)))
+}
+
 /// `resultWakesMain`: every result wakes the main ticket, except a schedule's or automation's task that just finished.
 pub fn result_wakes_main(t: &Tk) -> bool {
-    let loop_task = t.get("source").and_then(|s| s.get("loopId")).is_some_and(|v| ckanban_core::jsnum::truthy(Some(v)));
-    if !t.is("scheduleId") && !loop_task {
+    if !loop_task(t) {
         return true;
     }
     ["needs_input", "blocked", "failed", "limit"].iter().any(|o| t.outcome_is(o))
+}
+
+/// A schedule's or automation's task that ended needing the user: questions, blocked, failed, or the usage limit
+/// when the board won't continue it by itself. Its main ticket in Done goes back to Review for it.
+pub fn loop_task_needs_user(t: &Tk) -> bool {
+    loop_task(t) && t.status != "backlog" && t.status != "planning" && result_wakes_main(t) && !waits_on_limit(t)
 }
 
 /// `finishedLine`: the "finished" event a parent gets for a tool ticket's result.
@@ -100,7 +115,8 @@ pub fn waits_on_limit(t: &Tk) -> bool {
     t.outcome_is("limit") && t.get("limit").and_then(|l| l.get("auto")).is_some_and(|a| ckanban_core::jsnum::truthy(Some(a)))
 }
 
-fn waits_to_start(t: &Tk) -> bool {
+/// A task in Backlog that waits for the user or its main ticket to start it (`waitsForStart`).
+pub fn waits_to_start(t: &Tk) -> bool {
     t.status == "backlog" && t.is("waitsForStart")
 }
 

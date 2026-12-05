@@ -223,15 +223,10 @@ impl Schedules {
 
     /// `createFeatureTask`: a tool ticket of the place's manager that keeps the schedule's or source's fields.
     pub fn create_feature_task(&self, slug: &str, place: &Place, mut input: Obj, kind: &str, name: &str) -> Result<Arc<Tk>, String> {
+        // A main ticket in Done stays there: the task runs all the same, and only a task that ends needing the user
+        // moves it back to Review (`Families::after_run_end`). A task that waits in Backlog for a start needs the
+        // user now, so it wakes the main ticket at once (it holds Review until the task is started).
         let tickets = &self.d.tickets;
-        if let Some(main) = tickets.get(slug, &place.main_id).filter(|m| m.main && m.status == "done") {
-            let _ = tickets.patch(slug, &main.id, obj(json!({ "status": "review", "reopenedFrom": null })));
-            tickets.note(
-                slug,
-                &main.id,
-                &if kind == "schedule" { format!("Back to Review: scheduled run \"{name}\" started.") } else { format!("Back to Review: the automation \"{name}\" added a task.") },
-            );
-        }
         let backlog = st(&input, "status") == "backlog";
         input.insert("parentId".into(), place.manager_id.clone().into());
         input.insert("tool".into(), true.into());
@@ -255,6 +250,9 @@ impl Schedules {
                 if backlog { " It waits in Backlog until you or the main ticket start it." } else { "" }
             ),
         );
+        if backlog {
+            self.d.families.wake_from_done(slug, &place.main_id, &format!("the {kind} \"{name}\" added a task that waits for you to start it"));
+        }
         self.d.families.ensure_plan(slug, &place.manager_id);
         self.d.families.advance_plans(slug);
         Ok(tickets.get(slug, &t.id).unwrap_or(t))
@@ -288,13 +286,10 @@ impl Schedules {
         };
         runs.chat(slug, id, text, opts).map_err(|e| e.to_string())?;
         let main = if t.main { self.d.tickets.get(slug, id) } else { self.d.tickets.main_of(slug, &t) };
-        if let Some(main) = main.filter(|m| m.main && m.status == "done") {
-            let why = if main.id == id {
-                format!("the automation \"{name}\" sent it a new item")
-            } else {
-                format!("the automation \"{name}\" sent a new item to its task {id}")
-            };
-            self.d.families.unpark_main(slug, &main.id, &why, false);
+        // A new item for a task leaves a main ticket in Done (the task wakes it if it ends needing the user); an item
+        // for the main ticket itself starts its own chat, so it shows in Review.
+        if let Some(main) = main.filter(|m| m.main && m.status == "done" && m.id == id) {
+            self.d.families.unpark_main(slug, &main.id, &format!("the automation \"{name}\" sent it a new item"), false);
         }
         Ok("chat")
     }

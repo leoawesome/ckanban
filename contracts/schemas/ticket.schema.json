@@ -85,6 +85,7 @@
     "startFrom": { "type": ["string", "null"] },
     "doneAt": { "type": ["string", "null"], "description": "Set by the Store when the status becomes done." },
     "reopenedFrom": { "$ref": "#/$defs/nullableObj" },
+    "wokeFromDone": { "type": ["string", "null"], "description": "A schedule's or automation's task moved this main ticket from Done to Review; it goes back to Done once nothing waits on the user." },
     "startedBy": { "$ref": "#/$defs/nullableObj" },
     "plan": { "$ref": "#/$defs/nullableObj" },
     "main": { "type": "boolean" },

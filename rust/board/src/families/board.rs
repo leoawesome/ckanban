@@ -13,13 +13,13 @@ use std::sync::{Arc, Weak};
 use parking_lot::{Mutex, ReentrantMutex, RwLock};
 use serde_json::{Map, Value, json};
 
-use super::plan::{children, family_sig, finished_line, kid_waits_on_user, or_empty, plan_problem, plan_step, progress_step, stuck_cleared, wake_table, NOTES_FILE, REPORT_FILE, RESULTS_KEEP};
+use super::plan::{children, family_sig, finished_line, kid_waits_on_user, loop_task, loop_task_needs_user, or_empty, waits_to_start, WOKE_FROM_DONE, plan_problem, plan_step, progress_step, stuck_cleared, wake_table, NOTES_FILE, REPORT_FILE, RESULTS_KEEP};
 use super::rules::{MAX_LEVEL, Moved, groups_of, is_feature, link_problem, next_round_title, subtree_ids, would_loop, without_plan_link};
 use super::status::{
     FEATURE_TRAILER, SAVED_CHANGES_FILE, STATUS_NOTE_MAX, SubFacts, apply_patch, read_status, saved_changes_markdown, status_md, status_facts,
     status_sections, write_status,
 };
-use crate::index::attention::{is_complete, ticket_attention, user_wait_reason, you_waiting};
+use crate::index::attention::{is_complete, oldest_step, ticket_attention, user_wait_reason, you_waiting};
 use crate::index::family::{family_below, feature_root, feature_rows, main_of, parent_in, working_in_family};
 use crate::index::routes::Reads;
 use crate::index::store::BoardList;
@@ -765,6 +765,119 @@ impl Families {
         true
     }
 
+    /// A main ticket in Done goes to Review because a schedule's or automation's task (or its plan) needs the user,
+    /// and remembers it came from Done (`wokeFromDone`), so it goes back there once nothing waits on the user. Only a
+    /// card still in Done moves. True when it moved.
+    pub fn wake_from_done(&self, slug: &str, id: &str, why: &str) -> bool {
+        let r = self.change(slug, id, |meta| {
+            if meta.get("status").and_then(Value::as_str) != Some("done") || meta.get("main") != Some(&Value::Bool(true)) {
+                return Ok(None);
+            }
+            let mut p = Map::new();
+            p.insert("status".into(), "review".into());
+            p.insert("reopenedFrom".into(), Value::Null);
+            p.insert(WOKE_FROM_DONE.into(), now().into());
+            Ok(Some(p))
+        });
+        if !matches!(r, Ok(Some(_))) {
+            return false;
+        }
+        self.note(slug, id, &format!("Back to Review: {why}."));
+        true
+    }
+
+    /// After a run ends: a schedule's or automation's task that needs the user wakes its main ticket parked in Done;
+    /// a main ticket woken that way (or the main ticket of the task that ended) goes back to Done when nothing is left
+    /// for the user. Works from the ticket at hand and its family only.
+    pub fn after_run_end(&self, slug: &str, id: &str) {
+        let Some(t) = self.get(slug, id) else { return };
+        if t.main {
+            self.settle_woken(slug, id);
+            return;
+        }
+        if !t.tool {
+            return;
+        }
+        let list = self.list(slug);
+        let Some(main) = main_of(&list, &t).map(|i| list.at(i).clone()) else { return };
+        if main.status == "done" && loop_task_needs_user(&t) && !self.is_running(slug, &t.id) {
+            self.wake_from_done(slug, &main.id, &format!("the run \"{}\" needs you", t.title));
+        } else if main.is(WOKE_FROM_DONE) {
+            self.settle_woken(slug, &main.id);
+        }
+    }
+
+    /// A task changed by hand: its main ticket woken from Done goes back there if nothing is left for the user.
+    pub fn settle_main_of(&self, slug: &str, id: &str) {
+        let Some(t) = self.get(slug, id).filter(|t| t.tool) else { return };
+        let list = self.list(slug);
+        if let Some(main) = main_of(&list, &t).map(|i| list.at(i).clone()).filter(|m| m.is(WOKE_FROM_DONE)) {
+            self.settle_woken(slug, &main.id);
+        }
+    }
+
+    /// A main ticket that `wake_from_done` moved to Review goes back to Done once its own run is over and nothing is
+    /// left for the user: no questions, form, proposal or failed or blocked run of its own, no task waiting on the
+    /// user, no stuck plan, no wake on its way, and no ordinary task still open (a Done main ticket wouldn't start
+    /// it). Moved elsewhere meanwhile: the field is cleared and the card stays. True when it went back to Done.
+    pub fn settle_woken(&self, slug: &str, id: &str) -> bool {
+        let Some(t) = self.get(slug, id) else { return false };
+        if !t.main || !t.is(WOKE_FROM_DONE) {
+            return false;
+        }
+        if t.status != "review" {
+            let _ = self.change(slug, id, |meta| Ok(meta.get(WOKE_FROM_DONE).is_some_and(|v| !v.is_null()).then(|| one(WOKE_FROM_DONE, Value::Null))));
+            return false;
+        }
+        if self.is_running(slug, id) || t.is("slotWait") || t.get("queued").and_then(Value::as_array).is_some_and(|q| !q.is_empty()) {
+            return false;
+        }
+        if t.plan_state() == Some("stuck") {
+            return false;
+        }
+        // Events waiting for its next wake (its own run is over, so a plan still `awaiting` it only has to note
+        // the end: a stuck plan wakes it again from Done).
+        let wake_coming = crate::index::attention::plan_active(&t)
+            && t.get("plan").and_then(|p| p.get("inbox")).and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+        if wake_coming {
+            return false;
+        }
+        // Its own last run asked, stopped short or failed (the card's rule may miss it without a saved chat).
+        let own = (t.outcome_is("needs_input") && !crate::index::family::ask_closed(&t))
+            || ["blocked", "failed"].iter().any(|o| t.outcome_is(o))
+            || (t.outcome_is("limit") && !super::plan::waits_on_limit(&t));
+        if own {
+            return false;
+        }
+        let list = self.list(slug);
+        if self.waits_on_user(slug, &list, &t) || oldest_step(&list, id, &|x| self.is_running(slug, x)).is_some() {
+            return false;
+        }
+        // One family: its rows only. A schedule's or automation's task still waiting for the user to start it holds
+        // Review too.
+        let open_work = feature_rows(&list, id)
+            .iter()
+            .map(|r| list.at(r.idx))
+            .any(|k| k.id != t.id && k.tool && if loop_task(k) { waits_to_start(k) } else { !is_complete(k) });
+        if open_work {
+            return false;
+        }
+        let r = self.change(slug, id, |meta| {
+            if meta.get("status").and_then(Value::as_str) != Some("review") || !meta.get(WOKE_FROM_DONE).is_some_and(|v| !v.is_null()) {
+                return Ok(None);
+            }
+            let mut p = Map::new();
+            p.insert("status".into(), "done".into());
+            p.insert(WOKE_FROM_DONE.into(), Value::Null);
+            Ok(Some(p))
+        });
+        if !matches!(r, Ok(Some(_))) {
+            return false;
+        }
+        self.note(slug, id, "Back to Done: nothing from its scheduled and automatic runs waits on you any more.");
+        true
+    }
+
     /// `unparkAsking`: a ticket in Done that now asks the user a question (a run ended with questions, a form is
     /// open) goes back to Review, so its "Your turn" badge shows. True when it moved.
     pub fn unpark_asking(&self, slug: &str, id: &str) -> bool {
@@ -901,7 +1014,7 @@ impl Families {
     }
 
     /// A pass marks the plan it read stuck; false when the file's plan changed meanwhile (the pass goes again).
-    fn stuck(&self, slug: &str, planner: &Tk, from: &Map<String, Value>, mut plan: Map<String, Value>, reason: &str) -> bool {
+    fn stuck(&self, slug: &str, planner: &Tk, kids: &[Arc<Tk>], from: &Map<String, Value>, mut plan: Map<String, Value>, reason: &str) -> bool {
         plan.insert("state".into(), "stuck".into());
         plan.insert("awaiting".into(), Value::Null);
         plan.insert("reason".into(), reason.into());
@@ -910,6 +1023,12 @@ impl Families {
         }
         let tail = if planner.main { "Write in its chat to carry on." } else { "Its main ticket can resume it once that is fixed." };
         self.note(slug, &planner.id, &format!("Stuck: {reason}. {tail}"));
+        // A stuck plan waits on the user: a main ticket parked in Done that hosts schedules' or automations' tasks
+        // shows it in Review. Not when its own run was stopped (the user moved it to Done or pressed Stop), and an
+        // ordinary main ticket stays in Done as before.
+        if planner.main && planner.status == "done" && !planner.outcome_is("stopped") && kids.iter().any(|k| loop_task(k)) {
+            self.wake_from_done(slug, &planner.id, "its plan is stuck");
+        }
         true
     }
 
@@ -1180,7 +1299,7 @@ impl Families {
                 return false;
             }
             if o == Some("limit") {
-                self.stuck(slug, planner, &orig, plan, "the run that plans the steps hit the usage limit");
+                self.stuck(slug, planner, kids, &orig, plan, "the run that plans the steps hit the usage limit");
                 return false;
             }
             if let Some(o @ ("blocked" | "needs_input" | "failed" | "stopped")) = o {
@@ -1189,7 +1308,7 @@ impl Families {
                     "blocked" => "the run that plans the steps is blocked".into(),
                     o => format!("the run that plans the steps {o}"),
                 };
-                self.stuck(slug, planner, &orig, plan, &reason);
+                self.stuck(slug, planner, kids, &orig, plan, &reason);
                 return false;
             }
             if aw == "final" {
@@ -1233,27 +1352,38 @@ impl Families {
             &|t| self.last_summary(slug, &t.id),
             &|t| self.report_of(slug, &t.id),
         );
-        let held = planner.main && (planner.status == "backlog" || planner.status == "done");
+        let done_main = planner.main && planner.status == "done";
+        // A schedule's or automation's task that needs the user wakes its main ticket parked in Done; the next pass
+        // (not held then) records the event and wakes it as in Review.
+        if done_main
+            && let Some(k) = step.events.iter().filter_map(|e| kids.iter().find(|k| k.id == e.child_id)).find(|k| loop_task_needs_user(k))
+        {
+            if self.wake_from_done(slug, &planner.id, &format!("the run \"{}\" needs you", k.title)) {
+                self.again.lock().insert(slug.to_string());
+            }
+            return false;
+        }
+        let held = planner.main && (planner.status == "backlog" || done_main);
         let quiet = state == "stuck";
-        if !held {
-            for cid in &step.start {
-                // Only a child still in Backlog, and only while the plan is the one this pass read (no Pause since):
-                // both checked under the board's lock, where every ticket write happens.
-                let r = self.change(slug, cid, |meta| {
-                    let plan_now = self.get(slug, &planner.id).and_then(|t| Self::plan_of(&t));
-                    if meta.get("status").and_then(Value::as_str) != Some("backlog") || !same_plan(plan_now.as_ref(), Some(&orig)) {
-                        return Ok(None);
-                    }
-                    let mut p = Map::new();
-                    p.insert("status".into(), "ready".into());
-                    p.insert("mode".into(), "auto".into());
-                    p.insert("outcome".into(), Value::Null);
-                    p.insert("error".into(), Value::Null);
-                    Ok(Some(p))
-                });
-                if let Ok(None) = r {
-                    self.again.lock().insert(slug.to_string());
+        // A main ticket parked in Done still starts its schedules' and automations' tasks; its other tasks wait.
+        let to_start: Vec<&String> = step.start.iter().filter(|cid| !held || (done_main && kids.iter().any(|k| &k.id == *cid && loop_task(k)))).collect();
+        for cid in to_start.iter().copied() {
+            // Only a child still in Backlog, and only while the plan is the one this pass read (no Pause since):
+            // both checked under the board's lock, where every ticket write happens.
+            let r = self.change(slug, cid, |meta| {
+                let plan_now = self.get(slug, &planner.id).and_then(|t| Self::plan_of(&t));
+                if meta.get("status").and_then(Value::as_str) != Some("backlog") || !same_plan(plan_now.as_ref(), Some(&orig)) {
+                    return Ok(None);
                 }
+                let mut p = Map::new();
+                p.insert("status".into(), "ready".into());
+                p.insert("mode".into(), "auto".into());
+                p.insert("outcome".into(), Value::Null);
+                p.insert("error".into(), Value::Null);
+                Ok(Some(p))
+            });
+            if let Ok(None) = r {
+                self.again.lock().insert(slug.to_string());
             }
         }
         // Result cards go to the planner once its plan records the events (seen), so a pass that has to go again
@@ -1277,8 +1407,16 @@ impl Families {
             }
         };
         if held || quiet {
+            // A Done main ticket whose tasks all finished quietly: its plan closes without moving the card.
+            let inbox_empty = plan.get("inbox").and_then(Value::as_array).is_none_or(|a| a.is_empty());
+            if done_main && !quiet && !busy && step.all_complete && inbox_empty && !ckanban_core::jsnum::truthy(plan.get("awaiting")) {
+                plan.insert("state".into(), "done".into());
+                plan.insert("awaiting".into(), Value::Null);
+                plan.insert("reason".into(), Value::Null);
+                plan.insert("finishedAt".into(), now().into());
+            }
             with_cards(save(plan), cards);
-            return !held && starts;
+            return if held { !to_start.is_empty() } else { starts };
         }
         let inbox: Vec<String> = plan.get("inbox").and_then(Value::as_array).into_iter().flatten().map(|v| or_empty(Some(v))).collect();
         if !busy && !ckanban_core::jsnum::truthy(plan.get("awaiting")) {
@@ -1287,7 +1425,7 @@ impl Families {
                 if stuck {
                     let waiting = slice16(&inbox.join("; "), 600).to_string();
                     let n = ckanban_core::jsnum::js_string(no_progress);
-                    let written = self.stuck(slug, planner, &orig, plan, &format!("{n} wakes in a row without any tool ticket changing; waiting events: {waiting}"));
+                    let written = self.stuck(slug, planner, kids, &orig, plan, &format!("{n} wakes in a row without any tool ticket changing; waiting events: {waiting}"));
                     with_cards(written, cards);
                     return false;
                 }
@@ -1335,7 +1473,7 @@ impl Families {
                 return false;
             }
             if let (Some(dead), false) = (&step.dead_end, starts) {
-                with_cards(self.stuck(slug, planner, &orig, plan, dead), cards);
+                with_cards(self.stuck(slug, planner, kids, &orig, plan, dead), cards);
                 return false;
             }
         }
@@ -1827,5 +1965,258 @@ mod one_session_tests {
         }
         let moved = |id: &str| core.tickets.comments("b", id).iter().any(|c| c.get("text").and_then(Value::as_str).is_some_and(|t| t.contains("moved to Review")));
         assert!(moved(&stale) && !moved(&review));
+    }
+}
+
+/// A main ticket parked in Done that hosts schedules' and automations' tasks: it stays in Done while they end well,
+/// goes to Review (remembering it came from Done) when one needs the user, and back to Done once nothing waits.
+#[cfg(test)]
+mod done_main_tests {
+    use super::*;
+    use crate::core::{Core, Services};
+
+    fn setup() -> (tempfile::TempDir, Arc<Core>, Arc<Families>) {
+        let d = tempfile::tempdir().unwrap();
+        let project = d.path().join("project");
+        std::fs::create_dir_all(d.path().join("profiles/b/tickets")).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        let profile = json!({ "name": "B", "slug": "b", "path": project, "workspace": "folder", "createdAt": "2026-11-01T00:00:00.000Z" });
+        std::fs::write(d.path().join("profiles/b/profile.json"), profile.to_string()).unwrap();
+        let core = Core::new(d.path(), Services::stand_ins());
+        let f = Families::new(core.tickets.clone(), core.reads.clone());
+        (d, core, f)
+    }
+
+    fn make(core: &Core, title: &str, fields: Value) -> String {
+        let mut m = Map::new();
+        m.insert("title".into(), title.into());
+        m.insert("body".into(), "".into());
+        let id = core.tickets.create("b", m).unwrap().id.clone();
+        core.tickets.patch("b", &id, fields.as_object().unwrap().clone()).unwrap();
+        id
+    }
+
+    fn task(core: &Core, main: &str, title: &str, fields: Value) -> String {
+        let mut m = json!({ "tool": true, "kind": "build", "parentId": main, "runCount": 1, "runEndedAt": "2026-12-05T01:00:00.000Z" });
+        m.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+        make(core, title, m)
+    }
+
+    fn notes(core: &Core, id: &str) -> Vec<String> {
+        core.tickets.comments("b", id).iter().filter_map(|c| c.get("text").and_then(Value::as_str).map(str::to_string)).collect()
+    }
+
+    fn done_main(core: &Core) -> String {
+        make(core, "WhatsApp desk", json!({ "main": true, "status": "done", "plan": { "state": "running" }, "runEndedAt": "2026-12-04T00:00:00.000Z" }))
+    }
+
+    #[test]
+    fn a_done_main_stays_done_when_its_schedule_and_automation_tasks_end_well() {
+        let (_d, core, f) = setup();
+        let main = done_main(&core);
+        let s = task(&core, &main, "Morning check", json!({ "scheduleId": "s1", "status": "review", "outcome": "done" }));
+        let a = task(&core, &main, "WhatsApp desk: 3 unread", json!({ "source": { "provider": "x", "loopId": "l1" }, "status": "done", "outcome": "done" }));
+        f.advance_plans("b");
+        f.after_run_end("b", &s);
+        f.after_run_end("b", &a);
+        f.advance_plans("b");
+        let t = core.tickets.get("b", &main).unwrap();
+        assert_eq!(t.status, "done");
+        assert!(!t.is(WOKE_FROM_DONE));
+        // Its plan closes quietly: nothing left to run, no card moved.
+        assert_eq!(t.plan_state(), Some("done"));
+        assert!(notes(&core, &main).iter().all(|n| !n.contains("Review")), "{:?}", notes(&core, &main));
+    }
+
+    #[test]
+    fn a_done_main_still_starts_its_loop_tasks_but_not_its_other_tasks() {
+        let (_d, core, f) = setup();
+        let main = done_main(&core);
+        // In Backlog without waiting for a start (moved back there by hand): the plan starts it as in Review.
+        let lp = task(&core, &main, "Desk item", json!({ "source": { "loopId": "l1" }, "status": "backlog", "runCount": 0, "runEndedAt": null }));
+        let plain = task(&core, &main, "Build", json!({ "status": "backlog", "runCount": 0, "runEndedAt": null }));
+        // Waits in Backlog for the user or the main ticket: a move by hand starts it, as in Review.
+        let waits = task(&core, &main, "Waiting item", json!({ "source": { "loopId": "l1" }, "status": "backlog", "waitsForStart": true, "runCount": 0, "runEndedAt": null }));
+        f.advance_plans("b");
+        assert_eq!(core.tickets.get("b", &lp).unwrap().status, "ready");
+        assert_eq!(core.tickets.get("b", &plain).unwrap().status, "backlog");
+        assert_eq!(core.tickets.get("b", &waits).unwrap().status, "backlog");
+        let moved = core.tickets.update("b", &waits, json!({ "status": "ready" }).as_object().unwrap(), true).unwrap();
+        assert_eq!(moved.status, "ready");
+        assert!(!moved.is("waitsForStart"));
+        assert_eq!(core.tickets.get("b", &main).unwrap().status, "done");
+    }
+
+    #[test]
+    fn a_loop_task_that_needs_the_user_moves_its_done_main_to_review_and_the_card_names_it() {
+        let (_d, core, f) = setup();
+        let main = done_main(&core);
+        let q = task(&core, &main, "WhatsApp desk: 3 unread", json!({ "source": { "loopId": "l1" }, "status": "review", "outcome": "needs_input" }));
+        f.after_run_end("b", &q);
+        let t = core.tickets.get("b", &main).unwrap();
+        assert_eq!(t.status, "review");
+        assert!(t.is(WOKE_FROM_DONE));
+        assert!(notes(&core, &main).contains(&"Back to Review: the run \"WhatsApp desk: 3 unread\" needs you.".to_string()));
+        let list = f.list("b");
+        let a = f.attention("b", &list, &t).unwrap();
+        assert_eq!(a.step_id.as_deref(), Some(q.as_str()));
+        assert!(a.label.contains("WhatsApp desk: 3 unread"), "{}", a.label);
+        // Nothing more happens to the main ticket on a later look while the task still asks.
+        assert!(!f.settle_woken("b", &main));
+        assert_eq!(core.tickets.get("b", &main).unwrap().status, "review");
+    }
+
+    #[test]
+    fn a_blocked_loop_task_found_by_the_plan_wakes_a_done_main_too() {
+        let (_d, core, f) = setup();
+        let main = done_main(&core);
+        task(&core, &main, "Nightly report", json!({ "scheduleId": "s1", "status": "review", "outcome": "blocked" }));
+        f.advance_plans("b");
+        let t = core.tickets.get("b", &main).unwrap();
+        assert_eq!(t.status, "review");
+        assert!(t.is(WOKE_FROM_DONE));
+        // The plan recorded the event for the main ticket's wake, as in Review.
+        assert!(t.get("plan").and_then(|p| p.get("inbox")).and_then(Value::as_array).is_some_and(|i| i.len() == 1));
+    }
+
+    #[test]
+    fn a_hand_parked_done_main_with_ordinary_results_stays_done() {
+        let (_d, core, f) = setup();
+        let main = done_main(&core);
+        let b = task(&core, &main, "Build", json!({ "status": "review", "outcome": "blocked" }));
+        f.advance_plans("b");
+        f.after_run_end("b", &b);
+        assert_eq!(core.tickets.get("b", &main).unwrap().status, "done");
+    }
+
+    #[test]
+    fn a_stuck_plan_of_a_done_main_reaches_review() {
+        let (_d, core, f) = setup();
+        let main = make(&core, "M", json!({ "main": true, "status": "done", "outcome": "blocked", "plan": { "state": "running", "awaiting": "event" } }));
+        task(&core, &main, "Desk item", json!({ "source": { "loopId": "l1" }, "status": "done", "outcome": "done" }));
+        f.advance_plans("b");
+        let t = core.tickets.get("b", &main).unwrap();
+        assert_eq!(t.plan_state(), Some("stuck"));
+        assert_eq!(t.status, "review");
+        assert!(notes(&core, &main).iter().any(|n| n == "Back to Review: its plan is stuck."));
+        assert!(!f.settle_woken("b", &main));
+    }
+
+    #[test]
+    fn the_woken_main_goes_back_to_done_once_nothing_waits_and_a_review_main_stays() {
+        let (_d, core, f) = setup();
+        let main = done_main(&core);
+        let q = task(&core, &main, "Desk item", json!({ "source": { "loopId": "l1" }, "status": "review", "outcome": "needs_input" }));
+        f.after_run_end("b", &q);
+        assert_eq!(core.tickets.get("b", &main).unwrap().status, "review");
+        // The main ticket's wake ran and ended; the task got its answer and finished well.
+        core.tickets.patch("b", &main, json!({ "plan": { "state": "running", "inbox": [] }, "outcome": "done", "runEndedAt": "2026-12-05T02:00:00.000Z" }).as_object().unwrap().clone()).unwrap();
+        core.tickets.patch("b", &q, json!({ "status": "done", "outcome": "done" }).as_object().unwrap().clone()).unwrap();
+        f.after_run_end("b", &main);
+        let t = core.tickets.get("b", &main).unwrap();
+        assert_eq!(t.status, "done");
+        assert!(!t.is(WOKE_FROM_DONE));
+        assert!(notes(&core, &main).iter().any(|n| n.starts_with("Back to Done:")));
+
+        // A main ticket that was in Review before the task asked stays in Review.
+        let review = make(&core, "R", json!({ "main": true, "status": "review", "outcome": "done", "plan": { "state": "running" } }));
+        let q2 = task(&core, &review, "Desk item", json!({ "source": { "loopId": "l1" }, "status": "review", "outcome": "needs_input" }));
+        f.after_run_end("b", &q2);
+        core.tickets.patch("b", &q2, json!({ "status": "done", "outcome": "done" }).as_object().unwrap().clone()).unwrap();
+        f.after_run_end("b", &q2);
+        f.after_run_end("b", &review);
+        assert_eq!(core.tickets.get("b", &review).unwrap().status, "review");
+    }
+
+    #[test]
+    fn a_woken_main_holds_review_for_its_own_questions_and_open_work_and_a_move_by_hand_clears_the_mark() {
+        let (_d, core, f) = setup();
+        let main = done_main(&core);
+        let q = task(&core, &main, "Desk item", json!({ "source": { "loopId": "l1" }, "status": "review", "outcome": "needs_input" }));
+        f.after_run_end("b", &q);
+        core.tickets.patch("b", &q, json!({ "status": "done", "outcome": "done" }).as_object().unwrap().clone()).unwrap();
+        core.tickets.patch("b", &main, json!({ "plan": { "state": "running", "inbox": [] } }).as_object().unwrap().clone()).unwrap();
+        // Its own run asks the user.
+        core.tickets.patch("b", &main, json!({ "outcome": "needs_input" }).as_object().unwrap().clone()).unwrap();
+        assert!(!f.settle_woken("b", &main));
+        // It made an ordinary task that hasn't run yet: a Done main ticket wouldn't start it.
+        core.tickets.patch("b", &main, json!({ "outcome": "done" }).as_object().unwrap().clone()).unwrap();
+        let build = task(&core, &main, "Build", json!({ "status": "backlog", "runCount": 0 }));
+        assert!(!f.settle_woken("b", &main));
+        core.tickets.patch("b", &build, json!({ "status": "done", "outcome": "done" }).as_object().unwrap().clone()).unwrap();
+        // The user moves it by hand: the mark goes and it stays where it was put.
+        let moved = core.tickets.update("b", &main, json!({ "status": "planning" }).as_object().unwrap(), true).unwrap();
+        assert!(!moved.is(WOKE_FROM_DONE));
+        assert!(!f.settle_woken("b", &main));
+        assert_eq!(core.tickets.get("b", &main).unwrap().status, "planning");
+    }
+
+    #[test]
+    fn a_done_main_whose_own_run_was_stopped_stays_done_and_an_ordinary_stuck_main_too() {
+        let (_d, core, f) = setup();
+        // The user moved it to Done (or pressed Stop) while its wake ran: the plan goes stuck, the card stays.
+        let main = make(&core, "M", json!({ "main": true, "status": "done", "outcome": "stopped", "plan": { "state": "running", "awaiting": "event" } }));
+        task(&core, &main, "Desk item", json!({ "source": { "loopId": "l1" }, "status": "done", "outcome": "done" }));
+        // An ordinary main ticket (no schedule or automation tasks) whose plan gets stuck in Done stays there as before.
+        let plain = make(&core, "P", json!({ "main": true, "status": "done", "outcome": "blocked", "plan": { "state": "running", "awaiting": "event" } }));
+        task(&core, &plain, "Build", json!({ "status": "done", "outcome": "done" }));
+        f.advance_plans("b");
+        for id in [&main, &plain] {
+            let t = core.tickets.get("b", id).unwrap();
+            assert_eq!(t.plan_state(), Some("stuck"));
+            assert_eq!(t.status, "done");
+            assert!(!t.is(WOKE_FROM_DONE));
+            assert!(notes(&core, id).iter().all(|n| !n.starts_with("Back to Review")), "{:?}", notes(&core, id));
+        }
+    }
+
+    #[test]
+    fn failed_and_hand_limit_loop_tasks_wake_a_done_main_and_an_auto_limit_does_not() {
+        for (fields, wakes) in [
+            (json!({ "outcome": "failed" }), true),
+            (json!({ "outcome": "limit", "limit": { "auto": false } }), true),
+            (json!({ "outcome": "limit" }), true),
+            (json!({ "outcome": "limit", "limit": { "auto": true } }), false),
+        ] {
+            let (_d, core, f) = setup();
+            let main = done_main(&core);
+            let mut m = json!({ "scheduleId": "s1", "status": "review" });
+            m.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+            let k = task(&core, &main, "Nightly report", m);
+            f.after_run_end("b", &k);
+            f.advance_plans("b");
+            let t = core.tickets.get("b", &main).unwrap();
+            assert_eq!(t.status == "review", wakes, "{fields}");
+            assert_eq!(t.is(WOKE_FROM_DONE), wakes, "{fields}");
+        }
+    }
+
+    #[test]
+    fn a_loop_task_that_needs_the_user_wakes_a_done_main_while_its_plan_is_paused() {
+        let (_d, core, f) = setup();
+        let main = make(&core, "M", json!({ "main": true, "status": "done", "plan": { "state": "paused" } }));
+        let q = task(&core, &main, "Desk item", json!({ "source": { "loopId": "l1" }, "status": "review", "outcome": "needs_input" }));
+        // The paused plan's pass does nothing; the run's end does it.
+        f.advance_plans("b");
+        assert_eq!(core.tickets.get("b", &main).unwrap().status, "done");
+        f.after_run_end("b", &q);
+        let t = core.tickets.get("b", &main).unwrap();
+        assert_eq!(t.status, "review");
+        assert!(t.is(WOKE_FROM_DONE));
+    }
+
+    #[test]
+    fn a_woken_main_holds_review_while_a_loop_task_waits_to_be_started() {
+        let (_d, core, f) = setup();
+        let main = done_main(&core);
+        let waits = task(&core, &main, "Waiting item", json!({ "source": { "loopId": "l1" }, "status": "backlog", "waitsForStart": true, "runCount": 0, "runEndedAt": null }));
+        assert!(f.wake_from_done("b", &main, "the automation \"W\" added a task that waits for you to start it"));
+        assert!(notes(&core, &main).contains(&"Back to Review: the automation \"W\" added a task that waits for you to start it.".to_string()));
+        assert!(!f.settle_woken("b", &main));
+        assert_eq!(core.tickets.get("b", &main).unwrap().status, "review");
+        // The user starts it: nothing else waits, so the main ticket goes back to Done.
+        core.tickets.update("b", &waits, json!({ "status": "ready" }).as_object().unwrap(), true).unwrap();
+        f.settle_main_of("b", &waits);
+        assert_eq!(core.tickets.get("b", &main).unwrap().status, "done");
     }
 }

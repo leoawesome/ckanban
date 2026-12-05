@@ -553,6 +553,12 @@ impl RunLoop {
         let local = opts.slash.as_deref() == Some("local");
         let user = !opts.peer && !opts.from_planner && !opts.host_wake;
         // A main ticket parked in Done (or Backlog after its family started): the user wants more from it.
+        // The user took a main ticket woken from Done in hand: it stays where it is after this.
+        if t.main && user && !local && t.is(crate::families::plan::WOKE_FROM_DONE) {
+            let mut p = Map::new();
+            p.insert(crate::families::plan::WOKE_FROM_DONE.into(), Value::Null);
+            t = self.patch(slug, id, p)?;
+        }
         if t.main && user && !local {
             let unparked = if !opts.follow_up {
                 self.families.unpark_main(slug, id, "you wrote in its chat", true)
@@ -802,6 +808,12 @@ impl RunLoop {
                 me.dispatch(&r.slug);
             }
             me.families.advance_plans(&r.slug);
+            // A schedule's or automation's task that needs the user wakes its main ticket parked in Done (the plan
+            // pass above does it too while the plan runs); a main ticket woken that way goes back to Done when
+            // nothing is left for the user.
+            if !again {
+                me.families.after_run_end(&r.slug, &r.id);
+            }
             let hooks: Vec<RunEnded> = me.run_ended.lock().clone();
             for f in hooks {
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&r.slug, &r.id)));

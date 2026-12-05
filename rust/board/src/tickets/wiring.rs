@@ -171,6 +171,11 @@ impl BoardHooks for Wired {
                     runs.dispatch(&slug);
                 }
                 f.advance_plans(&slug);
+                // A task moved (say to Done by hand) may have been the last thing a main ticket woken from Done
+                // waited on.
+                if status.is_some() {
+                    f.settle_main_of(&slug, &id);
+                }
             })
             .await;
         })

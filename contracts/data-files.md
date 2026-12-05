@@ -381,6 +381,10 @@ removes the whole folder (`Store.deleteTicket`).
   then only the optional fields that were given (`scheduleId, jobId, source, parentId, planKey, proposedAs, madeFrom,
   dependsOn, needs, tags, important, partOf, partOfVia, model, raisedBy, kind, effort, main, waitsForStart, tool,
   startFrom`). `body` is not in the front matter.
+- **Woken from Done:** `wokeFromDone: <iso>` on a main ticket that a schedule's or automation's task needing the user
+  (or its stuck plan) moved from Done to Review. The board moves it back to Done and writes `wokeFromDone: null` once
+  nothing waits on the user (see api.md, Schedules). Any status move through `updateTicket` (the user, a chat's own
+  move) and the user writing in its chat set `wokeFromDone: null`, so it stays where it was put.
 - **Package trim:** the board writes `setupPending: true` and `depsTrimmedAt: <iso>` on a Done ticket after removing
   the installed packages (`node_modules`, `.venv`, `__pycache__`...) from its kept copy of the folder
   (`rust/board/src/git/trim.rs`); a successful setup run sets `setupPending: false` and `depsTrimmedAt: null`.

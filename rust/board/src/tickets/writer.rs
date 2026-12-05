@@ -574,6 +574,10 @@ impl Tickets {
             if truthy(current.get("waitsForStart")) {
                 clean.insert("waitsForStart".into(), Value::Bool(false));
             }
+            // A main ticket woken from Done and then moved by hand (or by its own chat) stays where it was put.
+            if truthy(current.get(crate::families::plan::WOKE_FROM_DONE)) {
+                clean.insert(crate::families::plan::WOKE_FROM_DONE.into(), Value::Null);
+            }
         }
         // Planning to work: the work may start in a fresh chat; decided before the status is written, so the first work
         // run already uses the new session. Every move (the UI, a drag, the CLI, move_ticket, a chat's own move) comes here.

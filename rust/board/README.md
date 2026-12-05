@@ -308,7 +308,11 @@ Ported from `src/board/board-families.ts`, `board-plans.ts`, `board-main.ts` (wi
   `statusMarkdown`, `writeStatus`).
 - `board::Families` (made in `rust/src/board_mode.rs`): `set_part_of`, `make_own_work`, `set_show_on_board`,
   `place_in_feature`, `gather`, `ensure_plan`, `start_plan`, `pause_plan`, `mark_plan_done`, `resume_stopped_plan`,
-  `unpark_main`, `holds_review`, `open_steps`, `push_event`, `report_to_main`, `note_user_message`, `result_card`,
+  `unpark_main`, `wake_from_done` / `after_run_end` / `settle_woken` (a main ticket parked in Done stays there while
+  its schedules' and automations' tasks end well, still starts them, goes to Review with `wokeFromDone` when one needs
+  the user, one of them waits in Backlog to be started, or its plan is stuck (not after its own run was stopped), and
+  back to Done once nothing waits on the user; a Done main ticket whose tasks are all complete, any main ticket, now
+  closes its plan quietly instead of leaving it running), `holds_review`, `open_steps`, `push_event`, `report_to_main`, `note_user_message`, `result_card`,
   `advance_plans` (one pass per board at a time; a wake waits 3 s so results arriving together make one wake),
   `feature_status`, `update_status`, `add_status_note`, `refresh_status_file`, `record_milestone` (R6's land), and the
   saved changes list (git log by the `Ckanban-Feature` trailer, or the files the family's tickets edited) built on a
@@ -443,7 +447,8 @@ Only the board's owner fires: the satellite starts none of its timers.
   JSON in Bun's key order); lists kept by mtime and size (`JsonDir`). `history.rs`: the digest the list and quiet runs
   read (only what a history file gained), and its newest entries.
 - `scheduler.rs`: create, change (history of edits), delete, history, run now, the tick (missed after 90 s, one
-  catch-up), skip-if-running, a run as a task of its feature, the list's spend over 7 days, quiet checks per day and
+  catch-up), skip-if-running, a run as a task of its feature (a Done main ticket stays in Done: `create_feature_task`
+  no longer moves it, except for a task that waits in Backlog to be started), the list's spend over 7 days, quiet checks per day and
   who paused it; `ScheduleHooks` for the run loop (a quiet schedule's prompt context, a quiet run's history line and
   its cost in `spend-days.json`).
 - `jobs.rs`: create, change (the whole action), cancel, run now, the tick (late after 10 minutes, a pending restart

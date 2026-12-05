@@ -536,6 +536,21 @@ in, local time) and a `fired` history line with `trigger: "schedule"`, or `"miss
 schedule's last ticket is `ready`, `in_progress` or running writes a `skipped` line instead. Fires and "run now" go one
 at a time, so two "run now" calls at once give `fired` then `skipped`.
 
+A schedule or automation with `partOf` makes each ticket a tool ticket (task) of that feature's main ticket. A main
+ticket in Done stays in Done when one is added and while they end well; its tasks still run. One made in Backlog with
+`waitsForStart` (autoStart off) starts when the user or the main ticket starts it, so it moves the main ticket to Review
+at once with the note `Back to Review: the automation "<name>" added a task that waits for you to start it.` (`the
+schedule "<name>"` for a schedule). When such a task ends needing the user (outcome `needs_input`, `blocked`, `failed`,
+or `limit` the board won't continue by itself), or the plan of a main ticket with such tasks gets stuck (not when its
+own run was stopped, e.g. the user moved it to Done meanwhile; a main ticket without them stays in Done with a stuck
+plan, as before), the main ticket moves to Review with the note `Back to Review: the run "<title>" needs you.` (or `its
+plan is stuck`). Either way it gets `wokeFromDone` (see data-files.md) and is woken as in Review. Once its run is over
+and nothing waits on the user (no question, form, proposal or failed/blocked run of its own, no task waiting on the user
+or waiting to be started, no stuck plan, no event waiting for its next wake, no ordinary task still open), it goes back
+to Done with a `Back to Done: ...` note. A
+main ticket that was in Review stays there. A thread item an automation sends to a task leaves its Done main ticket in
+Done; one sent to the main ticket itself starts its chat and moves it to Review.
+
 ## Automations (loops)
 
 Prefix `/api/profiles/:slug/loops`. Input fields (`LoopInput`, loops.ts): `name, enabled, service, passes, script,
