@@ -71,7 +71,6 @@ import { useStop } from "./useStop";
 import { WaitingCard, UserText, WakeNote, type Block, speaker, OLD_LINE_MIN_TOKENS, before, CARDS, group, HANDOFF_RETRY_MS, SENDING_RECHECK_MS, UNREADABLE, RESEND, RETRY, REFINE, ChatFiles, delivered, OPEN_REUSE_MS, SIDE_WAIT_MS, StepsWorking } from "./ChatParts";
 import { useChatForms } from "./useChatForms";
 import { useChatSend } from "./useChatSend";
-import { useQuickReply } from "./useQuickReply";
 import { QuickReplies } from "./QuickReplies";
 import { quickReplies } from "./quickReplyRules";
 import { useQueuedEdits } from "./useQueuedEdits";
@@ -438,21 +437,11 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   };
 
   const {
-    asking, old, send, sendFresh: sendFreshNow, submit: submitNow,
+    asking, old, send, sendFresh, submit,
   } = useChatSend({
     commands, draft, images, onError, running, setDraft, setPending, setUndo, setUndone, slug, stickToBottom,
     stopping, ticket,
   });
-  // A tapped quick reply waits a few seconds for Undo; anything the user sends meanwhile goes after it.
-  const quick = useQuickReply((t) => send(t));
-  const submit = () => {
-    quick.flush();
-    submitNow();
-  };
-  const sendFresh = () => {
-    quick.flush();
-    sendFreshNow();
-  };
   /** Hold on a quick reply: it goes into the message box to edit before sending. */
   const editQuick = (t: string) => {
     setDraft(t);
@@ -980,8 +969,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
               <MemoBlock deps={blockDeps(b, old, layout[i], newest)} render={() => renderBlock(b, old, layout[i], newest)} />
               {i === newestReply && quickShown.length > 0 && (
                 <Turn start={false}>
-                  <QuickReplies key={quickEntry!.uuid} replies={quickShown} phone={phone} onTap={(t) => quick.hold(quickEntry!.uuid, t)}
-                    held={quick.held?.key === quickEntry!.uuid ? quick.held : null} onEdit={editQuick} onUndo={quick.undo} />
+                  <QuickReplies key={quickEntry!.uuid} replies={quickShown} onTap={(t) => send(t, { draft: false })} onEdit={editQuick} />
                 </Turn>
               )}
             </Fragment>

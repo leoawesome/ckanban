@@ -1,7 +1,5 @@
 /** Quick reply buttons under Claude's latest message (the `replies` the board read from its hidden block). */
 
-/** How long a tapped reply waits before it goes, so Undo can take it back. */
-export const QUICK_HOLD_MS = 5000;
 /** How long a press lasts before it puts the reply in the message box instead of sending it. */
 export const QUICK_PRESS_MS = 500;
 
@@ -22,9 +20,4 @@ export function quickReplies(o: {
   if (!o.replies?.length || o.busy || o.old) return [];
   if (o.later.some((s) => s !== "claude")) return [];
   return o.replies.slice(0, 3);
-}
-
-/** Whole seconds left of a hold, for "Undo · 4s". */
-export function secondsLeft(until: number, now: number): number {
-  return Math.max(0, Math.ceil((until - now) / 1000));
 }

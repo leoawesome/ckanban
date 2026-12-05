@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { quickReplies, secondsLeft } from "./quickReplyRules";
+import { quickReplies } from "./quickReplyRules";
 
 const base = { replies: ["ok send", "Make it shorter"], later: [] as string[], busy: false, old: false };
 
@@ -24,14 +24,5 @@ describe("quickReplies", () => {
   });
   test("never more than three", () => {
     expect(quickReplies({ ...base, replies: ["a", "b", "c", "d"] })).toEqual(["a", "b", "c"]);
-  });
-});
-
-describe("secondsLeft", () => {
-  test("rounds up and stops at zero", () => {
-    expect(secondsLeft(5000, 0)).toBe(5);
-    expect(secondsLeft(5000, 100)).toBe(5);
-    expect(secondsLeft(5000, 4100)).toBe(1);
-    expect(secondsLeft(5000, 6000)).toBe(0);
   });
 });

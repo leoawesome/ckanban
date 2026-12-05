@@ -9,6 +9,8 @@ import { capMap } from "./chatMemo";
 import { oldChatOk, OLD_CHAT_OK_MAX } from "./ChatParts";
 
 /** Chat's Send: the old-chat ask, sending once and the optimistic bubble (moved from Chat.tsx). */
+type SendHow = { fresh?: boolean; keep?: boolean; draft?: boolean };
+
 export function useChatSend({
   commands, draft, images, onError, running, setDraft, setPending, setUndo, setUndone, slug, stickToBottom, stopping,
   ticket,
@@ -60,7 +62,8 @@ export function useChatSend({
     send(draft, { fresh: true });
   };
 
-  const send = async (text: string, how: { fresh?: boolean; keep?: boolean } = {}) => {
+  /** `draft: false` (a quick reply tap) leaves what the user is typing in the message box alone. */
+  const send = async (text: string, how: SendHow = {}) => {
     // A command goes as `/name args`, the way the server queues it and the session shows it.
     const t = messageCommand(text, commands) ? text.trim().replace(/^(\S+)\s+/, "$1 ") : text.trim();
     if (!t || stopping || images.uploading) return;
@@ -73,12 +76,12 @@ export function useChatSend({
       sendingNow.current.delete(t);
     }
   };
-  const sendOnce = async (t: string, how: { fresh?: boolean; keep?: boolean }) => {
+  const sendOnce = async (t: string, { draft: fromBox = true, ...how }: SendHow) => {
     images.clearError();
     stickToBottom.current = true;
     const steer = running;
     setPending((ps) => [...ps, { text: t, steer }]);
-    setDraft("");
+    if (fromBox) setDraft("");
     setUndo(null);
     setUndone(null);
     try {
@@ -88,7 +91,7 @@ export function useChatSend({
       if ((r.queued?.some((q) => q.text === t) && (steer || !r.running)) || messageCommand(t, commands)?.source === "board") setPending((ps) => ps.filter((p) => p.text !== t));
     } catch (e: any) {
       setPending((ps) => ps.filter((p) => p.text !== t));
-      setDraft(t);
+      if (fromBox) setDraft(t);
       onError(e.message);
     }
   };
