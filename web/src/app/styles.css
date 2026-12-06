@@ -693,6 +693,8 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
 @media (min-width: 721px) {
   .overlay { padding: var(--sp-6) var(--sp-5); }
   .overlay > .modal { margin: auto; transform-origin: center; }
+  /* The board switcher grows and shrinks (Less used group, row menu): pinned near the top so rows don't jump under the pointer. */
+  .overlay > .modal.board-switcher { margin: 10vh auto auto; transform-origin: top center; }
 }
 @keyframes fade-in { from { opacity: 0; } }
 @keyframes modal-in { from { opacity: 0; transform: scale(0.98); } }
@@ -922,6 +924,8 @@ textarea { resize: vertical; font-size: var(--fs-md); }
 .profile-menu .select-item.footer { padding: var(--sp-3) var(--sp-3h); }
 .profile-menu .select-item.first-footer { margin-top: var(--sp-4); }
 .profile-menu .select-item.first-footer::before { top: -7px; }
+.select-item.divider-before { margin-top: var(--sp-3); position: relative; }
+.select-item.divider-before::before { content: ""; position: absolute; left: 4px; right: 4px; top: -5px; border-top: 1px solid var(--border); }
 .profile-avatar {
   width: 30px; height: 30px; border-radius: var(--r-sm); flex: none; display: flex; align-items: center; justify-content: center;
   color: var(--on-color); font-weight: 700; font-size: var(--fs-sm);
@@ -2676,9 +2680,38 @@ button.badge.job-chip:hover { filter: brightness(0.96); text-decoration: underli
 .switcher-item { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-4); padding: var(--sp-3) var(--sp-4); cursor: pointer; border-bottom: 1px solid var(--border); }
 .switcher-item:last-child { border-bottom: 0; }
 .switcher-item.active { background: var(--accent-soft); }
-.board-switcher-item { align-items: center; gap: var(--sp-3h); justify-content: flex-start; }
-.board-switcher-item .profile-avatar { width: 24px; height: 24px; border-radius: var(--r-sm); font-size: var(--fs-xs); }
-.board-switcher-item .need-chip, .board-switcher-item kbd { flex: none; white-space: nowrap; }
+/* B board switcher: search on top, 48px rows, main boards then a folded "Less used" group */
+.form.bs { gap: var(--sp-3); padding-top: 0; }
+.bs-search { display: flex; align-items: center; gap: var(--sp-3); padding: 0 var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg); color: var(--muted); }
+.bs-search:focus-within { border-color: var(--accent); }
+.bs-search input, .bs-search input:focus { flex: 1; min-width: 0; border: 0; outline: 0; box-shadow: none; border-radius: 0; background: none; color: var(--text); font: inherit; font-size: var(--fs-lg); padding: var(--sp-3h) 0; }
+.bs-list { max-height: 56vh; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; margin: 0 calc(-1 * var(--sp-3)); }
+.bs-row { display: flex; align-items: center; gap: var(--sp-4); min-height: calc(var(--tap) + var(--sp-2)); padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-3h); border-radius: var(--r-sm); cursor: pointer; }
+.bs-row.active { background: var(--accent-soft); }
+.bs-row.current .profile-name { color: var(--accent-text); }
+.bs-row.low .profile-avatar { opacity: 0.6; }
+.bs-row.low .profile-name { font-weight: 500; color: var(--muted); }
+.bs-row.current.low .profile-name { color: var(--accent-text); }
+.bs-row .need-chip, .bs-row kbd { flex: none; white-space: nowrap; }
+.bs-current { flex: none; font-size: var(--fs-2xs); font-weight: 600; color: var(--accent-text); white-space: nowrap; }
+.bs-more { flex: none; width: 36px; height: 36px; color: var(--muted); opacity: 0; transition: opacity var(--dur-fast); }
+.bs-row:hover .bs-more, .bs-row.active .bs-more, .bs-more.open, .bs-more:focus-visible { opacity: 1; }
+.bs-menu { display: flex; justify-content: flex-end; padding: var(--sp-1) var(--sp-2) var(--sp-2); }
+.bs-menu button { min-height: var(--tap); padding: 0 var(--sp-5); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); color: var(--text); box-shadow: var(--shadow-pop); font: inherit; cursor: pointer; }
+.bs-menu button:hover, .bs-menu button:focus-visible { background: var(--surface-2); }
+.bs-group {
+  display: flex; align-items: center; gap: var(--sp-3); min-height: var(--tap); margin: var(--sp-2) var(--sp-3h) 0; padding: 0; border: 0; background: none; cursor: pointer;
+  color: var(--muted); font: inherit; font-size: var(--fs-2xs); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; text-align: left;
+}
+.bs-group::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
+.bs-group:hover { color: var(--text); }
+.bs-group-need { color: var(--warn); }
+@media (hover: none) { .bs-more { opacity: 1; } }
+@media (max-width: 720px) {
+  .bs-more { opacity: 1; width: var(--tap); height: var(--tap); }
+  .bs-row kbd, .switcher-foot.bs-foot { display: none; }
+  .bs-list { max-height: 70dvh; }
+}
 .switcher-foot { display: flex; flex-wrap: wrap; gap: var(--sp-4); }
 .switcher-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 

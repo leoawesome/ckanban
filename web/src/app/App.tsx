@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { afterBackSteps } from "./backEntry";
 import { GUARD_MS, GUARD_NOTE, startExitGuard } from "./exitGuard";
 import { anyLayerOpen } from "../lib/layers";
+import { orderBoards } from "../lib/boardOrder";
 import { useViewportFit } from "../lib/sheet";
 import { markOpened } from "../features/board/cardState";
 import { setLearnedVersions } from "../lib/models";
@@ -248,7 +249,8 @@ export function App() {
   versionRef.current = version;
 
   const loadProfiles = useCallback(async () => {
-    const ps = await api.profiles();
+    // Main boards first, then Less used: every board list and key reads this one order.
+    const ps = orderBoards(await api.profiles());
     setProfiles(ps);
     setSlug((cur) => (cur && ps.some((p) => p.slug === cur) ? cur : ps[0]?.slug ?? null));
   }, []);
@@ -914,7 +916,11 @@ export function App() {
             }}
             menuClassName="profile-menu"
             menuMaxHeight={440}
-            options={profiles.map((p) => ({ value: p.slug, label: p.name, hint: tildePath(p.path) }))}
+            options={profiles.map((p, i) => ({
+              value: p.slug, label: p.name, hint: tildePath(p.path),
+              // A thin line before the first Less used board (the list is main boards first).
+              dividerBefore: i > 0 && !!p.lessUsed && !profiles[i - 1].lessUsed,
+            }))}
             renderOption={(o, selected) => (
               <>
                 <span className="profile-avatar" style={{ background: avatarColor(o.value) }} aria-hidden>{avatarLetter(String(o.label))}</span>
@@ -1181,7 +1187,11 @@ export function App() {
       {bugReport && <BugReportDialog onClose={() => setBugReport(false)} />}
       {boardSwitcher && profiles && (
         <BoardSwitcher profiles={profiles} current={slug} needYou={perBoard} onClose={() => setBoardSwitcher(false)}
-          onPick={(s) => { setBoardSwitcher(false); switchBoard(s); }} />
+          onPick={(s) => { setBoardSwitcher(false); switchBoard(s); }}
+          onLessUsed={(s, lessUsed) => {
+            api.updateProfile(s, { lessUsed }).then(() => loadProfiles())
+              .catch((e) => toast(`Couldn't move the board: ${e instanceof Error ? e.message : e}`, { tone: "error" }));
+          }} />
       )}
       {commandBar && (
         <CommandBar profiles={profiles ?? []} current={profile?.slug ?? null} tickets={tickets} needYou={perBoard} actions={commandActions}

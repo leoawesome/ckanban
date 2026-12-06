@@ -291,7 +291,8 @@ the daemon; Claude runs or the user put them there. A port must leave unknown fi
   given), `createdAt`, `workspace` (only if given), then setup detection may add `setupDetected`, `copyFiles`,
   `setupCommand`.
 - **Reader:** `Store.getProfile` / `listProfiles`: **every read** (no cache). An unparseable file makes the board
-  disappear from the list. `listProfiles` sorts by `createdAt` (string compare).
+  disappear from the list. `listProfiles` sorts by `createdAt` (string compare); the page then lists boards with
+  `lessUsed: true` (set by `PATCH`, the board picker's "Move to Less used") after the others, each group keeping that order.
 - **Delete:** `Store.deleteProfile` removes the whole `profiles/<slug>/` folder.
 - **Tier:** CORE.
 

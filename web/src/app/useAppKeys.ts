@@ -1,6 +1,7 @@
 import { useEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { type Profile, type Ticket } from "../lib/api";
 import { onlyBaseLayers } from "../lib/layers";
+import { digitBoards } from "../lib/boardOrder";
 import { boardDigit, cardDir, cardKey, inDock, isBoardPickerKey, isInboxKey, isTyping, isUndoKey, panelBoardKey, stepBoard, stepCard } from "./keynav";
 import type { PanelId } from "./panelState";
 import { undoLatest } from "../components/toast";
@@ -91,9 +92,10 @@ export function useAppKeys({
       // Plain 1…9 (Alt+digit is taken by Chrome's tab switching); the ticket panel's questions form uses digits too.
       const digit = e.shiftKey || e.isComposing ? null : boardDigit(e.code);
       if (digit !== null) {
-        if (!boards[digit]) return;
+        const to = digitBoards(boards)[digit];
+        if (!to) return;
         e.preventDefault();
-        switchBoard(boards[digit].slug);
+        switchBoard(to.slug);
         return;
       }
       const dir = e.shiftKey && e.key.startsWith("Arrow") ? null : cardDir(e.key);

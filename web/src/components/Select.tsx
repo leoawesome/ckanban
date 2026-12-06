@@ -12,6 +12,8 @@ export interface SelectOption<T extends string> {
   label: ReactNode;
   hint?: ReactNode;
   disabled?: boolean;
+  /** A thin line above this option, to start a new group (e.g. the Less used boards). */
+  dividerBefore?: boolean;
 }
 
 /** Plain text of a label for type-ahead (labels can be JSX). */
@@ -174,7 +176,7 @@ export function Select<T extends string>({ value, options, onChange, footer, cla
             {items.map((it, i) =>
               it.kind === "option" ? (
                 <div key={it.o.value} id={`${listId}-${i}`} role="option" aria-selected={it.o.value === value} aria-disabled={it.o.disabled}
-                  className={`select-item ${i === active ? "active" : ""} ${it.o.value === value ? "selected" : ""} ${it.o.disabled ? "disabled" : ""}`}
+                  className={`select-item ${i === active ? "active" : ""} ${it.o.value === value ? "selected" : ""} ${it.o.disabled ? "disabled" : ""} ${it.o.dividerBefore ? "divider-before" : ""}`}
                   onMouseEnter={() => setActive(i)} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(i)}>
                   {renderOption ? renderOption(it.o, it.o.value === value) : <>
                     <span className="select-check" aria-hidden>{it.o.value === value && <CheckIcon size={12} />}</span>

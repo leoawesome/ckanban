@@ -182,6 +182,16 @@ describe("board PATCH and DELETE", () => {
     expect(await d.api("PATCH", P, { folderTurns: false })).toMatchObject({ status: 200, data: { folderTurns: false } });
   });
 
+  test("lessUsed (board picker's Less used group): missing is off, PATCH saves it as true or false", async () => {
+    const before = JSON.parse(readFileSync(join(d.home, "profiles", SLUG, "profile.json"), "utf8"));
+    expect(before.lessUsed).toBeUndefined();
+    expect(await d.api("PATCH", P, { lessUsed: true })).toMatchObject({ status: 200, data: { lessUsed: true } });
+    const file = JSON.parse(readFileSync(join(d.home, "profiles", SLUG, "profile.json"), "utf8"));
+    expect(file.lessUsed).toBe(true);
+    expect(schemaProblems("profile.schema.json", file, "profile.json")).toEqual([]);
+    expect(await d.api("PATCH", P, { lessUsed: false })).toMatchObject({ status: 200, data: { lessUsed: false } });
+  });
+
   test("DELETE removes the board and its folder; then it is 404", async () => {
     const del = await d.api("DELETE", P);
     expect(del.status).toBe(204);

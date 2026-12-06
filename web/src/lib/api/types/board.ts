@@ -66,6 +66,8 @@ export interface Profile {
   keepAwake?: boolean;
   /** Tickets that change the board's folder in place take turns (one at a time). Missing: off, they run at the same time. */
   folderTurns?: boolean;
+  /** Moved to the board picker's folded "Less used" group: listed after the main boards, no 1…9 key. Missing: a main board. */
+  lessUsed?: boolean;
   /** Spending cap per run in USD for its tickets' work runs; missing/null: none. */
   runCapUsd?: number | null;
   artifacts?: boolean;
