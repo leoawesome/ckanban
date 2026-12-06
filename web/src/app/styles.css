@@ -4922,6 +4922,10 @@ button.fc-chip:hover, button.fc-chip[aria-expanded="true"] { color: var(--text);
 .sp-body { flex: 1; min-height: 0; display: flex; position: relative; overflow: hidden; }
 .sp-body[hidden] { display: none; }
 .sp-body > * { flex: 1; min-width: 0; }
+/* Team in the narrow column: its tab bar (Teammates … Learned) is wider than the panel, so the tabs and the filter wrap
+   instead of widening .team past the panel, which let focus scroll the clipped body sideways and cut off every line. */
+.side-panels .team-bar { flex-wrap: wrap; min-width: 0; }
+.side-panels .team-bar .segmented { flex-wrap: wrap; max-width: 100%; }
 /* The line between two panels: drag (or ↑↓) to share their height. */
 .sp-divider { position: relative; height: 0; flex: none; z-index: 5; }
 .sp-divider::before { content: ""; position: absolute; left: 0; right: 0; top: -4px; height: 8px; cursor: row-resize; touch-action: none; }
