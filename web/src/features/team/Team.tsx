@@ -207,6 +207,22 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
     }
   };
 
+  // When the tab strip scrolls sideways (phone), keep the picked tab in view. Moves only the strip's own scrollLeft:
+  // scrollIntoView would also scroll the side panel's clipped body and cut off every line. Done in the next frame: moving it
+  // during the commit set useEdgeFade's layout effect off in a render loop ("Maximum update depth exceeded").
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const strip = viewsFade.ref.current;
+      const on = strip?.querySelector<HTMLElement>('[aria-selected="true"]');
+      if (!strip || !on || strip.scrollWidth <= strip.clientWidth) return;
+      const pad = 12;
+      const left = on.getBoundingClientRect().left - strip.getBoundingClientRect().left + strip.scrollLeft;
+      if (left < strip.scrollLeft) strip.scrollLeft = Math.max(0, left - pad);
+      else if (left + on.offsetWidth > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = left + on.offsetWidth - strip.clientWidth + pad;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [view, active, presets?.length, templates?.length]);
+
   const liveCount = liveHuddleCount(huddles);
   useAllHuddles(view === "huddles" && active, slug);
   const startHint = openTicket ? `Starts on the open ticket “${openTicket.title}”.` : "No ticket open: a new one is created in Planning.";
