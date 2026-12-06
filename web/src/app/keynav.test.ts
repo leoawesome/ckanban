@@ -153,13 +153,12 @@ test("stepTab cycles through the visible tabs and wraps", () => {
   expect(stepTab([], "chat", 1)).toBeNull();
 });
 
-test("drawerTabs puts a Ticket tab first on phones only, and Family / Changes only when they apply", () => {
-  expect(drawerTabs({ phone: false, family: false, changes: false })).toEqual(["chat", "huddle", "outputs", "usage"]);
-  expect(drawerTabs({ phone: true, family: false, changes: false })).toEqual(["ticket", "chat", "huddle", "outputs", "usage"]);
-  expect(drawerTabs({ phone: true, family: true, changes: true })).toEqual(["ticket", "chat", "family", "huddle", "changes", "outputs", "usage"]);
+test("drawerTabs: never a Ticket tab (the details are behind the title), Family / Changes only when they apply", () => {
+  expect(drawerTabs({ family: false, changes: false })).toEqual(["chat", "huddle", "outputs", "usage"]);
+  expect(drawerTabs({ family: true, changes: true })).toEqual(["chat", "family", "huddle", "changes", "outputs", "usage"]);
   // Huddle only once there is one; Usage only while opened from the cost chip.
-  expect(drawerTabs({ phone: false, family: false, changes: false, huddle: false, usage: false })).toEqual(["chat", "outputs"]);
-  expect(drawerTabs({ phone: false, family: false, changes: true, huddle: true, usage: true })).toEqual(["chat", "huddle", "changes", "outputs", "usage"]);
+  expect(drawerTabs({ family: false, changes: false, huddle: false, usage: false })).toEqual(["chat", "outputs"]);
+  expect(drawerTabs({ family: false, changes: true, huddle: true, usage: true })).toEqual(["chat", "huddle", "changes", "outputs", "usage"]);
 });
 
 test("isComboKeys: ⌘ or Ctrl means hold a modifier; plain keys are not combos", () => {

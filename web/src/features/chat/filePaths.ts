@@ -24,3 +24,24 @@ export function textPaths(text: string): { at: number; path: string }[] {
   if (!text.includes("/")) return [];
   return [...text.matchAll(TEXT_PATH)].map((m) => ({ at: m.index!, path: m[1] }));
 }
+
+/** Tools whose step label argument is one file path (the server's `tool_label` takes their `file_path`). */
+const PATH_TOOLS = new Set(["Read", "Edit", "Write", "MultiEdit"]);
+/** The server cuts a label's argument at this many UTF-16 units, with no "…" (rust `tool_label`). */
+export const LABEL_ARG_MAX = 120;
+
+/**
+ * A step label whose argument is one path ("Read: /tmp/a/b/shot.png"), split so a closed row can shorten the folders
+ * and keep the file name whole: { lead: "Read: ", dir: "/tmp/a/b/", file: "shot.png" }. Only for tools that take a
+ * file path (Read, Edit, Write…), and never when the server cut the argument (its end isn't the file name then). Null
+ * for any other label (a command, a search, a path with spaces, a bare file name), which then cuts at the end as usual.
+ */
+export function splitPathLabel(label: string): { lead: string; dir: string; file: string } | null {
+  const m = /^([^\s:]{1,40}): (\S+)$/.exec(label);
+  if (!m || !PATH_TOOLS.has(m[1]) || m[2].includes("://")) return null;
+  const path = m[2];
+  if (path.length >= LABEL_ARG_MAX) return null;
+  const cut = path.lastIndexOf("/", path.length - 2);
+  if (cut < 0) return null;
+  return { lead: `${m[1]}: `, dir: path.slice(0, cut + 1), file: path.slice(cut + 1) };
+}

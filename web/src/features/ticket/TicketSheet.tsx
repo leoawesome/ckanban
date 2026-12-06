@@ -15,18 +15,18 @@ export function useHelperLine(slug: string, ticketId: string): { line: string; m
 }
 
 /**
- * Phones: the ticket's details sheet, opened by tapping the title in the header: the whole title, the status in words,
- * Move to (every column, as the old status picker), then cost, chat memory, pin, star, alerts, rename and help.
+ * Phones: the ticket's details sheet, opened by tapping the title in the header: the whole title, Move to first (every
+ * column, as the old status picker), then what the old Ticket tab showed (`details`: status, actions, links and the
+ * description), then cost, chat memory, pin, star, alerts, rename and help.
  * `focusMove`: opened by M / "Move to a column…": the keyboard lands on the current column.
  */
-export function TicketSheet({ slug, ticketId, title, status, tone, columns, current, onMove, goal, cost, onCost, onContext, pin, star,
-  help, onHelp, onRename, focusMove, onClose }: {
+export function TicketSheet({ slug, ticketId, title, details, columns, current, onMove, goal, cost, onCost, onContext, pin, star,
+  help, onHelp, onRename, focusMove, guard, onClose }: {
   slug: string;
   ticketId: string;
   title: string;
-  /** "Your turn: review the result", "Running". */
-  status: ReactNode;
-  tone: string;
+  /** The ticket's details (the old Ticket tab), under Move to. */
+  details?: ReactNode;
   columns: { value: string; label: string; hint?: string }[];
   current: string;
   onMove: (column: string) => void;
@@ -42,6 +42,8 @@ export function TicketSheet({ slug, ticketId, title, status, tone, columns, curr
   onHelp: (kind: HelpKind) => void;
   onRename: (title: string) => Promise<void>;
   focusMove?: boolean;
+  /** Typed work in `details` (an edited description): closing asks first. */
+  guard?: boolean;
   onClose: () => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
@@ -79,9 +81,8 @@ export function TicketSheet({ slug, ticketId, title, status, tone, columns, curr
   const helpItems = HELP_ITEMS.filter((i) => help.available[i.kind]);
   const memory = ctx?.result ? chipText(ctx) : null;
   return (
-    <Modal title={title} onClose={onClose} className="ticket-sheet" focusDialog>
+    <Modal title={title} onClose={onClose} className="ticket-sheet" focusDialog guard={guard}>
       <div ref={box} className="ts-body">
-        <div className={`ts-status tone-${tone}`}><span className="ts-dot" aria-hidden />{status}</div>
         <div className="ts-label" id="ts-move">Move to</div>
         <div className="ts-cols" role="group" aria-labelledby="ts-move">
           {columns.map((c) => (
@@ -92,6 +93,7 @@ export function TicketSheet({ slug, ticketId, title, status, tone, columns, curr
         {goal && (
           <button type="button" className="btn primary ts-goal" onClick={go(goal.onGo)}>{goal.label} <ChevronRightIcon size={12} /></button>
         )}
+        {details && <div className="ts-details">{details}</div>}
         <div className="ts-rows">
           {cost && <Row label="Cost so far" value={cost} onClick={go(onCost)} />}
           <Row label="Chat memory used" value={memory ?? "Check"} onClick={go(onContext)} />

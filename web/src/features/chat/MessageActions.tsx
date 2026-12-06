@@ -6,7 +6,7 @@ import { RewindConfirm, type RewindPreview } from "../ticket/Rewind";
 import { useShownMessage } from "./shownMessage";
 import { sentTime } from "../../lib/time";
 import { usePhone } from "../../hooks/usePhone";
-import { MoreIcon } from "../../components/icons";
+import { CheckIcon, MoreIcon } from "../../components/icons";
 
 /** Rewind on a message: what the confirmation asks first and what going back does. */
 export interface RewindSpec {
@@ -30,12 +30,15 @@ export interface ForkSpec {
  * One of the user's messages: the bubble, then a row under it with the sent time, Copy, Fork from here and Rewind
  * (on a computer the buttons show on hover or focus; on a phone the row shows after a tap on the message, one message at
  * a time). Fork and Rewind open their confirmation under the row. sending: not in the chat yet, the row says "sending" and has no buttons.
+ * seen: Claude has taken the message: "✓ Seen by Claude" right under the bubble (always shown, also on a phone).
  */
-export function UserMessage({ at, text, sending, className, bubbleClass, off, fork, rewind, onError, children }: {
+export function UserMessage({ at, text, sending, seen, className, bubbleClass, off, fork, rewind, onError, children }: {
   at?: string;
   /** What Copy copies (pasted images become "[image]"). */
   text: string;
   sending?: boolean;
+  /** Claude's name: shows "Seen by <name>". */
+  seen?: string;
   className?: string;
   bubbleClass?: string;
   /** Why Fork and Rewind are off now (a run is going), or null. */
@@ -77,8 +80,9 @@ export function UserMessage({ at, text, sending, className, bubbleClass, off, fo
   return (
     <div className={`me-wrap user-msg${panel ? " open" : ""}${shown ? " shown" : ""}${className ? ` ${className}` : ""}`}>
       <div className={`conv-msg user${bubbleClass ? ` ${bubbleClass}` : ""}`} onClick={phone && !sending ? tap : undefined}>{children}</div>
+      {seen && <span className="me-meta me-receipt"><CheckIcon size={14} aria-hidden /> Seen by {seen}</span>}
       <div className={`me-actions${sending ? " sending" : ""}`}>
-        {sending ? <span className="msg-time">sending</span> : (
+        {sending ? <span className="msg-time">Sending…</span> : (
           <>
             {time?.text && <time className="msg-time" dateTime={at} title={time.title}>{time.text}</time>}
             <CopyButton text={() => copyText(text)} label="Copy this message" icon={false} onCopied={() => say("Copied")} />

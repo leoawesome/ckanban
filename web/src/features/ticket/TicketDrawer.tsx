@@ -188,7 +188,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     backToChat, diffState, formRequest, hasUsage, help, onTabKey, openOutput, openTab, outputCount, outputFocus, outputFrom, setLinkFile, setOutputCount,
     setOutputFocus, tab, tabs, ticketUsage, usage, whereShown,
   } = useDrawerTabs({
-    children, familySize, huddleState, linked0, phone, setTab, slug, tabPick, ticket, tickets,
+    children, familySize, huddleState, linked0, setTab, slug, tabPick, ticket, tickets,
   });
   const [titleSave, setTitleSave] = useState<"saving" | "saved" | null>(null);
   const panelRef = useRef<HTMLElement>(null);
@@ -250,9 +250,9 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
       return true;
     }
   });
-  // Phones open on the chat full screen; the details live in the Ticket tab there instead of a sidebar.
+  // Phones open on the chat full screen; the details live in the sheet the title opens instead of a sidebar.
   const setDetailsOpen = (fn: (v: boolean) => boolean) => {
-    if (phone) return setTab((t) => (t === "ticket" ? "chat" : "ticket"));
+    if (phone) return setSheet((v) => (v ? null : "open"));
     setDetailsOpenState((v) => {
       const next = fn(v);
       try {
@@ -298,7 +298,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const pinnedRef = useRef<HTMLDivElement>(null);
   // A main ticket's sidebar leads with "Where we are"; its original description folds under "Original brief".
   const [briefOpen, setBriefOpen] = useState(false);
-  // Phones' Ticket tab: the "Status" fold (null: the default, open on a feature only).
+  // Phones' title sheet: the "Status" fold (null: the default, open on a feature only).
   const [statusOpen, setStatusOpen] = useState<boolean | null>(null);
   const statusShown = statusOpen ?? whereShown;
   const briefFolded = whereShown && !briefOpen && !editing;
@@ -311,6 +311,14 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   // Phones: the details sheet under the header's title ("move": opened by M, the keyboard on the current column).
   const [sheet, setSheet] = useState<null | "open" | "move">(null);
   useEffect(() => setSheet(null), [ticket.id]);
+  // The old Ticket tab ("?tab=ticket" in a link, a result card's request): the details live behind the title now, so a
+  // phone opens the title's sheet and a computer shows the details column, both over the Chat tab.
+  useEffect(() => {
+    if (tabPick !== "ticket") return;
+    setTab("chat");
+    if (phone) setSheet("open");
+    else setDetailsOpen(() => true);
+  }, [tabPick, phone]);
   // Opens fitted to the sidebar plus the chat's reading column; dragging can make it wider.
   const room = beside ? besideRoom(beside.right) : windowRoom();
   const panel = usePanelWidth((detailsShown ? side.pref : 0) + CHAT_ROOM, room);
@@ -435,7 +443,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const letterRef = useRef<(k: string) => boolean>(() => false);
   letterRef.current = (k) => {
     if (k === "e" && !editing) {
-      if (phone) setTab("ticket");
+      if (phone) setSheet("open");
       return startEdit(), true;
     }
     if (k === "r" && !working && !editing && !isTask && ticket.status === "backlog") return setStatus("planning"), true;
@@ -526,7 +534,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
       onChange={(tags) => api.updateTicket(slug, ticket.id, { tags }).catch((e) => onError(`Tags not saved: ${e.message}`))}
       onSuggested={(suggestedTags) => api.updateTicket(slug, ticket.id, { suggestedTags }).catch((e) => onError(`Tags not saved: ${e.message}`))} />
   );
-  // Status, actions, links and the description: a sidebar on wider screens, the Ticket tab on phones.
+  // Status, actions, links and the description: a sidebar on wider screens, the title sheet on phones.
   const details = (
     <div ref={detailsRef} className={`panel-details ${split.height !== null ? "split-set" : ""} ${split.dragging ? "splitting" : ""}`}>
       <div ref={pinnedRef} className="details-pinned" style={split.height !== null ? { height: split.height } : undefined}>
@@ -676,7 +684,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
             <DescriptionEditor slug={slug} ticketId={ticket.id} value={body} setValue={setBody} images={images} inputRef={bodyInput} autoFocus fill
               onKeyDown={(e) => {
                 if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.shiftKey) saveBody();
-                else if (e.key === "Escape" && !e.nativeEvent.isComposing) { e.preventDefault(); cancelEdit(); panelRef.current?.focus({ preventScroll: true }); }
+                else if (e.key === "Escape" && !e.nativeEvent.isComposing) { e.preventDefault(); cancelEdit(); if (!phone) panelRef.current?.focus({ preventScroll: true }); }
               }} />
             <div className="form-actions">
               <button className="btn ghost" onClick={cancelEdit} title="Cancel (Esc)">Cancel<KeyHint keys="Esc" /></button>
@@ -708,33 +716,29 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
       else if (e.key === "Escape") { revertTitle.current = true; setTitle(ticket.title); e.currentTarget.blur(); }
     },
   };
-  // Phones: the title on one line with the status in words under it ("● Your turn · review the result"); a tap opens
-  // the details sheet (move, cost, memory, pin, alerts, rename, help). The title shrinks first, then the reason; the
-  // status word itself is never cut.
+  // Phones: the title (up to two lines) with one small status line under it ("In Progress · Running 4m",
+  // "Review · Your turn: review the result"); a tap opens the details sheet (Move to first, then the ticket's details).
+  // The reason after the status is cut first; the column and the status word are never cut.
   const reason = turnReason(att, attLabel);
-  // Claude's own run: "Replying · 12s", words and time only (the chat's avatar ring is what moves).
+  // Claude's own run: "Running · 4m", words and time only (the chat's avatar ring is what moves).
   const statusMark = ps.own ? null : <span className={`pw-dot${ps.busy ? " busy" : ""}${ps.icon ? " mark" : ""}`} aria-hidden>{ps.icon}</span>;
   const runTime = ps.own && ticket.runStartedAt ? <Elapsed since={ticket.runStartedAt} /> : null;
+  const colLabel = STATUS_MENU.find((c) => c.id === boardColumnOf(ticket))?.label ?? col?.label ?? ticket.status;
+  // The column alone when the status says nothing more (a ticket waiting in Backlog says "Backlog" once).
+  const sameAsCol = !att && shortStatus === colLabel;
   const phoneWho = (
     <button type="button" className={`phone-who tone-${ps.tone}`} onClick={() => setSheet("open")} aria-haspopup="dialog"
-      aria-label={`${title || ticket.title}. ${shortStatus}${reason ? `: ${reason}` : ""}. Ticket details and move to a column`}>
+      aria-label={`${title || ticket.title}. ${colLabel}${sameAsCol ? "" : `, ${shortStatus}`}${reason ? `: ${reason}` : ""}. Ticket details and move to a column`}>
       <b className="pw-title">{title || ticket.title}</b>
-      <span className="pw-status">{statusMark}<span className="pw-word">{shortStatus}</span>{runTime}
-        {reason && <span className="pw-reason">· {reason}</span>}<span className="pw-chev" aria-hidden>▾</span></span>
+      <span className="pw-status">{statusMark}<span className="pw-col">{colLabel}</span>
+        {!sameAsCol && <span className="pw-word">· {shortStatus}{runTime && <> {runTime}</>}</span>}
+        {reason && <span className="pw-reason">: {reason}</span>}<span className="pw-chev" aria-hidden>▾</span></span>
     </button>
   );
-  // The column pill under the title: one tap opens Move to (the same setStatus path as the Status picker and the sheet).
-  const pill = <StatusPill ticket={ticket} phone={phone} onPick={(s) => setStatus(s)} />;
-  // Phones, under the title: the pill and the status in words. While the chat is scrolled down (head-slim) this row folds
-  // away and the status shows under the title instead.
-  const phonePillRow = (
-    <div className="head-pill-wrap" aria-hidden={slim || undefined}><div className={`head-pill-row tone-${ps.tone}`}>
-      {pill}
-      <span className="pw-status">{statusMark}<span className="pw-word">{shortStatus}</span>{runTime}{reason && <span className="pw-reason">· {reason}</span>}</span>
-    </div></div>
-  );
+  // Desktop, under the title: the column pill (a click opens Move to), then the short status and the cost.
+  const pill = <StatusPill ticket={ticket} onPick={(s) => setStatus(s)} />;
   // Phones, Chat tab: one slim line above the message box with the ticket's next step and its one button (the same
-  // handlers as the Ticket tab's): what "Your turn" waits on, else Start work / Mark done (turnStep).
+  // handlers as the title sheet's): what "Your turn" waits on, else Start work / Mark done (turnStep).
   const turn = turnStep({ status: ticket.status, working, att, goalLabel: goal?.button ?? null, reason, finished, isTask,
     taskWaits: taskWait === "waits", proposalPending, cardOffersStart });
   const stepRun = turn?.kind === "goal" ? goTo : turn?.kind === "start" ? startWork : () => setStatus("done");
@@ -760,7 +764,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const tabCount = (n: number) => (n > 99 ? "99+" : String(n));
   const tabLabel: Record<DrawerTab, React.ReactNode> = {
     ticket: "Ticket",
-    chat: <>Chat {working && <span className="dot" />}</>,
+    chat: <>Chat{working && <span className="dot" role="img" aria-label={`${claude} is working`} />}</>,
     family: tally.total > 0 ? (
       <>Tasks<span className={`tab-count ${ticket.plan?.state === "stuck" ? "warn" : tally.done === tally.total ? "ok" : ""}`}
         title={`${tally.done} of ${tally.total} tasks done`}>{tabCount(tally.done)}/{tabCount(tally.total)}</span></>
@@ -789,7 +793,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
         <header className="panel-head">
           {/* The page's heading for screen readers (the visible title is a field on desktop, a button on phones). */}
           <h2 className="sr-only">{ticket.title}</h2>
-          {/* Row 1: the title, its tags, the helper's note, then the buttons. */}
+          {/* Row 1: the title (with its status line under it), then the buttons, which line up with the title's first line. */}
           <div className="head-row1">
             {phone && <button className="icon-btn phone-back" onClick={onClose} aria-label="Back to the board"><ChevronLeftIcon size={20} /></button>}
             {phone && phoneWho}
@@ -816,15 +820,36 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                 <KeyHint keys="P" />
               </button>
             )}
-            {/* One line, cut short; the whole title is in its tooltip. Phones: the title has a row of its own (below). */}
-            {!phone && <input ref={titleRef} className="title-input" title={title} {...titleProps} />}
-            {!phone && tagEditor}
-            {!phone && <HelperIcon slug={slug} ticketId={ticket.id} />}
-            <span className="save-state" aria-live="polite">
-              {titleSave === "saving" && <span className="muted small">Saving…</span>}
-              {titleSave === "saved" && <span className="saved small"><CheckIcon size={12} /> Saved</span>}
-            </span>
-            {!phone && <span className="head-spacer" />}
+            {/* Desktop: the title box (one line, cut short; the whole title is in its tooltip), its tags and the helper's
+                note; under them the status line: the column pill, the short status and the cost. */}
+            {!phone && (
+              <div className="head-who">
+                <div className="head-title-line">
+                  <input ref={titleRef} className="title-input" title={title} {...titleProps} />
+                  {tagEditor}
+                  <HelperIcon slug={slug} ticketId={ticket.id} />
+                  <span className="save-state" aria-live="polite">
+                    {titleSave === "saving" && <span className="muted small">Saving…</span>}
+                    {titleSave === "saved" && <span className="saved small"><CheckIcon size={12} /> Saved</span>}
+                  </span>
+                </div>
+                <div className="head-status">
+                  {pill}
+                  {/* Only the short status; what it waits on is in the tooltip (and in the chat's waiting list). */}
+                  {finish ? finishBadge(finish) : att && goal ? (
+                    <button className={`your-turn inline go att-${att.kind}`} onClick={goTo} title={`${attLabel}: show me where`} aria-label={`Your turn: ${attLabel}. Show me where`}>
+                      <span className="yt-dot" aria-hidden /><span className="yt-label">Your turn</span>
+                    </button>
+                  ) : att && (
+                    <span className={`your-turn inline att-${att.kind}`} title={attLabel}>
+                      <span className="yt-dot" aria-hidden /><span className="yt-label">Your turn</span>
+                    </span>
+                  )}
+                  {!finish && !att && !featureBusy(ticket) && (ticket.huddleBusy ? huddleBadge(ticket) : outcomeBadge(ticket, false))}
+                  {costChip}
+                </div>
+              </div>
+            )}
             <JobChip jobs={jobs} ticketId={ticket.id} onOpen={onOpenJobs} />
             {/* Phones: cost, alerts, help, pin and moving the ticket are in the details sheet (the title opens it). */}
             {!phone && <HelpMenu help={help} phone={false} onAsk={(kind) => { setTab("chat"); void help.ask(kind); }} />}
@@ -853,10 +878,9 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
               onDelete={() => setConfirmDelete(true)} />
             {!phone && <button className="icon-btn" onClick={onClose} aria-label="Close" title="Close (Esc)"><CloseIcon /><KeyHint keys="Esc" /></button>}
           </div>
-          {phone && phonePillRow}
           {runOpen && <RunPopover profile={profile} ticket={ticket} onError={onError} onClose={() => setRunOpen(false)} />}
-          {/* Row 2: the tabs, then the short status (desktop) and the cost. Always shown, so a tab is one click away
-              however far the chat is scrolled. */}
+          {/* Row 2: the tabs as pills. Always shown, so a tab is one click away however far the chat is scrolled; when they
+              don't fit, the strip scrolls sideways on its own. */}
           <div className="head-row2">
             <nav ref={tabsRef} className={`tabs${tabsMore ? " more-right" : ""}`} role="tablist" aria-label="Ticket" onScroll={checkTabs}>
               {tabs.map((t) => (
@@ -864,22 +888,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                   tabIndex={tab !== t ? -1 : 0} onClick={() => openTab(t)} onKeyDown={onTabKey}>{tabLabel[t]}</button>
               ))}
             </nav>
-            <span className="head-spacer" />
-            {!phone && <>
-              {pill}
-              {/* Only the short status; what it waits on is in the tooltip (and in the chat's waiting list). */}
-              {finish ? finishBadge(finish) : att && goal ? (
-                <button className={`your-turn inline go att-${att.kind}`} onClick={goTo} title={`${attLabel}: show me where`} aria-label={`Your turn: ${attLabel}. Show me where`}>
-                  <span className="yt-dot" aria-hidden /><span className="yt-label">Your turn</span>
-                </button>
-              ) : att && (
-                <span className={`your-turn inline att-${att.kind}`} title={attLabel}>
-                  <span className="yt-dot" aria-hidden /><span className="yt-label">Your turn</span>
-                </span>
-              )}
-              {!finish && !att && !featureBusy(ticket) && (ticket.huddleBusy ? huddleBadge(ticket) : outcomeBadge(ticket, false))}
-            </>}
-            {!phone && costChip}
           </div>
         </header>
 
@@ -915,9 +923,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                 details="A tool call may be stuck, or it's just a long step. Nothing is killed unless you choose to."
                 actions={(open) => <StallActions slug={slug} ticket={ticket} onError={onError} small secondary={open} />} />
             )}
-            {tab === "ticket" ? (
-              <div className={`panel-ticket ${editing ? "editing" : ""}`}>{details}</div>
-            ) : tab === "family" ? (
+            {tab === "family" ? (
               <div className="panel-scroll panel-tasks">
                 <FamilyTab slug={slug} profile={profile} ticket={ticket} tickets={tickets} planTasks={ownTasks} onOpenTicket={onOpenTicket} onError={onError}
                   onMarkDone={() => setStatus("done")} onAddMore={addMoreTickets} />
@@ -942,8 +948,10 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
         </div>
 
         {sheet && (
-          <TicketSheet slug={slug} ticketId={ticket.id} title={title || ticket.title} tone={ps.tone} focusMove={sheet === "move"} onClose={() => setSheet(null)}
-            status={<span>{shortStatus}{reason && <span className="ts-reason">: {reason}</span>}</span>}
+          <TicketSheet slug={slug} ticketId={ticket.id} title={title || ticket.title} focusMove={sheet === "move"}
+            // An edited description asks before the sheet closes (Esc, ×, swipe, Back); closing drops the edit.
+            guard={editing && body !== baseBody} onClose={() => { if (editing) cancelEdit(); setSheet(null); }}
+            details={phone ? <div className={`panel-ticket ${editing ? "editing" : ""}`}>{details}</div> : null}
             columns={statusOptions} current={boardColumnOf(ticket)} onMove={(s) => setStatus(menuPick(ticket, s as Status))}
             goal={att && goal && !working ? { label: goal.button, onGo: goTo } : null}
             cost={usage && hasUsage ? costText(usage.totals.costUsd) : null} onCost={() => openTab("usage")}

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, copy, type ToolDetail } from "../../lib/api";
 import { editDiff, mainInput } from "./toolView";
 import { capMap } from "./chatMemo";
+import { splitPathLabel } from "./filePaths";
 import { toast } from "../../components/toast";
 
 /** One tool call as a row: its short label, plus the id its full input and output load by. */
@@ -82,7 +83,8 @@ export function ToolRow({ slug, ticketId, item, live, load: loadDetail }: {
         setOpen(isOpen);
       }}>
       <summary title={item.label}>
-        {error && <span className="tool-x">✗ </span>}{item.current && <span className="tool-now">now · </span>}{item.label}
+        {error && <span className="tool-x">✗ </span>}{item.current && <span className="tool-now">now · </span>}
+        <CutLabel text={item.label} whole={open} />
         {item.out && <span className="tool-out">{item.out}</span>}
       </summary>
       {open && (
@@ -97,6 +99,22 @@ export function ToolRow({ slug, ticketId, item, live, load: loadDetail }: {
         </div>
       )}
     </details>
+  );
+}
+
+/**
+ * A row's label. Closed (whole=false), a one-path label shortens its folders and keeps the file name
+ * ("Read: /tmp/ckan…/shot.png"), anything else cuts at the end; open, the full text wraps (styles.css, "cut-off text").
+ */
+export function CutLabel({ text, whole }: { text: string; whole: boolean }) {
+  const parts = whole ? null : splitPathLabel(text);
+  if (!parts) return <span className="cut-label">{text}</span>;
+  return (
+    <span className="cut-label split">
+      <span className="cut-lead">{parts.lead}</span>
+      <span className="cut-dir">{parts.dir}</span>
+      <span className="cut-file">{parts.file}</span>
+    </span>
   );
 }
 

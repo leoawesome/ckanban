@@ -1,7 +1,8 @@
 // Which chat bubble shows a message the user just sent (kept DOM-free so the root typecheck and tests can import it).
 
 /** A sent message not yet in the session file. steer: sent while Claude was working. */
-export interface Pending { text: string; steer: boolean }
+/** seen: a queued message Claude has taken, kept until the session file shows it ("Seen by Claude" under it). */
+export interface Pending { text: string; steer: boolean; seen?: boolean }
 /** The fields used here of api.ts's QueuedMessage. */
 interface Queued { text: string; state: "queued" | "unsent"; peer?: boolean; from?: unknown; automation?: unknown }
 /** The fields used here of api.ts's SessionEntry. */

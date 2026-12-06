@@ -46,9 +46,12 @@
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.06), 0 1px 1px rgba(0, 0, 0, 0.03);
   --shadow-pop: 0 10px 30px rgba(0, 0, 0, 0.16), 0 2px 6px rgba(0, 0, 0, 0.06);
   --shadow-panel: 0 16px 48px rgba(0, 0, 0, 0.24);
-  /* Phone chats: the background behind the messages and the user's own bubble. */
-  --chat-bg: var(--surface);
-  --me-bubble: #f1efe9;
+  /* Chats: the page behind the messages, Claude's bubbles on it, and the user's own filled bubble with its text
+     (--on-me-bubble on --me-bubble: 5.2:1 light, 6.2:1 dark). */
+  --chat-bg: var(--bg);
+  --them-bubble: var(--surface);
+  --me-bubble: var(--accent-strong);
+  --on-me-bubble: var(--on-accent);
   color-scheme: light;
 }
 
@@ -91,7 +94,9 @@
   --shadow-pop: 0 10px 30px rgba(0, 0, 0, 0.4), 0 2px 6px rgba(0, 0, 0, 0.2);
   --shadow-panel: 0 16px 48px rgba(0, 0, 0, 0.5);
   --chat-bg: var(--bg);
-  --me-bubble: var(--accent-soft);
+  --them-bubble: var(--surface);
+  --me-bubble: var(--accent-strong);
+  --on-me-bubble: var(--on-accent);
   color-scheme: dark;
 }
 
@@ -139,10 +144,12 @@
   --fs-md: 14px;
   --fs-lg: 16px;
   --fs-xl: 20px;
-  /* Weights: 400, 500, 600, 700 only. Corners: these three, plus 50% for circles. */
+  /* Weights: 400, 500, 600, 700 only. Corners: these three and the chat bubble below, plus 50% for circles. */
   --r-sm: 6px;
   --r-md: 10px;
   --r-pill: 99px;
+  /* Chat bubbles: rounder than a card (10px reads as a card). */
+  --r-bubble: 18px;
   /* Spacing: every padding, margin and gap is one of these (or 0, auto, or a calc of them). The half steps 6 and 10
      are for inside a control. */
   --sp-1: 2px;
@@ -884,24 +891,24 @@ textarea { resize: vertical; font-size: var(--fs-md); }
 .topbar .profile-select .select-trigger { background: var(--surface-2); border-color: transparent; font-weight: 600; padding: var(--sp-2h) var(--sp-3h); min-width: 0; }
 .topbar .profile-select .select-trigger:hover { border-color: var(--border); }
 .status-select .select-trigger { padding: var(--sp-2) var(--sp-3h); font-weight: 600; }
-/* The column pill under the ticket's title (StatusPill.tsx): the column's colour (--st-*), a tap opens Move to. */
+/* The column pill in the desktop ticket header's status line (StatusPill.tsx): the column's colour (--st-*), a click opens Move to. */
 .sp-col-backlog { --pill-c: var(--muted); }
 .sp-col-planning { --pill-c: var(--st-planning); }
 .sp-col-ready, .sp-col-in_progress { --pill-c: var(--st-running); }
 .sp-col-review { --pill-c: var(--st-review); }
 .sp-col-done { --pill-c: var(--st-done); }
-.status-pill .select-trigger, .status-pill.sp-button {
+.status-pill .select-trigger {
   display: inline-flex; align-items: center; gap: var(--sp-2h); min-width: 0; padding: var(--sp-1) var(--sp-3h); border-radius: var(--r-pill);
   border: 1px solid color-mix(in srgb, var(--pill-c) 55%, transparent); background: color-mix(in srgb, var(--pill-c) 12%, var(--surface));
   color: var(--pill-c); font: inherit; font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
-.status-pill .select-trigger:hover, .status-pill.sp-button:hover { border-color: var(--pill-c); }
-.status-pill.open .select-trigger, .status-pill .select-trigger:focus-visible, .status-pill.sp-button:focus-visible { border-color: var(--pill-c); box-shadow: 0 0 0 1px var(--pill-c); outline: none; }
-.status-pill .select-chevron, .status-pill .sp-chev { color: currentColor; }
+.status-pill .select-trigger:hover { border-color: var(--pill-c); }
+.status-pill.open .select-trigger, .status-pill .select-trigger:focus-visible { border-color: var(--pill-c); box-shadow: 0 0 0 1px var(--pill-c); outline: none; }
+.status-pill .select-chevron { color: currentColor; }
 .status-pill .select-value { display: inline-flex; align-items: center; gap: var(--sp-2h); }
 .sp-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--pill-c); }
-/* Move to: the desktop dropdown and the phone sheet share these rows. */
+/* Move to: the desktop dropdown's rows. */
 .sp-opt { display: flex; align-items: center; gap: var(--sp-3h); min-width: 0; width: 100%; }
 .sp-opt .sp-dot { width: 10px; height: 10px; }
 .sp-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
@@ -911,12 +918,6 @@ textarea { resize: vertical; font-size: var(--fs-md); }
 .sp-opt.current .sp-label { color: var(--pill-c); }
 .select-menu.status-pill-menu { width: 300px; }
 .status-pill-menu .select-item { align-items: center; padding: var(--sp-3) var(--sp-3h); }
-.sp-list { display: flex; flex-direction: column; padding: 0 var(--sp-5) max(var(--sp-5), env(safe-area-inset-bottom)); }
-.sp-row { min-height: 52px; padding: var(--sp-3) var(--sp-1); border: 0; border-bottom: 1px solid var(--border); background: none; font: inherit; font-size: var(--fs-lg); text-align: left; cursor: pointer; }
-.sp-row:last-child { border-bottom: 0; }
-.sp-row:active { background: var(--surface-2); }
-.sp-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.sp-row .sp-hint { font-size: var(--fs-sm); }
 /* profile switcher menu: avatar, name + need-you chip on one line, path below, check on the right */
 .select-menu.profile-menu { width: min(380px, calc(100vw - 16px)); max-width: calc(100vw - 16px); padding: var(--sp-2h); border-radius: var(--r-md); }
 .profile-menu .select-item { align-items: center; gap: var(--sp-3h); padding: var(--sp-3h) var(--sp-3h); border-radius: var(--r-sm); }
@@ -1005,6 +1006,7 @@ textarea { resize: vertical; font-size: var(--fs-md); }
 .conv-tools ul { margin: var(--sp-2) 0 var(--sp-2) var(--sp-5); padding: 0; }
 .conv-tools li { overflow-wrap: anywhere; }
 .load-earlier { align-self: center; }
+@media (max-width: 720px) { .chat-log .load-earlier { min-height: var(--tap); } }
 .conv-footer { border-top: 1px dashed var(--border); padding-top: var(--sp-3); margin-top: var(--sp-2); }
 .conv-footer code { overflow-wrap: anywhere; }
 
@@ -1282,8 +1284,7 @@ body > .output-view.reader { position: fixed; }
 .waiting-card li span:first-child { overflow-wrap: anywhere; }
 .waiting-time { flex: none; color: var(--muted); font-family: var(--mono); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 .waiting-note { font-size: var(--fs-xs); color: var(--muted); }
-/* Not with Claude yet: a dashed outline (no fading, so it stays readable); its state is in the line under it. */
-.conv-msg.pending { border: 1px dashed var(--muted); }
+/* Not with Claude yet: the same bubble; its state ("Queued", "Not sent") is in the line under it. */
 .queued-actions { display: flex; gap: var(--sp-2h); margin-top: var(--sp-2h); }
 .conv-msg.pending.editing { border-color: transparent; outline: 2px solid var(--accent); outline-offset: 2px; }
 .me-wrap { align-self: flex-end; display: flex; flex-direction: column; align-items: flex-end; max-width: 80%; }
@@ -1464,12 +1465,19 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .ticket-nav .icon-btn:disabled { opacity: 0.35; cursor: default; background: none; }
 .panel.resizing * { cursor: col-resize !important; }
 .panel .drawer-resize { position: absolute; left: -5px; top: 0; bottom: 0; margin: 0; }
-/* Ticket header, two rows: title, tags and buttons; then the tabs with the short status and the cost on the right. */
-.panel-head { display: flex; flex-direction: column; padding: var(--sp-2h) var(--sp-4) 0 var(--sp-5); border-bottom: 1px solid var(--border); }
-.head-row1 { display: flex; align-items: center; gap: var(--sp-2h); min-width: 0; min-height: 32px; }
+/* Ticket header (chat-app style): the title with one status line under it, the buttons on the title's first line; then the
+   tabs as pills. */
+.panel-head { display: flex; flex-direction: column; padding: var(--sp-3) var(--sp-4) 0 var(--sp-5); border-bottom: 1px solid var(--border); }
+.head-row1 { display: flex; align-items: flex-start; gap: var(--sp-2h); min-width: 0; min-height: 32px; }
 .head-row1 > * { flex-shrink: 0; }
 .head-spacer { flex: 1; }
-.head-row1 > .head-spacer { flex: 1 1 0; min-width: 0; }
+/* Desktop: the title column grows; its first line is 32px tall, like the icon buttons beside it, so they share a centre line. */
+.head-row1 > .head-who { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
+.head-title-line { display: flex; align-items: center; gap: var(--sp-2h); min-width: 0; min-height: 32px; }
+.head-title-line > * { flex-shrink: 0; }
+.head-status { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; min-height: 24px; font-size: var(--fs-sm); color: var(--muted); }
+.head-status > * { flex-shrink: 0; }
+.head-status .head-cost { margin-left: calc(-1 * var(--sp-2)); }
 .head-row1 .title-input {
   flex: 0 1 auto; min-width: 8ch; field-sizing: content; max-width: 100%;
   font-size: var(--fs-lg); font-weight: 700; line-height: 1.3; padding: var(--sp-1) var(--sp-2h); margin-left: calc(-1 * var(--sp-1));
@@ -1495,16 +1503,30 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .helper-icon.urgent { color: var(--err); }
 .run-popover { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2h) var(--sp-3h); padding: var(--sp-2h) 0 var(--sp-2); }
 .menu-label .menu-sub { display: block; color: var(--muted); font-size: var(--fs-2xs); font-weight: 400; }
-.head-row2 { min-height: 0; min-width: 0; display: flex; align-items: center; gap: var(--sp-3); }
-.head-row2 .tabs { padding: 0; box-shadow: none; flex: 0 1 auto; min-width: 0; margin-left: calc(-1 * var(--sp-3h)); }
-.head-row2 .tabs button { padding: var(--sp-2h) var(--sp-3h) var(--sp-3); }
-.head-row2 > :not(.tabs):not(.head-spacer) { flex-shrink: 0; }
-.head-row2 .your-turn.inline { padding: var(--sp-1) var(--sp-3h); background: var(--warn-soft); font-weight: 600; }
-.head-row2 .your-turn.inline.att-failed, .head-row2 .your-turn.inline.att-blocked { background: var(--err-soft); }
-.head-row2 .your-turn.inline.att-review { background: var(--ok-soft); }
+.head-row2 { min-height: 0; min-width: 0; display: flex; align-items: center; }
+/* Pill tabs: compact, the open one filled with the soft accent; counts are plain numbers after the name. The strip
+   scrolls sideways on its own when the tabs don't fit (the page never does). */
+.head-row2 .tabs {
+  flex: 1 1 auto; min-width: 0; gap: var(--sp-2); padding: var(--sp-2h) 0 var(--sp-3); margin-left: calc(-1 * var(--sp-2)); box-shadow: none;
+}
+.head-row2 .tabs button {
+  position: relative; display: inline-flex; align-items: center; gap: var(--sp-2h); min-height: var(--sp-7); padding: 0 var(--sp-3h);
+  border: 0; border-radius: var(--r-pill); color: var(--muted); font-size: var(--fs-md); font-weight: 600;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.head-row2 .tabs button:hover { background: var(--surface-2); color: var(--text); }
+.head-row2 .tabs button.active, .head-row2 .tabs button.active:hover { background: var(--accent-soft); color: var(--accent-text); }
+.head-row2 .tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.head-row2 .tabs .tab-count { margin-left: 0; padding: 0; background: none; color: inherit; font-size: var(--fs-sm); font-weight: 500; font-variant-numeric: tabular-nums; }
+.head-row2 .tabs .tab-count.ok { color: var(--ok); }
+.head-row2 .tabs .tab-count.warn { color: var(--warn); }
+.head-row2 .tabs .for-you-pill { margin-left: 0; }
+.head-row2 .tabs .dot { margin-left: 0; vertical-align: 0; }
+.head-status .your-turn.inline { padding: var(--sp-1) var(--sp-3h); background: var(--warn-soft); font-weight: 600; }
+.head-status .your-turn.inline.att-failed, .head-status .your-turn.inline.att-blocked { background: var(--err-soft); }
+.head-status .your-turn.inline.att-review { background: var(--ok-soft); }
 .head-cost { border: 0; background: none; padding: var(--sp-1) var(--sp-2); color: var(--muted); font-size: var(--fs-xs); cursor: pointer; border-radius: var(--r-sm); font-variant-numeric: tabular-nums; }
 .head-cost:hover, .head-cost:focus-visible { color: var(--text); background: var(--surface-2); }
-@media (prefers-reduced-motion: reduce) { .head-pill-wrap { transition: none; } }
 /* The sidebar's main-ticket parts: "Where we are" first, the original brief folded, the old-chat note. */
 .where-we-are .section-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--sp-2); }
 .where-we-are h4 { margin: 0; }
@@ -1803,7 +1825,8 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
   display: inline-flex; align-items: center; gap: var(--sp-2h); max-width: 100%; cursor: pointer; list-style: none; padding: var(--sp-1) 0; border-radius: var(--r-sm);
 }
 .steps-line > summary::-webkit-details-marker { display: none; }
-.steps-line > summary::after { content: "▸"; font-size: var(--fs-2xs); transition: transform var(--dur-base); }
+/* A clear chevron (a tiny ▸ read as a stray dot after "step 18 · 5s"). */
+.steps-line > summary::after { content: "›"; font-size: var(--fs-lg); line-height: 1; font-weight: 600; transition: transform var(--dur-base); }
 .steps-line[open] > summary::after { transform: rotate(90deg); }
 .steps-line > summary:hover { color: var(--text); }
 .steps-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1827,7 +1850,9 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .steps-live { display: flex; align-items: baseline; gap: var(--sp-3); font-size: var(--fs-sm); color: var(--muted); padding: var(--sp-2) 0; min-width: 0; }
 .steps-live .av { flex: none; align-self: center; }
 .steps-live-text { min-width: 0; overflow-wrap: anywhere; }
-.steps-live-text .link-btn { font-size: inherit; overflow-wrap: anywhere; text-align: left; }
+/* The working tasks one per line under "2 tasks working:" (no commas to strand at a line start). */
+.steps-live-text .link-btn, .steps-live-more { display: block; width: fit-content; max-width: 100%; padding: 0; font-size: inherit; overflow-wrap: anywhere; text-align: left; }
+.steps-live-text :is(.link-btn, .steps-live-more) + :is(.link-btn, .steps-live-more) { margin-top: var(--sp-1); }
 .steps-live-activity { display: inline; }
 @media (max-width: 640px) { .steps-live-activity { display: none; } }
 @media (prefers-reduced-motion: reduce) { .reply-text.writing .md > :last-child::after { animation: none; } }
@@ -1841,13 +1866,10 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 /* Another ticket's message (and, later, a teammate's): a light bubble on the left */
 .peer-bubble { align-self: flex-start; max-width: min(86%, 72ch); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-sm) var(--r-md) var(--r-md) var(--r-md); padding: var(--sp-3) var(--sp-5); font-size: var(--fs-md); line-height: 1.55; }
 .turn.pending .peer-bubble { border-style: dashed; border-color: var(--muted); }
-.turn-pill { align-self: flex-start; font-size: var(--fs-xs); color: var(--muted); background: var(--surface-2); border-radius: var(--r-pill); padding: var(--sp-1) var(--sp-3h); }
 
 /* "Today 14:05" after a long pause */
 .time-divider { align-self: stretch; display: flex; align-items: center; gap: var(--sp-3h); font-size: var(--fs-xs); color: var(--muted); margin: var(--sp-2h) 0 calc(-1 * var(--sp-1)); }
 .time-divider::before, .time-divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }
-.stop-btn span { font-size: var(--fs-2xs); }
-.stop-btn.icon-only { padding-left: var(--sp-3h); padding-right: var(--sp-3h); }
 
 /* Claude panel (narrow): smaller avatar and text */
 .qc-thread .turn { grid-template-columns: 32px minmax(0, 1fr); column-gap: var(--sp-3); }
@@ -1870,7 +1892,7 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .agent { border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); }
 .agent summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: var(--sp-3h); padding: var(--sp-3) var(--sp-4); font-size: var(--fs-sm); }
 .agent summary::-webkit-details-marker { display: none; }
-.agent-chev { color: var(--muted); font-size: var(--fs-2xs); transition: transform var(--dur-base); }
+.agent-chev { flex: none; width: var(--sp-4); text-align: center; color: var(--muted); font-size: var(--fs-2xs); transition: transform var(--dur-base); }
 .agent details[open] .agent-chev { transform: rotate(90deg); }
 /* 24px: the running face's room, so a row doesn't shift when its face becomes ✓, ✕ or ■. */
 .agent-icon { flex: none; width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; font-size: var(--fs-xs); }
@@ -1878,17 +1900,21 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .agent-icon.running { color: var(--info); font-size: var(--fs-2xs); }
 .agent-icon.failed { color: var(--err); }
 .agent-icon.stopped { color: var(--muted); font-size: var(--fs-2xs); }
-.agent-name { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Cut-off text rule (MASTER.md "Cut-off text"): a helper agent's name always wraps; "…" only on closed rows. */
+.agent summary { flex-wrap: wrap; row-gap: var(--sp-1); }
+/* A long name takes the first line (next to the arrow and mark) and the status group drops under it. */
+.agent-name { flex: 1 1 auto; min-width: 0; max-width: calc(100% - var(--sp-4) - 2 * var(--sp-3h) - var(--sp-6)); font-weight: 600; overflow-wrap: anywhere; }
+.agent-info { display: flex; align-items: center; gap: var(--sp-3h); margin-left: auto; }
 .agent-type { font: var(--fs-2xs) var(--mono); color: var(--muted); white-space: nowrap; }
 .agent-pill { font-size: var(--fs-2xs); padding: var(--sp-1) var(--sp-3); border-radius: var(--r-pill); white-space: nowrap; background: var(--surface-2); color: var(--muted); }
 .agent-pill.running { background: var(--accent-soft); color: var(--accent-text); }
 .agent-pill.done { background: var(--ok-soft); color: var(--ok); }
 .agent-pill.failed { background: var(--err-soft); color: var(--err); }
 .agent-meta { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.agent-now { font: var(--fs-xs) var(--mono); color: var(--accent-text); padding: 0 var(--sp-4) var(--sp-3) calc(var(--sp-7) + var(--sp-5)); margin-top: calc(-1 * var(--sp-2)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.agent-now { display: flex; min-width: 0; font: var(--fs-xs) var(--mono); color: var(--accent-text); padding: 0 var(--sp-4) var(--sp-3) calc(var(--sp-7) + var(--sp-5)); margin-top: calc(-1 * var(--sp-2)); }
 .agent-body { border-top: 1px dashed var(--border); padding: var(--sp-3) var(--sp-4) var(--sp-3h) calc(var(--sp-7) + var(--sp-5)); }
 .agent-steps { list-style: none; margin: 0; padding: 0; font: var(--fs-xs)/1.7 var(--mono); color: var(--muted); }
-.agent-steps li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.agent-steps li { overflow-wrap: anywhere; }
 .agent-steps li.txt { font-size: var(--fs-sm); line-height: 1.5; font-family: inherit; color: var(--text); margin: var(--sp-2) 0; white-space: pre-wrap; }
 .agents .agent-steps li.txt { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif; }
 .agent-steps li.cur { color: var(--accent-text); }
@@ -1899,7 +1925,13 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .agent-result.error { background: var(--err-soft); color: var(--err); white-space: pre-wrap; }
 .agent-result h6 { margin: 0 0 var(--sp-1); }
 .agent-result.error h6 { color: inherit; }
-@media (max-width: 720px) { .agent-type { display: none; } .agents { max-width: 100%; } }
+@media (max-width: 720px) {
+  .agent-type { display: none; } .agents { max-width: 100%; }
+  /* Phone: status, time and step count on a second line under the name. */
+  .agent-name { flex-basis: calc(100% - var(--sp-4) - 2 * var(--sp-3h) - var(--sp-6)); }
+  /* Lined up under the name: arrow, gap, mark, gap. */
+  .agent-info { flex-basis: 100%; margin-left: 0; padding-left: calc(var(--sp-4) + 2 * var(--sp-3h) + var(--sp-6)); }
+}
 /* workflow blocks (Workflow tool calls): phases with their helper agents, live counts, time and cost */
 .workflows { align-self: stretch; display: flex; flex-direction: column; gap: var(--sp-3); max-width: 92%; }
 .workflow { border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); overflow: hidden; }
@@ -1922,6 +1954,7 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .wf-ag.openable:hover, .wf-ag.open { background: var(--surface-2); }
 .wf-ag .agent-pill { min-width: 58px; text-align: center; }
 .wf-ag-label { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wf-ag.open .wf-ag-label { white-space: normal; overflow-wrap: anywhere; }
 .wf-ag-now { font: var(--fs-2xs) var(--mono); color: var(--accent-text); min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wf-ag-meta { margin-left: auto; font: var(--fs-xs) var(--mono); color: var(--muted); white-space: nowrap; }
 .wf-more { color: var(--muted); }
@@ -3096,6 +3129,20 @@ button.pill:hover { color: var(--text); }
 /* tool calls: one-line rows; open one for a card with its full input and output (main chat and subagent steps) */
 .tool-rows { display: flex; flex-direction: column; gap: var(--sp-1); margin: var(--sp-2) 0 var(--sp-2) var(--sp-4); }
 .tool-row > summary { display: block; font-size: inherit; list-style: none; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: var(--sp-1) var(--sp-2); border-radius: var(--r-sm); }
+/* Closed: one line, the label cut with "…"; a one-path label keeps its file name and shortens the folders from the
+   front ("Read: …chatux/shot.png"). Open: the full label wraps (rule further down, ".tool-row[open] > summary"). */
+.tool-row:not([open]) > summary { display: flex; flex-wrap: wrap; align-items: baseline; }
+.tool-row:not([open]) > summary::before { flex: none; white-space: pre; }
+.tool-row:not([open]) > summary > .tool-x, .tool-row:not([open]) > summary > .tool-now { flex: none; white-space: pre; }
+.tool-row:not([open]) > summary > .cut-label { flex: 1 1 0%; }
+.tool-row:not([open]) > summary > .cut-label, .agent-now > .cut-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cut-label.split { display: flex; }
+.cut-lead { flex: none; white-space: pre; }
+/* The folders give way first (the ellipsis at their start: rtl box, the text itself kept left to right). */
+.cut-dir { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; direction: rtl; }
+.cut-dir::before, .cut-dir::after { content: "\200e"; }
+.cut-file { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.tool-row:not([open]) > summary > .tool-out { flex-basis: 100%; }
 .tool-row > summary::-webkit-details-marker { display: none; }
 .tool-row > summary::before { content: "▸ "; color: var(--muted); }
 .tool-row[open] > summary::before { content: "▾ "; }
@@ -3592,12 +3639,14 @@ button.hd-mode:disabled { cursor: default; }
 .hd-think { flex: 1; min-width: 0; color: var(--muted); font-style: italic; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; padding-top: var(--sp-1); }
 .hd-think.live { color: var(--ok); }
 .hd-st.tool .tool-row { flex: 1; min-width: 0; }
-.hd-st.tool .tool-row > summary { font: var(--fs-xs)/1.45 var(--mono); background: var(--surface-2); border-radius: var(--r-sm); padding: var(--sp-2) var(--sp-3); white-space: normal; overflow-wrap: anywhere; }
+.hd-st.tool .tool-row > summary { display: block; font: var(--fs-xs)/1.45 var(--mono); background: var(--surface-2); border-radius: var(--r-sm); padding: var(--sp-2) var(--sp-3); white-space: normal; overflow-wrap: anywhere; }
+.hd-st.tool .cut-label, .hd-st.tool .cut-label span { display: inline; white-space: normal; direction: ltr; }
 .hd-st.tool .tool-row > summary::before { content: none; }
 .hd-st.tool .tool-row > summary:hover { background: color-mix(in srgb, var(--surface-2) 70%, var(--border)); }
 .hd-st.tool.cur .tool-row > summary { color: var(--ok); }
 .hd-st.tool .tool-card { margin: var(--sp-2) 0 var(--sp-2); }
 .tool-out { display: block; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tool-row[open] .tool-out { white-space: pre-wrap; overflow-wrap: anywhere; }
 .tool-row.error .tool-out { color: var(--err); }
 .hd-st-post { flex: 1; min-width: 0; border: 1px solid var(--accent); border-left-width: 3px; border-radius: var(--r-sm); padding: var(--sp-2) var(--sp-3); background: var(--accent-soft); white-space: pre-wrap; overflow-wrap: anywhere; }
 .hd-st-post small { display: block; color: var(--accent-text); font-weight: 600; font-size: var(--fs-2xs); }
@@ -3902,79 +3951,66 @@ button.hd-mode:disabled { cursor: default; }
   /* ticket: full screen */
   .panel { border-left: 0; animation: none; }
   .panel-head { padding: calc(var(--sp-1) + env(safe-area-inset-top)) max(var(--sp-1), env(safe-area-inset-right)) 0 max(var(--sp-1), env(safe-area-inset-left)); }
-  /* Phone header: back, the title with the status in words under it (a tap opens the details sheet), the jobs chip, ⋯;
-     then the tabs, which fold away while the chat scrolls down (useShrinkHeader). */
-  .head-row1 { gap: var(--sp-1); min-height: 52px; }
+  /* Phone header: back, the title (up to two lines) with one status line under it (a tap opens the details sheet), the jobs
+     chip, ⋯; then the pill tabs. The row lines up at the top: the title's first line (20px: --fs-lg at line-height 1.25)
+     gets --sp-4 above it, so its centre sits 22px down, the centre of the 44px back and ⋯ buttons, for one-line and
+     two-line titles alike. */
+  .head-row1 { gap: var(--sp-1); min-height: 0; align-items: flex-start; }
   .panel-head .star-toggle, .panel-head .ticket-nav, .panel-head .save-state { display: none; }
   .panel-head .job-chip .job-chip-word { display: none; }
-  .panel-head .phone-back, .panel-head .more-btn { width: 44px; height: 44px; }
-  .panel-head button.badge.job-chip { min-height: 32px; padding: 0 var(--sp-3h); border-radius: var(--r-pill); font-size: var(--fs-sm); margin: 0 var(--sp-1); }
+  .panel-head .phone-back, .panel-head .more-btn { width: var(--tap); height: var(--tap); }
+  /* The 32px chip: --sp-2h above it puts its centre on the same 22px line. */
+  .panel-head button.badge.job-chip { min-height: var(--sp-7); padding: 0 var(--sp-3h); border-radius: var(--r-pill); font-size: var(--fs-sm); margin: var(--sp-2h) var(--sp-1) 0; }
   .head-row1 > .phone-who { flex: 1 1 auto; min-width: 0; }
   .phone-who {
-    display: flex; flex-direction: column; align-items: stretch; gap: var(--sp-1); min-height: 44px; padding: var(--sp-2) var(--sp-2h); margin: 0;
+    display: flex; flex-direction: column; align-items: stretch; gap: var(--sp-1); padding: var(--sp-4) var(--sp-2h) var(--sp-2h); margin: 0;
     border: 0; border-radius: var(--r-md); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer;
     -webkit-tap-highlight-color: transparent;
   }
   .phone-who:active { background: var(--surface-2); }
   .phone-who:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-  /* The title shows up to two lines while the pill row shows, one line with "…" while the chat is scrolled down (head-slim). */
+  /* Up to two lines, "…" only past two; one line with "…" while the chat is scrolled down (head-slim). */
   .pw-title {
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere;
-    font-size: var(--fs-lg); font-weight: 700; line-height: 1.25;
+    font-size: var(--fs-lg); font-weight: 600; line-height: 1.25;
   }
   .panel.head-slim .pw-title { display: block; white-space: nowrap; text-overflow: ellipsis; }
-  /* The status word never shrinks; the reason after the dot is cut first. */
-  .pw-status { display: flex; align-items: center; gap: var(--sp-2h); min-width: 0; font-size: var(--fs-sm); font-weight: 600; line-height: 1.3; color: var(--muted); }
-  .pw-word { flex: none; white-space: nowrap; }
-  .pw-reason { flex: 0 1 auto; min-width: 0; font-weight: 400; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* "In Progress · Running 4m": the column and the status word never shrink; the reason after them is cut first. */
+  .pw-status { --pw-c: var(--muted); display: flex; align-items: center; gap: var(--sp-2); min-width: 0; font-size: var(--fs-sm); line-height: 1.3; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .pw-col { flex: none; white-space: nowrap; color: var(--text); font-weight: 600; }
+  .pw-word { flex: none; white-space: nowrap; color: var(--pw-c); font-weight: 600; }
+  .pw-reason { flex: 0 1 auto; min-width: 0; margin-left: calc(-1 * var(--sp-2)); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pw-chev { flex: none; font-size: var(--fs-2xs); color: var(--muted); }
-  .pw-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  .pw-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; color: var(--pw-c); }
   .pw-dot.busy { width: 10px; height: 10px; background: none; border: 2px solid currentColor; border-right-color: transparent; animation: spin 0.8s linear infinite; }
   .pw-dot.mark { width: auto; height: auto; background: none; font-weight: 700; animation: finish-pop var(--dur-slow) var(--ease-out); }
-  .pw-face { flex: none; display: inline-flex; }
-  :is(.phone-who, .head-pill-row).tone-ok .pw-status { color: var(--ok); }
-  :is(.phone-who, .head-pill-row).tone-warn .pw-status { color: var(--warn); }
-  :is(.phone-who, .head-pill-row).tone-err .pw-status { color: var(--err); }
-  :is(.phone-who, .head-pill-row).tone-info .pw-status { color: var(--info); }
-  :is(.phone-who, .head-pill-row).tone-neutral .pw-word { color: var(--text); }
-  :is(.phone-who, .head-pill-row) :is(.pw-reason, .pw-chev) { color: var(--muted); }
-  /* The status in words sits beside the column pill (below); under the title only while the chat is scrolled down. */
-  .panel:not(.head-slim) .phone-who .pw-status { display: none; }
-  .head-pill-wrap { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr; transition: grid-template-rows var(--dur-slow) var(--ease-out), opacity var(--dur-base) var(--ease-out); }
-  .head-pill-row { min-height: 0; min-width: 0; display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-1) var(--sp-3) var(--sp-2); }
-  /* The column pill keeps its full width; only the reason after "Your turn" shrinks (ellipsis). The pill had min-width: 0,
-     so on a long reason the row squeezed it to a circle and its text ran under the status words. */
-  .head-pill-row > .status-pill { flex: none; }
-  .head-pill-row .pw-status { flex: 1 1 auto; }
-  .panel.head-slim .head-pill-wrap { grid-template-rows: 0fr; opacity: 0; }
-  .panel.head-slim .head-pill-row { overflow: hidden; padding: 0; visibility: hidden; }
-  .status-pill.sp-button { min-height: var(--tap); padding: 0 var(--sp-4); font-size: var(--fs-lg); }
-  .head-row2 { gap: var(--sp-2); }
-  .head-row2 .tabs { margin-left: 0; flex: 1 1 auto; }
-  /* Tabs keep their natural width from the left with even padding; when they don't fit the row scrolls sideways,
-     with the fade on the right. */
-  .head-row2 .tabs { justify-content: flex-start; gap: 0; }
+  .phone-who.tone-ok .pw-status { --pw-c: var(--ok); }
+  .phone-who.tone-warn .pw-status { --pw-c: var(--warn); }
+  .phone-who.tone-err .pw-status { --pw-c: var(--err); }
+  .phone-who.tone-info .pw-status { --pw-c: var(--info); }
+  /* Pill tabs at phone size: 36px pills with a 44px hit area (the ::after reaches into the gaps above and below). */
+  .head-row2 .tabs { padding: var(--sp-2) var(--sp-3) var(--sp-3); margin-left: 0; justify-content: flex-start; }
+  .head-row2 .tabs button { min-height: calc(var(--sp-7) + var(--sp-2)); padding: 0 var(--sp-3h); font-size: var(--fs-md); }
+  .head-row2 .tabs button::after { content: ""; position: absolute; inset: calc(-1 * var(--sp-2)) 0; }
   .head-row2 > .head-spacer { display: none; }
-  .head-row2 .tabs button { min-height: var(--tap); padding: 0 var(--sp-4); font-size: var(--fs-sm); }
-  .head-row2 .tabs .tab-count, .head-row2 .tabs .for-you-pill { margin-left: var(--sp-1); padding: 0 var(--sp-2); }
   @media (prefers-reduced-motion: reduce) { .pw-dot.busy { animation: none; } }
   .phone-tags { justify-content: flex-start; }
   .phone-tags .tag-editor { min-width: 0; }
   .panel-body.details-closed { grid-template-rows: minmax(0, 1fr); }
-  /* Ticket tab (phones): the details sidebar as one full-height page that scrolls as a whole */
+  /* The title sheet's details (phones, TicketSheet.tsx): the details sidebar as one page that scrolls as a whole */
   .panel-ticket { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
   .panel-ticket .panel-details { flex: 1 0 auto; max-height: none; overflow: visible; border: 0; }
   .panel-ticket .details-pinned { max-height: none; overflow: visible; }
   .panel-ticket .desc-scroll { flex: none; overflow: visible; }
   .panel-ticket .section-head .btn { min-height: var(--tap); padding: 0 var(--sp-3h); font-size: var(--fs-sm); }
-  /* Tighter Ticket tab: less padding, the column's help line first, actions side by side. */
+  /* Tighter title sheet details: less padding, the column's help line first, actions side by side. */
   .panel-ticket .details-pinned { padding: var(--sp-3h) var(--sp-5); gap: var(--sp-3); }
   .panel-ticket .field-help { margin: 0; font-size: var(--fs-sm); }
   .panel-ticket .details-desc .section-head { padding: var(--sp-2h) var(--sp-5) var(--sp-1); }
   .panel-ticket .desc-scroll { padding: 0 var(--sp-5) var(--sp-5); }
   .panel-ticket .action-stack { flex-direction: row; flex-wrap: wrap; }
   .panel-ticket .action-stack > .btn { flex: 1 1 auto; }
-  /* editing: the editor takes the whole tab */
+  /* editing: the editor takes the details' whole room */
   .panel-ticket.editing { overflow: hidden; }
   .panel-ticket.editing .panel-details { flex: 1; min-height: 0; }
   .panel-ticket.editing .details-pinned { display: none; }
@@ -4009,8 +4045,12 @@ button.hd-mode:disabled { cursor: default; }
   .desc-editor-foot .desc-editor-tool:active { background: var(--surface-2); }
   .desc-editor-tool kbd { border: 0; background: none; padding: 0; font: 600 var(--fs-lg) system-ui, sans-serif; color: var(--muted); }
   .desc-editor-status { font-size: var(--fs-sm); color: var(--muted); padding: 0 var(--sp-2h); }
-  /* Ticket tab: the editor fills the tab, its text scrolling inside, with Save below */
+  /* Title sheet: the editor takes the details' room, its text scrolling inside, with Save below */
   .panel-ticket .desc-edit .desc-editor.fill { flex: 1; min-height: 0; }
+  /* Inside the title sheet the details have no fixed height to fill (the sheet grows with them): give the editor 40% of
+     the screen and let the sheet scroll, so it doesn't shrink to a few lines. */
+  .ticket-sheet .panel-ticket.editing { overflow: visible; }
+  .ticket-sheet .panel-ticket .desc-edit .desc-editor.fill { flex: none; min-height: 40dvh; }
 
   .new-ticket-actions .btn { min-height: 46px; }
   .new-ticket-actions kbd.kbd-on-primary { display: none; }
@@ -4605,7 +4645,7 @@ a.auto-li-title:hover { color: var(--accent-text); text-decoration: underline; }
   /* Findings: the whole row is the checkbox's label, 40px tall, with a 20px box. */
   .hd-chk { min-height: var(--tap); align-items: center; padding: var(--sp-1) 0; }
   .hd-chk input { flex: none; width: 20px; height: 20px; margin: 0; }
-  /* Ticket tab: linked tickets, result chips, Where we are's Hide. */
+  /* Title sheet details: linked tickets, result chips, Where we are's Hide. */
   .field-row .link-btn.ticket-link, .ws-step > .ws-link { min-height: var(--tap); }
   .result-chip { min-height: var(--tap); padding: 0 var(--sp-4); }
   .ws-act { min-width: var(--tap); text-align: center; }
@@ -4681,6 +4721,8 @@ a.auto-li-title:hover { color: var(--accent-text); text-decoration: underline; }
 .user-msg > .conv-msg.user { position: relative; }
 .me-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--sp-1); margin-top: var(--sp-1); font-size: var(--fs-sm); color: var(--muted); }
 .msg-time { padding: var(--sp-2) var(--sp-3); font-size: var(--fs-xs); cursor: default; white-space: nowrap; }
+/* Right under a "Today 04:01" divider (drawn for this message, so the same minute) the message's own time would repeat it. */
+.time-divider + .user-msg .msg-time { display: none; }
 .act-btn.copied { color: var(--ok); }
 @media (hover: hover) and (min-width: 721px) {
   .me-actions .act-btn { opacity: 0; transition: opacity var(--dur-fast); }
@@ -5412,7 +5454,7 @@ button.composer-old:hover { color: var(--text); }
 .md .path-fold.open .path-fold-list { display: inline; }
 .md .path-fold.open .path-fold-btn { margin-right: var(--sp-2h); }
 @media (max-width: 720px) { .md .path-fold-btn { min-height: 36px; padding: 0 var(--sp-4); } }
-/* Phones' Ticket tab (TicketDrawer details): the description first, then one "Status" row that folds the status blocks;
+/* Phones' title sheet (TicketDrawer details in TicketSheet): the description first, then one "Status" row that folds the status blocks;
    field rows stack the label above a full-width control. */
 .status-fold-sum { color: var(--muted); font-size: var(--fs-sm); font-weight: 500; margin-left: auto; }
 .status-fold[aria-expanded="true"] .fold-chev.side { transform: rotate(90deg); }
@@ -5575,13 +5617,8 @@ button.composer-old:hover { color: var(--text); }
 /* The phone ticket's details sheet (TicketSheet.tsx), from the header's title. */
 .ticket-sheet .modal-head h3 { overflow-wrap: anywhere; }
 .ts-body { display: flex; flex-direction: column; padding: 0 var(--sp-5) var(--sp-5); }
-.ts-status { display: flex; align-items: center; gap: var(--sp-3); font-size: var(--fs-md); font-weight: 600; color: var(--muted); margin-bottom: var(--sp-4); }
-.ts-status .ts-reason { font-weight: 400; }
-.ts-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
-.ts-status.tone-ok { color: var(--ok); }
-.ts-status.tone-warn { color: var(--warn); }
-.ts-status.tone-err { color: var(--err); }
-.ts-status.tone-info { color: var(--info); }
+/* The old Ticket tab's content, under Move to: full width of the sheet, its own padding. */
+.ts-details { margin: 0 calc(-1 * var(--sp-5)) var(--sp-3); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 .ts-label { font-size: var(--fs-xs); color: var(--muted); }
 .ts-cols { display: flex; flex-wrap: wrap; gap: var(--sp-2h); margin: var(--sp-2h) 0 var(--sp-4); }
 .ts-col { min-height: 40px; padding: 0 var(--sp-5); border: 1px solid var(--border); border-radius: var(--r-pill); background: var(--surface); color: var(--text); font: inherit; font-size: var(--fs-md); cursor: pointer; }
@@ -5620,45 +5657,45 @@ button.composer-old:hover { color: var(--text); }
   .chat-log .turn-body { grid-column: 1 / -1; }
   .chat-log .steps-line ul { margin-left: var(--sp-3); }
 
-  /* The message box in two rows: the text at the box's full width on top, then a row of buttons (the round + and the
-     memory ring from 80% on the left, Stop and the round Send on the right). Warnings sit in a strip above the text.
-     The same box in ticket chats and the Ask tab (.qc-thread, which keeps its own side margins). */
+  /* The message box in one row (mockup B): the round + on the left, the text field (16px, grows to 40% of the screen),
+     the memory ring from 80% and the round Send/Stop on the right; the row sits on a full-width bar at the bottom.
+     Warnings and attached files take their own rows above it. The same box in ticket chats and the Ask tab (.qc-thread). */
   .chat > .composer {
-    flex-direction: column; align-items: stretch; gap: 0; padding: var(--sp-2); border-radius: var(--r-md);
-    margin: 0 max(var(--sp-3), env(safe-area-inset-right)) calc(var(--sp-3) + env(safe-area-inset-bottom)) max(var(--sp-3), env(safe-area-inset-left));
+    display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: end; gap: 0;
+    grid-template-areas: "top top top top" "files files files files" "err err err err" "plus text ctx go";
+    margin: 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; background: var(--surface); box-shadow: none;
+    padding: var(--sp-3) max(var(--sp-3), env(safe-area-inset-right)) calc(var(--sp-3) + env(safe-area-inset-bottom)) max(var(--sp-3), env(safe-area-inset-left));
   }
-  .chat > .composer > * { min-width: 0; }
+  .chat > .composer:focus-within, .chat > .composer:has(textarea.drop-target) { border-color: var(--border); box-shadow: none; }
+  .qc-phone .qc-thread.chat > .composer { margin: 0; }
+  .chat > .composer > * { grid-column: 1 / -1; min-width: 0; }
   .chat > .composer > textarea {
-    min-height: var(--tap); padding: var(--sp-3) var(--sp-3) var(--sp-2); line-height: 22px; font-size: var(--fs-lg);
+    grid-area: text; min-height: var(--tap); max-height: 40vh; padding: var(--sp-3h) var(--sp-4); line-height: 22px; font-size: var(--fs-lg);
+    border: 1px solid var(--border-strong); border-radius: var(--r-bubble); background: var(--chat-bg);
     scrollbar-width: none; /* the text scrolls inside once it is past its limit; no track beside it */
   }
+  .chat > .composer > textarea:focus, .chat > .composer > textarea.drop-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) !important; outline: none; }
   .chat > .composer > textarea::-webkit-scrollbar { display: none; }
-  .chat > .composer > .composer-foot.one-row { display: flex; align-items: center; gap: var(--sp-2); }
+  .chat > .composer > .composer-foot.one-row { display: contents; }
   .chat > .composer .composer-meta { display: none; }
-  .chat > .composer .image-pick-group { flex: none; }
+  .chat > .composer .image-pick-group { grid-area: plus; margin-right: var(--sp-2); }
   .chat > .composer .image-pick-group .btn.image-pick.add-pick { width: var(--tap); min-width: var(--tap); height: var(--tap); min-height: var(--tap); border: 0; border-radius: 50%; background: none; color: var(--muted); }
-  .chat > .composer .ctx { flex: none; align-self: center; }
-  .chat > .composer .composer-actions { flex: none; margin: 0 0 0 auto; gap: var(--sp-2); }
-  .chat > .composer .composer-actions .btn { min-height: var(--tap); }
-  .chat > .composer .btn.send-round { width: var(--tap); min-width: var(--tap); height: var(--tap); padding: 0; border-radius: 50%; justify-content: center; }
-  .chat > .composer .btn.send-round:not(.primary), .chat > .composer .btn.send-round:disabled { background: var(--surface-2); border-color: transparent; color: var(--muted); }
-  .chat > .composer .stop-btn { border-radius: var(--r-pill); }
-  .chat > .composer .stop-btn.icon-only { width: var(--tap); padding: 0; justify-content: center; border-radius: 50%; }
+  .chat > .composer .ctx { grid-area: ctx; align-self: center; margin-left: var(--sp-2); }
+  .chat > .composer .composer-actions { grid-area: go; margin: 0 0 0 var(--sp-3); }
   .chat > .composer > .key-hint { display: none; }
-  .chat > .composer > :is(.draft-files, .form-error) { padding: var(--sp-2) var(--sp-3) 0; }
+  .chat > .composer > .draft-files { grid-area: files; padding: 0 0 var(--sp-3); }
+  .chat > .composer > .form-error { grid-area: err; padding: 0 0 var(--sp-3); }
   /* "Old chat": a strip at the top of the box, the sentence on its line, then its two buttons side by side. */
   .chat > .composer > .old-chat-ask {
-    order: -1; display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3); margin: 0 0 var(--sp-2); padding: var(--sp-3); font-size: var(--fs-md);
+    grid-area: top; display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3); margin: 0 0 var(--sp-3); padding: var(--sp-3); font-size: var(--fs-md);
   }
   .chat > .composer > .old-chat-ask > span { grid-column: 1 / -1; min-width: 0; }
   .chat > .composer > .old-chat-ask > .btn { min-height: var(--tap); min-width: 0; padding: var(--sp-2) var(--sp-3); justify-content: center; text-align: center; white-space: normal; line-height: 1.2; }
 }
 
 @media (max-width: 720px) {
-  /* Phone chats: a white page in the light theme (--chat-bg), the user's bubble light grey (--me-bubble). The ticket
-     panel is already --surface; the Ask tab and its Chats bar get it here. */
+  /* Phone chats: the Ask tab and its Chats bar on the chat page colour (--chat-bg), like the ticket chat. */
   .qc-phone, .qc-phone .qc-head { background: var(--chat-bg); }
-  .chat-log .conv-msg.user { background: var(--me-bubble); }
 
   /* The time, Copy, Fork and Rewind under the user's own message show after a tap on it (MessageActions.tsx). */
   .user-msg:not(.shown):not(.open) > .me-actions:not(.sending) { display: none; }
@@ -5763,11 +5800,6 @@ ul.family-tab-tree { list-style: none; margin: 0; }
   .ft-show input { width: 20px; height: 20px; }
 }
 @media (max-width: 720px) {
-  /* B05: Stop and Send are 44px and 12px apart while a run goes. */
-  .chat > .composer .composer-actions { gap: var(--sp-4); }
-  .chat > .composer .composer-actions .btn { min-height: var(--tap); }
-  .chat > .composer .btn.send-round, .chat > .composer .stop-btn.icon-only { width: var(--tap); min-width: var(--tap); height: var(--tap); }
-  .chat > .composer .image-pick-group .btn.image-pick.add-pick { width: var(--tap); min-width: var(--tap); height: var(--tap); min-height: var(--tap); }
   /* B06: every chat field is 16px on a phone (iPhone zooms in below that). */
   .qopts .qother, .qother, .file-filter input, .queued-edit { font-size: var(--fs-lg); }
   /* B09: the Tasks rows, fold chevron and checkboxes at 44px. */
@@ -5901,7 +5933,7 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 .info-tip { position: relative; }
 .info-tip::after { content: ""; position: absolute; left: 50%; top: 50%; width: 24px; height: 24px; transform: translate(-50%, -50%); }
 .topbar .usage-pill { line-height: 20px; }
-.head-row2 .your-turn.inline { min-height: 24px; }
+.head-status .your-turn.inline { min-height: 24px; }
 .ft-show { min-height: 24px; }
 /* D4: the panel resize handles show the shared focus ring (inside the handle) as well as their accent bar. */
 :is(.drawer-resize, .sidebar-resize, .side-panels-resize):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -5909,8 +5941,8 @@ ul.family-tab-tree { list-style: none; margin: 0; }
   /* D1, D2: every phone control at least 44px (MASTER §10); small chat notes and step links get a 44px hit area. */
   :is(.link-btn, .mini-link, .ws-act, .wake-note > summary)::after { height: var(--tap); }
   .steps-line > summary, .tool-row > summary, .md .path-fold-btn, .turn-bar .btn.turn-bar-btn { min-height: var(--tap); }
-  /* D5: the five ticket tabs fit a 390px phone, counts over 99 included ("99+"); each stays at least 44px wide. */
-  .head-row2 .tabs button { min-width: var(--tap); padding: 0 var(--sp-2h); }
+  /* D5: each ticket tab stays at least 44px wide; when they don't fit a 390px phone the strip scrolls sideways. */
+  .head-row2 .tabs button { min-width: var(--tap); }
   /* D6: New ticket's Start is full width at the bottom, its "Add a title" hint above it, Save for later under it. */
   .form-actions.new-ticket-actions { flex-wrap: wrap; }
   .new-ticket-actions .btn { flex: 1 1 100%; min-height: var(--tap); }
@@ -5921,3 +5953,180 @@ ul.family-tab-tree { list-style: none; margin: 0; }
   /* D2: the step links and Show on board keep the 44px they had before the 24px desktop floor above them. */
   .ws-act, .ft-show { min-height: var(--tap); }
 }
+
+/* ============ Chat bubbles: the familiar chat app look (ConvTurn.tsx, Chat.tsx, QuickChat.tsx) ============
+   Claude's replies sit in bubbles on the chat page (--chat-bg), the user's own messages in a filled orange bubble on the
+   right. Every Claude row draws its face, and only a group's last row shows it, at the bottom like a group chat (a row
+   continued by the next one hides it). While Claude works its newest row is a typing bubble: the face's ring turns,
+   three soft dots and the live line (ConvTurn LiveLine); when the run ends it becomes the "✓ Did 23 steps" pill there.
+   Last in the file so these win over the older chat rules above. */
+.chat { background: var(--chat-bg); }
+.chat-log .turn { --turn-av: 28px; grid-template-columns: var(--turn-av) minmax(0, 1fr); grid-template-rows: auto auto; column-gap: var(--sp-3); }
+.chat-log .turn > .turn-av { grid-column: 1; grid-row: 1 / 3; align-self: end; width: var(--turn-av); height: var(--turn-av); margin-bottom: var(--av-lift, 0); }
+/* The quick replies row (.no-av) can sit inside a group, between the reply and its "Did N steps" pill: the row before it
+   still hands its face down to the group's last row. */
+.chat-log .turn:is(:has(+ .turn:not(.start):not(.no-av)), :has(+ .turn.no-av + .turn:not(.start):not(.no-av))) > .turn-av { display: none; }
+/* Under the bubble, Copy · Say it simpler: the face stays level with the bubble, not the buttons. */
+.chat-log .turn:has(> .turn-body > .reply-actions:last-child) { --av-lift: calc(var(--sp-6) + var(--sp-2h)); }
+.chat-log .turn > .turn-name { grid-column: 2; grid-row: 1; min-height: 0; padding: 0 0 var(--sp-2) var(--sp-4); font-size: var(--fs-xs); }
+.chat-log .turn-name b, .chat-log .turn-name .turn-link { font-size: var(--fs-sm); font-weight: 600; }
+.chat-log .turn > .turn-body { grid-column: 2; grid-row: 2; }
+/* Bubbles of one group sit close together. */
+.chat-log > .turn:not(.start) { margin-top: calc(-1 * var(--sp-3)); }
+.turn-av.claude.ringing { border-radius: 50%; }
+
+/* Claude's reply: a bubble as wide as its text needs; the group's last one has the small corner by the face. */
+.chat-log .turn .reply-text {
+  width: fit-content; max-width: 100%; padding: var(--sp-3) var(--sp-4); border: 1px solid var(--border);
+  border-radius: var(--r-bubble); background: var(--them-bubble);
+}
+.chat-log .turn:not(:has(+ .turn:not(.start):not(.no-av))):not(:has(+ .turn.no-av + .turn:not(.start):not(.no-av))) > .turn-body > .reply-text { border-bottom-left-radius: var(--r-sm); }
+.chat-log .turn .reply-text .md > :first-child { margin-top: 0; }
+.chat-log .turn .reply-text .md > :last-child { margin-bottom: 0; }
+.chat-log .peer-bubble { border-radius: var(--r-bubble); border-bottom-left-radius: var(--r-sm); background: var(--them-bubble); }
+/* Cards under a reply stand on the chat page like the bubbles. */
+.chat-log .turn-body > :is(.proposal, .huddle-card, .chat-file, .teammate-card, .newtix, .branch-card),
+.chat-log .turn-body > .chat-files > .chat-file, .chat-log .turn-body .qform .q { background: var(--them-bubble); }
+.chat-log .turn-body > .proposal.ticket-proposal { background: none; }
+
+/* The user's own message: filled brand orange on the right; links, code and chips inside take its text colour. */
+.chat-log .conv-msg.user {
+  background: var(--me-bubble); color: var(--on-me-bubble); border: 0;
+  border-radius: var(--r-bubble) var(--r-bubble) var(--r-sm) var(--r-bubble); padding: var(--sp-3) var(--sp-4);
+}
+.chat-log .conv-msg.user :is(a, .md a, code, .cmd-chip, .cmd-note, .cmd-args) { color: inherit; }
+.chat-log .conv-msg.user :is(code, .cmd-chip) { background: color-mix(in srgb, var(--on-me-bubble) 16%, transparent); border-color: transparent; }
+/* A code block the user pasted keeps the chat's own code card (page colour, normal text) inside the orange bubble, so
+   it reads the same as in Claude's replies (white on a light card, or dark on dark, would vanish). */
+.chat-log .conv-msg.user :is(.code-block, pre) { background: var(--bg); color: var(--text); }
+.chat-log .conv-msg.user :is(pre, .code-block) code { background: none; color: inherit; }
+.chat-log .conv-msg.user ::selection { background: var(--on-me-bubble); color: var(--me-bubble); }
+.chat-log .conv-msg.user:focus-visible, .chat-log .conv-msg.user :focus-visible { outline-color: var(--on-me-bubble); }
+/* Editing a message Claude hasn't read: the box turns back into a plain field. */
+.chat-log .conv-msg.user.editing { background: var(--them-bubble); color: var(--text); }
+.chat-log .conv-msg.user .queued-actions .btn:not(.primary) { background: var(--surface); color: var(--text); border-color: transparent; }
+.chat-log .conv-msg.user:not(.editing) .queued-actions .btn.primary { background: var(--on-me-bubble); color: var(--me-bubble); border-color: transparent; }
+/* "Queued", "Seen by Claude", "Not sent": one quiet line under the bubble. */
+.me-meta { display: inline-flex; align-items: center; justify-content: flex-end; gap: var(--sp-1); }
+.me-meta .icon { flex: none; }
+.me-receipt { margin-top: var(--sp-1); }
+
+/* Board events (moves, run starts, a board restart): small centred pills. */
+.chat-log > .chat-note { max-width: 90%; text-align: center; }
+
+/* A finished run of steps: one pill, "✓ Did 23 steps", that opens the step list. */
+.chat-log .steps-line:not(.live) > summary {
+  position: relative; min-height: 32px; padding: 0 var(--sp-3h) 0 var(--sp-3); border-radius: var(--r-pill); background: var(--surface-2);
+}
+
+/* The typing bubble: Claude's newest row while it works (a steps line or the working row). */
+.chat-log .steps-line.live > summary, .live-line.typing {
+  display: inline-flex; align-items: center; gap: var(--sp-2h); max-width: 100%; min-height: var(--tap); padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--border); border-radius: var(--r-bubble); border-bottom-left-radius: var(--r-sm); background: var(--them-bubble);
+  font-size: var(--fs-md); color: var(--muted);
+}
+.live-line.typing { align-self: flex-start; }
+/* On a narrow screen the step and time drop to a second line whole, not one word at a time. */
+.chat-log .steps-line.live > summary, .live-line.typing { flex-wrap: wrap; row-gap: 0; }
+.live-line.typing .live-action, .chat-log .steps-line.live .steps-text { color: var(--text); }
+.live-line.typing.stalled { border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+.live-line.typing.stalled .live-action { color: var(--warn); }
+.typing-dots { flex: none; display: inline-flex; align-items: center; gap: var(--sp-1); margin-right: var(--sp-1); }
+.typing-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: typing-bob 1.2s ease-in-out infinite; }
+.typing-dots i:nth-child(2) { animation-delay: 0.15s; }
+.typing-dots i:nth-child(3) { animation-delay: 0.3s; }
+@keyframes typing-bob { 0%, 60%, 100% { opacity: 0.35; transform: none; } 30% { opacity: 1; transform: translateY(-3px); } }
+/* LiveLine with fox: Claude's face and its turning ring in front of the line (a docked row). */
+.live-fox { position: relative; flex: none; display: inline-grid; width: 24px; height: 24px; }
+.live-fox .av { width: 100%; height: 100%; }
+@media (prefers-reduced-motion: reduce) { .typing-dots i { animation: none; opacity: 0.7; } }
+
+@media (max-width: 720px) {
+  /* Phone: a small face gutter; the bubbles use the rest of the column, text stays 16px. */
+  .chat-log .turn { --turn-av: 24px; column-gap: var(--sp-3); }
+  .chat-log .turn > .turn-name { min-height: 0; }
+  .chat-log .turn:has(> .turn-body > .reply-actions:last-child) { --av-lift: calc(var(--sp-7) + var(--sp-1)); }
+  .chat-log .turn .reply-text { padding: var(--sp-3) var(--sp-4); }
+  .chat-log .steps-line.live > summary, .live-line.typing { font-size: var(--fs-lg); }
+  /* The pill stays 32px to look at; its tap area reaches 44px. */
+  .chat-log .steps-line:not(.live) > summary { min-height: 32px; padding: 0 var(--sp-3h) 0 var(--sp-3); }
+  .chat-log .steps-line:not(.live) > summary::before { content: ""; position: absolute; inset: calc(-1 * var(--sp-2h)) 0; }
+  .chat-log .steps-line ul { margin-left: var(--sp-3); }
+}
+
+/* ============ message box: round Send/Stop, docked fox row, "Claude needs you" (Chat.tsx, ComposerStrip.tsx) ============ */
+/* The one round button: Send (accent once there is text, grey while empty) or, while Claude works and the box is empty,
+   a soft Stop (red square on a red tint, not a filled alarm). */
+.go-btn {
+  position: relative; flex: none; display: inline-grid; place-items: center; width: var(--tap); height: var(--tap); padding: 0;
+  border: 0; border-radius: 50%; background: var(--surface-2); color: var(--muted); cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.go-btn.send.ready { background: var(--accent-strong); color: var(--on-accent); }
+.go-btn.send.ready:hover:not(:disabled) { filter: brightness(1.06); }
+.go-btn.stop { background: var(--err-soft); color: var(--err); }
+.go-btn.stop:hover:not(:disabled) { background: color-mix(in srgb, var(--err) 16%, var(--err-soft)); }
+.go-btn:disabled { cursor: not-allowed; }
+.go-btn.stop:disabled { opacity: 0.7; }
+.go-btn:active:not(:disabled) { transform: scale(0.94); }
+.go-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.go-btn .spinner { width: 14px; height: 14px; }
+/* Desktop: the box's corners follow the bubbles (the phone's full-width bar keeps its square edge). */
+@media (min-width: 721px) { .chat > .composer { border-radius: var(--r-bubble); } }
+
+/* The strip just above the message box: as wide as the box. */
+.dock-live, .needs-bar { flex: none; margin: 0 max(var(--sp-6), calc((100% - var(--read-max)) / 2)) var(--sp-2h); animation: strip-in var(--dur-base) var(--ease-out); }
+.qc-thread .dock-live, .qc-thread .needs-bar { margin: 0 max(var(--sp-5), calc((100% - var(--thread-max)) / 2)) var(--sp-2h); }
+@keyframes strip-in { from { opacity: 0; transform: translateY(var(--sp-2h)); } }
+
+/* Docked fox row: Claude's face with its ring and the live line, while the typing bubble is scrolled away; a tap goes
+   back down. Slim (44px), a them-bubble pill. */
+.dock-live {
+  display: flex; align-items: center; gap: var(--sp-3); min-height: var(--tap); padding: 0 var(--sp-4) 0 var(--sp-3);
+  border: 1px solid var(--border); border-radius: var(--r-pill); background: var(--them-bubble); box-shadow: var(--shadow-sm);
+  color: var(--muted); font: inherit; font-size: var(--fs-md); text-align: left; cursor: pointer;
+}
+.dock-live:hover { border-color: var(--border-strong); }
+.dock-live:active { background: var(--surface-2); }
+.dock-live:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.dock-live-line { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: var(--sp-2h); white-space: nowrap; overflow: hidden; }
+.dock-live .live-action { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text); font-weight: 600; }
+.dock-live .live-meta { flex: none; font-variant-numeric: tabular-nums; }
+.dock-live.stalled .live-action { color: var(--warn); }
+.dock-live-down { flex: none; color: var(--muted); }
+
+/* "Claude needs you": amber, the face with a small "!", the words, Answer, then the quick replies. */
+.needs-bar {
+  display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-4);
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); border-radius: var(--r-md); background: var(--warn-soft); color: var(--warn);
+}
+.needs-head { display: flex; align-items: center; gap: var(--sp-3h); min-width: 0; }
+.needs-fox { position: relative; flex: none; display: inline-grid; width: 28px; height: 28px; }
+.needs-fox .av { width: 100%; height: 100%; }
+.needs-fox i {
+  position: absolute; right: -4px; bottom: -4px; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%;
+  background: var(--warn); color: var(--surface); box-shadow: 0 0 0 2px var(--warn-soft); font-style: normal; font-size: var(--fs-2xs); font-weight: 700; line-height: 1;
+}
+.needs-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.needs-text b { font-size: var(--fs-md); font-weight: 600; }
+.needs-detail { font-size: var(--fs-sm); }
+.btn.needs-answer { flex: none; min-height: calc(var(--sp-7) + var(--sp-2)); padding: 0 var(--sp-5); border: 0; border-radius: var(--r-pill); background: var(--warn); color: var(--surface); font-weight: 600; }
+.btn.needs-answer:hover:not(:disabled) { filter: brightness(1.08); background: var(--warn); }
+.needs-bar .quick-row { margin: 0; padding-left: calc(var(--sp-7) + var(--sp-2h)); }
+@media (prefers-reduced-motion: reduce) {
+  .go-btn { transition: none; }
+  .go-btn:active:not(:disabled) { transform: none; }
+  .dock-live, .needs-bar { animation: none; }
+}
+@media (max-width: 720px) {
+  .dock-live, .needs-bar, .qc-thread .dock-live, .qc-thread .needs-bar { margin: 0 max(var(--sp-3), env(safe-area-inset-right)) var(--sp-3) max(var(--sp-3), env(safe-area-inset-left)); }
+  .dock-live { font-size: var(--fs-lg); }
+  .btn.needs-answer { min-height: var(--tap); }
+  .needs-bar .quick-row { padding-left: 0; }
+  /* While the user types (keyboard up), the bar folds to its one head line so the chat keeps room above the keyboard. */
+  .chat:has(> .composer textarea:focus) > .needs-bar > .quick-row { display: none; }
+  .chat:has(> .composer textarea:focus) > .needs-bar .needs-detail { display: none; }
+}
+/* Quick replies inside the amber bar: on the page's surface, so they read as buttons on the tint. */
+.needs-bar .quick-reply { background: var(--surface); }
+.needs-bar .quick-reply.likely { background: var(--accent-soft); }

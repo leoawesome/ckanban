@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, type AgentInfo, type AgentStep, type SessionEntry } from "../../lib/api";
 import { duration, fullTime } from "../../lib/time";
-import { ToolRow } from "./ToolRows";
+import { CutLabel, ToolRow } from "./ToolRows";
 import { Markdown } from "./Transcript";
 
 /** Rows the user opened; module-level so they stay open across live refreshes and ticket switches. */
@@ -56,10 +56,13 @@ function AgentRow({ slug, ticketId, agent: a }: { slug: string; ticketId: string
           <span className="agent-chev" aria-hidden>▶</span>
           <StatusIcon status={a.status} />
           <span className="agent-name">{a.description}</span>
-          {a.type && <span className="agent-type">{a.type}</span>}
-          <span className={`agent-pill ${a.status}`}>{STATUS_LABEL[a.status]}</span>
-          <span className="agent-meta" title={`Started ${fullTime(a.startedAt)}${a.background ? " · in the background" : ""}`}>
-            {time}{a.stepCount > 0 && ` · ${a.stepCount} step${a.stepCount === 1 ? "" : "s"}`}
+          {/* One group so the phone can put status, time and steps on a second line under the name. */}
+          <span className="agent-info">
+            {a.type && <span className="agent-type">{a.type}</span>}
+            <span className={`agent-pill ${a.status}`}>{STATUS_LABEL[a.status]}</span>
+            <span className="agent-meta" title={`Started ${fullTime(a.startedAt)}${a.background ? " · in the background" : ""}`}>
+              {time}{a.stepCount > 0 && ` · ${a.stepCount} step${a.stepCount === 1 ? "" : "s"}`}
+            </span>
           </span>
         </summary>
         {open && (
@@ -94,7 +97,7 @@ function AgentRow({ slug, ticketId, agent: a }: { slug: string; ticketId: string
         )}
       </details>
       {/* The closed <details> hides everything but its summary, so the live step sits outside it. */}
-      {running && a.current && !open && <div className="agent-now" title={a.current}>{a.current}</div>}
+      {running && a.current && !open && <div className="agent-now" title={a.current}><CutLabel text={a.current} whole={false} /></div>}
     </div>
   );
 }

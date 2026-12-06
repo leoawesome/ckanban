@@ -47,7 +47,10 @@ import { shortNote, waitingItems, type WaitingItem } from "../ticket/taskCards";
 import { useSimpler } from "../ticket/Simpler";
 import { replyText, simplifiable } from "../ticket/simplifyText";
 import { ErrorTurn, LetterAvatar, ReplyActions, ReplyAnnouncer, SendOrStop, StepsLine, TimeDivider, Turn, WorkingRow, useWorkingRing } from "./ConvTurn";
-import { fromAutomation, fromTicket, layoutTurns, mergeTurnSteps, placeByTime, telegramMarks, type TurnLayout } from "./chatTurns";
+import { fromAutomation, fromTicket, layoutTurns, mergeTurnSteps, placeByTime, plainActivity, stepsSummary, telegramMarks, type TurnLayout } from "./chatTurns";
+import { DockedLive, NeedsYouBar } from "./ComposerStrip";
+import { dockShown, needsYou } from "./stripRules";
+import { attentionGoal } from "../board/attentionGoal";
 import { gapOf, jumpAfterScroll, stickAfterScroll } from "./chatFollow";
 import { useChatFollow } from "../../hooks/useChatFollow";
 import { StallActions, stallWait } from "../../components/StallActions";
@@ -494,6 +497,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     io.observe(form);
     return () => io.disconnect();
   }, [openAt, openCount, page === null, entries.length]);
+  // Whether Claude's typing bubble shows in the log (the docked fox row stands in for it when it doesn't).
+  const [liveInView, setLiveInView] = useState(true);
   const barForForm = !!turnBar?.forForm && !!openCount;
   // An option's mockup for the form's inline preview: in outputs/mockups/, or the outputs root as Claude sometimes saves it.
   const loadMockup = useCallback((m: string) => api.outputText(slug, ticket.id, mockupPath(m))
@@ -525,7 +530,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     if (e.kind === "board" || e.commandOutput || e.peer?.automation) return [...base, e];
     if (e.huddleId) return [...base, e, !!onOpenHuddle];
     if (e.peer?.ticketId) return [...base, e, ticketById.get(e.peer.ticketId)?.title];
-    if (e.role === "user") return [...base, e, actionsOff, ticket.title, counts.textAfter[b.index], commands, tgMarks.in.has(e.uuid)];
+    if (e.role === "user") return [...base, e, actionsOff, ticket.title, counts.textAfter[b.index], commands, tgMarks.in.has(e.uuid), b === seenBlock, claude];
     const files = cards.get(e.uuid);
     return [...base, e, simpler.sig(e.uuid), tgMarks.out.has(e.uuid), files ? files.map((f) => `${f.name}:${f.size}`).join("|") : "",
       !!ticket.canCopyFile, !!onOpenOutput];
@@ -599,6 +604,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
             const canGo = !!e.rewind && !old;
             return (
               <UserMessage key={e.uuid} at={e.at} text={e.text} className={old ? "inherited" : undefined} off={actionsOff} onError={latestError}
+                seen={b === seenBlock ? claude : undefined}
                 fork={canGo ? { title: ticket.title, run: () => latest.current.forkFrom(e.uuid) } : undefined}
                 rewind={canGo ? {
                   later: counts.textAfter[b.index],
@@ -811,13 +817,17 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const showOpenForm = (block: ScrollLogicalPosition) => {
     const form = openFormEl();
     if (!form) return;
-    // The ring first: its scroll margin keeps the ring in view when the form lands at the top.
-    form.classList.remove("attn-flash");
-    void form.offsetWidth;
-    form.classList.add("attn-flash");
-    form.scrollIntoView({ block, behavior: reducedMotion() ? "auto" : "smooth" });
-    setTimeout(() => form.classList.remove("attn-flash"), 2200);
+    flash(form, block);
     form.querySelector<HTMLElement>("input, textarea, button")?.focus({ preventScroll: true });
+  };
+  /** Scroll to a part of the chat and ring it for a moment. */
+  const flash = (el: HTMLElement, block: ScrollLogicalPosition) => {
+    // The ring first: its scroll margin keeps the ring in view when the form lands at the top.
+    el.classList.remove("attn-flash");
+    void el.offsetWidth;
+    el.classList.add("attn-flash");
+    el.scrollIntoView({ block, behavior: reducedMotion() ? "auto" : "smooth" });
+    setTimeout(() => el.classList.remove("attn-flash"), 2200);
   };
   // Turns: avatar and name line on the first row of each; time dividers after long pauses.
   const layout = layoutTurns(blocks.map((b) => {
@@ -849,6 +859,11 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   useWorkingRing(scroller, running || !!live);
   // The user's own messages the board still holds, as bubbles at the end of the chat.
   const userQueued = queued.filter((q) => fromUser(q) && !heldByReply(q, pending) && !inSession(q, entries));
+  // "Seen by Claude" under the user's newest message once Claude has taken it (it works or answered after it), while
+  // nothing of the user's is still on its way.
+  const lastUser = blocks.findLastIndex((b) => b.kind === "entry" && speaker(b) === "user" && !b.e.wake);
+  const seenBlock = lastUser >= 0 && !pending.length && !userQueued.length
+    && (running || !!live || blocks.slice(lastUser + 1).some((b) => speaker(b) === "claude")) ? blocks[lastUser] : undefined;
   // Quick reply buttons: only under the newest reply, once Claude's turn has ended and nothing newer was sent.
   const quickBlock = newestReply >= 0 ? blocks[newestReply] : undefined;
   const quickEntry = quickBlock?.kind === "entry" ? quickBlock.e : undefined;
@@ -858,6 +873,55 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     busy: running || stopping || !!live || waitingHandoff.length > 0 || pending.length > 0 || userQueued.length > 0 || !!ticket.interrupted?.partial,
     old: before(quickEntry, bp?.at),
   }) : [];
+  // The strip above the message box. "Claude needs you" (amber bar): a questions form waits, or the board says Claude
+  // asked something or its run waits on the user, while nothing is on its way (stripRules.ts). It takes the quick
+  // replies, the "Answer N questions" chip and the phone's "Your turn" line, which would say the same thing.
+  const need = needsYou({
+    busy: running || stopping || !!live || waitingHandoff.length > 0 || pending.length > 0 || userQueued.length > 0,
+    openQuestions: openCount, att: ticket.attention,
+  });
+  // The bar's button names what the user will do ("Add keys", "Connect a service", "See what Claude needs"): the
+  // attention's own button words; "Answer" for a questions form.
+  const needGoal = need?.to === "chat" ? attentionGoal(ticket.attention, ticket) : null;
+  // Only a plain question or a block waits on words typed in the message box; keys, a service or the spending cap
+  // are answered in their own box in the chat, where an opening phone keyboard would only cover it.
+  const needTyped = need?.to === "chat" && !ticket.capHit
+    && (ticket.attention?.label === "Answer Claude" || (ticket.attention?.kind === "blocked" && ticket.attention.label === "Blocked"));
+  const answerNeed = () => {
+    if (need?.to === "form" && openFormEl()) return showOpenForm("start");
+    // Claude's ask in the chat (the attention's own targets, newest match), then the message box for a typed answer.
+    const el = needGoal?.targets.filter((t) => t !== ".composer")
+      .map((t) => [...(scroller.current?.querySelectorAll<HTMLElement>(t) ?? [])].at(-1)).find(Boolean);
+    if (el) flash(el, "center");
+    else toBottom();
+    if (needTyped) composer.current?.focus({ preventScroll: true });
+  };
+  // The docked fox row: Claude works and its typing bubble ([data-live-line]) is scrolled out of view. The same words
+  // as the bubble: the newest steps' summary, or the working row's activity.
+  const lastBlock = blocks.at(-1);
+  const liveSteps = stepsLive && lastBlock?.kind === "tools" ? stepsSummary(lastBlock.items, stepsLive, activity) : null;
+  const dockLine = liveSteps
+    ? { action: liveSteps.text ?? `${claude} is thinking…`, meta: liveSteps.step, since: stepsLive === "step" ? lastBlock?.kind === "tools" ? lastBlock.items.at(-1)?.at : undefined : undefined, stalled: false }
+    : workingRow ? { action: stalled ? `No output for ${stalled} min` : plainActivity(activity) ?? `${claude} is thinking…`, meta: undefined, since: ticket.runStartedAt, stalled: !!stalled }
+    : null;
+  const docked = dockShown({ working: running, hasLiveLine: !!dockLine, liveInView });
+  // Watch the bubble again whenever it may be a new element (a new step group, a sent message, the run starting).
+  useEffect(() => {
+    const root = scroller.current;
+    const line = dockLine ? root?.querySelector("[data-live-line]") : null;
+    if (!root || !line || typeof IntersectionObserver === "undefined") return setLiveInView(true);
+    const io = new IntersectionObserver(([e]) => setLiveInView(e.isIntersecting), { root });
+    io.observe(line);
+    return () => io.disconnect();
+  }, [!!dockLine, stepsLive, workingRow, blocks.length, pending.length, queued.length, page === null]);
+  // A tap on the docked row: back to the live bubble. When the typing bubble's step list is open, the bubble heads that
+  // list, so the bottom of the chat is the end of the list, not the bubble: fold the list first, then the bubble is
+  // the last thing in the chat again and the row goes away.
+  const toLive = () => {
+    const list = scroller.current?.querySelector("[data-live-line]")?.closest("details");
+    if (list?.open) list.open = false;
+    toBottom();
+  };
   const userBubble = (q: QueuedMessage) => {
     tail = "user";
     return (
@@ -898,9 +962,13 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           </>
         )}
       </div>
-      <div className="me-meta">{q.state === "unsent" ? `not sent · ${claude} was stopped before reading it`
-        : running ? (q.slash ? `queued · runs after ${claude}'s current turn` : `sent · ${claude} reads it at its next step`)
-        : ticket.slotWait ? "queued · starts when the other ticket is done with the folder" : "The board restarts soon; your message is sent right after (at most 2 minutes)."}</div>
+      <div className="me-meta">{q.state === "unsent" ? `Not sent · ${claude} was stopped before reading it` : (
+        <>
+          <ClockIcon size={12} aria-hidden />
+          {running ? (q.slash ? `Queued · runs after ${claude}'s current turn` : `Queued · ${claude} reads it at its next step`)
+            : ticket.slotWait ? "Queued · starts when the other ticket is done with the folder" : "Queued · the board restarts soon; your message is sent right after (at most 2 minutes)"}
+        </>
+      )}</div>
       </div>
     );
   };
@@ -990,8 +1058,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
               {layout[i].divider && <TimeDivider label={layout[i].divider!} />}
               {/* Drawn again only when its deps change (see blockDeps). */}
               <MemoBlock deps={blockDeps(b, old, layout[i], newest)} render={() => renderBlock(b, old, layout[i], newest)} />
-              {i === newestReply && quickShown.length > 0 && (
-                <Turn start={false}>
+              {i === newestReply && quickShown.length > 0 && !need && (
+                <Turn start={false} avatar={null} className="no-av">
                   <QuickReplies key={quickEntry!.uuid} replies={quickShown} onTap={(t) => send(t, { draft: false })} onEdit={editQuick} />
                 </Turn>
               )}
@@ -1008,17 +1076,23 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         {pending.filter((p) => !p.steer).map((p, i) => {
           tail = "user";
           return (
-            <UserMessage key={i} text={p.text} sending off={null} onError={onError}>
+            <UserMessage key={i} text={p.text} sending={!p.seen} seen={p.seen ? claude : undefined} off={null} onError={onError}>
               <UserText text={p.text} commands={commands} />
             </UserMessage>
           );
         })}
-        {ticket.interrupted?.partial && (
-          <Turn start={tailStart()} className="interrupted">
-            <span className="turn-pill">Cut off by a board restart · {running ? "continuing below" : "resumes when the board is back"}</span>
-            <div className="reply-text"><Markdown text={ticket.interrupted.partial} drafts /></div>
-          </Turn>
-        )}
+        {/* A board event pill, then the cut-off reply as a new turn under it. */}
+        {ticket.interrupted?.partial && (() => {
+          tail = "claude";
+          return (
+            <>
+              <div className="chat-note">Cut off by a board restart · {running ? "continuing below" : "resumes when the board is back"}</div>
+              <Turn start className="interrupted">
+                <div className="reply-text"><Markdown text={ticket.interrupted.partial} drafts /></div>
+              </Turn>
+            </>
+          );
+        })()}
         {waitingHandoff.map((h) => (
           <Turn key={h.at} start={tailStart()} className="live">
             {liveView(h.text).text && <div className="reply-text"><Markdown text={liveView(h.text).text} drafts /></div>}
@@ -1043,7 +1117,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           return (
           <div key={i} className="me-wrap">
             <div className="conv-msg user pending"><UserText text={p.text} commands={commands} /></div>
-            <div className="me-meta">sending…</div>
+            <div className="me-meta">Sending…</div>
           </div>
           );
         })}
@@ -1109,12 +1183,12 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           </div>
         )}
         {/* Sticky inside the log, so it floats just above the composer. */}
-        {chip && (
+        {chip && !need && (
           <button className="form-chip" onClick={() => showOpenForm("start")} aria-label={`${chip}: scroll up to the questions form`}>
             <ArrowUpIcon size={14} /><span>{chip}</span>
           </button>
         )}
-        {jump && (
+        {jump && !docked && (
           <button className={`jump-latest${jump.fresh ? " fresh" : ""}`} onClick={toBottom}
             aria-label={jump.fresh ? "New messages: jump to the latest" : "Jump to the latest message"} title={jump.fresh ? "New messages" : "Jump to latest"}>
             <ArrowDownIcon size={14} />{jump.fresh && <span>New</span>}
@@ -1152,7 +1226,15 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       )}
       {undone && !undo && <UndoneNote line={undone} onClose={() => setUndone(null)} />}
       {waiting.length > 0 && <WaitingButton items={waiting} onPick={pickWaiting} />}
-      {turnBar?.render(barForForm ? () => showOpenForm("start") : null)}
+      {!need && turnBar?.render(barForForm ? () => showOpenForm("start") : null)}
+      {need && (
+        <NeedsYouBar detail={need.detail} onAnswer={answerNeed} answerLabel={needGoal?.button ?? "Answer"}>
+          {quickShown.length > 0 && (
+            <QuickReplies key={quickEntry!.uuid} replies={quickShown} onTap={(t) => send(t, { draft: false })} onEdit={editQuick} />
+          )}
+        </NeedsYouBar>
+      )}
+      {docked && dockLine && <DockedLive {...dockLine} onTap={toLive} />}
       <div className="composer">
         <textarea ref={composer} rows={phone ? 1 : 2} value={draft} disabled={stopping} className={images.dragOver ? "drop-target" : undefined} {...images.handlers}
           aria-label={running ? `Steer ${claude}` : `Message ${claude}`} aria-describedby={images.error ? "chat-attach-error" : undefined}
@@ -1191,8 +1273,9 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
             <button className="btn small" onClick={sendFresh}>Send in a fresh chat</button>
           </div>
         )}
-        {/* One row: + (photo, file; on a phone also snippet, skill and the old-chat line), the Context ring, then Send.
-            On a phone this row sits under the text, which gets the box's full width. */}
+        {/* Desktop: a row under the text with + (photo, file), the Context ring, the key hints and the round Send/Stop.
+            Phone (mockup B): one row, + on the left of the text field, the round Send/Stop on its right (styles.css
+            lays the row's parts around the text; on a phone + also holds snippet, skill and the old-chat line). */}
         <div className="composer-foot one-row">
           <ImagePickButton images={images} target={composer} disabled={stopping} merged extra={phone ? plusExtras : undefined} />
           <ContextChip slug={slug} kind="ticket" id={ticket.id} openRequest={Math.max(contextRequest, contextLocal)} quietBelow={phone ? 80 : undefined} />
@@ -1209,14 +1292,9 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
             )}
           </span>
           <span className="composer-actions">
-            <SendOrStop running={running} hasDraft={!!draft.trim()} stopping={stopping} onStop={stop}
-              send={phone
-                // Phones: a round arrow, greyed out while the box is empty.
-                ? <button className={`btn small send-round${draft.trim() ? " primary" : ""}`} disabled={!draft.trim() || stopping || images.uploading} onClick={submit}
-                    aria-label={images.uploading ? "Uploading…" : "Send"} title={images.uploading ? "Uploading…" : "Send"}>
-                    {images.uploading ? <span className="spinner" aria-hidden /> : <ArrowUpIcon size={20} />}
-                  </button>
-                : <button className={`btn small${draft.trim() ? " primary" : ""}`} disabled={!draft.trim() || stopping || images.uploading} onClick={submit}>{images.uploading ? "Uploading…" : "Send"}<KeyHint keys="↵" /></button>} />
+            {/* One round button: Stop while Claude works and the box is empty, Send once there is text. */}
+            <SendOrStop running={running} hasDraft={!!draft.trim()} stopping={stopping} onStop={stop} onSend={submit}
+              sendOff={stopping} uploading={images.uploading} keyHint={phone ? null : <KeyHint keys="↵" />} />
           </span>
         </div>
       </div>

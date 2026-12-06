@@ -9,7 +9,7 @@ export const SPACING: Record<string, number> = {
   "--sp-1": 2, "--sp-2": 4, "--sp-2h": 6, "--sp-3": 8, "--sp-3h": 10, "--sp-4": 12, "--sp-5": 16, "--sp-6": 24, "--sp-7": 32,
 };
 const FS = /^var\(--fs-(2xs|xs|sm|md|lg|xl)\)$/;
-const RADIUS = /^(0|inherit|50%|var\(--r-(sm|md|pill)\))$/;
+const RADIUS = /^(0|inherit|50%|var\(--r-(sm|md|pill|bubble)\))$/;
 
 export type Problem = { line: number; text: string };
 

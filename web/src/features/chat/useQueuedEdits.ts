@@ -48,7 +48,7 @@ export function useQueuedEdits({ composer, onError, pendingRef, queued, running,
     const read = prevQueued.current.filter((q) => q.state === "queued" && fromUser(q) && !discarded.current.has(q.id) && !queued.some((n) => n.id === q.id)).map((q) => q.text);
     prevQueued.current = queued;
     // The reply's own message already has its plain bubble.
-    if (read.length) setPending((ps) => [...ps, ...read.filter((text) => !ps.some((p) => !p.steer && p.text === text)).map((text) => ({ text, steer: false }))]);
+    if (read.length) setPending((ps) => [...ps, ...read.filter((text) => !ps.some((p) => !p.steer && p.text === text)).map((text) => ({ text, steer: false, seen: true }))]);
     const unsent = unsentNow(pendingRef.current, queued);
     if (unsent.length) setPending((ps) => ps.filter((p) => !unsent.includes(p)));
   }, [ticket.queued]);

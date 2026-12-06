@@ -13,13 +13,12 @@ import { closeOutput, type FormPreview, openOutput as openOutputState } from "./
 
 /** The ticket panel's tabs: which show, the open one, its link, and what they count (moved from TicketDrawer.tsx). */
 export function useDrawerTabs({
-  children, familySize, huddleState, linked0, phone, setTab, slug, tabPick, ticket, tickets,
+  children, familySize, huddleState, linked0, setTab, slug, tabPick, ticket, tickets,
 }: {
   children: Ticket[];
   familySize: number;
   huddleState: HuddleState;
   linked0: { tab: string | null; file: string | null; };
-  phone: boolean;
   setTab: Dispatch<SetStateAction<DrawerTab>>;
   slug: string;
   tabPick: DrawerTab;
@@ -38,7 +37,7 @@ export function useDrawerTabs({
   const hasFamily = children.length > 0 || familySize > 1;
   const tasksTab = runsTasks(ticket) ? hasFamily : !ticket.tool && !parentLink(ticket) && hasFamily;
   const tabs = drawerTabs({
-    phone, family: tasksTab,
+    family: tasksTab,
     changes: !!(ticket.worktree || inFolder) && (!!diffState.diff?.files.length || tabPick === "changes"),
     huddle: huddleState.list.length > 0 || tabPick === "huddle",
     usage: tabPick === "usage",

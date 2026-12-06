@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefO
 import { copy } from "../../lib/api";
 import { avatarColor, avatarLetter } from "../avatar/avatar";
 import { plainActivity, stepsSummary } from "./chatTurns";
-import { CheckIcon, CopyIcon } from "../../components/icons";
+import { ArrowUpIcon, CheckIcon, CopyIcon, StopSquareIcon } from "../../components/icons";
 import { AvatarFace, useAvatar, useClaudeName } from "../avatar/AvatarFace";
 import { openAvatarEditor } from "../avatar/AvatarEditor";
 import type { AvatarMood } from "../avatar/avatarLook";
@@ -11,9 +11,11 @@ import { toast } from "../../components/toast";
 import { stillOffscreen } from "./stillOffscreen";
 
 /**
- * The chat's message layout, shared by the ticket chat and quick chats (Claude panel, phone Ask tab): a turn is an
- * avatar and a "Claude · 3m ago" name line, then the replies, steps lines and cards under it. Rows that continue a
- * turn show no avatar or name (screen readers still hear the name).
+ * The chat's message layout, shared by the ticket chat and quick chats (Claude panel, phone Ask tab), in the familiar
+ * chat app look: a turn is a "Claude · 3m ago" name line, then the reply bubbles, steps lines and cards under it, with
+ * Claude's face at the bottom of the group. Every row draws the face and the CSS shows only the group's last one (a row
+ * continued by the next row hides it), so memoized rows aren't drawn again when a new row arrives. Rows that continue
+ * a turn show no name (screen readers still hear it).
  */
 
 /** Claude's face (the user's saved choice or the default animal); a turn's avatar rests (idle). `live`: drawn in live 3D,
@@ -44,20 +46,18 @@ export function ClaudeAvatar() {
 const possessive = (name: string) => (/s$/i.test(name) ? `${name}'` : `${name}'s`);
 
 /**
- * While `on` (Claude works), the ring turns around the avatar of the chat log's last turn start, the turn the live line,
- * reply or steps belong to. Found after each render by walking back from the log's end to the first turn start (a few
- * rows), so the turns themselves don't need to know which one is live and memoized rows aren't drawn again.
+ * While `on` (Claude works), the ring turns around the face of the chat log's last Claude row: the typing bubble, the
+ * reply being written or the newest steps, where the group's face shows. Found after each render by walking back from
+ * the log's end to that row (a few rows: only the user's queued messages and notes can follow it), so the rows
+ * themselves don't need to know which one is live and memoized rows aren't drawn again.
  */
 export function useWorkingRing(log: RefObject<HTMLElement | null>, on: boolean) {
   const ringed = useRef<Element | null>(null);
   useLayoutEffect(() => {
     let av: Element | null = null;
     if (on && log.current) {
-      for (let el = log.current.lastElementChild; el; el = el.previousElementSibling) {
-        if (el.classList.contains("turn") && el.classList.contains("start")) {
-          av = el.querySelector(":scope > .turn-av.claude");
-          break;
-        }
+      for (let el = log.current.lastElementChild; el && !av; el = el.previousElementSibling) {
+        if (el.classList.contains("turn")) av = el.querySelector(":scope > .turn-av.claude");
       }
     }
     if (ringed.current && ringed.current !== av) ringed.current.classList.remove("ringing");
@@ -73,8 +73,10 @@ export function LetterAvatar({ seed, name }: { seed: string; name: string }) {
 }
 
 export function Turn({ start, avatar = <ClaudeAvatar />, name: given, sub, at, className, children }: {
-  /** First row of the turn: shows the avatar and the name line. */
+  /** First row of the turn: shows the name line. */
   start: boolean;
+  /** Drawn on every row; only the group's last row shows it (styles.css). null: none, for a row that isn't a message
+   *  (quick replies): give it the class "no-av" so the row above keeps its face. */
   avatar?: ReactNode;
   /** Missing: Claude, under the name the user gave it (useClaudeName). */
   name?: ReactNode;
@@ -88,7 +90,7 @@ export function Turn({ start, avatar = <ClaudeAvatar />, name: given, sub, at, c
   const name = given ?? claude;
   return (
     <div className={`turn${start ? " start" : ""}${className ? ` ${className}` : ""}`}>
-      {start && avatar}
+      {avatar}
       {start && (
         <div className="turn-name">
           <b>{name}</b>
@@ -158,9 +160,10 @@ function useSecondTick(on: boolean) {
 }
 
 /**
- * The steps of one reply: one line after its text, "✓ Did 14 steps · 1 failed"; click to see each step by its real tool
- * name. While Claude works in this turn it is the chat's one live line, in plain words: live "step" names what the step
- * does ("Looking through files · step 2 · 1s"), live "wait" is between steps ("Claude is thinking… · 6 steps so far").
+ * The steps of one reply: one pill after its text, "✓ Did 14 steps · 1 failed"; click to see each step by its real tool
+ * name. While Claude works in this turn it is the typing bubble, the chat's one live line, in plain words: live "step"
+ * names what the step does ("Looking through files · step 2 · 1s"), live "wait" is between steps ("Claude is thinking…
+ * · 6 steps so far"). When the run ends the bubble turns into the pill in the same place.
  */
 export function StepsLine({ items, live, activity, old, children }: {
   items: { text: string; error?: true; at?: string }[];
@@ -171,28 +174,67 @@ export function StepsLine({ items, live, activity, old, children }: {
   /** The step list (ToolRows). */
   children: ReactNode;
 }) {
-  useSecondTick(live === "step");
   const claude = useClaudeName();
   const s = stepsSummary(items, live, activity);
   const since = live === "step" ? items.at(-1)?.at : undefined;
   return (
     <details className={`steps-line${old ? " inherited" : ""}${live ? " live" : ""}`}>
-      <summary>
-        {!live && <span className="steps-icon" aria-hidden><CheckIcon size={14} className="icon steps-ok" /></span>}
-        {/* Only the action is read out as it changes; the ticking time stays outside it. */}
-        <span className="steps-text" role={live ? "status" : undefined}>{s.text ?? `${claude} is thinking…`}</span>
-        {live && <span className="steps-meta">· {s.step}{since && <span title={`This step started ${fullTime(since)}`}> · {elapsed(since)}</span>}</span>}
-        {s.failed > 0 && <span className="steps-failed">· {s.failed} failed</span>}
-      </summary>
+      {live ? (
+        // The typing bubble; a tap opens the step list.
+        <summary data-live-line="">
+          <LiveLine action={s.text ?? `${claude} is thinking…`} meta={s.step} since={since} />
+          {s.failed > 0 && <span className="steps-failed">· {s.failed} failed</span>}
+        </summary>
+      ) : (
+        <summary>
+          <span className="steps-icon" aria-hidden><CheckIcon size={14} className="icon steps-ok" /></span>
+          <span className="steps-text">{s.text}</span>
+          {s.failed > 0 && <span className="steps-failed">· {s.failed} failed</span>}
+        </summary>
+      )}
       {children}
     </details>
   );
 }
 
 /**
- * Claude's live line before the turn has steps (thinking, starting) or when the run went quiet: what it is doing in plain
- * words and for how long, as plain text (the turn's avatar ring is what moves). When it starts a new turn it shows
- * Claude's avatar and name, like any turn.
+ * What Claude is doing now, as one line: three soft dots, the action ("Using the browser") and, muted, the step and how
+ * long it has taken ("· step 18 · 5s"). The typing bubble draws it (StepsLine live, WorkingRow, in an element with
+ * `data-live-line`), and a docked row can draw the same line: `fox` puts Claude's face with its turning ring in front.
+ * Only the action is read out as it changes; the ticking time stays outside it. stalled: no dots, no time. quiet: no
+ * live region (the docked copy, so a screen reader doesn't read each step twice; the bubble's line still speaks).
+ */
+export function LiveLine({ action, meta, since, stalled, fox, quiet }: {
+  action: string;
+  /** "step 18", "6 steps so far". */
+  meta?: string;
+  /** ISO time the step (or the run) started: the ticking "5s". */
+  since?: string | null;
+  stalled?: boolean;
+  fox?: boolean;
+  quiet?: boolean;
+}) {
+  const ticking = !!since && !stalled;
+  useSecondTick(ticking);
+  const time = ticking ? elapsed(since!) : "";
+  return (
+    <>
+      {fox && <span className="turn-av claude live-fox ringing" aria-hidden><ClaudeFace size={24} /></span>}
+      {!stalled && <span className="typing-dots" aria-hidden><i /><i /><i /></span>}
+      <span role={quiet ? undefined : "status"} className="live-action">{action}</span>
+      {(meta || time) && (
+        <span className="live-meta" title={ticking ? `Started ${fullTime(since!)}` : undefined}>
+          · {meta}{meta && time ? " · " : ""}{time}
+        </span>
+      )}
+    </>
+  );
+}
+
+/**
+ * Claude's live line before the turn has steps (thinking, starting) or when the run went quiet: the typing bubble with
+ * what it is doing in plain words and for how long (the face's ring and the dots move). When it starts a new turn it
+ * shows Claude's name, like any turn.
  */
 export function WorkingRow({ start, activity, startedAt, stalled, children }: {
   start: boolean;
@@ -202,17 +244,13 @@ export function WorkingRow({ start, activity, startedAt, stalled, children }: {
   stalled?: number | null;
   children?: ReactNode;
 }) {
-  useSecondTick(!!startedAt && !stalled);
-  const since = startedAt ? elapsed(startedAt) : "";
   const claude = useClaudeName();
   return (
     <Turn start={start} at={start ? startedAt ?? undefined : undefined} className="working">
-      <div className={`live-line${stalled ? " stalled" : ""}`}>
-        {/* The one live line while Claude works; the ticking time stays outside it so it isn't read every second. */}
-        <span role="status" className="live-action">
-          {stalled ? `No output for ${stalled} min` : plainActivity(activity) ?? `${claude} is thinking…`}
-        </span>
-        {since && !stalled && <span className="live-meta" aria-hidden>· {since}</span>}
+      {/* The typing bubble: the one live line while Claude works. */}
+      <div className={`live-line typing${stalled ? " stalled" : ""}`} data-live-line="">
+        <LiveLine action={stalled ? `No output for ${stalled} min` : plainActivity(activity) ?? `${claude} is thinking…`}
+          since={startedAt} stalled={!!stalled} />
       </div>
       {children}
     </Turn>
@@ -261,43 +299,46 @@ export function ReplyAnnouncer({ live }: { live: boolean }) {
 const STOP_GUARD_MS = 800;
 
 /**
- * The composer's main button: Send, or Stop while Claude works and there is nothing to send. With a draft typed during
- * a run, a small Stop sits next to Send.
+ * The message box's one round button (mockup B, with A's soft Stop): Stop while Claude works and the box is empty (a
+ * tinted circle with a red square, not a filled alarm), Send as soon as there is something to send. Stop takes Send's
+ * place the moment a message goes out, so a double tap on Send can land on it: it ignores taps for STOP_GUARD_MS after
+ * it takes Send's place (not when a running ticket is opened with Stop already there).
  */
-export function SendOrStop({ running, hasDraft, stopping, onStop, send }: {
+export function SendOrStop({ running, hasDraft, stopping, onStop, onSend, sendOff, uploading, keyHint }: {
   running: boolean;
   hasDraft: boolean;
   stopping: boolean;
   onStop: () => void;
-  /** The Send button. */
-  send: ReactNode;
+  onSend: () => void;
+  /** Send can't go now (sending, stopping): greyed. */
+  sendOff?: boolean;
+  uploading?: boolean;
+  /** Desktop: the ↵ key hint on Send. */
+  keyHint?: ReactNode;
 }) {
-  const alone = running && !hasDraft;
-  // Stop appears in Send's place (alone) or beside it (a draft typed during the run): either way a tap meant for Send
-  // can land on it, so both ignore taps for STOP_GUARD_MS after they appear or move.
-  const place = !running ? "" : alone ? "alone" : "beside";
+  const claude = useClaudeName();
+  const isStop = running && !hasDraft;
   const shownAt = useRef(0);
+  const wasStop = useRef(isStop);
   useEffect(() => {
-    if (place) shownAt.current = Date.now();
-  }, [place]);
-  const guardedStop = () => Date.now() - shownAt.current >= STOP_GUARD_MS && onStop();
-  const label = stopping ? "Stopping…" : "Stop";
-  if (alone) {
+    if (isStop && !wasStop.current) shownAt.current = Date.now();
+    wasStop.current = isStop;
+  }, [isStop]);
+  if (isStop) {
+    const label = stopping ? "Stopping…" : `Stop ${claude}`;
     return (
-      <button className="btn danger small stop-btn" disabled={stopping}
-        onClick={guardedStop}>
-        <span aria-hidden>■</span> {label}
+      <button type="button" className="go-btn stop" disabled={stopping} aria-label={label} title={label}
+        onClick={() => Date.now() - shownAt.current >= STOP_GUARD_MS && onStop()}>
+        {stopping ? <span className="spinner" aria-hidden /> : <StopSquareIcon size={16} />}
       </button>
     );
   }
+  const label = uploading ? "Uploading…" : "Send";
   return (
-    <>
-      {running && (
-        <button className="btn danger small stop-btn icon-only" disabled={stopping} onClick={guardedStop} aria-label={label} title={label}>
-          <span aria-hidden>■</span>
-        </button>
-      )}
-      {send}
-    </>
+    <button type="button" className={`go-btn send${hasDraft ? " ready" : ""}`} disabled={!hasDraft || !!sendOff || !!uploading}
+      aria-label={label} title={label} onClick={onSend}>
+      {uploading ? <span className="spinner" aria-hidden /> : <ArrowUpIcon size={20} />}
+      {keyHint}
+    </button>
   );
 }

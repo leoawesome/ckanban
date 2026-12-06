@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { fileFinder } from "../../lib/fileLinkContext";
-import { codePath, textPaths } from "./filePaths";
+import { codePath, splitPathLabel, textPaths } from "./filePaths";
 
 test("codePath takes relative, absolute and home paths", () => {
   expect(codePath("applications/sierra/swe-agent/review-for-leo.md")).toBe("applications/sierra/swe-agent/review-for-leo.md");
@@ -79,4 +79,30 @@ test("fileFinder: more paths than one request takes go in chunks, and all of the
   fail = false;
   expect((await find2(all)).size).toBe(250);
   expect(asked2[2]).toEqual(all.slice(200));
+});
+
+test("splitPathLabel keeps the file name of a one-path step label", () => {
+  expect(splitPathLabel("Read: /tmp/ckanban-chatux/user-iphone-chat.png")).toEqual({ lead: "Read: ", dir: "/tmp/ckanban-chatux/", file: "user-iphone-chat.png" });
+  expect(splitPathLabel("Edit: web/src/app/styles.css")).toEqual({ lead: "Edit: ", dir: "web/src/app/", file: "styles.css" });
+  expect(splitPathLabel("Read: ~/notes/plan.md")).toEqual({ lead: "Read: ", dir: "~/notes/", file: "plan.md" });
+  expect(splitPathLabel("Read: /a")).toEqual({ lead: "Read: ", dir: "/", file: "a" });
+});
+
+test("splitPathLabel leaves commands, urls, bare names and plain labels alone", () => {
+  expect(splitPathLabel("Bash: cat /tmp/a/b.txt")).toBeNull();
+  expect(splitPathLabel("WebFetch: https://example.com/a/b")).toBeNull();
+  expect(splitPathLabel("Read: README.md")).toBeNull();
+  expect(splitPathLabel("Glob: src/")).toBeNull();
+  expect(splitPathLabel("TodoWrite")).toBeNull();
+  expect(splitPathLabel("Read: /tmp/my folder/a.png")).toBeNull();
+});
+
+test("splitPathLabel leaves a long Bash label and a cut path alone", () => {
+  // The server cuts the argument at 120 units with no "…": the end of a cut command isn't a file name.
+  const cmd = `S=/private/var/folders/xy/${"a".repeat(60)}/T/kanban-t_20261206_q99n-a00f/screens/run-check-and-more`.slice(0, 120);
+  expect(splitPathLabel(`Bash: ${cmd}`)).toBeNull();
+  expect(splitPathLabel("Bash: /usr/local/bin/thing")).toBeNull();
+  expect(splitPathLabel("Grep: src/a/b.ts")).toBeNull();
+  expect(splitPathLabel(`Read: /tmp/${"d".repeat(120)}/shot.png`.slice(0, 6 + 120))).toBeNull();
+  expect(splitPathLabel(`Write: /tmp/${"d".repeat(90)}/a.md`)).toEqual({ lead: "Write: ", dir: `/tmp/${"d".repeat(90)}/`, file: "a.md" });
 });

@@ -11,7 +11,7 @@ import { browserStore, draftKey, save } from "../../lib/drafts";
 import { FeatureChoice, useFeatureChoice } from "../board/FeatureChoice";
 import { Modal } from "../../components/Modal";
 import { enterSends } from "../../lib/enterSends";
-import { ArrowDownIcon, ArrowUpIcon, ChatIcon, MoreIcon, PlusIcon, TrashIcon } from "../../components/icons";
+import { ArrowDownIcon, ChatIcon, ClockIcon, MoreIcon, PlusIcon, TrashIcon } from "../../components/icons";
 import { HeaderMenu } from "../../app/HeaderMenu";
 import { ImagePickButton } from "../../components/ImagePickButton";
 import { useImagePaste } from "../../lib/imagePaste";
@@ -734,6 +734,9 @@ function ChatThread({ slug, chat, phone, onCreated, onForked, onOpenTicket, onNe
           });
           const liveActivity = stopping ? "Stopping…" : activity;
           const newest = blocks.findLastIndex(isReply);
+          // "Seen by Claude" under the user's newest message once Claude works or answered after it.
+          const lastUser = blocks.findLastIndex((b) => who(b) === "user");
+          const seenAt = lastUser >= 0 && !pending.length && (running || !!live || blocks.slice(lastUser + 1).some((b) => who(b) === "claude")) ? lastUser : -1;
           // The reply being written and the working row continue Claude's turn when Claude spoke last.
           let tail = blocks.length && layout.length && (blocks.at(-1)!.kind !== "entry" || (blocks.at(-1) as { e: SessionEntry }).e.role === "assistant") ? "claude" : "";
           if (pending.some((p) => !p.steer)) tail = "user";
@@ -765,7 +768,7 @@ function ChatThread({ slug, chat, phone, onCreated, onForked, onOpenTicket, onNe
               return (
                 <Fragment key={e.uuid}>
                   {divider}
-                  <UserMessage at={e.at} text={e.text} off={actionsOff} onError={toastError}
+                  <UserMessage at={e.at} text={e.text} off={actionsOff} onError={toastError} seen={i === seenAt ? claude : undefined}
                     fork={canGo ? { title: chat!.title, chat: true, run: () => latest.current.forkFrom(e.uuid) } : undefined}
                     rewind={canGo ? {
                       later: counts.textAfter[b.index],
@@ -816,7 +819,7 @@ function ChatThread({ slug, chat, phone, onCreated, onForked, onOpenTicket, onNe
                 const base = [slug, id, at ? timeAgo(at) : "", l.start, l.lastReply, l.divider, i === newest];
                 // What the block shows that can change besides its entries: it is drawn again only then.
                 const deps = b.kind === "tools" ? [...base, running, lastTools, lastTools ? liveActivity : null, ...b.items]
-                  : b.e.role === "user" ? [...base, b.e, actionsOff, chat?.title, closed, counts.textAfter[b.index]]
+                  : b.e.role === "user" ? [...base, b.e, actionsOff, chat?.title, closed, counts.textAfter[b.index], i === seenAt, claude]
                   : [...base, b.e, simpler.sig(b.e.uuid)];
                 return <MemoBlock key={b.kind === "tools" ? b.items[0].uuid : b.e.uuid} deps={deps} render={() => drawBlock(b, i, l)} />;
               })}
@@ -841,7 +844,7 @@ function ChatThread({ slug, chat, phone, onCreated, onForked, onOpenTicket, onNe
         {pending.filter((p) => p.steer).map((p, i) => (
           <div key={i} className="me-wrap">
             <div className="conv-msg user pending"><Markdown text={p.text} /></div>
-            <div className="me-meta">sent · {claude} reads it at its next step</div>
+            <div className="me-meta"><ClockIcon size={12} aria-hidden />Queued · {claude} reads it at its next step</div>
           </div>
         ))}
         {!!chat?.waiting && !running && (
@@ -885,23 +888,20 @@ function ChatThread({ slug, chat, phone, onCreated, onForked, onOpenTicket, onNe
           <AttachmentChips text={draft} images={images} />
           {images.error && <div className="form-error" id="qc-attach-error" role="alert">{images.error}</div>}
           {phone ? (
-            // Phones: the ticket chat's two-row box (styles.css, ".chat > .composer"): the text on top, then the round +
-            // (Photo, File) and the memory ring on the left, Stop and the round Send on the right.
+            // Phones: the ticket chat's one-row box (styles.css, ".chat > .composer"): the round + (Photo, File) left of the
+            // text, the memory ring from 80% and the round Send/Stop on its right.
             <div className="composer-foot one-row">
               <ImagePickButton images={images} target={composer} merged />
               {chat && <ContextChip slug={slug} kind="chat" id={chat.id} quietBelow={80} />}
               <span className="composer-actions">
-                <SendOrStop running={running} hasDraft={!!draft.trim()} stopping={stopping} onStop={stop}
-                  send={(
-                    <button className={`btn small send-round${draft.trim() ? " primary" : ""}`} disabled={!draft.trim() || sending || images.uploading} onClick={() => send()}
-                      aria-label={images.uploading ? "Uploading…" : "Send"} title={images.uploading ? "Uploading…" : "Send"}>
-                      {images.uploading ? <span className="spinner" aria-hidden /> : <ArrowUpIcon size={20} />}
-                    </button>
-                  )} />
+                <SendOrStop running={running} hasDraft={!!draft.trim()} stopping={stopping} onStop={stop} onSend={() => send()}
+                  sendOff={sending} uploading={images.uploading} />
               </span>
             </div>
           ) : (
+            // Attach on the left, like the ticket's box.
             <div className="composer-foot one-row">
+              <ImagePickButton images={images} target={composer} />
               <span className="composer-meta">
                 {chat && <ContextChip slug={slug} kind="chat" id={chat.id} />}
                 <span className="muted small composer-hint">
@@ -909,13 +909,8 @@ function ChatThread({ slug, chat, phone, onCreated, onForked, onOpenTicket, onNe
                 </span>
               </span>
               <span className="composer-actions">
-                <ImagePickButton images={images} target={composer} />
-                <SendOrStop running={running} hasDraft={!!draft.trim()} stopping={stopping} onStop={stop}
-                  send={(
-                    <button className="btn primary small" disabled={!draft.trim() || sending || images.uploading} onClick={() => send()}>
-                      {images.uploading ? "Uploading…" : "Send"}<KeyHint keys="↵" />
-                    </button>
-                  )} />
+                <SendOrStop running={running} hasDraft={!!draft.trim()} stopping={stopping} onStop={stop} onSend={() => send()}
+                  sendOff={sending} uploading={images.uploading} keyHint={<KeyHint keys="↵" />} />
               </span>
             </div>
           )}

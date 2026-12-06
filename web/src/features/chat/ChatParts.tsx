@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { type SessionEntry, type Ticket } from "../../lib/api";
 import { liveLine, runMood } from "../avatar/avatarMood";
 import { useClaudeName } from "../avatar/AvatarFace";
@@ -222,13 +222,11 @@ export function StepsWorking({ ticket, tickets, onOpenTicket }: { ticket: Ticket
       <ClaudeFace mood={one ? runMood(one.lastActivity) : "working"} size={24} />
       <span className="steps-live-text">
         {line.lead}{" "}
-        {line.shown.map((t, i) => (
-          <Fragment key={t.id}>
-            {i > 0 && ", "}
-            <button type="button" className="link-btn" onClick={() => onOpenTicket(t.id)}>{t.title}</button>
-          </Fragment>
+        {/* One task per line: a button can't flow inline like text, so ", " between long names could start a line. */}
+        {line.shown.map((t) => (
+          <button key={t.id} type="button" className="link-btn" onClick={() => onOpenTicket(t.id)}>{t.title}</button>
         ))}
-        {line.more > 0 && ` and ${line.more} more`}
+        {line.more > 0 && <span className="steps-live-more">and {line.more} more</span>}
         {one?.lastActivity && <span className="steps-live-activity"> · {liveLine(one.lastActivity, claude)}</span>}
       </span>
       {one?.runStartedAt && <span className="working-time">· {elapsed(one.runStartedAt)}</span>}
