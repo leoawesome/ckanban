@@ -41,7 +41,7 @@ fn corrections(v: &Value) -> Corrections {
     }
 }
 fn learned(v: &Value) -> Learned {
-    Learned { text: st(&v["text"]), r#match: opt(&v["match"]), standing: opt(&v["standing"]), evidence: st(&v["evidence"]), mistake: st(&v["mistake"]), replies: v["replies"].as_bool() }
+    Learned { text: st(&v["text"]), r#match: opt(&v["match"]), standing: opt(&v["standing"]), evidence: st(&v["evidence"]), mistake: st(&v["mistake"]), replies: v["replies"].as_bool(), sharper: st(&v["sharper"]) }
 }
 fn link_ticket(v: &Value) -> LinkTicket {
     LinkTicket {
@@ -144,7 +144,7 @@ fn run(f: &str, a: &[Value]) -> Value {
             json!(learn::tidy_prompt(&list, &strs(&a[1])))
         }
         "texts" => json!({
-            "learn": *learn::LEARN_SYSTEM, "huddle": *learn::HUDDLE_LEARN_SYSTEM, "tidy": *learn::TIDY_SYSTEM,
+            "learn": *learn::LEARN_SYSTEM, "huddle": *learn::HUDDLE_LEARN_SYSTEM, "tidy": *learn::TIDY_SYSTEM, "rulesTidy": *learn::RULES_TIDY_SYSTEM,
             "suggest": linker::SUGGEST_SYSTEM, "find": linker::FIND_SYSTEM,
         }),
         "corrections" => {

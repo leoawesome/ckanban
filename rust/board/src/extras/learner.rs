@@ -14,7 +14,7 @@ use ckanban_core::DataDir;
 use parking_lot::Mutex;
 use serde_json::{json, Map, Value};
 
-use super::learn::{self, ms, s, Corrections, Learned, TidyNote, TidyOp, CHANGES_CAP, DAY, PILE_CAP, SHORTLIST, TIDY_DAYS};
+use super::learn::{self, ms, s, Learned, TidyNote, TidyOp, CHANGES_CAP, DAY, PILE_CAP, RULES_CAP, SHORTLIST, TIDY_DAYS};
 use super::lessons;
 use super::SideFn;
 use crate::api::{RunControl, SessionInfo};
@@ -32,6 +32,10 @@ pub const TIDY_MODEL: &str = "sonnet";
 const SAVED_DAYS: f64 = 7.0;
 const CLEANED_DAYS: f64 = 30.0;
 const WATCHING_MAX: usize = 50;
+/// Why a saved rule was made sharper (the Learned view shows it).
+const SHARPENED_WHY: &str = "The same mistake came back on another task, so the rule now says more exactly what to do and when.";
+/// Why a lesson wasn't saved when the check gave no reason.
+const REPEATS_WHY: &str = "Every run is already told this.";
 
 /// `LearnError`: a refusal with its HTTP status.
 #[derive(Debug, Clone, PartialEq)]
@@ -55,6 +59,8 @@ pub struct LearnerOptions {
     pub settle_ms: u64,
     /// How often a due tidy pass is checked; 0: never on its own. Default hourly.
     pub tidy_check_ms: u64,
+    /// The user's own instructions every run reads (`~/.claude/CLAUDE.md`); a lesson that only repeats them isn't saved.
+    pub user_rules: Option<PathBuf>,
 }
 
 /// A random number (no `rand` crate here: the hasher's random keys and the clock).
@@ -177,12 +183,22 @@ impl Learner {
         std::fs::read_to_string(self.rules_file(slug)).map(|t| parse_notes(&t)).unwrap_or_default()
     }
 
+    /// The board's project folder.
+    fn project(&self, slug: &str) -> Option<PathBuf> {
+        self.dir.profile(slug).and_then(|p| p.record.str("path").map(PathBuf::from)).filter(|p| !p.as_os_str().is_empty())
+    }
+
+    /// The project's own lessons (its CLAUDE.md "## Lessons" bullets); the board's rules go to the learning call as SAVED.
     fn existing_rules(&self, slug: &str) -> Vec<String> {
-        let mut out: Vec<String> = self.rules(slug).into_iter().map(|r| r.text).collect();
-        if let Some(path) = self.dir.profile(slug).and_then(|p| p.record.str("path").map(str::to_string)).filter(|p| !p.is_empty()) {
-            out.extend(lessons::project_rules(Path::new(&path)));
-        }
-        out
+        self.project(slug).map(|p| lessons::project_rules(&p)).unwrap_or_default()
+    }
+
+    /// What every run on the board reads anyway (the board's instructions, the project's CLAUDE.md, the user's own),
+    /// read fresh each time: they change. Blocking.
+    fn already(&self, slug: &str) -> String {
+        let project = self.project(slug).and_then(|p| std::fs::read_to_string(p.join(lessons::RULES_FILE)).ok());
+        let user = self.o.user_rules.as_ref().and_then(|p| std::fs::read_to_string(p).ok());
+        learn::already_text(project.as_deref(), user.as_deref())
     }
 
     /// A role's notes file (role "rules": the board's rules).
@@ -272,6 +288,7 @@ impl Learner {
                     if let Err(e) = l.tidy_if_due().await {
                         eprintln!("tidy pass failed: {e}");
                     }
+                    l.trim_rules().await;
                     l.sort_rules().await;
                     drop(l);
                     tokio::time::sleep(Duration::from_millis(every)).await;
@@ -377,12 +394,14 @@ impl Learner {
     }
 
     /// `scanTicket`: a settled ticket's new corrections (each read once) into the pile with one cheap call; saves a
-    /// lesson that came back or that the user made a standing rule. The candidates it touched.
+    /// lesson that came back or that the user made a standing rule (unless it only repeats what every run reads
+    /// anyway), and records a correction that matches a saved rule on that rule, making the rule sharper when the
+    /// repeat comes from a later ticket. The candidates it touched.
     pub async fn scan_ticket(self: &Arc<Self>, slug: &str, id: &str) -> Result<Vec<Value>, String> {
         let _g = self.serial.lock().await;
         let me = self.clone();
         let (sl, i) = (slug.to_string(), id.to_string());
-        type Prep = (Map<String, Value>, Vec<Value>, Corrections, String, Vec<Value>, String, Vec<(String, Option<String>)>);
+        type Prep = (Map<String, Value>, Vec<Value>, Vec<Note>, String, Value, String, Vec<(String, Option<String>)>);
         let prep: Option<Prep> = tokio::task::spawn_blocking(move || {
             let t = me.index.ticket(&sl, &i)?;
             if !learnable(&t.status) || me.o.runs.is_running(&sl, &i) {
@@ -422,18 +441,23 @@ impl Learner {
             me.write_pile(&pile);
             let dest = json!({ "kind": "rules", "slug": sl });
             let said: String = fresh.messages.iter().map(|e| s(e, "text")).collect::<Vec<_>>().join("\n");
-            let short = learn::shortlist(&pile, "ticket", &dest, &format!("{} {said}", t.title), SHORTLIST);
+            // Saved lessons are matched through the rules file itself (SAVED), which the weekly tidy may have reworded.
+            let mut open = pile.clone();
+            learn::candidates_mut(&mut open).retain(|c| s(c, "state") != "saved");
+            let short = learn::shortlist(&open, "ticket", &dest, &format!("{} {said}", t.title), SHORTLIST);
+            let rules = me.rules(&sl);
             let prompt = format!(
-                "{}\n\nPILE:\n{}",
+                "{}\n\nSAVED:\n{}\n\nPILE:\n{}",
                 lessons::lessons_prompt(&t.json, &entries, &fresh, &me.existing_rules(&sl)),
+                learn::saved_text(&rules),
                 learn::pile_text(&short)
             );
             let chain: Vec<(String, Option<String>)> = list.tickets.iter().map(|x| (x.id.clone(), x.json.get("madeFrom").and_then(Value::as_str).map(str::to_string))).collect();
-            Some((t.json.clone(), short, fresh, said, vec![dest], prompt, chain))
+            Some((t.json.clone(), short, rules, said, dest, prompt, chain))
         })
         .await
         .map_err(|e| e.to_string())?;
-        let Some((t, short, _fresh, said, dest, prompt, chain)) = prep else { return Ok(Vec::new()) };
+        let Some((t, short, rules, said, dest, prompt, chain)) = prep else { return Ok(Vec::new()) };
         let k = format!("{slug}/{id}");
         let r = (self.o.side)(SideCallInput {
             system: learn::LEARN_SYSTEM.clone(),
@@ -452,37 +476,163 @@ impl Learner {
         };
         let me = self.clone();
         let (sl, i) = (slug.to_string(), id.to_string());
-        tokio::task::spawn_blocking(move || {
+        let (touched, due) = tokio::task::spawn_blocking(move || {
             let _ = add_side_spend(&me.dir.side_spend_path(&sl, &i), "learn", cost, None);
-            let ids: Vec<String> = short.iter().map(|c| s(c, "id").to_string()).collect();
+            let mut ids: Vec<String> = short.iter().map(|c| s(c, "id").to_string()).collect();
+            ids.extend(learn::saved_ids(rules.len()));
             let found = learn::parse_learned(&text, &ids, 3, false).unwrap_or_default();
             if found.is_empty() {
-                return Vec::new();
+                return (Vec::new(), Vec::new());
             }
             let mut pile = me.read_pile();
             let at = iso(me.now());
             let title = t.get("title").and_then(Value::as_str).unwrap_or("").to_string();
             let key = learn::ticket_key(&sl, &i, t.get("madeFrom").and_then(Value::as_str), &chain);
-            let mut out = Vec::new();
+            let (mut touched, mut due) = (Vec::new(), Vec::new());
             for l in found {
                 let raw = if l.evidence.is_empty() { &l.mistake } else { &l.evidence };
                 let quote = crate::prompts::js::slice16(&note_text(raw), 200).to_string();
                 let source = json!({ "kind": "ticket", "slug": sl, "id": i, "title": title, "by": "you", "at": at, "quote": quote, "key": key });
-                let idx = learn::add_to_pile(&mut pile, &l, "ticket", &dest[0], &source, Some(&said), &mut || (me.o.new_id)());
-                if learn::should_promote(&learn::candidates(&pile)[idx]) {
-                    let mut c = learn::candidates(&pile)[idx].clone();
-                    me.promote(&mut c);
-                    learn::candidates_mut(&mut pile)[idx] = c;
+                if let Some(r) = l.r#match.as_deref().and_then(|m| learn::saved_index(m, rules.len())) {
+                    touched.push(me.confirm(&mut pile, &sl, &rules[r], &l, &source));
+                    continue;
                 }
-                out.push(learn::candidates(&pile)[idx].clone());
+                let idx = learn::add_to_pile(&mut pile, &l, "ticket", &dest, &source, Some(&said), &mut || (me.o.new_id)());
+                let c = &learn::candidates(&pile)[idx];
+                if learn::should_promote(c) && !due.contains(&s(c, "id").to_string()) {
+                    due.push(s(c, "id").to_string());
+                }
+                touched.push(s(c, "id").to_string());
             }
             learn::prune(&mut pile, me.now(), PILE_CAP);
             me.write_pile(&pile);
             me.emit(Some(&sl));
-            out
+            (touched, due)
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        if !due.is_empty() {
+            self.save_unless_repeat(slug, id, &due).await;
+        }
+        let me = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let pile = me.read_pile();
+            touched.iter().filter_map(|id| learn::candidates(&pile).iter().find(|c| s(c, "id") == id).cloned()).collect()
         })
         .await
         .map_err(|e| e.to_string())
+    }
+
+    /// A correction that matched a saved rule: recorded on that rule's candidate (made for it when the rule has none,
+    /// say after a tidy reworded it), and the rule dated today, the date it was last confirmed. When the correction
+    /// comes from a ticket that hadn't confirmed the rule before, the rule didn't stop the mistake: it takes the
+    /// learning call's sharper wording, logged as its own change with Undo. The candidate's id.
+    fn confirm(&self, pile: &mut Value, slug: &str, rule: &Note, l: &Learned, source: &Value) -> String {
+        let key = note_text(&rule.text).to_lowercase();
+        let dest = json!({ "kind": "rules", "slug": slug });
+        let at = s(source, "at").to_string();
+        let pos = learn::candidates(pile).iter().position(|c| {
+            s(c, "kind") == "ticket" && s(c, "state") == "saved" && c["dest"].get("slug").and_then(Value::as_str) == Some(slug) && note_text(s(c, "text")).to_lowercase() == key
+        });
+        let i = pos.unwrap_or_else(|| {
+            let mut c = json!({
+                "id": (self.o.new_id)(), "kind": "ticket", "text": note_text(&rule.text), "general": true, "dest": dest,
+                "sources": [], "firstAt": at, "lastAt": at, "state": "saved",
+            });
+            if let Some(r) = rule.replies {
+                c["replies"] = Value::Bool(r);
+            }
+            let list = learn::candidates_mut(pile);
+            list.push(c);
+            list.len() - 1
+        });
+        let c = &mut learn::candidates_mut(pile)[i];
+        let skey = s(source, "key");
+        let later = !c["sources"].as_array().is_some_and(|a| a.iter().any(|x| s(x, "key") == skey));
+        if let Some(src) = c["sources"].as_array_mut()
+            && !src.iter().any(|x| s(x, "key") == skey && s(x, "at") == at)
+        {
+            src.push(source.clone());
+        }
+        c["lastAt"] = Value::String(at.clone());
+        let sharper = Some(note_text(&l.sharper)).filter(|t| later && !t.is_empty() && t.to_lowercase() != key);
+        let id = s(c, "id").to_string();
+        let now = self.rules(slug);
+        let today = iso(self.now())[..10].to_string();
+        let after = learn::confirm_rule(&now, &rule.text, sharper.as_deref(), &today);
+        if after == now {
+            return id;
+        }
+        let edit = self.edit_notes(slug, "rules", Scope::Repo, |_| after.clone());
+        if let Some(t) = sharper {
+            c["text"] = Value::String(t.clone());
+            c["sharpenedAt"] = Value::String(at.clone());
+            self.add_change(json!({
+                "id": (self.o.new_id)(), "at": at, "kind": "sharpened", "slug": slug, "edits": [edit], "text": t,
+                "old": [note_text(&rule.text)], "why": SHARPENED_WHY, "where": learn::where_text(&dest), "sources": [source],
+            }));
+        }
+        id
+    }
+
+    /// Lessons ready to be saved to a board's rules (`due`, candidate ids), each checked first with one small call:
+    /// a lesson that only repeats what every run reads anyway is dropped instead (its `repeats` says why). A failed
+    /// check saves it: the weekly tidy looks again.
+    async fn save_unless_repeat(self: &Arc<Self>, slug: &str, ticket: &str, due: &[String]) {
+        let me = self.clone();
+        let sl = slug.to_string();
+        let ids = due.to_vec();
+        let (already, texts) = tokio::task::spawn_blocking(move || {
+            let pile = me.read_pile();
+            let texts: Vec<(String, String)> = ids.iter().filter_map(|id| learn::candidates(&pile).iter().find(|c| s(c, "id") == id).map(|c| (id.clone(), s(c, "text").to_string()))).collect();
+            (me.already(&sl), texts)
+        })
+        .await
+        .unwrap_or_default();
+        let mut verdicts: Vec<(String, Option<(bool, String)>, f64)> = Vec::new();
+        for (id, text) in texts {
+            let r = (self.o.side)(SideCallInput {
+                system: learn::REPEAT_SYSTEM.clone(),
+                prompt: learn::repeat_prompt(&text, &already),
+                model: Some(LEARN_MODEL.into()),
+                timeout_ms: Some(120_000),
+                ..Default::default()
+            })
+            .await;
+            match r {
+                SideCallResult::Ok { text, cost_usd, .. } => verdicts.push((id, learn::parse_repeat(&text), cost_usd)),
+                SideCallResult::Err { error, cost_usd } => {
+                    eprintln!("checking a lesson of {slug} for repeats: {error}");
+                    verdicts.push((id, None, cost_usd.unwrap_or(0.0)));
+                }
+            }
+        }
+        let me = self.clone();
+        let (sl, t) = (slug.to_string(), ticket.to_string());
+        let _ = tokio::task::spawn_blocking(move || {
+            let mut pile = me.read_pile();
+            for (id, verdict, cost) in verdicts {
+                if cost > 0.0 {
+                    let _ = add_side_spend(&me.dir.side_spend_path(&sl, &t), "learn", cost, None);
+                }
+                let Some(i) = learn::candidates(&pile).iter().position(|c| s(c, "id") == id) else { continue };
+                let mut c = learn::candidates(&pile)[i].clone();
+                if s(&c, "state") != "watching" {
+                    continue;
+                }
+                match verdict {
+                    Some((true, why)) => {
+                        c["state"] = Value::String("dropped".into());
+                        c["repeats"] = Value::String(if why.is_empty() { REPEATS_WHY.into() } else { why });
+                    }
+                    _ => me.promote(&mut c),
+                }
+                learn::candidates_mut(&mut pile)[i] = c;
+            }
+            me.write_pile(&pile);
+            me.emit(Some(&sl));
+        })
+        .await;
     }
 
     // ---- Huddle lessons ----
@@ -774,6 +924,52 @@ impl Learner {
         }
     }
 
+    /// Hourly: a board with more lessons than reach a run (`RULES_CAP`) gets them tidied now instead of at the weekly pass.
+    /// A board still over the limit afterwards waits `TRIM_RETRY_DAYS` before the next try (`pile.trimTriedAt`).
+    pub async fn trim_rules(self: &Arc<Self>) -> Vec<Value> {
+        let _g = self.serial.lock().await;
+        let me = self.clone();
+        // A handful of small files, one per board.
+        let due = tokio::task::spawn_blocking(move || {
+            let boards: Vec<String> = me.dir.list_profiles().unwrap_or_default().iter().filter_map(|p| p.slug().map(str::to_string)).collect();
+            let counts: Vec<(String, usize)> = boards.into_iter().map(|b| {
+                let n = me.rules(&b).len();
+                (b, n)
+            }).collect();
+            learn::boards_to_trim(&counts, &me.read_pile(), me.now())
+        })
+        .await
+        .unwrap_or_default();
+        let mut out = Vec::new();
+        for slug in due {
+            match self.tidy_group(&slug, Scope::Repo, &["rules".to_string()]).await {
+                Ok(Some(steps)) => out.extend(steps),
+                Ok(None) => {}
+                Err(e) => eprintln!("trimming lessons of {slug}: {e}"),
+            }
+            let me = self.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                let over = me.rules(&slug).len() > RULES_CAP;
+                let mut pile = me.read_pile();
+                if !pile.get("trimTriedAt").is_some_and(Value::is_object) {
+                    pile["trimTriedAt"] = json!({});
+                }
+                let map = pile["trimTriedAt"].as_object_mut().expect("an object");
+                if over {
+                    map.insert(slug.clone(), Value::String(iso(me.now())));
+                } else if map.remove(&slug).is_none() {
+                    return;
+                }
+                me.write_pile(&pile);
+            })
+            .await;
+        }
+        if !out.is_empty() {
+            self.emit(None);
+        }
+        out
+    }
+
     pub async fn tidy_if_due(self: &Arc<Self>) -> Result<Vec<Value>, String> {
         let last = s(&self.read_pile(), "tidyAt").to_string();
         if !last.is_empty() && self.now() - ms(&last) < TIDY_DAYS * DAY {
@@ -865,9 +1061,17 @@ impl Learner {
             }
             t
         };
+        let (system, prompt) = if targets == ["rules"] {
+            let me = self.clone();
+            let sl = slug.to_string();
+            let already = tokio::task::spawn_blocking(move || me.already(&sl)).await.unwrap_or_default();
+            (learn::RULES_TIDY_SYSTEM.clone(), learn::rules_tidy_prompt(&list, &already))
+        } else {
+            (learn::TIDY_SYSTEM.clone(), learn::tidy_prompt(&list, &targets))
+        };
         let r = (self.o.side)(SideCallInput {
-            system: learn::TIDY_SYSTEM.clone(),
-            prompt: learn::tidy_prompt(&list, &targets),
+            system,
+            prompt,
             model: Some(TIDY_MODEL.into()),
             timeout_ms: Some(240_000),
             ..Default::default()
@@ -961,4 +1165,337 @@ impl Learner {
         })
         .await;
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::StandIn;
+
+    const SLUG: &str = "bb";
+    const JOB_RULE: &str = "When a background job runs, say when it starts and what it checks, then report when it finishes. Do not wait for the user to ask.";
+    const SHARPER: &str = "When a background job runs, say when it starts and what it checks, check its real status before each update, say at once when it stalls and why, and report when it finishes. Do not wait for the user to ask.";
+
+    /// Sessions whose entries a test changes between scans.
+    #[derive(Default)]
+    struct Chats(Mutex<HashMap<String, Vec<Value>>>);
+    impl SessionInfo for Chats {
+        fn summary(&self, _: &str) -> Option<Value> {
+            None
+        }
+        fn version(&self, _: &str) -> Option<String> {
+            None
+        }
+        fn entries(&self, id: &str) -> Vec<Value> {
+            self.0.lock().get(id).cloned().unwrap_or_default()
+        }
+    }
+
+    struct World {
+        _dir: tempfile::TempDir,
+        root: PathBuf,
+        learner: Arc<Learner>,
+        chats: Arc<Chats>,
+        now: Arc<Mutex<f64>>,
+        /// (system, prompt) of every side call, in order.
+        calls: Arc<Mutex<Vec<(String, String)>>>,
+        /// The learning call's answers, first in first out.
+        answers: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl World {
+        fn new(rules: &str, pile: Value) -> World {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("data");
+            let project = dir.path().join("project");
+            std::fs::create_dir_all(root.join("profiles").join(SLUG)).unwrap();
+            std::fs::create_dir_all(root.join("learned")).unwrap();
+            std::fs::create_dir_all(&project).unwrap();
+            std::fs::write(project.join("CLAUDE.md"), "# Project\n- Run the tests before landing.\n").unwrap();
+            std::fs::write(dir.path().join("user.md"), "# How I like answers\n- Lead with the answer: yes or no, the number, the recommendation.\n").unwrap();
+            let profile = json!({ "name": "BB", "slug": SLUG, "path": project.to_string_lossy(), "createdAt": "2026-10-01T00:00:00.000Z" });
+            std::fs::write(root.join("profiles").join(SLUG).join("profile.json"), profile.to_string()).unwrap();
+            if !rules.is_empty() {
+                std::fs::write(root.join("profiles").join(SLUG).join("learned-rules.md"), rules).unwrap();
+            }
+            std::fs::write(root.join("learned").join("pile.json"), pile.to_string()).unwrap();
+            let chats = Arc::new(Chats::default());
+            let now = Arc::new(Mutex::new(ms("2026-11-18T12:00:00.000Z")));
+            let calls: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
+            let answers: Arc<Mutex<Vec<String>>> = Arc::default();
+            let (c, a) = (calls.clone(), answers.clone());
+            let side: SideFn = Arc::new(move |i: SideCallInput| {
+                c.lock().push((i.system.clone(), i.prompt.clone()));
+                let text = if i.system == *learn::LEARN_SYSTEM {
+                    let mut a = a.lock();
+                    if a.is_empty() { r#"{"lessons":[]}"#.to_string() } else { a.remove(0) }
+                } else if i.system == *learn::REPEAT_SYSTEM {
+                    // Stands in for the model: a lesson the user's own CLAUDE.md already says word for word.
+                    let lesson = i.prompt.split("\n\nALREADY:").next().unwrap_or("").to_lowercase();
+                    if lesson.contains("lead with the answer: yes or no") && i.prompt.contains("<user-claude-md>") {
+                        r#"{"repeats":true,"why":"Your own instructions already say to lead with the yes or no."}"#.to_string()
+                    } else {
+                        r#"{"repeats":false,"why":""}"#.to_string()
+                    }
+                } else {
+                    r#"{"ops":[]}"#.to_string()
+                };
+                Box::pin(async move { SideCallResult::Ok { text, cost_usd: 0.001, model: "haiku".into() } })
+            });
+            let clock = now.clone();
+            let n = Arc::new(Mutex::new(0u32));
+            let learner = Learner::new(
+                &root,
+                Index::new(&root),
+                Arc::new(Bus::new()),
+                LearnerOptions {
+                    side,
+                    sessions: chats.clone(),
+                    runs: Arc::new(StandIn),
+                    now: Arc::new(move || *clock.lock()),
+                    new_id: Arc::new(move || {
+                        let mut n = n.lock();
+                        *n += 1;
+                        format!("id{n}")
+                    }),
+                    settle_ms: 0,
+                    tidy_check_ms: 0,
+                    user_rules: Some(dir.path().join("user.md")),
+                },
+            );
+            World { _dir: dir, root, learner, chats, now, calls, answers }
+        }
+
+        fn ticket(&self, id: &str, updated: &str) {
+            let d = self.root.join("profiles").join(SLUG).join("tickets").join(id);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("ticket.md"), format!("---\nid: {id}\ntitle: \"Work {id}\"\nstatus: done\nsessionId: s_{id}\nupdatedAt: {updated}\n---\nbody\n")).unwrap();
+        }
+
+        /// The user corrects the ticket's finished run (the run's result line, then their message).
+        fn correct(&self, id: &str, at: &str, text: &str) {
+            let mut chats = self.chats.0.lock();
+            let e = chats.entry(format!("s_{id}")).or_insert_with(|| {
+                vec![json!({ "role": "assistant", "kind": "text", "at": "2026-11-01T00:00:00.000Z", "text": "Started.\nCKANBAN_RESULT: {\"status\":\"done\",\"prUrl\":null,\"summary\":\"Started the job.\"}" })]
+            });
+            e.push(json!({ "role": "user", "kind": "text", "at": at, "uuid": format!("u_{at}"), "text": text }));
+        }
+
+        async fn scan(&self, id: &str, at: &str, answer: Value) -> Vec<Value> {
+            *self.now.lock() = ms(at);
+            self.ticket(id, at);
+            self.answers.lock().push(answer.to_string());
+            self.learner.scan_ticket(SLUG, id).await.unwrap()
+        }
+
+        fn rules(&self) -> Vec<Note> {
+            self.learner.rules(SLUG)
+        }
+    }
+
+    fn rules_md(lines: &[(&str, &str)]) -> String {
+        let notes: Vec<Note> = lines.iter().map(|(t, d)| Note { text: t.to_string(), by: "board".into(), date: Some(d.to_string()), huddle: None, replies: Some(true) }).collect();
+        learn::serialize_rules(&notes)
+    }
+
+    fn lesson(rule: &str, m: &str, sharper: &str, evidence: &str) -> Value {
+        json!({ "lessons": [{ "mistake": "m", "evidence": evidence, "rule": rule, "for": "replies", "match": m, "sharper": sharper, "standing": "" }] })
+    }
+
+    /// berry-best's four corrections about reporting on a background job (2026-11-18 to 2026-12-05): the second ticket
+    /// saves the rule, two more from that same ticket are only recorded on it, and the one from a later ticket makes
+    /// the rule sharper once. No near-copy is left watching.
+    #[tokio::test]
+    async fn a_repeat_correction_sharpens_the_saved_rule_once_instead_of_adding_candidates() {
+        let pile = json!({
+            "candidates": [{
+                "id": "c_job", "kind": "ticket", "text": JOB_RULE, "general": true, "dest": { "kind": "rules", "slug": SLUG },
+                "sources": [{ "kind": "ticket", "slug": SLUG, "id": "t_qdir", "title": "Debate", "by": "you", "at": "2026-11-17T09:00:00.000Z", "quote": "what is the status?", "key": "ticket:bb/t_qdir" }],
+                "firstAt": "2026-11-17T09:00:00.000Z", "lastAt": "2026-11-17T09:00:00.000Z", "state": "watching", "replies": true,
+            }],
+            "scanned": {}, "since": "2026-01-01T00:00:00.000Z",
+        });
+        let w = World::new("", pile);
+        w.ticket("t_qdir", "2026-11-17T09:00:00.000Z");
+
+        w.correct("t_wwyj", "2026-11-18T10:00:00.000Z", "why this take so long? lol");
+        w.scan("t_wwyj", "2026-11-18T12:00:00.000Z", lesson(JOB_RULE, "c_job", "", "why this take so long? lol")).await;
+        assert_eq!(w.rules().iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), vec![JOB_RULE]);
+
+        // The same ticket again, twice: recorded on the rule, which is dated with its latest correction.
+        w.correct("t_wwyj", "2026-11-20T10:00:00.000Z", "Done?");
+        w.scan("t_wwyj", "2026-11-20T12:00:00.000Z", lesson("Check a job's status before saying when it ends", "r1", SHARPER, "Done?")).await;
+        let (system, prompt) = w.calls.lock().last().cloned().unwrap();
+        assert_eq!(system, *learn::LEARN_SYSTEM);
+        assert!(prompt.contains(&format!("SAVED:\n[r1] {JOB_RULE}")), "{prompt}");
+        assert!(!prompt.contains("[c_job]"), "a saved lesson is matched as a SAVED rule, not from the pile");
+        w.correct("t_wwyj", "2026-11-29T10:00:00.000Z", "why this take so long? and Done?");
+        w.scan("t_wwyj", "2026-11-29T12:00:00.000Z", lesson("", "r1", SHARPER, "Done?")).await;
+        assert_eq!(w.rules()[0].text, JOB_RULE);
+        assert_eq!(w.rules()[0].date.as_deref(), Some("2026-11-29"));
+
+        // A later ticket: the rule didn't stop the mistake, so it gets sharper, once.
+        w.correct("t_6ig7", "2026-12-05T10:00:00.000Z", "Is it all good? Why stuck?");
+        w.scan("t_6ig7", "2026-12-05T12:00:00.000Z", lesson("Say when a job stalls", "r1", SHARPER, "Why stuck?")).await;
+        let rules = w.rules();
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].text, SHARPER);
+        assert_eq!((rules[0].date.as_deref(), rules[0].replies), (Some("2026-12-05"), Some(true)));
+
+        let pile = w.learner.read_pile();
+        let cs = learn::candidates(&pile);
+        assert_eq!(cs.len(), 1, "no near-copies: {cs:?}");
+        assert_eq!((s(&cs[0], "state"), s(&cs[0], "text")), ("saved", SHARPER));
+        assert_eq!(cs[0]["sources"].as_array().unwrap().len(), 5);
+        let changes = w.learner.changes();
+        assert_eq!(changes.iter().map(|c| s(c, "kind")).collect::<Vec<_>>(), vec!["saved", "sharpened"]);
+        assert_eq!(changes[1]["old"], json!([JOB_RULE]));
+        assert_eq!(s(&changes[1], "where"), "Rule for this board");
+        // The sharpening shows under Cleaned up and undoes like any change.
+        let view = w.learner.view(SLUG);
+        assert_eq!(s(&view["cleaned"][0], "kind"), "sharpened");
+        w.learner.undo(s(&changes[1], "id"), false).await.unwrap();
+        assert_eq!(w.rules()[0].text, JOB_RULE);
+        // Every learning call checked once; the saved one went through the repeat check first.
+        let systems: Vec<String> = w.calls.lock().iter().map(|(s, _)| if *s == *learn::LEARN_SYSTEM { "learn".into() } else if *s == *learn::REPEAT_SYSTEM { "repeat".into() } else { "other".into() }).collect();
+        assert_eq!(systems, vec!["learn", "repeat", "learn", "learn", "learn"]);
+    }
+
+    /// A lesson the user made a standing rule is still not saved when it only repeats the user's own CLAUDE.md; one
+    /// that adds a detail to it is saved.
+    #[tokio::test]
+    async fn a_lesson_that_only_repeats_what_runs_read_anyway_is_not_saved() {
+        let w = World::new("", json!({ "candidates": [], "scanned": {}, "since": "2026-01-01T00:00:00.000Z" }));
+        w.correct("t_a", "2026-11-18T10:00:00.000Z", "always lead with the answer: yes or no");
+        let only = json!({ "lessons": [{ "mistake": "m", "evidence": "always lead with the answer", "rule": "Lead with the answer: yes or no first.", "for": "replies", "match": "", "sharper": "", "standing": "always" }] });
+        let got = w.scan("t_a", "2026-11-18T12:00:00.000Z", only).await;
+        assert_eq!(s(&got[0], "state"), "dropped");
+        assert_eq!(s(&got[0], "repeats"), "Your own instructions already say to lead with the yes or no.");
+        assert!(w.rules().is_empty());
+        let (system, prompt) = w.calls.lock().last().cloned().unwrap();
+        assert_eq!(system, *learn::REPEAT_SYSTEM);
+        assert!(prompt.contains("<board-instructions>") && prompt.contains("Run the tests before landing.") && prompt.contains("Lead with the answer: yes or no, the number"), "{prompt}");
+
+        w.correct("t_b", "2026-11-19T10:00:00.000Z", "always say yes or no first, then the link to the live page");
+        let more = json!({ "lessons": [{ "mistake": "m", "evidence": "always say yes or no first", "rule": "When the user asks if a deploy is live, say yes or no first, then give the link to the live page.", "for": "replies", "match": "", "sharper": "", "standing": "always" }] });
+        let got = w.scan("t_b", "2026-11-19T12:00:00.000Z", more).await;
+        assert_eq!(s(&got[0], "state"), "saved");
+        assert_eq!(w.rules()[0].text, "When the user asks if a deploy is live, say yes or no first, then give the link to the live page.");
+    }
+
+    /// A board over the limit is tidied within the hour with the board-rules instructions, and a merge keeps the
+    /// newest lesson's place and date.
+    #[tokio::test]
+    async fn a_board_over_the_limit_is_trimmed_with_the_rules_instructions() {
+        let lines: Vec<(String, String)> = (1..=32).map(|i| (format!("Lesson number {i} about step {i}."), format!("2026-11-{:02}", 30 - (i % 28)))).collect();
+        let refs: Vec<(&str, &str)> = lines.iter().map(|(t, d)| (t.as_str(), d.as_str())).collect();
+        let w = World::new(&rules_md(&refs), json!({ "candidates": [], "scanned": {} }));
+        *w.now.lock() = ms("2026-12-07T12:00:00.000Z");
+        let side_answer = r#"{"ops":[{"op":"merge","ids":[2,1],"text":"Lessons one and two as one rule.","why":"They ask for the same step."},{"op":"remove","id":32,"why":"It only fit one past task."}]}"#;
+        let calls = w.calls.clone();
+        // The tidy's answer for this test (the learning fake answers everything else).
+        let learner = Learner::new(
+            &w.root,
+            Index::new(&w.root),
+            Arc::new(Bus::new()),
+            LearnerOptions {
+                side: Arc::new(move |i: SideCallInput| {
+                    calls.lock().push((i.system.clone(), i.prompt.clone()));
+                    Box::pin(async move { SideCallResult::Ok { text: side_answer.to_string(), cost_usd: 0.0, model: "sonnet".into() } })
+                }),
+                sessions: w.chats.clone(),
+                runs: Arc::new(StandIn),
+                now: Arc::new(|| ms("2026-12-07T12:00:00.000Z")),
+                new_id: Arc::new(new_id),
+                settle_ms: 0,
+                tidy_check_ms: 0,
+                user_rules: Some(w._dir.path().join("user.md")),
+            },
+        );
+        let steps = learner.trim_rules().await;
+        assert_eq!(steps.iter().map(|c| s(c, "kind")).collect::<Vec<_>>(), vec!["merged", "removed"]);
+        let (system, prompt) = w.calls.lock().last().cloned().unwrap();
+        assert_eq!(system, *learn::RULES_TIDY_SYSTEM);
+        assert!(prompt.starts_with("32 lessons (limit 30):\n1. [last confirmed 2026-11-29] Lesson number 1"), "{prompt}");
+        assert!(prompt.contains("\n\nALREADY:\n<board-instructions>") && prompt.contains("<user-claude-md>"), "{prompt}");
+        let rules = learner.rules(SLUG);
+        assert_eq!(rules.len(), 30);
+        // Lesson 1 (2026-11-29) is newer than lesson 2 (2026-11-28): the merge takes its place and date.
+        assert_eq!((rules[0].text.as_str(), rules[0].date.as_deref()), ("Lessons one and two as one rule.", Some("2026-11-29")));
+        assert!(learner.read_pile().get("trimTriedAt").is_none());
+        // At the limit: nothing to trim.
+        assert!(learner.trim_rules().await.is_empty());
+    }
+
+    /// By hand, with real side calls, on a copy of a data folder (never the live one): one forced tidy and sort pass,
+    /// printing every board's rules before and after. `CKANBAN_LIVE_ROOT=<copy> cargo test -p ckanban-board --lib
+    /// live_tidy -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore]
+    async fn live_tidy_and_sort_on_a_copy() {
+        let root = PathBuf::from(std::env::var("CKANBAN_LIVE_ROOT").expect("CKANBAN_LIVE_ROOT: a copy of the data folder"));
+        assert!(!root.starts_with(ckanban_core::home::home_dir().join(".claude-kanban")), "use a copy, not the live data folder");
+        let learner = Learner::new(
+            &root,
+            Index::new(&root),
+            Arc::new(Bus::new()),
+            LearnerOptions {
+                side: super::super::side_caller(),
+                sessions: Arc::new(StandIn),
+                runs: Arc::new(StandIn),
+                now: Arc::new(ckanban_core::time::now_ms),
+                new_id: Arc::new(new_id),
+                settle_ms: 0,
+                tidy_check_ms: 0,
+                user_rules: Some(crate::sessions::files::config_dir().join(lessons::RULES_FILE)),
+            },
+        );
+        let boards: Vec<String> = learner.dir.list_profiles().unwrap().iter().filter_map(|p| p.slug().map(str::to_string)).collect();
+        let show = |l: &Learner, b: &str| l.rules(b).iter().map(|r| format!("  - {} <!-- {:?}, {:?} -->", r.text, r.date, r.replies)).collect::<Vec<_>>().join("\n");
+        let before: Vec<String> = boards.iter().map(|b| show(&learner, b)).collect();
+        let steps = learner.tidy().await.unwrap();
+        learner.sort_rules().await;
+        for (i, b) in boards.iter().enumerate() {
+            println!("=== {b}: {} before, {} after\nBEFORE:\n{}\nAFTER:\n{}", before[i].lines().count(), learner.rules(b).len(), before[i], show(&learner, b));
+        }
+        for c in &steps {
+            println!("STEP {} [{}] {}\n  why: {}\n  old: {}", s(c, "kind"), c["slug"], s(c, "text"), s(c, "why"), c["old"]);
+        }
+    }
+
+
+    /// By hand, with real side calls: the sort pass puts a lesson about drafting a customer message with the work, and
+    /// the repeat check drops a lesson the user's own CLAUDE.md already says but keeps one that adds a detail.
+    /// `cargo test -p ckanban-board --lib live_sort -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore]
+    async fn live_sort_and_repeat_checks() {
+        let side = super::super::side_caller();
+        let lessons = [
+            "When drafting a reply to a customer, use their first name and keep it under five sentences.",
+            "When a background job runs, say when it starts and report when it finishes, without waiting for the user to ask.",
+            "Run the related tests before saying a fix is done.",
+        ];
+        let notes: Vec<Note> = lessons.iter().map(|t| Note { text: t.to_string(), by: "board".into(), date: None, huddle: None, replies: None }).collect();
+        let r = side(SideCallInput { system: learn::SORT_SYSTEM.clone(), prompt: learn::sort_prompt(&notes), model: Some(SORT_MODEL.into()), ..Default::default() }).await;
+        let SideCallResult::Ok { text, .. } = r else { panic!("{r:?}") };
+        let sorted = learn::parse_sort(&text, notes.len()).unwrap();
+        println!("sort: {sorted:?}");
+        assert!(sorted.contains(&(1, false)), "a customer message draft is work: {text}");
+        assert!(sorted.contains(&(2, true)) && sorted.contains(&(3, false)), "{text}");
+
+        let user = std::fs::read_to_string(crate::sessions::files::config_dir().join(lessons::RULES_FILE)).ok();
+        let project = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../CLAUDE.md")).ok();
+        let already = learn::already_text(project.as_deref(), user.as_deref());
+        for (lesson, want) in [
+            ("Lead with the answer: the yes or no, the number or the recommendation.", true),
+            ("When the user asks whether a deploy is live, say yes or no first, then give the link to the live page and the time it went live.", false),
+        ] {
+            let r = side(SideCallInput { system: learn::REPEAT_SYSTEM.clone(), prompt: learn::repeat_prompt(lesson, &already), model: Some(LEARN_MODEL.into()), ..Default::default() }).await;
+            let SideCallResult::Ok { text, .. } = r else { panic!("{r:?}") };
+            println!("repeat check: {lesson}\n  {text}");
+            assert_eq!(learn::parse_repeat(&text).map(|(r, _)| r), Some(want), "{lesson}: {text}");
+        }
+    }
+
 }

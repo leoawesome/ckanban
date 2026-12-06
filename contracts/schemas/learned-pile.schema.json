@@ -20,6 +20,11 @@
       "description": "When sorting a board's untagged rules (for runs with you, or for all runs) last failed or left some unsorted, by board slug; that board is tried again a day later.",
       "additionalProperties": { "type": "string", "format": "date-time" }
     },
+    "trimTriedAt": {
+      "type": "object",
+      "description": "When the hourly trim last left a board with more than 30 lessons (the most a run gets), by board slug; that board is tried again a day later. Removed once the board is at 30 or fewer.",
+      "additionalProperties": { "type": "string", "format": "date-time" }
+    },
     "seen": {
       "type": "object",
       "description": "When the user last opened the Learned view, by board slug.",
@@ -43,6 +48,8 @@
         "state": { "enum": ["watching", "saved", "undone", "dropped"] },
         "standing": { "type": "boolean", "description": "The user's words made it a standing rule: saved without a repeat." },
         "replies": { "type": "boolean", "description": "Board lessons: true when it is only for runs the user talks to (how Claude replies, asks and reports, or putting the work live), false when every run needs it. Missing: not sorted yet. Saved into the rules file as its tag." },
+        "repeats": { "type": "string", "description": "Board lessons: why it was dropped instead of saved (it only repeats the board's instructions, the project's CLAUDE.md or the user's own CLAUDE.md)." },
+        "sharpenedAt": { "type": "string", "format": "date-time", "description": "Board lessons: when a repeat correction from a later ticket last made its rule sharper (the text follows the rule)." },
         "changeId": { "type": "string", "description": "The learned/changes.json entry that saved it." }
       }
     },

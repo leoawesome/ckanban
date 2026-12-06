@@ -60,7 +60,7 @@ export function LearnedPane({ slug, view, onChanged, onError, onOpenTicket, onOp
               <div className="ln-main">
                 <div className="ln-text">{c.kind === "removed" ? <>Removed: {c.text}</> : c.text}</div>
                 <div className="ln-src">
-                  {c.kind === "merged" ? `Merged ${c.old.length} notes into one` : c.kind === "rewrote" ? "Rewritten in general words" : "Removed"}
+                  {c.kind === "merged" ? `Merged ${c.old.length} notes into one` : c.kind === "rewrote" ? "Rewritten in general words" : c.kind === "sharpened" ? "Made sharper after the same mistake came back" : "Removed"}
                   {c.why ? `: ${c.why}` : ""} · {c.where} · <When at={c.at} />
                 </div>
                 {c.kind !== "removed" && c.old.length > 0 && (

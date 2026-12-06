@@ -26,11 +26,11 @@ export interface LearnCandidate {
   state: "watching" | "saved" | "undone" | "dropped";
 }
 
-/** A lesson the board saved, or one step of its weekly tidy, with its undo state. */
+/** A lesson the board saved, one step of its weekly tidy, or a saved rule made sharper after the same correction came back, with its undo state. */
 export interface LearnChange {
   id: string;
   at: string;
-  kind: "saved" | "merged" | "rewrote" | "removed";
+  kind: "saved" | "merged" | "rewrote" | "removed" | "sharpened";
   slug: string | null;
   text: string;
   old: string[];
