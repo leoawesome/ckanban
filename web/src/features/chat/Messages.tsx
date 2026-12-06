@@ -1,13 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  anyItemOpen, asksNight, clock, dayLabel, hashMoved, helperApi, itemStateKey, itemStateLabel, levelLabel, levelTone, nightQuestion, openedLine,
+  anyItemOpen, asksNight, clock, dayLabel, helperApi, itemStateKey, itemStateLabel, levelLabel, levelTone, nightQuestion, openedLine,
   asOpenedHistory, messageHash, rowsByBoard, setHelperStatus, setUnread, stillWaitingLine, tapWord, useHelper, userTrail, withoutLinks,
   type HelperStatus, type ItemState, type Message, type SummaryRow, type SummaryView,
 } from "../helper/helper";
-import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "../../components/icons";
-import { KeyHint } from "../../components/KeyHint";
-import { isTyping, panelStep } from "../../app/keynav";
-import { backLabel, stepTo } from "./msgNav";
+import { CheckIcon } from "../../components/icons";
+import { backLabel } from "./msgNav";
 import { useSwipeBack } from "../../lib/sheet";
 import { useNow } from "../../hooks/useNow";
 import { toast } from "../../components/toast";
@@ -94,60 +92,26 @@ export function TellHelper({ hint = TELL_HINT, multiline }: { hint?: string; mul
   );
 }
 
+/** Whether a message is on the Alerts page: urgent, a reminder, or a practice alert. */
+const isAlertMessage = (m: Message) => m.level === "urgent" || m.level === "reminder" || !!m.practice;
+
 /**
  * #/~messages/<id>: the full text in large type, why, each ticket with Open, what was sent where (the reminder trail),
  * a "Tell the helper" box and, on urgent ones, Got it / Not urgent. Opening the page only marks the message read.
  */
-export function MessagePage({ id, onBack, onOpenTicket }: { id: string; onBack: () => void; onOpenTicket: (board: string, ticketId: string) => void }) {
-  const { status, messagesRev } = useHelper();
+export function MessagePage({ id, onBack, onOpenTicket }: { id: string; onBack: (alert: boolean) => void; onOpenTicket: (board: string, ticketId: string) => void }) {
+  const { status } = useHelper();
   const [m, setM] = useState<Message | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<"got-it" | "not-urgent" | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const now = useNow();
-  // Swipe right to go back to the list (phone).
+  // Swipe right to go back (phone).
   const pageRef = useRef<HTMLElement>(null);
-  const swipe = useSwipeBack(pageRef, onBack);
-  // Up/down walk every message, newest first (the Alerts page lists only urgent ones, so it has no order of its own).
-  const [nav, setNav] = useState<{ newer: string | null; older: string | null }>({ newer: null, older: null });
-  useEffect(() => {
-    let live = true;
-    helperApi.near(id, "all").then((r) => { if (live) setNav({ newer: r.newer, older: r.older }); }, () => {});
-    return () => { live = false; };
-  }, [id, messagesRev]);
-  const navRef = useRef(nav);
-  navRef.current = nav;
-  // Same history entry, so one Back still returns to the list.
-  const go = (to: string | null) => {
-    if (!to) return;
-    const from = location.href;
-    stepTo(history, to);
-    hashMoved(from);
-  };
-  useEffect(() => {
-    // ↑/K the newer message, ↓/J the older one (as in the ticket panel); Alt+↑/↓ also while typing.
-    const onKey = (e: KeyboardEvent) => {
-      if (e.isComposing || e.defaultPrevented || document.querySelector(".overlay, [role=dialog]")) return;
-      let dir: "prev" | "next" | null = null;
-      if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) dir = e.key === "ArrowUp" ? "prev" : "next";
-      else if (!isTyping(e)) dir = panelStep(e);
-      if (!dir) return;
-      const to = dir === "prev" ? navRef.current.newer : navRef.current.older;
-      if (!to) return;
-      e.preventDefault();
-      go(to);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-  const navButtons = (
-    <span className="ticket-nav msg-nav">
-      <button className="icon-btn" disabled={!nav.newer} onClick={() => go(nav.newer)} aria-label="Newer message" title="Newer message (↑ or K)"><ChevronUpIcon size={16} /></button>
-      <button className="icon-btn" disabled={!nav.older} onClick={() => go(nav.older)} aria-label="Older message" title="Older message (↓ or J)"><ChevronDownIcon size={16} /></button>
-      <KeyHint keys="↑↓ J K" />
-    </span>
-  );
-
+  // Back goes to Alerts for an alert, to the board for any other message (a gone or loading one counts as an alert).
+  const isAlert = !m || isAlertMessage(m);
+  const back = () => onBack(isAlert);
+  const swipe = useSwipeBack(pageRef, back);
   useEffect(() => {
     let live = true;
     setM(null);
@@ -184,7 +148,7 @@ export function MessagePage({ id, onBack, onOpenTicket }: { id: string; onBack: 
   if (error) {
     return (
       <main className="messages-page message-page" ref={pageRef} {...swipe}>
-        <div className="messages-top"><button className="link-btn msg-back" onClick={onBack}>{backLabel(history.state)}</button><span /><span /></div>
+        <div className="messages-top"><button className="link-btn msg-back" onClick={back}>{backLabel(history.state, isAlert)}</button><span /><span /></div>
         <div className="messages-body"><p className="muted">{error}</p></div>
       </main>
     );
@@ -194,7 +158,7 @@ export function MessagePage({ id, onBack, onOpenTicket }: { id: string; onBack: 
   // The morning's "Held overnight" line has its own card at the top.
   const raw = withoutLinks(m.text);
   const text = m.heldOvernight && raw.startsWith(m.heldOvernight) ? raw.slice(m.heldOvernight.length).trim() : raw;
-  const alert = m.level === "urgent" || m.level === "reminder" || !!m.practice;
+  const alert = isAlertMessage(m);
   // Settled by the user opening the ticket: a green line in place of Got it / Not urgent, the reminder text as history.
   const opened = alert && !m.tapped ? openedLine(m) : null;
   const plain = text.startsWith(m.oneLine) ? text.slice(m.oneLine.length).trim() : text;
@@ -205,9 +169,9 @@ export function MessagePage({ id, onBack, onOpenTicket }: { id: string; onBack: 
   return (
     <main className="messages-page message-page" ref={pageRef} {...swipe}>
       <div className="messages-top">
-        <button className="link-btn msg-back" onClick={onBack}>{backLabel(history.state)}</button>
+        <button className="link-btn msg-back" onClick={back}>{backLabel(history.state, isAlert)}</button>
         <span />
-        {navButtons}
+        <span />
       </div>
       <div className="messages-body">
         <div className="msg-row-head">

@@ -3,7 +3,8 @@
 // Every message page sits on a history entry with the Alerts list right under it, and the list sits on an entry
 // with the board under it. So the phone's back gesture (or browser Back) on a message always lands on the list, and
 // Back on the list lands on the board, however the message was opened: a row, a notification, a toast, the bell,
-// or a fresh page load. Prev/next replaces the entry, so it never piles up steps.
+// or a fresh page load. A message that isn't an alert (a summary, a direct message) isn't on the list, so its Back
+// skips the list and lands on the board.
 //
 // A notification's message is the one exception: it opens on top of whatever page the user was on (marker "notif"),
 // so Back returns to that page. A notification that launches the app (sw.js adds ?from=notif) puts the board under it.
@@ -22,6 +23,7 @@ export interface Hist {
   replaceState(state: unknown, unused: string, url: string): void;
   pushState(state: unknown, unused: string, url: string): void;
   back(): void;
+  go(delta: number): void;
 }
 
 export type Marker = "list" | "msg" | "notif";
@@ -79,13 +81,26 @@ export function openFromNotification(h: Hist, hash: string, currentHash: string)
   return true;
 }
 
-/** Prev/next on a message page: the same entry, now on the other message (a notification's entry stays one). */
-export function stepTo(h: Hist, id: string): void {
-  h.replaceState(marker(h.state) === "notif" ? h.state : mark(h.state, "msg"), "", messageHash(id));
-}
+/**
+ * What the message page's back button says: "‹ Back" over the page a notification opened it on, else "‹ Alerts" for
+ * an alert (urgent, reminder, practice) and "‹ Board" for any other message.
+ */
+export const backLabel = (state: unknown, alert = true) => (marker(state) === "notif" ? "‹ Back" : alert ? "‹ Alerts" : "‹ Board");
 
-/** What the message page's back button says: "‹ Back" over the page a notification opened it on, else "‹ Alerts". */
-export const backLabel = (state: unknown) => (marker(state) === "notif" ? "‹ Back" : "‹ Alerts");
+/**
+ * The message page's own back for a message that isn't an alert: a notification's entry as for alerts; with the list
+ * under it (and the board under the list), two steps back to the board; else (an old entry) the board on this entry.
+ */
+export function backFromMessage(h: Hist, boardHash: string, alert: boolean): "back" | "replace" {
+  const now = marker(h.state);
+  if (alert || now === "notif") return backToList(h, boardHash);
+  if (now === "msg") {
+    h.go(-2);
+    return "back";
+  }
+  h.replaceState(null, "", boardHash);
+  return "replace";
+}
 
 /**
  * The page's own back (‹ Alerts / ‹ Back, the sideways swipe): Back when the list (or, for a notification, the page

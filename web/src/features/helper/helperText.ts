@@ -268,11 +268,6 @@ export function spendLine(today: { checks: number; costUsd: number } | undefined
   return `Today: ${today.checks} check${today.checks === 1 ? "" : "s"}, ${usd}`;
 }
 
-// ---- a message page's up/down ----
-
-/** The tabs GET /api/messages/<id>/near still takes (the Alerts page has none). */
-export type MessageTab = "needs" | "all" | "summaries" | "quiet";
-
 // ---- the Alerts page ----
 
 /** "46 min", "3 h", "3 h 20 min", "2 days": how long an alert has waited. */

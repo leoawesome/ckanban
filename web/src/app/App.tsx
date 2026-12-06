@@ -73,7 +73,7 @@ import { ParallelConfirm } from "../features/ticket/ParallelConfirm";
 import { AvatarEditorHost } from "../features/avatar/AvatarEditor";
 import { closeSteps, openDepth } from "../features/board/ticketHistory";
 import { hashMoved, helperApi, messagesRoute, MESSAGES_HASH, setHelperStatus, takeReadFromHash, useHelper } from "../features/helper/helper";
-import { backToBoard, backToList, settleMessagesEntry } from "../features/chat/msgNav";
+import { backFromMessage, backToBoard, settleMessagesEntry } from "../features/chat/msgNav";
 import { HelperNotice, MessagePage } from "../features/chat/Messages";
 import { AlertsPage } from "../features/chat/Alerts";
 import { LAST_PROFILE, SAMPLE_OFFER, NO_VIA, sameMap, FILTERS, type FilterId, DISMISSED, readDismissed, tildePath, quiet, readLast, checkinOffer } from "./appState";
@@ -1044,7 +1044,7 @@ export function App() {
       {!msgRoute && profile && <h1 className="sr-only">{profile.name}</h1>}
       {msgRoute ? (
         msgRoute.id
-          ? <MessagePage key={msgRoute.id} id={msgRoute.id} onBack={() => { if (backToList(history, hashFor(slug)) === "replace") hashMoved(); }} onOpenTicket={openFrom} />
+          ? <MessagePage key={msgRoute.id} id={msgRoute.id} onBack={(alert) => { if (backFromMessage(history, hashFor(slug), alert) === "replace") hashMoved(); }} onOpenTicket={openFrom} />
           : <AlertsPage onBack={() => { if (backToBoard(history, hashFor(slug)) === "replace") hashMoved(); }} onSetupPush={() => setNotifications(true)} />
       ) : profiles === null ? (
         <div className="empty"><span className="spinner" /> Loading boards…</div>

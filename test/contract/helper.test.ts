@@ -426,6 +426,26 @@ describe("alerts", () => {
     expect(after.handled.find((h: any) => h.id === card.id)).toMatchObject({ how: "removed" });
   }, 60_000);
 
+  test("a ticket's own urgent notify with the helper off counts, then clears when its ticket is opened or deleted", async () => {
+    for (const end of ["seen", "deleted"] as const) {
+      const t = (await d.api("POST", p("/tickets"), { title: `Log in (${end})` })).data;
+      const from = events.length;
+      const r = await d.api("POST", p(`/tickets/${t.id}/notify`), { message: "Please log in to the dashboard.", urgent: true }, { [RUN]: `${SLUG}/${t.id}` });
+      ok(r, 200, "urgent notify");
+      await updatedTo(1, from, `messages.updated with 1 after the urgent notify (${end})`);
+      const card = (await d.api("GET", "/api/messages/alerts")).data.waiting.find((c: any) => c.ticketId === t.id);
+      expect(card).toMatchObject({ board: SLUG, ticketId: t.id, tickets: 1 });
+      expect(typeof card.key).toBe("string");
+      const endFrom = events.length;
+      if (end === "seen") ok(await d.api("POST", p(`/tickets/${t.id}/seen`), {}), 200, "seen");
+      else expect((await d.api("DELETE", p(`/tickets/${t.id}`))).status).toBe(204);
+      await updatedTo(0, endFrom, `messages.updated with 0 after ${end}`);
+      const after = (await d.api("GET", "/api/messages/alerts")).data;
+      expect(after.open).toBe(0);
+      expect(after.handled.find((h: any) => h.id === card.id)).toMatchObject({ how: end === "seen" ? "opened" : "removed" });
+    }
+  }, 60_000);
+
   test("Got it on an alert already read (opened in Details) still sends the new count", async () => {
     const from = events.length;
     ok(await phone(d, "POST", "/api/notify", { helper: true }), 200, "helper on");

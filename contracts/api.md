@@ -367,7 +367,7 @@ from a board sets `frontDesk` to that board.
 | GET | `/api/messages/alerts` | query `count=1`: only the number | 200 `{open, waiting: [card], handled: [row]}`, see below; with `count=1` 200 `{open}` (no rows, no board names: the bell's first number) | |
 | POST | `/api/messages/read-all` | body ignored | 200 `{marked, unread}` | |
 | GET | `/api/messages/:id` | | 200 message with its states | 404 |
-| GET | `/api/messages/:id/near` | query `tab`, `keep` | 200 `nearOf()` result (newer and older message) | 404 |
+| GET | `/api/messages/:id/near` | query `tab`, `keep` | 200 `nearOf()` result (newer and older message); the page no longer uses it, kept for old pages | 404 |
 | POST | `/api/messages/:id/read` | body ignored | 200 `{message, unread}` | 404 |
 | POST | `/api/messages/:id/got-it` | `{key?}`; user only | 200 helper result plus `message`, `unread`; clears the alert with the helper on or off | 404, 403, `HelperError` status, else 400 |
 | POST | `/api/messages/:id/not-urgent` | same | same | same |
@@ -392,7 +392,10 @@ are never alerts. An alert is open (in `waiting`, counted in `open`) while no Go
 its messages and one of its tickets still waits: the ticket exists, its wait record is open and it wasn't opened after
 the newest urgent message. A practice alert is open until its tap, a newer practice alert or a day after it was sent.
 An urgent alert about no ticket (no items, like "Browser logged out") is open until its tap or a day after its newest
-message; another one with exactly the same `oneLine` while it is open joins its card as a reminder.
+message; another one with exactly the same `oneLine` while it is open joins its card as a reminder. A ticket's own
+`notify` with `urgent: true` while the helper is off opens a wait record too (kind `message`, told `direct`, its key on
+the message item), so it waits like any alert about one ticket: until the ticket is opened, a tap, or the ticket is
+deleted (`removed`).
 - card, newest first: `{id (newest message), firstId, key (null unless one ticket), at (first message), lastAt,
   oneLine (newest urgent message, not clipped), board, boardName, ticketId, title (null unless one ticket), reminders,
   tickets (0 for practice and for an alert about no ticket, whose key, board, boardName, ticketId and title are null),

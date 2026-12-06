@@ -5044,8 +5044,6 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
 .msg-item-state.s-answered { color: var(--ok); }
 .msg-item-state.s-answered::before { content: "✓ "; }
 .msg-item-state.s-removed { color: var(--muted); }
-.msg-nav { justify-self: end; gap: var(--sp-2); }
-.msg-nav .icon-btn { min-width: 40px; min-height: 40px; display: inline-flex; align-items: center; justify-content: center; }
 .msg-sum { gap: var(--sp-3); }
 /* A message page: one scale. Titles (rows, cards) 16 px bold, their second line 14 px muted. */
 .message-page .msg-ttl { font-size: var(--fs-lg); line-height: 1.3; overflow-wrap: anywhere; }

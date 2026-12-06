@@ -690,4 +690,59 @@ mod tests {
         assert_eq!(out.open, 0);
         assert!(out.handled.is_empty());
     }
+
+    /// A ticket's own urgent notify with the helper off: a `message` record told "direct", its key on the item.
+    fn helper_off_notify(name: &str) -> (waits::WaitStore, std::path::PathBuf, Msg, String) {
+        let dir = std::env::temp_dir().join(format!("alerts-notify-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = parse_date(&t(0)).unwrap();
+        let clock = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(now as u64));
+        let c = clock.clone();
+        let mut w = waits::WaitStore::new(&dir, std::sync::Arc::new(move || c.load(std::sync::atomic::Ordering::SeqCst) as f64));
+        let label = "Please log in to the dashboard.";
+        let nw = waits::NewWait {
+            board: "p".into(),
+            ticket_id: "t1".into(),
+            kind: "message".into(),
+            identity: waits::wait_identity("message", Some(label)),
+            question: label.into(),
+            label: label.into(),
+            since: t(0),
+            urgent: true,
+            why: None,
+        };
+        let key = rs(&w.add(&nw, false, Some("direct")), "key").to_string();
+        let mut it = item("p", "t1", "x");
+        it["key"] = key.clone().into();
+        let m = msg("n1", "urgent", 0, vec![it]);
+        w.update(&key, vec![("messageId", "n1".into())]);
+        clock.fetch_add(5 * 60_000, std::sync::atomic::Ordering::SeqCst);
+        (w, dir, m, key)
+    }
+
+    #[test]
+    fn an_urgent_notify_with_the_helper_off_waits_until_its_ticket_is_opened() {
+        let (mut w, dir, m, key) = helper_off_notify("opened");
+        let r = w.get(&key).unwrap().clone();
+        assert!(is_open(&r) && ro(&r, "fallbackAt").is_none() && ro(&r, "digestAt").is_none());
+        let out = run(vec![m.clone()], w.all_values().into_iter().filter_map(|v| v.as_object().cloned()).collect(), 5, &[]);
+        assert_eq!(out.open, 1);
+        assert_eq!(out.waiting[0]["key"], key.as_str());
+        w.opened("p", "t1");
+        let out = run(vec![m], w.all_values().into_iter().filter_map(|v| v.as_object().cloned()).collect(), 6, &[]);
+        assert_eq!(out.open, 0);
+        assert_eq!(out.handled[0]["how"], "opened");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_urgent_notify_with_the_helper_off_ends_removed_when_its_ticket_is_deleted() {
+        let (mut w, dir, m, key) = helper_off_notify("deleted");
+        w.close(&[key], "deleted");
+        let out = run(vec![m], w.all_values().into_iter().filter_map(|v| v.as_object().cloned()).collect(), 6, &["t1"]);
+        assert_eq!(out.open, 0);
+        assert_eq!(out.handled[0]["how"], "removed");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

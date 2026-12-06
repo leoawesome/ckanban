@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use super::core::{HelperCore, OutBody};
 use super::messages::NewMessage;
 use super::notify_settings::kind_on;
-use super::waits::{NewWait, wait_identity};
+use super::waits::{NewWait, rs, wait_identity};
 use crate::bus::BusEvent;
 use crate::index::attention::{step_wait, ticket_attention};
 use crate::index::family::feature_rows;
@@ -471,7 +471,27 @@ impl Watcher {
         let board_name = board.board_name(slug);
         let url = self.core.link(slug, Some(&target.id));
         let notify = json!({ "board": slug, "boardName": board_name, "ticketId": target.id, "title": target.title, "kind": "message", "label": label, "url": url });
-        let item = json!({ "board": slug, "boardName": board_name, "ticketId": target.id, "title": target.title, "question": label });
+        let mut item = json!({ "board": slug, "boardName": board_name, "ticketId": target.id, "title": target.title, "question": label });
+        // An urgent one is an alert about its ticket: it gets a wait record (already told, so no fallback or digest),
+        // which keeps it on the bell until the user opens the ticket, taps Got it or Not urgent, or the ticket goes.
+        let rec_key = urgent.then(|| {
+            let w = NewWait {
+                board: slug.into(),
+                ticket_id: target.id.clone(),
+                kind: "message".into(),
+                identity: wait_identity("message", Some(&label)),
+                question: label.clone(),
+                label: label.clone(),
+                since: iso(now),
+                urgent: true,
+                why: why.clone(),
+            };
+            let rec = self.core.lock().waits.add(&w, false, Some("direct"));
+            rs(&rec, "key").to_string()
+        });
+        if let Some(k) = &rec_key {
+            item["key"] = k.clone().into();
+        }
         let full = format!("{} ({board_name})\n\n{label}{}", target.title, why.as_ref().map(|w| format!("\n\nWhy: {w}")).unwrap_or_default());
         let level = if urgent { "urgent" } else { "message" };
         let mut m = NewMessage::new(level, js::head16(&format!("{}: {label}", target.title), 240).to_string(), full.clone());
@@ -481,7 +501,10 @@ impl Watcher {
         if urgent {
             out = out.with("urgent", true);
         }
-        let (_, results) = self.core.send(m, out, None).await;
+        let (message, results) = self.core.send(m, out, None).await;
+        if let Some(k) = &rec_key {
+            self.core.lock().waits.update(k, vec![("messageId", message.get("id").cloned().unwrap_or(Value::Null))]);
+        }
         let find = |c: &str| results.iter().find(|r| r.get("channel").and_then(Value::as_str) == Some(c));
         let ok = |r: Option<&Value>| r.is_some_and(|r| r.get("ok") == Some(&Value::Bool(true)));
         let numf = |r: Option<&Value>, k: &str| r.and_then(|r| r.get(k)).and_then(Value::as_f64).unwrap_or(0.0);

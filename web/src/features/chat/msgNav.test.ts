@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { backLabel, backToList, marker, openFromList, openFromNotification, settleMessagesEntry, stepTo, type Hist } from "./msgNav";
+import { backFromMessage, backLabel, backToList, marker, openFromList, openFromNotification, settleMessagesEntry, type Hist } from "./msgNav";
 
 /** A pretend window.history: entries with state and address, a current index; pushState drops what was ahead. */
 function fakeHistory(first: string, state: unknown = null) {
@@ -11,6 +11,7 @@ function fakeHistory(first: string, state: unknown = null) {
     replaceState(s, _u, url) { entries[i] = { state: s, url }; },
     pushState(s, _u, url) { entries.splice(i + 1); entries.push({ state: s, url }); i++; },
     back() { if (i > 0) i--; },
+    go(d) { i = Math.max(0, Math.min(entries.length - 1, i + d)); },
     entries,
     url: () => entries[i].url,
     index: () => i,
@@ -85,21 +86,34 @@ test("opened from the list: Back returns to the list", () => {
   expect(h.url()).toBe("#/~messages");
 });
 
-test("stepping to another message keeps the notification's marker, so Back still returns", () => {
-  const h = fakeHistory(BOARD);
-  openFromNotification(h, MSG, BOARD);
-  stepTo(h, "m2");
-  expect(h.url()).toBe("#/~messages/m2");
-  expect(marker(h.state)).toBe("notif");
-  settleMessagesEntry(h, "#/~messages/m2", MSG, BOARD);
-  expect(h.entries.length).toBe(2);
-  expect(backToList(h, BOARD)).toBe("back");
+test("a message that isn't an alert says Board and goes back past the list to the board", () => {
+  const h = fakeHistory(MSG);
+  settleMessagesEntry(h, MSG, null, BOARD);
+  expect(backLabel(h.state, false)).toBe("‹ Board");
+  expect(backLabel(h.state, true)).toBe("‹ Alerts");
+  expect(backFromMessage(h, BOARD, false)).toBe("back");
   expect(h.url()).toBe(BOARD);
+  expect(h.index()).toBe(0);
 });
 
-test("stepping from the list's message keeps it a list message", () => {
+test("an alert's Back still lands on the list", () => {
   const h = fakeHistory("#/~messages", { ckMsgs: "list" });
   openFromList(h, "m1");
-  stepTo(h, "m2");
-  expect(marker(h.state)).toBe("msg");
+  expect(backFromMessage(h, BOARD, true)).toBe("back");
+  expect(h.url()).toBe("#/~messages");
+});
+
+test("a non-alert on an old entry with nothing of ours under it: the board replaces it", () => {
+  const h = fakeHistory(MSG);
+  expect(backFromMessage(h, BOARD, false)).toBe("replace");
+  expect(h.url()).toBe(BOARD);
+  expect(marker(h.state)).toBe(null);
+});
+
+test("a non-alert a notification opened keeps ‹ Back to the page it opened over", () => {
+  const h = fakeHistory("#/kanban/t_1");
+  openFromNotification(h, MSG, "#/kanban/t_1");
+  expect(backLabel(h.state, false)).toBe("‹ Back");
+  expect(backFromMessage(h, BOARD, false)).toBe("back");
+  expect(h.url()).toBe("#/kanban/t_1");
 });

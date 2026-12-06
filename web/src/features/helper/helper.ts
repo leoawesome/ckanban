@@ -34,7 +34,7 @@ export interface HelperStatus {
   today?: { checks: number; costUsd: number };
 }
 
-import { readFromHash, type Message, type MessageTab } from "./helperText";
+import { readFromHash, type Message } from "./helperText";
 export type { Message, MessageItem, MessageLevel, MessageSend } from "./helperText";
 
 export interface FeedbackLine {
@@ -59,8 +59,6 @@ export const helperApi = {
   /** Just the bell's number (the server skips building the rows; an older one ignores count=1 and still sends open). */
   alertCount: () => req<Pick<AlertsView, "open">>("GET", "/api/messages/alerts?count=1"),
   /** A message page's up/down: the newer and older message in a tab's order. */
-  near: (id: string, tab: MessageTab) =>
-    req<{ tab: MessageTab; newer: string | null; older: string | null }>("GET", `/api/messages/${encodeURIComponent(id)}/near?tab=${tab}`),
   message: (id: string) => req<Message>("GET", `/api/messages/${encodeURIComponent(id)}`),
   markRead: (id: string) => req<{ message: Message; unread: number }>("POST", `/api/messages/${encodeURIComponent(id)}/read`, {}),
   stop: (id: string, how: "got-it" | "not-urgent", key?: string | null) =>
