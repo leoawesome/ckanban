@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { fileFinder } from "../../lib/fileLinkContext";
-import { codePath, splitPathLabel, textPaths } from "./filePaths";
+import { codePath, splitFileName, splitPathLabel, textPaths } from "./filePaths";
 
 test("codePath takes relative, absolute and home paths", () => {
   expect(codePath("applications/sierra/swe-agent/review-for-leo.md")).toBe("applications/sierra/swe-agent/review-for-leo.md");
@@ -105,4 +105,13 @@ test("splitPathLabel leaves a long Bash label and a cut path alone", () => {
   expect(splitPathLabel("Grep: src/a/b.ts")).toBeNull();
   expect(splitPathLabel(`Read: /tmp/${"d".repeat(120)}/shot.png`.slice(0, 6 + 120))).toBeNull();
   expect(splitPathLabel(`Write: /tmp/${"d".repeat(90)}/a.md`)).toEqual({ lead: "Write: ", dir: `/tmp/${"d".repeat(90)}/`, file: "a.md" });
+});
+
+test("splitFileName: keeps the end and type of a long name; a short name is whole", () => {
+  expect(splitFileName("a31de214adcff7862bc9f7dfefa46701.jpg")).toEqual({ stem: "a31de214adcff7862bc9f7dfefa", tail: "46701.jpg" });
+  expect(splitFileName("plan.md")).toEqual({ stem: "plan.md", tail: "" });
+  expect(splitFileName("Makefile")).toEqual({ stem: "Makefile", tail: "" });
+  expect(splitFileName("a-very-long-name-without-type")).toEqual({ stem: "a-very-long-name-without", tail: "-type" });
+  const s = splitFileName("user-iphone-chat-screenshot.png");
+  expect(s.stem + s.tail).toBe("user-iphone-chat-screenshot.png");
 });

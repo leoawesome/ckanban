@@ -47,7 +47,7 @@ import { shortNote, waitingItems, type WaitingItem } from "../ticket/taskCards";
 import { useSimpler } from "../ticket/Simpler";
 import { replyText, simplifiable } from "../ticket/simplifyText";
 import { ErrorTurn, LetterAvatar, ReplyActions, ReplyAnnouncer, SendOrStop, StepsLine, TimeDivider, Turn, WorkingRow, useWorkingRing } from "./ConvTurn";
-import { fromAutomation, fromTicket, layoutTurns, mergeTurnSteps, placeByTime, plainActivity, stepsSummary, telegramMarks, type TurnLayout } from "./chatTurns";
+import { fromAutomation, fromTicket, heldSteps, layoutTurns, mergeTurnSteps, placeByTime, plainActivity, stepsSummary, telegramMarks, type TurnLayout } from "./chatTurns";
 import { DockedLive, NeedsYouBar } from "./ComposerStrip";
 import { dockShown, needsYou } from "./stripRules";
 import { attentionGoal } from "../board/attentionGoal";
@@ -841,6 +841,16 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // Rows after the saved conversation (sent messages, the reply being written, the working row) continue Claude's turn
   // only when Claude spoke last.
   let tail = blocks.length ? speaker(blocks[blocks.length - 1]) : "";
+  // A reply still arriving shows under the saved conversation: the turn's steps line (the typing bubble) is drawn under
+  // it too, where the saved copy will put it, so the bubble stays the newest row (heldSteps).
+  const held = heldSteps({
+    kinds: blocks.map((b) => b.kind), arriving: !!live || waitingHandoff.length > 0,
+    between: pending.some((p) => !p.steer) || !!ticket.interrupted?.partial,
+    divider: dividerAt >= blocks.length - 1 || !!layout.at(-1)?.divider,
+  });
+  const heldLayout = held >= 0 ? { ...layout[held], start: false } : null;
+  // When the held steps line started Claude's turn, the arriving reply starts it instead (name and face on it).
+  if (held >= 0 && layout[held].start) tail = "";
   const tailStart = () => {
     const start = tail !== "claude";
     tail = "claude";
@@ -1057,7 +1067,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
               {i === dividerAt && divider}
               {layout[i].divider && <TimeDivider label={layout[i].divider!} />}
               {/* Drawn again only when its deps change (see blockDeps). */}
-              <MemoBlock deps={blockDeps(b, old, layout[i], newest)} render={() => renderBlock(b, old, layout[i], newest)} />
+              {i !== held && <MemoBlock deps={blockDeps(b, old, layout[i], newest)} render={() => renderBlock(b, old, layout[i], newest)} />}
               {i === newestReply && quickShown.length > 0 && !need && (
                 <Turn start={false} avatar={null} className="no-av">
                   <QuickReplies key={quickEntry!.uuid} replies={quickShown} onTap={(t) => send(t, { draft: false })} onEdit={editQuick} />
@@ -1107,6 +1117,11 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
             </div>
           </Turn>
         )}
+        {held >= 0 && heldLayout && (() => {
+          const b = blocks[held];
+          const old = before(b.kind === "entry" ? b.e : b.items[0], bp?.at);
+          return <MemoBlock deps={blockDeps(b, old, heldLayout, true)} render={() => renderBlock(b, old, heldLayout, true)} />;
+        })()}
         <ReplyAnnouncer live={!!live} />
         {running && !live && !!ticket.waitingOn?.length && <WaitingCard tasks={ticket.waitingOn} />}
         {!running && ticket.outcome === "stopped" && blocks.length > 0 && speaker(blocks[blocks.length - 1]) === "claude" && !pending.length && (

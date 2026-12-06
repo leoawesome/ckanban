@@ -45,3 +45,18 @@ export function splitPathLabel(label: string): { lead: string; dir: string; file
   if (cut < 0) return null;
   return { lead: `${m[1]}: `, dir: path.slice(0, cut + 1), file: path.slice(cut + 1) };
 }
+
+/** How many letters of a file name's end stay next to its type when even the name is cut ("a31de…46701.jpg"). */
+const KEPT_END = 5;
+
+/**
+ * A file name split so a row too narrow for all of it cuts its middle and keeps its end and type:
+ * "a31de214adcff7862bc9f7dfefa46701.jpg" is { stem: "a31de214adcff7862bc9f7dfefa", tail: "46701.jpg" }. A short name
+ * (nothing worth cutting before that end) is all stem, with an empty tail.
+ */
+export function splitFileName(file: string): { stem: string; tail: string } {
+  const ext = EXT.exec(file)?.[0] ?? "";
+  const keep = ext.length + KEPT_END;
+  if (ext.length === file.length || file.length <= keep + 3) return { stem: file, tail: "" };
+  return { stem: file.slice(0, file.length - keep), tail: file.slice(file.length - keep) };
+}

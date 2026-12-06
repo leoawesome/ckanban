@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { dividerLabel, layoutTurns, mergeTurnSteps, placeByTime, plainActivity, plainAction, plainStep, shortStep, stepsSummary, wakeLabel } from "./chatTurns";
+import { dividerLabel, heldSteps, layoutTurns, mergeTurnSteps, placeByTime, plainActivity, plainAction, plainStep, shortStep, stepsSummary, wakeLabel } from "./chatTurns";
 
 const at = (min: number) => new Date(Date.UTC(2026, 9, 25, 6, 0) + min * 60_000).toISOString();
 const NOW = Date.UTC(2026, 9, 25, 8, 0);
@@ -185,4 +185,14 @@ test("wakeLabel: tool ticket updates say 'task'; other board wakes keep 'Board u
   expect(wakeLabel("every tool ticket finished")).toBe("Every task finished");
   expect(wakeLabel("1 update from a child ticket")).toBe("Board update: 1 update from a child ticket");
   expect(wakeLabel("status refresh")).toBe("Board update: status refresh");
+});
+
+test("heldSteps: the turn's steps line moves under a reply still arriving, only when nothing else is between", () => {
+  const kinds = ["entry", "tools"];
+  expect(heldSteps({ kinds, arriving: true, between: false, divider: false })).toBe(1);
+  expect(heldSteps({ kinds, arriving: false, between: false, divider: false })).toBe(-1);
+  expect(heldSteps({ kinds, arriving: true, between: true, divider: false })).toBe(-1);
+  expect(heldSteps({ kinds, arriving: true, between: false, divider: true })).toBe(-1);
+  expect(heldSteps({ kinds: ["tools", "entry"], arriving: true, between: false, divider: false })).toBe(-1);
+  expect(heldSteps({ kinds: [], arriving: true, between: false, divider: false })).toBe(-1);
 });

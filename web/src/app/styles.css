@@ -3141,7 +3141,12 @@ button.pill:hover { color: var(--text); }
 /* The folders give way first (the ellipsis at their start: rtl box, the text itself kept left to right). */
 .cut-dir { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; direction: rtl; }
 .cut-dir::before, .cut-dir::after { content: "\200e"; }
-.cut-file { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+/* Folders and file name share the room after the lead ("Read: "), so the file name is never wider than that room;
+   when even it doesn't fit, its middle goes and its end and type stay ("a31de…46701.jpg"). */
+.cut-path { display: flex; flex: 0 1 auto; min-width: 0; }
+.cut-file { display: flex; flex: none; max-width: 100%; }
+.cut-stem { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cut-tail { flex: none; }
 .tool-row:not([open]) > summary > .tool-out { flex-basis: 100%; }
 .tool-row > summary::-webkit-details-marker { display: none; }
 .tool-row > summary::before { content: "▸ "; color: var(--muted); }
