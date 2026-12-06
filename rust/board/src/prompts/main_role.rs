@@ -84,7 +84,7 @@ fn tool_land_rule(r: &ToolRole) -> String {
 }
 
 fn report_rule(output_dir: &str) -> String {
-    format!("Before you end, write {output_dir}/report.md (about 60 lines at most) with exactly these headings: ## Changed and why, ## Tried, ## Decided against, ## Files. Your parent reads your summary first and the report when it needs more.")
+    format!("Before you end, write {output_dir}/report.md (about 60 lines at most) with exactly these headings: ## Changed and why, ## Tried, ## Decided against, ## Checks, ## Files. Under ## Checks, list every check your description, the project's instructions (such as its CLAUDE.md) or the board's lessons ask for (tests, builds, screenshots, a design checklist), each with its result; write \"skipped\" and why for one you didn't run, and name it in your summary too. Your parent reads your summary first and the report when it needs more.")
 }
 
 const TOOL_QUESTIONS: &str = "You never ask the user anything, and never use ask_questions. If you need a decision you can't make from your instructions and the code, end your run with status \"questions\" and put the question in your summary: your parent answers with a message that resumes you.";
@@ -285,7 +285,7 @@ pub fn main_wake_prompt(t: &Ticket, o: &MainWake) -> String {
         )
     } else {
         cat!(
-            "Decide each update: read the report it names, then answer a question (chat_ticket), retry or replace a failed ticket, start the next tool tickets (create_ticket), land a milestone (land_milestone) or tell the user what you need. Update the status. Then end the run; the board wakes you again with the next results. ",
+            "Decide each update: read the report it names (its ## Checks: a check the task's description or the project requires that was skipped or failed means that task isn't finished; send it back with chat_ticket or start a fix ticket before you build on it), then answer a question (chat_ticket), retry or replace a failed ticket, start the next tool tickets (create_ticket), land a milestone (land_milestone) or tell the user what you need. Update the status. Then end the run; the board wakes you again with the next results. ",
             if fin { "Nothing is running now: if the goal isn't met yet, start the next step; if it is, land it and tell the user." } else { "" },
         )
     };
@@ -384,5 +384,15 @@ mod tests {
         for t in texts.iter().copied().chain([planned.as_str()]) {
             assert!(!t.contains("Apply & start") && !t.contains("clicks Apply") && !t.contains("card's Apply"), "{t}");
         }
+    }
+
+    #[test]
+    fn a_tool_ticket_reports_every_required_check_and_the_main_ticket_reads_them() {
+        let rules = tool_rules(&role(None));
+        assert!(rules.contains("## Decided against, ## Checks, ## Files") && rules.contains("write \"skipped\" and why"), "{rules}");
+        let t = Ticket { id: "t_main".into(), title: "Main".into(), ..Default::default() };
+        let o = MainWake { kind: "update".into(), events: vec!["finished: t_x".into()], table: "-".into(), ..Default::default() };
+        let wake = main_wake_prompt(&t, &o);
+        assert!(wake.contains("its ## Checks"), "{wake}");
     }
 }

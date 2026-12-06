@@ -9,7 +9,7 @@ use regex::Regex;
 use serde_json::{json, Map, Value};
 
 use crate::prompts::js::slice16;
-use crate::team::notes::{note_text, parse_notes, Note, Scope, ALL_ROLES};
+use crate::team::notes::{note_text, parse_notes, replies_tag, Note, Scope, ALL_ROLES};
 
 /// Candidates seen once are dropped after this many days.
 pub const EXPIRE_DAYS: f64 = 60.0;
@@ -201,11 +201,17 @@ pub struct Learned {
     pub standing: Option<String>,
     pub evidence: String,
     pub mistake: String,
+    /// The learning call's `for`: Some(true) "replies" (how Claude talks to the user), Some(false) "work".
+    pub replies: Option<bool>,
 }
 
 impl Learned {
     pub fn to_json(&self) -> Value {
-        json!({ "text": self.text, "match": self.r#match, "standing": self.standing, "evidence": self.evidence, "mistake": self.mistake })
+        let mut v = json!({ "text": self.text, "match": self.r#match, "standing": self.standing, "evidence": self.evidence, "mistake": self.mistake });
+        if let Some(r) = self.replies {
+            v["replies"] = Value::Bool(r);
+        }
+        v
     }
 }
 
@@ -234,6 +240,11 @@ pub fn add_to_pile(pile: &mut Value, l: &Learned, kind: &str, dest: &Value, sour
         if standing {
             hit["standing"] = Value::Bool(true);
         }
+        if let Some(r) = l.replies
+            && !hit.get("replies").is_some_and(Value::is_boolean)
+        {
+            hit["replies"] = Value::Bool(r);
+        }
         if s(hit, "state") == "watching" && !text.is_empty() && (!truthy(hit.get("general")) || s(hit, "text").is_empty()) {
             hit["text"] = Value::String(text.clone());
             hit["general"] = Value::Bool(true);
@@ -261,6 +272,9 @@ pub fn add_to_pile(pile: &mut Value, l: &Learned, kind: &str, dest: &Value, sour
     c.insert("state".into(), Value::String("watching".into()));
     if standing {
         c.insert("standing".into(), Value::Bool(true));
+    }
+    if let Some(r) = l.replies {
+        c.insert("replies".into(), Value::Bool(r));
     }
     let list = candidates_mut(pile);
     list.push(Value::Object(c));
@@ -299,6 +313,7 @@ pub fn serialize_rules(notes: &[Note]) -> String {
     for n in notes {
         let mut src = vec![if n.by == "you" { "by you".to_string() } else { format!("from @{}", n.by) }];
         src.extend(n.date.clone().filter(|d| !d.is_empty()));
+        src.extend(replies_tag(n).map(String::from));
         out.push_str(&format!("- {} <!-- {} -->\n", note_text(&n.text), src.join(", ")));
     }
     out
@@ -306,6 +321,13 @@ pub fn serialize_rules(notes: &[Note]) -> String {
 
 /// `rulesBlock`: the rules as a block for a run's first prompt; "" for none.
 pub fn rules_block(rules: &[Note]) -> String {
+    rules_block_for(rules, true)
+}
+
+/// The rules block for a run; `with_user` false (a run nobody talks to, such as an unattended tool ticket) leaves out
+/// the lessons about replies to the user.
+pub fn rules_block_for(rules: &[Note], with_user: bool) -> String {
+    let rules: Vec<&Note> = rules.iter().filter(|r| with_user || r.for_unattended()).collect();
     if rules.is_empty() {
         return String::new();
     }
@@ -316,10 +338,10 @@ pub fn rules_block(rules: &[Note]) -> String {
     )
 }
 
-/// `learnedRulesBlock`: the board's learned rules file as a run's prompt block.
-pub fn learned_rules_block(root: &std::path::Path, slug: &str) -> String {
+/// `learnedRulesBlock`: the board's learned rules file as a run's prompt block (see `rules_block_for`).
+pub fn learned_rules_block(root: &std::path::Path, slug: &str, with_user: bool) -> String {
     match std::fs::read_to_string(rules_path(root, slug)) {
-        Ok(t) => rules_block(&parse_notes(&t)),
+        Ok(t) => rules_block_for(&parse_notes(&t), with_user),
         Err(_) => String::new(),
     }
 }
@@ -450,6 +472,15 @@ fn rule_or_text(l: &Value) -> Option<&Value> {
     }
 }
 
+/// A `for` answer: "replies" Some(true), "work" Some(false), anything else None.
+fn audience(v: Option<&Value>) -> Option<bool> {
+    match str_trim(v).to_lowercase().as_str() {
+        "replies" => Some(true),
+        "work" => Some(false),
+        _ => None,
+    }
+}
+
 /// `parseLearned`.
 pub fn parse_learned(text: &str, ids: &[String], max: usize, keep_empty: bool) -> Option<Vec<Learned>> {
     let v = json_object(text)?;
@@ -468,6 +499,7 @@ pub fn parse_learned(text: &str, ids: &[String], max: usize, keep_empty: bool) -
             standing: (!standing.is_empty()).then_some(standing),
             evidence: slice16(&note_text(&str_trim(l.get("evidence"))), 300).to_string(),
             mistake: slice16(&note_text(&str_trim(l.get("mistake"))), 300).to_string(),
+            replies: audience(l.get("for")),
         });
     }
     out.truncate(max);
@@ -612,6 +644,10 @@ pub fn apply_tidy_op(files: &Files, op: &TidyOp, list: &[TidyNote], today: &str,
     note.text = text.clone();
     if matches!(op, TidyOp::Merge { .. }) {
         note.date = Some(today.to_string());
+        // Lessons for replies and for the work merged into one: the sort pass decides again.
+        if refs.iter().any(|r| r.note.replies != first.note.replies) {
+            note.replies = None;
+        }
     }
     *next_uid += 1;
     let uid = *next_uid;
@@ -632,6 +668,9 @@ pub fn apply_tidy_op(files: &Files, op: &TidyOp, list: &[TidyNote], today: &str,
 
 const GENERAL: &str = "A lesson is one short rule (at most 200 characters) that would help on a different task: what to do and when. No ticket or issue ids, ticket names, people, message numbers, counts, or paths and examples that only fit this one task (a command or file name only when the rule can't be followed without it).";
 
+/// How a lesson is sorted: the learning call and the sort pass both use it.
+const AUDIENCE: &str = "Set \"for\" to \"replies\" when the rule is only about how Claude talks to the user (how it words, orders or shortens a reply or a report, what it asks and when, when it waits for a yes) or about a last step that only the run talking to the user takes (putting the work live, restarting the app, asking the user to pick new work). Set it to \"work\" when the rule is about doing the work itself (checks, tests, tools, files, finishing every part, trying a fix on the real screen), even when the mistake showed up in a reply. Claude also runs tasks that nobody talks to and that report to another Claude: they get the \"work\" rules only.";
+
 const PLAIN: &str = "Write for a person who is not technical: plain everyday words. No filler, no em dashes, no arrows standing in for words, no made-up abbreviations. Write in the language the user writes in.";
 
 pub static LEARN_SYSTEM: LazyLock<String> = LazyLock::new(|| {
@@ -644,9 +683,10 @@ Find mistakes Claude made that the user had to correct. Only count one that woul
 
 For each lesson, set match to the id of the PILE lesson that says the same thing (following one makes following the other unnecessary), or \"\" when none does.
 Set standing to the user's exact words, copied character for character from what they typed, only when they said the rule holds from now on (\"always\", \"never\", \"from now on\", \"every time\", or the same in their language); otherwise \"\".
+{AUDIENCE}
 
 Answer with JSON only, no other text:
-{{\"lessons\":[{{\"mistake\":\"...\",\"evidence\":\"...\",\"rule\":\"...\",\"match\":\"\",\"standing\":\"\"}}]}}
+{{\"lessons\":[{{\"mistake\":\"...\",\"evidence\":\"...\",\"rule\":\"...\",\"for\":\"work\",\"match\":\"\",\"standing\":\"\"}}]}}
 - mistake: what went wrong, one plain sentence.
 - evidence: the user's own words that corrected it, quoted exactly (shorten with … if long).
 
@@ -686,6 +726,36 @@ Answer with JSON only, no other text:
     )
 });
 
+pub static SORT_SYSTEM: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "You sort the lessons a board of AI coding runs (Claude) learned from the user's corrections. You get them as a numbered list.
+
+{AUDIENCE}
+
+Answer with JSON only, no other text, one entry per lesson:
+{{\"lessons\":[{{\"id\":1,\"for\":\"work\"}}]}}"
+    )
+});
+
+/// The sort pass's prompt: the lessons not sorted yet, numbered from 1.
+pub fn sort_prompt(notes: &[Note]) -> String {
+    notes.iter().enumerate().map(|(i, n)| format!("{}. {}", i + 1, note_text(&n.text))).collect::<Vec<_>>().join("\n")
+}
+
+/// The sort pass's answer: (list number, replies) for each lesson it sorted; None when the answer isn't JSON.
+pub fn parse_sort(text: &str, count: usize) -> Option<Vec<(usize, bool)>> {
+    let v = json_object(text)?;
+    let mut out: Vec<(usize, bool)> = Vec::new();
+    for l in v.get("lessons")?.as_array()? {
+        let Some(id) = l.get("id").and_then(int_of).filter(|f| *f >= 1.0 && *f <= count as f64).map(|f| f as usize) else { continue };
+        let Some(r) = audience(l.get("for")) else { continue };
+        if !out.iter().any(|(i, _)| *i == id) {
+            out.push((id, r));
+        }
+    }
+    Some(out)
+}
+
 /// `pileText`.
 pub fn pile_text(cs: &[Value]) -> String {
     if cs.is_empty() {
@@ -723,4 +793,82 @@ pub fn where_text(d: &Value) -> String {
 /// A note's scope name.
 pub fn scope_of(d: &Value) -> Scope {
     if s(d, "scope") == "general" { Scope::General } else { Scope::Repo }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn note(text: &str, replies: Option<bool>) -> Note {
+        Note { text: text.into(), by: "board".into(), date: Some("2026-12-06".into()), huddle: None, replies }
+    }
+
+    #[test]
+    fn runs_nobody_talks_to_get_no_lessons_about_replies() {
+        let rules = vec![note("Lead with the answer", Some(true)), note("Run the related tests", Some(false)), note("Old lesson", None)];
+        let all = rules_block_for(&rules, true);
+        assert!(all.contains("- Lead with the answer") && all.contains("- Run the related tests") && all.contains("- Old lesson"));
+        assert_eq!(all, rules_block(&rules));
+        let unattended = rules_block_for(&rules, false);
+        assert!(!unattended.contains("Lead with the answer"), "{unattended}");
+        assert!(unattended.contains("- Run the related tests") && unattended.contains("- Old lesson"));
+        assert_eq!(rules_block_for(&rules[..1], false), "");
+        // The file keeps the tag.
+        let md = serialize_rules(&rules);
+        assert!(md.contains("- Lead with the answer <!-- from @board, 2026-12-06, for runs with you -->"), "{md}");
+        assert!(md.contains("- Old lesson <!-- from @board, 2026-12-06 -->"), "{md}");
+        assert_eq!(parse_notes(&md), rules);
+    }
+
+    #[test]
+    fn the_learning_answer_says_who_a_lesson_is_for_and_the_pile_keeps_it() {
+        let text = r#"{"lessons":[{"mistake":"m","evidence":"e","rule":"Answer the question first","for":"replies"},{"rule":"Run the checks","for":"WORK"},{"rule":"Something","for":"maybe"}]}"#;
+        let found = parse_learned(text, &[], 3, false).unwrap();
+        assert_eq!(found.iter().map(|l| l.replies).collect::<Vec<_>>(), vec![Some(true), Some(false), None]);
+        assert_eq!(found[0].to_json()["replies"], Value::Bool(true));
+        assert!(found[2].to_json().get("replies").is_none());
+        let mut pile = empty_pile();
+        let dest = json!({ "kind": "rules", "slug": "b" });
+        let src = json!({ "kind": "ticket", "key": "ticket:b/t_1", "at": "2026-12-06T00:00:00.000Z", "quote": "q" });
+        let mut n = 0;
+        let mut id = || {
+            n += 1;
+            format!("c{n}")
+        };
+        let i = add_to_pile(&mut pile, &found[0], "ticket", &dest, &src, None, &mut id);
+        assert_eq!(candidates(&pile)[i]["replies"], Value::Bool(true));
+        // A later match keeps the first answer; an untagged candidate takes one.
+        let again = Learned { r#match: Some("c1".into()), replies: Some(false), ..found[0].clone() };
+        let src2 = json!({ "kind": "ticket", "key": "ticket:b/t_2", "at": "2026-12-06T01:00:00.000Z", "quote": "q" });
+        add_to_pile(&mut pile, &again, "ticket", &dest, &src2, None, &mut || "c9".into());
+        assert_eq!(candidates(&pile)[0]["replies"], Value::Bool(true));
+        candidates_mut(&mut pile)[0].as_object_mut().unwrap().remove("replies");
+        add_to_pile(&mut pile, &again, "ticket", &dest, &src2, None, &mut || "c9".into());
+        assert_eq!(candidates(&pile)[0]["replies"], Value::Bool(false));
+    }
+
+    #[test]
+    fn the_sort_answer_is_read_by_list_number() {
+        let ns = vec![note("Lead with the answer", None), note("Run the tests", None)];
+        assert_eq!(sort_prompt(&ns), "1. Lead with the answer\n2. Run the tests");
+        let got = parse_sort(r#"Sure: {"lessons":[{"id":1,"for":"replies"},{"id":2,"for":"work"},{"id":2,"for":"replies"},{"id":7,"for":"work"},{"id":1.5,"for":"work"}]}"#, 2).unwrap();
+        assert_eq!(got, vec![(1, true), (2, false)]);
+        assert_eq!(parse_sort("no json", 2), None);
+        assert!(SORT_SYSTEM.contains("\"replies\"") && LEARN_SYSTEM.contains("\"for\""));
+    }
+
+    #[test]
+    fn merging_a_lesson_about_replies_with_one_about_the_work_leaves_it_for_the_sort_pass() {
+        let a = note("Say it plainly", Some(true));
+        let b = note("Run the tests", Some(false));
+        let list = vec![TidyNote { role: "rules".into(), note: a.clone(), uid: 1 }, TidyNote { role: "rules".into(), note: b.clone(), uid: 2 }];
+        let files: Files = vec![("rules".into(), vec![(1, a.clone()), (2, b)])];
+        let merge = TidyOp::Merge { ids: vec![1, 2], text: "Both".into(), to: "rules".into(), why: "same".into() };
+        let mut uid = 2;
+        let out = apply_tidy_op(&files, &merge, &list, "2026-12-07", &mut uid);
+        assert_eq!(out[0].1[0].1.replies, None);
+        let rewrite = TidyOp::Rewrite { id: 1, text: "Say it in plain words".into(), to: "rules".into(), why: "clearer".into() };
+        let out = apply_tidy_op(&files, &rewrite, &list, "2026-12-07", &mut uid);
+        assert_eq!(out[0].1[0].1.replies, Some(true));
+    }
 }

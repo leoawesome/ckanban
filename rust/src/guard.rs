@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use hyper::header::HeaderMap;
 use regex::Regex;
@@ -220,16 +221,43 @@ const NETSTAT: &str = "/usr/sbin/netstat";
 const PS: &str = "/bin/ps";
 const LSOF: &str = "/usr/sbin/lsof";
 
-/// How long one of those tools may take before the check gives up and refuses.
-const TOOL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+/// How long one of those tools may take on a caller check's first try.
+const TOOL_TIMEOUT: Duration = Duration::from_secs(3);
+/// The second try's limit, when a tool was slower than `TOOL_TIMEOUT`: a busy Mac (test suites, security software
+/// checking every file) can make lsof or ps slow, and refusing then turns the user's own browser away. Past this limit
+/// the check refuses.
+const SLOW_TOOL_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Runs a command and returns its stdout; "" when it fails or takes longer than `TOOL_TIMEOUT` (it is killed then).
-async fn out(argv: &[&str]) -> String {
+/// Runs a command and returns its stdout; None when it can't start or takes longer than `limit` (it is killed then).
+/// A tool that ends with an error still gives its output (lsof ends with 1 when it finds nothing).
+async fn run_tool(argv: &[&str], limit: Duration) -> Option<String> {
     let run = Command::new(argv[0]).args(&argv[1..]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).kill_on_drop(true).output();
-    match tokio::time::timeout(TOOL_TIMEOUT, run).await {
-        Ok(Ok(o)) => String::from_utf8_lossy(&o.stdout).into_owned(),
-        _ => String::new(),
+    match tokio::time::timeout(limit, run).await {
+        Ok(Ok(o)) => Some(String::from_utf8_lossy(&o.stdout).into_owned()),
+        _ => None,
     }
+}
+
+/// `run_tool` with `TOOL_TIMEOUT`; "" when it fails or is too slow.
+async fn out(argv: &[&str]) -> String {
+    run_tool(argv, TOOL_TIMEOUT).await.unwrap_or_default()
+}
+
+/// Runs a caller check with each tool limited to `TOOL_TIMEOUT`; when one was too slow (None), once more with
+/// `SLOW_TOOL_TIMEOUT`. Still too slow: refused.
+async fn with_slow_retry<F, Fut>(what: &str, check: F) -> bool
+where
+    F: Fn(Duration) -> Fut,
+    Fut: std::future::Future<Output = Option<bool>>,
+{
+    if let Some(ok) = check(TOOL_TIMEOUT).await {
+        return ok;
+    }
+    eprintln!("ckanban-rs: {what}: lsof or ps took over {}s; checking once more", TOOL_TIMEOUT.as_secs());
+    check(SLOW_TOOL_TIMEOUT).await.unwrap_or_else(|| {
+        eprintln!("ckanban-rs: {what}: lsof or ps took over {}s again; refused", SLOW_TOOL_TIMEOUT.as_secs());
+        false
+    })
 }
 
 /// `fromUserBrowser`: whether every process on the caller's end of `peer_port` is a browser this server didn't start
@@ -238,17 +266,23 @@ pub async fn from_user_browser(peer_port: u16, own_pid: u32) -> bool {
     if peer_port == 0 {
         return false;
     }
+    with_slow_retry("user-only check", |limit| user_browser_check(peer_port, own_pid, limit)).await
+}
+
+/// One try of `from_user_browser`; None when a tool was too slow.
+async fn user_browser_check(peer_port: u16, own_pid: u32, limit: Duration) -> Option<bool> {
     let addr = caller_lsof_addr(peer_port);
-    let lsof = out(&[LSOF, "-nP", &addr, "-sTCP:ESTABLISHED", "-Fp"]).await;
+    let lsof = run_tool(&[LSOF, "-nP", &addr, "-sTCP:ESTABLISHED", "-Fp"], limit).await?;
     let pids: Vec<u32> = lsof_pids(&lsof).into_iter().filter(|p| *p != own_pid).collect();
     if pids.is_empty() {
-        return false;
+        return Some(false);
     }
-    let (parents, commands, args) = tokio::join!(out(&[PS, "-A", "-o", "pid=,ppid="]), out(&[PS, "-A", "-o", "pid=,comm="]), out(&[PS, "-A", "-o", "pid=,args="]));
-    let (parents, commands, args) = (parent_map(&parents), command_map(&commands), command_map(&args));
-    pids.iter().all(|p| {
+    let (parents, commands, args) =
+        tokio::join!(run_tool(&[PS, "-A", "-o", "pid=,ppid="], limit), run_tool(&[PS, "-A", "-o", "pid=,comm="], limit), run_tool(&[PS, "-A", "-o", "pid=,args="], limit));
+    let (parents, commands, args) = (parent_map(&parents?), command_map(&commands?), command_map(&args?));
+    Some(pids.iter().all(|p| {
         !descends_from(*p, own_pid, &parents) && is_browser(commands.get(p).map_or("", String::as_str)) && !driven_browser(*p, &parents, &args)
-    })
+    }))
 }
 
 /// `outsideBoard`: whether every process on the caller's end of `peer_port` is a program this server didn't start (the
@@ -258,14 +292,20 @@ pub async fn outside_board(peer_port: u16, own_pid: u32) -> bool {
     if peer_port == 0 {
         return false;
     }
+    with_slow_retry("outside-board check", |limit| outside_board_check(peer_port, own_pid, limit)).await
+}
+
+/// One try of `outside_board`; None when a tool was too slow. A ps that doesn't answer refuses: with no process tree
+/// every caller would look like it came from outside.
+async fn outside_board_check(peer_port: u16, own_pid: u32, limit: Duration) -> Option<bool> {
     let addr = caller_lsof_addr(peer_port);
-    let lsof = out(&[LSOF, "-nP", &addr, "-sTCP:ESTABLISHED", "-Fp"]).await;
+    let lsof = run_tool(&[LSOF, "-nP", &addr, "-sTCP:ESTABLISHED", "-Fp"], limit).await?;
     let pids: Vec<u32> = lsof_pids(&lsof).into_iter().filter(|p| *p != own_pid).collect();
     if pids.is_empty() {
-        return false;
+        return Some(false);
     }
-    let parents = parent_map(&out(&[PS, "-A", "-o", "pid=,ppid="]).await);
-    pids.iter().all(|p| !descends_from(*p, own_pid, &parents))
+    let parents = parent_map(&run_tool(&[PS, "-A", "-o", "pid=,ppid="], limit).await?);
+    Some(pids.iter().all(|p| !descends_from(*p, own_pid, &parents)))
 }
 
 /// `callerLsofArgs` in guard.ts: lsof's `-i` for the caller (it matches 127.0.0.1 on one end and the port on either

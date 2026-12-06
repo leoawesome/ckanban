@@ -102,7 +102,23 @@ impl Extras {
 
     /// `Board.recall`: "What we did before" for a ticket's first prompt, the rules the board learned and the project's
     /// lessons a run in another folder can't see yet; "" for none (blocking: reads changed tickets' summaries).
-    pub fn recall(&self, slug: &str, ticket: &serde_json::Map<String, serde_json::Value>) -> String {
+    /// `with_user` false is a run nobody talks to (an unattended tool ticket): its brief already says what to do, so it
+    /// gets no "What we did before" and none of the lessons about replies to the user.
+    pub fn recall(&self, slug: &str, ticket: &serde_json::Map<String, serde_json::Value>, with_user: bool) -> String {
+        let picked = if with_user { self.picked(slug, ticket) } else { String::new() };
+        let id = ticket.get("id").and_then(serde_json::Value::as_str).unwrap_or("");
+        let dir = ckanban_core::DataDir::new(&self.root);
+        let now = self.core.index.ticket(slug, id).map(|t| t.json.clone()).unwrap_or_else(|| ticket.clone());
+        let folder = |k: &str| now.get(k).and_then(serde_json::Value::as_str).filter(|s| !s.is_empty()).map(PathBuf::from);
+        let lessons = match dir.profile(slug).and_then(|p| p.record.str("path").map(PathBuf::from)) {
+            Some(project) => lessons::lessons_block(&project, folder("worktree").or_else(|| folder("workdir")).as_deref()),
+            None => String::new(),
+        };
+        [picked, learn::learned_rules_block(&self.root, slug, with_user), lessons].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n")
+    }
+
+    /// "What we did before": related tickets of the board, found by matching words.
+    fn picked(&self, slug: &str, ticket: &serde_json::Map<String, serde_json::Value>) -> String {
         let idx = self.recall.lock().entry(slug.to_string()).or_insert_with(|| Arc::new(recall::RecallIndex::new())).clone();
         let list = self.core.index.list(slug);
         let tickets: Vec<recall::RecallTicket> = list.tickets.iter().map(|t| recall::RecallTicket::of(&t.json)).collect();
@@ -113,15 +129,7 @@ impl Extras {
             let f = dir.ticket_dir(slug, id).join("comments.jsonl");
             std::fs::metadata(f).map(|m| format!("{}:{:?}", m.len(), m.modified().ok())).unwrap_or_else(|_| "0".into())
         };
-        let picked = recall::recall_text(&idx.pick(&recall::RecallQuery::of(ticket), &tickets, &summary, &stamp));
-        let id = ticket.get("id").and_then(serde_json::Value::as_str).unwrap_or("");
-        let now = self.core.index.ticket(slug, id).map(|t| t.json.clone()).unwrap_or_else(|| ticket.clone());
-        let folder = |k: &str| now.get(k).and_then(serde_json::Value::as_str).filter(|s| !s.is_empty()).map(PathBuf::from);
-        let lessons = match dir.profile(slug).and_then(|p| p.record.str("path").map(PathBuf::from)) {
-            Some(project) => lessons::lessons_block(&project, folder("worktree").or_else(|| folder("workdir")).as_deref()),
-            None => String::new(),
-        };
-        [picked, learn::learned_rules_block(&self.root, slug), lessons].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n")
+        recall::recall_text(&idx.pick(&recall::RecallQuery::of(ticket), &tickets, &summary, &stamp))
     }
 
     /// `Store.lastAiSummary`: the newest Claude comment that isn't a board note.

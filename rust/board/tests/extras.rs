@@ -27,7 +27,7 @@ fn strs(v: &Value) -> Vec<String> {
     arr(v).iter().map(st).collect()
 }
 fn note(v: &Value) -> Note {
-    Note { text: st(&v["text"]), by: st(&v["by"]), date: v["date"].as_str().map(String::from), huddle: v["huddle"].as_str().map(String::from) }
+    Note { text: st(&v["text"]), by: st(&v["by"]), date: v["date"].as_str().map(String::from), huddle: v["huddle"].as_str().map(String::from), replies: v["replies"].as_bool() }
 }
 fn notes(v: &Value) -> Vec<Note> {
     arr(v).iter().map(note).collect()
@@ -41,7 +41,7 @@ fn corrections(v: &Value) -> Corrections {
     }
 }
 fn learned(v: &Value) -> Learned {
-    Learned { text: st(&v["text"]), r#match: opt(&v["match"]), standing: opt(&v["standing"]), evidence: st(&v["evidence"]), mistake: st(&v["mistake"]) }
+    Learned { text: st(&v["text"]), r#match: opt(&v["match"]), standing: opt(&v["standing"]), evidence: st(&v["evidence"]), mistake: st(&v["mistake"]), replies: v["replies"].as_bool() }
 }
 fn link_ticket(v: &Value) -> LinkTicket {
     LinkTicket {

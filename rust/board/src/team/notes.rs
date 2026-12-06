@@ -48,6 +48,13 @@ impl Scope {
     }
 }
 
+/// A board lesson's tag (in its line's comment) when it is only for runs the user talks to: how Claude replies, asks
+/// and reports, or a last step only such a run takes (putting the work live). Runs nobody talks to (unattended tool
+/// tickets, which report to their main ticket) skip it.
+pub const REPLIES_TAG: &str = "for runs with you";
+/// A board lesson's tag when it is about doing the work: every run gets it.
+pub const WORK_TAG: &str = "for all runs";
+
 /// `HuddleNote`, fields in Bun's order.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Note {
@@ -58,6 +65,17 @@ pub struct Note {
     pub date: Option<String>,
     /// The huddle it came from.
     pub huddle: Option<String>,
+    /// Board lessons only: Some(true) when it is only for runs the user talks to, Some(false) when it is about the work,
+    /// None when not sorted yet (older lines and huddle notes; every run gets those).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replies: Option<bool>,
+}
+
+impl Note {
+    /// Whether a run nobody talks to should get this lesson.
+    pub fn for_unattended(&self) -> bool {
+        self.replies != Some(true)
+    }
 }
 
 /// `LessonInput`.
@@ -116,9 +134,21 @@ pub fn parse_notes(md: &str) -> Vec<Note> {
             by: from.unwrap_or_else(|| "you".into()),
             date: src.iter().find(|s| DATE.is_match(s)).map(|s| s.to_string()),
             huddle: src.iter().find(|s| HUDDLE.is_match(s)).map(|s| s[7..].to_string()),
+            replies: if src.contains(&REPLIES_TAG) {
+                Some(true)
+            } else if src.contains(&WORK_TAG) {
+                Some(false)
+            } else {
+                None
+            },
         });
     }
     out
+}
+
+/// The tag a note's comment ends with, if it has one.
+pub fn replies_tag(n: &Note) -> Option<&'static str> {
+    n.replies.map(|r| if r { REPLIES_TAG } else { WORK_TAG })
 }
 
 /// `noteSource`: "from @qa-1, 2026-10-10, huddle h_x" or "by you, 2026-10-10".
@@ -126,6 +156,7 @@ pub fn note_source(n: &Note) -> String {
     let mut parts = vec![if n.by == "you" { "by you".to_string() } else { format!("from @{}", n.by) }];
     parts.extend(n.date.clone().filter(|d| !d.is_empty()));
     parts.extend(n.huddle.clone().filter(|h| !h.is_empty()).map(|h| format!("huddle {h}")));
+    parts.extend(replies_tag(n).map(String::from));
     parts.join(", ")
 }
 
@@ -161,6 +192,7 @@ pub fn clean_notes(v: Option<&Value>) -> Result<Vec<Note>, String> {
                 by: f("by").filter(|b| BY.is_match(b)).unwrap_or("you").to_string(),
                 date: f("date").filter(|d| DATE.is_match(d)).map(String::from),
                 huddle: f("huddle").filter(|h| HUDDLE_ID.is_match(h)).map(String::from),
+                replies: jsv::field(Some(x), "replies").and_then(Value::as_bool),
             })
         })
         .collect()
@@ -226,4 +258,24 @@ pub fn clean_lessons(v: Option<&Value>) -> Result<Vec<Lesson>, String> {
             Ok(Lesson { text, evidence, scope })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lessons_tag_reads_and_writes_back_and_untagged_lines_stay_untagged() {
+        let md = "- Say it plainly <!-- from @board, 2026-11-09, for runs with you -->\n- Run the tests <!-- from @board, 2026-11-18, for all runs -->\n- Old one <!-- from @board, 2026-11-01 -->\n";
+        let ns = parse_notes(md);
+        assert_eq!(ns.iter().map(|n| n.replies).collect::<Vec<_>>(), vec![Some(true), Some(false), None]);
+        assert_eq!(ns[0].date.as_deref(), Some("2026-11-09"));
+        assert_eq!(note_source(&ns[0]), "from @board, 2026-11-09, for runs with you");
+        assert_eq!(note_source(&ns[1]), "from @board, 2026-11-18, for all runs");
+        assert_eq!(note_source(&ns[2]), "from @board, 2026-11-01");
+        assert_eq!(ns.iter().map(Note::for_unattended).collect::<Vec<_>>(), vec![false, true, true]);
+        // An untagged note's JSON has no replies field, as before.
+        assert!(serde_json::to_value(&ns[2]).unwrap().get("replies").is_none());
+        assert_eq!(serde_json::to_value(&ns[0]).unwrap()["replies"], Value::Bool(true));
+    }
 }

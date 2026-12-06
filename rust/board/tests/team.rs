@@ -35,6 +35,7 @@ fn role_notes(v: &Value) -> RoleNotes {
                         by: n["by"].as_str().unwrap_or("").into(),
                         date: n["date"].as_str().map(String::from),
                         huddle: n["huddle"].as_str().map(String::from),
+                        replies: n["replies"].as_bool(),
                     })
                     .collect()
             })

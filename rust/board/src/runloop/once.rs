@@ -287,8 +287,10 @@ impl RunLoop {
                 Some(c) => !c.raw && refine && !session.existed,
                 None => fresh || run_count == 0.0 || !session.existed,
             };
+        // A tool ticket that runs unattended reports to its main ticket, not to the user: no chat, no "with you" step.
+        let with_user = chat.is_some() || !matches!(&role, Some(RunRole::Tool(r)) if !r.with_you());
         let recall = match (wants_recall, self.recall.get()) {
-            (true, Some(f)) => f(slug, &t.json),
+            (true, Some(f)) => f(slug, &t.json, with_user),
             _ => String::new(),
         };
         if !t.is("worktree") && !t.is("branch") && !t.is("workdir") && matches!(session.repo, RepoKind::Plain | RepoKind::Empty) {
@@ -1270,5 +1272,24 @@ mod one_session_prompt_tests {
         let refine = Chat { text: "Hi".into(), mode: "refine".into(), user: true, ..Default::default() };
         let (prompt, marked) = prompt_of(&runs, &planning, Some(refine), true).await;
         assert!(!marked && !prompt.contains("This ticket now runs as one session"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_unattended_tool_ticket_asks_for_the_recall_without_the_user() {
+        let (_d, core, runs) = board();
+        runs.set_recall(Arc::new(|_: &str, _: &Map<String, Value>, with_user: bool| format!("RECALL with_user={with_user}")));
+        let main = make(&core, json!({ "main": true, "status": "in_progress" }));
+        let tool = make(&core, json!({ "tool": true, "parentId": main, "kind": "build", "status": "in_progress" }));
+        let (prompt, _) = prompt_of(&runs, &tool, None, false).await;
+        assert!(prompt.contains("You are an autonomous agent working a tool ticket") && prompt.contains("RECALL with_user=false"), "{prompt}");
+        // A "with you" step talks to the user, and so does a chat with any tool ticket.
+        let live = make(&core, json!({ "tool": true, "parentId": main, "kind": "with_you", "status": "in_progress" }));
+        let (prompt, _) = prompt_of(&runs, &live, None, false).await;
+        assert!(prompt.contains("RECALL with_user=true"), "{prompt}");
+        let (prompt, _) = prompt_of(&runs, &tool, Some(act("Why did you stop?")), false).await;
+        assert!(!prompt.contains("RECALL with_user=false"), "{prompt}");
+        // The main ticket gets everything.
+        let (prompt, _) = prompt_of(&runs, &main, None, false).await;
+        assert!(prompt.contains("RECALL with_user=true"), "{prompt}");
     }
 }

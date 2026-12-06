@@ -272,8 +272,9 @@ pub struct RunLoop {
 /// A notice only on this Mac: (title, body, board, ticket a click opens).
 pub type MacOnly = Arc<dyn Fn(&str, &str, &str, &str) + Send + Sync>;
 
-/// R12's recall: the block a run's first prompt gets for a ticket of a board ("" for none). Blocking.
-pub type Recall = Arc<dyn Fn(&str, &Map<String, Value>) -> String + Send + Sync>;
+/// R12's recall: the block a run's first prompt gets for a ticket of a board ("" for none). The flag is false for a run
+/// nobody talks to (an unattended tool ticket), which gets less of it. Blocking.
+pub type Recall = Arc<dyn Fn(&str, &Map<String, Value>, bool) -> String + Send + Sync>;
 
 /// What runs need from the scheduler (R10). Blocking.
 pub trait ScheduleHooks: Send + Sync {

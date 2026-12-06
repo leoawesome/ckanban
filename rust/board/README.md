@@ -428,12 +428,14 @@ What the board learns on its own, Find links, recall, mockups and usage, ported 
   `src/chat/explain.ts`), the CLAUDE.md "## Lessons" bullets. Values kept in Bun's key order: `learned/pile.json` and
   `changes.json` are written like Bun's.
 - `learner.rs`: `Learner`: tickets that settle in Review or Done are read after 2 minutes (`CKANBAN_LEARN_SETTLE_MS`)
-  with one cheap side call; huddle lessons (`add_huddle_lessons`); the weekly tidy pass; save now,
-  drop, keep, undo, redo, seen and the Learned view. One step at a time (one lock held across the side call).
+  with one cheap side call; huddle lessons (`add_huddle_lessons`); the weekly tidy pass; the hourly sort pass that
+  tags the board's untagged rules "for runs with you" or "for all runs" (`sort_rules`); save now, drop, keep, undo,
+  redo, seen and the Learned view. One step at a time (one lock held across the side call).
 - `linker.rs`: parent suggestions for tickets the user creates (R2a's `suggest_parent` hook calls
   `extras::suggest_parent`) and Find links.
 - `recall.rs`: the "What we did before" index per board, scored exactly as Bun; `Extras::recall` gives the whole block
-  a run's first prompt gets (recall, learned rules, project lessons), for R7a.
+  a run's first prompt gets (recall, learned rules, project lessons), for R7a. An unattended tool ticket gets no
+  "What we did before" (its brief already says what to do) and no rules tagged "for runs with you".
 - `mockups.rs`: saving a planning reply's mockup blocks (R7a calls `save_mockups`; stripping is R5's).
 - `usage.rs`: a ticket's runs, cost and share of each 5h window (`RunLogIndex` reads a run log from where it stopped,
   `ClaudeLogIndex` prices `~/.claude/projects` per minute), huddle teammates' spend and team usage (huddle files kept

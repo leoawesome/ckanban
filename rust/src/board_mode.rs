@@ -428,7 +428,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     let extras = ckanban_board::extras::Extras::new(&core, ckanban_board::extras::side_caller());
     extras.start();
     let x = extras.clone();
-    runs.set_recall(Arc::new(move |slug: &str, t: &serde_json::Map<String, Value>| x.recall(slug, t)));
+    runs.set_recall(Arc::new(move |slug: &str, t: &serde_json::Map<String, Value>, with_user: bool| x.recall(slug, t, with_user)));
     // A huddle agent's lessons go to the learner's pile (Bun's `learn` option of Huddles).
     let learner = extras.learner.clone();
     huddles.set_learn(Arc::new(move |slug, h, p, role, lessons| {

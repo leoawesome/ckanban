@@ -15,6 +15,11 @@
     },
     "since": { "type": "string", "format": "date-time", "description": "Tickets updated before this aren't read. Set on the first start." },
     "tidyAt": { "type": ["string", "null"], "format": "date-time", "description": "Last tidy pass." },
+    "sortTriedAt": {
+      "type": "object",
+      "description": "When sorting a board's untagged rules (for runs with you, or for all runs) last failed or left some unsorted, by board slug; that board is tried again a day later.",
+      "additionalProperties": { "type": "string", "format": "date-time" }
+    },
     "seen": {
       "type": "object",
       "description": "When the user last opened the Learned view, by board slug.",
@@ -37,6 +42,7 @@
         "lastAt": { "type": "string", "format": "date-time" },
         "state": { "enum": ["watching", "saved", "undone", "dropped"] },
         "standing": { "type": "boolean", "description": "The user's words made it a standing rule: saved without a repeat." },
+        "replies": { "type": "boolean", "description": "Board lessons: true when it is only for runs the user talks to (how Claude replies, asks and reports, or putting the work live), false when every run needs it. Missing: not sorted yet. Saved into the rules file as its tag." },
         "changeId": { "type": "string", "description": "The learned/changes.json entry that saved it." }
       }
     },

@@ -24,6 +24,10 @@ use crate::runs::side_call::{add_side_spend, SideCallInput, SideCallResult};
 use crate::team::notes::{note_text, parse_notes, serialize_notes, Lesson, Note, Scope, ALL_ROLES};
 
 pub const LEARN_MODEL: &str = "haiku";
+/// The model that sorts lessons into ones about replies and ones about the work.
+pub const SORT_MODEL: &str = "haiku";
+/// How long after a failed sort call the same board is tried again.
+const SORT_RETRY_DAYS: f64 = 1.0;
 pub const TIDY_MODEL: &str = "sonnet";
 const SAVED_DAYS: f64 = 7.0;
 const CLEANED_DAYS: f64 = 30.0;
@@ -268,6 +272,7 @@ impl Learner {
                     if let Err(e) = l.tidy_if_due().await {
                         eprintln!("tidy pass failed: {e}");
                     }
+                    l.sort_rules().await;
                     drop(l);
                     tokio::time::sleep(Duration::from_millis(every)).await;
                 }
@@ -564,6 +569,8 @@ impl Learner {
             by: if ticket { "board".into() } else { last.as_ref().and_then(|l| l.get("by")).and_then(Value::as_str).unwrap_or("board").to_string() },
             date: Some(today),
             huddle: if s(c, "kind") == "huddle" { last.as_ref().and_then(|l| l.get("id")).and_then(Value::as_str).map(str::to_string) } else { None },
+            // Only the board's rules are sorted; a huddle note has no tag.
+            replies: if ticket { c.get("replies").and_then(Value::as_bool) } else { None },
         };
         let text = note_text(s(c, "text")).to_lowercase();
         let slug = s(&d, "slug").to_string();
@@ -697,6 +704,76 @@ impl Learner {
     // ---- Tidy ----
 
     /// `tidyIfDue`.
+    // ---- Sorting the board's rules ----
+
+    /// Sorts each board's rules that have no tag yet into lessons about replies to the user and lessons about the
+    /// work, with one small call per board (older rules files, and a merge of the two kinds). A board whose call
+    /// failed is tried again a day later. Unsorted rules go to every run meanwhile, as before.
+    pub async fn sort_rules(self: &Arc<Self>) {
+        let _g = self.serial.lock().await;
+        let me = self.clone();
+        let due: Vec<(String, Vec<Note>)> = tokio::task::spawn_blocking(move || {
+            let pile = me.read_pile();
+            let now = me.now();
+            let boards: Vec<String> = me.dir.list_profiles().unwrap_or_default().iter().filter_map(|p| p.slug().map(str::to_string)).collect();
+            boards
+                .into_iter()
+                .filter(|b| pile.get("sortTriedAt").and_then(|t| t.get(b)).and_then(Value::as_str).is_none_or(|at| now - ms(at) >= SORT_RETRY_DAYS * DAY))
+                .filter_map(|b| {
+                    let open: Vec<Note> = me.rules(&b).into_iter().filter(|n| n.replies.is_none()).collect();
+                    (!open.is_empty()).then_some((b, open))
+                })
+                .collect()
+        })
+        .await
+        .unwrap_or_default();
+        for (slug, open) in due {
+            let r = (self.o.side)(SideCallInput {
+                system: learn::SORT_SYSTEM.clone(),
+                prompt: learn::sort_prompt(&open),
+                model: Some(SORT_MODEL.into()),
+                timeout_ms: Some(120_000),
+                ..Default::default()
+            })
+            .await;
+            let me = self.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                let sorted = match r {
+                    SideCallResult::Ok { text, .. } => learn::parse_sort(&text, open.len()).unwrap_or_default(),
+                    SideCallResult::Err { error, .. } => {
+                        eprintln!("sorting lessons of {slug}: {error}");
+                        Vec::new()
+                    }
+                };
+                if sorted.len() < open.len() {
+                    let mut pile = me.read_pile();
+                    if !pile.get("sortTriedAt").is_some_and(Value::is_object) {
+                        pile["sortTriedAt"] = json!({});
+                    }
+                    pile["sortTriedAt"][&slug] = Value::String(iso(me.now()));
+                    me.write_pile(&pile);
+                }
+                if sorted.is_empty() {
+                    return;
+                }
+                // By text: the file may have changed since it was read (an undo); a lesson no longer there is skipped.
+                let tags: HashMap<String, bool> = sorted.iter().map(|(i, r)| (note_text(&open[i - 1].text).to_lowercase(), *r)).collect();
+                me.edit_notes(&slug, "rules", Scope::Repo, |ns| {
+                    ns.into_iter()
+                        .map(|mut n| {
+                            if n.replies.is_none() {
+                                n.replies = tags.get(&note_text(&n.text).to_lowercase()).copied();
+                            }
+                            n
+                        })
+                        .collect()
+                });
+                me.emit(Some(&slug));
+            })
+            .await;
+        }
+    }
+
     pub async fn tidy_if_due(self: &Arc<Self>) -> Result<Vec<Value>, String> {
         let last = s(&self.read_pile(), "tidyAt").to_string();
         if !last.is_empty() && self.now() - ms(&last) < TIDY_DAYS * DAY {
