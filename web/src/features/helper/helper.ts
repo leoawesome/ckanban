@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { onReconnect, req, subscribe } from "../../lib/api";
+import { onReconnect, req, subscribe, type AlertsView } from "../../lib/api";
 
 // The helper (src/helper/): its status line, the helper line per Inbox row, settings, "What the helper knows
 // about you", and the messages it (or the board) sent the user. One shared copy for every screen, kept fresh by the
@@ -34,7 +34,7 @@ export interface HelperStatus {
   today?: { checks: number; costUsd: number };
 }
 
-import { pageQuery, readFromHash, type Message, type MessagePage, type MessageRow, type MessageTab } from "./helperText";
+import { readFromHash, type Message, type MessageTab } from "./helperText";
 export type { Message, MessageItem, MessageLevel, MessageSend } from "./helperText";
 
 export interface FeedbackLine {
@@ -54,17 +54,15 @@ export const helperApi = {
   noticeSeen: () => req<HelperStatus>("POST", "/api/helper/notice-seen", {}),
   /** A pretend urgent alert: one now, one reminder a minute later unless Got it stops it. */
   practice: () => req<{ messageId: string }>("POST", "/api/helper/practice", {}),
-  /** One page of a tab's light rows: the newest 30, the 30 under a row (before), or what came in above one (after). */
-  messages: (tab: MessageTab, o: { before?: MessageRow | null; after?: MessageRow | null; limit?: number } = {}) =>
-    req<MessagePage>("GET", `/api/messages?${pageQuery(tab, o)}`),
-  /** A message page's up/down in the list's tab (tab: the one it walks, when the message isn't in the list's). */
-  /** keep (Needs you): ids the tab showed this session, so ones read since still step (they left the tab when read). */
-  near: (id: string, tab: MessageTab, keep: string[] = []) =>
-    req<{ tab: MessageTab; newer: string | null; older: string | null }>(
-      "GET", `/api/messages/${encodeURIComponent(id)}/near?tab=${tab}${keep.length ? `&keep=${keep.map(encodeURIComponent).join(",")}` : ""}`),
+  /** Urgent alerts still waiting on the user, then the ones handled in the last 7 days (the Alerts page). */
+  alerts: () => req<AlertsView>("GET", "/api/messages/alerts"),
+  /** Just the bell's number (the server skips building the rows; an older one ignores count=1 and still sends open). */
+  alertCount: () => req<Pick<AlertsView, "open">>("GET", "/api/messages/alerts?count=1"),
+  /** A message page's up/down: the newer and older message in a tab's order. */
+  near: (id: string, tab: MessageTab) =>
+    req<{ tab: MessageTab; newer: string | null; older: string | null }>("GET", `/api/messages/${encodeURIComponent(id)}/near?tab=${tab}`),
   message: (id: string) => req<Message>("GET", `/api/messages/${encodeURIComponent(id)}`),
   markRead: (id: string) => req<{ message: Message; unread: number }>("POST", `/api/messages/${encodeURIComponent(id)}/read`, {}),
-  markAllRead: () => req<{ marked: number; unread: number }>("POST", "/api/messages/read-all", {}),
   stop: (id: string, how: "got-it" | "not-urgent", key?: string | null) =>
     req<{ stopped: number; text: string; message: Message; unread: number }>("POST", `/api/messages/${encodeURIComponent(id)}/${how}`, key ? { key } : {}),
 };
@@ -73,6 +71,7 @@ export const helperApi = {
 
 interface Shared {
   status: HelperStatus | null;
+  /** Urgent alerts still waiting on the user (the bell's number): the server's `alerts`, or `unread` before it sent one. */
   unread: number;
   /** Bumped when messages change, so open lists reload. */
   messagesRev: number;
@@ -92,7 +91,7 @@ function set(patch: Partial<Shared>) {
 export function reloadHelper(): Promise<void> {
   loading ??= Promise.all([
     helperApi.status().then((status) => set({ status }), () => {}),
-    helperApi.messages("needs", { limit: 1 }).then((r) => set({ unread: r.unread }), () => {}),
+    helperApi.alertCount().then((r) => set({ unread: r.open }), () => {}),
   ]).then(() => { loading = null; });
   return loading;
 }
@@ -102,15 +101,21 @@ export function setHelperStatus(status: HelperStatus) {
   set({ status });
 }
 
+/** Fired on window when "?read=" was taken; detail is the ticket's address without it ("#/<board>/<ticketId>"). */
+export const READ_TAKEN = "ck:read-taken";
+
 /**
  * The address came from a tap on an urgent alert about one ticket (#/<board>/<ticketId>?read=<id>): marks that
- * message read and drops "?read=…" from the address (same history entry). The ticket view opening stops its reminders.
+ * message read and drops "?read=…" from the address (same history entry). The ticket view opening stops its reminders
+ * and clears the alert; a drawer already showing that ticket hears READ_TAKEN and tells the server again.
+ * The bell isn't set from this answer: it races the seen call, and messages.updated brings the settled number.
  */
 export function takeReadFromHash() {
   const r = readFromHash(location.hash);
   if (!r) return;
   history.replaceState(history.state, "", r.hash);
-  helperApi.markRead(r.id).then((x) => setUnread(x.unread), () => {});
+  helperApi.markRead(r.id).catch(() => {});
+  window.dispatchEvent(new CustomEvent(READ_TAKEN, { detail: r.hash }));
 }
 
 /** The server said how many messages are unread now (mark read, Got it). */
@@ -124,7 +129,10 @@ function start() {
   void reloadHelper();
   subscribe((e) => {
     if (e.type === "helper.updated") void reloadHelper();
-    else if (e.type === "messages.updated") set({ unread: e.unread, messagesRev: shared.messagesRev + 1 });
+    else if (e.type === "messages.updated") set({ unread: e.alerts ?? e.unread, messagesRev: shared.messagesRev + 1 });
+    // messages.updated only comes when the open-alert count changes: a new reminder on an alert that is already open
+    // (its "reminded N times") or a fresh alert's text also has to refresh the Alerts page.
+    else if (e.type === "helper.message" && (e.level === "urgent" || e.level === "reminder")) set({ messagesRev: shared.messagesRev + 1 });
   });
   onReconnect(() => {
     void reloadHelper();

@@ -54,6 +54,8 @@ pub async fn send_all(sender: &Arc<dyn Sender>, out: &Map<String, Value>, settin
 
 /// The Mac banner can't open a page, so it points the user at the board.
 pub const MAC_BANNER_HINT: &str = "See Messages on the board";
+/// The same for a summary or digest, whose tap opens the board (`tapPage`), not a message page.
+pub const MAC_BANNER_BOARD_HINT: &str = "See the board";
 /// ntfy's body limit is 4096 bytes; keep under it.
 pub const NTFY_MAX_BYTES: usize = 4000;
 
@@ -124,16 +126,32 @@ fn sm<'a>(m: &'a Map<String, Value>, k: &str) -> &'a str {
 }
 
 /// What a tap opens (phone push, ntfy Click, Telegram Open): the one ticket an urgent alert or reminder is about,
-/// else the message's page when it is stored, else the link.
+/// a summary's board, else the message's page when it is stored, else the link.
 pub fn tap_url(m: &Map<String, Value>) -> String {
     let id = sm(m, "messageId");
     if !truthy(m.get("messageId")) {
         return sm(m, "url").to_string();
     }
+    // A summary or digest: its board's page (`core::tap_page`).
+    if let Some(page) = tap_page_of(m)
+        && let Some(o) = origin(sm(m, "url"))
+    {
+        return format!("{o}/{page}");
+    }
     match m.get("ticket").filter(|t| truthy(Some(t))) {
         Some(t) => ticket_tap_url(sm(m, "url"), s(t, "board"), s(t, "ticketId"), id),
         None => message_page_url(sm(m, "url"), id),
     }
+}
+
+/// A summary's or digest's board page (`#/<board>` or `#/`), set by `core::tap_page`.
+fn tap_page_of(m: &Map<String, Value>) -> Option<&str> {
+    m.get("tapPage").and_then(Value::as_str).filter(|p| p.starts_with("#/"))
+}
+
+/// What the Mac banner points to: the board for a summary or digest (its taps open the board), else the message.
+fn banner_hint(m: &Map<String, Value>) -> &'static str {
+    if tap_page_of(m).is_some() { MAC_BANNER_BOARD_HINT } else { MAC_BANNER_HINT }
 }
 
 /// The legacy "needs you" shape a message carries, or one made from it.
@@ -192,6 +210,15 @@ pub fn ntfy_request(webhook_url: &str, m: &Map<String, Value>, phone_access: boo
     }
     let body = cut_bytes(text, NTFY_MAX_BYTES - tail.len()) + tail;
     (webhook_url.to_string(), headers, body.into_bytes())
+}
+
+/// What the JSON web address gets: the legacy shape, its link opening the board for a summary or digest.
+fn webhook_body(m: &Map<String, Value>) -> Value {
+    let mut n = legacy(m);
+    if tap_page_of(m).is_some() && origin(sm(m, "url")).is_some() {
+        n["url"] = tap_url(m).into();
+    }
+    n
 }
 
 /// The JSON web address request: {board, boardName, ticketId, title, kind, label, url}.
@@ -302,11 +329,13 @@ impl Channels {
         }
         let n = legacy(m);
         let stored = truthy(m.get("messageId"));
+        // A summary or digest opens the board like its push and Telegram taps do (`tap_page`).
+        let hint = banner_hint(m);
         if truthy(m.get("notify")) && s(&n, "kind") != "message" {
-            let body = if stored { format!("{} · {MAC_BANNER_HINT}", s(&n, "boardName")) } else { s(&n, "boardName").to_string() };
+            let body = if stored { format!("{} · {hint}", s(&n, "boardName")) } else { s(&n, "boardName").to_string() };
             (self.banner)(&format!("{}: {}", s(&n, "label"), s(&n, "title")), &body);
         } else {
-            let body = if stored { format!("{} · {MAC_BANNER_HINT}", sm(m, "body")) } else { sm(m, "body").to_string() };
+            let body = if stored { format!("{} · {hint}", sm(m, "body")) } else { sm(m, "body").to_string() };
             (self.banner)(sm(m, "title"), &body);
         }
         json!({ "channel": "mac", "ok": true, "error": null })
@@ -331,7 +360,7 @@ impl Channels {
         if url.is_empty() {
             return json!({ "channel": "webhook", "ok": false, "skipped": true, "error": null });
         }
-        let (u, headers, body) = if is_ntfy(settings) { ntfy_request(url, m, self.phone_access()) } else { json_request(url, &legacy(m)) };
+        let (u, headers, body) = if is_ntfy(settings) { ntfy_request(url, m, self.phone_access()) } else { json_request(url, &webhook_body(m)) };
         match self.http.post(u, headers, body).await {
             Ok((status, _)) if (200..300).contains(&status) => json!({ "channel": "webhook", "ok": true, "error": null }),
             Ok((status, reason)) => json!({ "channel": "webhook", "ok": false, "error": trim(&format!("webhook answered {status} {reason}")) }),
@@ -472,6 +501,11 @@ mod tests {
         let mut t = base.clone();
         t["ticket"] = json!({ "board": "b", "ticketId": "t 1" });
         assert_eq!(tap_url(&m(t)), "http://localhost:3000/#/b/t%201?read=m1");
+        let mut summary = base.clone();
+        summary["tapPage"] = json!("#/b");
+        assert_eq!(tap_url(&m(summary.clone())), "http://localhost:3000/#/b");
+        summary["tapPage"] = json!("#/");
+        assert_eq!(tap_url(&m(summary)), "http://localhost:3000/#/");
         let mut none = base;
         none["messageId"] = Value::Null;
         assert_eq!(tap_url(&m(none)), "http://localhost:3000/#/b");
@@ -491,5 +525,16 @@ mod tests {
         assert_eq!(h.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>(), ["Title=T", "Tags=rotating_light", "Content-Type=text/plain; charset=utf-8", "Click=https://h.ts.net/", "Priority=5"]);
         let (_, _, j) = json_request("http://h", &legacy(&m(json!({ "title": "T", "body": "B", "url": "u" }))));
         assert_eq!(String::from_utf8(j).unwrap(), r#"{"board":"","boardName":"ckanban","ticketId":"","title":"T","kind":"message","label":"B","url":"u"}"#);
+    }
+
+    #[test]
+    fn summaries_point_the_banner_and_the_web_address_at_the_board() {
+        let notify = json!({ "board": "b", "boardName": "Board", "ticketId": "", "title": "2 new", "kind": "message", "label": "x", "url": "http://x/#/~messages/s1" });
+        let mut s = json!({ "messageId": "s1", "title": "2 new", "body": "x", "url": "http://x/#/~messages/s1", "notify": notify, "tapPage": "#/b" });
+        assert_eq!(banner_hint(&m(s.clone())), MAC_BANNER_BOARD_HINT);
+        assert_eq!(webhook_body(&m(s.clone()))["url"], "http://x/#/b");
+        s["tapPage"] = Value::Null;
+        assert_eq!(banner_hint(&m(s.clone())), MAC_BANNER_HINT);
+        assert_eq!(webhook_body(&m(s))["url"], "http://x/#/~messages/s1");
     }
 }

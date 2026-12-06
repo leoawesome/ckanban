@@ -12,6 +12,7 @@
 //! - `notify`: Settings' notifications (the view, changes, the test sends, Telegram pairing asked of the satellite).
 //! - `routes`: `/api/messages...`, `/api/helper...`, `/api/notify...`, `/api/push...`, a ticket's `POST .../notify`.
 
+pub mod alerts;
 pub mod board;
 pub mod channels;
 pub mod core;
@@ -44,6 +45,9 @@ use self::runner::{Emit, HelperRunner, SideFn};
 use self::watch::Watcher;
 use crate::bus::Bus;
 use crate::index::attention::{ticket_attention, with_snooze};
+
+/// How long the alert count waits after a write before it is worked out again (writes come in bursts).
+pub const ALERTS_SETTLE: Duration = Duration::from_millis(200);
 
 /// The whole helper: its core, runner and watcher.
 pub struct Helper {
@@ -79,8 +83,9 @@ impl Helper {
         let b = bus.clone();
         let emit: Emit = Arc::new(move |v: Value| b.emit_json(v));
         let b = bus.clone();
-        let on_unread: messages::Unread = Arc::new(move |n| b.emit_json(json!({ "type": "messages.updated", "unread": n })));
-        let core = HelperCore::new(root, board.clone(), sender, now.clone(), Some(on_unread), on_closed);
+        // The open-alert count: `unread` for pages from before the Alerts page, `alerts` for new ones.
+        let on_alerts: messages::Unread = Arc::new(move |n| b.emit_json(json!({ "type": "messages.updated", "unread": n, "alerts": n })));
+        let core = HelperCore::new(root, board.clone(), sender, now.clone(), Some(on_alerts), on_closed);
         let clock = now.clone();
         let snoozed: runner::SnoozedUntil = Arc::new(move |slug: &str, id: &str| {
             let t = board.ticket(slug, id)?;
@@ -105,6 +110,7 @@ impl Helper {
     pub fn start(self: &Arc<Self>, bus: Arc<Bus>, timing: Timing, loaded: Arc<dyn Fn() + Send + Sync>) -> impl FnOnce() + Send + 'static {
         let w = self.watch.clone();
         let sub = bus.on(move |e| w.on_event(e));
+        let counter = self.count_alerts();
         let me = self.clone();
         let task = tokio::spawn(async move {
             let w = me.watch.clone();
@@ -150,8 +156,27 @@ impl Helper {
         });
         move || {
             task.abort();
+            counter.abort();
             bus.off(sub);
         }
+    }
+
+    /// Keeps `messages.updated` in step with the open-alert count: a message or wait record write wakes it, it
+    /// waits `ALERTS_SETTLE` so a burst of writes is counted once, works the count out off the runtime and emits only
+    /// when the number changed. Once a minute too, for what ends with time alone (a practice alert after a day).
+    fn count_alerts(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
+        let core = self.core.clone();
+        tokio::spawn(async move {
+            loop {
+                let c = core.clone();
+                let _ = tokio::task::spawn_blocking(move || c.recount_alerts()).await;
+                tokio::select! {
+                    _ = core.alerts_dirty.notified() => {}
+                    _ = tokio::time::sleep(Duration::from_secs(60)) => {}
+                }
+                tokio::time::sleep(ALERTS_SETTLE).await;
+            }
+        })
     }
 
     /// Telegram's and the board's taps from the satellite (`helper-action`): a short reply for the user.

@@ -1,8 +1,8 @@
-// Going back on the Messages screens (no React here, so tests can drive it with a pretend history).
+// Going back on the Alerts screens (no React here, so tests can drive it with a pretend history).
 //
-// Every message page sits on a history entry with the Messages list right under it, and the list sits on an entry
+// Every message page sits on a history entry with the Alerts list right under it, and the list sits on an entry
 // with the board under it. So the phone's back gesture (or browser Back) on a message always lands on the list, and
-// Back on the list lands on the board, however the message was opened: a row, a notification, a toast, the Now tab,
+// Back on the list lands on the board, however the message was opened: a row, a notification, a toast, the bell,
 // or a fresh page load. Prev/next replaces the entry, so it never piles up steps.
 //
 // A notification's message is the one exception: it opens on top of whatever page the user was on (marker "notif"),
@@ -10,7 +10,7 @@
 import { MESSAGES_HASH, messageHash, messagesRoute } from "../helper/helperText";
 
 /**
- * The marker in history.state: "list" for the Messages list, "msg" for a message page with the list under it, "notif"
+ * The marker in history.state: "list" for the Alerts list, "msg" for a message page with the list under it, "notif"
  * for a message a notification opened over the page the user was on (or over the board, when it launched the app).
  */
 export const MSG_STATE = "ckMsgs";
@@ -84,11 +84,11 @@ export function stepTo(h: Hist, id: string): void {
   h.replaceState(marker(h.state) === "notif" ? h.state : mark(h.state, "msg"), "", messageHash(id));
 }
 
-/** What the message page's back button says: "‹ Back" over the page a notification opened it on, else "‹ Messages". */
-export const backLabel = (state: unknown) => (marker(state) === "notif" ? "‹ Back" : "‹ Messages");
+/** What the message page's back button says: "‹ Back" over the page a notification opened it on, else "‹ Alerts". */
+export const backLabel = (state: unknown) => (marker(state) === "notif" ? "‹ Back" : "‹ Alerts");
 
 /**
- * The page's own back (‹ Messages / ‹ Back, the sideways swipe): Back when the list (or, for a notification, the page
+ * The page's own back (‹ Alerts / ‹ Back, the sideways swipe): Back when the list (or, for a notification, the page
  * the user was on) is under this entry, else (an old entry from before this) put the list here. A notification's entry
  * with nothing under it goes to the board instead. Returns "back" or "replace" (the caller then shows the new page).
  */

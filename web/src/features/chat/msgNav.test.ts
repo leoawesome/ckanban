@@ -74,13 +74,13 @@ test("a plain fresh load still puts the list and the board under the message", (
   const h = fakeHistory(MSG);
   settleMessagesEntry(h, MSG, null, BOARD);
   expect(h.entries.map((e) => e.url)).toEqual([BOARD, "#/~messages", MSG]);
-  expect(backLabel(h.state)).toBe("‹ Messages");
+  expect(backLabel(h.state)).toBe("‹ Alerts");
 });
 
 test("opened from the list: Back returns to the list", () => {
   const h = fakeHistory("#/~messages", { ckMsgs: "list" });
   openFromList(h, "m1");
-  expect(backLabel(h.state)).toBe("‹ Messages");
+  expect(backLabel(h.state)).toBe("‹ Alerts");
   expect(backToList(h, BOARD)).toBe("back");
   expect(h.url()).toBe("#/~messages");
 });

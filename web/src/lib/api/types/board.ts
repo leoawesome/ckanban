@@ -136,8 +136,10 @@ export type BusEvent =
   | { type: "disk.freeup"; status: FreeUp }
   | { type: "claude-signin.updated"; state: ClaudeSignInState }
   | { type: "helper.updated" }
-  | { type: "helper.message"; id: string; level: string; oneLine: string }
-  | { type: "messages.updated"; unread: number }
+  /** ticket: the one ticket the message is about (the toast's Open goes there), null or missing when none. */
+  | { type: "helper.message"; id: string; level: string; oneLine: string; ticket?: { board: string; ticketId: string } | null }
+  /** unread: urgent alerts still waiting on the user; alerts: the same number (newer servers send both). */
+  | { type: "messages.updated"; unread: number; alerts?: number }
   | { type: "learned.updated"; profile: string | null }
   | { type: "huddle.updated"; profile: string; huddle: Huddle }
   | { type: "huddle.message"; profile: string; huddleId: string; message: HuddleMessage }

@@ -1,5 +1,6 @@
 import { useKeyboardFit } from "../../lib/sheet";
 import { hashIsTicket, readTabLink } from "./tabLink";
+import { READ_TAKEN } from "../helper/helper";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { setCoveredFrom } from "../board/cardMotion";
 import { parkNeedsConfirm, parkText, parkTitle, runningTools, stopTitle } from "../family/familyActions";
@@ -150,12 +151,18 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     };
     seen();
     const later = waitingSince ? setTimeout(seen, 3000) : null;
+    // Open on a toast or an Alerts card for the ticket already showing: nothing above changes, so say seen again.
+    const onRead = (e: Event) => {
+      if (hashIsTicket(String((e as CustomEvent).detail), ticket.id)) seen();
+    };
     window.addEventListener("focus", seen);
     document.addEventListener("visibilitychange", seen);
+    window.addEventListener(READ_TAKEN, onRead);
     return () => {
       if (later) clearTimeout(later);
       window.removeEventListener("focus", seen);
       document.removeEventListener("visibilitychange", seen);
+      window.removeEventListener(READ_TAKEN, onRead);
     };
   }, [slug, ticket.id, waitingSince]);
   const huddleState = useHuddle(slug, ticket.id, huddlePick);

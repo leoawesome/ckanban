@@ -162,7 +162,16 @@ beforeAll(async () => {
           questions: [{ question: "Which colour should the button be?", options: [{ label: "Blue" }, { label: "Green" }], multiSelect: false }],
         } }] },
         { match: "STUCK", status: "blocked", text: "I need the API key." },
+        // An urgent question: with the helper off it goes out at once as an urgent alert about its ticket.
+        { match: "URGENT-ASK", status: "questions", text: "I asked something urgent.", tools: [{ name: "mcp__ckanban__ask_questions", input: {
+          questions: [{ question: "Can I go ahead with the payment?", options: [{ label: "Yes" }, { label: "No" }], multiSelect: false }],
+          urgent: true, why: "the customer waits",
+        } }] },
       ]));
+      // An unread summary from before: it never counts as an alert (the old unread number counted it).
+      writeFileSync(join(home, "messages.json"), JSON.stringify({ version: 1, messages: [{ id: "m_seedsummary", at: new Date().toISOString(), level: "summary",
+        oneLine: "2 new for you: Pick a colour, Needs a key", text: "2 new for you", why: null, items: [], sends: [], readAt: null,
+        summary: { new: [], still: [], checkins: [] } }] }));
     },
   });
   ok(await d.api("POST", "/api/profiles", { name: "Helper", path: d.project }), 201, "board");
@@ -203,7 +212,7 @@ afterAll(async () => {
 describe("refusals", () => {
   test("board runs can't read or change notifications, messages, the helper or push", async () => {
     const h = { [RUN]: `${SLUG}/t_x` };
-    for (const [m, path] of [["GET", "/api/notify"], ["POST", "/api/notify/test"], ["GET", "/api/messages"], ["POST", "/api/messages/read-all"],
+    for (const [m, path] of [["GET", "/api/notify"], ["POST", "/api/notify/test"], ["GET", "/api/messages"], ["GET", "/api/messages/alerts"], ["POST", "/api/messages/read-all"],
       ["GET", "/api/helper"], ["GET", "/api/helper/feedback"], ["GET", "/api/push"], ["POST", "/api/push/remove"]] as const) {
       const r = await d.api(m, path, m === "POST" ? {} : undefined, h);
       expect({ path, status: r.status }).toEqual({ path, status: 403 });
@@ -327,6 +336,112 @@ describe("the helper", () => {
     expect(missing.status).toBe(400);
     expect(missing.data.error).toBe("profile and ticketId are required");
   });
+});
+
+describe("alerts", () => {
+  test("GET /api/messages/alerts: a practice alert counts 1, then 0 after Got it with the helper off; a summary never counts", async () => {
+    const before = await d.api("GET", "/api/messages/alerts");
+    expect(before.status).toBe(200);
+    expect(before.data).toEqual({ open: 0, waiting: [], handled: [] });
+    // The unread summary seeded at start doesn't count: `unread` is the open-alert count.
+    const list = (await d.api("GET", "/api/messages")).data;
+    expect(list.rows.some((r: any) => r.id === "m_seedsummary" && r.readAt === null)).toBe(true);
+    expect(list.unread).toBe(0);
+
+    // A practice alert needs the helper on; it stays open after the helper is switched off again.
+    ok(await phone(d, "POST", "/api/notify", { helper: true }), 200, "helper on");
+    const practice = await phone(d, "POST", "/api/helper/practice", {});
+    ok(await phone(d, "POST", "/api/notify", { helper: false }), 200, "helper off");
+    ok(practice, 200, "practice");
+    const id = practice.data.messageId;
+    const open = (await d.api("GET", "/api/messages/alerts")).data;
+    expect(open.open).toBe(1);
+    expect(open.waiting).toHaveLength(1);
+    expect(open.waiting[0]).toMatchObject({ id, firstId: id, key: null, board: null, boardName: null, ticketId: null, title: null, reminders: 0, tickets: 0, practice: true });
+    expect(open.waiting[0].oneLine).toStartWith("Practice alert");
+    expect(open.waiting[0].at).toBe(open.waiting[0].lastAt);
+    expect((await d.api("GET", "/api/messages")).data.unread).toBe(1);
+    await until(() => events.some((e) => e.type === "messages.updated" && e.alerts === 1 && e.unread === 1), 5_000, "messages.updated with 1 open alert");
+
+    // Got it clears it, the helper being off: 0 everywhere, and the event says so.
+    const got = await phone(d, "POST", `/api/messages/${id}/got-it`, {});
+    ok(got, 200, "got it");
+    expect(got.data.unread).toBe(0);
+    await until(() => events.some((e) => e.type === "messages.updated" && e.alerts === 0 && e.unread === 0 && events.indexOf(e) > events.findIndex((x) => x.alerts === 1)), 5_000, "messages.updated with 0 open alerts");
+    const after = (await d.api("GET", "/api/messages/alerts")).data;
+    expect(after.open).toBe(0);
+    expect(after.waiting).toEqual([]);
+    expect(after.handled[0]).toMatchObject({ id, key: null, board: null, ticketId: null, how: "got-it", practice: true });
+    expect(typeof after.handled[0].at).toBe("string");
+
+    // Another message (the test send) changes nothing: no new count goes out.
+    const n = events.filter((e) => e.type === "messages.updated").length;
+    ok(await d.api("POST", "/api/notify/test", {}), 200, "test send");
+    await Bun.sleep(1_000);
+    expect(events.filter((e) => e.type === "messages.updated").length).toBe(n);
+    expect((await d.api("GET", "/api/messages/alerts")).data.open).toBe(0);
+  }, 30_000);
+
+  /** Waits for a `messages.updated` with this count, sent after the event at index `from`. */
+  const updatedTo = (n: number, from: number, what: string) =>
+    until(() => events.slice(from).some((e) => e.type === "messages.updated" && e.alerts === n && e.unread === n), 5_000, what);
+
+  /** A ticket whose run ends with an urgent question; resolves once its alert waits. */
+  async function urgentTicket(title: string) {
+    const t = (await d.api("POST", p("/tickets"), { title, body: "URGENT-ASK please", status: "ready", mode: "auto" })).data;
+    const card = await until(async () => {
+      const r = (await d.api("GET", "/api/messages/alerts")).data;
+      return r.waiting.find((c: any) => c.ticketId === t.id) ?? null;
+    }, 30_000, `the urgent alert for ${title}`);
+    return { t, card };
+  }
+
+  test("a real urgent alert counts, then clears with an event when its ticket is opened", async () => {
+    const from = events.length;
+    const { t, card } = await urgentTicket("Pay the supplier");
+    expect(card).toMatchObject({ board: SLUG, boardName: "Helper", ticketId: t.id, title: "Pay the supplier", tickets: 1, reminders: 0 });
+    expect(typeof card.key).toBe("string");
+    expect((await d.api("GET", "/api/messages/alerts?count=1")).data).toEqual({ open: 1 });
+    await updatedTo(1, from, "messages.updated with 1 open alert");
+
+    const seenFrom = events.length;
+    ok(await d.api("POST", p(`/tickets/${t.id}/seen`), {}), 200, "seen");
+    await updatedTo(0, seenFrom, "messages.updated with 0 after opening the ticket");
+    const after = (await d.api("GET", "/api/messages/alerts")).data;
+    expect(after.open).toBe(0);
+    expect(after.handled.find((h: any) => h.ticketId === t.id)).toMatchObject({ id: card.id, how: "opened" });
+    expect((await d.api("GET", "/api/messages/alerts?count=1")).data).toEqual({ open: 0 });
+  }, 60_000);
+
+  test("a real urgent alert clears with an event when its ticket is deleted", async () => {
+    const before = events.length;
+    const { t, card } = await urgentTicket("Ship the order");
+    // The 1 has gone out first, so the 0 after the delete is a change.
+    await updatedTo(1, before, "messages.updated with 1 open alert");
+    const from = events.length;
+    expect((await d.api("DELETE", p(`/tickets/${t.id}`))).status).toBe(204);
+    await updatedTo(0, from, "messages.updated with 0 after deleting the ticket");
+    const after = (await d.api("GET", "/api/messages/alerts")).data;
+    expect(after.open).toBe(0);
+    expect(after.handled.find((h: any) => h.id === card.id)).toMatchObject({ how: "removed" });
+  }, 60_000);
+
+  test("Got it on an alert already read (opened in Details) still sends the new count", async () => {
+    const from = events.length;
+    ok(await phone(d, "POST", "/api/notify", { helper: true }), 200, "helper on");
+    const practice = await phone(d, "POST", "/api/helper/practice", {});
+    ok(await phone(d, "POST", "/api/notify", { helper: false }), 200, "helper off");
+    ok(practice, 200, "practice");
+    const id = practice.data.messageId;
+    // The 1 has gone out, so the 0 after the tap is a change the recount must send.
+    await updatedTo(1, from, "messages.updated with 1 open alert");
+    const read = await d.api("POST", `/api/messages/${id}/read`, {});
+    expect(read.status).toBe(200);
+    expect(read.data.unread).toBe(1);
+    const tapFrom = events.length;
+    ok(await phone(d, "POST", `/api/messages/${id}/got-it`, {}), 200, "got it");
+    await updatedTo(0, tapFrom, "messages.updated with 0 after Got it on a read alert");
+  }, 30_000);
 });
 
 describe("notifications", () => {

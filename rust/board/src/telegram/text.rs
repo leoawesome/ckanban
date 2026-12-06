@@ -113,6 +113,10 @@ pub fn tap_url(m: &serde_json::Map<String, Value>) -> String {
     let Ok(u) = url::Url::parse(&url) else { return url };
     let origin = u.origin().ascii_serialization();
     let enc = crate::tickets::files::encode_uri_component;
+    // A summary or digest: its board's page (`helper::core::tap_page`).
+    if let Some(page) = m.get("tapPage").and_then(Value::as_str).filter(|p| p.starts_with("#/")) {
+        return format!("{origin}/{page}");
+    }
     match m.get("ticket").filter(|t| t.is_object()) {
         Some(t) => format!("{origin}/#/{}/{}?read={}", enc(t.get("board").and_then(Value::as_str).unwrap_or("")), enc(t.get("ticketId").and_then(Value::as_str).unwrap_or("")), enc(id)),
         None => format!("{origin}/#/~messages/{}", enc(id)),

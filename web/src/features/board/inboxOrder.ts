@@ -4,7 +4,7 @@ type AttentionKind = "stalled" | "failed" | "limit" | "blocked" | "questions" | 
 /** The part of an Inbox item (api.ts InboxItem) the order needs. */
 interface Waiting { attention: { kind: AttentionKind; since: string } }
 
-/** Claude is stopped until you act: these lead the Inbox and the phone Now view. The rest (review, reply) are ready to check. */
+/** Claude is stopped until you act: these lead the Inbox. The rest (review, reply) are ready to check. */
 export const WAITING_KINDS: ReadonlySet<AttentionKind> = new Set(["questions", "blocked", "proposal", "failed", "stalled", "limit", "huddle"]);
 /** Items waiting longer than this fold into "Older". */
 export const OLDER_MS = 7 * 24 * 3600_000;

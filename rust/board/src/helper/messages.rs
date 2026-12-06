@@ -84,23 +84,24 @@ pub fn trim_messages(list: Vec<Msg>, now: f64) -> Vec<Msg> {
 }
 
 pub type Unread = Arc<dyn Fn(usize) + Send + Sync>;
+/// Told after every save that can change the open-alert count (the helper's recount works the number out).
+pub type Changed = Arc<dyn Fn() + Send + Sync>;
 
 pub struct MessageStore {
     pub file: PathBuf,
     list: Option<Vec<Msg>>,
     now: Arc<dyn Fn() -> f64 + Send + Sync>,
-    on_change: Option<Unread>,
+    on_change: Option<Changed>,
 }
 
 impl MessageStore {
-    pub fn new(root: &Path, now: Arc<dyn Fn() -> f64 + Send + Sync>, on_change: Option<Unread>) -> Self {
+    pub fn new(root: &Path, now: Arc<dyn Fn() -> f64 + Send + Sync>, on_change: Option<Changed>) -> Self {
         MessageStore { file: root.join("messages.json"), list: None, now, on_change }
     }
 
     fn changed(&mut self) {
-        let n = self.unread();
         if let Some(f) = &self.on_change {
-            f(n);
+            f();
         }
     }
 
@@ -188,8 +189,9 @@ impl MessageStore {
         self.items().iter().rev().filter(|m| with_held || !held(m)).cloned().collect()
     }
 
-    pub fn unread(&mut self) -> usize {
-        self.items().iter().filter(|m| !truthy(m, "held") && !truthy(m, "practice") && !truthy(m, "readAt")).count()
+    /// The messages an alert is made of (urgent, reminders, practice; never held), newest first.
+    pub fn alert_parts(&mut self) -> Vec<Msg> {
+        self.items().iter().rev().filter(|m| super::alerts::is_alert_part(m)).cloned().collect()
     }
 
     pub fn mark_tapped(&mut self, id: &str, how: &str) -> Option<Msg> {
@@ -202,9 +204,8 @@ impl MessageStore {
         }
         let out = m.clone();
         self.save();
-        if read {
-            self.changed();
-        }
+        // Every tap can end an alert (even one already read), so the bell is worked out again each time.
+        self.changed();
         Some(out)
     }
 

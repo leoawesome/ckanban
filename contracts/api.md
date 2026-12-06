@@ -131,6 +131,12 @@ as `GET /api/disk/free-up`), `disk.space` (`{space}`: the same object as `GET /a
 moves by a tenth of a GB at the minute check, or after Free up space finishes), `update.updated` (the fields of
 `UpdateInstall`, flat like `restart.updated`: sent on each change of Update now).
 
+`messages.updated` is `{unread, alerts}`, both the open-alert count (see `GET /api/messages/alerts`; `unread` for
+pages from before the Alerts page). It is sent only when that number changes, about 0.2 s after the message or wait
+record write that changed it (a message, a tap, the user opening a ticket, a ticket that stops waiting or is
+deleted), and once at start. `helper.message` is `{id, level ("urgent"|"reminder"|"summary"), oneLine, ticket}`;
+`ticket` is `{board, ticketId}` when an urgent alert or reminder is about one ticket, else null.
+
 `UpdateInstall` (`install` of `GET /api/version`, `POST /api/update`, `update.updated`):
 `{state, from, version, error, changed, startedAt, finishedAt, autoRestart}`. `state`: `"idle"` (none since the daemon started),
 `"downloading"`, `"checking"` (checksum, signature, that it starts), `"installed"` (swapped in; the daemon restarts
@@ -357,12 +363,13 @@ from a board sets `frontDesk` to that board.
 | POST | `/api/notify/telegram/pair` | `{board?}`; user only; local only | 200 `telegramPair()` result (pairing code) plus `state` | 403, 400 |
 | POST | `/api/notify/telegram/unpair` | user only | 200 state plus `local` | 403 |
 | POST | `/api/telegram/front-desk/file` | header `x-ckanban-frontdesk`; `{path, caption?}` | status and body from `FrontDesk.sendFile` | 403 without the header or with a run/huddle header |
-| GET | `/api/messages` | query `tab` (`needs`\|`all`\|`summaries`\|`quiet`, default all), `limit` (1..100, default 30), `beforeAt`+`beforeId` or `afterAt`+`afterId` | 200 `{rows, hasMore, needs, unread}`; `needs` is a number; rows are `{id, at, level, oneLine, readAt, needsYou?, held?, practice?}` (no ticket id) | |
+| GET | `/api/messages` | query `tab` (`needs`\|`all`\|`summaries`\|`quiet`, default all), `limit` (1..100, default 30), `beforeAt`+`beforeId` or `afterAt`+`afterId` | 200 `{rows, hasMore, needs, unread}`; `needs` is a number; `unread` is the open-alert count (in every `/api/messages` answer); rows are `{id, at, level, oneLine, readAt, needsYou?, held?, practice?}` (no ticket id) | |
+| GET | `/api/messages/alerts` | query `count=1`: only the number | 200 `{open, waiting: [card], handled: [row]}`, see below; with `count=1` 200 `{open}` (no rows, no board names: the bell's first number) | |
 | POST | `/api/messages/read-all` | body ignored | 200 `{marked, unread}` | |
 | GET | `/api/messages/:id` | | 200 message with its states | 404 |
 | GET | `/api/messages/:id/near` | query `tab`, `keep` | 200 `nearOf()` result (newer and older message) | 404 |
 | POST | `/api/messages/:id/read` | body ignored | 200 `{message, unread}` | 404 |
-| POST | `/api/messages/:id/got-it` | `{key?}`; user only | 200 helper result plus `message`, `unread` | 404, 403, 503 helper not running, `HelperError` status, else 400 |
+| POST | `/api/messages/:id/got-it` | `{key?}`; user only | 200 helper result plus `message`, `unread`; clears the alert with the helper on or off | 404, 403, `HelperError` status, else 400 |
 | POST | `/api/messages/:id/not-urgent` | same | same | same |
 | GET | `/api/helper` | | 200 `HelperRunner.status()` (the daemon always has a helper, switched on or off) | 503 helper not running (only without one) |
 | POST | `/api/helper/settings` | settings patch; user only | 200 status | 403, 503, 400 |
@@ -377,6 +384,25 @@ from a board sets `frontDesk` to that board.
 | POST | `/api/push/remove` | `{id}` or `{endpoint}` | 200 `{removed, devices}` | 400 neither, 403 not the user |
 | POST | `/api/push/visible` | `{endpoint, visible}` | 200 `{ok: true}` | 400 no endpoint |
 | POST | `/api/push/test` | `{id, profile?}` | 200 `Notifier.testDevice()` result | 400 no id |
+
+Alerts (`GET /api/messages/alerts`, `rust/board/src/helper/alerts.rs`): an alert is a non-held `urgent` message or a
+practice alert; reminders fold into their alert (by wait record, else by item `key`) and an urgent message sent again
+for the same wait records joins it. Summaries, digests, held rows, pause notes, fallbacks, direct messages and tests
+are never alerts. An alert is open (in `waiting`, counted in `open`) while no Got it or Not urgent was tapped on any of
+its messages and one of its tickets still waits: the ticket exists, its wait record is open and it wasn't opened after
+the newest urgent message. A practice alert is open until its tap, a newer practice alert or a day after it was sent.
+An urgent alert about no ticket (no items, like "Browser logged out") is open until its tap or a day after its newest
+message; another one with exactly the same `oneLine` while it is open joins its card as a reminder.
+- card, newest first: `{id (newest message), firstId, key (null unless one ticket), at (first message), lastAt,
+  oneLine (newest urgent message, not clipped), board, boardName, ticketId, title (null unless one ticket), reminders,
+  tickets (0 for practice and for an alert about no ticket, whose key, board, boardName, ticketId and title are null),
+  practice?: true}`.
+- handled row (stopped waiting in the last 7 days, newest first, at most 50): `{id, key, oneLine, board, boardName,
+  ticketId, title, how, at, practice?}`. `how`: `got-it`, `not-urgent`, `opened` (ticket opened or its message wait
+  closed by opening), `stopped` (answered, moved, done, cleared, or its wait record gone), `expired` (a practice
+  alert or an alert about no ticket that ended by time, or a practice alert ended by a newer one), `removed` (ticket deleted or gone); `at` when it stopped (the earlier of the tap and the last ticket to stop).
+- Summary and digest taps (phone push, ntfy Click, Telegram Open) open `#/<board>` when all their tickets are on
+  one board, else `#/`; urgent alerts and reminders open their ticket, other messages their page.
 
 ## Avatars
 

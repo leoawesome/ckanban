@@ -13,13 +13,11 @@ import { useMedia } from "../../hooks/usePhone";
 import { MoreIcon } from "../../components/icons";
 import { KeyHint } from "../../components/KeyHint";
 import { isHeldLine, type HelperStatus } from "./helper";
-import { HelperStatusLine, MessagesEntry } from "../chat/Messages";
+import { HelperStatusLine } from "../chat/Messages";
 
-/** What the Inbox shows of the helper: its status line, "Messages, N new", the line per row, the one-time notice. */
+/** What the Inbox shows of the helper: its status line, the line per row, the one-time notice (Alerts is the bell). */
 export interface InboxHelper {
   status: HelperStatus | null;
-  unread: number;
-  onOpenMessages: () => void;
   onShouldHavePinged: (i: InboxItem) => void;
   onNoticeSeen: () => void;
 }
@@ -52,7 +50,7 @@ export function ShowMore({ total, shown, className = "", ...rest }: { total: num
 
 /**
  * The ⋯ next to a row's one button: the row's other actions (Snooze, ...) in a small menu, a bottom sheet on a phone.
- * Shown where there is no hover to reveal them (the phone Now cards, the Inbox on touch screens).
+ * Shown where there is no hover to reveal them (the Inbox on touch screens).
  */
 export function RowMore({ label, actions }: { label: string; actions: { label: string; title?: string; run: () => void }[] }) {
   const [open, setOpen] = useState(false);
@@ -185,10 +183,8 @@ export function Inbox({ items, snoozed = [], onPick, onMarkDone, onSnooze, onSno
   };
 
   // The last entry went (done, snoozed or answered elsewhere): close, or the menu's layer would stay stacked.
-  // With unread messages the pill stays, so "Messages, N new" can be reached from here.
-  const unread = helper?.unread ?? 0;
-  // With the helper on the pill stays too: the empty Inbox shows its status line.
-  const empty = !items.length && !snoozed.length && !unread && !helper?.status?.on;
+  // With the helper on the pill stays: the empty Inbox shows its status line.
+  const empty = !items.length && !snoozed.length && !helper?.status?.on;
   useEffect(() => {
     if (empty) setOpen(false);
   }, [empty]);
@@ -272,7 +268,7 @@ export function Inbox({ items, snoozed = [], onPick, onMarkDone, onSnooze, onSno
         }}
         title={`Tickets on any board where ${claude} is waiting on you (I)`} aria-keyshortcuts="I">
         {items.length ? <><span className={`yt-dot ${fresh ? "pulse" : ""}`} aria-hidden /> {items.length} need you</>
-          : snoozed.length ? <>{snoozed.length} snoozed</> : unread ? <>✉ {unread} new</> : <span className="muted">Inbox</span>}
+          : snoozed.length ? <>{snoozed.length} snoozed</> : <span className="muted">Inbox</span>}
         <KeyHint keys="I" />
       </button>
       {open && (
@@ -286,7 +282,6 @@ export function Inbox({ items, snoozed = [], onPick, onMarkDone, onSnooze, onSno
                     <button className="btn small ghost" onClick={helper.onNoticeSeen}>Got it</button>
                   </div>
                 )}
-                <MessagesEntry menuItem unread={unread} onOpen={() => { setOpen(false); helper.onOpenMessages(); }} />
                 <HelperStatusLine status={helper.status} reach={false} compact total={items.length} />
               </div>
             )}

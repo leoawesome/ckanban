@@ -111,3 +111,56 @@ export interface InboxItem {
   /** Snoozed from the Inbox until then: listed apart, not counted. */
   snoozedUntil?: string;
 }
+
+/**
+ * GET /api/messages/alerts (rust/board/src/helper/alerts.rs): the urgent alerts still waiting on the user, then the ones
+ * handled in the last 7 days. Both lists are capped by the server (its message list keeps 30 days).
+ */
+export interface AlertsView {
+  /** The bell's number: how many cards wait. */
+  open: number;
+  waiting: AlertCard[];
+  handled: HandledAlert[];
+}
+
+/** One urgent alert with its reminders folded in. board, boardName, ticketId, title and key are null unless it is about one ticket. */
+export interface AlertCard {
+  /** The newest message of the alert (its page is Details). */
+  id: string;
+  firstId: string;
+  key: string | null;
+  /** When the first message of the alert went out. */
+  at: string;
+  lastAt: string;
+  /** The newest urgent message's line, never clipped. */
+  oneLine: string;
+  board: string | null;
+  boardName: string | null;
+  ticketId: string | null;
+  title: string | null;
+  /** Reminders sent after the alert. */
+  reminders: number;
+  /** How many tickets it is about (0 for a practice alert or one about no ticket, like "Browser logged out"). */
+  tickets: number;
+  practice?: boolean;
+}
+
+/**
+ * How an alert stopped waiting: Got it, Not urgent, the user opened the ticket, the ticket stopped waiting, it was
+ * removed, or it timed out (a ticketless alert 24 h after its newest message; a practice alert that ended).
+ */
+export type AlertHow = "got-it" | "not-urgent" | "opened" | "stopped" | "removed" | "expired";
+
+export interface HandledAlert {
+  id: string;
+  key: string | null;
+  oneLine: string;
+  board: string | null;
+  boardName: string | null;
+  ticketId: string | null;
+  title: string | null;
+  how: AlertHow;
+  /** When it stopped waiting. */
+  at: string;
+  practice?: boolean;
+}

@@ -12,7 +12,7 @@ const done = () => {
 };
 
 /**
- * Top of the phone board, once: offer notifications on this phone. Gone for good after Turn on, Not now or ×. An
+ * On the phone's Alerts page while phone alerts are off on this device: offer them. Gone for good after Turn on, Not now or ×. An
  * iPhone Safari tab can't turn them on yet: Turn on opens the Notifications dialog with the Home Screen steps.
  */
 export function PushHint({ onSetup }: { onSetup: () => void }) {
@@ -54,7 +54,7 @@ export function PushHint({ onSetup }: { onSetup: () => void }) {
     <div className="push-hint" role="status">
       <div className="push-hint-text">
         <b>Get told on this phone</b>
-        <span className="muted small">A notification when a ticket needs you, while the board isn't on screen.</span>
+        <span className="muted small">Urgent alerts reach this phone even when the board isn't open.</span>
         <div className="push-actions">
           <button className="btn primary small" disabled={busy} onClick={() => void on()}>{busy ? "Turning on…" : "Turn on"}</button>
           <button className="btn small" disabled={busy} onClick={close}>Not now</button>

@@ -1,18 +1,21 @@
 import { useRef, useState, type ReactNode } from "react";
 import type { MenuItem } from "./HeaderMenu";
-import { BoardIcon, ChatIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, MoreIcon, NowIcon, TeamIcon } from "../components/icons";
+import { BoardIcon, ChatIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, MoreIcon, TeamIcon } from "../components/icons";
 import { useBackEntry } from "./backEntry";
 import { useFocusTrap, useLayer } from "../lib/layers";
 import { useBackdropClose, useSwipeClose } from "../lib/sheet";
 import { usePhone } from "../hooks/usePhone";
 
-export type PhoneTab = "now" | "board" | "ask" | "team";
+export type PhoneTab = "board" | "ask" | "team";
 
-/** Bottom tab bar on phones (≤720px): Now · Board · Ask · Team · More (Schedules is in More). */
-export function PhoneNav({ tab, onTab, needYou, liveHuddles, teamAlert, onMore, moreAlert }: {
-  tab: PhoneTab;
+/**
+ * Bottom tab bar on phones (≤720px): Board · Ask · Team · More (Schedules is in More). The board is home; urgent alerts
+ * are the bell in the top bar (AlertsBell.tsx).
+ */
+export function PhoneNav({ tab, onTab, liveHuddles, teamAlert, onMore, moreAlert }: {
+  /** The tab showing; null while Alerts or a message page covers them (none is marked current). */
+  tab: PhoneTab | null;
   onTab: (t: PhoneTab) => void;
-  needYou: number;
   /** Live huddles on this board: a count on Team. */
   liveHuddles: number;
   /** Lessons the board saved since the user last looked: a dot on Team. */
@@ -20,7 +23,7 @@ export function PhoneNav({ tab, onTab, needYou, liveHuddles, teamAlert, onMore, 
   onMore: () => void;
   moreAlert: boolean;
 }) {
-  // The badge and dot are decoration: each button's name says what they mean ("Now, 3 need you").
+  // The badge and dot are decoration: each button's name says what they mean ("Team, 2 live huddles").
   const item = (label: string, icon: ReactNode, on: boolean, onClick: () => void, badge?: ReactNode, says?: string) => (
     <button className={`pn-item${on ? " on" : ""}`} aria-current={on ? "page" : undefined} onClick={onClick}
       aria-label={says ? `${label}, ${says}` : undefined}>
@@ -31,8 +34,6 @@ export function PhoneNav({ tab, onTab, needYou, liveHuddles, teamAlert, onMore, 
   const huddles = `${liveHuddles} live ${liveHuddles === 1 ? "huddle" : "huddles"}`;
   return (
     <nav className="phone-nav" aria-label="Sections">
-      {item("Now", <NowIcon size={20} />, tab === "now", () => onTab("now"),
-        needYou > 0 && <span className="pn-badge">{needYou}</span>, needYou > 0 ? `${needYou} need you` : undefined)}
       {item("Board", <BoardIcon size={20} />, tab === "board", () => onTab("board"))}
       {item("Ask", <ChatIcon size={20} />, tab === "ask", () => onTab("ask"))}
       {item("Team", <TeamIcon size={20} />, tab === "team", () => onTab("team"),

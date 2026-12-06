@@ -89,13 +89,21 @@ async fn messages(h: &Helper, r: &Req) -> Answer {
         let newest = core.lock().messages.list_newest(true);
         let needs = core.needs_you(&newest);
         let (rows, more) = page_of(&newest, tab, limit, cursor("before").as_ref(), cursor("after").as_ref(), &needs);
-        let unread = core.lock().messages.unread();
+        let unread = open_alerts(core).await?;
         return Ok(json!({ "rows": rows.iter().map(|x| to_row(x, &needs)).collect::<Vec<_>>(), "hasMore": more, "needs": needs_shown(&newest, &needs), "unread": unread }));
     }
+    if p.len() == 2 && p[1] == "alerts" && m == "GET" {
+        // The Alerts page: open urgent alerts and the ones handled in the last week (see `alerts.rs`).
+        // `?count=1`: only `{open}`, no rows (the bell's first number).
+        if q(&r.query, "count").as_deref() == Some("1") {
+            return Ok(json!({ "open": open_alerts(core).await? }));
+        }
+        let c = core.clone();
+        return tokio::task::spawn_blocking(move || c.alerts().to_json()).await.map_err(|e| (500, e.to_string()));
+    }
     if p.len() == 2 && p[1] == "read-all" && m == "POST" {
-        let mut st = core.lock();
-        let marked = st.messages.mark_all_read();
-        return Ok(json!({ "marked": marked, "unread": st.messages.unread() }));
+        let marked = core.lock().messages.mark_all_read();
+        return Ok(json!({ "marked": marked, "unread": open_alerts(core).await? }));
     }
     let msg = p.get(1).and_then(|id| core.message(&decode(id)));
     if p.len() == 2 && m == "GET" {
@@ -112,8 +120,7 @@ async fn messages(h: &Helper, r: &Req) -> Answer {
     if p.len() == 3 && p[2] == "read" && m == "POST" {
         let msg = msg.ok_or((404, "message not found".to_string()))?;
         let read = core.lock().messages.mark_read(super::waits::rs(&msg, "id")).unwrap_or(msg);
-        let unread = core.lock().messages.unread();
-        return Ok(json!({ "message": core.with_states(&read), "unread": unread }));
+        return Ok(json!({ "message": core.with_states(&read), "unread": open_alerts(core).await? }));
     }
     if p.len() == 3 && (p[2] == "got-it" || p[2] == "not-urgent") && m == "POST" {
         let msg = msg.ok_or((404, "message not found".to_string()))?;
@@ -125,10 +132,16 @@ async fn messages(h: &Helper, r: &Req) -> Answer {
         let after = core.message(&id);
         let mut out = res.as_object().cloned().unwrap_or_default();
         out.insert("message".into(), after.map(|a| core.with_states(&a)).unwrap_or(Value::Null));
-        out.insert("unread".into(), core.lock().messages.unread().into());
+        out.insert("unread".into(), open_alerts(core).await?.into());
         return Ok(Value::Object(out));
     }
     Err(not_found())
+}
+
+/// The open-alert count, worked out on the blocking pool (it reads ticket files).
+async fn open_alerts(core: &Arc<super::core::HelperCore>) -> Result<usize, (u16, String)> {
+    let c = core.clone();
+    tokio::task::spawn_blocking(move || c.open_alerts()).await.map_err(|e| (500, e.to_string()))
 }
 
 async fn helper(h: &Helper, r: &Req) -> Answer {

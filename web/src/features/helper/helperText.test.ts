@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { asOpenedHistory, asksNight, groupByDay, openedLine, isHeldLine, levelLabel, levelTone, messageHash, messagesRoute, nightQuestion, sendTrail, type Message } from "./helperText";
+import { alertMeta, alertTarget, asOpenedHistory, asksNight, handledWord, openedLine, isHeldLine, levelLabel, levelTone, messageHash, messagesRoute, nightQuestion, waitedFor, whenLine, type Message } from "./helperText";
 
 const msg = (over: Partial<Message>): Message => ({
   id: "m_1", at: "2026-11-09T14:10:00", level: "urgent", oneLine: "Stop the old webhook?", text: "full", why: null, items: [], sends: [], readAt: null, ...over,
@@ -18,17 +18,41 @@ test("message pages live under #/~messages, apart from board slugs", () => {
   expect(messagesRoute("")).toBeNull();
 });
 
-test("history groups newest first by day: Today, Yesterday, then dates", () => {
-  const now = new Date(2026, 10, 9, 15, 0).getTime();
-  const list = [
-    msg({ id: "a", at: new Date(2026, 10, 9, 14, 30).toISOString() }),
-    msg({ id: "b", at: new Date(2026, 10, 9, 9, 2).toISOString() }),
-    msg({ id: "c", at: new Date(2026, 10, 8, 16, 0).toISOString() }),
-    msg({ id: "d", at: new Date(2026, 10, 3, 8, 0).toISOString() }),
-  ];
-  const g = groupByDay(list, now);
-  expect(g.map((x) => x.day).slice(0, 2)).toEqual(["Today", "Yesterday"]);
-  expect(g.map((x) => x.messages.map((m) => m.id))).toEqual([["a", "b"], ["c"], ["d"]]);
+test("Alerts cards: how long it waited, the board and reminders in plain words", () => {
+  const now = Date.parse("2026-12-06T10:00:00Z");
+  const ago = (min: number) => new Date(now - min * 60_000).toISOString();
+  expect(waitedFor(ago(0), now)).toBe("1 min");
+  expect(waitedFor(ago(46), now)).toBe("46 min");
+  expect(waitedFor(ago(125), now)).toBe("2 h 5 min");
+  expect(waitedFor(ago(60 * 8 + 5), now)).toBe("8 h");
+  expect(waitedFor(ago(60 * 24 * 3), now)).toBe("3 days");
+  expect(alertMeta({ boardName: "fattinterior", tickets: 1, reminders: 2 })).toEqual({ where: "fattinterior", reminded: "reminded 2 times" });
+  expect(alertMeta({ boardName: "fattinterior", tickets: 1, reminders: 1 })).toEqual({ where: "fattinterior", reminded: "reminded once" });
+  // Several tickets: the server sends no board name.
+  expect(alertMeta({ boardName: null, tickets: 3, reminders: 0 })).toEqual({ where: "3 tickets", reminded: null });
+  expect(alertMeta({ boardName: null, tickets: 0, reminders: 0, practice: true })).toEqual({ where: null, reminded: null });
+  // About no ticket ("Browser logged out"): just the wait and the reminders.
+  expect(alertMeta({ boardName: null, tickets: 0, reminders: 3 })).toEqual({ where: null, reminded: "reminded 3 times" });
+});
+
+test("Alerts: handled rows say how each alert was settled; taps go to the ticket, else Details", () => {
+  expect(handledWord("got-it")).toBe("You tapped Got it");
+  expect(handledWord("not-urgent")).toBe("You marked it not urgent");
+  expect(handledWord("opened")).toBe("You opened the ticket");
+  expect(handledWord("stopped")).toBe("Ticket stopped waiting");
+  expect(handledWord("stopped", true)).toBe("Practice ended");
+  expect(handledWord("removed")).toBe("Ticket removed");
+  expect(handledWord("expired")).toBe("Ended after a day");
+  expect(handledWord("expired", true)).toBe("Practice ended");
+  const th = (b: string, t: string) => `#/${b}/${t}`;
+  expect(alertTarget({ id: "m 1", board: "fi", ticketId: "t_1" }, th, { read: true })).toBe("#/fi/t_1?read=m%201");
+  expect(alertTarget({ id: "m1", board: "fi", ticketId: "t_1" }, th)).toBe("#/fi/t_1");
+  expect(alertTarget({ id: "m1", board: null, ticketId: null }, th)).toBe(messageHash("m1"));
+  expect(alertTarget({ id: "m1", board: "fi", ticketId: "t_1" }, th, { removed: true })).toBe(messageHash("m1"));
+  const now = new Date(2026, 11, 6, 15, 0).getTime();
+  expect(whenLine(new Date(2026, 11, 6, 10, 42).toISOString(), now)).not.toMatch(/^(Today|Yesterday|Sat)/);
+  expect(whenLine(new Date(2026, 11, 5, 21, 10).toISOString(), now)).toMatch(/^Yesterday /);
+  expect(whenLine(new Date(2026, 11, 4, 15, 31).toISOString(), now)).toMatch(/^Fri /);
 });
 
 test("badges name each kind of message in plain words", () => {
@@ -39,19 +63,6 @@ test("badges name each kind of message in plain words", () => {
   expect(levelTone("reminder")).toBe("urgent");
   expect(levelTone("digest")).toBe("sum");
   expect(levelTone("urgent", true)).toBe("warn");
-});
-
-test("the trail lists each channel and when it was opened, without repeats", () => {
-  const m = msg({
-    sends: [
-      { channel: "push", at: "2026-11-09T14:10:00", ok: true, devices: 1 },
-      { channel: "telegram", at: "2026-11-09T14:15:00", ok: false, error: "x" },
-    ],
-    readAt: "2026-11-09T14:17:00",
-  });
-  const t = sendTrail(m);
-  expect(t).toMatch(/^Phone .+ · Telegram .+ \(failed\) · opened .+$/);
-  expect(t).not.toMatch(/push|webhook/);
 });
 
 test("Should have pinged me only on items the helper held for a summary", () => {
@@ -65,7 +76,7 @@ test("Should have pinged me only on items the helper held for a summary", () => 
 });
 
 test("helper screens use plain words: no watcher agent, no webhook outside the JSON option", () => {
-  for (const f of ["chat/Messages.tsx", "helper/Inbox.tsx", "board/NowView.tsx", "helper/helper.ts"]) {
+  for (const f of ["chat/Messages.tsx", "chat/Alerts.tsx", "helper/Inbox.tsx", "helper/AlertsBell.tsx", "helper/helper.ts"]) {
     const src = readFileSync(join(import.meta.dir, "..", f), "utf8");
     expect(src).not.toMatch(/watcher/i);
   }

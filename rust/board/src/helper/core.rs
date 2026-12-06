@@ -80,6 +80,11 @@ pub struct HelperCore {
     pub now: Arc<dyn Fn() -> f64 + Send + Sync>,
     /// One read-modify-write of notify.json at a time (Settings here, the satellite's Telegram saves).
     pub notify_write: Mutex<()>,
+    /// Woken by every message or wait record write: the open-alert count may have changed (`recount_alerts`).
+    pub alerts_dirty: Arc<tokio::sync::Notify>,
+    /// The open-alert count last told (`messages.updated`), and who to tell.
+    alerts_last: Mutex<Option<usize>>,
+    on_alerts: Option<messages::Unread>,
 }
 
 /// `tapTicket`: the one ticket an urgent alert or reminder is about.
@@ -104,12 +109,90 @@ pub fn tap_ticket(m: &Msg) -> Value {
     json!({ "board": super::text::s(it, "board"), "ticketId": super::text::s(it, "ticketId") })
 }
 
+/// Where a tap on a summary or digest goes: the board page (`#/<board>`) when all its tickets are on one board, else
+/// `#/` (the page opens the board last used). None for every other message (urgent and reminders open their ticket,
+/// the rest their message page).
+pub fn tap_page(m: &Msg) -> Option<String> {
+    if !matches!(rs(m, "level"), "summary" | "digest") {
+        return None;
+    }
+    let mut rows: Vec<&Value> = messages::items(m).iter().collect();
+    if let Some(s) = m.get("summary").filter(|s| s.is_object()) {
+        for k in ["new", "still", "checkins"] {
+            rows.extend(s.get(k).and_then(Value::as_array).into_iter().flatten());
+        }
+    }
+    let mut boards: Vec<&str> = rows.iter().map(|i| super::text::s(i, "board")).filter(|b| !b.is_empty()).collect();
+    boards.sort();
+    boards.dedup();
+    Some(match boards.as_slice() {
+        [one] => format!("#/{}", crate::tickets::files::encode_uri_component(one)),
+        _ => "#/".into(),
+    })
+}
+
 impl HelperCore {
-    pub fn new(root: &Path, board: Arc<dyn HelperBoard>, sender: Arc<dyn Sender>, now: Arc<dyn Fn() -> f64 + Send + Sync>, on_unread: Option<messages::Unread>, on_closed: Option<waits::Closed>) -> Arc<Self> {
+    /// `on_alerts`: the open-alert count changed (see `recount_alerts`).
+    pub fn new(root: &Path, board: Arc<dyn HelperBoard>, sender: Arc<dyn Sender>, now: Arc<dyn Fn() -> f64 + Send + Sync>, on_alerts: Option<messages::Unread>, on_closed: Option<waits::Closed>) -> Arc<Self> {
+        let dirty = Arc::new(tokio::sync::Notify::new());
         let mut w = WaitStore::new(root, now.clone());
         w.on_closed = on_closed;
-        let m = MessageStore::new(root, now.clone(), on_unread);
-        Arc::new(HelperCore { root: root.to_path_buf(), st: Mutex::new(Stores { waits: w, messages: m, limit_window: None }), board, sender, sink: RwLock::new(None), now, notify_write: Mutex::new(()) })
+        let d = dirty.clone();
+        w.on_saved = Some(Arc::new(move || d.notify_one()));
+        let d = dirty.clone();
+        let m = MessageStore::new(root, now.clone(), Some(Arc::new(move || d.notify_one())));
+        Arc::new(HelperCore {
+            root: root.to_path_buf(),
+            st: Mutex::new(Stores { waits: w, messages: m, limit_window: None }),
+            board,
+            sender,
+            sink: RwLock::new(None),
+            now,
+            notify_write: Mutex::new(()),
+            alerts_dirty: dirty,
+            alerts_last: Mutex::new(None),
+            on_alerts,
+        })
+    }
+
+    /// The Alerts page as it stands now. The stores are copied under the lock (only the alert messages and the wait
+    /// records, both capped), and the page is worked out after it is let go.
+    pub fn alerts(&self) -> super::alerts::Alerts {
+        let (newest, recs) = self.alert_inputs();
+        let board = self.board.clone();
+        let title = move |b: &str, t: &str| board.ticket(b, t).map(|x| x.title.clone());
+        let board = self.board.clone();
+        super::alerts::compute(&newest, &recs, self.now(), &title, &|b: &str| board.board_name(b))
+    }
+
+    /// Open alerts: the bell's number, `unread` in every `/api/messages` answer. Reads ticket files: call it off the
+    /// async runtime (`spawn_blocking`).
+    pub fn open_alerts(&self) -> usize {
+        let (newest, recs) = self.alert_inputs();
+        let board = self.board.clone();
+        super::alerts::count(&newest, &recs, self.now(), &move |b: &str, t: &str| board.ticket(b, t).map(|x| x.title.clone()))
+    }
+
+    /// The alert messages and the wait records, copied under the lock (both capped).
+    fn alert_inputs(&self) -> (Vec<Msg>, Vec<Rec>) {
+        let mut st = self.lock();
+        let recs: Vec<Rec> = st.waits.all().cloned().collect();
+        (st.messages.alert_parts(), recs)
+    }
+
+    /// Works the count out again and tells `on_alerts` when it changed. Slow-ish (index reads): call it off the
+    /// runtime; the helper's recount task does, a moment after each write.
+    pub fn recount_alerts(&self) {
+        let n = self.open_alerts();
+        let changed = {
+            let mut last = self.alerts_last.lock();
+            let changed = *last != Some(n);
+            *last = Some(n);
+            changed
+        };
+        if changed && let Some(f) = &self.on_alerts {
+            f(n);
+        }
     }
 
     pub fn lock(&self) -> MutexGuard<'_, Stores> {
@@ -402,6 +485,9 @@ impl HelperCore {
         full.insert("url".into(), out.url.clone().unwrap_or_else(|| self.message_link(&id)).into());
         full.insert("messageId".into(), id.clone().into());
         full.insert("ticket".into(), tap_ticket(message));
+        if let Some(page) = tap_page(message) {
+            full.insert("tapPage".into(), page.into());
+        }
         let settings = self.settings();
         let record = |results: &[Value]| {
             let at = iso(self.now());

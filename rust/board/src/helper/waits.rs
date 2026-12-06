@@ -194,12 +194,14 @@ pub struct WaitStore {
     first_summary_pending: Option<bool>,
     now: Arc<dyn Fn() -> f64 + Send + Sync>,
     pub on_closed: Option<Closed>,
+    /// After every write: the open-alert count may have changed (it only wakes the recount, never takes a lock).
+    pub on_saved: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl WaitStore {
     pub fn new(root: &Path, now: Arc<dyn Fn() -> f64 + Send + Sync>) -> WaitStore {
         let file = root.join("waits.json");
-        let mut w = WaitStore { file, start: WaitsStart::Missing, boot_at: now(), records: Map::new(), notify_user_at: Map::new(), first_summary_pending: None, now, on_closed: None };
+        let mut w = WaitStore { file, start: WaitsStart::Missing, boot_at: now(), records: Map::new(), notify_user_at: Map::new(), first_summary_pending: None, now, on_closed: None, on_saved: None };
         w.start = w.load();
         w
     }
@@ -238,6 +240,9 @@ impl WaitStore {
         }
         if let Err(e) = datafile::write_json(&self.file, &Value::Object(m), datafile::formats::WAITS) {
             eprintln!("helper: can't write waits.json: {e}");
+        }
+        if let Some(f) = &self.on_saved {
+            f();
         }
     }
 

@@ -33,7 +33,7 @@
   --err-soft: #fbe2df;
   --info: #2b5fb8;
   --info-soft: #e1eafb;
-  /* One colour per ticket state, the same on board cards, column dots, Now and search (A13). */
+  /* One colour per ticket state, the same on board cards, column dots and search (A13). */
   --st-running: var(--info);
   --st-review: var(--warn);
   --st-planning: var(--accent-text);
@@ -79,7 +79,7 @@
   --err-soft: #3d2320;
   --info: #86aef0;
   --info-soft: #222d40;
-  /* One colour per ticket state, the same on board cards, column dots, Now and search (A13). */
+  /* One colour per ticket state, the same on board cards, column dots and search (A13). */
   --st-running: var(--info);
   --st-review: var(--warn);
   --st-planning: var(--accent-text);
@@ -318,7 +318,6 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
 .ln-head,
 .hn-col h4,
 .huddle-side h3,
-.now-head,
 .usage-table th { font-size: var(--fs-xs); font-weight: 600; color: var(--muted); letter-spacing: 0; text-transform: none; }
 
 /* banners */
@@ -2226,7 +2225,7 @@ button.your-turn.go:focus-visible { outline: 2px solid currentColor; outline-off
 /* One visible button per row; the others show on hover or keyboard focus (behind ⋯ on touch screens, see below). */
 .inbox-secondary { display: inline-flex; gap: var(--sp-2); visibility: hidden; }
 .inbox-entry:hover .inbox-secondary, .inbox-entry:focus-within .inbox-secondary { visibility: visible; }
-/* ⋯ with a row's other actions (RowMore in Inbox.tsx): Now cards always, Inbox rows only on touch screens. */
+/* ⋯ with a row's other actions (RowMore in Inbox.tsx): Inbox rows only on touch screens. */
 .row-more { position: relative; display: inline-flex; flex: none; }
 .inbox-actions .row-more { display: none; }
 /* Desktop: the longer snoozes sit behind a small ⋯ with the hover actions. */
@@ -2241,11 +2240,6 @@ button.your-turn.go:focus-visible { outline: 2px solid currentColor; outline-off
 .inbox-entry.leaving { grid-template-rows: 0fr; opacity: 0; padding-bottom: 0; pointer-events: none; }
 .inbox-older-head { display: flex; align-items: center; gap: var(--sp-2h); padding-right: var(--sp-2); }
 .inbox-older-head .inbox-snoozed-toggle { flex: 1; }
-.now-card.need { display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--dur-base) var(--ease-out), opacity var(--dur-base) var(--ease-out), padding var(--dur-base) var(--ease-out), margin var(--dur-base) var(--ease-out), border-width var(--dur-base) var(--ease-out); }
-.now-card-in { min-height: 0; overflow: hidden; display: flex; flex-direction: column; margin: calc(-1 * var(--sp-2)); padding: var(--sp-2); }
-.now-card.need.leaving { grid-template-rows: 0fr; opacity: 0; padding-top: 0; padding-bottom: 0; margin-bottom: 0; border-top-width: 0; border-bottom-width: 0; pointer-events: none; }
-.now-older { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); margin: var(--sp-5) 0 var(--sp-2h); }
-.now-older-toggle { margin: 0 !important; border: 0; background: none; cursor: pointer; min-height: 40px; padding: 0 var(--sp-2); text-align: left; flex: 1; }
 .phone-team { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 /* The phone's Team tab: the views scroll sideways, the list sits above the selected teammate. */
 .phone-team .team-bar { flex-wrap: wrap; padding: var(--sp-3) var(--sp-4); }
@@ -2255,15 +2249,14 @@ button.your-turn.go:focus-visible { outline: 2px solid currentColor; outline-off
 .phone-team .team-body:not(.single) { flex-direction: column; }
 .phone-team .tm-list { width: auto; min-width: 0; max-width: none; max-height: 38%; flex: none; border-right: 0; border-bottom: 1px solid var(--border); }
 .phone-team .tm-detail { flex: 1; min-height: 0; }
-@media (prefers-reduced-motion: reduce) { .inbox-entry, .now-card.need { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .inbox-entry { transition: none; } }
 .inbox-snoozed-toggle { display: block; width: 100%; text-align: left; border: 0; background: none; cursor: pointer; border-radius: var(--r-sm); }
 .inbox-snoozed-toggle:hover, .inbox-snoozed-toggle:focus-visible { background: var(--surface-2); }
 .inbox-empty { padding: var(--sp-3); margin: 0; }
-/* "Show N more" under a group longer than 30 (PAGE_ROWS in Inbox.tsx): the Inbox, the phone Now tab, the Tasks tab's Done list. */
+/* "Show N more" under a group longer than 30 (PAGE_ROWS in Inbox.tsx): the Inbox, the Tasks tab's Done list. */
 .show-more-row { display: flex; align-items: center; justify-content: center; gap: var(--sp-2); width: 100%; min-height: 40px; padding: var(--sp-2h) var(--sp-3); border: 0; background: none; color: var(--text); font: inherit; font-size: var(--fs-sm); font-weight: 600; cursor: pointer; border-radius: var(--r-sm); }
 .show-more-row:hover, .show-more-row:focus-visible { background: var(--surface-2); }
 .show-more-row .muted { font-weight: 400; }
-.now-more { min-height: 44px; margin-bottom: var(--sp-3); border: 1px dashed var(--border); border-radius: var(--r-md); font-size: var(--fs-md); }
 .search { position: relative; display: flex; align-items: center; }
 .search input { width: 240px; padding: var(--sp-2h) var(--sp-7) var(--sp-2h) var(--sp-7); font-size: var(--fs-sm); border-radius: var(--r-pill); background: var(--surface); border-color: var(--border-strong); }
 .search input:focus { background: var(--surface); border-color: var(--accent); }
@@ -2575,6 +2568,16 @@ button.badge.job-chip:hover { filter: brightness(0.96); text-decoration: underli
 .btn.ghost.icon-label { color: var(--text); }
 .header-menu { position: relative; }
 .more-btn { width: 32px; height: 32px; position: relative; }
+/* The Alerts bell (AlertsBell.tsx), beside the Inbox pill: 32px like ⋯ on a computer, the 44px top bar button on a phone.
+   While urgent alerts wait: a red ring and a red count on the corner; with none it is a plain bell. */
+.alerts-bell { position: relative; width: 32px; height: 32px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); color: var(--muted); }
+.alerts-bell.ring, .topbar .btn.ghost.topbar-icon.alerts-bell.ring { border-color: var(--err); color: var(--err); }
+.alerts-bell.ring:hover { background: var(--err-soft); color: var(--err); }
+.alerts-count {
+  position: absolute; top: -6px; right: -6px; min-width: 18px; height: 18px; padding: 0 var(--sp-1); border-radius: var(--r-pill);
+  background: var(--err); color: var(--surface); font-size: var(--fs-2xs); font-weight: 700; line-height: 18px; text-align: center;
+  font-variant-numeric: tabular-nums; box-shadow: 0 0 0 2px var(--surface); pointer-events: none;
+}
 .more-dot {
   position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%;
   background: var(--warn); box-shadow: 0 0 0 1.5px var(--surface);
@@ -3650,7 +3653,7 @@ button.hd-mode:disabled { cursor: default; }
 .qc-sheet .qc-row-meta { font-size: var(--fs-sm); }
 .qc-sheet-new { color: var(--accent-text); font-weight: 600; }
 
-/* phone layout (≤720px, usePhone.ts): Now home + bottom tab bar, one board column at a time, full-screen ticket */
+/* phone layout (≤720px, usePhone.ts): board home + bottom tab bar, one board column at a time, full-screen ticket */
 .phone-only { display: none !important; }
 .phone-nav, .col-jump { display: none; }
 @media (max-width: 720px) {
@@ -3680,30 +3683,6 @@ button.hd-mode:disabled { cursor: default; }
   .board { gap: var(--sp-3h); padding: var(--sp-3h) var(--sp-4) var(--sp-4); scroll-padding-inline: 12px; scrollbar-width: none; }
   .column { flex: 0 0 88%; min-width: 0; }
 
-  .now { flex: 1; overflow-y: auto; padding: var(--sp-2) var(--sp-4) var(--sp-5); min-height: 0; }
-  .now-head { margin: var(--sp-5) var(--sp-2) var(--sp-2h); }
-  .now-empty { margin: 0 var(--sp-2) var(--sp-2h); }
-  .now-card {
-    display: flex; flex-direction: column; width: 100%; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md);
-    padding: var(--sp-4) var(--sp-4); margin-bottom: var(--sp-3); text-align: left; color: inherit; box-shadow: var(--shadow-sm);
-  }
-  /* Waiting cards: the border only, no coloured bar; the grey line turns red only when failed or blocked. */
-  .now-card.need:is(.att-failed, .att-blocked) .now-act { color: var(--err); }
-  .now-card.run { border-left: 3px solid var(--st-running); }
-  .now-open { background: none; border: 0; padding: 0; margin: 0; text-align: left; color: inherit; cursor: pointer; display: flex; flex-direction: column; gap: var(--sp-1); min-height: var(--tap); }
-  .now-card.now-open { padding: var(--sp-4) var(--sp-4); background: var(--surface); border: 1px solid var(--border); margin-bottom: var(--sp-3); }
-  .now-card.run.now-open { border-left: 3px solid var(--st-running); }
-  .now-title { font-weight: 600; overflow-wrap: anywhere; }
-  .now-go { color: var(--muted); margin-left: var(--sp-2); }
-  .now-act { font-size: var(--fs-sm); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .now-run-act { display: flex; align-items: center; gap: var(--sp-2h); }
-  .now-run-act .av { flex: none; }
-  .now-run-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .now-actions { display: flex; gap: var(--sp-2h); margin-top: var(--sp-3); }
-  .now-elsewhere { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2h); margin: var(--sp-5) var(--sp-2) var(--sp-2); }
-  .now-elsewhere .chip { min-height: 32px; gap: var(--sp-2h); }
-  .now-actions .btn { flex: 1; min-height: var(--tap); }
-  .now-actions .row-more-btn { flex: none; width: var(--tap); }
 
   .phone-nav {
     display: flex; flex: none; border-top: 1px solid var(--border); background: var(--surface);
@@ -3822,18 +3801,11 @@ button.hd-mode:disabled { cursor: default; }
     -webkit-mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent);
   }
 
-  /* Now: Open is the big button; review cards add a quieter Mark done; a clear ⋯, Older toggle and Snooze all. */
-  .now-actions .btn.primary { flex: 2; }
-  .now-actions .btn.now-done { flex: 1; }
-  .now-actions .row-more-btn { border-color: var(--border); color: var(--text); }
-  .now-older-toggle { display: inline-flex; align-items: center; gap: var(--sp-2h); min-height: 44px; font-size: var(--fs-md); color: var(--text); }
-  .now-snooze-all { min-height: var(--tap); padding: 0 var(--sp-5); }
 
   /* Messages: one header (the board's top bar steps aside), rows of one or two lines, unread as a dot. */
   .app.msg-route > .topbar { display: none; }
   .messages-top { padding: calc(var(--sp-2h) + env(safe-area-inset-top)) var(--sp-4) var(--sp-2h); min-height: 52px; }
   .messages-top .msg-back { min-height: var(--tap); font-size: var(--fs-md); }
-  .msg-mark-all { min-height: 36px; }
 
   /* Command bar: a short placeholder, no repeated board name for this board's tickets, no key footer. */
   .cmdbar-foot, .cmdbar-board.here { display: none; }
@@ -4622,7 +4594,7 @@ a.auto-li-title:hover { color: var(--accent-text); text-decoration: underline; }
   .tag-x::after { content: ""; position: absolute; inset: -7px -4px; }
   button.badge { padding-top: var(--sp-2h); padding-bottom: var(--sp-2h); }
   /* main controls on the phone screens */
-  .push-hint .btn, .now-elsewhere .chip, .team-bar .segmented button { min-height: var(--tap); }
+  .push-hint .btn, .team-bar .segmented button { min-height: var(--tap); }
   .composer textarea { min-height: var(--tap); }
   /* Top bar and panel icons at 40×40 (later than their own sections, so these win). */
   .topbar-icon, .hd-more { width: var(--tap); height: var(--tap); }
@@ -4665,7 +4637,6 @@ a.auto-li-title:hover { color: var(--accent-text); text-decoration: underline; }
 .skeleton-card > i:nth-child(2) { width: 60%; }
 .skeleton-card > i:nth-child(3) { width: 35%; }
 .column-body > .skeleton-card + .skeleton-card > i:first-child { width: 70%; }
-.now .now-card.skeleton-card { display: flex; flex-direction: column; gap: var(--sp-3h); padding: var(--sp-5); }
 .pill-skeleton { display: inline-block; width: 52px; height: 8px; vertical-align: 0; }
 .board.fade-in .sortable-card { animation: card-fade-in var(--dur-slow) var(--ease-out) both; }
 @keyframes skeleton-pulse { 50% { opacity: 0.45; } }
@@ -5003,17 +4974,12 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
 .helper-status-wrap.compact .helper-status { padding: var(--sp-2h) var(--sp-3h); font-size: var(--fs-xs); }
 .helper-line { display: block; font-size: var(--fs-xs); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .helper-line.urgent { color: var(--err); font-weight: 600; }
-.now-card .helper-line { white-space: normal; margin-top: var(--sp-1); }
 /* The ticket page's helper line, under its title and tags; wraps (a phone shows all of it). */
 
-.inbox-helper, .now-helper { display: flex; flex-direction: column; gap: var(--sp-2h); padding: var(--sp-2) var(--sp-2) var(--sp-3); }
-.now-helper { padding: 0 0 var(--sp-2h); }
+.inbox-helper { display: flex; flex-direction: column; gap: var(--sp-2h); padding: var(--sp-2) var(--sp-2) var(--sp-3); }
 .inbox-notice { display: flex; gap: var(--sp-3); align-items: center; padding: var(--sp-2h) var(--sp-3h); border-radius: var(--r-sm); background: var(--info-soft); color: var(--text); }
 .inbox-notice > span { flex: 1; }
-.messages-entry { display: flex; align-items: center; gap: var(--sp-3h); padding: var(--sp-3) var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); color: var(--text); text-decoration: none; }
-.messages-entry:hover, .messages-entry:focus-visible { background: var(--surface-2); }
-.messages-entry.has-new { border-color: var(--accent); }
-.messages-entry .grow, .msg-row-head .grow, .ch-head .grow, .msg-ticket .grow { flex: 1; min-width: 0; }
+.msg-row-head .grow, .ch-head .grow, .msg-ticket .grow { flex: 1; min-width: 0; }
 
 .msg-badge { display: inline-block; font-size: var(--fs-xs); font-weight: 700; padding: var(--sp-1) var(--sp-3); border-radius: var(--r-pill); background: var(--surface-2); color: var(--muted); }
 .msg-badge.b-urgent { background: var(--err-soft); color: var(--err); }
@@ -5026,46 +4992,10 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
 .messages-top { position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: var(--sp-3) var(--sp-5); border-bottom: 1px solid var(--border); background: var(--surface); }
 .messages-top h2 { margin: 0; font-size: var(--fs-md); }
 .msg-back { color: var(--info); font-size: var(--fs-md); justify-self: start; }
-.msg-top-right { justify-self: end; }
-.msg-top-right .btn { white-space: nowrap; }
 .messages-body { max-width: 680px; margin: 0 auto; padding: var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-4); }
 .msg-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-4) var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-2h); }
 .msg-ttl { font-weight: 600; font-size: var(--fs-sm); }
 .msg-label { font-size: var(--fs-xs); font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
-.msg-day { margin: var(--sp-2h) var(--sp-2) var(--sp-2h); font-size: var(--fs-xs); font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
-/* Tabs: Needs you, All, Summaries, Kept quiet; they scroll sideways on a narrow phone with no bar showing. */
-.msg-tabs { display: flex; gap: var(--sp-2h); overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; margin: 0 calc(-1 * var(--sp-5)); padding: 0 var(--sp-5); }
-.msg-tabs::-webkit-scrollbar { display: none; }
-.msg-tab { flex: none; display: inline-flex; align-items: center; gap: var(--sp-2h); min-height: 40px; padding: 0 var(--sp-5); border: 1px solid var(--border); border-radius: var(--r-pill); background: var(--surface); color: var(--muted); font: inherit; font-size: var(--fs-md); font-weight: 600; cursor: pointer; }
-.msg-tab:hover { color: var(--text); }
-.msg-tab.on { background: var(--text); border-color: var(--text); color: var(--bg); }
-.msg-tab-n { background: var(--accent); color: var(--on-accent); border-radius: var(--r-pill); padding: 0 var(--sp-2h); font-size: var(--fs-xs); line-height: 18px; }
-.msg-tab-hint { margin-top: calc(-1 * var(--sp-2)); }
-/* A row: round icon, bold title over a muted line, the time (and an unread dot) on the right. */
-.msg-list { padding: 0; gap: 0; overflow: hidden; }
-.msg-row { display: flex; align-items: flex-start; gap: var(--sp-4); width: 100%; min-height: 56px; padding: var(--sp-4) var(--sp-5); border: 0; border-bottom: 1px solid var(--border); background: none; color: var(--text); text-decoration: none; text-align: left; font: inherit; cursor: pointer; }
-.msg-list > .msg-row:last-child, .msg-grp:last-child { border-bottom: 0; }
-.msg-row:hover, .msg-row:focus-visible { background: var(--surface-2); }
-.msg-row.held { opacity: 0.8; }
-.msg-ic { flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-size: var(--fs-md); font-weight: 700; background: var(--surface-2); color: var(--muted); }
-.msg-ic.i-urgent { background: var(--err-soft); color: var(--err); }
-.msg-ic.i-sum { background: var(--info-soft); color: var(--info); }
-.msg-ic.i-ok { background: var(--ok-soft); color: var(--ok); }
-.msg-ic.i-warn { background: var(--warn-soft); color: var(--warn); }
-.msg-mid { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
-.msg-t { font-weight: 600; font-size: var(--fs-lg); line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.msg-row.new .msg-t { font-weight: 700; }
-.msg-s { font-size: var(--fs-md); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.msg-tm { flex: none; display: inline-flex; align-items: center; gap: var(--sp-2h); font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; line-height: 22px; }
-.msg-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
-.msg-chev { display: inline-block; font-size: var(--fs-lg); transition: transform var(--dur-base); }
-.msg-grp { border-bottom: 1px solid var(--border); }
-.msg-grp > .msg-row { border-bottom: 0; }
-.msg-grp.open .msg-chev { transform: rotate(90deg); }
-.msg-kids { background: var(--bg); border-top: 1px solid var(--border); }
-.msg-row.kid { padding-left: calc(var(--sp-7) + var(--sp-6)); min-height: 48px; }
-.msg-kids > .msg-row:last-child { border-bottom: 0; }
-.msg-more { display: flex; gap: var(--sp-3); justify-content: center; align-items: center; padding: var(--sp-3) 0 var(--sp-5); font-size: var(--fs-md); }
 .msg-row-head { display: flex; align-items: center; gap: var(--sp-3); }
 .msg-big { margin: 0; font-size: var(--fs-xl); line-height: 1.3; font-weight: 700; letter-spacing: -0.01em; }
 .msg-text { font-size: var(--fs-lg); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -5089,15 +5019,11 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
 .message-page .msg-ticket .small { font-size: var(--fs-sm); }
 .message-page .msg-ticket .msg-question { font-size: var(--fs-md); margin-top: var(--sp-1); }
 .message-page .tell-helper > .muted.small { font-size: var(--fs-sm); }
-/* Phone: the history list reads like the message page (title, then a smaller muted line). */
+/* Phone: the message page keeps its sideways swipe. */
 @media (max-width: 720px) {
   .messages-body { padding: var(--sp-4) var(--sp-5); }
-  .msg-tabs { margin: 0 calc(-1 * var(--sp-5)); padding: 0 var(--sp-5); }
-  .msg-tab-hint { font-size: var(--fs-sm); }
   /* The message page takes sideways swipes itself (swipe right to go back); up and down still scroll. */
   .message-page { touch-action: pan-y pinch-zoom; }
-  .now-helper .messages-entry { min-height: 44px; }
-  .now-helper .messages-entry .msg-ttl { font-size: var(--fs-md); }
 }
 .msg-sum-label { font-size: var(--fs-md); color: var(--muted); line-height: 1.4; overflow-wrap: anywhere; margin-top: var(--sp-1); }
 .msg-sum-still { font-size: var(--fs-lg); line-height: 1.45; }
@@ -5116,6 +5042,43 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
 /* An alert the user settled by opening its ticket: "✓ You opened the ticket at 11:52. No more reminders." */
 .msg-opened { display: flex; align-items: center; gap: var(--sp-3h); padding: var(--sp-4); border-radius: var(--r-md); background: var(--ok-soft); color: var(--ok); font-size: var(--fs-md); font-weight: 600; line-height: 1.4; }
 .msg-opened svg { flex: none; }
+/* Alerts (#/~messages, Alerts.tsx): "Waiting on you" cards with a red edge, then "Handled · last 7 days" rows. */
+.alerts-sec { display: flex; flex-direction: column; gap: var(--sp-3); }
+.alerts-head { margin: var(--sp-3) 0 0; font-size: var(--fs-xs); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.alert-card { display: flex; align-items: flex-start; gap: var(--sp-4); padding: var(--sp-4) var(--sp-5); background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--err); border-radius: var(--r-md); box-shadow: var(--shadow-sm); }
+.alert-ic { flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--err-soft); color: var(--err); font-size: var(--fs-md); font-weight: 700; }
+.alert-main { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); }
+.alert-text { margin: 0; font-size: var(--fs-md); font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.alert-meta { margin: 0; font-size: var(--fs-sm); color: var(--muted); line-height: 1.45; font-variant-numeric: tabular-nums; }
+.alert-wait { color: var(--err); font-weight: 600; }
+.alert-acts { flex: none; display: flex; align-items: center; gap: var(--sp-3); }
+.alert-more { position: relative; }
+.alert-more-btn { display: inline-grid; place-items: center; padding: var(--sp-2h); }
+.alert-menu { width: 200px; }
+.alerts-done { padding: 0; gap: 0; overflow: hidden; }
+.alert-row { display: flex; align-items: flex-start; gap: var(--sp-3h); min-height: var(--tap); padding: var(--sp-3h) var(--sp-5); border-bottom: 1px solid var(--border); color: var(--text); text-decoration: none; }
+.alert-row:last-child { border-bottom: 0; }
+.alert-row:hover, .alert-row:focus-visible { background: var(--surface-2); }
+.alert-row-ic { flex: none; width: 20px; height: 20px; margin-top: var(--sp-1); border-radius: 50%; display: grid; place-items: center; background: var(--ok-soft); color: var(--ok); }
+.alert-row-mid { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
+.alert-row-t { font-size: var(--fs-md); line-height: 1.4; overflow-wrap: anywhere; }
+.alert-row-s { font-size: var(--fs-xs); color: var(--muted); }
+.alert-row-t .alert-practice { margin-right: var(--sp-3); }
+.alerts-empty { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); padding: var(--sp-7) var(--sp-6) var(--sp-3); text-align: center; color: var(--muted); font-size: var(--fs-md); line-height: 1.45; }
+.alerts-empty b { font-size: var(--fs-xl); font-weight: 600; color: var(--text); text-wrap: balance; }
+.alerts-empty-ic { width: var(--tap); height: var(--tap); margin-bottom: var(--sp-2); border-radius: 50%; display: grid; place-items: center; background: var(--ok-soft); color: var(--ok); }
+.alerts-foot { margin: 0; font-size: var(--fs-xs); color: var(--muted); line-height: 1.45; }
+.alerts-page .push-hint { margin: 0; }
+/* Phone: the buttons go on their own full-width row under the text, 44px tall; Open ticket takes the room left. */
+@media (max-width: 720px) {
+  .alert-card { flex-wrap: wrap; padding: var(--sp-4); }
+  .alert-text { font-size: var(--fs-lg); }
+  .alert-acts { width: 100%; }
+  .alert-acts .btn { min-height: var(--tap); font-size: var(--fs-lg); padding-left: var(--sp-5); padding-right: var(--sp-5); }
+  .alert-acts .alert-open { flex: 1; }
+  .alert-acts .alert-more-btn { width: var(--tap); padding: 0; }
+  .alert-row { padding: var(--sp-4); }
+}
 .tell-helper textarea, .tell-helper input { width: 100%; }
 .tell-row { display: flex; gap: var(--sp-3); }
 .tell-row input { flex: 1; }
@@ -5684,10 +5647,10 @@ button.composer-old:hover { color: var(--text); }
 .column-head .icon-btn.tiny { width: 24px; height: 24px; }
 .topbar > .pill { min-height: 24px; }
 /* A20: a pressed state on everything you tap, and no double-tap zoom wait. */
-:is(.btn, .chip, .col-tab, .pn-item, .now-open, .icon-btn, .link-btn, .menu-item, .cmdbar-item, .card) { touch-action: manipulation; }
+:is(.btn, .chip, .col-tab, .pn-item, .icon-btn, .link-btn, .menu-item, .cmdbar-item, .card) { touch-action: manipulation; }
 :is(.btn, .chip, .icon-btn, .menu-item, .cmdbar-item):active:not(:disabled) { background: var(--border); }
 .btn.primary:active:not(:disabled) { background: var(--accent-strong); filter: brightness(0.94); }
-:is(.col-tab, .pn-item, .now-open):active { background: var(--surface-2); }
+:is(.col-tab, .pn-item):active { background: var(--surface-2); }
 @media (pointer: coarse) { .card:active { background: var(--surface-2); } }
 /* A11: touch tablets (no hover, wider than a phone): the collapse button always shows, and the hover-only pin can't be
    hit by accident (pinned cards keep theirs). */
@@ -5705,9 +5668,8 @@ button.composer-old:hover { color: var(--text); }
 @media (max-width: 720px) {
   .cmdbar-cancel { flex: none; min-height: var(--tap); padding: 0 var(--sp-2); font-size: var(--fs-lg); }
   .topbar-icon { width: var(--tap); height: var(--tap); }
-  .now-actions .btn { min-height: var(--tap); }
-  .now-actions .row-more-btn, .row-more-btn { width: var(--tap); min-height: var(--tap); }
-  .board-bar .chip, .now-elsewhere .chip, .chip { min-height: var(--tap); }
+  .row-more-btn { width: var(--tap); min-height: var(--tap); }
+  .board-bar .chip, .chip { min-height: var(--tap); }
   .col-filter-bar .link-btn { min-height: var(--tap); }
   .theme-opt, .sheet .theme-opt { min-height: var(--tap); }
   .usage-box-body { min-height: var(--tap); }

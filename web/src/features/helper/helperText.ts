@@ -1,4 +1,5 @@
 // Words and routes for the helper screens (no browser APIs here, so tests can load it).
+import type { AlertCard, AlertHow } from "../../lib/api/types/helper";
 
 export type MessageLevel = "urgent" | "reminder" | "summary" | "routine" | "pause" | "fallback" | "digest" | "hello" | "direct" | "message" | "test";
 
@@ -202,18 +203,6 @@ export function dayLabel(iso: string, now = Date.now()): string {
   return d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
 }
 
-/** Newest first, grouped by day. */
-export function groupByDay(list: Message[], now = Date.now()): { day: string; messages: Message[] }[] {
-  const out: { day: string; messages: Message[] }[] = [];
-  for (const m of list) {
-    const day = dayLabel(m.at, now);
-    const last = out.at(-1);
-    if (last && last.day === day) last.messages.push(m);
-    else out.push({ day, messages: [m] });
-  }
-  return out;
-}
-
 /** "Got it" or "Not urgent": the button the user tapped. */
 export const tapWord = (how: "got-it" | "not-urgent") => (how === "got-it" ? "Got it" : "Not urgent");
 
@@ -226,13 +215,6 @@ export function userTrail(m: Pick<Message, "readAt" | "tapped">): { at: string; 
   if (m.readAt && !(m.tapped && m.readAt >= m.tapped.at)) out.push({ at: m.readAt, text: "You opened it" });
   if (m.tapped) out.push({ at: m.tapped.at, text: `You tapped ${tapWord(m.tapped.how)}` });
   return out;
-}
-
-/** "Phone 2:10 · Telegram 2:15 · opened 2:17": where a message went (one entry per channel and time). */
-export function sendTrail(m: Message): string {
-  const parts = m.sends.map((s) => `${channelWord(s.channel)} ${clock(s.at)}${s.ok ? "" : " (failed)"}`);
-  for (const u of userTrail(m)) parts.push(`${u.text === "You opened it" ? "opened" : tapWord(m.tapped!.how)} ${clock(u.at)}`);
-  return [...new Set(parts)].join(" · ");
 }
 
 /**
@@ -286,144 +268,56 @@ export function spendLine(today: { checks: number; costUsd: number } | undefined
   return `Today: ${today.checks} check${today.checks === 1 ? "" : "s"}, ${usd}`;
 }
 
-// ---- the Messages list: tabs, light rows, folding ----
+// ---- a message page's up/down ----
 
-/** The Messages screen's tabs (src/helper/messages.ts MessageTab); Needs you opens first. */
+/** The tabs GET /api/messages/<id>/near still takes (the Alerts page has none). */
 export type MessageTab = "needs" | "all" | "summaries" | "quiet";
-export const MESSAGE_TABS: { id: MessageTab; label: string }[] = [
-  { id: "needs", label: "Needs you" }, { id: "all", label: "All" }, { id: "summaries", label: "Summaries" }, { id: "quiet", label: "Kept quiet" },
-];
-export const asTab = (v: unknown): MessageTab => (MESSAGE_TABS.some((t) => t.id === v) ? (v as MessageTab) : "needs");
 
-/** One row of the list (GET /api/messages; src/helper/messages.ts MessageRow). */
-export interface MessageRow {
-  id: string;
-  at: string;
-  level: MessageLevel;
-  oneLine: string;
-  title: string;
-  sub: string;
-  readAt: string | null;
-  held?: boolean;
-  practice?: boolean;
-  needsYou?: boolean;
+// ---- the Alerts page ----
+
+/** "46 min", "3 h", "3 h 20 min", "2 days": how long an alert has waited. */
+export function waitedFor(sinceIso: string, now = Date.now()): string {
+  const min = Math.max(0, Math.floor((now - Date.parse(sinceIso)) / 60_000));
+  if (min < 60) return `${Math.max(1, min)} min`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return min % 60 && h < 6 ? `${h} h ${min % 60} min` : `${h} h`;
+  const d = Math.floor(h / 24);
+  return d === 1 ? "1 day" : `${d} days`;
 }
 
-/** GET /api/messages: one page of a tab. */
-export interface MessagePage { rows: MessageRow[]; hasMore: boolean; needs: number; unread: number }
-
-/** The query for a page: the tab, then the row to load below (older) or above (newer). */
-export function pageQuery(tab: MessageTab, o: { before?: MessageRow | null; after?: MessageRow | null; limit?: number } = {}): string {
-  const q = new URLSearchParams({ tab, limit: String(o.limit ?? 30) });
-  if (o.before) { q.set("beforeAt", o.before.at); q.set("beforeId", o.before.id); }
-  if (o.after) { q.set("afterAt", o.after.at); q.set("afterId", o.after.id); }
-  return q.toString();
+/** A waiting card's line under the text: "fattinterior · waiting 46 min · reminded 2 times" (parts, so the wait can be red). */
+export function alertMeta(c: Pick<AlertCard, "boardName" | "tickets" | "reminders" | "practice">): { where: string | null; reminded: string | null } {
+  const where = c.practice ? null : c.boardName ?? (c.tickets > 1 ? `${c.tickets} tickets` : null);
+  const reminded = c.reminders > 0 ? `reminded ${c.reminders === 1 ? "once" : `${c.reminders} times`}` : null;
+  return { where, reminded };
 }
 
-/** Newer rows on top of the loaded ones (no row twice; the newer copy wins). */
-export function prependRows(rows: MessageRow[], newer: MessageRow[]): MessageRow[] {
-  const ids = new Set(newer.map((r) => r.id));
-  return [...newer, ...rows.filter((r) => !ids.has(r.id))];
-}
-
-/** The next page under the loaded rows (no row twice). */
-export function appendRows(rows: MessageRow[], older: MessageRow[]): MessageRow[] {
-  const ids = new Set(rows.map((r) => r.id));
-  return [...rows, ...older.filter((r) => !ids.has(r.id))];
-}
-
-/** Unread and not held: a dot and a bold title. */
-export const isFresh = (r: Pick<MessageRow, "readAt" | "held" | "practice">) => !r.readAt && !r.held && !r.practice;
-
-/** Routine rows ("Ready for review", "Claude replied"): runs of two or more fold into "N updates". */
-export const isUpdate = (r: Pick<MessageRow, "level" | "held">) => !r.held && (r.level === "direct" || r.level === "routine");
-
-/** A pause and its "Missed" sent this close together become one row. */
-export const PAIR_MS = 90_000;
-
-/** One line of the list: a message, a pause with its missed waits, or a run of updates. */
-export type ListEntry =
-  | { kind: "one"; row: MessageRow }
-  | { kind: "pair"; pause: MessageRow; missed: MessageRow }
-  | { kind: "group"; rows: MessageRow[] };
-
-export const entryKey = (e: ListEntry) => (e.kind === "one" ? e.row.id : e.kind === "pair" ? e.missed.id : `g-${e.rows.at(-1)!.id}`);
-export const entryRows = (e: ListEntry): MessageRow[] => (e.kind === "one" ? [e.row] : e.kind === "pair" ? [e.missed, e.pause] : e.rows);
-
-const isPairOf = (a: MessageRow, b: MessageRow) =>
-  !a.held && !b.held && ((a.level === "pause" && b.level === "fallback") || (a.level === "fallback" && b.level === "pause"))
-  && Math.abs(Date.parse(a.at) - Date.parse(b.at)) <= PAIR_MS;
-
-/** Folds a newest-first run of rows (one day's): pause + missed pairs into one, runs of 2+ updates into a group. */
-export function foldRows(rows: MessageRow[]): ListEntry[] {
-  const out: ListEntry[] = [];
-  for (let i = 0; i < rows.length; i++) {
-    const r = rows[i];
-    const next = rows[i + 1];
-    if (next && isPairOf(r, next)) {
-      out.push(r.level === "pause" ? { kind: "pair", pause: r, missed: next } : { kind: "pair", pause: next, missed: r });
-      i++;
-      continue;
-    }
-    if (isUpdate(r)) {
-      let j = i;
-      while (j + 1 < rows.length && isUpdate(rows[j + 1])) j++;
-      if (j > i) {
-        out.push({ kind: "group", rows: rows.slice(i, j + 1) });
-        i = j;
-        continue;
-      }
-    }
-    out.push({ kind: "one", row: r });
+/** How a handled alert was settled, as its row says it. */
+export function handledWord(how: AlertHow, practice?: boolean): string {
+  switch (how) {
+    case "got-it": return "You tapped Got it";
+    case "not-urgent": return "You marked it not urgent";
+    case "opened": return "You opened the ticket";
+    case "removed": return "Ticket removed";
+    // A ticketless alert (like "Browser logged out") or a practice alert that timed out.
+    case "expired": return practice ? "Practice ended" : "Ended after a day";
+    default: return practice ? "Practice ended" : "Ticket stopped waiting";
   }
-  return out;
 }
 
-/** Day headings (Today, Yesterday, dates) over the loaded rows, each day folded on its own. */
-export function foldByDay(rows: MessageRow[], now = Date.now()): { day: string; entries: ListEntry[] }[] {
-  const days: { day: string; rows: MessageRow[] }[] = [];
-  for (const r of rows) {
-    const day = dayLabel(r.at, now);
-    const last = days.at(-1);
-    if (last && last.day === day) last.rows.push(r);
-    else days.push({ day, rows: [r] });
-  }
-  return days.map((d) => ({ day: d.day, entries: foldRows(d.rows) }));
+/** "10:42" today, "Fri 15:31" earlier in the week (handled rows are at most 7 days old). */
+export function whenLine(iso: string, now = Date.now()): string {
+  const day = dayLabel(iso, now);
+  if (day === "Today") return clock(iso);
+  const d = new Date(iso);
+  return `${day === "Yesterday" ? "Yesterday" : d.toLocaleDateString([], { weekday: "short" })} ${clock(iso)}`;
 }
 
-/** A folded row's two lines: "Helper paused · 5 tickets wait on you", "4 updates" naming the first few. */
-export function entryLines(e: ListEntry): { title: string; sub: string } {
-  if (e.kind === "one") return { title: e.row.title, sub: e.row.sub || levelLabel(e.row.level, e.row.held, e.row.practice) };
-  if (e.kind === "pair") return { title: `Helper paused · ${e.missed.title}`, sub: e.pause.sub || "It can't run right now, so you get each wait directly" };
-  const names = [...new Set(e.rows.map((r) => r.sub || r.title).filter(Boolean))];
-  return { title: `${e.rows.length} updates`, sub: names.slice(0, 3).join(", ") + (names.length > 3 ? "…" : "") };
-}
-
-/** The round icon on a row: its colour and the character in it. */
-export function rowIcon(e: ListEntry): { tone: "urgent" | "sum" | "ok" | "warn" | "plain"; glyph: string } {
-  if (e.kind === "pair") return { tone: "warn", glyph: "!" };
-  if (e.kind === "group") return { tone: "plain", glyph: String(e.rows.length) };
-  const r = e.row;
-  const tone = levelTone(r.level, r.held, r.practice);
-  if (r.held) return { tone, glyph: "z" };
-  if (r.level === "summary" || r.level === "digest") return { tone, glyph: /^(\d+)\b/.exec(r.title)?.[1] ?? "Σ" };
-  if (tone === "urgent" || tone === "warn") return { tone, glyph: "!" };
-  if (r.level === "hello" || r.level === "test") return { tone, glyph: "✓" };
-  if (r.level === "message") return { tone, glyph: "✉" };
-  return { tone, glyph: "✓" };
-}
-
-/** "Loading more of today…", "Loading more of Mon 3 Nov…": the day the next page continues. */
-export function loadingMoreLine(last: MessageRow | undefined, now = Date.now()): string {
-  if (!last) return "Loading…";
-  const day = dayLabel(last.at, now);
-  return `Loading more of ${day === "Today" || day === "Yesterday" ? day.toLowerCase() : day}…`;
-}
-
-/** What each tab says when it has nothing. */
-export function emptyLine(tab: MessageTab): string {
-  if (tab === "needs") return "Nothing needs you right now. New and unanswered messages show here.";
-  if (tab === "summaries") return "No summaries yet.";
-  if (tab === "quiet") return "The helper hasn't kept anything quiet in the last 7 days.";
-  return "No messages yet. When the helper tells you something, it shows here.";
+/**
+ * Where an alert's tap goes: its ticket when it is about one that still exists (a waiting card adds ?read=<id>, like a
+ * push tap, so the message is marked read), else its full message page (Details).
+ */
+export function alertTarget(a: Pick<AlertCard, "id" | "board" | "ticketId">, ticketHash: (board: string, ticketId: string) => string, o: { read?: boolean; removed?: boolean } = {}): string {
+  if (!a.board || !a.ticketId || o.removed) return messageHash(a.id);
+  return `${ticketHash(a.board, a.ticketId)}${o.read ? `?read=${encodeURIComponent(a.id)}` : ""}`;
 }

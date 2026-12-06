@@ -17,11 +17,10 @@ import { boardTags, hasTags, parseSearch, tagStyle } from "../features/board/tag
 import { TagFilter } from "../features/board/Tags";
 import { AtIcon, BellIcon, BugIcon, ChatIcon, CheckIcon, ClockIcon, CloseIcon, CopyIcon, DeviceIcon, DevicesIcon, DiffIcon, GlobeIcon, FolderIcon, InboxIcon, PanelsIcon, SlidersIcon, KeyboardIcon, LinkIcon, LoopIcon, Logo, PlugIcon, PlusIcon, SearchIcon, TeamIcon, TerminalIcon } from "../components/icons";
 import { Inbox, type InboxHelper } from "../features/helper/Inbox";
-import { NowView } from "../features/board/NowView";
 import { NotificationsDialog } from "../features/helper/NotificationsDialog";
 import { DevicesDialog } from "../features/browsers/DevicesDialog";
 import { BrowsersDialog } from "../features/browsers/BrowsersDialog";
-import { PushHint } from "../features/helper/PushHint";
+import { AlertsBell } from "../features/helper/AlertsBell";
 import { startPushClient } from "../features/helper/push";
 import { PhoneAccessDialog } from "../features/settings/PhoneAccessDialog";
 import { MoreSheet, PhoneNav, type PhoneTab } from "./PhoneNav";
@@ -72,9 +71,10 @@ import { runCounts } from "../features/board/boardStats";
 import { ParallelConfirm } from "../features/ticket/ParallelConfirm";
 import { AvatarEditorHost } from "../features/avatar/AvatarEditor";
 import { closeSteps, openDepth } from "../features/board/ticketHistory";
-import { hashMoved, helperApi, messageHash, messagesRoute, MESSAGES_HASH, setHelperStatus, takeReadFromHash, useHelper } from "../features/helper/helper";
+import { hashMoved, helperApi, messagesRoute, MESSAGES_HASH, setHelperStatus, takeReadFromHash, useHelper } from "../features/helper/helper";
 import { backToBoard, backToList, settleMessagesEntry } from "../features/chat/msgNav";
-import { HelperNotice, MessagePage, MessagesHistory } from "../features/chat/Messages";
+import { HelperNotice, MessagePage } from "../features/chat/Messages";
+import { AlertsPage } from "../features/chat/Alerts";
 import { LAST_PROFILE, SAMPLE_OFFER, NO_VIA, sameMap, FILTERS, type FilterId, DISMISSED, readDismissed, tildePath, quiet, readLast, checkinOffer } from "./appState";
 import { parseHash, hashFor, refocusCard } from "./hash";
 import { useInboxActions } from "./useInboxActions";
@@ -121,6 +121,8 @@ export function App() {
   // The Messages pages (#/~messages, #/~messages/<id>): shown in place of the board, under the same top bar.
   const [msgRoute, setMsgRoute] = useState(() => messagesRoute(location.hash));
   const helper = useHelper();
+  // Urgent alerts still waiting on the user: the bell's number (helper.ts keeps the server's `alerts ?? unread`).
+  const alerts = helper.unread;
   // Close went Back over the tickets opened in a row: if it lands on a ticket we didn't open (a pasted link), show the board instead.
   const closing = useRef(false);
   // The open ticket was reached with prev/next: the drawer stays put instead of sliding in again.
@@ -217,8 +219,8 @@ export function App() {
   const phone = usePhone();
   const phoneRef = useRef(phone);
   phoneRef.current = phone;
-  // Phone home: the Now list or the board (bottom tab bar); More opens the header menu as a sheet.
-  const [phoneTab, setPhoneTab] = useState<PhoneTab>("now");
+  // Phone home is the board (bottom tab bar: Board, Ask, Team); More opens the header menu as a sheet.
+  const [phoneTab, setPhoneTab] = useState<PhoneTab>("board");
   // The Ask tab's message box stays above the phone keyboard (the page takes the height the keyboard leaves).
   const appRef = useRef<HTMLDivElement>(null);
   useViewportFit(appRef, phone && phoneTab === "ask");
@@ -518,10 +520,13 @@ export function App() {
           setAwake(e.held);
           return;
         }
-        // An urgent message (or its reminder) from the helper: a toast on the board that opens the message.
+        // An urgent message (or its reminder) from the helper: a toast on the board. Open goes straight to its ticket
+        // (marking the message read through ?read=), or to Alerts when it is about no one ticket.
         if (e.type === "helper.message") {
           if ((e.level === "urgent" || e.level === "reminder") && messagesRoute(location.hash)?.id !== e.id) {
-            toast(<><b>Urgent:</b> {e.oneLine}</>, { tone: "error", ms: 20_000, action: { label: "Open", run: () => { location.hash = messageHash(e.id); } } });
+            const t = e.ticket;
+            const go = t ? `${hashFor(t.board, t.ticketId)}?read=${encodeURIComponent(e.id)}` : MESSAGES_HASH;
+            toast(<><b>Urgent:</b> {e.oneLine}</>, { tone: "error", ms: 20_000, action: { label: "Open", run: () => { location.hash = go; } } });
           }
           return;
         }
@@ -784,23 +789,23 @@ export function App() {
           ...(profile ? [{ label: "Board settings", icon: <SlidersIcon />, onSelect: () => setProfileDialog("edit") }] : []),
           { label: "Phone access", icon: <DeviceIcon />, onSelect: () => setPhoneAccess(true), title: "Open this board from your phone over Tailscale" },
           {
-            label: "Messages", icon: <InboxIcon />, onSelect: () => { location.hash = MESSAGES_HASH; },
-            title: "Everything the helper and the board told you, in full",
-            badge: helper.unread > 0 ? <span className="need-chip">{helper.unread} unread</span> : null,
+            label: "Alerts", icon: <InboxIcon />, onSelect: () => { location.hash = MESSAGES_HASH; },
+            title: "Urgent things that wait on you",
+            badge: alerts > 0 ? <span className="need-chip">{alerts} waiting</span> : null,
           },
           { label: "Notifications", icon: <BellIcon />, onSelect: () => setNotifications(true), title: "The helper and where it reaches you: this Mac, your phone, ntfy, Telegram" },
           { label: "Keyboard shortcuts", hint: "?", icon: <KeyboardIcon />, onSelect: () => setShortcuts(true) },
           { label: "Report a bug", icon: <BugIcon />, onSelect: () => setBugReport(true) },
   ];
   // The phone's More sheet: Search and the everyday items first; the rest fold under "More tools" (Connections stays out
-  // while it needs you). Keyboard shortcuts don't apply on a phone.
-  const PHONE_MAIN = ["Messages", "Notifications", "Schedules", "Automations", "Board settings"];
+  // while it needs you). Keyboard shortcuts don't apply on a phone, and Alerts is the bell in the phone's top bar.
+  const PHONE_MAIN = ["Notifications", "Schedules", "Automations", "Board settings"];
   const phoneMain: MenuItem[] = [
     { label: "Search", icon: <SearchIcon />, onSelect: () => setCommandBar(true), title: "Find tickets on every board, actions and boards" },
     ...PHONE_MAIN.flatMap((l) => menuItems.filter((i) => i.label === l)),
     ...(mcpAttention > 0 ? menuItems.filter((i) => i.label === "Connections") : []),
   ].map((i) => ({ ...i, separator: false }));
-  const phoneRare = menuItems.filter((i) => !phoneMain.some((m) => m.label === i.label) && i.label !== "Keyboard shortcuts")
+  const phoneRare = menuItems.filter((i) => !phoneMain.some((m) => m.label === i.label) && i.label !== "Keyboard shortcuts" && i.label !== "Alerts")
     .map((i) => ({ ...i, separator: false }));
   const menuAlert = scheduleFails > 0 || mcpAttention > 0;
   const menuFooter = version && version.version !== "dev" ? `ckanban v${version.version} · by Leo` : "by Leo";
@@ -810,11 +815,9 @@ export function App() {
     loadInbox, loadTickets, move, openTicket, setError, setInbox, setSlug, setSnoozed, setTickets, slug, slugRef,
   });
 
-  // The helper's part of the Inbox and the phone view (helper.ts): status, "Messages, N new", Should have pinged me.
+  // The helper's part of the Inbox (helper.ts): its status line, Should have pinged me.
   const inboxHelper: InboxHelper | undefined = helper.status ? {
     status: helper.status,
-    unread: helper.unread,
-    onOpenMessages: () => { location.hash = MESSAGES_HASH; },
     onShouldHavePinged: (i) => void helperApi.shouldHavePinged(i.profile, i.id).then(
       () => toast("Thanks. I noted that you want to hear about these sooner.", { tone: "ok" }),
       (e) => toast((e as Error).message, { tone: "error" }),
@@ -865,7 +868,7 @@ export function App() {
     { id: "usage", label: "Usage", run: () => setUsageRequest(Date.now()) },
     ...(profile ? [{ id: "settings", label: "Board settings", icon: <SlidersIcon size={14} />, run: () => setProfileDialog("edit") }] : []),
     { id: "new-board", label: "New board", icon: <PlusIcon size={14} />, run: () => setProfileDialog("new") },
-    { id: "messages", label: helper.unread ? `Messages (${helper.unread} unread)` : "Messages", icon: <InboxIcon size={14} />, hint: "everything the helper told you", run: () => { location.hash = MESSAGES_HASH; } },
+    { id: "messages", label: alerts ? `Alerts (${alerts} waiting)` : "Alerts", icon: <InboxIcon size={14} />, hint: "urgent things that wait on you", run: () => { location.hash = MESSAGES_HASH; } },
     { id: "notifications", label: "Notifications", icon: <BellIcon size={14} />, hint: "on your phone when a ticket needs you", run: () => setNotifications(true) },
     { id: "phone", label: "Phone access", icon: <DeviceIcon size={14} />, hint: "open the board from your phone", run: () => setPhoneAccess(true) },
     { id: "shortcuts", label: "Keyboard shortcuts", keys: ["?"], icon: <KeyboardIcon size={14} />, run: () => setShortcuts(true) },
@@ -944,6 +947,7 @@ export function App() {
         <Inbox items={inbox} snoozed={snoozed} openRequest={inboxRequest} onPick={(i) => openFrom(i.profile, i.id)}
           onMarkDone={(i) => void inboxDone(i)} onSnooze={(i, on, len) => void inboxSnooze(i, on, len)} onSnoozeAll={(l) => void inboxSnoozeAll(l)}
           helper={inboxHelper} />
+        <AlertsBell count={alerts} phone={phone} />
         {profile && !phone && (
           <PanelsButton panels={panels} onOpen={(id) => (id === "team" && learnedNew ? openPanel("team", { action: "learned" }) : openPanel(id))}
             badges={liveHuddles > 0 || learnedNew > 0 ? {
@@ -1035,7 +1039,7 @@ export function App() {
       {msgRoute ? (
         msgRoute.id
           ? <MessagePage key={msgRoute.id} id={msgRoute.id} onBack={() => { if (backToList(history, hashFor(slug)) === "replace") hashMoved(); }} onOpenTicket={openFrom} />
-          : <MessagesHistory onBack={() => { if (backToBoard(history, hashFor(slug)) === "replace") hashMoved(); }} />
+          : <AlertsPage onBack={() => { if (backToBoard(history, hashFor(slug)) === "replace") hashMoved(); }} onSetupPush={() => setNotifications(true)} />
       ) : profiles === null ? (
         <div className="empty"><span className="spinner" /> Loading boards…</div>
       ) : !profile ? (
@@ -1056,9 +1060,6 @@ export function App() {
                 onOpenHuddle={openHuddle} onOpenTicket={(id) => openTicket(id)} onStartHuddle={(seed) => void startHuddle(seed)} huddles={huddles} />
             </Suspense>
           </main>
-        ) : phone && phoneTab === "now" ? (
-          <NowView helper={inboxHelper} inbox={inbox} tickets={tickets} slug={profile.slug} onOpen={openFrom} onMarkDone={(i) => void inboxDone(i)} onSnooze={(i, len) => void inboxSnooze(i, true, len)} onSnoozeAll={(l) => void inboxSnoozeAll(l)} onSwitchBoard={switchBoard}
-            inboxLoaded={inboxLoaded} ticketsLoaded={ticketsLoaded} footer={<PushHint onSetup={() => setNotifications(true)} />} />
         ) : <>
           <div className={`board-bar${phone && !phoneSearch ? " folded" : ""}`}>
             {/* A phone puts Done beside the field; a computer lays the row out as before (display: contents). */}
@@ -1127,10 +1128,12 @@ export function App() {
         </>
       )}
       {phone && profile && (
-        <PhoneNav tab={phoneTab} needYou={perBoard.get(profile.slug) ?? 0} liveHuddles={liveHuddles} teamAlert={learnedNew > 0}
+        <PhoneNav tab={msgRoute ? null : phoneTab} liveHuddles={liveHuddles} teamAlert={learnedNew > 0}
           onTab={(t) => {
             // Team opens on what is new: live huddles first, then lessons the board saved.
-            if (t === "team" && phoneTab !== "team") setPhoneTeamRequest(liveHuddles ? { action: "huddles", n: Date.now() } : learnedNew ? { action: "learned", n: Date.now() } : null);
+            if (t === "team" && (phoneTab !== "team" || msgRoute)) setPhoneTeamRequest(liveHuddles ? { action: "huddles", n: Date.now() } : learnedNew ? { action: "learned", n: Date.now() } : null);
+            // Alerts or a message page covers every tab: leave it the way ‹ Board does, then show the tab.
+            if (msgRoute && backToBoard(history, hashFor(slug)) === "replace") hashMoved();
             setPhoneTab(t);
           }}
           onMore={() => setMoreOpen(true)} moreAlert={mcpAttention > 0 || scheduleFails > 0} />
