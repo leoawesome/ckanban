@@ -4,6 +4,7 @@ import { api, COLUMNS, NotStarted, type Status, type Ticket } from "../lib/api";
 import { parkNeedsConfirm } from "../features/family/familyActions";
 import { toast } from "../components/toast";
 import { clearArrival } from "../features/board/arrivals";
+import { noteOwnAction } from "../features/helper/sounds";
 import { cardGrid, focusedCard, focusCard } from "./hash";
 
 /** Moving, marking done, starring and pinning cards, with the feature park confirm (moved from App.tsx). */
@@ -25,8 +26,9 @@ export function useCardMoves({ live, loadTickets, setError, setTickets, slug, sl
       setParkAsk({ id, status: status as "backlog" | "done", order });
       return;
     }
-    // You moved it yourself: it isn't "new" where it lands.
+    // You moved it yourself: it isn't "new" where it lands, and plays no sound (finished, or back in the Inbox by Undo).
     clearArrival(id);
+    noteOwnAction(`${board}/${id}`);
     setTickets((ts) => ts.map((t) => (t.id === id ? { ...t, status, ...(order === undefined ? {} : { order }) } : t)));
     try {
       await api.updateTicket(board, id, order === undefined ? { status } : { status, order });

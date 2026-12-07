@@ -83,7 +83,7 @@ impl Reads {
         Reads { viewer: Viewer::new(index.clone()), index, live }
     }
 
-    fn data(&self) -> DataDir {
+    pub(super) fn data(&self) -> DataDir {
         DataDir::new(self.index.root().to_path_buf())
     }
 
@@ -307,6 +307,7 @@ impl Reads {
                 }
                 (200, Value::Array(search.best.iter().map(CmdRow::to_json).collect()))
             }
+            Some("since") => self.since(query),
             Some(_) => error(400, "scope must be open or done"),
             None => {
                 let mut out = Vec::new();

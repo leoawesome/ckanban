@@ -7,6 +7,7 @@
 //! - `family`, `scope`, `card`, `attention`, `links`, `cmdbar`: families (`family.ts`), the list scopes and Done
 //!   paging (`ticket-scope.ts`, `columns.ts`, `donePaging.ts`), a main ticket's card (`main-ticket.ts`), what waits on
 //!   the user (`helper/attention.ts`), a ticket's links (`links.ts`), the command bar (`cmdbar.ts`, `fuzzy.ts`).
+//! - `recap`: the "Since you left" window's rows (`GET /api/tickets?scope=since`).
 //! - `view`: `TicketView`, with live state through `Live` (board mode: the services' stand-ins until their tasks land).
 //! - `routes`: `GET /api/profiles`, `/api/profiles/:p`, `/api/profiles/:p/tickets`, `/api/profiles/:p/tickets/:id`,
 //!   `/api/tickets`, `/api/inbox`.
@@ -20,6 +21,7 @@ pub mod card;
 pub mod cmdbar;
 pub mod family;
 pub mod links;
+pub mod recap;
 pub mod routes;
 pub mod scope;
 pub mod store;

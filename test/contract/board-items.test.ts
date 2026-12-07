@@ -332,6 +332,44 @@ describe("board lists across boards", () => {
     const idle = await newTicket("Idle");
     expect(await d.api("POST", `${P}/tickets/${idle.id}/snooze`, {})).toMatchObject({ status: 409, data: { error: "this ticket doesn't need you, nothing to snooze" } });
   }, 40_000);
+
+  test("scope=since: cards changed after a time, sorted into needs/finished/working; since is required", async () => {
+    expect(await d.api("GET", "/api/tickets?scope=since")).toMatchObject({ status: 400, data: { error: "since is required (an ISO time)" } });
+    const before = new Date().toISOString();
+    await Bun.sleep(5);
+    // Ready starts a run; the fake Claude ends it in Review, so it needs the user.
+    const r = await newTicket("Recap review", { body: "do it", status: "ready" });
+    // Moved straight to Done: finished. A plain edit to a Backlog ticket isn't listed.
+    const f = await newTicket("Recap landed");
+    await d.api("PATCH", `${P}/tickets/${f.id}`, { status: "done" });
+    const e = await newTicket("Recap only edited");
+    await until(async () => {
+      const v = await ticket(r.id);
+      return v.status === "review" && !v.running;
+    }, 20_000, "the work run to finish in review");
+    const ans = await until(async () => {
+      const a = (await d.api("GET", `/api/tickets?scope=since&since=${encodeURIComponent(before)}`)).data;
+      return a.tickets.some((x: any) => x.id === r.id && x.group === "needs") ? a : null;
+    }, 10_000, "the review row");
+    expect(Object.keys(ans).sort()).toEqual(["boards", "counts", "tickets", "total"]);
+    expect(ans.boards).toBe(1);
+    const ids = ans.tickets.map((x: any) => x.id);
+    expect(ids).not.toContain(e.id);
+    const need = ans.tickets.find((x: any) => x.id === r.id);
+    expect(need).toMatchObject({ profile: SLUG, profileName: "Items", title: "Recap review", group: "needs", line: "Ready for review", attention: { kind: "review" } });
+    const fin = ans.tickets.find((x: any) => x.id === f.id);
+    expect(fin).toMatchObject({ group: "finished", status: "done" });
+    expect(fin.at > before).toBe(true);
+    // Needs you comes first; counts and total cover every row, limit only cuts the list.
+    expect(ans.tickets[0].group).toBe("needs");
+    expect(ans.total).toBe(ans.counts.needs + ans.counts.finished + ans.counts.working);
+    const one = (await d.api("GET", `/api/tickets?scope=since&since=${encodeURIComponent(before)}&limit=1`)).data;
+    expect(one.tickets).toHaveLength(1);
+    expect(one.total).toBe(ans.total);
+    // After now: only what still runs.
+    const later = (await d.api("GET", `/api/tickets?scope=since&since=${encodeURIComponent(new Date(Date.now() + 60_000).toISOString())}`)).data;
+    expect(later.tickets.every((x: any) => x.group === "working")).toBe(true);
+  }, 40_000);
 });
 
 describe("event stream", () => {

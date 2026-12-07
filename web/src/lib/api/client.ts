@@ -14,6 +14,7 @@ import type { ClaudeSignInState } from "./types/claudeSignin";
 import type { AgentInfo, ClaudeProject, ClaudeSession, HelpCard, HelpKind, QuickChat, SessionEntry, ToolDetail, WorkflowAgentDetail } from "./types/chat";
 import type { AgentStatus, McpAddInput, McpConfig, McpState } from "./types/connections";
 import type { FileContent, FileEntry, FileRootName, OutputFile, TicketDiff, TicketFile } from "./types/files";
+import type { RecapAnswer } from "./types/recap";
 import type { DroppedPushDevice, InboxItem, NotifyPatch, NotifyState, PushDevice } from "./types/helper";
 import type { GenericSquadResult, HandIn, Huddle, HuddleFinding, HuddleLearning, HuddleMessage, HuddleMode, HuddleNote, HuddleNotes, HuddleParticipant, HuddlePreset, HuddleTemplate, LayerInfo, Level, ParticipantSession, RosterEntry, SquadCardRef, SquadCardState, SquadDraft, TeammateCardState } from "./types/huddle";
 import type { CronPreview, Job, Schedule, ScheduleHistoryItem, ScheduleInput } from "./types/schedules";
@@ -430,6 +431,8 @@ export const api = {
   ticketContext: (slug: string, id: string, check = false) => req<ContextView>(check ? "POST" : "GET", `${t(slug, id)}/context`),
   chatContext: (slug: string, id: string, check = false) => req<ContextView>(check ? "POST" : "GET", `${chatsUrl(slug, id)}/context`),
   inbox: () => req<InboxItem[]>("GET", "/api/inbox"),
+  /** "Since you left": cards on every board that changed after `since`, grouped (at most `limit` rows). */
+  recapSince: (since: string, limit = 30) => req<RecapAnswer>("GET", `/api/tickets?scope=since&limit=${limit}&since=${encodeURIComponent(since)}`),
   /** ⌘K: every ticket that isn't Done, on every board. */
   openTickets: () => req<TicketRow[]>("GET", "/api/tickets?scope=open"),
   /** ⌘K: the Done tickets on every board that best match q (board: the one the user is on, first on ties). */

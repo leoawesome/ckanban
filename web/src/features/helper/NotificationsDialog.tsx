@@ -8,6 +8,8 @@ import { ChevronRightIcon } from "../../components/icons";
 import { Modal } from "../../components/Modal";
 import { PUSH_CHANGED } from "./push";
 import { PushSection } from "./PushSection";
+import { RecapSection, recapSub, useRecapSetting } from "../recap/RecapSection";
+import { SoundsSection, soundsOn, soundsSummary } from "./SoundsSection";
 import { Select } from "../../components/Select";
 import { timeAgo } from "../../lib/time";
 import { toast } from "../../components/toast";
@@ -77,6 +79,7 @@ export function NotificationsDialog({ profile, onClose }: { profile: string | nu
   /** The setting shown on the right (desktop) or on its own screen (phone, while phoneOpen). */
   const [pane, setPane] = useState<Pane>("helper");
   const [phoneOpen, setPhoneOpen] = useState(false);
+  const [recapIsOn, setRecapIsOn] = useRecapSetting();
 
   /** Every setting here saves at once: "✓ Saved" shows for a moment after each one. */
   const saved = useSavedFlash();
@@ -145,6 +148,8 @@ export function NotificationsDialog({ profile, onClose }: { profile: string | nu
     chItem("webhook", json ? "Web address" : "ntfy", "ntfy"),
     chItem("telegram", "Telegram"),
     { id: "night", title: "My night", sub: status ? `Quiet ${status.night.start} to ${status.night.end} · Focus mode` : "Quiet hours and Focus mode", tone: "none" },
+    { id: "recap", title: "When I come back", sub: recapSub(recapIsOn), tone: recapIsOn ? "ok" : "" },
+    { id: "sounds", title: "Sounds on this device", sub: soundsSummary(), tone: soundsOn() ? "ok" : "" },
     { id: "knows", title: "What the helper knows", sub: "Lasting preferences it always follows", tone: "none" },
     { id: "more", title: "More", sub: "Model, message format, what to notify about", tone: "none" },
   ].filter((x): x is PaneItem => !!x) : [];
@@ -238,6 +243,10 @@ export function NotificationsDialog({ profile, onClose }: { profile: string | nu
             </section>
           </>
         );
+      case "recap":
+        return <RecapSection on={recapIsOn} onChange={setRecapIsOn} />;
+      case "sounds":
+        return <SoundsSection onSaved={saved.flash} />;
       case "knows":
         return <KnowsSection />;
       case "more":
@@ -331,7 +340,7 @@ export function NotificationsDialog({ profile, onClose }: { profile: string | nu
   );
 }
 
-type Pane = "helper" | "mac" | "push" | "ntfy" | "telegram" | "night" | "knows" | "more";
+type Pane = "helper" | "mac" | "push" | "ntfy" | "telegram" | "night" | "recap" | "sounds" | "knows" | "more";
 /** One row in the Notifications list: tone "none" = no dot (a settings page, not a channel). */
 type PaneItem = { id: Pane; title: string; sub: string; tone: "ok" | "blocked" | "" | "none" };
 

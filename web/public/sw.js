@@ -31,7 +31,22 @@ self.addEventListener("fetch", (e) => {
   );
 });
 
-// A "needs you" message from the daemon: {title, body, url, tag, messageId}. Always show one (iOS drops silent pushes).
+// The app icon's "needs you" number while no board page is open (the page keeps it right while open, appBadge.ts).
+// Only when the push carries one: today's daemon doesn't send a count, so the icon keeps the page's last number.
+function badgeFrom(data) {
+  const n = data && data.badge;
+  if (typeof n !== "number" || !(n >= 0) || !self.navigator || !self.navigator.setAppBadge) return Promise.resolve();
+  try {
+    const nav = self.navigator;
+    const p = n > 0 ? nav.setAppBadge(Math.floor(n)) : nav.clearAppBadge ? nav.clearAppBadge() : nav.setAppBadge(0);
+    return Promise.resolve(p).catch(() => {});
+  } catch {
+    return Promise.resolve();
+  }
+}
+
+// A "needs you" message from the daemon: {title, body, url, tag, messageId, badge?}. Always show one (iOS drops
+// silent pushes).
 self.addEventListener("push", (e) => {
   let data = {};
   try {
@@ -39,14 +54,14 @@ self.addEventListener("push", (e) => {
   } catch {
     data = { body: e.data ? e.data.text() : "" };
   }
-  e.waitUntil(self.registration.showNotification(data.title || "ckanban", {
+  e.waitUntil(badgeFrom(data).then(() => self.registration.showNotification(data.title || "ckanban", {
     body: data.body || "A ticket needs you",
     tag: data.tag || undefined,
     renotify: !!data.tag,
     icon: "/icon-192.png",
     badge: "/icon-192.png",
     data: { url: data.url || "/", messageId: data.messageId || null },
-  }));
+  })));
 });
 
 // Tap: the link's page (the message's page, or for an urgent alert about one ticket that ticket with "?read=<id>"),

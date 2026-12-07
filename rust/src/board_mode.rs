@@ -241,6 +241,8 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     let _ = outside_sat.publisher.set(publisher.clone());
     let git = GitRoutes::new(root, public_port, mask, core.services.runs.clone()).with_publisher(publisher);
     git::start_jobs(&core);
+    // Cards whose copies change the same files ("Same files as N tickets"): once a minute and after each run.
+    git::overlap::start(&core);
     // R2a: ticket writes, with comments masked as they are saved and the steps already in Rust plugged in.
     core.tickets.set_mask(text_masker(root));
     let s = sessions.clone();

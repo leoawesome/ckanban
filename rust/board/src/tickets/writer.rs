@@ -285,6 +285,7 @@ impl Tickets {
     /// `emitTicket`.
     pub fn emit(&self, slug: &str, t: &Tk) {
         self.bus.emit_json(json!({ "type": "ticket.updated", "profile": slug, "ticket": Value::Object(t.json.clone()) }));
+        crate::git::overlap::ticket_written(slug, &t.id, &t.status);
         for f in self.written.read().iter() {
             f(slug, &t.id);
         }

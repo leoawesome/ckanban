@@ -9,8 +9,9 @@ import { useSafeClear } from "../../hooks/useSafeClear";
 import { fullTime, waitedFor } from "../../lib/time";
 import { snoozeEndText, snoozeForever, type SnoozeLength } from "../../lib/snooze";
 import { useNow } from "../../hooks/useNow";
-import { useMedia } from "../../hooks/usePhone";
-import { MoreIcon } from "../../components/icons";
+import { useMedia, usePhone } from "../../hooks/usePhone";
+import { SwipeRow } from "./SwipeRow";
+import { InboxIcon, MoreIcon } from "../../components/icons";
 import { KeyHint } from "../../components/KeyHint";
 import { isHeldLine, type HelperStatus } from "./helper";
 import { HelperStatusLine } from "../chat/Messages";
@@ -89,7 +90,8 @@ export function RowMore({ label, actions }: { label: string; actions: { label: s
  * Top-bar "N need you" across every board, in two groups: what Claude is waiting on (questions, blocked, ...) then what
  * is ready to check (review, reply), each newest first, on one grey line "Ready for review · 10m" (red only for failed
  * or blocked). Items waiting over a week fold into "Older" with Snooze all. Each entry shows one button (Mark done for
- * review, else Answer/Open); its other actions appear on hover or focus, or behind ⋯ on a touch screen. A cleared row
+ * review, else Answer/Open); its other actions appear on hover or focus, or behind ⋯ on a touch screen. On a touch
+ * screen a row also swipes: right marks done, left snoozes for a day (SwipeRow.tsx). A cleared row
  * shrinks away and clicks pause briefly, so the next row's button can't be hit by mistake.
  * Snoozed ones sit in a collapsed section with time left and Unsnooze.
  * ↑↓ move, Enter opens, d marks done, s snoozes (or unsnoozes; on the Older row: snoozes them all), Esc closes.
@@ -191,6 +193,7 @@ export function Inbox({ items, snoozed = [], onPick, onMarkDone, onSnooze, onSno
 
   const now = useNow();
   const touch = useMedia(TOUCH_QUERY);
+  const phone = usePhone();
   /** Tooltip text, without its key part on a touch screen. */
   const tip = (text: string, keys: string) => (touch ? text : `${text} ${keys}`);
   if (empty) return null;
@@ -231,23 +234,28 @@ export function Inbox({ items, snoozed = [], onPick, onMarkDone, onSnooze, onSno
     return (
       <div key={key} className={`inbox-entry${leaving(key) ? " leaving" : ""}`}>
         <div className="inbox-entry-in">
-          <button role="menuitem" data-entry={key} className="inbox-item" onClick={() => pick(i)}
-            title={touch ? undefined : `Enter ${answers(i) ? "answers" : "opens"} · d marks done · s snoozes for a day`}>
-            <span className="inbox-title">{i.title}</span>
-            <span className={`inbox-why att-${i.attention.kind}`}>
-              {i.attention.label} · <time dateTime={i.attention.since} title={`Waiting since ${fullTime(i.attention.since)}`}>{waitedFor(i.attention.since, now)}</time>
-              {several && <> · {i.profileName}</>}
+          {/* Phones and other touch screens (where ⋯ shows): swipe right marks done, left snoozes for a day
+              (SwipeRow.tsx); the buttons and ⋯ stay. Computers keep the hover buttons. */}
+          <SwipeRow on={touch || phone} allowed={{ done: true, snooze: true }}
+            onAction={(a) => (a === "done" ? clear(key, () => onMarkDone(i)) : clear(key, () => onSnooze(i, true)))}>
+            <button role="menuitem" data-entry={key} className="inbox-item" onClick={() => pick(i)}
+              title={touch ? undefined : `Enter ${answers(i) ? "answers" : "opens"} · d marks done · s snoozes for a day`}>
+              <span className="inbox-title">{i.title}</span>
+              <span className={`inbox-why att-${i.attention.kind}`}>
+                {i.attention.label} · <time dateTime={i.attention.since} title={`Waiting since ${fullTime(i.attention.since)}`}>{waitedFor(i.attention.since, now)}</time>
+                {several && <> · {i.profileName}</>}
+              </span>
+              {line && <span className={`helper-line${line.startsWith("Urgent") ? " urgent" : ""}`}>{line}</span>}
+            </button>
+            <span className="inbox-actions">
+              <button className="btn small primary" tabIndex={-1} onClick={primary.run} title={primary.title}>{primary.label}</button>
+              <span className="inbox-secondary">
+                {others.map((a) => <button key={a.label} className="btn small ghost" tabIndex={-1} onClick={a.run} title={a.title}>{a.label}</button>)}
+                <RowMore label={i.title} actions={longer} />
+              </span>
+              <RowMore label={i.title} actions={[...others, ...longer]} />
             </span>
-            {line && <span className={`helper-line${line.startsWith("Urgent") ? " urgent" : ""}`}>{line}</span>}
-          </button>
-          <span className="inbox-actions">
-            <button className="btn small primary" tabIndex={-1} onClick={primary.run} title={primary.title}>{primary.label}</button>
-            <span className="inbox-secondary">
-              {others.map((a) => <button key={a.label} className="btn small ghost" tabIndex={-1} onClick={a.run} title={a.title}>{a.label}</button>)}
-              <RowMore label={i.title} actions={longer} />
-            </span>
-            <RowMore label={i.title} actions={[...others, ...longer]} />
-          </span>
+          </SwipeRow>
         </div>
       </div>
     );
@@ -255,7 +263,7 @@ export function Inbox({ items, snoozed = [], onPick, onMarkDone, onSnooze, onSno
 
   return (
     <div className="inbox" ref={root}>
-      <button ref={pill} className="inbox-pill" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}
+      <button ref={pill} className={phone ? "btn ghost topbar-icon inbox-phone-btn" : "inbox-pill"} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}
         onKeyDown={(e) => {
           if (e.key === "ArrowDown") {
             e.preventDefault();
@@ -266,8 +274,15 @@ export function Inbox({ items, snoozed = [], onPick, onMarkDone, onSnooze, onSno
             }
           }
         }}
-        title={`Tickets on any board where ${claude} is waiting on you (I)`} aria-keyshortcuts="I">
-        {items.length ? <><span className={`yt-dot ${fresh ? "pulse" : ""}`} aria-hidden /> {items.length} need you</>
+        title={`Tickets on any board where ${claude} is waiting on you (I)`} aria-keyshortcuts="I"
+        aria-label={phone ? (items.length ? `Inbox, ${items.length} need you` : snoozed.length ? `Inbox, ${snoozed.length} snoozed` : "Inbox") : undefined}>
+        {phone ? (
+          // Phone top bar: an icon next to the Alerts bell, with the "need you" number as a small badge.
+          <>
+            <InboxIcon size={20} />
+            {items.length > 0 && <span className="inbox-count" aria-hidden>{items.length > 99 ? "99+" : items.length}</span>}
+          </>
+        ) : items.length ? <><span className={`yt-dot ${fresh ? "pulse" : ""}`} aria-hidden /> {items.length} need you</>
           : snoozed.length ? <>{snoozed.length} snoozed</> : <span className="muted">Inbox</span>}
         <KeyHint keys="I" />
       </button>

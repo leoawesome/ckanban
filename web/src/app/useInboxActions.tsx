@@ -1,6 +1,7 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import { api, type InboxItem, type Status, type Ticket } from "../lib/api";
 import { toast } from "../components/toast";
+import { noteOwnAction } from "../features/helper/sounds";
 import { snoozeBody, snoozeUntil, snoozeWords, type SnoozeLength } from "../lib/snooze";
 
 /** Inbox triage on any board: Done, snooze, snooze all and open (moved from App.tsx). */
@@ -21,6 +22,7 @@ export function useInboxActions({
 }) {
   // Inbox triage on any board: the entry leaves the list (and the counts) at once, the server confirms.
   const inboxDone = async (i: InboxItem) => {
+    noteOwnAction(`${i.profile}/${i.id}`);
     setInbox((l) => l.filter((x) => x !== i));
     setSnoozed((l) => l.filter((x) => x !== i));
     if (i.profile === slug) return move(i.id, "done").finally(loadInbox);
@@ -30,8 +32,8 @@ export function useInboxActions({
       toast(<>Moved <b>{i.title}</b> to Done</>, before && before.status !== "done" ? {
         action: {
           label: "Undo",
-          run: () => void api.updateTicket(i.profile, i.id, { status: before.status, order: before.order }).then(loadInbox,
-            (e: any) => setError(`Couldn't move the ticket back: ${e.message}`)),
+          run: () => { noteOwnAction(`${i.profile}/${i.id}`); void api.updateTicket(i.profile, i.id, { status: before.status, order: before.order }).then(loadInbox,
+            (e: any) => setError(`Couldn't move the ticket back: ${e.message}`)); },
         },
       } : undefined);
     } catch (e: any) {
@@ -41,6 +43,8 @@ export function useInboxActions({
   };
   const inboxSnooze = async (i: InboxItem, on: boolean, len: SnoozeLength = "day") => {
     const until = snoozeUntil(len);
+    // Your own action: the row coming back (Unsnooze, Undo) plays no "needs you" sound.
+    noteOwnAction(`${i.profile}/${i.id}`);
     if (on) {
       setInbox((l) => l.filter((x) => x !== i));
       setSnoozed((l) => [...l, { ...i, snoozedUntil: until }]);
@@ -52,7 +56,7 @@ export function useInboxActions({
     try {
       const t = await (on ? api.snooze(i.profile, i.id, snoozeBody(len)) : api.unsnooze(i.profile, i.id));
       const merge = (t: Ticket) => { if (i.profile === slugRef.current) setTickets((ts) => ts.map((x) => (x.id === t.id ? { ...x, ...t } : x))); };
-      if (on) toast(<>Snoozed <b>{i.title}</b> {snoozeWords(len)}</>, { action: { label: "Undo", run: () => void api.unsnooze(i.profile, i.id).then((t) => { merge(t); loadInbox(); }, () => {}) } });
+      if (on) toast(<>Snoozed <b>{i.title}</b> {snoozeWords(len)}</>, { action: { label: "Undo", run: () => { noteOwnAction(`${i.profile}/${i.id}`); void api.unsnooze(i.profile, i.id).then((t) => { merge(t); loadInbox(); }, () => {}); } } });
       merge(t);
     } catch (e: any) {
       setError(`Couldn't ${on ? "snooze" : "unsnooze"} the ticket: ${e.message}`);
@@ -80,10 +84,13 @@ export function useInboxActions({
       toast(<>Snoozed {ok.length} {ok.length === 1 ? "ticket" : "tickets"} for a day</>, {
         action: {
           label: "Undo",
-          run: () => void Promise.allSettled(ok.map((i) => api.unsnooze(i.profile, i.id))).then(() => {
-            loadInbox();
-            if (slugRef.current) loadTickets(slugRef.current).catch(() => {});
-          }),
+          run: () => {
+            noteOwnAction(ok.map((i) => `${i.profile}/${i.id}`));
+            void Promise.allSettled(ok.map((i) => api.unsnooze(i.profile, i.id))).then(() => {
+              loadInbox();
+              if (slugRef.current) loadTickets(slugRef.current).catch(() => {});
+            });
+          },
         },
       });
     }

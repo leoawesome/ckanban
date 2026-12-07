@@ -19,6 +19,8 @@ import { TagFilter } from "../features/board/Tags";
 import { AtIcon, BellIcon, BugIcon, ChatIcon, CheckIcon, ClockIcon, CloseIcon, CopyIcon, DeviceIcon, DevicesIcon, DiffIcon, GlobeIcon, FolderIcon, InboxIcon, PanelsIcon, SlidersIcon, KeyboardIcon, LinkIcon, LoopIcon, Logo, PlugIcon, PlusIcon, SearchIcon, TeamIcon, TerminalIcon } from "../components/icons";
 import { Inbox, type InboxHelper } from "../features/helper/Inbox";
 import { NotificationsDialog } from "../features/helper/NotificationsDialog";
+import { RecapDialog } from "../features/recap/RecapDialog";
+import { useRecap } from "../features/recap/useRecap";
 import { DevicesDialog } from "../features/browsers/DevicesDialog";
 import { BrowsersDialog } from "../features/browsers/BrowsersDialog";
 import { AlertsBell } from "../features/helper/AlertsBell";
@@ -26,6 +28,8 @@ import { startPushClient } from "../features/helper/push";
 import { PushPrompt } from "../features/helper/PushPrompt";
 import { PhoneAccessDialog } from "../features/settings/PhoneAccessDialog";
 import { MoreSheet, PhoneNav, type PhoneTab } from "./PhoneNav";
+import { useAppBadge } from "../features/helper/appBadge";
+import { useBoardSounds } from "../features/helper/useBoardSounds";
 import { QuickChatPane } from "../features/quickchat/QuickChat";
 import { usePhone } from "../hooks/usePhone";
 import { StatusPill, UsageBox } from "../features/usage/UsagePill";
@@ -230,6 +234,7 @@ export function App() {
   const [moreOpen, setMoreOpen] = useState(false);
   const [phoneAccess, setPhoneAccess] = useState(false);
   const [notifications, setNotifications] = useState(false);
+  const { recap, closeRecap } = useRecap();
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [browsersOpen, setBrowsersOpen] = useState(false);
   // A tap on a "browser logged out" alert (#/<board>?browsers): open More, Browsers on that board.
@@ -414,7 +419,10 @@ export function App() {
   }), [slug, loadProfiles, loadInbox, loadSchedules, loadJobs, loadTickets]);
 
   inboxLists.current = { inbox, snoozed };
+  // The one "needs you" number: the top bar's "N need you", the app icon's badge (appBadge.ts) and anything else that
+  // reacts to work waiting on the user read it from here.
   const needYou = inbox.length;
+  useAppBadge(inboxLoaded ? needYou : null);
   // A snooze ends by itself: reload when the first one runs out (the server only counts it again then).
   useEffect(() => {
     if (!snoozed.length) return;
@@ -427,17 +435,18 @@ export function App() {
   }, [snoozed, loadInbox]);
   // A run that ends while this tab is hidden puts ✓ in the tab title for 10 seconds.
   const [ranOut, setRanOut] = useState(false);
-  const workingIds = useRef<Set<string>>(new Set());
   const ranOutTimer = useRef<ReturnType<typeof setTimeout>>();
-  useEffect(() => {
-    const now = new Set(tickets.filter((t) => onBoard(t) && (t.status === "in_progress" || t.running)).map((t) => t.id));
-    const ended = [...workingIds.current].some((id) => !now.has(id) && tickets.some((t) => t.id === id));
-    workingIds.current = now;
-    if (!ended || !document.hidden) return;
+  const onRunsEnded = useCallback(() => {
+    if (!document.hidden) return;
     setRanOut(true);
     clearTimeout(ranOutTimer.current);
     ranOutTimer.current = setTimeout(() => setRanOut(false), 10_000);
-  }, [tickets]);
+  }, []);
+  // Sounds on this device (Notifications window): a new "need you" from the same list as the number above, and runs
+  // that finish on the board shown. The same pass over the tickets tells the tab title a run ended.
+  const needYouKeys = useMemo(() => (inboxLoaded ? inbox.map((i) => `${i.profile}/${i.id}`) : null), [inbox, inboxLoaded]);
+  const runTickets = useMemo(() => tickets.filter((t) => onBoard(t)), [tickets]);
+  useBoardSounds({ needYouKeys, watching: slug && openId ? `${slug}/${openId}` : null, tickets: runTickets, board: slug, onRunsEnded });
   useEffect(() => () => clearTimeout(ranOutTimer.current), []);
   // Cards remember whether each ticket was working (Card.tsx): forget tickets no longer in the list.
   useEffect(() => {
@@ -651,7 +660,7 @@ export function App() {
   const tagsWanted = [...new Set([...tagFilter, ...search.tags])];
   const activeFilters = FILTERS.filter((f) => filters.has(f.id));
   // Tasks have no card unless shown on the board: a search that finds a hidden one shows its main ticket's card, "via" the task.
-  const visibleTickets = useMemo(() => tickets.filter((t) => onBoard(t)), [tickets]);
+  const visibleTickets = runTickets;
   const { shown: shownTickets, via: viaNow } = useMemo(() => searchBoard(tickets, (t) => !q || `${t.title}\n${t.body}`.toLowerCase().includes(q),
     (t) => hasTags(t, tagsWanted) && (!activeFilters.length || activeFilters.some((f) => f.test(t))), !!q),
   [tickets, query, tagFilter, filters]);
@@ -1166,6 +1175,7 @@ export function App() {
           }} />
       )}
       {notifications && <NotificationsDialog profile={profile?.slug ?? null} onClose={() => setNotifications(false)} />}
+      {recap && <RecapDialog shown={recap} onClose={closeRecap} onOpen={(r) => { closeRecap(); openFrom(r.profile, r.id); }} />}
 
       {phone && profile && phonePanel && (
         <Suspense fallback={null}>

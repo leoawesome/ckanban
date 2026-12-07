@@ -24,6 +24,7 @@ pub mod pending;
 pub mod clone;
 pub mod feature_clone;
 pub mod folder_copy;
+pub mod overlap;
 
 use std::sync::Arc;
 

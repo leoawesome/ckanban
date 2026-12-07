@@ -68,7 +68,7 @@ Names are the CSS variables. Contrast is measured against the token in the "on" 
 | Token | Light | Dark | Use | On surface / on own soft fill |
 |---|---|---|---|---|
 | `--ok`, `--ok-soft`, `--on-ok` | `#2a7046`, `#dff0e5`, `#fff` | `#6cc28e`, `#1f3327`, `#1a1917` | Done, passed, live | 5.99 / 5.06 (light), 7.29 / 6.24 (dark) |
-| `--warn`, `--warn-soft` | `#8a5900`, `#fbefd5` | `#e2b04a`, `#3a3020` | Needs you, waiting | 5.98 / 5.25, 7.89 / 6.49 |
+| `--warn`, `--warn-soft`, `--on-warn` | `#8a5900`, `#fbefd5`, `#fff` | `#e2b04a`, `#3a3020`, `#1a1917` | Needs you, waiting; `--on-warn` is text on a `--warn` fill (the phone Inbox's Snooze swipe, 5.98 light / 8.8 dark) | 5.98 / 5.25, 7.89 / 6.49 |
 | `--err`, `--err-soft` | `#b3261e`, `#fbe2df` | `#f08378`, `#3d2320` | Failed, destructive | 6.54 / 5.31, 6.15 / 5.63 |
 | `--info`, `--info-soft` | `#2b5fb8`, `#e1eafb` | `#86aef0`, `#222d40` | Running, links | 6.12 / 5.06, 6.98 / 6.15 |
 | `--star` | `#a67800` | `#e8b23a` | Star icon only (non-text) | 3.96 / 8.13 |
@@ -202,6 +202,8 @@ Small numbers (0 to 7) only order parts inside one component (a resize handle ov
 
 **Alerts page** (`#/~messages`, `features/chat/Alerts.tsx`). One column (the shared 680px messages column), no tabs: the helper status line, "Waiting on you · N", the "Get told on this phone" offer (phone only, while phone alerts are off), "Handled · last 7 days", then a `--fs-xs` `--muted` footer. Section heads `--fs-xs`/600 uppercase `--muted`. A waiting card is a Card with a 3px `--err` left edge: a round `--err-soft` "!" mark, the full alert text (`--fs-md`/600 desktop, `--fs-lg` phone, wraps, never clipped), one meta line `--fs-sm` `--muted` with "waiting 46 min" in `--err`/600 (a word, not only colour). Buttons: Open ticket (the one primary), Got it, and a ⋯ menu (Not urgent, Details; a bottom sheet on phone). Desktop: buttons on the card's right at 32px. Phone: buttons on their own row under the text, 44px, Open ticket fills the row. Practice alerts carry a `b-urgent` "Practice" badge and Got it becomes the primary. Handled rows: a 20px `--ok-soft` tick, the text `--fs-md`, then "You tapped Got it · Fri 15:31" in `--fs-xs` `--muted`; the whole row (at least 44px) opens the ticket. Empty: a 44px `--ok-soft` tick, headline `--fs-xl`/600, one muted line.
 
+**"Since you left" window** (`features/recap/RecapDialog.tsx`). A `Modal.tsx` dialog (centred on desktop, the bottom sheet on phone) shown once when the user comes back after more than an hour away. Title, then one `--fs-sm` `--muted` line ("3 h 12 min ago · 7 tickets moved on 3 boards"). Groups in this order, each headed by an 8px dot, the `--fs-xs`/600 uppercase `--muted` label and a `--text` count: Needs you (`--warn` dot), Finished (`--ok`), Still working (`--info`). A row is one button (at least `--tap` tall): an optional board tag (`--surface-2` pill, `--fs-2xs`, only when rows come from 2+ boards), the title `--fs-md`/600 (`--fs-lg` on phone, wraps), one `--muted` `--fs-sm` line (red `--err` for failed or blocked; two lines on phone). Right side: a small primary Answer/Review/Open for Needs you, a small ghost Open for Finished, the tabular elapsed time for Still working. "and N more" after about 30 rows. The list scrolls; the footer with Got it (default button, full width on phone) stays put.
+
 **Tabs.** Text tabs, `--fs-md`/600, `--muted` until active; active = `--text` plus a 2px `--accent` underline. Counts sit in a `--surface-2` pill. Height 40px desktop, 44px phone. Use `role="tablist"` / `tab` / `aria-selected`; arrow keys move between tabs.
 
 **Ticket header** (`TicketDrawer.tsx`, chat-app style). The title with one status line under it; the buttons sit on the centre line of the title's first line (rows align at the top, never centred on the whole block). Phone: back (44px), the title button (`--fs-lg`/600 at line-height 1.25, up to two lines, "…" only past two; `--sp-4` above it so its first line centres on the 44px buttons), ⋯. The status line is `--fs-sm`: dot, the column (`--text`/600), "· Running 4m" in the status colour, then the reason in `--muted` (cut first). A tap on the title opens the ticket sheet (`TicketSheet.tsx`, a `Modal`): Move to first, then the details (the old Ticket tab, which is gone; `?tab=ticket` links, E and M open the sheet), then cost, memory, pin, star, alerts, rename and help. Desktop: sidebar, star and pin buttons, the title box (32px line) with tags, and under it the status line: the column pill (a click opens Move to), the short status badge and the cost. Details column stays on the left.
@@ -241,7 +243,8 @@ Small numbers (0 to 7) only order parts inside one component (a resize handle ov
 - `100dvh`, never `100vh`.
 - Bottom nav: 5 items, icon plus label, label 12px, active item in `--accent-text` with a filled icon.
 - No hover-only controls: anything revealed on hover on desktop is always shown on phone.
-- Swipe gestures (sheet close) always have a visible button too.
+- Phone top bar: board picker, then Inbox (inbox icon, `--warn` count badge, only while something needs you or is snoozed), Alerts bell, search, New ticket; each 44px, fits at 375px with a long board name.
+- Swipe gestures (sheet close, Inbox rows on touch screens) always have a visible button too. Row swipes (`SwipeRow.tsx`): sideways only (`touch-action: pan-y`), act past 110px, spring back below it with `--dur-base`, a coloured layer (`--ok` right, `--warn` left) says what letting go does.
 - `touch-action: manipulation` on buttons and cards.
 
 ## 11. Accessibility checklist (every change)

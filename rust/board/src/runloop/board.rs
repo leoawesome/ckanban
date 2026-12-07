@@ -761,6 +761,8 @@ impl RunLoop {
             me.devices.release_all(&r.slug, &r.id);
             // The cards that shared the folder with it count one fewer, or lose the pill.
             me.share_changed(&r.slug, &r.id);
+            // Its copy may change other files now: the "same files" warning looks again soon.
+            crate::git::overlap::kick();
             r.st.lock().quiet_end.clone()
         })
         .await

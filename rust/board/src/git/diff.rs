@@ -279,6 +279,55 @@ pub async fn ticket_diff(dir: &Path, base: &str, ignore_whitespace: bool, pr_bas
     Ok(d)
 }
 
+/// What a copy's changed-file list depends on: HEAD, the base branch (and its origin/ copy) and the working tree's
+/// changed paths. None when git can't answer (no copy, no repo). Cheap next to `changed_files`: three git calls, and
+/// `status` takes no optional lock, so a run's own git commands never find the index locked by it.
+pub async fn change_key(dir: &Path, base: &str, pr_base: Option<&str>) -> Option<String> {
+    if !dir.exists() {
+        return None;
+    }
+    let head = git(&["rev-parse", "HEAD"], dir).await;
+    if !head.ok() {
+        return None;
+    }
+    let mut refs = vec![base.to_string(), format!("origin/{}", plain(base))];
+    if let Some(pb) = pr_base.filter(|s| !s.is_empty()) {
+        refs.push(pb.to_string());
+    }
+    let mut args = vec!["rev-parse", "--verify", "-q", "--end-of-options"];
+    let mut bases = String::new();
+    for r in &refs {
+        args.truncate(4);
+        args.push(r);
+        bases.push_str(git(&args, dir).await.out());
+        bases.push(',');
+    }
+    let st = git(&["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"], dir).await;
+    if !st.ok() {
+        return None;
+    }
+    Some(format!("{}|{bases}|{}", head.out(), st.stdout))
+}
+
+/// The paths a copy changes against where it started (the same comparison as `ticket_diff`): commits since the
+/// merge-base, staged, unstaged and untracked files, renames as their old and new path. Names only, no contents.
+pub async fn changed_files(dir: &Path, base: &str, pr_base: Option<&str>) -> Option<Vec<String>> {
+    if !dir.exists() {
+        return None;
+    }
+    let branch = current_branch(dir).await;
+    let mb = compare_base(dir, base, pr_base, branch.as_deref()).await?;
+    let tracked = git(&["-c", "core.quotePath=false", "diff", "--no-renames", "--name-only", "-z", &mb.sha], dir).await;
+    if !tracked.ok() {
+        return None;
+    }
+    let untracked = git(&["-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard", "-z"], dir).await;
+    let mut files: Vec<String> = tracked.stdout.split('\0').chain(untracked.stdout.split('\0')).filter(|p| !p.is_empty()).map(str::to_string).collect();
+    files.sort();
+    files.dedup();
+    Some(files)
+}
+
 /// `folderDiff`: everything in the folder since `sha`; a note instead when `sha` is no longer an ancestor of HEAD.
 pub async fn folder_diff(dir: &Path, sha: &str, ignore_whitespace: bool) -> Result<TicketDiff, DiffError> {
     if !dir.exists() {

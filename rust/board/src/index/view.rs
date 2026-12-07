@@ -39,6 +39,10 @@ pub trait Live: Send + Sync {
     fn folder_share(&self, _slug: &str, _ticket: &Tk) -> Value {
         Value::Null
     }
+    /// `sameFiles`: `{others}` while its copy changes files another active ticket's copy changes too, else null.
+    fn same_files(&self, _slug: &str, _id: &str) -> Value {
+        Value::Null
+    }
     /// The ticket's own runs and side calls so far (`spend.ticketSoon`).
     fn cost(&self, slug: &str, id: &str) -> f64;
     /// Its huddles' teammates' spend (`huddles.ticketSpend`).
@@ -90,6 +94,9 @@ impl Live for ServicesLive {
     }
     fn folder_share(&self, slug: &str, ticket: &Tk) -> Value {
         self.services.runs.folder_share(slug, &Value::Object(ticket.json.clone()))
+    }
+    fn same_files(&self, slug: &str, id: &str) -> Value {
+        crate::git::overlap::same_files(slug, id)
     }
     fn cost(&self, slug: &str, id: &str) -> f64 {
         self.spend.ticket(slug, id).cost_usd
@@ -318,6 +325,14 @@ impl Viewer {
         // itself. A finished ticket with no run is skipped at once (most of a big board).
         let share = if t.status == "done" && !running { Value::Null } else { live.folder_share(slug, t) };
         m.insert("folderShare".into(), share);
+        // Kept in memory by the background pass (`git::overlap`); null for every card it found nothing for. Another card
+        // moved out of In Progress or Review since that pass is left out (its status from the in-memory list).
+        let same = if t.status == "in_progress" || t.status == "review" {
+            crate::git::overlap::still_active(live.same_files(slug, id), |o| list.get(o).map(|x| x.status.as_str()))
+        } else {
+            Value::Null
+        };
+        m.insert("sameFiles".into(), same);
         let user_wait = if t.parent_id.is_some() && !is_complete(t) { user_wait_reason(t, session.as_ref()).map(Value::String).unwrap_or(Value::Null) } else { Value::Null };
         m.insert("userWait".into(), user_wait);
         m.insert("attention".into(), attention);

@@ -62,6 +62,8 @@ import { usePhone } from "../../hooks/usePhone";
 import { useShrinkHeader } from "../../hooks/useShrinkHeader";
 import { toast } from "../../components/toast";
 import { FollowUpChip } from "./FollowUpChip";
+import { SameFilesChip } from "../board/SameFilesChip";
+import { sameFilesOthers } from "../board/sameFiles";
 import { PartOfField } from "../family/FamilyPanel";
 import { taskStart, TASK_START_HINT } from "./taskStart";
 import { FileLinksProvider } from "../files/FileViewer";
@@ -841,6 +843,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                   )}
                   {!finish && !att && !featureBusy(ticket) && (ticket.huddleBusy ? huddleBadge(ticket) : outcomeBadge(ticket, false))}
                   {costChip}
+                  <SameFilesChip ticket={ticket} onOpenTicket={onOpenTicket} />
                 </div>
               </div>
             )}
@@ -872,6 +875,10 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
               onDelete={() => setConfirmDelete(true)} />
             {!phone && <button className="icon-btn" onClick={onClose} aria-label="Close" title="Close (Esc)"><CloseIcon /><KeyHint keys="Esc" /></button>}
           </div>
+          {/* Phones: the "Same files" warning gets its own slim line under the title (desktop: in the status line). */}
+          {phone && sameFilesOthers(ticket).length > 0 && (
+            <div className="head-same-files"><SameFilesChip ticket={ticket} onOpenTicket={onOpenTicket} /></div>
+          )}
           {runOpen && <RunPopover profile={profile} ticket={ticket} onError={onError} onClose={() => setRunOpen(false)} />}
           {/* Row 2: the tabs as pills. Always shown, so a tab is one click away however far the chat is scrolled; when they
               don't fit, the strip scrolls sideways on its own. */}

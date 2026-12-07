@@ -140,7 +140,7 @@ const SortableCard = memo(function SortableCard({ ticket, onOpen, queued, held, 
       }}
     >
       <Card a11yId={a11y} ticket={ticket} onClick={open} queued={queued} held={held}
-        limit={ctx.limit} jobs={ctx.jobs} onOpenJobs={ctx.onOpenJobs} via={ctx.via?.get(ticket.id)}
+        limit={ctx.limit} jobs={ctx.jobs} onOpenJobs={ctx.onOpenJobs} via={ctx.via?.get(ticket.id)} onOpenTicket={onOpen}
         onPin={pin} />
     </div>
   );
