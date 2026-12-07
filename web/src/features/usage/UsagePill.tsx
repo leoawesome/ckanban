@@ -5,7 +5,6 @@ import { fullTime, timeAgo } from "../../lib/time";
 import { useNow } from "../../hooks/useNow";
 import { runStatusText } from "../board/boardStats";
 import { pillText, planNow, resetLine, resetText, shortLabel, staleNote, usageError, usageTone, usageWindows, worstTone } from "./usage";
-import { usePhone } from "../../hooks/usePhone";
 import type { UsageState } from "../../hooks/useUsage";
 
 /** What the status pill says about the board shown; null until its tickets have loaded. */
@@ -21,13 +20,12 @@ export interface BoardRuns {
 }
 
 /**
- * Header status pill: the board's runs and the plan's own 5-hour and weekly % ("2 working · 5-hour 42% · week 18%", on a
- * phone "2 · 5h 42% · wk 18%"). Click for the details: working runs, queue, huddle agents and the plan usage bars. Data from useUsage, shared
+ * Header status pill: the board's runs and the plan's own 5-hour and weekly % ("2 working · 5-hour 42% · week 18%";
+ * phones hide it and show the bars in the More sheet). Click for the details: working runs, queue, huddle agents and the plan usage bars. Data from useUsage, shared
  * with the phone UsageBox. `board`: undefined without a board, null while its tickets load (no count is shown then).
  */
 export function StatusPill({ state, board, openRequest }: { state: UsageState; board?: BoardRuns | null; openRequest?: number }) {
   const { usage, loading, load, plan } = state;
-  const phone = usePhone();
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const pill = useRef<HTMLButtonElement>(null);
@@ -56,9 +54,9 @@ export function StatusPill({ state, board, openRequest }: { state: UsageState; b
   const stale = staleNote(usage);
   const windows = usageWindows(usage);
   const tone = failed || !windows.length ? "ok" : worstTone(windows);
-  const runs = !board ? null : phone && board.runs > 0 && !board.queued ? String(board.runs) : runStatusText(board.runs, board.queued);
+  const runs = board ? runStatusText(board.runs, board.queued) : null;
   const loadingRuns = board === null;
-  const label = pillText(runs, planNow(plan, windows), phone) || (loadingRuns ? "" : "Usage");
+  const label = pillText(runs, planNow(plan, windows)) || (loadingRuns ? "" : "Usage");
 
   return (
     <div className="usage" ref={root}>

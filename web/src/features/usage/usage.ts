@@ -56,16 +56,12 @@ export function planNow(plan: PlanTotals | null, windows: UsageWindow[]): { five
 }
 
 /**
- * The header pill: "2 working · 5-hour 42% · week 18%", on a phone "2 · 5h 42% · wk 18%". `runs` is the board's
- * own run line ("2 working", "Idle"; on a phone just "2" while runs work), null while the board loads or without one.
+ * The header pill: "2 working · 5-hour 42% · week 18%". `runs` is the board's own run line ("2 working", "Idle"), null
+ * while the board loads or without one. Phones hide the pill (no room in their header): the More sheet shows the bars.
  */
-export function pillText(runs: string | null, now: { fiveHour: number | null; week: number | null }, phone: boolean): string {
+export function pillText(runs: string | null, now: { fiveHour: number | null; week: number | null }): string {
   const r = (n: number) => `${Math.round(n)}%`;
-  return [
-    runs,
-    now.fiveHour === null ? null : `${phone ? "5h" : "5-hour"} ${r(now.fiveHour)}`,
-    now.week === null ? null : `${phone ? "wk" : "week"} ${r(now.week)}`,
-  ].filter(Boolean).join(" · ");
+  return [runs, now.fiveHour === null ? null : `5-hour ${r(now.fiveHour)}`, now.week === null ? null : `week ${r(now.week)}`].filter(Boolean).join(" · ");
 }
 
 /** "5h", "Week", or the window's own label for the others (phone usage box rows). */
