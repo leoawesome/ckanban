@@ -1,4 +1,5 @@
 import { copy } from "../request";
+import type { PlanUsed } from "./usage";
 
 /** Where a teammate or template is saved (src/core/layers.ts): built-in, for every board (global) or this board. */
 export type LayerSource = "builtin" | "global" | "board";
@@ -129,6 +130,8 @@ export interface HuddleParticipant {
   costUsd?: number;
   /** ≈ cost of the turn it is in now, not yet in costUsd. */
   liveCostUsd?: number;
+  /** A helper agent's plan % (agents only). */
+  planUsed?: PlanUsed;
   /** Its conversation's size at its latest step (tokens Claude re-reads every step). */
   contextTokens?: number;
   error?: string | null;
@@ -209,6 +212,10 @@ export interface Huddle {
   seq: number;
   /** Spending limit; the huddle stops when it is spent (default 20). */
   maxCostUsd?: number;
+  /** What its helper agents used, in plan %. */
+  planUsed?: PlanUsed;
+  /** maxCostUsd as plan % at the recent rate; null: no window history (show dollars). */
+  planBudget?: PlanUsed | null;
   /** Why it stopped by itself: budget spent, message limit, or too long without the user (routing paused). */
   stopReason?: "budget" | "messages" | "loop" | null;
   /** The budget stopped it after its work was finished: Close is the next step, not Resume. */

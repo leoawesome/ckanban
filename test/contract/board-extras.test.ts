@@ -146,17 +146,29 @@ describe("usage", () => {
     const r = await d.api("GET", `${base}/tickets/${A}/usage`);
     expect(r.status).toBe(200);
     expect(r.data.runs).toEqual([
-      { run: 1, kind: "planning", startedAt: "2026-11-01T09:00:00.000Z", model: "claude-opus-5-5", tokens: 120, costUsd: 0.4, pct5h: null },
-      { run: 2, kind: "work", startedAt: "2026-11-01T10:00:00.000Z", model: "claude-opus-5-5", tokens: 230, costUsd: 1.1, pct5h: null },
+      { run: 1, kind: "planning", startedAt: "2026-11-01T09:00:00.000Z", model: "claude-opus-5-5", tokens: 120, costUsd: 0.4, pct5h: null, plans: { claude: { fiveHour: null, week: null } } },
+      { run: 2, kind: "work", startedAt: "2026-11-01T10:00:00.000Z", model: "claude-opus-5-5", tokens: 230, costUsd: 1.1, pct5h: null, plans: { claude: { fiveHour: null, week: null } } },
     ]);
     expect(r.data.totals).toEqual({ costUsd: 2.25, tokens: 350, pctCurrentWindow: null, pctLifetime: null });
     expect(r.data.sideCostUsd).toBe(0.25);
     expect(r.data.teammates).toEqual({ costUsd: 0.5, huddles: [{ id: "h_x1", status: "closed", createdAt: "2026-11-01T12:00:00.000Z", costUsd: 0.5, teammates: [{ handle: "qa", role: "QA", costUsd: 0.5 }] }] });
     expect(r.data.window).toBeNull();
     expect("windowError" in r.data).toBe(true);
+    // Plan %: no window history on this board yet, so unknown (the screens show "–").
+    const unknown = { now: null, total: null, helpers: 0, window: null, pctPerUsd: null };
+    expect(r.data.plans).toEqual({ claude: { fiveHour: unknown, week: unknown } });
+    expect(r.data.family).toBeNull();
     const empty = await d.api("GET", `${base}/tickets/${B}/usage`);
     expect(empty.data).toMatchObject({ runs: [], totals: { costUsd: 0, tokens: 0 }, teammates: null, sideCostUsd: 0 });
     expect((await d.api("GET", `${base}/tickets/t_20261101_zzzz/usage`)).status).toBe(404);
+  });
+
+  test("GET /api/plan: the plan's windows now, the dollar rates and the tickets working", async () => {
+    const r = await d.api("GET", "/api/plan");
+    expect(r.status).toBe(200);
+    expect(Object.keys(r.data.plans.claude).sort()).toEqual(["fiveHour", "week"]);
+    expect(r.data.plans.claude.fiveHour).toHaveProperty("pctPerUsd", null);
+    expect(typeof r.data.working).toBe("number");
   });
 
   test("GET /api/team-usage counts each teammate's and squad's huddles on every board", async () => {

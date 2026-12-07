@@ -111,6 +111,7 @@ it listed).
   board.lock  rust-board  rust-board-status.json                                                  STATE (who owns the board)
   devices.json  browsers.json  board-browsers.json  browsers/<id>/                                CORE
   spend-days.json  telegram-spend.json  telegram-desk-spend.json  helper-spend.jsonl  usage-windows.json   CORE (history)
+  plan-windows.json                                                                               CORE (history, plan %)
   messages.json  waits.json  helper-state.json  telegram-*.json  claude-signin.json                STATE
   session-summaries.json  usage-last.json  mcp-seen.json  claude-ai-connectors.json
   claude-commands.json  model-versions.json  automation-bin/ckanban                               CACHE
@@ -194,6 +195,7 @@ telegram-spend.json
 telegram-desk-spend.json
 helper-spend.jsonl
 usage-windows.json
+plan-windows.json
 messages.json
 claude-signin.json
 claude-signin-child.json
@@ -753,6 +755,7 @@ All CORE (for `board-browsers.json`, `running` is state that is rebuilt).
 | `telegram-desk-spend.json` | same shape (front desk; also added to `telegram-spend.json`) | `addDeskSpend`, atomic | every read |
 | `helper-spend.jsonl` | JSONL `{ at, kind: "helper", costUsd }` | `addSideSpend` from `helper/runner.ts`, append | mtime/size cache |
 | `usage-windows.json` | compact JSON array of `{ start, end, utilization, seenAt }`, sorted by `end`, last 500, no final newline | `recordWindow` (`ticket-usage.ts`), atomic | every read |
+| `plan-windows.json` | compact JSON, no final newline: `{ version: 1, plans: { claude: { fiveHour: Win[], week: Win[] } } }`, `Win = { start, end, utilization, seenAt, machineUsd, seenMachineUsd, sessions: { <session id>: usd } }` (this Mac's Claude Code cost in the window, all and up to `seenAt`, and per session ≥ $0.001; null until the transcript index covered the whole window), sorted by `end`; 5-hour windows kept 21 days, weekly 10 weeks. Started from `usage-windows.json`'s 5-hour windows when missing (that file is left as is) | the plan meter's background job (`extras/plan.rs`), the only writer, atomic, only when changed | at start |
 
 All CORE: none of them can be rebuilt.
 

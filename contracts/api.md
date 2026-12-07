@@ -132,8 +132,8 @@ Most ticket routes return a `TicketView`: a `Ticket` plus these fields (built by
 `holdsSlot`, `resumeCommand`, `session` (`SessionSummary`, session.ts, or null; with a pending ticket proposal it
 also has `pendingProposalId`, the card's id), `links`, `outputDir`, `shareJobs`,
 `canCopyFile`, `terminalOpen`, `recovery`, `devices`, `chromeAbove`, `browsersAbove`, `folderWait`, `taskFolderWait` (main tickets), `folderShare`, `userWait`,
-`attention`, `snoozed`, `huddleBusy`, `huddleLine`, `costUsd`, `runCap`; for a main ticket also `familyWorking`,
-`stepsRunning`, `familyCard`; for a sub-feature `subFeatureOf`; for a tool ticket `mainTicket`. Board listings add
+`attention`, `snoozed`, `huddleBusy`, `huddleLine`, `costUsd`, `planUsed`, `runCap`; for a main ticket also `familyWorking`,
+`stepsRunning`, `familyCard` (with `plan`, the feature's plan %); for a sub-feature `subFeatureOf`; for a tool ticket `mainTicket`. Board listings add
 `feature: true` on open features. `links` is `{url, label, at, source}[]` newest first (`board/links.ts`): claude.ai
 artifact URLs from the ticket's session, its huddle teammates' sessions (`huddle:@<handle>`) and its `ai` comments
 (`result`; label from the Markdown link text, else `claude.ai artifact`), plus its share links (`share`).
@@ -199,6 +199,7 @@ The upgrade needs an `Origin` equal to the board's own origin (local) or the tai
 | POST | `/api/update` | body ignored; the user only (as `/api/restart/now`: the user's browser on this Mac or their phone through phone access) | 202 `UpdateInstall` with `state: "downloading"`, `alreadyRunning: false`: Update now started in the background (`rust/src/self_update.rs`, the same steps as `ckanban update`): the latest release's binary for this Mac's chip is downloaded and checked against the release's `SHA256SUMS`, its signature and that it starts and reports the release's version, then swapped in for the running binary, and a quiet restart is asked for (as `POST /api/restart`). Progress: `install` of `GET /api/version` and the `update.updated` event. 200 `UpdateInstall` with `alreadyRunning: true` when one is downloading or checking, or is installed and waits for the restart (single flight: nothing new starts) | 403 `{error}` not the user (a run, script, other program or a front desk replay); 409 `{error}` a build from source ("dev"): `This board runs from source, so it can't update itself from the board. …` |
 | GET | `/api/usage` | query `fresh=1` asks Anthropic now (still at most one call a minute) | 200 `UsageView` (usage-cache.ts), see "Plan usage" below | |
 | GET | `/api/spend` | | 200 `SpendIndex.recent()` (spend.ts): `{ day, costUsd, boards }`, see "Today's spend" below | |
+| GET | `/api/plan` | | 200 `{plans: {claude: {fiveHour, week}}, working, fetchedAt, error?, stale?}`, each window `{utilization, resetsAt, pctPerUsd}`, see "Plan %" below | |
 | GET | `/api/team-usage` | | 200 `{teammates: {name: Usage}, templates: {name: Usage}}`, `Usage {huddles, lastUsed, costUsd, recent: [{board, huddle, ticket, title, at, costUsd}]}` (newest first, at most 5), over every board's huddles, closed ones included | |
 | GET | `/api/awake` | | 200 `{held: boolean}` | |
 | GET | `/api/disk` | | 200 `{freeBytes, low, lowBelowBytes, checkedAt}`: free space on the disk holding the data folder (and the ticket copies), read with `statvfs` and kept a minute; `low` is `freeBytes < lowBelowBytes` (10 GB); `freeBytes` null (not low) when it can't be read. `CKANBAN_FAKE_FREE_GB` replaces the reading (tests) | |
@@ -238,6 +239,24 @@ a minute, `fresh=1` included; after a 429 a growing wait (1, 2, 4, 10 min, or `r
   `~/.claude/.credentials.json`), JSON `{ "claudeAiOauth": { "accessToken", "expiresAt" (epoch ms, optional) } }`.
   Unset on macOS: the keychain items `Claude Code-credentials` (the OS user's account, then any) are read too, and the
   login with the latest `expiresAt` (none counts as latest) wins.
+
+**Plan % (`rust/board/src/extras/plan.rs`).** How much of the plan's 5-hour and weekly windows something used, in
+percent of that window, keyed by plan so another can be added: `PlanUsed = {claude: {fiveHour: number|null, week:
+number|null}}` (null: unknown, e.g. no window history yet). A share is a session's cost in a window (every transcript
+under `~/.claude/projects`, priced with the board's price table) × the window's utilization ÷ this Mac's cost up to the
+last plan check, capped so the whole Mac adds up to at most 100%. A ticket counts its own sessions, its huddles' helper
+agents and its side calls. Where it is served:
+- `TicketView.planUsed` (where `costUsd` is set; every window added up, helpers included; null until the background
+  job worked it out) and `familyCard.plan` (the main ticket and every ticket below it).
+- `GET .../tickets/:id/usage` adds `plans: {claude: {fiveHour, week}}`, each `{now, total, helpers, window:
+  {utilization, resetsAt, seenAt}|null, pctPerUsd}`, `runs[].plans` (`PlanUsed`, the run's part of the ticket's own
+  share) and `family` (`PlanUsed` for a main ticket, else null). `costUsd`, `pct5h`, `totals` stay.
+- A huddle view adds `planUsed` (its helper agents), `planBudget` (`maxCostUsd` at the recent rate, null without
+  history) and `participants[].planUsed` for agents.
+- A schedule row adds `spend7dPlan` (`spend7dUsd` at the recent rate; null without history).
+- `GET /api/plan`: the windows now from the plan check, `pctPerUsd` per window (median of the last 10 closed windows
+  with enough activity; null without history: show dollars) and `working` (tickets running).
+The history is `plan-windows.json` in the data folder (see data-files.md); limits that stop work stay in dollars.
 
 **Today's spend (`GET /api/spend`).** `{ day: "YYYY-MM-DD" (local), costUsd, boards: { slug, name, costUsd }[] }`,
 one entry per board in board order, then `{ slug: "~helper", name: "Helper", costUsd }` when the helper spent
@@ -629,7 +648,7 @@ enabled, skipIfRunning, tags, quiet, model, partOf`. The view is `Schedule` plus
 
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
-| GET | `/schedules` | | 200 views plus `spend7dUsd`, `quietPerDay` (7 numbers), and for paused ones `pausedAt`, `pausedBy` (`"user"` or `{ticketId, title}`) | |
+| GET | `/schedules` | | 200 views plus `spend7dUsd`, `spend7dPlan`, `quietPerDay` (7 numbers), and for paused ones `pausedAt`, `pausedBy` (`"user"` or `{ticketId, title}`) | |
 | POST | `/schedules` | `ScheduleInput` | 201 view | `ScheduleError` |
 | PATCH | `/schedules/:sid` | partial `ScheduleInput` | 200 view | `ScheduleError` |
 | DELETE | `/schedules/:sid` | | 204 | 403 from a run, huddle agent, quick chat, the remote listener without Origin, or a program the daemon started; `ScheduleError` |
@@ -984,7 +1003,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 | POST | `/simplify` | `{uuid}` | 200 simplified reply | 403 run header, 404, `SimplifyError` |
 | GET | `/help` | | 200 `{cards, busy, recap}` | |
 | POST | `/help` | `{kind}` (one of `HELP_KINDS`) | 200 `Helper.ask()` result | 403 run header, 400 kind or nothing to explain, `HelpError` |
-| GET | `/usage` | | 200 `ticketUsage()` result (runs, windows, teammates, side spend) | |
+| GET | `/usage` | | 200 `ticketUsage()` result (runs, windows, teammates, side spend, `plans`, `family`; see "Plan %") | |
 
 Run facts the contract tests pin down (`test/contract/runs-*.test.ts`):
 - Moving a ticket to `ready`, `in_progress` or `planning` starts a run (`planning`: an interview that can't edit
@@ -1106,7 +1125,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 - The JSON content-type rule runs after the attachments routes but before everything else, so a non-JSON POST to an
   unknown path gets 415, not 404.
 - Many routes don't check the number of path segments: `/api/claude/projects/x`, `/api/claude/defaults/x`,
-  `/api/pick-folder/x`, `/api/events/x`, `/api/version/x`, `/api/usage/x`, `/api/spend/x`, `/api/team-usage/x`,
+  `/api/pick-folder/x`, `/api/events/x`, `/api/version/x`, `/api/usage/x`, `/api/spend/x`, `/api/team-usage/x`, `/api/plan/x`,
   `/api/health/x`, `/api/inbox/x`, `/api/notify/test/x`, `/api/push/<anything>/...`, `/api/debug/profile/x`, and ticket
   actions such as `.../tickets/:id/activity/x`, `/family/x`, `/seen/x`, `/chat/x`, `/move/x`, `/stop/x`, `/plan/x`,
   `/comments/x` answer as if the extra segments weren't there.

@@ -1,0 +1,983 @@
+//! Plan %: how much of the Claude plan's 5-hour and weekly windows a ticket, its huddle helpers, a huddle or a
+//! schedule used, so screens can show that in place of dollars.
+//!
+//! - `LogIndex`: the cost of every Claude Code message on this Mac (every transcript under `~/.claude/projects`,
+//!   priced with the board's price table), per minute and per session, for the last 8 days. Read incrementally: each
+//!   file from where the last read stopped (by size), files untouched since the horizon are never opened.
+//! - `History` (`plan-windows.json`): every 5-hour and weekly window the plan check saw (start, end, utilization,
+//!   when seen) with this Mac's cost in it (`machineUsd`, `seenMachineUsd` up to the check) and per session
+//!   (`sessions`), so a window keeps its numbers after the transcripts are gone from the index. Pruned to 21 days of
+//!   5-hour windows and 10 weeks of weekly ones; sessions under a tenth of a cent are left out.
+//! - A share: a session's cost in a window × the window's % per dollar (`utilization ÷ seenMachineUsd`, so what ran
+//!   after the last check counts at the same rate), capped so the whole Mac never adds up to more than 100%.
+//!   Both sides of the fraction come from the same transcripts at the same prices.
+//! - The background job (`Extras::start_plan`) asks for plan usage every 10 minutes while runs work (30 when idle,
+//!   through the usage cache and its 4-minute reuse), reads new transcript lines every minute (5 when idle), writes
+//!   the history when it changed and works out the cards' numbers; request paths only read memory.
+//!
+//! Every number is keyed by plan (`{ "claude": {...} }`) so another plan can be added next to it later.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, SystemTime};
+
+use ckanban_core::jsnum::num;
+use parking_lot::{Mutex, RwLock};
+use serde_json::{Map, Value, json};
+
+use super::Extras;
+use super::learn::{ms, s};
+use super::usage::{FileAt, TicketRun, read_lines, ticket_runs};
+use crate::sessions::workflows::message_cost;
+
+/// The plan the numbers are for (the key in every `plans` object).
+pub const PROVIDER: &str = "claude";
+const MINUTE: f64 = 60_000.0;
+const HOUR: f64 = 3_600_000.0;
+const DAY: f64 = 86_400_000.0;
+/// Two answers whose reset times are this close are the same window (resets_at wobbles by seconds).
+const SAME_WINDOW_MS: f64 = 15.0 * MINUTE;
+/// How far back the transcript index reads: a weekly window and a day.
+const INDEX_SPAN: f64 = 8.0 * DAY;
+const KEEP_FIVE: f64 = 21.0 * DAY;
+const KEEP_WEEK: f64 = 70.0 * DAY;
+const MIN_SESSION_USD: f64 = 0.001;
+/// Windows looked at for the dollar → % rate.
+const RATE_WINDOWS: usize = 10;
+
+pub const PLAN_FILE: &str = "plan-windows.json";
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Kind {
+    FiveHour,
+    Week,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 2] = [Kind::FiveHour, Kind::Week];
+    fn span(self) -> f64 {
+        match self {
+            Kind::FiveHour => 5.0 * HOUR,
+            Kind::Week => 7.0 * DAY,
+        }
+    }
+    /// The key in the API and the file.
+    pub fn key(self) -> &'static str {
+        match self {
+            Kind::FiveHour => "fiveHour",
+            Kind::Week => "week",
+        }
+    }
+    /// The window's key in Anthropic's usage answer.
+    fn usage_key(self) -> &'static str {
+        match self {
+            Kind::FiveHour => "five_hour",
+            Kind::Week => "seven_day",
+        }
+    }
+    fn keep(self) -> f64 {
+        match self {
+            Kind::FiveHour => KEEP_FIVE,
+            Kind::Week => KEEP_WEEK,
+        }
+    }
+    /// Below this Mac cost a window says too little about the rate.
+    fn rate_floor_usd(self) -> f64 {
+        match self {
+            Kind::FiveHour => 1.0,
+            Kind::Week => 5.0,
+        }
+    }
+}
+
+fn round6(x: f64) -> f64 {
+    (x * 1e6).round() / 1e6
+}
+
+// ---------- the transcript index ----------
+
+#[derive(Default)]
+pub struct LogIndex {
+    files: HashMap<PathBuf, u64>,
+    total: BTreeMap<i64, f64>,
+    sessions: HashMap<Arc<str>, BTreeMap<i64, f64>>,
+    /// Each message once (Claude Code writes a line per content block, each with the usage): its minute, session, cost.
+    msgs: HashMap<u64, (i64, Arc<str>, f64)>,
+    /// The index holds every message from here on (ms); infinite before the first scan.
+    pub horizon: f64,
+    pub scanned: bool,
+}
+
+impl LogIndex {
+    pub fn new() -> LogIndex {
+        LogIndex { horizon: f64::INFINITY, ..Default::default() }
+    }
+
+    /// Catches up with the transcripts under `root` (blocking). Drops what is older than 8 days.
+    pub fn scan(&mut self, root: &Path, now: f64) {
+        let horizon = ((now - INDEX_SPAN) / MINUTE).floor() * MINUTE;
+        self.trim(horizon);
+        let mut names = Vec::new();
+        let listed = jsonl_files(root, &mut names);
+        for f in &names {
+            let Ok(m) = std::fs::metadata(f) else { continue };
+            let size = m.len();
+            let offset = match self.files.get(f) {
+                Some(o) => *o,
+                None => {
+                    let mtime = m.modified().map(ckanban_core::time::system_ms).unwrap_or(0.0);
+                    if mtime < horizon {
+                        continue;
+                    }
+                    0
+                }
+            };
+            let offset = if size < offset { 0 } else { offset };
+            if size == offset {
+                self.files.insert(f.clone(), offset);
+                continue;
+            }
+            let Ok(file) = std::fs::File::open(f) else { continue };
+            let mut lines = Vec::new();
+            let next = read_lines(&FileAt(file), offset, size, &mut |l| {
+                if l.contains("\"usage\"") && l.contains("\"assistant\"") {
+                    lines.push(l.to_string());
+                }
+            })
+            .unwrap_or(offset);
+            for l in &lines {
+                self.add_line(l, horizon);
+            }
+            self.files.insert(f.clone(), next);
+        }
+        if listed {
+            let live: HashSet<&PathBuf> = names.iter().collect();
+            self.files.retain(|f, _| live.contains(f));
+        }
+        self.horizon = horizon;
+        self.scanned = true;
+    }
+
+    fn trim(&mut self, horizon: f64) {
+        if !self.scanned || horizon <= self.horizon {
+            return;
+        }
+        let cut = (horizon / MINUTE).floor() as i64;
+        self.total = self.total.split_off(&cut);
+        for b in self.sessions.values_mut() {
+            *b = b.split_off(&cut);
+        }
+        self.sessions.retain(|_, b| !b.is_empty());
+        self.msgs.retain(|_, (m, _, _)| *m >= cut);
+        self.horizon = horizon;
+    }
+
+    pub fn add_line(&mut self, line: &str, horizon: f64) {
+        let Ok(j) = serde_json::from_str::<Value>(line) else { return };
+        let Some(m) = j.get("message") else { return };
+        if s(&j, "type") != "assistant" || !ckanban_core::jsnum::truthy(m.get("usage")) {
+            return;
+        }
+        let Some(model) = m.get("model").and_then(Value::as_str).filter(|m| *m != "<synthetic>") else { return };
+        let t = ms(s(&j, "timestamp"));
+        if t.is_nan() || t < horizon {
+            return;
+        }
+        let cost = message_cost(model, &m["usage"]);
+        let id = m.get("id").and_then(Value::as_str).or_else(|| j.get("uuid").and_then(Value::as_str)).unwrap_or("");
+        let req = j.get("requestId").and_then(Value::as_str).unwrap_or("");
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        format!("{id}:{req}").hash(&mut h);
+        let key = h.finish();
+        let session: Arc<str> = match self.sessions.get_key_value(s(&j, "sessionId")) {
+            Some((k, _)) => k.clone(),
+            None => Arc::from(s(&j, "sessionId")),
+        };
+        let (minute, sess, delta) = match self.msgs.get_mut(&key) {
+            Some(e) => {
+                let d = cost - e.2;
+                e.2 = cost;
+                (e.0, e.1.clone(), d)
+            }
+            None => {
+                let minute = (t / MINUTE).floor() as i64;
+                self.msgs.insert(key, (minute, session.clone(), cost));
+                (minute, session, cost)
+            }
+        };
+        *self.total.entry(minute).or_insert(0.0) += delta;
+        *self.sessions.entry(sess).or_default().entry(minute).or_insert(0.0) += delta;
+    }
+
+    /// This Mac's cost between `start` and `end` (ms), in all and per session.
+    pub fn between(&self, start: f64, end: f64) -> (f64, HashMap<String, f64>) {
+        let from = (start / MINUTE).ceil() as i64;
+        let to = (end / MINUTE).ceil() as i64;
+        if to <= from {
+            return (0.0, HashMap::new());
+        }
+        let total = self.total.range(from..to).map(|(_, c)| c).sum();
+        let mut by = HashMap::new();
+        for (sid, b) in &self.sessions {
+            let c: f64 = b.range(from..to).map(|(_, c)| c).sum();
+            if c >= MIN_SESSION_USD {
+                by.insert(sid.to_string(), round6(c));
+            }
+        }
+        (round6(total), by)
+    }
+}
+
+fn jsonl_files(dir: &Path, out: &mut Vec<PathBuf>) -> bool {
+    let Ok(rd) = std::fs::read_dir(dir) else { return false };
+    for e in rd.flatten() {
+        let Ok(ft) = e.file_type() else { continue };
+        let p = e.path();
+        if ft.is_dir() {
+            jsonl_files(&p, out);
+        } else if p.extension().is_some_and(|x| x == "jsonl") {
+            out.push(p);
+        }
+    }
+    true
+}
+
+// ---------- the window history ----------
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Win {
+    pub start: f64,
+    pub end: f64,
+    /// The plan's % used in this window when last seen.
+    pub util: f64,
+    pub seen_at: String,
+    /// This Mac's Claude Code cost in the window (None until the index covered all of it).
+    pub machine: Option<f64>,
+    /// The same, up to the last check (`seen_at`).
+    pub seen_machine: Option<f64>,
+    pub sessions: HashMap<String, f64>,
+}
+
+impl Win {
+    /// % of the plan per dollar of this Mac's cost in the window; 0 when nothing ran here.
+    pub fn rate(&self) -> f64 {
+        let Some(machine) = self.machine.filter(|m| *m > 0.0) else { return 0.0 };
+        let seen = self.seen_machine.unwrap_or(0.0);
+        let r = if seen > 0.0 { self.util / seen } else { self.util / machine };
+        r.min(100.0 / machine)
+    }
+
+    fn to_json(&self) -> Value {
+        let mut ids: Vec<&String> = self.sessions.keys().collect();
+        ids.sort();
+        let sessions: Map<String, Value> = ids.into_iter().map(|k| (k.clone(), num(self.sessions[k]))).collect();
+        json!({
+            "start": ckanban_core::time::iso(self.start), "end": ckanban_core::time::iso(self.end), "utilization": num(self.util),
+            "seenAt": self.seen_at, "machineUsd": self.machine.map(num), "seenMachineUsd": self.seen_machine.map(num), "sessions": sessions,
+        })
+    }
+
+    fn of(v: &Value) -> Option<Win> {
+        let start = ms(s(v, "start"));
+        let end = ms(s(v, "end"));
+        if start.is_nan() || end.is_nan() {
+            return None;
+        }
+        let sessions = v
+            .get("sessions")
+            .and_then(Value::as_object)
+            .map(|o| o.iter().filter_map(|(k, c)| c.as_f64().map(|c| (k.clone(), c))).collect())
+            .unwrap_or_default();
+        Some(Win {
+            start,
+            end,
+            util: v.get("utilization").and_then(Value::as_f64).unwrap_or(0.0),
+            seen_at: s(v, "seenAt").to_string(),
+            machine: v.get("machineUsd").and_then(Value::as_f64),
+            seen_machine: v.get("seenMachineUsd").and_then(Value::as_f64),
+            sessions,
+        })
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct History {
+    pub five: Vec<Win>,
+    pub week: Vec<Win>,
+}
+
+impl History {
+    pub fn list(&self, k: Kind) -> &Vec<Win> {
+        match k {
+            Kind::FiveHour => &self.five,
+            Kind::Week => &self.week,
+        }
+    }
+    fn list_mut(&mut self, k: Kind) -> &mut Vec<Win> {
+        match k {
+            Kind::FiveHour => &mut self.five,
+            Kind::Week => &mut self.week,
+        }
+    }
+
+    /// `plan-windows.json`, or when it doesn't exist yet the 5-hour windows of `usage-windows.json` (read only).
+    pub fn load(file: &Path, legacy: &Path) -> History {
+        if let Some(v) = std::fs::read_to_string(file).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
+            let read = |k: Kind| v.pointer(&format!("/plans/{PROVIDER}/{}", k.key())).and_then(Value::as_array).map(|a| a.iter().filter_map(Win::of).collect()).unwrap_or_default();
+            return History { five: read(Kind::FiveHour), week: read(Kind::Week) };
+        }
+        let five = ckanban_core::usage_windows::read_windows(legacy)
+            .iter()
+            .filter_map(Win::of)
+            .map(|w| Win { machine: None, seen_machine: None, sessions: HashMap::new(), ..w })
+            .collect();
+        History { five, week: Vec::new() }
+    }
+
+    pub fn to_json(&self) -> Value {
+        let list = |k: Kind| Value::Array(self.list(k).iter().map(Win::to_json).collect());
+        json!({ "version": 1, "plans": { PROVIDER: { "fiveHour": list(Kind::FiveHour), "week": list(Kind::Week) } } })
+    }
+
+    /// Takes the 5-hour and weekly windows from a plan usage answer (`GET /api/usage`'s body). True when it changed.
+    pub fn record(&mut self, answer: &Value) -> bool {
+        let Some(windows) = answer.get("windows").and_then(Value::as_array) else { return false };
+        let seen_at = s(answer, "fetchedAt").to_string();
+        if ms(&seen_at).is_nan() {
+            return false;
+        }
+        let mut changed = false;
+        for k in Kind::ALL {
+            let Some(w) = windows.iter().find(|w| s(w, "key") == k.usage_key()) else { continue };
+            let end = ms(s(w, "resetsAt"));
+            let Some(util) = w.get("percent").and_then(Value::as_f64).filter(|_| !end.is_nan()) else { continue };
+            let list = self.list_mut(k);
+            match list.iter_mut().find(|x| (x.end - end).abs() < SAME_WINDOW_MS) {
+                Some(x) => {
+                    if seen_at.as_str() > x.seen_at.as_str() {
+                        x.start = end - k.span();
+                        x.end = end;
+                        x.util = util;
+                        x.seen_at = seen_at.clone();
+                        changed = true;
+                    }
+                }
+                None => {
+                    list.push(Win { start: end - k.span(), end, util, seen_at: seen_at.clone(), ..Default::default() });
+                    list.sort_by(|a, b| a.end.total_cmp(&b.end));
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
+    /// This Mac's cost in every window the index covers whole. True when a number changed.
+    pub fn summarize(&mut self, idx: &LogIndex, now: f64) -> bool {
+        if !idx.scanned {
+            return false;
+        }
+        let mut changed = false;
+        for k in Kind::ALL {
+            for w in self.list_mut(k).iter_mut() {
+                if w.start < idx.horizon || w.start > now {
+                    continue;
+                }
+                let (machine, sessions) = idx.between(w.start, w.end.min(now + MINUTE));
+                let seen = ms(&w.seen_at);
+                let seen_machine = if seen.is_nan() { machine } else { idx.between(w.start, w.end.min(seen)).0 };
+                if w.machine != Some(machine) || w.seen_machine != Some(seen_machine) || w.sessions != sessions {
+                    w.machine = Some(machine);
+                    w.seen_machine = Some(seen_machine);
+                    w.sessions = sessions;
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
+    pub fn prune(&mut self, now: f64) -> bool {
+        let mut changed = false;
+        for k in Kind::ALL {
+            let l = self.list_mut(k);
+            let n = l.len();
+            l.retain(|w| w.end > now - k.keep());
+            changed |= l.len() != n;
+        }
+        changed
+    }
+
+    pub fn current(&self, k: Kind, now: f64) -> Option<&Win> {
+        self.list(k).iter().find(|w| w.start <= now && now < w.end)
+    }
+
+    /// % of the window per dollar from recent windows (median of the last 10 closed ones with enough activity, else
+    /// the current one); None without history.
+    pub fn rate(&self, k: Kind, now: f64) -> Option<f64> {
+        let ok = |w: &&Win| w.machine.is_some_and(|m| m >= k.rate_floor_usd()) && w.util >= 1.0;
+        let mut rates: Vec<f64> = self.list(k).iter().filter(|w| w.end <= now).filter(ok).map(Win::rate).collect();
+        if rates.is_empty() {
+            rates = self.current(k, now).filter(ok).map(Win::rate).into_iter().collect();
+        }
+        let from = rates.len().saturating_sub(RATE_WINDOWS);
+        let mut last = rates[from..].to_vec();
+        if last.is_empty() {
+            return None;
+        }
+        last.sort_by(f64::total_cmp);
+        let mid = last.len() / 2;
+        Some(if last.len() % 2 == 1 { last[mid] } else { (last[mid - 1] + last[mid]) / 2.0 })
+    }
+}
+
+// ---------- shares ----------
+
+/// What a ticket's share is worked out from.
+#[derive(Default, Debug, Clone)]
+pub struct Sources {
+    /// The ticket's own Claude sessions (every run's, and the one it has now).
+    pub own: HashSet<String>,
+    /// Its huddles' helper agents' sessions.
+    pub helpers: HashSet<String>,
+    /// Side calls (no transcript): (at ms, dollars).
+    pub side: Vec<(f64, f64)>,
+    pub runs: Vec<TicketRun>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Share {
+    /// In the window going on now (None without one, or before its numbers are in).
+    pub now: Option<f64>,
+    /// All windows added up (None when the ticket ran only in windows with no numbers).
+    pub total: Option<f64>,
+    /// The huddle helpers' part of `total`.
+    pub helpers: f64,
+    /// Per run (as `runs`), its part of the ticket's own share.
+    pub runs: Vec<Option<f64>>,
+}
+
+pub fn share(h: &History, k: Kind, src: &Sources, now: f64) -> Share {
+    let mut out = Share { runs: vec![None; src.runs.len()], ..Default::default() };
+    let mut known = false;
+    let mut total = 0.0;
+    for w in h.list(k) {
+        let Some(_) = w.machine else { continue };
+        let inside = |t: f64| w.start <= t && t < w.end;
+        let sum = |ids: &HashSet<String>| ids.iter().filter_map(|i| w.sessions.get(i)).sum::<f64>();
+        let cli: Vec<f64> = src.runs.iter().map(|r| r.parts.iter().filter(|(at, _)| inside(ms(at))).map(|(_, c)| c).sum()).collect();
+        let cli_sum: f64 = cli.iter().sum();
+        let mut own = sum(&src.own);
+        // A run whose transcript is gone (or was never written) still counts, at its own reported price.
+        if own == 0.0 {
+            own = cli_sum;
+        }
+        let helpers = sum(&src.helpers);
+        let side: f64 = src.side.iter().filter(|(t, _)| inside(*t)).map(|(_, c)| c).sum();
+        let rate = w.rate();
+        let mine = (own + side + helpers) * rate;
+        if inside(now) {
+            out.now = Some(mine);
+        }
+        if own + side + helpers + cli_sum == 0.0 {
+            continue;
+        }
+        known = true;
+        total += mine;
+        out.helpers += helpers * rate;
+        if cli_sum > 0.0 {
+            for (i, c) in cli.iter().enumerate() {
+                if *c > 0.0 {
+                    *out.runs[i].get_or_insert(0.0) += c / cli_sum * own * rate;
+                }
+            }
+        }
+    }
+    let ran = !src.runs.is_empty() || !src.side.is_empty() || !src.helpers.is_empty();
+    let any = h.list(k).iter().any(|w| w.machine.is_some());
+    out.total = if known || (any && !ran) { Some(total) } else { None };
+    out
+}
+
+/// `{ "claude": { "fiveHour": x, "week": y } }` from a share per kind (null for unknown).
+pub fn plans_of(f: impl Fn(Kind) -> Option<f64>) -> Value {
+    let mut m = Map::new();
+    for k in Kind::ALL {
+        m.insert(k.key().into(), f(k).map(num).unwrap_or(Value::Null));
+    }
+    json!({ PROVIDER: m })
+}
+
+/// Side calls with their times (`side-spend.jsonl`, a small file).
+fn side_entries(file: &Path) -> Vec<(f64, f64)> {
+    let Ok(text) = std::fs::read_to_string(file) else { return Vec::new() };
+    text.lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter_map(|e| {
+            let c = e.get("costUsd").and_then(Value::as_f64).filter(|c| *c > 0.0)?;
+            let t = ms(s(&e, "at"));
+            (!t.is_nan()).then_some((t, c))
+        })
+        .collect()
+}
+
+// ---------- the meter ----------
+
+type Stamp = (u64, Option<SystemTime>);
+
+fn stamp(p: &Path) -> Stamp {
+    std::fs::metadata(p).map(|m| (m.len(), m.modified().ok())).unwrap_or((0, None))
+}
+
+/// A card's numbers, kept until its sources change.
+struct Card {
+    key: (Stamp, Stamp, u64, u64),
+    plan: [Option<f64>; 2],
+}
+
+pub struct PlanMeter {
+    file: PathBuf,
+    projects: PathBuf,
+    index: Mutex<LogIndex>,
+    hist: RwLock<Arc<History>>,
+    /// Bumped whenever the history changes.
+    generation: AtomicU64,
+    cards: RwLock<HashMap<(String, String), Card>>,
+    families: RwLock<HashMap<(String, String), Value>>,
+    side: Mutex<HashMap<PathBuf, (Stamp, Arc<Vec<(f64, f64)>>)>>,
+}
+
+static METER: OnceLock<Arc<PlanMeter>> = OnceLock::new();
+
+/// The board's meter, once the board started it (views, huddles and schedules read it).
+pub fn meter() -> Option<&'static Arc<PlanMeter>> {
+    METER.get()
+}
+
+impl PlanMeter {
+    pub fn new(root: &Path, projects: PathBuf) -> PlanMeter {
+        let file = root.join(PLAN_FILE);
+        let hist = History::load(&file, &ckanban_core::DataDir::new(root).usage_windows());
+        PlanMeter {
+            file,
+            projects,
+            index: Mutex::new(LogIndex::new()),
+            hist: RwLock::new(Arc::new(hist)),
+            generation: AtomicU64::new(0),
+            cards: RwLock::new(HashMap::new()),
+            families: RwLock::new(HashMap::new()),
+            side: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub fn history(&self) -> Arc<History> {
+        self.hist.read().clone()
+    }
+
+    /// One pass of the background job (blocking): the plan answer (if one was asked for), new transcript lines, the
+    /// windows' numbers; the file is written only when something changed.
+    pub fn tick(&self, answer: Option<&Value>, now: f64) {
+        let mut h = (*self.history()).clone();
+        let mut changed = answer.is_some_and(|a| h.record(a));
+        {
+            let mut idx = self.index.lock();
+            idx.scan(&self.projects, now);
+            changed |= h.summarize(&idx, now);
+        }
+        changed |= h.prune(now);
+        if changed {
+            let text = serde_json::to_string(&h.to_json()).unwrap_or_default();
+            if let Err(e) = ckanban_core::atomic::atomic_write(&self.file, text) {
+                eprintln!("[plan] couldn't save {}: {e}", self.file.display());
+            }
+            *self.hist.write() = Arc::new(h);
+            self.generation.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// `{ claude: { fiveHour, week } }`: dollars as plan % at the recent rate; null when there is no history.
+    pub fn usd_to_plan(&self, usd: f64, now: f64) -> Value {
+        let h = self.history();
+        let rates: Vec<Option<f64>> = Kind::ALL.iter().map(|k| h.rate(*k, now)).collect();
+        if rates.iter().all(Option::is_none) {
+            return Value::Null;
+        }
+        plans_of(|k| rates[k as usize].map(|r| usd * r))
+    }
+
+    /// What these sessions used (all windows added up), e.g. a huddle's helpers.
+    pub fn sessions_plan(&self, sessions: HashSet<String>, now: f64) -> Value {
+        let h = self.history();
+        let src = Sources { helpers: sessions, ..Default::default() };
+        plans_of(|k| share(&h, k, &src, now).total)
+    }
+
+    /// The card's `{ claude: { fiveHour, week } }` (all windows added up), null until worked out.
+    pub fn card(&self, slug: &str, id: &str) -> Value {
+        match self.cards.read().get(&(slug.to_string(), id.to_string())) {
+            Some(c) => plans_of(|k| c.plan[k as usize]),
+            None => Value::Null,
+        }
+    }
+
+    /// A main ticket's feature total (itself and every ticket below it).
+    pub fn family(&self, slug: &str, id: &str) -> Value {
+        self.families.read().get(&(slug.to_string(), id.to_string())).cloned().unwrap_or(Value::Null)
+    }
+
+    fn side_of(&self, file: &Path) -> Arc<Vec<(f64, f64)>> {
+        let st = stamp(file);
+        if let Some((s, v)) = self.side.lock().get(file)
+            && *s == st
+        {
+            return v.clone();
+        }
+        let v = Arc::new(side_entries(file));
+        self.side.lock().insert(file.to_path_buf(), (st, v.clone()));
+        v
+    }
+}
+
+impl Extras {
+    /// What a ticket's plan share is worked out from (blocking: reads its run log from where it stopped).
+    pub fn plan_sources(&self, slug: &str, id: &str, huddles: &[Arc<Value>]) -> Sources {
+        let dir = ckanban_core::DataDir::new(self.root());
+        let activity = self.run_logs.entries(&dir.activity_path(slug, id));
+        let mut own: HashSet<String> = activity.iter().filter_map(|e| e.pointer("/event/session_id").and_then(Value::as_str)).filter(|x| !x.is_empty()).map(str::to_string).collect();
+        if let Some(t) = self.core.index.ticket(slug, id)
+            && let Some(sid) = t.s("sessionId").filter(|x| !x.is_empty())
+        {
+            own.insert(sid.to_string());
+        }
+        Sources { own, helpers: helper_sessions(huddles, id), side: self.plan.side_of(&dir.side_spend_path(slug, id)).to_vec(), runs: ticket_runs(&activity) }
+    }
+
+    /// A feature's total: the main ticket and every ticket below it (blocking).
+    pub fn family_plan(&self, slug: &str, id: &str, now: f64) -> Value {
+        let list = self.core.index.list(slug);
+        let huddles = self.huddles.list(slug);
+        let h = self.plan.history();
+        let mut ids: Vec<String> = crate::index::family::family_below(&list, id).into_iter().map(|i| list.at(i).id.clone()).collect();
+        if !ids.iter().any(|x| x == id) {
+            ids.push(id.to_string());
+        }
+        let mut sum = [None::<f64>; 2];
+        for t in &ids {
+            let src = self.plan_sources(slug, t, &huddles);
+            for k in Kind::ALL {
+                if let Some(v) = share(&h, k, &src, now).total {
+                    *sum[k as usize].get_or_insert(0.0) += v;
+                }
+            }
+        }
+        plans_of(|k| sum[k as usize])
+    }
+
+    /// The cards' numbers: every ticket that shows a cost (working, In progress, Review) and the families of open
+    /// main tickets. A card is worked out again only when its run log, side calls, helpers or the history changed.
+    fn refresh_cards(&self, now: f64) {
+        let dir = ckanban_core::DataDir::new(self.root());
+        let generation = self.plan.generation.load(Ordering::Relaxed);
+        let h = self.plan.history();
+        let old = std::mem::take(&mut *self.plan.cards.write());
+        let mut cards: HashMap<(String, String), Card> = HashMap::new();
+        let mut families: HashMap<(String, String), Value> = HashMap::new();
+        let runs = &self.core.services.runs;
+        for p in dir.list_profiles().unwrap_or_default() {
+            let Some(slug) = p.slug().map(str::to_string) else { continue };
+            let list = self.core.index.list(&slug);
+            let mut wanted: Vec<usize> = Vec::new();
+            let mut mains: Vec<usize> = Vec::new();
+            for (i, t) in list.tickets.iter().enumerate() {
+                let shows = t.status == "in_progress" || t.status == "review" || runs.is_running(&slug, &t.id);
+                if shows {
+                    wanted.push(i);
+                }
+                if t.main && t.status != "done" {
+                    mains.push(i);
+                    wanted.push(i);
+                    wanted.extend(crate::index::family::family_below(&list, &t.id));
+                }
+            }
+            if wanted.is_empty() {
+                continue;
+            }
+            wanted.sort_unstable();
+            wanted.dedup();
+            let huddles = self.huddles.list(&slug);
+            for i in wanted {
+                let id = list.at(i).id.clone();
+                let helpers = helper_sessions(&huddles, &id);
+                let mut hh = std::collections::hash_map::DefaultHasher::new();
+                let mut hs: Vec<&String> = helpers.iter().collect();
+                hs.sort();
+                hs.hash(&mut hh);
+                let key = (stamp(&dir.activity_path(&slug, &id)), stamp(&dir.side_spend_path(&slug, &id)), hh.finish(), generation);
+                let k2 = (slug.clone(), id.clone());
+                let plan = match old.get(&k2) {
+                    Some(c) if c.key == key => c.plan,
+                    _ => {
+                        let src = self.plan_sources(&slug, &id, &huddles);
+                        [share(&h, Kind::FiveHour, &src, now).total, share(&h, Kind::Week, &src, now).total]
+                    }
+                };
+                cards.insert(k2, Card { key, plan });
+            }
+            for m in mains {
+                let id = list.at(m).id.clone();
+                let mut sum = [None::<f64>; 2];
+                let mut members: Vec<usize> = crate::index::family::family_below(&list, &id);
+                members.push(m);
+                members.sort_unstable();
+                members.dedup();
+                for i in members {
+                    if let Some(c) = cards.get(&(slug.clone(), list.at(i).id.clone())) {
+                        for k in 0..2 {
+                            if let Some(v) = c.plan[k] {
+                                *sum[k].get_or_insert(0.0) += v;
+                            }
+                        }
+                    }
+                }
+                families.insert((slug.clone(), id), plans_of(|k| sum[k as usize]));
+            }
+        }
+        *self.plan.cards.write() = cards;
+        *self.plan.families.write() = families;
+    }
+
+    /// `GET /api/plan`: the plan's windows now (from the usage answer), the dollar → % rates, and how many tickets work.
+    pub fn plan_totals(&self, answer: &Value, now: f64) -> Value {
+        let h = self.plan.history();
+        let windows = answer.get("windows").and_then(Value::as_array).cloned().unwrap_or_default();
+        let mut m = Map::new();
+        for k in Kind::ALL {
+            let w = windows.iter().find(|w| s(w, "key") == k.usage_key());
+            m.insert(
+                k.key().into(),
+                json!({
+                    "utilization": w.and_then(|w| w.get("percent")).cloned().unwrap_or(Value::Null),
+                    "resetsAt": w.and_then(|w| w.get("resetsAt")).cloned().unwrap_or(Value::Null),
+                    "pctPerUsd": h.rate(k, now).map(num),
+                }),
+            );
+        }
+        let working = self.core.services.runs.running_tickets().len();
+        let mut out = json!({ "plans": { PROVIDER: m }, "working": working, "fetchedAt": answer.get("fetchedAt").cloned().unwrap_or(Value::Null) });
+        if let Some(e) = answer.get("error") {
+            out["error"] = e.clone();
+        }
+        if answer.get("stale").is_some() {
+            out["stale"] = true.into();
+        }
+        out
+    }
+
+    /// Starts the background job (see the module's notes); `plan` is the plan usage answer (the usage cache).
+    pub fn start_plan(self: &Arc<Self>, plan: Arc<dyn Fn() -> futures_util::future::BoxFuture<'static, Value> + Send + Sync>) {
+        let _ = METER.set(self.plan.clone());
+        let x = self.clone();
+        let task = tokio::spawn(async move {
+            // Let the board finish starting first; the first plan check waits longer so a short-lived daemon (tests,
+            // the speed check) never asks Anthropic on its own.
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            let started = ckanban_core::time::now_ms();
+            let (mut last_plan, mut last_scan) = (started - 7.0 * MINUTE, f64::NEG_INFINITY);
+            loop {
+                let now = ckanban_core::time::now_ms();
+                let active = !x.core.services.runs.running_tickets().is_empty();
+                let (plan_every, scan_every) = if active { (10.0 * MINUTE, MINUTE) } else { (30.0 * MINUTE, 5.0 * MINUTE) };
+                let answer = if now - last_plan >= plan_every {
+                    last_plan = now;
+                    Some(plan().await)
+                } else {
+                    None
+                };
+                if answer.is_some() || now - last_scan >= scan_every {
+                    last_scan = now;
+                    let x2 = x.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let now = ckanban_core::time::now_ms();
+                        x2.plan.tick(answer.as_ref(), now);
+                        x2.refresh_cards(now);
+                    })
+                    .await;
+                }
+                tokio::time::sleep(Duration::from_secs(30)).await;
+            }
+        });
+        self.core.on_stop("plan meter", move || task.abort());
+    }
+}
+
+/// The helper agents' sessions of the huddles a ticket hosts.
+pub fn helper_sessions(huddles: &[Arc<Value>], ticket_id: &str) -> HashSet<String> {
+    huddles
+        .iter()
+        .filter(|h| s(h, "hostTicket") == ticket_id)
+        .flat_map(|h| h.get("participants").and_then(Value::as_array).cloned().unwrap_or_default())
+        .filter(|p| s(p, "kind") == "agent")
+        .filter_map(|p| p.get("sessionId").and_then(Value::as_str).filter(|x| !x.is_empty()).map(str::to_string))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const T0: &str = "2026-12-01T10:00:00.000Z";
+
+    fn line(sid: &str, id: &str, at: &str, out_tokens: u64) -> String {
+        json!({ "type": "assistant", "sessionId": sid, "timestamp": at, "requestId": format!("r{id}"),
+            "message": { "id": id, "model": "claude-opus-5-5", "usage": { "output_tokens": out_tokens } } })
+        .to_string()
+    }
+
+    #[test]
+    fn index_reads_new_lines_only_and_prices_per_session() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("proj");
+        std::fs::create_dir_all(dir.join("s1/subagents")).unwrap();
+        // 50,000 output tokens of Opus 5.5 = $1.
+        std::fs::write(dir.join("s1.jsonl"), format!("{}\n{}\n", line("s1", "m1", T0, 50_000), line("s1", "m1", T0, 50_000))).unwrap();
+        std::fs::write(dir.join("s1/subagents/agent-a.jsonl"), format!("{}\n", line("s1", "m2", "2026-12-01T10:01:00.000Z", 25_000))).unwrap();
+        std::fs::write(dir.join("s2.jsonl"), format!("{}\n", line("s2", "m3", "2026-12-01T11:00:00.000Z", 100_000))).unwrap();
+        let now = ms("2026-12-01T12:00:00.000Z");
+        let mut idx = LogIndex::new();
+        idx.scan(d.path(), now);
+        let (all, by) = idx.between(ms("2026-12-01T09:00:00.000Z"), now);
+        assert_eq!(all, 3.5);
+        assert_eq!(by["s1"], 1.5);
+        assert_eq!(by["s2"], 2.0);
+        // An appended line is read from where the last scan stopped; the rest isn't read again.
+        let mut f = std::fs::OpenOptions::new().append(true).open(dir.join("s2.jsonl")).unwrap();
+        std::io::Write::write_all(&mut f, format!("{}\n", line("s2", "m4", "2026-12-01T11:30:00.000Z", 50_000)).as_bytes()).unwrap();
+        idx.scan(d.path(), now);
+        assert_eq!(idx.between(ms("2026-12-01T09:00:00.000Z"), now).0, 4.5);
+        assert_eq!(idx.between(ms("2026-12-01T10:30:00.000Z"), now).0, 3.0);
+    }
+
+    fn answer(five: f64, five_end: &str, week: f64, week_end: &str, at: &str) -> Value {
+        json!({ "windows": [
+            { "key": "five_hour", "label": "x", "percent": five, "resetsAt": five_end },
+            { "key": "seven_day", "label": "y", "percent": week, "resetsAt": week_end },
+        ], "fetchedAt": at })
+    }
+
+    #[test]
+    fn history_records_both_windows_and_works_out_shares() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("proj");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("t1.jsonl"), format!("{}\n", line("t1", "a", "2026-12-01T10:10:00.000Z", 50_000))).unwrap();
+        std::fs::write(dir.join("h1.jsonl"), format!("{}\n", line("h1", "b", "2026-12-01T10:20:00.000Z", 50_000))).unwrap();
+        std::fs::write(dir.join("me.jsonl"), format!("{}\n", line("me", "c", "2026-12-01T10:30:00.000Z", 100_000))).unwrap();
+        let mut h = History::default();
+        assert!(h.record(&answer(20.0, "2026-12-01T15:00:00.000Z", 4.0, "2026-12-05T00:00:00.000Z", "2026-12-01T11:00:00.000Z")));
+        // The same window seen again (reset time a few seconds off) is updated, not added.
+        assert!(h.record(&answer(40.0, "2026-12-01T15:00:04.000Z", 8.0, "2026-12-05T00:00:00.000Z", "2026-12-01T12:00:00.000Z")));
+        assert!(!h.record(&answer(10.0, "2026-12-01T15:00:00.000Z", 1.0, "2026-12-05T00:00:00.000Z", "2026-12-01T11:30:00.000Z")));
+        assert_eq!((h.five.len(), h.week.len()), (1, 1));
+        let now = ms("2026-12-01T12:30:00.000Z");
+        let mut idx = LogIndex::new();
+        idx.scan(d.path(), now);
+        assert!(h.summarize(&idx, now));
+        assert!(!h.summarize(&idx, now));
+        assert_eq!(h.five[0].machine, Some(4.0));
+        let src = Sources { own: ["t1".to_string()].into(), helpers: ["h1".to_string()].into(), ..Default::default() };
+        let five = share(&h, Kind::FiveHour, &src, now);
+        // $2 of the Mac's $4 while the plan says 40%: 20%, half of it from the helper.
+        assert_eq!(five.total, Some(20.0));
+        assert_eq!(five.now, Some(20.0));
+        assert_eq!(five.helpers, 10.0);
+        assert_eq!(share(&h, Kind::Week, &src, now).total, Some(4.0));
+        // Every session on the Mac adds up to the plan's own number.
+        let all = Sources { own: ["t1", "h1", "me"].iter().map(|x| x.to_string()).collect(), ..Default::default() };
+        assert_eq!(share(&h, Kind::FiveHour, &all, now).total, Some(40.0));
+        // The file round-trips.
+        let file = d.path().join(PLAN_FILE);
+        std::fs::write(&file, h.to_json().to_string()).unwrap();
+        assert_eq!(History::load(&file, &d.path().join("none.json")), h);
+        // $1 ≈ 10% of a 5-hour window here.
+        assert_eq!(h.rate(Kind::FiveHour, now), Some(10.0));
+    }
+
+    #[test]
+    fn a_ticket_with_no_history_is_unknown_and_runs_split_by_cost() {
+        let h = History::default();
+        let at = |a: &str, c: f64| (a.to_string(), c);
+        let run = |parts: Vec<(String, f64)>| TicketRun { run: json!(1), kind: json!("work"), started_at: json!(T0), model: None, tokens: 0.0, cost_usd: 0.0, parts };
+        let src = Sources { own: ["t".to_string()].into(), runs: vec![run(vec![at("2026-12-01T10:10:00.000Z", 1.0)]), run(vec![at("2026-12-01T10:20:00.000Z", 3.0)])], ..Default::default() };
+        let now = ms("2026-12-01T12:00:00.000Z");
+        assert_eq!(share(&h, Kind::FiveHour, &src, now).total, None);
+        let mut h = History::default();
+        h.five.push(Win {
+            start: ms(T0),
+            end: ms("2026-12-01T15:00:00.000Z"),
+            util: 50.0,
+            seen_at: "2026-12-01T12:00:00.000Z".into(),
+            machine: Some(10.0),
+            seen_machine: Some(10.0),
+            sessions: [("t".to_string(), 8.0)].into(),
+        });
+        let s = share(&h, Kind::FiveHour, &src, now);
+        assert_eq!(s.total, Some(40.0));
+        assert_eq!(s.runs, vec![Some(10.0), Some(30.0)]);
+        // Nothing in the week: 0, known.
+        assert_eq!(share(&h, Kind::Week, &src, now).total, None);
+    }
+
+    /// On this Mac (`cargo test -p ckanban-board real_mac_numbers -- --ignored --nocapture`): reads the real
+    /// transcripts and the last plan answer, then adds up every ticket's share on every board and compares it with
+    /// what Claude reports. Reads only; writes nothing.
+    #[test]
+    #[ignore]
+    fn real_mac_numbers() {
+        let home = ckanban_core::home::home_dir();
+        let data = std::env::var("CKANBAN_HOME").map(PathBuf::from).unwrap_or_else(|_| home.join(".claude-kanban"));
+        let last: Value = serde_json::from_str(&std::fs::read_to_string(data.join("usage-last.json")).unwrap()).unwrap();
+        let answer = last["last"].clone();
+        let now = ckanban_core::time::now_ms();
+        let mut h = History::load(&data.join("none.json"), &data.join("usage-windows.json"));
+        h.record(&answer);
+        let t0 = std::time::Instant::now();
+        let mut idx = LogIndex::new();
+        idx.scan(&super::super::usage::claude_projects_dir(), now);
+        let first = t0.elapsed();
+        let t1 = std::time::Instant::now();
+        idx.scan(&super::super::usage::claude_projects_dir(), now);
+        println!("first scan {first:?} ({} files), second scan {:?}", idx.files.len(), t1.elapsed());
+        h.summarize(&idx, now);
+        let mut tickets: Vec<(String, Sources)> = Vec::new();
+        let profiles = data.join("profiles");
+        for b in std::fs::read_dir(&profiles).unwrap().flatten() {
+            let huddles: Vec<Arc<Value>> = std::fs::read_dir(b.path().join("huddles"))
+                .map(|rd| rd.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "json")).filter_map(|e| serde_json::from_str(&std::fs::read_to_string(e.path()).ok()?).ok()).map(Arc::new).collect())
+                .unwrap_or_default();
+            let Ok(rd) = std::fs::read_dir(b.path().join("tickets")) else { continue };
+            for t in rd.flatten() {
+                let id = t.file_name().to_string_lossy().to_string();
+                let Ok(text) = std::fs::read_to_string(t.path().join("activity.jsonl")) else { continue };
+                if std::fs::metadata(t.path().join("activity.jsonl")).and_then(|m| m.modified()).map(ckanban_core::time::system_ms).unwrap_or(0.0) < now - 8.0 * DAY {
+                    continue;
+                }
+                let own: HashSet<String> = text.lines().filter(|l| l.contains("\"session_id\"")).filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter_map(|e| e.pointer("/event/session_id").and_then(Value::as_str).map(str::to_string)).collect();
+                tickets.push((id.clone(), Sources { own, helpers: helper_sessions(&huddles, &id), ..Default::default() }));
+            }
+        }
+        for k in Kind::ALL {
+            let Some(w) = h.current(k, now) else { continue };
+            let sum: f64 = tickets.iter().map(|(_, s)| share(&h, k, s, now).now.unwrap_or(0.0)).sum();
+            let mut top: Vec<(String, f64)> = tickets.iter().map(|(i, s)| (i.clone(), share(&h, k, s, now).now.unwrap_or(0.0))).filter(|x| x.1 > 0.0).collect();
+            top.sort_by(|a, b| b.1.total_cmp(&a.1));
+            println!(
+                "{}: Claude says {:.1}% (seen {}), Mac ${:.2} (${:.2} by then), board tickets add up to {:.1}% ({} tickets); rate {:.3}%/$; top {:?}",
+                k.key(), w.util, w.seen_at, w.machine.unwrap_or(0.0), w.seen_machine.unwrap_or(0.0), sum, top.len(), w.rate(), &top[..top.len().min(5)]
+            );
+        }
+        println!("rates: 5h {:?}, week {:?}; file would be {} bytes", h.rate(Kind::FiveHour, now), h.rate(Kind::Week, now), h.to_json().to_string().len());
+    }
+}

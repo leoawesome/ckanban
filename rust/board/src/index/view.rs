@@ -45,6 +45,14 @@ pub trait Live: Send + Sync {
     fn huddle_spend(&self, slug: &str, id: &str) -> f64;
     /// Its huddle teammates' session artifacts, by handle.
     fn teammate_artifacts(&self, slug: &str, id: &str) -> Vec<(String, Vec<Value>)>;
+    /// The plan % it used, `{ claude: { fiveHour, week } }` (all windows added up, helpers included); null until known.
+    fn plan(&self, _slug: &str, _id: &str) -> Value {
+        Value::Null
+    }
+    /// A main ticket's feature total in plan %, the same shape.
+    fn family_plan(&self, _slug: &str, _id: &str) -> Value {
+        Value::Null
+    }
 }
 
 /// Live state from the board's services (board mode).
@@ -96,6 +104,12 @@ impl Live for ServicesLive {
     }
     fn huddle_spend(&self, slug: &str, id: &str) -> f64 {
         self.services.huddles.ticket_spend(slug, id)
+    }
+    fn plan(&self, slug: &str, id: &str) -> Value {
+        crate::extras::plan::meter().map_or(Value::Null, |m| m.card(slug, id))
+    }
+    fn family_plan(&self, slug: &str, id: &str) -> Value {
+        crate::extras::plan::meter().map_or(Value::Null, |m| m.family(slug, id))
     }
     fn teammate_artifacts(&self, slug: &str, id: &str) -> Vec<(String, Vec<Value>)> {
         self.services
@@ -335,8 +349,11 @@ impl Viewer {
             _ => Value::Null,
         };
         m.insert("huddleLine".into(), line);
-        let cost = if running || t.status == "in_progress" || t.status == "review" { num(live.cost(slug, id) + live.huddle_spend(slug, id)) } else { Value::Null };
+        let shows_cost = running || t.status == "in_progress" || t.status == "review";
+        let cost = if shows_cost { num(live.cost(slug, id) + live.huddle_spend(slug, id)) } else { Value::Null };
         m.insert("costUsd".into(), cost);
+        // Plan % where the card shows cost (`plan.rs`, worked out in the background; null until then).
+        m.insert("planUsed".into(), if shows_cost { live.plan(slug, id) } else { Value::Null });
         m.insert("runCap".into(), run_cap(t, profile));
         let run = |x: &str| live.running(slug, x);
         if t.main {
@@ -346,6 +363,12 @@ impl Viewer {
             m.insert("familyWorking".into(), family_working(list, id, &run).into());
             m.insert("stepsRunning".into(), steps_running(list, id, &run).into());
             let card = if list.get(id).is_some_and(|x| x.main) { family_card(list, id, &run, self.family_cost(slug, list, id, live)) } else { None };
+            let card = card.map(|mut c| {
+                if let Value::Object(o) = &mut c {
+                    o.insert("plan".into(), live.family_plan(slug, id));
+                }
+                c
+            });
             m.insert("familyCard".into(), card.unwrap_or(Value::Null));
             if let Some((up, _)) = t.parent_link() {
                 let sub = self.index.ticket(slug, up).and_then(|u| feature_root(list, &u.id)).map(|i| json!({ "id": list.at(i).id, "title": list.at(i).title }));

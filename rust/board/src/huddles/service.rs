@@ -477,7 +477,7 @@ impl Huddles {
         let mut out = h.clone();
         out.insert("hostTitle".into(), self.ticket(slug, s(h, "hostTicket")).map(|t| Value::from(t.title.clone())).unwrap_or(Value::Null));
         let runner = self.runner();
-        let ps: Vec<Value> = participants(h)
+        let mut ps: Vec<Value> = participants(h)
             .into_iter()
             .map(|p| {
                 let running = self.is_running(slug, h, p);
@@ -494,6 +494,24 @@ impl Huddles {
                 Value::Object(v)
             })
             .collect();
+        // Plan %: what each helper agent and the whole huddle used, and its budget at the recent rate (`plan.rs`).
+        if let Some(m) = crate::extras::plan::meter() {
+            let now = ckanban_core::time::now_ms();
+            let sid = |p: &Value| p.get("sessionId").and_then(Value::as_str).filter(|x| !x.is_empty() && s_val(p, "kind") == "agent").map(str::to_string);
+            let all: std::collections::HashSet<String> = ps.iter().filter_map(sid).collect();
+            ps = ps
+                .into_iter()
+                .map(|mut p| {
+                    if let Some(id) = sid(&p) {
+                        p["planUsed"] = m.sessions_plan([id].into(), now);
+                    }
+                    p
+                })
+                .collect();
+            out.insert("planUsed".into(), m.sessions_plan(all, now));
+            let budget = h.get("maxCostUsd").and_then(Value::as_f64).map_or(Value::Null, |usd| m.usd_to_plan(usd, now));
+            out.insert("planBudget".into(), budget);
+        }
         out.insert("participants".into(), Value::Array(ps));
         let (quiet, idle_since) = self.quiet(slug, h, &msgs);
         out.insert("quiet".into(), quiet.into());
@@ -2718,3 +2736,9 @@ impl crate::team::LearningCards for Huddles {
         Ok(())
     }
 }
+
+/// A string field of a JSON value ("" when missing).
+fn s_val<'a>(v: &'a Value, k: &str) -> &'a str {
+    v.get(k).and_then(Value::as_str).unwrap_or("")
+}
+

@@ -7,6 +7,7 @@ pub mod learner;
 pub mod lessons;
 pub mod linker;
 pub mod mockups;
+pub mod plan;
 pub mod recall;
 pub mod routes;
 pub mod usage;
@@ -38,7 +39,8 @@ pub struct Extras {
     pub learner: Arc<learner::Learner>,
     pub linker: Arc<linker::Linker>,
     pub run_logs: usage::RunLogIndex,
-    pub claude_logs: usage::ClaudeLogIndex,
+    /// Plan % (window history, transcript index, the cards' numbers): `plan.rs`.
+    pub plan: Arc<plan::PlanMeter>,
     pub huddles: usage::HuddleFiles,
     /// One recall index per board (R7a's run prompts call `recall`).
     recall: Mutex<HashMap<String, Arc<recall::RecallIndex>>>,
@@ -80,7 +82,7 @@ impl Extras {
             learner,
             linker,
             run_logs: usage::RunLogIndex::new(),
-            claude_logs: usage::ClaudeLogIndex::new(usage::claude_projects_dir(), 10_000.0, now),
+            plan: Arc::new(plan::PlanMeter::new(&root, usage::claude_projects_dir())),
             huddles: usage::HuddleFiles::new(&root),
             recall: Mutex::new(HashMap::new()),
             comments: Default::default(),

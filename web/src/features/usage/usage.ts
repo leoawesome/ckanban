@@ -1,5 +1,6 @@
 // Pure helpers for the header usage pill (kept out of the component so tests can import them).
 import { aliasLabel } from "../../lib/models";
+import type { PlanShareDetail, PlanUsed, PlanWindowKind } from "../../lib/api/types/usage";
 
 export interface UsageWindow {
   key: string;
@@ -105,7 +106,12 @@ export interface TeammateUsage {
 }
 
 export interface TicketUsage {
-  runs: { run: number; kind: RunKind; startedAt: string; model: string | null; tokens: number; costUsd: number; pct5h: number | null }[];
+  /** costUsd: dollars at pay-as-you-go prices (the fold); plans: the run's plan % (5-hour, week). */
+  runs: { run: number; kind: RunKind; startedAt: string; model: string | null; tokens: number; costUsd: number; pct5h: number | null; plans?: PlanUsed }[];
+  /** Plan % per plan and window kind (missing from an older server). */
+  plans?: { claude: Record<PlanWindowKind, PlanShareDetail> };
+  /** A main ticket's feature total (itself and every ticket below it); null for other tickets. */
+  family?: PlanUsed | null;
   /** costUsd includes the huddle teammates and side calls; tokens and % are the ticket's runs only. */
   totals: { costUsd: number; tokens: number; pctCurrentWindow: number | null; pctLifetime: number | null };
   teammates?: TeammateUsage | null;
