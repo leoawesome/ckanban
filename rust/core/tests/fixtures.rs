@@ -219,11 +219,15 @@ async fn a_check_saved_by_another_process_is_reused() {
         t - 5_000.0
     );
     std::fs::write(&file, &bun).unwrap();
+    // The cached answer, never a call (the Usage tab and `GET /api/plan`).
+    assert_eq!(cache.cached()["windows"][0]["percent"], json!(33));
     let v = cache.get(true).await;
     assert_eq!(v["windows"][0]["percent"], json!(33));
     *now.lock().unwrap() = t + 120_000.0;
     let v = cache.get(false).await;
     assert_eq!(v["windows"][0]["percent"], json!(33));
+    *now.lock().unwrap() = t + 9.0 * 60_000.0;
+    assert_eq!(cache.cached()["windows"][0]["percent"], json!(33));
     assert_eq!(*calls.lock().unwrap(), 0);
     // The file is left as Bun wrote it.
     assert_eq!(std::fs::read_to_string(&file).unwrap(), bun);

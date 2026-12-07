@@ -447,7 +447,8 @@ What the board learns on its own, Find links, recall, mockups and usage, ported 
 - `plan.rs`: plan % in place of dollars. A background job (`Extras::start_plan`, started from `main.rs`) asks for plan
   usage every 10 min while runs work (30 idle), reads new lines of `~/.claude/projects` transcripts every minute (5
   idle; `LogIndex`, per session and minute, last 8 days) and keeps `plan-windows.json` (5-hour and weekly windows with
-  this Mac's cost per session). Tickets, cards, features, huddles and schedules get their % from memory
+  this Mac's cost per session; parts never overlap, so switching Claude accounts counts each moment once; windows open
+  tickets use are kept). Every answer the usage cache gets is recorded; request paths read the cached answer only. Tickets, cards, features, huddles and schedules get their % from memory
   (`meter()`); request paths never read transcripts.
 - `routes.rs`: in board mode Rust answers `/api/profiles/:p/learned...`, `POST .../find-links` (the user only; the
   owner's phone too), `GET .../tickets/:id/usage`, `GET /api/team-usage` and `GET /api/plan`.

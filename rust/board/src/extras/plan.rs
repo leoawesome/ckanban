@@ -6,8 +6,10 @@
 //!   file from where the last read stopped (by size), files untouched since the horizon are never opened.
 //! - `History` (`plan-windows.json`): every 5-hour and weekly window the plan check saw (start, end, utilization,
 //!   when seen) with this Mac's cost in it (`machineUsd`, `seenMachineUsd` up to the check) and per session
-//!   (`sessions`), so a window keeps its numbers after the transcripts are gone from the index. Pruned to 21 days of
-//!   5-hour windows and 10 weeks of weekly ones; sessions under a tenth of a cent are left out.
+//!   (`sessions`), so a window keeps its numbers after the transcripts are gone from the index. Parts never overlap:
+//!   another window (a second Claude account, an early reset) takes over from the one before, and a window come back
+//!   to gets another part (`record_one`, `groups`). Pruned to 21 days of 5-hour windows and 10 weeks of weekly ones,
+//!   except windows open tickets still use (180 days at most); sessions under a tenth of a cent are left out.
 //! - A share: a session's cost in a window × the window's % per dollar (`utilization ÷ seenMachineUsd`, so what ran
 //!   after the last check counts at the same rate), capped so the whole Mac never adds up to more than 100%.
 //!   Both sides of the fraction come from the same transcripts at the same prices.
@@ -44,6 +46,8 @@ const SAME_WINDOW_MS: f64 = 15.0 * MINUTE;
 const INDEX_SPAN: f64 = 8.0 * DAY;
 const KEEP_FIVE: f64 = 21.0 * DAY;
 const KEEP_WEEK: f64 = 70.0 * DAY;
+/// Windows an open ticket still uses are kept this long at most (the file stays bounded).
+const KEEP_PINNED: f64 = 180.0 * DAY;
 const MIN_SESSION_USD: f64 = 0.001;
 /// Windows looked at for the dollar → % rate.
 const RATE_WINDOWS: usize = 10;
@@ -109,6 +113,8 @@ pub struct LogIndex {
     /// The index holds every message from here on (ms); infinite before the first scan.
     pub horizon: f64,
     pub scanned: bool,
+    /// Messages read so far (new or grown).
+    pub read: u64,
 }
 
 impl LogIndex {
@@ -208,6 +214,7 @@ impl LogIndex {
                 (minute, session, cost)
             }
         };
+        self.read += 1;
         *self.total.entry(minute).or_insert(0.0) += delta;
         *self.sessions.entry(sess).or_default().entry(minute).or_insert(0.0) += delta;
     }
@@ -249,8 +256,13 @@ fn jsonl_files(dir: &Path, out: &mut Vec<PathBuf>) -> bool {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Win {
+    /// When this window started counting on this Mac: its natural start (reset time minus 5 hours or 7 days), or later
+    /// when it took over from another window (another account, an early reset).
     pub start: f64,
+    /// Its reset time, or earlier when another window took over before it.
     pub end: f64,
+    /// The reset time Claude gave: the parts of one window (an account used, left and used again) share it.
+    pub resets: f64,
     /// The plan's % used in this window when last seen.
     pub util: f64,
     pub seen_at: String,
@@ -261,21 +273,51 @@ pub struct Win {
     pub sessions: HashMap<String, f64>,
 }
 
-impl Win {
-    /// % of the plan per dollar of this Mac's cost in the window; 0 when nothing ran here.
-    pub fn rate(&self) -> f64 {
-        let Some(machine) = self.machine.filter(|m| *m > 0.0) else { return 0.0 };
-        let seen = self.seen_machine.unwrap_or(0.0);
-        let r = if seen > 0.0 { self.util / seen } else { self.util / machine };
-        r.min(100.0 / machine)
+/// % of the plan per dollar of this Mac's cost in a window; 0 when nothing ran here.
+fn rate_of(util: f64, machine: Option<f64>, seen: Option<f64>) -> f64 {
+    let Some(machine) = machine.filter(|m| *m > 0.0) else { return 0.0 };
+    let seen = seen.unwrap_or(0.0);
+    let r = if seen > 0.0 { util / seen } else { util / machine };
+    r.min(100.0 / machine)
+}
+
+/// Windows sorted by start with no two overlapping (files written before parts existed could overlap, e.g. two
+/// accounts): a window ends where the next one starts, or at its own last check when that is later.
+fn untangle(mut l: Vec<Win>) -> Vec<Win> {
+    l.sort_by(|a, b| a.start.total_cmp(&b.start));
+    for i in 1..l.len() {
+        let (a, b) = l.split_at_mut(i);
+        let (prev, next) = (&mut a[i - 1], &mut b[0]);
+        if prev.end > next.start {
+            let cut = next.start.max(ms(&prev.seen_at)).min(prev.end).min(next.end);
+            prev.end = cut.max(prev.start);
+            next.start = cut;
+        }
     }
+    l.retain(|w| w.end > w.start);
+    l
+}
+
+/// One plan window with every part of it on this Mac added up.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Group {
+    pub resets: f64,
+    pub util: f64,
+    pub seen_at: String,
+    pub machine: Option<f64>,
+    pub seen_machine: Option<f64>,
+    /// % of the plan per dollar of this Mac's cost in the window.
+    pub rate: f64,
+}
+
+impl Win {
 
     fn to_json(&self) -> Value {
         let mut ids: Vec<&String> = self.sessions.keys().collect();
         ids.sort();
         let sessions: Map<String, Value> = ids.into_iter().map(|k| (k.clone(), num(self.sessions[k]))).collect();
         json!({
-            "start": ckanban_core::time::iso(self.start), "end": ckanban_core::time::iso(self.end), "utilization": num(self.util),
+            "start": ckanban_core::time::iso(self.start), "end": ckanban_core::time::iso(self.end), "resetsAt": ckanban_core::time::iso(self.resets), "utilization": num(self.util),
             "seenAt": self.seen_at, "machineUsd": self.machine.map(num), "seenMachineUsd": self.seen_machine.map(num), "sessions": sessions,
         })
     }
@@ -291,9 +333,11 @@ impl Win {
             .and_then(Value::as_object)
             .map(|o| o.iter().filter_map(|(k, c)| c.as_f64().map(|c| (k.clone(), c))).collect())
             .unwrap_or_default();
+        let resets = ms(s(v, "resetsAt"));
         Some(Win {
             start,
             end,
+            resets: if resets.is_nan() { end } else { resets },
             util: v.get("utilization").and_then(Value::as_f64).unwrap_or(0.0),
             seen_at: s(v, "seenAt").to_string(),
             machine: v.get("machineUsd").and_then(Value::as_f64),
@@ -327,14 +371,14 @@ impl History {
     pub fn load(file: &Path, legacy: &Path) -> History {
         if let Some(v) = std::fs::read_to_string(file).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
             let read = |k: Kind| v.pointer(&format!("/plans/{PROVIDER}/{}", k.key())).and_then(Value::as_array).map(|a| a.iter().filter_map(Win::of).collect()).unwrap_or_default();
-            return History { five: read(Kind::FiveHour), week: read(Kind::Week) };
+            return History { five: untangle(read(Kind::FiveHour)), week: untangle(read(Kind::Week)) };
         }
         let five = ckanban_core::usage_windows::read_windows(legacy)
             .iter()
             .filter_map(Win::of)
             .map(|w| Win { machine: None, seen_machine: None, sessions: HashMap::new(), ..w })
             .collect();
-        History { five, week: Vec::new() }
+        History { five: untangle(five), week: Vec::new() }
     }
 
     pub fn to_json(&self) -> Value {
@@ -352,27 +396,88 @@ impl History {
         let mut changed = false;
         for k in Kind::ALL {
             let Some(w) = windows.iter().find(|w| s(w, "key") == k.usage_key()) else { continue };
-            let end = ms(s(w, "resetsAt"));
-            let Some(util) = w.get("percent").and_then(Value::as_f64).filter(|_| !end.is_nan()) else { continue };
-            let list = self.list_mut(k);
-            match list.iter_mut().find(|x| (x.end - end).abs() < SAME_WINDOW_MS) {
-                Some(x) => {
-                    if seen_at.as_str() > x.seen_at.as_str() {
-                        x.start = end - k.span();
-                        x.end = end;
-                        x.util = util;
-                        x.seen_at = seen_at.clone();
-                        changed = true;
-                    }
-                }
-                None => {
-                    list.push(Win { start: end - k.span(), end, util, seen_at: seen_at.clone(), ..Default::default() });
-                    list.sort_by(|a, b| a.end.total_cmp(&b.end));
-                    changed = true;
-                }
-            }
+            let resets = ms(s(w, "resetsAt"));
+            let Some(util) = w.get("percent").and_then(Value::as_f64).filter(|_| !resets.is_nan()) else { continue };
+            changed |= self.record_one(k, resets, util, &seen_at);
         }
         changed
+    }
+
+    /// One window of an answer. Each moment belongs to one window: when the plan reports a window other than the one
+    /// seen last (the user switched Claude accounts, or Anthropic reset a limit early), the new one starts at its
+    /// natural start or at the last check of the one before, whichever is later, and the one before ends there.
+    /// Coming back to a window seen before adds a part to it; its parts share the plan's % (`groups`).
+    fn record_one(&mut self, k: Kind, resets: f64, util: f64, seen_at: &str) -> bool {
+        let span = k.span();
+        let list = self.list_mut(k);
+        let same = |w: &Win| (w.resets - resets).abs() < SAME_WINDOW_MS;
+        // An answer older than what is known (of this window, or of the one going on) changes nothing.
+        if list.iter().any(|w| same(w) && w.seen_at.as_str() >= seen_at) {
+            return false;
+        }
+        let last = (0..list.len()).max_by(|a, b| list[*a].start.total_cmp(&list[*b].start));
+        if last.is_some_and(|i| list[i].seen_at.as_str() > seen_at) {
+            return false;
+        }
+        let sync = |list: &mut Vec<Win>| {
+            for w in list.iter_mut().filter(|w| same(w)) {
+                w.util = util;
+                w.seen_at = seen_at.to_string();
+                w.resets = resets;
+            }
+        };
+        if let Some(i) = last.filter(|i| same(&list[*i])) {
+            let w = &mut list[i];
+            // Reset times wobble by seconds: a window that starts at its natural start moves with them.
+            if (w.start - (w.resets - span)).abs() < MINUTE {
+                w.start = resets - span;
+            }
+            w.end = resets;
+            sync(list);
+            return true;
+        }
+        let mut start = resets - span;
+        if let Some(i) = last
+            && list[i].end > start
+        {
+            start = start.max(ms(&list[i].seen_at)).min(resets);
+        }
+        for w in list.iter_mut().filter(|w| w.end > start) {
+            w.end = start.max(w.start);
+        }
+        list.retain(|w| w.end > w.start);
+        sync(list);
+        list.push(Win { start, end: resets, resets, util, seen_at: seen_at.to_string(), ..Default::default() });
+        list.sort_by(|a, b| a.start.total_cmp(&b.start));
+        true
+    }
+
+    /// The plan's windows, each with its parts on this Mac added up, in the order they reset.
+    pub fn groups(&self, k: Kind) -> Vec<Group> {
+        let mut out: Vec<Group> = Vec::new();
+        for w in self.list(k) {
+            let add = |a: Option<f64>, b: Option<f64>| match (a, b) {
+                (None, None) => None,
+                (a, b) => Some(a.unwrap_or(0.0) + b.unwrap_or(0.0)),
+            };
+            match out.iter_mut().find(|g| g.resets == w.resets) {
+                Some(g) => {
+                    g.machine = add(g.machine, w.machine);
+                    g.seen_machine = add(g.seen_machine, w.seen_machine);
+                }
+                None => out.push(Group { resets: w.resets, util: w.util, seen_at: w.seen_at.clone(), machine: w.machine, seen_machine: w.seen_machine, rate: 0.0 }),
+            }
+        }
+        for g in out.iter_mut() {
+            g.rate = rate_of(g.util, g.machine, g.seen_machine);
+        }
+        out.sort_by(|a, b| a.resets.total_cmp(&b.resets));
+        out
+    }
+
+    /// The window `w` (a part of the list) belongs to.
+    fn group_of<'a>(groups: &'a [Group], w: &Win) -> Option<&'a Group> {
+        groups.iter().find(|g| g.resets == w.resets)
     }
 
     /// This Mac's cost in every window the index covers whole. True when a number changed.
@@ -400,17 +505,30 @@ impl History {
         changed
     }
 
-    pub fn prune(&mut self, now: f64) -> bool {
+    /// Drops windows older than 21 days (5-hour) or 10 weeks (weekly), except those with a session in `pinned` (the
+    /// open tickets' sessions, so their numbers don't fall), which go after 180 days. A window goes with all its parts.
+    /// Nothing is dropped while `pinned` isn't known yet.
+    pub fn prune(&mut self, now: f64, pinned: Option<&HashSet<String>>) -> bool {
+        let Some(pinned) = pinned else { return false };
         let mut changed = false;
         for k in Kind::ALL {
             let l = self.list_mut(k);
+            let mut keep: HashSet<u64> = HashSet::new();
+            for w in l.iter() {
+                let recent = w.end > now - k.keep();
+                let used = w.end > now - KEEP_PINNED && w.sessions.keys().any(|s| pinned.contains(s));
+                if recent || used {
+                    keep.insert(w.resets.to_bits());
+                }
+            }
             let n = l.len();
-            l.retain(|w| w.end > now - k.keep());
+            l.retain(|w| keep.contains(&w.resets.to_bits()));
             changed |= l.len() != n;
         }
         changed
     }
 
+    /// The part going on now (parts never overlap, so `share`'s `now` is the same one).
     pub fn current(&self, k: Kind, now: f64) -> Option<&Win> {
         self.list(k).iter().find(|w| w.start <= now && now < w.end)
     }
@@ -418,10 +536,12 @@ impl History {
     /// % of the window per dollar from recent windows (median of the last 10 closed ones with enough activity, else
     /// the current one); None without history.
     pub fn rate(&self, k: Kind, now: f64) -> Option<f64> {
-        let ok = |w: &&Win| w.machine.is_some_and(|m| m >= k.rate_floor_usd()) && w.util >= 1.0;
-        let mut rates: Vec<f64> = self.list(k).iter().filter(|w| w.end <= now).filter(ok).map(Win::rate).collect();
+        let groups = self.groups(k);
+        let ok = |g: &&Group| g.machine.is_some_and(|m| m >= k.rate_floor_usd()) && g.util >= 1.0;
+        let mut rates: Vec<f64> = groups.iter().filter(|g| g.resets <= now).filter(ok).map(|g| g.rate).collect();
         if rates.is_empty() {
-            rates = self.current(k, now).filter(ok).map(Win::rate).into_iter().collect();
+            let cur = self.current(k, now).and_then(|w| Self::group_of(&groups, w));
+            rates = cur.filter(ok).map(|g| g.rate).into_iter().collect();
         }
         let from = rates.len().saturating_sub(RATE_WINDOWS);
         let mut last = rates[from..].to_vec();
@@ -468,6 +588,7 @@ pub fn share(h: &History, k: Kind, src: &Sources, now: f64) -> Share {
     // reported price; one whose sessions are known counts only what its transcripts say, so a run that crosses a
     // window's end isn't counted twice.
     let sessions_known = src.own.iter().any(|id| h.five.iter().chain(&h.week).any(|w| w.sessions.contains_key(id)));
+    let groups = h.groups(k);
     for w in h.list(k) {
         let Some(_) = w.machine else { continue };
         let inside = |t: f64| w.start <= t && t < w.end;
@@ -477,7 +598,7 @@ pub fn share(h: &History, k: Kind, src: &Sources, now: f64) -> Share {
         let own = if sessions_known { sum(&src.own) } else { cli_sum };
         let helpers = sum(&src.helpers);
         let side: f64 = src.side.iter().filter(|(t, _)| inside(*t)).map(|(_, c)| c).sum();
-        let rate = w.rate();
+        let rate = History::group_of(&groups, w).map_or(0.0, |g| g.rate);
         let mine = (own + side + helpers) * rate;
         if inside(now) {
             out.now = Some(mine);
@@ -537,6 +658,8 @@ fn stamp(p: &Path) -> Stamp {
 struct Card {
     key: (Stamp, Stamp, u64, u64),
     plan: [Option<f64>; 2],
+    /// Its own and its helpers' sessions.
+    sessions: Arc<Vec<String>>,
 }
 
 pub struct PlanMeter {
@@ -549,6 +672,10 @@ pub struct PlanMeter {
     cards: RwLock<HashMap<(String, String), Card>>,
     families: RwLock<HashMap<(String, String), Value>>,
     side: Mutex<HashMap<PathBuf, (Stamp, Arc<Vec<(f64, f64)>>)>>,
+    /// The sessions of the tickets that show numbers (open ones): windows they use aren't pruned. None until the cards
+    /// were worked out once.
+    pinned: RwLock<Option<Arc<HashSet<String>>>>,
+    read: AtomicU64,
 }
 
 static METER: OnceLock<Arc<PlanMeter>> = OnceLock::new();
@@ -571,11 +698,18 @@ impl PlanMeter {
             cards: RwLock::new(HashMap::new()),
             families: RwLock::new(HashMap::new()),
             side: Mutex::new(HashMap::new()),
+            pinned: RwLock::new(None),
+            read: AtomicU64::new(0),
         }
     }
 
     pub fn history(&self) -> Arc<History> {
         self.hist.read().clone()
+    }
+
+    /// Transcript messages the index has read (as of the last pass): the same number means nothing ran on this Mac.
+    fn messages_read(&self) -> u64 {
+        self.read.load(Ordering::Relaxed)
     }
 
     /// One pass of the background job (blocking): the plan answer (if one was asked for), new transcript lines, the
@@ -587,8 +721,9 @@ impl PlanMeter {
             let mut idx = self.index.lock();
             idx.scan(&self.projects, now);
             changed |= h.summarize(&idx, now);
+            self.read.store(idx.read, Ordering::Relaxed);
         }
-        changed |= h.prune(now);
+        changed |= h.prune(now, self.pinned.read().as_deref());
         if changed {
             let text = serde_json::to_string(&h.to_json()).unwrap_or_default();
             if let Err(e) = ckanban_core::atomic::atomic_write(&self.file, text) {
@@ -658,6 +793,11 @@ impl Extras {
 
     /// A feature's total: the main ticket and every ticket below it (blocking).
     pub fn family_plan(&self, slug: &str, id: &str, now: f64) -> Value {
+        // An open feature's total is worked out in the background already.
+        let known = self.plan.family(slug, id);
+        if !known.is_null() {
+            return known;
+        }
         let list = self.core.index.list(slug);
         let huddles = self.huddles.list(slug);
         let h = self.plan.history();
@@ -722,14 +862,15 @@ impl Extras {
                 hs.hash(&mut hh);
                 let key = (stamp(&dir.activity_path(&slug, &id)), stamp(&dir.side_spend_path(&slug, &id)), hh.finish(), generation);
                 let k2 = (slug.clone(), id.clone());
-                let plan = match old.get(&k2) {
-                    Some(c) if c.key == key => c.plan,
+                let card = match old.get(&k2) {
+                    Some(c) if c.key == key => c.clone(),
                     _ => {
                         let src = self.plan_sources(&slug, &id, &huddles);
-                        [share(&h, Kind::FiveHour, &src, now).total, share(&h, Kind::Week, &src, now).total]
+                        let plan = [share(&h, Kind::FiveHour, &src, now).total, share(&h, Kind::Week, &src, now).total];
+                        Card { key, plan, sessions: Arc::new(src.own.iter().chain(&src.helpers).cloned().collect()) }
                     }
                 };
-                cards.insert(k2, Card { key, plan });
+                cards.insert(k2, card);
             }
             for m in mains {
                 let id = list.at(m).id.clone();
@@ -752,8 +893,10 @@ impl Extras {
                 }
             }
         }
+        let pinned: HashSet<String> = cards.values().flat_map(|c| c.sessions.iter().cloned()).collect();
         *self.plan.cards.write() = cards;
         *self.plan.families.write() = families;
+        *self.plan.pinned.write() = Some(Arc::new(pinned));
     }
 
     /// `GET /api/plan`: the plan's windows now (from the usage answer), the dollar → % rates, and how many tickets work.
@@ -783,8 +926,10 @@ impl Extras {
         out
     }
 
-    /// Starts the background job (see the module's notes); `plan` is the plan usage answer (the usage cache).
-    pub fn start_plan(self: &Arc<Self>, plan: Arc<dyn Fn() -> futures_util::future::BoxFuture<'static, Value> + Send + Sync>) {
+    /// Starts the background job (see the module's notes). `plan(true)` is the plan usage answer through the usage
+    /// cache (it may ask Anthropic), `plan(false)` the cached answer only: every answer the cache gets (the header's
+    /// checks, Refresh) is recorded too.
+    pub fn start_plan(self: &Arc<Self>, plan: Arc<dyn Fn(bool) -> futures_util::future::BoxFuture<'static, Value> + Send + Sync>) {
         let _ = METER.set(self.plan.clone());
         let x = self.clone();
         let task = tokio::spawn(async move {
@@ -796,16 +941,30 @@ impl Extras {
             let _ = tokio::task::spawn_blocking(move || x0.refresh_cards(ckanban_core::time::now_ms())).await;
             let started = ckanban_core::time::now_ms();
             let (mut last_plan, mut last_scan) = (started - 7.0 * MINUTE, f64::NEG_INFINITY);
+            // Messages read when the plan was last asked, and the last answer recorded.
+            let mut read_at_ask: Option<u64> = None;
+            let mut recorded = String::new();
             loop {
                 let now = ckanban_core::time::now_ms();
                 let active = !x.core.services.runs.running_tickets().is_empty();
                 let (plan_every, scan_every) = if active { (10.0 * MINUTE, MINUTE) } else { (30.0 * MINUTE, 5.0 * MINUTE) };
-                let answer = if now - last_plan >= plan_every {
+                let mut answer = None;
+                if now - last_plan >= plan_every {
                     last_plan = now;
-                    Some(plan().await)
-                } else {
-                    None
+                    // While idle, ask only when something ran on this Mac since the last ask.
+                    let read = x.plan.messages_read();
+                    if active || read_at_ask != Some(read) {
+                        read_at_ask = Some(read);
+                        answer = Some(plan(true).await);
+                    }
+                }
+                let answer = match answer {
+                    Some(a) => Some(a),
+                    None => Some(plan(false).await).filter(|a| a.get("windows").is_some() && s(a, "fetchedAt") != recorded),
                 };
+                if let Some(a) = &answer {
+                    recorded = s(a, "fetchedAt").to_string();
+                }
                 if answer.is_some() || now - last_scan >= scan_every {
                     last_scan = now;
                     let x2 = x.clone();
@@ -829,9 +988,18 @@ pub fn helper_sessions(huddles: &[Arc<Value>], ticket_id: &str) -> HashSet<Strin
         .iter()
         .filter(|h| s(h, "hostTicket") == ticket_id)
         .flat_map(|h| h.get("participants").and_then(Value::as_array).cloned().unwrap_or_default())
-        .filter(|p| s(p, "kind") == "agent")
-        .filter_map(|p| p.get("sessionId").and_then(Value::as_str).filter(|x| !x.is_empty()).map(str::to_string))
+        .flat_map(|p| agent_sessions(&p))
         .collect()
+}
+
+/// A helper agent's sessions: the one it has now and those it had before (`pastSessionIds`: "allow changes" gives a
+/// started helper a new one). Empty for anyone else.
+pub fn agent_sessions(p: &Value) -> Vec<String> {
+    if s(p, "kind") != "agent" {
+        return Vec::new();
+    }
+    let past = p.get("pastSessionIds").and_then(Value::as_array).into_iter().flatten();
+    p.get("sessionId").into_iter().chain(past).filter_map(Value::as_str).filter(|x| !x.is_empty()).map(str::to_string).collect()
 }
 
 #[cfg(test)]
@@ -927,6 +1095,7 @@ mod tests {
         h.five.push(Win {
             start: ms(T0),
             end: ms("2026-12-01T15:00:00.000Z"),
+            resets: ms("2026-12-01T15:00:00.000Z"),
             util: 50.0,
             seen_at: "2026-12-01T12:00:00.000Z".into(),
             machine: Some(10.0),
@@ -940,6 +1109,94 @@ mod tests {
         assert_eq!(share(&h, Kind::Week, &src, now).total, None);
     }
 
+    #[test]
+    fn switching_accounts_gives_each_moment_one_window() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("proj");
+        std::fs::create_dir_all(&dir).unwrap();
+        // Account A: $2 at 10:30 (ticket a). Switch to B at about 12:45: $1 at 13:00 (ticket b). Back to A at 15:30
+        // (A's week still going): $1 at 15:40 (ticket a2).
+        std::fs::write(dir.join("a.jsonl"), format!("{}\n", line("a", "1", "2026-12-01T10:30:00.000Z", 100_000))).unwrap();
+        std::fs::write(dir.join("b.jsonl"), format!("{}\n", line("b", "2", "2026-12-01T13:00:00.000Z", 50_000))).unwrap();
+        std::fs::write(dir.join("a2.jsonl"), format!("{}\n", line("a2", "3", "2026-12-01T15:40:00.000Z", 50_000))).unwrap();
+        let mut h = History::default();
+        // A: 5h window 10:00-15:00, week ending 5 Dec.
+        assert!(h.record(&answer(100.0, "2026-12-01T15:00:00.000Z", 30.0, "2026-12-05T00:00:00.000Z", "2026-12-01T12:30:00.000Z")));
+        // B: its 5h window started 11:00 (used elsewhere), week ending 7 Dec.
+        assert!(h.record(&answer(10.0, "2026-12-01T16:00:00.000Z", 5.0, "2026-12-07T00:00:00.000Z", "2026-12-01T13:30:00.000Z")));
+        // A's parts end at its last check (12:30), B's start there: nothing overlaps.
+        assert_eq!(h.five.len(), 2);
+        assert_eq!(h.five[0].end, ms("2026-12-01T12:30:00.000Z"));
+        assert_eq!(h.five[1].start, ms("2026-12-01T12:30:00.000Z"));
+        assert_eq!(h.week[0].end, ms("2026-12-01T12:30:00.000Z"));
+        // Back to A: A's week gets a second part, B's week ends at its last check.
+        assert!(h.record(&answer(1.0, "2026-12-01T20:30:00.000Z", 40.0, "2026-12-05T00:00:00.000Z", "2026-12-01T15:45:00.000Z")));
+        assert_eq!(h.week.len(), 3);
+        assert_eq!(h.week[1].end, ms("2026-12-01T13:30:00.000Z"));
+        assert_eq!((h.week[2].start, h.week[2].resets), (ms("2026-12-01T13:30:00.000Z"), ms("2026-12-05T00:00:00.000Z")));
+        assert_eq!(h.week[0].util, 40.0);
+        for k in Kind::ALL {
+            let l = h.list(k);
+            assert!(l.windows(2).all(|p| p[0].end <= p[1].start), "{k:?} parts overlap");
+        }
+        let now = ms("2026-12-01T16:30:00.000Z");
+        let mut idx = LogIndex::new();
+        idx.scan(d.path(), now);
+        h.summarize(&idx, now);
+        let src = |id: &str| Sources { own: [id.to_string()].into(), ..Default::default() };
+        let week = |id: &str| share(&h, Kind::Week, &src(id), now).total.unwrap();
+        // A's week: 40% over A's $3 on this Mac (both parts), B's 5%: every session counted once, at its own plan's rate.
+        assert!((week("a") - 80.0 / 3.0).abs() < 1e-9);
+        assert!((week("a2") - 40.0 / 3.0).abs() < 1e-9);
+        assert!((week("b") - 5.0).abs() < 1e-9);
+        // The Usage tab's window and the share's `now` are the same part.
+        let cur = h.current(Kind::Week, now).unwrap();
+        assert_eq!(cur.resets, ms("2026-12-05T00:00:00.000Z"));
+        assert!((share(&h, Kind::Week, &src("a2"), now).now.unwrap() - 40.0 / 3.0).abs() < 1e-9);
+        assert_eq!(share(&h, Kind::Week, &src("a"), now).now, Some(0.0));
+    }
+
+    #[test]
+    fn an_early_reset_ends_the_old_window_and_pruning_keeps_open_tickets() {
+        let mut h = History::default();
+        h.record(&answer(80.0, "2026-12-01T15:00:00.000Z", 10.0, "2026-12-05T00:00:00.000Z", "2026-12-01T11:00:00.000Z"));
+        // Anthropic reset the 5-hour limit at 12:00: the next answer has a window ending 17:00.
+        h.record(&answer(2.0, "2026-12-01T17:00:00.000Z", 10.0, "2026-12-05T00:00:00.000Z", "2026-12-01T12:10:00.000Z"));
+        assert_eq!((h.five[0].end, h.five[1].start), (ms("2026-12-01T12:00:00.000Z"), ms("2026-12-01T12:00:00.000Z")));
+        h.five[0].sessions = [("open".to_string(), 1.0)].into();
+        h.five[1].sessions = [("done".to_string(), 1.0)].into();
+        let later = ms("2026-12-30T00:00:00.000Z");
+        // Not known yet which tickets are open: nothing goes.
+        assert!(!h.prune(later, None));
+        let pinned: HashSet<String> = ["open".to_string()].into();
+        assert!(h.prune(later, Some(&pinned)));
+        assert_eq!(h.five.len(), 1);
+        assert_eq!(h.five[0].sessions.keys().next().map(String::as_str), Some("open"));
+        // Half a year on, it goes too.
+        assert!(h.prune(ms("2027-06-30T00:00:00.000Z"), Some(&pinned)));
+        assert!(h.five.is_empty());
+    }
+
+    #[test]
+    fn an_old_file_with_overlapping_windows_is_untangled() {
+        let w = |start: &str, end: &str, seen: &str| Win { start: ms(start), end: ms(end), resets: ms(end), seen_at: seen.into(), ..Default::default() };
+        let l = untangle(vec![w("2026-12-01T12:00:00.000Z", "2026-12-01T17:00:00.000Z", "2026-12-01T13:00:00.000Z"), w("2026-12-01T10:00:00.000Z", "2026-12-01T15:00:00.000Z", "2026-12-01T11:30:00.000Z")]);
+        assert_eq!(l.len(), 2);
+        assert_eq!((l[0].end, l[1].start), (ms("2026-12-01T12:00:00.000Z"), ms("2026-12-01T12:00:00.000Z")));
+    }
+
+    #[test]
+    fn a_helper_keeps_its_old_sessions() {
+        let huddles = vec![Arc::new(json!({ "hostTicket": "t1", "participants": [
+            { "kind": "agent", "handle": "r", "sessionId": "new", "pastSessionIds": ["old"] },
+            { "kind": "ticket-main", "sessionId": "main" },
+        ] }))];
+        let got = helper_sessions(&huddles, "t1");
+        assert_eq!(got, ["new".to_string(), "old".to_string()].into());
+        let got = helper_sessions(&[Arc::new(json!({ "hostTicket": "t1", "participants": [{ "kind": "agent", "sessionId": null, "pastSessionIds": ["old"] }] }))], "t1");
+        assert_eq!(got, ["old".to_string()].into());
+    }
+
     /// On this Mac (`cargo test -p ckanban-board real_mac_numbers -- --ignored --nocapture`): reads the real
     /// transcripts and the last plan answer, then adds up every ticket's share on every board and compares it with
     /// what Claude reports. Reads only; writes nothing.
@@ -951,7 +1208,7 @@ mod tests {
         let last: Value = serde_json::from_str(&std::fs::read_to_string(data.join("usage-last.json")).unwrap()).unwrap();
         let answer = last["last"].clone();
         let now = ckanban_core::time::now_ms();
-        let mut h = History::load(&data.join("none.json"), &data.join("usage-windows.json"));
+        let mut h = History::load(&data.join(PLAN_FILE), &data.join("usage-windows.json"));
         h.record(&answer);
         let t0 = std::time::Instant::now();
         let mut idx = LogIndex::new();
@@ -980,12 +1237,14 @@ mod tests {
         }
         for k in Kind::ALL {
             let Some(w) = h.current(k, now) else { continue };
+            let groups = h.groups(k);
+            let g = History::group_of(&groups, w).unwrap();
             let sum: f64 = tickets.iter().map(|(_, s)| share(&h, k, s, now).now.unwrap_or(0.0)).sum();
             let mut top: Vec<(String, f64)> = tickets.iter().map(|(i, s)| (i.clone(), share(&h, k, s, now).now.unwrap_or(0.0))).filter(|x| x.1 > 0.0).collect();
             top.sort_by(|a, b| b.1.total_cmp(&a.1));
             println!(
                 "{}: Claude says {:.1}% (seen {}), Mac ${:.2} (${:.2} by then), board tickets add up to {:.1}% ({} tickets); rate {:.3}%/$; top {:?}",
-                k.key(), w.util, w.seen_at, w.machine.unwrap_or(0.0), w.seen_machine.unwrap_or(0.0), sum, top.len(), w.rate(), &top[..top.len().min(5)]
+                k.key(), g.util, g.seen_at, g.machine.unwrap_or(0.0), g.seen_machine.unwrap_or(0.0), sum, top.len(), g.rate, &top[..top.len().min(5)]
             );
         }
         println!("rates: 5h {:?}, week {:?}; file would be {} bytes", h.rate(Kind::FiveHour, now), h.rate(Kind::Week, now), h.to_json().to_string().len());

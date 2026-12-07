@@ -497,13 +497,14 @@ impl Huddles {
         // Plan %: what each helper agent and the whole huddle used, and its budget at the recent rate (`plan.rs`).
         if let Some(m) = crate::extras::plan::meter() {
             let now = ckanban_core::time::now_ms();
-            let sid = |p: &Value| p.get("sessionId").and_then(Value::as_str).filter(|x| !x.is_empty() && s_val(p, "kind") == "agent").map(str::to_string);
-            let all: std::collections::HashSet<String> = ps.iter().filter_map(sid).collect();
+            let sid = |p: &Value| crate::extras::plan::agent_sessions(p);
+            let all: std::collections::HashSet<String> = ps.iter().flat_map(sid).collect();
             ps = ps
                 .into_iter()
                 .map(|mut p| {
-                    if let Some(id) = sid(&p) {
-                        p["planUsed"] = m.sessions_plan([id].into(), now);
+                    let ids = sid(&p);
+                    if !ids.is_empty() {
+                        p["planUsed"] = m.sessions_plan(ids.into_iter().collect(), now);
                     }
                     p
                 })
@@ -1894,6 +1895,12 @@ impl Huddles {
         let moved = !jsv::truthy(p.get("worktree")) && b(&p, "sessionStarted");
         let mut patch = obj([("canEdit", true.into()), ("workspace", "own".into())]);
         if moved {
+            // The old session's plan % still counts for the ticket and the huddle (`plan::agent_sessions`).
+            if let Some(old) = p.get("sessionId").and_then(Value::as_str).filter(|x| !x.is_empty()) {
+                let mut past = p.get("pastSessionIds").and_then(Value::as_array).cloned().unwrap_or_default();
+                past.push(old.into());
+                patch.insert("pastSessionIds".into(), Value::Array(past));
+            }
             patch.insert("sessionId".into(), Value::Null);
             patch.insert("sessionStarted".into(), false.into());
             patch.insert("cursor".into(), num(0.0));
@@ -2735,10 +2742,5 @@ impl crate::team::LearningCards for Huddles {
         });
         Ok(())
     }
-}
-
-/// A string field of a JSON value ("" when missing).
-fn s_val<'a>(v: &'a Value, k: &str) -> &'a str {
-    v.get(k).and_then(Value::as_str).unwrap_or("")
 }
 

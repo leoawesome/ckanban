@@ -207,7 +207,7 @@ pub fn ticket_usage(src: &super::plan::Sources, hist: &super::plan::History, now
     let mut plan = Map::new();
     for k in Kind::ALL {
         let sh = &shares[k as usize];
-        let window = hist.current(k, now).map(|w| json!({ "utilization": num(w.util), "resetsAt": ckanban_core::time::iso(w.end), "seenAt": w.seen_at }));
+        let window = hist.current(k, now).map(|w| json!({ "utilization": num(w.util), "resetsAt": ckanban_core::time::iso(w.resets), "seenAt": w.seen_at }));
         plan.insert(
             k.key().into(),
             json!({ "now": sh.now.map(num), "total": sh.total.map(num), "helpers": num(sh.helpers), "window": window, "pctPerUsd": hist.rate(k, now).map(num) }),
@@ -216,7 +216,7 @@ pub fn ticket_usage(src: &super::plan::Sources, hist: &super::plan::History, now
     let team_cost = teammates.get("costUsd").and_then(Value::as_f64).unwrap_or(0.0);
     let run_cost = src.runs.iter().fold(0.0, |a, r| a + r.cost_usd);
     let current = hist.current(Kind::FiveHour, now);
-    let window = current.map(|w| json!({ "utilization": num(w.util), "resetsAt": ckanban_core::time::iso(w.end), "seenAt": w.seen_at }));
+    let window = current.map(|w| json!({ "utilization": num(w.util), "resetsAt": ckanban_core::time::iso(w.resets), "seenAt": w.seen_at }));
     json!({
         "runs": out_runs,
         "totals": {

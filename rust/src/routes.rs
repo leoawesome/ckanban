@@ -66,6 +66,11 @@ impl Native {
         self.usage.get(false).await
     }
 
+    /// The last plan usage answer the cache has, without asking Anthropic.
+    pub fn plan_cached(&self) -> serde_json::Value {
+        self.usage.cached()
+    }
+
     /// The answer when Rust answers this request itself; otherwise the request (its body read or not) goes to Bun.
     pub async fn answer(&self, req: Request<Incoming>, peer: SocketAddr) -> Result<Response<Body>, Request<Body>> {
         let bun = |req: Request<Incoming>| req.map(|b| b.boxed());

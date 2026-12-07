@@ -218,6 +218,13 @@ impl UsageCache {
         }
     }
 
+    /// The cached answer as `get` would give it, never asking (reads `usage-last.json` again if another process wrote it).
+    pub fn cached(&self) -> Value {
+        self.reload_if_changed();
+        let st = self.state.lock().unwrap();
+        view(&st.saved, (self.now)())
+    }
+
     /// Cached usage; `fresh` (the Refresh button) asks now unless a call went out in the last minute or we are
     /// backing off. Always an answer: failures are in the body.
     pub async fn get(&self, fresh: bool) -> Value {
