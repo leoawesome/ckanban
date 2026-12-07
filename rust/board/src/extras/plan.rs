@@ -589,6 +589,8 @@ pub fn share(h: &History, k: Kind, src: &Sources, now: f64) -> Share {
     // window's end isn't counted twice.
     let sessions_known = src.own.iter().any(|id| h.five.iter().chain(&h.week).any(|w| w.sessions.contains_key(id)));
     let groups = h.groups(k);
+    // For dollars in a window where this Mac's transcripts show nothing (rate 0): the recent rate, else unknown.
+    let recent = std::cell::OnceCell::new();
     for w in h.list(k) {
         let Some(_) = w.machine else { continue };
         let inside = |t: f64| w.start <= t && t < w.end;
@@ -598,7 +600,13 @@ pub fn share(h: &History, k: Kind, src: &Sources, now: f64) -> Share {
         let own = if sessions_known { sum(&src.own) } else { cli_sum };
         let helpers = sum(&src.helpers);
         let side: f64 = src.side.iter().filter(|(t, _)| inside(*t)).map(|(_, c)| c).sum();
-        let rate = History::group_of(&groups, w).map_or(0.0, |g| g.rate);
+        let mut rate = History::group_of(&groups, w).map_or(0.0, |g| g.rate);
+        if rate == 0.0 && own + side + helpers > 0.0 {
+            match *recent.get_or_init(|| h.rate(k, now)) {
+                Some(r) => rate = r,
+                None => continue,
+            }
+        }
         let mine = (own + side + helpers) * rate;
         if inside(now) {
             out.now = Some(mine);
@@ -1107,6 +1115,20 @@ mod tests {
         assert_eq!(s.runs, vec![Some(10.0), Some(30.0)]);
         // Nothing in the week: 0, known.
         assert_eq!(share(&h, Kind::Week, &src, now).total, None);
+        // Run cost in a window where no transcript shows anything (rate 0): unknown without a recent rate, else
+        // the run's own cost at that rate.
+        let mut h0 = History::default();
+        let empty = Win { machine: Some(0.0), seen_machine: Some(0.0), sessions: HashMap::new(), ..h.five[0].clone() };
+        h0.five.push(empty.clone());
+        assert_eq!(share(&h0, Kind::FiveHour, &src, now).total, None);
+        let mut old = h.five[0].clone();
+        old.start -= DAY;
+        old.end -= DAY;
+        old.resets -= DAY;
+        old.sessions = [("other".to_string(), 10.0)].into();
+        h0.five.insert(0, old);
+        // The day before: 50% for $10, 5%/$; the runs' $4 → 20%.
+        assert_eq!(share(&h0, Kind::FiveHour, &src, now).total, Some(20.0));
     }
 
     #[test]
