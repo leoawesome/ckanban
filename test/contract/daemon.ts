@@ -46,6 +46,8 @@ export interface Daemon {
   url: string;
   /** The phone access listener's port (CKANBAN_REMOTE_PORT); only `tailscale serve` would call it on a real Mac. */
   remotePort: number;
+  /** The Cloudflare gate port (CKANBAN_CF_PORT); only `cloudflared` would call it on a real Mac. */
+  cfPort: number;
   /** The data folder (what ~/.claude-kanban is for a real install). */
   home: string;
   /** The board's project folder. */
@@ -130,12 +132,15 @@ export async function startDaemon(opts: StartOptions = {}): Promise<Daemon> {
   const port = await freePort();
   let remotePort = await freePort();
   while (remotePort === port) remotePort = await freePort();
+  let cfPort = await freePort();
+  while (cfPort === port || cfPort === remotePort) cfPort = await freePort();
   const env: Record<string, string> = {
     PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
     HOME: userHome,
     CKANBAN_HOME: home,
     CKANBAN_PORT: String(port),
     CKANBAN_REMOTE_PORT: String(remotePort),
+    CKANBAN_CF_PORT: String(cfPort),
     CKANBAN_CLAUDE_BIN: join(bin, "claude"),
     // Never the user's real Chrome (the daemon falls back to /Applications/Google Chrome.app without it).
     CKANBAN_CHROME_BIN: join(bin, "google-chrome"),
@@ -242,7 +247,7 @@ export async function startDaemon(opts: StartOptions = {}): Promise<Daemon> {
     }
   };
 
-  return { pid: proc.pid, port, url, remotePort, home, project, env, chromeStarts, api, cli, log, exited, respawn, kill, stop };
+  return { pid: proc.pid, port, url, remotePort, cfPort, home, project, env, chromeStarts, api, cli, log, exited, respawn, kill, stop };
 }
 
 /** Polls `fn` until it returns a truthy value (or throws after `ms`). */

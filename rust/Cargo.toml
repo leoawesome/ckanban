@@ -37,6 +37,9 @@ comrak = { version = "1", default-features = false }
 sha2 = "0.10"
 # `ckanban watchdog`: local times in its log lines and notices.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# Phone access through Cloudflare: the RS256 check of Cloudflare Access login tokens (outside/cloudflare/token.rs).
+# Already in the build (the board's push notifications); same features, so nothing new is compiled.
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
 
 [features]
 # Release builds (scripts/build-bin.ts): the built web page (web/dist) goes into the binary (build.rs), as an installed

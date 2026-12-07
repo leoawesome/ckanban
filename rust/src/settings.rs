@@ -48,6 +48,21 @@ pub fn remote_port(board: u16, env_remote: Option<&str>, config_json: Option<&st
         .unwrap_or(board.wrapping_add(1))
 }
 
+/// The Cloudflare gate port (`crate::cf_gate`, the only port `cloudflared` may point at): CKANBAN_CF_PORT, else
+/// `cloudflarePort` in config.json, else the board's port + 2 (next to the phone access port).
+pub fn cloudflare_port(board: u16, env_cf: Option<&str>, config_json: Option<&str>) -> u16 {
+    #[derive(serde::Deserialize)]
+    struct Cf {
+        #[serde(rename = "cloudflarePort")]
+        cloudflare_port: Option<u16>,
+    }
+    env_cf
+        .and_then(|s| s.trim().parse::<u16>().ok())
+        .filter(|p| *p > 0)
+        .or_else(|| config_json.and_then(|s| serde_json::from_str::<Cf>(s).ok()).and_then(|c| c.cloudflare_port).filter(|p| *p > 0))
+        .unwrap_or(board.wrapping_add(2))
+}
+
 /// The source folder (the one with `web/index.html`): CKANBAN_REPO, else the nearest folder above the binary that
 /// has it (the binary sits in `rust/target/release/`).
 pub fn repo_root(env_repo: Option<&Path>, exe: &Path) -> Result<PathBuf, String> {
@@ -84,6 +99,9 @@ mod tests {
         assert_eq!(remote_port(7777, None, None), 7778);
         assert_eq!(remote_port(7777, Some("9000"), Some(r#"{"remotePort":9100}"#)), 9000);
         assert_eq!(remote_port(7777, None, Some(r#"{"remotePort":9100}"#)), 9100);
+        assert_eq!(cloudflare_port(7777, None, None), 7779);
+        assert_eq!(cloudflare_port(7777, Some("9001"), Some(r#"{"cloudflarePort":9200}"#)), 9001);
+        assert_eq!(cloudflare_port(7777, None, Some(r#"{"cloudflarePort":9200}"#)), 9200);
     }
 
     #[test]

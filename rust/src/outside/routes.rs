@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use super::agents_admin::AgentsAdmin;
 use super::bugreport::BugReports;
+use super::cloudflare::setup::CfSetup;
 use super::claude_signin::ClaudeSignIn;
 use super::mcp::Mcp;
 use super::phone::Phone;
@@ -22,6 +23,8 @@ pub struct Outside {
     pub bugs: Arc<BugReports>,
     /// Claude Code's own sign-in (`/api/claude-signin*`).
     pub claude: Arc<ClaudeSignIn>,
+    /// Phone access through Cloudflare (`/api/remote/cloudflare*`).
+    pub cloudflare: Arc<CfSetup>,
 }
 
 /// Whether one of the outside services answers this route (`parts`: the path after `/api/`).
@@ -29,6 +32,7 @@ pub fn claims(method: &str, parts: &[String], agents: bool) -> bool {
     match parts.first().map(String::as_str) {
         Some("mcp") | Some("passes") | Some("claude-signin") => true,
         Some("agents") => agents,
+        Some("remote") if parts.get(1).map(String::as_str) == Some("cloudflare") => matches!(method, "GET" | "POST" | "DELETE"),
         Some("remote") => parts.len() == 1 && (method == "GET" || method == "POST"),
         Some("bug-report") => method == "POST" && parts.len() <= 2,
         _ => false,
@@ -37,7 +41,8 @@ pub fn claims(method: &str, parts: &[String], agents: bool) -> bool {
 
 /// Whether the route may ask `userOnly` (so the router checks the caller first; the check runs `lsof`).
 pub fn may_ask_user(method: &str, parts: &[String]) -> bool {
-    matches!(parts.first().map(String::as_str), Some("passes") | Some("claude-signin")) && method != "GET"
+    let cloudflare = parts.first().map(String::as_str) == Some("remote") && parts.get(1).map(String::as_str) == Some("cloudflare");
+    (cloudflare || matches!(parts.first().map(String::as_str), Some("passes") | Some("claude-signin"))) && method != "GET"
 }
 
 impl Outside {
@@ -49,6 +54,7 @@ impl Outside {
                 let refresh = move || mcp.refresh();
                 self.agents.as_ref()?.answer(c, &refresh).await
             }
+            Some("remote") if c.parts.get(1).map(String::as_str) == Some("cloudflare") => self.cloudflare.answer(c).await,
             Some("remote") => self.phone.answer(c).await,
             Some("passes") => self.signin.answer(c).await,
             Some("bug-report") => self.bugs.answer(c).await,
@@ -77,6 +83,11 @@ mod tests {
         assert!(claims("GET", &p("remote"), true));
         assert!(!claims("PUT", &p("remote"), true));
         assert!(!claims("GET", &p("remote/x"), true));
+        assert!(claims("GET", &p("remote/cloudflare"), true));
+        assert!(claims("DELETE", &p("remote/cloudflare/key"), true));
+        assert!(may_ask_user("POST", &p("remote/cloudflare/setup")));
+        assert!(!may_ask_user("GET", &p("remote/cloudflare")));
+        assert!(!may_ask_user("POST", &p("remote")));
         assert!(claims("POST", &p("bug-report/draft"), true));
         assert!(!claims("GET", &p("bug-report"), true));
         assert!(!claims("POST", &p("bug-report/a/b"), true));

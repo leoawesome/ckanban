@@ -1,22 +1,46 @@
-import { useEffect, useState } from "react";
-import { api, copy, type RemoteState } from "../../lib/api";
+import { useEffect, useId, useRef, useState } from "react";
+import { api, copy, type CfState, type RemoteState } from "../../lib/api";
 import { Modal } from "../../components/Modal";
 import { timeAgo } from "../../lib/time";
 import { toast } from "../../components/toast";
 import { useNow } from "../../hooks/useNow";
+import { tabKeys } from "../../lib/tabKeys";
+import { CloudflareAccess } from "./CloudflareAccess";
 
-/** Header menu → Phone access: the tailnet link, its QR code and the on/off switch (same as `ckanban remote`). */
+const TABS = ["tailscale", "cloudflare"] as const;
+type Tab = (typeof TABS)[number];
+
+/**
+ * Header menu → Phone access, two tabs: Tailscale (the tailnet link, its QR code and the on/off switch, same as
+ * `ckanban remote`) and Your web address (Cloudflare with an email login, same as `ckanban remote cloudflare`).
+ */
 export function PhoneAccessDialog({ onClose }: { onClose: () => void }) {
   const [state, setState] = useState<RemoteState | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
+  const [cf, setCf] = useState<CfState | null>(null);
+  const [cfError, setCfError] = useState<string | null>(null);
+  const [tab, setTab] = useState<Tab>("tailscale");
+  const picked = useRef(false);
+  const ids = useId();
   useNow();
 
   const load = () => api.remote().then(setState).catch((e) => setError(e.message));
   useEffect(() => {
     load();
+    api.cfRemote().then(setCf).catch((e) => setCfError(e.message));
   }, []);
+  // Open on the web address tab when that is the one in use (or half set up) and Tailscale is off.
+  useEffect(() => {
+    if (picked.current || !state || !cf) return;
+    picked.current = true;
+    if ((cf.enabled || cf.stage) && !state.enabled) setTab("cloudflare");
+  }, [state, cf]);
+  const pick = (t: Tab) => {
+    picked.current = true;
+    setTab(t);
+  };
 
   const recheck = async () => {
     setChecking(true);
@@ -47,7 +71,22 @@ export function PhoneAccessDialog({ onClose }: { onClose: () => void }) {
   const down = tsDown || linkDown;
   return (
     <Modal title="Phone access" onClose={onClose} focusDialog>
-      <div className="phone-access">
+      <div className="tabs pa-tabs" role="tablist" aria-label="How the phone connects" onKeyDown={tabKeys(TABS, tab, pick, `${ids}-tab-`)}>
+        {TABS.map((t) => (
+          <button key={t} role="tab" id={`${ids}-tab-${t}`} aria-controls={`${ids}-panel`} aria-selected={tab === t} tabIndex={tab === t ? 0 : -1}
+            className={tab === t ? "active" : ""} onClick={() => pick(t)}>
+            {t === "tailscale" ? "Tailscale" : "Your web address"}
+          </button>
+        ))}
+      </div>
+      {tab === "cloudflare" ? (
+        <div className="phone-access" role="tabpanel" id={`${ids}-panel`} aria-labelledby={`${ids}-tab-cloudflare`}>
+          {!cf && !cfError && <div className="muted small"><span className="spinner" /> Checking…</div>}
+          {cfError && !cf && <div className="form-error" role="alert">{cfError}</div>}
+          <CloudflareAccess state={cf} setState={setCf} local={state?.local !== false} />
+        </div>
+      ) : (
+      <div className="phone-access" role="tabpanel" id={`${ids}-panel`} aria-labelledby={`${ids}-tab-tailscale`}>
         <p className="muted small">Open the board from your phone over Tailscale. Same as <code>ckanban remote on</code>.</p>
         {!state && !error && <div className="muted small"><span className="spinner" /> Checking…</div>}
         {state && (
@@ -112,6 +151,7 @@ export function PhoneAccessDialog({ onClose }: { onClose: () => void }) {
           )}
         </div>
       </div>
+      )}
     </Modal>
   );
 }

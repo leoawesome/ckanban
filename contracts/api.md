@@ -13,6 +13,26 @@ can answer the same requests. Record types named here live in `src/core/types.ts
 also listens on `127.0.0.1:<remotePort>`. Only `tailscale serve` points there. Every response on that listener carries
 the header `x-ckanban-listener: remote`. Routes below that say "local only" refuse requests from this listener.
 
+**Third listener (Cloudflare gate port).** `CKANBAN_CF_PORT`, else `cloudflarePort` in `config.json`, else port + 2,
+on `127.0.0.1` only, and only while `cloudflare.json` is ready (on, `stage: "done"`, a `<team>.cloudflareaccess.com`
+team, an `aud`, a plain host name and at least one allowed email; checked again on every request and every 5 s, and
+the setup turns it on and off without a restart). It is the only port `cloudflared` may
+point at. Every response carries `x-ckanban-listener: cloudflare`. Before anything else each request needs a Cloudflare
+Access login token: the one `Cf-Access-Jwt-Assertion` header, else the `CF_Authorization` cookie
+(`Cf-Access-Authenticated-User-Email` alone counts for nothing). The token must be an RS256 JWT (any other `alg`,
+`none` and HS* included, is refused; so is a `crit` header) signed by a key of `https://<team>/cdn-cgi/access/certs`
+(the `kid` names it), with `iss` exactly `https://<team>`, `aud` (string or array) holding the saved AUD, `exp` present
+and `exp`/`nbf`/`iat` right within 60 s, and `email` on the allowed list (exact, any case). Keys are fetched at most
+every 30 s (a new key id or keys over an hour old), one fetch at a time; keys over 3 hours old are dropped when a fetch
+fails, and no keys means refused. A refusal is a 403 `text/html` page in plain words; `daemon.log` gets the reason
+(at most once a minute per reason), never the token. A request that passes is served like a phone request (Host
+must be the saved `hostname`, a change's or a WebSocket's Origin `https://<hostname>`; "local only" routes refuse it)
+and, for user-only checks, counts as the user only when the caller's end of the connection is the cloudflared the
+daemon runs (looked up with lsof; anything else, or a lookup that fails, is not the user); the token header and cookie are removed before any route sees it. Open
+connections (WebSockets, the event stream) end when the port turns off or its team, `aud`, hostname or emails change,
+and a WebSocket or event stream also ends when the token that opened it expires. `CKANBAN_CF_CERTS_URL` (tests only,
+`http://127.0.0.1:` addresses only) replaces the certs address.
+
 **Format.** JSON in, JSON out (`content-type: application/json`). Exceptions are named per route (raw uploads, file
 bytes, images, the event stream, an HTML OAuth page, the WebSocket).
 
@@ -277,6 +297,57 @@ found"}`, also for `/info`.
 - Refusal texts on the phone access listener (403 `text/plain`): `forbidden: phone access is off (run \`ckanban remote
   on\` on the Mac)`; `forbidden` for another Host or a mutation's foreign Origin; `forbidden: open this board signed in
   to Tailscale as its owner` for a missing or other login. `remote.json` is re-read when its mtime changes.
+- Phone access through Cloudflare goes through its own gate port ("Third listener" in Basics) and `cloudflare.json`
+  (`data-files.md`); its setup routes are below.
+
+## Phone access through Cloudflare
+
+| Method | Path | Request | Success | Errors |
+|---|---|---|---|---|
+| GET | `/api/remote/cloudflare` | | 200 `CfStatus` | |
+| POST | `/api/remote/cloudflare/key` | `{key: string}` | 200 `CfStatus` | 400 key not a string, not key-shaped, or refused by Cloudflare (`/user/tokens/verify` not `active`); 502 Cloudflare unreachable |
+| DELETE | `/api/remote/cloudflare/key` | | 200 `CfStatus` (`keySaved: false`) | |
+| POST | `/api/remote/cloudflare/setup` | `{hostname: string, emails: string[]}` | 202 `CfStatus` (`working: true`): the steps run on in the daemon; read `GET` until `working` is false | 400 bad hostname (`https://` and a trailing `/` are dropped, case is lowered) or no valid email; 409 already on for this address, set up for another address (turn off first), or a setup/off already running |
+| POST | `/api/remote/cloudflare/emails` | `{emails: string[]}` | 200 `CfStatus`, plus `warning` when Cloudflare's rule couldn't be changed (the settings are saved first) | 400, 409 as above |
+| POST | `/api/remote/cloudflare/off` | `{}` | 200 `CfStatus`, plus `warning` when something the board made couldn't be removed (its id stays; off again retries) | 409 a setup is running |
+
+- `GET` is open like `GET /api/remote` (it holds no secret). Every change is user only and refused in this order:
+  403 `phone access can only be changed on this Mac` on the phone access listener and the Cloudflare gate port, 403
+  `board runs can't change phone access` with `x-ckanban-run`, 403 `userOnly`; all before any Cloudflare call or file
+  write. The key and the tunnel token are never in an answer or a log line.
+- `CfStatus`: `{enabled, ready, stage, working, hostname, url, qrSvg, allowedEmails, teamDomain, keySaved, keyUrl, error,
+  lastVisit, gate, gatePort, connector, tunnel, connected, stages}`. `enabled`: on and every step done; `ready`: the gate
+  port lets logins in; `stage`: as in `cloudflare.json` (null when not started); `gate`: the gate port listens;
+  `connector`: `running` or `stopped` (cloudflared); `tunnel`: Cloudflare's state of the tunnel (`healthy`, `degraded`,
+  `down`, `inactive`, `missing`; asked at most every 15 s, for 3 s, only while on and with a key), `connected`: `healthy`
+  or `degraded` (null when unknown); `qrSvg`: the address's QR code as in `GET /api/remote`, only while `enabled` (else
+  null); `lastVisit`: the last request that passed the gate (`cloudflare-visit.json`), only
+  while on. `stages`: one `{id, label, state, message, link?}` per step in order (`key` Cloudflare key, `domain`,
+  `zeroTrust`, `cloudflared`, `tunnel`, `address`, `login`, `connector`); `state` is `done`, `todo`, `working`,
+  `failed` or `needsYou` (the user must act in Cloudflare; `message` says what), `message` a plain sentence or null.
+  `key` has `link` = `keyUrl`, `zeroTrust` has `link` `https://one.dash.cloudflare.com/`.
+- `keyUrl`, the pre-filled Create API token page: `https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=`
+  + the URL-encoded `[{"key":"access","type":"edit"},{"key":"access_acct","type":"read"},{"key":"argotunnel","type":"edit"},
+  {"key":"dns","type":"edit"},{"key":"zone","type":"read"}]` + `&accountId=*&zoneId=all&name=ckanban-phone-access`
+  (Access: Apps and Policies edit, Access: Organizations read, Cloudflare Tunnel edit, DNS edit, Zone read).
+- The steps, each saved as `stage` before it runs; one that stops saves `error`, `errorStage` and `needsYou`, and the
+  next setup carries on from it: key (`GET /user/tokens/verify`); domain (`GET /zones?name=` from the longest suffix of
+  the hostname; must be `active`); Zero Trust (`GET /accounts/:a/access/organizations` `auth_domain`; missing: "pick
+  the Free plan (it costs $0, but Cloudflare asks for a card on file)"); cloudflared (found in Homebrew's places, PATH or
+  `<data>/bin`, else `brew install cloudflared`, else Cloudflare's GitHub release checked against its listed SHA-256);
+  tunnel (`cfd_tunnel` named `ckanban-<host with - for .>`, `config_src: "cloudflare"`; only the tunnel whose id the board saved
+  is reused: when one with that name exists that the board didn't save, it is left alone and the board makes its own
+  named `ckanban-<host>-<6 letters or digits>`;
+  configuration ingress `[{hostname, service: "http://127.0.0.1:<gate port>"}, {service: "http_status:404"}]`; its
+  token saved 0600); address (a proxied CNAME to `<tunnel id>.cfargotunnel.com`; any other record on that name that the
+  board didn't make is never changed: `needsYou`); login (a reusable allow policy with one `{email: {email}}` per
+  email, then a `self_hosted` Access app for the hostname using it; its `aud` is saved); connector (`enabled: true`,
+  `stage: "done"`: the gate port opens and the daemon runs `cloudflared tunnel --no-autoupdate run` with
+  `TUNNEL_TOKEN_FILE`, restarting it when it exits, ending it when the settings stop being ready or the gate port isn't
+  listening, e.g. another program holds it: then the `connector` step is `failed` with a plain message such as
+  "Another program is using the board's web address port ...").
+- `off`: saves `enabled: false` first (the gate port closes, the connector stops), removes the tunnel token, then
+  deletes the Access app, the policy, the DNS record and the tunnel the board made (404 counts as gone); the key stays.
 
 ## Browsers and devices
 

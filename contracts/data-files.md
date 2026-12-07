@@ -104,6 +104,9 @@ it listed).
   learned/pile.json  learned/changes.json                                                         CORE
   learned/scanned-at.json                                                                         CACHE
   notify.json  push.json  remote.json  automation-passes.json  helper.json                        CORE (some secrets)
+  cloudflare.json  cloudflare-key.json  cloudflare-visit.json                                     CORE (the key is a secret)
+  cloudflare-tunnel.json  cloudflare-tunnel.token                                                 CORE (secret: the tunnel token)
+  cloudflared.pid  cloudflared.log  bin/cloudflared                                               STATE (the connector)
   automation-passes.json.lock                                                                     STATE (empty lock file)
   board.lock  rust-board  rust-board-status.json                                                  STATE (who owns the board)
   devices.json  browsers.json  board-browsers.json  browsers/<id>/                                CORE
@@ -166,6 +169,14 @@ learned/scanned-at.json
 notify.json
 push.json
 remote.json
+cloudflare.json
+cloudflare-key.json
+cloudflare-visit.json
+cloudflare-tunnel.json
+cloudflare-tunnel.token
+cloudflared.pid
+cloudflared.log
+bin/cloudflared
 automation-passes.json
 automation-passes.json.lock
 board.lock                        # empty; locked by the daemon that owns the board
@@ -715,6 +726,14 @@ All CORE.
 | `notify.json` | JSON object, pretty +nl, `NotifySettings` (`notify.ts`) incl. `telegram: TelegramSettings` | `writeNotifySettings`, fixed-tmp, `0600` + chmod | every read | yes (bot token, webhook URL) |
 | `push.json` | JSON object, pretty +nl, `PushFile` `{ vapid: { publicKey, privateKey }, devices, dropped? }` (`push.ts`); VAPID keys made on first read | `PushService.write`, fixed-tmp, `0600` on create | every read | yes |
 | `remote.json` | JSON object, pretty +nl, `RemoteConfig` `{ enabled, host, allowedLogin, updatedAt }` (`remote.ts`); turning phone access off writes `enabled: false` and keeps the file (it is removed only when it can't be read). Schema: `schemas/remote.schema.json` | `RemoteAccess.write` (daemon and CLI), fixed-tmp | mtime | no |
+| `cloudflare.json` | JSON object, pretty +nl, mode 0600, `CfSettings` (`rust/src/outside/cloudflare/settings.rs`): `{ enabled, stage, teamDomain, aud, allowedEmails, hostname, tunnelId, tunnelName, accountId, zoneId, zoneName, dnsRecordId, appId, policyId, error, errorStage, needsYou, updatedAt }`; every field optional (a setup stopped half way reads); `stage`: "" not started, the id of the step the setup is at (`key`, `domain`, `zeroTrust`, `cloudflared`, `tunnel`, `address`, `login`, `connector`), `"done"` when it finished. `tunnelId`, `dnsRecordId`, `appId`, `policyId` are only ever things the board made (turning off removes exactly these). `error`/`errorStage`/`needsYou`: why the setup stopped (`errorStage: "off"`: turning off left something in Cloudflare). No secrets | the Cloudflare setup only (the gate never writes it), `.json.tmp` then rename | mtime + size | no |
+| `cloudflare-visit.json` | `{ lastVisitAt }`, mode 0600: the last request that passed the Cloudflare gate | the gate port, at most every 5 minutes, `.json.tmp` then rename | read when shown | no |
+| `cloudflare-key.json` | `{ key }`: the Cloudflare API key the setup uses, mode 0600, never logged or sent back by the API | the Cloudflare setup (`/api/remote/cloudflare/key`, `ckanban remote cloudflare key`); removed by forget | read when used | yes |
+| `cloudflare-tunnel.json` | `{ token }`: the tunnel's run token, mode 0600 | the setup's tunnel step; removed when turned off | read when the connector starts | yes |
+| `cloudflare-tunnel.token` | the bare tunnel token for cloudflared's `TUNNEL_TOKEN_FILE`, mode 0600 | the daemon, before each connector start; removed when turned off | by cloudflared | yes |
+| `cloudflared.pid` | the running connector's pid (text) | the daemon; removed when it stops; a left-behind one is ended at the next start | at daemon start | no |
+| `cloudflared.log` | cloudflared's own output (appended; started again past 2 MB) | cloudflared | last line for the status | no |
+| `bin/cloudflared` | cloudflared, only when the board downloaded it (no Homebrew) | the setup's cloudflared step | when started | no |
 | `automation-passes.json` | JSON object, pretty +nl, `{ version: 1, passes: Pass[] }` (`integrations/passes.ts`) | `Passes.write` (and `ckanban-rs`, `rust/src/passes.rs`, same format), random tmp, `0600` + chmod; every read-modify-write holds an exclusive `flock` on `automation-passes.json.lock` (macOS) | every read (`board-keys.ts`: mtime/size/inode cache) | yes (API keys, OAuth tokens) |
 | `automation-passes.json.lock` | empty file, `0600`; only its `flock` matters (Bun opens it with `O_EXLOCK`, `ckanban-rs` uses `flock(LOCK_EX)`) | made by the first locked write; never removed | n/a | no |
 | `helper.json` | JSON object, pretty +nl, `HelperSettings` `{ model, night, nightOptIn, feedback }` (`helper/settings.ts`) | atomic | every read | no |

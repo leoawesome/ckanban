@@ -51,6 +51,38 @@ export interface LearnedView {
 }
 
 /** Phone access over Tailscale (src/integrations/remote.ts). local: this page is open on the Mac, not the phone. */
+/** One step of the Cloudflare setup (`GET /api/remote/cloudflare` `stages`, contracts/api.md). */
+export interface CfStage {
+  id: "key" | "domain" | "zeroTrust" | "cloudflared" | "tunnel" | "address" | "login" | "connector";
+  label: string;
+  /** needsYou: the user must act in Cloudflare (`message` says what). */
+  state: "done" | "todo" | "working" | "failed" | "needsYou";
+  message: string | null;
+  link?: string;
+}
+
+/** Phone access through Cloudflare (`GET /api/remote/cloudflare`); never holds the key or the tunnel token. */
+export interface CfState {
+  enabled: boolean;
+  ready: boolean;
+  stage: string | null;
+  working: boolean;
+  hostname: string | null;
+  url: string | null;
+  qrSvg: string | null;
+  allowedEmails: string[];
+  teamDomain: string | null;
+  keySaved: boolean;
+  keyUrl: string;
+  error: string | null;
+  lastVisit: string | null;
+  connector: "running" | "stopped" | null;
+  tunnel: string | null;
+  connected: boolean | null;
+  stages: CfStage[];
+  warning?: string;
+}
+
 export interface RemoteState {
   enabled: boolean;
   url: string | null;

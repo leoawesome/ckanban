@@ -5,6 +5,7 @@
 //!   `mcp-seen.json`, `claude-ai-connectors.json`;
 //! - `signin`: the board's passes that reach a service (online MCP sign-in with OAuth, keys for an online server,
 //!   programs on this computer), `tools`, and the automations' pass calls (`automation-call`);
+//! - `cloudflare`: phone access through Cloudflare (`cloudflare.json` and the login token check of its gate port);
 //! - `phone`: phone access on and off (`POST /api/remote`, `tailscale serve`), `GET /api/remote`, the link check;
 //! - `agents_admin`: registering `ckanban mcp` with Claude Code and Codex (`POST /api/agents/:id/install|uninstall`);
 //! - `bugreport`: `POST /api/bug-report` and `/api/bug-report/draft`;
@@ -14,6 +15,7 @@
 pub mod agents_admin;
 pub mod bugreport;
 pub mod claude_signin;
+pub mod cloudflare;
 pub mod edge;
 pub mod mcp;
 pub mod phone;

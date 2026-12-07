@@ -22,6 +22,7 @@ const TEXT_PROPS = new Set(["label", "hint", "title"]);
 const ALLOWED: [string, string, string][] = [
   ["app/App.tsx", "git", "names the missing program to install"],
   ["features/usage/UsagePanel.tsx", "tokens", "token count only in the cost tooltip"],
+  ["features/settings/CloudflareAccess.tsx", "Create Token", "names the button on Cloudflare's own key page"],
   ["features/files/ShareMenu.tsx", "Copy markdown", "names the copy format"],
   ["features/ticket/TicketMenu.tsx", "Copy branch", "only shown when the folder has version history"],
   ["features/ticket/TicketMenu.tsx", "{ticket.branch}", "the name that Copy branch copies"],

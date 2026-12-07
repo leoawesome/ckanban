@@ -789,7 +789,7 @@ export function App() {
             badge: mcpAttention > 0 ? <span className="need-chip">{mcpAttention} to fix</span> : null,
           },
           ...(profile ? [{ label: "Board settings", icon: <SlidersIcon />, onSelect: () => setProfileDialog("edit") }] : []),
-          { label: "Phone access", icon: <DeviceIcon />, onSelect: () => setPhoneAccess(true), title: "Open this board from your phone over Tailscale" },
+          { label: "Phone access", icon: <DeviceIcon />, onSelect: () => setPhoneAccess(true), title: "Open this board from your phone, over Tailscale or at your own web address" },
           {
             label: "Alerts", icon: <InboxIcon />, onSelect: () => { location.hash = MESSAGES_HASH; },
             title: "Urgent things that wait on you",

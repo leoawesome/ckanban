@@ -92,6 +92,7 @@ ckanban update      # get the latest release (the board also shows a banner when
 ckanban restart     # restart the background service once nothing is running (--now: at once)
 ckanban open        # open the board
 ckanban remote on   # open the board from your phone over Tailscale (off / status too)
+ckanban remote cloudflare setup --host board.yourname.com --email you@example.com   # or at your own address, with an email login (status / key / emails / off too)
 ckanban uninstall   # stop and remove the service, turn off phone access, remove ckanban from Claude Code and Codex (your boards in ~/.claude-kanban stay)
 ```
 
@@ -102,6 +103,8 @@ It runs in the background and survives restarts ([details](docs/features.md#runs
 ## On your phone
 
 With [Tailscale](https://tailscale.com/download) on your Mac and phone (same account, MagicDNS and HTTPS certificates on for the tailnet), run `ckanban remote on` or use **⋯ → Phone access**. You get `https://<your-mac>.<tailnet>.ts.net` and a QR code. On a phone the board opens on the **Board** tab, one column at a time under five column tabs, with a bell for urgent *Alerts*, and tickets open full screen with *Chat*, *Tasks* and *Outputs* tabs. Add it to the Home Screen to use it like an app. Turn on **Notifications → This phone** to get a notification on the phone when a ticket needs you, no extra app needed. *More* shows your Claude plan usage and today's spend.
+
+**No Tailscale on the phone?** Put the board at your own web address instead (**⋯ → Phone access → Your web address**, or `ckanban remote cloudflare`). You need a domain on Cloudflare, Cloudflare's free Zero Trust plan (it costs $0, but Cloudflare asks for a card on file) and a Cloudflare key, which the window helps you make on a pre-filled page. Type the address and the emails that may get in, press **Set up**, and the board does the rest, ticking off each step; Cloudflare then asks for an email code before anyone gets in. If the phone already has the Tailscale one on its Home Screen, remove that one, or alerts arrive twice. Details in the [FAQ](docs/faq.md).
 
 ## Use the board from Claude Code / Codex
 
@@ -121,11 +124,13 @@ The server binds to `127.0.0.1` only and rejects requests with a non-localhost `
 
 Phone access (`ckanban remote on`) uses `tailscale serve`, which reaches only devices on your tailnet (never Tailscale Funnel, never public). Serve points at a separate loopback port (the board port + 1) where every request is treated as coming from the tailnet: it must use the `*.ts.net` name and come from the Tailscale login that turned it on (the `Tailscale-User-Login` header `tailscale serve` sets). Phone access can only be turned on or off on the Mac; the board's *Phone access* button refuses board runs, but runs have full access to your Mac, so they could still run `ckanban remote on`. Even then, only your own Tailscale login gets in. `ckanban remote off` turns it off again.
 
+Phone access at your own address (`ckanban remote cloudflare`) puts Cloudflare's email login in front: nobody reaches the Mac without a one-time code sent to an allowed email. Cloudflare's connector points only at a separate gate port (the board port + 2), which checks Cloudflare's signed login on every request (team, address, expiry, allowed email) and says no to everything when any of it is missing, so a broken setup locks everyone out rather than letting them in. The Cloudflare key stays in the board's data folder on this Mac (readable only by you) and is never shown or logged. It can only be set up or changed on the Mac, never by a board run through the window.
+
 ## FAQ
 
 Short answers on what runs where, what leaves your Mac, phone access, cost and uninstalling: **[docs/faq.md](docs/faq.md)**.
 
-- **Where does it listen?** Only on your Mac, at http://localhost:7777. Phone access is off until you turn it on, and then only your own Tailscale devices can reach it.
+- **Where does it listen?** Only on your Mac, at http://localhost:7777. Phone access is off until you turn it on, and then only your own Tailscale devices, or people who pass Cloudflare's email login for an allowed email at your own address, can reach it.
 - **What leaves my machine?** Your code goes to Anthropic through your own Claude Code. ckanban adds an update check, your plan usage and GitHub calls through `gh`; nothing else unless you turn it on.
 - **What does it cost?** Nothing. It's MIT licensed and runs on your own Claude plan; each card shows what its runs cost.
 

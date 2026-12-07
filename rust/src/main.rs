@@ -6,6 +6,7 @@
 mod agents;
 mod artifact;
 mod board_mode;
+mod cf_gate;
 mod cli;
 mod guard;
 mod js;
@@ -68,6 +69,7 @@ async fn dev() -> u8 {
     let env_port = std::env::var("CKANBAN_PORT").ok();
     let public_port = settings::board_port(env_port.as_deref(), config.as_deref());
     let remote_port = settings::remote_port(public_port, std::env::var("CKANBAN_REMOTE_PORT").ok().as_deref(), config.as_deref());
+    let cf_port = settings::cloudflare_port(public_port, std::env::var("CKANBAN_CF_PORT").ok().as_deref(), config.as_deref());
 
     let exe = std::env::current_exe().unwrap_or_default();
     let env_repo = std::env::var_os("CKANBAN_REPO").filter(|s| !s.is_empty()).map(PathBuf::from);
@@ -117,6 +119,10 @@ async fn dev() -> u8 {
     let mut sigint = signal(SignalKind::interrupt()).expect("SIGINT handler");
     eprintln!("ckanban-rs {} listening on http://localhost:{public_port}", cli::VERSION);
 
+    // The Cloudflare gate port: listens only while `cloudflare.json` is ready (cf_gate.rs); its setup (connect_outside)
+    // needs it, it starts serving below.
+    let cf = cf_gate::CfGate::new(cf_port, board.cf.clone());
+    let _ = board.cf_gate.set(cf.clone());
     // P2: the outside services (MCP servers, passes and sign-ins, phone access, agents, bug reports).
     board.connect_outside(notify.clone());
     let native = routes::Native::new(root.clone(), public_port, notify);
@@ -129,6 +135,7 @@ async fn dev() -> u8 {
     // Only when launchd runs this process; launchctl and plutil calls, so off the async threads.
     tokio::task::spawn_blocking(cli::launchd::ensure_watchdog_at_start);
     let phone_accept = phone.map(|l| tokio::spawn(phone::serve(l, web.clone(), native.clone(), board.clone())));
+    cf.start(web.clone(), native.clone(), board.clone());
     let accept = tokio::spawn(serve(listener, web, native, board.clone()));
     // A restart the board asked for (`POST /api/restart`, once its work is done) ends this process like a SIGTERM;
     // launchd starts it again.
@@ -155,6 +162,7 @@ async fn dev() -> u8 {
     if let Some(p) = phone_accept {
         p.abort();
     }
+    cf.close();
     board.stop(0);
     0
 }

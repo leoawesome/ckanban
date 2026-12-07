@@ -25,11 +25,40 @@ pub const PHONE_OFF: &str = "forbidden: phone access is off (run `ckanban remote
 pub const NOT_OWNER: &str = "forbidden: open this board signed in to Tailscale as its owner";
 pub const FORBIDDEN: &str = "forbidden";
 
-/// `Listener`: the board's own port (this Mac) or the phone access port (only `tailscale serve` points at it).
+/// `Listener`: the board's own port (this Mac), the phone access port (only `tailscale serve` points at it) or the
+/// Cloudflare gate port (only `cloudflared` points at it; the server checks each request's Cloudflare Access login
+/// before the board sees it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Listener {
     Local,
     Remote,
+    Cloudflare,
+}
+
+impl Listener {
+    /// A request from the user's phone (Tailscale or Cloudflare), not this Mac.
+    pub fn is_phone(self) -> bool {
+        self != Listener::Local
+    }
+}
+
+/// The gate of the Cloudflare gate port, after the login token passed: the Host is the board's Cloudflare address
+/// (`host`, as saved in `cloudflare.json`) and a change's Origin, when sent, is that address's page. None: it may go on.
+pub fn cloudflare_refusal(req: &Seen, host: &str) -> Option<&'static str> {
+    let Some(h) = req.host.as_deref() else { return Some(FORBIDDEN) };
+    if host.is_empty() || (h != host && h != format!("{host}:443")) {
+        return Some(FORBIDDEN);
+    }
+    let origin = req.origin.as_deref().filter(|o| !o.is_empty());
+    if mutation(&req.method) && origin.is_some_and(|o| o != remote_url(host)) {
+        return Some(FORBIDDEN);
+    }
+    None
+}
+
+/// `isAllowedSocket` on the Cloudflare gate port: a WebSocket upgrade also needs the address's page as its Origin.
+pub fn cloudflare_socket_allowed(req: &Seen, host: &str) -> bool {
+    cloudflare_refusal(req, host).is_none() && req.origin.as_deref() == Some(remote_url(host).as_str())
 }
 
 /// `RemoteConfig` in `src/integrations/remote.ts`, as `remote.json` holds it.
@@ -106,6 +135,10 @@ pub fn refusal(req: &Seen, port: u16, remote: Option<&RemoteConfig>, via: Listen
         }
         return None;
     }
+    // The Cloudflare port has its own gate (`cloudflare_refusal`); this one never lets it in.
+    if via == Listener::Cloudflare {
+        return Some(FORBIDDEN);
+    }
     let Some(remote) = remote else { return Some(PHONE_OFF) };
     let Some(host) = host else { return Some(FORBIDDEN) };
     if host != remote.host && host != format!("{}:443", remote.host) {
@@ -131,6 +164,7 @@ pub fn socket_allowed(req: &Seen, port: u16, remote: Option<&RemoteConfig>, via:
     match via {
         Listener::Local => LOCAL_HOSTS.iter().any(|h| origin == format!("http://{h}:{port}")),
         Listener::Remote => remote.is_some_and(|r| origin == remote_url(&r.host)),
+        Listener::Cloudflare => false,
     }
 }
 
@@ -197,6 +231,23 @@ mod tests {
         assert_eq!(refusal(&seen("GET", Some("mac.tail0.ts.net"), None, None), 1, Some(&c), r), Some(NOT_OWNER));
         assert_eq!(refusal(&seen("POST", Some("mac.tail0.ts.net"), Some("http://localhost:1"), Some("owner@example.com")), 1, Some(&c), r), Some(FORBIDDEN));
         assert_eq!(refusal(&seen("POST", Some("mac.tail0.ts.net"), Some("https://mac.tail0.ts.net"), Some("owner@example.com")), 1, Some(&c), r), None);
+    }
+
+    #[test]
+    fn cloudflare_host_and_origin() {
+        let h = "leo.example.dev";
+        assert_eq!(cloudflare_refusal(&seen("GET", Some(h), None, None), h), None);
+        assert_eq!(cloudflare_refusal(&seen("GET", Some("leo.example.dev:443"), None, None), h), None);
+        assert_eq!(cloudflare_refusal(&seen("GET", Some("localhost:7779"), None, None), h), Some(FORBIDDEN));
+        assert_eq!(cloudflare_refusal(&seen("GET", None, None, None), h), Some(FORBIDDEN));
+        assert_eq!(cloudflare_refusal(&seen("GET", Some(""), None, None), ""), Some(FORBIDDEN));
+        assert_eq!(cloudflare_refusal(&seen("POST", Some(h), Some("https://evil.dev"), None), h), Some(FORBIDDEN));
+        assert_eq!(cloudflare_refusal(&seen("POST", Some(h), Some("https://leo.example.dev"), None), h), None);
+        assert!(cloudflare_socket_allowed(&seen("GET", Some(h), Some("https://leo.example.dev"), None), h));
+        assert!(!cloudflare_socket_allowed(&seen("GET", Some(h), None, None), h));
+        // The other gate never lets the Cloudflare port in.
+        assert_eq!(refusal(&seen("GET", Some(h), None, None), 7, Some(&cfg()), Listener::Cloudflare), Some(FORBIDDEN));
+        assert!(!socket_allowed(&seen("GET", Some(h), Some("https://leo.example.dev"), None), 7, Some(&cfg()), Listener::Cloudflare));
     }
 
     #[test]

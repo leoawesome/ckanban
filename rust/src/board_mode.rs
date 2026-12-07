@@ -105,6 +105,8 @@ pub struct BoardMode {
     /// The same for a phone request: `userOnly` lets the owner's phone in after the header checks (Bun's
     /// `listener === "remote"`; the phone listener's gate already checked the login).
     phone_routes: browsers::routes::RouteCtx,
+    /// The same for the Cloudflare gate port: its login was checked before any route (`guard::cloudflare_user`).
+    cf_routes: browsers::routes::RouteCtx,
     sessions: Arc<Sessions>,
     chats: Arc<QuickChats>,
     hooks: Arc<EventHooks>,
@@ -129,6 +131,10 @@ pub struct BoardMode {
     remote_port: u16,
     root: PathBuf,
     remote: RemoteFile,
+    /// `cloudflare.json`, shared with the Cloudflare gate port (`cf_gate`).
+    pub cf: Arc<crate::outside::cloudflare::settings::SettingsFile>,
+    /// The Cloudflare gate port (set by `dev()`); the setup calls `sync()` on it after it saves `cloudflare.json`.
+    pub cf_gate: OnceLock<Arc<crate::cf_gate::CfGate>>,
     updates: UpdateChecker,
     /// Update now (`POST /api/update`): one update at a time, its progress in `install` of `/api/version`.
     installer: Arc<crate::self_update::Installer>,
@@ -216,6 +222,11 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         public_port,
         mask: mask.clone(),
         user_only: Arc::new(move |h, peer| Box::pin(async move { crate::guard::phone_user(&h, peer, remote_port).await })),
+    };
+    let cf_routes = browsers::routes::RouteCtx {
+        public_port,
+        mask: mask.clone(),
+        user_only: Arc::new(|h, peer| Box::pin(async move { crate::guard::cloudflare_user(&h, peer).await })),
     };
     // P2: the Share menu's Publish; the helper command is known once the server has its Bun (`connect_outside`).
     let publish_run: Arc<OnceLock<ckanban_board::git::publish::PublishRun>> = Arc::new(OnceLock::new());
@@ -549,6 +560,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         browsers,
         browser_routes,
         phone_routes,
+        cf_routes,
         hooks,
         git,
         landing,
@@ -563,6 +575,8 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         remote_port,
         root: root.to_path_buf(),
         remote: RemoteFile::new(root),
+        cf: Arc::new(crate::outside::cloudflare::settings::SettingsFile::new(root)),
+        cf_gate: OnceLock::new(),
         updates: UpdateChecker::new(),
         installer,
         versions: ModelVersions::new(Some(root.join("model-versions.json"))),
@@ -760,13 +774,7 @@ impl BoardMode {
     /// The user's own browser on this Mac or their phone through phone access (the owner-only rule of Restart now and
     /// Update now); never a replayed front desk request (`peer_port` 0), a run, a script or another program.
     async fn is_owner(&self, h: &HeaderMap, via: Listener, peer_port: u16) -> bool {
-        if peer_port == 0 {
-            false
-        } else if via == Listener::Remote {
-            guard::phone_user(h, peer_port, self.remote_port).await
-        } else {
-            guard::user_only(h, peer_port).await
-        }
+        peer_port != 0 && guard::user_on(via, h, peer_port, self.remote_port).await
     }
 
     /// Restarts at once (a moment after, so the answer goes out), winning over a quiet wait. Runs cut off carry on
@@ -859,6 +867,7 @@ impl BoardMode {
         let remote_port = self.remote_port;
         let user: UserCheck = match via {
             Listener::Remote => Box::new(move || Box::pin(async move { guard::phone_user(&headers, peer_port, remote_port).await })),
+            Listener::Cloudflare => Box::new(move || Box::pin(async move { guard::cloudflare_user(&headers, peer_port).await })),
             Listener::Local => Box::new(move || Box::pin(async move { guard::user_only(&headers, peer_port).await })),
         };
         let query = req.uri().query().map(str::to_string);
@@ -992,10 +1001,10 @@ impl BoardMode {
         // On the phone port a user-only huddle route also needs the request to come through Tailscale from another device.
         // Changes run under the huddles lock (`Huddles::op`), so for them the check (netstat, ps, tailscale) runs here,
         // before it; reads take no lock and ask only when a route needs it.
-        let (port, remote_port, phone) = (peer.port(), self.remote_port, via == Listener::Remote);
-        let checked = if phone && method != "GET" { Some(crate::guard::phone_user(&headers, port, remote_port).await) } else { None };
+        let (port, remote_port, phone) = (peer.port(), self.remote_port, via.is_phone());
+        let checked = if phone && method != "GET" { Some(crate::guard::user_on(via, &headers, port, remote_port).await) } else { None };
         let answer = tokio::task::spawn_blocking(move || {
-            let phone_user = move || checked.unwrap_or_else(|| ckanban_board::tickets::writer::block(crate::guard::phone_user(&headers, port, remote_port)));
+            let phone_user = move || checked.unwrap_or_else(|| ckanban_board::tickets::writer::block(crate::guard::user_on(via, &headers, port, remote_port)));
             let user: Option<&(dyn Fn() -> bool + Sync)> = if phone { Some(&phone_user) } else { None };
             let r = huddle_mod::routes::Req { method: &method, parts: &parts, query: &query, run, agent, source, body: &body, user };
             huddle_mod::routes::answer(&hs, &r)
@@ -1046,7 +1055,7 @@ impl BoardMode {
         let user = move || -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send>> {
             let headers = headers.clone();
             Box::pin(async move {
-                if via == Listener::Remote { crate::guard::phone_user(&headers, peer.port(), remote_port).await } else { crate::guard::user_only(&headers, peer.port()).await }
+                crate::guard::user_on(via, &headers, peer.port(), remote_port).await
             })
         };
         // Only a ticket's Usage tab reads the plan's numbers (cached; the first ask may go out to Anthropic).
@@ -1125,10 +1134,10 @@ impl BoardMode {
             }
         }
         // `userOnly` and `isOutsideBoard` look at the caller (the phone that passed its gate is the user).
-        let (port, phone, remote_port) = (peer.port(), via == Listener::Remote, self.remote_port);
+        let (port, phone, remote_port) = (peer.port(), via.is_phone(), self.remote_port);
         let (uh, oh) = (headers.clone(), headers);
         let user = move |what: &str| -> Result<(), (u16, String)> {
-            let allowed = if phone { ckanban_board::tickets::writer::block(crate::guard::phone_user(&uh, port, remote_port)) } else { ckanban_board::tickets::writer::block(crate::guard::user_only(&uh, port)) };
+            let allowed = ckanban_board::tickets::writer::block(crate::guard::user_on(via, &uh, port, remote_port));
             if allowed { Ok(()) } else { Err((403, crate::guard::refusal(what))) }
         };
         let outside = move || !phone && !request::has(&oh, "origin") && ckanban_board::tickets::writer::block(crate::guard::outside_board(port, std::process::id()));
@@ -1208,11 +1217,11 @@ impl BoardMode {
                 Err(e) => return Ok(self.error(StatusCode::INTERNAL_SERVER_ERROR, &e)),
             }
         }
-        let (port, phone, remote_port) = (peer.port(), via == Listener::Remote, self.remote_port);
+        let (port, phone, remote_port) = (peer.port(), via.is_phone(), self.remote_port);
         let user: hr::UserCheck = Arc::new(move |what: String| {
             let headers = headers.clone();
             Box::pin(async move {
-                let allowed = if phone { crate::guard::phone_user(&headers, port, remote_port).await } else { crate::guard::user_only(&headers, port).await };
+                let allowed = crate::guard::user_on(via, &headers, port, remote_port).await;
                 if allowed { Ok(()) } else { Err((403, crate::guard::refusal(&what))) }
             })
         });
@@ -1240,7 +1249,11 @@ impl BoardMode {
     #[allow(clippy::result_large_err)]
     pub async fn answer_request(&self, req: Request<Incoming>, peer: std::net::SocketAddr, via: Listener) -> Result<Response<Body>, Request<Incoming>> {
         if browsers::routes::owns(req.method(), req.uri().path(), req.headers()) {
-            let ctx = if via == Listener::Remote { &self.phone_routes } else { &self.browser_routes };
+            let ctx = match via {
+                Listener::Local => &self.browser_routes,
+                Listener::Remote => &self.phone_routes,
+                Listener::Cloudflare => &self.cf_routes,
+            };
             return Ok(self.browsers.answer(req, peer.port(), ctx).await);
         }
         if write_routes::wanted(req.method().as_str(), req.uri().path()) {
@@ -1287,6 +1300,7 @@ impl BoardMode {
         // from another device (`guard::phone_user`).
         let user: Arc<dyn Fn() -> bool + Send + Sync> = match via {
             Listener::Remote => Arc::new(move || ckanban_board::tickets::writer::block(crate::guard::phone_user(&headers, port, remote_port))),
+            Listener::Cloudflare => Arc::new(move || ckanban_board::tickets::writer::block(crate::guard::cloudflare_user(&headers, port))),
             Listener::Local => Arc::new(move || ckanban_board::tickets::writer::block(crate::guard::user_only(&headers, port))),
         };
         let r = write_routes::Req { method, path, query, run, huddle, source, content_type, file_name, body, user };
@@ -1357,7 +1371,17 @@ impl BoardMode {
         // 2. The gate.
         let remote = self.remote.active();
         let seen = Seen::of(req.method().as_str(), req.headers());
-        if let Some(why) = request::refusal(&seen, self.public_port, remote.as_ref(), via) {
+        if via == Listener::Cloudflare {
+            // Its login token already passed (`cf_gate`); the board's Cloudflare address as Host, its page as the Origin
+            // of a change and of a socket.
+            let host = self.cf.ready().map(|s| s.hostname).unwrap_or_default();
+            if let Some(why) = request::cloudflare_refusal(&seen, &host) {
+                return refused(why);
+            }
+            if wants_upgrade(req.headers()) && !request::cloudflare_socket_allowed(&seen, &host) {
+                return refused(request::FORBIDDEN);
+            }
+        } else if let Some(why) = request::refusal(&seen, self.public_port, remote.as_ref(), via) {
             return refused(why);
         }
         // A WebSocket upgrade (a GET, so no Origin check above) also needs the board's own page as its Origin
@@ -1398,7 +1422,7 @@ impl BoardMode {
         // user-only checks look at the caller, which for the phone is `tailscale serve`: they refuse the phone
         // (stricter than Bun, which lets the owner's phone in).
         let mut req = req;
-        if via == Listener::Remote {
+        if via.is_phone() {
             as_local(req.headers_mut(), self.public_port);
         }
         if let Some(res) = self.answer(&req).await {
@@ -1472,7 +1496,8 @@ impl BoardMode {
         let bugs = outside::bugreport::BugReports::new(self.root.clone(), None);
         let _ = self.outside_sat.signin.set(signin.clone());
         let claude = outside::claude_signin::ClaudeSignIn::new(outside::claude_signin::Options::new(), self.root.clone(), emit.clone());
-        let o = Arc::new(Outside { mcp: mcp.clone(), signin, phone: phone.clone(), agents, bugs, claude: claude.clone() });
+        let cloudflare = self.cloudflare_setup();
+        let o = Arc::new(Outside { mcp: mcp.clone(), signin, phone: phone.clone(), agents, bugs, claude: claude.clone(), cloudflare });
         if self.outside.set(o).is_ok() {
             mcp.start();
             phone.watch();
@@ -1480,6 +1505,35 @@ impl BoardMode {
             // The helper offers a check-in only when some MCP server works (`checkinOffer`).
             self.mirror_mcp(mcp);
         }
+    }
+
+    /// Phone access through Cloudflare's setup, with the daemon's gate port (set before this) and the connector, which
+    /// starts here and follows `cloudflare.json` every 5 s like the gate port.
+    fn cloudflare_setup(self: &Arc<Self>) -> Arc<crate::outside::cloudflare::setup::CfSetup> {
+        use crate::outside::cloudflare::{api, connector, setup};
+        let log: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(|line: &str| eprintln!("ckanban-rs: {line}"));
+        let gate = self.cf_gate.get().cloned();
+        // The connector runs only while the gate port really listens (another program may hold the port).
+        let g0 = gate.clone();
+        let gate_check: connector::GateCheck = Arc::new(move || match &g0 {
+            Some(g) => g.listening(),
+            None => Err("The board's web address port isn't set up in this daemon".into()),
+        });
+        let conn = connector::Connector::new(&self.root, self.cf.clone(), gate_check, log.clone());
+        conn.start(std::time::Duration::from_secs(5));
+        let gate_port = gate.as_ref().map(|g| g.port()).unwrap_or(0);
+        let (g1, g2, c2) = (gate.clone(), gate, conn.clone());
+        let daemon = setup::Daemon {
+            connector: conn,
+            gate_running: Arc::new(move || g1.as_ref().is_some_and(|g| g.running())),
+            on_change: Arc::new(move || {
+                if let Some(g) = &g2 {
+                    let _ = g.sync();
+                }
+                c2.sync();
+            }),
+        };
+        setup::CfSetup::new(self.root.clone(), gate_port, self.cf.clone(), api::real_connect(), connector::real_install(), Some(daemon), log)
     }
 
     /// Claude's sign-in: its status check on a timer, a check soon after a run shows a sign-in error (one event at a
@@ -1602,6 +1656,7 @@ impl BoardMode {
             match via {
                 Listener::Remote => crate::guard::phone_user(h, peer.port(), self.remote_port).await,
                 Listener::Local => crate::guard::user_only(h, peer.port()).await,
+                Listener::Cloudflare => crate::guard::cloudflare_user(h, peer.port()).await,
             }
         } else {
             false
@@ -1736,8 +1791,8 @@ impl BoardMode {
             }
             Own::Profile => {
                 let host = request::header_text(h, "host");
-                let port = if via == Listener::Remote { 0 } else { self.remote_port };
-                if via == Listener::Remote || !request::profile_allowed(request::has(h, RUN_HEADER), host.as_deref(), port) {
+                let port = if via.is_phone() { 0 } else { self.remote_port };
+                if via.is_phone() || !request::profile_allowed(request::has(h, RUN_HEADER), host.as_deref(), port) {
                     return self.error(StatusCode::FORBIDDEN, "profiles are taken from this Mac only");
                 }
                 match system::profile(query_value(query, "seconds").as_deref(), &self.root).await {

@@ -115,7 +115,7 @@ impl BoardMode {
             return self.error(StatusCode::FORBIDDEN, "a board run can't also be the front desk");
         }
         // The front desk's runs are on this Mac: its header never comes in through phone access.
-        if via == Listener::Remote {
+        if via.is_phone() {
             return self.error(StatusCode::FORBIDDEN, "This front desk identity isn't valid (the board restarted or the chat changed). Ask the user to send the message again.");
         }
         let bytes = match Limited::new(body, MAX_BODY).collect().await {

@@ -73,6 +73,8 @@ Usage:
   ckanban update       Update to the latest release; the board restarts once nothing is running
   ckanban remote on|off|status
                        Phone access over Tailscale (tailnet only, your login only)
+  ckanban remote cloudflare status|key|setup|emails|off
+                       Phone access through Cloudflare at your own address, with an email login
   ckanban artifact publish <file> [--url <artifact url>] [--title <title>]
                        Publish a page to claude.ai (works from headless board runs)
   ckanban artifact read <url> [--out <file>]
@@ -133,6 +135,7 @@ pub fn run(argv: &[String]) -> Option<u8> {
         Some("mcp") if !rest.is_empty() => board_cmd(agents::mcp_command(rest)),
         Some("browser-mcp") => browser_mcp::run(rest),
         Some("artifact") => artifact::run(rest),
+        Some("remote") if rest.first().map(String::as_str) == Some("cloudflare") => remote::cloudflare(&rest[1..]),
         Some("remote") => remote::run(rest.first().map(String::as_str)),
         Some("update") => update::run(VERSION),
         Some("--version" | "-v" | "version") => {

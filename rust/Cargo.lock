@@ -242,6 +242,7 @@ dependencies = [
 name = "ckanban-rs"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "base64",
  "bytes",
  "chrono",

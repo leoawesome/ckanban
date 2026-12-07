@@ -51,6 +51,50 @@ pub async fn phone_user(headers: &HeaderMap, peer_port: u16, remote_port: u16) -
     headers_allow(headers) && from_phone(headers, peer_port, remote_port).await
 }
 
+/// `userOnly` on the Cloudflare gate port. Nothing reaches a route on that port without a valid Cloudflare Access login
+/// for an allowed email (`crate::cf_gate` checks it first). A program on this Mac that got hold of such a token could
+/// call the port itself, so user-only actions also need the caller's end of the connection to be the daemon's own
+/// connector (`connector::running_pid`). Fails closed: no connector, a replayed request (`peer_port` 0), or a lookup
+/// that can't be done is not the user (reading the board with a valid token is unaffected).
+pub async fn cloudflare_user(headers: &HeaderMap, peer_port: u16) -> bool {
+    let connector = crate::outside::cloudflare::connector::running_pid();
+    headers_allow(headers) && from_connector(peer_port, connector, std::process::id()).await
+}
+
+/// Whether every process on the caller's end of `peer_port` (this daemon left out) is `connector`, the cloudflared the
+/// daemon started.
+pub async fn from_connector(peer_port: u16, connector: Option<u32>, own_pid: u32) -> bool {
+    let Some(connector) = connector.filter(|p| *p > 0) else { return false };
+    if peer_port == 0 {
+        return false;
+    }
+    let ok = with_slow_retry("Cloudflare user-only check", |limit| async move {
+        let lsof = run_tool(&[LSOF, "-nP", &caller_lsof_addr(peer_port), "-sTCP:ESTABLISHED", "-Fp"], limit).await?;
+        Some(only_connector(&lsof_pids(&lsof), connector, own_pid))
+    })
+    .await;
+    if !ok {
+        eprintln!("ckanban-rs: Cloudflare gate: refused a user-only request: its caller isn't the board's connector");
+    }
+    ok
+}
+
+/// The caller's pids (from lsof, this daemon's own left out) are exactly the connector: at least one, all of them it.
+pub fn only_connector(pids: &[u32], connector: u32, own_pid: u32) -> bool {
+    let callers: Vec<u32> = pids.iter().copied().filter(|p| *p != own_pid).collect();
+    !callers.is_empty() && callers.iter().all(|p| *p == connector)
+}
+
+/// `userOnly` for the listener the request came in on.
+pub async fn user_on(via: ckanban_board::gate::request::Listener, headers: &HeaderMap, peer_port: u16, remote_port: u16) -> bool {
+    use ckanban_board::gate::request::Listener;
+    match via {
+        Listener::Local => user_only(headers, peer_port).await,
+        Listener::Remote => phone_user(headers, peer_port, remote_port).await,
+        Listener::Cloudflare => cloudflare_user(headers, peer_port).await,
+    }
+}
+
 /// Whether a phone-port request came through Tailscale from another device, in three steps:
 /// - The caller's end of the TCP connection belongs to Tailscale's own forwarder: a root process that is the standalone
 ///   app's system extension or the open-source `tailscaled`. A board run, a shell, curl or a script runs as this user,
@@ -404,6 +448,44 @@ pub fn driven_browser(pid: u32, parents: &HashMap<u32, u32>, args: &HashMap<u32,
 mod tests {
     use super::*;
     use hyper::header::HeaderValue;
+
+    #[test]
+    fn only_the_connector_counts_on_the_gate_port() {
+        assert!(only_connector(&[42, 7], 42, 7));
+        assert!(!only_connector(&[7], 42, 7), "only the daemon itself: no caller found");
+        assert!(!only_connector(&[], 42, 7));
+        assert!(!only_connector(&[42, 99, 7], 42, 7), "another program on the same connection");
+        assert!(!only_connector(&[99, 7], 42, 7));
+    }
+
+    /// A real connection to a port this test holds: the caller is the "connector" only when its pid is the one given.
+    /// A program on this Mac (here this test process itself, or `nc` with another pid named) is refused.
+    #[tokio::test]
+    async fn gate_port_caller_must_be_the_connector() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut nc = tokio::process::Command::new("/usr/bin/nc")
+            .args(["127.0.0.1", &port.to_string()])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let (_held, peer) = listener.accept().await.unwrap();
+        let nc_pid = nc.id().unwrap();
+        let me = std::process::id();
+        assert!(from_connector(peer.port(), Some(nc_pid), me).await, "the connector's own connection counts");
+        assert!(!from_connector(peer.port(), Some(nc_pid + 100_000), me).await, "a caller that isn't the connector");
+        assert!(!from_connector(peer.port(), None, me).await, "no connector running");
+        assert!(!from_connector(0, Some(nc_pid), me).await, "a replayed request");
+        // This process calls the port itself (a program on the Mac with a token): refused even if named the connector
+        // of another pid, and it can't name itself (its own pid is left out as the daemon's).
+        let _own = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let (_held2, own_peer) = listener.accept().await.unwrap();
+        assert!(!from_connector(own_peer.port(), Some(nc_pid), me).await);
+        assert!(!from_connector(own_peer.port(), Some(me), me).await);
+        let _ = nc.kill().await;
+    }
 
     fn h(pairs: &[(&'static str, &'static str)]) -> HeaderMap {
         let mut m = HeaderMap::new();

@@ -89,6 +89,8 @@ Usage:
   ckanban update       Update to the latest release; the board restarts once nothing is running
   ckanban remote on|off|status
                        Phone access over Tailscale (tailnet only, your login only)
+  ckanban remote cloudflare status|key|setup|emails|off
+                       Phone access through Cloudflare at your own address, with an email login
   ckanban artifact publish <file> [--url <artifact url>] [--title <title>]
                        Publish a page to claude.ai (works from headless board runs)
   ckanban artifact read <url> [--out <file>]
@@ -563,6 +565,33 @@ Only <login> can open it, from devices on your tailnet (never public).
   When Tailscale is stopped or can't be checked, a blank line and `Tailscale is off on this Mac (state: <backendState>): phone can't connect. Open the Tailscale app; turn on "Launch Tailscale at login" in its Settings.` (or `Can't check Tailscale on this Mac: ...`) are inserted before the blank line and QR.
 - Bad action: stderr `usage: ckanban remote on|off|status`, exit 1. A `RemoteError` (Tailscale missing, not signed in, port taken...): message on stderr, exit 1. Exact Tailscale command lines and error texts live in `src/integrations/remote.ts`; not repeated here.
 
+### `ckanban remote cloudflare status|key|setup|emails|off`
+
+Runs the same setup as `/api/remote/cloudflare*` (`api.md`, "Phone access through Cloudflare") on the same files
+(`cloudflare.json`, `cloudflare-key.json`, `cloudflare-tunnel.json`); the running daemon follows `cloudflare.json`
+within 5 s (opens its gate port, runs cloudflared). Gate port: `gatePort` from the running daemon's
+`GET /api/remote/cloudflare`; `setup` refuses (stderr, exit 1) when the daemon doesn't answer. Inside a board run
+(`CKANBAN_TICKET` set) `key`, `setup` and `emails` refuse (stderr `Changing phone access is disabled inside a board
+run ...`, exit 1); `status` and `off` work. No command means `status`.
+
+- `status`: `Phone access through Cloudflare is on: https://<host>` (or `isn't finished (for <host>).` / `is off.`),
+  `Allowed emails: ...`, `Cloudflare key: saved on this Mac|not saved`, `Connector: connected|not connected (<state>)`
+  while on, `Last phone visit: <ISO>`; when not on (or with an error) a blank line and each step as `  <label>: done|to
+  do|working|failed|needs you` with its message on the next line, and for a missing key the key page link and `Then run:
+  ckanban remote cloudflare key`.
+- `key`: reads the key from a prompt that doesn't echo (a terminal) or stdin's first line; never an argument (an
+  argument: stderr, exit 1). Checked with Cloudflare first; stdout `Key checked with Cloudflare and saved on this Mac.`
+  then the status. `key --forget` removes it from this Mac.
+- `setup --host <address> --email <email> [--email ...]` (also `--email a,b`): prints each step's label as `<label>...`,
+  then `Set up. The board starts the connector within a few seconds ...` and the status (exit 0); a step that stops
+  prints the status with its message, exit 1. Refusals (bad address or email, already on, another address still set up,
+  a setup already running): stderr, exit 1.
+- `emails --email ...`: changes the allowed emails (settings, then Cloudflare's rule); `off`: turns it off and removes
+  what the board made in Cloudflare (the key stays). A part that couldn't be changed or removed: `Warning: <text>` on
+  stderr, exit 0.
+- Anything else: stderr usage (starts `usage: ckanban remote cloudflare status`), exit 1. `ckanban remote on|off|status`
+  (Tailscale) is unchanged.
+
 ### `ckanban mcp install|uninstall [--claude] [--codex]` and `ckanban mcp status`
 
 No HTTP. Neither flag means both agents. The registered command (`serverArgv`) is `[execPath, "mcp"]` for the binary or `[execPath, <src>/cli.ts, "mcp"]` from source.
@@ -617,6 +646,10 @@ From a full grep of `process.env` and env-object reads under `src/`:
 | `CKANBAN_HOME` | data root (default `~/.claude-kanban`); also listed as an internal folder runs must not treat as a project |
 | `CKANBAN_PORT` | listen port on 127.0.0.1; overrides `config.json` `port` (default 7777). The daemon also sets it in automation scripts' environment |
 | `CKANBAN_REMOTE_PORT` | phone access listener port (else `config.json` `remotePort`, else port + 1) |
+| `CKANBAN_CF_PORT` | Cloudflare gate port (else `config.json` `cloudflarePort`, else port + 2); see "Third listener" in `api.md` |
+| `CKANBAN_CF_API` | test hook: the Cloudflare API base the setup calls, in place of `https://api.cloudflare.com/client/v4`; only `http://127.0.0.1:` addresses count |
+| `CKANBAN_CLOUDFLARED` | test hook: the cloudflared binary to use; the setup never installs one when it is set |
+| `CKANBAN_CF_CERTS_URL` | test hook: where the Cloudflare gate fetches the team's keys, in place of `https://<team>/cdn-cgi/access/certs` (the issuer check still uses the team) |
 | `CKANBAN_CLAUDE_BIN` | Claude Code binary for runs, chats, huddles, quick chats, side calls, MCP checks (default `claude`) |
 | `CKANBAN_CHROME_BIN` | Chrome binary for board browsers, tried before `/Applications/Google Chrome.app/...` and `~/Applications/...` |
 | `CKANBAN_TAILSCALE` | The `tailscale` command for phone access, tried before `/Applications/Tailscale.app/...` and PATH (tests point it at a stub) |

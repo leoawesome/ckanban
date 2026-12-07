@@ -17,7 +17,7 @@ import type { FileContent, FileEntry, FileRootName, OutputFile, TicketDiff, Tick
 import type { DroppedPushDevice, InboxItem, NotifyPatch, NotifyState, PushDevice } from "./types/helper";
 import type { GenericSquadResult, HandIn, Huddle, HuddleFinding, HuddleLearning, HuddleMessage, HuddleMode, HuddleNote, HuddleNotes, HuddleParticipant, HuddlePreset, HuddleTemplate, LayerInfo, Level, ParticipantSession, RosterEntry, SquadCardRef, SquadCardState, SquadDraft, TeammateCardState } from "./types/huddle";
 import type { CronPreview, Job, Schedule, ScheduleHistoryItem, ScheduleInput } from "./types/schedules";
-import type { BugBlock, BugBlockId, BugReportResult, LearnCandidate, LearnChange, LearnedView, RemoteState } from "./types/settings";
+import type { BugBlock, BugBlockId, BugReportResult, LearnCandidate, LearnChange, LearnedView, RemoteState, CfState } from "./types/settings";
 import type { ActivityEntry, Comment, FamilyViewRow, FeatureStatus, Proposal, RewindResult, RewindUndoState, Ticket, TicketMode, UndoRewindResult, Workspace } from "./types/ticket";
 import type { TeamUsage, TodaySpend } from "./types/usage";
 
@@ -66,6 +66,12 @@ export const api = {
   health: () => req<Health>("GET", "/api/health"),
   remote: () => req<RemoteState>("GET", "/api/remote"),
   setRemote: (enabled: boolean) => req<RemoteState>("POST", "/api/remote", { enabled }),
+  /** Phone access through Cloudflare: setup answers 202 and runs on; read `cfRemote` until `working` is false. */
+  cfRemote: () => req<CfState>("GET", "/api/remote/cloudflare"),
+  cfSaveKey: (key: string) => req<CfState>("POST", "/api/remote/cloudflare/key", { key }),
+  cfSetup: (hostname: string, emails: string[]) => req<CfState>("POST", "/api/remote/cloudflare/setup", { hostname, emails }),
+  cfEmails: (emails: string[]) => req<CfState>("POST", "/api/remote/cloudflare/emails", { emails }),
+  cfOff: () => req<CfState>("POST", "/api/remote/cloudflare/off", {}),
   browsers: () => req<BrowsersState>("GET", "/api/browsers"),
   renameBrowser: (deviceId: string, name: string) => req<BrowsersState>("PATCH", `/api/browsers/${encodeURIComponent(deviceId)}`, { name }),
   removeBrowser: (deviceId: string) => req<BrowsersState>("DELETE", `/api/browsers/${encodeURIComponent(deviceId)}`),
