@@ -52,7 +52,9 @@ and HTTP calls, as `contracts/cli.md` writes them. The CLI contract tests run it
   itself in; the board's Update now, `POST /api/update`, runs the same steps through its `Installer`, one at a time in
   the background), then asks for a quiet restart; a build from source says how to update from source. `uninstall` turns phone access off with this binary's `remote off`.
 - `src/cli/artifact.rs`: `artifact publish|read|publish-output` on `src/artifact.rs` (the port of `runArtifactJob`:
-  Claude Code on a pty, and the Markdown page with `comrak`). No command hands anything to Bun any more (P3).
+  a headless `claude -p` with `CLAUDE_CODE_ARTIFACT=1`, Claude Code on a pty when that offers no Artifact tool, and the
+  Markdown page with `comrak`). Board runs get the same switch from `runner::artifact_env` when the board's artifacts
+  setting is on. No command hands anything to Bun any more (P3).
 
 ## The MCP server (`ckanban-rs mcp`)
 

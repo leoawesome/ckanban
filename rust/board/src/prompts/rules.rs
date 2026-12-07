@@ -566,14 +566,15 @@ pub fn mentions_artifact(texts: &[Option<&str>]) -> bool {
     texts.iter().any(|s| s.is_some_and(|s| !s.is_empty() && RE.is_match(s)))
 }
 
-/// How a board run publishes and reads claude.ai artifacts (board setting on), else "".
+/// How a board run publishes and reads claude.ai artifacts (board setting on), else "". Runs then have Claude Code's
+/// own artifact tools (`runner::artifact_env`); the helper is the fallback when a Claude Code update drops them.
 pub fn artifact_rule(on: bool) -> String {
     if !on {
         return String::new();
     }
     let cmd = deps::helper_command();
     cat!(
-        "\n\n# claude.ai artifacts\nThe Artifact tool is not available in board runs. To publish or read a claude.ai artifact, run this helper with Bash instead (each call can take a minute or two):\n- New page: `",
+        "\n\n# claude.ai artifacts\nTo publish, read or update a claude.ai artifact, use Claude Code's own artifact tools (the Artifact tool or the `mcp__claude-artifacts__` tools; load them with ToolSearch if they are deferred). To update a page so it keeps the same link, read it first, then publish your edited file to its url (keep its `<title>`: it names the page). Include the page's URL in your summary.\nOnly if those tools are missing in this session, run this helper with Bash instead (each call can take a minute or two):\n- New page: `",
         cmd,
         " artifact publish <file.html> [--title \"Title\"]`\n- Update an existing artifact (keeps the same link): first `",
         cmd,
@@ -586,11 +587,12 @@ pub fn artifact_rule(on: bool) -> String {
 }
 
 pub const PLANNING_ARTIFACT_RULE: &str = "# claude.ai artifacts
-The Artifact tool is not available here. To read, update or publish a claude.ai artifact, use the ckanban MCP tools (each call can take a minute or two). Publishing artifacts is allowed while planning:
+To read, update or publish a claude.ai artifact, use Claude Code's own artifact tools (the Artifact tool or the `mcp__claude-artifacts__` tools; load them with ToolSearch if they are deferred). Publishing artifacts is allowed while planning. To update a page so it keeps the same link, read it first, then publish the edited page to its url (keep its `<title>`: it names the page).
+Only if those tools are missing here, or publishing needs a file you can't write while planning, use the ckanban MCP tools instead (each call can take a minute or two):
 - Read one: `read_artifact` with its url returns the page source.
 - Update one (keeps the same link): `read_artifact` it, edit the HTML (keep its `<title>`: it names the page), then `publish_artifact` with the full edited page and the same url.
 - New page: `publish_artifact` with a complete HTML document (and a title).
-Reply with the printed URL.";
+Reply with the page's URL.";
 
 /// Planning chats draw HTML mockups for UI work as reply blocks (`mockupsRule`).
 pub fn mockups_rule(output_dir: &str) -> String {

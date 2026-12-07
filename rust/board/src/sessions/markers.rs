@@ -291,6 +291,20 @@ pub fn published(text: &str) -> Vec<(String, String)> {
     PUBLISHED.captures_iter(text).map(|c| (c[1].to_string(), c[2].to_string())).collect()
 }
 
+/// Claude Code's artifact MCP tools that publish a version (`mcp__claude-artifacts__…`).
+const MCP_PUBLISHERS: [&str; 3] = ["publish_files", "publish_version", "edit_version"];
+const MCP_ARTIFACTS: &str = "mcp__claude-artifacts__";
+
+/// The page an artifact MCP publish answered with: (title, url) from the JSON it returns (`{"url": …, "title": …}`),
+/// when its url is a claude.ai artifact link.
+pub fn published_json(text: &str) -> Option<(String, String)> {
+    static URL: LazyLock<Regex> = LazyLock::new(|| js_re(r"^https://claude\.ai/(?:code/)?artifact/[A-Za-z0-9-]+$"));
+    let v: Value = serde_json::from_str(text.trim()).or_else(|_| serde_json::from_str(text.lines().next().unwrap_or(""))).ok()?;
+    let url = v.get("url").and_then(Value::as_str).filter(|u| URL.is_match(u))?;
+    let title = v.get("title").and_then(Value::as_str).filter(|t| !t.trim().is_empty()).unwrap_or("artifact");
+    Some((title.trim().to_string(), url.to_string()))
+}
+
 /// `/\b<phrase>\b/.test(text)` with JS's ASCII word boundaries (the phrase starts and ends with a word character).
 fn has_phrase(text: &str, phrase: &str) -> bool {
     let word = |b: Option<&u8>| b.is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_');
@@ -308,10 +322,14 @@ pub(crate) fn tool_is(name: &str, tool: &str) -> bool {
     name == tool || name.strip_suffix(tool).is_some_and(|p| p.ends_with("__"))
 }
 
-/// A tool call that publishes an artifact (the Artifact tool, publish_artifact, or `ckanban artifact publish`).
+/// A tool call that publishes an artifact (the Artifact tool, Claude Code's artifact MCP publish tools,
+/// publish_artifact, or `ckanban artifact publish`).
 pub fn is_publisher(block: &Value) -> bool {
     let name = get(block, "name");
     if name.and_then(Value::as_str) == Some("Artifact") || tool_is(&js::string_or_empty(name), "publish_artifact") {
+        return true;
+    }
+    if name.and_then(Value::as_str).and_then(|n| n.strip_prefix(MCP_ARTIFACTS)).is_some_and(|t| MCP_PUBLISHERS.contains(&t)) {
         return true;
     }
     name.and_then(Value::as_str) == Some("Bash")
@@ -579,7 +597,7 @@ pub fn card_entry(block: &Value) -> Option<Obj> {
 
 #[cfg(test)]
 mod tests {
-    use super::{assistant_block, card_entry};
+    use super::{assistant_block, card_entry, is_publisher, published_json};
     use serde_json::{Value, json};
 
     fn deletion(input: Value) -> Option<Value> {
@@ -601,4 +619,21 @@ mod tests {
         let o = assistant_block("Just an answer.");
         assert_eq!(serde_json::Value::Object(o), json!({ "text": "Just an answer." }));
     }
+
+    #[test]
+    fn artifact_mcp_publishers() {
+        let tool = |name: &str| json!({ "type": "tool_use", "name": name, "input": {} });
+        for n in ["mcp__claude-artifacts__publish_files", "mcp__claude-artifacts__publish_version", "mcp__claude-artifacts__edit_version", "Artifact", "mcp__ckanban__publish_artifact"] {
+            assert!(is_publisher(&tool(n)), "{n}");
+        }
+        for n in ["mcp__claude-artifacts__read_artifact", "mcp__claude-artifacts__delete_artifact", "mcp__other__publish_files"] {
+            assert!(!is_publisher(&tool(n)), "{n}");
+        }
+        let url = "https://claude.ai/artifact/QcuktyVTx4jWaPgs7mGiHJ";
+        assert_eq!(published_json(&json!({ "slug": "s", "title": "Plan", "url": url }).to_string()), Some(("Plan".into(), url.into())));
+        assert_eq!(published_json(&format!("{}\nmore text", json!({ "url": url }))), Some(("artifact".into(), url.into())));
+        assert_eq!(published_json(&json!({ "url": "https://evil.example/artifact/x", "title": "t" }).to_string()), None);
+        assert_eq!(published_json("Published a.html at https://claude.ai/artifact/x"), None);
+    }
+
 }

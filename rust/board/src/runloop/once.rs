@@ -38,6 +38,8 @@ struct Prep {
     output_dir: PathBuf,
     profile: Map<String, Value>,
     ticket: Arc<Tk>,
+    /// The board's artifacts setting is on or the run works on an artifact: Claude Code's artifact tools are switched on.
+    artifacts: bool,
 }
 
 /// The run's state while its process runs (Bun's closure variables).
@@ -420,7 +422,7 @@ impl RunLoop {
         }
         let _ = run_no;
         let one_session_start = one_session_start || one_session_chat;
-        Some(Prep { prompt, system_prompt, fresh, fresh_chat, refine, quiet, run_no, one_session_start, output_dir, profile, ticket: t })
+        Some(Prep { prompt, system_prompt, fresh, fresh_chat, refine, quiet, run_no, one_session_start, output_dir, profile, ticket: t, artifacts })
     }
 
     /// The notes on top of the prompt and the claude process (blocking): from the browsers to `startRun`.
@@ -529,6 +531,7 @@ impl RunLoop {
         o.input_local = slash.as_deref() == Some("local") && !resumed;
         o.planning = prep.refine;
         o.env = self.chat_env(&slug, &id, &prep.output_dir.to_string_lossy());
+        runner::artifact_env(&mut o.env, prep.artifacts);
         o.stall_ms = self.stall_ms(&prep.profile);
         let (me, r) = (self.clone(), run.clone());
         let profile = prep.profile.clone();

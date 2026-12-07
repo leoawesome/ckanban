@@ -100,6 +100,7 @@ impl RunLoop {
         let mut o = RunOptions::new(self.opts.claude_bin.clone(), PathBuf::from(&dir), args, Box::new(|_| {}));
         o.input = Some(prompt);
         o.env.insert("CKANBAN_OUTPUT_DIR".into(), self.tickets.ticket_dir(slug, &target.id).join("outputs").to_string_lossy().into_owned());
+        runner::artifact_env(&mut o.env, runner::artifacts_on(Some(&profile)));
         let handle = Arc::new(runner::start_run(o));
         let reply = Arc::new(reply);
         let cut: Arc<dyn Fn() + Send + Sync> = {

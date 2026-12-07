@@ -740,6 +740,8 @@ impl QuickChats {
         env.extend(connectors.env);
         env.extend(extra_env.unwrap_or_default());
         env.insert(QUICK_CHAT_ENV.into(), format!("{slug}/{}", s(c, "id").unwrap_or("")));
+        // The Telegram front desk (limits) runs narrowed to its own tools: no artifact tools there.
+        runner::artifact_env(&mut env, limits.is_none() && runner::artifacts_on(Some(profile)));
         let mcp = match &self.opts.mcp {
             Some(f) => f(slug),
             None => self.mcp_config(slug),

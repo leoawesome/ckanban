@@ -15,7 +15,8 @@ use serde_json::{Value, json};
 
 use super::signin::SignIn;
 
-/// How long one publish may take (Bun's helper gives up well before: it takes a minute or two).
+/// How long one publish may take (the helper gives up well before: a few seconds headless, a minute or two on its
+/// hidden-terminal fallback).
 const PUBLISH_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
 pub struct OutsideSatellite {

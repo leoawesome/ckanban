@@ -503,6 +503,7 @@ impl Agents {
         env.insert("CKANBAN_OUTPUT_DIR".into(), output_dir.to_string_lossy().to_string());
         env.insert("CKANBAN_TICKET".into(), format!("{slug}/{host_id}"));
         env.insert(HUDDLE_AGENT_ENV.into(), format!("{hid}/{handle}/{}", s(&p, "token")));
+        runner::artifact_env(&mut env, runner::artifacts_on(Some(&profile)));
 
         // Writes from the run's events, applied in order off the runtime.
         let (wtx, mut wrx) = mpsc::unbounded_channel::<Write>();

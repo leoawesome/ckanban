@@ -429,10 +429,18 @@ impl SessionParser {
                     if !has_id || !self.publishers.contains(&id) {
                         continue;
                     }
-                    for (path, url) in markers::published(&text()) {
+                    let text = text();
+                    let mut links: Vec<(String, String)> = markers::published(&text).into_iter().map(|(path, url)| (label_of(&path), url)).collect();
+                    // Claude Code's artifact MCP tools answer with JSON instead of a "Published … at …" line.
+                    if links.is_empty()
+                        && let Some(l) = markers::published_json(&text)
+                    {
+                        links.push(l);
+                    }
+                    for (label, url) in links {
                         let mut a = Obj::new();
                         a.insert("url".into(), s(&url));
-                        a.insert("label".into(), Value::String(label_of(&path)));
+                        a.insert("label".into(), Value::String(label));
                         a.insert("at".into(), s(&at));
                         self.artifacts.insert(url, Value::Object(a));
                     }
@@ -737,4 +745,25 @@ mod tests {
         let quiet = json!({"uuid": "c3", "role": "assistant", "kind": "text", "text": "", "at": "", "connect": {"service": "claude.ai Gmail", "reason": "r"}});
         assert_eq!(last_message(&[quiet])["text"], json!("Asked to connect claude.ai Gmail"));
     }
+
+    #[test]
+    fn artifact_mcp_publish_joins_the_links() {
+        let url = "https://claude.ai/artifact/QcuktyVTx4jWaPgs7mGiHJ";
+        let answer = json!({ "slug": "bf45bbd2", "title": "ckanban artifact test", "url": url, "version": "1" }).to_string();
+        let raw = [
+            json!({ "type": "assistant", "uuid": "a1", "timestamp": "2026-12-07T13:34:05Z", "message": { "role": "assistant", "content": [{ "type": "tool_use", "id": "m", "name": "mcp__claude-artifacts__publish_files", "input": { "files": [] } }] } }),
+            json!({ "type": "user", "uuid": "u1", "timestamp": "2026-12-07T13:34:06Z", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "m", "content": [{ "type": "text", "text": answer }] }] } }),
+            json!({ "type": "assistant", "uuid": "a2", "timestamp": "2026-12-07T13:34:07Z", "message": { "role": "assistant", "content": [{ "type": "tool_use", "id": "x", "name": "mcp__claude-artifacts__read_artifact", "input": {} }] } }),
+            json!({ "type": "user", "uuid": "u2", "timestamp": "2026-12-07T13:34:08Z", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "x", "content": [{ "type": "text", "text": json!({ "url": "https://claude.ai/artifact/other", "title": "read" }).to_string() }] }] } }),
+        ]
+        .iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+        let p = parse_session(&format!("{raw}\n"));
+        assert_eq!(p.artifacts.len(), 1, "{:?}", p.artifacts);
+        assert_eq!(p.artifacts[0]["url"], json!(url));
+        assert_eq!(p.artifacts[0]["label"], json!("ckanban artifact test"));
+    }
+
 }

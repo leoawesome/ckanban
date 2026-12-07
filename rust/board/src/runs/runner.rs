@@ -118,6 +118,15 @@ pub fn build_args(o: &BuildArgs) -> Vec<String> {
 }
 
 const CHROME_TOOL: &str = "mcp__claude-in-chrome__";
+/// Claude Code's own artifact tools: the built-in ones and its MCP server's (publishing can ask first).
+const ARTIFACT_TOOLS: [&str; 3] = ["Artifact", "ArtifactComments", "ArtifactData"];
+const ARTIFACT_MCP: &str = "mcp__claude-artifacts__";
+
+/// A permission ask for an artifact tool a run may use unattended: publishing, reading and updating. Deleting a page
+/// or asset (which asks even when permissions are bypassed) stays denied, as nobody is there to confirm it.
+fn artifact_tool(tool: &str) -> bool {
+    ARTIFACT_TOOLS.contains(&tool) || tool.strip_prefix(ARTIFACT_MCP).is_some_and(|t| !t.starts_with("delete_"))
+}
 
 /// Backlog/Planning chats can't edit files or start a huddle (`PLANNING_DISALLOWED_TOOLS`).
 pub fn planning_disallowed_tools() -> Vec<String> {
@@ -138,8 +147,8 @@ fn board_tool(tool: &str, list: &[&str]) -> bool {
     tool.strip_prefix("mcp__ckanban__").is_some_and(|t| list.contains(&t))
 }
 
-/// `controlResponse`: the board's answer to a control request from Claude. Permission asks for Claude in Chrome, the
-/// huddle tools and the schedule and job tools are allowed, in a Planning run the board tools too; every other ask is
+/// `controlResponse`: the board's answer to a control request from Claude. Permission asks for Claude in Chrome,
+/// Claude Code's artifact tools, the huddle tools and the schedule and job tools are allowed, in a Planning run the board tools too; every other ask is
 /// denied; anything else gets an error so Claude never waits on the board.
 pub fn control_response(ev: &Value, planning: bool) -> Value {
     let req = ev.get("request");
@@ -158,6 +167,7 @@ pub fn control_response(ev: &Value, planning: bool) -> Value {
     let req = req.expect("checked above");
     let tool = req.get("tool_name").and_then(Value::as_str).unwrap_or("");
     let allow = tool.starts_with(CHROME_TOOL)
+        || artifact_tool(tool)
         || board_tool(tool, &HUDDLE_TOOLS)
         || board_tool(tool, &SCHEDULE_JOB_TOOLS)
         || (planning && board_tool(tool, &PLANNING_BOARD_TOOLS));
@@ -187,6 +197,25 @@ pub fn user_message(text: &str) -> String {
 
 /// A run's identity vars: each run gets its own, never the ones of a run the daemon was started from.
 pub const RUN_IDENTITY_ENV: [&str; 4] = ["CKANBAN_TICKET", "CKANBAN_HUDDLE_AGENT", "CKANBAN_OUTPUT_DIR", "CKANBAN_FRONTDESK"];
+
+/// Switches Claude Code's own claude.ai artifact tools on in a `claude -p` run (`mcp__claude-artifacts__*`): headless
+/// runs count as SDK and get none without it. Undocumented (checked in Claude Code 2.1.337), so a later Claude Code
+/// may drop it; the prompts then fall back to the board's helper.
+pub const ARTIFACT_ENV: &str = "CLAUDE_CODE_ARTIFACT";
+/// Claude Code opens a page it published in the browser unless this is "0".
+const ARTIFACT_AUTO_OPEN_ENV: &str = "CLAUDE_CODE_ARTIFACT_AUTO_OPEN";
+
+/// A run's artifact switch: on when the board's artifacts setting is (or the run works on an artifact), else
+/// explicitly off so a value the daemon inherited doesn't turn it on. Published pages never open a browser tab.
+pub fn artifact_env(env: &mut BTreeMap<String, String>, on: bool) {
+    env.insert(ARTIFACT_ENV.into(), if on { "1" } else { "0" }.into());
+    env.insert(ARTIFACT_AUTO_OPEN_ENV.into(), "0".into());
+}
+
+/// The board's artifacts setting (More, the board's settings).
+pub fn artifacts_on(profile: Option<&Map<String, Value>>) -> bool {
+    profile.is_some_and(|p| js::truthy(p.get("artifacts")))
+}
 
 /// `inheritedEnv`: the environment minus run identity vars, so a child can't act as a run it doesn't belong to.
 pub fn inherited_env(env: impl IntoIterator<Item = (String, String)>) -> Vec<(String, String)> {
@@ -925,6 +954,17 @@ mod tests {
         assert_eq!(ask("mcp__ckanban__move_ticket", false), "deny");
         assert_eq!(ask("mcp__ckanban__cancel_job", false), "allow");
         assert_eq!(ask("Bash", true), "deny");
+        assert_eq!(ask("mcp__claude-artifacts__publish_files", false), "allow");
+        assert_eq!(ask("Artifact", false), "allow");
+        assert_eq!(ask("mcp__claude-artifacts__delete_artifact", false), "deny");
+        assert_eq!(ask("mcp__claude-artifactsX__publish_files", false), "deny");
+        let mut env = BTreeMap::new();
+        artifact_env(&mut env, true);
+        assert_eq!(env.get(ARTIFACT_ENV).map(String::as_str), Some("1"));
+        artifact_env(&mut env, false);
+        assert_eq!(env.get(ARTIFACT_ENV).map(String::as_str), Some("0"));
+        assert_eq!(env.get("CLAUDE_CODE_ARTIFACT_AUTO_OPEN").map(String::as_str), Some("0"));
+        assert!(artifacts_on(json!({ "artifacts": true }).as_object()) && !artifacts_on(json!({}).as_object()) && !artifacts_on(None));
         let env = inherited_env([("PATH".to_string(), "/bin".to_string()), ("CKANBAN_TICKET".to_string(), "p/t".to_string())]);
         assert_eq!(env, vec![("PATH".to_string(), "/bin".to_string())]);
     }
