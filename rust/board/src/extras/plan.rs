@@ -615,11 +615,11 @@ impl PlanMeter {
         plans_of(|k| share(&h, k, &src, now).total)
     }
 
-    /// The card's `{ claude: { fiveHour, week } }` (all windows added up), null until worked out.
+    /// The card's `{ claude: { fiveHour, week } }` (all windows added up), null until worked out or when unknown.
     pub fn card(&self, slug: &str, id: &str) -> Value {
         match self.cards.read().get(&(slug.to_string(), id.to_string())) {
-            Some(c) => plans_of(|k| c.plan[k as usize]),
-            None => Value::Null,
+            Some(c) if c.plan.iter().any(Option::is_some) => plans_of(|k| c.plan[k as usize]),
+            _ => Value::Null,
         }
     }
 
@@ -672,6 +672,9 @@ impl Extras {
                     *sum[k as usize].get_or_insert(0.0) += v;
                 }
             }
+        }
+        if sum.iter().all(Option::is_none) {
+            return Value::Null;
         }
         plans_of(|k| sum[k as usize])
     }
@@ -742,7 +745,9 @@ impl Extras {
                         }
                     }
                 }
-                families.insert((slug.clone(), id), plans_of(|k| sum[k as usize]));
+                if sum.iter().any(Option::is_some) {
+                    families.insert((slug.clone(), id), plans_of(|k| sum[k as usize]));
+                }
             }
         }
         *self.plan.cards.write() = cards;
