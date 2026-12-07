@@ -533,6 +533,7 @@ fn stamp(p: &Path) -> Stamp {
 }
 
 /// A card's numbers, kept until its sources change.
+#[derive(Clone)]
 struct Card {
     key: (Stamp, Stamp, u64, u64),
     plan: [Option<f64>; 2],
@@ -685,7 +686,8 @@ impl Extras {
         let dir = ckanban_core::DataDir::new(self.root());
         let generation = self.plan.generation.load(Ordering::Relaxed);
         let h = self.plan.history();
-        let old = std::mem::take(&mut *self.plan.cards.write());
+        // A copy: views keep reading the current numbers until the new ones replace them in one swap below.
+        let old = self.plan.cards.read().clone();
         let mut cards: HashMap<(String, String), Card> = HashMap::new();
         let mut families: HashMap<(String, String), Value> = HashMap::new();
         let runs = &self.core.services.runs;
@@ -789,6 +791,9 @@ impl Extras {
             // Let the board finish starting first; the first plan check waits longer so a short-lived daemon (tests,
             // the speed check) never asks Anthropic on its own.
             tokio::time::sleep(Duration::from_secs(20)).await;
+            // Cards get their numbers from the saved history at once; the first transcript read can take a while.
+            let x0 = x.clone();
+            let _ = tokio::task::spawn_blocking(move || x0.refresh_cards(ckanban_core::time::now_ms())).await;
             let started = ckanban_core::time::now_ms();
             let (mut last_plan, mut last_scan) = (started - 7.0 * MINUTE, f64::NEG_INFINITY);
             loop {
