@@ -464,17 +464,17 @@ pub fn share(h: &History, k: Kind, src: &Sources, now: f64) -> Share {
     let mut out = Share { runs: vec![None; src.runs.len()], ..Default::default() };
     let mut known = false;
     let mut total = 0.0;
+    // A ticket none of whose sessions any window saw (transcripts gone, or never written) counts at its runs' own
+    // reported price; one whose sessions are known counts only what its transcripts say, so a run that crosses a
+    // window's end isn't counted twice.
+    let sessions_known = src.own.iter().any(|id| h.five.iter().chain(&h.week).any(|w| w.sessions.contains_key(id)));
     for w in h.list(k) {
         let Some(_) = w.machine else { continue };
         let inside = |t: f64| w.start <= t && t < w.end;
         let sum = |ids: &HashSet<String>| ids.iter().filter_map(|i| w.sessions.get(i)).sum::<f64>();
         let cli: Vec<f64> = src.runs.iter().map(|r| r.parts.iter().filter(|(at, _)| inside(ms(at))).map(|(_, c)| c).sum()).collect();
         let cli_sum: f64 = cli.iter().sum();
-        let mut own = sum(&src.own);
-        // A run whose transcript is gone (or was never written) still counts, at its own reported price.
-        if own == 0.0 {
-            own = cli_sum;
-        }
+        let own = if sessions_known { sum(&src.own) } else { cli_sum };
         let helpers = sum(&src.helpers);
         let side: f64 = src.side.iter().filter(|(t, _)| inside(*t)).map(|(_, c)| c).sum();
         let rate = w.rate();

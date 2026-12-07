@@ -442,11 +442,15 @@ What the board learns on its own, Find links, recall, mockups and usage, ported 
   a run's first prompt gets (recall, learned rules, project lessons), for R7a. An unattended tool ticket gets no
   "What we did before" (its brief already says what to do) and no rules tagged "for runs with you".
 - `mockups.rs`: saving a planning reply's mockup blocks (R7a calls `save_mockups`; stripping is R5's).
-- `usage.rs`: a ticket's runs, cost and share of each 5h window (`RunLogIndex` reads a run log from where it stopped,
-  `ClaudeLogIndex` prices `~/.claude/projects` per minute), huddle teammates' spend and team usage (huddle files kept
-  by mtime and size).
+- `usage.rs`: a ticket's runs and cost (`RunLogIndex` reads a run log from where it stopped), the Usage tab's answer,
+  huddle teammates' spend and team usage (huddle files kept by mtime and size).
+- `plan.rs`: plan % in place of dollars. A background job (`Extras::start_plan`, started from `main.rs`) asks for plan
+  usage every 10 min while runs work (30 idle), reads new lines of `~/.claude/projects` transcripts every minute (5
+  idle; `LogIndex`, per session and minute, last 8 days) and keeps `plan-windows.json` (5-hour and weekly windows with
+  this Mac's cost per session). Tickets, cards, features, huddles and schedules get their % from memory
+  (`meter()`); request paths never read transcripts.
 - `routes.rs`: in board mode Rust answers `/api/profiles/:p/learned...`, `POST .../find-links` (the user only; the
-  owner's phone too), `GET .../tickets/:id/usage` and `GET /api/team-usage`.
+  owner's phone too), `GET .../tickets/:id/usage`, `GET /api/team-usage` and `GET /api/plan`.
 
 Huddle agents' lessons come from R11a's `Huddles::set_learn` hook (wired in `board_mode.rs`). Checked: `tests/extras.rs` against Bun's
 answers in `tests/fixtures/extras.json` (`test/rust-extras-fixtures.test.ts`, `UPDATE_RUST_FIXTURES=1`), and
