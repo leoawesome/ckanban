@@ -1,5 +1,7 @@
 // Pure helpers for the header usage pill (kept out of the component so tests can import them).
 import { aliasLabel } from "../../lib/models";
+import type { PlanShareDetail, PlanTotals, PlanUsed, PlanWindowKind } from "../../lib/api/types/usage";
+import { dollars } from "../../lib/plan";
 
 export interface UsageWindow {
   key: string;
@@ -47,13 +49,19 @@ export function worstTone(windows: UsageWindow[]): UsageTone {
   return usageTone(Math.max(0, ...windows.map((w) => w.percent)));
 }
 
-const pct = (n: number) => `${Math.round(n)}%`;
+/** The plan's own 5-hour and weekly % (GET /api/plan), falling back to GET /api/usage's windows; null when unknown. */
+export function planNow(plan: PlanTotals | null, windows: UsageWindow[]): { fiveHour: number | null; week: number | null } {
+  const of = (kind: PlanWindowKind, key: string) => plan?.plans.claude[kind]?.utilization ?? windows.find((w) => w.key === key)?.percent ?? null;
+  return { fiveHour: of("fiveHour", "five_hour"), week: of("week", "seven_day") };
+}
 
-/** The status pill's limit part, only once a window is near its limit (80%): "5h 92%". Null while all are fine. */
-export function limitNote(windows: UsageWindow[]): string | null {
-  if (!windows.length || worstTone(windows) === "ok") return null;
-  const w = windows.reduce((a, b) => (b.percent > a.percent ? b : a));
-  return `${shortLabel(w)} ${pct(w.percent)}`;
+/**
+ * The header pill: "2 working · 5-hour 42% · week 18%". `runs` is the board's own run line ("2 working", "Idle"), null
+ * while the board loads or without one. Phones hide the pill (no room in their header): the More sheet shows the bars.
+ */
+export function pillText(runs: string | null, now: { fiveHour: number | null; week: number | null }): string {
+  const r = (n: number) => `${Math.round(n)}%`;
+  return [runs, now.fiveHour === null ? null : `5-hour ${r(now.fiveHour)}`, now.week === null ? null : `week ${r(now.week)}`].filter(Boolean).join(" · ");
 }
 
 /** "5h", "Week", or the window's own label for the others (phone usage box rows). */
@@ -105,7 +113,12 @@ export interface TeammateUsage {
 }
 
 export interface TicketUsage {
-  runs: { run: number; kind: RunKind; startedAt: string; model: string | null; tokens: number; costUsd: number; pct5h: number | null }[];
+  /** costUsd: dollars at pay-as-you-go prices (the fold); plans: the run's plan % (5-hour, week). */
+  runs: { run: number; kind: RunKind; startedAt: string; model: string | null; tokens: number; costUsd: number; pct5h: number | null; plans?: PlanUsed }[];
+  /** Plan % per plan and window kind (missing from an older server). */
+  plans?: { claude: Record<PlanWindowKind, PlanShareDetail> };
+  /** A main ticket's feature total (itself and every ticket below it); null for other tickets. */
+  family?: PlanUsed | null;
   /** costUsd includes the huddle teammates and side calls; tokens and % are the ticket's runs only. */
   totals: { costUsd: number; tokens: number; pctCurrentWindow: number | null; pctLifetime: number | null };
   teammates?: TeammateUsage | null;
@@ -115,18 +128,8 @@ export interface TicketUsage {
   windowError: string | null;
 }
 
-/** "≈ 6%", "≈ <1%", "–" when unknown. */
-export function approxPct(p: number | null): string {
-  if (p === null) return "–";
-  if (p > 0 && p < 1) return "≈ <1%";
-  return `≈ ${Math.round(p)}%`;
-}
-
-/** "$4.12", "<$0.01". */
-export function costText(usd: number): string {
-  if (usd > 0 && usd < 0.01) return "<$0.01";
-  return `$${usd.toFixed(2)}`;
-}
+/** "$4.12", "<$0.01": the shared dollar formatter (lib/plan.ts), for screens that still show dollars. */
+export const costText = (usd: number): string => dollars(usd);
 
 /** "2.1M", "340k", "820". */
 export function tokenText(n: number): string {

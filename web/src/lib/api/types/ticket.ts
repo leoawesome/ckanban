@@ -4,6 +4,7 @@ import type { SameFilesOther } from "../../../features/board/sameFiles";
 import type { TicketKind } from "../../../features/family/family";
 import type { PrStatus, TicketPr } from "../../../features/ticket/prText";
 import type { BrowserPick, TicketDevices } from "./browsers";
+import type { PlanUsed } from "./usage";
 import type { QueuedMessage, SessionSummary } from "./chat";
 import type { ResultCard, ShareJob, ShareLink, TicketLink } from "./files";
 import type { Attention, HelperRuleCardState } from "./helper";
@@ -257,6 +258,8 @@ export interface Ticket {
   capNextUsd?: number | null;
   /** API-equivalent $ so far (In Progress and Review cards; null otherwise). */
   costUsd?: number | null;
+  /** Plan % so far, where costUsd is set (5-hour and weekly, helpers included); null until the board worked it out. */
+  planUsed?: PlanUsed | null;
   /** Spending cap its next work run gets (null: none). */
   runCap?: number | null;
   /** Its run is a working run (not a Planning chat or a reply). */
@@ -383,6 +386,8 @@ export interface FamilyCardInfo {
   /** Every family ticket working or queued now (tool tickets and tickets the user added). */
   working?: string[];
   costUsd: number;
+  /** The feature's plan % (the main ticket and every ticket below it); null until worked out. */
+  plan?: PlanUsed | null;
   line: { text: string; tone: "work" | "warn" | "fail"; until?: string | null } | null;
   waiting: { id: string; label: string; attention: string; since: string } | null;
   /** "With you" steps waiting for the user's answer in this chat, oldest first. */

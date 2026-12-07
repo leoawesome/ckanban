@@ -14,7 +14,7 @@ import { clockTime, limitLabel, limitWait } from "../usage/limitText";
 import { DeviceChips } from "../helper/Needs";
 import { ImportantStar } from "../../components/StarToggle";
 import { elapsed, fullTime, plainPreview, timeAgo } from "../../lib/time";
-import { costText } from "../usage/usage";
+import { planOf, planPct } from "../../lib/plan";
 import { useNow } from "../../hooks/useNow";
 import { clearArrival, useArrival } from "./arrivals";
 import { watchMotion } from "./cardMotion";
@@ -279,19 +279,23 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   const folded = foldChips(extras);
   const hiddenLabels = extras.slice(folded.shown.length).map((x) => x.label);
   const signInChip = signIn && !done && <span className="badge failed sign-in" title={last!.text}>Sign-in needed</span>;
-  // The muted line: "7 of 16 tasks · $3.20 · 5m". Steps only part way; cost (the feature's on a main card) red when
-  // the ticket's last run stopped at its cap; the run's time while it works, else how long ago it last spoke.
+  // The muted line: "7 of 16 tasks · 6% of 5h · 5m". Steps only part way; the plan's 5-hour share (the feature's on a
+  // main card, helpers included) yellow from 10%, red when the ticket's last run stopped at its cap; the week's share is
+  // in the hover. The run's time while it works, else how long ago it last spoke.
   const workingNames = fc ? familyWorkingNames(fc) : [];
-  const cost = fc ? fc.costUsd : ticket.costUsd ?? 0;
+  const used = fc ? fc.plan : ticket.planUsed;
+  const five = planOf(used, "fiveHour");
+  const week = planOf(used, "week");
+  const ran = (fc ? fc.costUsd : ticket.costUsd ?? 0) > 0;
   const capped = overCap(ticket);
   const facts: { key: string; node: ReactNode }[] = [];
   if (fc && stepsShown(fc)) facts.push({ key: "steps", node: (
     <span title={workingNames.length ? `Working now:\n${workingNames.join("\n")}` : "No task is working now"}>{stepsText(fc)}</span>
   ) });
-  if (cost > 0) facts.push({ key: "cost", node: (
-    <span className={`card-cost${capped ? " over" : ""}`}
-      title={`${fc ? "What the whole feature has cost so far" : "What this ticket's runs have cost so far"} (API-equivalent)${ticket.runCap ? ` · runs stop at ${costText(ticket.runCap)}` : ""}`}>
-      {costText(cost)}{capped && " over budget"}
+  if (five !== null && (five > 0 || ran)) facts.push({ key: "plan", node: (
+    <span className={`card-plan${capped ? " over" : five >= 10 ? " hi" : ""}`}
+      title={`${fc ? "This feature" : "This ticket"} used ${planPct(five)} of your 5-hour plan window${week !== null ? ` and ${planPct(week)} of this week` : ""}${fc ? ", its tasks and huddle helpers included" : ", huddle helpers included"}. Estimated from this Mac's Claude activity.${capped ? " Its last run stopped at its spending cap." : ""}`}>
+      {planPct(five)} of 5h
     </span>
   ) });
   if (ownWorking && ticket.runStartedAt) facts.push({ key: "time", node: (

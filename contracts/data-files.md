@@ -111,6 +111,7 @@ it listed).
   board.lock  rust-board  rust-board-status.json                                                  STATE (who owns the board)
   devices.json  browsers.json  board-browsers.json  browsers/<id>/                                CORE
   spend-days.json  telegram-spend.json  telegram-desk-spend.json  helper-spend.jsonl  usage-windows.json   CORE (history)
+  plan-windows.json                                                                               CORE (history, plan %)
   messages.json  waits.json  helper-state.json  telegram-*.json  claude-signin.json                STATE
   session-summaries.json  usage-last.json  mcp-seen.json  claude-ai-connectors.json
   claude-commands.json  model-versions.json  automation-bin/ckanban                               CACHE
@@ -194,6 +195,7 @@ telegram-spend.json
 telegram-desk-spend.json
 helper-spend.jsonl
 usage-windows.json
+plan-windows.json
 messages.json
 claude-signin.json
 claude-signin-child.json
@@ -698,7 +700,8 @@ chat.
 
 - `huddles/<h_id>.json`: JSON object, pretty +nl, type `Huddle` (`types.ts`). Atomic (`Store.saveHuddle`).
   `JsonDir` reader; open huddles (`status` not `closed`) are re-stat'ed on every list. Participant `token` values are
-  secrets (never sent to clients). CORE.
+  secrets (never sent to clients). An agent given the right to change files after its session started gets a new
+  session; the old ids are kept in `pastSessionIds` (string array, absent until then) so its plan % still counts. CORE.
 - `huddles/<h_id>.messages.jsonl`: append-only JSONL of `HuddleMessage` `{ id, seq, ts, from, text, mentions, kind,
   source?, handIn? }`; saved keys masked. Read incrementally from the last byte offset; a shorter file is read again
   in full; a missing `mentions` reads as `[]`. CORE.
@@ -753,6 +756,7 @@ All CORE (for `board-browsers.json`, `running` is state that is rebuilt).
 | `telegram-desk-spend.json` | same shape (front desk; also added to `telegram-spend.json`) | `addDeskSpend`, atomic | every read |
 | `helper-spend.jsonl` | JSONL `{ at, kind: "helper", costUsd }` | `addSideSpend` from `helper/runner.ts`, append | mtime/size cache |
 | `usage-windows.json` | compact JSON array of `{ start, end, utilization, seenAt }`, sorted by `end`, last 500, no final newline | `recordWindow` (`ticket-usage.ts`), atomic | every read |
+| `plan-windows.json` | compact JSON, no final newline: `{ version: 1, plans: { claude: { fiveHour: Win[], week: Win[] } } }`, `Win = { start, end, resetsAt, utilization, seenAt, machineUsd, seenMachineUsd, sessions: { <session id>: usd } }` (this Mac's Claude Code cost in the window, all and up to `seenAt`, and per session ≥ $0.001; null until the transcript index covered the whole window), sorted by `start`. Parts never overlap: when the plan reports another window (a different Claude account, an early reset) the new one starts at its own start or the last check of the one before, whichever is later, and the one before ends there; coming back to a window adds a part with the same `resetsAt` (missing: `end`), and its parts share `utilization` and `seenAt`. 5-hour windows kept 21 days, weekly 10 weeks, except windows with a session of an open ticket (In progress, Review, running, or in an open feature), kept up to 180 days. Started from `usage-windows.json`'s 5-hour windows when missing (that file is left as is) | the plan meter's background job (`extras/plan.rs`), the only writer, atomic, only when changed | at start |
 
 All CORE: none of them can be rebuilt.
 

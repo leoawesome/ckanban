@@ -2,6 +2,8 @@ import { useEffect, useState, type KeyboardEvent } from "react";
 import { api, type HuddlePreset, type HuddleTemplate, type Level, type SquadCardRef, type SquadDraft, type TeamUsage } from "../../lib/api";
 import { RosterEditor, rosterDraft, templateRules, type RosterDraft } from "./HuddleRoster";
 import { DEFAULT_BUDGET } from "./huddleText";
+import { aboutPct } from "../../lib/plan";
+import { usePlanRate } from "../../hooks/usePlanTotals";
 import { useSquadSave } from "../team/SquadCard";
 import { personHandle } from "../team/squadText";
 import { resetTitle, scopeChip, usageText } from "../team/teamText";
@@ -56,6 +58,7 @@ export function TeamSquads({ slug, squads, loading, filtered, presets, usage, st
   onStart: (name: string) => void;
 }) {
   const [editing, setEditing] = useState<Editing | null>(null);
+  const rate = usePlanRate();
   const [busy, setBusy] = useState(false);
   const cardSave = useSquadSave(slug, editing?.card, () => { setEditing(null); onChanged(); }, (m) => onError(m));
 
@@ -133,6 +136,7 @@ export function TeamSquads({ slug, squads, loading, filtered, presets, usage, st
           <label>
             Budget ($)
             <input type="number" min={1} step={1} value={draft.budget} onChange={(e) => set({ budget: e.target.value })} />
+            {aboutPct(Number(draft.budget) || 0, rate) && <span className="muted small">{aboutPct(Number(draft.budget) || 0, rate)} of a 5-hour window</span>}
           </label>
         </div>
         <label>
@@ -194,7 +198,7 @@ export function TeamSquads({ slug, squads, loading, filtered, presets, usage, st
       {squads.map((t) => {
         const chip = scopeChip(t);
         const changed = t.source !== "builtin";
-        const rules = [templateRules(t), t.hostRules?.trim() && "host rules"].filter(Boolean).join(" · ");
+        const rules = [templateRules(t, rate), t.hostRules?.trim() && "host rules"].filter(Boolean).join(" · ");
         return (
           <div key={t.name} className="tt-row">
             <div className="tt-main">

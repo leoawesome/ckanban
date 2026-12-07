@@ -38,11 +38,9 @@ export function followUpLabel(f: FollowUpLike, now: Date): string {
   return new Date(f.dueAt).getTime() <= now.getTime() ? "Follows up soon" : `Follows up ${followUpWhen(f.dueAt, now)}`;
 }
 
-/** "2 so far · $0.21": follow-ups woken and what their runs cost. */
+/** "2 so far": follow-ups woken (their share of the plan is in the ticket's Usage tab). */
 export function followUpCount(log: LogEntry[] | undefined): string {
-  const woke = (log ?? []).filter((e) => e.kind === "woke");
-  const cost = woke.reduce((n, e) => n + (e.costUsd ?? 0), 0);
-  return `${woke.length} so far · $${cost.toFixed(2)}`;
+  return `${(log ?? []).filter((e) => e.kind === "woke").length} so far`;
 }
 
 /** One history line, in plain words. */
@@ -50,7 +48,7 @@ export function followUpLine(e: LogEntry): string {
   const when = followUpDate(e.at);
   switch (e.kind) {
     case "set": return `${when} · Follow-up set for ${e.dueAt ? followUpDate(e.dueAt) : "later"}`;
-    case "woke": return `${when} · Claude followed up${e.costUsd !== undefined ? ` ($${e.costUsd.toFixed(2)})` : ""}`;
+    case "woke": return `${when} · Claude followed up`;
     case "replied": return `${when} · You wrote in the chat`;
     case "missed": return `${when} · Missed: the board was off when it was due`;
     case "cancelled":

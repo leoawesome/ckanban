@@ -1,5 +1,6 @@
 // Plain helpers for squads (saved huddles: the Team tab, squad cards, the topic box), kept apart from the components
 // so tests can import them. No import from api.ts: the server's typecheck (no DOM types) reaches this file through its tests.
+import { pctAndDollars } from "../../lib/plan";
 
 type Level = "global" | "board";
 
@@ -75,9 +76,10 @@ export function personChips(roster: SquadPerson[], newTeammates: { index: number
   });
 }
 
-/** "What it's for. Budget $60 · 2 rounds." */
-export function squadSummary(s: { description: string; maxCostUsd: number | null; rounds: number | null }): string {
-  const rules = [s.maxCostUsd != null && `Budget $${Math.round(s.maxCostUsd * 100) / 100}`, s.rounds && `${s.rounds} round${s.rounds === 1 ? "" : "s"}`].filter(Boolean).join(" · ");
+/** "What it's for. Budget about 27% ($60) · 2 rounds." (`rate`: % of the 5-hour window per dollar; null shows "Budget $60".) */
+export function squadSummary(s: { description: string; maxCostUsd: number | null; rounds: number | null }, rate: number | null = null): string {
+  const budget = (usd: number) => pctAndDollars(usd, rate);
+  const rules = [s.maxCostUsd != null && `Budget ${budget(Math.round(s.maxCostUsd * 100) / 100)}`, s.rounds && `${s.rounds} round${s.rounds === 1 ? "" : "s"}`].filter(Boolean).join(" · ");
   const what = s.description.trim();
   return [what && (/[.!?]$/.test(what) ? what : `${what}.`), rules && `${rules}.`].filter(Boolean).join(" ");
 }

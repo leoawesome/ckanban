@@ -4,7 +4,9 @@ import { CloseIcon } from "../../components/icons";
 import { Select } from "../../components/Select";
 import { modelOptions, pickerLabel } from "../../lib/models";
 import { personModeLabel, TOPIC_MAX } from "../team/squadText";
-import { applyProposedTemplate, applyTemplate, DEFAULT_MAX, draftError, draftSize, dollars, handleBase, rosterDraft, rowHandle, rowKey as key, MODE_LABEL, type Draft } from "./huddleText";
+import { aboutPct } from "../../lib/plan";
+import { usePlanRate } from "../../hooks/usePlanTotals";
+import { applyProposedTemplate, applyTemplate, DEFAULT_MAX, draftError, draftSize, budgetText, handleBase, rosterDraft, rowHandle, rowKey as key, MODE_LABEL, type Draft } from "./huddleText";
 
 const MAX_COUNT = 8;
 
@@ -48,9 +50,9 @@ export async function startFromDraft(slug: string, ticketId: string, d: RosterDr
   return h;
 }
 
-/** A squad's rules in one line: "2 rounds · $20 budget · report format". */
-export const templateRules = (t: HuddleTemplate) =>
-  [t.rounds && `${t.rounds} round${t.rounds === 1 ? "" : "s"}`, t.maxCostUsd && `${dollars(t.maxCostUsd)} budget`, t.report && "report format"].filter(Boolean).join(" · ");
+/** A squad's rules in one line: "2 rounds · budget about 9% ($20) · report format" (`rate`: usePlanRate()). */
+export const templateRules = (t: HuddleTemplate, rate: number | null) =>
+  [t.rounds && `${t.rounds} round${t.rounds === 1 ? "" : "s"}`, t.maxCostUsd && `budget ${budgetText(t.maxCostUsd, rate)}`, t.report && "report format"].filter(Boolean).join(" · ");
 
 /** Start from a squad: fills in its people and budget; its rules become the huddle's pinned brief. */
 export function SquadPicker({ templates, draft, setDraft, disabled, quiet }: {
@@ -61,6 +63,7 @@ export function SquadPicker({ templates, draft, setDraft, disabled, quiet }: {
   /** No description line under the picker (the start screen shows the squad's people instead). */
   quiet?: boolean;
 }) {
+  const rate = usePlanRate();
   if (!templates?.length) return null;
   const cur = templates.find((t) => t.name === draft.template);
   return (
@@ -68,11 +71,11 @@ export function SquadPicker({ templates, draft, setDraft, disabled, quiet }: {
       <Select ariaLabel="Squad" className="roster-select" value={draft.template ?? ""}
         renderValue={() => (cur ? `Squad: ${cur.label}` : "No squad")}
         options={[{ value: "", label: "No squad", hint: "pick people yourself" },
-          ...templates.map((t) => ({ value: t.name, label: t.label, hint: `${t.roster.length} ${t.roster.length === 1 ? "person" : "people"}${templateRules(t) ? ` · ${templateRules(t)}` : ""}` }))]}
+          ...templates.map((t) => ({ value: t.name, label: t.label, hint: `${t.roster.length} ${t.roster.length === 1 ? "person" : "people"}${templateRules(t, rate) ? ` · ${templateRules(t, rate)}` : ""}` }))]}
         onChange={(v) => !disabled && setDraft(applyTemplate(draft, templates.find((t) => t.name === v) ?? null))} />
       {cur && !quiet && (
         <span className="muted small" title={cur.report ? `Report format: ${cur.report}` : undefined}>
-          {cur.description}{templateRules(cur) ? ` (${templateRules(cur)}; the rules become the huddle's pinned brief)` : ""}
+          {cur.description}{templateRules(cur, rate) ? ` (${templateRules(cur, rate)}; the rules become the huddle's pinned brief)` : ""}
         </span>
       )}
     </div>
@@ -81,6 +84,7 @@ export function SquadPicker({ templates, draft, setDraft, disabled, quiet }: {
 
 /** The people a draft would start with, as chips (the host marked), and the budget (mockup c-start-topic). */
 export function SquadPeople({ draft, presets }: { draft: RosterDraft; presets: HuddlePreset[] | null }) {
+  const rate = usePlanRate();
   const modes = new Map((presets ?? []).map((p) => [p.name, p.mode]));
   return (
     <div className="sqc-chips">
@@ -90,7 +94,7 @@ export function SquadPeople({ draft, presets }: { draft: RosterDraft; presets: H
           <span className="sqc-extra">{(r.count ?? 1) > 1 && ` ×${r.count}`} · {personModeLabel(r.mode ?? (r.preset ? modes.get(r.preset) : undefined))}</span>
         </span>
       ))}
-      <span className="sqc-chip">{dollars(draft.maxCostUsd)}</span>
+      <span className="sqc-chip">budget {budgetText(draft.maxCostUsd, rate)}</span>
     </div>
   );
 }
@@ -132,6 +136,7 @@ export function RosterEditor({ presets, draft, setDraft, tickets, hostId, max = 
   /** No focus column (the squad editor has a focus box per person below). */
   noFocus?: boolean;
 }) {
+  const rate = usePlanRate();
   const byName = new Map((presets ?? []).map((p) => [p.name, p]));
   const main = byName.get("main");
   const setRow = (k: string, patch: Partial<RosterEntry>) => setDraft({ ...draft, rows: draft.rows.map((r) => (r.key === k ? { ...r, ...patch } : r)) });
@@ -242,9 +247,10 @@ export function RosterEditor({ presets, draft, setDraft, tickets, hostId, max = 
       <div className="roster-foot">
         {!hideMain && <span className={size > max ? "roster-over" : undefined}>{size} participant{size === 1 ? "" : "s"} · max {max}</span>}
         {!hideMain && (
-          <label className="roster-budget" title="The huddle stops when its runs have spent this much; the leads are warned at 80%">
-            · budget $<input type="number" min={1} step={1} value={draft.maxCostUsd} disabled={disabled} aria-label="Budget in USD"
+          <label className="roster-budget" title="The huddle stops once its runs have used this much (set in dollars); the leads are warned at 80%">
+            · budget $<input type="number" min={1} step={1} value={draft.maxCostUsd} disabled={disabled} aria-label="Budget in dollars"
               onChange={(e) => setDraft({ ...draft, maxCostUsd: Number(e.target.value) })} onKeyDown={enter} />
+            {aboutPct(draft.maxCostUsd, rate) && <span className="muted"> {aboutPct(draft.maxCostUsd, rate)} of a 5-hour window</span>}
           </label>
         )}
         <Select ariaLabel="Add a role" className="roster-add" value={"" as string} renderValue={() => "+ Role"}

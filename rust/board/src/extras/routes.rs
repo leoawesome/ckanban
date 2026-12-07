@@ -4,6 +4,7 @@
 //! - `POST /api/profiles/:p/find-links` (`src/api/profiles.ts`): the user only.
 //! - `GET /api/profiles/:p/tickets/:id/usage` and `.../activity[?before=<byte>]` (`src/api/ticket-info.ts`).
 //! - `GET /api/team-usage` (`src/api/system.ts`).
+//! - `GET /api/plan`: the plan's windows now, the dollar → plan % rates and how many tickets work (`plan.rs`).
 
 use std::sync::Arc;
 
@@ -16,7 +17,7 @@ use crate::runs::side_call::read_side_spend;
 /// Whether these routes answer the request (`parts`: the decoded path after `/api/`).
 pub fn claims(method: &str, parts: &[String]) -> bool {
     let p = |i: usize| parts.get(i).map(String::as_str);
-    if p(0) == Some("team-usage") {
+    if p(0) == Some("team-usage") || (p(0) == Some("plan") && parts.len() == 1) {
         return method == "GET";
     }
     if p(0) != Some("profiles") || parts.len() < 3 {
@@ -65,6 +66,10 @@ pub async fn answer(x: &Arc<Extras>, c: &Call<'_>) -> Answer {
             Ok(v) => ok(v),
             Err(e) => fail(500, e.to_string()),
         };
+    }
+    if c.parts[0] == "plan" {
+        let answer = (c.plan)().await;
+        return ok(x.plan_totals(&answer, ckanban_core::time::now_ms()));
     }
     let slug = c.parts[1].as_str();
     let dir = ckanban_core::DataDir::new(x.root());
@@ -153,35 +158,26 @@ async fn learned(x: &Arc<Extras>, c: &Call<'_>, slug: &str) -> Answer {
 }
 
 async fn ticket_usage(x: &Arc<Extras>, c: &Call<'_>, slug: &str, id: &str) -> Answer {
-    if x.core.index.ticket(slug, id).is_none() {
-        return fail(404, format!("ticket {id} not found"));
-    }
+    let Some(t) = x.core.index.ticket(slug, id) else { return fail(404, format!("ticket {id} not found")) };
     let plan = (c.plan)().await;
     let window_error = if plan.get("windows").is_some() { None } else { plan.get("error").map(crate::runs::js::to_string) };
-    let (x2, s2, i2) = (x.clone(), slug.to_string(), id.to_string());
+    let (x2, s2, i2, main) = (x.clone(), slug.to_string(), id.to_string(), t.main);
+    // All of it reads only the ticket's own files (from where they were last read) and the meter's memory.
     let read = tokio::task::spawn_blocking(move || {
         let dir = ckanban_core::DataDir::new(x2.root());
-        let activity = x2.run_logs.entries(&dir.activity_path(&s2, &i2));
-        let windows = ckanban_core::usage_windows::read_windows(&dir.usage_windows());
-        let teammates = super::usage::teammate_spend(&x2.huddles.list(&s2), &i2);
+        let now = ckanban_core::time::now_ms();
+        let huddles = x2.huddles.list(&s2);
+        let src = x2.plan_sources(&s2, &i2, &huddles);
+        let teammates = super::usage::teammate_spend(&huddles, &i2);
         let side = read_side_spend(&dir.side_spend_path(&s2, &i2)).cost_usd;
-        (activity, windows, teammates, side)
+        let family = if main { x2.family_plan(&s2, &i2, now) } else { Value::Null };
+        super::usage::ticket_usage(&src, &x2.plan.history(), now, window_error.as_deref(), &teammates, side, family)
     })
     .await;
-    let Ok((activity, windows, teammates, side)) = read else { return fail(500, "couldn't read the ticket's run log") };
-    let now = ckanban_core::time::now_ms();
-    let runs = super::usage::ticket_runs(&activity);
-    let needed = super::usage::windows_needed(&runs, &windows, now);
-    let mut machine = std::collections::HashMap::new();
-    if !needed.is_empty() {
-        let since = needed.iter().map(|&w| super::usage::window_span(&windows[w]).0).fold(f64::INFINITY, f64::min);
-        x.claude_logs.refresh(since).await;
-        for &w in &needed {
-            let (a, b) = super::usage::window_span(&windows[w]);
-            machine.insert(w, x.claude_logs.cost_between(a, b).await);
-        }
+    match read {
+        Ok(v) => ok(v),
+        Err(_) => fail(500, "couldn't read the ticket's run log"),
     }
-    ok(super::usage::ticket_usage(&activity, &windows, &|w| machine.get(&w).copied().unwrap_or(0.0), now, window_error.as_deref(), &teammates, side))
 }
 
 impl Extras {

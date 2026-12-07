@@ -2,6 +2,7 @@ import type { AutomationProposal, Loop, LoopInput, LoopTest, Pass } from "../../
 import type { Status } from "../../../features/board/columns";
 import type { JobState } from "../../../features/schedules/jobText";
 import type { Outcome, TicketMode } from "./ticket";
+import type { PlanUsed } from "./usage";
 
 /** What the user did with a teammate card. */
 export interface ScheduleDeleteCardState {
@@ -45,6 +46,8 @@ export interface Schedule {
   partOfTitle?: string | null;
   /** What it spent over the last 7 days, in USD (list only). */
   spend7dUsd?: number;
+  /** The same as plan % at the recent rate (an estimate); null: no window history. */
+  spend7dPlan?: PlanUsed | null;
   /** Quiet checks per local day, newest first (list only). */
   quietPerDay?: { day: string; count: number }[];
   /** Paused only, from its last "paused" edit (list only): when, and by the user or Claude in a ticket (title null: deleted). */

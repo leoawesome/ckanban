@@ -43,9 +43,6 @@ export interface OldChat {
 /** "169k tokens" (the same rounding as contextText's "169k chat size"). */
 export const tokensText = (tokens: number) => contextText(tokens).replace(/ chat size$/, " tokens");
 
-/** "$1.36", "under $0.01". */
-export const costText = (usd: number) => (usd < 0.005 ? "under $0.01" : `$${usd.toFixed(2)}`);
-
 /**
  * The chat is old: Claude replied longer ago than it keeps a chat ready, so the next message re-reads it (only the newer
  * part, within the hour, for a chat that switched from the 1-hour to the 5-minute cache). null
@@ -63,7 +60,6 @@ export function oldChat(i: { cache: ChatCacheInfo | null | undefined; running: b
   const hour = c.ttl === "5m" && (c.hourTokens ?? 0) > 0 && hourAt + TTL_MS["1h"] > i.now ? Math.min(c.hourTokens!, c.tokens) : 0;
   const cold = hour ? Math.min(full, c.tokens - hour) : full;
   if (hour && cold < COLD_NOTE_MIN_TOKENS) return null;
-  const cost = full > 0 ? (c.costUsd * cold) / full : 0;
   const keep = hour ? `5 minutes (the first ${tokensText(hour)} for 1 hour)` : c.ttl === "5m" ? "5 minutes" : "1 hour";
   const size = tokensText(cold).replace(/ tokens$/, "");
   const shared = !hour && c.tokens - cold >= 1000 ? ` The first ${tokensText(c.tokens - cold)} (Claude Code's own instructions) are usually still ready from your other chats.` : "";
@@ -73,6 +69,6 @@ export function oldChat(i: { cache: ChatCacheInfo | null | undefined; running: b
     line: `Old chat · next message re-reads about ${size} input tokens`,
     phoneLine: `Old chat · ~${size} tokens to re-read`,
     ask: `Old chat: sending makes Claude re-read about ${size} input tokens.`,
-    title: `Claude keeps a chat ready for ${keep} after its last reply; after that, the next message re-reads ${hour ? "the newer part of the chat" : "the whole chat"} (chat size ${tokensText(c.tokens)}).${shared} List price around ${costText(cost)}; on a Claude plan this counts against your usage instead.`,
+    title: `Claude keeps a chat ready for ${keep} after its last reply; after that, the next message re-reads ${hour ? "the newer part of the chat" : "the whole chat"} (chat size ${tokensText(c.tokens)}).${shared} It counts against your Claude plan's 5-hour and weekly windows.`,
   };
 }

@@ -61,21 +61,6 @@ fn rows(v: &Value) -> Vec<RecallRow> {
 fn notes_json(ns: &[Note]) -> Value {
     serde_json::to_value(ns).unwrap()
 }
-fn ticket_run(v: &Value) -> usage::TicketRun {
-    usage::TicketRun {
-        run: v["run"].clone(),
-        kind: v["kind"].clone(),
-        started_at: v["startedAt"].clone(),
-        model: opt(&v["model"]),
-        tokens: v["tokens"].as_f64().unwrap_or(0.0),
-        cost_usd: v["costUsd"].as_f64().unwrap_or(0.0),
-        parts: arr(&v["parts"]).iter().map(|p| (st(&p["at"]), p["cost"].as_f64().unwrap_or(0.0))).collect(),
-    }
-}
-fn ms(s: &str) -> f64 {
-    ckanban_core::time::parse_date(s).unwrap()
-}
-
 fn tidy_run(files: &Value, answer: &str, roles: &[String]) -> Value {
     let mut uid = 0;
     let mut f: learn::Files = Vec::new();
@@ -171,19 +156,6 @@ fn run(f: &str, a: &[Value]) -> Value {
         "pickRelated" => json!(recall::pick_related(&RecallQuery::of(&map(&a[0])), &rows(&a[1])).iter().map(|r| r.ticket.id.clone()).collect::<Vec<_>>()),
         "extractMockups" => json!(mockups::extract_mockups(&st(&a[0])).iter().map(|m| json!({ "name": m.name, "html": m.html })).collect::<Vec<_>>()),
         "ticketRuns" => json!(usage::ticket_runs(&arr(&a[0])).iter().map(|r| r.to_json()).collect::<Vec<_>>()),
-        "windowsNeeded" => {
-            let runs: Vec<usage::TicketRun> = arr(&a[0]).iter().map(ticket_run).collect();
-            json!(usage::windows_needed(&runs, &arr(&a[1]), a[2].as_f64().unwrap()))
-        }
-        "ticketUsage" => {
-            let i = &a[0];
-            let windows = arr(&i["windows"]);
-            let machine = |w: usize| {
-                let k = format!("{}-{}", ms(&st(&windows[w]["start"])) as i64, ms(&st(&windows[w]["end"])) as i64);
-                a[1][&k].as_f64().unwrap_or(0.0)
-            };
-            usage::ticket_usage(&arr(&i["activity"]), &windows, &machine, i["now"].as_f64().unwrap(), i["windowError"].as_str(), &i["teammates"], i["side"].as_f64().unwrap_or(0.0))
-        }
         "huddleUsage" => {
             let input: Vec<(String, Arc<Value>, Option<String>)> = arr(&a[0]).iter().map(|x| (st(&x["board"]), Arc::new(x["huddle"].clone()), x["title"].as_str().map(String::from))).collect();
             usage::huddle_usage(&input)

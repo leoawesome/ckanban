@@ -1,12 +1,18 @@
 import { useState } from "react";
 import { api, type Ticket } from "../lib/api";
 import { capStep } from "../features/usage/capText";
-import { costText } from "../features/usage/usage";
+import { aboutPct, limitDollars, limitText } from "../lib/plan";
+import { usePlanRate } from "../hooks/usePlanTotals";
 
-/** "Continue with +$Y" for a ticket whose run stopped at its spending cap: "continue" with a cap of $Y for that run. */
+/**
+ * "Continue with about 2% more" for a ticket whose run stopped at its spending cap: "continue" with a cap of $Y for that
+ * run (the cap stays in dollars; "Continue with +$Y" without window history).
+ */
 export function CapActions({ slug, ticket, onError, small }: { slug: string; ticket: Ticket; onError: (msg: string) => void; small?: boolean }) {
   const [busy, setBusy] = useState(false);
+  const rate = usePlanRate();
   const step = capStep(ticket);
+  const about = aboutPct(step, rate);
   const go = async (e: React.MouseEvent) => {
     e.stopPropagation();
     setBusy(true);
@@ -21,7 +27,9 @@ export function CapActions({ slug, ticket, onError, small }: { slug: string; tic
   return (
     <div className="limit-actions" onKeyDown={(e) => e.stopPropagation()}>
       <button className={`btn primary${small ? " small" : ""}`} disabled={busy} onClick={go}
-        title={`Send “continue” to Claude; this run may spend up to ${costText(step)} more`}>Continue with +{costText(step)}</button>
+        title={`Send “continue” to Claude; this run may use up to ${limitText(step, rate)} more`}>
+        {about ? `Continue with ${about} more` : `Continue with +${limitDollars(step)}`}
+      </button>
     </div>
   );
 }

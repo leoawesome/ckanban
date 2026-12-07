@@ -84,7 +84,11 @@ impl Schedules {
         let cost_of = |tid: &str| if self.d.tickets.get(slug, tid).is_some() { self.spend.ticket(slug, tid).cost_usd } else { 0.0 };
         let from = ckanban_core::time::iso(self.now() - 7.0 * 86_400_000.0);
         let mut v = self.schedule_view(slug, s);
-        v.insert("spend7dUsd".into(), ckanban_core::jsnum::num(schedule_spend(&h.recent, &from, &cost_of)));
+        let spend = schedule_spend(&h.recent, &from, &cost_of);
+        v.insert("spend7dUsd".into(), ckanban_core::jsnum::num(spend));
+        // The same spend as plan % at the recent dollar → % rate (`plan.rs`); null without window history.
+        let plan = crate::extras::plan::meter().map_or(serde_json::Value::Null, |m| m.usd_to_plan(spend, self.now()));
+        v.insert("spend7dPlan".into(), plan);
         v.insert("quietPerDay".into(), Value::Array(quiet_days(&h.quiet_per_day).into_iter().take(7).collect()));
         if !js::truthy(s.get("enabled"))
             && let Some((at, by)) = h.last_pause

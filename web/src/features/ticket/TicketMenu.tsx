@@ -4,7 +4,8 @@ import { BranchIcon, BugIcon, CheckIcon, CloseIcon, CopyIcon, HuddleIcon, InfoIc
 import { capInputText, parseCap } from "../usage/capText";
 import { useLayer } from "../../lib/layers";
 import { MenuSheet } from "../../components/MenuSheet";
-import { costText } from "../usage/usage";
+import { aboutPct, limitDollars } from "../../lib/plan";
+import { usePlanRate } from "../../hooks/usePlanTotals";
 
 /**
  * "⋯" menu in the ticket panel header: the session (resume command, branch, ID, linked session),
@@ -231,17 +232,21 @@ function CapRow({ ticket, boardCap, onCap }: { ticket: Ticket; boardCap: number 
       setState("error");
     }
   };
-  const board = boardCap ? `board: ${costText(boardCap)}` : "board: no cap";
+  const rate = usePlanRate();
+  const board = boardCap ? `board: ${limitDollars(boardCap)}` : "board: no cap";
+  // The typed cap (else the board's) as plan %: "about 2% of your 5-hour window"; the dollars alone without a rate.
+  const shown = value === null ? boardCap : value || null;
+  const about = shown ? aboutPct(shown, rate) : null;
   return (
-    <label className="menu-item cap-row" title="Each work run of this ticket stops once it has spent this much (API-equivalent $). Empty: the board's cap; none: no cap.">
+    <label className="menu-item cap-row" title="Each work run of this ticket stops once it has used this much, set in dollars. Empty: the board's cap; none: no cap.">
       <span className="menu-label">Spending cap per run</span>
       <span className="cap-input">
-        $<input inputMode="decimal" aria-label="Spending cap per run in $" value={text} placeholder={board}
+        $<input inputMode="decimal" aria-label="Spending cap per run in dollars" value={text} placeholder={board}
           aria-invalid={value === undefined}
           onChange={(e) => { setText(e.target.value); setState("idle"); }}
           onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); save(); } }} onBlur={save} />
       </span>
-      <span className="menu-hint">{value === undefined ? "an amount, or none" : state === "saved" ? "Saved ✓" : state === "error" ? "Not saved" : state === "saving" ? "Saving…" : board}</span>
+      <span className="menu-hint">{value === undefined ? "an amount, or none" : state === "saved" ? "Saved ✓" : state === "error" ? "Not saved" : state === "saving" ? "Saving…" : about ? `${about} of your 5-hour window${value === null ? " (board's cap)" : ""}` : board}</span>
     </label>
   );
 }

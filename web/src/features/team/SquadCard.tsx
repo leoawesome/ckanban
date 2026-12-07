@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, type HuddlePreset, type HuddleTemplate, type Level, type SquadCardRef, type SquadCardState, type SquadDraft, type SquadProposal } from "../../lib/api";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { usePlanRate } from "../../hooks/usePlanTotals";
 import { isNameTaken, personChips, personHandle, squadSavedText, squadSummary } from "./squadText";
 
 type Saved = { squad: HuddleTemplate; teammates: { created: string[]; reused: string[] } };
@@ -58,7 +59,7 @@ export function SquadCardView({ proposal, presets, kicker, busy, dismissed, dism
   const modes = new Map((presets ?? []).map((p) => [p.name, p.mode]));
   const chips = personChips(s.roster, proposal.newTeammates, names, (n) => modes.get(n));
   const focus = s.roster.filter((e) => e.focus?.trim());
-  const summary = squadSummary(s);
+  const summary = squadSummary(s, usePlanRate());
   return (
     <div className={`proposal squad-card${dismissed ? " done" : ""}`}>
       <span className="proposal-tag">{kicker}</span>

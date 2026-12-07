@@ -1060,8 +1060,10 @@ impl BoardMode {
                 crate::guard::user_on(via, &headers, peer.port(), remote_port).await
             })
         };
-        // Only a ticket's Usage tab reads the plan's numbers (cached; the first ask may go out to Anthropic).
-        let plan_value = if parts.get(2).map(String::as_str) == Some("tickets") && parts.get(4).map(String::as_str) == Some("usage") { native.plan_usage().await } else { Value::Null };
+        // Only a ticket's Usage tab and `GET /api/plan` read the plan's numbers: the cached answer, never a call to
+        // Anthropic (the header and the plan job ask).
+        let wants_plan = (parts.get(2).map(String::as_str) == Some("tickets") && parts.get(4).map(String::as_str) == Some("usage")) || parts.first().map(String::as_str) == Some("plan");
+        let plan_value = if wants_plan { native.plan_cached() } else { Value::Null };
         let plan = move || -> std::pin::Pin<Box<dyn std::future::Future<Output = Value> + Send>> {
             let v = plan_value.clone();
             Box::pin(async move { v })
@@ -1916,6 +1918,15 @@ impl BoardMode {
         };
         let data = serde_json::from_slice::<Value>(&text).unwrap_or(Value::Null);
         self.json_at(StatusCode::OK, &json!({ "status": status, "body": data }))
+    }
+
+    /// Plan %: the background job that keeps the plan's window history and the cards' numbers (`extras/plan.rs`),
+    /// asking for plan usage through the same cache as the header (`native`).
+    pub fn start_plan(&self, native: Arc<crate::routes::Native>) {
+        self.extras.start_plan(Arc::new(move |ask| {
+            let n = native.clone();
+            Box::pin(async move { if ask { n.plan_usage().await } else { n.plan_cached() } })
+        }));
     }
 
     /// The pass store for key cards; `notify` tells the UI of a change to the passes file.

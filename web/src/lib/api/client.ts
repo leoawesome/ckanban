@@ -20,7 +20,7 @@ import type { GenericSquadResult, HandIn, Huddle, HuddleFinding, HuddleLearning,
 import type { CronPreview, Job, Schedule, ScheduleHistoryItem, ScheduleInput } from "./types/schedules";
 import type { BugBlock, BugBlockId, BugReportResult, LearnCandidate, LearnChange, LearnedView, RemoteState, CfState } from "./types/settings";
 import type { ActivityEntry, Comment, FamilyViewRow, FeatureStatus, Proposal, RewindResult, RewindUndoState, Ticket, TicketMode, UndoRewindResult, Workspace } from "./types/ticket";
-import type { TeamUsage, TodaySpend } from "./types/usage";
+import type { PlanTotals, TeamUsage, TodaySpend } from "./types/usage";
 
 const inTicket = (ticket?: string | null) => (ticket ? `&ticket=${encodeURIComponent(ticket)}` : "");
 
@@ -59,6 +59,8 @@ export const api = {
   cancelVersionHistory: (path: string) => req<{ pending: false }>("POST", "/api/version-history", { path, cancel: true }),
   /** Claude plan usage (5h / weekly windows) or a plain-words error. */
   usage: (fresh = false) => req<UsageResult>("GET", `/api/usage${fresh ? "?fresh=1" : ""}`),
+  /** The header's plan numbers: 5-hour and week % now, the dollar → % rates, tickets working. */
+  planTotals: () => req<PlanTotals>("GET", "/api/plan"),
   /** What every board spent today (local day). */
   spend: () => req<TodaySpend>("GET", "/api/spend"),
   version: () => req<VersionInfo>("GET", "/api/version"),

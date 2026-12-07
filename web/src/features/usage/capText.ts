@@ -1,4 +1,4 @@
-import { costText } from "./usage";
+import { pctAndDollars } from "../../lib/plan";
 
 /** The ticket fields these helpers read (kept free of api.ts so tests can import it). */
 type Ticket = {
@@ -11,8 +11,9 @@ type Ticket = {
 export const capWait = (t: Ticket): boolean =>
   !!t.capHit && t.outcome === "blocked" && !t.running && t.status !== "in_progress" && t.status !== "done";
 
-/** "Stopped at $0.50 cap". */
-export const capLabel = (t: Ticket): string => (t.capHit ? `Stopped at ${costText(t.capHit.capUsd)} cap` : "Blocked");
+/** "Stopped at its cap, about 2% ($5)" (`rate`: % of the 5-hour window per dollar; null: "Stopped at its cap, $5"). */
+export const capLabel = (t: Ticket, rate: number | null = null): string =>
+  (t.capHit ? `Stopped at its cap, ${pctAndDollars(t.capHit.capUsd, rate)}` : "Blocked");
 
 /** What "Continue with +$Y" adds: the cap the run stopped at. */
 export const capStep = (t: Ticket): number => t.capHit?.capUsd ?? t.runCap ?? 1;

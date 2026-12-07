@@ -14,6 +14,8 @@ import { Select } from "../../components/Select";
 import { timeAgo } from "../../lib/time";
 import { toast } from "../../components/toast";
 import { usePhone } from "../../hooks/usePhone";
+import { aboutPct, pctAndDollars } from "../../lib/plan";
+import { usePlanRate } from "../../hooks/usePlanTotals";
 
 const KINDS: { kind: NotifyKind; label: string }[] = [
   { kind: "questions", label: "Questions for you" },
@@ -354,6 +356,10 @@ function TelegramSetup({ state, profile, onState, onError }: { state: NotifyStat
   const [busy, setBusy] = useState(false);
   const [cap, setCap] = useState(String(t.deskCapUsd));
   useEffect(() => setCap(String(t.deskCapUsd)), [t.deskCapUsd]);
+  // The desk limit stays in dollars (shown with its plan % beside it); what Telegram used shows as plan % only.
+  const rate = usePlanRate();
+  const deskAbout = aboutPct(Number(cap) || 0, rate);
+  const spentAbout = aboutPct(t.spentToday, rate);
   const poll = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // While a code is shown, look every 3 s whether the bot got it.
@@ -438,7 +444,7 @@ function TelegramSetup({ state, profile, onState, onError }: { state: NotifyStat
           <div className="grow">
             <div className="small">Front desk limit a day</div>
             <div className="muted small">
-              Spent today ${t.deskSpentToday.toFixed(2)}. Past the limit it pauses until tomorrow and says so; alerts still come.
+              Used today: {pctAndDollars(t.deskSpentToday, rate)}.{deskAbout ? ` The limit is ${deskAbout} of a 5-hour window.` : ""} Past the limit it pauses until tomorrow and says so; alerts still come.
             </div>
           </div>
           <label className="tg-cap">
@@ -453,10 +459,10 @@ function TelegramSetup({ state, profile, onState, onError }: { state: NotifyStat
         </div>
         <div className="ch-head tg-row">
           <div className="grow">
-            <div className="small">Spent from Telegram today</div>
+            <div className="small">Used from Telegram today</div>
             <div className="muted small">Front desk and work started from Telegram.</div>
           </div>
-          <b className="tg-spent">${t.spentToday.toFixed(2)}</b>
+          <b className="tg-spent" title="Share of your 5-hour window">{spentAbout ?? "–"}</b>
         </div>
         {t.boards.length > 1 && (
           <div className="ch-head tg-row">
@@ -633,12 +639,13 @@ function KnowsSection() {
 /** More → the helper's model: Sonnet (careful) or Haiku (cheaper). */
 function ModelRow() {
   const { status } = useHelper();
+  const rate = usePlanRate();
   if (!status) return null;
   return (
     <div className="ch-head hs-more-row hs-stack">
       <div className="grow">
         <div className="ch-ttl">Helper's model</div>
-        {spendLine(status.today) && <div className="muted small">{spendLine(status.today)}</div>}
+        {spendLine(status.today, rate) && <div className="muted small">{spendLine(status.today, rate)}</div>}
       </div>
       <Select ariaLabel="Helper's model" value={status.model}
         onChange={(model) => void helperApi.settings({ model }).then(setHelperStatus, (e) => toast((e as Error).message, { tone: "error" }))}

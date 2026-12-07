@@ -1,12 +1,9 @@
-//! `src/usage/ticket-usage.ts`: how much of the Claude plan a ticket used (its runs' cost in each 5h window ÷ the cost
-//! of all Claude Code activity on this Mac then × the window's utilization), with the two incremental indexes it reads:
-//! `RunLogIndex` (a ticket's run log, only the lines that matter, read from where it stopped) and `ClaudeLogIndex`
-//! (every transcript under `~/.claude/projects`, priced per minute). Also `team-usage` (`src/huddle/huddle-usage.ts`)
+//! `src/usage/ticket-usage.ts`: a ticket's runs and their cost from `RunLogIndex` (its run log, only the lines that
+//! matter, read from where it stopped), and the Usage tab's answer with the plan % worked out in `plan.rs`. Also `team-usage` (`src/huddle/huddle-usage.ts`)
 //! and a ticket's huddle teammates' spend (`teammateSpend`), from the huddle files every board keeps.
 //! All file work is blocking: callers run it on the blocking pool.
 
 use std::collections::HashMap;
-use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 
@@ -16,14 +13,10 @@ use parking_lot::Mutex;
 use regex::Regex;
 use serde_json::{json, Map, Value};
 
-use super::learn::{ms, s};
+use super::learn::s;
 use crate::runs::js::{strict_eq, to_string};
 use crate::runs::run_log::{log_stat, open_log};
-use crate::sessions::workflows::message_cost;
 
-const FIVE_HOURS: f64 = 5.0 * 3_600_000.0;
-const BUCKET_MS: f64 = 60_000.0;
-const HOLD_MS: f64 = 3_600_000.0;
 const LOG_CHUNK: u64 = 1 << 20;
 
 /// `num`: a finite number above 0, else 0.
@@ -71,164 +64,8 @@ pub fn claude_projects_dir() -> PathBuf {
     base.join("projects")
 }
 
-#[derive(Default)]
-struct LogState {
-    files: HashMap<PathBuf, u64>,
-    buckets: HashMap<i64, f64>,
-    keys: HashMap<u64, i64>,
-    costs: HashMap<u64, f64>,
-    horizon: f64,
-    asked: Vec<(f64, f64)>,
-    last_refresh: f64,
-}
-
-/// `ClaudeLogIndex`: cost of every Claude Code message on this Mac, read incrementally and summed per minute, only
-/// back to the oldest window asked for in the last hour.
-pub struct ClaudeLogIndex {
-    root: PathBuf,
-    min_interval_ms: f64,
-    now: Arc<dyn Fn() -> f64 + Send + Sync>,
-    state: Arc<tokio::sync::Mutex<LogState>>,
-}
-
-impl ClaudeLogIndex {
-    pub fn new(root: PathBuf, min_interval_ms: f64, now: Arc<dyn Fn() -> f64 + Send + Sync>) -> Self {
-        let state = LogState { horizon: f64::INFINITY, ..Default::default() };
-        ClaudeLogIndex { root, min_interval_ms, now, state: Arc::new(tokio::sync::Mutex::new(state)) }
-    }
-
-    /// `refresh`: catch up with the logs, covering activity since `since` (ms). One at a time.
-    pub async fn refresh(&self, since: f64) {
-        let mut g = self.state.clone().lock_owned().await;
-        let now = (self.now)();
-        match g.asked.iter_mut().find(|(s, _)| *s == since) {
-            Some(e) => e.1 = now,
-            None => g.asked.push((since, now)),
-        }
-        if since < g.horizon {
-            g.files.clear();
-            g.buckets.clear();
-            g.keys.clear();
-            g.costs.clear();
-            g.horizon = f64::INFINITY;
-        } else {
-            trim(&mut g, now);
-        }
-        if since >= g.horizon && now - g.last_refresh < self.min_interval_ms {
-            return;
-        }
-        let from = since.min(g.horizon);
-        let root = self.root.clone();
-        let clock = self.now.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            scan(&mut g, &root, from);
-            g.last_refresh = clock();
-        })
-        .await;
-    }
-
-    /// `costBetween`.
-    pub async fn cost_between(&self, start: f64, end: f64) -> f64 {
-        let g = self.state.lock().await;
-        let from = (start / BUCKET_MS).ceil() as i64;
-        let to = (end / BUCKET_MS).ceil() as i64;
-        let mut sum = 0.0;
-        if to - from <= g.buckets.len() as i64 {
-            for m in from..to {
-                sum += g.buckets.get(&m).copied().unwrap_or(0.0);
-            }
-        } else {
-            for (m, c) in &g.buckets {
-                if *m >= from && *m < to {
-                    sum += c;
-                }
-            }
-        }
-        sum
-    }
-}
-
-fn trim(g: &mut LogState, now: f64) {
-    let mut oldest = f64::INFINITY;
-    g.asked.retain(|(since, at)| {
-        if now - at > HOLD_MS {
-            false
-        } else {
-            oldest = oldest.min(*since);
-            true
-        }
-    });
-    if oldest.partial_cmp(&g.horizon) != Some(std::cmp::Ordering::Greater) || oldest == f64::INFINITY {
-        return;
-    }
-    let cut = (oldest / BUCKET_MS).floor() as i64;
-    g.buckets.retain(|m, _| *m >= cut);
-    let gone: Vec<u64> = g.keys.iter().filter(|(_, m)| **m < cut).map(|(k, _)| *k).collect();
-    for k in gone {
-        g.keys.remove(&k);
-        g.costs.remove(&k);
-    }
-    g.horizon = cut as f64 * BUCKET_MS;
-}
-
-fn jsonl_files(dir: &Path, out: &mut Vec<PathBuf>) -> bool {
-    let Ok(rd) = std::fs::read_dir(dir) else { return false };
-    for e in rd.flatten() {
-        let Ok(ft) = e.file_type() else { continue };
-        let p = e.path();
-        if ft.is_dir() {
-            jsonl_files(&p, out);
-        } else if p.to_string_lossy().ends_with(".jsonl") {
-            out.push(p);
-        }
-    }
-    true
-}
-
-fn scan(g: &mut LogState, root: &Path, since: f64) {
-    let mut names = Vec::new();
-    let listed = jsonl_files(root, &mut names);
-    let floor = (since / BUCKET_MS).floor() * BUCKET_MS;
-    for f in &names {
-        let Ok(m) = std::fs::metadata(f) else { continue };
-        let mtime = m.modified().map(ckanban_core::time::system_ms).unwrap_or(0.0);
-        let size = m.len();
-        let offset = match g.files.get(f) {
-            Some(o) => *o,
-            None => {
-                if mtime < floor {
-                    continue;
-                }
-                g.files.insert(f.clone(), 0);
-                0
-            }
-        };
-        let offset = if size < offset { 0 } else { offset };
-        if size == offset {
-            g.files.insert(f.clone(), offset);
-            continue;
-        }
-        let Ok(file) = std::fs::File::open(f) else { continue };
-        let mut lines = Vec::new();
-        let next = read_lines(&FileAt(file), offset, size, &mut |l| {
-            if l.contains("\"usage\"") && l.contains("\"assistant\"") {
-                lines.push(l.to_string());
-            }
-        })
-        .unwrap_or(offset);
-        for l in lines {
-            add_line(g, &l, floor);
-        }
-        g.files.insert(f.clone(), next);
-    }
-    if listed {
-        let live: std::collections::HashSet<&PathBuf> = names.iter().collect();
-        g.files.retain(|f, _| live.contains(f));
-    }
-    g.horizon = g.horizon.min(floor);
-}
-
-struct FileAt(std::fs::File);
+/// A file read at offsets (`read_lines`).
+pub struct FileAt(pub std::fs::File);
 
 impl ReadAt for FileAt {
     fn size(&self) -> u64 {
@@ -236,41 +73,6 @@ impl ReadAt for FileAt {
     }
     fn read_at(&self, buf: &mut [u8], pos: u64) -> std::io::Result<usize> {
         std::os::unix::fs::FileExt::read_at(&self.0, buf, pos)
-    }
-}
-
-fn add_line(g: &mut LogState, line: &str, since: f64) {
-    let Some(j) = crate::runs::js::parse(line) else { return };
-    let Some(m) = j.get("message") else { return };
-    if s(&j, "type") != "assistant" || !ckanban_core::jsnum::truthy(m.get("usage")) {
-        return;
-    }
-    let Some(model) = m.get("model").and_then(Value::as_str).filter(|m| *m != "<synthetic>") else { return };
-    let t = j.get("timestamp").and_then(Value::as_str).map(ms).unwrap_or(f64::NAN);
-    if t.is_nan() || t < since {
-        return;
-    }
-    let cost = message_cost(model, &m["usage"]);
-    let id = match m.get("id") {
-        Some(Value::Null) | None => j.get("uuid").map_or("undefined".to_string(), to_string),
-        Some(v) => to_string(v),
-    };
-    let req = match j.get("requestId") {
-        Some(Value::Null) | None => String::new(),
-        Some(v) => to_string(v),
-    };
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    format!("{id}:{req}").hash(&mut h);
-    let key = h.finish();
-    if let Some(&at) = g.keys.get(&key) {
-        let old = g.costs.get(&key).copied().unwrap_or(0.0);
-        *g.buckets.entry(at).or_insert(0.0) += cost - old;
-        g.costs.insert(key, cost);
-    } else {
-        let minute = (t / BUCKET_MS).floor() as i64;
-        g.keys.insert(key, minute);
-        g.costs.insert(key, cost);
-        *g.buckets.entry(minute).or_insert(0.0) += cost;
     }
 }
 
@@ -384,104 +186,53 @@ pub fn ticket_runs(activity: &[Value]) -> Vec<TicketRun> {
         .collect()
 }
 
-/// A 5h window snapshot from `usage-windows.json`.
-fn span(w: &Value) -> (f64, f64) {
-    (ms(s(w, "start")), ms(s(w, "end")))
-}
-
-fn window_of(windows: &[Value], t: f64) -> Option<usize> {
-    windows.iter().position(|w| {
-        let (a, b) = span(w);
-        a <= t && t < b
-    })
-}
-
-/// `windowsNeeded`: the windows the runs fall in, and the current one (indexes into `windows`).
-pub fn windows_needed(runs: &[TicketRun], windows: &[Value], now: f64) -> Vec<usize> {
-    let mut set: Vec<usize> = Vec::new();
-    let mut add = |i: Option<usize>| {
-        if let Some(i) = i
-            && !set.contains(&i)
-        {
-            set.push(i);
-        }
-    };
-    add(window_of(windows, now));
-    for r in runs {
-        for (at, _) in &r.parts {
-            add(window_of(windows, ms(at)));
-        }
-    }
-    set
-}
-
-/// `ticketUsage`. `machine`: the machine's cost per window (by index, for the windows the ticket has costs in).
-pub fn ticket_usage(activity: &[Value], windows: &[Value], machine: &dyn Fn(usize) -> f64, now: f64, window_error: Option<&str>, teammates: &Value, side: f64) -> Value {
-    let runs = ticket_runs(activity);
-    let current = window_of(windows, now);
-    let mut ticket_in: Vec<(usize, f64)> = Vec::new();
-    for r in &runs {
-        for (at, cost) in &r.parts {
-            if let Some(w) = window_of(windows, ms(at)) {
-                match ticket_in.iter_mut().find(|(x, _)| *x == w) {
-                    Some(e) => e.1 += cost,
-                    None => ticket_in.push((w, *cost)),
-                }
-            }
-        }
-    }
-    let denom: HashMap<usize, f64> = ticket_in.iter().map(|(w, mine)| (*w, machine(*w).max(*mine))).collect();
-    let mut pct_current: Option<f64> = current.map(|_| 0.0);
-    let mut pct_lifetime: Option<f64> = None;
-    let util = |w: usize| windows[w].get("utilization").and_then(Value::as_f64).unwrap_or(f64::NAN);
-    let out_runs: Vec<Value> = runs
+/// `GET .../tickets/:id/usage`: the ticket's runs with dollars (the Usage tab's fold), and its plan %: per plan,
+/// per window kind, the share now, in all and from its huddle helpers, and per run (`plans`, `runs[].plans`).
+/// The older fields stay: `pct5h`, `totals.pctCurrentWindow` and `pctLifetime` are the 5-hour numbers.
+pub fn ticket_usage(src: &super::plan::Sources, hist: &super::plan::History, now: f64, window_error: Option<&str>, teammates: &Value, side: f64, family: Value) -> Value {
+    use super::plan::{Kind, PROVIDER, plans_of, share};
+    let shares: Vec<super::plan::Share> = Kind::ALL.iter().map(|k| share(hist, *k, src, now)).collect();
+    let five = &shares[Kind::FiveHour as usize];
+    let out_runs: Vec<Value> = src
+        .runs
         .iter()
-        .map(|r| {
-            let mut pct: Option<f64> = None;
-            for (at, cost) in &r.parts {
-                let Some(w) = window_of(windows, ms(at)) else { continue };
-                let d = denom[&w];
-                let share = if d > 0.0 { (cost / d) * util(w) } else { 0.0 };
-                pct = Some(pct.unwrap_or(0.0) + share);
-                pct_lifetime = Some(pct_lifetime.unwrap_or(0.0) + share);
-                if Some(w) == current {
-                    pct_current = Some(pct_current.unwrap_or(0.0) + share);
-                }
-            }
+        .enumerate()
+        .map(|(i, r)| {
             json!({
                 "run": r.run, "kind": r.kind, "startedAt": r.started_at, "model": r.model, "tokens": num(r.tokens),
-                "costUsd": num(r.cost_usd), "pct5h": pct.map(num),
+                "costUsd": num(r.cost_usd), "pct5h": five.runs[i].map(num), "plans": plans_of(|k| shares[k as usize].runs[i]),
             })
         })
         .collect();
+    let mut plan = Map::new();
+    for k in Kind::ALL {
+        let sh = &shares[k as usize];
+        let window = hist.current(k, now).map(|w| json!({ "utilization": num(w.util), "resetsAt": ckanban_core::time::iso(w.resets), "seenAt": w.seen_at }));
+        plan.insert(
+            k.key().into(),
+            json!({ "now": sh.now.map(num), "total": sh.total.map(num), "helpers": num(sh.helpers), "window": window, "pctPerUsd": hist.rate(k, now).map(num) }),
+        );
+    }
     let team_cost = teammates.get("costUsd").and_then(Value::as_f64).unwrap_or(0.0);
-    let run_cost = runs.iter().fold(0.0, |a, r| a + r.cost_usd);
-    let window = current.map(|w| {
-        let x = &windows[w];
-        json!({ "utilization": x.get("utilization").cloned().unwrap_or(Value::Null), "resetsAt": x.get("end").cloned().unwrap_or(Value::Null), "seenAt": x.get("seenAt").cloned().unwrap_or(Value::Null) })
-    });
+    let run_cost = src.runs.iter().fold(0.0, |a, r| a + r.cost_usd);
+    let current = hist.current(Kind::FiveHour, now);
+    let window = current.map(|w| json!({ "utilization": num(w.util), "resetsAt": ckanban_core::time::iso(w.resets), "seenAt": w.seen_at }));
     json!({
         "runs": out_runs,
         "totals": {
             "costUsd": num(run_cost + team_cost + side),
-            "tokens": num(runs.iter().fold(0.0, |a, r| a + r.tokens)),
-            "pctCurrentWindow": pct_current.map(num),
-            "pctLifetime": pct_lifetime.map(num),
+            "tokens": num(src.runs.iter().fold(0.0, |a, r| a + r.tokens)),
+            "pctCurrentWindow": five.now.map(num),
+            "pctLifetime": five.total.map(num),
         },
+        "plans": { PROVIDER: plan },
+        "family": family,
         "teammates": if team_cost != 0.0 && !team_cost.is_nan() { teammates.clone() } else { Value::Null },
         "sideCostUsd": num(side),
         "window": window,
         "windowError": if current.is_some() { Value::Null } else { window_error.map_or(Value::Null, |e| Value::String(e.into())) },
     })
 }
-
-/// `start`/`end` of a window as ms.
-pub fn window_span(w: &Value) -> (f64, f64) {
-    span(w)
-}
-
-/// `FIVE_HOURS`, for callers that record windows.
-pub const WINDOW_MS: f64 = FIVE_HOURS;
 
 // ---------- run log ----------
 

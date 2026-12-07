@@ -126,6 +126,7 @@ async fn dev() -> u8 {
     // P2: the outside services (MCP servers, passes and sign-ins, phone access, agents, bug reports).
     board.connect_outside(notify.clone());
     let native = routes::Native::new(root.clone(), public_port, notify);
+    board.start_plan(native.clone());
     // P1c: Telegram and the front desk (held requests are replayed through these routes).
     board.connect_telegram();
     // Up again: a restart is over (the watchdog's marker), and what the watchdog did while the board was down is told.

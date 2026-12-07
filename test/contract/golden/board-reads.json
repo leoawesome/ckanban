@@ -75,6 +75,7 @@
     "tickets": [
      {
       "id": "t_20261103_brkn",
+      "planUsed": null,
       "title": "t_20261103_brkn",
       "status": "backlog",
       "order": 0,
@@ -116,6 +117,7 @@
      },
      {
       "id": "t_20261101_main",
+      "planUsed": null,
       "taskFolderWait": false,
       "title": "Launch kit",
       "status": "review",
@@ -173,6 +175,7 @@
       "familyWorking": 2,
       "stepsRunning": 0,
       "familyCard": {
+       "plan": null,
        "tools": 6,
        "open": 4,
        "toolsDone": 2,
@@ -219,6 +222,7 @@
      },
      {
       "id": "t_20261101_grp1",
+      "planUsed": null,
       "title": "Testing round 1",
       "status": "review",
       "mode": "interview",
@@ -272,6 +276,7 @@
      },
      {
       "id": "t_20261101_tst1",
+      "planUsed": null,
       "title": "checkout",
       "status": "done",
       "mode": "interview",
@@ -326,6 +331,7 @@
      },
      {
       "id": "t_20261101_tst2",
+      "planUsed": null,
       "title": "Test: sign in",
       "status": "ready",
       "mode": "interview",
@@ -380,6 +386,7 @@
      },
      {
       "id": "t_20261101_fail",
+      "planUsed": null,
       "title": "Fix the build",
       "status": "review",
       "mode": "interview",
@@ -434,6 +441,7 @@
      },
      {
       "id": "t_20261101_ywou",
+      "planUsed": null,
       "title": "Phone check",
       "status": "review",
       "mode": "interview",
@@ -488,6 +496,7 @@
      },
      {
       "id": "t_20261101_subf",
+      "planUsed": null,
       "taskFolderWait": false,
       "title": "Sub feature",
       "status": "planning",
@@ -533,6 +542,7 @@
       "familyWorking": 1,
       "stepsRunning": 0,
       "familyCard": {
+       "plan": null,
        "tools": 0,
        "open": 0,
        "toolsDone": 0,
@@ -559,6 +569,7 @@
      },
      {
       "id": "t_20261101_sub1",
+      "planUsed": null,
       "title": "Sub task",
       "status": "ready",
       "mode": "interview",
@@ -605,6 +616,7 @@
      },
      {
       "id": "t_20261101_revw",
+      "planUsed": null,
       "title": "Ticket t_20261101_revw",
       "status": "review",
       "mode": "interview",
@@ -668,6 +680,7 @@
      },
      {
       "id": "t_20261101_fald",
+      "planUsed": null,
       "title": "Ticket t_20261101_fald",
       "status": "review",
       "mode": "interview",
@@ -714,6 +727,7 @@
      },
      {
       "id": "t_20261101_capd",
+      "planUsed": null,
       "title": "Ticket t_20261101_capd",
       "status": "review",
       "mode": "interview",
@@ -766,6 +780,7 @@
      },
      {
       "id": "t_20261101_limt",
+      "planUsed": null,
       "title": "Ticket t_20261101_limt",
       "status": "review",
       "mode": "interview",
@@ -816,6 +831,7 @@
      },
      {
       "id": "t_20261101_ask1",
+      "planUsed": null,
       "title": "Ticket t_20261101_ask1",
       "status": "review",
       "mode": "interview",
@@ -863,6 +879,7 @@
      },
      {
       "id": "t_20261101_askc",
+      "planUsed": null,
       "title": "Ticket t_20261101_askc",
       "status": "review",
       "mode": "interview",
@@ -917,6 +934,7 @@
      },
      {
       "id": "t_20261101_stuk",
+      "planUsed": null,
       "title": "Ticket t_20261101_stuk",
       "status": "review",
       "mode": "interview",
@@ -967,6 +985,7 @@
      },
      {
       "id": "t_20261101_snoz",
+      "planUsed": null,
       "title": "Ticket t_20261101_snoz",
       "status": "review",
       "mode": "interview",
@@ -1020,6 +1039,7 @@
      },
      {
       "id": "t_20261101_snox",
+      "planUsed": null,
       "title": "Ticket t_20261101_snox",
       "status": "review",
       "mode": "interview",
@@ -1070,6 +1090,7 @@
      },
      {
       "id": "t_20261101_plan",
+      "planUsed": null,
       "title": "Ticket t_20261101_plan",
       "status": "planning",
       "mode": "interview",
@@ -1113,6 +1134,7 @@
      },
      {
       "id": "t_20261101_rdy1",
+      "planUsed": null,
       "title": "Ticket t_20261101_rdy1",
       "status": "ready",
       "mode": "interview",
@@ -1158,6 +1180,7 @@
      },
      {
       "id": "t_20261101_ipr1",
+      "planUsed": null,
       "title": "Ticket t_20261101_ipr1",
       "status": "ready",
       "mode": "interview",
@@ -1207,6 +1230,7 @@
      },
      {
       "id": "t_20261101_kid1",
+      "planUsed": null,
       "title": "Ticket t_20261101_kid1",
       "status": "backlog",
       "mode": "interview",
@@ -1256,6 +1280,7 @@
      },
      {
       "id": "t_20261101_shar",
+      "planUsed": null,
       "title": "Ticket t_20261101_shar",
       "status": "review",
       "mode": "interview",
@@ -1316,6 +1341,7 @@
      },
      {
       "id": "t_20261102_htol",
+      "planUsed": null,
       "title": "Hidden fox task",
       "status": "done",
       "mode": "interview",
@@ -1368,6 +1394,7 @@
      },
      {
       "id": "t_20261102_hcrd",
+      "planUsed": null,
       "title": "Hidden card",
       "status": "done",
       "mode": "interview",
@@ -1424,6 +1451,7 @@
     "tickets": [
      {
       "id": "t_20261103_brkn",
+      "planUsed": null,
       "title": "t_20261103_brkn",
       "status": "backlog",
       "order": 0,
@@ -1465,6 +1493,7 @@
      },
      {
       "id": "t_20261101_main",
+      "planUsed": null,
       "taskFolderWait": false,
       "title": "Launch kit",
       "status": "review",
@@ -1522,6 +1551,7 @@
       "familyWorking": 2,
       "stepsRunning": 0,
       "familyCard": {
+       "plan": null,
        "tools": 6,
        "open": 4,
        "toolsDone": 2,
@@ -1568,6 +1598,7 @@
      },
      {
       "id": "t_20261101_grp1",
+      "planUsed": null,
       "title": "Testing round 1",
       "status": "review",
       "mode": "interview",
@@ -1621,6 +1652,7 @@
      },
      {
       "id": "t_20261101_tst1",
+      "planUsed": null,
       "title": "checkout",
       "status": "done",
       "mode": "interview",
@@ -1675,6 +1707,7 @@
      },
      {
       "id": "t_20261101_tst2",
+      "planUsed": null,
       "title": "Test: sign in",
       "status": "ready",
       "mode": "interview",
@@ -1729,6 +1762,7 @@
      },
      {
       "id": "t_20261101_fail",
+      "planUsed": null,
       "title": "Fix the build",
       "status": "review",
       "mode": "interview",
@@ -1783,6 +1817,7 @@
      },
      {
       "id": "t_20261101_ywou",
+      "planUsed": null,
       "title": "Phone check",
       "status": "review",
       "mode": "interview",
@@ -1837,6 +1872,7 @@
      },
      {
       "id": "t_20261101_subf",
+      "planUsed": null,
       "taskFolderWait": false,
       "title": "Sub feature",
       "status": "planning",
@@ -1882,6 +1918,7 @@
       "familyWorking": 1,
       "stepsRunning": 0,
       "familyCard": {
+       "plan": null,
        "tools": 0,
        "open": 0,
        "toolsDone": 0,
@@ -1908,6 +1945,7 @@
      },
      {
       "id": "t_20261101_sub1",
+      "planUsed": null,
       "title": "Sub task",
       "status": "ready",
       "mode": "interview",
@@ -1954,6 +1992,7 @@
      },
      {
       "id": "t_20261101_revw",
+      "planUsed": null,
       "title": "Ticket t_20261101_revw",
       "status": "review",
       "mode": "interview",
@@ -2017,6 +2056,7 @@
      },
      {
       "id": "t_20261101_fald",
+      "planUsed": null,
       "title": "Ticket t_20261101_fald",
       "status": "review",
       "mode": "interview",
@@ -2063,6 +2103,7 @@
      },
      {
       "id": "t_20261101_capd",
+      "planUsed": null,
       "title": "Ticket t_20261101_capd",
       "status": "review",
       "mode": "interview",
@@ -2115,6 +2156,7 @@
      },
      {
       "id": "t_20261101_limt",
+      "planUsed": null,
       "title": "Ticket t_20261101_limt",
       "status": "review",
       "mode": "interview",
@@ -2165,6 +2207,7 @@
      },
      {
       "id": "t_20261101_ask1",
+      "planUsed": null,
       "title": "Ticket t_20261101_ask1",
       "status": "review",
       "mode": "interview",
@@ -2212,6 +2255,7 @@
      },
      {
       "id": "t_20261101_askc",
+      "planUsed": null,
       "title": "Ticket t_20261101_askc",
       "status": "review",
       "mode": "interview",
@@ -2266,6 +2310,7 @@
      },
      {
       "id": "t_20261101_stuk",
+      "planUsed": null,
       "title": "Ticket t_20261101_stuk",
       "status": "review",
       "mode": "interview",
@@ -2316,6 +2361,7 @@
      },
      {
       "id": "t_20261101_snoz",
+      "planUsed": null,
       "title": "Ticket t_20261101_snoz",
       "status": "review",
       "mode": "interview",
@@ -2369,6 +2415,7 @@
      },
      {
       "id": "t_20261101_snox",
+      "planUsed": null,
       "title": "Ticket t_20261101_snox",
       "status": "review",
       "mode": "interview",
@@ -2419,6 +2466,7 @@
      },
      {
       "id": "t_20261101_miss",
+      "planUsed": null,
       "title": "Ticket t_20261101_miss",
       "status": "done",
       "mode": "interview",
@@ -2471,6 +2519,7 @@
      },
      {
       "id": "t_20261101_plan",
+      "planUsed": null,
       "title": "Ticket t_20261101_plan",
       "status": "planning",
       "mode": "interview",
@@ -2514,6 +2563,7 @@
      },
      {
       "id": "t_20261101_rdy1",
+      "planUsed": null,
       "title": "Ticket t_20261101_rdy1",
       "status": "ready",
       "mode": "interview",
@@ -2559,6 +2609,7 @@
      },
      {
       "id": "t_20261101_ipr1",
+      "planUsed": null,
       "title": "Ticket t_20261101_ipr1",
       "status": "ready",
       "mode": "interview",
@@ -2608,6 +2659,7 @@
      },
      {
       "id": "t_20261101_kid1",
+      "planUsed": null,
       "title": "Ticket t_20261101_kid1",
       "status": "backlog",
       "mode": "interview",
@@ -2657,6 +2709,7 @@
      },
      {
       "id": "t_20261101_shar",
+      "planUsed": null,
       "title": "Ticket t_20261101_shar",
       "status": "review",
       "mode": "interview",
@@ -2717,6 +2770,7 @@
      },
      {
       "id": "t_20261102_d000",
+      "planUsed": null,
       "title": "Done 0 beta",
       "status": "done",
       "mode": "interview",
@@ -2763,6 +2817,7 @@
      },
      {
       "id": "t_20261102_d001",
+      "planUsed": null,
       "title": "Done 1 alpha",
       "status": "done",
       "mode": "interview",
@@ -2807,6 +2862,7 @@
      },
      {
       "id": "t_20261102_d002",
+      "planUsed": null,
       "title": "Done 2 alpha",
       "status": "done",
       "mode": "interview",
@@ -2851,6 +2907,7 @@
      },
      {
       "id": "t_20261102_d040",
+      "planUsed": null,
       "title": "Done 40 alpha",
       "status": "done",
       "mode": "interview",
@@ -2897,6 +2954,7 @@
      },
      {
       "id": "t_20261102_pin1",
+      "planUsed": null,
       "title": "Pinned fox",
       "status": "done",
       "mode": "interview",
@@ -2940,6 +2998,7 @@
      },
      {
       "id": "t_20261102_htol",
+      "planUsed": null,
       "title": "Hidden fox task",
       "status": "done",
       "mode": "interview",
@@ -2992,6 +3051,7 @@
      },
      {
       "id": "t_20261102_hcrd",
+      "planUsed": null,
       "title": "Hidden card",
       "status": "done",
       "mode": "interview",
@@ -3048,6 +3108,7 @@
     "tickets": [
      {
       "id": "t_20261103_brkn",
+      "planUsed": null,
       "title": "t_20261103_brkn",
       "status": "backlog",
       "order": 0,
@@ -3089,6 +3150,7 @@
      },
      {
       "id": "t_20261101_main",
+      "planUsed": null,
       "taskFolderWait": false,
       "title": "Launch kit",
       "status": "review",
@@ -3146,6 +3208,7 @@
       "familyWorking": 2,
       "stepsRunning": 0,
       "familyCard": {
+       "plan": null,
        "tools": 6,
        "open": 4,
        "toolsDone": 2,
@@ -3192,6 +3255,7 @@
      },
      {
       "id": "t_20261101_grp1",
+      "planUsed": null,
       "title": "Testing round 1",
       "status": "review",
       "mode": "interview",
@@ -3245,6 +3309,7 @@
      },
      {
       "id": "t_20261101_tst1",
+      "planUsed": null,
       "title": "checkout",
       "status": "done",
       "mode": "interview",
@@ -3299,6 +3364,7 @@
      },
      {
       "id": "t_20261101_tst2",
+      "planUsed": null,
       "title": "Test: sign in",
       "status": "ready",
       "mode": "interview",
@@ -3353,6 +3419,7 @@
      },
      {
       "id": "t_20261101_fail",
+      "planUsed": null,
       "title": "Fix the build",
       "status": "review",
       "mode": "interview",
@@ -3407,6 +3474,7 @@
      },
      {
       "id": "t_20261101_ywou",
+      "planUsed": null,
       "title": "Phone check",
       "status": "review",
       "mode": "interview",
@@ -3461,6 +3529,7 @@
      },
      {
       "id": "t_20261101_subf",
+      "planUsed": null,
       "taskFolderWait": false,
       "title": "Sub feature",
       "status": "planning",
@@ -3506,6 +3575,7 @@
       "familyWorking": 1,
       "stepsRunning": 0,
       "familyCard": {
+       "plan": null,
        "tools": 0,
        "open": 0,
        "toolsDone": 0,
@@ -3532,6 +3602,7 @@
      },
      {
       "id": "t_20261101_sub1",
+      "planUsed": null,
       "title": "Sub task",
       "status": "ready",
       "mode": "interview",
@@ -3578,6 +3649,7 @@
      },
      {
       "id": "t_20261101_revw",
+      "planUsed": null,
       "title": "Ticket t_20261101_revw",
       "status": "review",
       "mode": "interview",
@@ -3641,6 +3713,7 @@
      },
      {
       "id": "t_20261101_fald",
+      "planUsed": null,
       "title": "Ticket t_20261101_fald",
       "status": "review",
       "mode": "interview",
@@ -3687,6 +3760,7 @@
      },
      {
       "id": "t_20261101_capd",
+      "planUsed": null,
       "title": "Ticket t_20261101_capd",
       "status": "review",
       "mode": "interview",
@@ -3739,6 +3813,7 @@
      },
      {
       "id": "t_20261101_limt",
+      "planUsed": null,
       "title": "Ticket t_20261101_limt",
       "status": "review",
       "mode": "interview",
@@ -3789,6 +3864,7 @@
      },
      {
       "id": "t_20261101_ask1",
+      "planUsed": null,
       "title": "Ticket t_20261101_ask1",
       "status": "review",
       "mode": "interview",
@@ -3836,6 +3912,7 @@
      },
      {
       "id": "t_20261101_askc",
+      "planUsed": null,
       "title": "Ticket t_20261101_askc",
       "status": "review",
       "mode": "interview",
@@ -3890,6 +3967,7 @@
      },
      {
       "id": "t_20261101_stuk",
+      "planUsed": null,
       "title": "Ticket t_20261101_stuk",
       "status": "review",
       "mode": "interview",
@@ -3940,6 +4018,7 @@
      },
      {
       "id": "t_20261101_snoz",
+      "planUsed": null,
       "title": "Ticket t_20261101_snoz",
       "status": "review",
       "mode": "interview",
@@ -3993,6 +4072,7 @@
      },
      {
       "id": "t_20261101_snox",
+      "planUsed": null,
       "title": "Ticket t_20261101_snox",
       "status": "review",
       "mode": "interview",
@@ -4043,6 +4123,7 @@
      },
      {
       "id": "t_20261101_miss",
+      "planUsed": null,
       "title": "Ticket t_20261101_miss",
       "status": "done",
       "mode": "interview",
@@ -4095,6 +4176,7 @@
      },
      {
       "id": "t_20261101_plan",
+      "planUsed": null,
       "title": "Ticket t_20261101_plan",
       "status": "planning",
       "mode": "interview",
@@ -4138,6 +4220,7 @@
      },
      {
       "id": "t_20261101_rdy1",
+      "planUsed": null,
       "title": "Ticket t_20261101_rdy1",
       "status": "ready",
       "mode": "interview",
@@ -4183,6 +4266,7 @@
      },
      {
       "id": "t_20261101_ipr1",
+      "planUsed": null,
       "title": "Ticket t_20261101_ipr1",
       "status": "ready",
       "mode": "interview",
@@ -4232,6 +4316,7 @@
      },
      {
       "id": "t_20261101_kid1",
+      "planUsed": null,
       "title": "Ticket t_20261101_kid1",
       "status": "backlog",
       "mode": "interview",
@@ -4281,6 +4366,7 @@
      },
      {
       "id": "t_20261101_shar",
+      "planUsed": null,
       "title": "Ticket t_20261101_shar",
       "status": "review",
       "mode": "interview",
@@ -4341,6 +4427,7 @@
      },
      {
       "id": "t_20261102_d000",
+      "planUsed": null,
       "title": "Done 0 beta",
       "status": "done",
       "mode": "interview",
@@ -4387,6 +4474,7 @@
      },
      {
       "id": "t_20261102_d001",
+      "planUsed": null,
       "title": "Done 1 alpha",
       "status": "done",
       "mode": "interview",
@@ -4431,6 +4519,7 @@
      },
      {
       "id": "t_20261102_d002",
+      "planUsed": null,
       "title": "Done 2 alpha",
       "status": "done",
       "mode": "interview",
@@ -4475,6 +4564,7 @@
      },
      {
       "id": "t_20261102_d003",
+      "planUsed": null,
       "title": "Done 3 beta",
       "status": "done",
       "mode": "interview",
@@ -4519,6 +4609,7 @@
      },
      {
       "id": "t_20261102_d004",
+      "planUsed": null,
       "title": "Done 4 alpha",
       "status": "done",
       "mode": "interview",
@@ -4563,6 +4654,7 @@
      },
      {
       "id": "t_20261102_d005",
+      "planUsed": null,
       "title": "Done 5 alpha",
       "status": "done",
       "mode": "interview",
@@ -4609,6 +4701,7 @@
      },
      {
       "id": "t_20261102_d006",
+      "planUsed": null,
       "title": "Done 6 beta",
       "status": "done",
       "mode": "interview",
@@ -4653,6 +4746,7 @@
      },
      {
       "id": "t_20261102_d007",
+      "planUsed": null,
       "title": "Done 7 alpha",
       "status": "done",
       "mode": "interview",
@@ -4697,6 +4791,7 @@
      },
      {
       "id": "t_20261102_d008",
+      "planUsed": null,
       "title": "Done 8 alpha",
       "status": "done",
       "mode": "interview",
@@ -4741,6 +4836,7 @@
      },
      {
       "id": "t_20261102_d009",
+      "planUsed": null,
       "title": "Done 9 beta",
       "status": "done",
       "mode": "interview",
@@ -4785,6 +4881,7 @@
      },
      {
       "id": "t_20261102_d010",
+      "planUsed": null,
       "title": "Done 10 alpha",
       "status": "done",
       "mode": "interview",
@@ -4831,6 +4928,7 @@
      },
      {
       "id": "t_20261102_d011",
+      "planUsed": null,
       "title": "Done 11 alpha",
       "status": "done",
       "mode": "interview",
@@ -4875,6 +4973,7 @@
      },
      {
       "id": "t_20261102_d012",
+      "planUsed": null,
       "title": "Done 12 beta",
       "status": "done",
       "mode": "interview",
@@ -4919,6 +5018,7 @@
      },
      {
       "id": "t_20261102_d013",
+      "planUsed": null,
       "title": "Done 13 alpha",
       "status": "done",
       "mode": "interview",
@@ -4963,6 +5063,7 @@
      },
      {
       "id": "t_20261102_d014",
+      "planUsed": null,
       "title": "Done 14 alpha",
       "status": "done",
       "mode": "interview",
@@ -5007,6 +5108,7 @@
      },
      {
       "id": "t_20261102_d015",
+      "planUsed": null,
       "title": "Done 15 beta",
       "status": "done",
       "mode": "interview",
@@ -5053,6 +5155,7 @@
      },
      {
       "id": "t_20261102_d016",
+      "planUsed": null,
       "title": "Done 16 alpha",
       "status": "done",
       "mode": "interview",
@@ -5097,6 +5200,7 @@
      },
      {
       "id": "t_20261102_d017",
+      "planUsed": null,
       "title": "Done 17 alpha",
       "status": "done",
       "mode": "interview",
@@ -5141,6 +5245,7 @@
      },
      {
       "id": "t_20261102_pin1",
+      "planUsed": null,
       "title": "Pinned fox",
       "status": "done",
       "mode": "interview",
@@ -5184,6 +5289,7 @@
      },
      {
       "id": "t_20261102_htol",
+      "planUsed": null,
       "title": "Hidden fox task",
       "status": "done",
       "mode": "interview",
@@ -5236,6 +5342,7 @@
      },
      {
       "id": "t_20261102_hcrd",
+      "planUsed": null,
       "title": "Hidden card",
       "status": "done",
       "mode": "interview",
@@ -5293,6 +5400,7 @@
     "tickets": [
      {
       "id": "t_20261103_brkn",
+      "planUsed": null,
       "title": "t_20261103_brkn",
       "status": "backlog",
       "order": 0,
@@ -5334,6 +5442,7 @@
      },
      {
       "id": "t_20261101_main",
+      "planUsed": null,
       "taskFolderWait": false,
       "title": "Launch kit",
       "status": "review",
@@ -5391,6 +5500,7 @@
       "familyWorking": 2,
       "stepsRunning": 0,
       "familyCard": {
+       "plan": null,
        "tools": 6,
        "open": 4,
        "toolsDone": 2,
@@ -5437,6 +5547,7 @@
      },
      {
       "id": "t_20261101_grp1",
+      "planUsed": null,
       "title": "Testing round 1",
       "status": "review",
       "mode": "interview",
@@ -5490,6 +5601,7 @@
      },
      {
       "id": "t_20261101_tst1",
+      "planUsed": null,
       "title": "checkout",
       "status": "done",
       "mode": "interview",
@@ -5544,6 +5656,7 @@
      },
      {
       "id": "t_20261101_tst2",
+      "planUsed": null,
       "title": "Test: sign in",
       "status": "ready",
       "mode": "interview",
@@ -5598,6 +5711,7 @@
      },
      {
       "id": "t_20261101_fail",
+      "planUsed": null,
       "title": "Fix the build",
       "status": "review",
       "mode": "interview",
@@ -5652,6 +5766,7 @@
      },
      {
       "id": "t_20261101_ywou",
+      "planUsed": null,
       "title": "Phone check",
       "status": "review",
       "mode": "interview",
@@ -5706,6 +5821,7 @@
      },
      {
       "id": "t_20261101_subf",
+      "planUsed": null,
       "taskFolderWait": false,
       "title": "Sub feature",
       "status": "planning",
@@ -5751,6 +5867,7 @@
       "familyWorking": 1,
       "stepsRunning": 0,
       "familyCard": {
+       "plan": null,
        "tools": 0,
        "open": 0,
        "toolsDone": 0,
@@ -5777,6 +5894,7 @@
      },
      {
       "id": "t_20261101_sub1",
+      "planUsed": null,
       "title": "Sub task",
       "status": "ready",
       "mode": "interview",
@@ -5823,6 +5941,7 @@
      },
      {
       "id": "t_20261101_revw",
+      "planUsed": null,
       "title": "Ticket t_20261101_revw",
       "status": "review",
       "mode": "interview",
@@ -5886,6 +6005,7 @@
      },
      {
       "id": "t_20261101_fald",
+      "planUsed": null,
       "title": "Ticket t_20261101_fald",
       "status": "review",
       "mode": "interview",
@@ -5932,6 +6052,7 @@
      },
      {
       "id": "t_20261101_capd",
+      "planUsed": null,
       "title": "Ticket t_20261101_capd",
       "status": "review",
       "mode": "interview",
@@ -5984,6 +6105,7 @@
      },
      {
       "id": "t_20261101_limt",
+      "planUsed": null,
       "title": "Ticket t_20261101_limt",
       "status": "review",
       "mode": "interview",
@@ -6034,6 +6156,7 @@
      },
      {
       "id": "t_20261101_ask1",
+      "planUsed": null,
       "title": "Ticket t_20261101_ask1",
       "status": "review",
       "mode": "interview",
@@ -6081,6 +6204,7 @@
      },
      {
       "id": "t_20261101_askc",
+      "planUsed": null,
       "title": "Ticket t_20261101_askc",
       "status": "review",
       "mode": "interview",
@@ -6135,6 +6259,7 @@
      },
      {
       "id": "t_20261101_stuk",
+      "planUsed": null,
       "title": "Ticket t_20261101_stuk",
       "status": "review",
       "mode": "interview",
@@ -6185,6 +6310,7 @@
      },
      {
       "id": "t_20261101_snoz",
+      "planUsed": null,
       "title": "Ticket t_20261101_snoz",
       "status": "review",
       "mode": "interview",
@@ -6238,6 +6364,7 @@
      },
      {
       "id": "t_20261101_snox",
+      "planUsed": null,
       "title": "Ticket t_20261101_snox",
       "status": "review",
       "mode": "interview",
@@ -6288,6 +6415,7 @@
      },
      {
       "id": "t_20261101_plan",
+      "planUsed": null,
       "title": "Ticket t_20261101_plan",
       "status": "planning",
       "mode": "interview",
@@ -6331,6 +6459,7 @@
      },
      {
       "id": "t_20261101_rdy1",
+      "planUsed": null,
       "title": "Ticket t_20261101_rdy1",
       "status": "ready",
       "mode": "interview",
@@ -6376,6 +6505,7 @@
      },
      {
       "id": "t_20261101_ipr1",
+      "planUsed": null,
       "title": "Ticket t_20261101_ipr1",
       "status": "ready",
       "mode": "interview",
@@ -6425,6 +6555,7 @@
      },
      {
       "id": "t_20261101_kid1",
+      "planUsed": null,
       "title": "Ticket t_20261101_kid1",
       "status": "backlog",
       "mode": "interview",
@@ -6474,6 +6605,7 @@
      },
      {
       "id": "t_20261101_shar",
+      "planUsed": null,
       "title": "Ticket t_20261101_shar",
       "status": "review",
       "mode": "interview",
@@ -6534,6 +6666,7 @@
      },
      {
       "id": "t_20261102_htol",
+      "planUsed": null,
       "title": "Hidden fox task",
       "status": "done",
       "mode": "interview",
@@ -6586,6 +6719,7 @@
      },
      {
       "id": "t_20261102_hcrd",
+      "planUsed": null,
       "title": "Hidden card",
       "status": "done",
       "mode": "interview",
@@ -6643,6 +6777,7 @@
     "tickets": [
      {
       "id": "t_20261102_pin1",
+      "planUsed": null,
       "title": "Pinned fox",
       "status": "done",
       "mode": "interview",
@@ -6686,6 +6821,7 @@
      },
      {
       "id": "t_20261101_miss",
+      "planUsed": null,
       "title": "Ticket t_20261101_miss",
       "status": "done",
       "mode": "interview",
@@ -6738,6 +6874,7 @@
      },
      {
       "id": "t_20261102_d000",
+      "planUsed": null,
       "title": "Done 0 beta",
       "status": "done",
       "mode": "interview",
@@ -6784,6 +6921,7 @@
      },
      {
       "id": "t_20261102_d001",
+      "planUsed": null,
       "title": "Done 1 alpha",
       "status": "done",
       "mode": "interview",
@@ -6828,6 +6966,7 @@
      },
      {
       "id": "t_20261102_d002",
+      "planUsed": null,
       "title": "Done 2 alpha",
       "status": "done",
       "mode": "interview",
@@ -6872,6 +7011,7 @@
      },
      {
       "id": "t_20261102_d003",
+      "planUsed": null,
       "title": "Done 3 beta",
       "status": "done",
       "mode": "interview",
@@ -6916,6 +7056,7 @@
      },
      {
       "id": "t_20261102_d004",
+      "planUsed": null,
       "title": "Done 4 alpha",
       "status": "done",
       "mode": "interview",
@@ -6960,6 +7101,7 @@
      },
      {
       "id": "t_20261102_d005",
+      "planUsed": null,
       "title": "Done 5 alpha",
       "status": "done",
       "mode": "interview",
@@ -7006,6 +7148,7 @@
      },
      {
       "id": "t_20261102_d006",
+      "planUsed": null,
       "title": "Done 6 beta",
       "status": "done",
       "mode": "interview",
@@ -7050,6 +7193,7 @@
      },
      {
       "id": "t_20261102_d007",
+      "planUsed": null,
       "title": "Done 7 alpha",
       "status": "done",
       "mode": "interview",
@@ -7094,6 +7238,7 @@
      },
      {
       "id": "t_20261102_d008",
+      "planUsed": null,
       "title": "Done 8 alpha",
       "status": "done",
       "mode": "interview",
@@ -7138,6 +7283,7 @@
      },
      {
       "id": "t_20261102_d009",
+      "planUsed": null,
       "title": "Done 9 beta",
       "status": "done",
       "mode": "interview",
@@ -7182,6 +7328,7 @@
      },
      {
       "id": "t_20261102_d010",
+      "planUsed": null,
       "title": "Done 10 alpha",
       "status": "done",
       "mode": "interview",
@@ -7228,6 +7375,7 @@
      },
      {
       "id": "t_20261102_d011",
+      "planUsed": null,
       "title": "Done 11 alpha",
       "status": "done",
       "mode": "interview",
@@ -7272,6 +7420,7 @@
      },
      {
       "id": "t_20261102_d012",
+      "planUsed": null,
       "title": "Done 12 beta",
       "status": "done",
       "mode": "interview",
@@ -7316,6 +7465,7 @@
      },
      {
       "id": "t_20261102_d013",
+      "planUsed": null,
       "title": "Done 13 alpha",
       "status": "done",
       "mode": "interview",
@@ -7360,6 +7510,7 @@
      },
      {
       "id": "t_20261102_d014",
+      "planUsed": null,
       "title": "Done 14 alpha",
       "status": "done",
       "mode": "interview",
@@ -7404,6 +7555,7 @@
      },
      {
       "id": "t_20261102_d015",
+      "planUsed": null,
       "title": "Done 15 beta",
       "status": "done",
       "mode": "interview",
@@ -7450,6 +7602,7 @@
      },
      {
       "id": "t_20261102_d016",
+      "planUsed": null,
       "title": "Done 16 alpha",
       "status": "done",
       "mode": "interview",
@@ -7494,6 +7647,7 @@
      },
      {
       "id": "t_20261102_d017",
+      "planUsed": null,
       "title": "Done 17 alpha",
       "status": "done",
       "mode": "interview",
@@ -7550,6 +7704,7 @@
     "tickets": [
      {
       "id": "t_20261102_d020",
+      "planUsed": null,
       "title": "Done 20 alpha",
       "status": "done",
       "mode": "interview",
@@ -7596,6 +7751,7 @@
      },
      {
       "id": "t_20261102_d021",
+      "planUsed": null,
       "title": "Done 21 beta",
       "status": "done",
       "mode": "interview",
@@ -7640,6 +7796,7 @@
      },
      {
       "id": "t_20261102_d022",
+      "planUsed": null,
       "title": "Done 22 alpha",
       "status": "done",
       "mode": "interview",
@@ -7684,6 +7841,7 @@
      },
      {
       "id": "t_20261102_d023",
+      "planUsed": null,
       "title": "Done 23 alpha",
       "status": "done",
       "mode": "interview",
@@ -7728,6 +7886,7 @@
      },
      {
       "id": "t_20261102_d024",
+      "planUsed": null,
       "title": "Done 24 beta",
       "status": "done",
       "mode": "interview",
@@ -7772,6 +7931,7 @@
      },
      {
       "id": "t_20261102_d025",
+      "planUsed": null,
       "title": "Done 25 alpha",
       "status": "done",
       "mode": "interview",
@@ -7818,6 +7978,7 @@
      },
      {
       "id": "t_20261102_d026",
+      "planUsed": null,
       "title": "Done 26 alpha",
       "status": "done",
       "mode": "interview",
@@ -7862,6 +8023,7 @@
      },
      {
       "id": "t_20261102_d027",
+      "planUsed": null,
       "title": "Done 27 beta",
       "status": "done",
       "mode": "interview",
@@ -7906,6 +8068,7 @@
      },
      {
       "id": "t_20261102_d028",
+      "planUsed": null,
       "title": "Done 28 alpha",
       "status": "done",
       "mode": "interview",
@@ -7950,6 +8113,7 @@
      },
      {
       "id": "t_20261102_d029",
+      "planUsed": null,
       "title": "Done 29 alpha",
       "status": "done",
       "mode": "interview",
@@ -7994,6 +8158,7 @@
      },
      {
       "id": "t_20261102_d030",
+      "planUsed": null,
       "title": "Done 30 beta",
       "status": "done",
       "mode": "interview",
@@ -8040,6 +8205,7 @@
      },
      {
       "id": "t_20261102_d031",
+      "planUsed": null,
       "title": "Done 31 alpha",
       "status": "done",
       "mode": "interview",
@@ -8084,6 +8250,7 @@
      },
      {
       "id": "t_20261102_d032",
+      "planUsed": null,
       "title": "Done 32 alpha",
       "status": "done",
       "mode": "interview",
@@ -8128,6 +8295,7 @@
      },
      {
       "id": "t_20261102_d033",
+      "planUsed": null,
       "title": "Done 33 beta",
       "status": "done",
       "mode": "interview",
@@ -8172,6 +8340,7 @@
      },
      {
       "id": "t_20261102_d034",
+      "planUsed": null,
       "title": "Done 34 alpha",
       "status": "done",
       "mode": "interview",
@@ -8216,6 +8385,7 @@
      },
      {
       "id": "t_20261102_d035",
+      "planUsed": null,
       "title": "Done 35 alpha",
       "status": "done",
       "mode": "interview",
@@ -8262,6 +8432,7 @@
      },
      {
       "id": "t_20261102_d036",
+      "planUsed": null,
       "title": "Done 36 beta",
       "status": "done",
       "mode": "interview",
@@ -8306,6 +8477,7 @@
      },
      {
       "id": "t_20261102_d037",
+      "planUsed": null,
       "title": "Done 37 alpha",
       "status": "done",
       "mode": "interview",
@@ -8350,6 +8522,7 @@
      },
      {
       "id": "t_20261102_d038",
+      "planUsed": null,
       "title": "Done 38 alpha",
       "status": "done",
       "mode": "interview",
@@ -8394,6 +8567,7 @@
      },
      {
       "id": "t_20261102_d039",
+      "planUsed": null,
       "title": "Done 39 beta",
       "status": "done",
       "mode": "interview",
@@ -8450,6 +8624,7 @@
     "tickets": [
      {
       "id": "t_20261102_d038",
+      "planUsed": null,
       "title": "Done 38 alpha",
       "status": "done",
       "mode": "interview",
@@ -8494,6 +8669,7 @@
      },
      {
       "id": "t_20261102_d039",
+      "planUsed": null,
       "title": "Done 39 beta",
       "status": "done",
       "mode": "interview",
@@ -8538,6 +8714,7 @@
      },
      {
       "id": "t_20261102_d040",
+      "planUsed": null,
       "title": "Done 40 alpha",
       "status": "done",
       "mode": "interview",
@@ -8584,6 +8761,7 @@
      },
      {
       "id": "t_20261102_d041",
+      "planUsed": null,
       "title": "Done 41 alpha",
       "status": "done",
       "mode": "interview",
@@ -8628,6 +8806,7 @@
      },
      {
       "id": "t_20261102_d042",
+      "planUsed": null,
       "title": "Done 42 beta",
       "status": "done",
       "mode": "interview",
@@ -8672,6 +8851,7 @@
      },
      {
       "id": "t_20261102_d043",
+      "planUsed": null,
       "title": "Done 43 alpha",
       "status": "done",
       "mode": "interview",
@@ -8716,6 +8896,7 @@
      },
      {
       "id": "t_20261102_d044",
+      "planUsed": null,
       "title": "Done 44 alpha",
       "status": "done",
       "mode": "interview",
@@ -8772,6 +8953,7 @@
     "tickets": [
      {
       "id": "t_20261102_pin1",
+      "planUsed": null,
       "title": "Pinned fox",
       "status": "done",
       "mode": "interview",
@@ -8815,6 +8997,7 @@
      },
      {
       "id": "t_20261101_miss",
+      "planUsed": null,
       "title": "Ticket t_20261101_miss",
       "status": "done",
       "mode": "interview",
@@ -8867,6 +9050,7 @@
      },
      {
       "id": "t_20261102_d000",
+      "planUsed": null,
       "title": "Done 0 beta",
       "status": "done",
       "mode": "interview",
@@ -8913,6 +9097,7 @@
      },
      {
       "id": "t_20261102_d001",
+      "planUsed": null,
       "title": "Done 1 alpha",
       "status": "done",
       "mode": "interview",
@@ -8957,6 +9142,7 @@
      },
      {
       "id": "t_20261102_d002",
+      "planUsed": null,
       "title": "Done 2 alpha",
       "status": "done",
       "mode": "interview",
@@ -9001,6 +9187,7 @@
      },
      {
       "id": "t_20261102_d003",
+      "planUsed": null,
       "title": "Done 3 beta",
       "status": "done",
       "mode": "interview",
@@ -9045,6 +9232,7 @@
      },
      {
       "id": "t_20261102_d004",
+      "planUsed": null,
       "title": "Done 4 alpha",
       "status": "done",
       "mode": "interview",
@@ -9089,6 +9277,7 @@
      },
      {
       "id": "t_20261102_d005",
+      "planUsed": null,
       "title": "Done 5 alpha",
       "status": "done",
       "mode": "interview",
@@ -9135,6 +9324,7 @@
      },
      {
       "id": "t_20261102_d006",
+      "planUsed": null,
       "title": "Done 6 beta",
       "status": "done",
       "mode": "interview",
@@ -9179,6 +9369,7 @@
      },
      {
       "id": "t_20261102_d007",
+      "planUsed": null,
       "title": "Done 7 alpha",
       "status": "done",
       "mode": "interview",
@@ -9223,6 +9414,7 @@
      },
      {
       "id": "t_20261102_d008",
+      "planUsed": null,
       "title": "Done 8 alpha",
       "status": "done",
       "mode": "interview",
@@ -9267,6 +9459,7 @@
      },
      {
       "id": "t_20261102_d009",
+      "planUsed": null,
       "title": "Done 9 beta",
       "status": "done",
       "mode": "interview",
@@ -9311,6 +9504,7 @@
      },
      {
       "id": "t_20261102_d010",
+      "planUsed": null,
       "title": "Done 10 alpha",
       "status": "done",
       "mode": "interview",
@@ -9357,6 +9551,7 @@
      },
      {
       "id": "t_20261102_d011",
+      "planUsed": null,
       "title": "Done 11 alpha",
       "status": "done",
       "mode": "interview",
@@ -9401,6 +9596,7 @@
      },
      {
       "id": "t_20261102_d012",
+      "planUsed": null,
       "title": "Done 12 beta",
       "status": "done",
       "mode": "interview",
@@ -9445,6 +9641,7 @@
      },
      {
       "id": "t_20261102_d013",
+      "planUsed": null,
       "title": "Done 13 alpha",
       "status": "done",
       "mode": "interview",
@@ -9489,6 +9686,7 @@
      },
      {
       "id": "t_20261102_d014",
+      "planUsed": null,
       "title": "Done 14 alpha",
       "status": "done",
       "mode": "interview",
@@ -9533,6 +9731,7 @@
      },
      {
       "id": "t_20261102_d015",
+      "planUsed": null,
       "title": "Done 15 beta",
       "status": "done",
       "mode": "interview",
@@ -9579,6 +9778,7 @@
      },
      {
       "id": "t_20261102_d016",
+      "planUsed": null,
       "title": "Done 16 alpha",
       "status": "done",
       "mode": "interview",
@@ -9623,6 +9823,7 @@
      },
      {
       "id": "t_20261102_d017",
+      "planUsed": null,
       "title": "Done 17 alpha",
       "status": "done",
       "mode": "interview",
@@ -9667,6 +9868,7 @@
      },
      {
       "id": "t_20261102_d018",
+      "planUsed": null,
       "title": "Done 18 beta",
       "status": "done",
       "mode": "interview",
@@ -9711,6 +9913,7 @@
      },
      {
       "id": "t_20261102_d019",
+      "planUsed": null,
       "title": "Done 19 alpha",
       "status": "done",
       "mode": "interview",
@@ -9755,6 +9958,7 @@
      },
      {
       "id": "t_20261102_d020",
+      "planUsed": null,
       "title": "Done 20 alpha",
       "status": "done",
       "mode": "interview",
@@ -9801,6 +10005,7 @@
      },
      {
       "id": "t_20261102_d021",
+      "planUsed": null,
       "title": "Done 21 beta",
       "status": "done",
       "mode": "interview",
@@ -9845,6 +10050,7 @@
      },
      {
       "id": "t_20261102_d022",
+      "planUsed": null,
       "title": "Done 22 alpha",
       "status": "done",
       "mode": "interview",
@@ -9889,6 +10095,7 @@
      },
      {
       "id": "t_20261102_d023",
+      "planUsed": null,
       "title": "Done 23 alpha",
       "status": "done",
       "mode": "interview",
@@ -9933,6 +10140,7 @@
      },
      {
       "id": "t_20261102_d024",
+      "planUsed": null,
       "title": "Done 24 beta",
       "status": "done",
       "mode": "interview",
@@ -9977,6 +10185,7 @@
      },
      {
       "id": "t_20261102_d025",
+      "planUsed": null,
       "title": "Done 25 alpha",
       "status": "done",
       "mode": "interview",
@@ -10023,6 +10232,7 @@
      },
      {
       "id": "t_20261102_d026",
+      "planUsed": null,
       "title": "Done 26 alpha",
       "status": "done",
       "mode": "interview",
@@ -10067,6 +10277,7 @@
      },
      {
       "id": "t_20261102_d027",
+      "planUsed": null,
       "title": "Done 27 beta",
       "status": "done",
       "mode": "interview",
@@ -10111,6 +10322,7 @@
      },
      {
       "id": "t_20261102_d028",
+      "planUsed": null,
       "title": "Done 28 alpha",
       "status": "done",
       "mode": "interview",
@@ -10155,6 +10367,7 @@
      },
      {
       "id": "t_20261102_d029",
+      "planUsed": null,
       "title": "Done 29 alpha",
       "status": "done",
       "mode": "interview",
@@ -10199,6 +10412,7 @@
      },
      {
       "id": "t_20261102_d030",
+      "planUsed": null,
       "title": "Done 30 beta",
       "status": "done",
       "mode": "interview",
@@ -10245,6 +10459,7 @@
      },
      {
       "id": "t_20261102_d031",
+      "planUsed": null,
       "title": "Done 31 alpha",
       "status": "done",
       "mode": "interview",
@@ -10289,6 +10504,7 @@
      },
      {
       "id": "t_20261102_d032",
+      "planUsed": null,
       "title": "Done 32 alpha",
       "status": "done",
       "mode": "interview",
@@ -10333,6 +10549,7 @@
      },
      {
       "id": "t_20261102_d033",
+      "planUsed": null,
       "title": "Done 33 beta",
       "status": "done",
       "mode": "interview",
@@ -10377,6 +10594,7 @@
      },
      {
       "id": "t_20261102_d034",
+      "planUsed": null,
       "title": "Done 34 alpha",
       "status": "done",
       "mode": "interview",
@@ -10421,6 +10639,7 @@
      },
      {
       "id": "t_20261102_d035",
+      "planUsed": null,
       "title": "Done 35 alpha",
       "status": "done",
       "mode": "interview",
@@ -10467,6 +10686,7 @@
      },
      {
       "id": "t_20261102_d036",
+      "planUsed": null,
       "title": "Done 36 beta",
       "status": "done",
       "mode": "interview",
@@ -10511,6 +10731,7 @@
      },
      {
       "id": "t_20261102_d037",
+      "planUsed": null,
       "title": "Done 37 alpha",
       "status": "done",
       "mode": "interview",
@@ -10555,6 +10776,7 @@
      },
      {
       "id": "t_20261102_d038",
+      "planUsed": null,
       "title": "Done 38 alpha",
       "status": "done",
       "mode": "interview",
@@ -10599,6 +10821,7 @@
      },
      {
       "id": "t_20261102_d039",
+      "planUsed": null,
       "title": "Done 39 beta",
       "status": "done",
       "mode": "interview",
@@ -10643,6 +10866,7 @@
      },
      {
       "id": "t_20261102_d040",
+      "planUsed": null,
       "title": "Done 40 alpha",
       "status": "done",
       "mode": "interview",
@@ -10689,6 +10913,7 @@
      },
      {
       "id": "t_20261102_d041",
+      "planUsed": null,
       "title": "Done 41 alpha",
       "status": "done",
       "mode": "interview",
@@ -10733,6 +10958,7 @@
      },
      {
       "id": "t_20261102_d042",
+      "planUsed": null,
       "title": "Done 42 beta",
       "status": "done",
       "mode": "interview",
@@ -10777,6 +11003,7 @@
      },
      {
       "id": "t_20261102_d043",
+      "planUsed": null,
       "title": "Done 43 alpha",
       "status": "done",
       "mode": "interview",
@@ -10821,6 +11048,7 @@
      },
      {
       "id": "t_20261102_d044",
+      "planUsed": null,
       "title": "Done 44 alpha",
       "status": "done",
       "mode": "interview",
@@ -10877,6 +11105,7 @@
     "tickets": [
      {
       "id": "t_20261101_main",
+      "planUsed": null,
       "taskFolderWait": false,
       "title": "Launch kit",
       "status": "review",
@@ -10934,6 +11163,7 @@
       "familyWorking": 2,
       "stepsRunning": 0,
       "familyCard": {
+       "plan": null,
        "tools": 6,
        "open": 4,
        "toolsDone": 2,
@@ -10980,6 +11210,7 @@
      },
      {
       "id": "t_20261101_grp1",
+      "planUsed": null,
       "title": "Testing round 1",
       "status": "review",
       "mode": "interview",
@@ -11033,6 +11264,7 @@
      },
      {
       "id": "t_20261101_tst1",
+      "planUsed": null,
       "title": "checkout",
       "status": "done",
       "mode": "interview",
@@ -11087,6 +11319,7 @@
      },
      {
       "id": "t_20261101_tst2",
+      "planUsed": null,
       "title": "Test: sign in",
       "status": "ready",
       "mode": "interview",
@@ -11141,6 +11374,7 @@
      },
      {
       "id": "t_20261101_fail",
+      "planUsed": null,
       "title": "Fix the build",
       "status": "review",
       "mode": "interview",
@@ -11195,6 +11429,7 @@
      },
      {
       "id": "t_20261101_ywou",
+      "planUsed": null,
       "title": "Phone check",
       "status": "review",
       "mode": "interview",
@@ -11249,6 +11484,7 @@
      },
      {
       "id": "t_20261101_subf",
+      "planUsed": null,
       "taskFolderWait": false,
       "title": "Sub feature",
       "status": "planning",
@@ -11294,6 +11530,7 @@
       "familyWorking": 1,
       "stepsRunning": 0,
       "familyCard": {
+       "plan": null,
        "tools": 0,
        "open": 0,
        "toolsDone": 0,
@@ -11320,6 +11557,7 @@
      },
      {
       "id": "t_20261101_sub1",
+      "planUsed": null,
       "title": "Sub task",
       "status": "ready",
       "mode": "interview",
@@ -11366,6 +11604,7 @@
      },
      {
       "id": "t_20261101_kid1",
+      "planUsed": null,
       "title": "Ticket t_20261101_kid1",
       "status": "backlog",
       "mode": "interview",
@@ -11415,6 +11654,7 @@
      },
      {
       "id": "t_20261102_d007",
+      "planUsed": null,
       "title": "Done 7 alpha",
       "status": "done",
       "mode": "interview",
@@ -11459,6 +11699,7 @@
      },
      {
       "id": "t_20261102_pin1",
+      "planUsed": null,
       "title": "Pinned fox",
       "status": "done",
       "mode": "interview",
@@ -11502,6 +11743,7 @@
      },
      {
       "id": "t_20261102_htol",
+      "planUsed": null,
       "title": "Hidden fox task",
       "status": "done",
       "mode": "interview",
@@ -11566,6 +11808,7 @@
     "tickets": [
      {
       "id": "t_20261102_d000",
+      "planUsed": null,
       "title": "Done 0 beta",
       "status": "done",
       "mode": "interview",
@@ -11612,6 +11855,7 @@
      },
      {
       "id": "t_20261102_d005",
+      "planUsed": null,
       "title": "Done 5 alpha",
       "status": "done",
       "mode": "interview",
@@ -11658,6 +11902,7 @@
      },
      {
       "id": "t_20261102_d010",
+      "planUsed": null,
       "title": "Done 10 alpha",
       "status": "done",
       "mode": "interview",
@@ -11704,6 +11949,7 @@
      },
      {
       "id": "t_20261102_d015",
+      "planUsed": null,
       "title": "Done 15 beta",
       "status": "done",
       "mode": "interview",
@@ -11750,6 +11996,7 @@
      },
      {
       "id": "t_20261102_d020",
+      "planUsed": null,
       "title": "Done 20 alpha",
       "status": "done",
       "mode": "interview",
@@ -11796,6 +12043,7 @@
      },
      {
       "id": "t_20261102_d025",
+      "planUsed": null,
       "title": "Done 25 alpha",
       "status": "done",
       "mode": "interview",
@@ -11842,6 +12090,7 @@
      },
      {
       "id": "t_20261102_d030",
+      "planUsed": null,
       "title": "Done 30 beta",
       "status": "done",
       "mode": "interview",
@@ -11888,6 +12137,7 @@
      },
      {
       "id": "t_20261102_d035",
+      "planUsed": null,
       "title": "Done 35 alpha",
       "status": "done",
       "mode": "interview",
@@ -11934,6 +12184,7 @@
      },
      {
       "id": "t_20261102_d040",
+      "planUsed": null,
       "title": "Done 40 alpha",
       "status": "done",
       "mode": "interview",
@@ -12003,6 +12254,7 @@
     "tickets": [
      {
       "id": "t_20261101_main",
+      "planUsed": null,
       "taskFolderWait": false,
       "title": "Launch kit",
       "status": "review",
@@ -12060,6 +12312,7 @@
       "familyWorking": 2,
       "stepsRunning": 0,
       "familyCard": {
+       "plan": null,
        "tools": 6,
        "open": 4,
        "toolsDone": 2,
@@ -12106,6 +12359,7 @@
      },
      {
       "id": "t_20261101_grp1",
+      "planUsed": null,
       "title": "Testing round 1",
       "status": "review",
       "mode": "interview",
@@ -12159,6 +12413,7 @@
      },
      {
       "id": "t_20261101_tst1",
+      "planUsed": null,
       "title": "checkout",
       "status": "done",
       "mode": "interview",
@@ -12213,6 +12468,7 @@
      },
      {
       "id": "t_20261101_tst2",
+      "planUsed": null,
       "title": "Test: sign in",
       "status": "ready",
       "mode": "interview",
@@ -12267,6 +12523,7 @@
      },
      {
       "id": "t_20261101_fail",
+      "planUsed": null,
       "title": "Fix the build",
       "status": "review",
       "mode": "interview",
@@ -12321,6 +12578,7 @@
      },
      {
       "id": "t_20261101_ywou",
+      "planUsed": null,
       "title": "Phone check",
       "status": "review",
       "mode": "interview",
@@ -12375,6 +12633,7 @@
      },
      {
       "id": "t_20261101_subf",
+      "planUsed": null,
       "taskFolderWait": false,
       "title": "Sub feature",
       "status": "planning",
@@ -12420,6 +12679,7 @@
       "familyWorking": 1,
       "stepsRunning": 0,
       "familyCard": {
+       "plan": null,
        "tools": 0,
        "open": 0,
        "toolsDone": 0,
@@ -12446,6 +12706,7 @@
      },
      {
       "id": "t_20261101_sub1",
+      "planUsed": null,
       "title": "Sub task",
       "status": "ready",
       "mode": "interview",
@@ -12492,6 +12753,7 @@
      },
      {
       "id": "t_20261101_kid1",
+      "planUsed": null,
       "title": "Ticket t_20261101_kid1",
       "status": "backlog",
       "mode": "interview",
@@ -12541,6 +12803,7 @@
      },
      {
       "id": "t_20261102_htol",
+      "planUsed": null,
       "title": "Hidden fox task",
       "status": "done",
       "mode": "interview",
@@ -12605,6 +12868,7 @@
     "tickets": [
      {
       "id": "t_20261103_brkn",
+      "planUsed": null,
       "title": "t_20261103_brkn",
       "status": "backlog",
       "order": 0,
@@ -12646,6 +12910,7 @@
      },
      {
       "id": "t_20261101_subf",
+      "planUsed": null,
       "taskFolderWait": false,
       "title": "Sub feature",
       "status": "planning",
@@ -12691,6 +12956,7 @@
       "familyWorking": 1,
       "stepsRunning": 0,
       "familyCard": {
+       "plan": null,
        "tools": 0,
        "open": 0,
        "toolsDone": 0,
@@ -12717,6 +12983,7 @@
      },
      {
       "id": "t_20261101_sub1",
+      "planUsed": null,
       "title": "Sub task",
       "status": "ready",
       "mode": "interview",
@@ -12763,6 +13030,7 @@
      },
      {
       "id": "t_20261101_stuk",
+      "planUsed": null,
       "title": "Ticket t_20261101_stuk",
       "status": "review",
       "mode": "interview",
@@ -12813,6 +13081,7 @@
      },
      {
       "id": "t_20261101_snoz",
+      "planUsed": null,
       "title": "Ticket t_20261101_snoz",
       "status": "review",
       "mode": "interview",
@@ -12866,6 +13135,7 @@
      },
      {
       "id": "t_20261101_snox",
+      "planUsed": null,
       "title": "Ticket t_20261101_snox",
       "status": "review",
       "mode": "interview",
@@ -12916,6 +13186,7 @@
      },
      {
       "id": "t_20261101_shar",
+      "planUsed": null,
       "title": "Ticket t_20261101_shar",
       "status": "review",
       "mode": "interview",
@@ -12976,6 +13247,7 @@
      },
      {
       "id": "t_20261101_revw",
+      "planUsed": null,
       "title": "Ticket t_20261101_revw",
       "status": "review",
       "mode": "interview",
@@ -13039,6 +13311,7 @@
      },
      {
       "id": "t_20261101_rdy1",
+      "planUsed": null,
       "title": "Ticket t_20261101_rdy1",
       "status": "ready",
       "mode": "interview",
@@ -13084,6 +13357,7 @@
      },
      {
       "id": "t_20261101_plan",
+      "planUsed": null,
       "title": "Ticket t_20261101_plan",
       "status": "planning",
       "mode": "interview",
@@ -13127,6 +13401,7 @@
      },
      {
       "id": "t_20261101_main",
+      "planUsed": null,
       "taskFolderWait": false,
       "title": "Launch kit",
       "status": "review",
@@ -13184,6 +13459,7 @@
       "familyWorking": 2,
       "stepsRunning": 0,
       "familyCard": {
+       "plan": null,
        "tools": 6,
        "open": 4,
        "toolsDone": 2,
@@ -13230,6 +13506,7 @@
      },
      {
       "id": "t_20261101_limt",
+      "planUsed": null,
       "title": "Ticket t_20261101_limt",
       "status": "review",
       "mode": "interview",
@@ -13280,6 +13557,7 @@
      },
      {
       "id": "t_20261101_kid1",
+      "planUsed": null,
       "title": "Ticket t_20261101_kid1",
       "status": "backlog",
       "mode": "interview",
@@ -13329,6 +13607,7 @@
      },
      {
       "id": "t_20261101_ipr1",
+      "planUsed": null,
       "title": "Ticket t_20261101_ipr1",
       "status": "ready",
       "mode": "interview",
@@ -13378,6 +13657,7 @@
      },
      {
       "id": "t_20261101_fald",
+      "planUsed": null,
       "title": "Ticket t_20261101_fald",
       "status": "review",
       "mode": "interview",
@@ -13424,6 +13704,7 @@
      },
      {
       "id": "t_20261101_capd",
+      "planUsed": null,
       "title": "Ticket t_20261101_capd",
       "status": "review",
       "mode": "interview",
@@ -13476,6 +13757,7 @@
      },
      {
       "id": "t_20261101_askc",
+      "planUsed": null,
       "title": "Ticket t_20261101_askc",
       "status": "review",
       "mode": "interview",
@@ -13530,6 +13812,7 @@
      },
      {
       "id": "t_20261101_ask1",
+      "planUsed": null,
       "title": "Ticket t_20261101_ask1",
       "status": "review",
       "mode": "interview",
@@ -13592,6 +13875,7 @@
     "tickets": [
      {
       "id": "t_20261102_pin1",
+      "planUsed": null,
       "title": "Pinned fox",
       "status": "done",
       "mode": "interview",
@@ -13635,6 +13919,7 @@
      },
      {
       "id": "t_20261102_hcrd",
+      "planUsed": null,
       "title": "Hidden card",
       "status": "done",
       "mode": "interview",
@@ -13679,6 +13964,7 @@
      },
      {
       "id": "t_20261102_d044",
+      "planUsed": null,
       "title": "Done 44 alpha",
       "status": "done",
       "mode": "interview",
@@ -13723,6 +14009,7 @@
      },
      {
       "id": "t_20261102_d043",
+      "planUsed": null,
       "title": "Done 43 alpha",
       "status": "done",
       "mode": "interview",
@@ -13767,6 +14054,7 @@
      },
      {
       "id": "t_20261102_d042",
+      "planUsed": null,
       "title": "Done 42 beta",
       "status": "done",
       "mode": "interview",
@@ -13811,6 +14099,7 @@
      },
      {
       "id": "t_20261102_d041",
+      "planUsed": null,
       "title": "Done 41 alpha",
       "status": "done",
       "mode": "interview",
@@ -13855,6 +14144,7 @@
      },
      {
       "id": "t_20261102_d040",
+      "planUsed": null,
       "title": "Done 40 alpha",
       "status": "done",
       "mode": "interview",
@@ -13901,6 +14191,7 @@
      },
      {
       "id": "t_20261102_d039",
+      "planUsed": null,
       "title": "Done 39 beta",
       "status": "done",
       "mode": "interview",
@@ -13945,6 +14236,7 @@
      },
      {
       "id": "t_20261102_d038",
+      "planUsed": null,
       "title": "Done 38 alpha",
       "status": "done",
       "mode": "interview",
@@ -13989,6 +14281,7 @@
      },
      {
       "id": "t_20261102_d037",
+      "planUsed": null,
       "title": "Done 37 alpha",
       "status": "done",
       "mode": "interview",
@@ -14048,6 +14341,7 @@
     "tickets": [
      {
       "id": "t_20261102_d036",
+      "planUsed": null,
       "title": "Done 36 beta",
       "status": "done",
       "mode": "interview",
@@ -14092,6 +14386,7 @@
      },
      {
       "id": "t_20261102_d035",
+      "planUsed": null,
       "title": "Done 35 alpha",
       "status": "done",
       "mode": "interview",
@@ -14138,6 +14433,7 @@
      },
      {
       "id": "t_20261102_d034",
+      "planUsed": null,
       "title": "Done 34 alpha",
       "status": "done",
       "mode": "interview",
@@ -14182,6 +14478,7 @@
      },
      {
       "id": "t_20261102_d033",
+      "planUsed": null,
       "title": "Done 33 beta",
       "status": "done",
       "mode": "interview",
@@ -14226,6 +14523,7 @@
      },
      {
       "id": "t_20261102_d032",
+      "planUsed": null,
       "title": "Done 32 alpha",
       "status": "done",
       "mode": "interview",
@@ -14270,6 +14568,7 @@
      },
      {
       "id": "t_20261102_d031",
+      "planUsed": null,
       "title": "Done 31 alpha",
       "status": "done",
       "mode": "interview",
@@ -14314,6 +14613,7 @@
      },
      {
       "id": "t_20261102_d030",
+      "planUsed": null,
       "title": "Done 30 beta",
       "status": "done",
       "mode": "interview",
@@ -14360,6 +14660,7 @@
      },
      {
       "id": "t_20261102_d029",
+      "planUsed": null,
       "title": "Done 29 alpha",
       "status": "done",
       "mode": "interview",
@@ -14404,6 +14705,7 @@
      },
      {
       "id": "t_20261102_d028",
+      "planUsed": null,
       "title": "Done 28 alpha",
       "status": "done",
       "mode": "interview",
@@ -14448,6 +14750,7 @@
      },
      {
       "id": "t_20261102_d027",
+      "planUsed": null,
       "title": "Done 27 beta",
       "status": "done",
       "mode": "interview",
@@ -14507,6 +14810,7 @@
     "tickets": [
      {
       "id": "t_20261103_brkn",
+      "planUsed": null,
       "title": "t_20261103_brkn",
       "status": "backlog",
       "order": 0,
@@ -14548,6 +14852,7 @@
      },
      {
       "id": "t_20261101_ywou",
+      "planUsed": null,
       "title": "Phone check",
       "status": "review",
       "mode": "interview",
@@ -14602,6 +14907,7 @@
      },
      {
       "id": "t_20261101_tst2",
+      "planUsed": null,
       "title": "Test: sign in",
       "status": "ready",
       "mode": "interview",
@@ -14656,6 +14962,7 @@
      },
      {
       "id": "t_20261101_subf",
+      "planUsed": null,
       "taskFolderWait": false,
       "title": "Sub feature",
       "status": "planning",
@@ -14701,6 +15008,7 @@
       "familyWorking": 1,
       "stepsRunning": 0,
       "familyCard": {
+       "plan": null,
        "tools": 0,
        "open": 0,
        "toolsDone": 0,
@@ -14727,6 +15035,7 @@
      },
      {
       "id": "t_20261101_sub1",
+      "planUsed": null,
       "title": "Sub task",
       "status": "ready",
       "mode": "interview",
@@ -14773,6 +15082,7 @@
      },
      {
       "id": "t_20261101_stuk",
+      "planUsed": null,
       "title": "Ticket t_20261101_stuk",
       "status": "review",
       "mode": "interview",
@@ -14823,6 +15133,7 @@
      },
      {
       "id": "t_20261101_snoz",
+      "planUsed": null,
       "title": "Ticket t_20261101_snoz",
       "status": "review",
       "mode": "interview",
@@ -14876,6 +15187,7 @@
      },
      {
       "id": "t_20261101_snox",
+      "planUsed": null,
       "title": "Ticket t_20261101_snox",
       "status": "review",
       "mode": "interview",
@@ -14926,6 +15238,7 @@
      },
      {
       "id": "t_20261101_shar",
+      "planUsed": null,
       "title": "Ticket t_20261101_shar",
       "status": "review",
       "mode": "interview",
@@ -14986,6 +15299,7 @@
      },
      {
       "id": "t_20261101_revw",
+      "planUsed": null,
       "title": "Ticket t_20261101_revw",
       "status": "review",
       "mode": "interview",
@@ -15049,6 +15363,7 @@
      },
      {
       "id": "t_20261101_rdy1",
+      "planUsed": null,
       "title": "Ticket t_20261101_rdy1",
       "status": "ready",
       "mode": "interview",
@@ -15094,6 +15409,7 @@
      },
      {
       "id": "t_20261101_plan",
+      "planUsed": null,
       "title": "Ticket t_20261101_plan",
       "status": "planning",
       "mode": "interview",
@@ -15137,6 +15453,7 @@
      },
      {
       "id": "t_20261101_main",
+      "planUsed": null,
       "taskFolderWait": false,
       "title": "Launch kit",
       "status": "review",
@@ -15194,6 +15511,7 @@
       "familyWorking": 2,
       "stepsRunning": 0,
       "familyCard": {
+       "plan": null,
        "tools": 6,
        "open": 4,
        "toolsDone": 2,
@@ -15240,6 +15558,7 @@
      },
      {
       "id": "t_20261101_limt",
+      "planUsed": null,
       "title": "Ticket t_20261101_limt",
       "status": "review",
       "mode": "interview",
@@ -15290,6 +15609,7 @@
      },
      {
       "id": "t_20261101_kid1",
+      "planUsed": null,
       "title": "Ticket t_20261101_kid1",
       "status": "backlog",
       "mode": "interview",
@@ -15339,6 +15659,7 @@
      },
      {
       "id": "t_20261101_ipr1",
+      "planUsed": null,
       "title": "Ticket t_20261101_ipr1",
       "status": "ready",
       "mode": "interview",
@@ -15388,6 +15709,7 @@
      },
      {
       "id": "t_20261101_grp1",
+      "planUsed": null,
       "title": "Testing round 1",
       "status": "review",
       "mode": "interview",
@@ -15441,6 +15763,7 @@
      },
      {
       "id": "t_20261101_fald",
+      "planUsed": null,
       "title": "Ticket t_20261101_fald",
       "status": "review",
       "mode": "interview",
@@ -15487,6 +15810,7 @@
      },
      {
       "id": "t_20261101_fail",
+      "planUsed": null,
       "title": "Fix the build",
       "status": "review",
       "mode": "interview",
@@ -15541,6 +15865,7 @@
      },
      {
       "id": "t_20261101_capd",
+      "planUsed": null,
       "title": "Ticket t_20261101_capd",
       "status": "review",
       "mode": "interview",
@@ -15593,6 +15918,7 @@
      },
      {
       "id": "t_20261101_askc",
+      "planUsed": null,
       "title": "Ticket t_20261101_askc",
       "status": "review",
       "mode": "interview",
@@ -15647,6 +15973,7 @@
      },
      {
       "id": "t_20261101_ask1",
+      "planUsed": null,
       "title": "Ticket t_20261101_ask1",
       "status": "review",
       "mode": "interview",
@@ -15709,6 +16036,7 @@
     "tickets": [
      {
       "id": "t_20261102_pin1",
+      "planUsed": null,
       "title": "Pinned fox",
       "status": "done",
       "mode": "interview",
@@ -15752,6 +16080,7 @@
      },
      {
       "id": "t_20261102_d007",
+      "planUsed": null,
       "title": "Done 7 alpha",
       "status": "done",
       "mode": "interview",
@@ -15796,6 +16125,7 @@
      },
      {
       "id": "t_20261101_revw",
+      "planUsed": null,
       "title": "Ticket t_20261101_revw",
       "status": "review",
       "mode": "interview",
@@ -15874,6 +16204,7 @@
     "tickets": [
      {
       "id": "t_20261101_sub1",
+      "planUsed": null,
       "title": "Sub task",
       "status": "ready",
       "mode": "interview",
@@ -15920,6 +16251,7 @@
      },
      {
       "id": "t_20261101_revw",
+      "planUsed": null,
       "title": "Ticket t_20261101_revw",
       "status": "review",
       "mode": "interview",
@@ -16029,6 +16361,7 @@
    "data": [
     {
      "id": "t_20261103_brkn",
+     "planUsed": null,
      "title": "t_20261103_brkn",
      "status": "backlog",
      "order": 0,
@@ -16070,6 +16403,7 @@
     },
     {
      "id": "t_20261101_main",
+     "planUsed": null,
      "taskFolderWait": false,
      "title": "Launch kit",
      "status": "review",
@@ -16127,6 +16461,7 @@
      "familyWorking": 2,
      "stepsRunning": 0,
      "familyCard": {
+      "plan": null,
       "tools": 6,
       "open": 4,
       "toolsDone": 2,
@@ -16173,6 +16508,7 @@
     },
     {
      "id": "t_20261101_grp1",
+     "planUsed": null,
      "title": "Testing round 1",
      "status": "review",
      "mode": "interview",
@@ -16226,6 +16562,7 @@
     },
     {
      "id": "t_20261101_tst1",
+     "planUsed": null,
      "title": "checkout",
      "status": "done",
      "mode": "interview",
@@ -16280,6 +16617,7 @@
     },
     {
      "id": "t_20261101_tst2",
+     "planUsed": null,
      "title": "Test: sign in",
      "status": "ready",
      "mode": "interview",
@@ -16334,6 +16672,7 @@
     },
     {
      "id": "t_20261101_fail",
+     "planUsed": null,
      "title": "Fix the build",
      "status": "review",
      "mode": "interview",
@@ -16388,6 +16727,7 @@
     },
     {
      "id": "t_20261101_ywou",
+     "planUsed": null,
      "title": "Phone check",
      "status": "review",
      "mode": "interview",
@@ -16442,6 +16782,7 @@
     },
     {
      "id": "t_20261101_subf",
+     "planUsed": null,
      "taskFolderWait": false,
      "title": "Sub feature",
      "status": "planning",
@@ -16487,6 +16828,7 @@
      "familyWorking": 1,
      "stepsRunning": 0,
      "familyCard": {
+      "plan": null,
       "tools": 0,
       "open": 0,
       "toolsDone": 0,
@@ -16513,6 +16855,7 @@
     },
     {
      "id": "t_20261101_sub1",
+     "planUsed": null,
      "title": "Sub task",
      "status": "ready",
      "mode": "interview",
@@ -16559,6 +16902,7 @@
     },
     {
      "id": "t_20261101_revw",
+     "planUsed": null,
      "title": "Ticket t_20261101_revw",
      "status": "review",
      "mode": "interview",
@@ -16622,6 +16966,7 @@
     },
     {
      "id": "t_20261101_fald",
+     "planUsed": null,
      "title": "Ticket t_20261101_fald",
      "status": "review",
      "mode": "interview",
@@ -16668,6 +17013,7 @@
     },
     {
      "id": "t_20261101_capd",
+     "planUsed": null,
      "title": "Ticket t_20261101_capd",
      "status": "review",
      "mode": "interview",
@@ -16720,6 +17066,7 @@
     },
     {
      "id": "t_20261101_limt",
+     "planUsed": null,
      "title": "Ticket t_20261101_limt",
      "status": "review",
      "mode": "interview",
@@ -16770,6 +17117,7 @@
     },
     {
      "id": "t_20261101_ask1",
+     "planUsed": null,
      "title": "Ticket t_20261101_ask1",
      "status": "review",
      "mode": "interview",
@@ -16817,6 +17165,7 @@
     },
     {
      "id": "t_20261101_askc",
+     "planUsed": null,
      "title": "Ticket t_20261101_askc",
      "status": "review",
      "mode": "interview",
@@ -16871,6 +17220,7 @@
     },
     {
      "id": "t_20261101_stuk",
+     "planUsed": null,
      "title": "Ticket t_20261101_stuk",
      "status": "review",
      "mode": "interview",
@@ -16921,6 +17271,7 @@
     },
     {
      "id": "t_20261101_snoz",
+     "planUsed": null,
      "title": "Ticket t_20261101_snoz",
      "status": "review",
      "mode": "interview",
@@ -16974,6 +17325,7 @@
     },
     {
      "id": "t_20261101_snox",
+     "planUsed": null,
      "title": "Ticket t_20261101_snox",
      "status": "review",
      "mode": "interview",
@@ -17024,6 +17376,7 @@
     },
     {
      "id": "t_20261101_miss",
+     "planUsed": null,
      "title": "Ticket t_20261101_miss",
      "status": "done",
      "mode": "interview",
@@ -17076,6 +17429,7 @@
     },
     {
      "id": "t_20261101_plan",
+     "planUsed": null,
      "title": "Ticket t_20261101_plan",
      "status": "planning",
      "mode": "interview",
@@ -17119,6 +17473,7 @@
     },
     {
      "id": "t_20261101_rdy1",
+     "planUsed": null,
      "title": "Ticket t_20261101_rdy1",
      "status": "ready",
      "mode": "interview",
@@ -17164,6 +17519,7 @@
     },
     {
      "id": "t_20261101_ipr1",
+     "planUsed": null,
      "title": "Ticket t_20261101_ipr1",
      "status": "ready",
      "mode": "interview",
@@ -17213,6 +17569,7 @@
     },
     {
      "id": "t_20261101_kid1",
+     "planUsed": null,
      "title": "Ticket t_20261101_kid1",
      "status": "backlog",
      "mode": "interview",
@@ -17262,6 +17619,7 @@
     },
     {
      "id": "t_20261101_shar",
+     "planUsed": null,
      "title": "Ticket t_20261101_shar",
      "status": "review",
      "mode": "interview",
@@ -17322,6 +17680,7 @@
     },
     {
      "id": "t_20261102_d000",
+     "planUsed": null,
      "title": "Done 0 beta",
      "status": "done",
      "mode": "interview",
@@ -17368,6 +17727,7 @@
     },
     {
      "id": "t_20261102_d001",
+     "planUsed": null,
      "title": "Done 1 alpha",
      "status": "done",
      "mode": "interview",
@@ -17412,6 +17772,7 @@
     },
     {
      "id": "t_20261102_d002",
+     "planUsed": null,
      "title": "Done 2 alpha",
      "status": "done",
      "mode": "interview",
@@ -17456,6 +17817,7 @@
     },
     {
      "id": "t_20261102_d003",
+     "planUsed": null,
      "title": "Done 3 beta",
      "status": "done",
      "mode": "interview",
@@ -17500,6 +17862,7 @@
     },
     {
      "id": "t_20261102_d004",
+     "planUsed": null,
      "title": "Done 4 alpha",
      "status": "done",
      "mode": "interview",
@@ -17544,6 +17907,7 @@
     },
     {
      "id": "t_20261102_d005",
+     "planUsed": null,
      "title": "Done 5 alpha",
      "status": "done",
      "mode": "interview",
@@ -17590,6 +17954,7 @@
     },
     {
      "id": "t_20261102_d006",
+     "planUsed": null,
      "title": "Done 6 beta",
      "status": "done",
      "mode": "interview",
@@ -17634,6 +17999,7 @@
     },
     {
      "id": "t_20261102_d007",
+     "planUsed": null,
      "title": "Done 7 alpha",
      "status": "done",
      "mode": "interview",
@@ -17678,6 +18044,7 @@
     },
     {
      "id": "t_20261102_d008",
+     "planUsed": null,
      "title": "Done 8 alpha",
      "status": "done",
      "mode": "interview",
@@ -17722,6 +18089,7 @@
     },
     {
      "id": "t_20261102_d009",
+     "planUsed": null,
      "title": "Done 9 beta",
      "status": "done",
      "mode": "interview",
@@ -17766,6 +18134,7 @@
     },
     {
      "id": "t_20261102_d010",
+     "planUsed": null,
      "title": "Done 10 alpha",
      "status": "done",
      "mode": "interview",
@@ -17812,6 +18181,7 @@
     },
     {
      "id": "t_20261102_d011",
+     "planUsed": null,
      "title": "Done 11 alpha",
      "status": "done",
      "mode": "interview",
@@ -17856,6 +18226,7 @@
     },
     {
      "id": "t_20261102_d012",
+     "planUsed": null,
      "title": "Done 12 beta",
      "status": "done",
      "mode": "interview",
@@ -17900,6 +18271,7 @@
     },
     {
      "id": "t_20261102_d013",
+     "planUsed": null,
      "title": "Done 13 alpha",
      "status": "done",
      "mode": "interview",
@@ -17944,6 +18316,7 @@
     },
     {
      "id": "t_20261102_d014",
+     "planUsed": null,
      "title": "Done 14 alpha",
      "status": "done",
      "mode": "interview",
@@ -17988,6 +18361,7 @@
     },
     {
      "id": "t_20261102_d015",
+     "planUsed": null,
      "title": "Done 15 beta",
      "status": "done",
      "mode": "interview",
@@ -18034,6 +18408,7 @@
     },
     {
      "id": "t_20261102_d016",
+     "planUsed": null,
      "title": "Done 16 alpha",
      "status": "done",
      "mode": "interview",
@@ -18078,6 +18453,7 @@
     },
     {
      "id": "t_20261102_d017",
+     "planUsed": null,
      "title": "Done 17 alpha",
      "status": "done",
      "mode": "interview",
@@ -18122,6 +18498,7 @@
     },
     {
      "id": "t_20261102_d018",
+     "planUsed": null,
      "title": "Done 18 beta",
      "status": "done",
      "mode": "interview",
@@ -18166,6 +18543,7 @@
     },
     {
      "id": "t_20261102_d019",
+     "planUsed": null,
      "title": "Done 19 alpha",
      "status": "done",
      "mode": "interview",
@@ -18210,6 +18588,7 @@
     },
     {
      "id": "t_20261102_d020",
+     "planUsed": null,
      "title": "Done 20 alpha",
      "status": "done",
      "mode": "interview",
@@ -18256,6 +18635,7 @@
     },
     {
      "id": "t_20261102_d021",
+     "planUsed": null,
      "title": "Done 21 beta",
      "status": "done",
      "mode": "interview",
@@ -18300,6 +18680,7 @@
     },
     {
      "id": "t_20261102_d022",
+     "planUsed": null,
      "title": "Done 22 alpha",
      "status": "done",
      "mode": "interview",
@@ -18344,6 +18725,7 @@
     },
     {
      "id": "t_20261102_d023",
+     "planUsed": null,
      "title": "Done 23 alpha",
      "status": "done",
      "mode": "interview",
@@ -18388,6 +18770,7 @@
     },
     {
      "id": "t_20261102_d024",
+     "planUsed": null,
      "title": "Done 24 beta",
      "status": "done",
      "mode": "interview",
@@ -18432,6 +18815,7 @@
     },
     {
      "id": "t_20261102_d025",
+     "planUsed": null,
      "title": "Done 25 alpha",
      "status": "done",
      "mode": "interview",
@@ -18478,6 +18862,7 @@
     },
     {
      "id": "t_20261102_d026",
+     "planUsed": null,
      "title": "Done 26 alpha",
      "status": "done",
      "mode": "interview",
@@ -18522,6 +18907,7 @@
     },
     {
      "id": "t_20261102_d027",
+     "planUsed": null,
      "title": "Done 27 beta",
      "status": "done",
      "mode": "interview",
@@ -18566,6 +18952,7 @@
     },
     {
      "id": "t_20261102_d028",
+     "planUsed": null,
      "title": "Done 28 alpha",
      "status": "done",
      "mode": "interview",
@@ -18610,6 +18997,7 @@
     },
     {
      "id": "t_20261102_d029",
+     "planUsed": null,
      "title": "Done 29 alpha",
      "status": "done",
      "mode": "interview",
@@ -18654,6 +19042,7 @@
     },
     {
      "id": "t_20261102_d030",
+     "planUsed": null,
      "title": "Done 30 beta",
      "status": "done",
      "mode": "interview",
@@ -18700,6 +19089,7 @@
     },
     {
      "id": "t_20261102_d031",
+     "planUsed": null,
      "title": "Done 31 alpha",
      "status": "done",
      "mode": "interview",
@@ -18744,6 +19134,7 @@
     },
     {
      "id": "t_20261102_d032",
+     "planUsed": null,
      "title": "Done 32 alpha",
      "status": "done",
      "mode": "interview",
@@ -18788,6 +19179,7 @@
     },
     {
      "id": "t_20261102_d033",
+     "planUsed": null,
      "title": "Done 33 beta",
      "status": "done",
      "mode": "interview",
@@ -18832,6 +19224,7 @@
     },
     {
      "id": "t_20261102_d034",
+     "planUsed": null,
      "title": "Done 34 alpha",
      "status": "done",
      "mode": "interview",
@@ -18876,6 +19269,7 @@
     },
     {
      "id": "t_20261102_d035",
+     "planUsed": null,
      "title": "Done 35 alpha",
      "status": "done",
      "mode": "interview",
@@ -18922,6 +19316,7 @@
     },
     {
      "id": "t_20261102_d036",
+     "planUsed": null,
      "title": "Done 36 beta",
      "status": "done",
      "mode": "interview",
@@ -18966,6 +19361,7 @@
     },
     {
      "id": "t_20261102_d037",
+     "planUsed": null,
      "title": "Done 37 alpha",
      "status": "done",
      "mode": "interview",
@@ -19010,6 +19406,7 @@
     },
     {
      "id": "t_20261102_d038",
+     "planUsed": null,
      "title": "Done 38 alpha",
      "status": "done",
      "mode": "interview",
@@ -19054,6 +19451,7 @@
     },
     {
      "id": "t_20261102_d039",
+     "planUsed": null,
      "title": "Done 39 beta",
      "status": "done",
      "mode": "interview",
@@ -19098,6 +19496,7 @@
     },
     {
      "id": "t_20261102_d040",
+     "planUsed": null,
      "title": "Done 40 alpha",
      "status": "done",
      "mode": "interview",
@@ -19144,6 +19543,7 @@
     },
     {
      "id": "t_20261102_d041",
+     "planUsed": null,
      "title": "Done 41 alpha",
      "status": "done",
      "mode": "interview",
@@ -19188,6 +19588,7 @@
     },
     {
      "id": "t_20261102_d042",
+     "planUsed": null,
      "title": "Done 42 beta",
      "status": "done",
      "mode": "interview",
@@ -19232,6 +19633,7 @@
     },
     {
      "id": "t_20261102_d043",
+     "planUsed": null,
      "title": "Done 43 alpha",
      "status": "done",
      "mode": "interview",
@@ -19276,6 +19678,7 @@
     },
     {
      "id": "t_20261102_d044",
+     "planUsed": null,
      "title": "Done 44 alpha",
      "status": "done",
      "mode": "interview",
@@ -19320,6 +19723,7 @@
     },
     {
      "id": "t_20261102_pin1",
+     "planUsed": null,
      "title": "Pinned fox",
      "status": "done",
      "mode": "interview",
@@ -19363,6 +19767,7 @@
     },
     {
      "id": "t_20261102_htol",
+     "planUsed": null,
      "title": "Hidden fox task",
      "status": "done",
      "mode": "interview",
@@ -19415,6 +19820,7 @@
     },
     {
      "id": "t_20261102_hcrd",
+     "planUsed": null,
      "title": "Hidden card",
      "status": "done",
      "mode": "interview",
@@ -19467,6 +19873,7 @@
    "status": 200,
    "data": {
     "id": "t_20261101_main",
+    "planUsed": null,
     "taskFolderWait": false,
     "title": "Launch kit",
     "status": "review",
@@ -19524,6 +19931,7 @@
     "familyWorking": 2,
     "stepsRunning": 0,
     "familyCard": {
+     "plan": null,
      "tools": 6,
      "open": 4,
      "toolsDone": 2,
@@ -19576,6 +19984,7 @@
    "status": 200,
    "data": {
     "id": "t_20261101_fald",
+    "planUsed": null,
     "title": "Ticket t_20261101_fald",
     "status": "review",
     "mode": "interview",
@@ -19629,6 +20038,7 @@
    "status": 200,
    "data": {
     "id": "t_20261101_tst2",
+    "planUsed": null,
     "title": "Test: sign in",
     "status": "ready",
     "mode": "interview",
@@ -19690,6 +20100,7 @@
    "status": 200,
    "data": {
     "id": "t_20261101_subf",
+    "planUsed": null,
     "taskFolderWait": false,
     "title": "Sub feature",
     "status": "planning",
@@ -19735,6 +20146,7 @@
     "familyWorking": 1,
     "stepsRunning": 0,
     "familyCard": {
+     "plan": null,
      "tools": 0,
      "open": 0,
      "toolsDone": 0,
@@ -19768,6 +20180,7 @@
    "status": 200,
    "data": {
     "id": "t_20261101_kid1",
+    "planUsed": null,
     "title": "Ticket t_20261101_kid1",
     "status": "backlog",
     "mode": "interview",

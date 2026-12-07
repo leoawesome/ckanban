@@ -12,13 +12,14 @@ export function modelLabel(model: string | null): string {
 /** A session id in short: 7c1e…a9. */
 export const shortSession = (id: string) => (id.length > 8 ? `${id.slice(0, 4)}…${id.slice(-2)}` : id);
 
-/** The header's meta line: role · model · mode · cost · session · snapshot. */
+/** The header's meta line: role · model · mode · plan share ("4.3%"; left out when null) · session · snapshot. */
 export function sessionMeta(s: {
-  role: string; model: string | null; mode: string; costUsd: number; sessionId: string | null; snapshot: { sha: string } | null; kind: string;
-}): string {
+  role: string; model: string | null; mode: string; sessionId: string | null; snapshot: { sha: string } | null; kind: string;
+}, share: string | null = null): string {
   const parts = [s.role];
   if (s.kind === "agent") parts.push(modelLabel(s.model));
-  parts.push(s.mode, `$${s.costUsd.toFixed(2)}`);
+  parts.push(s.mode);
+  if (share) parts.push(share);
   if (s.sessionId) parts.push(`session ${shortSession(s.sessionId)}`);
   if (s.snapshot) parts.push(`snapshot @${s.snapshot.sha.slice(0, 7)}`);
   return parts.join(" · ");
