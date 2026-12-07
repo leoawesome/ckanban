@@ -4322,6 +4322,20 @@ button.tag-chip:hover { border-color: currentColor; }
 .push-hint-text { flex: 1; display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--fs-md); }
 .push-hint-text .push-actions { margin-top: var(--sp-3); }
 .push-hint .icon-btn { color: var(--muted); }
+.push-blocked { font-size: var(--fs-md); color: var(--warn); }
+
+/* "Get alerts on this phone?" (PushPrompt.tsx): a card above the bottom edge on phones, a banner on computers. */
+.push-prompt {
+  position: fixed; left: var(--sp-3); right: var(--sp-3); bottom: calc(var(--sp-3) + env(safe-area-inset-bottom)); z-index: var(--z-panel);
+  background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-bubble); box-shadow: var(--shadow-pop);
+  padding: var(--sp-5); animation: sheet-up var(--dur-base) var(--ease-out);
+}
+.push-prompt h3 { margin: 0 0 var(--sp-2); font-size: var(--fs-lg); }
+.push-prompt p { margin: 0 0 var(--sp-4); color: var(--muted); font-size: var(--fs-md); }
+.push-prompt-acts { display: flex; gap: var(--sp-3); }
+.push-prompt-acts .btn { flex: 1; min-height: 44px; font-size: var(--fs-lg); }
+body:has(.overlay) .push-prompt { display: none; }
+@media (prefers-reduced-motion: reduce) { .push-prompt { animation: none; } }
 
 /* "Say it simpler" under Claude's replies (Simpler.tsx). */
 .simpler { display: flex; align-items: center; gap: var(--sp-2h); margin-top: var(--sp-2); font-size: var(--fs-xs); color: var(--muted); }

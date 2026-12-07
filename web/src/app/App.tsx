@@ -23,6 +23,7 @@ import { DevicesDialog } from "../features/browsers/DevicesDialog";
 import { BrowsersDialog } from "../features/browsers/BrowsersDialog";
 import { AlertsBell } from "../features/helper/AlertsBell";
 import { startPushClient } from "../features/helper/push";
+import { PushPrompt } from "../features/helper/PushPrompt";
 import { PhoneAccessDialog } from "../features/settings/PhoneAccessDialog";
 import { MoreSheet, PhoneNav, type PhoneTab } from "./PhoneNav";
 import { QuickChatPane } from "../features/quickchat/QuickChat";
@@ -996,6 +997,7 @@ export function App() {
       <BoardDownStrip state={downState} />
       <ClaudeSignInStrip />
       <LowDiskBanner />
+      <PushPrompt profile={slug} />
       <UpdateBanner version={version} restart={restart} newHidden={dismissed.has(updateKey)} onHideNew={() => dismiss(updateKey)} hidden={boardDown} />
       {missing.length > 0 && !dismissed.has(pathKey) && (
         <div className="banner info" role="status">

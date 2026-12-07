@@ -92,8 +92,10 @@ export function PushSection({ profile }: { profile: string | null }) {
         </>
       )}
       {status === "denied" && (
-        <span className="small">
-          Notifications are blocked for the board. Allow them in your {phone ? "phone's settings for this app" : "browser's site settings"}, then reopen it.
+        <span className="push-blocked" role="status">
+          {phone
+            ? <>Alerts are blocked for the board in this browser. To allow them: open your phone's settings, find this app or browser, tap Notifications and allow them. Then come back here and tap <b>Turn on</b>.</>
+            : <>Alerts are blocked for the board in this browser. To allow them: click the icon left of the address bar, open the site settings, set Notifications to Allow, then reload the board and tap <b>Turn on</b>.</>}
         </span>
       )}
       {status === "insecure" && (
