@@ -280,7 +280,7 @@ impl RunLoop {
         let mut texts: Vec<Option<&str>> = vec![Some(&t.body), chat.as_ref().map(|c| c.text.as_str())];
         let comment_texts: Vec<String> = new_comments.iter().filter_map(|c| s(c, "text")).collect();
         texts.extend(comment_texts.iter().map(|c| Some(c.as_str())));
-        let artifacts = js::truthy(profile.get("artifacts")) || crate::prompts::rules::mentions_artifact(&texts);
+        let artifacts = runner::artifacts_on(Some(&profile)) || crate::prompts::rules::mentions_artifact(&texts);
         let repo = session.repo.as_str();
         let role: Option<RunRole> = self.role_of(slug, &t, repo, session.in_place);
         // "What we did before" goes into a chat's first Planning turn, a fresh session's prompt and a first run.

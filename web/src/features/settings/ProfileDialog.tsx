@@ -54,7 +54,7 @@ export function ProfileDialog({ profile, onClose, onSaved, onDeleted, onOpenTeam
   const [capText, setCapText] = useState(capInputText(profile?.runCapUsd));
   const cap = parseCap(capText);
   const capError = cap === undefined ? "An amount in $, e.g. 5 (empty: no cap)" : null;
-  const [artifacts, setArtifacts] = useState(!!profile?.artifacts);
+  const [artifacts, setArtifacts] = useState(profile?.artifacts !== false);
   const savedConnectors = profile?.claudeAiConnectors;
   const [connectorMode, setConnectorMode] = useState<"all" | "none" | "some">(
     Array.isArray(savedConnectors) ? "some" : savedConnectors === "none" ? "none" : "all");

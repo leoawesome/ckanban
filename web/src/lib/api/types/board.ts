@@ -70,6 +70,7 @@ export interface Profile {
   lessUsed?: boolean;
   /** Spending cap per run in USD for its tickets' work runs; missing/null: none. */
   runCapUsd?: number | null;
+  /** claude.ai artifacts for runs; missing/null: on, only false turns it off. */
   artifacts?: boolean;
   /** The user dismissed the one-time offer to set up proactive check-ins. */
   checkinOfferDismissed?: boolean;

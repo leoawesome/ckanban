@@ -277,7 +277,7 @@ impl RunLoop {
         let ps = |k: &str| p.and_then(|p| p.get(k)).and_then(Value::as_str).unwrap_or("").to_string();
         let mut texts: Vec<Option<&str>> = vec![Some(&t.body), last.as_deref()];
         texts.extend(recent.iter().map(|c| Some(c.text.as_str())));
-        let artifacts = p.is_some_and(|p| crate::runs::js::truthy(p.get("artifacts"))) || crate::prompts::rules::mentions_artifact(&texts);
+        let artifacts = crate::runs::runner::artifacts_on(p) || crate::prompts::rules::mentions_artifact(&texts);
         let base = ps("baseBranch");
         let ctx = pt::FreshContext {
             repo: repo.into(),

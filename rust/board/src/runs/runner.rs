@@ -212,9 +212,13 @@ pub fn artifact_env(env: &mut BTreeMap<String, String>, on: bool) {
     env.insert(ARTIFACT_AUTO_OPEN_ENV.into(), "0".into());
 }
 
-/// The board's artifacts setting (More, the board's settings).
+/// The board's artifacts setting (More, the board's settings): on unless the board saved it off. A board that never
+/// saved it (no value, or null) counts as on, so new boards get the artifact tools; only an explicit off turns them off.
 pub fn artifacts_on(profile: Option<&Map<String, Value>>) -> bool {
-    profile.is_some_and(|p| js::truthy(p.get("artifacts")))
+    match profile.and_then(|p| p.get("artifacts")) {
+        None | Some(Value::Null) => true,
+        v => js::truthy(v),
+    }
 }
 
 /// `inheritedEnv`: the environment minus run identity vars, so a child can't act as a run it doesn't belong to.
@@ -964,7 +968,9 @@ mod tests {
         artifact_env(&mut env, false);
         assert_eq!(env.get(ARTIFACT_ENV).map(String::as_str), Some("0"));
         assert_eq!(env.get("CLAUDE_CODE_ARTIFACT_AUTO_OPEN").map(String::as_str), Some("0"));
-        assert!(artifacts_on(json!({ "artifacts": true }).as_object()) && !artifacts_on(json!({}).as_object()) && !artifacts_on(None));
+        assert!(artifacts_on(json!({ "artifacts": true }).as_object()) && !artifacts_on(json!({ "artifacts": false }).as_object()));
+        // Not set means on: new boards and boards that never saved the setting.
+        assert!(artifacts_on(json!({}).as_object()) && artifacts_on(json!({ "artifacts": null }).as_object()) && artifacts_on(None));
         let env = inherited_env([("PATH".to_string(), "/bin".to_string()), ("CKANBAN_TICKET".to_string(), "p/t".to_string())]);
         assert_eq!(env, vec![("PATH".to_string(), "/bin".to_string())]);
     }
