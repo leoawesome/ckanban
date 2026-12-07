@@ -23,12 +23,12 @@
 ## What it does
 
 - 🤖 **Tickets run by headless Claude.** Move a card to Ready and a `claude -p` session works it in its own copy of the folder, with no limit on how many run at once. No git? It works in the folder itself, one ticket at a time, and lists what changed.
-- 💬 **Planning chat.** Claude interviews you with a clickable question form, draws HTML mockups for UI work and proposes a clear ticket. *Apply & start work* is one click.
+- 💬 **Planning chat.** Claude interviews you with a clickable question form, draws HTML mockups for UI work and proposes a clear ticket that writes itself into the card (with *Undo*). *Start work* is one click.
 - 🗺️ **Features and tasks.** Talk to one main ticket; it splits the work into tasks that run unattended in order and report back as short cards in its chat, with a *Tasks* tab that shows where things stand. Bigger work can hold sub-features with their own card, and schedules and automations can drop each run into a feature instead of a new card.
 - 🗣️ **Huddles.** A team of Claude teammates (reviewer, QA, researcher, UX critic, facilitator, ...) discuss one ticket in a shared room, tag each other and pin findings, with a budget you set. While you're away, Claude starts a review huddle on its own before landing ⭐ Important or risky work.
 - ⏰ **Follow-ups and scheduled jobs.** Claude comes back to a ticket by itself when work waits on someone ("check for a reply every morning"), and can start a ticket or run a command at a set time.
 - 🙂 **Avatars and a name for Claude.** Claude and every teammate get an animal avatar whose eyes show when they think, work, wait on you or finish. Pick each one's animal and tile colour, and give Claude a name the whole board uses.
-- 📱 **Built for your phone too.** A Board tab with five column tabs and one search button, a full-screen chat with a *Your turn* bar, a Tasks tab, and *Messages* that groups routine waits and only interrupts you for urgent ones (also on Telegram).
+- 📱 **Built for your phone too.** The board is the home screen, with five column tabs and one search button. Tickets open as a chat-app screen with bubbles and a *Claude needs you* bar, plus a Tasks tab. A bell counts only urgent alerts that still wait on you; routine waits arrive grouped (also on Telegram).
 - 🌐 **Board browsers.** Chromes the board starts for each set of logins (say, two WhatsApp accounts), with a sign-in check, an alert when one is logged out, and sign-in again from your phone.
 - 💬 **Ask Claude without a ticket.** Quick chats from the *Ask* tab on your phone or the *Claude* button on your computer, the same saved chats on both. *Make ticket* turns one into a ticket.
 - 📎 **Files and tags.** Attach PDFs, Office, text and code files, preview them in Outputs, tap a file name in the chat to open it. Tag tickets and filter the board by tag with the *Tags* chip.
@@ -101,7 +101,7 @@ It runs in the background and survives restarts ([details](docs/features.md#runs
 
 ## On your phone
 
-With [Tailscale](https://tailscale.com/download) on your Mac and phone (same account, MagicDNS and HTTPS certificates on for the tailnet), run `ckanban remote on` or use **⋯ → Phone access**. You get `https://<your-mac>.<tailnet>.ts.net` and a QR code. On a phone the board opens on **Now** (what needs you, what runs, what's being planned, and your *Messages*); the **Board** tab shows one column at a time under five column tabs, and tickets open full screen with *Chat*, *Tasks* and *Outputs* tabs. Add it to the Home Screen to use it like an app. Turn on **Notifications → This phone** to get a notification on the phone when a ticket needs you, no extra app needed. *More* shows your Claude plan usage and today's spend.
+With [Tailscale](https://tailscale.com/download) on your Mac and phone (same account, MagicDNS and HTTPS certificates on for the tailnet), run `ckanban remote on` or use **⋯ → Phone access**. You get `https://<your-mac>.<tailnet>.ts.net` and a QR code. On a phone the board opens on the **Board** tab, one column at a time under five column tabs, with a bell for urgent *Alerts*, and tickets open full screen with *Chat*, *Tasks* and *Outputs* tabs. Add it to the Home Screen to use it like an app. Turn on **Notifications → This phone** to get a notification on the phone when a ticket needs you, no extra app needed. *More* shows your Claude plan usage and today's spend.
 
 ## Use the board from Claude Code / Codex
 

@@ -4,6 +4,52 @@ What changed in each ckanban release. Get the latest with `ckanban update`.
 
 ## Unreleased
 
+## [0.22.0] - 2026-12-07
+
+### Ticket chat
+- The ticket chat looks like a chat app: Claude's replies and your messages sit in bubbles (quick chats too), and one round Send button turns into a soft Stop while Claude works.
+- While Claude works, one typing bubble with the fox says what it is doing in plain words ("Looking through files", "Running the tests"). When the reply is done it folds into one "Did N steps" line you can open.
+- Your sent messages show *Queued* and then *Seen by Claude*.
+- When Claude waits on you, an amber "Claude needs you" bar shows the right button and any quick replies. Scrolled up, a small fox row above the message box shows Claude is still working.
+- Quick reply buttons send at once when tapped, with no 5 second wait. Press and hold to edit one first.
+- Task results in a feature's chat fold into one "Tasks" team message, with a face and colour per task. Problems and questions get their own message.
+- Messages from other tickets and automations are tinted in the sender's colour, and messages from Claude sessions outside the board are labelled "outside the board".
+- When Claude needs a service that isn't connected (Gmail, Linear and so on), the chat shows a Connect box. Connect signs in and Claude carries on by itself; Skip lets it continue without.
+
+### Planning and starting work
+- A proposed ticket now writes itself into the ticket, with *Undo* and *Restore original*; text you edited yourself is kept. *Start work* is the one button left, and it counts as the go-ahead for a plan.
+- Starting work closes a huddle that asked to close. Finished huddles close by themselves after 10 minutes, never while one still waits on you.
+- On a phone, the Chat tab's bottom bar shows *Start work*, *Mark done* or *Move to Done*.
+- A one-question form sends as soon as you tap an option, and mockups show inside the form.
+- Telegram alerts get *Mark done* (then *Reopen*), *Retry* and *Stop* buttons.
+
+### Phone and alerts
+- On a phone the board is the home screen; the Now tab is gone.
+- A bell in the top bar counts only urgent alerts that still wait on you. The Messages page is now *Alerts*, with "Waiting on you" and "Handled".
+- An alert clears by itself when you open its ticket, tap *Got it* or *Not urgent*, or when the ticket stops waiting.
+
+### Boards
+- The board picker (`B` or `⌘B`) lists your main boards first, with the rest folded under "Less used". Move a board there from its row's options. The header menu, `⌘K` and the `1`-`9` keys follow the same order.
+
+### Tickets and tasks
+- Tasks of a feature start on an instant copy of the feature's folder with its packages already installed, so they start faster and use less disk. Build output is freed when a run ends.
+- A main ticket that runs schedules or automations stays in Done after you move it there. It comes back to Review only when a run needs you.
+- Each task's report lists every check it was asked to run, and says why if it skipped one. The main ticket treats a skipped or failed check as unfinished.
+
+### Learning from your corrections
+- Lessons the board learned are cleaned up weekly: near-copies are merged, stale ones removed, and a board keeps at most 30.
+- A lesson that only repeats instructions Claude already has is not saved. When the same mistake comes back, the existing lesson gets sharper (with *Undo*) instead of a near-copy being added.
+- Unattended tasks only get the lessons that fit them.
+
+### Fixed
+- A run that has written its result but has a background watch still running ends within about a minute instead of hanging.
+- If macOS can't start the board, a watchdog reloads it, and the page shows a "Restarting" strip meanwhile.
+- With the notification helper off, a ticket's urgent alert now counts on the bell until you open the ticket.
+- Long file names in phone step rows keep their end and file type ("a31de2…46701.jpg").
+- The Team side panel tabs no longer cut off the Learned view, and on a phone the tab strip scrolls to the picked tab.
+- A second board server on the same Mac (a test copy) no longer removes the temporary folders of the real board's live runs.
+- Reading and updating claude.ai artifacts works again with Claude Code's newer read results.
+
 ## [0.21.0] - 2026-12-04
 
 ### Updates
@@ -506,6 +552,7 @@ First release.
 - Terminal & file explorer panel, Connections panel for MCP servers, scheduled tickets on a cron, claude.ai artifacts from runs.
 - Standalone binary, installer, `ckanban update` and a background service that starts at login.
 
+[0.22.0]: https://github.com/leoawesome/ckanban/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/leoawesome/ckanban/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/leoawesome/ckanban/compare/v0.19.1...v0.20.0
 [0.19.1]: https://github.com/leoawesome/ckanban/compare/v0.18.1...v0.19.1
