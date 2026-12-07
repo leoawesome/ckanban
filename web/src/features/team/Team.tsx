@@ -11,7 +11,7 @@ import { fullTime, timeAgo } from "../../lib/time";
 import { plural, resetTitle, scopeChip, usageText } from "./teamText";
 import type { TeammateEditRequest } from "./teammateText";
 import { aboutPct } from "../../lib/plan";
-import { usePlanRate } from "../../hooks/usePlanRate";
+import { usePlanRate } from "../../hooks/usePlanTotals";
 import { liveHuddleCount, useAllHuddles } from "../huddle/huddle";
 import { modelOptions } from "../../lib/models";
 import { useEdgeFade } from "../../hooks/useEdgeFade";

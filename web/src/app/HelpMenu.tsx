@@ -3,7 +3,7 @@ import { api, type HelpCard, type HelpKind, type Ticket } from "../lib/api";
 import { useLayer } from "../lib/layers";
 import { Markdown } from "../features/chat/Transcript";
 import { aboutPct } from "../lib/plan";
-import { usePlanRate } from "../hooks/usePlanRate";
+import { usePlanRate } from "../hooks/usePlanTotals";
 import { fullTime, timeAgo } from "../lib/time";
 import { BulbIcon } from "../components/icons";
 

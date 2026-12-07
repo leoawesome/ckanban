@@ -17,7 +17,7 @@ import { ticketTopicText } from "../team/squadText";
 import { autoGrow } from "../../lib/autoGrow";
 import { reducedMotion } from "../../lib/motion";
 import { limitText, planPct } from "../../lib/plan";
-import { usePlanRate } from "../../hooks/usePlanRate";
+import { usePlanRate } from "../../hooks/usePlanTotals";
 import {
   applyTemplate, brakeHeadline, BRIEF_MAX, handInLine, rosterNoise, budgetRaise, budgetSentence, budgetShort, BUDGET_STEPS, clampSideWidth, huddlePlan, memberPlan, stepLabel, clause, closeCountdown, DEFAULT_BUDGET, handInGroups, handInStatus, participantRole, POST_MAX, SIDE_DEFAULT, stoppedWhenDone,
 } from "./huddleText";

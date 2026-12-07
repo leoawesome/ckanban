@@ -3,7 +3,7 @@ import { api, type HuddlePreset, type HuddleTemplate, type Level, type SquadCard
 import { RosterEditor, rosterDraft, templateRules, type RosterDraft } from "./HuddleRoster";
 import { DEFAULT_BUDGET } from "./huddleText";
 import { aboutPct } from "../../lib/plan";
-import { usePlanRate } from "../../hooks/usePlanRate";
+import { usePlanRate } from "../../hooks/usePlanTotals";
 import { useSquadSave } from "../team/SquadCard";
 import { personHandle } from "../team/squadText";
 import { resetTitle, scopeChip, usageText } from "../team/teamText";

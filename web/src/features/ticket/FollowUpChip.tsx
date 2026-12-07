@@ -3,7 +3,6 @@ import { LoopIcon } from "../../components/icons";
 import { createPortal } from "react-dom";
 import { api, type Ticket } from "../../lib/api";
 import { followUpCount, followUpDate, followUpHistory, followUpLabel, followUpWhen } from "./followUpText";
-import { usePlanRate } from "../../hooks/usePlanRate";
 import { useLayer } from "../../lib/layers";
 import { MenuSheet } from "../../components/MenuSheet";
 
@@ -56,7 +55,6 @@ export function FollowUpChip({ slug, ticket, onError, disabled }: {
     };
   }, [open]);
 
-  const rate = usePlanRate();
   const f = ticket.followUp;
   if (!f) {
     if (!ticket.followUpStopped) return null;
@@ -79,7 +77,7 @@ export function FollowUpChip({ slug, ticket, onError, disabled }: {
       setBusy(null);
     }
   };
-  const history = followUpHistory(ticket.followUpLog, 5, rate);
+  const history = followUpHistory(ticket.followUpLog);
   return (
     <>
       <button ref={button} type="button" className={`badge follow-up${f.missedAt ? " missed" : ""}`} aria-haspopup="dialog" aria-expanded={open}
@@ -104,7 +102,7 @@ export function FollowUpChip({ slug, ticket, onError, disabled }: {
                 {busy === "now" ? "Starting…" : "Follow up now"}
               </button>
               <button className="btn small" disabled={!!busy} onClick={act("stop")}>{busy === "stop" ? "Stopping…" : "Stop following up"}</button>
-              <span className="fu-cost">{followUpCount(ticket.followUpLog, rate)}</span>
+              <span className="fu-cost">{followUpCount(ticket.followUpLog)}</span>
             </div>
             {f.cancelOnReply && <div className="fu-foot">Writing in this ticket's chat also stops it.</div>}
           </div>

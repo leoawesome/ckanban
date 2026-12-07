@@ -5,7 +5,7 @@ import { Select } from "../../components/Select";
 import { modelOptions, pickerLabel } from "../../lib/models";
 import { personModeLabel, TOPIC_MAX } from "../team/squadText";
 import { aboutPct } from "../../lib/plan";
-import { usePlanRate } from "../../hooks/usePlanRate";
+import { usePlanRate } from "../../hooks/usePlanTotals";
 import { applyProposedTemplate, applyTemplate, DEFAULT_MAX, draftError, draftSize, budgetText, handleBase, rosterDraft, rowHandle, rowKey as key, MODE_LABEL, type Draft } from "./huddleText";
 
 const MAX_COUNT = 8;

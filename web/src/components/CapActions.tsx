@@ -2,7 +2,7 @@ import { useState } from "react";
 import { api, type Ticket } from "../lib/api";
 import { capStep } from "../features/usage/capText";
 import { aboutPct, limitDollars, limitText } from "../lib/plan";
-import { usePlanRate } from "../hooks/usePlanRate";
+import { usePlanRate } from "../hooks/usePlanTotals";
 
 /**
  * "Continue with about 2% more" for a ticket whose run stopped at its spending cap: "continue" with a cap of $Y for that

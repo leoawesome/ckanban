@@ -4,7 +4,7 @@ import { brakeLabel, huddleTitle, huddleUsed, members, quietLabel, roundTag, sor
 import { fullTime, timeAgo } from "../../lib/time";
 import { useNow } from "../../hooks/useNow";
 import { planPct } from "../../lib/plan";
-import { usePlanRate } from "../../hooks/usePlanRate";
+import { usePlanRate } from "../../hooks/usePlanTotals";
 
 /**
  * Team's Huddles view: live huddles under "Live", the rest under "Earlier". Each row is the full title, then a small

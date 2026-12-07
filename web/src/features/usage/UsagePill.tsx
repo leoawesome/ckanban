@@ -1,10 +1,10 @@
-import { useEffect, useId, useRef, useState } from "react";
-import { ChevronRightIcon, RefreshIcon } from "../../components/icons";
+import { useEffect, useRef, useState } from "react";
+import { RefreshIcon } from "../../components/icons";
 import { useLayer } from "../../lib/layers";
 import { fullTime, timeAgo } from "../../lib/time";
 import { useNow } from "../../hooks/useNow";
 import { runStatusText } from "../board/boardStats";
-import { costText, limitNote, resetLine, resetText, shortLabel, staleNote, usageError, usageTone, usageWindows, worstTone } from "./usage";
+import { pillText, planNow, resetLine, resetText, shortLabel, staleNote, usageError, usageTone, usageWindows, worstTone } from "./usage";
 import type { UsageState } from "../../hooks/useUsage";
 
 /** What the status pill says about the board shown; null until its tickets have loaded. */
@@ -20,12 +20,12 @@ export interface BoardRuns {
 }
 
 /**
- * Header status pill: the board's runs, today's spend, and the Claude plan limit once it is near ("2 working · $37.12 today").
- * Click for the details: working runs, queue, huddle agents, plan usage bars and spend per board. Data from useUsage, shared
+ * Header status pill: the board's runs and the plan's own 5-hour and weekly % ("2 working · 5-hour 42% · week 18%";
+ * phones hide it and show the bars in the More sheet). Click for the details: working runs, queue, huddle agents and the plan usage bars. Data from useUsage, shared
  * with the phone UsageBox. `board`: undefined without a board, null while its tickets load (no count is shown then).
  */
 export function StatusPill({ state, board, openRequest }: { state: UsageState; board?: BoardRuns | null; openRequest?: number }) {
-  const { usage, loading, load, spend, loadSpend } = state;
+  const { usage, loading, load, plan } = state;
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const pill = useRef<HTMLButtonElement>(null);
@@ -54,17 +54,15 @@ export function StatusPill({ state, board, openRequest }: { state: UsageState; b
   const stale = staleNote(usage);
   const windows = usageWindows(usage);
   const tone = failed || !windows.length ? "ok" : worstTone(windows);
-  const limit = limitNote(windows);
-  const today = spend ? `${costText(spend.costUsd)} today` : null;
-  const parts = [board ? runStatusText(board.runs, board.queued) : null, limit, today].filter(Boolean) as string[];
+  const runs = board ? runStatusText(board.runs, board.queued) : null;
   const loadingRuns = board === null;
-  const label = parts.join(" · ") || (loadingRuns ? "" : "Usage");
+  const label = pillText(runs, planNow(plan, windows)) || (loadingRuns ? "" : "Usage");
 
   return (
     <div className="usage" ref={root}>
       <button ref={pill} className={`pill usage-pill${tone === "ok" ? "" : ` ${tone}`}${loadingRuns ? " is-loading" : ""}`} aria-haspopup="dialog" aria-expanded={open}
         aria-label={loadingRuns ? `Loading the board${label ? `. ${label}` : ""}` : undefined}
-        onClick={() => { setOpen((v) => !v); loadSpend(); }} title="Runs on this board, and Claude plan usage">
+        onClick={() => setOpen((v) => !v)} title="Runs on this board, and how much of your Claude plan's 5-hour and weekly windows is used">
         {loadingRuns && <span className="pill-skeleton" aria-hidden />}
         {loadingRuns && label ? ` · ${label}` : label}
       </button>
@@ -100,15 +98,6 @@ export function StatusPill({ state, board, openRequest }: { state: UsageState; b
             );
           })}
           {stale && <p className="usage-stale">{stale}</p>}
-          {spend && (
-            <div className="usage-spend">
-              <div className="usage-top"><span>Spent today</span><b>{costText(spend.costUsd)}</b></div>
-              {spend.boards.filter((b) => b.costUsd > 0).map((b) => (
-                <div key={b.slug} className="usage-sub spend-row"><span>{b.name}</span><span>{costText(b.costUsd)}</span></div>
-              ))}
-              <div className="usage-sub">API-equivalent cost of every board's runs and huddle agents since midnight.</div>
-            </div>
-          )}
           <div className="usage-foot">
             <span title={usage ? fullTime(usage.fetchedAt) : undefined}>
               {usage && !error ? `Updated ${timeAgo(usage.fetchedAt)}` : ""}
@@ -121,11 +110,9 @@ export function StatusPill({ state, board, openRequest }: { state: UsageState; b
   );
 }
 
-/** Phone More sheet: Claude plan usage as compact bars with reset times; tap for today's spend. */
+/** Phone More sheet: Claude plan usage as compact bars with reset times. */
 export function UsageBox({ state }: { state: UsageState }) {
-  const { usage, loading, load, spend } = state;
-  const [open, setOpen] = useState(false);
-  const spendId = useId();
+  const { usage, loading, load } = state;
   const now = useNow();
   const error = usageError(usage);
   const stale = staleNote(usage);
@@ -155,22 +142,6 @@ export function UsageBox({ state }: { state: UsageState }) {
         );
       })}
       {stale && <p className="usage-stale">{stale}</p>}
-      {spend && (
-        <>
-          {/* The amounts sit outside the button, so screen readers read them (a button's name would hide them). */}
-          {open && (
-            <div id={spendId} className="usage-box-more" role="region" aria-label="Today's spend">
-              <span className="usage-top usage-box-spend"><span>Spent today</span><b>{costText(spend.costUsd)}</b></span>
-              {spend.boards.filter((b) => b.costUsd > 0).map((b) => (
-                <span key={b.slug} className="usage-sub spend-row"><span>{b.name}</span><span>{costText(b.costUsd)}</span></span>
-              ))}
-            </div>
-          )}
-          <button className="usage-box-body" aria-expanded={open} aria-controls={open ? spendId : undefined} onClick={() => setOpen((v) => !v)}>
-            <span className="usage-box-hint">{open ? "Less" : <>Today's spend <ChevronRightIcon size={14} aria-hidden /></>}</span>
-          </button>
-        </>
-      )}
     </div>
   );
 }

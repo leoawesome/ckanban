@@ -8,7 +8,7 @@ import {
 } from "../../components/icons";
 import { Turn } from "../chat/ConvTurn";
 import { mateOf, resultBadge, resultMeta, splitResults } from "./taskResults";
-import { usePlanRate } from "../../hooks/usePlanRate";
+import { usePlanRate } from "../../hooks/usePlanTotals";
 
 /** Each teammate's face icon (taskResults.ts mateOf names the key). */
 const MATE_ICON: Record<string, ComponentType<{ size?: number }>> = {

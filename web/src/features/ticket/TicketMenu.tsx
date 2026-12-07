@@ -5,7 +5,7 @@ import { capInputText, parseCap } from "../usage/capText";
 import { useLayer } from "../../lib/layers";
 import { MenuSheet } from "../../components/MenuSheet";
 import { aboutPct, limitDollars } from "../../lib/plan";
-import { usePlanRate } from "../../hooks/usePlanRate";
+import { usePlanRate } from "../../hooks/usePlanTotals";
 
 /**
  * "⋯" menu in the ticket panel header: the session (resume command, branch, ID, linked session),

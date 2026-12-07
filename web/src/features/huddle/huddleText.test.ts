@@ -226,9 +226,9 @@ test("session viewer helpers: model names, meta line, tool icons, merging a refr
   expect(modelLabel("gpt-x")).toBe("gpt-x");
   expect(modelLabel(null)).toBe("default model");
   expect(shortSession("7c1e5b2a-0000-4000-8000-0000000000a9")).toBe("7c1e…a9");
-  expect(sessionMeta({ role: "QA", model: "sonnet", mode: "tagged", costUsd: 1.237, sessionId: "7c1e5b2a-x-a9", snapshot: { sha: "4f2b9d1abc" }, kind: "agent" }))
-    .toBe("QA · Sonnet · tagged · $1.24 · session 7c1e…a9 · snapshot @4f2b9d1");
-  expect(sessionMeta({ role: "Coordinator", model: null, mode: "monitor", costUsd: 0, sessionId: null, snapshot: null, kind: "ticket-main" })).toBe("Coordinator · monitor · $0.00");
+  expect(sessionMeta({ role: "QA", model: "sonnet", mode: "tagged", sessionId: "7c1e5b2a-x-a9", snapshot: { sha: "4f2b9d1abc" }, kind: "agent" }, "4.3%"))
+    .toBe("QA · Sonnet · tagged · 4.3% · session 7c1e…a9 · snapshot @4f2b9d1");
+  expect(sessionMeta({ role: "Coordinator", model: null, mode: "monitor", sessionId: null, snapshot: null, kind: "ticket-main" })).toBe("Coordinator · monitor");
   expect(toolIcon("Grep: join")).toBe("⌕");
   expect(toolIcon("Bash: ls")).toBe("$");
   expect(toolIcon("mcp__ckanban__huddle_read")).toBe("⚙");

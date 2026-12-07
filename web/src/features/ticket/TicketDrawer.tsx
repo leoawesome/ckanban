@@ -47,8 +47,9 @@ import { phoneStatus, turnReason, turnStep } from "./phoneStatus";
 import { useClaudeName } from "../avatar/AvatarFace";
 import { SessionPicker, sessionLabel } from "../../components/SessionPicker";
 import { TicketMenu } from "./TicketMenu";
-import { missingPctReason, UsagePanel, usageChipText } from "../usage/UsagePanel";
-import { approxPct, costText } from "../usage/usage";
+import { ticketPlan, UsagePanel, usageChipText, usageChipTitle } from "../usage/UsagePanel";
+import { usePlanRate } from "../../hooks/usePlanTotals";
+import { limitText, planOf, planPct } from "../../lib/plan";
 import { Markdown } from "../chat/Transcript";
 import { NeedsField } from "../helper/Needs";
 import { TagEditor } from "../board/Tags";
@@ -124,6 +125,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   // Body the current edit started from; the server rejects the save if the file changed meanwhile.
   const [baseBody, setBaseBody] = useState(ticket.body);
   const phone = usePhone();
+  // Limits stay in dollars underneath; shown as plan % with the dollars beside them.
+  const planRate = usePlanRate();
   // A link may name the tab (and the Outputs file) to open on: #/<board>/<ticket>?tab=outputs&file=… (tabLink.ts).
   const [linked0] = useState(() => (hashIsTicket(location.hash, ticket.id) ? readTabLink(location.hash) : { tab: null, file: null }));
   const [tabPick, setTab] = useState<DrawerTab>(tabRequest?.tab ?? (linked0.tab as DrawerTab | null) ?? "chat");
@@ -515,8 +518,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   };
   useEffect(() => provideTicketActions(() => actionsRef.current()), []);
 
-  const usageTitle = !usage ? "" : usage.totals.pctCurrentWindow === null ? missingPctReason(usage)
-    : "This ticket's ≈ share of your plan's current 5-hour limit, and its API-equivalent cost";
+  // The plan used, for the header chip and the phone sheet: "6% of 5-hour · 1.2% of week" (null while unknown).
+  const planChip = usage && hasUsage ? usageChipText(usage) : null;
   // On a phone the run cost joins the column's help line when it is the only result chip.
   // The column's help line: only while the ticket waits or is stuck, not while Claude works or once it is finished.
   const colHelp = !!col && !working && !familyBusy && ticket.status !== "done" && !finished;
@@ -751,8 +754,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     setTitle(t);
   };
   // The tab bar's buttons: every tab is in the bar, which scrolls sideways when they don't fit.
-  const costChip = usage && hasUsage ? (
-    <button className="head-cost" onClick={() => openTab("usage")} title={`${usageChipText(usage)}. ${usageTitle}`}>{costText(usage.totals.costUsd)}</button>
+  const costChip = usage && planChip ? (
+    <button className="head-cost head-plan" onClick={() => openTab("usage")} title={usageChipTitle(usage)}>{planChip}</button>
   ) : null;
   // A count over 99 shows as "99+" so the last tab still fits at phone width (the full number is in the title).
   const tabCount = (n: number) => (n > 99 ? "99+" : String(n));
@@ -774,7 +777,9 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     ),
     changes: <>Changes{!!diffState.diff?.files.length && <span className="tab-count" title={`${diffState.diff.files.length} files`}>{tabCount(diffState.diff.files.length)}</span>}</>,
     outputs: <>Outputs{outputCount + links.length > 0 && <span className="tab-count" title={`${outputCount + links.length} outputs`}>{tabCount(outputCount + links.length)}</span>}</>,
-    usage: <>Usage{usage && hasUsage && usage.totals.pctCurrentWindow !== null && <span className="tab-count">{approxPct(usage.totals.pctCurrentWindow).replace(" ", "")}</span>}</>,
+    usage: <>Usage{usage && hasUsage && ticketPlan(usage, "fiveHour") !== null && (
+      <span className="tab-count" title="Share of your 5-hour plan window">{planPct(ticketPlan(usage, "fiveHour"))}</span>
+    )}</>,
   };
   return (
     <FileLinksProvider slug={slug} ticketId={ticket.id} panel={panelRef}>
@@ -908,8 +913,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                 actions={(open) => <LimitActions slug={slug} ticket={ticket} onError={onError} small secondary={open} />} />
             )}
             {capWait(ticket) && (
-              <WaitBanner line={ticket.capHit ? `Spent its ${costText(ticket.capHit.capUsd)} budget` : capLabel(ticket)}
-                details="The run spent its budget before it finished. Continue the same conversation with more, or change the cap in ⋯."
+              <WaitBanner line={ticket.capHit ? `Used its budget: ${limitText(ticket.capHit.capUsd, planRate)}` : capLabel(ticket, planRate)}
+                details="The run used its budget before it finished. Continue the same conversation with more, or change the cap in ⋯."
                 actions={() => <CapActions slug={slug} ticket={ticket} onError={onError} small />} />
             )}
             {stallWait(ticket) && (
@@ -948,7 +953,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
             details={phone ? <div className={`panel-ticket ${editing ? "editing" : ""}`}>{details}</div> : null}
             columns={statusOptions} current={boardColumnOf(ticket)} onMove={(s) => setStatus(menuPick(ticket, s as Status))}
             goal={att && goal && !working ? { label: goal.button, onGo: goTo } : null}
-            cost={usage && hasUsage ? costText(usage.totals.costUsd) : null} onCost={() => openTab("usage")}
+            cost={planChip} onCost={() => openTab("usage")}
             onContext={() => { setTab("chat"); setContextRequest(Date.now()); }}
             pin={canPin ? { on: pinned, toggle: togglePin } : null} star={{ on: !!ticket.important, toggle: toggleStar }}
             help={help} onHelp={(kind) => { setTab("chat"); void help.ask(kind); }} onRename={rename} />
@@ -967,7 +972,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
               setConfirmStop(false);
             }}>
             {familyBusy
-              ? <p>Its running tasks stop now and queued ones don't start. Tickets you added to the feature keep going. {`$${ticket.familyCard!.costUsd.toFixed(2)}`} spent so far.</p>
+              ? <p>Its running tasks stop now and queued ones don't start. Tickets you added to the feature keep going.{planOf(ticket.familyCard?.plan, "fiveHour") !== null && ` It used ${planPct(planOf(ticket.familyCard?.plan, "fiveHour"))} of your 5-hour plan window so far.`}</p>
               : <p>{claude} stops working on this ticket now. You can start it again later.</p>}
           </ConfirmDialog>
         )}

@@ -4,7 +4,7 @@ import { duration, fullTime } from "../../lib/time";
 import { toast } from "../../components/toast";
 import { ToolRow } from "./ToolRows";
 import { Markdown } from "./Transcript";
-import { costText } from "../usage/usage";
+import { useUsdAsPlan } from "../../hooks/usePlanTotals";
 
 /** Agent rows and scripts the user opened; module-level so they stay open across live refreshes. */
 const opened = new Set<string>();
@@ -33,6 +33,8 @@ export function workflowCounts(w: WorkflowInfo): { done: number; ended: number; 
 function WorkflowBlock({ slug, ticketId, w }: { slug: string; ticketId: string; w: WorkflowInfo }) {
   const running = w.status === "running";
   const now = useTicker(running);
+  const asPlan = useUsdAsPlan();
+  const used = asPlan(w.costUsd);
   const [showScript, setShowScript] = useState(() => scripts.has(w.toolUseId));
   const [script, setScript] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
@@ -65,7 +67,7 @@ function WorkflowBlock({ slug, ticketId, w }: { slug: string; ticketId: string; 
         <span className="wf-name">{w.name}</span>
         <span className={`agent-pill ${w.status}`}>{w.status === "running" ? "running" : w.status}</span>
         <span className="wf-meta" title={`Started ${fullTime(w.startedAt)}`}>
-          {total ? `${done} of ${total} helper agents done` : running ? "Starting…" : "No helper agents"} · {time} · {costText(w.costUsd)}{running ? " so far" : ""}
+          {total ? `${done} of ${total} helper agents done` : running ? "Starting…" : "No helper agents"} · {time}{used && ` · ${used}${running ? " so far" : ""}`}
         </span>
       </div>
       {w.description && <div className="wf-desc">{w.description}</div>}
@@ -125,7 +127,8 @@ function AgentLine({ slug, ticketId, w, a, now }: { slug: string; ticketId: stri
   };
   const end = a.endedAt ? new Date(a.endedAt).getTime() : running ? now : a.updatedAt ? new Date(a.updatedAt).getTime() : null;
   const time = a.startedAt && end ? duration(a.startedAt, end) : null;
-  const right = [time, a.costUsd > 0 || a.status === "done" ? costText(a.costUsd) : null].filter(Boolean).join(" · ");
+  const asPlan = useUsdAsPlan();
+  const right = [time, a.costUsd > 0 || a.status === "done" ? asPlan(a.costUsd) : null].filter(Boolean).join(" · ");
   return (
     <>
       <div className={`wf-ag${a.agentId ? " openable" : ""}${open ? " open" : ""}`} onClick={toggle} role={a.agentId ? "button" : undefined}

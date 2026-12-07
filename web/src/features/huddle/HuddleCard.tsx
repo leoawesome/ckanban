@@ -3,7 +3,7 @@ import { api, type Huddle, type RosterEntry, type Ticket } from "../../lib/api";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { formKey } from "../../lib/drafts";
 import { budgetText, rosterNames } from "./huddleText";
-import { usePlanRate } from "../../hooks/usePlanRate";
+import { usePlanRate } from "../../hooks/usePlanTotals";
 import { applyProposedTemplate, draftError, RosterEditor, rosterDraft, SquadPicker, startFromDraft, TopicBox, usePresets, useTemplates, type RosterDraft } from "./HuddleRoster";
 import { ticketTopicText } from "../team/squadText";
 import { usePersistentState } from "../../hooks/usePersistentState";

@@ -19,7 +19,7 @@ import { toast } from "../../components/toast";
 import { Markdown } from "../chat/Transcript";
 import { MenuSheet } from "../../components/MenuSheet";
 import { usePhone } from "../../hooks/usePhone";
-import { usePlanRate } from "../../hooks/usePlanRate";
+import { usePlanRate } from "../../hooks/usePlanTotals";
 import { planOf, planPct, usdToPlanPct } from "../../lib/plan";
 
 const columnLabel = (status: string) => COLUMNS.find((c) => c.id === status)?.label ?? status;

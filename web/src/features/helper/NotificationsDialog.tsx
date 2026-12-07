@@ -13,7 +13,7 @@ import { timeAgo } from "../../lib/time";
 import { toast } from "../../components/toast";
 import { usePhone } from "../../hooks/usePhone";
 import { aboutPct, pctAndDollars } from "../../lib/plan";
-import { usePlanRate } from "../../hooks/usePlanRate";
+import { usePlanRate } from "../../hooks/usePlanTotals";
 
 const KINDS: { kind: NotifyKind; label: string }[] = [
   { kind: "questions", label: "Questions for you" },

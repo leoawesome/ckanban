@@ -3,7 +3,7 @@ import { useEffect, useId, useMemo, useState } from "react";
 import { api, type ClaudeProject, type Profile, type RepoKind, type SetupDetection, type Workspace } from "../../lib/api";
 import { capInputText, parseCap } from "../usage/capText";
 import { aboutPct, limitDollars } from "../../lib/plan";
-import { usePlanRate } from "../../hooks/usePlanRate";
+import { usePlanRate } from "../../hooks/usePlanTotals";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Modal, ModalCancel } from "../../components/Modal";
 import { FormError } from "../../components/formParts";
