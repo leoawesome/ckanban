@@ -168,3 +168,24 @@ test("ask_keys works in a quick chat and is refused for the Telegram front desk"
     await desk.close();
   }
 });
+
+test("Make ticket carries the chat's answered boxes: the ticket's chat shows them answered and takes no second answer", async () => {
+  const id = await askedChat("upload maps, then make a ticket");
+  expect((await phone(d, "POST", `${base}/${id}/key-cards/tu_keys`, { self: true })).status).toBe(202);
+  await idle(id);
+  expect((await phone(d, "POST", `${base}/${id}/connect-cards/tu_connect`, { state: "skipped" })).status).toBe(202);
+  await idle(id);
+
+  const made = await phone(d, "POST", `${base}/${id}/ticket`, {});
+  expect(made.status).toBe(201);
+  const tid = made.data.ticket.id as string;
+  // The same shape the ticket's own box routes write.
+  const t = (await d.api("GET", `/api/profiles/${SLUG}/tickets/${tid}`)).data;
+  expect(t.keyCards.tu_keys).toMatchObject({ saved: [], self: true });
+  expect(t.connectCards.tu_connect).toMatchObject({ state: "skipped", service: "claude.ai Gmail" });
+  // A second answer in the ticket's chat is refused, and the quick chat takes none either.
+  const again = await phone(d, "POST", `/api/profiles/${SLUG}/tickets/${tid}/key-cards/tu_keys`, { keys: { SENTRY_AUTH_TOKEN: KEY } });
+  expect(again.status).toBe(409);
+  expect((await phone(d, "POST", `/api/profiles/${SLUG}/tickets/${tid}/connect-cards/tu_connect`, { state: "connected" })).status).toBe(409);
+  expect((await phone(d, "POST", `${base}/${id}/key-cards/tu_keys`, { self: true })).status).toBe(409);
+});

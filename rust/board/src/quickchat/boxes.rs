@@ -42,7 +42,7 @@ impl QuickChats {
         if js::truthy(c.get("frontDesk")) {
             return fail(403, format!("The Telegram front desk can't show a {what}."));
         }
-        if js::truthy(c.get("ticketId")) {
+        if js::truthy(c.get("ticketId")) || self.making.lock().contains(&format!("{slug}/{id}")) {
             return fail(409, "This chat became a ticket. Continue it in the ticket's chat.");
         }
         if c.get(field).and_then(|m| m.get(uuid)).is_some_and(|v| js::truthy(Some(v))) {

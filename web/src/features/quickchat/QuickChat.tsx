@@ -436,15 +436,15 @@ function RenameDialog({ chat, onSave, onClose }: { chat: QuickChat; onSave: (tit
 /** A run of tool calls folded into one line, or one message. */
 type Block = { kind: "entry"; e: SessionEntry; index: number } | { kind: "tools"; items: SessionEntry[] };
 
-/** boxes: the chat can show key and Connect boxes (not the front desk); their entries have no text. */
-function group(entries: SessionEntry[], boxes: boolean): Block[] {
+/** showBox: this entry's key or Connect box is shown (see `showBox` in the view); box entries have no text. */
+function group(entries: SessionEntry[], showBox: (e: SessionEntry) => boolean): Block[] {
   const out: Block[] = [];
   entries.forEach((e, index) => {
     if (e.kind === "tool" || e.kind === "agent" || e.kind === "workflow") {
       const prev = out.at(-1);
       if (prev?.kind === "tools") prev.items.push(e);
       else out.push({ kind: "tools", items: [e] });
-    } else if (e.text || e.kind === "board" || (boxes && (e.keys || e.connect))) out.push({ kind: "entry", e, index });
+    } else if (e.text || e.kind === "board" || showBox(e)) out.push({ kind: "entry", e, index });
   });
   return out;
 }
@@ -702,7 +702,10 @@ function ChatThread({ slug, chat, phone, onCreated, onForked, onOpenTicket, onNe
   useWorkingRing(scroller, running || !!live);
   const closed = !!chat?.ticketId;
   // Key and Connect boxes (ask_keys, ask_connection) as in a ticket's chat; the Telegram front desk never shows one.
-  const boxes = !!id && !chat?.frontDesk;
+  // Once the chat became a ticket only answered boxes stay (as their answered line): an open one is answered in the
+  // ticket's chat, and this chat would refuse it.
+  const showBox = (e: SessionEntry) => !!id && !chat?.frontDesk && !!(e.keys || e.connect)
+    && (!closed || !!(e.keys && chat?.keyCards?.[e.uuid]) || !!(e.connect && chat?.connectCards?.[e.uuid]));
 
   return (
     <div className="chat qc-thread">
@@ -725,7 +728,7 @@ function ChatThread({ slug, chat, phone, onCreated, onForked, onOpenTicket, onNe
           </div>
         )}
         {(() => {
-          const grouped = group(entries, boxes);
+          const grouped = group(entries, showBox);
           const isReply = (b: Block) => b.kind === "entry" && b.e.role === "assistant" && !b.e.commandOutput && !!replyText(b.e.text);
           const who = (b: Block) => b.kind !== "entry" ? "claude" : b.e.kind === "board" ? "board" : b.e.role === "user" ? "user" : b.e.commandOutput ? "command" : "claude";
           // A group of steps counts from its last step: a turn's steps merge into one line after its replies.
@@ -801,7 +804,7 @@ function ChatThread({ slug, chat, phone, onCreated, onForked, onOpenTicket, onNe
               );
             }
             const shown = () => simpler.textFor(e.uuid) ?? replyText(e.text);
-            const box = boxes && (e.keys || e.connect) ? (
+            const box = showBox(e) ? (
               <>
                 {e.keys && (
                   <KeysBox slug={slug} chatId={id!} uuid={e.uuid} ask={e.keys} answered={chat?.keyCards?.[e.uuid]}
@@ -839,7 +842,7 @@ function ChatThread({ slug, chat, phone, onCreated, onForked, onOpenTicket, onNe
                 // What the block shows that can change besides its entries: it is drawn again only then.
                 const deps = b.kind === "tools" ? [...base, running, lastTools, lastTools ? liveActivity : null, ...b.items]
                   : b.e.role === "user" ? [...base, b.e, actionsOff, chat?.title, closed, counts.textAfter[b.index], i === seenAt, claude]
-                  : [...base, b.e, simpler.sig(b.e.uuid), ...(b.e.keys || b.e.connect ? [boxes, chat?.keyCards?.[b.e.uuid], chat?.connectCards?.[b.e.uuid], counts.lastKeys > b.index, counts.lastConnect > b.index] : [])];
+                  : [...base, b.e, simpler.sig(b.e.uuid), ...(b.e.keys || b.e.connect ? [showBox(b.e), chat?.keyCards?.[b.e.uuid], chat?.connectCards?.[b.e.uuid], counts.lastKeys > b.index, counts.lastConnect > b.index] : [])];
                 return <MemoBlock key={b.kind === "tools" ? b.items[0].uuid : b.e.uuid} deps={deps} render={() => drawBlock(b, i, l)} />;
               })}
               {pending.filter((p) => !p.steer).map((p, i) => (
