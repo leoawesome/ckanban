@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type HelpCard, type HelpKind, type Ticket } from "../lib/api";
 import { useLayer } from "../lib/layers";
 import { Markdown } from "../features/chat/Transcript";
-import { costText } from "../features/usage/usage";
+import { aboutPct } from "../lib/plan";
+import { usePlanRate } from "../hooks/usePlanTotals";
 import { fullTime, timeAgo } from "../lib/time";
 import { BulbIcon } from "../components/icons";
 
@@ -134,13 +135,17 @@ export function HelpMenu({ help, phone, onAsk }: { help: HelpState; phone: boole
   );
 }
 
-const cardMeta = (card: HelpCard) => (
-  <div className="help-meta muted small">
-    <time dateTime={card.at} title={fullTime(card.at)}>{timeAgo(card.at)}</time> · {costText(card.costUsd)} · not part of Claude's conversation
-  </div>
-);
+/** When it was asked, its share of the 5-hour window (when the board knows the rate), and that Claude didn't see it. */
+function CardMeta({ card }: { card: HelpCard }) {
+  const about = aboutPct(card.costUsd, usePlanRate());
+  return (
+    <div className="help-meta muted small">
+      <time dateTime={card.at} title={fullTime(card.at)}>{timeAgo(card.at)}</time>{about ? ` · ${about}` : ""} · not part of Claude's conversation
+    </div>
+  );
+}
 
-/** One answer in the chat: blue left border, heading, the answer, and its cost in small grey text. */
+/** One answer in the chat: blue left border, heading, the answer, and its plan share in small grey text. */
 export function HelpCardView({ card }: { card: HelpCard }) {
   // Old "Learn from this ticket" cards: the board learns on its own now (Team, Learned).
   if (card.kind === "lessons") return null;
@@ -148,7 +153,7 @@ export function HelpCardView({ card }: { card: HelpCard }) {
     <div className="help-card">
       <h5>{heading(card.kind)}</h5>
       <Markdown text={card.text} />
-      {cardMeta(card)}
+      <CardMeta card={card} />
     </div>
   );
 }

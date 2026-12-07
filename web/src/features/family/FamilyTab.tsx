@@ -19,13 +19,14 @@ import { toast } from "../../components/toast";
 import { Markdown } from "../chat/Transcript";
 import { MenuSheet } from "../../components/MenuSheet";
 import { usePhone } from "../../hooks/usePhone";
+import { usePlanRate } from "../../hooks/usePlanTotals";
+import { planOf, planPct, usdToPlanPct } from "../../lib/plan";
 
 const columnLabel = (status: string) => COLUMNS.find((c) => c.id === status)?.label ?? status;
 
 /** A step's kind as a word on its detail line. */
 const KIND_WORDS: Record<string, string> = { explore: "Explore", build: "Build", test: "Test", review: "Review", fix: "Fix", with_you: "With you" };
 
-const money = (n: number) => `$${n < 10 ? n.toFixed(2) : n.toFixed(1)}`;
 
 /** The pill class for a status word. */
 export const STATE_CLASS: Record<FamilyState, string> = {
@@ -61,6 +62,7 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
   const rows = useMemo(() => newestFirst(featureRows(tickets, ticket.id)), [tickets, ticket.id]);
   const kids = useMemo(() => childrenByParent(tickets), [tickets]);
   const top = rows[0]?.ticket;
+  const rate = usePlanRate();
   const feature = useFeatureStatus(slug, ticket, tickets);
   // Reload the server's view (costs, summaries) when any ticket of the family changes.
   const key = rows.map((r) => `${r.ticket.id}:${r.ticket.updatedAt}`).join("|");
@@ -151,11 +153,15 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
   };
   const shown = unfolded([rows[0], ...openUnits.flat()]);
   const shownDone = doneIsOpen ? unfolded(doneUnits.slice(0, doneShown).flat()) : [];
-  const total = rows.reduce((n, r) => n + (view.get(r.ticket.id)?.costUsd ?? 0), 0);
+  // Plan % of the 5-hour window: a ticket's own number where the board has it, else its cost at the recent rate (the
+  // family view rows carry dollars only); 0 while neither is known.
+  const used = (t: Ticket) => planOf(t.planUsed, "fiveHour") ?? usdToPlanPct(view.get(t.id)?.costUsd ?? 0, rate) ?? 0;
+  const known = rate !== null || rows.some((r) => planOf(r.ticket.planUsed, "fiveHour") !== null);
+  const total = planOf(top?.familyCard?.plan, "fiveHour") ?? (known ? rows.reduce((n, r) => n + used(r.ticket), 0) : null);
   const cost = (r: FamilyRow<Ticket>) => {
-    const own = view.get(r.ticket.id)?.costUsd ?? 0;
+    const own = used(r.ticket);
     if (r.depth === 0 || !holds(r, kids) || isOpen(r)) return own;
-    return below(r.ticket.id).reduce((n, k) => n + (view.get(k.id)?.costUsd ?? 0), own);
+    return below(r.ticket.id).reduce((n, k) => n + used(k), own);
   };
   const peeked = peek ? rows.find((r) => r.ticket.id === peek) : undefined;
   const pv = peeked && view.get(peeked.ticket.id);
@@ -202,7 +208,7 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
               ? <span className="ft-sum">{groupSummary(inside.filter((k) => taskIds.has(k.id)).map((k) => ({ kind: k.kind, state: stateOf(k) })))}</span>
               : <span className="ft-model">{[t.kind ? KIND_WORDS[t.kind] : null, runText(resolveRun(t, profile, claude))].filter(Boolean).join(" · ")}</span>}
             <span className={`ft-st ${STATE_CLASS[groupState]}`}>{shownState(groupState)}</span>
-            {v && cost(r) > 0 && <span className="ft-cost">{money(cost(r))}</span>}
+            {v && cost(r) > 0 && <span className="ft-cost" title="Share of your 5-hour window">{planPct(cost(r))}</span>}
           </span>
         </button>
         {(subRow(r) || (t.tool && r.depth > 0) || (hideableCard(t) && r.depth > 0)) && (
@@ -240,7 +246,7 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
       <div className="family-tab-head">
         <b>Tasks</b>
         {/* Counts the tasks like the status's "N of M done" and the tab badge (featureTasks). */}
-        <span className="muted small">{plural(taskIds.size, "task")} · {money(total)}</span>
+        <span className="muted small" title="How much of your 5-hour window the feature used, every window added up">{plural(taskIds.size, "task")}{total !== null ? ` · ${planPct(total)} of 5-hour window` : ""}</span>
         <button className="mini-link" onClick={() => copyText(familyText(rows), "Task list copied")}
           title="Copy the tasks as a list, for example to ask Claude to summarise this piece of work">Copy list</button>
         <button className="mini-link" onClick={() => setGathering(true)} title={`Bring tickets you already made into "${top.title}"`}>Add tickets…</button>

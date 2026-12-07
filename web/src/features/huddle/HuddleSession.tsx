@@ -10,6 +10,9 @@ import { mergeSteps, sessionMeta, sessionState, toolIcon } from "../chat/session
 import { fullTime } from "../../lib/time";
 import { ToolRow, type ToolItem } from "../chat/ToolRows";
 import { usePhone } from "../../hooks/usePhone";
+import { planPct } from "../../lib/plan";
+import { usePlanRate } from "../../hooks/usePlanTotals";
+import { DEFAULT_BUDGET, huddlePlan, memberPlan } from "./huddleText";
 
 /**
  * A huddle participant's own Claude session, read-only, beside the feed: its reasoning, tool calls (expand for the
@@ -139,6 +142,8 @@ export function SessionPanel({ slug, huddle: h, participant: p, onClose, onStep,
     live: false, status: p.status, current: null, file: null, ticketId: p.ticketId ?? null,
   };
   const live = !!s?.live;
+  // The meta line shows @handle's share of the 5-hour window (measured, else its dollars at the rate).
+  const rate = huddlePlan(h, 0, h.maxCostUsd ?? DEFAULT_BUDGET, usePlanRate()).rate;
   const loadTool = (id: string) => api.huddleSessionTool(slug, h.id, handle, id);
   const toolKey = `huddle:${h.id}:${handle}`;
   const reveal = () => api.revealHuddleSession(slug, h.id, handle).catch((e) => setError((e as Error).message));
@@ -154,7 +159,7 @@ export function SessionPanel({ slug, huddle: h, participant: p, onClose, onStep,
         <HelperFace p={p} size={30} mood={live ? (view.current === null ? "thinking" : "working") : participantMood(p, closed)} />
         <div className="hd-session-title">
           <div><b>@{handle}</b> <span className="hd-ro">read-only</span></div>
-          <div className="hd-session-meta" title={view.sessionId ? `Claude Code chat ID ${view.sessionId}` : undefined}>{sessionMeta(view)}</div>
+          <div className="hd-session-meta" title={view.sessionId ? `Claude Code chat ID ${view.sessionId}` : undefined}>{sessionMeta(view, memberPlan(p, rate) === null ? null : `${planPct(memberPlan(p, rate))} of 5-hour window`)}</div>
         </div>
         <span className="spacer" />
         {!closed && (

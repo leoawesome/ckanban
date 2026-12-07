@@ -168,7 +168,7 @@ export function App() {
   const [commandBar, setCommandBar] = useState(false);
   const [inboxRequest, setInboxRequest] = useState(0);
   const [usageRequest, setUsageRequest] = useState(0);
-  // Plan usage and today's spend: the header pill on computers, the More sheet on phones.
+  // Plan usage and the plan's totals: the header pill, and the More sheet on phones.
   const usage = useUsage();
   const [boardSwitcher, setBoardSwitcher] = useState(false);
   // Command to type into the Terminal panel (e.g. "claude mcp login x"); n makes repeats count.

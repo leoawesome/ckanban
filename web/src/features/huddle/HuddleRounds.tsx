@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { Huddle } from "../../lib/api";
-import { huddleCost, huddleRound, huddleTitle, members } from "./huddle";
+import { huddleRound, huddleTitle, huddleUsed, members } from "./huddle";
+import { planPct } from "../../lib/plan";
+import { usePlanRate } from "../../hooks/usePlanTotals";
 import { useLayer } from "../../lib/layers";
 import { MenuSheet } from "../../components/MenuSheet";
 import { fullTime } from "../../lib/time";
 
-const money = (n: number) => `$${n.toFixed(2)}`;
 const PILL = { live: "● Live", stopped: "■ Stopped", closed: "Closed" } as const;
 const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
 const hm = (d: Date) => d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
@@ -36,6 +37,7 @@ export function HuddleRounds({ list, shown, onPick, onNew, onSummary }: {
   onSummary: (h: Huddle) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const rate = usePlanRate();
   const root = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -84,7 +86,7 @@ export function HuddleRounds({ list, shown, onPick, onNew, onSummary }: {
                     onClick={pick(() => onPick(h.id === current?.id ? null : h.id))}>
                     <span className="hd-round-title">{roundLabel(list, h)}</span>
                     <span className="hd-round-meta">
-                      {[handles.join(", ") || "no agents", span(h), money(huddleCost(h)), `${n} finding${n === 1 ? "" : "s"}`].join(" · ")}
+                      {[handles.join(", ") || "no agents", span(h), `${planPct(huddleUsed(h, rate))} of your 5-hour window`, `${n} finding${n === 1 ? "" : "s"}`].join(" · ")}
                     </span>
                   </button>
                   <span className={`hd-round-pill ${h.status}`}>{PILL[h.status]}</span>

@@ -8,6 +8,7 @@ import {
 } from "../../components/icons";
 import { Turn } from "../chat/ConvTurn";
 import { mateOf, resultBadge, resultMeta, splitResults } from "./taskResults";
+import { usePlanRate } from "../../hooks/usePlanTotals";
 
 /** Each teammate's face icon (taskResults.ts mateOf names the key). */
 const MATE_ICON: Record<string, ComponentType<{ size?: number }>> = {
@@ -29,7 +30,7 @@ function MateFace({ kind, badge, className = "" }: { kind?: string | null; badge
 /** What an opened result shows under its title: the summary, the meta line and Report · Open task. */
 function ResultBody({ r, who, id, onOpenTicket }: { r: ResultCard; who?: string; id: string; onOpenTicket: (id: string) => void }) {
   const files = useContext(FileLinkContext);
-  const meta = resultMeta(r, who);
+  const meta = resultMeta(r, who, usePlanRate());
   return (
     <div className="result-body" id={id}>
       {r.summary && <QuestionText className="result-summary" text={r.summary} />}

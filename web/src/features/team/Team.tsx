@@ -10,7 +10,8 @@ import { HuddleList } from "../huddle/HuddleList";
 import { fullTime, timeAgo } from "../../lib/time";
 import { plural, resetTitle, scopeChip, usageText } from "./teamText";
 import type { TeammateEditRequest } from "./teammateText";
-import { costText } from "../usage/usage";
+import { aboutPct } from "../../lib/plan";
+import { usePlanRate } from "../../hooks/usePlanTotals";
 import { liveHuddleCount, useAllHuddles } from "../huddle/huddle";
 import { modelOptions } from "../../lib/models";
 import { useEdgeFade } from "../../hooks/useEdgeFade";
@@ -456,6 +457,7 @@ function TeammateDetail({ slug, p, usage, notes, startHint, onEdit, onDelete, on
   onOpenHuddle?: (ticketId: string, huddleId?: string) => void;
 }) {
   const main = p.name === MAIN;
+  const rate = usePlanRate();
   const own = notes?.notes[p.name] ?? { general: [], repo: [] };
   const changed = p.source !== "builtin" || !!p.base;
   return (
@@ -493,7 +495,7 @@ function TeammateDetail({ slug, p, usage, notes, startHint, onEdit, onDelete, on
         </div>
       )}
       <div>
-        <div className="tm-fld">Recent huddles {usage?.huddles ? <span className="tm-hint">({plural(usage.huddles, "huddle")}, {costText(usage.costUsd)} in all)</span> : null}</div>
+        <div className="tm-fld">Recent huddles {usage?.huddles ? <span className="tm-hint">({plural(usage.huddles, "huddle")}{aboutPct(usage.costUsd, rate) ? `, ${aboutPct(usage.costUsd, rate)} of a 5-hour window in all` : ""})</span> : null}</div>
         {!usage?.recent.length ? <span className="muted small">Not in a huddle yet.</span> : (
           <ul className="tm-recent">
             {usage.recent.map((r) => {
@@ -503,7 +505,7 @@ function TeammateDetail({ slug, p, usage, notes, startHint, onEdit, onDelete, on
                 <li key={`${r.board}/${r.huddle}`}>
                   {here && onOpenHuddle ? <button className="link-btn" onClick={() => onOpenHuddle(r.ticket, r.huddle)} title="Open this huddle">{label}</button> : <span>{label}</span>}
                   {!here && <span className="tm-hint"> · {r.board}</span>}
-                  <span className="tm-hint"> · <time dateTime={r.at} title={fullTime(r.at)}>{timeAgo(r.at)}</time> · {costText(r.costUsd)}</span>
+                  <span className="tm-hint"> · <time dateTime={r.at} title={fullTime(r.at)}>{timeAgo(r.at)}</time>{aboutPct(r.costUsd, rate) ? ` · ${aboutPct(r.costUsd, rate)}` : ""}</span>
                 </li>
               );
             })}

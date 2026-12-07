@@ -39,6 +39,7 @@ test("every person's chip names its mode", () => {
 
 test("card lines", () => {
   expect(squadSummary({ description: "Voices debate a plan", maxCostUsd: 60, rounds: null })).toBe("Voices debate a plan. Budget $60.");
+  expect(squadSummary({ description: "", maxCostUsd: 60, rounds: 2 }, 0.45)).toBe("Budget about 27% ($60) · 2 rounds.");
   expect(squadSummary({ description: "", maxCostUsd: null, rounds: 2 })).toBe("2 rounds.");
   expect(squadSavedText("Product debate", "board", { created: ["visionary"], reused: [] })).toBe("Product debate · this board · new teammate @visionary");
   expect(squadSavedText("Product debate", "global")).toBe("Product debate · all boards");

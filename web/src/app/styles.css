@@ -589,7 +589,8 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums;
 }
 .card-facts-sep { white-space: pre; }
-.card-cost.over { color: var(--err); font-weight: 600; }
+.card-plan.hi { color: var(--warn); font-weight: 600; }
+.card-plan.over { color: var(--err); font-weight: 600; }
 .card-run-time { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--st-running); }
 .card-run-time .av { flex: none; }
 .card-run-word { white-space: nowrap; }
@@ -1542,6 +1543,9 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .head-status .your-turn.inline.att-review { background: var(--ok-soft); }
 .head-cost { border: 0; background: none; padding: var(--sp-1) var(--sp-2); color: var(--muted); font-size: var(--fs-xs); cursor: pointer; border-radius: var(--r-sm); font-variant-numeric: tabular-nums; }
 .head-cost:hover, .head-cost:focus-visible { color: var(--text); background: var(--surface-2); }
+/* The plan used, "6% of 5-hour · 1.2% of week": a soft blue chip, as on the board's info chips. */
+.head-cost.head-plan { background: var(--info-soft); color: var(--text); border-radius: var(--r-pill); padding: var(--sp-1) var(--sp-3); }
+.head-cost.head-plan:hover, .head-cost.head-plan:focus-visible { background: var(--surface-2); }
 /* The sidebar's main-ticket parts: "Where we are" first, the original brief folded, the old-chat note. */
 .where-we-are .section-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--sp-2); }
 .where-we-are h4 { margin: 0; }
@@ -2847,9 +2851,6 @@ button.pill { border: 0; cursor: pointer; font-family: inherit; }
 button.pill:hover { color: var(--text); }
 .pill.err { background: var(--err-soft); color: var(--err); font-weight: 600; white-space: nowrap; }
 .usage-pill { white-space: nowrap; }
-.usage-today { font-variant-numeric: tabular-nums; }
-.usage-spend { margin: 0 0 var(--sp-4); padding-top: var(--sp-3h); border-top: 1px solid var(--border); }
-.usage-sub.spend-row { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
 .usage-pop {
   position: absolute; left: 0; top: calc(100% + 6px); z-index: var(--z-menu); width: 300px; padding: var(--sp-5);
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); box-shadow: var(--shadow-pop);
@@ -2866,6 +2867,7 @@ button.pill:hover { color: var(--text); }
 .usage-bar i { display: block; height: 100%; border-radius: var(--r-pill); background: var(--ok); }
 .usage-bar i.warn { background: var(--warn); }
 .usage-bar i.err { background: var(--err); }
+.usage-bar i.info { background: var(--info); }
 .usage-sub { font-size: var(--fs-xs); color: var(--muted); }
 .usage-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); font-size: var(--fs-xs); color: var(--muted); border-top: 1px solid var(--border); padding-top: var(--sp-3h); }
 
@@ -2896,6 +2898,16 @@ button.pill:hover { color: var(--text); }
 .usage-mini { display: inline-block; width: 60px; height: 5px; background: var(--surface-2); border-radius: var(--r-pill); vertical-align: middle; margin-left: var(--sp-2h); overflow: hidden; }
 .usage-mini i { display: block; height: 100%; background: var(--accent); }
 .usage-note { margin: 0; font-size: var(--fs-xs); color: var(--muted); }
+.usage-plan > span { display: block; }
+.usage-plan .usage-bar { margin-top: var(--sp-3); }
+.usage-plan .usage-plan-now { margin-top: var(--sp-1); }
+.usage-fold { font-size: var(--fs-sm); color: var(--muted); }
+.usage-fold > summary { cursor: pointer; min-height: var(--tap); display: flex; align-items: center; width: fit-content; }
+.usage-fold > summary::before { content: "▸"; width: 1em; }
+.usage-fold[open] > summary::before { content: "▾"; }
+.usage-fold > summary::-webkit-details-marker { display: none; }
+.usage-fold > summary { list-style: none; }
+.usage-fold > .usage-note { margin-bottom: var(--sp-3); }
 .result-chip.usage-chip { color: var(--muted); }
 
 /* Exclusive resources (Ticket.needs): chips on cards and plan children, the drawer's Needs field */
@@ -3866,15 +3878,11 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .usage-box-head .btn { min-height: var(--tap); }
   .usage-box .usage-error, .usage-box > p { margin: 0 0 var(--sp-2); }
   .usage-box > .usage-stale { margin: var(--sp-2h) 0 0; }
-  .usage-box-body { display: flex; flex-direction: column; gap: var(--sp-1); width: 100%; border: 0; background: none; padding: var(--sp-2h) 0 0; text-align: left; color: inherit; cursor: pointer; font-size: var(--fs-sm); }
   .usage-box-row { display: grid; grid-template-columns: minmax(42px, auto) 1fr 40px; align-items: center; column-gap: var(--sp-3); row-gap: var(--sp-1); min-height: 22px; margin-top: var(--sp-2h); font-size: var(--fs-sm); }
   .usage-box-reset { grid-column: 2 / 4; font-size: var(--fs-xs); color: var(--muted); }
   .usage-box-label { color: var(--muted); }
   .usage-box-row .usage-bar { margin: 0; }
   .usage-box-row b { text-align: right; font-variant-numeric: tabular-nums; }
-  .usage-box-more { display: flex; flex-direction: column; gap: var(--sp-1); margin-top: var(--sp-2h); }
-  .usage-box-spend { margin-top: var(--sp-2h); padding-top: var(--sp-2h); border-top: 1px solid var(--border); }
-  .usage-box-hint { color: var(--accent-text); font-weight: 600; font-size: var(--fs-sm); min-height: 32px; display: flex; align-items: center; margin-top: 0; }
 
   /* More sheet: a title row with Close, one icon column, rarely used items folded under "More tools". */
   .sheet-grip { width: 40px; height: 5px; background: color-mix(in srgb, var(--muted) 45%, transparent); }
@@ -4210,11 +4218,8 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
 .notify-kinds { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3) var(--sp-4); }
 .notify-kinds label.board-switch { font-weight: 500; }
 @media (max-width: 640px) { .notify-kinds { grid-template-columns: 1fr; } }
-/* Ticket Usage tab: what its huddles' teammates spent (counted in the total). */
+/* Ticket Usage tab: what its huddles' helpers spent, inside the pay-as-you-go fold. */
 .usage-teammates { margin: var(--sp-3h) 0; padding: var(--sp-3) var(--sp-3h); border: 1px solid var(--border); border-radius: var(--r-sm); font-size: var(--fs-sm); }
-.usage-teammates-head { cursor: pointer; }
-.usage-teammates[open] > .usage-teammates-head { margin-bottom: var(--sp-2h); }
-.usage-teammates-head .muted { margin-left: var(--sp-3); }
 .usage-table-wrap { overflow-x: auto; }
 /* Phone: one card per line (number then its words), so there's no half-empty row; rows of the run table stay readable. */
 @media (max-width: 720px) {
@@ -4223,11 +4228,10 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .usage-stat { display: flex; align-items: baseline; gap: var(--sp-4); padding: var(--sp-3h) var(--sp-4); }
   .usage-stat b { flex: none; min-width: 4.2em; font-size: var(--fs-lg); }
   .usage-stat span { font-size: var(--fs-sm); }
-  .usage-teammates-head { min-height: var(--tap); display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--sp-2); list-style: none; }
-  .usage-teammates-head::-webkit-details-marker { display: none; }
-  .usage-teammates-head::before { content: "▸"; color: var(--muted); width: 1em; }
-  .usage-teammates[open] > .usage-teammates-head::before { content: "▾"; }
   .usage-table th, .usage-table td { padding: var(--sp-3) var(--sp-2h); }
+  .usage-stats.usage-plans { grid-template-columns: 1fr 1fr; }
+  .usage-stat.usage-plan { display: block; }
+  .usage-plan b { font-size: var(--fs-xl); }
   .usage-mini { display: none; }
 }
 .usage-teammates-huddle + .usage-teammates-huddle { margin-top: var(--sp-2h); }
@@ -5870,8 +5874,6 @@ button.composer-old:hover { color: var(--text); }
   .board-bar .chip, .chip { min-height: var(--tap); }
   .col-filter-bar .link-btn { min-height: var(--tap); }
   .theme-opt, .sheet .theme-opt { min-height: var(--tap); }
-  .usage-box-body { min-height: var(--tap); }
-  .usage-box-hint { min-height: var(--tap); }
   .card.pin-phone > .card-pin { width: var(--tap); height: var(--tap); }
   /* A27: no key letters in menus on a phone (no keyboard). */
   .menu-key { display: none; }

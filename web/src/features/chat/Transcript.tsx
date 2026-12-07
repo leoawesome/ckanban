@@ -8,6 +8,7 @@ import { draftText } from "./draftText";
 import { codePath, textPaths } from "./filePaths";
 import { opensNewTab } from "../../lib/links";
 import { ClaudeFace } from "./ConvTurn";
+import { useUsdAsPlan } from "../../hooks/usePlanTotals";
 import { sourceLabel, splitCommandMentions, type SlashCommand } from "./slashText";
 
 function textOf(content: unknown): string {
@@ -438,18 +439,23 @@ function Event({ ev }: { ev: any }) {
     );
   }
   if (ev.type === "result") {
-    const cost = typeof ev.total_cost_usd === "number" ? `$${ev.total_cost_usd.toFixed(3)}` : null;
     const secs = typeof ev.duration_ms === "number" ? `${Math.round(ev.duration_ms / 1000)}s` : null;
     return (
       <div className={`ev ev-footer ${ev.is_error ? "is-error" : ""}`}>
         {ev.is_error ? "Run ended with error" : "Run finished"}
         {secs && ` · ${secs}`}
-        {cost && ` · ${cost}`}
+        {typeof ev.total_cost_usd === "number" && <RunPlan usd={ev.total_cost_usd} />}
         {typeof ev.num_turns === "number" && ` · ${ev.num_turns} turns`}
       </div>
     );
   }
   return null;
+}
+
+/** " · ≈ 0.8% of 5-hour window": the run's share of the 5-hour plan window, at the recent rate; nothing before there is one. */
+function RunPlan({ usd }: { usd: number }) {
+  const text = useUsdAsPlan()(usd);
+  return text ? <span title="About this much of your 5-hour plan window, estimated from what the run reported"> · {text}</span> : null;
 }
 
 export function Transcript({ entries, live }: { entries: ActivityEntry[]; live: boolean }) {

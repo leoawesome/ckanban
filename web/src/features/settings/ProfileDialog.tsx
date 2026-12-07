@@ -2,6 +2,9 @@ import { EFFORTS, KIND_DEFAULTS, MODELS, modelOptions, setLearnedVersions, taskM
 import { useEffect, useId, useMemo, useState } from "react";
 import { api, type ClaudeProject, type Profile, type RepoKind, type SetupDetection, type Workspace } from "../../lib/api";
 import { capInputText, parseCap } from "../usage/capText";
+import { aboutPct, limitDollars, pctAndDollars } from "../../lib/plan";
+import { DEFAULT_BUDGET } from "../huddle/huddleText";
+import { usePlanRate } from "../../hooks/usePlanTotals";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Modal, ModalCancel } from "../../components/Modal";
 import { FormError } from "../../components/formParts";
@@ -53,6 +56,7 @@ export function ProfileDialog({ profile, onClose, onSaved, onDeleted, onOpenTeam
   const [folderTurns, setFolderTurns] = useState(!!profile?.folderTurns);
   const [capText, setCapText] = useState(capInputText(profile?.runCapUsd));
   const cap = parseCap(capText);
+  const planRate = usePlanRate();
   const capError = cap === undefined ? "An amount in $, e.g. 5 (empty: no cap)" : null;
   const [artifacts, setArtifacts] = useState(profile?.artifacts !== false);
   const savedConnectors = profile?.claudeAiConnectors;
@@ -336,7 +340,7 @@ export function ProfileDialog({ profile, onClose, onSaved, onDeleted, onOpenTeam
               <span>
                 Auto huddles
                 <span className="muted small">
-                  While you're away, ⭐ important or risky work gets a review huddle before it lands ($20 cap).
+                  While you're away, ⭐ important or risky work gets a review huddle before it lands (budget {pctAndDollars(DEFAULT_BUDGET, planRate)}).
                 </span>
               </span>
             </label>
@@ -384,10 +388,13 @@ export function ProfileDialog({ profile, onClose, onSaved, onDeleted, onOpenTeam
             </div>
             <label className="cap-field">
               <span id={`${ids}-cap`}>Spending cap per run</span>
-              <span id={`${ids}-cap-help`} className="muted small">A run pauses in the Inbox once it spends this much (API-equivalent $). Empty: no cap.</span>
+              <span id={`${ids}-cap-help`} className="muted small">
+                A run pauses in the Inbox once it uses this much, set in dollars. Empty: no cap.
+              </span>
               <input inputMode="decimal" value={capText} onChange={(e) => setCapText(e.target.value)} placeholder="No cap, e.g. 5"
                 aria-labelledby={`${ids}-cap`} aria-invalid={!!capError} aria-describedby={capError ? "cap-error" : `${ids}-cap-help`} />
-              {capError && <span id="cap-error" className="field-error">{capError}</span>}
+              {capError ? <span id="cap-error" className="field-error">{capError}</span>
+                : cap && aboutPct(cap, planRate) ? <span className="muted small">{limitDollars(cap)} is {aboutPct(cap, planRate)} of your 5-hour window</span> : null}
             </label>
             <label>
               Main ticket model
