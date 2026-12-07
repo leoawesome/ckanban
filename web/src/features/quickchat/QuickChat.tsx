@@ -26,6 +26,8 @@ import { restoredDraft, rewindOff } from "../ticket/rewindText";
 import { fullTime, timeAgo } from "../../lib/time";
 import { toast } from "../../components/toast";
 import { ToolRows } from "../chat/ToolRows";
+import { KeysBox } from "../connections/KeysBox";
+import { ConnectBox } from "../connections/ConnectBox";
 import { useClaudeName } from "../avatar/AvatarFace";
 import { ClaudeFace, ErrorTurn, ReplyActions, ReplyAnnouncer, SendOrStop, StepsLine, TimeDivider, Turn, WorkingRow, useWorkingRing } from "../chat/ConvTurn";
 import { layoutTurns, mergeTurnSteps, type TurnLayout } from "../chat/chatTurns";
@@ -434,14 +436,15 @@ function RenameDialog({ chat, onSave, onClose }: { chat: QuickChat; onSave: (tit
 /** A run of tool calls folded into one line, or one message. */
 type Block = { kind: "entry"; e: SessionEntry; index: number } | { kind: "tools"; items: SessionEntry[] };
 
-function group(entries: SessionEntry[]): Block[] {
+/** boxes: the chat can show key and Connect boxes (not the front desk); their entries have no text. */
+function group(entries: SessionEntry[], boxes: boolean): Block[] {
   const out: Block[] = [];
   entries.forEach((e, index) => {
     if (e.kind === "tool" || e.kind === "agent" || e.kind === "workflow") {
       const prev = out.at(-1);
       if (prev?.kind === "tools") prev.items.push(e);
       else out.push({ kind: "tools", items: [e] });
-    } else if (e.text || e.kind === "board") out.push({ kind: "entry", e, index });
+    } else if (e.text || e.kind === "board" || (boxes && (e.keys || e.connect))) out.push({ kind: "entry", e, index });
   });
   return out;
 }
@@ -698,6 +701,8 @@ function ChatThread({ slug, chat, phone, onCreated, onForked, onOpenTicket, onNe
   // The ring around the avatar of the turn Claude works in.
   useWorkingRing(scroller, running || !!live);
   const closed = !!chat?.ticketId;
+  // Key and Connect boxes (ask_keys, ask_connection) as in a ticket's chat; the Telegram front desk never shows one.
+  const boxes = !!id && !chat?.frontDesk;
 
   return (
     <div className="chat qc-thread">
@@ -720,7 +725,7 @@ function ChatThread({ slug, chat, phone, onCreated, onForked, onOpenTicket, onNe
           </div>
         )}
         {(() => {
-          const grouped = group(entries);
+          const grouped = group(entries, boxes);
           const isReply = (b: Block) => b.kind === "entry" && b.e.role === "assistant" && !b.e.commandOutput && !!replyText(b.e.text);
           const who = (b: Block) => b.kind !== "entry" ? "claude" : b.e.kind === "board" ? "board" : b.e.role === "user" ? "user" : b.e.commandOutput ? "command" : "claude";
           // A group of steps counts from its last step: a turn's steps merge into one line after its replies.
@@ -796,6 +801,19 @@ function ChatThread({ slug, chat, phone, onCreated, onForked, onOpenTicket, onNe
               );
             }
             const shown = () => simpler.textFor(e.uuid) ?? replyText(e.text);
+            const box = boxes && (e.keys || e.connect) ? (
+              <>
+                {e.keys && (
+                  <KeysBox slug={slug} chatId={id!} uuid={e.uuid} ask={e.keys} answered={chat?.keyCards?.[e.uuid]}
+                    old={counts.lastKeys > b.index} onError={toastError} />
+                )}
+                {e.connect && (
+                  <ConnectBox slug={slug} chatId={id!} uuid={e.uuid} ask={e.connect} answered={chat?.connectCards?.[e.uuid]}
+                    old={counts.lastConnect > b.index} onError={toastError} />
+                )}
+              </>
+            ) : null;
+            if (box && !e.text) return <Fragment key={e.uuid}>{divider}<Turn start={l.start} at={e.at}>{box}</Turn></Fragment>;
             return (
               <Fragment key={e.uuid}>
                 {divider}
@@ -805,6 +823,7 @@ function ChatThread({ slug, chat, phone, onCreated, onForked, onOpenTicket, onNe
                     <ReplyActions text={shown} simpler={id && simplifiable(e) ? simpler.link(e.uuid) : undefined}
                       newest={i === newest} lastOfTurn={l.lastReply} active={simpler.active(e.uuid)} />
                   )}
+                  {box}
                 </Turn>
               </Fragment>
             );
@@ -820,7 +839,7 @@ function ChatThread({ slug, chat, phone, onCreated, onForked, onOpenTicket, onNe
                 // What the block shows that can change besides its entries: it is drawn again only then.
                 const deps = b.kind === "tools" ? [...base, running, lastTools, lastTools ? liveActivity : null, ...b.items]
                   : b.e.role === "user" ? [...base, b.e, actionsOff, chat?.title, closed, counts.textAfter[b.index], i === seenAt, claude]
-                  : [...base, b.e, simpler.sig(b.e.uuid)];
+                  : [...base, b.e, simpler.sig(b.e.uuid), ...(b.e.keys || b.e.connect ? [boxes, chat?.keyCards?.[b.e.uuid], chat?.connectCards?.[b.e.uuid], counts.lastKeys > b.index, counts.lastConnect > b.index] : [])];
                 return <MemoBlock key={b.kind === "tools" ? b.items[0].uuid : b.e.uuid} deps={deps} render={() => drawBlock(b, i, l)} />;
               })}
               {pending.filter((p) => !p.steer).map((p, i) => (
