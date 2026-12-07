@@ -3,12 +3,14 @@ import { api } from "../lib/api";
 
 /** Reuse the rate this long: it is a median over past windows and moves slowly. */
 const REUSE_MS = 10 * 60_000;
+/** No rate yet (the server is still reading its history at start, or has none): ask again sooner. */
+const RETRY_MS = 30_000;
 
 let cached: { rate: number | null; at: number } | null = null;
 let inFlight: Promise<number | null> | null = null;
 
 function fetchRate(): Promise<number | null> {
-  if (cached && Date.now() - cached.at < REUSE_MS) return Promise.resolve(cached.rate);
+  if (cached && Date.now() - cached.at < (cached.rate === null ? RETRY_MS : REUSE_MS)) return Promise.resolve(cached.rate);
   inFlight ??= api.planTotals()
     .then((t) => t.plans?.claude?.fiveHour?.pctPerUsd ?? null)
     .catch(() => cached?.rate ?? null)

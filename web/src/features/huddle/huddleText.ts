@@ -240,14 +240,15 @@ interface BoardHuddleLike extends HuddleLike {
 export const dollars = limitDollars;
 
 /**
- * A huddle's plan numbers, in % of the 5-hour window: what its helpers used (measured, else its dollars at the rate)
- * and its budget at the recent rate. `rate`: % per dollar (the huddle's own, else the board's); null without history.
+ * A huddle's plan numbers, in % of the 5-hour window: what it used and its budget, both at the same recent rate so
+ * "3% of about 9%" moves exactly as the dollar budget that stops it does (measured only when there is no rate).
+ * `rate`: % per dollar (the huddle's own, else the board's); null without history.
  */
 export function huddlePlan(h: { planUsed?: PlanUsed; planBudget?: PlanUsed | null }, spent: number, max: number, boardRate: number | null):
   { rate: number | null; used: number | null; budget: number | null } {
   const ownBudget = planOf(h.planBudget, "fiveHour");
   const rate = ownBudget !== null && max > 0 ? ownBudget / max : boardRate;
-  return { rate, used: planOf(h.planUsed, "fiveHour") ?? usdToPlanPct(spent, rate), budget: ownBudget ?? usdToPlanPct(max, rate) };
+  return { rate, used: usdToPlanPct(spent, rate) ?? planOf(h.planUsed, "fiveHour"), budget: ownBudget ?? usdToPlanPct(max, rate) };
 }
 
 /** A budget where it is shown or set: "about 9% ($20)"; "$20" without a rate. */

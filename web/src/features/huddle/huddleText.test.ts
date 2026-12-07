@@ -122,9 +122,10 @@ test("upsertHuddle replaces by id or appends", () => {
 
 test("huddlePlan, budgetShort, budgetSentence, stepLabel: plan % with dollars only beside the budget", () => {
   expect(huddlePlan({ planUsed: { claude: { fiveHour: 3, week: 1 } }, planBudget: { claude: { fiveHour: 9, week: 2 } } }, 5, 20, 1))
-    .toEqual({ rate: 0.45, used: 3, budget: 9 });
+    .toEqual({ rate: 0.45, used: 2.25, budget: 9 });
   expect(huddlePlan({}, 4, 20, 0.5)).toEqual({ rate: 0.5, used: 2, budget: 10 });
   expect(huddlePlan({}, 4, 20, null)).toEqual({ rate: null, used: null, budget: null });
+  expect(huddlePlan({ planUsed: { claude: { fiveHour: 3, week: 1 } } }, 4, 20, null)).toEqual({ rate: null, used: 3, budget: null });
   expect(budgetShort(3, 9, 20)).toBe("3% of about 9%");
   expect(budgetShort(null, null, 20)).toBe("$20 budget");
   expect(budgetSentence(3, 9, 20)).toBe("Used 3% of your 5-hour window so far. It stops at its budget, about 9% (a $20 budget).");
