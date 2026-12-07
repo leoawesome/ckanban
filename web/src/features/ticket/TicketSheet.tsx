@@ -32,7 +32,7 @@ export function TicketSheet({ slug, ticketId, title, details, columns, current, 
   onMove: (column: string) => void;
   /** "Show me where" for a ticket that waits on the user: its button words and action. */
   goal?: { label: string; onGo: () => void } | null;
-  /** "$6.09", or null before the first run. */
+  /** The plan used, "6% of 5-hour · 1.2% of week", or null before the plan numbers are known. */
   cost: string | null;
   onCost: () => void;
   onContext: () => void;
@@ -95,7 +95,7 @@ export function TicketSheet({ slug, ticketId, title, details, columns, current, 
         )}
         {details && <div className="ts-details">{details}</div>}
         <div className="ts-rows">
-          {cost && <Row label="Cost so far" value={cost} onClick={go(onCost)} />}
+          {cost && <Row label="Plan used" value={cost} onClick={go(onCost)} />}
           <Row label="Chat memory used" value={memory ?? "Check"} onClick={go(onContext)} />
           {pin && <Row label="Pin to top" value={pin.on ? "On" : "Off"} pressed={pin.on} onClick={pin.toggle} />}
           <Row label="Star as important" value={star.on ? "On" : "Off"} pressed={star.on} onClick={star.toggle} />
