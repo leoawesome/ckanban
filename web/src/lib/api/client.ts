@@ -449,6 +449,12 @@ export const api = {
   /** A connect box's answer: the service is connected now, or the user skipped it. Either resumes the ticket. */
   answerConnectCard: (slug: string, ticketId: string, uuid: string, state: "connected" | "skipped") =>
     req<Ticket>("POST", `/api/profiles/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(ticketId)}/connect-cards/${encodeURIComponent(uuid)}`, { state }),
+  /** A quick chat's key box: Save ({ keys: { NAME: value } }) or "I'll do it myself" ({ self: true }). The chat carries on by itself. */
+  answerChatKeyCard: (slug: string, chatId: string, uuid: string, answer: { keys: Record<string, string> } | { self: true }) =>
+    req<QuickChat>("POST", `${chatsUrl(slug, chatId)}/key-cards/${encodeURIComponent(uuid)}`, answer),
+  /** A quick chat's Connect box: connected now, or skipped. The chat carries on by itself. */
+  answerChatConnectCard: (slug: string, chatId: string, uuid: string, state: "connected" | "skipped") =>
+    req<QuickChat>("POST", `${chatsUrl(slug, chatId)}/connect-cards/${encodeURIComponent(uuid)}`, { state }),
   answerAutomationCard: (slug: string, ticketId: string, uuid: string, loopId: string) =>
     req<Ticket>("PUT", `/api/profiles/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(ticketId)}/automation-cards/${encodeURIComponent(uuid)}`, { loopId }),
   loops: (slug: string) => req<Loop[]>("GET", lp(slug)),

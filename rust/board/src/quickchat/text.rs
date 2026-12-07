@@ -60,6 +60,18 @@ pub fn quick_chat_note(name: &Value, slug: &str, path: &Value) -> String {
     .join(" ")
 }
 
+/// What a normal quick chat (never the Telegram front desk) adds to `quick_chat_note`: the board's saved key names
+/// (never a value), the key box and Connect box rules and the plain-words line.
+pub fn quick_chat_keys_note(names: &[String]) -> String {
+    let saved = if names.is_empty() {
+        "No keys are saved for this board yet.".to_string()
+    } else {
+        let list = names.iter().map(|n| format!("${n}")).collect::<Vec<_>>().join(", ");
+        format!("Keys saved for this board are in your environment under these names: {list}. Use them through the variables and never print a value.")
+    };
+    format!("{saved} {}", *crate::prompts::rules::QUICK_CHAT_PLAIN_WORDS)
+}
+
 const IMAGE_EXTS: [&str; 4] = ["png", "jpg", "gif", "webp"];
 const FILE_EXTS: [&str; 35] = [
     "pdf", "docx", "xlsx", "pptx", "txt", "md", "csv", "tsv", "json", "js", "jsx", "ts", "tsx", "py", "rb", "go", "java", "c", "h",

@@ -7,12 +7,14 @@ import { api, safeHref, type KeysAsk } from "../../lib/api";
  * variables); Claude gets a message with the names saved, never the values. The typed values live only in this
  * component's state: never in the browser's storage, the chat or a draft.
  */
-export function KeysBox({ slug, ticketId, uuid, ask, answered, old, onError }: {
+export function KeysBox({ slug, ticketId, chatId, uuid, ask, answered, old, onError }: {
   slug: string;
-  ticketId: string;
+  /** Where the box is: a ticket's chat, or (chatId) a quick chat. One of the two. */
+  ticketId?: string;
+  chatId?: string;
   uuid: string;
   ask: KeysAsk;
-  /** The ticket's keyCards entry for this box, once answered. */
+  /** The ticket's (or quick chat's) keyCards entry for this box, once answered. */
   answered?: { saved: string[]; self?: boolean };
   /** An unanswered box a newer key box replaced: shown closed (later chat messages alone keep it open). */
   old?: boolean;
@@ -42,7 +44,8 @@ export function KeysBox({ slug, ticketId, uuid, ask, answered, old, onError }: {
   const send = async (kind: "save" | "self") => {
     setBusy(kind);
     try {
-      await api.answerKeyCard(slug, ticketId, uuid, kind === "self" ? { self: true } : { keys: Object.fromEntries(filled.map((k) => [k.envName, values[k.envName]])) });
+      const answer = kind === "self" ? { self: true as const } : { keys: Object.fromEntries(filled.map((k) => [k.envName, values[k.envName]])) };
+      await (chatId ? api.answerChatKeyCard(slug, chatId, uuid, answer) : api.answerKeyCard(slug, ticketId!, uuid, answer));
       setValues({});
     } catch (e: any) {
       onError(e.message);
@@ -53,7 +56,7 @@ export function KeysBox({ slug, ticketId, uuid, ask, answered, old, onError }: {
 
   return (
     <form className="keys-box" onSubmit={(e) => { e.preventDefault(); if (filled.length && !busy) void send("save"); }} autoComplete="off">
-      <div className="keys-title">🔒 Keys for this ticket</div>
+      <div className="keys-title">🔒 Keys for this {chatId ? "board" : "ticket"}</div>
       <div className="keys-sub">
         Saved on this Mac only. Claude gets {names.length === 1 ? "it" : "them"} as {names.join(" and ")}, not as text.
         {ask.replace && ` This replaces the ${names.length === 1 ? "key" : "keys"} already saved for this board.`}

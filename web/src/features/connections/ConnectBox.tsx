@@ -11,12 +11,14 @@ import { CONNECTOR_POLL_FOR_MS, CONNECTOR_POLL_MS, connectBoxState, reasonSenten
  * paste fallback for a phone); a claude.ai connector opens claude.ai's connectors page and the box re-checks it until
  * it is connected. Once connected (or skipped) the box tells the board, which resumes the ticket in a new run.
  */
-export function ConnectBox({ slug, ticketId, uuid, ask, answered, old, onError }: {
+export function ConnectBox({ slug, ticketId, chatId, uuid, ask, answered, old, onError }: {
   slug: string;
-  ticketId: string;
+  /** Where the box is: a ticket's chat, or (chatId) a quick chat. One of the two. */
+  ticketId?: string;
+  chatId?: string;
   uuid: string;
   ask: ConnectAsk;
-  /** The ticket's connectCards entry for this box, once answered. */
+  /** The ticket's (or quick chat's) connectCards entry for this box, once answered. */
   answered?: { state: "connected" | "skipped" };
   /** An unanswered box a newer connect box replaced: shown closed. */
   old?: boolean;
@@ -56,7 +58,7 @@ export function ConnectBox({ slug, ticketId, uuid, ask, answered, old, onError }
     told.current = true;
     setBusy(kind === "skipped" ? "skip" : null);
     try {
-      await api.answerConnectCard(slug, ticketId, uuid, kind);
+      await (chatId ? api.answerChatConnectCard(slug, chatId, uuid, kind) : api.answerConnectCard(slug, ticketId!, uuid, kind));
     } catch (e: any) {
       told.current = false;
       // Answered already (another tab or device): the ticket's update closes the box.

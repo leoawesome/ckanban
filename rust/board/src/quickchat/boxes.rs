@@ -1,0 +1,132 @@
+//! A quick chat's key box (`ask_keys`) and Connect box (`ask_connection`) answers, like a ticket's `key_card` and
+//! `connect_card` (`tickets/routes.rs`): Save keeps the keys for the chat's board (the same store), Connected or Skip
+//! is recorded, the answer is kept on the chat (`keyCards`, `connectCards`, so the box stays answered after a reload)
+//! and the chat carries on by itself with a short message in a new run. Never for the Telegram front desk.
+
+use serde_json::{Map, Value, json};
+
+use super::service::{ChatError, QuickChats};
+use crate::sessions::js;
+use crate::tickets::routes::{connect_answer_text, keys_answer_text};
+
+fn fail<T>(status: u16, message: impl Into<String>) -> Result<T, ChatError> {
+    Err(ChatError { status, message: message.into() })
+}
+
+/// The box `uuid` (an entry carrying `field`: `keys` or `connect`) in the chat's conversation.
+fn box_in(entries: &[Value], uuid: &str, field: &str) -> Option<Value> {
+    entries.iter().find(|e| e.get("uuid").and_then(Value::as_str) == Some(uuid) && js::truthy(e.get(field))).and_then(|e| e.get(field).cloned())
+}
+
+/// Holds `slug/id/box` while one answer is saved, so a double tap can't save twice.
+struct Answering<'a>(&'a QuickChats, String);
+impl Drop for Answering<'_> {
+    fn drop(&mut self) {
+        self.0.answering.lock().remove(&self.1);
+    }
+}
+
+impl QuickChats {
+    /// The checks both answers make: a box id, a normal chat (not the front desk, not made into a ticket) and the box
+    /// not answered yet (`field` on the chat).
+    fn box_checks<'a>(&'a self, slug: &str, id: &str, uuid: &str, field: &str, what: &str) -> Result<(Answering<'a>, Map<String, Value>), ChatError> {
+        if uuid.is_empty() || uuid.encode_utf16().count() > 200 {
+            return fail(400, "the box's id is missing");
+        }
+        let flight = format!("{slug}/{id}/{uuid}");
+        if !self.answering.lock().insert(flight.clone()) {
+            return fail(409, format!("This {what} is being answered already"));
+        }
+        let guard = Answering(self, flight);
+        let c = self.get_or_404(slug, id)?;
+        if js::truthy(c.get("frontDesk")) {
+            return fail(403, format!("The Telegram front desk can't show a {what}."));
+        }
+        if js::truthy(c.get("ticketId")) || self.making.lock().contains(&format!("{slug}/{id}")) {
+            return fail(409, "This chat became a ticket. Continue it in the ticket's chat.");
+        }
+        if c.get(field).and_then(|m| m.get(uuid)).is_some_and(|v| js::truthy(Some(v))) {
+            return fail(409, format!("This {what} was already answered"));
+        }
+        Ok((guard, (*c).clone()))
+    }
+
+    /// Records the answer on the chat (`keyCards` / `connectCards`).
+    fn mark_box(&self, slug: &str, id: &str, field: &str, uuid: &str, answer: Value) -> Result<(), ChatError> {
+        let c = self.get_or_404(slug, id)?;
+        let mut m = c.get(field).and_then(Value::as_object).cloned().unwrap_or_default();
+        m.insert(uuid.to_string(), answer);
+        let mut p = Map::new();
+        p.insert(field.into(), Value::Object(m));
+        self.patch(slug, id, p).map(|_| ()).ok_or(ChatError { status: 404, message: "chat not found".into() })
+    }
+
+    /// `POST .../chats/<id>/key-cards/<box>` `{keys: {NAME: value}}` or `{self: true}`: the keys saved for the board,
+    /// then the chat carries on. `entries`: the chat's conversation. Blocking.
+    pub fn answer_key_box(&self, slug: &str, id: &str, uuid: &str, body: &Value, entries: &[Value]) -> Result<Value, ChatError> {
+        let (_guard, _) = self.box_checks(slug, id, uuid, "keyCards", "key box")?;
+        let Some(ask) = box_in(entries, uuid, "keys") else { return fail(404, "That key box isn't in this chat any more") };
+        let self_ = body.get("self") == Some(&Value::Bool(true));
+        let given = body.get("keys").and_then(Value::as_object).cloned().unwrap_or_default();
+        // Only the names the box asked for (checked when the box was read); anything else sent is ignored.
+        let asked: Vec<(String, Value)> = match ask.get("keys") {
+            Some(Value::Array(a)) => a.iter().filter_map(|k| Some((k.get("envName")?.as_str()?.to_string(), k.get("label").cloned().unwrap_or(Value::Null)))).collect(),
+            _ => Vec::new(),
+        };
+        let input: Vec<(String, Option<Value>, Value)> = if self_ {
+            Vec::new()
+        } else {
+            asked
+                .iter()
+                .filter_map(|(env, label)| match given.get(env) {
+                    Some(Value::String(v)) if !js::trim(v).is_empty() => Some((env.clone(), Some(label.clone()), Value::String(v.clone()))),
+                    _ => None,
+                })
+                .collect()
+        };
+        if !self_ && input.is_empty() {
+            return fail(400, "Paste at least one key, or pick \"I'll do it myself\"");
+        }
+        let saved = if input.is_empty() {
+            Vec::new()
+        } else {
+            let Some(save) = self.save_keys.get() else { return fail(503, "the board is still starting; try again in a moment") };
+            save(slug, &input).map_err(|(status, message)| ChatError { status, message })?
+        };
+        let mut answer = Map::new();
+        answer.insert("saved".into(), json!(saved));
+        if self_ {
+            answer.insert("self".into(), true.into());
+        }
+        answer.insert("at".into(), ckanban_core::time::iso(ckanban_core::time::now_ms()).into());
+        let text = keys_answer_text(&asked, &saved, self_);
+        if let Err(e) = self.send_next_run(slug, id, &text) {
+            if saved.is_empty() {
+                return Err(e);
+            }
+            self.mark_box(slug, id, "keyCards", uuid, Value::Object(answer))?;
+            let what = if saved.len() == 1 { "key is" } else { "keys are" };
+            return fail(409, format!("The {what} saved, but Claude couldn't be told right now ({}). Send it a message to carry on.", e.message));
+        }
+        self.mark_box(slug, id, "keyCards", uuid, Value::Object(answer))?;
+        let c = self.get_or_404(slug, id)?;
+        Ok(self.view(slug, &c))
+    }
+
+    /// `POST .../chats/<id>/connect-cards/<box>` `{state: "connected" | "skipped"}`: the Connect box's answer, then
+    /// the chat carries on in a new run (a tool connected now reaches only runs that start afterwards). Blocking.
+    pub fn answer_connect_box(&self, slug: &str, id: &str, uuid: &str, body: &Value, entries: &[Value]) -> Result<Value, ChatError> {
+        let state = match body.get("state").and_then(Value::as_str) {
+            Some(s @ ("connected" | "skipped")) => s.to_string(),
+            _ => return fail(400, "state must be connected or skipped"),
+        };
+        let (_guard, _) = self.box_checks(slug, id, uuid, "connectCards", "connect box")?;
+        let Some(ask) = box_in(entries, uuid, "connect") else { return fail(404, "That connect box isn't in this chat any more") };
+        let service = ask.get("service").and_then(Value::as_str).unwrap_or("the service").to_string();
+        self.send_next_run(slug, id, &connect_answer_text(&service, &state))?;
+        let at = ckanban_core::time::iso(ckanban_core::time::now_ms());
+        self.mark_box(slug, id, "connectCards", uuid, json!({ "state": state, "service": service, "at": at }))?;
+        let c = self.get_or_404(slug, id)?;
+        Ok(self.view(slug, &c))
+    }
+}

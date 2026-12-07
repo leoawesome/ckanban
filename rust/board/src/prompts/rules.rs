@@ -334,6 +334,24 @@ const NOT_TECHNICAL: &str = "The user may not be technical: explain results in p
 pub static PLAIN_WORDS: LazyLock<String> = LazyLock::new(|| cat!(NOT_TECHNICAL, " ", *WRITING_RULE, " ", KEYS_RULE, " ", CONNECT_RULE, " ", QUICK_REPLIES_RULE));
 pub static CHAT_PLAIN_WORDS: LazyLock<String> = LazyLock::new(|| cat!(NOT_TECHNICAL, " ", KEYS_RULE, " ", CONNECT_RULE));
 
+/// `KEYS_RULE` for a quick chat: no tool tickets there, and the chat's next reply (a new run) has the key.
+pub static QUICK_CHAT_KEYS_RULE: LazyLock<String> = LazyLock::new(|| {
+    KEYS_RULE.replace(
+        "every later run here gets it as an environment variable under that name (a tool ticket can't show the box: it ends with status \"questions\" naming the key, and its parent asks)",
+        "this chat's next reply (and every later run on this board) gets it as an environment variable under that name",
+    )
+});
+
+/// `CONNECT_RULE` for a quick chat: the chat carries on by itself, and there are no tool tickets.
+pub static QUICK_CHAT_CONNECT_RULE: LazyLock<String> = LazyLock::new(|| {
+    CONNECT_RULE
+        .replace("the board resumes you in a new run once it is connected", "this chat carries on by itself once it is connected")
+        .replace(" (a tool ticket ends with status \"questions\" naming the service, and its parent asks)", "")
+});
+
+/// What a normal quick chat (not the Telegram front desk) is told about keys, connections and plain words.
+pub static QUICK_CHAT_PLAIN_WORDS: LazyLock<String> = LazyLock::new(|| cat!(NOT_TECHNICAL, " ", *QUICK_CHAT_KEYS_RULE, " ", *QUICK_CHAT_CONNECT_RULE));
+
 /// The folder has commits to branch from, snapshot and land.
 pub fn can_commit(repo: &str) -> bool {
     repo == "local" || repo == "remote"

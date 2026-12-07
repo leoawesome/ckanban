@@ -381,6 +381,9 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         Some(p) => p.save_board_keys(slug, keys),
         None => Err((503, "the board is still starting; try again in a moment".into())),
     });
+    // Quick chats (not the front desk) get the board's saved keys like ticket runs, and their key boxes save there.
+    let chat_key_root = root.to_path_buf();
+    chats.set_keys(Arc::new(move |slug: &str| passes::board_key_env(&chat_key_root, slug)), save_keys.clone());
     let writes = Arc::new(Writes::new(core.tickets.clone(), core.reads.clone(), sessions.clone(), save_keys));
     writes.set_families(families);
     writes.set_runs(runs.clone());

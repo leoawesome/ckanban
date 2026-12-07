@@ -1,5 +1,6 @@
 //! The quick chat routes in board mode (`/api/profiles/:p/chats...`, Bun's `src/api/chats.ts`): the list and its
-//! pages, a new chat, one chat, rename, delete, a message, stop, the conversation and one tool call. Same answers,
+//! pages, a new chat, one chat, rename, delete, a message, stop, the conversation, one tool call and the key box and
+//! Connect box answers (`key-cards`, `connect-cards`). Same answers,
 //! statuses and order of checks as Bun (an unknown chat is 404 before the user check).
 //!
 //! Rewind, Undo rewind, Fork and Make ticket, the Context panel (`context`) and "Say it simpler" (`simplified`,
@@ -394,6 +395,28 @@ impl QuickChats {
                     Ok(v) => reply(200, v),
                     Err((status, msg)) => err(status, msg),
                 }
+            }
+            // A key box's or Connect box's answer (`ask_keys`, `ask_connection` in this chat), like a ticket's.
+            (6, Some(which @ ("key-cards" | "connect-cards")), "POST") => {
+                let what = if which == "key-cards" { "Saving keys" } else { "Answering a connect box" };
+                if !user().await {
+                    return err(403, refusal(what));
+                }
+                let b = match body() {
+                    Ok(b) => b.unwrap_or(Value::Null),
+                    Err(r) => return r,
+                };
+                let me = self.clone();
+                let sessions = sessions.clone();
+                let sid = chat.get("sessionId").and_then(Value::as_str).unwrap_or("").to_string();
+                let (uuid, keys) = (parts[5].clone(), which == "key-cards");
+                blocking(move || {
+                    let entries = sessions.cache.get(&sid).map(|p| p.entries.clone()).unwrap_or_default();
+                    let r = if keys { me.answer_key_box(&slug, &cid, &uuid, &b, &entries) } else { me.answer_connect_box(&slug, &cid, &uuid, &b, &entries) };
+                    r.map_or_else(from, |v| reply(202, v))
+                })
+                .await
+                .unwrap_or_else(|| err(500, "answer failed"))
             }
             (6, Some("tool"), "GET") => {
                 let sessions = sessions.clone();

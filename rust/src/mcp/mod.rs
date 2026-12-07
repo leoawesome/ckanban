@@ -346,6 +346,19 @@ impl Ctx {
         }
         Some(self.client_name.get().map_or_else(|| "outside".to_string(), |n| format!("outside:{n}")))
     }
+    /// A normal quick chat this process runs in (`CKANBAN_QUICK_CHAT` = "<board>/<chat id>", no board run): its board
+    /// and chat. None for the Telegram front desk, whose chats carry `CKANBAN_FRONTDESK` too.
+    pub fn quick_chat(&self) -> Option<(&str, &str)> {
+        if self.run_env().is_some() || self.front_desk() {
+            return None;
+        }
+        let (board, id) = self.env.get(client::QUICK_CHAT_ENV)?.split_once('/')?;
+        (!board.is_empty() && !id.is_empty()).then_some((board, id))
+    }
+    /// The Telegram front desk's run (`CKANBAN_FRONTDESK`).
+    pub fn front_desk(&self) -> bool {
+        self.env.get(client::FRONT_DESK_ENV).is_some()
+    }
     pub fn caller(&self) -> client::Caller {
         client::Caller { run: self.run_env().map(str::to_string), agent: self.env.get(client::HUDDLE_AGENT_ENV).map(str::to_string) }
     }
@@ -533,6 +546,26 @@ mod tests {
     fn ctx(env: &[(&str, &str)]) -> Ctx {
         let env = Env(env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect());
         Ctx { client: Client::new(1, &env), cwd: PathBuf::new(), env, client_name: Default::default() }
+    }
+
+    #[test]
+    fn key_and_connect_boxes_show_in_ticket_chats_and_normal_quick_chats_only() {
+        let place = |env: &[(&str, &str)]| keys::box_place(&ctx(env), "desk", "nobox").map_err(|e| e.text().to_string());
+        // A normal quick chat: its own board, no ticket.
+        let q = ctx(&[(client::QUICK_CHAT_ENV, "kanban/abc123")]);
+        assert_eq!(q.quick_chat(), Some(("kanban", "abc123")));
+        assert_eq!(place(&[(client::QUICK_CHAT_ENV, "kanban/abc123")]), Ok(("kanban".into(), None)));
+        // A ticket's run: its board and ticket.
+        assert_eq!(place(&[(RUN_ENV, "kanban/t_1")]), Ok(("kanban".into(), Some("t_1".into()))));
+        // The Telegram front desk (a quick chat with CKANBAN_FRONTDESK too): refused with its own reply.
+        let desk = [(client::QUICK_CHAT_ENV, "kanban/abc123"), (client::FRONT_DESK_ENV, "kanban/abc123/secret")];
+        assert_eq!(ctx(&desk).quick_chat(), None);
+        assert_eq!(place(&desk), Err("desk".into()));
+        // Outside the board, a huddle helper, or a malformed chat id: no box.
+        assert_eq!(place(&[]), Err("nobox".into()));
+        assert_eq!(place(&[(RUN_ENV, "kanban/t_1"), (client::HUDDLE_AGENT_ENV, "h/a")]), Err("nobox".into()));
+        assert_eq!(place(&[(client::QUICK_CHAT_ENV, "kanban")]), Err("nobox".into()));
+        assert_eq!(place(&[(client::QUICK_CHAT_ENV, "/abc")]), Err("nobox".into()));
     }
 
     #[test]

@@ -12,9 +12,11 @@ use crate::quickchat::text::{TITLE_MAX, auto_title};
 use crate::runs::js;
 use crate::tickets::writer::block;
 
-/// Makes the ticket for Make ticket: (board, title, body, partOf, the chat's session) → the new ticket's view, or
-/// (status, message). Board mode builds it from the ticket writes and the run loop's link-session.
-pub type MakeTicket = Arc<dyn Fn(&str, &str, &str, Option<&str>, &str) -> Result<Value, (u16, String)> + Send + Sync>;
+/// Makes the ticket for Make ticket: (board, title, body, partOf, the chat's session, the chat's box answers) → the
+/// new ticket's view, or (status, message). The box answers are the chat's `keyCards` / `connectCards` (only those
+/// present), copied onto the ticket so a box answered in the quick chat stays answered in the ticket's chat. Board
+/// mode builds it from the ticket writes and the run loop's link-session.
+pub type MakeTicket = Arc<dyn Fn(&str, &str, &str, Option<&str>, &str, &Map<String, Value>) -> Result<Value, (u16, String)> + Send + Sync>;
 
 const REWINDING: &str = "The chat is being rewound, undone or forked right now. Try again in a moment.";
 
@@ -204,6 +206,13 @@ impl QuickChats {
             if !self.making.lock().insert(k.clone()) {
                 return fail(409, "This chat is already being made into a ticket.");
             }
+            // A box answer under way would land on the chat after its answers were copied to the ticket. The answer
+            // side adds itself first and then checks `making`, so one of the two always sees the other.
+            let busy = format!("{k}/");
+            if self.answering.lock().iter().any(|a| a.starts_with(&busy)) {
+                self.making.lock().remove(&k);
+                return fail(409, "A box in this chat is being answered. Try again in a moment.");
+            }
         }
         let out = self.make_ticket_now(slug, id, part_of);
         self.making.lock().remove(&k);
@@ -240,7 +249,13 @@ impl QuickChats {
         } else {
             format!("Started from a quick chat with Claude on the board.\n\nFirst message:\n\n{quoted}")
         };
-        let ticket = maker(slug, &title, &body, part_of, &sid).map_err(|(status, message)| ChatError { status, message })?;
+        let mut cards = Map::new();
+        for field in ["keyCards", "connectCards"] {
+            if let Some(m) = c.get(field).and_then(Value::as_object).filter(|m| !m.is_empty()) {
+                cards.insert(field.into(), Value::Object(m.clone()));
+            }
+        }
+        let ticket = maker(slug, &title, &body, part_of, &sid, &cards).map_err(|(status, message)| ChatError { status, message })?;
         let tid = ticket.get("id").and_then(Value::as_str).unwrap_or("").to_string();
         let chat = match self.patch(slug, id, obj(json!({ "ticketId": tid, "started": true }))) {
             Some(c) => c,
@@ -275,7 +290,7 @@ fn obj(v: Value) -> Map<String, Value> {
 /// Board mode's Make ticket over the ticket writes and the run loop (`board.createTicket`, `linkSession`,
 /// `updateTicket`, `addComment`, the parent suggestion).
 pub fn make_ticket_hook(runs: Arc<crate::runloop::RunLoop>, writes: Arc<crate::tickets::routes::Writes>) -> MakeTicket {
-    Arc::new(move |slug: &str, title: &str, body: &str, part_of: Option<&str>, session: &str| {
+    Arc::new(move |slug: &str, title: &str, body: &str, part_of: Option<&str>, session: &str, cards: &Map<String, Value>| {
         let tickets = runs.tickets.clone();
         let mut input = obj(json!({ "title": title, "body": body, "status": "backlog" }));
         if let Some(p) = part_of {
@@ -283,7 +298,10 @@ pub fn make_ticket_hook(runs: Arc<crate::runloop::RunLoop>, writes: Arc<crate::t
         }
         let t = tickets.create(slug, input).map_err(|(_, m)| (400, m))?;
         let linked = block(runs.link_session(slug, &t.id, Some(session))).map_err(|e| e.message);
-        let moved = linked.and_then(|_| tickets.update(slug, &t.id, &obj(json!({ "status": "backlog" })), false).map_err(|(_, m)| m));
+        // The chat's answered boxes, in the shape the ticket's own box routes write (`keyCards[uuid]`,
+        // `connectCards[uuid]`): the ticket's chat shows them answered and won't take a second answer.
+        let carried = linked.and_then(|_| if cards.is_empty() { Ok(()) } else { tickets.update_quiet(slug, &t.id, cards.clone()).map(|_| ()).map_err(|(_, m)| m) });
+        let moved = carried.and_then(|_| tickets.update(slug, &t.id, &obj(json!({ "status": "backlog" })), false).map_err(|(_, m)| m));
         if let Err(m) = moved {
             let _ = tickets.delete(slug, &t.id);
             return Err((400, m));

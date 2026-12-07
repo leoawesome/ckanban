@@ -6,7 +6,7 @@
 use ckanban_board::sessions::js::{cut16, squash_spaces};
 use serde_json::Value;
 
-use super::client::{HUDDLE_AGENT_ENV, R, err};
+use super::client::{R, err};
 use super::js::{self, arr, s};
 use super::{Ctx, hidden_tool};
 
@@ -17,7 +17,9 @@ pub async fn run(name: &str, a: &Value, cx: &Ctx) -> Option<R<String>> {
     })
 }
 
-const NO_BOX: &str = "ask_connection works only in a board ticket's chat, where the user sees the box. Tell the user which service to connect and that they can do it in Connections (the ⋯ menu), For Claude tab.";
+const NO_BOX: &str = "ask_connection works only in a board ticket's chat or a quick chat, where the user sees the box. Tell the user which service to connect and that they can do it in Connections (the ⋯ menu), For Claude tab.";
+/// ask_connection in the Telegram front desk: no box there.
+const DESK_NO_BOX: &str = "The Telegram front desk can't show a Connect box. Tell the user which service to connect and that they can do it on the board, in Connections (the ⋯ menu), For Claude tab.";
 
 /// TOOL_NO_CONNECT: ask_connection inside a tool ticket's run.
 fn tool_no_box(service: &str) -> String {
@@ -118,19 +120,16 @@ pub fn answer(servers: &[Value], service: &str) -> Result<(), String> {
 }
 
 async fn ask_connection(a: &Value, cx: &Ctx) -> R<String> {
-    let (Some(board), Some(id)) = (cx.run_profile(), cx.run_ticket()) else {
-        return err(NO_BOX);
-    };
-    if cx.env.get(HUDDLE_AGENT_ENV).is_some() {
-        return err(NO_BOX);
-    }
+    let (board, ticket) = super::keys::box_place(cx, DESK_NO_BOX, NO_BOX)?;
     let (service, _reason) = match connect_ask(a) {
         Ok(x) => x,
         Err(m) => return err(format!("{m}. Fix it and call ask_connection again.")),
     };
-    let me = cx.client.get_ticket(board, id).await.ok();
-    if hidden_tool(me.as_ref()) {
-        return err(tool_no_box(&service));
+    if let Some(id) = &ticket {
+        let me = cx.client.get_ticket(&board, id).await.ok();
+        if hidden_tool(me.as_ref()) {
+            return err(tool_no_box(&service));
+        }
     }
     let state = cx.client.claude_servers().await?;
     if let Err(m) = answer(arr(&state, "servers"), &service) {
