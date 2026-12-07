@@ -27,7 +27,7 @@ pub async fn run(name: &str, a: &Value, cx: &Ctx) -> Option<R<String>> {
 
 async fn chat_ticket(a: &Value, cx: &Ctx) -> R<String> {
     let slug = cx.slug(a).await?;
-    let tk = cx.client.chat(&slug, req_str(a, "id")?, req_str(a, "message")?, cx.run_env()).await?;
+    let tk = cx.client.chat(&slug, req_str(a, "id")?, req_str(a, "message")?, cx.run_env(), cx.outside_source()).await?;
     let state = if t(&tk, "running") { "Claude is working on it".to_string() } else { format!("Ticket is in {}", sh(&tk, "status")) };
     Ok(format!("Sent to {}. {state}; read the reply later with get_ticket or on the board.", sh(&tk, "id")))
 }

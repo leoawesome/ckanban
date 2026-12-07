@@ -87,6 +87,41 @@ describe("queued messages", () => {
     expect(prompt).toContain("first note, edited");
     expect(prompt).not.toContain("second note");
   }, 60_000);
+
+  test("a message from outside the board marks exactly its queued message; a run header wins; Send restarts the mark, Discard drops it", async () => {
+    const gate = s.gate("outq");
+    const t = await create("Outside queue", `x ${s.set("outq", [{ waitFile: gate.file }, { summary: "Read it." }])}`);
+    await until(() => s.runs("outq").length === 1, 30_000, "the fake to start");
+    await sessionSaved(d, s.runs("outq")[0].cwd, (await view(d, SLUG, t.id)).sessionId);
+    const OUT = { "x-ckanban-source": "outside:claude-code" };
+    // An older same-text message waits first: the mark still names the message this call queued.
+    expect((await d.api("POST", `${T}/${t.id}/chat`, { text: "same words" }, OUT)).status).toBe(202);
+    expect((await d.api("POST", `${T}/${t.id}/chat`, { text: "same words" }, OUT)).status).toBe(202);
+    // A board run's header with an outside source: the run is the sender, no mark.
+    await d.api("POST", `${T}/${t.id}/chat`, { text: "from a run" }, { ...OUT, "x-ckanban-run": `${SLUG}/${anchor}` });
+    expect((await d.api("POST", `${T}/${t.id}/stop`, {})).data.stopped).toBe(true);
+    const v = await settled(d, SLUG, t.id, (x) => x.status === "review");
+    gate.release();
+    const held = ((v.queued ?? []) as any[]).filter((q) => q.outside);
+    expect(held.map((q) => [q.text, q.state, q.outside.host])).toEqual([["same words", "unsent", "Claude Code"], ["same words", "unsent", "Claude Code"]]);
+    const marks = v.outsideIn as any[];
+    expect(marks.map((m) => m.text)).toEqual(["same words", "same words"]);
+    expect(marks.map((m) => m.qid)).toEqual(held.map((q) => q.id));
+    expect(marks.every((m) => !m.out)).toBe(true);
+
+    // Discard the first: its mark goes, the other stays.
+    const del = await d.api("DELETE", `${T}/${t.id}/queued/${held[0].id}`);
+    expect(del.status).toBe(200);
+    expect(del.data.outsideIn.map((m: any) => m.qid)).toEqual([held[1].id]);
+    // Send the second: same id, its mark starts over now, and gets `out` once Claude has read it.
+    const before = Date.now();
+    expect((await d.api("POST", `${T}/${t.id}/queued/${held[1].id}`, {})).status).toBe(202);
+    const after = await settled(d, SLUG, t.id, (x) => !(x.queued ?? []).some((q: any) => q.outside));
+    const mark = (after.outsideIn as any[])[0];
+    expect(mark.qid).toBe(held[1].id);
+    expect(Date.parse(mark.at)).toBeGreaterThanOrEqual(before - 1000);
+    expect(Date.parse(mark.out)).toBeGreaterThanOrEqual(Date.parse(mark.at));
+  }, 60_000);
 });
 
 describe("sessions: fresh chat, fresh session, take-over, link-session", () => {

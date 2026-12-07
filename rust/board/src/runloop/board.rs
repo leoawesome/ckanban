@@ -488,7 +488,8 @@ impl RunLoop {
     }
 
     fn queued_msg(&self, text: &str, opts: &ChatOptions) -> Map<String, Value> {
-        let mut m = obj(json!({ "id": uuid(), "text": text, "at": now_iso(), "state": "queued" }));
+        let mid = opts.msg_id.clone().unwrap_or_else(uuid);
+        let mut m = obj(json!({ "id": mid, "text": text, "at": now_iso(), "state": "queued" }));
         m.extend(opts.flags());
         m
     }

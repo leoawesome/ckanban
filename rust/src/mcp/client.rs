@@ -245,8 +245,13 @@ impl Client {
         let body = cancel.map(|c| json!({ "cancelJobs": c }));
         self.req("DELETE", &Self::t(slug, Some(id)), body.as_ref(), vec![]).await
     }
-    pub async fn chat(&self, slug: &str, id: &str, text: &str, run: Option<&str>) -> R<Value> {
-        self.req("POST", &format!("{}/chat", Self::t(slug, Some(id))), Some(&json!({ "text": text })), Self::by(run)).await
+    /// `outside`: the `x-ckanban-source` of a Claude session outside the board (`Ctx::outside_source`).
+    pub async fn chat(&self, slug: &str, id: &str, text: &str, run: Option<&str>, outside: Option<String>) -> R<Value> {
+        let mut h = Self::by(run);
+        if let Some(o) = outside {
+            h.push((SOURCE_HEADER, o));
+        }
+        self.req("POST", &format!("{}/chat", Self::t(slug, Some(id))), Some(&json!({ "text": text })), h).await
     }
     pub async fn stop(&self, slug: &str, id: &str, run: Option<&str>) -> R<Value> {
         self.req("POST", &format!("{}/stop", Self::t(slug, Some(id))), Some(&json!({})), Self::by(run)).await

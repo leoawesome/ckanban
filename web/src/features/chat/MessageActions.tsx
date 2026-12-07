@@ -30,7 +30,8 @@ export interface ForkSpec {
  * One of the user's messages: the bubble, then a row under it with the sent time, Copy, Fork from here and Rewind
  * (on a computer the buttons show on hover or focus; on a phone the row shows after a tap on the message, one message at
  * a time). Fork and Rewind open their confirmation under the row. sending: not in the chat yet, the row says "sending" and has no buttons.
- * seen: Claude has taken the message: "✓ Seen by Claude" right under the bubble (always shown, also on a phone).
+ * seen: Claude has taken the message: "✓ Seen by Claude" first in the row under the bubble (always shown, also on a
+ * phone, where it shares the line with the ⋯).
  */
 export function UserMessage({ at, text, sending, seen, className, bubbleClass, off, fork, rewind, onError, children }: {
   at?: string;
@@ -80,10 +81,11 @@ export function UserMessage({ at, text, sending, seen, className, bubbleClass, o
   return (
     <div className={`me-wrap user-msg${panel ? " open" : ""}${shown ? " shown" : ""}${className ? ` ${className}` : ""}`}>
       <div className={`conv-msg user${bubbleClass ? ` ${bubbleClass}` : ""}`} onClick={phone && !sending ? tap : undefined}>{children}</div>
-      {seen && <span className="me-meta me-receipt"><CheckIcon size={14} aria-hidden /> Seen by {seen}</span>}
       <div className={`me-actions${sending ? " sending" : ""}`}>
         {sending ? <span className="msg-time">Sending…</span> : (
           <>
+            {/* "✓ Seen by Claude" heads the row, so on a phone it shares one line with the ⋯ (always shown). */}
+            {seen && <span className="me-meta me-receipt"><CheckIcon size={14} aria-hidden /> Seen by {seen}</span>}
             {time?.text && <time className="msg-time" dateTime={at} title={time.title}>{time.text}</time>}
             <CopyButton text={() => copyText(text)} label="Copy this message" icon={false} onCopied={() => say("Copied")} />
             {fork && (

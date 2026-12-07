@@ -15,9 +15,9 @@ export function useQueuedEdits({ composer, onError, pendingRef, queued, running,
 }) {
   // A message Claude hasn't received yet (not sent after Stop, or waiting for a slot or a restart): the user can
   // still edit or discard it. With Claude running it was handed over at once.
-  const editable = (q: QueuedMessage) => !q.from && !q.automation && (q.state === "unsent" || (!q.peer && !running));
+  const editable = (q: QueuedMessage) => !q.from && !q.automation && !q.outside && (q.state === "unsent" || (!q.peer && !running));
   // Another ticket's message: shown as that ticket's, not as the user's.
-  const fromUser = (q: QueuedMessage) => !q.peer && !q.from && !q.automation;
+  const fromUser = (q: QueuedMessage) => !q.peer && !q.from && !q.automation && !q.outside;
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   const discarded = useRef(new Set<string>());
   const cancelEdit = () => {

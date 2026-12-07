@@ -92,6 +92,12 @@ pub struct ChatOptions {
     pub next_run: bool,
     /// A later item of an automation's thread: `{loopId, name}`.
     pub automation: Option<Value>,
+    /// From a Claude session outside the board: `{host}`. Only the chat page reads it (queued label); Claude gets
+    /// the message as the user's.
+    pub outside: Option<Value>,
+    /// The id its queued message gets (a fresh one when None): the route's outside-session mark names it before
+    /// the message is sent, and Send keeps a re-sent message's id.
+    pub msg_id: Option<String>,
 }
 
 impl ChatOptions {
@@ -114,6 +120,9 @@ impl ChatOptions {
         }
         if let Some(t) = &self.telegram {
             m.insert("telegram".into(), t.clone());
+        }
+        if let Some(o) = &self.outside {
+            m.insert("outside".into(), o.clone());
         }
         if self.peer {
             m.insert("peer".into(), Value::Bool(true));
@@ -142,6 +151,7 @@ impl ChatOptions {
             from_planner: b("fromPlanner"),
             from: o("from"),
             automation: o("automation"),
+            outside: o("outside"),
             slash: m.get("slash").and_then(Value::as_str).map(str::to_string),
             host_wake: b("hostWake"),
             follow_up: b("followUp"),

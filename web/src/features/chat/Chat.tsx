@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { taskStart, TASK_START_HINT } from "../ticket/taskStart";
 import {
   api, NotStarted, onReconnect, subscribe, type Huddle, type OutputFile, type QueuedMessage, type SessionEntry, type Ticket,
@@ -20,9 +20,10 @@ import { ScheduleDeleteCard } from "../schedules/ScheduleDeleteCard";
 import { HelperRuleCard } from "../helper/HelperRuleCard";
 import { AgentRows } from "./AgentRow";
 import { useClaudeName } from "../avatar/AvatarFace";
+import { avatarColor } from "../avatar/avatar";
 import { WorkflowBlocks } from "./WorkflowBlock";
 import { ToolRows } from "./ToolRows";
-import { ArrowDownIcon, ArrowUpIcon, BranchIcon, ClockIcon, CloseIcon, FileCodeIcon } from "../../components/icons";
+import { ArrowDownIcon, ArrowUpIcon, BranchIcon, ClockIcon, CloseIcon, FileCodeIcon, TerminalIcon } from "../../components/icons";
 import type { MenuItem } from "../../app/HeaderMenu";
 import { useTypeTrigger } from "../../lib/typeTrigger";
 import { useImagePaste } from "../../lib/imagePaste";
@@ -38,7 +39,7 @@ import { UndoBar, UndoneNote, UserMessage } from "./MessageActions";
 import { SetupRow } from "../../components/SetupRow";
 import { HelpCardView, HelpPending, type HelpState } from "../../app/HelpMenu";
 import { StatusNoteView, useFeatureStatus } from "../ticket/StatusBlock";
-import { ResultCardView } from "../files/ResultCardView";
+import { TaskResults } from "../files/ResultCardView";
 import { byIdOf, familyOf, hiddenTool, withYouTool } from "../family/family";
 import { type StepInfo, type StepMsg, useStepMessages } from "../ticket/StepMessages";
 import { QuestionText } from "../ticket/QuestionText";
@@ -46,8 +47,8 @@ import { TaskCard, TaskSheet, TaskTrail, useSheet, WaitingButton } from "../tick
 import { shortNote, waitingItems, type WaitingItem } from "../ticket/taskCards";
 import { useSimpler } from "../ticket/Simpler";
 import { replyText, simplifiable } from "../ticket/simplifyText";
-import { ErrorTurn, LetterAvatar, ReplyActions, ReplyAnnouncer, SendOrStop, StepsLine, TimeDivider, Turn, WorkingRow, useWorkingRing } from "./ConvTurn";
-import { fromAutomation, fromTicket, heldSteps, layoutTurns, mergeTurnSteps, placeByTime, plainActivity, stepsSummary, telegramMarks, type TurnLayout } from "./chatTurns";
+import { ErrorTurn, LIVE_THINKING, LetterAvatar, ReplyActions, ReplyAnnouncer, SendOrStop, StepsLine, TimeDivider, Turn, WorkingRow, useWorkingRing } from "./ConvTurn";
+import { fromAutomation, fromTicket, heldSteps, labelOutside, layoutTurns, outsideKey, mergeTurnSteps, placeByTime, plainActivity, stepsSummary, telegramMarks, type TurnLayout } from "./chatTurns";
 import { DockedLive, NeedsYouBar } from "./ComposerStrip";
 import { dockShown, needsYou } from "./stripRules";
 import { attentionGoal } from "../board/attentionGoal";
@@ -89,6 +90,14 @@ const HUDDLE_TAG = /<ckanban-context[^>]* huddle="/;
 
 /** How long the chat keeps an open form in view after coming back from its preview, while cards below it load. */
 const FORM_HOLD_MS = 1500;
+
+/** A sender's colour (their letter face's) for its tinted bubble and name: `--peer` in styles.css `.peer-turn`. */
+const peerTint = (seed: string) => ({ "--peer": avatarColor(seed) }) as CSSProperties;
+/** The face of a Claude session outside the board: a terminal, in the board's own greys (styles.css .outside-av). */
+const OutsideAvatar = () => <span className="turn-av outside-av" aria-hidden><TerminalIcon size={20} /></span>;
+
+/** How long the typing bubble stays out of view before the docked fox row stands in for it. */
+const DOCK_AFTER_MS = 250;
 
 export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenOutput, onError, onPendingProposal, huddle = null, onOpenHuddle, onOpenTeam, help, onFilesChanged, contextRequest = 0, formRequest = 0, turnBar }: {
   /** A Date.now() stamp: a new one opens the Context panel (the ticket ⋯ menu's Context item). */
@@ -328,8 +337,15 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     composer, onError, pendingRef, queued, running, setPending, slug, ticket,
   });
 
-  const entries = page?.entries ?? [];
+  const rawEntries = page?.entries;
+  const loadedFrom = page && page.start > 0 ? page.entries[0]?.at : undefined;
+  // Keyed on outsideKey: ticket.outsideIn and ticket.queued are new arrays on every ticket update.
+  const marksKey = outsideKey(ticket.outsideIn, ticket.queued);
+  const outside = useMemo(() => ({ marks: ticket.outsideIn, held: new Set((ticket.queued ?? []).map((q) => q.id)) }), [marksKey]);
+  const entries = useMemo(() => labelOutside(rawEntries ?? [], outside.marks, loadedFrom, outside.held), [rawEntries, outside, loadedFrom]);
   entriesRef.current = entries;
+  // Problem and question results from before the user's last own message were already seen: they start closed.
+  const lastMineAt = useMemo(() => entries.findLast((e) => e.role === "user" && e.kind === "text" && !e.peer)?.at, [entries]);
   // Messages that came from Telegram, and replies sent back there: a small mark on each.
   const tgMarks = useMemo(() => telegramMarks(entries, ticket.telegramIn, ticket.telegramOut), [entries, ticket.telegramIn, ticket.telegramOut]);
   // Finished replies still waiting for their saved copy; filtered here so both never show at once.
@@ -527,7 +543,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     if (b.kind !== "entry") return [...base, b.kind, ...b.items];
     const e = b.e;
     if (CARDS.some((k) => e[k]) || e.mockups || e.unreadable) return null;
-    if (e.kind === "board" || e.commandOutput || e.peer?.automation) return [...base, e];
+    if (e.kind === "board" || e.commandOutput || e.peer?.automation || e.peer?.outside) return [...base, e];
     if (e.huddleId) return [...base, e, !!onOpenHuddle];
     if (e.peer?.ticketId) return [...base, e, ticketById.get(e.peer.ticketId)?.title];
     if (e.role === "user") return [...base, e, actionsOff, ticket.title, counts.textAfter[b.index], commands, tgMarks.in.has(e.uuid), b === seenBlock, claude];
@@ -583,19 +599,28 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           // A message another ticket's Claude sent: on the left with that ticket's name, never as the user's.
           if (e.peer?.ticketId) {
             return (
-              <Turn key={e.uuid} start={l.start} at={e.at} className={inherited}
+              <Turn key={e.uuid} start={l.start} at={e.at} className={`peer-turn${inherited ? ` ${inherited}` : ""}`} style={peerTint(e.peer.ticketId)}
                 avatar={<LetterAvatar seed={e.peer.ticketId} name={e.peer.title || e.peer.ticketId} />}
-                name={peerName(e.peer.ticketId, e.peer.title)} sub="from another ticket">
+                name={peerName(e.peer.ticketId, e.peer.title)} sub="another ticket">
                 <div className="peer-bubble"><Markdown text={e.text} /></div>
+              </Turn>
+            );
+          }
+          // A Claude session outside the board (chat_ticket with no board run): on the left with a terminal face.
+          if (e.peer?.outside) {
+            return (
+              <Turn key={e.uuid} start={l.start} at={e.at} className={`peer-turn outside-turn${inherited ? ` ${inherited}` : ""}`}
+                avatar={<OutsideAvatar />} name={e.peer.outside} sub="outside the board">
+                <div className="peer-bubble"><Markdown text={e.text.split("<ckanban-context")[0].trim()} /></div>
               </Turn>
             );
           }
           // A later item of an automation's thread: on the left with the automation's name, never as the user's.
           if (e.peer?.automation) {
             return (
-              <Turn key={e.uuid} start={l.start} at={e.at} className={inherited}
+              <Turn key={e.uuid} start={l.start} at={e.at} className={`peer-turn${inherited ? ` ${inherited}` : ""}`} style={peerTint(`automation:${e.peer.automation}`)}
                 avatar={<LetterAvatar seed={`automation:${e.peer.automation}`} name={e.peer.automation} />}
-                name={e.peer.automation} sub="from an automation">
+                name={e.peer.automation} sub="automation">
                 <div className="peer-bubble"><Markdown text={e.text} /></div>
               </Turn>
             );
@@ -911,8 +936,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const lastBlock = blocks.at(-1);
   const liveSteps = stepsLive && lastBlock?.kind === "tools" ? stepsSummary(lastBlock.items, stepsLive, activity) : null;
   const dockLine = liveSteps
-    ? { action: liveSteps.text ?? `${claude} is thinking…`, meta: liveSteps.step, since: stepsLive === "step" ? lastBlock?.kind === "tools" ? lastBlock.items.at(-1)?.at : undefined : undefined, stalled: false }
-    : workingRow ? { action: stalled ? `No output for ${stalled} min` : plainActivity(activity) ?? `${claude} is thinking…`, meta: undefined, since: ticket.runStartedAt, stalled: !!stalled }
+    ? { action: liveSteps.text ?? LIVE_THINKING, meta: liveSteps.step, since: stepsLive === "step" ? lastBlock?.kind === "tools" ? lastBlock.items.at(-1)?.at : undefined : undefined, stalled: false }
+    : workingRow ? { action: stalled ? `No output for ${stalled} min` : plainActivity(activity) ?? LIVE_THINKING, meta: undefined, since: ticket.runStartedAt, stalled: !!stalled }
     : null;
   const docked = dockShown({ working: running, hasLiveLine: !!dockLine, liveInView });
   // Watch the bubble again whenever it may be a new element (a new step group, a sent message, the run starting).
@@ -920,9 +945,28 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     const root = scroller.current;
     const line = dockLine ? root?.querySelector("[data-live-line]") : null;
     if (!root || !line || typeof IntersectionObserver === "undefined") return setLiveInView(true);
-    const io = new IntersectionObserver(([e]) => setLiveInView(e.isIntersecting), { root });
+    let later: ReturnType<typeof setTimeout> | undefined;
+    const onScreen = () => {
+      const a = line.getBoundingClientRect();
+      const b = root.getBoundingClientRect();
+      return a.bottom > b.top && a.top < b.bottom;
+    };
+    const io = new IntersectionObserver((list) => {
+      const e = list.at(-1);
+      clearTimeout(later);
+      // A new message redraws the bubble: the old one, gone from the page, reports "not in view" before the new one is
+      // watched. Only a bubble still on the page that stays out of view for a moment brings the row up.
+      if (!e || !e.target.isConnected) return;
+      if (e.isIntersecting) return setLiveInView(true);
+      later = setTimeout(() => {
+        if (line.isConnected && !onScreen()) setLiveInView(false);
+      }, DOCK_AFTER_MS);
+    }, { root });
     io.observe(line);
-    return () => io.disconnect();
+    return () => {
+      clearTimeout(later);
+      io.disconnect();
+    };
   }, [!!dockLine, stepsLive, workingRow, blocks.length, pending.length, queued.length, page === null]);
   // A tap on the docked row: back to the live bubble. When the typing bubble's step list is open, the bubble heads that
   // list, so the bottom of the chat is the end of the list, not the bubble: fold the list first, then the bubble is
@@ -1062,7 +1106,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
             <Fragment key={first.uuid}>
               {helpAt.get(i)?.map((c) => <HelpCardView key={c.id} card={c} />)}
               {notesAt.get(i)?.map((nt) => <StatusNoteView key={nt.at} text={nt.text} />)}
-              {resultsAt.get(i)?.map((r) => <ResultCardView key={`${r.ticketId}-${r.at}`} r={r} onOpenTicket={onOpenTicket} />)}
+              {resultsAt.has(i) && <TaskResults results={resultsAt.get(i)!} seenUntil={lastMineAt} onOpenTicket={onOpenTicket} />}
               {sideView(i)}
               {i === dividerAt && divider}
               {layout[i].divider && <TimeDivider label={layout[i].divider!} />}
@@ -1079,7 +1123,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         {dividerAt === blocks.length && divider}
         {helpAt.get(blocks.length)?.map((c) => <HelpCardView key={c.id} card={c} />)}
         {notesAt.get(blocks.length)?.map((nt) => <StatusNoteView key={nt.at} text={nt.text} />)}
-        {resultsAt.get(blocks.length)?.map((r) => <ResultCardView key={`${r.ticketId}-${r.at}`} r={r} onOpenTicket={onOpenTicket} />)}
+        {resultsAt.has(blocks.length) && <TaskResults results={resultsAt.get(blocks.length)!} seenUntil={lastMineAt} onOpenTicket={onOpenTicket} />}
         {sideView(blocks.length)}
         {help && <HelpPending help={help} />}
         {/* Replies sent while Claude wasn't working are part of the timeline: plain bubbles, before Claude's reply. */}
@@ -1106,14 +1150,14 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         {waitingHandoff.map((h) => (
           <Turn key={h.at} start={tailStart()} className="live">
             {liveView(h.text).text && <div className="reply-text"><Markdown text={liveView(h.text).text} drafts /></div>}
-            {liveView(h.text).preparing && <div className="live-line preparing"><span className="live-action">{liveView(h.text).preparing}</span></div>}
+            {liveView(h.text).preparing && <div className="preparing-line"><span className="live-action">{liveView(h.text).preparing}</span></div>}
           </Turn>
         ))}
         {live && (
           <Turn start={tailStart()} className="live">
             <div aria-busy="true">
               {liveView(live).text && <div className="reply-text writing"><Markdown text={liveView(live).text} drafts /></div>}
-              {liveView(live).preparing && <div className="live-line preparing"><span className="live-action">{liveView(live).preparing}</span></div>}
+              {liveView(live).preparing && <div className="preparing-line"><span className="live-action">{liveView(live).preparing}</span></div>}
             </div>
           </Turn>
         )}
@@ -1153,15 +1197,19 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           );
         })}
         {queued.filter((q) => (q.peer && !HUDDLE_TAG.test(q.text)) || (q.from && !inSession({ ...q, text: fromTicket(q.text)?.text ?? q.text }, entries))
-          || (q.automation && !inSession({ ...q, text: fromAutomation(q.text)?.text ?? q.text }, entries))).map((q) => {
+          || (q.automation && !inSession({ ...q, text: fromAutomation(q.text)?.text ?? q.text }, entries))
+          || (q.outside && !inSession(q, entries))).map((q) => {
           const body = q.from ? fromTicket(q.text)?.text ?? q.text : q.automation ? fromAutomation(q.text)?.text ?? q.text : q.text.split("<ckanban-context")[0].trim();
           const state = q.state === "queued" ? q.automation ? `queued · ${claude} reads this once its current reply ends` : `queued · ${claude} reads this at its next step` : `not sent · ${claude} was stopped before reading it`;
           tail = "peer";
           return (
-            <Turn key={q.id} start className="pending"
+            <Turn key={q.id} start className={`pending peer-turn${q.outside ? " outside-turn" : ""}`}
+              style={q.outside ? undefined : peerTint(q.from ? q.from.ticketId : q.automation ? `automation:${q.automation.name}` : "board")}
               avatar={q.from ? <LetterAvatar seed={q.from.ticketId} name={q.from.title} />
-                : q.automation ? <LetterAvatar seed={`automation:${q.automation.name}`} name={q.automation.name} /> : <LetterAvatar seed="board" name="Board" />}
-              name={q.from ? peerName(q.from.ticketId, q.from.title) : q.automation ? `${q.automation.name} (automation)` : "From the board"} sub={state}>
+                : q.automation ? <LetterAvatar seed={`automation:${q.automation.name}`} name={q.automation.name} />
+                : q.outside ? <OutsideAvatar /> : <LetterAvatar seed="board" name="Board" />}
+              name={q.from ? peerName(q.from.ticketId, q.from.title) : q.automation ? q.automation.name : q.outside ? q.outside.host : "From the board"}
+              sub={q.from ? `another ticket · ${state}` : q.automation ? `automation · ${state}` : q.outside ? `outside the board · ${state}` : state}>
               <div className="peer-bubble"><Markdown text={body} /></div>
               {q.state === "unsent" && (
                 <div className="queued-actions">

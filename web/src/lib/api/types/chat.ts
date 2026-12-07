@@ -52,6 +52,8 @@ export interface QueuedMessage {
   from?: { ticketId: string; title: string };
   /** A later item of an automation's thread: which automation (shown with its name, not as yours). */
   automation?: { loopId: string; name: string };
+  /** Sent by a Claude session outside the board (Claude Code in a terminal...): its name; shown on the left, not as yours. */
+  outside?: { host: string };
   /** A slash command: Claude Code runs it as its own turn, after the current one. */
   slash?: "prompt" | "local";
 }
@@ -130,7 +132,7 @@ export interface SessionEntry {
   unreadable?: "questions" | "proposal" | "tickets";
   /** A message from outside the user (a huddle digest): in = into this session. */
   /** ticketId and title: a message another ticket's Claude sent (text is just the message); ticketId null: a huddle digest. */
-  peer?: { dir: "in" | "out"; ticketId: string | null; title?: string; automation?: string };
+  peer?: { dir: "in" | "out"; ticketId: string | null; title?: string; automation?: string; outside?: string };
   /** Huddle messages delivered to this ticket's session (a peer entry too): the huddle's id. text is the digest. */
   huddleId?: string;
   /** Worktree setup that ran before this prompt (shown as a row before it). */

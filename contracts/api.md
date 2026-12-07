@@ -60,7 +60,7 @@ key saved on this Mac (board keys, passes) is replaced before it leaves the daem
 |---|---|---|
 | `x-ckanban-run` (`RUN_HEADER`) | `<board slug>/<ticket id>` | The caller is a board run or chat of that ticket (sent by the MCP tools inside runs). Many user-only actions refuse it (403). For ticket changes, "run rights" decide what it may touch (see below). Schedule and job edits are credited to that ticket. |
 | `x-ckanban-huddle-agent` (`HUDDLE_HEADER`) | the agent's huddle token | The caller is a huddle participant. Used by huddle routes to identify the sender; most board changes refuse it. |
-| `x-ckanban-source` (`SOURCE_HEADER`) | `ui` or `mcp` | Where the request comes from. `ui` turns on the "work at the same time" 409 (with `confirm`) on ticket PATCH and huddle start. Recorded on huddle posts (`HuddleSource`; anything else is `none`). |
+| `x-ckanban-source` (`SOURCE_HEADER`) | `ui`, `mcp`, `outside` or `outside:<MCP client name>` | Where the request comes from. `ui` turns on the "work at the same time" 409 (with `confirm`) on ticket PATCH and huddle start. Recorded on huddle posts (`HuddleSource`; anything else is `none`). `outside...` is sent by the MCP server's `chat_ticket` when no board run, quick chat, front desk, huddle agent or ask_ticket fork (`CKANBAN_OUTPUT_DIR`) started it (a Claude session outside the board); on ticket `POST .../chat` without `x-ckanban-run` or `x-ckanban-huddle-agent` it adds a mark to the ticket's `outsideIn` (name `Claude Code` for `claude-code`, `Claude desktop` for `claude-ai`, else `Claude`) and the queued message's `outside: {host}` (the mark's `qid` is that message's id; discarding it removes the mark, sending it again after a Stop sets the mark's `at` to then, and once it leaves the queue the mark gets `out`, when it did). The text Claude gets is unchanged. |
 | `x-ckanban-quick-chat` (`QUICK_CHAT_HEADER`) | `<board>/<chat id>` | Sent by tools inside a quick chat run. Only used to refuse schedule deletes. |
 | `x-ckanban-frontdesk` (`FRONT_DESK_HEADER`) | `<board>/<chat id>/<secret>` | The Telegram front desk. See below. |
 | `tailscale-user-login` | Tailscale login | Remote listener only: must match the allowed login. |
@@ -871,7 +871,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
-| POST | `/chat` | `{text, fresh?, keep?}` | 202 `TicketView` (while a run works, the message is in `queued` and steers it; `/model` and `/effort` only set the ticket and its `notice`) | 400 no text, 403 run rights, 409 loop or conflict, 500 other refusals (see Quirks) |
+| POST | `/chat` | `{text, fresh?, keep?}` | 202 `TicketView` (while a run works, the message is in `queued` and steers it; `/model` and `/effort` only set the ticket and its `notice`; from outside the board (see `x-ckanban-source`) also an `outsideIn` mark, newest 30) | 400 no text, 403 run rights, 409 loop or conflict, 500 other refusals (see Quirks) |
 | POST | `/queued/:msgId` | body ignored | 202 `TicketView` (sends a queued message now) | 404, 409 |
 | PATCH | `/queued/:msgId` | `{text}` | 200 `TicketView` | 400, 404, 409 |
 | DELETE | `/queued/:msgId` | | 200 `TicketView` | 404, 409 |

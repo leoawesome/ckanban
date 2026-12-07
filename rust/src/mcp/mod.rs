@@ -77,6 +77,8 @@ pub struct Ctx {
     pub client: Client,
     pub cwd: PathBuf,
     pub env: Env,
+    /// `clientInfo.name` the MCP client sent (initialize, or a request's `_meta`): "claude-code" for Claude Code.
+    pub client_name: std::sync::OnceLock<String>,
 }
 
 #[derive(serde::Deserialize, Clone, Copy)]
@@ -128,7 +130,7 @@ async fn serve() {
     let config = std::fs::read_to_string(root.join("config.json")).ok();
     let port = crate::settings::board_port(env.get("CKANBAN_PORT"), config.as_deref());
     let cwd = std::env::current_dir().unwrap_or_default();
-    let ctx = Arc::new(Ctx { client: Client::new(port, &env), cwd, env });
+    let ctx = Arc::new(Ctx { client: Client::new(port, &env), cwd, env, client_name: Default::default() });
     let out = Arc::new(Mutex::new(tokio::io::stdout()));
     let mut stdin = tokio::io::stdin();
     let mut buf: Vec<u8> = vec![];
@@ -201,6 +203,9 @@ async fn handle_message(msg: &Value, ctx: &Ctx) -> Option<String> {
     let id_json = id.map_or("null".to_string(), Value::to_string);
     let reply = |result: String| Some(format!(r#"{{"jsonrpc":"2.0","id":{id_json},"result":{result}}}"#));
     let params = js::get(msg, "params").cloned().unwrap_or(Value::Null);
+    if let Some(name) = client_name_of(&params) {
+        let _ = ctx.client_name.set(name);
+    }
     match js::get(msg, "method").and_then(Value::as_str) {
         Some("initialize") => {
             let asked = js::s(&params, "protocolVersion");
@@ -228,6 +233,14 @@ async fn handle_message(msg: &Value, ctx: &Ctx) -> Option<String> {
             Some(format!(r#"{{"jsonrpc":"2.0","id":{id_json},"error":{{"code":-32601,"message":{}}}}}"#, q(&format!("method not found: {method}"))))
         }
     }
+}
+
+/// The client's name in `initialize` params (`clientInfo.name`) or a request's `_meta` (newer protocol), kept to
+/// lowercase letters, digits and `-` (at most 40), so it is safe in a header.
+fn client_name_of(params: &Value) -> Option<String> {
+    let info = js::get(params, "clientInfo").or_else(|| js::get(params, "_meta").and_then(|m| js::get(m, "io.modelcontextprotocol/clientInfo")));
+    let name: String = info.and_then(|i| js::s(i, "name"))?.to_lowercase().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(40).collect();
+    (!name.is_empty()).then_some(name)
 }
 
 /// A tool result as Bun writes it: one text block, isError only when true.
@@ -307,6 +320,9 @@ fn assert_can_change(env: &Env) -> R<()> {
     Ok(())
 }
 
+/// Set on board-started claude processes, also an ask_ticket fork that has no other board variable.
+pub const OUTPUT_DIR_ENV: &str = "CKANBAN_OUTPUT_DIR";
+
 impl Ctx {
     /// CKANBAN_TICKET, the board run this process belongs to.
     pub fn run_env(&self) -> Option<&str> {
@@ -319,6 +335,16 @@ impl Ctx {
     /// The board a board run belongs to (runProfile).
     pub fn run_profile(&self) -> Option<&str> {
         self.run_env().and_then(|v| v.split('/').next()).filter(|s| !s.is_empty())
+    }
+    /// A Claude session outside the board: no board run, quick chat, front desk, huddle agent or ask_ticket fork
+    /// (`CKANBAN_OUTPUT_DIR` alone, `board/src/runloop/ask.rs`) started this process.
+    /// Its `x-ckanban-source` for a chat message: `outside:<client name>` (`outside` when the client gave none).
+    pub fn outside_source(&self) -> Option<String> {
+        let board = [RUN_ENV, client::QUICK_CHAT_ENV, client::FRONT_DESK_ENV, client::HUDDLE_AGENT_ENV, OUTPUT_DIR_ENV].iter().any(|k| self.env.get(k).is_some());
+        if board {
+            return None;
+        }
+        Some(self.client_name.get().map_or_else(|| "outside".to_string(), |n| format!("outside:{n}")))
     }
     pub fn caller(&self) -> client::Caller {
         client::Caller { run: self.run_env().map(str::to_string), agent: self.env.get(client::HUDDLE_AGENT_ENV).map(str::to_string) }
@@ -503,6 +529,31 @@ pub const SHOWN: &str = "Shown to the user as a card. End your turn and wait for
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ctx(env: &[(&str, &str)]) -> Ctx {
+        let env = Env(env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect());
+        Ctx { client: Client::new(1, &env), cwd: PathBuf::new(), env, client_name: Default::default() }
+    }
+
+    #[test]
+    fn client_name_from_initialize_or_meta() {
+        assert_eq!(client_name_of(&serde_json::json!({ "clientInfo": { "name": "claude-code" } })).as_deref(), Some("claude-code"));
+        let meta = serde_json::json!({ "_meta": { "io.modelcontextprotocol/clientInfo": { "name": "Claude AI" } } });
+        assert_eq!(client_name_of(&meta).as_deref(), Some("claudeai"));
+        assert_eq!(client_name_of(&serde_json::json!({ "clientInfo": { "name": "\r\n" } })), None);
+        assert_eq!(client_name_of(&Value::Null), None);
+    }
+
+    #[test]
+    fn outside_source_only_without_a_board_identity() {
+        let c = ctx(&[]);
+        assert_eq!(c.outside_source().as_deref(), Some("outside"));
+        c.client_name.set("claude-code".into()).unwrap();
+        assert_eq!(c.outside_source().as_deref(), Some("outside:claude-code"));
+        for k in [RUN_ENV, client::QUICK_CHAT_ENV, client::FRONT_DESK_ENV, client::HUDDLE_AGENT_ENV, OUTPUT_DIR_ENV] {
+            assert_eq!(ctx(&[(k, "kanban/t_1")]).outside_source(), None, "{k}");
+        }
+    }
 
     #[test]
     fn tools_json_is_complete() {

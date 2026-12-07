@@ -102,6 +102,7 @@
     "queued": { "type": "array", "items": { "$ref": "#/$defs/obj" } },
     "telegramIn": { "type": "array", "items": { "$ref": "#/$defs/obj" } },
     "telegramOut": { "type": "array", "items": { "$ref": "#/$defs/obj" } },
+    "outsideIn": { "type": "array", "maxItems": 30, "items": { "type": "object", "required": ["at", "text", "host"], "properties": { "at": { "type": "string" }, "text": { "type": "string" }, "host": { "type": "string" }, "qid": { "type": "string" } } }, "description": "Chat messages a Claude session outside the board sent (POST .../chat with x-ckanban-source outside), newest 30: when (written before the message), the first 2000 characters, the name shown, and qid, the queued message it rode in (removed with it on DELETE .../queued/:msg). Only the chat page reads it; Claude gets the message as the user's." },
     "telegramReport": { "$ref": "#/$defs/nullableObj" },
     "interrupted": { "$ref": "#/$defs/nullableObj" },
     "slotWait": { "$ref": "#/$defs/nullableObj" },

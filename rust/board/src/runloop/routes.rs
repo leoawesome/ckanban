@@ -308,14 +308,42 @@ fn chat(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str) -> Res
     // "Send anyway" on an old chat: the user chose to keep it, so no automatic fresh chat for this message.
     let keep = b.get("keep") == Some(&Value::Bool(true)) && sender.is_none() && req.run.is_none();
     let waited = !runs.is_running(slug, id) && crate::index::attention::user_wait_reason(&target, target.s("sessionId").filter(|s| !s.is_empty()).and_then(|s| runs.sessions.summary(s)).as_ref()).is_some();
+    // A Claude session outside the board (the MCP server with no run, quick chat, front desk or huddle agent): sent
+    // to Claude exactly like the user's message; only the chat page labels it, from a mark kept beside it.
+    let outside = if sender.is_none() && req.run.is_none() && !req.huddle { req.source.as_deref().and_then(outside_host) } else { None };
+    // qid: the id its queued message gets, named here so the mark points at exactly that message (dropped with it
+    // on Discard, skipped by the chat page while it waits or is left unsent).
+    let qid = outside.map(|_| super::board::uuid());
     let (body, opts) = match &sender {
         Some(x) => (
             format!("Message from ticket {} (\"{}\"): {text}", x.id, x.title),
             ChatOptions { from_planner: true, from: Some(json!({ "ticketId": x.id, "title": x.title })), fresh, keep, ..Default::default() },
         ),
-        None => (text.clone(), ChatOptions { fresh, keep, ..Default::default() }),
+        None => (text.clone(), ChatOptions { fresh, keep, outside: outside.map(|h| json!({ "host": h })), msg_id: qid.clone(), ..Default::default() }),
     };
+    // Before the message is written, so the message in the conversation is never older than its mark.
+    let at = super::board::now_iso();
     let t = runs.chat(slug, id, &body, opts).map_err(err)?;
+    if let Some(host) = outside {
+        // Read and written under the board's lock (two chat_ticket calls at once keep both marks). The message is
+        // already sent, so a failed write is only logged.
+        let txt = crate::runs::js::head16(&text, 2000).to_string();
+        let done = runs.tickets.update_with(slug, id, move |meta| {
+            let mut list = meta.get("outsideIn").and_then(Value::as_array).cloned().unwrap_or_default();
+            // Claude may have read it already (its queued message dropped before this write): it left the queue now.
+            let gone = !meta.get("queued").and_then(Value::as_array).is_some_and(|q| q.iter().any(|m| m.get("id").and_then(Value::as_str) == qid.as_deref()));
+            let mut mark = json!({ "at": at, "text": txt, "host": host, "qid": qid.clone() });
+            if gone {
+                mark["out"] = json!(super::board::now_iso());
+            }
+            list.push(mark);
+            let cut = list.len().saturating_sub(super::rules::OUTSIDE_KEEP);
+            Ok(super::board::obj(json!({ "outsideIn": list[cut..].to_vec() })))
+        });
+        if let Err((_, e)) = done {
+            eprintln!("board: {slug}/{id}: couldn't keep the outside-session mark: {e}");
+        }
+    }
     if let Some(by) = started_by {
         runs.tickets.mark_started_by(slug, id, by);
     }
@@ -341,6 +369,17 @@ fn chat(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str) -> Res
     }
     let now = runs.tickets.get(slug, id).unwrap_or(t);
     Ok(Reply::Json(202, w.view_pub(slug, &now)))
+}
+
+/// The name shown for a Claude session outside the board, from its `x-ckanban-source` (`outside` or
+/// `outside:<MCP client name>`); None for any other source. Only known client names get their own name.
+pub fn outside_host(source: &str) -> Option<&'static str> {
+    let client = if source == "outside" { "" } else { source.strip_prefix("outside:")? };
+    Some(match client {
+        "claude-code" => "Claude Code",
+        "claude-ai" => "Claude desktop",
+        _ => "Claude",
+    })
 }
 
 impl RunLoop {
@@ -374,5 +413,21 @@ impl RunLoop {
         // It may be all that kept the main ticket's plan stuck.
         self.families.advance_plans(slug);
         Some(main.id.clone())
+    }
+}
+
+#[cfg(test)]
+mod outside_tests {
+    use super::outside_host;
+
+    #[test]
+    fn outside_host_names() {
+        assert_eq!(outside_host("outside:claude-code"), Some("Claude Code"));
+        assert_eq!(outside_host("outside:claude-ai"), Some("Claude desktop"));
+        assert_eq!(outside_host("outside:anything"), Some("Claude"));
+        assert_eq!(outside_host("outside"), Some("Claude"));
+        assert_eq!(outside_host("ui"), None);
+        assert_eq!(outside_host("mcp"), None);
+        assert_eq!(outside_host("outsider"), None);
     }
 }

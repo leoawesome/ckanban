@@ -82,6 +82,7 @@ export function speaker(b: Block): string {
   if (e.huddleId) return "huddle";
   if (e.peer?.ticketId) return `peer:${e.peer.ticketId}`;
   if (e.peer?.automation) return `automation:${e.peer.automation}`;
+  if (e.peer?.outside) return `outside:${e.peer.outside}`;
   if (e.role === "user") return "user";
   return e.commandOutput ? "command" : "claude";
 }

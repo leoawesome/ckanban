@@ -52,6 +52,15 @@
   --them-bubble: var(--surface);
   --me-bubble: var(--accent-strong);
   --on-me-bubble: var(--on-accent);
+  /* Chat teammates: one colour per kind of task (ResultCardView faces, names and tints) and how strongly a tinted
+     bubble takes its colour; --name-tint mixes a sender's avatar colour into a readable name (peer messages). */
+  --agent-explore: #2b5fb8;
+  --agent-build: #6f4fb0;
+  --agent-test: #2a7046;
+  --agent-review: #0f6a70;
+  --agent-fix: #a3336b;
+  --agent-tint: 9%;
+  --name-tint: 75%;
   color-scheme: light;
 }
 
@@ -97,6 +106,13 @@
   --them-bubble: var(--surface);
   --me-bubble: var(--accent-strong);
   --on-me-bubble: var(--on-accent);
+  --agent-explore: #86aef0;
+  --agent-build: #b9a0ec;
+  --agent-test: #6cc28e;
+  --agent-review: #63c6cb;
+  --agent-fix: #ee8fbd;
+  --agent-tint: 14%;
+  --name-tint: 55%;
   color-scheme: dark;
 }
 
@@ -748,7 +764,6 @@ textarea { resize: vertical; font-size: var(--fs-md); }
 .title-input { font-size: var(--fs-xl); font-weight: 700; border-color: transparent; background: transparent; padding: var(--sp-2) var(--sp-2h); margin-left: calc(-1 * var(--sp-2h)); }
 .title-input:hover { border-color: var(--border); }
 .drawer-meta { display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; padding: 0 var(--sp-6) var(--sp-4); }
-.live-line { margin: 0 var(--sp-5) var(--sp-4); font-family: var(--mono); font-size: var(--fs-xs); color: var(--accent-text); display: flex; gap: var(--sp-3); align-items: center; }
 .actions { display: flex; gap: var(--sp-3); flex-wrap: wrap; padding: 0 var(--sp-6) var(--sp-4); }
 .hint { margin: 0 var(--sp-5) var(--sp-4); font-size: var(--fs-sm); color: var(--muted); background: var(--surface-2); padding: var(--sp-3) var(--sp-3h); border-radius: var(--r-sm); }
 .section { padding: var(--sp-3) var(--sp-6) var(--sp-5); }
@@ -1735,11 +1750,12 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .turn-av-btn { position: relative; padding: 0; border: 0; margin: 0; cursor: pointer; font: inherit; -webkit-tap-highlight-color: transparent;
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; transition: transform var(--dur-base) var(--ease-out), filter var(--dur-base) var(--ease-out); }
 .turn-av-btn::before { content: ""; position: absolute; inset: -4px; border-radius: 50%; }
-/* While Claude works: a thin accent ring turns around the avatar of the turn it works in (ConvTurn useWorkingRing), the
-   chat's one moving thing. Reduced motion: the ring stays still and whole. */
+/* While Claude works: a thin ring around the avatar of the turn it works in (ConvTurn useWorkingRing), the chat's one
+   moving thing: a full faint circle with one bright arc turning, centred on the face. Reduced motion: the ring stays
+   still and whole. */
 .turn-av.ringing::after {
-  content: ""; position: absolute; inset: -3px; border-radius: 50%; pointer-events: none;
-  border: 2px solid transparent; border-top-color: var(--accent); border-right-color: var(--accent); animation: spin 1s linear infinite;
+  content: ""; position: absolute; inset: -3px; border-radius: 50%; pointer-events: none; box-sizing: border-box;
+  border: 2px solid color-mix(in srgb, var(--accent) 22%, transparent); border-top-color: var(--accent); animation: spin 1.1s linear infinite;
 }
 @media (prefers-reduced-motion: reduce) { .turn-av.ringing::after { animation: none; border-color: color-mix(in srgb, var(--accent) 60%, transparent); } }
 .qc-thread .turn-av-btn::before { inset: -6px; }
@@ -1839,12 +1855,11 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .steps-icon { flex: none; display: inline-flex; align-items: center; }
 .steps-line li { overflow-wrap: anywhere; }
 
-/* Claude's live line before the turn has steps, or when the run went quiet: plain text like the steps line (ConvTurn
-   WorkingRow); "Preparing questions…" under a reply that is still streaming uses the same line. */
-.live-line { display: flex; align-items: baseline; gap: var(--sp-2h); font-size: var(--fs-sm); color: var(--muted); padding: var(--sp-1) 0; min-width: 0; }
+/* "Preparing questions…" under a reply that is still streaming: one plain muted line (Chat.tsx). Claude's live line
+   itself is the typing bubble (.live-line.typing, further down). */
+.preparing-line { display: flex; align-items: baseline; gap: var(--sp-2h); font-size: var(--fs-sm); color: var(--muted); padding: var(--sp-1) 0; min-width: 0; }
 .live-action { min-width: 0; overflow-wrap: anywhere; color: var(--text); }
 .live-meta, .working-time { flex: none; font-variant-numeric: tabular-nums; }
-.live-line.stalled, .live-line.stalled .live-action { color: var(--warn); font-weight: 600; }
 .turn.working .stall-actions, .turn.working .btn { align-self: flex-start; }
 /* A main ticket's steps working now (Chat.tsx StepsWorking): live, never a saved message */
 .steps-live { display: flex; align-items: baseline; gap: var(--sp-3); font-size: var(--fs-sm); color: var(--muted); padding: var(--sp-2) 0; min-width: 0; }
@@ -4697,7 +4712,7 @@ a.auto-li-title:hover { color: var(--accent-text); text-decoration: underline; }
   .tag-add, .segmented button, .hd-seg button, .act-btn, .board-bar .tag-filter .chip { min-height: var(--tap); }
   .board-bar .search input, .file-filter input { min-height: var(--tap); }
   .star-toggle { width: var(--tap); height: var(--tap); }
-  :is(.result-card .r-links, .huddle-closed) .link-btn, .link-btn.chat-more-files, .mini-link.run-settings-more,
+  .huddle-closed .link-btn, .link-btn.chat-more-files, .mini-link.run-settings-more,
   .link-btn.new-ticket-from-chat, .link-btn.more-options, .link-btn.proposal-more {
     display: inline-flex; align-items: center; min-height: var(--tap); padding: 0 var(--sp-2h); margin: calc(-1 * var(--sp-3h)) calc(-1 * var(--sp-2h));
   }
@@ -4915,17 +4930,72 @@ button.fc-chip:hover, button.fc-chip[aria-expanded="true"] { color: var(--text);
 .gather-new input { width: auto; flex: 1; }
 
 /* A tool ticket's result in its main ticket's chat (main-ticket.ts). */
-.result-card { border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: var(--r-md); padding: var(--sp-3) var(--sp-5); max-width: 90%; background: var(--surface); margin: var(--sp-2h) 0; }
-.result-card.bad { border-left-color: var(--err); }
-.result-card .r-head { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; font-size: var(--fs-xs); color: var(--muted); }
-.result-card .r-head b { color: var(--text); font-weight: 600; font-size: var(--fs-sm); }
-.result-card .r-state { font-size: var(--fs-2xs); font-weight: 600; padding: var(--sp-1) var(--sp-3); border-radius: var(--r-pill); }
-.result-card .r-state.done { background: var(--ok-soft); color: var(--ok); }
-.result-card .r-state.fail { background: var(--err-soft); color: var(--err); }
-.result-card .r-summary { margin: var(--sp-2h) 0; font-size: var(--fs-md); line-height: 1.5; overflow-wrap: anywhere; }
-.result-card .r-folder { margin: var(--sp-2) 0; }
-.result-card .r-links { display: flex; gap: var(--sp-4); font-size: var(--fs-xs); }
-.result-card .r-links .link-btn { font-weight: 600; }
+/* Tool tickets' results in their parent's chat (ResultCardView): each task kind is a teammate with a round tinted face
+   and its own colour (--k). Results that went well share one "Tasks" message (a lead row with the faces, then a row
+   per task, cut with "…" while closed); one that needs the user is its own open message, red or amber. */
+.k-build { --k: var(--agent-build); }
+.k-test { --k: var(--agent-test); }
+.k-review { --k: var(--agent-review); }
+.k-explore { --k: var(--agent-explore); }
+.k-fix { --k: var(--agent-fix); }
+.k-task { --k: var(--muted); }
+.mate-av {
+  position: relative; flex: none; width: 24px; height: 24px; border-radius: 50%; display: inline-grid; place-items: center; color: var(--k);
+  background: color-mix(in srgb, var(--k) 16%, var(--surface)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--k) 45%, transparent);
+}
+.chat-log .turn > .mate-av.turn-av { color: var(--k); font-size: inherit; }
+.mate-badge {
+  position: absolute; right: calc(-1 * var(--sp-2)); top: calc(-1 * var(--sp-2)); width: 14px; height: 14px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--err); color: var(--surface); font-size: var(--fs-2xs); font-weight: 700; line-height: 1; box-shadow: 0 0 0 2px var(--chat-bg);
+}
+.mate-badge.ask { background: var(--warn); }
+.mate-turn .turn-name b { color: var(--k); }
+.team-msg, .alert-msg { width: 100%; max-width: 72ch; border-radius: var(--r-bubble); border-bottom-left-radius: var(--r-sm); overflow: hidden; }
+.team-msg { border: 1px solid var(--border); background: var(--surface-2); }
+.team-lead { display: flex; align-items: center; gap: var(--sp-3); min-height: var(--tap); padding: 0 var(--sp-4); font-size: var(--fs-md); font-weight: 600; }
+.team-faces { display: flex; }
+.team-faces .mate-av { box-shadow: 0 0 0 2px var(--surface-2), inset 0 0 0 1.5px color-mix(in srgb, var(--k) 45%, transparent); }
+.team-faces .mate-av + .mate-av { margin-left: calc(-1 * var(--sp-3)); }
+.team-row + .team-row, .team-lead + .team-row { border-top: 1px solid var(--border); }
+.result-head {
+  display: flex; align-items: center; gap: var(--sp-3); width: 100%; min-height: 40px; padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-4); border: 0;
+  background: none; color: var(--text); font: inherit; font-size: var(--fs-md); line-height: 1.5; text-align: left; cursor: pointer; transition: background var(--dur-fast);
+}
+.result-head:hover, .result-head:active { background: color-mix(in srgb, var(--k, var(--muted)) 10%, transparent); }
+.result-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.open > .result-head { align-items: flex-start; }
+.open > .result-head > .mate-av { margin-top: calc(-1 * var(--sp-1)); }
+.result-icon, .result-chev { flex: none; display: inline-flex; align-items: center; height: 1.5em; }
+.result-chip { flex: none; padding: 0 var(--sp-3); border-radius: var(--r-pill); font-size: var(--fs-xs); font-weight: 700; line-height: 1.5em; white-space: nowrap; }
+.result-chip.ok { background: var(--ok-soft); color: var(--ok); }
+.result-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.alert-msg .result-title { font-weight: 600; }
+.open > .result-head .result-title { white-space: normal; overflow-wrap: anywhere; }
+.result-chev { color: var(--muted); transition: transform var(--dur-base); }
+.open > .result-head .result-chev { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .result-head, .result-chev { transition: none; } }
+.result-body { padding: 0 var(--sp-4) var(--sp-2); }
+.team-row .result-body { padding-left: calc(var(--sp-4) + var(--sp-6) + var(--sp-3)); }
+.result-summary { font-size: var(--fs-md); line-height: 1.5; overflow-wrap: anywhere; }
+.result-meta { margin: var(--sp-2) 0 0; font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
+.result-acts { display: flex; flex-wrap: wrap; gap: var(--sp-1); margin: var(--sp-1) 0 0 calc(-1 * var(--sp-3)); }
+.result-acts .act-btn { font-weight: 600; }
+/* Needs the user: red (a problem, failed, blocked, the limit) or amber (a question); the chip says which. */
+.alert-msg.bad { --k: var(--err); border: 1px solid color-mix(in srgb, var(--err) 45%, transparent); background: var(--err-soft); }
+.alert-msg.ask { --k: var(--warn); border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); background: var(--warn-soft); }
+.alert-msg .result-icon { color: var(--k); }
+.alert-msg .result-chip { background: color-mix(in srgb, var(--k) 14%, transparent); color: var(--k); }
+.alert-msg .result-meta { color: var(--text); opacity: 0.8; }
+@media (max-width: 720px) {
+  .result-head { min-height: var(--tap); }
+  .team-msg, .alert-msg { max-width: none; }
+  /* Opened, a long title beside the chip would be a narrow column: it takes its own line under the chip. */
+  .alert-msg.open > .result-head, .team-row.open > .result-head:has(.result-chip) { flex-wrap: wrap; row-gap: var(--sp-1); }
+  .alert-msg.open > .result-head .result-title, .team-row.open > .result-head:has(.result-chip) .result-title { order: 1; flex-basis: 100%; }
+  .alert-msg.open > .result-head .result-chev, .team-row.open > .result-head:has(.result-chip) .result-chev { margin-left: auto; }
+  /* A team row with a chip ("Passed"): the title lines up with its summary below (after the face), not under it. */
+  .team-row.open > .result-head:has(.result-chip) .result-title { padding-left: calc(var(--sp-6) + var(--sp-3)); }
+}
 
 /* ---- Side panel column on the right (SidePanels.tsx): Terminal, Files, Changes, Team and Claude stacked top to bottom.
    It pushes the board narrower; an open ticket sits between the board and the column (.drawer-wrap.beside-panels). ---- */
@@ -5814,7 +5884,7 @@ ul.family-tab-tree { list-style: none; margin: 0; }
   .ft-done-fold, .show-more-row { min-height: var(--tap); }
   /* B12: your own message shows a ⋯ under it as the cue that a tap shows Copy, Fork and Rewind. */
   .user-msg:not(.shown):not(.open) > .me-actions:not(.sending) { display: flex; }
-  .user-msg:not(.shown):not(.open) > .me-actions:not(.sending) > :not(.me-more):not([role="status"]) { display: none; }
+  .user-msg:not(.shown):not(.open) > .me-actions:not(.sending) > :not(.me-more):not(.me-receipt):not([role="status"]) { display: none; }
   .me-more { display: inline-flex; position: relative; color: var(--muted); opacity: 0.7; padding: 0 var(--sp-2); min-height: 20px; }
   .me-more::after { content: ""; position: absolute; left: 50%; top: 50%; width: var(--tap); height: var(--tap); transform: translate(-50%, -50%); }
   .user-msg.shown .me-more, .user-msg.open .me-more { opacity: 1; }
@@ -5989,6 +6059,16 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 .chat-log .turn .reply-text .md > :first-child { margin-top: 0; }
 .chat-log .turn .reply-text .md > :last-child { margin-bottom: 0; }
 .chat-log .peer-bubble { border-radius: var(--r-bubble); border-bottom-left-radius: var(--r-sm); background: var(--them-bubble); }
+/* A message from another ticket or an automation: its bubble and name take the sender's letter-face colour (--peer, set
+   inline by Chat.tsx peerTint); "· another ticket" / "· automation" and the time follow, muted. Queued ones stay dashed. */
+.chat-log .peer-turn .peer-bubble { background: color-mix(in srgb, var(--peer) var(--agent-tint), var(--surface)); border-color: color-mix(in srgb, var(--peer) 25%, transparent); }
+.chat-log .turn.pending.peer-turn .peer-bubble { border-style: dashed; border-color: color-mix(in srgb, var(--peer) 55%, var(--muted)); }
+.chat-log .peer-turn .turn-name :is(b, .turn-link) { color: color-mix(in srgb, var(--peer) var(--name-tint), var(--text)); }
+.chat-log .peer-turn .turn-name .turn-link { text-decoration: underline; text-underline-offset: 2px; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); }
+.chat-log .peer-turn .turn-name > :is(span, time)::before { content: "· "; }
+/* A Claude session outside the board (Claude Code in a terminal...): the board's own greys, a terminal face. */
+.chat-log .outside-turn { --peer: var(--border-strong); }
+.turn-av.outside-av { background: var(--surface-2); color: var(--text); box-shadow: inset 0 0 0 1.5px var(--border-strong); }
 /* Cards under a reply stand on the chat page like the bubbles. */
 .chat-log .turn-body > :is(.proposal, .huddle-card, .chat-file, .teammate-card, .newtix, .branch-card),
 .chat-log .turn-body > .chat-files > .chat-file, .chat-log .turn-body .qform .q { background: var(--them-bubble); }
@@ -6014,7 +6094,18 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 /* "Queued", "Seen by Claude", "Not sent": one quiet line under the bubble. */
 .me-meta { display: inline-flex; align-items: center; justify-content: flex-end; gap: var(--sp-1); }
 .me-meta .icon { flex: none; }
-.me-receipt { margin-top: var(--sp-1); }
+/* In the row under the bubble (MessageActions.tsx): on a phone first, next to the ⋯; on a computer after the hover
+   buttons, so it stays at the bubble's edge while they are hidden. */
+.me-actions > .me-receipt { margin: 0; padding: var(--sp-2) var(--sp-3); white-space: nowrap; }
+@media (hover: hover) and (min-width: 721px) {
+  .me-actions > .me-receipt { order: 1; }
+  /* One line at the bubble's edge, also under a short message: the hidden hover buttons still take room, so the row
+     may reach past the bubble to its left (into the empty side of the chat) rather than wrap "Seen by Claude". */
+  .me-wrap > .me-actions { flex-wrap: nowrap; width: max-content; }
+}
+/* A narrow chat (the Claude panel's quick chat): "Fork" without "from here", so that one line still fits. */
+.chat-log { container: chat-log / inline-size; }
+@container chat-log (max-width: 520px) { .msg-long { display: none; } }
 
 /* Board events (moves, run starts, a board restart): small centred pills. */
 .chat-log > .chat-note { max-width: 90%; text-align: center; }
@@ -6024,18 +6115,34 @@ ul.family-tab-tree { list-style: none; margin: 0; }
   position: relative; min-height: 32px; padding: 0 var(--sp-3h) 0 var(--sp-3); border-radius: var(--r-pill); background: var(--surface-2);
 }
 
-/* The typing bubble: Claude's newest row while it works (a steps line or the working row). */
-.chat-log .steps-line.live > summary, .live-line.typing {
-  display: inline-flex; align-items: center; gap: var(--sp-2h); max-width: 100%; min-height: var(--tap); padding: var(--sp-3) var(--sp-4);
-  border: 1px solid var(--border); border-radius: var(--r-bubble); border-bottom-left-radius: var(--r-sm); background: var(--them-bubble);
-  font-size: var(--fs-md); color: var(--muted);
+/* The typing bubble: Claude's newest row while it works, the same in every live state (thinking, a step, between
+   steps: the steps line; before any step or stuck: the working row). Three dots, the action, then muted "· step 2 · 1s"
+   and, when there is a step list, a chevron at the end. Closed it is always one line: only the action gives way, cut
+   with "…". A tap opens the step list inside the same bubble, and the action then shows in full. */
+.chat-log .steps-line.live, .live-line.typing {
+  width: fit-content; max-width: 100%; border: 1px solid var(--border); border-radius: var(--r-bubble); border-bottom-left-radius: var(--r-sm);
+  background: var(--them-bubble); font-size: var(--fs-md); color: var(--muted);
 }
 .live-line.typing { align-self: flex-start; }
-/* On a narrow screen the step and time drop to a second line whole, not one word at a time. */
-.chat-log .steps-line.live > summary, .live-line.typing { flex-wrap: wrap; row-gap: 0; }
-.live-line.typing .live-action, .chat-log .steps-line.live .steps-text { color: var(--text); }
-.live-line.typing.stalled { border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
-.live-line.typing.stalled .live-action { color: var(--warn); }
+.chat-log .steps-line.live > summary, .live-line.typing {
+  display: flex; align-items: center; gap: var(--sp-2h); min-width: 0; max-width: 100%; min-height: var(--tap); padding: 0 var(--sp-3) 0 var(--sp-4);
+  white-space: nowrap; font-size: var(--fs-md);
+}
+.chat-log .steps-line.live > summary { border-radius: inherit; }
+.chat-log .steps-line.live > summary::after { content: none; }
+:is(.live-line.typing, .chat-log .steps-line.live > summary) .live-action { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+:is(.live-line.typing, .chat-log .steps-line.live > summary) :is(.live-meta, .steps-failed) { flex: none; }
+.live-chev { flex: none; margin-left: auto; color: var(--muted); transition: transform var(--dur-base) var(--ease-out); }
+.chat-log .steps-line.live[open] > summary > .live-chev { transform: rotate(90deg); }
+/* Opened: the action in full, wrapped (no "…"); the step list under it, inside the bubble. */
+.chat-log .steps-line.live[open] > summary { padding-top: var(--sp-2h); padding-bottom: var(--sp-2h); }
+.chat-log .steps-line.live[open] > summary .live-action { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.chat-log .steps-line.live > .tool-rows { margin: 0; padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-4); border-top: 1px solid var(--border); color: var(--muted); }
+/* Stuck (no output for a while): the same bubble in amber, no dots; what the user can do sits under it. */
+.live-line.typing.stalled { background: var(--warn-soft); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+.live-line.typing.stalled .live-action { color: var(--warn); font-weight: 600; }
+/* A computer with a mouse: the same line a little lower (mockup A on a computer). */
+@media (min-width: 721px) and (hover: hover) { .chat-log .steps-line.live > summary, .live-line.typing { min-height: 36px; } }
 .typing-dots { flex: none; display: inline-flex; align-items: center; gap: var(--sp-1); margin-right: var(--sp-1); }
 .typing-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: typing-bob 1.2s ease-in-out infinite; }
 .typing-dots i:nth-child(2) { animation-delay: 0.15s; }
@@ -6052,7 +6159,6 @@ ul.family-tab-tree { list-style: none; margin: 0; }
   .chat-log .turn > .turn-name { min-height: 0; }
   .chat-log .turn:has(> .turn-body > .reply-actions:last-child) { --av-lift: calc(var(--sp-7) + var(--sp-1)); }
   .chat-log .turn .reply-text { padding: var(--sp-3) var(--sp-4); }
-  .chat-log .steps-line.live > summary, .live-line.typing { font-size: var(--fs-lg); }
   /* The pill stays 32px to look at; its tap area reaches 44px. */
   .chat-log .steps-line:not(.live) > summary { min-height: 32px; padding: 0 var(--sp-3h) 0 var(--sp-3); }
   .chat-log .steps-line:not(.live) > summary::before { content: ""; position: absolute; inset: calc(-1 * var(--sp-2h)) 0; }
@@ -6094,7 +6200,8 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 .dock-live:hover { border-color: var(--border-strong); }
 .dock-live:active { background: var(--surface-2); }
 .dock-live:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.dock-live-line { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: var(--sp-2h); white-space: nowrap; overflow: hidden; }
+/* Padded by the ring's reach (inset -3px), so overflow: hidden cuts the long words, never the fox's round ring. */
+.dock-live-line { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: var(--sp-2h); white-space: nowrap; overflow: hidden; padding: var(--sp-2); margin-left: calc(-1 * var(--sp-2)); }
 .dock-live .live-action { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text); font-weight: 600; }
 .dock-live .live-meta { flex: none; font-variant-numeric: tabular-nums; }
 .dock-live.stalled .live-action { color: var(--warn); }

@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { copy } from "../../lib/api";
 import { avatarColor, avatarLetter } from "../avatar/avatar";
 import { plainActivity, stepsSummary } from "./chatTurns";
-import { ArrowUpIcon, CheckIcon, CopyIcon, StopSquareIcon } from "../../components/icons";
+import { ArrowUpIcon, CheckIcon, ChevronRightIcon, CopyIcon, StopSquareIcon } from "../../components/icons";
 import { AvatarFace, useAvatar, useClaudeName } from "../avatar/AvatarFace";
 import { openAvatarEditor } from "../avatar/AvatarEditor";
 import type { AvatarMood } from "../avatar/avatarLook";
@@ -72,7 +72,7 @@ export function LetterAvatar({ seed, name }: { seed: string; name: string }) {
   return <span className="turn-av" style={{ background: avatarColor(seed) }} aria-hidden>{avatarLetter(name)}</span>;
 }
 
-export function Turn({ start, avatar = <ClaudeAvatar />, name: given, sub, at, className, children }: {
+export function Turn({ start, avatar = <ClaudeAvatar />, name: given, sub, at, className, style, children }: {
   /** First row of the turn: shows the name line. */
   start: boolean;
   /** Drawn on every row; only the group's last row shows it (styles.css). null: none, for a row that isn't a message
@@ -84,12 +84,14 @@ export function Turn({ start, avatar = <ClaudeAvatar />, name: given, sub, at, c
   sub?: ReactNode;
   at?: string;
   className?: string;
+  /** E.g. a sender's colour (`--peer`) for its tinted bubble and name. */
+  style?: CSSProperties;
   children: ReactNode;
 }) {
   const claude = useClaudeName();
   const name = given ?? claude;
   return (
-    <div className={`turn${start ? " start" : ""}${className ? ` ${className}` : ""}`}>
+    <div className={`turn${start ? " start" : ""}${className ? ` ${className}` : ""}`} style={style}>
       {avatar}
       {start && (
         <div className="turn-name">
@@ -162,8 +164,9 @@ function useSecondTick(on: boolean) {
 /**
  * The steps of one reply: one pill after its text, "✓ Did 14 steps · 1 failed"; click to see each step by its real tool
  * name. While Claude works in this turn it is the typing bubble, the chat's one live line, in plain words: live "step"
- * names what the step does ("Looking through files · step 2 · 1s"), live "wait" is between steps ("Claude is thinking…
- * · 6 steps so far"). When the run ends the bubble turns into the pill in the same place.
+ * names what the step does ("Looking through files · step 2 · 1s"), live "wait" is between steps ("Thinking · 6 steps
+ * so far"). One line with a chevron at its end while closed; a tap opens the step list inside the same bubble, and the
+ * action then shows in full. When the run ends the bubble turns into the pill in the same place.
  */
 export function StepsLine({ items, live, activity, old, children }: {
   items: { text: string; error?: true; at?: string }[];
@@ -174,7 +177,6 @@ export function StepsLine({ items, live, activity, old, children }: {
   /** The step list (ToolRows). */
   children: ReactNode;
 }) {
-  const claude = useClaudeName();
   const s = stepsSummary(items, live, activity);
   const since = live === "step" ? items.at(-1)?.at : undefined;
   return (
@@ -182,8 +184,9 @@ export function StepsLine({ items, live, activity, old, children }: {
       {live ? (
         // The typing bubble; a tap opens the step list.
         <summary data-live-line="">
-          <LiveLine action={s.text ?? `${claude} is thinking…`} meta={s.step} since={since} />
+          <LiveLine action={s.text ?? LIVE_THINKING} meta={s.step} since={since} />
           {s.failed > 0 && <span className="steps-failed">· {s.failed} failed</span>}
+          <ChevronRightIcon size={14} className="icon live-chev" />
         </summary>
       ) : (
         <summary>
@@ -196,6 +199,10 @@ export function StepsLine({ items, live, activity, old, children }: {
     </details>
   );
 }
+
+/** The live line while Claude thinks (no step yet, or between steps). The fox and the name line already say who it is,
+ *  so no "Claude is…". Display text only: the server's marker stays THINKING_LINE (avatarMood.ts). */
+export const LIVE_THINKING = "Thinking";
 
 /**
  * What Claude is doing now, as one line: three soft dots, the action ("Using the browser") and, muted, the step and how
@@ -244,12 +251,11 @@ export function WorkingRow({ start, activity, startedAt, stalled, children }: {
   stalled?: number | null;
   children?: ReactNode;
 }) {
-  const claude = useClaudeName();
   return (
     <Turn start={start} at={start ? startedAt ?? undefined : undefined} className="working">
       {/* The typing bubble: the one live line while Claude works. */}
       <div className={`live-line typing${stalled ? " stalled" : ""}`} data-live-line="">
-        <LiveLine action={stalled ? `No output for ${stalled} min` : plainActivity(activity) ?? `${claude} is thinking…`}
+        <LiveLine action={stalled ? `No output for ${stalled} min` : plainActivity(activity) ?? LIVE_THINKING}
           since={startedAt} stalled={!!stalled} />
       </div>
       {children}

@@ -16,6 +16,8 @@ let d: Daemon;
 let user: Mcp;
 /** A board run of `host`. */
 let run: Mcp;
+/** A Claude session outside the board with no board variable at all (CKANBAN_OUTPUT_DIR alone is an ask_ticket fork). */
+let outside: Mcp;
 let host: string;
 let outDir: string;
 
@@ -35,11 +37,13 @@ beforeAll(async () => {
   const env = { MCP_TOOL_TIMEOUT: "6000", CKANBAN_OUTPUT_DIR: outDir };
   user = await startMcp(d, { env });
   run = await startMcp(d, { env: { ...env, CKANBAN_TICKET: `${SLUG}/${host}` } });
+  outside = await startMcp(d, { env: { MCP_TOOL_TIMEOUT: "6000" } });
 }, 60_000);
 
 afterAll(async () => {
   await user?.close();
   await run?.close();
+  await outside?.close();
   await d?.stop();
 }, 30_000);
 
@@ -251,9 +255,13 @@ describe("family group", () => {
     const comments = await d.api("GET", `${P}/tickets/${id}/comments`);
     expect(comments.data.map((c: any) => c.text)).toContain("A note from MCP");
 
-    const chat = await user.call("chat_ticket", { id, message: "please start" });
+    const chat = await outside.call("chat_ticket", { id, message: "please start" });
     expect(chat.text).toStartWith(`Sent to ${id}. `);
     await until(async () => (await ticket(id)).status !== "backlog", 15_000, "the chat to start a run");
+    // No board run, quick chat or front desk: a Claude session outside the board, marked beside the message.
+    const marks = (await ticket(id)).outsideIn;
+    expect(marks).toHaveLength(1);
+    expect(marks[0]).toMatchObject({ at: expect.any(String), text: "please start", host: "Claude" });
 
     const stop = await user.call("stop_ticket", { id });
     expect([`Stopped the run on ${id}.`, `${id} had no run to stop.`]).toContain(stop.text);
@@ -261,6 +269,23 @@ describe("family group", () => {
     const gone = await newTicket("To delete");
     expect((await user.call("delete_ticket", { id: gone })).text).toBe(`Deleted ${gone}.`);
     expect((await d.api("GET", `${P}/tickets/${gone}`)).status).toBe(404);
+  });
+
+  test("only chat_ticket from outside the board leaves an outsideIn mark", async () => {
+    const id = await newTicket("Outside marks");
+    await d.api("POST", `${P}/tickets/${id}/chat`, { text: "typed by the user" });
+    await d.api("POST", `${P}/tickets/${id}/chat`, { text: "a forged source" }, { "x-ckanban-source": "ui" });
+    const quick = await startMcp(d, { env: { MCP_TOOL_TIMEOUT: "6000", CKANBAN_QUICK_CHAT: `${SLUG}/c_1` } });
+    try {
+      expect((await quick.call("chat_ticket", { id, message: "from a quick chat" })).text).toStartWith(`Sent to ${id}. `);
+    } finally {
+      await quick.close();
+    }
+    // An ask_ticket fork has only CKANBAN_OUTPUT_DIR (`user` here): a board identity too.
+    expect((await user.call("chat_ticket", { id, message: "from a fork" })).text).toStartWith(`Sent to ${id}. `);
+    expect((await ticket(id)).outsideIn).toBeUndefined();
+    await outside.call("chat_ticket", { id, message: "from outside" });
+    expect((await ticket(id)).outsideIn.map((m: any) => m.text)).toEqual(["from outside"]);
   });
 
   test("delete_ticket keeps the ticket's waiting jobs and says so; cancelJobs cancels them; propose_delete lists them", async () => {

@@ -169,7 +169,7 @@ export function plainActivity(activity: string | null | undefined): string | nul
 }
 
 /** The steps line: done "Did 6 steps"; live on a step "Looking through files" with "step 3" beside it; live between
- *  steps (thinking) the plain action from the run's live line, else null (the caller says "<name> is thinking…").
+ *  steps (thinking) the plain action from the run's live line, else null (the caller says "Thinking").
  *  activity: the run's live line ("Running gh"), used when the step's own label says nothing plain. */
 export function stepsSummary(items: { text: string; error?: true }[], live: "step" | "wait" | false, activity?: string | null): { text: string | null; step: string; failed: number } {
   const failed = items.filter((t) => t.error).length;
@@ -253,7 +253,7 @@ const flat = (s: string) => s.replace(/\s+/g, " ").trim();
  * ticket's replies sent back there (the last reply starting with that text, from before it was sent).
  */
 export function telegramMarks(
-  entries: readonly { uuid: string; at: string; role: string; kind: string; text: string }[],
+  entries: readonly { uuid: string; at: string; role: string; kind: string; text: string; peer?: unknown }[],
   ins: readonly { at: string; text: string }[] = [], outs: readonly { at: string; text: string }[] = [],
 ): { in: Set<string>; out: Set<string> } {
   const inbound = new Set<string>();
@@ -261,7 +261,7 @@ export function telegramMarks(
   for (const m of ins) {
     const from = new Date(Date.parse(m.at) - 60_000).toISOString();
     const want = flat(m.text);
-    const e = entries.find((x) => x.role === "user" && x.kind === "text" && x.at >= from && !inbound.has(x.uuid) && flat(x.text) === want);
+    const e = entries.find((x) => x.role === "user" && x.kind === "text" && !x.peer && x.at >= from && !inbound.has(x.uuid) && flat(x.text) === want);
     if (e) inbound.add(e.uuid);
   }
   for (const o of outs) {
@@ -271,6 +271,52 @@ export function telegramMarks(
     if (e) outbound.add(e.uuid);
   }
   return { in: inbound, out: outbound };
+}
+
+/** How long after it left the queue (else after its mark) an outside message may reach the conversation. */
+export const OUTSIDE_WAIT_MS = 30 * 60_000;
+/** The mark is written a few ms before its message: a mark this much older than the loaded page still counts. */
+const OUTSIDE_SLACK_MS = 5_000;
+
+/** One outside-session mark (ticket.outsideIn): qid is its queued message, out when that left the queue. */
+export type OutsideMark = { at: string; text: string; host: string; qid?: string; out?: string };
+
+/**
+ * The user-role messages a Claude session outside the board sent (ticket.outsideIn, rust runloop/routes.rs chat): each
+ * mark takes the first not yet taken message with its text written at or after it (the board writes the mark before
+ * the message, so a user's same text sent just before is never taken) and within OUTSIDE_WAIT_MS of the moment its
+ * queued message left the queue (`out`, else the mark's time), and gets `peer.outside` (its host's name) so the chat
+ * shows it on the left. held: ids of messages still in ticket.queued (waiting or left unsent by Stop): their marks
+ * take nothing, since the message isn't in the conversation yet. loadedFrom: the oldest loaded message's time when
+ * earlier ones aren't loaded; a mark more than OUTSIDE_SLACK_MS older is skipped (its message may be on a page not
+ * loaded yet). Same array when nothing matches. A steer's appended <ckanban-context> is left out of the match.
+ */
+export function labelOutside<E extends { uuid: string; at: string; role: string; kind: string; text: string; peer?: { dir: "in" | "out"; ticketId: string | null; outside?: string } }>(
+  entries: E[], marks: readonly OutsideMark[] = [], loadedFrom?: string, held?: ReadonlySet<string>,
+): E[] {
+  if (!marks.length) return entries;
+  const hosts = new Map<string, string>();
+  const from = loadedFrom ? new Date(Date.parse(loadedFrom) - OUTSIDE_SLACK_MS).toISOString() : undefined;
+  for (const m of marks) {
+    if (from && m.at < from) continue;
+    if (m.qid && held?.has(m.qid)) continue;
+    const to = new Date(Date.parse(m.out && m.out > m.at ? m.out : m.at) + OUTSIDE_WAIT_MS).toISOString();
+    const want = flat(m.text);
+    const e = entries.find((x) => x.role === "user" && x.kind === "text" && !x.peer && x.at >= m.at && x.at <= to && !hosts.has(x.uuid)
+      && (m.text.length < 2000 ? flat(x.text.split("<ckanban-context")[0]) === want : flat(x.text).startsWith(want)));
+    if (e) hosts.set(e.uuid, m.host || "Claude");
+  }
+  return hosts.size ? entries.map((e) => hosts.has(e.uuid) ? { ...e, peer: { dir: "in" as const, ticketId: null, outside: hosts.get(e.uuid) } } : e) : entries;
+}
+
+/**
+ * A key that changes only when what labelOutside reads changes: the marks' times and queued ids, and which of those
+ * ids are still held in the queue. ticket.outsideIn is a new array on every ticket update, so the chat memoizes on this.
+ */
+export function outsideKey(marks: readonly OutsideMark[] | undefined, queued: readonly { id: string }[] | undefined): string {
+  if (!marks?.length) return "";
+  const ids = new Set((queued ?? []).map((q) => q.id));
+  return marks.map((m) => `${m.at}|${m.out ?? ""}|${m.qid && ids.has(m.qid) ? "h" : ""}|${m.text.length}`).join(",");
 }
 
 /** A board wake's grey line: "1 update from a tool ticket" (src/runs/prompts.ts wakeSummary) is "Update from 1 task", others "Board update: …". */

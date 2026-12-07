@@ -30,7 +30,6 @@ import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronUpIcon, CloseIcon, 
 import { useImagePaste } from "../../lib/imagePaste";
 import { useFocusTrap, useLayer } from "../../lib/layers";
 import { ticketBeside } from "../chat/sideChatLayout";
-import { takeTab } from "../../lib/pendingTab";
 import { escLeavesField, isStopKey, nextStep, stepTab, type DrawerTab } from "../../app/keynav";
 import { afterBar, provideTicketActions } from "../board/ticketActions";
 import type { CommandAction } from "../../app/CommandBar";
@@ -128,11 +127,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   // A link may name the tab (and the Outputs file) to open on: #/<board>/<ticket>?tab=outputs&file=… (tabLink.ts).
   const [linked0] = useState(() => (hashIsTicket(location.hash, ticket.id) ? readTabLink(location.hash) : { tab: null, file: null }));
   const [tabPick, setTab] = useState<DrawerTab>(tabRequest?.tab ?? (linked0.tab as DrawerTab | null) ?? "chat");
-  // A result card's Changes link opens the tool ticket on its Changes tab.
-  useEffect(() => {
-    const asked = takeTab(ticket.id);
-    if (asked) setTab(asked as DrawerTab);
-  }, [ticket.id]);
   // The huddle round picked in the Huddle tab (null: the default one); kept while the drawer stays on this ticket.
   const [huddlePick, setHuddlePick] = useState<string | null>(tabRequest?.huddleId ?? null);
   useEffect(() => {

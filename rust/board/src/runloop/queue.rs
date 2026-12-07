@@ -12,6 +12,32 @@ use crate::index::ticket::Tk;
 use crate::quickchat::text::localize_attachments;
 use crate::runs::js;
 
+/// The ticket's outside-session marks (`outsideIn`).
+fn marks_of(meta: &Map<String, Value>) -> Vec<Value> {
+    meta.get("outsideIn").and_then(Value::as_array).cloned().unwrap_or_default()
+}
+
+/// The marks after outside-session messages left the queue (read by Claude, or Send/Discard, which then rewrite the
+/// mark themselves): each one's `out` is now, so the chat page's wait counts from then. None when none of `gone` came
+/// from outside the board.
+fn left_queue(meta: &Map<String, Value>, gone: &[Value]) -> Option<Value> {
+    let ids: Vec<&str> = gone.iter().filter(|m| m.get("outside").is_some()).filter_map(|m| m.get("id").and_then(Value::as_str)).collect();
+    if ids.is_empty() {
+        return None;
+    }
+    let now = now_iso();
+    let list: Vec<Value> = marks_of(meta)
+        .into_iter()
+        .map(|mut x| {
+            if x.get("qid").and_then(Value::as_str).is_some_and(|q| ids.contains(&q)) && let Some(o) = x.as_object_mut() {
+                o.insert("out".into(), json!(now));
+            }
+            x
+        })
+        .collect();
+    Some(Value::Array(list))
+}
+
 impl RunLoop {
     /// `waiting`: messages Claude has not read yet.
     pub fn waiting(&self, slug: &str, id: &str) -> Vec<Map<String, Value>> {
@@ -23,8 +49,13 @@ impl RunLoop {
         let ids: Vec<String> = ids.to_vec();
         self.tickets
             .update_with(slug, id, move |meta| {
-                let q: Vec<Value> = meta.get("queued").and_then(Value::as_array).cloned().unwrap_or_default().into_iter().filter(|m| !ids.iter().any(|i| m.get("id").and_then(Value::as_str) == Some(i))).collect();
-                Ok(obj(json!({ "queued": q })))
+                let (q, gone): (Vec<Value>, Vec<Value>) =
+                    meta.get("queued").and_then(Value::as_array).cloned().unwrap_or_default().into_iter().partition(|m| !ids.iter().any(|i| m.get("id").and_then(Value::as_str) == Some(i)));
+                let mut p = obj(json!({ "queued": q }));
+                if let Some(marks) = left_queue(meta, &gone) {
+                    p.insert("outsideIn".into(), marks);
+                }
+                Ok(p)
             })
             .ok()
     }
@@ -106,13 +137,46 @@ impl RunLoop {
         }
         self.drop_queued(slug, id, &[msg.to_string()]);
         let text = m.get("text").and_then(Value::as_str).unwrap_or("").to_string();
-        self.chat(slug, id, &text, ChatOptions::of_message(&m))
+        let mut opts = ChatOptions::of_message(&m);
+        if m.contains_key("outside") {
+            // Sent again from outside the board: it keeps its id, and its mark starts over now (before the message
+            // is written, as in the chat route), so the chat page waits for it again.
+            opts.msg_id = Some(msg.to_string());
+            let q = msg.to_string();
+            let at = now_iso();
+            let _ = self.tickets.update_with(slug, id, move |meta| {
+                let list: Vec<Value> = marks_of(meta)
+                    .into_iter()
+                    .map(|mut x| {
+                        if x.get("qid").and_then(Value::as_str) == Some(q.as_str()) && let Some(o) = x.as_object_mut() {
+                            o.insert("at".into(), json!(at));
+                            o.remove("out");
+                        }
+                        x
+                    })
+                    .collect();
+                Ok(obj(json!({ "outsideIn": list })))
+            });
+        }
+        self.chat(slug, id, &text, opts)
     }
 
     /// `discardQueued`.
     pub fn discard_queued(&self, slug: &str, id: &str, msg: &str) -> Result<Arc<Tk>, RunError> {
-        self.held(slug, id, msg)?;
-        let t = self.drop_queued(slug, id, &[msg.to_string()]).ok_or_else(|| RunError::other("message not found"))?;
+        let held = self.held(slug, id, msg)?;
+        let mut t = self.drop_queued(slug, id, &[msg.to_string()]).ok_or_else(|| RunError::other("message not found"))?;
+        // A discarded message from outside the board never reaches the chat: its mark goes too, so it can't label a
+        // later message of the user's with the same text.
+        if held.contains_key("outside") {
+            let m = msg.to_string();
+            let out = self.tickets.update_with(slug, id, move |meta| {
+                let list: Vec<Value> = marks_of(meta).into_iter().filter(|x| x.get("qid").and_then(Value::as_str) != Some(m.as_str())).collect();
+                Ok(obj(json!({ "outsideIn": list })))
+            });
+            if let Ok(n) = out {
+                t = n;
+            }
+        }
         if t.is("slotWait") && self.waiting(slug, id).is_empty() {
             return Ok(self.tickets.cancel_slot_wait(slug, id)?);
         }

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { dividerLabel, heldSteps, layoutTurns, mergeTurnSteps, placeByTime, plainActivity, plainAction, plainStep, shortStep, stepsSummary, wakeLabel } from "./chatTurns";
+import { dividerLabel, heldSteps, labelOutside, layoutTurns, outsideKey, telegramMarks, mergeTurnSteps, placeByTime, plainActivity, plainAction, plainStep, shortStep, stepsSummary, wakeLabel } from "./chatTurns";
 
 const at = (min: number) => new Date(Date.UTC(2026, 9, 25, 6, 0) + min * 60_000).toISOString();
 const NOW = Date.UTC(2026, 9, 25, 8, 0);
@@ -195,4 +195,66 @@ test("heldSteps: the turn's steps line moves under a reply still arriving, only 
   expect(heldSteps({ kinds, arriving: true, between: false, divider: true })).toBe(-1);
   expect(heldSteps({ kinds: ["tools", "entry"], arriving: true, between: false, divider: false })).toBe(-1);
   expect(heldSteps({ kinds: [], arriving: true, between: false, divider: false })).toBe(-1);
+});
+
+test("labelOutside: only the outside session's message moves left; the user's own same text before it stays theirs", () => {
+  type E = { uuid: string; at: string; role: string; kind: string; text: string; peer?: { dir: "in" | "out"; ticketId: string | null; outside?: string } };
+  const u = (uuid: string, min: number, text: string, extra = {}): E => ({ uuid, at: at(min), role: "user", kind: "text", text, ...extra });
+  const entries: E[] = [
+    u("a", 0, "ship it"),
+    u("b", 10, "ship it\n\n<ckanban-context>steer</ckanban-context>"),
+    u("c", 11, "ship it"),
+    { uuid: "d", at: at(12), role: "assistant", kind: "text", text: "ship it" },
+    u("e", 13, "hello", { peer: { dir: "in" as const, ticketId: "t_1" } }),
+  ];
+  expect(labelOutside(entries, [])).toBe(entries);
+  expect(labelOutside(entries, [{ at: at(20), text: "nothing", host: "Claude" }])).toBe(entries);
+  const out = labelOutside(entries, [{ at: at(10), text: "ship  it", host: "Claude Code" }]);
+  expect(out.map((e) => e.peer?.outside ?? null)).toEqual([null, "Claude Code", null, null, null]);
+  expect(out[0]).toBe(entries[0]);
+  // A ticket's message with the same text is never taken; two marks take two messages.
+  const two = labelOutside(entries, [{ at: at(10), text: "ship it", host: "Claude" }, { at: at(10), text: "ship it", host: "Claude" }, { at: at(13), text: "hello", host: "Claude" }]);
+  expect(two.map((e) => e.peer?.outside ?? null)).toEqual([null, "Claude", "Claude", null, null]);
+});
+
+test("labelOutside: a user's same text just before the mark, a much later one, or a mark before the loaded page stays the user's", () => {
+  const sec = (s: number) => new Date(Date.UTC(2026, 9, 25, 6, 0) + s * 1000).toISOString();
+  const u = (uuid: string, at: string, text: string) => ({ uuid, at, role: "user", kind: "text", text });
+  const entries = [u("mine", sec(0), "yes"), u("theirs", sec(3), "yes"), u("later", sec(24 * 3600), "continue")];
+  const marks = [{ at: sec(2), text: "yes", host: "Claude Code" }, { at: sec(10), text: "continue", host: "Claude Code" }];
+  expect(labelOutside(entries, marks).map((e) => (e as { peer?: { outside?: string } }).peer?.outside ?? null)).toEqual([null, "Claude Code", null]);
+  expect(labelOutside(entries, marks, sec(30))).toBe(entries);
+  // The oldest loaded message is the outside one itself (its mark a moment before): still labelled.
+  expect(labelOutside(entries, marks, sec(3)).map((e) => (e as { peer?: { outside?: string } }).peer?.outside ?? null)).toEqual([null, "Claude Code", null]);
+});
+
+test("labelOutside: a mark whose message is still queued or unsent takes nothing; the wait counts from leaving the queue", () => {
+  const sec = (s: number) => new Date(Date.UTC(2026, 9, 25, 6, 0) + s * 1000).toISOString();
+  const u = (uuid: string, at: string, text: string) => ({ uuid, at, role: "user", kind: "text", text });
+  const outside = (e: object) => (e as { peer?: { outside?: string } }).peer?.outside ?? null;
+  // Stop left the outside "continue" unsent; the user then typed "continue" themselves.
+  const mine = [u("mine", sec(60), "continue")];
+  const mark = { at: sec(0), text: "continue", host: "Claude Code", qid: "q1" };
+  expect(labelOutside(mine, [mark], undefined, new Set(["q1"]))).toBe(mine);
+  expect(labelOutside(mine, [mark], undefined, new Set()).map(outside)).toEqual(["Claude Code"]);
+  // Waited 2 hours for a folder slot, read at 2h: labelled when it left the queue then, not after a plain 30 minutes.
+  const late = [u("late", sec(7200 + 5), "continue")];
+  expect(labelOutside(late, [mark]).map(outside)).toEqual([null]);
+  expect(labelOutside(late, [{ ...mark, out: sec(7200 + 6) }]).map(outside)).toEqual(["Claude Code"]);
+});
+
+test("outsideKey: same key for a fresh copy of the same marks; changes with a new mark, out or a held message leaving", () => {
+  const marks = [{ at: "a", text: "x", host: "Claude", qid: "q1" }];
+  const k = outsideKey(marks, [{ id: "q1" }]);
+  expect(outsideKey(JSON.parse(JSON.stringify(marks)), [{ id: "q1" }])).toBe(k);
+  expect(outsideKey(marks, [])).not.toBe(k);
+  expect(outsideKey([{ ...marks[0], out: "b" }], [{ id: "q1" }])).not.toBe(k);
+  expect(outsideKey([...marks, { at: "c", text: "y", host: "Claude" }], [{ id: "q1" }])).not.toBe(k);
+  expect(outsideKey(undefined, [])).toBe("");
+});
+
+test("telegramMarks: an outside message with the same text doesn't take the user's Telegram mark", () => {
+  const e = (uuid: string, min: number, peer?: object) => ({ uuid, at: at(min), role: "user", kind: "text", text: "ok", peer });
+  const marks = telegramMarks([e("out", 0, { dir: "in", ticketId: null, outside: "Claude" }), e("tg", 1)], [{ at: at(1), text: "ok" }]);
+  expect([...marks.in]).toEqual(["tg"]);
 });

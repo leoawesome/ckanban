@@ -12,6 +12,16 @@ function svg(paths: ReactNode, { size = 14, ...rest }: IconProps) {
   );
 }
 
+/** The same, drawn on a 24px grid (the teammate faces' icons came from a 24px set); the stroke matches the 16px ones. */
+function svg24(paths: ReactNode, { size = 14, ...rest }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"
+      strokeLinecap="round" strokeLinejoin="round" aria-hidden focusable="false" className="icon" {...rest}>
+      {paths}
+    </svg>
+  );
+}
+
 export const CloseIcon = (p: IconProps) => svg(<path d="M4 4l8 8M12 4l-8 8" />, p);
 export const PlusIcon = (p: IconProps) => svg(<path d="M8 3v10M3 8h10" />, p);
 export const CheckIcon = (p: IconProps) => svg(<path d="M3.5 8.5l3 3 6-7" />, p);
@@ -121,3 +131,11 @@ export const SlidersIcon = (p: IconProps) => svg(<><path d="M2.5 4.5h6M11.5 4.5h
 export const DevicesIcon = (p: IconProps) => svg(<><path d="M9 11.5H1.8M3 10V4.3c0-.5.4-.8.8-.8h7.4c.4 0 .8.3.8.8V5.5" /><rect x="10" y="7" width="4.2" height="6.5" rx="1" /></>, p);
 /** Filter this board's cards (the phone board's search; the top bar's magnifier searches every board). */
 export const FilterIcon = (p: IconProps) => svg(<path d="M2.5 3.5h11L9.3 8.6v4.2l-2.6 1.1V8.6L2.5 3.5z" />, p);
+/** Chat teammates' faces (ResultCardView): Builder, Tester, Reviewer, Explorer, Fixer. */
+export const HammerIcon = (p: IconProps) => svg24(<><path d="m15 12-8.4 8.4a2.1 2.1 0 1 1-3-3L12 9" /><path d="m18 15 4-4" /><path d="m21.5 11.5-1.9-1.9A2 2 0 0 1 19 8.2V7l-2.3-2.3a6 6 0 0 0-4.2-1.7H9l.9.8A6.2 6.2 0 0 1 12 8.4V10l2 2h1.2a2 2 0 0 1 1.4.6l1.9 1.9" /></>, p);
+export const FlaskIcon = (p: IconProps) => svg24(<><path d="M10 2v7.5a2 2 0 0 1-.2.9L4.7 20.6a1 1 0 0 0 .9 1.4h12.8a1 1 0 0 0 .9-1.4l-5.1-10.2a2 2 0 0 1-.2-.9V2" /><path d="M8.5 2h7" /><path d="M7 16h10" /></>, p);
+export const MagnifierIcon = (p: IconProps) => svg24(<><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></>, p);
+export const CompassIcon = (p: IconProps) => svg24(<><circle cx="12" cy="12" r="9.5" /><path d="M16 8l-2.1 5.9L8 16l2.1-5.9z" /></>, p);
+export const WrenchIcon = (p: IconProps) => svg24(<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z" />, p);
+export const QuestionIcon = (p: IconProps) => svg24(<><circle cx="12" cy="12" r="9.5" /><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" /><path d="M12 17h.01" /></>, p);
+export const ArrowUpRightIcon = (p: IconProps) => svg(<path d="M5 11l6-6M6 5h5v5" />, p);

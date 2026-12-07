@@ -65,6 +65,8 @@ pub const ONE_SESSION_MOVED: &str = "Didn't switch to one session: the card was 
 pub const AUTO_FRESH_NOTE: &str = "Started a fresh chat to keep this cheap: Claude starts from the status and can look up earlier messages.";
 /// Telegram marks kept per ticket (telegramIn, telegramOut).
 pub const TELEGRAM_KEEP: usize = 30;
+/// Marks kept per ticket for messages from Claude sessions outside the board (outsideIn).
+pub const OUTSIDE_KEEP: usize = 30;
 
 fn s<'a>(m: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
     m.get(k).and_then(Value::as_str)
