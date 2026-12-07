@@ -693,8 +693,8 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `run_job_now` | POST `{p}/jobs/{id}/run` | run a job now |
 | `propose_helper_rule` | GET `{t}/{own}` (in a run) | card: suggest a line for the helper's notes; refused outside a run |
 | `ask_questions` | GET `{t}/{own}` (in a run) | form: ask the user questions in the ticket chat |
-| `ask_keys` | GET `{t}/{own}`, GET `/api/passes` | form: ask the user for keys (secrets) the work needs |
-| `ask_connection` | GET `{t}/{own}`, GET `/api/mcp` | box: ask the user to connect one of Claude's tools; no box when it is connected, unknown or has no sign-in |
+| `ask_keys` | GET `{t}/{own}`, GET `/api/passes` | form: ask the user for keys (secrets) the work needs, in a ticket's chat (GET `{t}/{own}` there) or a normal quick chat; refused for the Telegram front desk |
+| `ask_connection` | GET `{t}/{own}`, GET `/api/mcp` | box: ask the user to connect one of Claude's tools, in a ticket's chat or a normal quick chat (not the front desk); no box when it is connected, unknown or has no sign-in |
 | `propose_ticket` | none | card: improved title and description for this ticket (`oneSession`: starting it runs the small job as one session) |
 | `propose_branch` | none | card: start a branch ticket from this chat |
 | `propose_delete` | GET `{t}?scope=ids&ids=...`, GET `{p}/jobs?scheduledBy=...` | card: ask the user to delete tickets; the answer lists their waiting jobs |
@@ -702,7 +702,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `propose_teammate` | POST `{h}/teammates` (hid `current`) | propose a huddle role preset; waits under the huddle's Learnings |
 | `propose_squad` | GET `{p}/huddle-presets`, POST `{h}/squads` | propose a huddle squad; waits under Learnings |
 | `propose_huddle` | GET `{t}/{own}`, GET `{p}/huddle-presets`, GET `{p}/huddle-templates` (validation only) | card: propose a huddle to the user |
-| `backup_file` | none (GET `/api/profiles` only outside a run) | copy a file into the board's private folder before changing it |
+| `backup_file` | none (GET `/api/profiles` only outside a run or quick chat) | copy a file into the board's private folder before changing it (a quick chat's: its own board); refused for the Telegram front desk |
 | `list_connections` | GET `/api/passes`, GET `/api/mcp`, GET `/api/profiles` | list services connected for automations and Claude Code's MCP servers |
 | `connection_tools` | GET `/api/passes`, GET `/api/passes/{id}/tools` | list one connection's tools |
 | `test_automation_script` | POST `{p}/loops/test` (long) | trial run of an unsaved check script |

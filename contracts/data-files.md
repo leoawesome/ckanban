@@ -540,7 +540,9 @@ Fix it.
 ### `chats/<id>.json`
 
 - **Format:** JSON object, pretty +nl. **Type:** `QuickChat` (`src/chat/quickchat.ts`): `{ id, sessionId, title,
-  firstMessage, createdAt, updatedAt, started, ticketId, error, pending?, interrupted?, frontDesk?, rewindUndo? }`.
+  firstMessage, createdAt, updatedAt, started, ticketId, error, pending?, interrupted?, frontDesk?, rewindUndo?,
+  keyCards?, connectCards? }`. `keyCards` and `connectCards` (by box entry uuid) are the key and Connect box answers,
+  shaped like a ticket's (`{saved, self?, at}`, `{state, service, at}`), never on a front desk chat.
   Always set at creation: `id`, `sessionId` (a random UUID), `title` (or null), `firstMessage`, `createdAt`,
   `updatedAt`, `started: false`, `ticketId: null`, `error: null`. A fork (`QuickChats.fork`) starts with
   `firstMessage: null` and a made-up title, then copies the source's `firstMessage` and sets `started: true` once the

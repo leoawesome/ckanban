@@ -30,6 +30,34 @@
       "required": ["chatId"],
       "properties": { "chatId": { "type": "integer", "description": "Telegram chat id." } }
     },
+    "keyCards": {
+      "type": "object",
+      "description": "Key boxes (ask_keys in this chat) the user answered, by the box's entry uuid. Never on a front desk chat. Holds names only, never a value.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": ["saved", "at"],
+        "properties": {
+          "saved": { "type": "array", "items": { "type": "string" }, "description": "Names of the keys saved for the board." },
+          "self": { "type": "boolean", "description": "The user picked \"I'll do it myself\"." },
+          "at": { "type": "string", "format": "date-time" }
+        }
+      }
+    },
+    "connectCards": {
+      "type": "object",
+      "description": "Connect boxes (ask_connection in this chat) the user answered, by the box's entry uuid. Never on a front desk chat.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": ["state", "service", "at"],
+        "properties": {
+          "state": { "enum": ["connected", "skipped"] },
+          "service": { "type": "string", "description": "The service as the box named it (Connections' name)." },
+          "at": { "type": "string", "format": "date-time" }
+        }
+      }
+    },
     "rewindUndo": {
       "type": ["object", "null"],
       "additionalProperties": true,

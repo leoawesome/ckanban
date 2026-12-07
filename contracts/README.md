@@ -79,6 +79,9 @@ the server against Bun's answers and files recorded before P4 (`test/contract/go
   `ckanban mcp` and `.key-backups`; bug reports through a stub `gh`.
 - `connect-box.test.ts`: the ask_connection box in a ticket chat (`connect-cards`): user only, answered once, and the
   next run's message saying the service is connected or skipped.
+- `quickchat-boxes.test.ts`: the key box and Connect box in a quick chat (`chats/:cid/key-cards`, `connect-cards`): user
+  only, never a front desk chat, answered once, the answer kept on the chat, and the chat's next run with the key in
+  its environment; `ask_keys` through `ckanban mcp` in a quick chat and its refusal for the front desk.
 - `mcp.test.ts`: `ckanban mcp` started as its own program (`mcp.ts`; `MCP_CMD` is the contract CLI plus `mcp`, and
   `CKANBAN_CONTRACT_MCP`, a JSON array, overrides it): the handshake and JSON-RPC errors, `tools/list` against the
   "Tool arguments" table in `cli.md` (names, order, argument names, types, required, enums, read-only hints), and calls

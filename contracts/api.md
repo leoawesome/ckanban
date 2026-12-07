@@ -539,6 +539,15 @@ a browser: ...`.
 | POST | `/chats/:cid/rewind-undo` | user only | 200 undo result | 403, `QuickChatError` |
 | POST | `/chats/:cid/fork` | `{uuid}`; user only | 201 `{id, text, chat}` | 403, 404 not a message it can fork from, 409 blocked, 400 the copy failed |
 | GET | `/chats/:cid/tool/:toolUseId` | | 200 tool call detail | 404 |
+| POST | `/chats/:cid/key-cards/:uuid` | `{keys: {NAME: value}}` or `{self: true}`; user only | 202 `QuickChatView` with `keyCards[uuid] = {saved, self?, at}`; only names the box asked for are saved, for the chat's board (the same store as a ticket's key box); the chat carries on in a new run with a message naming the keys (never a value) | 403 user only or a front desk chat, 400 no key or no box id, 404 box gone, 409 in flight, already answered, the chat became a ticket, or saved but not delivered |
+| POST | `/chats/:cid/connect-cards/:uuid` | `{state: "connected"\|"skipped"}`; user only | 202 `QuickChatView` with `connectCards[uuid] = {state, service, at}`; the chat carries on in a new run saying the service is connected or skipped | 403 user only or a front desk chat, 400 bad state or no box id, 404 box gone, 409 in flight, already answered or the chat became a ticket |
+
+A key box or Connect box in a quick chat is a conversation entry with `keys` (`{keys: [{envName, label, help?,
+createUrl?}], reason, replace}`) or `connect` (`{service, reason}`), its `uuid` the tool call's id, as in a ticket's
+chat. It is open while its uuid is not in the chat's `keyCards` / `connectCards`; only the newest one of each kind
+counts. A normal quick chat's runs get the board's saved keys as environment variables (the board's own and the chat's
+fixed variables win) and their names in the run note; the Telegram front desk's chats get neither, and `ask_keys`,
+`ask_connection` and `backup_file` refuse there.
 
 ## Schedules
 

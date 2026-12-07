@@ -216,6 +216,12 @@ pub struct QuickChats {
     pub extras: std::sync::OnceLock<Weak<crate::chat::extras::ChatExtras>>,
     /// The Telegram front desk's hooks (P1c).
     hooks: Mutex<Option<Arc<dyn ChatHooks>>>,
+    /// The board's saved keys as a run's environment (board mode sets it; none by default).
+    key_env: std::sync::OnceLock<crate::runloop::board::KeyEnv>,
+    /// Saves a key box's keys for a board (board mode sets it; the same store as a ticket's key box).
+    pub(crate) save_keys: std::sync::OnceLock<crate::tickets::routes::SaveKeys>,
+    /// Key and Connect boxes being answered right now (`slug/id/box`).
+    pub(crate) answering: Mutex<HashSet<String>>,
 }
 
 fn key(slug: &str, id: &str) -> String {
@@ -270,6 +276,9 @@ impl QuickChats {
                 run_ended: Mutex::new(Vec::new()),
                 extras: std::sync::OnceLock::new(),
                 hooks: Mutex::new(None),
+                key_env: std::sync::OnceLock::new(),
+                save_keys: std::sync::OnceLock::new(),
+                answering: Mutex::new(HashSet::new()),
             }
         })
     }
@@ -281,6 +290,12 @@ impl QuickChats {
     /// The Telegram front desk plugs in (env, prompt, rights and result hooks).
     pub fn set_hooks(&self, h: Arc<dyn ChatHooks>) {
         *self.hooks.lock() = Some(h);
+    }
+
+    /// Board mode plugs in the board's saved keys: read for each run, saved from a quick chat's key box.
+    pub fn set_keys(&self, env: crate::runloop::board::KeyEnv, save: crate::tickets::routes::SaveKeys) {
+        let _ = self.key_env.set(env);
+        let _ = self.save_keys.set(save);
     }
 
     fn hooks(&self) -> Option<Arc<dyn ChatHooks>> {
@@ -438,6 +453,16 @@ impl QuickChats {
 
     /// `send(slug, id, text, init)`: a new chat gets `init`'s title and front desk mark (the Telegram front desk).
     pub fn send_init(&self, slug: &str, id: Option<&str>, text_in: &str, init_title: Option<String>, init_desk: Option<Value>) -> Result<Value, ChatError> {
+        self.send_with(slug, id, text_in, init_title, init_desk, false)
+    }
+
+    /// `send` to an existing chat for a new run: a reply in progress doesn't read it, the run after it does (a key
+    /// box's or Connect box's answer: a key saved or a tool connected now reaches only runs that start afterwards).
+    pub(crate) fn send_next_run(&self, slug: &str, id: &str, text_in: &str) -> Result<Value, ChatError> {
+        self.send_with(slug, Some(id), text_in, None, None, true)
+    }
+
+    fn send_with(&self, slug: &str, id: Option<&str>, text_in: &str, init_title: Option<String>, init_desk: Option<Value>, next_run: bool) -> Result<Value, ChatError> {
         let Some(profile) = self.profile(slug) else { return fail(404, format!("board {slug} not found")) };
         let msg = js::trim(text_in).to_string();
         if msg.is_empty() {
@@ -486,7 +511,7 @@ impl QuickChats {
             // Claude is replying: it reads the message at its next step. Once its input has closed, the next run takes it.
             let local = text::localize_attachments(&msg, &self.attachments_dir());
             let mut st = run.state.lock();
-            let sent = !st.stop_requested && st.handle.as_ref().is_some_and(|h| h.send(&local, false));
+            let sent = !next_run && !st.stop_requested && st.handle.as_ref().is_some_and(|h| h.send(&local, false));
             if !sent {
                 st.later.push(msg);
             }
@@ -736,7 +761,15 @@ impl QuickChats {
         if js::truthy(c.get("frontDesk")) && limits.is_none() {
             return Err("The Telegram front desk isn't set up on this board right now, so nothing was run.".into());
         }
-        let mut env = self.opts.env.clone();
+        // A normal chat gets the board's saved keys first (read for each run, so a key saved meanwhile reaches the next
+        // reply); the board's own variables and the chat's fixed ones win. The Telegram front desk gets none.
+        let desk = limits.is_some() || js::truthy(c.get("frontDesk"));
+        let mut env = match (desk, self.key_env.get()) {
+            (false, Some(f)) => f(slug),
+            _ => BTreeMap::new(),
+        };
+        let key_names: Option<Vec<String>> = (!desk).then(|| env.keys().cloned().collect());
+        env.extend(self.opts.env.clone());
         env.extend(connectors.env);
         env.extend(extra_env.unwrap_or_default());
         env.insert(QUICK_CHAT_ENV.into(), format!("{slug}/{}", s(c, "id").unwrap_or("")));
@@ -751,7 +784,10 @@ impl QuickChats {
             Some(e) if !e.is_empty() => Some(e.to_string()),
             _ => None,
         };
-        let note = text::quick_chat_note(profile.get("name").unwrap_or(&Value::Null), slug, profile.get("path").unwrap_or(&Value::Null));
+        let mut note = text::quick_chat_note(profile.get("name").unwrap_or(&Value::Null), slug, profile.get("path").unwrap_or(&Value::Null));
+        if let Some(names) = &key_names {
+            note = format!("{note} {}", text::quick_chat_keys_note(names));
+        }
         let mut disallowed = connectors.disallowed;
         if let Some(l) = &limits {
             disallowed.extend(l.disallowed.iter().cloned());
@@ -964,5 +1000,150 @@ fn obj(v: Value) -> Map<String, Value> {
     match v {
         Value::Object(m) => m,
         _ => Map::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SLUG: &str = "kb";
+    const SECRET: &str = "sk_test_VALUE_9f8e7d6c";
+
+    /// Answers the front desk's chats like the Telegram front desk does: its own variable and narrower rights.
+    struct Desk;
+    impl ChatHooks for Desk {
+        fn env(&self, slug: &str, c: &Map<String, Value>) -> Option<BTreeMap<String, String>> {
+            js::truthy(c.get("frontDesk")).then(|| BTreeMap::from([("CKANBAN_FRONTDESK".to_string(), format!("{slug}/x/secret"))]))
+        }
+        fn note(&self, _: &str, _: &Map<String, Value>) -> Option<String> {
+            None
+        }
+        fn limits(&self, _: &str, c: &Map<String, Value>) -> Result<Option<RunLimits>, String> {
+            Ok(js::truthy(c.get("frontDesk")).then(RunLimits::default))
+        }
+        fn on_result(&self, _: &str, _: &Map<String, Value>, _: &Value) {}
+        fn on_unbilled(&self, _: &str, _: &Map<String, Value>, _: f64, _: bool) {}
+    }
+
+    fn chats(dir: &Path, desk: bool) -> Arc<QuickChats> {
+        let p = dir.join("profiles").join(SLUG);
+        std::fs::create_dir_all(&p).unwrap();
+        std::fs::write(p.join("profile.json"), json!({ "slug": SLUG, "name": "KB", "path": dir, "createdAt": "2026-12-07T00:00:00.000Z" }).to_string()).unwrap();
+        let mut env = BTreeMap::new();
+        // The board's own variables win over a saved key of the same name.
+        env.insert("SHARED_NAME".to_string(), "board-wins".to_string());
+        let opts = QuickChatOptions { claude_bin: "/nonexistent/claude".into(), env, mcp: Some(Arc::new(|_| "{}".into())), session_exists: Some(Arc::new(|_| true)) };
+        let c = QuickChats::new(dir, Arc::new(Bus::new()), opts);
+        c.set_keys(
+            Arc::new(|slug: &str| {
+                assert_eq!(slug, SLUG);
+                BTreeMap::from([("POSTHOG_PERSONAL_API_KEY".to_string(), SECRET.to_string()), ("SHARED_NAME".to_string(), "key-loses".to_string())])
+            }),
+            Arc::new(|_, keys| Ok(keys.iter().map(|(n, _, _)| n.clone()).collect())),
+        );
+        if desk {
+            c.set_hooks(Arc::new(Desk));
+        }
+        c
+    }
+
+    fn chat(c: &QuickChats, id: &str, desk: bool) {
+        let mut m = json!({ "id": id, "sessionId": "s-1", "title": null, "firstMessage": "hi", "createdAt": "x", "updatedAt": "x", "started": true, "ticketId": null, "error": null })
+            .as_object()
+            .cloned()
+            .unwrap();
+        if desk {
+            m.insert("frontDesk".into(), json!({ "chatId": 1 }));
+        }
+        c.save(SLUG, m);
+    }
+
+    fn note_of(args: &[String]) -> String {
+        let i = args.iter().position(|a| a == "--append-system-prompt").expect("a note");
+        args[i + 1].clone()
+    }
+
+    #[tokio::test]
+    async fn a_normal_chat_gets_the_saved_keys_and_their_names_never_the_front_desk() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = chats(dir.path(), true);
+        chat(&c, "a1", false);
+        chat(&c, "d1", true);
+        let spec = c.context_spec(SLUG, "a1").unwrap().unwrap();
+        assert_eq!(spec.env.get("POSTHOG_PERSONAL_API_KEY").map(String::as_str), Some(SECRET));
+        assert_eq!(spec.env.get("SHARED_NAME").map(String::as_str), Some("board-wins"), "the board's variables win");
+        assert_eq!(spec.env.get(QUICK_CHAT_ENV).map(String::as_str), Some("kb/a1"), "the chat's fixed variables win");
+        let note = note_of(&spec.args);
+        assert!(note.contains("$POSTHOG_PERSONAL_API_KEY"), "{note}");
+        assert!(!note.contains(SECRET));
+        assert!(note.contains("`ask_keys`") && note.contains("`ask_connection`") && note.contains("The user may not be technical"), "{note}");
+        assert!(note.contains("this chat carries on by itself once it is connected"), "{note}");
+        assert!(!note.contains("tool ticket"), "{note}");
+        assert!(note.contains("this chat's next reply (and every later run on this board) gets it"), "{note}");
+        // The front desk: no keys, no names, no box rules.
+        let spec = c.context_spec(SLUG, "d1").unwrap().unwrap();
+        assert!(!spec.env.contains_key("POSTHOG_PERSONAL_API_KEY"));
+        assert_eq!(spec.env.get("CKANBAN_FRONTDESK").map(String::as_str), Some("kb/x/secret"));
+        let note = note_of(&spec.args);
+        assert!(!note.contains("POSTHOG") && !note.contains("ask_keys") && !note.contains("ask_connection"), "{note}");
+    }
+
+    #[tokio::test]
+    async fn without_saved_keys_the_note_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("profiles").join(SLUG);
+        std::fs::create_dir_all(&p).unwrap();
+        std::fs::write(p.join("profile.json"), json!({ "slug": SLUG, "name": "KB", "path": dir.path() }).to_string()).unwrap();
+        let opts = QuickChatOptions { claude_bin: "/nonexistent".into(), env: BTreeMap::new(), mcp: Some(Arc::new(|_| "{}".into())), session_exists: Some(Arc::new(|_| true)) };
+        let c = QuickChats::new(dir.path(), Arc::new(Bus::new()), opts);
+        chat(&c, "a1", false);
+        let note = note_of(&c.context_spec(SLUG, "a1").unwrap().unwrap().args);
+        assert!(note.contains("No keys are saved for this board yet.") && note.contains("`ask_keys`"), "{note}");
+    }
+
+    fn entries() -> Vec<Value> {
+        vec![
+            json!({ "uuid": "tu_keys", "role": "assistant", "keys": { "keys": [{ "envName": "SENTRY_AUTH_TOKEN", "label": "Sentry token" }, { "envName": "OTHER_KEY", "label": "Other" }], "reason": "r", "replace": false } }),
+            json!({ "uuid": "tu_connect", "role": "assistant", "connect": { "service": "claude.ai Gmail", "reason": "r" } }),
+        ]
+    }
+
+    #[tokio::test]
+    async fn box_answers_are_checked_saved_on_the_chat_and_resume_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = chats(dir.path(), true);
+        chat(&c, "a1", false);
+        chat(&c, "d1", true);
+        // Hold the resume message as a restart would, so no run starts in the test.
+        c.shutting_down.store(true, Ordering::SeqCst);
+        let e = entries();
+        let keys = json!({ "keys": { "SENTRY_AUTH_TOKEN": "v-123", "NOT_ASKED": "zzz" } });
+        assert_eq!(c.answer_key_box(SLUG, "d1", "tu_keys", &keys, &e).unwrap_err().status, 403, "never the front desk");
+        assert_eq!(c.answer_key_box(SLUG, "nope", "tu_keys", &keys, &e).unwrap_err().status, 404);
+        assert_eq!(c.answer_key_box(SLUG, "a1", "tu_none", &keys, &e).unwrap_err().status, 404);
+        assert_eq!(c.answer_key_box(SLUG, "a1", "", &keys, &e).unwrap_err().status, 400);
+        assert_eq!(c.answer_key_box(SLUG, "a1", "tu_keys", &json!({ "keys": { "SENTRY_AUTH_TOKEN": " " } }), &e).unwrap_err().status, 400);
+        let v = c.answer_key_box(SLUG, "a1", "tu_keys", &keys, &e).unwrap();
+        assert_eq!(v["keyCards"]["tu_keys"]["saved"], json!(["SENTRY_AUTH_TOKEN"]), "only the names the box asked for");
+        assert!(!v.to_string().contains("v-123"));
+        assert_eq!(c.answer_key_box(SLUG, "a1", "tu_keys", &keys, &e).unwrap_err().status, 409, "answered once");
+        let held = c.get(SLUG, "a1").unwrap();
+        let msg = held["pending"][0].as_str().unwrap();
+        assert!(msg.starts_with("Saved on this Mac for this board: $SENTRY_AUTH_TOKEN (Sentry token)") && !msg.contains("v-123"), "{msg}");
+        // Connect box.
+        assert_eq!(c.answer_connect_box(SLUG, "a1", "tu_connect", &json!({ "state": "maybe" }), &e).unwrap_err().status, 400);
+        assert_eq!(c.answer_connect_box(SLUG, "d1", "tu_connect", &json!({ "state": "connected" }), &e).unwrap_err().status, 403);
+        let v = c.answer_connect_box(SLUG, "a1", "tu_connect", &json!({ "state": "skipped" }), &e).unwrap();
+        assert_eq!(v["connectCards"]["tu_connect"]["state"], "skipped");
+        assert_eq!(v["connectCards"]["tu_connect"]["service"], "claude.ai Gmail");
+        assert_eq!(v["keyCards"]["tu_keys"]["saved"], json!(["SENTRY_AUTH_TOKEN"]), "the key box stays answered");
+        assert_eq!(c.answer_connect_box(SLUG, "a1", "tu_connect", &json!({ "state": "connected" }), &e).unwrap_err().status, 409);
+        let held = c.get(SLUG, "a1").unwrap();
+        assert!(held["pending"][1].as_str().unwrap().starts_with("I skipped connecting Gmail."));
+        // "I'll do it myself" saves nothing and still resumes.
+        chat(&c, "a2", false);
+        let v = c.answer_key_box(SLUG, "a2", "tu_keys", &json!({ "self": true }), &e).unwrap();
+        assert_eq!(v["keyCards"]["tu_keys"]["self"], true);
     }
 }
