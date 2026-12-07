@@ -24,11 +24,12 @@ test("the menu counts follow-ups and their cost, and tells the history in plain 
     { at: local(20, 10), kind: "replied" },
     { at: local(21, 9), kind: "cancelled", by: "claude", note: "2 nudges, no reply" },
   ];
-  expect(followUpCount(log)).toBe("1 so far · $0.12");
-  expect(followUpCount(undefined)).toBe("0 so far · $0.00");
-  expect(followUpHistory(log)).toEqual([
+  expect(followUpCount(log)).toBe("1 so far");
+  expect(followUpCount(log, 5)).toBe("1 so far · about 0.6%");
+  expect(followUpCount(undefined)).toBe("0 so far");
+  expect(followUpHistory(log, 5, 5)).toEqual([
     "Mon 19 Oct 14:00 · Follow-up set for Tue 20 Oct 09:00",
-    "Tue 20 Oct 09:00 · Claude followed up ($0.12)",
+    "Tue 20 Oct 09:00 · Claude followed up (about 0.6%)",
     "Tue 20 Oct 10:00 · You wrote in the chat",
     "Wed 21 Oct 09:00 · Claude stopped: 2 nudges, no reply",
   ]);

@@ -1,5 +1,6 @@
 // Words for a ticket's follow-up (Claude comes back to it later): the card badge, its menu and its history.
 // No imports from ./api: the server's tests import this file, and api.ts needs the browser's types.
+import { aboutPct } from "../../lib/plan";
 
 interface FollowUpLike { dueAt: string; missedAt?: string | null }
 interface LogEntry { at: string; kind: string; dueAt?: string; note?: string; by?: string; costUsd?: number }
@@ -38,19 +39,22 @@ export function followUpLabel(f: FollowUpLike, now: Date): string {
   return new Date(f.dueAt).getTime() <= now.getTime() ? "Follows up soon" : `Follows up ${followUpWhen(f.dueAt, now)}`;
 }
 
-/** "2 so far · $0.21": follow-ups woken and what their runs cost. */
-export function followUpCount(log: LogEntry[] | undefined): string {
+/**
+ * "2 so far · about 0.4%": follow-ups woken and what their runs used of the 5-hour window (`rate`: % per dollar;
+ * null: the count alone).
+ */
+export function followUpCount(log: LogEntry[] | undefined, rate: number | null = null): string {
   const woke = (log ?? []).filter((e) => e.kind === "woke");
-  const cost = woke.reduce((n, e) => n + (e.costUsd ?? 0), 0);
-  return `${woke.length} so far · $${cost.toFixed(2)}`;
+  const about = aboutPct(woke.reduce((n, e) => n + (e.costUsd ?? 0), 0), rate);
+  return `${woke.length} so far${about ? ` · ${about}` : ""}`;
 }
 
 /** One history line, in plain words. */
-export function followUpLine(e: LogEntry): string {
+export function followUpLine(e: LogEntry, rate: number | null = null): string {
   const when = followUpDate(e.at);
   switch (e.kind) {
     case "set": return `${when} · Follow-up set for ${e.dueAt ? followUpDate(e.dueAt) : "later"}`;
-    case "woke": return `${when} · Claude followed up${e.costUsd !== undefined ? ` ($${e.costUsd.toFixed(2)})` : ""}`;
+    case "woke": return `${when} · Claude followed up${e.costUsd !== undefined && aboutPct(e.costUsd, rate) ? ` (${aboutPct(e.costUsd, rate)})` : ""}`;
     case "replied": return `${when} · You wrote in the chat`;
     case "missed": return `${when} · Missed: the board was off when it was due`;
     case "cancelled":
@@ -62,6 +66,6 @@ export function followUpLine(e: LogEntry): string {
 }
 
 /** The last few history lines, oldest first. */
-export function followUpHistory(log: LogEntry[] | undefined, n = 5): string[] {
-  return (log ?? []).slice(-n).map(followUpLine);
+export function followUpHistory(log: LogEntry[] | undefined, n = 5, rate: number | null = null): string[] {
+  return (log ?? []).slice(-n).map((e) => followUpLine(e, rate));
 }

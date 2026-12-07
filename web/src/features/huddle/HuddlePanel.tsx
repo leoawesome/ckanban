@@ -8,7 +8,7 @@ import { SquadCardView, SquadSavedView, useSquadSave } from "../team/SquadCard";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { draftKey, formKey } from "../../lib/drafts";
 import {
-  BIG_CONTEXT_TOKENS, contextText, MODE_LABEL, modeLabel, dollars, huddleCost, idleFor, isForYou, members, mentionCandidates, mentionQuery, participantActivity, sourceLabel, untaggedHint,
+  BIG_CONTEXT_TOKENS, contextText, MODE_LABEL, modeLabel, huddleCost, idleFor, isForYou, members, mentionCandidates, mentionQuery, participantActivity, sourceLabel, untaggedHint,
   type HuddleState,
   huddleIdle, keepHuddleOpen, keptOpenAt, useHuddleIdleTick,
 } from "./huddle";
@@ -16,8 +16,10 @@ import { DEFAULT_MAX, draftError, RosterEditor, rosterDraft, SquadPeople, SquadP
 import { ticketTopicText } from "../team/squadText";
 import { autoGrow } from "../../lib/autoGrow";
 import { reducedMotion } from "../../lib/motion";
+import { limitText, planPct } from "../../lib/plan";
+import { usePlanRate } from "../../hooks/usePlanRate";
 import {
-  applyTemplate, brakeHeadline, BRIEF_MAX, handInLine, rosterNoise, budgetRaise, BUDGET_STEPS, clampSideWidth, clause, closeCountdown, DEFAULT_BUDGET, handInGroups, handInStatus, participantRole, POST_MAX, SIDE_DEFAULT, stoppedWhenDone,
+  applyTemplate, brakeHeadline, BRIEF_MAX, handInLine, rosterNoise, budgetRaise, budgetSentence, budgetShort, BUDGET_STEPS, clampSideWidth, huddlePlan, memberPlan, stepLabel, clause, closeCountdown, DEFAULT_BUDGET, handInGroups, handInStatus, participantRole, POST_MAX, SIDE_DEFAULT, stoppedWhenDone,
 } from "./huddleText";
 import { ChevronDownIcon, ChevronRightIcon, CloseIcon, MoreIcon, HuddleIcon, CapIcon, WarnIcon, StopIcon } from "../../components/icons";
 import { KeyHint } from "../../components/KeyHint";
@@ -45,19 +47,24 @@ const clock = (iso: string) => {
   const sameDay = d.toDateString() === new Date().toDateString();
   return d.toLocaleString(undefined, sameDay ? { hour: "2-digit", minute: "2-digit" } : { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 };
-const money = (n: number) => `$${n.toFixed(2)}`;
 const STATE_LABEL = { live: "● Live", stopped: "■ Stopped", closed: "Closed" } as const;
 const STOP_AGENTS_TIP = "Stops huddle agents only. The ticket's own run keeps going.";
 /** The budget step a single Resume button adds (the dock's unfolded part offers every step). */
 const BUDGET_STEP = 10;
 
-/** Resume with +$5, +$10 or +$20 to spend; each button's tooltip says the new budget. */
-function BudgetSteps({ spent, max, onResume, primary }: { spent: number; max: number; onResume: (add: number) => void; primary?: number }) {
+/** The new budget after a raise, as the tooltip says it: "about 13% of your 5-hour window ($30)". */
+const raisedTo = (max: number, add: number, rate: number | null) => limitText(Math.round((max + add) * 100) / 100, rate);
+
+/**
+ * Resume with more to spend: "About 2% more", "About 4% more", "About 9% more" (the $5, $10, $20 budget steps at the
+ * recent rate; "+$5"… without window history); each button's tooltip says the new budget.
+ */
+function BudgetSteps({ spent, max, rate, onResume, primary }: { spent: number; max: number; rate: number | null; onResume: (add: number) => void; primary?: number }) {
   return (
-    <span className="hd-steps" role="group" aria-label="Resume with more budget">
+    <span className="hd-steps" role="group" aria-label="Resume and let it use more">
       {BUDGET_STEPS.map((n) => (
         <button key={n} className={`btn small${n === primary ? " primary" : ""}`} onClick={() => onResume(budgetRaise(spent, max, n))}
-          title={`Resume and raise the budget to ${money(max + budgetRaise(spent, max, n))}`}>+{dollars(n)}</button>
+          title={`Resume and raise the budget to ${raisedTo(max, budgetRaise(spent, max, n), rate)}`}>{stepLabel(n, rate)}</button>
       ))}
     </span>
   );
@@ -300,6 +307,8 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
   const count = members(h).length;
   const spent = huddleCost(h);
   const max = h.maxCostUsd ?? DEFAULT_BUDGET;
+  // Plan % of the 5-hour window: what it used and its budget (dollars underneath; dollars only beside the budget).
+  const plan = huddlePlan(h, spent, max, usePlanRate());
   const overBudget = spent >= max;
   const brake = h.status === "stopped" && h.stopReason ? h.stopReason : null;
   // Out of budget after the work was finished: Close is the next step, not more budget.
@@ -345,18 +354,20 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
   ) : (
     <span className={`huddle-state ${h.status}`}>{STATE_LABEL[h.status]}</span>
   );
-  // Desktop: round · status · $ used/cap on one line; when it started, the message count and what the spend covers open on hover or a tap.
+  // Desktop: round · status · plan % used of its budget on one line; when it started, the message count and what the
+  // number covers open on hover or a tap.
+  const budgetShortText = budgetShort(plan.used, plan.budget, max);
   const barTip = [
     `${closed && h.closedAt ? `Closed ${clock(h.closedAt)} · read-only` : `Started ${clock(h.createdAt)}`} · ${h.seq} message${h.seq === 1 ? "" : "s"}`,
     quiet && h.idleSince ? `All quiet: nobody is working, no tag is unanswered and no finding is open, idle ${idleFor(h.idleSince, now)}.` : null,
-    `${money(spent)} of the ${dollars(max)} budget spent: its agents' runs and @main's huddle replies. It stops at the budget. The agents' spend is also counted on the ticket card and its Usage tab (@main's replies already are).`,
+    `${budgetSentence(plan.used, plan.budget, max)} The budget counts its agents' work and @main's huddle replies. The agents' part also shows on the ticket card and its Usage tab.`,
   ].filter(Boolean).join("\n");
   const budget = (
-    <TapTip className={`hd-budget${overBudget ? " hd-over" : ""}`} tip={barTip} label={`${money(spent)} of ${dollars(max)} spent; more about this huddle`}>
-      {money(spent)} of {dollars(max)}
+    <TapTip className={`hd-budget${overBudget ? " hd-over" : ""}`} tip={barTip} label={`${budgetShortText}; more about this huddle`}>
+      {budgetShortText}
     </TapTip>
   );
-  // The bar's head: the helpers' faces, then "● Live · 3 helpers · $1.20 of $20".
+  // The bar's head: the helpers' faces, then "● Live · 3 helpers · 3% of about 9%".
   const head = (
     <>
       <FaceStack people={members(h)} size={phone ? 26 : 24} closed={closed} />
@@ -387,7 +398,7 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
         if (!overBudget) actions.push({ label: "▶ Resume", onSelect: () => resume() });
         for (const n of BUDGET_STEPS) {
           const add = budgetRaise(spent, max, n);
-          actions.push({ label: `▶ Resume +${dollars(n)}`, title: `Raise the budget to ${money(max + add)}`, onSelect: () => resume(add) });
+          actions.push({ label: `▶ Resume: ${stepLabel(n, plan.rate).replace(/^A/, "a")}`, title: `Raise the budget to ${raisedTo(max, add, plan.rate)}`, onSelect: () => resume(add) });
         }
       }
     } else actions.push({ label: "■ Stop agents", danger: true, title: STOP_AGENTS_TIP, onSelect: () => setConfirm("stop") });
@@ -459,7 +470,7 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
                 <>
                   {!overBudget && <button className="btn small" onClick={() => resume()}>▶ Resume</button>}
                   <span className="hd-steps-label">{overBudget ? "▶ Resume" : "or"}</span>
-                  <BudgetSteps spent={spent} max={max} onResume={resume} />
+                  <BudgetSteps spent={spent} max={max} rate={plan.rate} onResume={resume} />
                 </>
               )
             ) : (
@@ -508,13 +519,13 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
           <Feed slug={slug} huddle={h} state={state} handles={handles} scroller={log} onSeen={(seq) => run(api.huddleSeen(slug, h.id, seq))} onError={onError} />
           {brake && !closed ? (
             // A brake stopped it: the dock takes the message box's place (its unfolded part can still open the box).
-            <BrakeDock slug={slug} ticket={ticket} huddle={h} reason={brake} spent={spent} max={max} done={doneStop} spenders={spenders} prefill={prefill}
+            <BrakeDock slug={slug} ticket={ticket} huddle={h} reason={brake} spent={spent} max={max} plan={plan} done={doneStop} spenders={spenders} prefill={prefill}
               onResume={resume} onClose={askClose} onOpenOutput={onOpenOutput}>
               <Composer slug={slug} ticket={ticket} huddle={h} onError={onError} prefill={prefill} onPrefilled={() => setPrefill(null)} onOpenOutput={onOpenOutput} />
             </BrakeDock>
           ) : (
             <Composer slug={slug} ticket={ticket} huddle={h} onError={onError} prefill={prefill} onPrefilled={() => setPrefill(null)} onOpenOutput={onOpenOutput}
-              stopped={h.status === "stopped" ? { spent, max, overBudget, onResume: resume } : undefined} />
+              stopped={h.status === "stopped" ? { spent, max, rate: plan.rate, overBudget, onResume: resume } : undefined} />
           )}
         </div>}
         {viewed && (
@@ -935,8 +946,10 @@ function MentionText({ text, handles }: { text: string; handles: string[] }) {
  * remembered per huddle) it is one line and the next step; unfolded it adds the close request, the spend and every
  * way to resume, and can open the message box (`children`).
  */
-function BrakeDock({ slug, ticket, huddle: h, reason, spent, max, done, spenders, prefill, onResume, onClose, onOpenOutput, children }: {
+function BrakeDock({ slug, ticket, huddle: h, reason, spent, max, plan, done, spenders, prefill, onResume, onClose, onOpenOutput, children }: {
   slug: string; ticket: Ticket; huddle: Huddle; reason: NonNullable<Huddle["stopReason"]>; spent: number; max: number; done: boolean;
+  /** huddlePlan(): plan % used, the budget as plan % and the rate. */
+  plan: { rate: number | null; used: number | null; budget: number | null };
   /** Message @handle from a session: opens the message box. */
   prefill: { n: number } | null;
   spenders: HuddleParticipant[]; onResume: (add?: number) => void; onClose: () => void; onOpenOutput: (name: string) => void; children: React.ReactNode;
@@ -957,12 +970,12 @@ function BrakeDock({ slug, ticket, huddle: h, reason, spent, max, done, spenders
         <div className="hd-dock-top">
           <button className="hd-dock-head" aria-expanded={open} onClick={() => setOpen(!open)}>
             <StopIcon />
-            <span className="hd-dock-line"><b>{brakeHeadline(reason, max, done)}</b></span>
+            <span className="hd-dock-line"><b>{brakeHeadline(reason, max, done, plan.rate)}</b></span>
             <span className="hd-dock-chev" aria-hidden>⌄</span>
           </button>
           {done ? <button className="btn small primary" onClick={onClose}>Close</button>
             : spentOut ? <button className="btn small primary" onClick={() => onResume(budgetRaise(spent, max, BUDGET_STEP))}
-              title={`Resume and raise the budget to ${money(max + budgetRaise(spent, max, BUDGET_STEP))}`}>Resume +{dollars(BUDGET_STEP)}</button>
+              title={`Resume and raise the budget to ${raisedTo(max, budgetRaise(spent, max, BUDGET_STEP), plan.rate)}`}>Resume: {stepLabel(BUDGET_STEP, plan.rate).replace(/^A/, "a")}</button>
             : <button className="btn small primary" onClick={() => onResume()}>Resume</button>}
         </div>
         {open && (
@@ -972,8 +985,8 @@ function BrakeDock({ slug, ticket, huddle: h, reason, spent, max, done, spenders
               : <p>No agent will wake until you act.</p>}
             <span className={`hd-meter wide${spentOut ? " over" : ""}`} aria-hidden><i style={{ width: `${Math.min(100, (spent / max) * 100)}%` }} /></span>
             <p className="hd-dock-spend">
-              Spent {money(spent)} of {dollars(max)}
-              {spenders.slice(0, 4).map((p) => <span key={p.handle}> · @{p.handle} {money(p.costUsd ?? 0)}</span>)}
+              {budgetSentence(plan.used, plan.budget, max)}
+              {spenders.slice(0, 4).map((p) => <span key={p.handle}> · @{p.handle} {planPct(memberPlan(p, plan.rate))}</span>)}
               {spenders.length > 4 && " · …"}
             </p>
           </div>
@@ -982,7 +995,7 @@ function BrakeDock({ slug, ticket, huddle: h, reason, spent, max, done, spenders
           <div className="hd-dock-more">
             <span className="muted">Resume with:</span>
             {!spentOut && !done && <button className="btn small" onClick={() => onResume()}>no extra</button>}
-            <BudgetSteps spent={spent} max={max} onResume={onResume} />
+            <BudgetSteps spent={spent} max={max} rate={plan.rate} onResume={onResume} />
           </div>
         )}
         {open && (
@@ -1004,7 +1017,7 @@ function Composer({ slug, ticket, huddle: h, onError, prefill, onPrefilled, onOp
   onPrefilled: () => void;
   onOpenOutput: (name: string) => void;
   /** Stopped with Stop agents: the box offers Resume first (a message posted now wakes nobody). */
-  stopped?: { spent: number; max: number; overBudget: boolean; onResume: (add?: number) => void };
+  stopped?: { spent: number; max: number; rate: number | null; overBudget: boolean; onResume: (add?: number) => void };
 }) {
   const [draft, setDraft] = usePersistentState(draftKey(slug, `${ticket.id}.huddle`), () => "", (v) => !v.trim(), (v) => typeof v === "string");
   const [sending, setSending] = useState(false);
@@ -1099,7 +1112,7 @@ function Composer({ slug, ticket, huddle: h, onError, prefill, onPrefilled, onOp
     return (
       <div className="hd-stopped-box">
         <span className="hd-stopped-text">Resume the huddle to send messages</span>
-        {stopped.overBudget ? <BudgetSteps spent={stopped.spent} max={stopped.max} onResume={stopped.onResume} primary={BUDGET_STEP} />
+        {stopped.overBudget ? <BudgetSteps spent={stopped.spent} max={stopped.max} rate={stopped.rate} onResume={stopped.onResume} primary={BUDGET_STEP} />
           : <button className="btn small primary" onClick={() => stopped.onResume()}>▶ Resume</button>}
         <button className="link-btn" onClick={() => { setWriting(true); requestAnimationFrame(() => ref.current?.focus()); }}
           title="Post without resuming: nobody wakes until you resume">Write anyway</button>
@@ -1215,6 +1228,7 @@ function Roster({ slug, huddle: h, onError, viewing, onView }: {
   slug: string; huddle: Huddle; onError: (m: string) => void; viewing: string | null; onView: (handle: string) => void;
 }) {
   const closed = h.status === "closed";
+  const rate = huddlePlan(h, 0, h.maxCostUsd ?? DEFAULT_BUDGET, usePlanRate()).rate;
   const ps = [...h.participants.filter((p) => p.kind !== "human"), ...h.participants.filter((p) => p.kind === "human")];
   const fail = (e: Error) => onError(e.message);
   const setMode = (p: HuddleParticipant, mode: HuddleMode) => p.mode !== mode && api.setHuddleMode(slug, h.id, p.handle, mode).catch(fail);
@@ -1258,10 +1272,10 @@ function Roster({ slug, huddle: h, onError, viewing, onView }: {
                   onClick={() => api.restartHuddleParticipant(slug, h.id, p.handle).catch(fail)}>restart</button>
               )}
             </div>
-            <span className="hd-p-cost" title={human ? undefined : `What @${p.handle} spent in this huddle${p.liveCostUsd
-              ? `, with ≈${money(p.liveCostUsd)} for the turn it is in now. That part is a live estimate: every step re-reads the whole conversation, so it climbs while @${p.handle} works and settles when the turn ends`
+            <span className="hd-p-cost" title={human ? undefined : `How much of your 5-hour window @${p.handle} used in this huddle${p.liveCostUsd
+              ? `. It is in the middle of a turn: every step re-reads the whole conversation, so this climbs while @${p.handle} works and settles when the turn ends`
               : ""}`}>
-              {human ? "" : money((p.costUsd ?? 0) + (p.liveCostUsd ?? 0))}
+              {human ? "" : planPct(memberPlan(p, rate))}
             </span>
             {!human && (
               <button className="icon-btn tiny hd-p-more" aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} more about @${p.handle}`}

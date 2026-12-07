@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { resetTitle, scopeChip, usageText } from "../team/teamText";
 import {
-  applyProposedTemplate, huddleIdle, IDLE_HUDDLE_MS, applyTemplate, brakeLabel, brakeHeadline, budgetRaise, clause, closeCountdown, stoppedWhenDone, digestPreview, digestSenders, parseDigest, draftError, draftTags, idleFor, isForYou, untaggedHint, draftSize, guestTickets, handleInitials, mentionCandidates, mentionQuery, mergeMessages, participantActivity, pickHuddle, huddleRound, huddleTitle, ticketHuddles, rosterDraft, rowHandle, sortHuddles, sourceLabel, upsertHuddle, withActivity, contextText, BIG_CONTEXT_TOKENS, participantRole, clampSideWidth, SIDE_DEFAULT, handInGroups, handInStatus,
+  applyProposedTemplate, huddleIdle, IDLE_HUDDLE_MS, applyTemplate, brakeLabel, brakeHeadline, budgetRaise, budgetSentence, budgetShort, budgetText, huddlePlan, stepLabel, clause, closeCountdown, stoppedWhenDone, digestPreview, digestSenders, parseDigest, draftError, draftTags, idleFor, isForYou, untaggedHint, draftSize, guestTickets, handleInitials, mentionCandidates, mentionQuery, mergeMessages, participantActivity, pickHuddle, huddleRound, huddleTitle, ticketHuddles, rosterDraft, rowHandle, sortHuddles, sourceLabel, upsertHuddle, withActivity, contextText, BIG_CONTEXT_TOKENS, participantRole, clampSideWidth, SIDE_DEFAULT, handInGroups, handInStatus,
 } from "./huddleText";
 import { mergeSteps, modelLabel, sessionMeta, sessionState, shortSession, toolIcon } from "../chat/sessionText";
 
@@ -120,9 +120,24 @@ test("upsertHuddle replaces by id or appends", () => {
   expect(upsertHuddle([a, b], { ...a, seq: 99 })[0].seq).toBe(99);
 });
 
+test("huddlePlan, budgetShort, budgetSentence, stepLabel: plan % with dollars only beside the budget", () => {
+  expect(huddlePlan({ planUsed: { claude: { fiveHour: 3, week: 1 } }, planBudget: { claude: { fiveHour: 9, week: 2 } } }, 5, 20, 1))
+    .toEqual({ rate: 0.45, used: 3, budget: 9 });
+  expect(huddlePlan({}, 4, 20, 0.5)).toEqual({ rate: 0.5, used: 2, budget: 10 });
+  expect(huddlePlan({}, 4, 20, null)).toEqual({ rate: null, used: null, budget: null });
+  expect(budgetShort(3, 9, 20)).toBe("3% of about 9%");
+  expect(budgetShort(null, null, 20)).toBe("$20 budget");
+  expect(budgetSentence(3, 9, 20)).toBe("Used 3% of your 5-hour window so far. It stops at its budget, about 9% (a $20 budget).");
+  expect(budgetSentence(null, null, 20)).toBe("It stops at its budget, $20.");
+  expect(stepLabel(10, 0.45)).toBe("About 4.5% more");
+  expect(stepLabel(10, null)).toBe("+$10");
+  expect(budgetText(20, 0.45)).toBe("about 9% ($20)");
+  expect(budgetText(2.5, null)).toBe("$2.50");
+});
+
 test("brakeLabel and idleFor", () => {
   const now = Date.parse("2026-10-10T02:12:00Z");
-  expect(brakeLabel({ status: "stopped", stopReason: "budget", maxCostUsd: 20 })).toBe("paused: $20 budget");
+  expect(brakeLabel({ status: "stopped", stopReason: "budget" })).toBe("paused: budget used");
   expect(brakeLabel({ status: "stopped", stopReason: "messages" })).toBe("paused: message limit");
   expect(brakeLabel({ status: "stopped", stopReason: "loop" })).toBe("paused: waiting for you");
   expect(idleFor("2026-10-10T02:11:40Z", now)).toBe("<1m");
@@ -293,8 +308,8 @@ test("stoppedWhenDone: only a budget stop after a close request, or one the serv
 });
 
 test("brakeHeadline: the brake dock's one line says why it paused and what comes next", () => {
-  expect(brakeHeadline("budget", 5, true)).toBe("Paused at the $5 budget. Work looks finished.");
-  expect(brakeHeadline("budget", 20, false)).toBe("Paused at the $20 budget. Add budget to go on.");
+  expect(brakeHeadline("budget", 5, true)).toBe("Paused at its budget, $5. Work looks finished.");
+  expect(brakeHeadline("budget", 20, false, 0.45)).toBe("Paused at its budget, about 9% of your 5-hour window ($20). Add budget to go on.");
   expect(brakeHeadline("messages", 5, false)).toContain("message limit");
   expect(brakeHeadline("loop", 5, false)).toContain("without you");
 });

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, onReconnect, subscribe, type Huddle, type HuddleMessage } from "../../lib/api";
 import { AVATAR_COLORS } from "../avatar/avatar";
-import { huddleIdle } from "./huddleText";
+import { DEFAULT_BUDGET, huddleIdle, huddlePlan } from "./huddleText";
 import { mergeMessages, pickHuddle, ticketHuddles, upsertHuddle, withActivity } from "./huddleText";
 
 export { huddleIdle, IDLE_HUDDLE_MS } from "./huddleText";
@@ -13,6 +13,9 @@ export const members = (h: Huddle) => h.participants.filter((p) => p.kind !== "h
 
 /** What the huddle's agents have spent so far. */
 export const huddleCost = (h: Huddle) => h.participants.reduce((s, p) => s + (p.costUsd ?? 0), 0);
+
+/** What the huddle used, in % of the 5-hour window (measured, else its dollars at the rate); null when unknown. */
+export const huddleUsed = (h: Huddle, rate: number | null) => huddlePlan(h, huddleCost(h), h.maxCostUsd ?? DEFAULT_BUDGET, rate).used;
 
 /** Stable avatar color per handle; the coordinator gets the accent. */
 export function handleColor(handle: string): string {

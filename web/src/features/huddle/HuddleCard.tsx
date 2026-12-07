@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { api, type Huddle, type RosterEntry, type Ticket } from "../../lib/api";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { formKey } from "../../lib/drafts";
-import { dollars, rosterNames } from "./huddleText";
+import { budgetText, rosterNames } from "./huddleText";
+import { usePlanRate } from "../../hooks/usePlanRate";
 import { applyProposedTemplate, draftError, RosterEditor, rosterDraft, SquadPicker, startFromDraft, TopicBox, usePresets, useTemplates, type RosterDraft } from "./HuddleRoster";
 import { ticketTopicText } from "../team/squadText";
 import { usePersistentState } from "../../hooks/usePersistentState";
@@ -55,6 +56,7 @@ export function HuddleCard({ slug, ticket, tickets, uuid, at, roster, reason, te
   const err = draftError(draft);
   // Started: what the huddle actually got; otherwise what Claude proposed.
   const budget = started ? huddle!.maxCostUsd : maxCostUsd;
+  const rate = usePlanRate();
 
   const start = async () => {
     if (busy || err || started || otherOpen) return;
@@ -93,7 +95,7 @@ export function HuddleCard({ slug, ticket, tickets, uuid, at, roster, reason, te
   // Who would join (the draft: Claude's roster, or its squad's once loaded, plus any edits).
   const who = draft.rows.length ? rosterNames(draft.rows) : template ? `squad ${template}` : "no one yet";
   const words = <><b>{started ? "Review started" : "Proposed review"}:</b> a few Claudes check the work together · {who}
-    {started ? (budget != null ? ` · ${dollars(budget)} budget` : "") : ` · up to ${dollars(old ? budget ?? draft.maxCostUsd : draft.maxCostUsd)}`}</>;
+    {started ? (budget != null ? ` · budget ${budgetText(budget, rate)}` : "") : ` · up to ${budgetText(old ? budget ?? draft.maxCostUsd : draft.maxCostUsd, rate)}`}</>;
   const note = started || old ? null : otherOpen ? "This ticket already has an open huddle. Only one runs at a time." : err;
   return (
     <div className={`huddle-card huddle-line${started ? " started" : ""}`}>

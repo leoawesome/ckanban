@@ -35,3 +35,27 @@ export function usdToPlanPct(usd: number, pctPerUsd: number | null | undefined):
   if (pctPerUsd === null || pctPerUsd === undefined || !Number.isFinite(pctPerUsd) || !Number.isFinite(usd)) return null;
   return usd * pctPerUsd;
 }
+
+/** Dollars as plan %: "about 9%" at the recent rate; null without a rate (then hide it, or show a limit's dollars). */
+export function aboutPct(usd: number, pctPerUsd: number | null | undefined): string | null {
+  const p = usdToPlanPct(usd, pctPerUsd);
+  return p === null ? null : `about ${planPct(p)}`;
+}
+
+/** A limit's dollars: "$20", "$2.50". */
+export const limitDollars = (usd: number): string => `$${Number.isInteger(usd) ? usd : usd.toFixed(2)}`;
+
+/** A limit or what it used, short: "about 9% ($20)"; "$20" without a rate. */
+export function pctAndDollars(usd: number, pctPerUsd: number | null | undefined): string {
+  const about = aboutPct(usd, pctPerUsd);
+  return about === null ? limitDollars(usd) : `${about} (${limitDollars(usd)})`;
+}
+
+/**
+ * A dollar limit as people see it: "about 9% of your 5-hour window ($20)"; just "$20" when there is no rate yet.
+ * Limits stay in dollars underneath (Claude's stop switch takes dollars), so the dollars always show next to them.
+ */
+export function limitText(usd: number, pctPerUsd: number | null | undefined): string {
+  const about = aboutPct(usd, pctPerUsd);
+  return about === null ? limitDollars(usd) : `${about} of your 5-hour window (${limitDollars(usd)})`;
+}

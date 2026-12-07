@@ -1,16 +1,18 @@
 import type { Huddle } from "../../lib/api";
 import { FaceStack } from "../helper/HelperFace";
-import { brakeLabel, huddleCost, huddleTitle, members, quietLabel, roundTag, sortHuddles } from "./huddle";
+import { brakeLabel, huddleTitle, huddleUsed, members, quietLabel, roundTag, sortHuddles } from "./huddle";
 import { fullTime, timeAgo } from "../../lib/time";
 import { useNow } from "../../hooks/useNow";
-import { costText } from "../usage/usage";
+import { planPct } from "../../lib/plan";
+import { usePlanRate } from "../../hooks/usePlanRate";
 
 /**
  * Team's Huddles view: live huddles under "Live", the rest under "Earlier". Each row is the full title, then a small
- * line with the helpers' faces, when, any flags and the cost; a row opens that huddle in its host ticket's Huddle tab.
+ * line with the helpers' faces, when, any flags and the plan % it used; a row opens that huddle in its host ticket's Huddle tab.
  */
 export function HuddleList({ huddles, onOpen }: { huddles: Huddle[]; onOpen?: (ticketId: string, huddleId: string) => void }) {
   const now = useNow();
+  const rate = usePlanRate();
   const list = sortHuddles(huddles);
   if (!list.length) {
     return <div className="team-huddles"><div className="empty">No huddles on this board yet. Start one from a ticket's Huddle tab.</div></div>;
@@ -39,7 +41,7 @@ export function HuddleList({ huddles, onOpen }: { huddles: Huddle[]; onOpen?: (t
           {brake ? <span className="hr-brake">{brake}</span> : h.status === "stopped" && <span className="hr-brake">paused</span>}
           {quiet && <span className="hr-quiet">all quiet · {quiet}</span>}
           {failed > 0 && <span className="hb-failed">{failed} failed</span>}
-          <span className="hr-cost" title="What the huddle's helpers have spent">{costText(huddleCost(h))}</span>
+          <span className="hr-cost" title="How much of your 5-hour window the huddle's helpers used">{planPct(huddleUsed(h, rate))}</span>
         </span>
       </button>
     );

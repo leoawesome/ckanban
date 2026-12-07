@@ -1,4 +1,6 @@
 /** Huddle helpers on the fields used here of api.ts's types (kept DOM-free so the root typecheck and tests can import it). */
+import { limitDollars, limitText, pctAndDollars, planOf, planPct, usdToPlanPct } from "../../lib/plan";
+import type { PlanUsed } from "../../lib/api/types/usage";
 
 interface HuddleLike { hostTicket: string; status: string; createdAt: string }
 interface ParticipantLike {
@@ -234,8 +236,45 @@ interface BoardHuddleLike extends HuddleLike {
   findings?: { status: string }[];
 }
 
-/** $20, $12.50. */
-export const dollars = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
+/** A budget (a limit, so dollars underneath): "$20", "$12.50". */
+export const dollars = limitDollars;
+
+/**
+ * A huddle's plan numbers, in % of the 5-hour window: what its helpers used (measured, else its dollars at the rate)
+ * and its budget at the recent rate. `rate`: % per dollar (the huddle's own, else the board's); null without history.
+ */
+export function huddlePlan(h: { planUsed?: PlanUsed; planBudget?: PlanUsed | null }, spent: number, max: number, boardRate: number | null):
+  { rate: number | null; used: number | null; budget: number | null } {
+  const ownBudget = planOf(h.planBudget, "fiveHour");
+  const rate = ownBudget !== null && max > 0 ? ownBudget / max : boardRate;
+  return { rate, used: planOf(h.planUsed, "fiveHour") ?? usdToPlanPct(spent, rate), budget: ownBudget ?? usdToPlanPct(max, rate) };
+}
+
+/** A budget where it is shown or set: "about 9% ($20)"; "$20" without a rate. */
+export const budgetText = pctAndDollars;
+
+/** One helper's plan %: measured (agents), else its dollars at the rate (@main's huddle replies); null without either. */
+export function memberPlan(p: { planUsed?: PlanUsed; costUsd?: number; liveCostUsd?: number }, rate: number | null): number | null {
+  return planOf(p.planUsed, "fiveHour") ?? usdToPlanPct((p.costUsd ?? 0) + (p.liveCostUsd ?? 0), rate);
+}
+
+/** The bar's short budget: "3% of about 9%"; "3% · $20 budget" or "$20 budget" without a rate. */
+export function budgetShort(used: number | null, budget: number | null, max: number): string {
+  if (budget !== null) return used !== null ? `${planPct(used)} of about ${planPct(budget)}` : `budget about ${planPct(budget)}`;
+  return used !== null ? `${planPct(used)} · ${dollars(max)} budget` : `${dollars(max)} budget`;
+}
+
+/** The long form: "Used 3% of your 5-hour window so far. It stops at its budget, about 9% (a $20 budget)." */
+export function budgetSentence(used: number | null, budget: number | null, max: number): string {
+  const head = used !== null ? `Used ${planPct(used)} of your 5-hour window so far. ` : "";
+  return `${head}It stops at its budget, ${budget !== null ? `about ${planPct(budget)} (a ${dollars(max)} budget)` : dollars(max)}.`;
+}
+
+/** A Resume step's button: "About 4% more"; "+$10" without a rate. */
+export function stepLabel(usd: number, rate: number | null): string {
+  const p = usdToPlanPct(usd, rate);
+  return p === null ? `+${dollars(usd)}` : `About ${planPct(p)} more`;
+}
 
 /** How long since `iso`, short: "<1m", "12m", "3h", "2d". */
 export function idleFor(iso: string, now = Date.now()): string {
@@ -246,16 +285,16 @@ export function idleFor(iso: string, now = Date.now()): string {
   return `${Math.floor(m / 1440)}d`;
 }
 
-/** Why a huddle stopped by itself, short: "paused: $20 budget". Null for a running huddle or a plain Stop. */
-export function brakeLabel(h: { status: string; stopReason?: BoardHuddleLike["stopReason"]; maxCostUsd?: number }): string | null {
+/** Why a huddle stopped by itself, short: "paused: budget used". Null for a running huddle or a plain Stop. */
+export function brakeLabel(h: { status: string; stopReason?: BoardHuddleLike["stopReason"] }): string | null {
   if (h.status !== "stopped" || !h.stopReason) return null;
-  if (h.stopReason === "budget") return `paused: ${dollars(h.maxCostUsd ?? DEFAULT_BUDGET)} budget`;
+  if (h.stopReason === "budget") return "paused: budget used";
   return h.stopReason === "messages" ? "paused: message limit" : "paused: waiting for you";
 }
 
 /** The brake dock's one line: why the huddle paused and what comes next. */
-export function brakeHeadline(reason: NonNullable<BoardHuddleLike["stopReason"]>, max: number, done: boolean): string {
-  if (reason === "budget") return `Paused at the ${dollars(max)} budget. ${done ? "Work looks finished." : "Add budget to go on."}`;
+export function brakeHeadline(reason: NonNullable<BoardHuddleLike["stopReason"]>, max: number, done: boolean, rate: number | null = null): string {
+  if (reason === "budget") return `Paused at its budget, ${limitText(max, rate)}. ${done ? "Work looks finished." : "Add budget to go on."}`;
   return reason === "messages" ? "Paused at the message limit. Resume if more is needed." : "Paused: many messages went by without you.";
 }
 

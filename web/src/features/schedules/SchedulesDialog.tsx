@@ -21,6 +21,7 @@ import { scheduleGroup, type ScheduleGroup } from "./scheduleGroups";
 import { timeAgo, timeUntil } from "../../lib/time";
 import { useNow } from "../../hooks/useNow";
 import { usePhone } from "../../hooks/usePhone";
+import { planOf, planPct } from "../../lib/plan";
 
 export const CRON_PRESETS: { label: string; cron: string }[] = [
   { label: "Hourly", cron: "0 * * * *" },
@@ -45,7 +46,6 @@ const MODELS: { value: string; label: string }[] = [
 /** Finished schedules shown before "Show N more". */
 const FINISHED_SHOWN = 3;
 
-const usd = (n: number) => (n > 0 && n < 0.01 ? "<$0.01" : `$${n.toFixed(2)}`);
 
 /** Local day key (YYYY-MM-DD), as the server counts quiet checks. */
 const today = () => {
@@ -165,7 +165,9 @@ export function SchedulesDialog({ profile, schedules, jobs, jobFilter, onJobFilt
       if (s.partOf) parts.push(s.partOfTitle ? `in ${s.partOfTitle}` : "feature gone, so each run gets its own card");
       if (s.lastFiredAt) parts.push(`last ${s.quiet ? "check" : "ticket"} ${timeAgo(s.lastFiredAt)}`);
     }
-    if (s.spend7dUsd) parts.push(`${usd(s.spend7dUsd)} last 7 days`);
+    // Plan % of the 5-hour window over the last 7 days (an estimate at the recent rate); hidden until the board knows it.
+    const used7d = planOf(s.spend7dPlan, "fiveHour");
+    if (s.spend7dUsd && used7d !== null) parts.push(`about ${planPct(used7d)} of a 5-hour window, last 7 days`);
     if (s.quiet && g !== "finished") parts.push(`quiet checks today: ${s.quietPerDay?.find((d) => d.day === today())?.count ?? 0}`);
     return parts.join(" · ");
   };

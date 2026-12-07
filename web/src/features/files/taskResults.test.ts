@@ -33,8 +33,9 @@ test("each task kind is a teammate; anything else is a grey Task", () => {
 });
 
 test("the meta line names the teammate, the model, the cost and the folder files", () => {
-  expect(resultMeta({ model: "claude-opus-5-5", costUsd: 4.02, folderFiles: 3 }, "Builder"))
-    .toBe(`Builder · ${modelLabel("claude-opus-5-5")} · $4.02 · Changed 3 files in your folder`);
+  expect(resultMeta({ model: "claude-opus-5-5", costUsd: 4.02, folderFiles: 3 }, "Builder", 0.5))
+    .toBe(`Builder · ${modelLabel("claude-opus-5-5")} · about 2% · Changed 3 files in your folder`);
+  expect(resultMeta({ model: null, costUsd: 4.02, folderFiles: 0 })).toBe("");
   expect(resultMeta({ model: null, costUsd: 0, folderFiles: 1 })).toBe("Changed 1 file in your folder");
   expect(resultMeta({})).toBe("");
 });

@@ -1,5 +1,6 @@
 // Words and routes for the helper screens (no browser APIs here, so tests can load it).
 import type { AlertCard, AlertHow } from "../../lib/api/types/helper";
+import { aboutPct } from "../../lib/plan";
 
 export type MessageLevel = "urgent" | "reminder" | "summary" | "routine" | "pause" | "fallback" | "digest" | "hello" | "direct" | "message" | "test";
 
@@ -260,12 +261,15 @@ export function asksNight(m: Pick<Message, "nightAsk" | "heldOvernight" | "pract
   return nightOptIn === null && (!!m.nightAsk || !!m.heldOvernight || (!!m.practice && !!m.tapped));
 }
 
-/** The helper card's spend: "Today: 12 checks, $0.21", "Today: no checks yet". */
-export function spendLine(today: { checks: number; costUsd: number } | undefined): string | null {
+/**
+ * The helper card's line: "Today: 12 checks, about 0.3% of a 5-hour window", "Today: no checks yet" (`rate`: % of the
+ * window per dollar; null: the count alone).
+ */
+export function spendLine(today: { checks: number; costUsd: number } | undefined, rate: number | null = null): string | null {
   if (!today) return null;
   if (!today.checks) return "Today: no checks yet";
-  const usd = today.costUsd > 0 && today.costUsd < 0.01 ? "<$0.01" : `$${today.costUsd.toFixed(2)}`;
-  return `Today: ${today.checks} check${today.checks === 1 ? "" : "s"}, ${usd}`;
+  const about = today.costUsd > 0 ? aboutPct(today.costUsd, rate) : null;
+  return `Today: ${today.checks} check${today.checks === 1 ? "" : "s"}${about ? `, ${about} of a 5-hour window` : ""}`;
 }
 
 // ---- the Alerts page ----

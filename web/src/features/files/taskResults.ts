@@ -1,4 +1,5 @@
 import { aliasLabel } from "../../lib/models";
+import { aboutPct } from "../../lib/plan";
 
 /** Plain helpers for task results in a chat (ResultCardView.tsx draws them). No browser imports (root tsc checks the test). */
 
@@ -41,12 +42,13 @@ export function mateOf(kind: string | null | undefined): { key: string; name: st
   return kind && Object.hasOwn(MATES, kind) ? { key: kind, name: MATES[kind] } : { key: "task", name: "Task" };
 }
 
-/** The meta line of an opened result: "Builder · Opus 5.5 · $4.02 · Changed 3 files in your folder" (who: the teammate). */
-export function resultMeta(r: Pick<ResultCard, "model" | "costUsd" | "folderFiles">, who?: string): string {
+/** The meta line of an opened result: "Builder · Opus 5.5 · about 2% · Changed 3 files in your folder" (who: the
+ * teammate; `rate`: % of the 5-hour window per dollar, null leaves the share out). */
+export function resultMeta(r: Pick<ResultCard, "model" | "costUsd" | "folderFiles">, who?: string, rate: number | null = null): string {
   return [
     who ?? null,
     modelLabel(r.model),
-    r.costUsd ? `$${r.costUsd.toFixed(2)}` : null,
+    r.costUsd ? aboutPct(r.costUsd, rate) : null,
     r.folderFiles ? `Changed ${r.folderFiles} file${r.folderFiles === 1 ? "" : "s"} in your folder` : null,
   ].filter(Boolean).join(" · ");
 }
