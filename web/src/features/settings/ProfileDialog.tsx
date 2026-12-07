@@ -2,7 +2,8 @@ import { EFFORTS, KIND_DEFAULTS, MODELS, modelOptions, setLearnedVersions, taskM
 import { useEffect, useId, useMemo, useState } from "react";
 import { api, type ClaudeProject, type Profile, type RepoKind, type SetupDetection, type Workspace } from "../../lib/api";
 import { capInputText, parseCap } from "../usage/capText";
-import { aboutPct, limitDollars } from "../../lib/plan";
+import { aboutPct, limitDollars, pctAndDollars } from "../../lib/plan";
+import { DEFAULT_BUDGET } from "../huddle/huddleText";
 import { usePlanRate } from "../../hooks/usePlanTotals";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Modal, ModalCancel } from "../../components/Modal";
@@ -339,7 +340,7 @@ export function ProfileDialog({ profile, onClose, onSaved, onDeleted, onOpenTeam
               <span>
                 Auto huddles
                 <span className="muted small">
-                  While you're away, ⭐ important or risky work gets a review huddle before it lands ($20 cap).
+                  While you're away, ⭐ important or risky work gets a review huddle before it lands (budget {pctAndDollars(DEFAULT_BUDGET, planRate)}).
                 </span>
               </span>
             </label>

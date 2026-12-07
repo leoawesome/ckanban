@@ -975,7 +975,7 @@ function BrakeDock({ slug, ticket, huddle: h, reason, spent, max, plan, done, sp
           </button>
           {done ? <button className="btn small primary" onClick={onClose}>Close</button>
             : spentOut ? <button className="btn small primary" onClick={() => onResume(budgetRaise(spent, max, BUDGET_STEP))}
-              title={`Resume and raise the budget to ${raisedTo(max, budgetRaise(spent, max, BUDGET_STEP), plan.rate)}`}>Resume: {stepLabel(BUDGET_STEP, plan.rate).replace(/^A/, "a")}</button>
+              title={`Resume and raise the budget to ${raisedTo(max, budgetRaise(spent, max, BUDGET_STEP), plan.rate)}`}>{stepLabel(BUDGET_STEP, plan.rate)}</button>
             : <button className="btn small primary" onClick={() => onResume()}>Resume</button>}
         </div>
         {open && (

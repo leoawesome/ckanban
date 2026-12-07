@@ -1,5 +1,5 @@
 /** Huddle helpers on the fields used here of api.ts's types (kept DOM-free so the root typecheck and tests can import it). */
-import { limitDollars, limitText, pctAndDollars, planOf, planPct, usdToPlanPct } from "../../lib/plan";
+import { limitDollars, pctAndDollars, planOf, planPct, usdToPlanPct } from "../../lib/plan";
 import type { PlanUsed } from "../../lib/api/types/usage";
 
 interface HuddleLike { hostTicket: string; status: string; createdAt: string }
@@ -295,7 +295,7 @@ export function brakeLabel(h: { status: string; stopReason?: BoardHuddleLike["st
 
 /** The brake dock's one line: why the huddle paused and what comes next. */
 export function brakeHeadline(reason: NonNullable<BoardHuddleLike["stopReason"]>, max: number, done: boolean, rate: number | null = null): string {
-  if (reason === "budget") return `Paused at its budget, ${limitText(max, rate)}. ${done ? "Work looks finished." : "Add budget to go on."}`;
+  if (reason === "budget") return `Paused at its budget, ${pctAndDollars(max, rate)}. ${done ? "Work looks finished." : "Add budget to go on."}`;
   return reason === "messages" ? "Paused at the message limit. Resume if more is needed." : "Paused: many messages went by without you.";
 }
 

@@ -246,7 +246,7 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
       <div className="family-tab-head">
         <b>Tasks</b>
         {/* Counts the tasks like the status's "N of M done" and the tab badge (featureTasks). */}
-        <span className="muted small" title="How much of your 5-hour window the feature used, every window added up">{plural(taskIds.size, "task")}{total !== null ? ` · ${planPct(total)} of a 5-hour window` : ""}</span>
+        <span className="muted small" title="How much of your 5-hour window the feature used, every window added up">{plural(taskIds.size, "task")}{total !== null ? ` · ${planPct(total)} of 5h` : ""}</span>
         <button className="mini-link" onClick={() => copyText(familyText(rows), "Task list copied")}
           title="Copy the tasks as a list, for example to ask Claude to summarise this piece of work">Copy list</button>
         <button className="mini-link" onClick={() => setGathering(true)} title={`Bring tickets you already made into "${top.title}"`}>Add tickets…</button>

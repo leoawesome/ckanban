@@ -310,7 +310,7 @@ test("stoppedWhenDone: only a budget stop after a close request, or one the serv
 
 test("brakeHeadline: the brake dock's one line says why it paused and what comes next", () => {
   expect(brakeHeadline("budget", 5, true)).toBe("Paused at its budget, $5. Work looks finished.");
-  expect(brakeHeadline("budget", 20, false, 0.45)).toBe("Paused at its budget, about 9% of your 5-hour window ($20). Add budget to go on.");
+  expect(brakeHeadline("budget", 20, false, 0.45)).toBe("Paused at its budget, about 9% ($20). Add budget to go on.");
   expect(brakeHeadline("messages", 5, false)).toContain("message limit");
   expect(brakeHeadline("loop", 5, false)).toContain("without you");
 });
