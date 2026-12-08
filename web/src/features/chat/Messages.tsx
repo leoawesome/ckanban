@@ -9,6 +9,7 @@ import { backLabel } from "./msgNav";
 import { useSwipeBack } from "../../lib/sheet";
 import { useNow } from "../../hooks/useNow";
 import { toast } from "../../components/toast";
+import { machine } from "../../lib/host";
 
 /**
  * The helper's status line: "Helper on, checked 2:41, nothing waits on you", red when it is paused or failing, and
@@ -31,7 +32,7 @@ export function HelperStatusLine({ status, reach = true, compact, total, bare }:
         <span>{line}</span>
       </div>
       {reach && status.on && status.onlyMac && (
-        <div className="helper-status warn" role="status"><i aria-hidden /><span>I can only reach you on this Mac. Turn on a phone channel in Notifications.</span></div>
+        <div className="helper-status warn" role="status"><i aria-hidden /><span>I can only reach you on this {machine()}. Turn on a phone channel in Notifications.</span></div>
       )}
     </div>
   );
@@ -352,7 +353,7 @@ function SummaryBody({ view, states, onOpen }: { view: SummaryView; states?: Rec
 }
 
 function channelLine(s: Message["sends"][number]): string {
-  const name = s.channel === "push" ? "Phone push" : s.channel === "mac" ? "This Mac" : s.channel === "webhook" ? "ntfy" : s.channel === "telegram" ? "Telegram" : s.channel;
+  const name = s.channel === "push" ? "Phone push" : s.channel === "mac" ? `This ${machine()}` : s.channel === "webhook" ? "ntfy" : s.channel === "telegram" ? "Telegram" : s.channel;
   if (!s.ok) return `${name}: didn't arrive${s.error ? ` (${s.error})` : ""}`;
   if (s.channel === "push" && s.devices !== undefined) return `${name} to ${s.devices === 1 ? "1 phone" : `${s.devices} phones`}`;
   return name;
@@ -368,7 +369,7 @@ export function HelperNotice({ status, onSettings, onSeen, inline }: { status: H
       <span>
         <b>Notifications now come grouped.</b> A helper sends routine waits together in a summary and interrupts you only when
         something is urgent, reminding you until you act. Your night is {status.night.start} to {status.night.end}.
-        {" "}Alerts need this Mac on and awake; a closed lid means no alerts.
+        {" "}Alerts need this {machine()} on and awake; a closed lid means no alerts.
       </span>
       <button className="btn small" onClick={() => { onSeen(); onSettings(); }}>Settings</button>
       <button className="btn small primary" onClick={onSeen}>Got it</button>

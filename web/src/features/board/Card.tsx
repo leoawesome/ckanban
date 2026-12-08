@@ -30,6 +30,7 @@ import { ClaudeFace } from "../chat/ConvTurn";
 import type { AvatarMood } from "../avatar/avatarLook";
 import { attentionMood, finishMood, isThinkingLine, runMood, runWord } from "../avatar/avatarMood";
 import { useClaudeName } from "../avatar/AvatarFace";
+import { machine } from "../../lib/host";
 
 /**
  * The card's 📌 button: Pin to top, or Unpin on a pinned card. Desktop shows it on hover and focus (always on a pinned
@@ -296,7 +297,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   ) });
   if (five !== null && (five > 0 || ran)) facts.push({ key: "plan", node: (
     <span className={`card-plan${capped ? " over" : five >= 10 ? " hi" : ""}`}
-      title={`${fc ? "This feature" : "This ticket"} used ${planPct(five)} of your 5-hour plan window${week !== null ? ` and ${planPct(week)} of this week` : ""}${fc ? ", its tasks and huddle helpers included" : ", huddle helpers included"}. Estimated from this Mac's Claude activity.${capped ? " Its last run stopped at its spending cap." : ""}`}>
+      title={`${fc ? "This feature" : "This ticket"} used ${planPct(five)} of your 5-hour plan window${week !== null ? ` and ${planPct(week)} of this week` : ""}${fc ? ", its tasks and huddle helpers included" : ", huddle helpers included"}. Estimated from this ${machine()}'s Claude activity.${capped ? " Its last run stopped at its spending cap." : ""}`}>
       {planPct(five)} of 5h
     </span>
   ) });

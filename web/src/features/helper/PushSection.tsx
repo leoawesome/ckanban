@@ -4,6 +4,7 @@ import { PUSH_HINT_KEY, pushState, turnOff, turnOn, type PushStatus } from "./pu
 import { timeAgo } from "../../lib/time";
 import { toast } from "../../components/toast";
 import { usePhone } from "../../hooks/usePhone";
+import { machine } from "../../lib/host";
 
 /** Notifications dialog → "This phone": turn notifications on for the device the board is open on (push.ts). */
 export function PushSection({ profile }: { profile: string | null }) {
@@ -99,7 +100,7 @@ export function PushSection({ profile }: { profile: string | null }) {
         </span>
       )}
       {status === "insecure" && (
-        <span className="muted small">This device can only get notifications when the board is opened on its secure address (Phone access link, or localhost on this Mac).</span>
+        <span className="muted small">This device can only get notifications when the board is opened on its secure address (Phone access link, or localhost on this {machine()}).</span>
       )}
       {status === "unsupported" && <span className="muted small">This browser can't show notifications from the board.</span>}
       {others.length > 0 && (

@@ -16,6 +16,7 @@ import { toast } from "../../components/toast";
 import { usePhone } from "../../hooks/usePhone";
 import { aboutPct, pctAndDollars } from "../../lib/plan";
 import { usePlanRate } from "../../hooks/usePlanTotals";
+import { machine } from "../../lib/host";
 
 const KINDS: { kind: NotifyKind; label: string }[] = [
   { kind: "questions", label: "Questions for you" },
@@ -145,7 +146,7 @@ export function NotificationsDialog({ profile, onClose }: { profile: string | nu
   };
   const items: PaneItem[] = state ? [
     { id: "helper", title: "Helper", sub: state.helper ? "On: groups routine waits, interrupts only when urgent" : "Off", tone: state.helper ? "ok" : "" },
-    chItem("mac", "This Mac"),
+    chItem("mac", `This ${machine()}`),
     chItem("push", "Phone push"),
     chItem("webhook", json ? "Web address" : "ntfy", "ntfy"),
     chItem("telegram", "Telegram"),
@@ -172,7 +173,7 @@ export function NotificationsDialog({ profile, onClose }: { profile: string | nu
               <Switch on={state.helper} label="Helper" onChange={(on) => void save({ helper: on })} />
             </div>
             <HelperStatusLine status={status} reach={false} />
-            <div className="hs-warn small">Alerts need this Mac on and awake. A closed lid means no alerts.</div>
+            <div className="hs-warn small">Alerts need this {machine()} on and awake. A closed lid means no alerts.</div>
             {status?.on && (
               <div className="ch-head hs-sep hs-stack">
                 <div className="grow">
@@ -185,7 +186,7 @@ export function NotificationsDialog({ profile, onClose }: { profile: string | nu
           </section>
         );
       case "mac":
-        return <section className="hs-card ch-list"><ChannelRow ch={ch("mac")} title="This Mac" onToggle={(on) => void save({ mac: on })} /></section>;
+        return <section className="hs-card ch-list"><ChannelRow ch={ch("mac")} title={`This ${machine()}`} onToggle={(on) => void save({ mac: on })} /></section>;
       case "push":
         return (
           <section className="hs-card ch-list">
@@ -277,7 +278,7 @@ export function NotificationsDialog({ profile, onClose }: { profile: string | nu
               ))}
             </div>
             <span className="muted small">
-              Links open the message on your phone when Phone access is on, else on this Mac.
+              Links open the message on your phone when Phone access is on, else on this {machine()}.
               {state.lastSentAt && <> Last sent {timeAgo(state.lastSentAt)}.</>}
             </span>
           </section>
@@ -425,8 +426,8 @@ function TelegramSetup({ state, profile, onState, onError }: { state: NotifyStat
             <div className="small">Take messages from Telegram</div>
             <div className="muted small">
               {t.lockedAt && !t.takeMessages
-                ? <>Locked from Telegram {timeAgo(t.lockedAt)}. Alerts still arrive. {mac ? "Turn it on to take messages again." : "Turn this back on from the Mac."}</>
-                : !t.takeMessages && !mac ? "Off: alerts still arrive, but your messages are ignored. Turn this back on from the Mac."
+                ? <>Locked from Telegram {timeAgo(t.lockedAt)}. Alerts still arrive. {mac ? "Turn it on to take messages again." : `Turn this back on from the ${machine()}.`}</>
+                : !t.takeMessages && !mac ? `Off: alerts still arrive, but your messages are ignored. Turn this back on from the ${machine()}.`
                 : "Off: alerts still arrive, but your messages are ignored."}
             </div>
           </div>
@@ -494,7 +495,7 @@ function TelegramSetup({ state, profile, onState, onError }: { state: NotifyStat
   if (!mac) {
     return (
       <div className="tg-setup">
-        <div className="small">Pair Telegram from the Mac.</div>
+        <div className="small">Pair Telegram from the {machine()}.</div>
         {t.error && <div className="form-error small" role="alert">{t.error}</div>}
         {t.tokenSet && <button type="button" className="link-btn small" disabled={busy} onClick={() => void forget()}>Remove the key</button>}
       </div>
@@ -566,7 +567,7 @@ function NightSection() {
       <div className="ch-head hs-stack">
         <div className="grow">
           <div className="ch-ttl">Quiet hours <SavedNote shown={saved.shown} /></div>
-          <div className="muted small">In this Mac's time zone.</div>
+          <div className="muted small">In this {machine()}'s time zone.</div>
         </div>
         <div className="hs-times">
           <input type="time" className="hs-time" value={start} onChange={(e) => setStart(e.target.value)} onBlur={saveNight} aria-label="Night starts" />

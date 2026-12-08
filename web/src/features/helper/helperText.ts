@@ -1,6 +1,7 @@
 // Words and routes for the helper screens (no browser APIs here, so tests can load it).
 import type { AlertCard, AlertHow } from "../../lib/api/types/helper";
 import { aboutPct } from "../../lib/plan";
+import { machine } from "../../lib/host";
 
 export type MessageLevel = "urgent" | "reminder" | "summary" | "routine" | "pause" | "fallback" | "digest" | "hello" | "direct" | "message" | "test";
 
@@ -186,8 +187,8 @@ export function levelTone(level: MessageLevel, held?: boolean, practice?: boolea
   return "plain";
 }
 
-const CHANNEL_WORDS: Record<string, string> = { push: "Phone", mac: "This Mac", webhook: "ntfy", telegram: "Telegram" };
-export const channelWord = (name: string) => CHANNEL_WORDS[name] ?? name;
+const CHANNEL_WORDS: Record<string, string> = { push: "Phone", webhook: "ntfy", telegram: "Telegram" };
+export const channelWord = (name: string) => (name === "mac" ? `This ${machine()}` : CHANNEL_WORDS[name] ?? name);
 
 /** "2:10" in the Mac's clock, "Yesterday 4:00 pm"-style days are made by dayLabel. */
 export function clock(iso: string): string {

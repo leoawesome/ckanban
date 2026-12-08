@@ -1,4 +1,4 @@
-// Downloads the ckanban Mac app from GitHub releases, checks it against SHA256SUMS
+// Downloads the ckanban app (Mac or Linux) from GitHub releases, checks it against SHA256SUMS
 // and puts it in place. Same steps as install.sh, in plain Node (no Bun needed).
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -14,14 +14,22 @@ function underRosetta() {
 }
 
 /**
- * Release asset name for this Mac's chip, or null when ckanban has no build for it. An Intel Node running under
+ * Release asset name for this system and chip, or null when ckanban has no build for it. An Intel Node running under
  * Rosetta on Apple Silicon still gets the native build.
  */
 export function assetName(platform = process.platform, arch = process.arch, rosetta = underRosetta) {
+  if (platform === "linux") return arch === "arm64" ? "ckanban-linux-arm64" : arch === "x64" ? "ckanban-linux-x64" : null;
   if (platform !== "darwin") return null;
   if (arch === "arm64") return "ckanban-darwin-arm64";
   if (arch === "x64") return rosetta() ? "ckanban-darwin-arm64" : "ckanban-darwin-x64";
   return null;
+}
+
+/** Why there is no build here, in plain words. */
+export function noBuildMessage(platform = process.platform, arch = process.arch) {
+  if (platform === "darwin") return `ckanban has no build for this Mac's chip (${arch}).`;
+  if (platform === "linux") return `ckanban has no build for this computer's chip (${arch}).`;
+  return "ckanban supports macOS and Linux only.";
 }
 
 /** Download URL of an asset; version "latest" or e.g. "0.14.0" / "v0.14.0". */
@@ -59,7 +67,7 @@ async function download(url) {
  */
 export async function installBinary({ version = "latest", dir = binDir(), log = console.log } = {}) {
   const asset = assetName();
-  if (!asset) throw new Error(process.platform === "darwin" ? `ckanban has no build for this Mac's chip (${process.arch}).` : "ckanban currently supports macOS only.");
+  if (!asset) throw new Error(noBuildMessage());
   const url = assetUrl(asset, version);
   log(`Installing ckanban (${version}, ${asset.replace("ckanban-", "")})`);
   const [bin, sums] = await Promise.all([
@@ -83,7 +91,7 @@ export async function installBinary({ version = "latest", dir = binDir(), log = 
   try {
     writeFileSync(tmp, bin, { mode: 0o755 });
     chmodSync(tmp, 0o755);
-    spawnSync("xattr", ["-d", "com.apple.quarantine", tmp], { stdio: "ignore" });
+    if (process.platform === "darwin") spawnSync("xattr", ["-d", "com.apple.quarantine", tmp], { stdio: "ignore" });
     try {
       renameSync(tmp, target);
     } catch {

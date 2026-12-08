@@ -193,7 +193,7 @@ pub type HookRequest = (String, Vec<(String, String)>, Vec<u8>);
 pub fn ntfy_request(webhook_url: &str, m: &Map<String, Value>, phone_access: bool) -> HookRequest {
     let n = legacy(m);
     let title = if truthy(m.get("notify")) && s(&n, "kind") != "message" { format!("{}: {}", s(&n, "label"), s(&n, "title")) } else { sm(m, "title").to_string() };
-    let tail = if phone_access { "" } else { "\n\nAnswer on your Mac." };
+    let tail = if phone_access { "" } else if ckanban_core::host::MAC { "\n\nAnswer on your Mac." } else { "\n\nAnswer on your computer." };
     let t = trim(sm(m, "text"));
     let text = if t.is_empty() { sm(m, "body") } else { t };
     let urgent = truthy(m.get("urgent"));
@@ -230,9 +230,23 @@ pub fn json_request(webhook_url: &str, n: &Value) -> HookRequest {
 /// Shows a Mac banner (title, body).
 pub type Banner = Arc<dyn Fn(&str, &str) + Send + Sync>;
 
-/// The real banner: `osascript -e 'display notification ...'` (macOS only; nothing when it fails).
+/// The real banner: `osascript -e 'display notification ...'` on a Mac, `notify-send` on Linux when it is installed
+/// (nothing when it fails or isn't there).
 pub fn mac_banner() -> Banner {
     Arc::new(|title: &str, body: &str| {
+        if cfg!(target_os = "linux") {
+            let (title, body) = (head16(&squash_ws(title), 240).to_string(), head16(&squash_ws(body), 240).to_string());
+            std::thread::spawn(move || {
+                let _ = std::process::Command::new("notify-send")
+                    .args(["--app-name=ckanban", "--", &title, &body])
+                    .current_dir(ckanban_core::home::home_dir())
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status();
+            });
+            return;
+        }
         if !cfg!(target_os = "macos") {
             return;
         }

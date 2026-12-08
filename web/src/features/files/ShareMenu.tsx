@@ -8,6 +8,7 @@ import {
   baseName, canPublish, copyFile, copyFormatted, copySource, copyText, downloadFile, isText, MARKDOWN, publishFile, revealFile,
 } from "../../lib/share";
 import { timeAgo } from "../../lib/time";
+import { fileApp } from "../../lib/host";
 
 const MENU_WIDTH = 340;
 
@@ -114,7 +115,7 @@ export function ShareMenu({ slug, ticket, name, text, variant }: {
             </button>
             <button role="menuitem" className="menu-item" onClick={pick(() => revealFile(slug, id, name))}>
               <span className="menu-icon" aria-hidden><FolderOpenIcon size={14} /></span>
-              <span className="menu-label">Show in Finder</span>
+              <span className="menu-label">Show in {fileApp()}</span>
             </button>
 
             {textFile && (

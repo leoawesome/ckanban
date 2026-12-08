@@ -70,7 +70,7 @@ fn target() -> String {
     target_of(&label())
 }
 
-fn board_url() -> String {
+pub(super) fn board_url() -> String {
     format!("http://localhost:{}", board_port())
 }
 
@@ -194,7 +194,7 @@ fn sh(cmd: &str, args: &[&str]) -> i32 {
     code_of(Command::new(cmd).args(args).status())
 }
 
-fn code_of(s: std::io::Result<std::process::ExitStatus>) -> i32 {
+pub(super) fn code_of(s: std::io::Result<std::process::ExitStatus>) -> i32 {
     use std::os::unix::process::ExitStatusExt;
     match s {
         Ok(s) => s.code().or_else(|| s.signal().map(|x| 128 + x)).unwrap_or(1),
@@ -205,7 +205,7 @@ fn code_of(s: std::io::Result<std::process::ExitStatus>) -> i32 {
     }
 }
 
-fn exit(code: i32) -> u8 {
+pub(super) fn exit_code(code: i32) -> u8 {
     (code & 0xff) as u8
 }
 
@@ -218,16 +218,8 @@ pub fn install() -> u8 {
             return 1;
         }
     }
-    // Common tool locations first-class, so the daemon finds claude/git/gh even from a minimal shell.
     let h = home();
-    let extra = [format!("{h}/.local/bin"), format!("{h}/.bun/bin"), "/opt/homebrew/bin".into(), "/usr/local/bin".into(), "/usr/bin".into(), "/bin".into()];
-    let mut dirs: Vec<String> = Vec::new();
-    let path = std::env::var("PATH").unwrap_or_default();
-    for d in path.split(':').filter(|d| !d.is_empty()).map(str::to_string).chain(extra) {
-        if !dirs.contains(&d) {
-            dirs.push(d);
-        }
-    }
+    let dirs = daemon_path_dirs(&h);
     let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     let log = root.join("daemon.log").to_string_lossy().into_owned();
     if let Err(e) = std::fs::write(&plist, plist_xml(&label(), std::slice::from_ref(&exe), &dirs.join(":"), &log, &h)) {
@@ -238,13 +230,27 @@ pub fn install() -> u8 {
     let code = reload(&label(), &plist);
     if code != 0 {
         eprintln!("launchctl bootstrap failed");
-        return exit(code);
+        return exit_code(code);
     }
     out(&format!("Installed {plist_s}\nBoard: {}\nLogs: {log}", board_url()));
     if let Some(why) = install_watchdog(&exe, &dirs.join(":"), &log, &h) {
         eprintln!("Couldn't set up the watchdog that restarts the board when macOS can't ({why}); the board works without it.");
     }
     0
+}
+
+/// The daemon's PATH: this shell's, then common tool locations first-class, so the daemon finds claude/git/gh even
+/// from a minimal shell.
+pub(super) fn daemon_path_dirs(h: &str) -> Vec<String> {
+    let extra = [format!("{h}/.local/bin"), format!("{h}/.bun/bin"), "/opt/homebrew/bin".into(), "/usr/local/bin".into(), "/usr/bin".into(), "/bin".into()];
+    let mut dirs: Vec<String> = Vec::new();
+    let path = std::env::var("PATH").unwrap_or_default();
+    for d in path.split(':').filter(|d| !d.is_empty()).map(str::to_string).chain(extra) {
+        if !dirs.contains(&d) {
+            dirs.push(d);
+        }
+    }
+    dirs
 }
 
 /// Writes and loads the watchdog's plist (it never runs at load, so this doesn't touch the daemon). The reason when it
@@ -471,7 +477,7 @@ pub fn ensure_watchdog_at_start() {
 
 /// Asks the daemon to restart once no run is active (new work keeps starting meanwhile): how many runs are active
 /// now, or None when it can't be asked.
-fn graceful_restart() -> Option<u32> {
+pub(super) fn graceful_restart() -> Option<u32> {
     let port = board_port();
     let headers = [("content-type".to_string(), "application/json".to_string())];
     let res = super::http::send(port, &format!("localhost:{port}"), "POST", "/api/restart", &headers, Some("{}".into()), Some(Duration::from_secs(5)))?;
@@ -515,7 +521,7 @@ pub fn restart(now: bool) -> u8 {
             super::watchdog::mark_restart(&crate::settings::data_root());
             let code = sh("launchctl", &["kickstart", "-k", &target()]);
             if code != 0 {
-                return exit(code);
+                return exit_code(code);
             }
             out(&format!("Restarted. Board: {}", board_url()));
         }
@@ -589,6 +595,22 @@ fn remote_off() -> Option<String> {
 /// `ckanban uninstall`: phone access off, the MCP removed from Claude Code and Codex, the launchd job and its plist
 /// gone. Each failing step is one line on stderr; the exit is always 0. Board data stays.
 pub fn uninstall() -> u8 {
+    uninstall_extras();
+    // The watchdog first, so it can't reload the daemon while it goes.
+    let wl = watchdog_label();
+    quiet("launchctl", &["bootout", &target_of(&wl)]);
+    let _ = std::fs::remove_file(plist_path_of(&wl));
+    sh("launchctl", &["bootout", &target()]);
+    let _ = std::fs::remove_file(plist_path());
+    super::watchdog::remove_files(&crate::settings::data_root());
+    remove_menu_app();
+    out("Uninstalled ckanban daemon");
+    0
+}
+
+/// `uninstall`'s steps before the background job goes, the same on every system: phone access off, the MCP removed
+/// from Claude Code and Codex. Each failing step is one line on stderr.
+pub(super) fn uninstall_extras() {
     if remote_active() {
         if let Some(why) = remote_off() {
             eprintln!("Couldn't turn off phone access ({why}); run \"ckanban remote off\" later.");
@@ -605,16 +627,6 @@ pub fn uninstall() -> u8 {
             eprintln!("Couldn't remove ckanban from {} ({why}); run \"ckanban mcp uninstall --{}\" later.", s.agent.label(), s.agent.id());
         }
     }
-    // The watchdog first, so it can't reload the daemon while it goes.
-    let wl = watchdog_label();
-    quiet("launchctl", &["bootout", &target_of(&wl)]);
-    let _ = std::fs::remove_file(plist_path_of(&wl));
-    sh("launchctl", &["bootout", &target()]);
-    let _ = std::fs::remove_file(plist_path());
-    super::watchdog::remove_files(&crate::settings::data_root());
-    remove_menu_app();
-    out("Uninstalled ckanban daemon");
-    0
 }
 
 /// Where the installer puts the menu bar app (macos/menubar): `~/Applications/ckanban status.app`.

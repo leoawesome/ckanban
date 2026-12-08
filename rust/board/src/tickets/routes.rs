@@ -1622,7 +1622,8 @@ pub fn keys_answer_text(asked: &[(String, Value)], saved: &[String], self_: bool
     let skipped: Vec<String> = all.iter().filter(|n| !saved.contains(n)).cloned().collect();
     let (it, name) = if saved.len() == 1 { ("It is", "that name") } else { ("They are", "those names") };
     let mut s = format!(
-        "Saved on this Mac for this board: {}. {it} in your environment under {name}: place them with commands that use the variable, and never print a value.",
+        "Saved on this {} for this board: {}. {it} in your environment under {name}: place them with commands that use the variable, and never print a value.",
+        ckanban_core::host::MACHINE,
         list(saved)
     );
     if !skipped.is_empty() {

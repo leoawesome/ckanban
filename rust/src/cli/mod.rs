@@ -11,6 +11,7 @@ mod browser_mcp;
 mod http;
 pub(crate) mod launchd;
 mod remote;
+pub(crate) mod systemd;
 mod text;
 mod update;
 pub(crate) mod watchdog;
@@ -55,12 +56,23 @@ pub const TICKET_USAGE: &str = "  ckanban profiles     List boards (profiles) an
   ckanban mcp uninstall [--claude] [--codex]
   ckanban mcp status   Show where the MCP server is registered";
 
-fn usage() -> String {
-    format!(
-        "ckanban — kanban board for Claude Code
+/// Whether this is Linux, where the background service is systemd (systemd.rs) instead of launchd.
+pub const LINUX: bool = cfg!(target_os = "linux");
 
-Usage:
-  ckanban dev          Run the server in the foreground
+/// The service commands' lines of the usage: launchd on a Mac, systemd on Linux.
+fn service_usage() -> &'static str {
+    if LINUX {
+        "  ckanban dev          Run the server in the foreground
+  ckanban start        Same as dev (used by the systemd service; without one, run it in a terminal)
+  ckanban install      Install and start the background service (a systemd user service)
+  ckanban restart      Restart the board once no run is active (after pulling or building changes)
+                       --now: restart at once (cut-off replies resume after the restart)
+  ckanban stop         Stop the board (the service, or a board started with ckanban start)
+  ckanban uninstall    Stop and remove the background service, turn off phone access and remove the
+                       MCP from Claude Code and Codex (your boards stay)
+  ckanban fix          The board isn't opening? Checks it and starts it again"
+    } else {
+        "  ckanban dev          Run the server in the foreground
   ckanban start        Same as dev (used by launchd)
   ckanban install      Install and start the launchd background daemon (macOS)
   ckanban restart      Restart the daemon once no run is active (after pulling or building changes)
@@ -68,7 +80,16 @@ Usage:
   ckanban uninstall    Stop and remove the launchd daemon, turn off phone access and remove the MCP
                        from Claude Code and Codex (your boards stay)
   ckanban fix          The board isn't opening? Checks it and starts it again if macOS couldn't
-  ckanban watchdog     One check by the watchdog launchd runs every minute (used by launchd)
+  ckanban watchdog     One check by the watchdog launchd runs every minute (used by launchd)"
+    }
+}
+
+fn usage() -> String {
+    format!(
+        "ckanban — kanban board for Claude Code
+
+Usage:
+{}
   ckanban open         Open the board in your browser
   ckanban update       Update to the latest release; the board restarts once nothing is running
   ckanban remote on|off|status
@@ -83,7 +104,8 @@ Usage:
                        From an automation's check script: call a tool of a service connected for automations
 {TICKET_USAGE}
   ckanban --version    Print the version
-"
+",
+        service_usage()
     )
 }
 
@@ -123,11 +145,19 @@ pub fn run(argv: &[String]) -> Option<u8> {
     let client = || http::Client { port: board_port() };
     Some(match cmd {
         Some("dev" | "start") => return None,
+        Some("install") if LINUX => systemd::install(),
         Some("install") => launchd::install(),
+        Some("restart") if LINUX => systemd::restart(rest.iter().any(|a| a == "--now")),
         Some("restart") => launchd::restart(rest.iter().any(|a| a == "--now")),
+        Some("stop") if LINUX => systemd::stop(),
+        Some("uninstall") if LINUX => systemd::uninstall(),
         Some("uninstall") => launchd::uninstall(),
+        Some("fix") if LINUX => systemd::fix(),
         Some("fix") => watchdog::run(true),
+        // systemd starts the board again itself: no watchdog job on Linux.
+        Some("watchdog") if LINUX => 0,
         Some("watchdog") => watchdog::run(false),
+        Some("open") if LINUX => systemd::open(),
         Some("open") => launchd::open(),
         Some("profiles") => board_cmd(board::profiles(rest, &client())),
         Some("ticket" | "tickets") => board_cmd(board::ticket(rest, &client())),

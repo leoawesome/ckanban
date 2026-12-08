@@ -4,6 +4,7 @@ import { fullTime } from "../../lib/time";
 import { dollars, planOf, planPct, usdToPlanPct } from "../../lib/plan";
 import type { PlanShareDetail, PlanWindowKind } from "../../lib/api/types/usage";
 import { modelName, RUN_KIND_LABEL, tokenText, type TeammateUsage, type TicketUsage } from "./usage";
+import { machine } from "../../lib/host";
 
 /** A ticket's usage, reloaded when one of its runs reports a result. */
 export function useTicketUsage(slug: string, ticketId: string) {
@@ -63,7 +64,7 @@ export function usageChipTitle(u: TicketUsage): string {
   const five = ticketPlan(u, "fiveHour");
   const week = ticketPlan(u, "week");
   if (five === null && week === null) return missingPctReason(u);
-  return `This ticket used ${planPct(five)} of your 5-hour plan window and ${planPct(week)} of your weekly plan, huddle helpers included. Estimated from this Mac's Claude activity. Open the Usage tab for each run.`;
+  return `This ticket used ${planPct(five)} of your 5-hour plan window and ${planPct(week)} of your weekly plan, huddle helpers included. Estimated from this ${machine()}'s Claude activity. Open the Usage tab for each run.`;
 }
 
 /** The per-helper dollars, inside the pay-as-you-go fold. */
@@ -172,8 +173,8 @@ export function UsagePanel({ usage, error }: { usage: TicketUsage | null; error:
         </p>
         {t && t.huddles.length > 0 && <TeammateLines teammates={t} />}
       </details>
-      <p className="usage-note" title="Each share is this ticket's part of everything Claude Code did on this Mac in that window, times how full the window got. Claude use elsewhere (claude.ai, other computers) isn't seen, so shares can come out a little high.">
-        Estimated from this Mac's Claude activity. Numbers are kept even when nobody opened the usage screen.
+      <p className="usage-note" title={`Each share is this ticket's part of everything Claude Code did on this ${machine()} in that window, times how full the window got. Claude use elsewhere (claude.ai, other computers) isn't seen, so shares can come out a little high.`}>
+        Estimated from this {machine()}'s Claude activity. Numbers are kept even when nobody opened the usage screen.
       </p>
     </div>
   );

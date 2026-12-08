@@ -1,7 +1,7 @@
 {
   "name": "ckanban",
   "version": "0.16.0",
-  "description": "Kanban board for Claude Code: move a ticket to Ready and Claude works on it by itself. This package installs the Mac app.",
+  "description": "Kanban board for Claude Code: move a ticket to Ready and Claude works on it by itself. This package installs the app for macOS or Linux.",
   "type": "module",
   "bin": {
     "ckanban": "bin/ckanban.js"

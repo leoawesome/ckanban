@@ -1,4 +1,5 @@
 import type { DiskSpace, FreeUp } from "../../lib/api/types/disk";
+import { machine } from "../../lib/host";
 
 /** Sizes in decimal GB, as Finder shows them: one decimal under 10 GB, whole numbers above; MB under 0.1 GB. */
 export function sizeText(bytes: number): string {
@@ -31,5 +32,5 @@ export function bannerText(space: DiskSpace | null, freeUp: FreeUp | null, start
     if (freeUp.bytesFreed <= 0) return { lead: "Nothing left to free.", rest: `Finished tickets have no copies or packages to remove.${now}` };
     return { lead: `Freed ${sizeText(freeUp.bytesFreed)}.`, rest: now.trim() };
   }
-  return { lead: `Only ${free ?? "a little space"} free on this Mac.`, rest: "Runs may fail when the disk is full." };
+  return { lead: `Only ${free ?? "a little space"} free on this ${machine()}.`, rest: "Runs may fail when the disk is full." };
 }

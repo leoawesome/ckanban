@@ -7,6 +7,8 @@
 pub mod atomic;
 pub mod datafile;
 pub mod home;
+pub mod host;
+pub mod procs;
 pub mod jskeys;
 pub mod jsnum;
 pub mod json_dir;

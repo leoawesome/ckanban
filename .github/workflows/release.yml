@@ -23,7 +23,55 @@ env:
   CKANBAN_SIGN: "0"
 
 jobs:
+  # The Linux binaries: static (musl) builds of ckanban-rs with the web page built in, one per chip on its own runner,
+  # handed to the release job below. Older tags (Bun builds, no rust/build.rs) have none.
+  linux:
+    strategy:
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+      - name: Build (static, web UI embedded)
+        run: |
+          if [ ! -f rust/build.rs ]; then echo "No Rust build in ${TAG}: no Linux binary"; mkdir -p dist; exit 0; fi
+          sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
+          (cd rust && rustup toolchain install --profile minimal && rustup target add "$(uname -m)-unknown-linux-musl")
+          bun scripts/build-bin.ts "${TAG}" --os linux --arch ${{ matrix.arch }}
+      - name: Smoke test
+        run: |
+          f="dist/ckanban-linux-${{ matrix.arch }}"
+          [ -f "$f" ] || exit 0
+          test "$("$f" --version)" = "${TAG#v}"
+          # Away from the source folder and with an empty data folder, it serves the built-in page.
+          T="$(mktemp -d)"
+          cp "$f" "$T/ckanban"
+          (cd "$T" && HOME="$T" CKANBAN_HOME="$T/data" CKANBAN_PORT=7790 CKANBAN_REMOTE_PORT=7791 exec ./ckanban start > "$T/log" 2>&1) &
+          PID=$!
+          ok=""
+          for _ in $(seq 1 30); do
+            if curl -fsS http://localhost:7790/ 2>/dev/null | grep -q 'id="root"'; then ok=1; break; fi
+            sleep 1
+          done
+          kill "$PID" 2>/dev/null || true
+          cat "$T/log"
+          [ -n "$ok" ] || { echo "::error::the Linux release binary doesn't serve the web page"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ckanban-linux-${{ matrix.arch }}
+          path: dist/ckanban-linux-${{ matrix.arch }}
+          if-no-files-found: ignore
+
   release:
+    needs: linux
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -237,11 +285,18 @@ jobs:
             spctl --assess --type execute --verbose=2 "$APP"
             rm -f "$zip"
           fi
+      - name: Linux binaries (from the linux job)
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ckanban-linux-*
+          path: dist
+          merge-multiple: true
       - name: Checksums
         run: |
           # The menu bar app goes out as one zip (signed, notarized and stapled when the Apple secrets are set).
           if [ -d "dist/ckanban status.app" ]; then (cd dist && ditto -c -k --keepParent "ckanban status.app" ckanban-status.zip); fi
-          cd dist && shasum -a 256 ckanban-darwin-* $(ls ckanban-status.zip 2>/dev/null) > SHA256SUMS
+          chmod 755 dist/ckanban-linux-* 2>/dev/null || true
+          cd dist && shasum -a 256 ckanban-darwin-* $(ls ckanban-linux-* ckanban-status.zip 2>/dev/null) > SHA256SUMS
           cat SHA256SUMS
       - name: Publish release
         if: ${{ !inputs.dry_run }}
@@ -250,7 +305,7 @@ jobs:
         run: |
           # Already released (a re-run for npm): keep the published files and checksums as they are.
           if gh release view "${TAG}" >/dev/null 2>&1; then echo "Release ${TAG} exists, not changed"; exit 0; fi
-          gh release create "${TAG}" dist/ckanban-darwin-arm64 dist/ckanban-darwin-x64 $(ls dist/ckanban-status.zip 2>/dev/null) dist/SHA256SUMS --notes-file notes.md --title "${TAG}"
+          gh release create "${TAG}" dist/ckanban-darwin-arm64 dist/ckanban-darwin-x64 $(ls dist/ckanban-linux-* dist/ckanban-status.zip 2>/dev/null) dist/SHA256SUMS --notes-file notes.md --title "${TAG}"
       - uses: actions/setup-node@v4
         if: ${{ !inputs.dry_run }}
         with:

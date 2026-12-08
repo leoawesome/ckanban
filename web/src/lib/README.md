@@ -4,5 +4,6 @@ Plain helpers with no React components that several features use: the API client
 `api/`: `types/` holds the shapes the daemon sends, one file per feature (re-exported by `types/index.ts`); `request.ts` the fetch wrapper and the live event connection; `client.ts` the `api` object. Import from `lib/api`.
 `boardDown.ts`: whether the board answers this page (a failed request or a dropped live connection starts the checks); the strip in `features/offline` and the error toasts read it.
 `boardOrder.ts`: the order boards are listed in (main boards, then the folded "Less used" ones) and which boards the 1…9 keys reach; the header menu, the B dialog, ⌘K and the board keys use it.
+`host.ts`: which computer the board runs on (`host` of `/api/version`, set by App): `machine()` gives "Mac" or "computer" and `fileApp()` "Finder" or "folder" for text the user reads; `hostKind()` hides Mac-only controls (the folder chooser) on Linux.
 `plan.ts`: the shared plan % formatter (`planPct`), the dollar formatter for where dollars remain (`dollars`), `planOf` (one window from a `PlanUsed`) and `usdToPlanPct` (a dollar limit as plan %); the plan types are in `api/types/usage.ts`.
 A helper only one feature uses lives in that feature's folder.

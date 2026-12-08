@@ -55,11 +55,19 @@ pub enum Step<'a> {
     Checking,
 }
 
-/// The release asset for this binary's chip (the names release.yml publishes), or None for one ckanban doesn't ship.
+/// The release asset for this binary's system and chip (the names release.yml publishes), or None for one ckanban
+/// doesn't ship.
 pub fn asset_name() -> Option<&'static str> {
-    match std::env::consts::ARCH {
-        "aarch64" => Some("ckanban-darwin-arm64"),
-        "x86_64" => Some("ckanban-darwin-x64"),
+    asset_for(std::env::consts::OS, std::env::consts::ARCH)
+}
+
+/// `asset_name` for a given system (`std::env::consts::OS`) and chip.
+pub fn asset_for(os: &str, arch: &str) -> Option<&'static str> {
+    match (os, arch) {
+        ("macos", "aarch64") => Some("ckanban-darwin-arm64"),
+        ("macos", "x86_64") => Some("ckanban-darwin-x64"),
+        ("linux", "aarch64") => Some("ckanban-linux-arm64"),
+        ("linux", "x86_64") => Some("ckanban-linux-x64"),
         _ => None,
     }
 }
@@ -180,7 +188,7 @@ pub async fn fetch_verified(http: &reqwest::Client, url: &str, allow_http: bool,
     let arch = std::env::consts::ARCH;
     let url_of = |n: &str| rel.assets.iter().find(|(a, _)| a == n).map(|(_, u)| u.clone());
     let Some((name, asset_url)) = asset_name().and_then(|n| Some((n, url_of(n)?))) else {
-        return Err(format!("Release v{} has no version for this Mac's chip ({arch}). {NOTHING_CHANGED}", rel.version));
+        return Err(format!("Release v{} has no version for this {}'s chip ({arch}). {NOTHING_CHANGED}", rel.version, ckanban_core::host::MACHINE));
     };
     let Some(sums_url) = url_of("SHA256SUMS") else {
         return Err(format!("Release v{} has no checksum list, so the download can't be checked. {NOTHING_CHANGED}", rel.version));
@@ -592,6 +600,11 @@ mod tests {
         assert_eq!(expected_sum(sums, "ckanban-darwin-arm64").as_deref(), Some("abc123"));
         assert_eq!(expected_sum(sums, "ckanban-darwin-x64").as_deref(), Some("def456"));
         assert_eq!(expected_sum(sums, "ckanban-darwin"), None);
+        assert_eq!(asset_for("macos", "aarch64"), Some("ckanban-darwin-arm64"));
+        assert_eq!(asset_for("macos", "x86_64"), Some("ckanban-darwin-x64"));
+        assert_eq!(asset_for("linux", "aarch64"), Some("ckanban-linux-arm64"));
+        assert_eq!(asset_for("linux", "x86_64"), Some("ckanban-linux-x64"));
+        assert_eq!(asset_for("windows", "x86_64"), None);
         assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
         let rel = release_of(&json!({
             "tag_name": "v1.2.3",

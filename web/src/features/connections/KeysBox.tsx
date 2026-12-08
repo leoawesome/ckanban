@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api, safeHref, type KeysAsk } from "../../lib/api";
+import { machine } from "../../lib/host";
 
 /**
  * Claude asked for keys (ask_keys): one password field per key, Save keys and "I'll do it myself". Save sends the
@@ -32,7 +33,7 @@ export function KeysBox({ slug, ticketId, chatId, uuid, ask, answered, old, onEr
         <span className="keys-saved">
           {answered.self || !n
             ? "✓ You'll add it yourself. Claude carries on without it."
-            : `✓ ${n === 1 ? "1 key" : `${n} keys`} saved on this Mac (${answered.saved.map((x) => `$${x}`).join(", ")}). Claude is putting ${n === 1 ? "it" : "them"} in place.`}
+            : `✓ ${n === 1 ? "1 key" : `${n} keys`} saved on this ${machine()} (${answered.saved.map((x) => `$${x}`).join(", ")}). Claude is putting ${n === 1 ? "it" : "them"} in place.`}
         </span>
       </div>
     );
@@ -58,7 +59,7 @@ export function KeysBox({ slug, ticketId, chatId, uuid, ask, answered, old, onEr
     <form className="keys-box" onSubmit={(e) => { e.preventDefault(); if (filled.length && !busy) void send("save"); }} autoComplete="off">
       <div className="keys-title">🔒 Keys for this {chatId ? "board" : "ticket"}</div>
       <div className="keys-sub">
-        Saved on this Mac only. Claude gets {names.length === 1 ? "it" : "them"} as {names.join(" and ")}, not as text.
+        Saved on this {machine()} only. Claude gets {names.length === 1 ? "it" : "them"} as {names.join(" and ")}, not as text.
         {ask.replace && ` This replaces the ${names.length === 1 ? "key" : "keys"} already saved for this board.`}
         {ask.reason && <> For: {ask.reason}</>}
       </div>

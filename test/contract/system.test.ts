@@ -74,6 +74,7 @@ test("GET /api/version: the latest release, asked once and kept", async () => {
     version: "dev", latest: "999.1.0", updateAvailable: false, url: "https://example.invalid/releases/v999.1.0",
     install: { state: "idle", from: "dev", version: null, error: null, changed: false, startedAt: null, finishedAt: null, autoRestart: false },
     justUpdated: null,
+    host: process.platform === "linux" ? "linux" : "mac",
   });
   const n = asked;
   expect((await d.api("GET", "/api/version")).data.latest).toBe("999.1.0");

@@ -69,8 +69,8 @@ pub async fn from_connector(peer_port: u16, connector: Option<u32>, own_pid: u32
         return false;
     }
     let ok = with_slow_retry("Cloudflare user-only check", |limit| async move {
-        let lsof = run_tool(&[LSOF, "-nP", &caller_lsof_addr(peer_port), "-sTCP:ESTABLISHED", "-Fp"], limit).await?;
-        Some(only_connector(&lsof_pids(&lsof), connector, own_pid))
+        let pids = caller_pids(peer_port, limit).await?;
+        Some(only_connector(&pids, connector, own_pid))
     })
     .await;
     if !ok {
@@ -121,20 +121,32 @@ pub async fn from_phone(headers: &HeaderMap, peer_port: u16, remote_port: u16) -
         eprintln!("ckanban-rs: phone access: refused a user-only request: {why}");
         false
     };
-    // netstat lists every TCP socket on the Mac (a few hundred rows): fine for rare user-only actions.
-    let netstat = out(&[NETSTAT, "-anv", "-p", "tcp"]).await;
-    let pids = netstat_caller_pids(&netstat, peer_port, remote_port);
-    if pids.is_empty() {
-        return refuse("its caller isn't Tailscale's forwarder (no socket found)");
-    }
     // SAFETY: getuid has no preconditions and can't fail.
     let me = unsafe { libc::getuid() };
     let forwarder = std::env::var(FORWARDER_UID_ENV).ok().filter(|f| !f.trim().is_empty());
-    // A socket has one owner in netstat; every row found must be the forwarder's.
-    for pid in &pids {
-        let line = out(&[PS, "-o", "uid=,comm=", "-p", &pid.to_string()]).await;
-        if !is_forwarder(&line, me, forwarder.as_deref()) {
-            return refuse("its caller is a program on this Mac, not Tailscale's forwarder");
+    if cfg!(target_os = "linux") {
+        // Linux: the kernel's table names each connection's owner; tailscaled runs as root, which this user's
+        // programs can't be.
+        let uids = blocking(TOOL_TIMEOUT, move || ckanban_core::procs::caller_uids(peer_port, remote_port)).await.unwrap_or_default();
+        if uids.is_empty() {
+            return refuse("its caller isn't Tailscale's forwarder (no socket found)");
+        }
+        if !uids.iter().all(|u| linux_forwarder_uid(*u, me, forwarder.as_deref())) {
+            return refuse("its caller is a program on this computer, not Tailscale's forwarder");
+        }
+    } else {
+        // netstat lists every TCP socket on the Mac (a few hundred rows): fine for rare user-only actions.
+        let netstat = out(&[NETSTAT, "-anv", "-p", "tcp"]).await;
+        let pids = netstat_caller_pids(&netstat, peer_port, remote_port);
+        if pids.is_empty() {
+            return refuse("its caller isn't Tailscale's forwarder (no socket found)");
+        }
+        // A socket has one owner in netstat; every row found must be the forwarder's.
+        for pid in &pids {
+            let line = out(&[PS, "-o", "uid=,comm=", "-p", &pid.to_string()]).await;
+            if !is_forwarder(&line, me, forwarder.as_deref()) {
+                return refuse("its caller is a program on this Mac, not Tailscale's forwarder");
+            }
         }
     }
     // The tests' stand-in forwarder has no Tailscale settings to read.
@@ -171,6 +183,15 @@ pub fn is_forwarder(ps_line: &str, me: u32, forwarder: Option<&str>) -> bool {
     }
     let name = comm.rsplit('/').next().unwrap_or("");
     (comm.starts_with("/Library/SystemExtensions/") && name.starts_with("io.tailscale.ipn.")) || name == "tailscaled"
+}
+
+/// On Linux, whether a connection owned by `uid` is Tailscale's forwarder: root (tailscaled), never this user; with
+/// `CKANBAN_PHONE_FORWARDER_UID` set (tests), exactly that uid.
+pub fn linux_forwarder_uid(uid: u32, me: u32, forwarder: Option<&str>) -> bool {
+    match forwarder {
+        Some(f) => f.trim().parse::<u32>().is_ok_and(|f| f == uid),
+        None => uid == 0 && uid != me,
+    }
 }
 
 /// Whether `tailscale serve status --json` has no raw TCP forward (`TCPForward`, plain or TLS-terminated) at all, in
@@ -315,15 +336,11 @@ pub async fn from_user_browser(peer_port: u16, own_pid: u32) -> bool {
 
 /// One try of `from_user_browser`; None when a tool was too slow.
 async fn user_browser_check(peer_port: u16, own_pid: u32, limit: Duration) -> Option<bool> {
-    let addr = caller_lsof_addr(peer_port);
-    let lsof = run_tool(&[LSOF, "-nP", &addr, "-sTCP:ESTABLISHED", "-Fp"], limit).await?;
-    let pids: Vec<u32> = lsof_pids(&lsof).into_iter().filter(|p| *p != own_pid).collect();
+    let pids: Vec<u32> = caller_pids(peer_port, limit).await?.into_iter().filter(|p| *p != own_pid).collect();
     if pids.is_empty() {
         return Some(false);
     }
-    let (parents, commands, args) =
-        tokio::join!(run_tool(&[PS, "-A", "-o", "pid=,ppid="], limit), run_tool(&[PS, "-A", "-o", "pid=,comm="], limit), run_tool(&[PS, "-A", "-o", "pid=,args="], limit));
-    let (parents, commands, args) = (parent_map(&parents?), command_map(&commands?), command_map(&args?));
+    let (parents, commands, args) = process_maps(limit).await?;
     Some(pids.iter().all(|p| {
         !descends_from(*p, own_pid, &parents) && is_browser(commands.get(p).map_or("", String::as_str)) && !driven_browser(*p, &parents, &args)
     }))
@@ -342,14 +359,45 @@ pub async fn outside_board(peer_port: u16, own_pid: u32) -> bool {
 /// One try of `outside_board`; None when a tool was too slow. A ps that doesn't answer refuses: with no process tree
 /// every caller would look like it came from outside.
 async fn outside_board_check(peer_port: u16, own_pid: u32, limit: Duration) -> Option<bool> {
-    let addr = caller_lsof_addr(peer_port);
-    let lsof = run_tool(&[LSOF, "-nP", &addr, "-sTCP:ESTABLISHED", "-Fp"], limit).await?;
-    let pids: Vec<u32> = lsof_pids(&lsof).into_iter().filter(|p| *p != own_pid).collect();
+    let pids: Vec<u32> = caller_pids(peer_port, limit).await?.into_iter().filter(|p| *p != own_pid).collect();
     if pids.is_empty() {
         return Some(false);
     }
-    let parents = parent_map(&run_tool(&[PS, "-A", "-o", "pid=,ppid="], limit).await?);
+    let parents = parents(limit).await?;
     Some(pids.iter().all(|p| !descends_from(*p, own_pid, &parents)))
+}
+
+/// The pids on the caller's end of 127.0.0.1:<peer_port>: lsof on a Mac, /proc on Linux (crate::procs). None when
+/// the look took longer than `limit`.
+async fn caller_pids(peer_port: u16, limit: Duration) -> Option<Vec<u32>> {
+    if cfg!(target_os = "linux") {
+        return blocking(limit, move || ckanban_core::procs::caller_pids(peer_port)).await;
+    }
+    let lsof = run_tool(&[LSOF, "-nP", &caller_lsof_addr(peer_port), "-sTCP:ESTABLISHED", "-Fp"], limit).await?;
+    Some(lsof_pids(&lsof))
+}
+
+/// pid -> parent pid for every process: ps on a Mac, /proc on Linux.
+async fn parents(limit: Duration) -> Option<HashMap<u32, u32>> {
+    if cfg!(target_os = "linux") {
+        return blocking(limit, ckanban_core::procs::parent_map).await;
+    }
+    Some(parent_map(&run_tool(&[PS, "-A", "-o", "pid=,ppid="], limit).await?))
+}
+
+/// Parents, programs (their full path) and arguments of every process: ps on a Mac, /proc on Linux.
+async fn process_maps(limit: Duration) -> Option<(HashMap<u32, u32>, HashMap<u32, String>, HashMap<u32, String>)> {
+    if cfg!(target_os = "linux") {
+        return blocking(limit, || (ckanban_core::procs::parent_map(), ckanban_core::procs::command_map(), ckanban_core::procs::args_map())).await;
+    }
+    let (parents, commands, args) =
+        tokio::join!(run_tool(&[PS, "-A", "-o", "pid=,ppid="], limit), run_tool(&[PS, "-A", "-o", "pid=,comm="], limit), run_tool(&[PS, "-A", "-o", "pid=,args="], limit));
+    Some((parent_map(&parents?), command_map(&commands?), command_map(&args?)))
+}
+
+/// A look through /proc on the blocking pool, given up (None) past `limit`.
+async fn blocking<T: Send + 'static>(limit: Duration, f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    tokio::time::timeout(limit, tokio::task::spawn_blocking(f)).await.ok()?.ok()
 }
 
 /// `callerLsofArgs` in guard.ts: lsof's `-i` for the caller (it matches 127.0.0.1 on one end and the port on either
@@ -425,8 +473,14 @@ static DRIVEN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"[\t\n\x0B\x0C\r \u{a0}\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}]--(headless|remote-debugging-port|remote-debugging-pipe|enable-automation|marionette|remote-allow-origins)(?-u:\b)").unwrap()
 });
 
+/// A browser's program on Linux (`/proc/<pid>/exe`): Chrome, Chromium (also as a snap), Brave, Edge, Firefox, Vivaldi,
+/// Opera, GNOME Web.
+static LINUX_BROWSER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"/(chrome|chromium|chromium-browser|brave|msedge|firefox|firefox-bin|firefox-esr|vivaldi-bin|opera|epiphany|WebKitNetworkProcess)$").unwrap()
+});
+
 pub fn is_browser(command: &str) -> bool {
-    BROWSER.is_match(command)
+    BROWSER.is_match(command) || (cfg!(target_os = "linux") && LINUX_BROWSER.is_match(command))
 }
 
 /// Whether `pid` or any process above it runs as a driven browser.

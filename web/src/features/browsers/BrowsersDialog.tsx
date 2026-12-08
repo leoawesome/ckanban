@@ -7,6 +7,7 @@ import { PlusIcon } from "../../components/icons";
 import { timeAgo } from "../../lib/time";
 import { useNow } from "../../hooks/useNow";
 import { usePhone } from "../../hooks/usePhone";
+import { machine } from "../../lib/host";
 
 /** A board's or ticket's chrome setting meaning "ask each time" (server: chromes.ts ASK_CHROME). */
 export const ASK_CHROME = "ask";
@@ -243,8 +244,8 @@ function BoardBrowserCard({ browser: b, chromeInstalled, setState, onOpenTicket 
   // A browser that isn't running keeps what the last look said, with when.
   const checked = !running && b.checkedAt && !notChecked ? `checked ${timeAgo(b.checkedAt)}` : null;
   const used = b.lastUsedAt ? `used ${timeAgo(b.lastUsedAt)}` : null;
-  const stateText = b.state === "visible" ? "Window open on your Mac" : b.state === "starting" ? "Starting…" : b.state === "closing" ? "Closing…" : null;
-  const onMac = phone ? " on the Mac" : "";
+  const stateText = b.state === "visible" ? `Window open on your ${machine()}` : b.state === "starting" ? "Starting…" : b.state === "closing" ? "Closing…" : null;
+  const onMac = phone ? ` on the ${machine()}` : "";
   return (
     <div className="browser board-browser">
       <span className={`browser-dot${needsSignIn ? " warn" : notChecked ? " off" : ""}`} />
@@ -262,7 +263,7 @@ function BoardBrowserCard({ browser: b, chromeInstalled, setState, onOpenTicket 
         {needsSignIn && running && <SignInScreen id={b.id} site={b.signInSite} />}
         <div className="browser-acts">
           {needsSignIn
-            ? <button className="btn primary" disabled={!chromeInstalled || !!busy} onClick={() => void open()}>{busy === "open" ? "Opening…" : phone ? "Sign in on the Mac" : "Sign in on your Mac"}</button>
+            ? <button className="btn primary" disabled={!chromeInstalled || !!busy} onClick={() => void open()}>{busy === "open" ? "Opening…" : phone ? `Sign in on the ${machine()}` : `Sign in on your ${machine()}`}</button>
             : <button className="btn" disabled={!chromeInstalled || !!busy} onClick={() => void open()}>{busy === "open" ? "Opening…" : `Open window${onMac}`}</button>}
           {b.state === "visible" && !inUse && (
             <button className="btn ghost" disabled={!!busy} onClick={() => void close()}>{busy === "close" ? "Closing…" : "Close window"}</button>
@@ -274,11 +275,11 @@ function BoardBrowserCard({ browser: b, chromeInstalled, setState, onOpenTicket 
         {!inUse && <span className="muted small">
           {phone
             ? needsSignIn && running
-              ? "Or sign in above, from this phone. The button opens a window on the Mac, not on this phone."
-              : "Opens a Chrome window on the Mac, not on this phone."
+              ? `Or sign in above, from this phone. The button opens a window on the ${machine()}, not on this phone.`
+              : `Opens a Chrome window on the ${machine()}, not on this phone.`
             : needsSignIn || notChecked
-              ? "Opens a Chrome window on your Mac. Sign in to the sites this browser needs, then close it."
-              : "Opens a Chrome window on your Mac."}
+              ? `Opens a Chrome window on your ${machine()}. Sign in to the sites this browser needs, then close it.`
+              : `Opens a Chrome window on your ${machine()}.`}
         </span>}
         <label className="browser-keep">
           <input type="checkbox" role="switch" className="switch" checked={b.keepRunning} disabled={!!busy}
@@ -329,7 +330,7 @@ function BrowserHolders({ holders, pending, onOpenTicket }: {
       : <span className="browser-use-task">{title}</span>;
   };
   const after = pending
-    ? "Its window opens on your Mac once it is done with the browser."
+    ? `Its window opens on your ${machine()} once it is done with the browser.`
     : "Open window waits until it is done with the browser.";
   return (
     <div className="browser-use">

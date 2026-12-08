@@ -88,6 +88,7 @@ import { useCardMoves } from "./useCardMoves";
 import { useAppKeys } from "./useAppKeys";
 import { useInbox } from "./useInbox";
 import { useBoardData } from "./useBoardData";
+import { hostKind, machine, setHost } from "../lib/host";
 
 // Opened from a tap on an urgent alert about one ticket: mark that message read before the first parseHash.
 takeReadFromHash();
@@ -280,7 +281,8 @@ export function App() {
     loadProfiles().catch((e) => setError(e.message));
     loadInbox();
     quiet(api.health, "tool checks", setHealth);
-    quiet(api.version, "the version", setVersion);
+    // The computer's kind first, so the page's "Mac" or "computer" is right when it re-renders.
+    quiet(api.version, "the version", (v: VersionInfo) => { setHost(v.host); setVersion(v); });
     quiet(api.mcp, "connections", setMcp);
     // Which version each model alias means (learned from runs), for labels like "Fable (5.2)".
     api.claudeDefaults().then((d) => setLearnedVersions(d.versions)).catch(() => {});
@@ -805,7 +807,7 @@ export function App() {
             title: "Urgent things that wait on you",
             badge: alerts > 0 ? <span className="need-chip">{alerts} waiting</span> : null,
           },
-          { label: "Notifications", icon: <BellIcon />, onSelect: () => setNotifications(true), title: "The helper and where it reaches you: this Mac, your phone, ntfy, Telegram" },
+          { label: "Notifications", icon: <BellIcon />, onSelect: () => setNotifications(true), title: `The helper and where it reaches you: this ${machine()}, your phone, ntfy, Telegram` },
           { label: "Keyboard shortcuts", hint: "?", icon: <KeyboardIcon />, onSelect: () => setShortcuts(true) },
           { label: "Report a bug", icon: <BugIcon />, onSelect: () => setBugReport(true) },
   ];
@@ -1015,7 +1017,7 @@ export function App() {
             {missing.includes("gh") && (
               <>
                 <b>gh</b> (GitHub CLI) is optional: tickets run without it; it is only needed to open and track pull requests.
-                {" "}To add it: <code>brew install gh</code>, then <code>gh auth login</code> (<a href="https://cli.github.com" target="_blank" rel="noreferrer">cli.github.com</a>).
+                {" "}To add it: {hostKind() === "mac" ? <code>brew install gh</code> : "install it from the link"}, then <code>gh auth login</code> (<a href="https://cli.github.com" target="_blank" rel="noreferrer">cli.github.com</a>).
               </>
             )}
           </span>
@@ -1062,7 +1064,7 @@ export function App() {
       ) : !profile ? (
         <div className="empty">
           <h2>No boards yet</h2>
-          <p>A board works on one folder on your Mac.</p>
+          <p>A board works on one folder on your {machine()}.</p>
           <button className="btn primary" onClick={() => setProfileDialog("new")}>
             Create board
           </button>

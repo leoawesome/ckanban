@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ckanban: a kanban board where Claude Code works the tickets</title>
-<meta name="description" content="A local kanban board for Claude Code. Plan with Claude, run many tickets side by side, let a huddle of Claude teammates check the work, then review and merge. Free, MIT, runs on your Mac.">
+<meta name="description" content="A local kanban board for Claude Code. Plan with Claude, run many tickets side by side, let a huddle of Claude teammates check the work, then review and merge. Free, MIT, runs on your Mac or Linux computer.">
 <meta name="theme-color" content="#f6f5f1" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1a1917" media="(prefers-color-scheme: dark)">
 <link rel="canonical" href="https://ckanban.dev/">
@@ -12,7 +12,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="ckanban">
 <meta property="og:title" content="ckanban: a kanban board where Claude Code works the tickets">
-<meta property="og:description" content="Plan with Claude, run many tickets side by side, let a huddle check the work, then review and merge. Free, MIT, runs on your Mac.">
+<meta property="og:description" content="Plan with Claude, run many tickets side by side, let a huddle check the work, then review and merge. Free, MIT, runs on your Mac or Linux computer.">
 <meta property="og:url" content="https://ckanban.dev/">
 <meta property="og:image" content="https://raw.githubusercontent.com/leoawesome/ckanban/main/docs/assets/social-preview.png">
 <meta property="og:image:width" content="1280">
@@ -21,7 +21,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:site" content="@leotechlead">
 <meta name="twitter:title" content="ckanban: a kanban board where Claude Code works the tickets">
-<meta name="twitter:description" content="Plan with Claude, run many tickets side by side, let a huddle check the work, then review and merge. Free, MIT, runs on your Mac.">
+<meta name="twitter:description" content="Plan with Claude, run many tickets side by side, let a huddle check the work, then review and merge. Free, MIT, runs on your Mac or Linux computer.">
 <meta name="twitter:image" content="https://raw.githubusercontent.com/leoawesome/ckanban/main/docs/assets/social-preview.png">
 <meta name="twitter:image:alt" content="ckanban: Kanban for Claude Code">
 <style>
@@ -126,7 +126,7 @@ footer{border-top:1px solid var(--border);padding:24px 0 40px;color:var(--muted)
 <h1 id="title">Your board of tickets.<br><em>Claude works them.</em></h1>
 <p class="lead">A local kanban board for Claude Code. Plan with Claude, start many tickets at once, and come back to finished work ready to review.</p>
 <div class="cmd"><code>curl -fsSL https://ckanban.dev/install | bash</code><button type="button" data-copy="curl -fsSL https://ckanban.dev/install | bash" aria-label="Copy the install command">Copy</button></div>
-<p class="alt">Or with Node: <code>npx ckanban</code>. macOS. Free and open source (MIT). Needs <a href="https://claude.com/claude-code">Claude Code</a>.</p>
+<p class="alt">Or with Node: <code>npx ckanban</code>. macOS and Linux. Free and open source (MIT). Needs <a href="https://claude.com/claude-code">Claude Code</a>.</p>
 <p class="sr-only" role="status" id="copied"></p>
 <!-- Product Hunt badge: official embed from producthunt.com/posts/ckanban/embed, with the dark theme for dark mode. -->
 <div class="ph"><a href="https://www.producthunt.com/products/ckanban?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-ckanban" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1300227&amp;theme=dark&amp;t=1793521752015"><img alt="ckanban on Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1300227&amp;theme=light&amp;t=1793521731002"></picture></a></div>
@@ -181,7 +181,7 @@ footer{border-top:1px solid var(--border);padding:24px 0 40px;color:var(--muted)
 <details><summary>Does it slow down on a big board?</summary><p>No. Boards with thousands of tickets and long chats open without freezing: Done loads 20 cards at a time, and the board only rereads what changed.</p></details>
 <details><summary>Do I need git or GitHub?</summary><p>No. A board can be a plain folder. Without git the run works in the folder itself and lists every file it changed. <code>gh</code> is only needed for pull requests and their checks.</p></details>
 <details><summary>Can I use it from my phone?</summary><p>Yes, through <a href="https://tailscale.com/download">Tailscale</a>. Phone access is off until you turn it on with <code>ckanban remote on</code>, and then only your own Tailscale devices can reach the board. The phone gets its own screens: a Board tab with five column tabs, full-screen chats, a Tasks tab and Messages. Urgent alerts can also go to Telegram, where you can reply to answer a ticket.</p></details>
-<details><summary>Where is my data kept?</summary><p>In plain files on your Mac, under <code>~/.claude-kanban/</code>. The board listens on <code>127.0.0.1</code> only, so other computers on your Wi-Fi can't reach it.</p></details>
+<details><summary>Where is my data kept?</summary><p>In plain files on your computer, under <code>~/.claude-kanban/</code>. The board listens on <code>127.0.0.1</code> only, so other computers on your Wi-Fi can't reach it.</p></details>
 <p><a href="https://github.com/leoawesome/ckanban/blob/main/docs/faq.md">All questions and answers</a> · <a href="https://github.com/leoawesome/ckanban/blob/main/docs/features.md">Every feature in detail</a></p>
 </section>
 

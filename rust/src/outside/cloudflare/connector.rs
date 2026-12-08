@@ -91,8 +91,9 @@ fn own_copy(root: &Path) -> PathBuf {
 /// Installs cloudflared when it is missing (the setup's step); Ok is its path.
 pub type Install = Arc<dyn Fn(PathBuf) -> BoxFuture<'static, Result<PathBuf, String>> + Send + Sync>;
 
-/// The real install: `brew install cloudflared` when Homebrew is there, else Cloudflare's macOS release from GitHub
-/// into `<data>/bin`, checked against the SHA-256 the release lists (and its code signature when it has one).
+/// The real install: `brew install cloudflared` when Homebrew is there, else Cloudflare's macOS (or Linux) release
+/// from GitHub into `<data>/bin`, checked against the SHA-256 the release lists (and on a Mac its code signature when
+/// it has one).
 pub fn real_install() -> Install {
     Arc::new(|root: PathBuf| {
         async move {
@@ -129,7 +130,9 @@ pub fn real_install() -> Install {
 
 async fn download(root: &Path) -> Result<PathBuf, String> {
     let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "amd64" };
-    let asset = format!("cloudflared-darwin-{arch}.tgz");
+    // On a Mac a .tgz with a signed program in it; on Linux the program itself.
+    let linux = cfg!(target_os = "linux");
+    let asset = if linux { format!("cloudflared-linux-{arch}") } else { format!("cloudflared-darwin-{arch}.tgz") };
     let fail = |why: String| format!("Couldn't download cloudflared ({why}). Install it from https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/ and try again.");
     let client = reqwest::Client::builder().timeout(Duration::from_secs(300)).user_agent("ckanban").build().map_err(|e| fail(e.to_string()))?;
     // The release's notes list each file's SHA-256 ("cloudflared-darwin-arm64.tgz: <hex>").
@@ -167,6 +170,14 @@ async fn download(root: &Path) -> Result<PathBuf, String> {
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work).map_err(|e| fail(e.to_string()))?;
     std::fs::write(work.join(&asset), &bytes).map_err(|e| fail(e.to_string()))?;
+    if linux {
+        let bin = work.join(&asset);
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).map_err(|e| fail(e.to_string()))?;
+        std::fs::rename(&bin, own_copy(root)).map_err(|e| fail(e.to_string()))?;
+        let _ = std::fs::remove_dir_all(&work);
+        return Ok(own_copy(root));
+    }
     let tar = tokio::process::Command::new("/usr/bin/tar").arg("-xzf").arg(work.join(&asset)).arg("-C").arg(&work).output().await.map_err(|e| fail(e.to_string()))?;
     let bin = work.join("cloudflared");
     if !tar.status.success() || !bin.is_file() {

@@ -1,11 +1,13 @@
 import { expect, test } from "bun:test";
 import { assetName, assetUrl, expectedSum, installBinary, installMenuApp, sha256 } from "../npm/lib/install.js";
 
-test("npm installer picks the release asset for each Mac chip, nothing elsewhere", () => {
+test("npm installer picks the release asset for each Mac and Linux chip, nothing elsewhere", () => {
   expect(assetName("darwin", "arm64")).toBe("ckanban-darwin-arm64");
   expect(assetName("darwin", "x64", () => false)).toBe("ckanban-darwin-x64");
   expect(assetName("darwin", "x64", () => true)).toBe("ckanban-darwin-arm64");
-  expect(assetName("linux", "x64")).toBeNull();
+  expect(assetName("linux", "x64")).toBe("ckanban-linux-x64");
+  expect(assetName("linux", "arm64")).toBe("ckanban-linux-arm64");
+  expect(assetName("linux", "ia32")).toBeNull();
   expect(assetName("win32", "x64")).toBeNull();
 });
 

@@ -1,4 +1,5 @@
 import { Modal } from "../../components/Modal";
+import { machine } from "../../lib/host";
 
 /**
  * How to fix "the board can't find Claude Code" (opened from the red strip): install it and sign in from Terminal,
@@ -9,7 +10,7 @@ export function ClaudeMissingSheet({ path, onClose }: { path: string | null; onC
   return (
     <Modal title="Help the board find Claude Code" onClose={onClose} className="cs-sheet">
       <div className="cs-content">
-        <p className="cs-sub">Tasks run with Claude Code on your Mac. Do these steps on the Mac.</p>
+        <p className="cs-sub">Tasks run with Claude Code on your {machine()}. Do these steps on the {machine()}.</p>
         <ol className="cs-steps">
           <li className="cs-step">
             <span className="cs-n" aria-hidden>1</span>

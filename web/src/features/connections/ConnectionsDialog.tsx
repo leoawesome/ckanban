@@ -14,6 +14,7 @@ import { usePhone } from "../../hooks/usePhone";
 import { Modal, useFormDirty } from "../../components/Modal";
 import { timeAgo } from "../../lib/time";
 import { useNow } from "../../hooks/useNow";
+import { machine } from "../../lib/host";
 
 const SCOPE_LABEL: Record<McpServer["scope"], string> = {
   user: "user", local: "local", project: "project", "claude.ai": "claude.ai", board: "board", other: "other",
@@ -38,7 +39,8 @@ export function splitArgs(line: string): string[] {
 }
 
 const SCOPE_HELP: Record<McpServer["scope"], string> = {
-  user: "On for all projects: every Claude session on this Mac can use it.",
+  // A getter: the computer's name is known only once the page has loaded.
+  get user() { return `On for all projects: every Claude session on this ${machine()} can use it.`; },
   local: "Set up by hand for your home folder only. Change it in Claude Code there.",
   project: "Set up in a settings file in a project folder. Change it in that file.",
   "claude.ai": "A claude.ai connector. Add or remove it in claude.ai, Settings, Connectors.",
@@ -554,7 +556,7 @@ export function ConnectionsDialog({ state, refreshKey = 0, onClose, onRunInTermi
         {tab === "keys" && (
           <>
             <span className="muted small">
-              Keys you saved when Claude asked for them. They are saved on this Mac only, for one board: Claude's runs on that board get each one under its name, without seeing it. Delete one and new runs no longer get it.
+              Keys you saved when Claude asked for them. They are saved on this {machine()} only, for one board: Claude's runs on that board get each one under its name, without seeing it. Delete one and new runs no longer get it.
             </span>
             {!board && <LoadState onRetry={() => void loadBoard()} className="conn-loading" />}
             {board && !boardKeys.length && <div className="muted">No keys saved yet. When Claude needs one, it asks in the ticket's chat with a key box.</div>}
@@ -759,7 +761,7 @@ function AddServerForm({ onAdded, initial, onCancel, board, editBoard }: {
           <div className="field-label">How it runs</div>
           <div className="segmented" role="radiogroup" aria-label="How it runs">
             {/* A web address is HTTP; an older SSE tool being edited keeps SSE. */}
-            {([["stdio", "A command on this Mac"], [initial?.transport === "sse" ? "sse" : "http", "A web address"]] as const).map(([t, label]) => (
+            {([["stdio", `A command on this ${machine()}`], [initial?.transport === "sse" ? "sse" : "http", "A web address"]] as const).map(([t, label]) => (
               <button key={t} type="button" role="radio" aria-checked={transport === t} className={transport === t ? "on" : ""}
                 onClick={() => { if (transport !== t) { setTransport(t); setPairs([]); } }}>
                 {label}

@@ -6,7 +6,7 @@ Kanban board for Claude Code. Move a ticket to Ready and Claude works on it by i
 npx ckanban
 ```
 
-This downloads the ckanban Mac app, checks it against the release's checksums, puts it in `~/.local/bin/ckanban`, starts it as a background service and opens the board at http://localhost:7777. You need [Claude Code](https://claude.com/claude-code) installed and logged in. macOS only.
+This downloads the ckanban app, checks it against the release's checksums, puts it in `~/.local/bin/ckanban`, starts it as a background service and opens the board at http://localhost:7777. You need [Claude Code](https://claude.com/claude-code) installed and logged in. Works on macOS and Linux (x64 and arm64); on Linux the background service is a systemd user service, and without systemd you start the board with `ckanban start`.
 
 After that, `npx ckanban` opens the board, and `npx ckanban <command>` runs any ckanban command (for example `npx ckanban update`).
 

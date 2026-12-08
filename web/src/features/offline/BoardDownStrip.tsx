@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { onLost, onReconnect } from "../../lib/api";
 import { boardDown, type DownState } from "../../lib/boardDown";
+import { machine } from "../../lib/host";
 
 /** This page's view of whether the board answers (see lib/boardDown.ts). */
 export function useBoardDown(): DownState {
@@ -41,7 +42,7 @@ export function BoardDownStrip({ state }: { state: DownState }) {
   };
   return (
     <div className="banner down-strip fail has-action" role="alert">
-      <span>The board couldn't restart itself after 3 tries. Ask Claude Code to run <code>ckanban fix</code>, or restart your Mac.</span>
+      <span>The board couldn't restart itself after 3 tries. Ask Claude Code to run <code>ckanban fix</code>, or restart your {machine()}.</span>
       <button className="btn" disabled={trying} onClick={() => void retry()}>{trying ? "Trying…" : "Try again"}</button>
     </div>
   );

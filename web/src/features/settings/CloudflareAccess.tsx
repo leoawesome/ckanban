@@ -3,14 +3,16 @@ import { api, copy, safeHref, type CfStage, type CfState } from "../../lib/api";
 import { timeAgo } from "../../lib/time";
 import { toast } from "../../components/toast";
 import { CheckIcon, ExternalIcon } from "../../components/icons";
+import { machine } from "../../lib/host";
 
 /** Plain words for each setup step (the server's `label` is the fallback). */
 const STEP_TEXT: Record<CfStage["id"], { label: string; hint: string }> = {
   key: { label: "Cloudflare key", hint: "Lets the board make the address and the login rule in your Cloudflare account." },
   domain: { label: "Your domain on Cloudflare", hint: "The address must be on a domain you already have on Cloudflare." },
   zeroTrust: { label: "Free Zero Trust plan", hint: "Cloudflare's email login. It costs $0, but Cloudflare asks for a card on file." },
-  cloudflared: { label: "Cloudflare connector on this Mac", hint: "The board installs it for you." },
-  tunnel: { label: "Private link to this Mac", hint: "The board makes it in your Cloudflare account." },
+  // Getters: the computer's name is known only once the page has loaded.
+  cloudflared: { get label() { return `Cloudflare connector on this ${machine()}`; }, hint: "The board installs it for you." },
+  tunnel: { get label() { return `Private link to this ${machine()}`; }, hint: "The board makes it in your Cloudflare account." },
   address: { label: "The address", hint: "The board points the address at the private link." },
   login: { label: "Email login rule", hint: "Only the emails you list can get in." },
   connector: { label: "Connected", hint: "The board starts the connector and checks that Cloudflare sees it." },
@@ -114,7 +116,7 @@ export function CloudflareAccess({ state, setState, local }: { state: CfState | 
     const conn = state.stages.find((s) => s.id === "connector");
     const down = conn?.state === "failed" || state.connected === false;
     const downWhy = conn?.state === "failed" && conn.message ? conn.message
-      : "Cloudflare doesn't see the connector on this Mac right now. It usually comes back within a minute; if not, restart the board.";
+      : `Cloudflare doesn't see the connector on this ${machine()} right now. It usually comes back within a minute; if not, restart the board.`;
     return (
       <>
         <div className={`pa-state ${down ? "down" : "on"}`} role="status">
@@ -150,7 +152,7 @@ export function CloudflareAccess({ state, setState, local }: { state: CfState | 
         <div className="pa-warn">Nobody gets in without the email code from Cloudflare. If the login check breaks, the board says no to everyone.</div>
         <div className="form-actions pa-actions">
           {!local ? (
-            <span className="muted small">Turn it on or off on the Mac.</span>
+            <span className="muted small">Turn it on or off on the {machine()}.</span>
           ) : (
             <>
               <button className="btn" disabled={!!busy} onClick={() => act("off", api.cfOff)}>{busy === "off" ? "Turning off…" : "Turn off"}</button>
@@ -210,7 +212,7 @@ export function CloudflareAccess({ state, setState, local }: { state: CfState | 
                     <ol className="pa-howto">
                       <li>Open the key page and sign in to Cloudflare if it asks.</li>
                       <li>If you like, set <b>Zone Resources</b> to just your domain first, so the key can only change that one. Then press <b>Continue to summary</b> and <b>Create Token</b>.</li>
-                      <li>Copy the key and paste it here. The board keeps it on this Mac and never shows it again.</li>
+                      <li>Copy the key and paste it here. The board keeps it on this {machine()} and never shows it again.</li>
                     </ol>
                     <a className="btn icon-label pa-link" href={safeHref(state.keyUrl)} target="_blank" rel="noreferrer">Open the key page <ExternalIcon size={12} aria-hidden /></a>
                     <label className="pa-field">
@@ -262,7 +264,7 @@ export function CloudflareAccess({ state, setState, local }: { state: CfState | 
       <div className="pa-warn">Nobody gets in without the email code from Cloudflare. If the login check breaks, the board says no to everyone.</div>
       <div className="form-actions pa-actions">
         {!local ? (
-          <span className="muted small">Set it up on the Mac.</span>
+          <span className="muted small">Set it up on the {machine()}.</span>
         ) : working ? (
           <button className="btn primary" disabled><span className="spinner" /> Setting up…</button>
         ) : (

@@ -49,7 +49,7 @@ pub fn run(version: &str) -> u8 {
     }
     self_update::record_swap(&crate::settings::data_root(), version, &got.version);
     let latest = got.version;
-    let (running, waiting) = launchd::restart_after_update();
+    let (running, waiting) = if super::LINUX { super::systemd::restart_after_update() } else { launchd::restart_after_update() };
     let tail = match (running, waiting) {
         (false, _) => String::new(),
         (true, Some(n)) if n > 0 => format!(

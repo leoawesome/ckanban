@@ -1,6 +1,10 @@
 //! Keep the Mac awake while Claude works (`src/runs/awake.ts`). While there is active work on a board with "Keep this
 //! Mac awake" on, the daemon holds a `caffeinate -i` child (idle sleep only) and kills it once the work is done.
 //! `-w <daemon pid>` makes caffeinate exit by itself if the daemon dies, even on kill -9.
+//!
+//! On Linux the hold is `systemd-inhibit --what=idle:sleep` around `tail --pid=<daemon pid> -f /dev/null`, which also
+//! ends with the daemon; it runs in its own process group so ending the hold ends both. Where it isn't there or
+//! can't hold (no logind, a server without a session), the computer may sleep as before and nothing is logged again.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,12 +21,14 @@ pub trait Hold: Send {
     fn exited(&mut self) -> bool;
 }
 
-struct ChildHold(std::process::Child);
+/// The child, and whether it leads its own process group (Linux: the inhibitor and its `tail`).
+struct ChildHold(std::process::Child, bool);
 
 impl Hold for ChildHold {
     fn kill(&mut self) {
-        // `p.kill()`: SIGTERM, then reaped.
-        unsafe { libc::kill(self.0.id() as i32, libc::SIGTERM) };
+        // `p.kill()`: SIGTERM (to the whole group on Linux), then reaped.
+        let pid = self.0.id() as i32;
+        unsafe { libc::kill(if self.1 { -pid } else { pid }, libc::SIGTERM) };
         let _ = self.0.wait();
     }
     fn exited(&mut self) -> bool {
@@ -34,12 +40,26 @@ pub fn caffeinate_argv(pid: u32) -> Vec<String> {
     vec!["caffeinate".into(), "-i".into(), "-w".into(), pid.to_string()]
 }
 
+/// The Linux hold: idle sleep and suspend held off until the daemon (`pid`) exits or the hold is ended.
+pub fn inhibit_argv(pid: u32) -> Vec<String> {
+    ["systemd-inhibit", "--what=idle:sleep", "--who=ckanban", "--why=Claude is working on a ticket", "--mode=block", "tail", &format!("--pid={pid}"), "-f", "/dev/null"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+}
+
 pub type Spawn = Box<dyn Fn(&[String]) -> std::io::Result<Box<dyn Hold>> + Send + Sync>;
 
 fn spawn_hold(argv: &[String]) -> std::io::Result<Box<dyn Hold>> {
+    use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
-    let c = Command::new(&argv[0]).args(&argv[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
-    Ok(Box::new(ChildHold(c)))
+    let group = argv[0] != "caffeinate";
+    let mut cmd = Command::new(&argv[0]);
+    cmd.args(&argv[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    if group {
+        cmd.process_group(0);
+    }
+    Ok(Box::new(ChildHold(cmd.spawn()?, group)))
 }
 
 pub struct StayAwakeOptions {
@@ -55,13 +75,14 @@ pub struct StayAwakeOptions {
 
 struct State {
     hold: Option<Box<dyn Hold>>,
-    /// caffeinate could not start: don't try again on every check.
+    /// caffeinate could not start (or on Linux, the hold ended by itself): don't try again on every check.
     broken: bool,
 }
 
 pub struct StayAwake {
     o: StayAwakeOptions,
     mac: bool,
+    linux: bool,
     pid: u32,
     spawn: Spawn,
     state: Mutex<State>,
@@ -70,9 +91,10 @@ pub struct StayAwake {
 impl StayAwake {
     pub fn new(mut o: StayAwakeOptions) -> Arc<Self> {
         let mac = o.platform.as_deref().map(|p| p == "darwin").unwrap_or(cfg!(target_os = "macos"));
+        let linux = o.platform.as_deref().map(|p| p == "linux").unwrap_or(cfg!(target_os = "linux"));
         let pid = o.pid.unwrap_or_else(std::process::id);
         let spawn = o.spawn.take().unwrap_or_else(|| Box::new(spawn_hold));
-        Arc::new(StayAwake { o, mac, pid, spawn, state: Mutex::new(State { hold: None, broken: false }) })
+        Arc::new(StayAwake { o, mac, linux, pid, spawn, state: Mutex::new(State { hold: None, broken: false }) })
     }
 
     pub fn held(&self) -> bool {
@@ -87,23 +109,32 @@ impl StayAwake {
 
     /// Start or end the hold to match the work going on now (spawning caffeinate is a quick fork).
     pub fn check(&self) {
-        if !self.mac {
+        if !self.mac && !self.linux {
             return;
         }
         let mut s = self.state.lock();
         if s.broken {
             return;
         }
-        // Gone on its own (killed from outside): a new one starts below if work still wants it.
+        // Gone on its own (killed from outside): a new one starts below if work still wants it. On Linux an inhibitor
+        // that ends by itself can't hold here (no logind, not allowed): not tried again.
         if s.hold.as_mut().is_some_and(|h| h.exited()) {
             s.hold = None;
+            if self.linux {
+                s.broken = true;
+                eprintln!("keep awake: systemd-inhibit can't hold sleep off here; the computer may sleep during runs");
+            }
             drop(s);
             self.changed(false);
             s = self.state.lock();
+            if s.broken {
+                return;
+            }
         }
         let want = (self.o.wanted)();
         if want && s.hold.is_none() {
-            match (self.spawn)(&caffeinate_argv(self.pid)) {
+            let argv = if self.mac { caffeinate_argv(self.pid) } else { inhibit_argv(self.pid) };
+            match (self.spawn)(&argv) {
                 Ok(h) => {
                     s.hold = Some(h);
                     drop(s);
@@ -111,7 +142,9 @@ impl StayAwake {
                 }
                 Err(e) => {
                     s.broken = true;
-                    eprintln!("keep awake: could not start caffeinate ({e}); the Mac may sleep during runs");
+                    if self.mac {
+                        eprintln!("keep awake: could not start caffeinate ({e}); the Mac may sleep during runs");
+                    }
                 }
             }
         } else if !want && s.hold.is_some() {
@@ -203,8 +236,37 @@ mod tests {
         gone.store(true, Ordering::SeqCst);
         awake.check();
         assert_eq!(*changes.lock(), vec![true, false, true, false, true]);
-        let off = StayAwake::new(StayAwakeOptions { wanted: Box::new(|| true), on_change: None, platform: Some("linux".into()), pid: None, spawn: None, interval_ms: None });
+        let off = StayAwake::new(StayAwakeOptions { wanted: Box::new(|| true), on_change: None, platform: Some("win32".into()), pid: None, spawn: None, interval_ms: None });
         off.check();
         assert!(!off.held());
+    }
+
+    #[test]
+    fn linux_holds_with_systemd_inhibit_and_gives_up_when_it_cannot() {
+        let holds: Holds = Arc::default();
+        let gone = Arc::new(AtomicBool::new(false));
+        let (h2, g2) = (holds.clone(), gone.clone());
+        let awake = StayAwake::new(StayAwakeOptions {
+            wanted: Box::new(|| true),
+            on_change: None,
+            platform: Some("linux".into()),
+            pid: Some(4242),
+            spawn: Some(Box::new(move |argv| {
+                let mut g = h2.lock();
+                g.push((argv.to_vec(), false));
+                Ok(Box::new(Fake(h2.clone(), g.len() - 1, g2.clone())) as Box<dyn Hold>)
+            })),
+            interval_ms: None,
+        });
+        awake.check();
+        assert!(awake.held());
+        assert_eq!(holds.lock()[0].0, inhibit_argv(4242));
+        assert!(holds.lock()[0].0.contains(&"--pid=4242".to_string()));
+        // It ended by itself (no logind): no new one, now or later.
+        gone.store(true, Ordering::SeqCst);
+        awake.check();
+        awake.check();
+        assert!(!awake.held());
+        assert_eq!(holds.lock().len(), 1);
     }
 }

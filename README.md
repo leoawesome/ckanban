@@ -39,7 +39,7 @@
 
 All data lives in plain files under `~/.claude-kanban/`.
 
-## Install (macOS)
+## Install (macOS and Linux)
 
 You need [Claude Code](https://claude.com/claude-code) installed and logged in. `git` is optional: with it each ticket gets its own copy of the folder. For PRs, also install `gh` and run `gh auth login`.
 
@@ -47,7 +47,7 @@ You need [Claude Code](https://claude.com/claude-code) installed and logged in. 
 curl -fsSL https://ckanban.dev/install | bash
 ```
 
-This downloads one self-contained binary to `~/.local/bin/ckanban` (no Bun/Node needed), starts it as a background service that launches at login, and opens http://localhost:7777.
+This downloads one self-contained binary to `~/.local/bin/ckanban` (no Bun/Node needed), starts it as a background service that launches at login, and opens http://localhost:7777. It works on macOS (Apple Silicon or Intel) and on Linux (x64 or arm64, any distribution). On Linux the background service is a systemd user service; to keep the board running after you log out, run `loginctl enable-linger`. Without systemd (some containers), start the board yourself with `ckanban start` and keep that terminal open.
 
 Or, if you have Node: `npx ckanban` does the same. After that, `npx ckanban` opens the board.
 
@@ -167,7 +167,7 @@ Move the `## Unreleased` notes in [CHANGELOG.md](CHANGELOG.md) under `## [X.Y.Z]
 git tag vX.Y.Z && git push origin vX.Y.Z
 ```
 
-GitHub Actions takes the release notes from that CHANGELOG section, runs the tests, builds `ckanban-darwin-arm64` / `ckanban-darwin-x64` with `bun scripts/build-bin.ts vX.Y.Z` (the web page, then the Rust server for each Mac chip with the page built into the binary), signs and notarizes them, and publishes a GitHub Release with `SHA256SUMS` and the `npx ckanban` installer. It stops early if CHANGELOG has no section for the version. Users get it with `ckanban update`. To try a release build locally: `bun scripts/build-bin.ts v0.0.0-test --arch arm64` writes `dist/ckanban-darwin-arm64`, which runs from any folder.
+GitHub Actions takes the release notes from that CHANGELOG section, runs the tests, builds `ckanban-darwin-arm64` / `ckanban-darwin-x64` with `bun scripts/build-bin.ts vX.Y.Z` (the web page, then the Rust server for each Mac chip with the page built into the binary), signs and notarizes them, builds `ckanban-linux-x64` / `ckanban-linux-arm64` on Linux runners (`bun scripts/build-bin.ts vX.Y.Z --os linux --arch <chip>`, static musl binaries), and publishes a GitHub Release with all four, `SHA256SUMS` and the `npx ckanban` installer. It stops early if CHANGELOG has no section for the version. Users get it with `ckanban update`. To try a release build locally: `bun scripts/build-bin.ts v0.0.0-test --arch arm64` writes `dist/ckanban-darwin-arm64`, which runs from any folder.
 
 Design: `docs/superpowers/specs/2026-09-29-claude-kanban-design.md`.
 

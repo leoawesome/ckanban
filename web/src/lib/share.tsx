@@ -3,6 +3,7 @@ import { marked } from "marked";
 import { useEffect, useRef } from "react";
 import { api, copy, type Ticket } from "./api";
 import { dismissToast, toast } from "../components/toast";
+import { fileApp } from "./host";
 
 /** Raster images the server serves with their real type (SVG stays text there, so it is not previewed). */
 export const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
@@ -35,7 +36,7 @@ export async function copyFile(slug: string, ticketId: string, name: string) {
     // Fallback: the file in Finder can be dragged into Slack instead.
     toast(`Couldn't copy the file: ${e.message}`, {
       tone: "error",
-      action: { label: "Show in Finder", run: () => { revealFile(slug, ticketId, name); } },
+      action: { label: `Show in ${fileApp()}`, run: () => { revealFile(slug, ticketId, name); } },
     });
   }
 }
@@ -51,7 +52,7 @@ export function downloadFile(slug: string, ticketId: string, name: string) {
 }
 
 export function revealFile(slug: string, ticketId: string, name: string) {
-  return api.outputAction(slug, ticketId, name, "reveal").then(() => toast("Shown in Finder", { tone: "ok" }), fail("Show in Finder"));
+  return api.outputAction(slug, ticketId, name, "reveal").then(() => toast(`Shown in ${fileApp()}`, { tone: "ok" }), fail(`Show in ${fileApp()}`));
 }
 
 // Same sanitising as the chat's Markdown, so pasted HTML carries no scripts or forms.

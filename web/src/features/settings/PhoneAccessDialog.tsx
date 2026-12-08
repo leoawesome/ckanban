@@ -6,6 +6,7 @@ import { toast } from "../../components/toast";
 import { useNow } from "../../hooks/useNow";
 import { tabKeys } from "../../lib/tabKeys";
 import { CloudflareAccess } from "./CloudflareAccess";
+import { machine } from "../../lib/host";
 
 const TABS = ["tailscale", "cloudflare"] as const;
 type Tab = (typeof TABS)[number];
@@ -93,7 +94,7 @@ export function PhoneAccessDialog({ onClose }: { onClose: () => void }) {
           <div className={`pa-state ${down ? "down" : on ? "on" : ""}`} role="status">
             <span className="pa-dot" aria-hidden />
             {tsDown
-              ? state!.tailscale === "stopped" ? "Tailscale is off on this Mac · phone can't connect" : "Can't check Tailscale on this Mac"
+              ? state!.tailscale === "stopped" ? `Tailscale is off on this ${machine()} · phone can't connect` : `Can't check Tailscale on this ${machine()}`
               : linkDown ? "On, but Tailscale isn't sending your phone to the board" : on ? "On · Tailscale connected" : "Off"}
           </div>
         )}
@@ -107,7 +108,7 @@ export function PhoneAccessDialog({ onClose }: { onClose: () => void }) {
           <div className="pa-fix">
             <b>To fix it</b>
             <ol>
-              <li>Open the <b>Tailscale</b> app on this Mac.</li>
+              <li>Open the <b>Tailscale</b> app on this {machine()}.</li>
               <li>Then press <b>Check again</b>.</li>
               <li>So it doesn't happen after a restart: Tailscale menu → Settings → <b>Launch Tailscale at login</b>.</li>
             </ol>
@@ -126,7 +127,7 @@ export function PhoneAccessDialog({ onClose }: { onClose: () => void }) {
         )}
         {state && !on && (
           <p className="small">
-            Needs Tailscale on this Mac and your phone, signed in to the same account, with MagicDNS and HTTPS certificates
+            Needs Tailscale on this {machine()} and your phone, signed in to the same account, with MagicDNS and HTTPS certificates
             turned on for your tailnet.
           </p>
         )}
@@ -134,7 +135,7 @@ export function PhoneAccessDialog({ onClose }: { onClose: () => void }) {
         <div className="pa-warn">Only devices on your tailnet signed in as you can open it. Never public (no Funnel).</div>
         <div className="form-actions">
           {state?.local === false ? (
-            <span className="muted small">Turn phone access on or off on the Mac.</span>
+            <span className="muted small">Turn phone access on or off on the {machine()}.</span>
           ) : on ? (
             <>
               <button className="btn" disabled={busy} onClick={() => toggle(false)}>{busy ? "Turning off…" : "Turn off"}</button>

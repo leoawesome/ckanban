@@ -37,10 +37,10 @@ use super::{Answer, Call, Emit};
 pub type Tell = Arc<dyn Fn(String, String) + Send + Sync>;
 
 const DAY_MS: f64 = 86_400_000.0;
-const TERMINAL: &str = "Open Terminal on the Mac and run: claude auth login";
+const TERMINAL: &str = if ckanban_core::host::MAC { "Open Terminal on the Mac and run: claude auth login" } else { "Open a terminal on the computer and run: claude auth login" };
 
 fn missing() -> String {
-    format!("The board couldn't find Claude Code on this Mac. {TERMINAL}")
+    format!("The board couldn't find Claude Code on this {}. {TERMINAL}", ckanban_core::host::MACHINE)
 }
 fn unexpected() -> String {
     format!("Claude's sign-in didn't start the way the board expected. {TERMINAL}")
@@ -225,7 +225,11 @@ impl Group {
         unsafe {
             let mut info: libc::siginfo_t = std::mem::zeroed();
             let r = libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT);
-            r != 0 || info.si_pid != 0
+            #[cfg(target_os = "linux")]
+            let child = info.si_pid();
+            #[cfg(not(target_os = "linux"))]
+            let child = info.si_pid;
+            r != 0 || child != 0
         }
     }
 

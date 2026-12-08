@@ -49,10 +49,39 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    // Linux, a board started by hand: its own program now, to start again after a restart (an update may swap the file).
+    let again = start_again_program();
     let code = rt.block_on(dev());
     // Open tunnels and in-flight requests end with the process.
     rt.shutdown_timeout(Duration::from_millis(200));
+    if let Some(exe) = again.filter(|_| code == 0 && RESTARTING.load(std::sync::atomic::Ordering::SeqCst)) {
+        start_again(&exe);
+    }
     ExitCode::from(code)
+}
+
+/// A restart the board asked for (`POST /api/restart`) ended `dev`.
+static RESTARTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// On Linux when nothing starts the board again after it exits (no systemd service, see cli/systemd.rs): this
+/// program's path, so a restart can start it again in the same terminal. None on a Mac (launchd, or `ckanban dev` by
+/// hand, which the page tells to restart itself) and under the service.
+fn start_again_program() -> Option<PathBuf> {
+    if !cfg!(target_os = "linux") || cli::systemd::under_service() {
+        return None;
+    }
+    std::env::current_exe().ok().map(|p| {
+        let s = p.to_string_lossy();
+        s.strip_suffix(" (deleted)").map(PathBuf::from).unwrap_or(p)
+    })
+}
+
+/// Replaces this process with a fresh start of `exe` with the same arguments; returns only when that fails.
+fn start_again(exe: &std::path::Path) {
+    use std::os::unix::process::CommandExt;
+    eprintln!("ckanban-rs: starting again");
+    let err = std::process::Command::new(exe).args(std::env::args_os().skip(1)).exec();
+    eprintln!("ckanban-rs: couldn't start again ({err}); start it with: ckanban start");
 }
 
 fn fail(msg: impl std::fmt::Display) -> u8 {
@@ -134,7 +163,9 @@ async fn dev() -> u8 {
     board.send_watchdog_notices();
     // Installs from before the watchdog get it now, without `install` rewriting the daemon's plist (launchd.rs).
     // Only when launchd runs this process; launchctl and plutil calls, so off the async threads.
-    tokio::task::spawn_blocking(cli::launchd::ensure_watchdog_at_start);
+    if !cli::LINUX {
+        tokio::task::spawn_blocking(cli::launchd::ensure_watchdog_at_start);
+    }
     let phone_accept = phone.map(|l| tokio::spawn(phone::serve(l, web.clone(), native.clone(), board.clone())));
     cf.start(web.clone(), native.clone(), board.clone());
     let accept = tokio::spawn(serve(listener, web, native, board.clone()));
@@ -144,7 +175,10 @@ async fn dev() -> u8 {
     tokio::select! {
         _ = sigterm.recv() => {}
         _ = sigint.recv() => {}
-        _ = exit.notified() => eprintln!("ckanban-rs: restarting"),
+        _ = exit.notified() => {
+            eprintln!("ckanban-rs: restarting");
+            RESTARTING.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
     }
     // The watchdog leaves a board that is stopping alone for a moment (launchd starts it again).
     cli::watchdog::mark_restart(&root);

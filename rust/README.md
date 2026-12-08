@@ -45,7 +45,8 @@ and HTTP calls, as `contracts/cli.md` writes them. The CLI contract tests run it
 - `src/cli/board.rs`: `profiles`, `ticket ...`/`tickets ...`, `call`; picking the board; `src/cli/text.rs`: what they
   print; `src/cli/http.rs`: the HTTP calls (always to 127.0.0.1, Host as Bun sends it, no Origin).
 - `src/cli/launchd.rs`: `install` (the plist byte for byte; program args are this binary; plus the watchdog's
-  plist), `restart`, `uninstall`, `open`. `src/cli/watchdog.rs`: `watchdog` and `fix` (below, Life cycle). `src/cli/agents.rs`: `mcp install|uninstall|status` (Claude Code and Codex; the registered command is this
+  plist), `restart`, `uninstall`, `open`. `src/cli/systemd.rs`: the same commands on Linux with a systemd user
+  service, plus `stop` and the path without systemd (contracts/cli.md, "Linux"). `src/cli/watchdog.rs`: `watchdog` and `fix` (below, Life cycle). `src/cli/agents.rs`: `mcp install|uninstall|status` (Claude Code and Codex; the registered command is this
   binary plus `mcp`). `src/cli/args.rs`: argument parsing.
 - `dev` and `start` are the server (above); `mcp` alone is the stdio MCP server (`src/mcp/`).
 - `src/cli/browser_mcp/`: `browser-mcp`, one run's stdio MCP server for a board browser (its tool list and page

@@ -9,6 +9,8 @@ server and no proxy: the `ckanban-rs` front server in `rust/` calls it (`src/rou
 
 | Rust | Bun |
 | --- | --- |
+| `host.rs` | the computer's word in text the user reads: "Mac" on a Mac, "computer" on Linux |
+| `procs.rs` | Linux: processes and connections from /proc (lock holder, a connection's caller, listeners, parents, programs), used where a Mac runs lsof or ps |
 | `home.rs` (`DataDir`, `Profile`) | `defaultRoot()`, profile and ticket paths, `listProfiles`/`getProfile` in `src/core/store.ts` |
 | `atomic.rs` | `atomicWrite` in `src/core/atomic.ts` (`<file>.tmp-<8 chars>`, then rename) |
 | `record.rs` (`JsonRecord`) | `JSON.parse` + rewrite: fields Rust doesn't know stay, in place |

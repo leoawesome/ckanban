@@ -11,6 +11,7 @@ import { FormError } from "../../components/formParts";
 import { Select } from "../../components/Select";
 import { timeAgo } from "../../lib/time";
 import { VersionHistoryOffer } from "../board/VersionHistoryOffer";
+import { hostKind, machine } from "../../lib/host";
 
 
 /** The table's picks as the board's setting: every kind of each row (the server keeps only the ones off their default). */
@@ -224,7 +225,7 @@ export function ProfileDialog({ profile, onClose, onSaved, onDeleted, onOpenTeam
               )}
               {recent === null && <div className="picker-empty">Loading…</div>}
               {recent !== null && shown.length === 0 && (
-                <div className="picker-empty">{recent.length ? "No match." : "No recent Claude Code folders. Browse for one."}</div>
+                <div className="picker-empty">{recent.length ? "No match." : `No recent Claude Code folders. ${hostKind() === "mac" ? "Browse for one." : "Type its path."}`}</div>
               )}
               {shown.map((p) => (
                 <button
@@ -250,15 +251,16 @@ export function ProfileDialog({ profile, onClose, onSaved, onDeleted, onOpenTeam
               {recent && recent.length > 4 && (
                 <button type="button" className="link-btn" onClick={() => { setShowAll((v) => !v); setFilter(""); }}>{showAll ? "Show fewer" : "Show all"}</button>
               )}
-              <button type="button" className="link-btn" onClick={browse} disabled={picking}>{picking ? "Choosing…" : "Browse…"}</button>
+              {/* The folder chooser is the Mac's own; on Linux the path is typed. */}
+              {hostKind() === "mac" && <button type="button" className="link-btn" onClick={browse} disabled={picking}>{picking ? "Choosing…" : "Browse…"}</button>}
               {!pathShown && <button type="button" className="link-btn" onClick={() => setTyping(true)}>Type a path</button>}
             </div>
           )}
           {pathShown && (
             <div className="path-row">
-              <input value={path} onChange={(e) => choose(e.target.value)} placeholder="/Users/you/dev/my-app" spellCheck={false}
+              <input value={path} onChange={(e) => choose(e.target.value)} placeholder={hostKind() === "mac" ? "/Users/you/dev/my-app" : "/home/you/dev/my-app"} spellCheck={false}
                 aria-label="Folder path" autoFocus={isNew && typing && !path} />
-              {!isNew && <button type="button" className="btn" onClick={browse} disabled={picking}>{picking ? "Choosing…" : "Browse…"}</button>}
+              {!isNew && hostKind() === "mac" && <button type="button" className="btn" onClick={browse} disabled={picking}>{picking ? "Choosing…" : "Browse…"}</button>}
             </div>
           )}
         </div>
@@ -358,9 +360,9 @@ export function ProfileDialog({ profile, onClose, onSaved, onDeleted, onOpenTeam
             <label className="check-row board-switch">
               <input type="checkbox" checked={keepAwake} onChange={(e) => setKeepAwake(e.target.checked)} />
               <span>
-                Keep this Mac awake while Claude is working
+                Keep this {machine()} awake while Claude is working
                 <span className="muted small">
-                  The Mac stays awake while this board's work runs; the screen can still turn off.
+                  The {machine()} stays awake while this board's work runs; the screen can still turn off.
                 </span>
               </span>
             </label>

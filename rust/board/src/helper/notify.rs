@@ -3,6 +3,7 @@
 //! what Telegram cost today) comes from the satellite until P1c (`telegram-state`, `telegram-pair`,
 //! `telegram-unpair`), and a settings change that touches Telegram is told to it (`notify-changed`).
 
+use ckanban_core::host::MACHINE;
 use std::sync::Arc;
 
 use base64::Engine;
@@ -21,11 +22,11 @@ pub const NTFY_WARNING: &str = "Anyone who knows the topic name can read these m
 /// Focus mode on the phone, in plain words.
 pub const FOCUS_HINT: &str = "Focus mode on your phone can hold notifications back. ntfy can get through Focus if you allow the ntfy app in that Focus. For Telegram, allow Telegram in your Focus (not guaranteed). Phone push from the board can't get through Focus.";
 /// The status line until a phone channel works.
-pub const MAC_ONLY_LINE: &str = "I can only reach you on this Mac";
+pub const MAC_ONLY_LINE: &str = if ckanban_core::host::MAC { "I can only reach you on this Mac" } else { "I can only reach you on this computer" };
 /// What phone access gets for turning Telegram messages back on: only the Mac may undo /lock or Pause.
-pub const TG_ON_FROM_MAC: &str = "Turn this back on from the Mac.";
+pub const TG_ON_FROM_MAC: &str = if ckanban_core::host::MAC { "Turn this back on from the Mac." } else { "Turn this back on from the computer." };
 /// What phone access gets for pairing Telegram or giving it a new bot key.
-pub const TG_PAIR_FROM_MAC: &str = "Pair Telegram from the Mac.";
+pub const TG_PAIR_FROM_MAC: &str = if ckanban_core::host::MAC { "Pair Telegram from the Mac." } else { "Pair Telegram from the computer." };
 /// The test button's text.
 const TEST_TEXT: &str = "Test notification from ckanban: if you can read this, this channel works.";
 
@@ -132,8 +133,8 @@ impl Notify {
             format!("Paired with {chat}. {why}: not taking messages; alerts still arrive.").into()
         };
         let channels = vec![
-            json!({ "name": "mac", "label": "This Mac", "on": b(&settings, "mac"), "ready": true,
-                "detail": if mac_browser { "Notifications in this Mac's browser; a click opens the message." } else { "A Mac banner that says: See Messages on the board." } }),
+            json!({ "name": "mac", "label": format!("This {MACHINE}"), "on": b(&settings, "mac"), "ready": true,
+                "detail": if mac_browser { format!("Notifications in this {MACHINE}'s browser; a click opens the message.") } else if ckanban_core::host::MAC { "A Mac banner that says: See Messages on the board.".to_string() } else { "A desktop notification that says: See Messages on the board.".to_string() } }),
             json!({ "name": "push", "label": "Phone push", "on": b(&settings, "push"), "ready": phones > 0,
                 "detail": match phones {
                     0 => "No phone has notifications turned on yet (needs phone access).".to_string(),

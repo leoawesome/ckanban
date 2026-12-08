@@ -4,6 +4,7 @@ import { CheckIcon } from "../../components/icons";
 import { api, subscribe } from "../../lib/api";
 import type { ClaudeSignInLogin } from "../../lib/api/types/claudeSignin";
 import { codeProblem } from "./signinText";
+import { machine } from "../../lib/host";
 
 const REPLACED = "This sign-in was replaced by a newer one (another tab or device started one). Tap Start again for a new link.";
 const message = (e: unknown) => (e as Error)?.message || "The board didn't answer. Check that it is still running, then try again.";
@@ -185,7 +186,7 @@ export function ClaudeSignInSheet({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="Sign Claude back in" onClose={close} className="cs-sheet">
       <div className="cs-content">
-        <p className="cs-sub">This signs in Claude on your Mac. You can do it from here.</p>
+        <p className="cs-sub">This signs in Claude on your {machine()}. You can do it from here.</p>
         {body}
       </div>
     </Modal>

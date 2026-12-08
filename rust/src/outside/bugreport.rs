@@ -365,7 +365,11 @@ fn gh_error(r: &GhOut) -> String {
     let lines: Vec<&str> = said.split('\n').collect();
     let text = lines[lines.len().saturating_sub(3)..].join(" ");
     if r.code == -1 && NOT_INSTALLED.is_match(&text) {
-        return "GitHub CLI (gh) is not installed. Install it with `brew install gh`, then run `gh auth login`.".into();
+        return if ckanban_core::host::MAC {
+            "GitHub CLI (gh) is not installed. Install it with `brew install gh`, then run `gh auth login`.".into()
+        } else {
+            "GitHub CLI (gh) is not installed. Install it from https://cli.github.com, then run `gh auth login`.".into()
+        };
     }
     if NOT_LOGGED_IN.is_match(&text) {
         return "GitHub CLI (gh) is not logged in. Run `gh auth login` in a terminal.".into();
@@ -636,7 +640,9 @@ mod tests {
     #[test]
     fn gh_errors() {
         let e = |code, stderr: &str| gh_error(&GhOut { code, stdout: String::new(), stderr: stderr.into() });
-        assert_eq!(e(-1, "Executable not found in $PATH: \"gh\""), "GitHub CLI (gh) is not installed. Install it with `brew install gh`, then run `gh auth login`.");
+        if ckanban_core::host::MAC {
+            assert_eq!(e(-1, "Executable not found in $PATH: \"gh\""), "GitHub CLI (gh) is not installed. Install it with `brew install gh`, then run `gh auth login`.");
+        }
         assert_eq!(e(1, "HTTP 401: Bad credentials"), "GitHub CLI (gh) is not logged in. Run `gh auth login` in a terminal.");
         assert_eq!(e(4, ""), "gh issue create failed: exit code 4");
         assert_eq!(e(1, "a\nb\nc\nd"), "gh issue create failed: b c d");

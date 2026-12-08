@@ -17,7 +17,8 @@ Where something can't be told from the code, this file says so.
 | `restart [--now]` | graceful or forced daemon restart |
 | `uninstall` | remove phone access, MCP registrations and launchd jobs |
 | `fix` | check the daemon and reload its launchd job at once when it isn't running (section 2) |
-| `watchdog` | one check by the watchdog launchd job (section 2) |
+| `watchdog` | one check by the watchdog launchd job (section 2); on Linux it does nothing and exits 0 |
+| `stop` | Linux only: stop the board (section "Linux") |
 | `open` | open the board in the browser |
 | `update` | self-update the release binary |
 | `remote on\|off\|status` | phone access over Tailscale |
@@ -105,6 +106,29 @@ ${TICKET_USAGE}
 (`console.log` adds one more newline after the template's trailing newline.)
 
 ## 2. Daemon management commands (src/cli/cli.ts)
+
+### Linux
+
+On Linux (`rust/src/cli/systemd.rs`) the service commands use a systemd user service instead of launchd; the rest of
+this file describes the Mac. The usage text's service lines say so (`start` "used by the systemd service", `install` "a
+systemd user service", and a `stop` line; no `watchdog` line).
+
+- `install`: when `systemctl --user show-environment` fails (no systemd user session), prints one line saying so and
+  how to start the board by hand (`ckanban start` in a terminal) and exits 0, writing nothing. Otherwise writes
+  `$XDG_CONFIG_HOME/systemd/user/ckanban.service` (default `~/.config/...`; tests: `CKANBAN_SYSTEMD_DIR`,
+  `CKANBAN_SYSTEMD_UNIT`): `ExecStart=<exe> start`, `Restart=always`, the same PATH as the plist, `HOME`,
+  `CKANBAN_SERVICE=systemd`, output appended to `<root>/daemon.log`; then `daemon-reload`, `enable`, `restart`. Stdout
+  as on the Mac (`Installed <unit file>`, `Board: ...`, `Logs: ...`), plus a line about `loginctl enable-linger` when
+  the user's services stop at logout.
+- `restart [--now]`: with the service, as on the Mac with `systemctl --user restart` in place of `kickstart`. Without
+  it, a board started by hand gets the quiet restart (it starts itself again in its terminal, `main.rs`); `--now`
+  stops it. Not running: exit 1.
+- `stop`: `systemctl --user stop`, or SIGTERM to the ckanban process holding `<root>/board.lock` (from /proc/locks),
+  waiting up to 40 s.
+- `uninstall`: as on the Mac, then `disable --now`, the unit file removed, `daemon-reload`.
+- `fix`: the board answers → nothing to fix; the service is installed → `systemctl --user restart` and up to 30 s for
+  it to answer; else how to start it.
+- `open`: `xdg-open`, else prints the address.
 
 ### `ckanban dev` / `ckanban start`
 

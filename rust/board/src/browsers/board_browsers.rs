@@ -17,6 +17,7 @@
 //! browser call `claim`s the browser (starting it if needed), and the hold ends when the run ends (`release`) or after
 //! `LEASE_IDLE_MS` with no browser call (`expire_leases`). Holds and secrets live in memory only.
 
+use ckanban_core::host::MACHINE;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -239,6 +240,13 @@ pub fn find_chrome() -> Option<String> {
         std::env::var("CKANBAN_CHROME_BIN").ok().filter(|s| !s.is_empty()),
         Some("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome".to_string()),
         Some(format!("{home}/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")),
+        // Linux: Google Chrome's packages, then Chromium.
+        Some("/opt/google/chrome/chrome".to_string()),
+        Some("/usr/bin/google-chrome-stable".to_string()),
+        Some("/usr/bin/google-chrome".to_string()),
+        Some("/usr/bin/chromium".to_string()),
+        Some("/usr/bin/chromium-browser".to_string()),
+        Some("/snap/bin/chromium".to_string()),
     ];
     candidates.into_iter().flatten().find(|p| Path::new(p).exists())
 }
@@ -246,6 +254,10 @@ pub fn find_chrome() -> Option<String> {
 /// The board's own Chrome copy for `bin`, or `bin` when it can't be made (logged; browsers still work, only the Dock
 /// mix-up stays).
 async fn real_own_bin(root: PathBuf, bin: String) -> String {
+    // The copy is a Mac app folder (it fixes the Dock); elsewhere Chrome itself is used.
+    if !ckanban_core::host::MAC {
+        return bin;
+    }
     let b = bin.clone();
     let made = tokio::task::spawn_blocking(move || super::own_chrome::ensure(&root, Path::new(&b))).await;
     match made {
@@ -335,7 +347,11 @@ pub fn loopback(addr: &str) -> bool {
 }
 
 async fn real_owner(port: u16, dir: PathBuf) -> Result<PortOwner, String> {
-    let text = output(&["/usr/sbin/lsof", "-nP", "-a", &format!("-iTCP:{port}"), "-sTCP:LISTEN", "-Fpn"]).await;
+    let text = if ckanban_core::host::MAC {
+        output(&["/usr/sbin/lsof", "-nP", "-a", &format!("-iTCP:{port}"), "-sTCP:LISTEN", "-Fpn"]).await
+    } else {
+        tokio::task::spawn_blocking(move || ckanban_core::procs::listeners_text(port)).await.unwrap_or_default()
+    };
     let (pids, addrs) = parse_listeners(&text, port);
     if pids.is_empty() || addrs.is_empty() {
         return Err("nothing listens on its port".into());
@@ -344,9 +360,13 @@ async fn real_owner(port: u16, dir: PathBuf) -> Result<PortOwner, String> {
         return Err("more than one program listens on its port".into());
     }
     if !addrs.iter().all(|a| loopback(a)) {
-        return Err("its port is open to other computers, not only this Mac".into());
+        return Err(format!("its port is open to other computers, not only this {MACHINE}"));
     }
-    let cmd = output(&["/bin/ps", "-ww", "-o", "command=", "-p", &pids[0].to_string()]).await;
+    let cmd = if ckanban_core::host::MAC {
+        output(&["/bin/ps", "-ww", "-o", "command=", "-p", &pids[0].to_string()]).await
+    } else {
+        ckanban_core::procs::args(pids[0]).unwrap_or_default()
+    };
     let cmd = cmd.trim();
     if !has_data_dir(cmd, &dir.to_string_lossy()) {
         return Err("its port belongs to another program".into());
@@ -880,7 +900,7 @@ impl BoardBrowsers {
             return Err(err(404, "This browser was removed in More, Browsers."));
         }
         let Some(bin) = (self.d.chrome_bin)() else {
-            return Err(err(409, "Google Chrome isn't installed on this Mac. Board browsers need it: install it from google.com/chrome."));
+            return Err(err(409, format!("Google Chrome isn't installed on this {MACHINE}. Board browsers need it: install it from google.com/chrome.")));
         };
         let bin = (self.d.own_bin)(self.root.clone(), bin).await;
         let dir = self.folder(id)?;
@@ -928,7 +948,7 @@ impl BoardBrowsers {
                     break;
                 }
             if !(self.d.alive)(pid) {
-                return Err(err(502, "Chrome closed right after it started. Try again; if it keeps happening, restart the Mac."));
+                return Err(err(502, format!("Chrome closed right after it started. Try again; if it keeps happening, restart the {MACHINE}.")));
             }
             tokio::time::sleep(Duration::from_millis(self.d.poll_ms)).await;
         }
@@ -1329,16 +1349,16 @@ impl BoardBrowsers {
             v => clean_start_url(v)?,
         };
         if (self.d.chrome_bin)().is_none() {
-            return Err(err(409, "Google Chrome isn't installed on this Mac. Board browsers need it: install it from google.com/chrome."));
+            return Err(err(409, format!("Google Chrome isn't installed on this {MACHINE}. Board browsers need it: install it from google.com/chrome.")));
         }
-        const LATER: &str = "A task is using this browser now. Its window opens on this Mac once the task is done.";
+        let later = format!("A task is using this browser now. Its window opens on this {MACHINE} once the task is done.");
         {
             let mut s = self.state.lock();
             if s.rt(id).map(|r| r.mode) != Some(Mode::Visible) && s.in_use(id) > 0 {
                 s.pending.insert(id.to_string());
                 drop(s);
                 (self.on_change)();
-                return Ok((false, LATER.into()));
+                return Ok((false, later));
             }
         }
         self.serial(id, async {
@@ -1352,12 +1372,12 @@ impl BoardBrowsers {
             if let Some(rt) = &rt {
                 if rt.mode == Mode::Visible {
                     self.show_window(rt, page.as_deref()).await;
-                    return Ok((true, "The window is open on this Mac.".to_string()));
+                    return Ok((true, format!("The window is open on this {MACHINE}.")));
                 }
                 if self.in_use(id) > 0 {
                     self.state.lock().pending.insert(id.to_string());
                     (self.on_change)();
-                    return Ok((false, LATER.to_string()));
+                    return Ok((false, later.clone()));
                 }
                 if !self.close_now(id, "to open it again with a window").await? {
                     return Err(err(409, "Chrome is still closing. Try again in a minute."));
@@ -1369,9 +1389,9 @@ impl BoardBrowsers {
             Ok((
                 true,
                 if signed {
-                    "The window is open on this Mac.".to_string()
+                    format!("The window is open on this {MACHINE}.")
                 } else {
-                    "The window is open on this Mac. Sign in to the sites this browser is for, then close the window.".to_string()
+                    format!("The window is open on this {MACHINE}. Sign in to the sites this browser is for, then close the window.")
                 },
             ))
         })

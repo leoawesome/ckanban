@@ -253,7 +253,9 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     // Update now: its progress goes out as `update.updated` (the state's fields, as `restart.updated` does).
     // Run in the foreground (`ckanban dev` in a terminal, not the launchd job): nobody starts it again after it exits,
     // so Update now doesn't restart it; the page says to restart it yourself.
-    let under_launchd = std::env::var("XPC_SERVICE_NAME").is_ok_and(|v| v == crate::cli::launchd::LABEL);
+    // On Linux something always starts it again: the systemd service, or the board itself when started by hand
+    // (main.rs).
+    let under_launchd = std::env::var("XPC_SERVICE_NAME").is_ok_and(|v| v == crate::cli::launchd::LABEL) || crate::cli::LINUX;
     let installer = crate::self_update::Installer::for_daemon(root, ckanban_board::gate::update::VERSION, under_launchd);
     let bus = core.bus.clone();
     installer.on_change(move |st| {
@@ -1741,6 +1743,8 @@ impl BoardMode {
                 let mut v = self.updates.status().await;
                 v["install"] = self.installer.state();
                 v["justUpdated"] = self.installer.just_updated();
+                // Which computer the board runs on: the page says "Mac" or "computer".
+                v["host"] = json!(if cfg!(target_os = "macos") { "mac" } else { "linux" });
                 self.json_at(StatusCode::OK, &v)
             }
             Own::CronPreview => {

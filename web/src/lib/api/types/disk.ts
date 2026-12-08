@@ -63,4 +63,6 @@ export interface VersionInfo {
   install: UpdateInstall;
   /** Set when this daemon is the version the last update installed (at most 7 days ago): show "You're on v`to`" once per `at`. */
   justUpdated: { from: string; to: string; at: string } | null;
+  /** The computer the board runs on: "mac" or "linux" (missing from an older daemon: a Mac). */
+  host?: "mac" | "linux";
 }

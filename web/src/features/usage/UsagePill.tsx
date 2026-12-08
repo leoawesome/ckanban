@@ -6,6 +6,7 @@ import { useNow } from "../../hooks/useNow";
 import { runStatusText } from "../board/boardStats";
 import { pillText, planNow, resetLine, resetText, shortLabel, staleNote, usageError, usageTone, usageWindows, worstTone } from "./usage";
 import type { UsageState } from "../../hooks/useUsage";
+import { machine } from "../../lib/host";
 
 /** What the status pill says about the board shown; null until its tickets have loaded. */
 export interface BoardRuns {
@@ -78,7 +79,7 @@ export function StatusPill({ state, board, openRequest }: { state: UsageState; b
                   {board.queued > 0 && ` ${board.queued} waiting for the folder (another ticket edits it).`}
                   {board.agents > 0 && ` ${board.agents} huddle ${board.agents === 1 ? "agent" : "agents"} working.`}
                 </div>
-                {board.awake && <div className="usage-sub">Keeping the Mac awake until the work on your boards finishes.</div>}
+                {board.awake && <div className="usage-sub">Keeping the {machine()} awake until the work on your boards finishes.</div>}
               </>}
             </div>
           )}
