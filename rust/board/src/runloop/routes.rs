@@ -27,6 +27,7 @@ pub fn wanted(method: &str, rest: &[&str]) -> bool {
             | ("POST", ["workflow", _, "stop"])
             | ("GET", ["run-undo"])
             | ("POST", ["run-undo", _, "undo" | "redo"])
+            | ("POST", ["done-check"])
     )
 }
 
@@ -58,6 +59,21 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
     let m = req.method.as_str();
     match rest {
         ["chat"] => chat(runs, w, req, slug, id),
+        ["done-check"] => {
+            if req.run.is_some() || req.huddle {
+                return Err((403, "only the user can try the done check again or mark the ticket done anyway".into()));
+            }
+            let b = body_obj(req)?;
+            let action = s(b.get("action"));
+            if action != "retry" && action != "override" {
+                return Err(bad("action must be \"retry\" or \"override\""));
+            }
+            if runs.is_running(slug, id) {
+                return Err((409, "the ticket is working right now".into()));
+            }
+            let t = runs.done_check_action(slug, id, action == "retry").map_err(err)?;
+            Ok(Reply::Json(if action == "retry" { 202 } else { 200 }, w.view_pub(slug, &t)))
+        }
         ["queued", msg] => {
             let t = match m {
                 "PATCH" => {

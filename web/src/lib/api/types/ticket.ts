@@ -279,6 +279,10 @@ export interface Ticket {
   autoContinue?: boolean;
   /** Per-run spending cap for this ticket: a positive amount, 0 for none; missing/null: the board's. */
   runCapUsd?: number | null;
+  /** The user's per-ticket skip of the board's done check. */
+  skipDoneCheck?: boolean | null;
+  /** The board's done checks of this ticket, oldest first (contracts: ticket.schema.json doneChecks). */
+  doneChecks?: DoneCheck[];
   /** The last run stopped at its spending cap. */
   capHit?: { capUsd: number; at: string } | null;
   /** Cap for the next run only ("Continue with +$Y"). */
@@ -383,6 +387,20 @@ export interface Question {
   context?: string;
   options: QuestionOption[];
   multiSelect: boolean;
+}
+
+export interface DoneCheck {
+  at: string;
+  startedAt?: string;
+  state: "running" | "passed" | "failed" | "gaveUp" | "stopped" | "skipped" | "retry" | "overridden";
+  command: string;
+  try?: number;
+  exitCode?: number | null;
+  timedOut?: boolean;
+  output?: string;
+  durationMs?: number;
+  /** Claude's last note, on a check that came back to the user. */
+  note?: string;
 }
 
 export interface Comment {

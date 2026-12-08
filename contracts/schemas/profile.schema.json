@@ -34,6 +34,7 @@
     "copyFiles": { "type": "array", "items": { "type": "string" } },
     "setupCommand": { "type": "string" },
     "cleanupCommand": { "type": "string" },
+    "doneCheck": { "type": "string", "description": "The done check command (e.g. npm test). Empty or missing: off." },
     "setupDetected": {
       "type": ["object", "null"],
       "additionalProperties": true,

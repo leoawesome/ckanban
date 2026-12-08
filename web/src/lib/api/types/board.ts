@@ -56,6 +56,8 @@ export interface Profile {
   copyFiles?: string[];
   /** Installs dependencies in a ticket's worktree, only when its Claude asks for it. */
   setupCommand?: string;
+  /** The done check command (empty or missing: off). */
+  doneCheck?: string;
   /** Runs in a worktree before it is removed. */
   cleanupCommand?: string;
   /** What auto-detection last found (values equal to it show an "Auto-detected" badge). */

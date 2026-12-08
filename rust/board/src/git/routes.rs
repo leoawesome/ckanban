@@ -51,6 +51,7 @@ pub enum Route {
     BoardFile { slug: String },
     OpenFile { slug: String },
     DetectSetup { slug: String },
+    DetectCheck { slug: String },
     Outputs { slug: String, id: String },
     Output { slug: String, id: String, name: String },
     FindFiles { slug: String, id: String },
@@ -101,6 +102,7 @@ pub fn route_of(method: &Method, path: &str) -> Option<Route> {
         (3, "file") if get => return Some(Route::BoardFile { slug }),
         (3, "open-file") if post => return Some(Route::OpenFile { slug }),
         (3, "detect-setup") if post => return Some(Route::DetectSetup { slug }),
+        (3, "detect-check") if post => return Some(Route::DetectCheck { slug }),
         _ => {}
     }
     if p.len() < 5 || p[2] != "tickets" || !plain_name(p[3]) {
@@ -288,6 +290,7 @@ impl GitRoutes {
             | Route::BoardFile { slug }
             | Route::OpenFile { slug }
             | Route::DetectSetup { slug }
+            | Route::DetectCheck { slug }
             | Route::Outputs { slug, .. }
             | Route::Output { slug, .. }
             | Route::FindFiles { slug, .. }
@@ -338,6 +341,10 @@ impl GitRoutes {
                 }
             }
             Route::DetectSetup { .. } => Out::Json(200, setup::detect_setup(&board_path).await),
+            Route::DetectCheck { .. } => {
+                let p = board_path.to_path_buf();
+                Out::Json(200, tokio::task::spawn_blocking(move || crate::runloop::done_check::detect_check(&p)).await.unwrap_or(Value::Null))
+            }
             _ => self.ticket_route(route, &slug, &profile, &board_path, h, query, body).await,
         }
     }

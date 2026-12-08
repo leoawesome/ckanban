@@ -265,6 +265,16 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
             set(&mut next, k, js_trim(&js_string(Some(v), "")).into());
         }
     }
+    if let Some(v) = b.get("doneCheck") {
+        // A run must not switch off or weaken the check it is judged by.
+        if req.run.is_some() {
+            return Err((403, "only the user can change the board's done check".into()));
+        }
+        if !v.is_string() && !v.is_null() {
+            return Err(bad("doneCheck must be a command or empty"));
+        }
+        set(&mut next, "doneCheck", js_trim(&js_string(Some(v), "")).into());
+    }
     for k in ["autoHuddles", "keepAwake", "folderTurns", "lessUsed"] {
         if let Some(v) = b.get(k) {
             set(&mut next, k, truthy(Some(v)).into());

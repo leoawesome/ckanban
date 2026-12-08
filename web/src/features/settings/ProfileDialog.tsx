@@ -92,6 +92,9 @@ export function ProfileDialog({ profile, onClose, onSaved, onDeleted, onOpenTeam
   const [newFile, setNewFile] = useState("");
   const [setupCommand, setSetupCommand] = useState(profile?.setupCommand ?? "");
   const [cleanupCommand, setCleanupCommand] = useState(profile?.cleanupCommand ?? "");
+  // Done check: one command the board runs before a ticket can end as done (empty: off), and the one it found.
+  const [doneCheck, setDoneCheck] = useState(profile?.doneCheck ?? "");
+  const [checkFound, setCheckFound] = useState<{ command: string; from: string | null } | null>(null);
   const [detected, setDetected] = useState<SetupDetection | null>(profile?.setupDetected ?? null);
   const [detecting, setDetecting] = useState(false);
   const filesAuto = !!detected && detected.copyFiles.length > 0 && sameList(copyFiles, detected.copyFiles);
@@ -109,6 +112,12 @@ export function ProfileDialog({ profile, onClose, onSaved, onDeleted, onOpenTeam
       .map((x) => x.name.replace(/^claude\.ai /, ""))
       .sort((a, b) => a.localeCompare(b)))).catch(() => setConnectors([]));
   }, [isNew]);
+
+  // The suggestion is looked up once the advanced options open (it reads a few files in the board's folder).
+  useEffect(() => {
+    if (!advanced || !profile || checkFound) return;
+    api.detectCheck(profile.slug).then(setCheckFound).catch(() => setCheckFound({ command: "", from: null }));
+  }, [advanced]);
 
   const choose = (p: string) => {
     setPath(p);
@@ -150,6 +159,8 @@ export function ProfileDialog({ profile, onClose, onSaved, onDeleted, onOpenTeam
           // A file typed but not yet added with Enter still counts.
           copyFiles: newFile.trim() && !copyFiles.includes(newFile.trim()) ? [...copyFiles, newFile.trim()] : copyFiles,
           setupCommand: setupCommand.trim(), cleanupCommand: cleanupCommand.trim(), setupDetected: detected,
+          // Sent only when changed: a board saved by an older page keeps its check.
+          ...(doneCheck.trim() !== (profile.doneCheck ?? "") ? { doneCheck: doneCheck.trim() } : {}),
         })
         : await api.createProfile({ name, path, model: model || undefined, effort: effort || undefined, ultracode: ultracode || undefined, workspace, folderTurns: folderTurns || undefined });
       onSaved(p);
@@ -190,7 +201,7 @@ export function ProfileDialog({ profile, onClose, onSaved, onDeleted, onOpenTeam
 
   // Unsaved changes: the form now vs as it opened (× , Esc, swipe, Back and Cancel ask before dropping them).
   const formNow = JSON.stringify([name, path, model, mainModel, taskPicks, freshText, effort, ultracode, autoHuddles, keepAwake, folderTurns, capText, artifacts,
-    connectorMode, keepConnectors, workspace, stallText, copyFiles, newFile, setupCommand, cleanupCommand]);
+    connectorMode, keepConnectors, workspace, stallText, copyFiles, newFile, setupCommand, cleanupCommand, doneCheck]);
   const [formOpened] = useState(formNow);
   const dirty = !saving && formNow !== formOpened;
   // Why Save is off, said next to it (the field's own error may be folded away under More options).
@@ -452,6 +463,23 @@ export function ProfileDialog({ profile, onClose, onSaved, onDeleted, onOpenTeam
                 ? <span id="stall-error" className="field-error">{stallError}</span>
                 : <span id="stall-hint" className="muted small">A silent run shows in the Inbox; nothing is stopped. 0: off.</span>}
             </label>
+            <div className="form-section"><span>Done check</span></div>
+            <label>
+              <span>Check the work with this command before a ticket ends as done</span>
+              <input className="mono" value={doneCheck} onChange={(e) => setDoneCheck(e.target.value)} spellCheck={false}
+                placeholder="Off. e.g. npm test" aria-describedby={`${ids}-check-help`} autoCapitalize="off" autoCorrect="off" />
+              <span id={`${ids}-check-help`} className="muted small setup-hint">
+                Runs in the ticket's copy when a run changed files and says it's done. If it fails, Claude fixes it; after 2 failed
+                tries the ticket comes back to you. Empty: off.
+              </span>
+            </label>
+            {!doneCheck.trim() && checkFound?.command && (
+              <div className="check-suggest">
+                <span>Found in {checkFound.from ?? "your folder"}:</span>
+                <code>{checkFound.command}</code>
+                <button type="button" className="btn small" onClick={() => setDoneCheck(checkFound.command)}>Use it</button>
+              </div>
+            )}
             <div className="form-section">
               <span>Preparing each ticket's copy</span>
               <button type="button" className="btn small ghost link" onClick={detectAgain} disabled={detecting}>

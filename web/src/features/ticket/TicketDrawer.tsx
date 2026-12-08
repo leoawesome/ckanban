@@ -536,6 +536,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
       onChange={(tags) => api.updateTicket(slug, ticket.id, { tags }).catch((e) => onError(`Tags not saved: ${e.message}`))}
       onSuggested={(suggestedTags) => api.updateTicket(slug, ticket.id, { suggestedTags }).catch((e) => onError(`Tags not saved: ${e.message}`))} />
   );
+  // The board's done check applies to this ticket (its own work, not skipped, not finished).
+  const checkOn = !!profile.doneCheck?.trim() && !ticket.skipDoneCheck && ticket.status !== "done";
   // Status, actions, links and the description: a sidebar on wider screens, the title sheet on phones.
   const details = (
     <div ref={detailsRef} className={`panel-details ${split.height !== null ? "split-set" : ""} ${split.dragging ? "splitting" : ""}`}>
@@ -561,6 +563,13 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
           <div className="field-row phone-tags">
             <span className="field-key">Tags</span>
             {tagEditor}
+          </div>
+        )}
+        {/* Phones: the header has room for the title only, so "Done check on" sits here. */}
+        {phone && checkOn && (
+          <div className="field-row">
+            <span className="field-key">Done check</span>
+            <span className="head-check" title={`The board runs ${profile.doneCheck!.trim()} before this ticket can end as done`}>On · skip it in the ⋯ menu</span>
           </div>
         )}
         {/* Phones move the ticket with the header's picker, which shows the column. */}
@@ -859,6 +868,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                   {!finish && !att && !featureBusy(ticket) && (ticket.huddleBusy ? huddleBadge(ticket) : outcomeBadge(ticket, false))}
                   {costChip}
                   <SameFilesChip ticket={ticket} onOpenTicket={onOpenTicket} />
+                  {checkOn && <span className="head-check" title={`The board runs ${profile.doneCheck!.trim()} before this ticket can end as done. Skip it in the ⋯ menu.`}>Done check on</span>}
                 </div>
               </div>
             )}
@@ -879,6 +889,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
               linkedLabel={ticket.workdir && ticket.sessionId ? (linked ? sessionLabel(linked) : ticket.sessionId.slice(0, 8)) : null}
               boardCap={profile.runCapUsd ?? null}
               onCap={(usd) => api.updateTicket(slug, ticket.id, { runCapUsd: usd })}
+              doneCheck={profile.doneCheck?.trim() ? () => act(() => api.updateTicket(slug, ticket.id, { skipDoneCheck: !ticket.skipDoneCheck })) : undefined}
               onBranch={() => setConfirmBranch(true)}
               onMoveToBoard={moveTo?.boards.length ? () => setMoveBoard(moveTo.boards[0].slug) : undefined}
               onPickSession={() => setPicking(true)}

@@ -762,6 +762,15 @@ impl Writes {
             }
             patch.insert("freshChat".into(), v.clone());
         }
+        if let Some(v) = b.get("skipDoneCheck") {
+            if req.run.is_some() || req.huddle {
+                return Err((403, "only the user can skip a ticket's done check".into()));
+            }
+            if !v.is_boolean() {
+                return Err(bad("skipDoneCheck must be true or false"));
+            }
+            patch.insert("skipDoneCheck".into(), v.clone());
+        }
         if let Some(cap) = b.get("runCapUsd") {
             if req.run.is_some() {
                 return Err((403, "only the user can change a ticket's spending cap".into()));

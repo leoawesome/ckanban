@@ -120,6 +120,27 @@
     "slotWait": { "$ref": "#/$defs/nullableObj" },
     "snooze": { "$ref": "#/$defs/nullableObj" },
     "important": { "type": "boolean" },
+    "skipDoneCheck": { "type": ["boolean", "null"], "description": "The user's per-ticket skip of the board's done check (true; null or missing: the check applies)." },
+    "doneChecks": {
+      "type": "array",
+      "description": "The board's done checks of this ticket, oldest first, the newest 20. state: running, passed, failed, gaveUp (the second failure in a row: the ticket came back to the user), stopped, skipped, retry (the user's Try again) or overridden (Mark done anyway). A finished check has exitCode (null: it could not run), timedOut, output (the last 200 lines) and durationMs.",
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": ["at", "state", "command"],
+        "properties": {
+          "at": { "type": "string" },
+          "startedAt": { "type": "string" },
+          "state": { "enum": ["running", "passed", "failed", "gaveUp", "stopped", "skipped", "retry", "overridden"] },
+          "command": { "type": "string" },
+          "try": { "type": "number" },
+          "exitCode": { "type": ["number", "null"] },
+          "timedOut": { "type": "boolean" },
+          "output": { "type": "string" },
+          "durationMs": { "type": "number" }
+        }
+      }
+    },
     "pinnedAt": { "type": ["string", "null"], "description": "Cleared by the Store when the status becomes done." },
     "autoHuddle": { "$ref": "#/$defs/nullableObj" },
     "followUp": { "$ref": "#/$defs/nullableObj" },

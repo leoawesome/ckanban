@@ -106,6 +106,10 @@ pub struct RunSt {
     pub nudged: bool,
     /// Its end put its board in `State::ending` (taken out again once the end is over, even if the end panicked).
     pub ending: bool,
+    /// The done check running now: notified to stop it (Stop on the ticket, shutdown).
+    pub check_abort: Option<Arc<tokio::sync::Notify>>,
+    /// The attempt that just ended changed files (worked out before `finish`, only on boards with a done check).
+    pub check_changed: bool,
 }
 
 pub struct ActiveRun {

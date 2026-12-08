@@ -38,13 +38,17 @@ impl RunLoop {
         if first && self.get(&run.slug, &run.id).is_some() {
             self.patch_quiet(&run.slug, &run.id, obj(json!({ "lastActivity": "Stopping…" })));
         }
-        let h = {
+        let (h, check) = {
             let mut st = run.st.lock();
             st.stop_requested = true;
-            st.handle.clone()
+            (st.handle.clone(), st.check_abort.clone())
         };
         if let Some(h) = h {
             h.stop();
+        }
+        // A done check running after the run: its whole process group goes too.
+        if let Some(c) = check {
+            c.notify_one();
         }
         self.git.stop_setup(&run.slug, &run.id);
     }

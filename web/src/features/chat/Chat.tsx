@@ -49,6 +49,7 @@ import { shortNote, waitingItems, type WaitingItem } from "../ticket/taskCards";
 import { useSimpler } from "../ticket/Simpler";
 import { replyText, simplifiable } from "../ticket/simplifyText";
 import { ErrorTurn, LIVE_THINKING, LetterAvatar, ReplyActions, ReplyAnnouncer, SendOrStop, StepsLine, TimeDivider, Turn, WorkingRow, useWorkingRing } from "./ConvTurn";
+import { DoneCheckCard } from "./DoneCheckCard";
 import { fromAutomation, fromTicket, heldSteps, labelOutside, layoutTurns, outsideKey, mergeTurnSteps, placeByTime, plainActivity, stepsSummary, telegramMarks, type TurnLayout } from "./chatTurns";
 import { DockedLive, NeedsYouBar } from "./ComposerStrip";
 import { dockShown, needsYou } from "./stripRules";
@@ -785,6 +786,12 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       <RunUndoCard slug={slug} ticketId={ticket.id} run={r} onChange={runUndo.set} />
     </Turn>
   ));
+  // The board's done checks, each where it happened (its start while it runs).
+  const checks = ticket.doneChecks ?? [];
+  const checksAt = placeByTime(checks.map((c, n) => ({ ...c, at: c.state === "running" ? c.startedAt ?? c.at : c.at, n })), blockAts, page, ready);
+  const checkView = (i: number) => checksAt.get(i)?.map((c) => (
+    <DoneCheckCard key={`check-${c.n}-${c.at}`} slug={slug} ticketId={ticket.id} check={c} last={c.n === checks.length - 1} running={running} onError={onError} />
+  ));
   // A step's messages in a row form one labelled block.
   type Note = { kind: "note"; at: string; ticketId: string; text: string; file?: string };
   type Side = Note | { kind: "step"; at: string; step: StepInfo; msgs: StepMsg[] };
@@ -1117,6 +1124,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
               {notesAt.get(i)?.map((nt) => <StatusNoteView key={nt.at} text={nt.text} />)}
               {resultsAt.has(i) && <TaskResults results={resultsAt.get(i)!} seenUntil={lastMineAt} onOpenTicket={onOpenTicket} />}
               {undoCards(i)}
+              {checkView(i)}
               {sideView(i)}
               {i === dividerAt && divider}
               {layout[i].divider && <TimeDivider label={layout[i].divider!} />}
@@ -1135,6 +1143,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         {notesAt.get(blocks.length)?.map((nt) => <StatusNoteView key={nt.at} text={nt.text} />)}
         {resultsAt.has(blocks.length) && <TaskResults results={resultsAt.get(blocks.length)!} seenUntil={lastMineAt} onOpenTicket={onOpenTicket} />}
         {undoCards(blocks.length)}
+        {checkView(blocks.length)}
         {sideView(blocks.length)}
         {help && <HelpPending help={help} />}
         {/* Replies sent while Claude wasn't working are part of the timeline: plain bubbles, before Claude's reply. */}

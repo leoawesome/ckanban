@@ -602,9 +602,10 @@ for an unknown board.
 | GET | `/api/profiles` | | 200 `(Profile & {pathExists, running})[]` | |
 | POST | `/api/profiles` | `{name, path, baseBranch?, model?, effort?, ultracode?, folderTurns?, workspace?: "worktree"\|"folder"}`; `~` expands | 201 `Profile` | 400 name, 400 not a directory, 400 effort, 400 folder used by another board, 400 workspace |
 | GET | `/api/profiles/:slug` | | 200 `Profile` | 404 |
-| PATCH | `/api/profiles/:slug` | any of `name, path, baseBranch, model, mainModel, taskModels, freshChatTokens, chrome, browsers, checkinOfferDismissed, effort, ultracode, copyFiles, setupCommand, cleanupCommand, autoHuddles, keepAwake, folderTurns, lessUsed, runCapUsd, artifacts, workspace, claudeAiConnectors, stallMinutes, setupDetected` | 200 `Profile` | 400 validation; 403 `chrome`/`browsers` from a run or huddle, `browsers` user only; 403 `runCapUsd` from a run |
+| PATCH | `/api/profiles/:slug` | any of `name, path, baseBranch, model, mainModel, taskModels, freshChatTokens, chrome, browsers, checkinOfferDismissed, effort, ultracode, copyFiles, setupCommand, cleanupCommand, doneCheck, autoHuddles, keepAwake, folderTurns, lessUsed, runCapUsd, artifacts, workspace, claudeAiConnectors, stallMinutes, setupDetected` | 200 `Profile` | 400 validation; 403 `chrome`/`browsers` from a run or huddle, `browsers` user only; 403 `runCapUsd` or `doneCheck` from a run |
 | DELETE | `/api/profiles/:slug` | | 204 | 409 board has running tickets |
 | POST | `/api/profiles/:slug/detect-setup` | body ignored | 200 `SetupDetection` | |
+| POST | `/api/profiles/:slug/detect-check` | body ignored | 200 `{command, from}`: the done check the board suggests for the folder (`npm test`/`bun run test`/`pnpm test`/`yarn test` for a `test` script in package.json, `cargo test`, `go test ./...`, `pytest` or `uv run pytest`/`poetry run pytest`), `{command: "", from: null}` when none | |
 | GET | `/api/profiles/:slug/commands` | | 200 skills and commands in the board folder | |
 | GET | `/api/profiles/:slug/sessions` | | 200 Claude Code sessions of the folder, each with `live` and `ticket` (`{id, title}` or null) | |
 | GET | `/api/profiles/:slug/files` | query `path` (relative), `ticket?` | 200 `{path, ...listDirPage()}` | 400 invalid ticket, 404 ticket, `FileError` |
@@ -925,7 +926,7 @@ else is 400: planned tickets are retired. From a run, an unsuitable
 
 **PATCH body.** Any of: `status`, `title`, `body`, `expectedBody`, `mode`, `order`, `notice: null`, `dependsOn`,
 `needs`, `tags`, `suggestedTags`, `parentId: null` (only clearing), `partOf` (id or null), `parentSuggestion: null`,
-`showOnBoard`, `important`, `pinned`, `runCapUsd` (user only), `model`, `effort`, `ultracode` (user only), `chrome`,
+`showOnBoard`, `important`, `pinned`, `skipDoneCheck` (user only), `runCapUsd` (user only), `model`, `effort`, `ultracode` (user only), `chrome`,
 `browsers` (user only), `dontTouch` (see "Ticket cards, family, plans and work"), `confirmParallel`, `closeHuddle` (user only; true or false, else 400), `freshChat` (true or false, else 400), `oneSession` (only `true`, else 400).
 Notes:
 - A move from `planning` or `backlog` to `ready` (any path: this PATCH, a drag, `move_ticket`, the CLI, a chat's own
@@ -1026,6 +1027,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 | POST | `/simplify` | `{uuid}` | 200 simplified reply | 403 run header, 404, `SimplifyError` |
 | GET | `/help` | | 200 `{cards, busy, recap}` | |
 | POST | `/help` | `{kind}` (one of `HELP_KINDS`) | 200 `Helper.ask()` result | 403 run header, 400 kind or nothing to explain, `HelpError` |
+| POST | `/done-check` | `{action: "retry"\|"override"}`; user only | `retry`: 202 `TicketView` (resumes the session for another round of up to 2 checks); `override`: 200 `TicketView` (Mark done anyway: outcome `done`, a task also moves to `done`) | 403 run or huddle, 400 action, 409 running or the check isn't waiting on the user |
 | GET | `/usage` | | 200 `ticketUsage()` result (runs, windows, teammates, side spend, `plans`, `family`; see "Plan %") | |
 
 Run facts the contract tests pin down (`test/contract/runs-*.test.ts`):
@@ -1057,6 +1059,21 @@ Run facts the contract tests pin down (`test/contract/runs-*.test.ts`):
   fresh chat to keep this cheap…", `freshAuto: true`). `fresh: true` ("Send in a fresh chat") always starts one;
   `keep: true` ("Send anyway") keeps the chat as it is for that message. Both count only from the user (not from a run
   or another ticket's Claude); other values are ignored.
+- Done check (`test/contract/done-check.test.ts`): on a board whose `doneCheck` is set (only the user sets it; a run's
+  PATCH is 403), a run that ends with status `done` and changed files is checked before its card moves: the board runs
+  the command in the run's folder (the ticket's copy, or the folder itself) through the user's login shell (`-lc`, its
+  own process group, env `CKANBAN_TICKET` and `CKANBAN_DONE_CHECK=1`), for at most 15 minutes
+  (`CKANBAN_DONE_CHECK_LIMIT_MS` shortens it, for tests only); going over counts as a failure and the whole group is
+  killed. "Changed files": with version history, HEAD or `git status` differ from the run's start; a plain folder, a
+  file under it changed since the start (the first 20,000 entries, dependency and build folders skipped) or Claude's
+  Edit/Write/NotebookEdit tools ran; a main ticket with tasks counts only its own edit tools. While it runs the card
+  stays `in_progress` with `lastActivity` "Checking the work: <cmd>" and a `running` entry in `doneChecks`; Stop ends
+  the check and the run (`stopped`). Pass: the card ends as the result said (`passed`). First failure (`failed`): the
+  same session is resumed with the command, its exit code or timeout and the end of the output, and the next `done` is
+  checked even if nothing changed. Second failure in a row (`gaveUp`, with `note`: the run's summary): `review`, `outcome: "blocked"`, `error` null, the
+  `attention.label` "Done check failed". A ticket with `skipDoneCheck: true` (user only) is not checked
+  and gets a `skipped` entry. Runs that changed nothing, or end as questions or blocked, are never checked. Every
+  work run's prompt on such a board names the command (not when skipped).
 - Every run is a new `claude -p` process: the ticket's first run uses `--session-id`, later ones `--resume` the same
   session (fresh chat and fresh session start a new id).
 - `activity` events on the stream are `{type: "activity", profile, id, run, event}`. `GET /activity` pages are at most

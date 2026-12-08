@@ -13,6 +13,7 @@ use serde_json::{Map, Value, json};
 use super::board::{ActiveRun, RunLoop, RunSpend, now_iso, obj, queued_of, ts};
 use super::prompt::{RunBrowsers, auto_huddles_on, comment, follow_up_place, prompt_ticket, run_cap_for};
 use super::rules;
+use super::done_check;
 use crate::git::landing::Session;
 use crate::git::repo::RepoKind;
 use crate::index::ticket::Tk;
@@ -146,6 +147,11 @@ impl RunLoop {
             }
             // A run editing a folder without version history in place: a snapshot first, so it can be undone.
             let undo = if self.shutting_down() { None } else { self.undo_begin(&slug, &id, prep.run_no, session.in_place, session.repo, prep.refine).await };
+            // A board with a done check: how the folder looks now, to tell afterwards whether this run changed it.
+            let check_mark = if done_check::command(&prep.profile).is_some() { Some(done_check::mark(&session.dir).await) } else { None };
+            // A main ticket with tasks: its tasks merge into its copy while it runs, so only its own edits count (a
+            // main ticket that only coordinates is never checked).
+            let own_edits_only = run.no_edit && !self.tickets.tool_tickets(&slug, &id).is_empty();
             let me = self.clone();
             let r = run.clone();
             let sess = session.clone();
@@ -195,6 +201,14 @@ impl RunLoop {
             if let Some(u) = undo {
                 self.undo_end(u, &out.events).await;
             }
+            let changed = match &check_mark {
+                // Version history tells exactly what changed; a plain folder also trusts Claude's edit tools.
+                Some(_) if own_edits_only => done_check::edited_in(&out.events),
+                Some(m @ done_check::Mark::Git(_)) => done_check::changed(&session.dir, m).await,
+                Some(m) => done_check::edited_in(&out.events) || done_check::changed(&session.dir, m).await,
+                None => false,
+            };
+            run.st.lock().check_changed = changed;
             let me = self.clone();
             let r = run.clone();
             let out2 = out.clone();
@@ -213,6 +227,11 @@ impl RunLoop {
                 Ok(Next::Done) | Err(_) => {}
                 Ok(Next::Again(text)) => self.execute_once(run, healed, Some(text)).await,
                 Ok(Next::Healed) => self.execute_once(run, true, None).await,
+                Ok(Next::Check(end)) => {
+                    if let Some(text) = self.done_check(&run, *end).await {
+                        self.execute_once(run, healed, Some(text)).await
+                    }
+                }
                 Ok(Next::Retry(delay)) => {
                     tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
                     if self.shutting_down() {
@@ -235,6 +254,135 @@ impl RunLoop {
                 }
             }
         })
+    }
+
+    /// Runs the board's done check after a run said done, then ends the card as the run said (pass), resumes Claude
+    /// with the failure (Some(prompt)), or hands the ticket back to the user after `TRIES` failures.
+    async fn done_check(self: &Arc<Self>, run: &Arc<ActiveRun>, end: CheckEnd) -> Option<String> {
+        let (slug, id) = (run.slug.clone(), run.id.clone());
+        let abort = Arc::new(tokio::sync::Notify::new());
+        let stop_first = {
+            let mut st = run.st.lock();
+            st.check_abort = Some(abort.clone());
+            st.stop_requested
+        };
+        let started = now_iso();
+        let try_no = {
+            let me = self.clone();
+            let (s, i, cmd, at) = (slug.clone(), id.clone(), end.command.clone(), started.clone());
+            tokio::task::spawn_blocking(move || {
+                let list = me.get(&s, &i).map(|t| done_check::entries(&t.json)).unwrap_or_default();
+                let n = done_check::failed_in_round(&list) + 1;
+                let e = json!({ "at": at, "startedAt": at, "state": "running", "command": cmd, "try": n });
+                me.patch_quiet(&s, &i, obj(json!({ "doneChecks": done_check::with_entry(list, e), "lastActivity": format!("Checking the work: {cmd}") })));
+                n
+            })
+            .await
+            .unwrap_or(1)
+        };
+        let res = if stop_first {
+            None
+        } else {
+            let ticket = format!("{slug}/{id}");
+            Some(crate::git::setup::run_shell(&end.dir, &end.command, crate::git::setup::Limit::Total(done_check::limit()), None, &[("CKANBAN_TICKET", &ticket), ("CKANBAN_DONE_CHECK", "1")], Some(abort)).await)
+        };
+        run.st.lock().check_abort = None;
+        if self.shutting_down() {
+            return None;
+        }
+        let me = self.clone();
+        let r = run.clone();
+        tokio::task::spawn_blocking(move || me.after_check(&r, end, res, try_no, &started)).await.ok().flatten()
+    }
+
+    /// The user's answer when the check came back to them (blocking): Try again resumes the session for one more
+    /// round (up to `TRIES` more checks); Mark done anyway ends the ticket as a pass would and logs the skip.
+    pub fn done_check_action(&self, slug: &str, id: &str, retry: bool) -> Result<Arc<Tk>, super::board::RunError> {
+        let t = self.get(slug, id).ok_or_else(|| super::board::RunError { status: 404, message: format!("ticket {id} not found") })?;
+        let list = done_check::entries(&t.json);
+        let last = list.iter().rev().find(|e| e.get("state").and_then(Value::as_str) != Some("running")).cloned();
+        if last.as_ref().and_then(|e| e.get("state")).and_then(Value::as_str) != Some("gaveUp") {
+            return Err(super::board::RunError::conflict("the done check isn't waiting on you"));
+        }
+        let cmd = last.as_ref().and_then(|e| e.get("command")).and_then(Value::as_str).unwrap_or("").to_string();
+        if retry {
+            let text = done_check::retry_prompt(&cmd, last.as_ref());
+            self.patch(slug, id, obj(json!({ "doneChecks": done_check::with_entry(list, json!({ "at": now_iso(), "state": "retry", "command": cmd })) })))?;
+            return self.chat(slug, id, &text, super::types::ChatOptions::default());
+        }
+        self.note(slug, id, &format!("Marked done anyway: the done check ({cmd}) was skipped this time."));
+        let mut p = obj(json!({
+            "outcome": "done", "error": null,
+            "doneChecks": done_check::with_entry(list, json!({ "at": now_iso(), "state": "overridden", "command": cmd })),
+        }));
+        if t.tool {
+            p.insert("status".into(), "done".into());
+        }
+        let t = self.patch(slug, id, p)?;
+        self.families.report_to_main(slug, id, "Marked done anyway by the user (the done check was skipped).");
+        Ok(t)
+    }
+
+    /// What the card does once the done check ended (blocking).
+    fn after_check(&self, run: &Arc<ActiveRun>, end: CheckEnd, res: Option<crate::git::setup::ShellResult>, try_no: usize, started: &str) -> Option<String> {
+        let (slug, id) = (run.slug.as_str(), run.id.as_str());
+        let list = self.get(slug, id).map(|t| done_check::entries(&t.json)).unwrap_or_default();
+        let cmd = end.command.clone();
+        let stopped = run.st.lock().stop_requested;
+        let entry = |state: &str, r: Option<&crate::git::setup::ShellResult>| {
+            let mut e = obj(json!({ "at": now_iso(), "startedAt": started, "state": state, "command": cmd, "try": try_no }));
+            if let Some(r) = r {
+                e.insert("exitCode".into(), r.exit_code.map(Value::from).unwrap_or(Value::Null));
+                e.insert("timedOut".into(), Value::Bool(r.timed_out));
+                e.insert("output".into(), Value::String(done_check::tail(&r.output)));
+                e.insert("durationMs".into(), Value::from(r.duration_ms));
+            }
+            Value::Object(e)
+        };
+        let Some(res) = res.filter(|_| !stopped) else {
+            self.note(slug, id, "Run stopped by user (during the done check).");
+            let mut p = end.base.clone();
+            p.extend(obj(json!({ "outcome": "stopped", "error": null, "lastActivity": null, "doneChecks": done_check::with_entry(list, entry("stopped", None)) })));
+            p.extend(self.drop_auto_wait(slug, id));
+            self.patch_quiet(slug, id, p);
+            return None;
+        };
+        if res.ok {
+            self.note(slug, id, &if try_no > 1 { format!("The done check passed on try {try_no}: {cmd}") } else { format!("The done check passed: {cmd}") });
+            self.patch_quiet(slug, id, obj(json!({ "doneChecks": done_check::with_entry(list, entry("passed", Some(&res))), "lastActivity": null })));
+            self.end_tail(slug, id, end.base, end.result, false, false, end.chat, end.target, end.urls, &end.summary);
+            return None;
+        }
+        let how = done_check::how(res.exit_code, res.timed_out);
+        if try_no < done_check::TRIES {
+            self.note(slug, id, &format!("The done check failed (try {try_no} of {}, {how}): {cmd}. Claude is fixing it.", done_check::TRIES));
+            self.patch_quiet(slug, id, obj(json!({ "doneChecks": done_check::with_entry(list, entry("failed", Some(&res))), "lastActivity": "The check failed, Claude is fixing it…" })));
+            return Some(done_check::failure_prompt(&cmd, try_no, res.exit_code, res.timed_out, &res.output));
+        }
+        // Back to the user: Review, blocked (the Inbox, alerts and Telegram take it from there).
+        let text = format!("The done check failed {try_no} times ({how}), so the ticket came back to you: {cmd}");
+        self.note(slug, id, &text);
+        let mut p = end.base.clone();
+        if p.get("status").and_then(Value::as_str) == Some("done") {
+            p.insert("status".into(), "review".into());
+        }
+        let mut gave_up = entry("gaveUp", Some(&res));
+        // Claude's last word on it (for example: the failures were there before this ticket).
+        let note = js::trim(&end.summary);
+        if !note.is_empty() && note != "(no output)" {
+            gave_up["note"] = Value::String(if js::len16(note) > 600 { format!("{}…", js::head16(note, 599)) } else { note.to_string() });
+        }
+        p.extend(obj(json!({
+            // No `error`: the chat's check card says it all, with Try again and Mark done anyway.
+            "outcome": "blocked", "error": null, "lastActivity": null,
+            "doneChecks": done_check::with_entry(list, gave_up),
+        })));
+        if let Some(cur) = self.get(slug, id) {
+            p.extend(crate::git::pr::add_prs(&Value::Object(cur.json.clone()), &end.urls));
+        }
+        self.patch_quiet(slug, id, p);
+        self.families.report_to_main(slug, id, &text);
+        None
     }
 
     /// A run that ends before its process: a comment and the card's end.
@@ -411,6 +559,12 @@ impl RunLoop {
                 };
                 let body = localize_attachments(&body, &attachments);
                 let body = self.with_shared_folder_note(&t, &profile, session.in_place, refine, role.as_ref(), body);
+                // A board with a done check: Claude runs it itself before it lands or pushes.
+                let edits = !refine || t.tool;
+                let body = match done_check::command(&profile).filter(|_| edits && !t.is("skipDoneCheck")) {
+                    Some(cmd) => format!("{body}\n\n{}", done_check::prompt_note(&cmd)),
+                    None => body,
+                };
                 self.with_setup_note(slug, &t, &profile, &session.dir, refine, body)
             }
         };
@@ -1023,6 +1177,34 @@ impl RunLoop {
             self.patch_quiet(slug, id, p);
             return Next::Done;
         }
+        // The board's done check: a run that changed files and says it's done is checked before it can end that way.
+        let check_cmd = if !questions && !blocked && target.is_none() && result.as_ref().is_some_and(|r| r.status == "done") {
+            done_check::command(&prep.profile)
+        } else {
+            None
+        };
+        if let Some(command) = check_cmd {
+            let list = done_check::entries(&current.json);
+            let changed = run.st.lock().check_changed;
+            if changed || done_check::owed(&list) {
+                if !current.is("skipDoneCheck") {
+                    return Next::Check(Box::new(CheckEnd { base, result, chat, target, urls, summary, command, dir: session.dir.clone() }));
+                }
+                if changed {
+                    let e = json!({ "at": now_iso(), "state": "skipped", "command": command });
+                    self.patch_quiet(slug, id, obj(json!({ "doneChecks": done_check::with_entry(list, e) })));
+                }
+            }
+        }
+        self.end_tail(slug, id, base, result, questions, blocked, chat, target, urls, &summary)
+    }
+
+    /// The end of `finish` for a run that ends as its result says (after a passed done check too): status, outcome,
+    /// pull requests, the report to its main ticket.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn end_tail(&self, slug: &str, id: &str, mut base: Map<String, Value>, result: Option<RunResult>, questions: bool, blocked: bool, chat: Option<super::types::Chat>, target: Option<String>, urls: Vec<String>, summary: &str) -> Next {
+        let Some(current) = self.get(slug, id) else { return Next::Done };
+        let prs = |cur: &Tk, urls: &[String]| crate::git::pr::add_prs(&Value::Object(cur.json.clone()), urls);
         let asks = questions || blocked;
         if chat.as_ref().is_some_and(|c| c.follow_up) && asks && matches!(base.get("status").and_then(Value::as_str), Some("done" | "backlog")) {
             base.insert("status".into(), "review".into());
@@ -1057,8 +1239,8 @@ impl RunLoop {
         if unmerged {
             self.note(slug, id, &format!("Ended blocked: merging into the main ticket's copy failed {} times.", crate::git::landing::MERGE_TRIES));
         }
-        self.families.report_to_main(slug, id, &summary);
-        self.note_step_waiting(slug, id, &summary);
+        self.families.report_to_main(slug, id, summary);
+        self.note_step_waiting(slug, id, summary);
         Next::Done
     }
 
@@ -1187,6 +1369,20 @@ pub(super) enum Next {
     Healed,
     /// A passing API error: resume once after this many ms.
     Retry(u64),
+    /// The run said done after changing files: the board's done check runs before the card moves.
+    Check(Box<CheckEnd>),
+}
+
+/// What `end_tail` needs once the done check passed, and where the check runs.
+pub(super) struct CheckEnd {
+    pub base: Map<String, Value>,
+    pub result: Option<RunResult>,
+    pub chat: Option<super::types::Chat>,
+    pub target: Option<String>,
+    pub urls: Vec<String>,
+    pub summary: String,
+    pub command: String,
+    pub dir: PathBuf,
 }
 
 #[allow(dead_code)]

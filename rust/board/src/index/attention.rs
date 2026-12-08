@@ -155,6 +155,11 @@ pub fn step_name(t: &Tk) -> String {
     }
 }
 
+/// The board's done check failed twice and handed the ticket back (`doneChecks`' newest entry).
+pub fn check_gave_up(t: &Tk) -> bool {
+    t.get("doneChecks").and_then(Value::as_array).and_then(|l| l.last()).and_then(|e| e.get("state")).and_then(Value::as_str) == Some("gaveUp")
+}
+
 /// `youWaiting`: a "with you" tool ticket waits for the user's answer.
 pub fn you_waiting(t: &Tk, running: bool) -> bool {
     let with_you = t.tool && t.kind.as_deref() == Some("with_you");
@@ -199,6 +204,7 @@ pub fn step_wait(t: &Tk, running: bool) -> Option<StepWait> {
         let cap = get(t.get("capHit"), "capUsd").and_then(Value::as_f64);
         return at(match (truthy(t.get("capHit")), cap) {
             (true, Some(c)) => format!("stopped at its ${} cap", fixed2(c)),
+            _ if check_gave_up(t) => "failed its done check twice".into(),
             _ => "is blocked".into(),
         }, "blocked");
     }
@@ -306,6 +312,7 @@ fn own_attention(t: &Tk, s: Option<&Value>, running: bool, o: &Opts) -> Option<A
     if t.outcome_is("blocked") {
         let label = match (truthy(t.get("capHit")), get(t.get("capHit"), "capUsd").and_then(Value::as_f64)) {
             (true, Some(c)) => format!("Stopped at ${} cap", fixed2(c)),
+            _ if check_gave_up(t) => "Done check failed".into(),
             _ => "Blocked".into(),
         };
         return Some(Attention::new("blocked", label, since));

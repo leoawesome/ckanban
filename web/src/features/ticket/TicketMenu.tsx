@@ -11,7 +11,7 @@ import { usePlanRate } from "../../hooks/usePlanTotals";
  * "⋯" menu in the ticket panel header: the session (resume command, branch, ID, linked session),
  * then Report a bug and Delete. ↑↓ move, Esc closes only the menu.
  */
-export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, boardCap, onCap, onBranch, onMoveToBoard, onPickSession, onUnlink, onCheckPr, onReportBug, onDelete, onHuddle, onContext, onPin }: {
+export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, boardCap, onCap, onBranch, onMoveToBoard, onPickSession, onUnlink, onCheckPr, onReportBug, onDelete, onHuddle, onContext, onPin, doneCheck }: {
   /** "Model and effort" with the current choice under it; picking it opens the dropdowns. */
   runSettings?: { value: string; onOpen: () => void };
   /** Open the chat's Context panel (how much Claude is holding in mind). */
@@ -39,6 +39,8 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
   onDelete: () => void;
   /** 📌 Pin to top / Unpin (missing on a Done ticket that isn't pinned). */
   onPin?: () => void;
+  /** Turn the per-ticket skip of the board's done check on or off (missing: the board has no check). */
+  doneCheck?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
@@ -56,7 +58,7 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
 
   useEffect(() => {
     if (!open) return;
-    requestAnimationFrame(() => menu.current?.querySelector<HTMLButtonElement>("[role=menuitem]:not(:disabled)")?.focus());
+    requestAnimationFrame(() => menu.current?.querySelector<HTMLButtonElement>("[role=menuitem]:not(:disabled), [role=menuitemcheckbox]:not(:disabled)")?.focus());
     const onDown = (e: MouseEvent) => {
       if (!root.current?.contains(e.target as Node)) close(false);
     };
@@ -66,7 +68,7 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
   useEffect(() => () => clearTimeout(closeTimer.current), []);
 
   const onKey = (e: React.KeyboardEvent) => {
-    const list = [...(menu.current?.querySelectorAll<HTMLButtonElement>("[role=menuitem]:not(:disabled)") ?? [])];
+    const list = [...(menu.current?.querySelectorAll<HTMLButtonElement>("[role=menuitem]:not(:disabled), [role=menuitemcheckbox]:not(:disabled)") ?? [])];
     const at = list.indexOf(document.activeElement as HTMLButtonElement);
     const go = (i: number) => list[(i + list.length) % list.length]?.focus();
     if (e.key === "ArrowDown") { e.preventDefault(); go(at + 1); }
@@ -178,6 +180,13 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
                 <span className="menu-icon" aria-hidden><HuddleIcon size={14} /></span>
                 <span className="menu-label">Start a huddle…</span>
                 <span className="menu-hint">helpers review or work with Claude</span>
+              </button>
+            )}
+            {doneCheck && (
+              <button role="menuitemcheckbox" aria-checked={!!ticket.skipDoneCheck} className="menu-item" onClick={pick(doneCheck)}
+                title="The board runs its done check when a run changed files and says it's done">
+                <span className="menu-icon" aria-hidden><span className={`menu-box${ticket.skipDoneCheck ? " on" : ""}`}>{ticket.skipDoneCheck && <CheckIcon size={12} />}</span></span>
+                <span className="menu-label">Skip the done check for this ticket</span>
               </button>
             )}
             <div className="menu-sep" role="separator" />

@@ -17,6 +17,7 @@ mod dont_touch;
 mod followups;
 mod limits;
 pub mod once;
+pub mod done_check;
 pub mod prompt;
 mod queue;
 mod recovery;
