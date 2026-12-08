@@ -611,3 +611,11 @@ the ticket's view (`shareJobs`, in memory) until the link is saved in `shareLink
 The publishing step is a hook the server fills (the server's own `artifact publish-output`, since P3). Before P2 the
 request went to the satellite, whose read-only store couldn't save the link.
 
+
+## Undo a run in a plain folder (`git/run_undo.rs`, `runloop/undo.rs`)
+
+Before a run that edits a folder without commits in place, every file the board looks at is cloned (APFS, at most 3 s,
+never a byte copy) into `<parent>/.ckanban-snapshots/<board>/<ticket>-r<run>-<ms>/`; at the run's end its changes
+are recorded there and in the ticket's `run-undo.json`. `GET/POST .../run-undo[/:id/undo|redo]` read and act on them
+(refused while a run edits the folder, which is held meanwhile). The last 10 per folder, none older than 14 days, are
+kept: pruned after each run and at daemon start.

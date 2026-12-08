@@ -62,7 +62,7 @@ const LIST_MAX: usize = 20;
 
 /// A file's size, modification time (ns), kind (0 file, 1 symlink, 2 anything else such as a folder) and permissions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct St(u64, i64, u8, #[serde(default)] u32);
+pub struct St(pub u64, pub i64, pub u8, #[serde(default)] pub u32);
 
 /// One file of the snapshot: what it looked like in the copy (`c`) and in the project folder (`p`) when both last
 /// agreed (None: not there). `clash`: the task's version (its hash) when a clash was reported for it; the next copy
@@ -92,7 +92,7 @@ pub struct Snapshot {
     pub files: BTreeMap<String, Entry>,
 }
 
-fn stat(p: &Path) -> Option<St> {
+pub(crate) fn stat(p: &Path) -> Option<St> {
     let m = fs::symlink_metadata(p).ok()?;
     let kind = if m.file_type().is_symlink() {
         1
@@ -104,7 +104,7 @@ fn stat(p: &Path) -> Option<St> {
     Some(St(m.len(), m.mtime().saturating_mul(1_000_000_000).saturating_add(m.mtime_nsec()), kind, m.mode() & 0o7777))
 }
 
-fn ctime(p: &Path) -> Option<i64> {
+pub(crate) fn ctime(p: &Path) -> Option<i64> {
     let m = fs::symlink_metadata(p).ok()?;
     Some(m.ctime().saturating_mul(1_000_000_000).saturating_add(m.ctime_nsec()))
 }
@@ -158,7 +158,7 @@ pub fn walk(root: &Path) -> (BTreeMap<String, St>, Vec<String>) {
 }
 
 /// A relative path from the snapshot or a walk that stays inside its folder (no `..`, not absolute).
-fn safe_rel(rel: &str) -> bool {
+pub(crate) fn safe_rel(rel: &str) -> bool {
     !rel.is_empty() && !rel.starts_with('/') && rel.split('/').all(|c| !c.is_empty() && c != "." && c != "..")
 }
 
@@ -195,7 +195,7 @@ fn read_full(f: &mut fs::File, buf: &mut [u8]) -> std::io::Result<usize> {
 }
 
 /// The two paths hold the same thing (both missing, equal bytes, or symlinks to the same place).
-fn same_content(a: &Path, sa: Option<St>, b: &Path, sb: Option<St>) -> bool {
+pub(crate) fn same_content(a: &Path, sa: Option<St>, b: &Path, sb: Option<St>) -> bool {
     match (sa, sb) {
         (None, None) => true,
         (Some(x), Some(y)) if x.2 == y.2 => match x.2 {
@@ -208,7 +208,7 @@ fn same_content(a: &Path, sa: Option<St>, b: &Path, sb: Option<St>) -> bool {
 }
 
 /// What the task's version of a file is, for the clash check (`Entry::clash`).
-fn version_of(p: &Path, st: Option<St>) -> String {
+pub(crate) fn version_of(p: &Path, st: Option<St>) -> String {
     match st {
         None => "gone".into(),
         Some(St(_, _, 1, _)) => format!("link:{}", fs::read_link(p).map(|l| l.to_string_lossy().into_owned()).unwrap_or_default()),
@@ -228,7 +228,7 @@ fn version_of(p: &Path, st: Option<St>) -> String {
     }
 }
 
-fn now_iso() -> String {
+pub(crate) fn now_iso() -> String {
     let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0);
     ckanban_core::time::iso(ms)
 }
@@ -549,7 +549,7 @@ fn set_entry(snap: &mut Snapshot, rel: &str, c: Option<St>, pp: &Path) {
 /// Puts the copy's file at `dst`: written to a temporary name in the same folder, then renamed over the old file, or
 /// linked in when there was none. `expect`: the project's file as planned, looked at again once the temporary file is
 /// ready (Ok(false) if it changed or a file appeared meanwhile; nothing is overwritten then).
-fn write_into(src: &Path, st: St, dst: &Path, expect: Option<St>) -> std::io::Result<bool> {
+pub(crate) fn write_into(src: &Path, st: St, dst: &Path, expect: Option<St>) -> std::io::Result<bool> {
     let replace = expect.is_some();
     let dir = dst.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(dir)?;

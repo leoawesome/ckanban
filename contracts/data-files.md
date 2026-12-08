@@ -83,6 +83,7 @@ it listed).
       activity.jsonl                CORE   (or activity.jsonl.gz once compressed)
       side-spend.jsonl              CORE
       help.json                     CORE
+      run-undo.json                 CORE   (runs that can be undone: plain folders only)
       simplified.json               CACHE
       context.json                  CACHE
       outputs/...                   CORE   (the run's deliverables; any files)
@@ -142,6 +143,7 @@ profiles/<slug>/tickets/<id>/activity.jsonl
 profiles/<slug>/tickets/<id>/activity.jsonl.gz
 profiles/<slug>/tickets/<id>/side-spend.jsonl
 profiles/<slug>/tickets/<id>/help.json
+profiles/<slug>/tickets/<id>/run-undo.json
 profiles/<slug>/tickets/<id>/simplified.json
 profiles/<slug>/tickets/<id>/context.json
 profiles/<slug>/tickets/<id>/outputs/**
@@ -263,7 +265,7 @@ usage), then checks every one against its schema and its write style (pretty or 
 Checked without a JSON Schema: the attachment's bytes and name, the automation's `.sh` script, and both
 `huddle-notes/_all.md` files (exact Markdown layout).
 
-Saved files with no schema or check yet, and why: `activity.jsonl.gz` (only for tickets Done for 30 days),
+Saved files with no schema or check yet, and why: `run-undo.json` (checked by `run-undo.test.ts`), `activity.jsonl.gz` (only for tickets Done for 30 days),
 `learned/changes.json` and `profiles/<slug>/learned-rules.md` (need the learner to find a lesson in a real run),
 `.key-backups/` (raw file copies written by the `ckanban mcp` process's `backup_file` tool, not by the daemon), `outputs/` files other than `status.json` (made by runs or the
 board on events the test doesn't cause), `browsers.json`, `board-browsers.json` and `browsers/` (start Chrome),
@@ -839,5 +841,19 @@ Written by the daemon but not under `root`, listed so a port knows they exist:
   folder's version is put next to the task's as `<file>.from-project-folder` for the task to merge by hand and
   delete; a copy back refuses while any is left. Packages, version-control folders, `target`, `.next`, `.venv` and
   Python environments are never copied either way.
+- Undoing a run in a folder without version history: before a run edits a plain project folder (no commits) in place,
+  every file the board looks at (packages, version-control folders, `target`, `.next`, `.venv` and Python
+  environments skipped, as for task copies) is cloned one by one (APFS clones, never a byte copy; at most 3 seconds,
+  else the run starts without one) into `<parent of the board folder>/.ckanban-snapshots/<slug>/<ticket id>-r<run>-<ms>/before/`.
+  Its marker `.ckanban-run-undo.json` is `{ v: 1, id, board, ticket, run, project, madeAt, madeMs, state ("taking",
+  "running", "ready", "undoing", "undone", "redoing", "redone"; a cut-off undo or redo finishes on the next try), overlapped, before?: { <path>: [St, ctime ns] } (dropped at the run's end),
+  changes: [{ path, change ("added", "changed", "deleted"), after?: Fp, restored?, undone?: Fp }], kept: [{ path,
+  why }] }`, `Fp` being `{ st: St, c?: <ctime ns>, h: <sha1 | "link:<target>"> }`. An undo clones the run's
+  versions into `redo/` first. At most 10 snapshots per board folder and none older than 14 days: the rest are
+  removed after each run and at daemon start (only folders with the marker; report-only with `CKANBAN_RUST_DELETE=0`).
+  A run that changed nothing keeps no snapshot.
+- `tickets/<id>/run-undo.json` (in the data folder): `{ runs: [{ id, run, startedAt, endedAt, durationMs, costUsd?,
+  overlapped, state ("ready", "undone", "redone", "nothing", "unavailable"), why? (unavailable), count?, files?:
+  [{ path, change }] (first 100), kept?, done?, undoneAt?, redoneAt? }] }`, the last 20 runs, written atomically.
 - Claude session transcripts: `$CLAUDE_CONFIG_DIR/projects/...` (default `~/.claude`), written only by fork and rewind.
 - The launchd job: `~/Library/LaunchAgents/<label>.plist` (`launchd.ts`, `ckanban install`).

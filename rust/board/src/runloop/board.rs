@@ -157,6 +157,10 @@ pub struct State {
     pub rewinding: HashSet<String>,
     /// Folders (by path) where version history is being turned on: no ticket starts editing them in place meanwhile.
     pub switching: HashSet<String>,
+    /// Runs editing a folder without version history in place, with a snapshot to undo them, by folder (`undo.rs`).
+    pub undo_live: HashMap<String, Vec<super::undo::UndoLive>>,
+    /// Snapshots being undone or redone now (never pruned meanwhile).
+    pub undo_busy: HashSet<String>,
 }
 
 /// The board's saved keys as a run's environment.

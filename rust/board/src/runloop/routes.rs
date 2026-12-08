@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use super::board::{RunError, RunLoop, ts};
 use super::types::ChatOptions;
 use crate::tickets::rights::{Who, split_run};
-use crate::tickets::routes::{Reply, Req, Writes, body_obj};
+use crate::tickets::routes::{Reply, Req, Writes, body_obj, user_only_refusal};
 use crate::tickets::writer::{Refusal, bad, block};
 
 /// The paths after `/api/profiles/:p/tickets/:id/` these routes take.
@@ -25,6 +25,8 @@ pub fn wanted(method: &str, rest: &[&str]) -> bool {
             | ("POST" | "DELETE", ["follow-up"])
             | ("POST", ["follow-up", "now"])
             | ("POST", ["workflow", _, "stop"])
+            | ("GET", ["run-undo"])
+            | ("POST", ["run-undo", _, "undo" | "redo"])
     )
 }
 
@@ -119,6 +121,15 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
             };
             r.map_err(|e| (e.status, e.message))?;
             Ok(Reply::Json(if *what == "merge" { 200 } else { 202 }, view(id)))
+        }
+        ["run-undo"] => Ok(Reply::Json(200, runs.run_undo_list(slug, id))),
+        ["run-undo", undo_id, what] => {
+            // The user's click only: no board run or huddle helper, and the browser check (or the phone gate) passes.
+            if req.run.is_some() || req.huddle || !(req.user)() {
+                return Err(user_only_refusal("Undoing or redoing a run"));
+            }
+            let out = runs.run_undo_action(slug, id, undo_id, *what == "redo").map_err(err)?;
+            Ok(Reply::Json(200, out))
         }
         ["ask"] => {
             let asker = run_ticket(req, slug);

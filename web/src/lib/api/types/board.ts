@@ -120,6 +120,7 @@ export type SnippetInput = Pick<Snippet, "name" | "text" | "scope">;
 export type BusEvent =
   | { type: "ticket.updated"; profile: string; ticket: Ticket }
   | { type: "ticket.deleted"; profile: string; id: string }
+  | { type: "run-undo"; profile: string; id: string }
   | { type: "activity"; profile: string; id: string; run: number; event: any }
   | { type: "profile.updated"; slug: string; profile: Profile | null }
   | { type: "session.updated"; profile: string; id: string; session: SessionSummary }

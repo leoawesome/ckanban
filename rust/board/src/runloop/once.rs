@@ -144,12 +144,19 @@ impl RunLoop {
                 }
                 return;
             }
+            // A run editing a folder without version history in place: a snapshot first, so it can be undone.
+            let undo = if self.shutting_down() { None } else { self.undo_begin(&slug, &id, prep.run_no, session.in_place, session.repo, prep.refine).await };
             let me = self.clone();
             let r = run.clone();
             let sess = session.clone();
             let resumed = resume_text.is_some();
             let launched = tokio::task::spawn_blocking(move || me.launch(&r, &sess, prep, browsers, resumed)).await;
-            let Ok(Some((handle, live, spend, cap, prep))) = launched else { return };
+            let Ok(Some((handle, live, spend, cap, prep))) = launched else {
+                if let Some(u) = undo {
+                    self.undo_drop(u).await;
+                }
+                return;
+            };
             let cap_watch = cap.map(|cap| {
                 let me = self.clone();
                 let r = run.clone();
@@ -183,6 +190,10 @@ impl RunLoop {
             let out = handle.wait().await;
             if let Some(w) = cap_watch {
                 w.abort();
+            }
+            // Recorded even when the daemon is stopping: what the run changed so far can still be undone.
+            if let Some(u) = undo {
+                self.undo_end(u, &out.events).await;
             }
             let me = self.clone();
             let r = run.clone();

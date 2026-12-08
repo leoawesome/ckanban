@@ -19,7 +19,7 @@ import type { DroppedPushDevice, InboxItem, NotifyPatch, NotifyState, PushDevice
 import type { GenericSquadResult, HandIn, Huddle, HuddleFinding, HuddleLearning, HuddleMessage, HuddleMode, HuddleNote, HuddleNotes, HuddleParticipant, HuddlePreset, HuddleTemplate, LayerInfo, Level, ParticipantSession, RosterEntry, SquadCardRef, SquadCardState, SquadDraft, TeammateCardState } from "./types/huddle";
 import type { CronPreview, Job, Schedule, ScheduleHistoryItem, ScheduleInput } from "./types/schedules";
 import type { BugBlock, BugBlockId, BugReportResult, LearnCandidate, LearnChange, LearnedView, RemoteState, CfState } from "./types/settings";
-import type { ActivityEntry, Comment, FamilyViewRow, FeatureStatus, Proposal, RewindResult, RewindUndoState, Ticket, TicketMode, UndoRewindResult, Workspace } from "./types/ticket";
+import type { ActivityEntry, Comment, FamilyViewRow, FeatureStatus, Proposal, RewindResult, RewindUndoState, RunUndo, RunUndoResult, Ticket, TicketMode, UndoRewindResult, Workspace } from "./types/ticket";
 import type { PlanTotals, TeamUsage, TodaySpend } from "./types/usage";
 
 const inTicket = (ticket?: string | null) => (ticket ? `&ticket=${encodeURIComponent(ticket)}` : "");
@@ -399,6 +399,11 @@ export const api = {
     req<RewindUndoState>("GET", `${t(slug, id)}/rewind-undo${files ? "" : "?files=0"}`),
   /** Undo rewind: the chat, and with files the project files, come back as they were just before the last rewind. */
   undoRewind: (slug: string, id: string, files = true) => req<UndoRewindResult>("POST", `${t(slug, id)}/rewind-undo`, { files }),
+  /** Undo a run: the ticket's runs that edited a folder without version history in place, oldest first. */
+  runUndoList: (slug: string, id: string) => req<{ runs: RunUndo[] }>("GET", `${t(slug, id)}/run-undo`),
+  /** Undo (or redo, once after an undo) one of those runs; kept: files left as they are now, and why. */
+  runUndo: (slug: string, id: string, undoId: string, redo: boolean) =>
+    req<RunUndoResult>("POST", `${t(slug, id)}/run-undo/${encodeURIComponent(undoId)}/${redo ? "redo" : "undo"}`, {}),
   /** Fork from here: a new ticket (own card, like Branch) whose chat ends just before the message; text goes in its box. */
   forkTicket: (slug: string, id: string, uuid: string) =>
     req<{ id: string; text: string; ticket: Ticket; warning: string | null }>("POST", `${t(slug, id)}/fork`, { uuid }),

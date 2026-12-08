@@ -28,6 +28,28 @@ export function startWorkTarget(t: Ticket): "planning" | "ready" {
 export type Workspace = "worktree" | "folder";
 
 /** What a rewind did: messages and files feed "Rewound: N messages and M files went back."; undo: it can be undone. */
+/** A file undo or redo left as it is now, and why (plain words). */
+export interface RunUndoKept { path: string; why: string }
+/** A run that edited a folder without version history in place (GET .../run-undo, contracts/api.md "Undo a run"). */
+export interface RunUndo {
+  id: string;
+  run: number;
+  startedAt: string;
+  endedAt: string;
+  durationMs: number;
+  costUsd?: number;
+  /** Another ticket edited the same folder during this run: the list may hold its changes too. */
+  overlapped: boolean;
+  state: "ready" | "undone" | "redone" | "nothing" | "unavailable" | "expired";
+  /** Why it can't be undone (unavailable). */
+  why?: string;
+  count?: number;
+  files?: { path: string; change: "added" | "changed" | "deleted" }[];
+  kept?: RunUndoKept[];
+  /** Files the last undo or redo put back. */
+  done?: number;
+}
+export interface RunUndoResult { run: RunUndo; done: string[]; kept: RunUndoKept[] }
 export interface RewindResult { text: string; restored: number; messages: number; files: number; undo: boolean; filesSaved?: boolean }
 /** Whether the last rewind can be undone (blocked: why not) and what it would bring back. */
 export interface RewindUndoState { available: boolean; blocked: string | null; messages: number; files: number; filesSaved: boolean }

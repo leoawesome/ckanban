@@ -22,6 +22,7 @@ mod queue;
 mod recovery;
 mod slots;
 mod history;
+pub mod undo;
 pub mod text;
 pub mod wiring;
 

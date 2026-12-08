@@ -1266,6 +1266,28 @@ body > .output-view.reader { position: fixed; }
 .chat-empty { border: 1px dashed var(--border); border-radius: var(--r-md); padding: var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-3h); align-items: flex-start; }
 .chat-empty p { margin: 0; font-size: var(--fs-md); }
 .chat-note { align-self: center; font-size: var(--fs-xs); color: var(--muted); background: var(--surface-2); padding: var(--sp-1) var(--sp-3h); border-radius: var(--r-pill); }
+/* A run's end in a folder without version history: what it changed and Undo (RunUndoCard.tsx). */
+.run-card { border: 1px solid var(--border); background: var(--surface); border-radius: var(--r-md); padding: var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-3); }
+.run-card-head { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
+.run-card-title { font-weight: 600; }
+.run-card-meta { color: var(--muted); font-size: var(--fs-xs); }
+.btn.run-card-btn { min-height: calc(var(--sp-7) + var(--sp-3)); }
+.run-card-files { margin: 0; padding: 0; list-style: none; font-size: var(--fs-xs); line-height: 1.7; }
+.run-card-files li { display: flex; gap: var(--sp-3); min-width: 0; }
+.run-card-change { flex: none; width: calc(var(--sp-7) * 2); color: var(--muted); }
+.run-card-path { min-width: 0; overflow-wrap: anywhere; font-family: var(--mono); }
+.btn.run-card-more { align-self: flex-start; min-height: calc(var(--sp-7) + var(--sp-3)); }
+.run-card-note { font-size: var(--fs-sm); padding: var(--sp-3) var(--sp-4); border-radius: var(--r-sm); color: var(--text); }
+.run-card-note.ok { background: var(--ok-soft); }
+.run-card-note.warn { background: var(--warn-soft); }
+.run-card-form p { margin: 0; }
+.run-card-quiet { padding: var(--sp-3) var(--sp-4); color: var(--muted); font-size: var(--fs-xs); }
+.run-card-quiet .run-card-title { color: var(--text); }
+@media (max-width: 720px) {
+  .btn.run-card-btn { min-height: var(--tap); width: 100%; }
+  .run-card-actions { flex-direction: column-reverse; align-items: stretch; }
+  .run-card-actions .btn { min-height: var(--tap); }
+}
 /* A message the board sent by itself: a grey one-liner that opens to the full text. */
 .wake-note summary { cursor: pointer; list-style: none; }
 .wake-note summary::-webkit-details-marker { display: none; }

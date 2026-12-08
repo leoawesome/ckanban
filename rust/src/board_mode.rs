@@ -429,6 +429,8 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         r.recover();
     })
     .await;
+    // Snapshots for undoing runs older than 14 days or beyond the last 10 per folder.
+    runs.prune_all_snapshots();
     // Then the huddles' (Bun's order): helpers cut off carry on, wakes owed are delivered, the auto-huddle slot.
     let h = huddles.clone();
     let _ = tokio::task::spawn_blocking(move || h.op(|h| h.recover())).await;

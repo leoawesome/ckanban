@@ -71,6 +71,26 @@ fn clone_dir_sys(src: &Path, dst: &Path) -> Result<CloneHow, String> {
     Err(format!("Instant copy of {} failed: {why}", src.display()))
 }
 
+/// Makes `dst` an APFS clone of the one file or symlink `src` (a symlink is cloned as the link). `dst` must not exist;
+/// its parent folder must. The raw OS error on failure, so a caller can tell "this disk can't" (`ENOTSUP`, `EXDEV`)
+/// from a file that went away. Never falls back to copying bytes. Blocking.
+#[cfg(target_os = "macos")]
+pub fn clone_file(src: &Path, dst: &Path) -> std::io::Result<()> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let bad = || std::io::Error::new(std::io::ErrorKind::InvalidInput, "Path has a NUL byte");
+    let s = CString::new(src.as_os_str().as_bytes()).map_err(|_| bad())?;
+    let d = CString::new(dst.as_os_str().as_bytes()).map_err(|_| bad())?;
+    // SAFETY: both pointers are valid NUL-terminated strings for the length of the call.
+    let rc = unsafe { libc::clonefile(s.as_ptr(), d.as_ptr(), CLONE_NOFOLLOW) };
+    if rc == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn clone_file(_src: &Path, _dst: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::from_raw_os_error(libc::ENOTSUP))
+}
+
 #[cfg(not(target_os = "macos"))]
 fn clone_dir_sys(src: &Path, _dst: &Path) -> Result<CloneHow, String> {
     Err(format!("Instant copy of {} failed: only available on macOS", src.display()))

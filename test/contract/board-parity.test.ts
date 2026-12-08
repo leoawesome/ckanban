@@ -103,7 +103,8 @@ function files(home: string): Record<string, string> {
     for (const n of readdirSync(dir)) {
       const f = join(dir, n);
       if (statSync(f).isDirectory()) walk(f);
-      else out[relative(home, f)] = readFileSync(f, "utf8");
+      // A run's undo record came after Bun (undoing a run in a plain folder, run-undo.test.ts checks it).
+      else if (n !== "run-undo.json") out[relative(home, f)] = readFileSync(f, "utf8");
     }
   };
   if (existsSync(join(home, "profiles"))) walk(join(home, "profiles"));

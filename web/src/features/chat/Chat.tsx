@@ -40,6 +40,7 @@ import { SetupRow } from "../../components/SetupRow";
 import { HelpCardView, HelpPending, type HelpState } from "../../app/HelpMenu";
 import { StatusNoteView, useFeatureStatus } from "../ticket/StatusBlock";
 import { TaskResults } from "../files/ResultCardView";
+import { RunUndoCard, useRunUndo } from "./RunUndoCard";
 import { byIdOf, familyOf, hiddenTool, withYouTool } from "../family/family";
 import { type StepInfo, type StepMsg, useStepMessages } from "../ticket/StepMessages";
 import { QuestionText } from "../ticket/QuestionText";
@@ -345,6 +346,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const entries = useMemo(() => labelOutside(rawEntries ?? [], outside.marks, loadedFrom, outside.held), [rawEntries, outside, loadedFrom]);
   entriesRef.current = entries;
   // Problem and question results from before the user's last own message were already seen: they start closed.
+  // Runs that edited a folder without version history in place: their card with Undo, placed at each run's end.
+  const runUndo = useRunUndo(slug, ticket.id, ticket.runEndedAt);
   const lastMineAt = useMemo(() => entries.findLast((e) => e.role === "user" && e.kind === "text" && !e.peer)?.at, [entries]);
   // Messages that came from Telegram, and replies sent back there: a small mark on each.
   const tgMarks = useMemo(() => telegramMarks(entries, ticket.telegramIn, ticket.telegramOut), [entries, ticket.telegramIn, ticket.telegramOut]);
@@ -776,6 +779,12 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const helpAt = placeByTime(help?.cards ?? [], blockAts, page, ready);
   const notesAt = placeByTime(feature.status?.saved?.notes ?? [], blockAts, page, ready);
   const resultsAt = placeByTime(ticket.results ?? [], blockAts, page, ready);
+  const undoAt = placeByTime(runUndo.runs, blockAts, page, ready);
+  const undoCards = (i: number) => undoAt.get(i)?.map((r) => (
+    <Turn key={r.id} start={false} avatar={null} className="no-av">
+      <RunUndoCard slug={slug} ticketId={ticket.id} run={r} onChange={runUndo.set} />
+    </Turn>
+  ));
   // A step's messages in a row form one labelled block.
   type Note = { kind: "note"; at: string; ticketId: string; text: string; file?: string };
   type Side = Note | { kind: "step"; at: string; step: StepInfo; msgs: StepMsg[] };
@@ -1107,6 +1116,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
               {helpAt.get(i)?.map((c) => <HelpCardView key={c.id} card={c} />)}
               {notesAt.get(i)?.map((nt) => <StatusNoteView key={nt.at} text={nt.text} />)}
               {resultsAt.has(i) && <TaskResults results={resultsAt.get(i)!} seenUntil={lastMineAt} onOpenTicket={onOpenTicket} />}
+              {undoCards(i)}
               {sideView(i)}
               {i === dividerAt && divider}
               {layout[i].divider && <TimeDivider label={layout[i].divider!} />}
@@ -1124,6 +1134,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         {helpAt.get(blocks.length)?.map((c) => <HelpCardView key={c.id} card={c} />)}
         {notesAt.get(blocks.length)?.map((nt) => <StatusNoteView key={nt.at} text={nt.text} />)}
         {resultsAt.has(blocks.length) && <TaskResults results={resultsAt.get(blocks.length)!} seenUntil={lastMineAt} onOpenTicket={onOpenTicket} />}
+        {undoCards(blocks.length)}
         {sideView(blocks.length)}
         {help && <HelpPending help={help} />}
         {/* Replies sent while Claude wasn't working are part of the timeline: plain bubbles, before Claude's reply. */}
