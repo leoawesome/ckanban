@@ -15,6 +15,7 @@ Each folder has a short `README.md`; read it before changing code there. Unit te
 - `web/src/hooks/`: hooks shared by several features, such as `usePhone.ts` ([README](web/src/hooks/README.md)).
 - `web/src/lib/`: plain helpers and the API client `lib/api` ([README](web/src/lib/README.md)).
 - `web/src/features/<feature>/`: one folder per UI feature (board, ticket, chat, huddle, schedules...), each with a README.
+- `macos/menubar/`: the menu bar app "ckanban status" (Swift, built by `scripts/build-menubar.sh`), which shows what every board's runs are doing from `GET /api/activity` ([README](macos/menubar/README.md)).
 - `contracts/`: the written web API, data file and CLI contract ([README](contracts/README.md)).
 - `test/contract/`: outside-in tests of that contract against the Rust binary; they start the daemon and never import from `src/` or `web/`. `test/contract/golden/` holds Bun's answers recorded before P4 for the tests that used to compare the two servers.
 - `test/`: otherwise `plain-words.test.ts`, `npm-installer.test.ts` and the fixtures (`test/fixtures/`: the fake `claude` and friends).

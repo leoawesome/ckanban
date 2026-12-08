@@ -2,6 +2,7 @@
 # ckanban installer (macOS).
 #   curl -fsSL https://ckanban.dev/install | bash
 # Env: CKANBAN_VERSION=0.1.0 (default: latest)  CKANBAN_BIN_DIR=~/.local/bin  CKANBAN_NO_DAEMON=1 (skip launchd)
+#      CKANBAN_NO_MENUBAR=1 (skip the menu bar app, ~/Applications/ckanban status.app)
 # The binary is checked against the release's SHA256SUMS before it is installed
 # (CKANBAN_DOWNLOAD_URL / CKANBAN_SUMS_URL override both URLs, e.g. for testing).
 set -euo pipefail
@@ -58,8 +59,33 @@ if ! command -v git >/dev/null 2>&1 || { [ "$(command -v git)" = "/usr/bin/git" 
 fi
 command -v gh >/dev/null 2>&1 || warn "gh (GitHub CLI) not found (optional): only needed to open pull requests (brew install gh && gh auth login)"
 
+# The menu bar app (what every board is doing, from the Mac's menu bar): checked against the same SHA256SUMS. An
+# older release without it, or a failed download, only skips it.
+MENU_ZIP="ckanban-status.zip"
+MENU_APP="$HOME/Applications/ckanban status.app"
+install_menu_app() {
+  local want zip dir got
+  want="$(curl -fsSL "$SUMS_URL" 2>/dev/null | awk -v f="$MENU_ZIP" '$2 == f || $2 == "*" f { print $1; exit }')" || return 0
+  [ -n "$want" ] || return 0
+  zip="$(mktemp -t ckanban-status)"; dir="$(mktemp -d -t ckanban-status)"
+  if ! curl -fsSL -o "$zip" "${URL%/*}/$MENU_ZIP"; then warn "Couldn't download the menu bar app; the board works without it."; rm -rf "$zip" "$dir"; return 0; fi
+  got="$(shasum -a 256 "$zip" | awk '{ print $1 }')"
+  if [ "$got" != "$want" ]; then warn "Checksum mismatch for the menu bar app: not installed."; rm -rf "$zip" "$dir"; return 0; fi
+  ditto -x -k "$zip" "$dir" && [ -d "$dir/ckanban status.app" ] || { warn "Couldn't unpack the menu bar app."; rm -rf "$zip" "$dir"; return 0; }
+  pkill -x ckanban-status 2>/dev/null || true
+  mkdir -p "$HOME/Applications"
+  rm -rf "$MENU_APP"
+  mv "$dir/ckanban status.app" "$MENU_APP"
+  xattr -dr com.apple.quarantine "$MENU_APP" 2>/dev/null || true
+  rm -rf "$zip" "$dir"
+  echo "✓ Installed the menu bar app ($MENU_APP)"
+}
+[ -n "${CKANBAN_NO_MENUBAR:-}" ] || install_menu_app
+
 if [ -z "${CKANBAN_NO_DAEMON:-}" ]; then
   "$BIN_DIR/ckanban" install
+  # Its first start turns "Open at login" on; the user can untick it in its menu.
+  [ -d "$MENU_APP" ] && open "$MENU_APP" 2>/dev/null || true
   sleep 1
   open "http://localhost:7777" 2>/dev/null || true
 fi

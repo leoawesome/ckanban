@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // `npx ckanban`: installs the ckanban Mac app the first time, then passes any command on to it.
 // Env: CKANBAN_VERSION=0.14.0 (default: this package's version)  CKANBAN_BIN_DIR=~/.local/bin
-//      CKANBAN_NO_DAEMON=1 (don't start the background service)
+//      CKANBAN_NO_DAEMON=1 (don't start the background service)  CKANBAN_NO_MENUBAR=1 (skip the menu bar app)
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { assetName, binDir, installBinary, isInstalled } from "../lib/install.js";
+import { assetName, binDir, installBinary, installMenuApp, isInstalled } from "../lib/install.js";
 
 const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 const args = process.argv.slice(2);
@@ -27,8 +27,12 @@ async function setup() {
   // A new Mac has a /usr/bin/git placeholder that only works once Apple's developer tools are installed.
   check('command -v git && { [ "$(command -v git)" != /usr/bin/git ] || xcode-select -p; }',
     "git not found (optional): tickets will edit your folder directly. To get version history, run: xcode-select --install");
+  const version = process.env.CKANBAN_VERSION || pkg.version;
+  const menuApp = process.env.CKANBAN_NO_MENUBAR ? null : await installMenuApp({ version });
   if (!process.env.CKANBAN_NO_DAEMON) {
     if (run(["install"]) !== 0) process.exit(1);
+    // Its first start turns "Open at login" on; the user can untick it in its menu.
+    if (menuApp) spawnSync("open", [menuApp], { stdio: "ignore" });
     await new Promise((r) => setTimeout(r, 1000));
     run(["open"]);
   }

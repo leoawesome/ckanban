@@ -99,6 +99,7 @@ impl Reads {
         let parts = path_parts(path)?;
         match parts.first().map(String::as_str) {
             Some("inbox") => Some(self.inbox()),
+            Some("activity") if parts.len() == 1 => Some(self.activity()),
             Some("tickets") if parts.len() == 1 => Some(self.tickets(query)),
             Some("profiles") => self.profiles(&parts, query),
             _ => None,
@@ -260,6 +261,108 @@ impl Reads {
         }
         out.sort_by(|a, b| a.0.cmp(&b.0));
         (200, Value::Array(out.into_iter().map(|x| x.1).collect()))
+    }
+
+    /// `GET /api/activity`: what the Mac menu bar shows. Every board's tickets that need the user (the Inbox's rows,
+    /// snoozed ones left out), then the work going on now (`crate::activity`, in memory), one row per ticket: "stuck"
+    /// when it has been quiet past its threshold or the board's watchdog marked it stalled, else "working". Reads no
+    /// ticket, chat or log file beyond what the Inbox already reads.
+    pub fn activity(&self) -> Answer {
+        use crate::activity::{self as act, Kind};
+        let now = act::now_ms();
+        let (stuck_ms, tool_ms) = act::thresholds();
+        let iso = |ms: u64| chrono::DateTime::<chrono::Utc>::from_timestamp_millis(ms as i64).map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+        let mut names: std::collections::HashMap<String, Value> = std::collections::HashMap::new();
+        for p in self.data().list_profiles().unwrap_or_default() {
+            if let Some(slug) = p.slug() {
+                names.insert(slug.to_string(), p.name());
+            }
+        }
+        let mut items: Vec<Value> = Vec::new();
+        let mut needs: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
+        if let (_, Value::Array(rows)) = self.inbox() {
+            for r in rows {
+                if r.get("snoozedUntil").is_some_and(|v| !v.is_null()) {
+                    continue;
+                }
+                let (Some(slug), Some(id)) = (r.get("profile").and_then(Value::as_str), r.get("id").and_then(Value::as_str)) else { continue };
+                needs.insert((slug.to_string(), id.to_string()));
+                let a = r.get("attention");
+                items.push(json!({
+                    "state": "needs_you",
+                    "kind": "ticket",
+                    "profile": slug,
+                    "profileName": r.get("profileName").cloned().unwrap_or(Value::Null),
+                    "id": id,
+                    "title": r.get("title").cloned().unwrap_or(Value::Null),
+                    "reason": a.and_then(|a| a.get("label")).cloned().unwrap_or(Value::Null),
+                    "since": a.and_then(|a| a.get("since")).cloned().unwrap_or(Value::Null),
+                    "startedAt": Value::Null,
+                    "lastOutputAt": Value::Null,
+                }));
+            }
+        }
+        // One row per ticket (a run and its huddle helpers together); a job with no ticket gets its own row.
+        struct Row {
+            kind: Kind,
+            slug: String,
+            ticket: Option<String>,
+            label: Option<String>,
+            started: u64,
+            last: u64,
+            stuck: bool,
+        }
+        let mut rows: Vec<Row> = Vec::new();
+        for w in act::now() {
+            if let Some(t) = &w.ticket
+                && needs.contains(&(w.slug.clone(), t.clone()))
+            {
+                continue;
+            }
+            let stuck = w.stuck_after().is_some_and(|after| now.saturating_sub(w.last_ms()) >= after);
+            let same = rows.iter_mut().find(|r| r.ticket.is_some() && r.ticket == w.ticket && r.slug == w.slug);
+            match same {
+                Some(r) => {
+                    // The ticket's own run names the row; a stuck helper makes the whole row stuck.
+                    if matches!(w.kind, Kind::Run | Kind::Chat) && !matches!(r.kind, Kind::Run | Kind::Chat) {
+                        r.kind = w.kind;
+                    }
+                    r.started = r.started.min(w.started_ms);
+                    if stuck && !r.stuck {
+                        r.stuck = true;
+                        r.last = w.last_ms();
+                    } else if !r.stuck {
+                        r.last = r.last.max(w.last_ms());
+                    }
+                }
+                None => rows.push(Row { kind: w.kind, slug: w.slug.clone(), ticket: w.ticket.clone(), label: w.label.clone(), started: w.started_ms, last: w.last_ms(), stuck }),
+            }
+        }
+        for r in rows {
+            let t = r.ticket.as_deref().and_then(|id| self.index.ticket(&r.slug, id));
+            let stalled = t.as_ref().is_some_and(|t| t.is("stalled"));
+            let title = match (&r.kind, &t, &r.label) {
+                (Kind::Job, _, Some(l)) => Value::String(l.clone()),
+                (_, Some(t), _) => Value::String(t.title.clone()),
+                (_, None, Some(l)) => Value::String(l.clone()),
+                _ => Value::Null,
+            };
+            items.push(json!({
+                "state": if r.stuck || stalled { "stuck" } else { "working" },
+                "kind": r.kind.as_str(),
+                "profile": r.slug,
+                "profileName": names.get(&r.slug).cloned().unwrap_or_else(|| Value::String(r.slug.clone())),
+                "id": r.ticket,
+                "title": title,
+                "reason": Value::Null,
+                "since": Value::Null,
+                "startedAt": iso(r.started),
+                "lastOutputAt": iso(r.last),
+            }));
+        }
+        let count = |s: &str| items.iter().filter(|i| i.get("state").and_then(Value::as_str) == Some(s)).count();
+        let counts = json!({ "needsYou": count("needs_you"), "stuck": count("stuck"), "working": count("working") });
+        (200, json!({ "now": iso(now), "stuckAfterMs": stuck_ms, "commandStuckAfterMs": tool_ms, "counts": counts, "items": items }))
     }
 
     fn cmd_row(&self, slug: &str, name: &Value, t: &Tk) -> CmdRow {

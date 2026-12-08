@@ -217,6 +217,7 @@ The upgrade needs an `Origin` equal to the board's own origin (local) or the tai
 | POST | `/api/bug-report/draft` | `{profile?, ticketId?}` | 200 `draftReport()` (bugreport.ts) | `BugReportError` status |
 | POST | `/api/bug-report` | `{title, description, include?: string[], source?: "ui"\|"ai"\|"cli", profile?, ticketId?}` | 201 when an issue URL came back, else 200; `submitReport()` result | `BugReportError` status |
 | GET | `/api/inbox` | | 200 array, oldest wait first: `{profile, profileName, id, title, attention, snoozedUntil?}` over every board | |
+| GET | `/api/activity` | | 200 `{now, stuckAfterMs, commandStuckAfterMs, counts: {needsYou, stuck, working}, items}` over every board: what the Mac menu bar app shows (below) | |
 | GET | `/api/tickets` | query `scope=open` | 200 command bar rows of every open ticket on every board (cmdbar.ts) | 400 other scope |
 | GET | `/api/tickets` | query `scope=done`, `q`, `board?`, `limit?` | 200 best-matching Done rows | |
 | GET | `/api/tickets` | query `scope=since`, `since` (ISO time), `limit?` (default 30, at most 100) | 200 `{tickets, total, counts: {needs, finished, working}, boards}`: the "Since you left" window. Every board's cards whose own `updatedAt` or a hidden task's is after `since`, or one of whose tickets runs now; a task without its own card counts for its main ticket's card, hidden sub-cards are left out. Each card is in one group: `needs` (waits on the user: `attention` as in the Inbox), else `working` (one of its tickets runs), else `finished` (a run ended (`runEndedAt`) or it moved to Done (`doneAt`) after `since`); other changes aren't listed. Sorted needs, finished, working, newest change first; `total`, `counts` and `boards` (how many boards have rows) count every card, `tickets` only the first `limit`. Row: `{profile, profileName, id, title, status, group, line, at, changedAt, attention?, via?}`: `line` is the attention label (needs), the latest step `lastActivity` (working), or Claude's last message, else its last result comment, else `lastActivity` (finished, capped at 4000); `at` is `attention.since`, `runStartedAt` or the end time; `via` `{id, title}` is the task that decided the group when it isn't the card. Fast on big boards: only the in-memory index is walked, and only sent rows read a file | 400 `since is required (an ISO time)` |
@@ -265,6 +266,24 @@ anything today. A board's cost is today's share of: its tickets' `activity.jsonl
 session's running `total_cost_usd`; the growth counts, on the line's local day), its tickets' `side-spend.jsonl`, its
 quick chats' `chats/<id>.activity.jsonl` and `.side-spend.jsonl`, and its entry in `spend-days.json`. Files untouched
 since local midnight are skipped. The answer is reused for 5 seconds.
+
+### Activity for the menu bar
+
+`GET /api/activity` (contract test `test/contract/activity.test.ts`) answers from memory and the Inbox's own rows,
+never by reading every ticket, chat or log, so the Mac menu bar app can ask every few seconds. `items`, in this order:
+
+- `state: "needs_you"`, `kind: "ticket"`: the Inbox's rows that aren't snoozed (oldest first), with `reason` (the
+  attention's `label`) and `since`; `startedAt` and `lastOutputAt` are null.
+- `state: "stuck"` or `"working"`: the work going on now, one row per ticket (a run and its huddle helpers share
+  one), oldest start first, skipping tickets already listed as needing the user. `kind` is `run` (work, a follow-up, a
+  scheduled ticket), `chat` (a chat reply or Planning chat), `huddle` (only huddle helpers are working on the ticket)
+  or `job` (a scheduled command; `id` is the ticket that set it up or null, `title` the job's name; never stuck).
+  `startedAt` and `lastOutputAt` are ISO times. Stuck: no output for `stuckAfterMs` (10 minutes), or
+  `commandStuckAfterMs` (30 minutes) while a command or background task the run started is still going, or the
+  board's own watchdog marked the run `stalled`. A session waiting between turns is not listed.
+  `CKANBAN_STUCK_MS` in the daemon's environment sets both thresholds (tests).
+
+Each item also has `profile`, `profileName`, `id` and `title`; a click opens `<board>/#/<profile>/<id>`.
 
 ## Attachments
 

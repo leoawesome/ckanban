@@ -524,7 +524,12 @@ impl RunLoop {
         let mut chrome_watch = self.browsers.as_ref().map(|b| crate::browsers::chromes::ChromeWatch::new(b.chromes.clone()));
         let init_cwd = session.dir.to_string_lossy().into_owned();
         let init_projects = vec![prep.profile.get("path").and_then(Value::as_str).unwrap_or("").to_string()];
+        // Listed for the menu bar while this process runs; the closure owns the guard, so the run's end unlists it.
+        let kind = if refine || chat.is_some() { crate::activity::Kind::Chat } else { crate::activity::Kind::Run };
+        let work = crate::activity::start(kind, &slug, Some(&id), None);
+        let pulse = work.work.clone();
         let on_event: runner::OnEvent = Box::new(move |ev: &Value| {
+            work.work.event(ev);
             me.on_event(&r, &lv, &sp, run_no, refine, ev);
             crate::chat::commands::remember_init(&init_cwd, ev, &init_projects);
             if ev.get("type").and_then(Value::as_str) != Some("stream_event")
@@ -544,7 +549,10 @@ impl RunLoop {
         let profile = prep.profile.clone();
         o.on_stall = Some(Box::new(move |stalled: bool| me.on_stall(&r, &profile, stalled)));
         let (me, r, lv) = (self.clone(), run.clone(), live.clone());
-        o.on_waiting = Some(Box::new(move |tasks: Option<&[BackgroundTask]>| me.on_waiting(&r, &lv, tasks)));
+        o.on_waiting = Some(Box::new(move |tasks: Option<&[BackgroundTask]>| {
+            pulse.waiting_on_tasks(tasks.is_some());
+            me.on_waiting(&r, &lv, tasks)
+        }));
         let handle = Arc::new(runner::start_run(o));
         run.st.lock().handle = Some(handle.clone());
         // The one-session line is in this run's prompt: a restart during the run resumes with the normal resume prompt.

@@ -1954,7 +1954,7 @@ impl BoardMode {
 fn is_read_route(path: &str) -> bool {
     let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
     match parts.as_slice() {
-        ["api", "inbox", ..] | ["api", "tickets"] | ["api", "profiles"] | ["api", "profiles", _] => true,
+        ["api", "inbox", ..] | ["api", "activity"] | ["api", "tickets"] | ["api", "profiles"] | ["api", "profiles", _] => true,
         ["api", "profiles", _, "tickets"] | ["api", "profiles", _, "tickets", _] => true,
         _ => false,
     }

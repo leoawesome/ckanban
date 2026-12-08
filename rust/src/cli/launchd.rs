@@ -612,8 +612,29 @@ pub fn uninstall() -> u8 {
     sh("launchctl", &["bootout", &target()]);
     let _ = std::fs::remove_file(plist_path());
     super::watchdog::remove_files(&crate::settings::data_root());
+    remove_menu_app();
     out("Uninstalled ckanban daemon");
     0
+}
+
+/// Where the installer puts the menu bar app (macos/menubar): `~/Applications/ckanban status.app`.
+pub fn menu_app_path() -> PathBuf {
+    PathBuf::from(home()).join("Applications").join("ckanban status.app")
+}
+
+/// Takes the menu bar app away, if the installer put it there: its login item off, the app quit, then removed.
+fn remove_menu_app() {
+    let app = menu_app_path();
+    if !app.exists() {
+        return;
+    }
+    let exe = app.join("Contents").join("MacOS").join("ckanban-status");
+    run_limited(&exe.to_string_lossy(), &["--login", "off"], CHILD_LIMIT, false);
+    quiet("pkill", &["-x", "ckanban-status"]);
+    match std::fs::remove_dir_all(&app) {
+        Ok(()) => out("Removed the ckanban status menu bar app"),
+        Err(e) => eprintln!("Couldn't remove {} ({e}); drag it to the Bin to remove it.", app.display()),
+    }
 }
 
 #[cfg(test)]

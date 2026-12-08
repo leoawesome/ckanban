@@ -6,3 +6,6 @@ export function sha256(buf: Uint8Array): string;
 export function binDir(env?: Record<string, string | undefined>): string;
 export function installBinary(opts?: { version?: string; dir?: string; log?: (msg: string) => void }): Promise<{ path: string; version: string }>;
 export function isInstalled(dir?: string): boolean;
+export const MENU_ZIP: string;
+export function menuAppPath(home?: string): string;
+export function installMenuApp(opts?: { version?: string; log?: (msg: string) => void; warn?: (msg: string) => void }): Promise<string | null>;

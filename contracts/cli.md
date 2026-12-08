@@ -187,7 +187,8 @@ Restart waiting: N runs are active. New work keeps starting; the board restarts 
 1. If phone access is on: turns it off (15 s limit). Failure: stderr `Couldn't turn off phone access (<reason>); run "ckanban remote off" later.`
 2. Checks Claude Code and Codex registrations (15 s limit); failure: stderr `Couldn't check Claude Code and Codex (<reason>); run "ckanban mcp uninstall" later.` For each registered agent (skipping Claude when its CLI isn't found) removes it; failure: stderr `Couldn't remove ckanban from <Claude Code|Codex> (<reason>); run "ckanban mcp uninstall --<claude|codex>" later.`
 3. `launchctl bootout gui/<uid>/io.ckanban.watchdog` (silent) and deletes its plist; then `launchctl bootout gui/<uid>/io.ckanban.daemon` (output inherited, exit code ignored), deletes the plist, and deletes the watchdog's files in `<root>` (`watchdog.json`, `watchdog-notices.json`, `daemon-restarting`, `watchdog.lock`).
-4. stdout `Uninstalled ckanban daemon`, then `process.exit(0)`. Board data is kept.
+4. If `~/Applications/ckanban status.app` (the menu bar app) exists: runs its `ckanban-status --login off` (10 s limit; turns Open at login off), `pkill -x ckanban-status`, removes the app and prints `Removed the ckanban status menu bar app` (failure: stderr `Couldn't remove <path> (<reason>); drag it to the Bin to remove it.`).
+5. stdout `Uninstalled ckanban daemon`, then `process.exit(0)`. Board data is kept.
 
 ### `ckanban watchdog` and `ckanban fix`
 

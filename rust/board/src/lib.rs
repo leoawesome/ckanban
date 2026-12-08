@@ -5,6 +5,7 @@
 //! (`core`), the bus (`bus`) and `/api/events` (`events`), board mode and its fallbacks (`mode`), the data folder lock
 //! (`lock`), and the Bun satellite's edge (`satellite`). One folder per later task, empty until it lands.
 
+pub mod activity;
 pub mod api;
 pub mod bus;
 pub mod core;

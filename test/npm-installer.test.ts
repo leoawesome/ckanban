@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { assetName, assetUrl, expectedSum, installBinary, sha256 } from "../npm/lib/install.js";
+import { assetName, assetUrl, expectedSum, installBinary, installMenuApp, sha256 } from "../npm/lib/install.js";
 
 test("npm installer picks the release asset for each Mac chip, nothing elsewhere", () => {
   expect(assetName("darwin", "arm64")).toBe("ckanban-darwin-arm64");
@@ -38,5 +38,28 @@ test("npm installer puts nothing in place when the checksum doesn't match", asyn
   } finally {
     globalThis.fetch = realFetch;
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("npm installer skips the menu bar app quietly when a release has none, and refuses a bad checksum", async () => {
+  const realFetch = globalThis.fetch;
+  const fetched: string[] = [];
+  const quiet = { log: () => {}, warn: () => {} };
+  try {
+    // An older release: SHA256SUMS lists only the binaries, so the zip isn't even downloaded.
+    globalThis.fetch = (async (url: string) => {
+      fetched.push(String(url));
+      return new Response(`${"0".repeat(64)}  ckanban-darwin-arm64\n`);
+    }) as unknown as typeof fetch;
+    expect(await installMenuApp({ version: "0.14.0", ...quiet })).toBeNull();
+    expect(fetched.every((u) => u.endsWith("SHA256SUMS"))).toBe(true);
+    // Listed, but the download doesn't match: nothing put in place.
+    const warned: string[] = [];
+    globalThis.fetch = (async (url: string) =>
+      new Response(String(url).endsWith("SHA256SUMS") ? `${"0".repeat(64)}  ckanban-status.zip\n` : "tampered")) as unknown as typeof fetch;
+    expect(await installMenuApp({ version: "0.14.0", log: () => {}, warn: (m: string) => warned.push(m) })).toBeNull();
+    expect(warned.join()).toContain("Checksum mismatch");
+  } finally {
+    globalThis.fetch = realFetch;
   }
 });

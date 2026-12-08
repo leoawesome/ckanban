@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag to publish, e.g. v0.15.0"
+        description: "Tag to publish, e.g. v0.15.0 (a dry run may also name a branch, e.g. main)"
         required: true
       dry_run:
         description: "Build, sign and notarize only: publish nothing (no GitHub release, no npm)"
@@ -47,8 +47,11 @@ jobs:
       - run: bun install --frozen-lockfile
         working-directory: web
       - name: Release notes from CHANGELOG.md
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          bun scripts/release-notes.ts "${TAG}" > notes.md
+          # A dry run may build a branch (e.g. main) that has no CHANGELOG section yet.
+          bun scripts/release-notes.ts "${TAG}" > notes.md || { [ "${DRY_RUN}" = "true" ] && echo "Dry run of ${TAG}" > notes.md; } || exit 1
           prev=$(git tag --sort=-v:refname --merged HEAD | grep -vx "${TAG}" | head -1)
           [ -n "$prev" ] && printf '\n**Full Changelog**: https://github.com/%s/compare/%s...%s\n' "${GITHUB_REPOSITORY}" "$prev" "${TAG}" >> notes.md
           cat notes.md
@@ -102,6 +105,10 @@ jobs:
           # Empty when signing ad-hoc (no Apple secrets): then it pins to the running binary's own team.
           CKANBAN_TEAM_ID: ${{ steps.cert.outputs.identity != '' && secrets.APPLE_TEAM_ID || '' }}
         run: bun scripts/build-bin.ts "${TAG}"
+      - name: Build the menu bar app
+        # "ckanban status.app" (macos/menubar), both chips in one app. Older tags have no macos/menubar and skip it.
+        run: |
+          if [ -f scripts/build-menubar.sh ]; then scripts/build-menubar.sh "${TAG}" dist; fi
       - name: Sign macOS binaries
         env:
           IDENTITY: ${{ steps.cert.outputs.identity }}
@@ -125,6 +132,16 @@ jobs:
               codesign --force --sign - "$f"
             fi
           done
+          # The menu bar app: one executable, no entitlements, its own identifier.
+          APP="dist/ckanban status.app"
+          if [ -d "$APP" ]; then
+            if [ -n "$IDENTITY" ]; then
+              codesign --force --options runtime --timestamp --identifier io.ckanban.status \
+                --keychain "$KEYCHAIN" --sign "$IDENTITY" "$APP"
+            else
+              codesign --force --sign - "$APP"
+            fi
+          fi
       - name: Verify signatures
         if: steps.cert.outputs.identity != ''
         env:
@@ -139,6 +156,15 @@ jobs:
             # The team baked in for Update now's signature pin must be the one that signed it.
             echo "$info" | grep -qx "TeamIdentifier=${APPLE_TEAM_ID}" || { echo "::error::$f is not signed by the team baked in (APPLE_TEAM_ID)"; exit 1; }
           done
+          APP="dist/ckanban status.app"
+          if [ -d "$APP" ]; then
+            codesign --verify --deep --strict --verbose=2 "$APP"
+            info="$(codesign -dv --verbose=4 "$APP" 2>&1)"
+            echo "$info" | grep -E '^(Identifier|Authority|TeamIdentifier|Timestamp)'
+            echo "$info" | grep -q '^Authority=Developer ID Application' || { echo "::error::the menu bar app is not signed with Developer ID"; exit 1; }
+            echo "$info" | grep -q 'flags=.*runtime' || { echo "::error::the menu bar app lacks the hardened runtime"; exit 1; }
+            lipo -archs "$APP/Contents/MacOS/ckanban-status" | grep -q 'x86_64 arm64\|arm64 x86_64' || { echo "::error::the menu bar app is not built for both chips"; exit 1; }
+          fi
       - name: Smoke test
         run: |
           ./dist/ckanban-darwin-arm64 --version
@@ -189,8 +215,34 @@ jobs:
             fi
             rm -f "$zip"
           done
+          # The menu bar app: notarized, then the ticket stapled to it so it opens without asking Apple first.
+          APP="dist/ckanban status.app"
+          if [ -d "$APP" ]; then
+            zip="$RUNNER_TEMP/ckanban-status-notarize.zip"
+            ditto -c -k --keepParent "$APP" "$zip"
+            out="$(xcrun notarytool submit "$zip" --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" \
+              --team-id "$APPLE_TEAM_ID" --wait --timeout 30m --output-format json)" || true
+            echo "$out"
+            status="$(printf '%s' "$out" | plutil -extract status raw -o - - 2>/dev/null || true)"
+            id="$(printf '%s' "$out" | plutil -extract id raw -o - - 2>/dev/null || true)"
+            if [ -n "$id" ]; then
+              xcrun notarytool log "$id" --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" || true
+            fi
+            if [ "$status" != "Accepted" ]; then
+              echo "::error::Notarization of the menu bar app ended with status '${status:-unknown}'"
+              exit 1
+            fi
+            xcrun stapler staple "$APP"
+            xcrun stapler validate "$APP"
+            spctl --assess --type execute --verbose=2 "$APP"
+            rm -f "$zip"
+          fi
       - name: Checksums
-        run: cd dist && shasum -a 256 ckanban-darwin-* > SHA256SUMS
+        run: |
+          # The menu bar app goes out as one zip (signed, notarized and stapled when the Apple secrets are set).
+          if [ -d "dist/ckanban status.app" ]; then (cd dist && ditto -c -k --keepParent "ckanban status.app" ckanban-status.zip); fi
+          cd dist && shasum -a 256 ckanban-darwin-* $(ls ckanban-status.zip 2>/dev/null) > SHA256SUMS
+          cat SHA256SUMS
       - name: Publish release
         if: ${{ !inputs.dry_run }}
         env:
@@ -198,7 +250,7 @@ jobs:
         run: |
           # Already released (a re-run for npm): keep the published files and checksums as they are.
           if gh release view "${TAG}" >/dev/null 2>&1; then echo "Release ${TAG} exists, not changed"; exit 0; fi
-          gh release create "${TAG}" dist/ckanban-darwin-arm64 dist/ckanban-darwin-x64 dist/SHA256SUMS --notes-file notes.md --title "${TAG}"
+          gh release create "${TAG}" dist/ckanban-darwin-arm64 dist/ckanban-darwin-x64 $(ls dist/ckanban-status.zip 2>/dev/null) dist/SHA256SUMS --notes-file notes.md --title "${TAG}"
       - uses: actions/setup-node@v4
         if: ${{ !inputs.dry_run }}
         with:

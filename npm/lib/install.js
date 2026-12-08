@@ -2,7 +2,7 @@
 // and puts it in place. Same steps as install.sh, in plain Node (no Bun needed).
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -103,4 +103,55 @@ export async function installBinary({ version = "latest", dir = binDir(), log = 
 
 export function isInstalled(dir = binDir()) {
   return existsSync(join(dir, "ckanban"));
+}
+
+export const MENU_ZIP = "ckanban-status.zip";
+export function menuAppPath(home = homedir()) {
+  return join(home, "Applications", "ckanban status.app");
+}
+
+/**
+ * The menu bar app (what every board is doing, from the Mac's menu bar) to ~/Applications, checked against the
+ * release's SHA256SUMS. Never fails the install: an older release without it, a failed download or a bad checksum
+ * only skips it. Returns the app's path, or null when it wasn't installed.
+ */
+export async function installMenuApp({ version = "latest", log = console.log, warn = console.warn } = {}) {
+  try {
+    const url = assetUrl(MENU_ZIP, version);
+    const sums = (await download(url.replace(/[^/]+$/, "SHA256SUMS"))).toString("utf8");
+    const want = expectedSum(sums, MENU_ZIP);
+    if (!want) return null;
+    const zip = await download(url);
+    if (sha256(zip) !== want) {
+      warn("! Checksum mismatch for the menu bar app: not installed.");
+      return null;
+    }
+    const dir = mkdtempSync(join(tmpdir(), "ckanban-status-"));
+    try {
+      writeFileSync(join(dir, MENU_ZIP), zip);
+      const x = spawnSync("ditto", ["-x", "-k", join(dir, MENU_ZIP), join(dir, "out")], { stdio: "ignore" });
+      const built = join(dir, "out", "ckanban status.app");
+      if (x.status !== 0 || !existsSync(built)) {
+        warn("! Couldn't unpack the menu bar app.");
+        return null;
+      }
+      spawnSync("pkill", ["-x", "ckanban-status"], { stdio: "ignore" });
+      const target = menuAppPath();
+      mkdirSync(join(target, ".."), { recursive: true });
+      rmSync(target, { recursive: true, force: true });
+      // ditto copies across disks and keeps the signature's extended attributes.
+      if (spawnSync("ditto", [built, target], { stdio: "ignore" }).status !== 0) {
+        warn("! Couldn't put the menu bar app in place.");
+        return null;
+      }
+      spawnSync("xattr", ["-dr", "com.apple.quarantine", target], { stdio: "ignore" });
+      log(`✓ Installed the menu bar app (${target})`);
+      return target;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  } catch {
+    warn("! Couldn't download the menu bar app; the board works without it.");
+    return null;
+  }
 }

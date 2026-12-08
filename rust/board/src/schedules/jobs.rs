@@ -488,7 +488,11 @@ impl Schedules {
         let cmd = a("command").to_string();
         self.inflight.lock().insert(id.clone(), slug.to_string());
         let (me, slug2, running2) = (self.clone(), slug.to_string(), running.clone());
+        // Listed for the menu bar until the command ends; a click opens the ticket that set it up, if any.
+        let source = j.get("sourceTicketId").and_then(Value::as_str).filter(|s| !s.is_empty());
+        let work = crate::activity::start(crate::activity::Kind::Job, slug, source, Some(st(&j, "name")));
         std::thread::spawn(move || {
+            let _work = work;
             let key = id.clone();
             let m2 = me.clone();
             let result = super::script::run_command(&cmd, &folder, &env, timeout, move |s| {

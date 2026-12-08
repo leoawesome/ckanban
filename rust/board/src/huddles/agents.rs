@@ -518,11 +518,14 @@ impl Agents {
         };
         let started = Arc::new(Mutex::new(resume));
         let mut last_write = 0.0;
+        // Listed for the menu bar under its host ticket while this helper's process runs (idle between turns).
+        let work = crate::activity::start(crate::activity::Kind::Huddle, slug, Some(&host_id), None);
         let on_event: runner::OnEvent = {
             let (me, run, started, wtx) = (self.clone(), run.clone(), started.clone(), wtx.clone());
             let (slug, hid, handle, hs) = (slug.to_string(), hid.to_string(), handle.to_string(), hs.clone());
             let default_model = model.clone().unwrap_or_default();
             Box::new(move |ev: &Value| {
+                work.work.event(ev);
                 let ty = ev.get("type").and_then(Value::as_str).unwrap_or("");
                 if ty == "stream_event" || Self::shutting_down(&hs) {
                     return;

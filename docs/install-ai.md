@@ -23,11 +23,11 @@ command -v gh && gh auth status
 curl -fsSL https://ckanban.dev/install | bash
 ```
 
-This downloads the `ckanban` binary to `~/.local/bin/ckanban`, installs a launchd agent (`~/Library/LaunchAgents/io.ckanban.daemon.plist`), starts it, and opens http://localhost:7777.
+This downloads the `ckanban` binary to `~/.local/bin/ckanban`, installs a launchd agent (`~/Library/LaunchAgents/io.ckanban.daemon.plist`), starts it, puts the menu bar app in `~/Applications/ckanban status.app` and starts it (it opens at login from then on; the user can untick that in its menu), and opens http://localhost:7777.
 
 If `curl` can't reach ckanban.dev or raw.githubusercontent.com but Node is installed, `npx --yes ckanban` does the same steps.
 
-Options (environment variables, put before `bash`): `CKANBAN_VERSION=0.1.0` pins a version; `CKANBAN_BIN_DIR=/path` changes the install folder; `CKANBAN_NO_DAEMON=1` installs the program without starting the background service (start it later with `ckanban install`).
+Options (environment variables, put before `bash`): `CKANBAN_VERSION=0.1.0` pins a version; `CKANBAN_BIN_DIR=/path` changes the install folder; `CKANBAN_NO_DAEMON=1` installs the program without starting the background service (start it later with `ckanban install`); `CKANBAN_NO_MENUBAR=1` skips the menu bar app.
 
 ## 3. Make `ckanban` available on PATH
 

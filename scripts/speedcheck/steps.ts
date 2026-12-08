@@ -123,6 +123,20 @@ export const DESKTOP: Step[] = [
   },
   { step: "Reload (warm)", limitMs: 1500, run: async (c) => ({ ms: await reloadToCards(c.page, null) }) },
   {
+    // What the Mac menu bar app asks every 5 seconds; it must stay cheap however many tickets the boards hold.
+    step: "Menu bar status (slowest of 10)", limitMs: 300,
+    run: async (c) => {
+      const all: number[] = [];
+      for (let i = 0; i < 10; i++) {
+        const t = performance.now();
+        const a = await c.api("/api/activity");
+        if (!Array.isArray(a?.items)) return { ms: null, note: "no items in the answer" };
+        all.push(Math.round(performance.now() - t));
+      }
+      return { ms: Math.max(...all), note: `${all.join(", ")} ms` };
+    },
+  },
+  {
     step: "Open the Done column", limitMs: 1500,
     run: async (c) => {
       const strip = await c.page.rect(`[...document.querySelectorAll('.column-strip')].find(s => /Done/.test(s.textContent))`);
