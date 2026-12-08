@@ -423,6 +423,7 @@ impl Tickets {
             waits_for_start: truthy(input.get("waitsForStart")),
             tool: truthy(input.get("tool")),
             start_from: s("startFrom"),
+            dont_touch: super::dont_touch::normalize(input.get("dontTouch")),
         };
         let parent_id = nt.parent_id.clone();
         let t = {
@@ -456,7 +457,7 @@ impl Tickets {
     }
 
     /// `Board.updateTicket`: the user's or a run's change to a ticket. `patch` holds Bun's patch fields (`title`,
-    /// `body`, `status`, `order`, `mode`, `notice`, `dependsOn`, `needs`, `tags`, `suggestedTags`, `important`,
+    /// `body`, `status`, `order`, `mode`, `notice`, `dependsOn`, `needs`, `tags`, `suggestedTags`, `important`, `dontTouch`,
     /// `runCapUsd`, `model`, `effort`, `ultracode`, `chrome`, `browsers`, `expectedBody`, `parentId: null`, `pinned`).
     /// A Conflict is 409, other refusals 400.
     pub fn update(&self, slug: &str, id: &str, patch: &Map<String, Value>, by_user: bool) -> Result<Arc<Tk>, Refusal> {
@@ -485,6 +486,11 @@ impl Tickets {
         }
         if patch.contains_key("tags") {
             clean.insert("tags".into(), json!(normalize_tags(patch.get("tags"))));
+        }
+        // The "Don't touch" list; an empty one is cleared. Its check (`dontTouchCheck`) runs again at the next run's end.
+        if patch.contains_key("dontTouch") {
+            let lines = super::dont_touch::normalize(patch.get("dontTouch"));
+            clean.insert("dontTouch".into(), if lines.is_empty() { Value::Null } else { json!(lines) });
         }
         if patch.contains_key("suggestedTags") || patch.contains_key("tags") {
             // A suggestion that is now a tag is no longer a suggestion.

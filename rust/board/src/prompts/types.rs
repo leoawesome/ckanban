@@ -27,6 +27,8 @@ pub struct Ticket {
     pub seen_at: Option<String>,
     pub automation_setup: Option<bool>,
     pub checkin_setup: Option<bool>,
+    /// The "Don't touch" list, one line each.
+    pub dont_touch: Option<Vec<String>>,
 }
 
 impl Ticket {

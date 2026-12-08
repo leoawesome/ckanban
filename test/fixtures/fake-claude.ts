@@ -25,7 +25,7 @@
 // <dir>/<slug>--<id>.name so later runs of that ticket use it too. The file is a JSON array of steps, one per run: the
 // first is taken and removed; none left behaves as FAKE_MODE. A step: { mode?, status?, summary?, prUrl?, noiseKb? (that
 // many assistant text events of about 1 KB each, for a long run log), files?: {rel: text}
-// (written in cwd), sh?: string[] (each run with sh -c in cwd), outputs?: {rel: text} (in CKANBAN_OUTPUT_DIR),
+// (written in cwd), writes?: {rel: text} (as files, each also named in a Write tool call), sh?: string[] (each run with sh -c in cwd), outputs?: {rel: text} (in CKANBAN_OUTPUT_DIR),
 // calls?: [{method, path, body?}] (sent to the board with x-ckanban-run: CKANBAN_TICKET, `{ticket}` standing for its id; each answer appended to
 // <dir>/<name>.out.jsonl as {method, path, status, data}), waitFile?: path (waits until it exists before it ends) }.
 // Side calls (`--output-format json`) never take a step. Every run that takes a step appends {name, cwd, ticket, args, prompt} to <dir>/<name>.runs.jsonl.
@@ -141,7 +141,7 @@ if (process.env.FAKE_ARGS_FILE) {
     ...(envKeys.length ? { env: Object.fromEntries(envKeys.map((k) => [k, process.env[k] ?? null])) } : {}),
   }) + "\n");
 }
-type Step = { mode?: string; status?: string; summary?: string; prUrl?: string; noiseKb?: number; files?: Record<string, string>; sh?: string[]; outputs?: Record<string, string>;
+type Step = { mode?: string; status?: string; summary?: string; prUrl?: string; noiseKb?: number; files?: Record<string, string>; writes?: Record<string, string>; sh?: string[]; outputs?: Record<string, string>;
   calls?: { method: string; path: string; body?: unknown }[]; waitFile?: string };
 let scriptName: string | null = null;
 let step: Step | null = null;
@@ -256,6 +256,14 @@ if (step) {
     }
   };
   if (step.files) put(process.cwd(), step.files);
+  // `writes`: written like `files`, and each named in a Write tool call, as the real CLI's edits are (the run's log
+  // then lists them, which a folder without version history relies on).
+  if (step.writes) {
+    put(process.cwd(), step.writes);
+    for (const rel of Object.keys(step.writes)) {
+      emit({ type: "assistant", message: { content: [{ type: "tool_use", id: `tu_w_${rel}`, name: "Write", input: { file_path: `${process.cwd()}/${rel}` } }] } });
+    }
+  }
   for (const cmd of step.sh ?? []) {
     const r = Bun.spawnSync(["sh", "-c", cmd], { cwd: process.cwd(), stdout: "pipe", stderr: "pipe" });
     if (r.exitCode !== 0) process.stderr.write(`fake step: ${cmd} failed: ${r.stderr.toString()}\n`);

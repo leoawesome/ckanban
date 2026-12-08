@@ -708,3 +708,26 @@ pub fn wake_summary(kind: &str, events: usize, group: bool) -> String {
     let what = if events == 1 { format!("a {tickets}") } else { tickets.replacen("ticket", "tickets", 1) };
     format!("{events} update{} from {what}", if events == 1 { "" } else { "s" })
 }
+
+/// The ticket's "Don't touch" list as limits for the run, "" when it has none. Lines that are files or folders
+/// (`tickets::dont_touch::classify`) are checked by the board when the run ends; the others are rules for Claude.
+pub fn dont_touch_section(t: &Ticket) -> String {
+    let lines: Vec<&String> = t.dont_touch.iter().flatten().filter(|l| !l.trim().is_empty()).collect();
+    if lines.is_empty() {
+        return String::new();
+    }
+    let (paths, rules): (Vec<&&String>, Vec<&&String>) = lines.iter().partition(|l| crate::tickets::dont_touch::classify(l).is_some());
+    let mut out = String::from("\n# Don't touch\nThe user fenced off parts of the project for this ticket. Keep to these limits:\n");
+    if !paths.is_empty() {
+        let list: Vec<String> = paths.iter().map(|p| format!("`{}`", p.trim())).collect();
+        out.push_str(&format!(
+            "- Don't change, add or delete these files and folders (the board compares them with the files you changed when the run ends and flags every match): {}\n",
+            list.join(", ")
+        ));
+    }
+    for r in rules {
+        out.push_str(&format!("- {}\n", r.trim()));
+    }
+    out.push_str("If the work can't be done inside these limits, leave those files as they are and say so in your reply.\n");
+    out
+}

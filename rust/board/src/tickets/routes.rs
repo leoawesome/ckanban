@@ -341,6 +341,9 @@ impl Writes {
         if !matches!(b.get("main"), None | Some(Value::Null) | Some(Value::Bool(_))) {
             return Err(bad("main must be true or false"));
         }
+        if !matches!(b.get("dontTouch"), None | Some(Value::Null) | Some(Value::String(_))) && !b.get("dontTouch").and_then(Value::as_array).is_some_and(|a| a.iter().all(Value::is_string)) {
+            return Err(bad("dontTouch must be a list of lines, a text or null"));
+        }
         let who = self.who();
         if want_main {
             if truthy(b.get("parentId")) {
@@ -522,6 +525,9 @@ impl Writes {
             }
         }
         input.insert("important".into(), Value::Bool(b.get("important") == Some(&Value::Bool(true))));
+        if b.get("dontTouch").is_some() {
+            input.insert("dontTouch".into(), b.get("dontTouch").cloned().unwrap_or(Value::Null));
+        }
         if let Some(po) = part_of.clone().filter(|_| !tool) {
             input.insert("partOf".into(), po.into());
             if let Some(via) = part_of_via {
@@ -682,6 +688,16 @@ impl Writes {
             if let Some(v) = strings(b.get(k)) {
                 patch.insert(k.into(), json!(v));
             }
+        }
+        match b.get("dontTouch") {
+            None => {}
+            Some(Value::Null | Value::String(_)) => {
+                patch.insert("dontTouch".into(), b["dontTouch"].clone());
+            }
+            Some(Value::Array(a)) if a.iter().all(Value::is_string) => {
+                patch.insert("dontTouch".into(), b["dontTouch"].clone());
+            }
+            Some(_) => return Err(bad("dontTouch must be a list of lines, a text or null")),
         }
         match b.get("parentId") {
             Some(Value::Null) => {

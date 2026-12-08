@@ -13,6 +13,7 @@ pub mod limit;
 pub mod rules;
 pub mod types;
 pub mod board;
+mod dont_touch;
 mod followups;
 mod limits;
 pub mod once;

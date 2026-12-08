@@ -5,7 +5,7 @@ use super::js::{self, plural, some_text};
 use super::planning::open_questions_rule;
 use super::rules::{
     CHAT_PLAIN_WORDS, CHROME_RULE, JOB_RULE, MAIN_QUESTIONS_RULE, REPLY_RULE, RESULT_RULE, SCHEDULES_RULE,
-    SELF_MOVE_RULE, artifact_rule, auto_section, bug_report_rule, can_commit, context, notes_section, recall_section,
+    SELF_MOVE_RULE, artifact_rule, auto_section, bug_report_rule, can_commit, context, dont_touch_section, notes_section, recall_section,
     review_file_rule, wake_summary, where_rule,
 };
 use super::types::{Comment, MainRole, Question, Ticket, ToolRole};
@@ -174,6 +174,7 @@ pub fn tool_first_prompt(t: &Ticket, r: &ToolRole, ctx: &ToolContext) -> String 
             "\n\n",
             if body.is_empty() { "(no description)" } else { body },
             "\n",
+            dont_touch_section(t),
             notes_section(&notes),
             "\n",
             recall_section(ctx.recall.as_deref()),

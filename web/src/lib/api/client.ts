@@ -315,6 +315,8 @@ export const api = {
     needs?: string[]; tags?: string[]; important?: boolean; proposedAs?: string; partOf?: string; kind?: TicketKind;
     /** This ticket's model and effort (left out = board default). */
     model?: string; effort?: string;
+    /** The "Don't touch" list, one line each. */
+    dontTouch?: string[];
   }) => req<Ticket>("POST", t(slug), input),
   /** The feature's "Where we are" status (on any ticket of its family). */
   featureStatus: (slug: string, id: string) => req<FeatureStatus>("GET", `${t(slug, id)}/status`),
@@ -328,7 +330,7 @@ export const api = {
       "POST", `${t(slug, id)}/gather`, { tickets, newGroup }),
   plan: (slug: string, id: string, action: "start" | "pause" | "resume" | "done") =>
     req<Ticket>("POST", `${t(slug, id)}/plan`, { action }),
-  updateTicket: (slug: string, id: string, patch: Partial<Pick<Ticket, "title" | "body" | "status" | "order" | "mode" | "notice" | "needs" | "tags" | "suggestedTags" | "important" | "runCapUsd" | "model" | "effort" | "ultracode" | "chrome" | "browsers">> & { expectedBody?: string; pinned?: boolean; freshChat?: boolean; oneSession?: true }) =>
+  updateTicket: (slug: string, id: string, patch: Partial<Pick<Ticket, "title" | "body" | "status" | "order" | "mode" | "notice" | "needs" | "tags" | "suggestedTags" | "important" | "runCapUsd" | "model" | "effort" | "ultracode" | "chrome" | "browsers" | "dontTouch">> & { expectedBody?: string; pinned?: boolean; freshChat?: boolean; oneSession?: true }) =>
     req<Ticket>("PATCH", t(slug, id), patch),
   /** cancelJobs: ids of the waiting jobs the user chose to cancel with it (left out: every job stays scheduled). */
   deleteTicket: (slug: string, id: string, cancelJobs?: string[]) =>

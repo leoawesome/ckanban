@@ -17,6 +17,8 @@ import { StarToggle } from "../../components/StarToggle";
 import { TagEditor } from "./Tags";
 import { usePhone } from "../../hooks/usePhone";
 import { FormError } from "../../components/formParts";
+import { DontTouchBox } from "../ticket/DontTouch";
+import { listLines } from "../ticket/dontTouchText";
 
 export function NewTicketDialog({ slug, folder, profile, knownTags = [], tickets = [], onClose, onCreate }: {
   slug: string;
@@ -28,7 +30,7 @@ export function NewTicketDialog({ slug, folder, profile, knownTags = [], tickets
   /** The board's tickets: a new ticket that shares words with an open feature is offered to it. */
   tickets?: Ticket[];
   onClose: () => void;
-  onCreate: (input: { title: string; body: string; status: Status; sessionId?: string; mode?: TicketMode; important?: boolean; tags?: string[]; partOf?: string; model?: string; effort?: string }) => Promise<void>;
+  onCreate: (input: { title: string; body: string; status: Status; sessionId?: string; mode?: TicketMode; important?: boolean; tags?: string[]; partOf?: string; model?: string; effort?: string; dontTouch?: string[] }) => Promise<void>;
 }) {
   const [mode, setMode] = useState<TicketMode>("interview");
   const [session, setSession] = useState<ClaudeSession | null>(null);
@@ -43,6 +45,9 @@ export function NewTicketDialog({ slug, folder, profile, knownTags = [], tickets
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState("");
   const [runOpen, setRunOpen] = useState(false);
+  // The "Don't touch" list, folded until opened.
+  const [fence, setFence] = useState("");
+  const [fenceOpen, setFenceOpen] = useState(false);
   // Tags live behind the description toolbar's "# Tag": the row shows while the ticket has tags or "+ tag" is open.
   const [tagSignal, setTagSignal] = useState(0);
   const [tagEditing, setTagEditing] = useState(false);
@@ -76,7 +81,7 @@ export function NewTicketDialog({ slug, folder, profile, knownTags = [], tickets
     if (busy || !title.trim() || images.uploading) return;
     setBusy(true);
     try {
-      await onCreate({ title: title.trim(), body, status, sessionId: session?.id, mode, ...(important ? { important } : {}), ...(tags.length ? { tags } : {}), ...(partOf ? { partOf } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+      await onCreate({ title: title.trim(), body, status, sessionId: session?.id, mode, ...(important ? { important } : {}), ...(tags.length ? { tags } : {}), ...(partOf ? { partOf } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(listLines(fence).length ? { dontTouch: listLines(fence) } : {}) });
     } catch (e: any) {
       setErr(e.message);
       setBusy(false);
@@ -87,7 +92,7 @@ export function NewTicketDialog({ slug, folder, profile, knownTags = [], tickets
     // Plain Enter in the title does nothing: starting a run should be deliberate (button or ⌘Enter).
     // ⌘S creates in Backlog, ⌘I switches how Claude works, ⌘D stars, anywhere in the dialog (also on its frame or ×);
     // each also keeps the browser's own ⌘S / ⌘D dialogs shut.
-    <Modal title="New ticket" className="new-ticket-modal" onClose={onClose} guard={!busy && (!!title.trim() || !!body.trim())}
+    <Modal title="New ticket" className="new-ticket-modal" onClose={onClose} guard={!busy && (!!title.trim() || !!body.trim() || !!fence.trim())}
       onKeys={(e) => {
         const k = newTicketKey(e.nativeEvent);
         if (!k) return;
@@ -122,6 +127,7 @@ export function NewTicketDialog({ slug, folder, profile, knownTags = [], tickets
             </button>
           } />
         <FeatureChoice state={fc} hideNoMatchOnPhone />
+        <DontTouchBox value={fence} onChange={setFence} open={fenceOpen} onToggle={() => setFenceOpen((o) => !o)} optional disabled={busy} />
         <div className="new-ticket-how">
           <ModeToggle value={mode} onChange={setMode} keyHint="⌘I" />
           {/* Small: only what runs. Tapping it shows the Model and Effort pickers below. */}

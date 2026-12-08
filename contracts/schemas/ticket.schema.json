@@ -73,6 +73,18 @@
     "proposedAs": { "type": ["string", "null"] },
     "dependsOn": { "$ref": "#/$defs/strings" },
     "needs": { "$ref": "#/$defs/strings" },
+    "dontTouch": { "type": ["array", "null"], "items": { "type": "string" }, "description": "The Don't touch list, one line each." },
+    "dontTouchCheck": {
+      "type": ["object", "null"],
+      "required": ["at", "crossed", "moreCrossed", "changed", "from"],
+      "properties": {
+        "at": { "type": "string" },
+        "crossed": { "type": "array", "items": { "type": "object", "required": ["file", "line"], "properties": { "file": { "type": "string" }, "line": { "type": "string" } } } },
+        "moreCrossed": { "type": "number" },
+        "changed": { "type": "number" },
+        "from": { "enum": ["changes", "edits"] }
+      }
+    },
     "tags": { "$ref": "#/$defs/strings" },
     "suggestedTags": { "$ref": "#/$defs/strings" },
     "branchedFrom": { "type": ["string", "null"] },

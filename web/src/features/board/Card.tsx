@@ -21,6 +21,8 @@ import { watchMotion } from "./cardMotion";
 import { FolderShareNote } from "./FolderShareNote";
 import { SameFilesChip } from "./SameFilesChip";
 import { sameFilesOthers } from "./sameFiles";
+import { DontTouchChip } from "../ticket/DontTouch";
+import { cardChip } from "../ticket/dontTouchText";
 import { attentionLabel, cardFamily, folderShareText, folderWaitPill, familyLineText, partChip, cardHuddleLine, HUDDLE_WORKING, huddleLineText, familyWorkingNames, finishMark, foldChips, openedAt, overCap, previewShown, shouldPulse, signInError, stepAge, stepsShown, stepsText, type FinishMark } from "./cardState";
 import { boardColumnOf } from "./columns";
 import { usePhone } from "../../hooks/usePhone";
@@ -321,6 +323,8 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   );
   // Its copy changes files another active ticket's copy changes too (worked out in the background).
   const sameFiles = sameFilesOthers(ticket).length > 0;
+  // Its last run against its "Don't touch" list: a warning when it crossed it, a quiet note when it stayed inside.
+  const fence = !!cardChip(ticket);
   const pill = signInChip || (finish ? finishBadge(finish) : badge) || (ticket.autoHuddle && ownWorking && autoHuddleChip(ticket.autoHuddle)) || shareChip || planPill || null;
   // Something on this card moves (a face, spinner, pulse, the running edge, the arrival ring): watched so its motion
   // pauses while it is off screen or under the open ticket (cardMotion.ts). Generous on purpose: a card left out
@@ -379,7 +383,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
           {plainPreview(last.from === "huddle" ? digestPreview(last.text) : last.text)}
         </div>
       )}
-      {(pill || facts.length > 0 || ticket.scheduleId || ticket.needs?.length || ticket.devices || ticket.followUp || sameFiles || hasJobs || ticket.terminalOpen || extras.length > 0) && (
+      {(pill || facts.length > 0 || ticket.scheduleId || ticket.needs?.length || ticket.devices || ticket.followUp || sameFiles || fence || hasJobs || ticket.terminalOpen || extras.length > 0) && (
         <div className="card-meta" id={a11yId && `${a11yId}-meta`}>
           {pill}
           {ticket.scheduleId && (
@@ -393,6 +397,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
             <FollowUpChip slug={limit.slug} ticket={ticket} onError={limit.onError} disabled={dragging} />
           )}
           {sameFiles && <SameFilesChip ticket={ticket} onOpenTicket={onOpenTicket} disabled={dragging} />}
+          {fence && <DontTouchChip ticket={ticket} />}
           {hasJobs && <JobChip jobs={jobs!} ticketId={ticket.id} onOpen={dragging ? undefined : onOpenJobs} />}
           {ticket.workdir && ticket.terminalOpen && <span className="badge running" title="This ticket's Claude Code chat is open in a terminal"><span className="live-dot" /> In terminal</span>}
           {folded.shown.map((x) => <Fragment key={x.key}>{x.node}</Fragment>)}

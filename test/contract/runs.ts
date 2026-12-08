@@ -13,6 +13,8 @@ export interface Step {
   prUrl?: string;
   noiseKb?: number;
   files?: Record<string, string>;
+  /** Written like `files`, each also named in a Write tool call (the run's log lists it). */
+  writes?: Record<string, string>;
   sh?: string[];
   outputs?: Record<string, string>;
   calls?: { method: string; path: string; body?: unknown }[];

@@ -1,6 +1,7 @@
 import type { HuddleLine } from "../../../features/board/cardState";
 import type { Status } from "../../../features/board/columns";
 import type { SameFilesOther } from "../../../features/board/sameFiles";
+import type { DontTouchCheck } from "../../../features/ticket/dontTouchText";
 import type { TicketKind } from "../../../features/family/family";
 import type { PrStatus, TicketPr } from "../../../features/ticket/prText";
 import type { BrowserPick, TicketDevices } from "./browsers";
@@ -226,6 +227,10 @@ export interface Ticket {
    * change too: who, and the shared files (the first 8, `moreFiles` more). Null when it shares none.
    */
   sameFiles?: { others: SameFilesOther[] } | null;
+  /** "Don't touch": one line each. Files and folders are checked when a run ends; other lines are told to Claude. */
+  dontTouch?: string[] | null;
+  /** The list against the files the last run's ticket changed (null or missing: no checked line, or no run yet). */
+  dontTouchCheck?: DontTouchCheck | null;
   /** A plan child waiting on the user (questions, a proposal to apply, in Planning); the plan won't start it. */
   userWait?: string | null;
   /** Set once this ticket's plan was started: the board runs its children unattended. */

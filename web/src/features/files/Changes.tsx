@@ -51,8 +51,10 @@ const newId = () => Math.random().toString(36).slice(2, 10);
  * there are many), the selected file's diff with line comments on the right. On a phone, or `compact` (the side column),
  * one pane at a time: the list, then the tapped file's diff with Back.
  */
-export function Changes({ slug, ticket, state, onSent, onError, compact = false }: {
+export function Changes({ slug, ticket, state, onSent, onError, compact = false, focus = null }: {
   slug: string;
+  /** Open this file (each new `n` opens it again), as "See the change" asks. */
+  focus?: { path: string; n: number } | null;
   ticket: Ticket;
   state: DiffState;
   /** One pane at a time, as on a phone (the side panel column). */
@@ -80,6 +82,11 @@ export function Changes({ slug, ticket, state, onSent, onError, compact = false 
   const inFolder = !ticket.worktree;
   const diffOn = phone && reading && !!file;
   useLayer(() => setReading(false), { active: diffOn, skipInInputs: true });
+  useEffect(() => {
+    if (!focus) return;
+    setPicked(focus.path);
+    setReading(true);
+  }, [focus?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   useLayer(() => setMenu(false), { active: menu });
   useEffect(() => {
     if (!menu) return;
