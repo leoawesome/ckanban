@@ -14,8 +14,9 @@
 //! last message, what it left open (`pending`), and `cache` (how cold the conversation is; null when the provider
 //! can't tell). Each entry is a JSON object, the shape the web UI gets:
 //!
-//! - always: `uuid` (unique in the conversation), `at` (ISO time), `role` (`user` | `assistant`), `kind` (`text`,
-//!   `tool`, `agent`, `workflow`, `board`: the board's own note), `text`.
+//! - always: `uuid` (unique in the conversation), `at` (ISO time; the conversation's last known time when an item has
+//!   none), `role` (`user` | `assistant`), `kind` (`text`, `tool`, `agent`, `workflow`, `board`: the board's own
+//!   note), `text`.
 //! - optional, set only when they apply: `toolUseId` (a `tool` row: the call's id for the tool route), `agent` (a
 //!   helper agent: `toolUseId`, `description`, `type`, `background`, `status`, `startedAt`, `endedAt`, `updatedAt`,
 //!   `steps`, `stepCount`, `current`, `result`, `error`), `workflow` (a scripted run of many agents), `command`,
@@ -121,7 +122,7 @@ pub trait HistoryFiles: Send + Sync {
     fn workflow_script(&self, file: Option<&Path>, workflow: &Obj) -> Option<String>;
     /// One helper agent of a workflow row (`view`: the row as the chat shows it).
     fn workflow_agent(&self, file: Option<&Path>, view: &Obj, agent_id: &str) -> Option<Value>;
-    /// The conversations started in a project folder, most recently active first (`id`, `title`, `updatedAt`...).
+    /// The conversations started in a project folder, most recently active first (`id`, `title`, `firstPrompt`, `lastActive`).
     fn recent(&self, project_path: &str, limit: usize) -> Vec<Obj>;
     /// A huddle helper's conversation as steps.
     fn helper_steps(&self, raw: &str) -> HelperSteps;
