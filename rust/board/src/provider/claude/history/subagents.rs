@@ -3,8 +3,8 @@
 //!
 //! An `AgentInfo`, `AgentStep` and `AgentTranscript` are JSON objects with Bun's keys in Bun's order.
 
-use super::Obj;
-use super::js;
+use crate::sessions::Obj;
+use crate::sessions::js;
 use parking_lot::Mutex;
 use regex::Regex;
 use serde_json::{Value, json};
@@ -312,33 +312,3 @@ pub fn notified_status(status: &str) -> &'static str {
     }
 }
 
-/// No word from a running agent for this long while the ticket isn't running: it was cut off.
-pub const AGENT_STALE_MS: f64 = 60_000.0;
-
-/// `Date.parse(String(v))` for a JSON value; None is NaN.
-pub(crate) fn date_parse(v: Option<&Value>) -> Option<f64> {
-    match v {
-        Some(Value::String(s)) => ckanban_core::time::parse_date(s),
-        None => None,
-        Some(v) => ckanban_core::time::parse_date(&js::string(v)),
-    }
-}
-
-/// Shown as stopped instead of spinning forever once its run is gone and it went quiet.
-pub fn settle_agent(a: &Obj, run_active: bool, now_ms: f64) -> Obj {
-    if a.get("status").and_then(Value::as_str) != Some("running") || run_active {
-        return a.clone();
-    }
-    if let Some(last) = date_parse(a.get("updatedAt"))
-        && now_ms - last < AGENT_STALE_MS
-    {
-        return a.clone();
-    }
-    let mut out = a.clone();
-    out.insert("status".into(), json!("stopped"));
-    out.insert("current".into(), Value::Null);
-    out
-}
-
-/// Steps a chat row gets up front; the rest load on "show all".
-pub const AGENT_STEP_TAIL: usize = 20;

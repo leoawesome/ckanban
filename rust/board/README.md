@@ -89,16 +89,21 @@ parallel tasks don't clash on `Cargo.toml` and `Cargo.lock`.
 
 ## Sessions and transcripts (R5, `src/sessions/`)
 
-Claude's transcripts as the chat shows them, ported from `src/runs/session-*.ts`, `subagents.ts`, `workflows.ts`,
+Conversations as the chat shows them, ported from `src/runs/session-*.ts`, `subagents.ts`, `workflows.ts`,
 `src/chat/chat-cache.ts`, `tooldetail.ts`, `chat-search.ts` and `src/core/changefeed.ts`. Shapes Bun keeps as objects
-are `serde_json` maps with Bun's key order.
-- Parsing: `parser.rs` (`SessionParser`: fed new bytes, cut anywhere), with `markers.rs`, `cards.rs`, `text.rs` (text,
-  forms and cards inside a line), `chat_cache.rs`, `subagents.rs`, `workflows.rs`.
-- `cache.rs`: `SessionCache`. Reads only what a transcript gained (by size, mtime and inode; a shrunk or replaced file
+are `serde_json` maps with Bun's key order. `sessions/` works only on the common chat format (`provider::Parsed`, see
+`src/provider/history.rs`); reading a provider's own files is the provider's chat history piece
+(`HistoryFiles`, Claude's in `src/provider/claude/history/`: `parser.rs`, `subagents.rs`, `workflows.rs`,
+`tooldetail.rs`, `huddle.rs`, `files.rs`).
+- Shared meaning of text: `markers.rs`, `cards.rs`, `text.rs` (the board's prompts, forms and cards in any provider's
+  text and tool calls), `chat_cache.rs`; `settle.rs` (sub-agent and workflow rows shown as stopped once their run is
+  gone).
+- `cache.rs`: `SessionCache`. Reads only what a transcript gained and feeds it to the provider's `HistoryReader` (by size, mtime and inode; a shrunk or replaced file
   is parsed again), keeps 30 parses plus running ones, and keeps summaries in `session-summaries.json` (tag
-  `2:rust:<hash of this code>`; Bun's summaries are shown as stale until made again). Blocking: callers use
+  `2:rust:<hash of this code and the provider's parsing code>`; Bun's summaries are shown as stale until made again). Blocking: callers use
   `spawn_blocking`; no shared lock is held across a read or a parse.
-- `feed.rs`: the projects folder change feed on FSEvents (`notify`); `watcher.rs`: `session.updated` for the tickets
+- `feed.rs`: the conversations folder change feed on FSEvents (`notify`; the provider names the changed
+  conversation); `watcher.rs`: `session.updated` for the tickets
   written and the sessions the feed reported, a full pass every minute (Done tickets every 10), the first pass only
   takes stock.
 - `routes.rs`: in board mode Rust answers `GET` conversation, tool, agent, workflow script and helper agent,

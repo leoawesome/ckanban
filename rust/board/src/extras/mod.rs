@@ -71,7 +71,7 @@ impl Extras {
                 new_id: Arc::new(learner::new_id),
                 settle_ms: std::env::var("CKANBAN_LEARN_SETTLE_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(120_000),
                 tidy_check_ms: 3_600_000,
-                user_rules: Some(crate::sessions::files::config_dir().join(lessons::RULES_FILE)),
+                user_rules: Some(crate::provider::claude::history::files::config_dir().join(lessons::RULES_FILE)),
             },
         );
         let linker = Arc::new(linker::Linker { index: core.index.clone(), tickets: core.tickets.clone(), side, now: now.clone() });

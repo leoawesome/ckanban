@@ -1448,7 +1448,7 @@ mod tests {
                 new_id: Arc::new(new_id),
                 settle_ms: 0,
                 tidy_check_ms: 0,
-                user_rules: Some(crate::sessions::files::config_dir().join(lessons::RULES_FILE)),
+                user_rules: Some(crate::provider::claude::history::files::config_dir().join(lessons::RULES_FILE)),
             },
         );
         let boards: Vec<String> = learner.dir.list_profiles().unwrap().iter().filter_map(|p| p.slug().map(str::to_string)).collect();
@@ -1485,7 +1485,7 @@ mod tests {
         assert!(sorted.contains(&(1, false)), "a customer message draft is work: {text}");
         assert!(sorted.contains(&(2, true)) && sorted.contains(&(3, false)), "{text}");
 
-        let user = std::fs::read_to_string(crate::sessions::files::config_dir().join(lessons::RULES_FILE)).ok();
+        let user = std::fs::read_to_string(crate::provider::claude::history::files::config_dir().join(lessons::RULES_FILE)).ok();
         let project = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../CLAUDE.md")).ok();
         let already = learn::already_text(project.as_deref(), user.as_deref());
         for (lesson, want) in [

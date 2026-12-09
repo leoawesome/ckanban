@@ -1,7 +1,7 @@
-//! The Claude projects folder change feed (`src/core/changefeed.ts`), on FSEvents through `notify`: one recursive
-//! watch on `<config>/projects` reporting new and growing transcripts (`<project>/<session>.jsonl`) and changes inside
-//! a session's folder (`<project>/<session>/...`: subagents, workflows), so the watcher looks only at the sessions that
-//! changed. While the watch isn't running (`live()` false) the watcher does full passes as before.
+//! The conversations folder change feed (`src/core/changefeed.ts`), on FSEvents through `notify`: one recursive
+//! watch on the provider's conversations folder (`HistoryFiles::root`, Claude's `<config>/projects`) reporting new
+//! and growing conversation files and changes next to them (sub-agents, workflows), which the provider names
+//! (`HistoryFiles::changed`), so the watcher looks only at the sessions that changed. While the watch isn't running (`live()` false) the watcher does full passes as before.
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -9,6 +9,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use notify::{RecursiveMode, Watcher};
 use parking_lot::Mutex;
+
+use crate::provider::HistoryFiles;
 
 /// How often watchers fed by the change feed still look at everything, in case they missed a change.
 pub const SAFETY_PASS_MS: f64 = 60_000.0;
@@ -26,6 +28,7 @@ pub enum Change {
 type Listener = Arc<dyn Fn(&Change) + Send + Sync>;
 
 pub struct SessionFeed {
+    files: Arc<dyn HistoryFiles>,
     root: PathBuf,
     /// The root as FSEvents reports it (symlinks resolved, e.g. /private/var for /var).
     real: PathBuf,
@@ -36,10 +39,12 @@ pub struct SessionFeed {
 }
 
 impl SessionFeed {
-    pub fn new(root: &Path) -> Arc<Self> {
+    pub fn new(files: Arc<dyn HistoryFiles>) -> Arc<Self> {
+        let root = files.root().to_path_buf();
         Arc::new(SessionFeed {
-            root: root.to_path_buf(),
-            real: root.canonicalize().unwrap_or_else(|_| root.to_path_buf()),
+            files,
+            real: root.canonicalize().unwrap_or_else(|_| root.clone()),
+            root,
             watcher: Mutex::new(None),
             live: AtomicBool::new(false),
             next: AtomicU64::new(1),
@@ -106,22 +111,14 @@ impl SessionFeed {
         }
     }
 
-    /// A path the watch reported, relative to the projects folder (None: it couldn't say).
+    /// A path the watch reported, relative to the conversations folder (None: it couldn't say).
     pub fn path(&self, rel: Option<&Path>) {
         let Some(rel) = rel else { return self.emit(&Change::Unknown) };
         let parts: Vec<String> = rel.components().filter_map(|c| match c {
             Component::Normal(s) => s.to_str().map(str::to_string),
             _ => None,
         }).collect();
-        // A project folder itself: nothing in it to look at yet (its files come as their own events).
-        if parts.len() < 2 {
-            return;
-        }
-        let own = parts.len() == 2 && parts[1].ends_with(".jsonl");
-        let session_id = if own { parts[1][..parts[1].len() - 6].to_string() } else { parts[1].clone() };
-        if session_id.is_empty() {
-            return;
-        }
+        let Some((session_id, own)) = self.files.changed(&parts) else { return };
         let file = own.then(|| self.root.join(rel));
         self.emit(&Change::Session { session_id, file });
     }
@@ -147,7 +144,7 @@ mod tests {
 
     #[test]
     fn names_the_session() {
-        let feed = SessionFeed::new(Path::new("/x/projects"));
+        let feed = SessionFeed::new(crate::provider::chat_files(Some(Path::new("/x/projects"))));
         let got = Arc::new(Mutex::new(Vec::new()));
         let g = got.clone();
         let id = feed.subscribe(move |c| g.lock().push(c.clone()));
@@ -169,7 +166,7 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let root = t.path().join("projects");
         std::fs::create_dir_all(root.join("-p")).unwrap();
-        let feed = SessionFeed::new(&root);
+        let feed = SessionFeed::new(crate::provider::chat_files(Some(&root)));
         assert!(feed.start());
         assert!(feed.live());
         let got = Arc::new(Mutex::new(Vec::new()));

@@ -592,7 +592,7 @@ impl Agents {
                     && let (Some(id), Some(usage)) = (msg.and_then(|m| m.get("id")).and_then(Value::as_str), msg.and_then(|m| m.get("usage")))
                 {
                     let model = msg.and_then(|m| m.get("model")).and_then(Value::as_str).filter(|m| !m.is_empty()).unwrap_or(&default_model);
-                    let cost = crate::sessions::workflows::message_cost(model, usage);
+                    let cost = crate::provider::claude::prices::message_cost(model, usage);
                     let mut st = run.st.lock();
                     st.turn.get_or_insert_with(HashMap::new).insert(id.to_string(), cost);
                     if ev.get("parent_tool_use_id").is_none_or(Value::is_null) {

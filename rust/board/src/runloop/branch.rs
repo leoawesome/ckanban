@@ -25,7 +25,7 @@ pub fn fork_session(src: &Path, from: &str, to: &str, from_cwd: &str, to_cwd: &s
 pub fn fork_session_text(src: &Path, mut raw: String, from: &str, to: &str, from_cwd: &str, to_cwd: &str, rename: &[(String, String)]) -> Result<PathBuf, String> {
     let real = |p: &str| std::fs::canonicalize(p).map(|x| x.to_string_lossy().into_owned()).unwrap_or_else(|_| p.to_string());
     let (from_cwd, to_cwd) = (real(from_cwd), real(to_cwd));
-    let dest = crate::sessions::files::projects_dir(None).join(crate::runs::claude::encode_project_dir(&to_cwd)).join(format!("{to}.jsonl"));
+    let dest = crate::provider::claude::history::files::projects_dir(None).join(crate::runs::claude::encode_project_dir(&to_cwd)).join(format!("{to}.jsonl"));
     if dest.exists() {
         return Err(format!("a Claude session {to} already exists"));
     }
@@ -104,7 +104,7 @@ impl RunLoop {
             return Err(RunError::other("ticket file is corrupt"));
         }
         let sid = ts(&src, "sessionId").map(str::to_string);
-        let src_file = sid.as_deref().and_then(|s| crate::sessions::files::find_session_file(&crate::sessions::files::projects_dir(None), s));
+        let src_file = sid.as_deref().and_then(|s| crate::provider::claude::history::files::find_session_file(&crate::provider::claude::history::files::projects_dir(None), s));
         let what = if before.is_some() { "fork" } else { "branch" };
         let (Some(sid), Some(src_file)) = (sid, src_file) else { return Err(RunError::other(format!("this ticket has no Claude conversation to {what} yet"))) };
         if let Some(w) = ts(&src, "workdir")

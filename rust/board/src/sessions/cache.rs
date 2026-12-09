@@ -1,4 +1,5 @@
-//! `SessionCache` (`src/runs/session-cache.ts`): parses transcripts lazily and only reads what a transcript gained since
+//! `SessionCache` (`src/runs/session-cache.ts`): parses conversations into the common chat format lazily, through the
+//! provider's `HistoryFiles` (which reads and parses the provider's own files), and only reads what a transcript gained since
 //! the last read (a file that shrank or was replaced is parsed again from the start), keeps the 30 most recently used
 //! parses (plus running ones), and keeps every session's summary in `<data>/session-summaries.json` so the first page
 //! after a restart doesn't parse every transcript again.
@@ -17,12 +18,8 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use super::feed::SessionFeed;
-use super::files::scan_session_files;
-use super::parser::{Parsed, SessionParser};
-use super::subagents::{self, SubagentCache};
-use super::tooldetail;
-use super::workflows::{self, WorkflowCache};
 use super::{Obj, js};
+use crate::provider::{HistoryFiles, HistoryReader, Parsed};
 
 /// How many parsed sessions stay in memory, most recently used first (running sessions are kept too).
 const MAX_PARSED: usize = 30;
@@ -46,26 +43,24 @@ const DAY_MS: f64 = 86_400_000.0;
 const SUMMARY_FORMAT: u32 = 2;
 pub const SUMMARIES_FILE: &str = "session-summaries.json";
 
-/// The code that makes summaries: its hash goes into the tag, so a fix to the parsing applies at the next start while
-/// summaries made by the same code are kept (Bun hashes its own source files the same way).
-const SOURCES: [&str; 9] = [
-    include_str!("parser.rs"),
+/// The shared code that makes summaries (the provider adds its own, `HistoryFiles::code`): its hash goes into the tag,
+/// so a fix to the parsing applies at the next start while summaries made by the same code are kept (Bun hashes its
+/// own source files the same way).
+const SOURCES: [&str; 6] = [
     include_str!("markers.rs"),
     include_str!("cards.rs"),
     include_str!("text.rs"),
     include_str!("chat_cache.rs"),
-    include_str!("subagents.rs"),
-    include_str!("workflows.rs"),
     include_str!("cache.rs"),
     include_str!("js.rs"),
 ];
 
 /// The summaries' tag: `2:rust:<hash of the parsing code>`. Bun's tags differ, so each side shows the other's
 /// summaries as stale (still right for an unchanged transcript) until it has made them again.
-pub fn summary_tag() -> String {
+pub fn summary_tag(provider_code: &[&str]) -> String {
     // FNV-1a, 64 bits: stable across builds and platforms.
     let mut h: u64 = 0xcbf29ce484222325;
-    for s in SOURCES {
+    for s in provider_code.iter().chain(SOURCES.iter()) {
         for b in s.bytes() {
             h ^= b as u64;
             h = h.wrapping_mul(0x100000001b3);
@@ -94,15 +89,15 @@ struct Item {
     size: u64,
     mtime_ms: f64,
     offset: u64,
-    parser: SessionParser,
+    parser: Box<dyn HistoryReader>,
     agent_key: String,
     merged_from: Option<Arc<Parsed>>,
     merged: Option<Arc<Parsed>>,
 }
 
 impl Item {
-    fn new(file: &Path, ino: u64) -> Self {
-        Item { file: file.to_path_buf(), ino, size: 0, mtime_ms: 0.0, offset: 0, parser: SessionParser::new(), agent_key: String::new(), merged_from: None, merged: None }
+    fn new(file: &Path, ino: u64, parser: Box<dyn HistoryReader>) -> Self {
+        Item { file: file.to_path_buf(), ino, size: 0, mtime_ms: 0.0, offset: 0, parser, agent_key: String::new(), merged_from: None, merged: None }
     }
 }
 
@@ -134,13 +129,12 @@ pub type Clock = Arc<dyn Fn() -> f64 + Send + Sync>;
 pub type TextMask = Arc<dyn Fn(&str) -> String + Send + Sync>;
 
 pub struct SessionCache {
-    projects: PathBuf,
+    /// The provider's conversations folder: finds, reads and parses its files.
+    files: Arc<dyn HistoryFiles>,
     summary_file: Option<PathBuf>,
     now: Clock,
     /// `maskSaved`: a saved key in a stored preview is hidden.
     mask: TextMask,
-    agents: SubagentCache,
-    workflows: WorkflowCache,
     state: Mutex<State>,
     feed: Mutex<Option<Arc<SessionFeed>>>,
     /// One summaries write at a time.
@@ -148,14 +142,17 @@ pub struct SessionCache {
 }
 
 impl SessionCache {
-    pub fn new(projects: &Path, summary_file: Option<PathBuf>, now: Clock, mask: TextMask) -> Arc<Self> {
+    /// The cache of the provider's conversations in `folder` (the provider is picked by `provider::chat_files`).
+    pub fn new(folder: &Path, summary_file: Option<PathBuf>, now: Clock, mask: TextMask) -> Arc<Self> {
+        Self::with_files(crate::provider::chat_files(Some(folder)), summary_file, now, mask)
+    }
+
+    pub fn with_files(files: Arc<dyn HistoryFiles>, summary_file: Option<PathBuf>, now: Clock, mask: TextMask) -> Arc<Self> {
         Arc::new(SessionCache {
-            projects: projects.to_path_buf(),
+            files,
             summary_file,
             now,
             mask,
-            agents: SubagentCache::new(),
-            workflows: WorkflowCache::new(),
             state: Mutex::new(State::default()),
             feed: Mutex::new(None),
             writing: Mutex::new(()),
@@ -173,7 +170,7 @@ impl SessionCache {
     /// Loads the summaries file into `st` once (a few MB on a big board; read under the lock only the first time).
     fn stored<'a>(&self, st: &'a mut State) -> &'a mut Summaries {
         if st.summaries.is_none() {
-            let tag = summary_tag();
+            let tag = summary_tag(self.files.code());
             let mut s = Summaries { tag: tag.clone(), ..Default::default() };
             if let Some(file) = &self.summary_file {
                 let v: Value = std::fs::read(file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
@@ -209,7 +206,7 @@ impl SessionCache {
 
     fn blank(&self, st: &mut State) -> Obj {
         if st.blank.is_none() {
-            let p = SessionParser::new().result();
+            let p = self.files.reader().result();
             st.blank = Some(self.summary_of(&p));
         }
         st.blank.clone().unwrap_or_default()
@@ -339,7 +336,7 @@ impl SessionCache {
         }
         let at = (self.now)();
         self.state.lock().scan_adds = Some(HashMap::new());
-        let mut files = scan_session_files(&self.projects);
+        let mut files = self.files.scan();
         let mut st = self.state.lock();
         for (id, f) in st.scan_adds.take().unwrap_or_default() {
             files.insert(id, f);
@@ -361,7 +358,7 @@ impl SessionCache {
         let me = self.clone();
         std::thread::spawn(move || {
             let at = (me.now)();
-            let mut files = scan_session_files(&me.projects);
+            let mut files = me.files.scan();
             let mut st = me.state.lock();
             for (id, f) in st.scan_adds.take().unwrap_or_default() {
                 files.insert(id, f);
@@ -406,7 +403,7 @@ impl SessionCache {
             if background {
                 self.rescan();
             } else {
-                let files = scan_session_files(&self.projects);
+                let files = self.files.scan();
                 self.state.lock().index = Some((now, files));
             }
         }
@@ -424,7 +421,7 @@ impl SessionCache {
         f
     }
 
-    /// The session's transcript file, wherever it is under the projects folder.
+    /// The session's transcript file, wherever it is under the conversations folder.
     pub fn file(self: &Arc<Self>, id: &str) -> Option<PathBuf> {
         self.locate(id)
     }
@@ -433,9 +430,7 @@ impl SessionCache {
     pub fn version(self: &Arc<Self>, id: &str) -> Option<String> {
         let f = self.locate(id)?;
         let v = file_version(&std::fs::metadata(&f).ok()?);
-        let agents = self.agents.version(&f);
-        let wf = self.workflows.version(&f);
-        Some(format!("{v}{}{}", if agents.is_empty() { String::new() } else { format!("|{agents}") }, if wf.is_empty() { String::new() } else { format!("|w{wf}") }))
+        Some(format!("{v}{}", self.files.side_version(&f)))
     }
 
     /// Parses what the transcript gained since the last call (at most `max` bytes). A half-written last line waits; a
@@ -453,7 +448,7 @@ impl SessionCache {
                     it.clone()
                 }
                 None => {
-                    let it = Arc::new(Mutex::new(Item::new(f, ino)));
+                    let it = Arc::new(Mutex::new(Item::new(f, ino, self.files.reader())));
                     st.items.insert(id.to_string(), (seq, it.clone()));
                     it
                 }
@@ -481,7 +476,7 @@ impl SessionCache {
         let mut it = item.lock();
         let rewritten = it.file != f || it.ino != ino || size < it.offset || (size == it.size && mtime != it.mtime_ms && it.offset > 0);
         if rewritten {
-            *it = Item::new(f, ino);
+            *it = Item::new(f, ino, self.files.reader());
         }
         it.size = size;
         it.mtime_ms = mtime;
@@ -525,43 +520,16 @@ impl SessionCache {
         Some(r)
     }
 
-    /// The session parsed, with its subagents' transcripts and workflow runs merged in.
+    /// The session parsed, with what the provider keeps next to it (sub-agents' transcripts, workflow runs) merged in.
     pub fn get(self: &Arc<Self>, id: &str) -> Option<Arc<Parsed>> {
         let f = self.locate(id)?;
         let item = self.catch_up(id, &f, u64::MAX)?;
         let mut it = item.lock();
         let parsed = it.parser.result();
-        let has_agents = parsed.has("agent");
-        let has_workflows = parsed.has("workflow");
-        if !has_agents && !has_workflows {
-            return Some(parsed);
-        }
-        let key = format!(
-            "{}|{}",
-            if has_agents { self.agents.version(&f) } else { String::new() },
-            if has_workflows { self.workflows.version(&f) } else { String::new() }
-        );
+        let Some(key) = self.files.merge_key(&f, &parsed) else { return Some(parsed) };
         let same = it.merged_from.as_ref().is_some_and(|m| Arc::ptr_eq(m, &parsed));
         if it.agent_key != key || !same || it.merged.is_none() {
-            let transcripts = if has_agents { self.agents.load(&f) } else { HashMap::new() };
-            let entries: Vec<Value> = parsed
-                .entries
-                .iter()
-                .map(|e| {
-                    let mut e = e.clone();
-                    let Some(o) = e.as_object_mut() else { return e };
-                    if let Some(a) = o.get("agent").and_then(Value::as_object) {
-                        let id = a.get("toolUseId").and_then(Value::as_str).unwrap_or("");
-                        let merged = subagents::with_transcript(a, transcripts.get(id));
-                        o.insert("agent".into(), Value::Object(merged));
-                    } else if let Some(w) = o.get("workflow").and_then(Value::as_object) {
-                        let run = w.get("runId").and_then(Value::as_str).filter(|r| !r.is_empty()).and_then(|r| self.workflows.load(&f, r));
-                        let merged = workflows::with_run(w, run.as_ref(), None);
-                        o.insert("workflow".into(), Value::Object(merged));
-                    }
-                    e
-                })
-                .collect();
+            let entries = self.files.merge(&f, &parsed);
             let mut m = (*parsed).clone();
             m.entries = Arc::new(entries);
             it.merged = Some(Arc::new(m));
@@ -645,18 +613,28 @@ impl SessionCache {
         }
     }
 
-    /// A workflow's files (journal, agent transcripts, summary), or None when the session or run is unknown.
-    pub fn workflow_run(self: &Arc<Self>, id: &str, run_id: &str) -> Option<Value> {
-        let f = self.locate(id)?;
-        self.workflows.load(&f, run_id)
+    /// A workflow row's script, or None when it wasn't saved.
+    pub fn workflow_script(self: &Arc<Self>, id: &str, workflow: &Obj) -> Option<String> {
+        let f = self.locate(id);
+        self.files.workflow_script(f.as_deref(), workflow)
     }
 
-    /// One tool call in full (input and output), from the session or one of its subagents' transcripts.
+    /// One helper agent of a workflow row (`view`: the row as the chat shows it).
+    pub fn workflow_agent(self: &Arc<Self>, id: &str, view: &Obj, agent_id: &str) -> Option<Value> {
+        let f = self.locate(id);
+        self.files.workflow_agent(f.as_deref(), view, agent_id)
+    }
+
+    /// One tool call in full (input and output), from the session or what the provider keeps next to it.
     pub fn tool_detail(self: &Arc<Self>, id: &str, tool_use_id: &str) -> Option<Value> {
         let f = self.locate(id)?;
-        let mut files = vec![f.clone()];
-        files.extend(subagents::subagent_files(&f));
-        tooldetail::find_tool_detail_in(&files, tool_use_id)
+        self.files.tool_detail(&f, tool_use_id)
+    }
+
+    /// Every tool call's output by id (chat search with tool outputs); None when the session can't be read.
+    pub fn tool_outputs(self: &Arc<Self>, id: &str) -> Option<std::collections::HashMap<String, String>> {
+        let f = self.locate(id)?;
+        self.files.tool_outputs(&f)
     }
 
     fn updated_at(f: &Path) -> String {
@@ -805,7 +783,7 @@ mod tests {
         let s = cache.summary("s1").unwrap();
         cache.flush_summaries();
         let saved: Value = serde_json::from_slice(&std::fs::read(t.path().join(SUMMARIES_FILE)).unwrap()).unwrap();
-        assert_eq!(saved["tag"], json!(summary_tag()));
+        assert_eq!(saved["tag"], json!(summary_tag(cache.files.code())));
         assert_eq!(saved["items"]["s1"]["v"], json!(cache.version("s1").unwrap()));
         // A new cache (a restart) answers from the file without parsing the transcript.
         let again = SessionCache::new(&projects, Some(t.path().join(SUMMARIES_FILE)), Arc::new(ckanban_core::time::now_ms), Arc::new(|s: &str| s.to_string()));
@@ -828,7 +806,7 @@ mod tests {
 
     #[test]
     fn tags_differ_from_buns() {
-        assert!(summary_tag().starts_with("2:rust:"));
+        assert!(summary_tag(&[]).starts_with("2:rust:"));
         assert!(same_format(Some(&json!("2:0.18.1:x"))));
         assert!(!same_format(Some(&json!("1:x"))));
     }

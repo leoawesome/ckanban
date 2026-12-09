@@ -1,10 +1,11 @@
 //! One tool call in full for the chat's expanded tool rows, ported from `src/chat/tooldetail.ts`:
 //! `{ id, name, input, output, isError, truncated }`.
 
-use super::js;
+use crate::sessions::js;
 use super::subagents::read_text;
 use ckanban_core::jsnum::normalize;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 /// Same cap as the terminal transcript view (UTF-16 units).
@@ -89,4 +90,38 @@ pub fn find_tool_detail_in(files: &[PathBuf], tool_use_id: &str) -> Option<Value
         }
     }
     None
+}
+
+/// Tool results in a raw transcript by tool_use id (search_chat with includeTools).
+pub fn tool_outputs(raw: &str) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    for line in raw.split('\n') {
+        if !line.contains("tool_result") {
+            continue;
+        }
+        let Ok(ev) = serde_json::from_str::<Value>(line) else { continue };
+        let Some(content) = js::at(&ev, &["message", "content"]).and_then(Value::as_array) else { continue };
+        for b in content {
+            if b.get("type").and_then(Value::as_str) != Some("tool_result") {
+                continue;
+            }
+            let Some(id) = b.get("tool_use_id").and_then(Value::as_str) else { continue };
+            let text = match b.get("content") {
+                Some(Value::String(s)) => s.clone(),
+                Some(Value::Array(a)) => a
+                    .iter()
+                    .map(|x| match x {
+                        Value::String(s) => s.clone(),
+                        Value::Object(o) => js::string_or_empty(o.get("text")),
+                        _ => String::new(),
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                _ => String::new(),
+            };
+            let text = if js::len16(&text) > 20_000 { js::cut16(&text, 20_000).to_string() } else { text };
+            out.insert(id.to_string(), text);
+        }
+    }
+    out
 }

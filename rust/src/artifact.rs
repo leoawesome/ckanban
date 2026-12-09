@@ -777,7 +777,7 @@ fn run_job_headless(job: &Job, o: &Options) -> Option<Outcome> {
     let session_id = uuid_v4();
     let mut env = helper_env(&base);
     env.insert(ARTIFACT_SWITCH.into(), "1".into());
-    let projects = ckanban_board::sessions::files::projects_dir(base.get("CLAUDE_CONFIG_DIR").map(Path::new));
+    let projects = ckanban_board::provider::claude::history::files::projects_dir(base.get("CLAUDE_CONFIG_DIR").map(Path::new));
     let job_url = match job {
         Job::Publish { url, .. } => url.as_deref(),
         Job::Read { .. } => None,
@@ -833,7 +833,7 @@ fn run_job_headless(job: &Job, o: &Options) -> Option<Outcome> {
         }
         let _ = child.wait();
     };
-    let session_dir = || ckanban_board::sessions::files::find_session_file(&projects, &session_id).map(|f| f.with_extension(""));
+    let session_dir = || ckanban_board::provider::claude::history::files::find_session_file(&projects, &session_id).map(|f| f.with_extension(""));
     let deadline = Instant::now() + o.timeout;
     let poll = o.poll.min(Duration::from_millis(250));
     let result = loop {
@@ -889,7 +889,7 @@ fn run_job_pty(job: &Job, o: &Options) -> Outcome {
     let _ = std::fs::create_dir_all(&cwd);
     let session_id = uuid_v4();
     let env = helper_env(&base);
-    let projects = ckanban_board::sessions::files::projects_dir(base.get("CLAUDE_CONFIG_DIR").map(Path::new));
+    let projects = ckanban_board::provider::claude::history::files::projects_dir(base.get("CLAUDE_CONFIG_DIR").map(Path::new));
     let prompts = job_prompts(job);
     let job_url = match job {
         Job::Publish { url, .. } => url.as_deref(),
@@ -908,7 +908,7 @@ fn run_job_pty(job: &Job, o: &Options) -> Outcome {
     // Once Claude writes its transcript it got past startup, so a login screen is no longer the question.
     let mut started = false;
     let transcript = |step: usize, started: &mut bool| -> Option<(Outcome, String)> {
-        let file = ckanban_board::sessions::files::find_session_file(&projects, &session_id)?;
+        let file = ckanban_board::provider::claude::history::files::find_session_file(&projects, &session_id)?;
         *started = true;
         let raw = std::fs::read_to_string(&file).unwrap_or_default();
         find_outcome(&raw, steps[step], job_url, Some(&file.with_extension(""))).map(|o| (o, raw))
@@ -928,7 +928,7 @@ fn run_job_pty(job: &Job, o: &Options) -> Outcome {
         }
         std::thread::sleep(o.poll);
         if let Some((path, since, ended)) = viewing.as_mut() {
-            let raw = ckanban_board::sessions::files::find_session_file(&projects, &session_id).and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
+            let raw = ckanban_board::provider::claude::history::files::find_session_file(&projects, &session_id).and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
             let turn = raw.get(*since..).unwrap_or("");
             if turn_ended(turn) {
                 let at = *ended.get_or_insert_with(Instant::now);
@@ -958,7 +958,7 @@ fn run_job_pty(job: &Job, o: &Options) -> Outcome {
                         // A read that saved the page to a file only counts as viewed once the helper has Read it all.
                         let saved = artifact_read_result(&raw).and_then(|(text, _)| saved_path(&text).map(str::to_string));
                         if let (Job::Publish { url: Some(_), .. }, Some(path)) = (job, saved) {
-                            let session_dir = ckanban_board::sessions::files::find_session_file(&projects, &session_id).map(|f| f.with_extension(""));
+                            let session_dir = ckanban_board::provider::claude::history::files::find_session_file(&projects, &session_id).map(|f| f.with_extension(""));
                             let lines = match open_saved(&path, session_dir.as_deref()) {
                                 Ok(html) => line_count(&html),
                                 Err(e) => break Outcome::Failed(e),

@@ -269,7 +269,7 @@ fn plugin_dirs(config: &Path, projects: &[String]) -> Vec<(String, PathBuf)> {
 
 /// `scan`: built-ins, project, user and plugin skills and commands found on disk (hidden ones included).
 fn scan(cwd: &str, projects: &[String]) -> Vec<SlashCommand> {
-    let config = crate::sessions::files::config_dir();
+    let config = crate::provider::claude::history::files::config_dir();
     let mut all: Vec<String> = vec![cwd.to_string()];
     for p in projects {
         if !all.contains(p) {

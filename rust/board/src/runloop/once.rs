@@ -60,12 +60,13 @@ fn s(v: &Value, k: &str) -> Option<String> {
 }
 
 /// `spentWith`: a run's messages plus its workflows' helper agents.
+// Claude-only: Claude Code's Workflow tool writes its helpers' transcripts next to the session; they are priced here.
 pub fn spent_with(spend: &Mutex<RunSpend>) -> f64 {
     let mut sp = spend.lock();
     let mut total: f64 = sp.main_order.iter().filter_map(|k| sp.main.get(k)).sum();
     let dirs = sp.workflow_dirs.clone();
     for d in dirs {
-        total += crate::sessions::workflows::workflow_dir_cost(Path::new(&d), &mut sp.files);
+        total += crate::provider::claude::history::workflows::workflow_dir_cost(Path::new(&d), &mut sp.files);
     }
     total
 }
@@ -1333,8 +1334,9 @@ impl RunLoop {
                     Some(Value::Array(a)) => a.iter().map(|c| c.get("text").and_then(Value::as_str).unwrap_or("")).collect::<Vec<_>>().join("\n"),
                     _ => String::new(),
                 };
+                // Claude-only: a Workflow tool launch names the folder of its helpers' transcripts.
                 if text.starts_with("Workflow launched")
-                    && let Some(dir) = crate::sessions::workflows::transcript_dir_of(&text)
+                    && let Some(dir) = crate::provider::claude::history::workflows::transcript_dir_of(&text)
                 {
                     let mut sp = spend.lock();
                     if !sp.workflow_dirs.contains(&dir) {

@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use ckanban_board::sessions::cache::SessionCache;
-use ckanban_board::sessions::parser::{SessionParser, parse_session};
+use ckanban_board::provider::claude::history::parser::{SessionParser, parse_session};
 use serde_json::Value;
 
 fn cases() -> Vec<Value> {

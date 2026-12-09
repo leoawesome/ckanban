@@ -470,10 +470,10 @@ impl ContextUsage {
     }
 
     async fn run(&self, spec: &ContextSpec) -> Result<Value, String> {
-        let projects = crate::sessions::files::projects_dir(None);
+        let projects = crate::provider::claude::history::files::projects_dir(None);
         let sid = spec.session_id.clone();
         let p2 = projects.clone();
-        let src = tokio::task::spawn_blocking(move || crate::sessions::files::find_session_file(&p2, &sid)).await.ok().flatten();
+        let src = tokio::task::spawn_blocking(move || crate::provider::claude::history::files::find_session_file(&p2, &sid)).await.ok().flatten();
         let Some(src) = src else { return Err("This chat has no saved conversation yet.".into()) };
         let fork_id = crate::runloop::board::uuid();
         let (from, to, cwd) = (spec.session_id.clone(), fork_id.clone(), spec.cwd.clone());

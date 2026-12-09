@@ -13,9 +13,8 @@ use serde_json::{Value, json};
 
 use super::search::{self, ChatSource};
 use super::service::Sessions;
-use super::subagents::{self, AGENT_STEP_TAIL};
+use super::settle::{self, AGENT_STEP_TAIL};
 use super::ticket_files::{earlier_sessions, session_id};
-use super::workflows;
 use super::{Obj, js};
 
 pub const RUN_HEADER: &str = "x-ckanban-run";
@@ -174,7 +173,7 @@ impl Sessions {
     /// `workflowView`: a workflow as the chat shows it, settled once the run is gone, without its script. The run's
     /// live progress comes from the run loop (R7a); none yet.
     fn workflow_view(&self, w: &Obj, active: bool) -> Obj {
-        let mut v = workflows::settle_workflow(w, active, ckanban_core::time::now_ms());
+        let mut v = settle::settle_workflow(w, active, ckanban_core::time::now_ms());
         v.shift_remove("script");
         v.shift_remove("scriptPath");
         v
@@ -213,7 +212,7 @@ impl Sessions {
                     let view = self.workflow_view(w, active && (start + i as f64) >= earlier as f64);
                     o.insert("workflow".into(), Value::Object(view));
                 } else if let Some(ag) = o.get("agent").and_then(Value::as_object) {
-                    let mut ag = subagents::settle_agent(ag, active, now);
+                    let mut ag = settle::settle_agent(ag, active, now);
                     if let Some(Value::Array(steps)) = ag.get_mut("steps") {
                         let cut = steps.len().saturating_sub(AGENT_STEP_TAIL);
                         steps.drain(..cut);
@@ -242,7 +241,7 @@ impl Sessions {
         let (all, _) = self.chat_entries(t);
         let found = all.iter().find_map(|e| e.get("agent").and_then(Value::as_object).filter(|a| a.get("toolUseId").and_then(Value::as_str) == Some(tool_use_id)));
         let Some(a) = found else { return err(404, "no such subagent in this ticket's conversation") };
-        ok(Value::Object(subagents::settle_agent(a, self.runs().is_running(slug, id), ckanban_core::time::now_ms())))
+        ok(Value::Object(settle::settle_agent(a, self.runs().is_running(slug, id), ckanban_core::time::now_ms())))
     }
 
     fn workflow(&self, slug: &str, id: &str, t: &Obj, tool_use_id: &str, rest: &[String]) -> Option<Reply> {
@@ -252,15 +251,14 @@ impl Sessions {
             p.entries.iter().find_map(|e| e.get("workflow").and_then(Value::as_object).filter(|w| w.get("toolUseId").and_then(Value::as_str) == Some(tool_use_id)).cloned())
         });
         let (Some(w), Some(sid)) = (found, sid) else { return err(404, "no such workflow in this ticket's conversation") };
-        let run = w.get("runId").and_then(Value::as_str).filter(|r| !r.is_empty()).and_then(|r| self.cache.workflow_run(&sid, r));
         match rest {
-            [s] if s == "script" => match workflows::workflow_script(&w, run.as_ref()) {
+            [s] if s == "script" => match self.cache.workflow_script(&sid, &w) {
                 Some(script) => ok(json!({ "script": script })),
                 None => err(404, "the workflow's script wasn't saved"),
             },
             [a, agent_id] if a == "agent" => {
                 let view = self.workflow_view(&w, self.runs().is_running(slug, id));
-                match workflows::workflow_agent_detail(&view, run.as_ref(), agent_id) {
+                match self.cache.workflow_agent(&sid, &view, agent_id) {
                     Some(d) => ok(d),
                     None => err(404, "no such helper agent in this workflow"),
                 }
@@ -317,7 +315,7 @@ impl Sessions {
             .filter_map(|sid| {
                 let p = self.cache.get(&sid)?;
                 let tool_output: Option<HashMap<String, String>> = if tools {
-                    self.cache.file(&sid).and_then(|f| std::fs::read(f).ok()).map(|b| search::tool_outputs(&String::from_utf8_lossy(&b)))
+                    self.cache.tool_outputs(&sid)
                 } else {
                     None
                 };
@@ -389,8 +387,9 @@ impl Sessions {
                 linked.insert(s, (t.get("id").cloned().unwrap_or(Value::Null), t.get("title").cloned().unwrap_or(Value::Null)));
             }
         }
-        let projects = self.cache_projects();
-        let list: Vec<Value> = list_sessions(&projects, path, 50)
+        let list: Vec<Value> = self
+            .files
+            .recent(path, 50)
             .into_iter()
             .map(|mut s| {
                 let id = s.get("id").and_then(Value::as_str).unwrap_or("").to_string();
@@ -403,78 +402,9 @@ impl Sessions {
             .collect();
         ok(Value::Array(list))
     }
-
-    fn cache_projects(&self) -> std::path::PathBuf {
-        self.projects.clone()
-    }
 }
 
-/// `encodeProjectDir`: every UTF-16 unit that isn't an ASCII letter or digit becomes "-".
-pub fn encode_project_dir(path: &str) -> String {
-    path.chars().flat_map(|c| if c.is_ascii_alphanumeric() { vec![c] } else { vec!['-'; c.len_utf16()] }).collect()
-}
-
-/// `promptText`: the first prompt as a one-line preview.
-fn prompt_text(content: &Value) -> Option<String> {
-    let text = match content {
-        Value::String(s) => s.clone(),
-        Value::Array(a) => a.iter().map(|c| if c.get("type").and_then(Value::as_str) == Some("text") { js::string_or_empty(c.get("text")) } else { String::new() }).collect::<Vec<_>>().join(" "),
-        _ => String::new(),
-    };
-    let t = js::trim(&text);
-    if t.is_empty() || t.starts_with('<') || ["Base directory for this skill", "Caveat:", "[Request interrupted"].iter().any(|p| t.starts_with(p)) {
-        return None;
-    }
-    Some(js::cut16(&js::squash_spaces(t), 160).to_string())
-}
-
-/// `listSessions`: the sessions in the project folder's transcripts folder, most recently active first.
-pub fn list_sessions(projects: &std::path::Path, project_path: &str, limit: usize) -> Vec<Obj> {
-    let dir = projects.join(encode_project_dir(project_path));
-    let Ok(rd) = std::fs::read_dir(&dir) else { return Vec::new() };
-    let mut files: Vec<(String, std::path::PathBuf, f64)> = Vec::new();
-    for e in rd.flatten() {
-        let Ok(name) = e.file_name().into_string() else { continue };
-        let Some(id) = name.strip_suffix(".jsonl") else { continue };
-        // Bun's statSync throws on a file gone meanwhile, and the whole list is empty then.
-        let Ok(m) = std::fs::metadata(e.path()) else { return Vec::new() };
-        files.push((id.to_string(), e.path(), super::cache::mtime_ms(&m).trunc()));
-    }
-    files.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
-    files
-        .into_iter()
-        .take(limit)
-        .map(|(id, file, mtime)| {
-            let (mut title, mut ai, mut first): (Option<String>, Option<String>, Option<String>) = (None, None, None);
-            let raw = std::fs::read(&file).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
-            for line in raw.split('\n') {
-                if line.is_empty() {
-                    continue;
-                }
-                let is_title = line.contains("\"custom-title\"") || line.contains("\"ai-title\"");
-                if !is_title && (first.is_some() || !line.contains("\"user\"")) {
-                    continue;
-                }
-                let Ok(ev) = serde_json::from_str::<Value>(line) else { continue };
-                let ty = ev.get("type").and_then(Value::as_str);
-                if ty == Some("custom-title") && ev.get("customTitle").is_some_and(Value::is_string) {
-                    title = ev["customTitle"].as_str().map(str::to_string);
-                } else if ty == Some("ai-title") && ev.get("aiTitle").is_some_and(Value::is_string) {
-                    ai = ev["aiTitle"].as_str().map(str::to_string);
-                } else if first.is_none() && ty == Some("user") && ev.get("message").and_then(|m| m.get("role")).and_then(Value::as_str) == Some("user") {
-                    first = prompt_text(ev["message"].get("content").unwrap_or(&Value::Null));
-                }
-            }
-            let mut o = Obj::new();
-            o.insert("id".into(), Value::String(id));
-            o.insert("title".into(), title.or(ai).map(Value::String).unwrap_or(Value::Null));
-            o.insert("firstPrompt".into(), first.map(Value::String).unwrap_or(Value::Null));
-            o.insert("lastActive".into(), Value::String(ckanban_core::time::iso(mtime)));
-            o
-        })
-        .collect()
-}
-
+// Claude-only: the terminal sessions list (`Capabilities::terminal`) finds `claude` processes resuming a session.
 /// `isClaudeCommand`: /(^|[\s/])claude(\s|$)|claude(-code)?\/cli\.js/.
 fn is_claude_command(cmd: &str) -> bool {
     if cmd.contains("claude/cli.js") || cmd.contains("claude-code/cli.js") {
@@ -517,7 +447,6 @@ mod tests {
         assert_eq!(js_number(""), Some(0.0));
         assert_eq!(js_number("abc"), None);
         assert_eq!(js_number("0x10"), Some(16.0));
-        assert_eq!(encode_project_dir("/Users/a b/😀"), "-Users-a-b---");
         assert!(is_claude_command("/usr/local/bin/claude --resume x"));
         assert!(is_claude_command("node /x/claude-code/cli.js"));
         assert!(!is_claude_command("claudette"));

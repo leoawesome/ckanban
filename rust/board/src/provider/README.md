@@ -23,8 +23,17 @@ and `rust/board/tests/launch_args.rs`).
 4. **Board tools and identity**: `RunSetup::tools` (`BoardTools`: the board's own `ckanban mcp` plus its other
    servers) and `RunSetup::identity` (`Identity`: `CKANBAN_TICKET`, `CKANBAN_OUTPUT_DIR`, ...). The board's MCP
    server trusts the identity variables, so every provider must hand them to the server it starts.
-5. **Chat history**: `history()` (`ChatHistory`): only `transcript(id)` so far; `discard(id)` deletes a fork. Reading transcripts into the chat
-   view (`sessions/`) moves here in milestone 3.
+5. **Chat history** (`history.rs`): `history()` (`ChatHistory`): `transcript(id)` finds a conversation's file and
+   `files(folder)` gives a `HistoryFiles` for the conversations folder, which the shared code in `sessions/` (parse
+   cache, card summaries, watcher and change feed, chat routes, chat search) and the huddle viewer use for everything
+   they read: finding conversations (`scan`, `changed` for the change feed), a `HistoryReader` that turns one file into
+   the common chat format (`Parsed`) as it grows (the cache feeds it only the bytes the file gained, off the request
+   path), what sits next to a conversation (`side_version`, `merge_key`, `merge`: Claude's sub-agents and workflows),
+   one tool call (`tool_detail`, `tool_outputs`), a workflow's script and helper agents, the sessions started in a
+   folder (`recent`) and a huddle helper's steps (`helper_steps`). `history.rs` documents the common format and how
+   Codex's items (userMessage, agentMessage, reasoning, commandExecution, fileChange, mcpToolCall) fit it; no
+   Claude-only key is required. Claude's side is `claude/history/` (`parser.rs`, `subagents.rs`, `workflows.rs`,
+   `tooldetail.rs`, `huddle.rs`, `files.rs`); `claude/prices.rs` has Claude's list prices.
 6. **Side calls**: `side_call(SideCallInput)`: one short answer outside any conversation.
 
 ## What goes through it
@@ -34,8 +43,9 @@ done-check and stall resumes, retries, Stop, messages sent mid-run, stopping one
 take-over check), quick chats and the Telegram front desk (`quickchat/`), huddle helpers (`huddles/agents.rs`),
 ask_ticket (`runloop/ask.rs`: `fork`, `start`, then `discard` of the copy), and every side call (naming, linker,
 learner, helper, Say it simpler, Help me understand, Ask Claude first: `extras::side_caller()`). The health check uses
-`setup()`. Board code finds a conversation's transcript with `history().transcript(id)`. `for_bin`/`from_env` in
-`mod.rs` is the one place that picks the provider.
+`setup()`. Board code finds a conversation's transcript with `history().transcript(id)`, and the chat view, cards,
+search and huddle viewer read conversations through `chat_files()`. `for_bin`/`from_env` and `chat_files` in `mod.rs`
+are the places that pick the provider.
 
 `RunSetup` covers what those runs differ in: `planning`, `no_edit`, `no_commands` (ask_ticket: read only),
 `tools: None` (ask_ticket: no tool servers), `narrow` (the front desk: only some built-in tools, only the board's
@@ -50,8 +60,9 @@ hidden: the Context panel (`chat/context.rs`), Rewind, Fork from here and Branch
 `chat/quick.rs`, `runloop/branch.rs`), open in a terminal (`browsers/terminals.rs`, the terminal command lines), the
 Connections and Agents settings and Claude's sign-in (`src/outside/mcp`, `src/outside/agents_admin.rs`,
 `src/outside/claude_signin.rs`), the plan meter (`extras/plan.rs`, `extras/usage.rs`, core's usage check), the
-artifact helper (`src/artifact.rs`) and the `/` menu (`chat/commands.rs`). Turning transcripts into the chat view
-(`sessions/`) is chat history and moves into the provider in milestone 3.
+artifact helper (`src/artifact.rs`) and the `/` menu (`chat/commands.rs`). These reach Claude's files through
+`claude::history::files`. The workflow spend of a run (`runloop/once.rs`: Claude Code's Workflow tool writes its
+helpers' transcripts next to the session) reads `claude::history::workflows` and is Claude-only too.
 
 The old paths `runs::runner`, `runs::claude` and `runs::side_call::SideCaller` still lead to the Claude code, for the
 launch tests that name them; board code doesn't use them.

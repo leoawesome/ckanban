@@ -9,7 +9,9 @@
 //! | `side_call.rs` | a side call: one `claude -p --output-format json` answer |
 //! | this file | `ClaudeProvider`, and a ticket run's command line and environment (`run_args`, `run_env`) |
 
+pub mod history;
 pub mod install;
+pub mod prices;
 pub mod runner;
 pub mod side_call;
 
@@ -20,6 +22,7 @@ use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 
+use history::ClaudeHistory;
 use super::{BoardTools, Capabilities, ChatHistory, Conversation, LimitHit, MessageSpend, Provider, RunHandle, RunSetup, RunWatch, Setup, Spend};
 use crate::runs::side_call::{SideCallInput, SideCallResult};
 use side_call::SideCaller;
@@ -105,7 +108,7 @@ pub fn run_env(s: &RunSetup) -> BTreeMap<String, String> {
 /// `forkSessionFile` with the same folder: the transcript copied under a new session id. Blocking.
 pub fn fork_session_file(src: &Path, from: &str, to: &str, cwd: &str) -> Result<PathBuf, String> {
     let real = std::fs::canonicalize(cwd).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| cwd.to_string());
-    let dest = crate::sessions::files::projects_dir(None).join(install::encode_project_dir(&real)).join(format!("{to}.jsonl"));
+    let dest = history::files::projects_dir(None).join(install::encode_project_dir(&real)).join(format!("{to}.jsonl"));
     if dest.exists() {
         return Err(format!("a Claude session {to} already exists"));
     }
@@ -131,15 +134,6 @@ pub fn fork_session_file(src: &Path, from: &str, to: &str, cwd: &str) -> Result<
     }
     ckanban_core::atomic::atomic_write(&dest, out.join("\n")).map_err(|e| e.to_string())?;
     Ok(dest)
-}
-
-/// Claude's transcripts under `~/.claude/projects`.
-struct ClaudeHistory;
-
-impl ChatHistory for ClaudeHistory {
-    fn transcript(&self, id: &str) -> Option<PathBuf> {
-        crate::sessions::files::find_session_file(&crate::sessions::files::projects_dir(None), id)
-    }
 }
 
 fn ty(e: &Value) -> Option<&str> {
@@ -242,7 +236,7 @@ impl Provider for ClaudeProvider {
         let usage = ev.get("message").and_then(|m| m.get("usage")).filter(|u| js::truthy(Some(u)))?;
         let id = ev.get("message").and_then(|m| m.get("id")).and_then(Value::as_str).map(str::to_string);
         let model = ev.get("message").and_then(|m| m.get("model")).map(js::to_string).unwrap_or_default();
-        Some(MessageSpend { id, spend: Spend::Usd(crate::sessions::workflows::message_cost(&model, usage)) })
+        Some(MessageSpend { id, spend: Spend::Usd(prices::message_cost(&model, usage)) })
     }
 
     fn cap_reached(&self, events: &[Value]) -> bool {

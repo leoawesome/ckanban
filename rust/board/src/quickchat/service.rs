@@ -179,7 +179,7 @@ impl Unbilled {
         self.began = true;
         let id = m.get("id").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| format!("#{}", self.calls.len()));
         let model = m.get("model").map(rjs::to_string).unwrap_or_default();
-        let cost = crate::sessions::workflows::message_cost(&model, usage);
+        let cost = crate::provider::claude::prices::message_cost(&model, usage);
         match self.calls.iter_mut().find(|(k, _)| *k == id) {
             Some((_, c)) => *c = c.max(cost),
             None => self.calls.push((id, cost)),

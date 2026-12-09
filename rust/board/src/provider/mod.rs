@@ -7,6 +7,7 @@
 //! share of a plan's window.
 
 pub mod claude;
+pub mod history;
 pub mod run;
 
 use std::collections::BTreeMap;
@@ -15,6 +16,7 @@ use std::path::{Path, PathBuf};
 use futures_util::future::BoxFuture;
 use serde_json::{Map, Value};
 
+pub use history::{ChatHistory, HistoryFiles, HistoryReader, Parsed};
 pub use run::{BackgroundTask, OnEvent, OnStall, OnWaiting, RunHandle, RunOutput};
 
 use crate::runs::side_call::{SideCallInput, SideCallResult};
@@ -22,6 +24,12 @@ use crate::runs::side_call::{SideCallInput, SideCallResult};
 /// The provider runs use: Claude Code as `bin` (`CKANBAN_CLAUDE_BIN`, else `claude`). The one place that picks it.
 pub fn for_bin(bin: impl Into<String>) -> std::sync::Arc<dyn Provider> {
     std::sync::Arc::new(claude::ClaudeProvider::new(bin))
+}
+
+/// The conversations folder the chat view, cards and search read (`folder`, else the provider's own). The one place
+/// that picks the provider for chat history.
+pub fn chat_files(folder: Option<&Path>) -> std::sync::Arc<dyn HistoryFiles> {
+    claude::history::ClaudeHistory.files(folder)
 }
 
 /// The board's artifacts setting (More, the board's settings): on unless the board saved it off. A board that never
@@ -217,13 +225,6 @@ pub struct Setup {
     pub plan: Option<String>,
     pub default_model: Option<String>,
     pub models: Vec<String>,
-}
-
-/// Chat history (piece 5): the provider's stored conversations. Only the lookup the run loop needs lives here so far;
-/// turning transcripts into the board's chat format (now in `sessions/`) moves here in milestone 3.
-pub trait ChatHistory: Send + Sync {
-    /// The stored transcript of a conversation, if any. Blocking (looks on disk).
-    fn transcript(&self, id: &str) -> Option<PathBuf>;
 }
 
 /// One AI provider. Blocking methods say so; call them from `spawn_blocking`.

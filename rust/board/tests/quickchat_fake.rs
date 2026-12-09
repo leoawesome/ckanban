@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use ckanban_board::bus::Bus;
 use ckanban_board::quickchat::routes::{ChatReq, Reply, UserCheck};
 use ckanban_board::quickchat::{QuickChatOptions, QuickChats};
-use ckanban_board::sessions::files;
+use ckanban_board::provider::claude::history::files;
 use ckanban_board::sessions::service::Sessions;
 use parking_lot::Mutex;
 use serde_json::{Value, json};

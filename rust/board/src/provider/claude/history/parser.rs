@@ -8,13 +8,14 @@ use std::sync::Arc;
 use indexmap_shim::IndexMap;
 use serde_json::{Value, json};
 
-use super::chat_cache::ChatCacheTracker;
-use super::js::{self, truthy};
-use super::markers::{self, UserText};
+use crate::sessions::chat_cache::ChatCacheTracker;
+use crate::sessions::js::{self, truthy};
+use crate::sessions::markers::{self, UserText};
 use super::subagents::{is_agent_tool, notified_status, parse_task_notification, tool_label};
-use super::text::{command_text, local_command_output, parse_setup_block};
+use crate::sessions::text::{command_text, local_command_output, parse_setup_block};
 use super::workflows::{self, is_workflow_tool, workflow_from_call};
-use super::Obj;
+use crate::provider::history::Parsed;
+use crate::sessions::Obj;
 
 /// A tiny insertion-ordered map (Bun's `Map` keeps insertion order; a delete and set moves a key last).
 mod indexmap_shim {
@@ -40,40 +41,6 @@ mod indexmap_shim {
         pub fn values(&self) -> Vec<V> {
             self.order.iter().flatten().filter_map(|k| self.at.get(k).map(|(_, v)| v.clone())).collect()
         }
-    }
-}
-
-/// The session as parsed (`ParsedSession`): the fields every caller reads, and the summary fields in Bun's order.
-#[derive(Debug, Clone, Default)]
-pub struct Parsed {
-    pub title: Value,
-    pub entries: Arc<Vec<Value>>,
-    pub artifacts: Vec<Value>,
-    pub last_message: Value,
-    /// `pendingSince`: openQuestions, openForm, openAsk?, openFormId?, pendingProposal, pendingProposalId?, pendingTeammates,
-    /// pendingSquads, pendingAutomations, pendingKeys, pendingConnects, pendingScheduleDeletes, pendingHelperRules.
-    pub pending: Obj,
-    pub cache: Value,
-}
-
-impl Parsed {
-    /// The whole `ParsedSession` as Bun's object (for fixtures and tests).
-    pub fn to_json(&self) -> Value {
-        let mut o = Obj::new();
-        o.insert("title".into(), self.title.clone());
-        o.insert("entries".into(), Value::Array((*self.entries).clone()));
-        o.insert("artifacts".into(), Value::Array(self.artifacts.clone()));
-        o.insert("lastMessage".into(), self.last_message.clone());
-        for (k, v) in &self.pending {
-            o.insert(k.clone(), v.clone());
-        }
-        o.insert("cache".into(), self.cache.clone());
-        Value::Object(o)
-    }
-
-    /// Whether any entry is a subagent or a workflow (their transcripts get merged in by the cache).
-    pub fn has(&self, key: &str) -> bool {
-        self.entries.iter().any(|e| e.get(key).is_some())
     }
 }
 
