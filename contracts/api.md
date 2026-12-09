@@ -1075,6 +1075,15 @@ Run facts the contract tests pin down (`test/contract/runs-*.test.ts`):
   `attention.label` "Done check failed". A ticket with `skipDoneCheck: true` (user only) is not checked
   and gets a `skipped` entry. Runs that changed nothing, or end as questions or blocked, are never checked. Every
   work run's prompt on such a board names the command (not when skipped).
+- Review size (`test/contract/review-size.test.ts`): the board's `reviewLimit` (lines, a whole number 0-1000000; 0:
+  off; missing: 400; only the user sets it, a run's PATCH is 403). After a run that may change files (not a planning
+  chat) on a board with the limit on, the board saves the ticket's whole change as `changeSize: {lines, files, at}`:
+  lines added plus removed, lock files and generated files (`package-lock.json`, `Cargo.lock`, `dist/`, `*.min.js`...)
+  left out. With version history it is the Changes tab's comparison (`git diff --numstat`); in a plain folder, the sum
+  of the ticket's runs that weren't undone, each its undo copy against the folder after it (lines that appear more often
+  on one side; Undo and Redo update it). A main ticket with tasks isn't measured (its `changeSize` is cleared). The
+  ticket view's `bigChange` is `{lines, files, limit}` while `changeSize.lines` is over the limit as it is now and the
+  ticket isn't Done, else null.
 - Every run is a new `claude -p` process: the ticket's first run uses `--session-id`, later ones `--resume` the same
   session (fresh chat and fresh session start a new id).
 - `activity` events on the stream are `{type: "activity", profile, id, run, event}`. `GET /activity` pages are at most

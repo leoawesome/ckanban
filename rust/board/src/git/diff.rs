@@ -351,6 +351,63 @@ pub async fn folder_diff(dir: &Path, sha: &str, ignore_whitespace: bool) -> Resu
     diff_from(dir, &Mb { r#ref: r, sha: sha.to_string() }, ignore_whitespace).await
 }
 
+/// Lines added and removed per file (`None`: a binary file), the same comparison as the Changes tab's: commits,
+/// staged, unstaged and untracked files against the merge-base with where the copy started (`ticket_diff`), or the
+/// folder since `start` when given (`folder_diff`; None when `start` is no longer an ancestor). Counts only, no
+/// contents sent back: what the review-size warning measures.
+pub async fn numstat(dir: &Path, base: &str, pr_base: Option<&str>, start: Option<&str>) -> Option<Vec<(Option<u64>, String)>> {
+    if !dir.exists() {
+        return None;
+    }
+    let sha = match start {
+        Some(s) => {
+            if !is_ancestor(dir, s, "HEAD").await {
+                return None;
+            }
+            s.to_string()
+        }
+        None => {
+            let branch = current_branch(dir).await;
+            compare_base(dir, base, pr_base, branch.as_deref()).await?.sha
+        }
+    };
+    let index = TempIndex(std::env::temp_dir().join(format!(
+        "ckanban-size-{}-{}-{}.index",
+        std::process::id(),
+        ckanban_core::time::now_ms() as u64,
+        ckanban_core::atomic::new_id()
+    )));
+    let idx = index.0.to_string_lossy().to_string();
+    let env = [("GIT_INDEX_FILE", idx.as_str())];
+    let mut r = run(&["git", "read-tree", "HEAD"], dir, &env, None).await;
+    if r.ok() {
+        r = run(&["git", "add", "-A"], dir, &env, None).await;
+    }
+    if !r.ok() {
+        return None;
+    }
+    let r = run(&["git", "-c", "core.quotePath=false", "diff", "--cached", "--no-renames", "--no-ext-diff", "--numstat", "-z", &sha], dir, &env, None).await;
+    r.ok().then(|| parse_numstat(&r.stdout))
+}
+
+/// `git diff --numstat -z` (no renames): "added\tremoved\tpath\0" per file, "-\t-\t" for a binary file.
+pub fn parse_numstat(out: &str) -> Vec<(Option<u64>, String)> {
+    out.split('\0')
+        .filter_map(|rec| {
+            let mut it = rec.splitn(3, '\t');
+            let (a, d, p) = (it.next()?, it.next()?, it.next()?);
+            if p.is_empty() {
+                return None;
+            }
+            let n = match (a.parse::<u64>(), d.parse::<u64>()) {
+                (Ok(a), Ok(d)) => Some(a + d),
+                _ => None,
+            };
+            Some((n, p.to_string()))
+        })
+        .collect()
+}
+
 /// A throwaway index file, removed (with its lock) when dropped.
 struct TempIndex(std::path::PathBuf);
 

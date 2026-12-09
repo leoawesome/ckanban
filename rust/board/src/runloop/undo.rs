@@ -141,6 +141,11 @@ impl RunLoop {
                     Ok(rec) => {
                         let files: Vec<Value> = rec.changes.iter().take(FILES_SHOWN).map(|c| json!({ "path": c.path, "change": c.change })).collect();
                         entry["count"] = json!(rec.changes.len());
+                        // Its size to review (the card's warning adds up the ticket's runs not undone).
+                        let paths: Vec<String> = rec.changes.iter().map(|c| c.path.clone()).collect();
+                        let (lines, n) = crate::git::review_size::plain_run(Path::new(&u.path), &u.dir.join("before"), &paths);
+                        entry["lines"] = json!(lines);
+                        entry["reviewFiles"] = json!(n);
                         entry["files"] = Value::Array(files);
                         entry["state"] = json!("ready");
                         // Nothing to undo: the snapshot isn't kept.
@@ -190,6 +195,19 @@ impl RunLoop {
         runs.push(entry);
         let skip = runs.len().saturating_sub(KEEP_IN_TICKET);
         self.undo_write(slug, id, runs.into_iter().skip(skip).collect());
+    }
+
+    /// The size to review of a ticket's runs in a folder without version history: (lines, files) of its runs that
+    /// weren't undone. Blocking (one small file). Only the newest `KEEP_IN_TICKET` runs are kept, so a ticket with
+    /// more runs than that counts only those (fine: a change that big was over the limit long before).
+    pub(super) fn plain_review_size(&self, slug: &str, id: &str) -> (u64, u64) {
+        self.undo_entries(slug, id)
+            .iter()
+            .filter(|r| r.get("state").and_then(Value::as_str) != Some("undone"))
+            .fold((0, 0), |(l, f), r| {
+                let n = |k: &str| r.get(k).and_then(Value::as_u64).unwrap_or(0);
+                (l + n("lines"), f + n("reviewFiles"))
+            })
     }
 
     /// `GET .../run-undo`: the ticket's runs with their undo state, oldest first. "expired": its snapshot was pruned.
@@ -266,6 +284,7 @@ impl RunLoop {
         let n = out.done.len();
         let what = if redo { "Redid" } else { "Undid" };
         self.note(slug, id, &format!("{what} run {}: {n} file{} {}{}.", e.get("run").and_then(Value::as_f64).unwrap_or(0.0) as i64, if n == 1 { "" } else { "s" }, if redo { "brought back" } else { "put back" }, if out.kept.is_empty() { String::new() } else { format!(", {} left as they are now", out.kept.len()) }));
+        self.remeasure_plain(slug, id);
         self.bus.emit_json(json!({ "type": "run-undo", "profile": slug, "id": id }));
         Ok(json!({ "run": e, "done": out.done, "kept": out.kept }))
     }

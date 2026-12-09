@@ -20,6 +20,8 @@ import { clearArrival, useArrival } from "./arrivals";
 import { watchMotion } from "./cardMotion";
 import { FolderShareNote } from "./FolderShareNote";
 import { SameFilesChip } from "./SameFilesChip";
+import { BigChangeChip } from "./BigChangeChip";
+import { bigChangeOf } from "./bigChange";
 import { sameFilesOthers } from "./sameFiles";
 import { DontTouchChip } from "../ticket/DontTouch";
 import { cardChip } from "../ticket/dontTouchText";
@@ -331,6 +333,8 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   );
   // Its copy changes files another active ticket's copy changes too (worked out in the background).
   const sameFiles = sameFilesOthers(ticket).length > 0;
+  // Its change is past the board's review limit (measured after each run).
+  const bigChange = !!bigChangeOf(ticket);
   // Its last run against its "Don't touch" list: a warning when it crossed it, a quiet note when it stayed inside.
   const fence = !!cardChip(ticket);
   // Files its runs changed outside Claude's own edits (worked out at the run's end).
@@ -398,7 +402,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
           {tryIt.warn ? tryIt.text : <><span className="card-try-label">Try this:</span> {tryIt.text}</>}
         </div>
       )}
-      {(pill || facts.length > 0 || modelWarn || ticket.scheduleId || ticket.needs?.length || ticket.devices || ticket.followUp || sameFiles || fence || outsideEdits || hasJobs || ticket.terminalOpen || extras.length > 0) && (
+      {(pill || facts.length > 0 || modelWarn || ticket.scheduleId || ticket.needs?.length || ticket.devices || ticket.followUp || sameFiles || bigChange || fence || outsideEdits || hasJobs || ticket.terminalOpen || extras.length > 0) && (
         <div className="card-meta" id={a11yId && `${a11yId}-meta`}>
           {pill}
           {ticket.scheduleId && (
@@ -413,6 +417,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
             <FollowUpChip slug={limit.slug} ticket={ticket} onError={limit.onError} disabled={dragging} />
           )}
           {sameFiles && <SameFilesChip ticket={ticket} onOpenTicket={onOpenTicket} disabled={dragging} />}
+          {bigChange && <BigChangeChip slug={limit?.slug} ticket={ticket} onError={limit?.onError} disabled={dragging} />}
           {fence && <DontTouchChip ticket={ticket} />}
           {outsideEdits && <EditCheckChip ticket={ticket} />}
           {hasJobs && <JobChip jobs={jobs!} ticketId={ticket.id} onOpen={dragging ? undefined : onOpenJobs} />}

@@ -64,6 +64,8 @@ import { useShrinkHeader } from "../../hooks/useShrinkHeader";
 import { toast } from "../../components/toast";
 import { FollowUpChip } from "./FollowUpChip";
 import { SameFilesChip } from "../board/SameFilesChip";
+import { BigChangeChip } from "../board/BigChangeChip";
+import { bigChangeOf } from "../board/bigChange";
 import { sameFilesOthers } from "../board/sameFiles";
 import { DontTouchField, DontTouchFlag } from "./DontTouch";
 import { EditCheckBox } from "./EditCheck";
@@ -874,6 +876,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                   {!finish && !att && !featureBusy(ticket) && (ticket.huddleBusy ? huddleBadge(ticket) : outcomeBadge(ticket, false))}
                   {costChip}
                   <SameFilesChip ticket={ticket} onOpenTicket={onOpenTicket} />
+                  {!phone && <BigChangeChip slug={slug} ticket={ticket} onError={onError} />}
                   {checkOn && <span className="head-check" title={`The board runs ${profile.doneCheck!.trim()} before this ticket can end as done. Skip it in the ⋯ menu.`}>Done check on</span>}
                 </div>
               </div>
@@ -908,8 +911,11 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
             {!phone && <button className="icon-btn" onClick={onClose} aria-label="Close" title="Close (Esc)"><CloseIcon /><KeyHint keys="Esc" /></button>}
           </div>
           {/* Phones: the "Same files" warning gets its own slim line under the title (desktop: in the status line). */}
-          {phone && sameFilesOthers(ticket).length > 0 && (
-            <div className="head-same-files"><SameFilesChip ticket={ticket} onOpenTicket={onOpenTicket} /></div>
+          {phone && (sameFilesOthers(ticket).length > 0 || !!bigChangeOf(ticket)) && (
+            <div className="head-same-files">
+              <SameFilesChip ticket={ticket} onOpenTicket={onOpenTicket} />
+              <BigChangeChip slug={slug} ticket={ticket} onError={onError} />
+            </div>
           )}
           {runOpen && <RunPopover profile={profile} ticket={ticket} onError={onError} onClose={() => setRunOpen(false)} />}
           {/* Row 2: the tabs as pills. Always shown, so a tab is one click away however far the chat is scrolled; when they

@@ -658,7 +658,7 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
 .same-files-menu .sf-why { margin: 0 0 var(--sp-4); font-size: var(--fs-sm); color: var(--muted); }
 .same-files-menu .sf-row { display: flex; gap: var(--sp-3); flex-wrap: wrap; justify-content: flex-end; }
 /* The ticket panel on a phone: the warning on its own line under the title row. */
-.head-same-files { display: flex; padding: 0 var(--sp-4) var(--sp-3); }
+.head-same-files { display: flex; flex-wrap: wrap; gap: var(--sp-3); padding: 0 var(--sp-4) var(--sp-3); }
 /* Touch: the chip stays card-sized but its hit area is 40px tall (MASTER's phone touch floor). It reaches up only
    across the card-meta row's top margin (no text there) and a few px down, and sideways less than half the gap to the
    next chip, so a tap on the card's text or just under the chip still opens the ticket. More specific than the general

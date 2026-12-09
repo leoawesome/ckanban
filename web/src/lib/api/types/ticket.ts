@@ -1,6 +1,7 @@
 import type { HuddleLine } from "../../../features/board/cardState";
 import type { Status } from "../../../features/board/columns";
 import type { SameFilesOther } from "../../../features/board/sameFiles";
+import type { BigChange } from "../../../features/board/bigChange";
 import type { DontTouchCheck } from "../../../features/ticket/dontTouchText";
 import type { EditCheck } from "../../../features/ticket/editCheckText";
 import type { TicketKind } from "../../../features/family/family";
@@ -254,6 +255,10 @@ export interface Ticket {
    * change too: who, and the shared files (the first 8, `moreFiles` more). Null when it shares none.
    */
   sameFiles?: { others: SameFilesOther[] } | null;
+  /** The ticket's whole change after its last run that may change files (lock and generated files left out). */
+  changeSize?: { lines: number; files: number; at: string } | null;
+  /** Set while `changeSize.lines` is past the board's `reviewLimit` and the ticket isn't Done. */
+  bigChange?: BigChange | null;
   /** "Don't touch": one line each. Files and folders are checked when a run ends; other lines are told to Claude. */
   dontTouch?: string[] | null;
   /** The list against the files the last run's ticket changed (null or missing: no checked line, or no run yet). */

@@ -140,12 +140,14 @@ function masker(): (text: string) => string {
     .replace(/\/private\/tmp\/[^"\n\\]*|\/tmp\/[^"\n\\]*|\/private\/var\/[^"\n\\]*|\/var\/folders\/[^"\n\\]*/g, "<path>")
     // Bun's linker settles each new ticket in the background; when it does is a race.
     .replace(/^parentChecked: true\n/gm, "")
-    .replace(/^parentSuggestion: null\n/gm, "");
+    .replace(/^parentSuggestion: null\n/gm, "")
+    // A ticket's review size came after Bun (review-size.test.ts checks it).
+    .replace(/^changeSize:\n(?:  .*\n)*/gm, "");
 }
 
-/** Keys sorted (key order isn't part of the API), the linker's racy marks dropped. */
+/** Keys sorted (key order isn't part of the API), the linker's racy marks and the review size (after Bun) dropped. */
 const sorted = (v: unknown): unknown => Array.isArray(v) ? v.map(sorted)
-  : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== "parentChecked" && k !== "parentSuggestion").sort(([x], [y]) => x.localeCompare(y)).map(([k, x]) => [k, sorted(x)])) : v;
+  : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== "parentChecked" && k !== "parentSuggestion" && k !== "changeSize").sort(([x], [y]) => x.localeCompare(y)).map(([k, x]) => [k, sorted(x)])) : v;
 
 const roots: string[] = [];
 afterAll(() => {

@@ -26,6 +26,7 @@ pub mod feature_clone;
 pub mod folder_copy;
 pub mod run_undo;
 pub mod overlap;
+pub mod review_size;
 
 use std::sync::Arc;
 

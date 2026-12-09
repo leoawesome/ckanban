@@ -305,6 +305,18 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
         }
         set(&mut next, "stallMinutes", v.clone());
     }
+    if let Some(v) = b.get("reviewLimit") {
+        // A run must not raise or switch off the warning about its own size.
+        if req.run.is_some() {
+            return Err((403, "only the user can change the board's review size limit".into()));
+        }
+        let max = crate::git::review_size::MAX_LIMIT as f64;
+        let ok = v.as_f64().is_some_and(|n| n.fract() == 0.0 && (0.0..=max).contains(&n));
+        if !ok {
+            return Err(bad("reviewLimit must be a whole number of lines from 0 (off) to 1000000"));
+        }
+        set(&mut next, "reviewLimit", v.clone());
+    }
     if let Some(v) = b.get("setupDetected") {
         set(&mut next, "setupDetected", if truthy(Some(v)) && v.is_object() { v.clone() } else { Value::Null });
     }

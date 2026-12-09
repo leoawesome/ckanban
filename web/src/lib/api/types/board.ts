@@ -56,6 +56,8 @@ export interface Profile {
   copyFiles?: string[];
   /** Installs dependencies in a ticket's worktree, only when its Claude asks for it. */
   setupCommand?: string;
+  /** Lines past which a ticket's change shows "N lines to review" (0: off; missing: 400). */
+  reviewLimit?: number;
   /** The done check command (empty or missing: off). */
   doneCheck?: string;
   /** Runs in a worktree before it is removed. */

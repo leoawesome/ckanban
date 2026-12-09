@@ -25,6 +25,7 @@ mod recovery;
 mod slots;
 mod history;
 pub mod undo;
+mod review_size;
 pub mod text;
 pub mod wiring;
 

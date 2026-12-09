@@ -619,3 +619,11 @@ never a byte copy) into `<parent>/.ckanban-snapshots/<board>/<ticket>-r<run>-<ms
 are recorded there and in the ticket's `run-undo.json`. `GET/POST .../run-undo[/:id/undo|redo]` read and act on them
 (refused while a run edits the folder, which is held meanwhile). The last 10 per folder, none older than 14 days, are
 kept: pruned after each run and at daemon start.
+
+## Review size (`git/review_size.rs`, `runloop/review_size.rs`)
+
+After a run that may change files, a board with `reviewLimit` on (default 400 lines) measures the ticket's whole change
+(lines added plus removed, lock and generated files left out) and keeps it as `changeSize`: with version history from
+`diff::numstat` (the Changes tab's comparison, counts only), in a plain folder as the sum of the ticket's runs not
+undone (each run's `lines` in `run-undo.json`, counted from its undo copy). Main tickets with tasks are skipped. The
+view's `bigChange` compares it with the limit as it is now (`index/view.rs`); the card's chip offers to split the rest.

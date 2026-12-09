@@ -74,6 +74,10 @@ export function ProfileDialog({ profile, onClose, onSaved, onDeleted, onOpenTeam
   const [stallText, setStallText] = useState(String(profile?.stallMinutes ?? 20));
   const stallMinutes = Number(stallText);
   const stallError = /^\d+$/.test(stallText.trim()) && stallMinutes <= 1440 ? null : "Minutes from 0 (off) to 1440";
+  // Review size: "N lines to review" on a card past this many changed lines (0: off).
+  const [reviewText, setReviewText] = useState(String(profile?.reviewLimit ?? 400));
+  const reviewLimit = Number(reviewText);
+  const reviewError = /^\d+$/.test(reviewText.trim()) && reviewLimit <= 1_000_000 ? null : "Lines from 0 (off) to 1000000";
   const [claudeModel, setClaudeModel] = useState<string | null>(null);
   const [recent, setRecent] = useState<ClaudeProject[] | null>(null);
   const [filter, setFilter] = useState("");
@@ -149,7 +153,7 @@ export function ProfileDialog({ profile, onClose, onSaved, onDeleted, onOpenTeam
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (saving || capError || (profile && (stallError || freshError))) return;
+    if (saving || capError || (profile && (stallError || freshError || reviewError))) return;
     setSaving(true);
     try {
       const p = profile
@@ -162,6 +166,7 @@ export function ProfileDialog({ profile, onClose, onSaved, onDeleted, onOpenTeam
           setupCommand: setupCommand.trim(), cleanupCommand: cleanupCommand.trim(), setupDetected: detected,
           // Sent only when changed: a board saved by an older page keeps its check.
           ...(doneCheck.trim() !== (profile.doneCheck ?? "") ? { doneCheck: doneCheck.trim() } : {}),
+          ...(reviewLimit !== (profile.reviewLimit ?? 400) ? { reviewLimit } : {}),
         })
         : await api.createProfile({ name, path, model: model || undefined, effort: effort || undefined, ultracode: ultracode || undefined, workspace, folderTurns: folderTurns || undefined });
       onSaved(p);
@@ -202,13 +207,14 @@ export function ProfileDialog({ profile, onClose, onSaved, onDeleted, onOpenTeam
 
   // Unsaved changes: the form now vs as it opened (× , Esc, swipe, Back and Cancel ask before dropping them).
   const formNow = JSON.stringify([name, path, model, mainModel, taskPicks, freshText, effort, ultracode, autoHuddles, keepAwake, folderTurns, capText, artifacts,
-    connectorMode, keepConnectors, workspace, stallText, copyFiles, newFile, setupCommand, cleanupCommand, doneCheck]);
+    connectorMode, keepConnectors, workspace, stallText, copyFiles, newFile, setupCommand, cleanupCommand, doneCheck, reviewText]);
   const [formOpened] = useState(formNow);
   const dirty = !saving && formNow !== formOpened;
   // Why Save is off, said next to it (the field's own error may be folded away under More options).
   const blocker = !path.trim() ? (isNew ? "Pick a folder first." : "Add the folder.") : !name.trim() ? "Give the board a name."
     : capError ? "Fix the spending cap under More options." : profile && stallError ? "Fix the stalled-run minutes under More options."
-    : profile && freshError ? "Fix the chat size under More options." : null;
+    : profile && freshError ? "Fix the chat size under More options."
+    : profile && reviewError ? "Fix the review size under More options." : null;
   const ids = useId();
   const [deleteName, setDeleteName] = useState("");
 
@@ -464,6 +470,14 @@ export function ProfileDialog({ profile, onClose, onSaved, onDeleted, onOpenTeam
               {stallError
                 ? <span id="stall-error" className="field-error">{stallError}</span>
                 : <span id="stall-hint" className="muted small">A silent run shows in the Inbox; nothing is stopped. 0: off.</span>}
+            </label>
+            <label>
+              <span id={`${ids}-review`}>Warn when a ticket's change passes (lines)</span>
+              <input type="number" min={0} max={1000000} step={1} value={reviewText} onChange={(e) => setReviewText(e.target.value)}
+                aria-labelledby={`${ids}-review`} aria-invalid={!!reviewError} aria-describedby={`${ids}-review-help`} />
+              {reviewError
+                ? <span id={`${ids}-review-help`} className="field-error">{reviewError}</span>
+                : <span id={`${ids}-review-help`} className="muted small">The card shows how many lines you'd have to review, with a button to split the rest into tasks. Lock files and generated files aren't counted. 0: off.</span>}
             </label>
             <div className="form-section"><span>Done check</span></div>
             <label>

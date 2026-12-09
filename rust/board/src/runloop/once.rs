@@ -152,6 +152,8 @@ impl RunLoop {
             // A main ticket with tasks: its tasks merge into its copy while it runs, so only its own edits count (a
             // main ticket that only coordinates is never checked).
             let own_edits_only = run.no_edit && !self.tickets.tool_tickets(&slug, &id).is_empty();
+            // A run that may change files: the ticket's size to review is measured at its end.
+            let measure = self.get(&slug, &id).is_some_and(|t| crate::prompts::rules::run_changes_files(false, t.tool, prep.refine));
             let me = self.clone();
             let r = run.clone();
             let sess = session.clone();
@@ -209,6 +211,9 @@ impl RunLoop {
                 None => false,
             };
             run.st.lock().check_changed = changed;
+            if measure && !self.shutting_down() {
+                self.measure_review_size(&slug, &id, session.in_place, session.repo).await;
+            }
             let me = self.clone();
             let r = run.clone();
             let out2 = out.clone();

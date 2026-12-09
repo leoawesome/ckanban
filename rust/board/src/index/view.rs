@@ -288,6 +288,19 @@ pub fn attention_of(root: &Path, slug: &str, list: &BoardList, t: &Tk, live: &dy
     )
 }
 
+/// The review-size warning (`runloop/review_size.rs`): `{lines, files, limit}` while an open ticket's change is past the
+/// board's limit as it is now, null otherwise (off, under it, Done, or never measured).
+fn big_change(profile: &Map<String, Value>, t: &Tk) -> Value {
+    let limit = crate::git::review_size::limit(profile);
+    let size = t.get("changeSize");
+    let lines = size.and_then(|s| s.get("lines")).and_then(Value::as_u64).unwrap_or(0);
+    if limit == 0 || lines <= limit || t.status == "done" {
+        return Value::Null;
+    }
+    let files = size.and_then(|s| s.get("files")).and_then(Value::as_u64).unwrap_or(0);
+    json!({ "lines": lines, "files": files, "limit": limit })
+}
+
 impl Viewer {
     pub fn new(index: Arc<Index>) -> Viewer {
         Viewer { index, comments: Arc::new(Comments::default()) }
@@ -347,6 +360,7 @@ impl Viewer {
             Value::Null
         };
         m.insert("sameFiles".into(), same);
+        m.insert("bigChange".into(), big_change(profile, t));
         let user_wait = if t.parent_id.is_some() && !is_complete(t) { user_wait_reason(t, session.as_ref()).map(Value::String).unwrap_or(Value::Null) } else { Value::Null };
         m.insert("userWait".into(), user_wait);
         m.insert("attention".into(), attention);
