@@ -74,7 +74,22 @@ if (args[0] === "auth") {
   }
   process.exit(1);
 }
+// FAKE_ENV_KEYS=A,B: the args file also records those environment variables (null when unset); FAKE_ENV_PREFIXES=A_,B_:
+// every variable whose name starts with one of them (launch-golden.test.ts records what each kind of run is given).
+function recordedEnv(): Record<string, string | null> | undefined {
+  const keys = (process.env.FAKE_ENV_KEYS ?? "").split(",").filter(Boolean);
+  const prefixes = (process.env.FAKE_ENV_PREFIXES ?? "").split(",").filter(Boolean);
+  if (!keys.length && !prefixes.length) return undefined;
+  const out: Record<string, string | null> = Object.fromEntries(keys.map((k) => [k, process.env[k] ?? null]));
+  for (const k of Object.keys(process.env).sort()) if (prefixes.some((p) => k.startsWith(p))) out[k] = process.env[k]!;
+  return out;
+}
 if (process.env.FAKE_SIDE_JSON && args.includes("--output-format") && args[args.indexOf("--output-format") + 1] === "json") {
+  // FAKE_ARGS_SIDE=1: side calls are recorded in FAKE_ARGS_FILE too (with their stdin as the prompt).
+  if (process.env.FAKE_ARGS_FILE && process.env.FAKE_ARGS_SIDE) {
+    const env = recordedEnv();
+    appendFileSync(process.env.FAKE_ARGS_FILE, JSON.stringify({ args, cwd: process.cwd(), prompt: null, side: true, ...(env ? { env } : {}) }) + "\n");
+  }
   process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: process.env.FAKE_SIDE_TEXT ?? "In plain words: it is done.", total_cost_usd: 0.002, session_id: "side" }) + "\n");
   process.exit(0);
 }
@@ -134,11 +149,11 @@ function drain() {
 
 const first = streamIn ? await nextMessage() : null;
 if (process.env.FAKE_ARGS_FILE) {
-  // FAKE_ENV_KEYS=A,B: also records those environment variables (null when unset), to check what a run was given.
-  const envKeys = (process.env.FAKE_ENV_KEYS ?? "").split(",").filter(Boolean);
+  // FAKE_ENV_KEYS / FAKE_ENV_PREFIXES: also records those environment variables (see recordedEnv).
+  const env = recordedEnv();
   appendFileSync(process.env.FAKE_ARGS_FILE, JSON.stringify({
     args, cwd: process.cwd(), prompt: first, ...(process.env.CKANBAN_FRONTDESK ? { frontDesk: process.env.CKANBAN_FRONTDESK } : {}),
-    ...(envKeys.length ? { env: Object.fromEntries(envKeys.map((k) => [k, process.env[k] ?? null])) } : {}),
+    ...(env ? { env } : {}),
   }) + "\n");
 }
 type Step = { mode?: string; status?: string; summary?: string; prUrl?: string; noiseKb?: number; files?: Record<string, string>; writes?: Record<string, string>; sh?: string[]; outputs?: Record<string, string>;

@@ -1,0 +1,968 @@
+[
+  {
+    "label": "work run, new session, folder in place",
+    "calls": [
+      {
+        "args": [
+          "-p",
+          "--input-format",
+          "stream-json",
+          "--output-format",
+          "stream-json",
+          "--verbose",
+          "--replay-user-messages",
+          "--include-partial-messages",
+          "--permission-mode",
+          "bypassPermissions",
+          "--disallowedTools",
+          "Edit,Write,NotebookEdit,Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
+          "--session-id",
+          "<session 1>",
+          "--mcp-config",
+          {
+            "json": {
+              "mcpServers": {
+                "ckanban": {
+                  "command": "<server>",
+                  "args": [
+                    "mcp"
+                  ]
+                }
+              }
+            }
+          },
+          "--append-system-prompt",
+          "<system prompt>",
+          "--chrome",
+          "--permission-prompt-tool",
+          "stdio"
+        ],
+        "cwd": "<daemon>/project",
+        "prompt": "<prompt>",
+        "env": {
+          "HOME": "<daemon>/home",
+          "PATH": "<daemon PATH>",
+          "TMPDIR": "<daemon>/run-temp/<server key>/launch-<ticket 1>-<random>",
+          "CKANBAN_CF_PORT": "<daemon's own>",
+          "CKANBAN_CHROME_BIN": "<daemon's own>",
+          "CKANBAN_CLAUDE_BIN": "<daemon's own>",
+          "CKANBAN_HOME": "<daemon's own>",
+          "CKANBAN_NO_KEYCHAIN": "<daemon's own>",
+          "CKANBAN_OUTPUT_DIR": "<daemon>/data/profiles/launch/tickets/<ticket 1>/outputs",
+          "CKANBAN_PHONE_FORWARDER_UID": "<daemon's own>",
+          "CKANBAN_PORT": "<daemon's own>",
+          "CKANBAN_REMOTE_PORT": "<daemon's own>",
+          "CKANBAN_RUN_TEMP_ROOT": "<daemon's own>",
+          "CKANBAN_TAILSCALE": "<daemon's own>",
+          "CKANBAN_TICKET": "launch/<ticket 1>",
+          "CKANBAN_USAGE_URL": "<daemon's own>",
+          "CLAUDE_CODE_ARTIFACT": "1",
+          "CLAUDE_CODE_ARTIFACT_AUTO_OPEN": "0",
+          "CLAUDE_CONFIG_DIR": "<daemon's own>"
+        }
+      }
+    ]
+  },
+  {
+    "label": "work run resumed by a message",
+    "calls": [
+      {
+        "args": [
+          "-p",
+          "--input-format",
+          "stream-json",
+          "--output-format",
+          "stream-json",
+          "--verbose",
+          "--replay-user-messages",
+          "--include-partial-messages",
+          "--permission-mode",
+          "bypassPermissions",
+          "--disallowedTools",
+          "Edit,Write,NotebookEdit,Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
+          "--resume",
+          "<session 1>",
+          "--mcp-config",
+          {
+            "json": {
+              "mcpServers": {
+                "ckanban": {
+                  "command": "<server>",
+                  "args": [
+                    "mcp"
+                  ]
+                }
+              }
+            }
+          },
+          "--append-system-prompt",
+          "<system prompt>",
+          "--chrome",
+          "--permission-prompt-tool",
+          "stdio"
+        ],
+        "cwd": "<daemon>/project",
+        "prompt": "<prompt>",
+        "env": {
+          "HOME": "<daemon>/home",
+          "PATH": "<daemon PATH>",
+          "TMPDIR": "<daemon>/run-temp/<server key>/launch-<ticket 1>-<random>",
+          "CKANBAN_CF_PORT": "<daemon's own>",
+          "CKANBAN_CHROME_BIN": "<daemon's own>",
+          "CKANBAN_CLAUDE_BIN": "<daemon's own>",
+          "CKANBAN_HOME": "<daemon's own>",
+          "CKANBAN_NO_KEYCHAIN": "<daemon's own>",
+          "CKANBAN_OUTPUT_DIR": "<daemon>/data/profiles/launch/tickets/<ticket 1>/outputs",
+          "CKANBAN_PHONE_FORWARDER_UID": "<daemon's own>",
+          "CKANBAN_PORT": "<daemon's own>",
+          "CKANBAN_REMOTE_PORT": "<daemon's own>",
+          "CKANBAN_RUN_TEMP_ROOT": "<daemon's own>",
+          "CKANBAN_TAILSCALE": "<daemon's own>",
+          "CKANBAN_TICKET": "launch/<ticket 1>",
+          "CKANBAN_USAGE_URL": "<daemon's own>",
+          "CLAUDE_CODE_ARTIFACT": "1",
+          "CLAUDE_CODE_ARTIFACT_AUTO_OPEN": "0",
+          "CLAUDE_CONFIG_DIR": "<daemon's own>"
+        }
+      }
+    ]
+  },
+  {
+    "label": "planning chat, new session",
+    "calls": [
+      {
+        "args": [
+          "-p",
+          "--input-format",
+          "stream-json",
+          "--output-format",
+          "stream-json",
+          "--verbose",
+          "--replay-user-messages",
+          "--include-partial-messages",
+          "--permission-mode",
+          "bypassPermissions",
+          "--disallowedTools",
+          "Edit,Write,NotebookEdit,mcp__ckanban__start_huddle,Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
+          "--session-id",
+          "<session 2>",
+          "--mcp-config",
+          {
+            "json": {
+              "mcpServers": {
+                "ckanban": {
+                  "command": "<server>",
+                  "args": [
+                    "mcp"
+                  ]
+                }
+              }
+            }
+          },
+          "--append-system-prompt",
+          "<system prompt>",
+          "--chrome",
+          "--permission-prompt-tool",
+          "stdio"
+        ],
+        "cwd": "<daemon>/project",
+        "prompt": "<prompt>",
+        "env": {
+          "HOME": "<daemon>/home",
+          "PATH": "<daemon PATH>",
+          "TMPDIR": "<daemon>/run-temp/<server key>/launch-<ticket 2>-<random>",
+          "CKANBAN_CF_PORT": "<daemon's own>",
+          "CKANBAN_CHROME_BIN": "<daemon's own>",
+          "CKANBAN_CLAUDE_BIN": "<daemon's own>",
+          "CKANBAN_HOME": "<daemon's own>",
+          "CKANBAN_NO_KEYCHAIN": "<daemon's own>",
+          "CKANBAN_OUTPUT_DIR": "<daemon>/data/profiles/launch/tickets/<ticket 2>/outputs",
+          "CKANBAN_PHONE_FORWARDER_UID": "<daemon's own>",
+          "CKANBAN_PORT": "<daemon's own>",
+          "CKANBAN_REMOTE_PORT": "<daemon's own>",
+          "CKANBAN_RUN_TEMP_ROOT": "<daemon's own>",
+          "CKANBAN_TAILSCALE": "<daemon's own>",
+          "CKANBAN_TICKET": "launch/<ticket 2>",
+          "CKANBAN_USAGE_URL": "<daemon's own>",
+          "CLAUDE_CODE_ARTIFACT": "1",
+          "CLAUDE_CODE_ARTIFACT_AUTO_OPEN": "0",
+          "CLAUDE_CONFIG_DIR": "<daemon's own>"
+        }
+      }
+    ]
+  },
+  {
+    "label": "planning chat resumed",
+    "calls": [
+      {
+        "args": [
+          "-p",
+          "--input-format",
+          "stream-json",
+          "--output-format",
+          "stream-json",
+          "--verbose",
+          "--replay-user-messages",
+          "--include-partial-messages",
+          "--permission-mode",
+          "bypassPermissions",
+          "--disallowedTools",
+          "Edit,Write,NotebookEdit,mcp__ckanban__start_huddle,Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
+          "--resume",
+          "<session 2>",
+          "--mcp-config",
+          {
+            "json": {
+              "mcpServers": {
+                "ckanban": {
+                  "command": "<server>",
+                  "args": [
+                    "mcp"
+                  ]
+                }
+              }
+            }
+          },
+          "--append-system-prompt",
+          "<system prompt>",
+          "--chrome",
+          "--permission-prompt-tool",
+          "stdio"
+        ],
+        "cwd": "<daemon>/project",
+        "prompt": "<prompt>",
+        "env": {
+          "HOME": "<daemon>/home",
+          "PATH": "<daemon PATH>",
+          "TMPDIR": "<daemon>/run-temp/<server key>/launch-<ticket 2>-<random>",
+          "CKANBAN_CF_PORT": "<daemon's own>",
+          "CKANBAN_CHROME_BIN": "<daemon's own>",
+          "CKANBAN_CLAUDE_BIN": "<daemon's own>",
+          "CKANBAN_HOME": "<daemon's own>",
+          "CKANBAN_NO_KEYCHAIN": "<daemon's own>",
+          "CKANBAN_OUTPUT_DIR": "<daemon>/data/profiles/launch/tickets/<ticket 2>/outputs",
+          "CKANBAN_PHONE_FORWARDER_UID": "<daemon's own>",
+          "CKANBAN_PORT": "<daemon's own>",
+          "CKANBAN_REMOTE_PORT": "<daemon's own>",
+          "CKANBAN_RUN_TEMP_ROOT": "<daemon's own>",
+          "CKANBAN_TAILSCALE": "<daemon's own>",
+          "CKANBAN_TICKET": "launch/<ticket 2>",
+          "CKANBAN_USAGE_URL": "<daemon's own>",
+          "CLAUDE_CODE_ARTIFACT": "1",
+          "CLAUDE_CODE_ARTIFACT_AUTO_OPEN": "0",
+          "CLAUDE_CONFIG_DIR": "<daemon's own>"
+        }
+      }
+    ]
+  },
+  {
+    "label": "side call (simplify a reply)",
+    "calls": [
+      {
+        "args": [
+          "-p",
+          "--output-format",
+          "json",
+          "--model",
+          "haiku",
+          "--no-session-persistence",
+          "--tools",
+          "",
+          "--strict-mcp-config",
+          "--disable-slash-commands",
+          "--setting-sources",
+          "project",
+          "--system-prompt",
+          "<system prompt>"
+        ],
+        "cwd": "<daemon>/data/side-calls",
+        "prompt": null,
+        "side": true,
+        "env": {
+          "HOME": "<daemon>/home",
+          "PATH": "<daemon PATH>",
+          "TMPDIR": "<daemon's own>",
+          "CKANBAN_CF_PORT": "<daemon's own>",
+          "CKANBAN_CHROME_BIN": "<daemon's own>",
+          "CKANBAN_CLAUDE_BIN": "<daemon's own>",
+          "CKANBAN_HOME": "<daemon's own>",
+          "CKANBAN_NO_KEYCHAIN": "<daemon's own>",
+          "CKANBAN_PHONE_FORWARDER_UID": "<daemon's own>",
+          "CKANBAN_PORT": "<daemon's own>",
+          "CKANBAN_REMOTE_PORT": "<daemon's own>",
+          "CKANBAN_RUN_TEMP_ROOT": "<daemon's own>",
+          "CKANBAN_TAILSCALE": "<daemon's own>",
+          "CKANBAN_USAGE_URL": "<daemon's own>",
+          "CLAUDE_CODE_ARTIFACT_AUTO_OPEN": "0",
+          "CLAUDE_CONFIG_DIR": "<daemon's own>"
+        }
+      }
+    ]
+  },
+  {
+    "label": "context check (/context on a fork of the chat)",
+    "calls": [
+      {
+        "args": [
+          "-p",
+          "/context",
+          "--output-format",
+          "json",
+          "--resume",
+          "<session 3>",
+          "--permission-mode",
+          "bypassPermissions",
+          "--disallowedTools",
+          "Edit,Write,NotebookEdit,mcp__ckanban__start_huddle,Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
+          "--mcp-config",
+          {
+            "json": {
+              "mcpServers": {
+                "ckanban": {
+                  "command": "<server>",
+                  "args": [
+                    "mcp"
+                  ]
+                }
+              }
+            }
+          },
+          "--chrome"
+        ],
+        "cwd": "<daemon>/project",
+        "prompt": null,
+        "side": true,
+        "env": {
+          "HOME": "<daemon>/home",
+          "PATH": "<daemon PATH>",
+          "TMPDIR": "<daemon's own>",
+          "CKANBAN_CF_PORT": "<daemon's own>",
+          "CKANBAN_CHROME_BIN": "<daemon's own>",
+          "CKANBAN_CLAUDE_BIN": "<daemon's own>",
+          "CKANBAN_HOME": "<daemon's own>",
+          "CKANBAN_NO_KEYCHAIN": "<daemon's own>",
+          "CKANBAN_OUTPUT_DIR": "<daemon>/data/profiles/launch/tickets/<ticket 2>/outputs",
+          "CKANBAN_PHONE_FORWARDER_UID": "<daemon's own>",
+          "CKANBAN_PORT": "<daemon's own>",
+          "CKANBAN_REMOTE_PORT": "<daemon's own>",
+          "CKANBAN_RUN_TEMP_ROOT": "<daemon's own>",
+          "CKANBAN_TAILSCALE": "<daemon's own>",
+          "CKANBAN_TICKET": "launch/<ticket 2>",
+          "CKANBAN_USAGE_URL": "<daemon's own>",
+          "CLAUDE_CONFIG_DIR": "<daemon's own>"
+        }
+      }
+    ]
+  },
+  {
+    "label": "main ticket chat",
+    "calls": [
+      {
+        "args": [
+          "-p",
+          "--input-format",
+          "stream-json",
+          "--output-format",
+          "stream-json",
+          "--verbose",
+          "--replay-user-messages",
+          "--include-partial-messages",
+          "--permission-mode",
+          "bypassPermissions",
+          "--disallowedTools",
+          "Edit,Write,NotebookEdit,mcp__ckanban__start_huddle,Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
+          "--session-id",
+          "<session 4>",
+          "--mcp-config",
+          {
+            "json": {
+              "mcpServers": {
+                "ckanban": {
+                  "command": "<server>",
+                  "args": [
+                    "mcp"
+                  ]
+                }
+              }
+            }
+          },
+          "--append-system-prompt",
+          "<system prompt>",
+          "--chrome",
+          "--permission-prompt-tool",
+          "stdio"
+        ],
+        "cwd": "<daemon>/project",
+        "prompt": "<prompt>",
+        "env": {
+          "HOME": "<daemon>/home",
+          "PATH": "<daemon PATH>",
+          "TMPDIR": "<daemon>/run-temp/<server key>/launch-<ticket 3>-<random>",
+          "CKANBAN_CF_PORT": "<daemon's own>",
+          "CKANBAN_CHROME_BIN": "<daemon's own>",
+          "CKANBAN_CLAUDE_BIN": "<daemon's own>",
+          "CKANBAN_HOME": "<daemon's own>",
+          "CKANBAN_NO_KEYCHAIN": "<daemon's own>",
+          "CKANBAN_OUTPUT_DIR": "<daemon>/data/profiles/launch/tickets/<ticket 3>/outputs",
+          "CKANBAN_PHONE_FORWARDER_UID": "<daemon's own>",
+          "CKANBAN_PORT": "<daemon's own>",
+          "CKANBAN_REMOTE_PORT": "<daemon's own>",
+          "CKANBAN_RUN_TEMP_ROOT": "<daemon's own>",
+          "CKANBAN_TAILSCALE": "<daemon's own>",
+          "CKANBAN_TICKET": "launch/<ticket 3>",
+          "CKANBAN_USAGE_URL": "<daemon's own>",
+          "CLAUDE_CODE_ARTIFACT": "1",
+          "CLAUDE_CODE_ARTIFACT_AUTO_OPEN": "0",
+          "CLAUDE_CONFIG_DIR": "<daemon's own>"
+        }
+      }
+    ]
+  },
+  {
+    "label": "main ticket resumed; its run makes a tool ticket, whose step runs",
+    "calls": [
+      {
+        "args": [
+          "-p",
+          "--input-format",
+          "stream-json",
+          "--output-format",
+          "stream-json",
+          "--verbose",
+          "--replay-user-messages",
+          "--include-partial-messages",
+          "--permission-mode",
+          "bypassPermissions",
+          "--disallowedTools",
+          "Edit,Write,NotebookEdit,mcp__ckanban__start_huddle,Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
+          "--resume",
+          "<session 4>",
+          "--mcp-config",
+          {
+            "json": {
+              "mcpServers": {
+                "ckanban": {
+                  "command": "<server>",
+                  "args": [
+                    "mcp"
+                  ]
+                }
+              }
+            }
+          },
+          "--append-system-prompt",
+          "<system prompt>",
+          "--chrome",
+          "--permission-prompt-tool",
+          "stdio"
+        ],
+        "cwd": "<daemon>/project",
+        "prompt": "<prompt>",
+        "env": {
+          "HOME": "<daemon>/home",
+          "PATH": "<daemon PATH>",
+          "TMPDIR": "<daemon>/run-temp/<server key>/launch-<ticket 3>-<random>",
+          "CKANBAN_CF_PORT": "<daemon's own>",
+          "CKANBAN_CHROME_BIN": "<daemon's own>",
+          "CKANBAN_CLAUDE_BIN": "<daemon's own>",
+          "CKANBAN_HOME": "<daemon's own>",
+          "CKANBAN_NO_KEYCHAIN": "<daemon's own>",
+          "CKANBAN_OUTPUT_DIR": "<daemon>/data/profiles/launch/tickets/<ticket 3>/outputs",
+          "CKANBAN_PHONE_FORWARDER_UID": "<daemon's own>",
+          "CKANBAN_PORT": "<daemon's own>",
+          "CKANBAN_REMOTE_PORT": "<daemon's own>",
+          "CKANBAN_RUN_TEMP_ROOT": "<daemon's own>",
+          "CKANBAN_TAILSCALE": "<daemon's own>",
+          "CKANBAN_TICKET": "launch/<ticket 3>",
+          "CKANBAN_USAGE_URL": "<daemon's own>",
+          "CLAUDE_CODE_ARTIFACT": "1",
+          "CLAUDE_CODE_ARTIFACT_AUTO_OPEN": "0",
+          "CLAUDE_CONFIG_DIR": "<daemon's own>"
+        }
+      },
+      {
+        "args": [
+          "-p",
+          "--input-format",
+          "stream-json",
+          "--output-format",
+          "stream-json",
+          "--verbose",
+          "--replay-user-messages",
+          "--include-partial-messages",
+          "--permission-mode",
+          "bypassPermissions",
+          "--disallowedTools",
+          "Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
+          "--session-id",
+          "<session 5>",
+          "--mcp-config",
+          {
+            "json": {
+              "mcpServers": {
+                "ckanban": {
+                  "command": "<server>",
+                  "args": [
+                    "mcp"
+                  ]
+                }
+              }
+            }
+          },
+          "--chrome",
+          "--permission-prompt-tool",
+          "stdio"
+        ],
+        "cwd": "<daemon>/.ckanban-worktrees/launch/<ticket 4>",
+        "prompt": "<prompt>",
+        "env": {
+          "HOME": "<daemon>/home",
+          "PATH": "<daemon PATH>",
+          "TMPDIR": "<daemon>/run-temp/<server key>/launch-<ticket 4>-<random>",
+          "CKANBAN_CF_PORT": "<daemon's own>",
+          "CKANBAN_CHROME_BIN": "<daemon's own>",
+          "CKANBAN_CLAUDE_BIN": "<daemon's own>",
+          "CKANBAN_HOME": "<daemon's own>",
+          "CKANBAN_NO_KEYCHAIN": "<daemon's own>",
+          "CKANBAN_OUTPUT_DIR": "<daemon>/data/profiles/launch/tickets/<ticket 4>/outputs",
+          "CKANBAN_PHONE_FORWARDER_UID": "<daemon's own>",
+          "CKANBAN_PORT": "<daemon's own>",
+          "CKANBAN_REMOTE_PORT": "<daemon's own>",
+          "CKANBAN_RUN_TEMP_ROOT": "<daemon's own>",
+          "CKANBAN_TAILSCALE": "<daemon's own>",
+          "CKANBAN_TICKET": "launch/<ticket 4>",
+          "CKANBAN_USAGE_URL": "<daemon's own>",
+          "CLAUDE_CODE_ARTIFACT": "1",
+          "CLAUDE_CODE_ARTIFACT_AUTO_OPEN": "0",
+          "CLAUDE_CONFIG_DIR": "<daemon's own>"
+        }
+      }
+    ]
+  },
+  {
+    "label": "ask_ticket (a fork of the asked ticket's chat)",
+    "calls": [
+      {
+        "args": [
+          "-p",
+          "--input-format",
+          "stream-json",
+          "--output-format",
+          "stream-json",
+          "--verbose",
+          "--replay-user-messages",
+          "--include-partial-messages",
+          "--permission-mode",
+          "bypassPermissions",
+          "--disallowedTools",
+          "Edit,Write,NotebookEdit,Bash,Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
+          "--resume",
+          "<session 6>",
+          "--effort",
+          "low",
+          "--chrome",
+          "--permission-prompt-tool",
+          "stdio"
+        ],
+        "cwd": "<daemon>/project",
+        "prompt": "<prompt>",
+        "env": {
+          "HOME": "<daemon>/home",
+          "PATH": "<daemon PATH>",
+          "TMPDIR": "<daemon's own>",
+          "CKANBAN_CF_PORT": "<daemon's own>",
+          "CKANBAN_CHROME_BIN": "<daemon's own>",
+          "CKANBAN_CLAUDE_BIN": "<daemon's own>",
+          "CKANBAN_HOME": "<daemon's own>",
+          "CKANBAN_NO_KEYCHAIN": "<daemon's own>",
+          "CKANBAN_OUTPUT_DIR": "<daemon>/data/profiles/launch/tickets/<ticket 3>/outputs",
+          "CKANBAN_PHONE_FORWARDER_UID": "<daemon's own>",
+          "CKANBAN_PORT": "<daemon's own>",
+          "CKANBAN_REMOTE_PORT": "<daemon's own>",
+          "CKANBAN_RUN_TEMP_ROOT": "<daemon's own>",
+          "CKANBAN_TAILSCALE": "<daemon's own>",
+          "CKANBAN_USAGE_URL": "<daemon's own>",
+          "CLAUDE_CODE_ARTIFACT": "1",
+          "CLAUDE_CODE_ARTIFACT_AUTO_OPEN": "0",
+          "CLAUDE_CONFIG_DIR": "<daemon's own>"
+        }
+      }
+    ]
+  },
+  {
+    "label": "quick chat, new",
+    "calls": [
+      {
+        "args": [
+          "-p",
+          "--input-format",
+          "stream-json",
+          "--output-format",
+          "stream-json",
+          "--verbose",
+          "--replay-user-messages",
+          "--include-partial-messages",
+          "--permission-mode",
+          "bypassPermissions",
+          "--disallowedTools",
+          "Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
+          "--session-id",
+          "<session 7>",
+          "--mcp-config",
+          {
+            "json": {
+              "mcpServers": {
+                "ckanban": {
+                  "command": "<server>",
+                  "args": [
+                    "mcp"
+                  ]
+                }
+              }
+            }
+          },
+          "--append-system-prompt",
+          "<system prompt>",
+          "--chrome",
+          "--permission-prompt-tool",
+          "stdio"
+        ],
+        "cwd": "<daemon>/project",
+        "prompt": "<prompt>",
+        "env": {
+          "HOME": "<daemon>/home",
+          "PATH": "<daemon PATH>",
+          "TMPDIR": "<daemon's own>",
+          "CKANBAN_CF_PORT": "<daemon's own>",
+          "CKANBAN_CHROME_BIN": "<daemon's own>",
+          "CKANBAN_CLAUDE_BIN": "<daemon's own>",
+          "CKANBAN_HOME": "<daemon's own>",
+          "CKANBAN_NO_KEYCHAIN": "<daemon's own>",
+          "CKANBAN_PHONE_FORWARDER_UID": "<daemon's own>",
+          "CKANBAN_PORT": "<daemon's own>",
+          "CKANBAN_QUICK_CHAT": "launch/<chat 1>",
+          "CKANBAN_REMOTE_PORT": "<daemon's own>",
+          "CKANBAN_RUN_TEMP_ROOT": "<daemon's own>",
+          "CKANBAN_TAILSCALE": "<daemon's own>",
+          "CKANBAN_USAGE_URL": "<daemon's own>",
+          "CLAUDE_CODE_ARTIFACT": "1",
+          "CLAUDE_CODE_ARTIFACT_AUTO_OPEN": "0",
+          "CLAUDE_CONFIG_DIR": "<daemon's own>"
+        }
+      }
+    ]
+  },
+  {
+    "label": "quick chat, next message",
+    "calls": [
+      {
+        "args": [
+          "-p",
+          "--input-format",
+          "stream-json",
+          "--output-format",
+          "stream-json",
+          "--verbose",
+          "--replay-user-messages",
+          "--include-partial-messages",
+          "--permission-mode",
+          "bypassPermissions",
+          "--disallowedTools",
+          "Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
+          "--resume",
+          "<session 7>",
+          "--mcp-config",
+          {
+            "json": {
+              "mcpServers": {
+                "ckanban": {
+                  "command": "<server>",
+                  "args": [
+                    "mcp"
+                  ]
+                }
+              }
+            }
+          },
+          "--append-system-prompt",
+          "<system prompt>",
+          "--chrome",
+          "--permission-prompt-tool",
+          "stdio"
+        ],
+        "cwd": "<daemon>/project",
+        "prompt": "<prompt>",
+        "env": {
+          "HOME": "<daemon>/home",
+          "PATH": "<daemon PATH>",
+          "TMPDIR": "<daemon's own>",
+          "CKANBAN_CF_PORT": "<daemon's own>",
+          "CKANBAN_CHROME_BIN": "<daemon's own>",
+          "CKANBAN_CLAUDE_BIN": "<daemon's own>",
+          "CKANBAN_HOME": "<daemon's own>",
+          "CKANBAN_NO_KEYCHAIN": "<daemon's own>",
+          "CKANBAN_PHONE_FORWARDER_UID": "<daemon's own>",
+          "CKANBAN_PORT": "<daemon's own>",
+          "CKANBAN_QUICK_CHAT": "launch/<chat 1>",
+          "CKANBAN_REMOTE_PORT": "<daemon's own>",
+          "CKANBAN_RUN_TEMP_ROOT": "<daemon's own>",
+          "CKANBAN_TAILSCALE": "<daemon's own>",
+          "CKANBAN_USAGE_URL": "<daemon's own>",
+          "CLAUDE_CODE_ARTIFACT": "1",
+          "CLAUDE_CODE_ARTIFACT_AUTO_OPEN": "0",
+          "CLAUDE_CONFIG_DIR": "<daemon's own>"
+        }
+      }
+    ]
+  },
+  {
+    "label": "work run in a copy of the folder, then the done check's resume",
+    "calls": [
+      {
+        "args": [
+          "-p",
+          "--input-format",
+          "stream-json",
+          "--output-format",
+          "stream-json",
+          "--verbose",
+          "--replay-user-messages",
+          "--include-partial-messages",
+          "--permission-mode",
+          "bypassPermissions",
+          "--disallowedTools",
+          "Edit,Write,NotebookEdit,Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
+          "--session-id",
+          "<session 8>",
+          "--mcp-config",
+          {
+            "json": {
+              "mcpServers": {
+                "ckanban": {
+                  "command": "<server>",
+                  "args": [
+                    "mcp"
+                  ]
+                }
+              }
+            }
+          },
+          "--append-system-prompt",
+          "<system prompt>",
+          "--chrome",
+          "--permission-prompt-tool",
+          "stdio"
+        ],
+        "cwd": "<test>/git/.ckanban-worktrees/launchgit/<ticket 5>",
+        "prompt": "<prompt>",
+        "env": {
+          "HOME": "<daemon>/home",
+          "PATH": "<daemon PATH>",
+          "TMPDIR": "<daemon>/run-temp/<server key>/launchgit-<ticket 5>-<random>",
+          "CKANBAN_CF_PORT": "<daemon's own>",
+          "CKANBAN_CHROME_BIN": "<daemon's own>",
+          "CKANBAN_CLAUDE_BIN": "<daemon's own>",
+          "CKANBAN_HOME": "<daemon's own>",
+          "CKANBAN_NO_KEYCHAIN": "<daemon's own>",
+          "CKANBAN_OUTPUT_DIR": "<daemon>/data/profiles/launchgit/tickets/<ticket 5>/outputs",
+          "CKANBAN_PHONE_FORWARDER_UID": "<daemon's own>",
+          "CKANBAN_PORT": "<daemon's own>",
+          "CKANBAN_REMOTE_PORT": "<daemon's own>",
+          "CKANBAN_RUN_TEMP_ROOT": "<daemon's own>",
+          "CKANBAN_TAILSCALE": "<daemon's own>",
+          "CKANBAN_TICKET": "launchgit/<ticket 5>",
+          "CKANBAN_USAGE_URL": "<daemon's own>",
+          "CLAUDE_CODE_ARTIFACT": "1",
+          "CLAUDE_CODE_ARTIFACT_AUTO_OPEN": "0",
+          "CLAUDE_CONFIG_DIR": "<daemon's own>"
+        }
+      },
+      {
+        "args": [
+          "-p",
+          "--input-format",
+          "stream-json",
+          "--output-format",
+          "stream-json",
+          "--verbose",
+          "--replay-user-messages",
+          "--include-partial-messages",
+          "--permission-mode",
+          "bypassPermissions",
+          "--disallowedTools",
+          "Edit,Write,NotebookEdit,Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
+          "--resume",
+          "<session 8>",
+          "--mcp-config",
+          {
+            "json": {
+              "mcpServers": {
+                "ckanban": {
+                  "command": "<server>",
+                  "args": [
+                    "mcp"
+                  ]
+                }
+              }
+            }
+          },
+          "--append-system-prompt",
+          "<system prompt>",
+          "--chrome",
+          "--permission-prompt-tool",
+          "stdio"
+        ],
+        "cwd": "<test>/git/.ckanban-worktrees/launchgit/<ticket 5>",
+        "prompt": "<prompt>",
+        "env": {
+          "HOME": "<daemon>/home",
+          "PATH": "<daemon PATH>",
+          "TMPDIR": "<daemon>/run-temp/<server key>/launchgit-<ticket 5>-<random>",
+          "CKANBAN_CF_PORT": "<daemon's own>",
+          "CKANBAN_CHROME_BIN": "<daemon's own>",
+          "CKANBAN_CLAUDE_BIN": "<daemon's own>",
+          "CKANBAN_HOME": "<daemon's own>",
+          "CKANBAN_NO_KEYCHAIN": "<daemon's own>",
+          "CKANBAN_OUTPUT_DIR": "<daemon>/data/profiles/launchgit/tickets/<ticket 5>/outputs",
+          "CKANBAN_PHONE_FORWARDER_UID": "<daemon's own>",
+          "CKANBAN_PORT": "<daemon's own>",
+          "CKANBAN_REMOTE_PORT": "<daemon's own>",
+          "CKANBAN_RUN_TEMP_ROOT": "<daemon's own>",
+          "CKANBAN_TAILSCALE": "<daemon's own>",
+          "CKANBAN_TICKET": "launchgit/<ticket 5>",
+          "CKANBAN_USAGE_URL": "<daemon's own>",
+          "CLAUDE_CODE_ARTIFACT": "1",
+          "CLAUDE_CODE_ARTIFACT_AUTO_OPEN": "0",
+          "CLAUDE_CONFIG_DIR": "<daemon's own>"
+        }
+      }
+    ]
+  },
+  {
+    "label": "schedule run",
+    "calls": [
+      {
+        "args": [
+          "-p",
+          "--input-format",
+          "stream-json",
+          "--output-format",
+          "stream-json",
+          "--verbose",
+          "--replay-user-messages",
+          "--include-partial-messages",
+          "--permission-mode",
+          "bypassPermissions",
+          "--disallowedTools",
+          "Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
+          "--session-id",
+          "<session 9>",
+          "--mcp-config",
+          {
+            "json": {
+              "mcpServers": {
+                "ckanban": {
+                  "command": "<server>",
+                  "args": [
+                    "mcp"
+                  ]
+                }
+              }
+            }
+          },
+          "--chrome",
+          "--permission-prompt-tool",
+          "stdio"
+        ],
+        "cwd": "<daemon>/project",
+        "prompt": "<prompt>",
+        "env": {
+          "HOME": "<daemon>/home",
+          "PATH": "<daemon PATH>",
+          "TMPDIR": "<daemon>/run-temp/<server key>/launch-<ticket 6>-<random>",
+          "CKANBAN_CF_PORT": "<daemon's own>",
+          "CKANBAN_CHROME_BIN": "<daemon's own>",
+          "CKANBAN_CLAUDE_BIN": "<daemon's own>",
+          "CKANBAN_HOME": "<daemon's own>",
+          "CKANBAN_NO_KEYCHAIN": "<daemon's own>",
+          "CKANBAN_OUTPUT_DIR": "<daemon>/data/profiles/launch/tickets/<ticket 6>/outputs",
+          "CKANBAN_PHONE_FORWARDER_UID": "<daemon's own>",
+          "CKANBAN_PORT": "<daemon's own>",
+          "CKANBAN_REMOTE_PORT": "<daemon's own>",
+          "CKANBAN_RUN_TEMP_ROOT": "<daemon's own>",
+          "CKANBAN_TAILSCALE": "<daemon's own>",
+          "CKANBAN_TICKET": "launch/<ticket 6>",
+          "CKANBAN_USAGE_URL": "<daemon's own>",
+          "CLAUDE_CODE_ARTIFACT": "1",
+          "CLAUDE_CODE_ARTIFACT_AUTO_OPEN": "0",
+          "CLAUDE_CONFIG_DIR": "<daemon's own>"
+        }
+      }
+    ]
+  },
+  {
+    "label": "huddle helper",
+    "calls": [
+      {
+        "args": [
+          "-p",
+          "--input-format",
+          "stream-json",
+          "--output-format",
+          "stream-json",
+          "--verbose",
+          "--replay-user-messages",
+          "--include-partial-messages",
+          "--permission-mode",
+          "bypassPermissions",
+          "--disallowedTools",
+          "Edit,Write,NotebookEdit,Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
+          "--session-id",
+          "<session 10>",
+          "--mcp-config",
+          {
+            "json": {
+              "mcpServers": {
+                "ckanban": {
+                  "command": "<server>",
+                  "args": [
+                    "mcp"
+                  ]
+                }
+              }
+            }
+          },
+          "--append-system-prompt",
+          "<system prompt>",
+          "--chrome",
+          "--permission-prompt-tool",
+          "stdio"
+        ],
+        "cwd": "<daemon>/project",
+        "prompt": "<prompt>",
+        "env": {
+          "HOME": "<daemon>/home",
+          "PATH": "<daemon PATH>",
+          "TMPDIR": "<daemon>/run-temp/<server key>/launch-<ticket 1>-<random>",
+          "CKANBAN_CF_PORT": "<daemon's own>",
+          "CKANBAN_CHROME_BIN": "<daemon's own>",
+          "CKANBAN_CLAUDE_BIN": "<daemon's own>",
+          "CKANBAN_HOME": "<daemon's own>",
+          "CKANBAN_HUDDLE_AGENT": "<id 1>/reviewer/<key 1>",
+          "CKANBAN_NO_KEYCHAIN": "<daemon's own>",
+          "CKANBAN_OUTPUT_DIR": "<daemon>/data/profiles/launch/tickets/<ticket 1>/outputs/reviewer",
+          "CKANBAN_PHONE_FORWARDER_UID": "<daemon's own>",
+          "CKANBAN_PORT": "<daemon's own>",
+          "CKANBAN_REMOTE_PORT": "<daemon's own>",
+          "CKANBAN_RUN_TEMP_ROOT": "<daemon's own>",
+          "CKANBAN_TAILSCALE": "<daemon's own>",
+          "CKANBAN_TICKET": "launch/<ticket 1>",
+          "CKANBAN_USAGE_URL": "<daemon's own>",
+          "CLAUDE_CODE_ARTIFACT": "1",
+          "CLAUDE_CODE_ARTIFACT_AUTO_OPEN": "0",
+          "CLAUDE_CONFIG_DIR": "<daemon's own>"
+        }
+      }
+    ]
+  }
+]
