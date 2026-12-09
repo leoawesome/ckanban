@@ -26,6 +26,7 @@ CKANBAN_RESULT: {"status":"done"|"blocked"|"questions","prUrl":<string or null>,
 - "blocked": you cannot continue without something from the user (explain what in summary).
 - "done": the task is complete.
 - "prUrl": the pull request this run opened or updated. If the work has several (for example one per repo), add "prUrls":[...] with all of them, so the board shows and watches each one.
+- "tryIt": add it when this run changed files: one thing the user can try in a minute that behaves differently now than before (a click, something to type, a command), in plain words, for example "tryIt":"Open Settings and switch on Dark mode: the board turns dark at once". If you can't name one, write "tryIt":"" and say why in the summary; the board shows that as a warning, since it may mean the task isn't done.
 - A test ticket (one that checks whether something works) adds "verdict":"passed" or "verdict":"problem" (it found something wrong)."#
 );
 

@@ -221,3 +221,16 @@ export function folderWaitPill(t: { folderWait?: boolean; taskFolderWait?: boole
 export function folderShareText(others: number): string {
   return `Shares the folder with ${others} other ticket${others === 1 ? "" : "s"}`;
 }
+
+/** Shown when a run changed files but named nothing to try (card and chat). */
+export const TRY_MISSING = "No way to try this given. Check the work before you rely on it.";
+
+/**
+ * The card's "Try this" line: the last run's thing to try, or the warning when it changed files and named none.
+ * Hidden while the ticket works (its activity line shows then) and where the preview is hidden (Backlog, Done).
+ */
+export function tryLine(t: { tryIt?: { at: string; text: string } | null }, working: boolean, column: string): { text: string; warn: boolean } | null {
+  if (!t.tryIt || working || !previewShown(column)) return null;
+  const text = t.tryIt.text.trim();
+  return text ? { text, warn: false } : { text: TRY_MISSING, warn: true };
+}

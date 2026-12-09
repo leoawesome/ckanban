@@ -19,6 +19,9 @@ pub struct RunResult {
     pub quiet: bool,
     /// A test ticket's result: "passed" or "problem".
     pub verdict: Option<String>,
+    /// One thing the user can try that behaves differently now: Some("") when the run says it can't name one, None
+    /// when the line has no `tryIt` (a run that changed nothing).
+    pub try_it: Option<String>,
 }
 
 impl RunResult {
@@ -34,6 +37,9 @@ impl RunResult {
         }
         if let Some(v) = &self.verdict {
             m.insert("verdict".into(), Value::String(v.clone()));
+        }
+        if let Some(t) = &self.try_it {
+            m.insert("tryIt".into(), Value::String(t.clone()));
         }
         Value::Object(m)
     }
@@ -64,6 +70,7 @@ pub fn parse_result(text: &str) -> Option<RunResult> {
         summary: v.get("summary").and_then(Value::as_str).unwrap_or("").to_string(),
         quiet: v.get("quiet") == Some(&Value::Bool(true)) && status == "done",
         verdict,
+        try_it: v.get("tryIt").and_then(Value::as_str).map(|t| js::trim(t).to_string()),
         status,
     })
 }
@@ -79,5 +86,10 @@ mod tests {
         assert_eq!(r.pr_url.as_deref(), Some("https://x/1"));
         assert_eq!(r.summary, "b");
         assert!(parse_result("CKANBAN_RESULT: {\"status\":\"nope\"}").is_none());
+        let t = parse_result("CKANBAN_RESULT: {\"status\":\"done\",\"summary\":\"a\",\"tryIt\":\" Click Save twice \"}").unwrap();
+        assert_eq!(t.try_it.as_deref(), Some("Click Save twice"));
+        assert_eq!(t.to_json()["tryIt"], "Click Save twice");
+        assert_eq!(parse_result("CKANBAN_RESULT: {\"status\":\"done\",\"tryIt\":\"\"}").unwrap().try_it.as_deref(), Some(""));
+        assert!(parse_result("CKANBAN_RESULT: {\"status\":\"done\"}").unwrap().try_it.is_none());
     }
 }

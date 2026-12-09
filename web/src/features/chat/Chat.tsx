@@ -50,6 +50,7 @@ import { useSimpler } from "../ticket/Simpler";
 import { replyText, simplifiable } from "../ticket/simplifyText";
 import { ErrorTurn, LIVE_THINKING, LetterAvatar, ReplyActions, ReplyAnnouncer, SendOrStop, StepsLine, TimeDivider, Turn, WorkingRow, useWorkingRing } from "./ConvTurn";
 import { DoneCheckCard } from "./DoneCheckCard";
+import { TryItCard } from "./TryItCard";
 import { fromAutomation, fromTicket, heldSteps, labelOutside, layoutTurns, outsideKey, mergeTurnSteps, placeByTime, plainActivity, stepsSummary, telegramMarks, type TurnLayout } from "./chatTurns";
 import { DockedLive, NeedsYouBar } from "./ComposerStrip";
 import { dockShown, needsYou } from "./stripRules";
@@ -792,6 +793,9 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const checkView = (i: number) => checksAt.get(i)?.map((c) => (
     <DoneCheckCard key={`check-${c.n}-${c.at}`} slug={slug} ticketId={ticket.id} check={c} last={c.n === checks.length - 1} running={running} onError={onError} />
   ));
+  // Each run's "Try this" (or the warning that it named nothing), after that run's last reply.
+  const triesAt = placeByTime(ticket.tryIts ?? [], blockAts, page, ready);
+  const tryView = (i: number) => triesAt.get(i)?.map((t) => <TryItCard key={`try-${t.at}`} item={t} />);
   // A step's messages in a row form one labelled block.
   type Note = { kind: "note"; at: string; ticketId: string; text: string; file?: string };
   type Side = Note | { kind: "step"; at: string; step: StepInfo; msgs: StepMsg[] };
@@ -1125,6 +1129,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
               {resultsAt.has(i) && <TaskResults results={resultsAt.get(i)!} seenUntil={lastMineAt} onOpenTicket={onOpenTicket} />}
               {undoCards(i)}
               {checkView(i)}
+              {tryView(i)}
               {sideView(i)}
               {i === dividerAt && divider}
               {layout[i].divider && <TimeDivider label={layout[i].divider!} />}
@@ -1144,6 +1149,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         {resultsAt.has(blocks.length) && <TaskResults results={resultsAt.get(blocks.length)!} seenUntil={lastMineAt} onOpenTicket={onOpenTicket} />}
         {undoCards(blocks.length)}
         {checkView(blocks.length)}
+        {tryView(blocks.length)}
         {sideView(blocks.length)}
         {help && <HelpPending help={help} />}
         {/* Replies sent while Claude wasn't working are part of the timeline: plain bubbles, before Claude's reply. */}

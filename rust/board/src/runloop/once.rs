@@ -1166,6 +1166,11 @@ impl RunLoop {
             }
         };
         self.note(slug, id, &summary);
+        // "Try this": what the run says now behaves differently, or the warning when it changed files and named nothing.
+        let changed = run.st.lock().check_changed || super::try_it::edited_under(&out.events, &session.dir);
+        if let Some(p) = super::try_it::patch(&current.json, result.as_ref(), changed, &now_iso()) {
+            self.patch_quiet(slug, id, p);
+        }
         let urls: Vec<String> = result.as_ref().map(|r| r.pr_urls.clone()).unwrap_or_default();
         if let Some(auto) = current.get("autoHuddle").filter(|a| js::truthy(Some(a)))
             && target.is_none()

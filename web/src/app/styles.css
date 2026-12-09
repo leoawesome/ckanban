@@ -1035,6 +1035,10 @@ textarea { resize: vertical; font-size: var(--fs-md); }
 /* card: last session message */
 .card-last { margin-top: var(--sp-2); font-size: var(--fs-xs); color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .card-last .who { font-weight: 600; }
+/* "Try this": the last run's one thing to try, under its last message; amber when it named none. */
+.card-try { margin-top: var(--sp-1); font-size: var(--fs-xs); color: var(--text); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.card-try-label { font-weight: 600; color: var(--accent-text); }
+.card-try.warn { color: var(--warn); font-weight: 600; }
 .card-last .who.assistant { color: var(--accent-text); }
 .card-last .who.user { color: var(--text); }
 .card-last .when { opacity: 0.8; }
@@ -6536,6 +6540,12 @@ textarea.dont-touch-input { font-size: var(--fs-lg); line-height: 1.4; min-heigh
 .done-check-out pre { margin: 0 0 var(--sp-2); background: var(--surface); color: var(--text); border-radius: var(--r-sm); padding: var(--sp-2); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; }
 .done-check-out .muted { color: var(--muted); }
 .done-check-acts { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
+/* A run's "Try this" in the chat (TryItCard.tsx): accent tint, amber when the run named nothing. */
+.try-it { display: flex; flex-direction: column; gap: var(--sp-1); border-radius: var(--r-md); padding: var(--sp-2h) var(--sp-3); margin: var(--sp-2) 0; font-size: var(--fs-sm); background: var(--accent-soft); color: var(--text); max-width: var(--thread-max); }
+.try-it-title { font-weight: 600; color: var(--accent-text); }
+.try-it-text { overflow-wrap: anywhere; }
+.try-it.warn { background: var(--warn-soft); }
+.try-it.warn .try-it-title { color: var(--warn); }
 .check-suggest { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; background: var(--info-soft); border-radius: var(--r-md); padding: var(--sp-2) var(--sp-3); font-size: var(--fs-sm); }
 .check-suggest .btn { margin-left: auto; }
 @media (max-width: 720px) {

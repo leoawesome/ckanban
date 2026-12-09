@@ -1,6 +1,6 @@
 // Card state rules (web/src/features/board/cardState.ts): which "Your turn" dots pulse, sign-in errors, finish marks, chip folding.
 import { expect, test } from "bun:test";
-import { cardHuddleLine, finishMark, folderShareText, folderWaitPill, foldChips, huddleLineText, overCap, previewShown, shouldPulse, signInError, stepAge, stepsShown } from "./cardState";
+import { cardHuddleLine, finishMark, folderShareText, folderWaitPill, foldChips, huddleLineText, overCap, previewShown, shouldPulse, TRY_MISSING, tryLine, signInError, stepAge, stepsShown } from "./cardState";
 
 const now = Date.parse("2026-11-01T12:00:00Z");
 const ago = (min: number) => new Date(now - min * 60_000).toISOString();
@@ -127,4 +127,15 @@ test("waiting for the folder: the card's own wait, else its hidden task's, namin
   expect(task?.text).toBe("a task is queued for the folder");
   expect(task?.title).toContain("One ticket at a time in my folder");
   expect(folderWaitPill({ folderWait: true, taskFolderWait: true })?.text).toBe("Queued: another ticket is using the folder");
+});
+
+test("the card's Try this line shows the last run's try, or the warning, outside work, Backlog and Done", () => {
+  const at = "2026-12-10T00:00:00Z";
+  expect(tryLine({ tryIt: { at, text: " Click Save twice " } }, false, "review")).toEqual({ text: "Click Save twice", warn: false });
+  expect(tryLine({ tryIt: { at, text: "" } }, false, "review")).toEqual({ text: TRY_MISSING, warn: true });
+  expect(tryLine({ tryIt: { at, text: "x" } }, true, "in_progress")).toBeNull();
+  expect(tryLine({ tryIt: { at, text: "x" } }, false, "done")).toBeNull();
+  expect(tryLine({ tryIt: { at, text: "x" } }, false, "backlog")).toBeNull();
+  expect(tryLine({ tryIt: null }, false, "review")).toBeNull();
+  expect(tryLine({}, false, "review")).toBeNull();
 });

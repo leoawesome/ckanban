@@ -141,6 +141,18 @@
         }
       }
     },
+    "tryIt": {
+      "type": ["object", "null"],
+      "description": "The last finished run's one thing to try that behaves differently now, from its result line's tryIt. Empty text: the run changed files in its folder but named nothing (the card shows a warning). Null once a later run ends without one.",
+      "additionalProperties": true,
+      "required": ["at", "text"],
+      "properties": { "at": { "type": "string" }, "text": { "type": "string" } }
+    },
+    "tryIts": {
+      "type": "array",
+      "description": "Every run's tryIt entry, oldest first, the newest 20 (the chat shows each where it happened).",
+      "items": { "type": "object", "additionalProperties": true, "required": ["at", "text"], "properties": { "at": { "type": "string" }, "text": { "type": "string" } } }
+    },
     "pinnedAt": { "type": ["string", "null"], "description": "Cleared by the Store when the status becomes done." },
     "autoHuddle": { "$ref": "#/$defs/nullableObj" },
     "followUp": { "$ref": "#/$defs/nullableObj" },

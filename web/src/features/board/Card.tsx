@@ -23,7 +23,7 @@ import { SameFilesChip } from "./SameFilesChip";
 import { sameFilesOthers } from "./sameFiles";
 import { DontTouchChip } from "../ticket/DontTouch";
 import { cardChip } from "../ticket/dontTouchText";
-import { attentionLabel, cardFamily, folderShareText, folderWaitPill, familyLineText, partChip, cardHuddleLine, HUDDLE_WORKING, huddleLineText, familyWorkingNames, finishMark, foldChips, openedAt, overCap, previewShown, shouldPulse, signInError, stepAge, stepsShown, stepsText, type FinishMark } from "./cardState";
+import { attentionLabel, cardFamily, folderShareText, folderWaitPill, familyLineText, partChip, cardHuddleLine, HUDDLE_WORKING, huddleLineText, familyWorkingNames, finishMark, foldChips, openedAt, overCap, previewShown, shouldPulse, tryLine, signInError, stepAge, stepsShown, stepsText, type FinishMark } from "./cardState";
 import { boardColumnOf } from "./columns";
 import { usePhone } from "../../hooks/usePhone";
 import { ClaudeFace } from "../chat/ConvTurn";
@@ -257,6 +257,8 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   const showsAgo = !!lastAt && !working && !(ownWorking && ticket.runStartedAt);
   const now = useNow(att || (showsAgo && Date.now() - Date.parse(lastAt!) < 86_400_000) ? true : showsAgo ? "hourly" : false);
   const pulse = shouldPulse(att, now, openedAt(ticket.id));
+  // What the last run says now behaves differently (or a warning that it named nothing), under its last message.
+  const tryIt = tryLine(ticket, ownWorking || !!huddleLine, boardColumnOf(ticket));
   // Waiting on the user's answer: Claude's waiting face stays in place of the dot (the end-of-run mark leaves after a moment).
   const waitFace = att ? attentionMood(att.kind) : null;
   const artifact = newestArtifact(ticket);
@@ -382,6 +384,11 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
         <div className="card-last" title={last.text}>
           <span className={`who ${last.role}`}>{lastWho(last, claudeName)}:</span>{" "}
           {plainPreview(last.from === "huddle" ? digestPreview(last.text) : last.text)}
+        </div>
+      )}
+      {tryIt && (
+        <div className={`card-try${tryIt.warn ? " warn" : ""}`} title={tryIt.text}>
+          {tryIt.warn ? tryIt.text : <><span className="card-try-label">Try this:</span> {tryIt.text}</>}
         </div>
       )}
       {(pill || facts.length > 0 || ticket.scheduleId || ticket.needs?.length || ticket.devices || ticket.followUp || sameFiles || fence || hasJobs || ticket.terminalOpen || extras.length > 0) && (

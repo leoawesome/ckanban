@@ -283,6 +283,10 @@ export interface Ticket {
   skipDoneCheck?: boolean | null;
   /** The board's done checks of this ticket, oldest first (contracts: ticket.schema.json doneChecks). */
   doneChecks?: DoneCheck[];
+  /** The last finished run's thing to try (empty text: it changed files but named none); null once a later run has none. */
+  tryIt?: TryIt | null;
+  /** Every run's thing to try, oldest first, the newest 20 (the chat shows each where it happened). */
+  tryIts?: TryIt[];
   /** The last run stopped at its spending cap. */
   capHit?: { capUsd: number; at: string } | null;
   /** Cap for the next run only ("Continue with +$Y"). */
@@ -387,6 +391,13 @@ export interface Question {
   context?: string;
   options: QuestionOption[];
   multiSelect: boolean;
+}
+
+/** One thing the user can try that behaves differently since a run (contracts: ticket.schema.json tryIt). */
+export interface TryIt {
+  at: string;
+  /** Empty: the run changed files but named nothing to try, a warning that it may not have done the task. */
+  text: string;
 }
 
 export interface DoneCheck {
