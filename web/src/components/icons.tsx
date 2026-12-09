@@ -139,3 +139,5 @@ export const CompassIcon = (p: IconProps) => svg24(<><circle cx="12" cy="12" r="
 export const WrenchIcon = (p: IconProps) => svg24(<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z" />, p);
 export const QuestionIcon = (p: IconProps) => svg24(<><circle cx="12" cy="12" r="9.5" /><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" /><path d="M12 17h.01" /></>, p);
 export const ArrowUpRightIcon = (p: IconProps) => svg(<path d="M5 11l6-6M6 5h5v5" />, p);
+/** A ticket stub (notches on both sides, a dashed tear line): Make ticket from a chat. */
+export const TicketIcon = (p: IconProps) => svg(<><path d="M2.5 4.5c0-.6.4-1 1-1h9c.6 0 1 .4 1 1v1.7a1.8 1.8 0 0 0 0 3.6v1.7c0 .6-.4 1-1 1h-9c-.6 0-1-.4-1-1V9.8a1.8 1.8 0 0 0 0-3.6V4.5z" /><path d="M10 4.5v1M10 7.5v1M10 10.5v1" /></>, p);

@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { gapOf } from "../chat/chatFollow";
 import { useChatFollow } from "../../hooks/useChatFollow";
 import { ContextChip } from "../chat/ContextPanel";
@@ -11,8 +11,9 @@ import { browserStore, draftKey, save } from "../../lib/drafts";
 import { FeatureChoice, useFeatureChoice } from "../board/FeatureChoice";
 import { Modal } from "../../components/Modal";
 import { enterSends } from "../../lib/enterSends";
-import { ArrowDownIcon, ChatIcon, ClockIcon, MoreIcon, PlusIcon, TrashIcon } from "../../components/icons";
+import { ArrowDownIcon, ChevronDownIcon, ChevronLeftIcon, ClockIcon, MoreIcon, PlusIcon, TicketIcon, TrashIcon } from "../../components/icons";
 import { HeaderMenu } from "../../app/HeaderMenu";
+import { afterBackSteps } from "../../app/backEntry";
 import { ImagePickButton } from "../../components/ImagePickButton";
 import { useImagePaste } from "../../lib/imagePaste";
 import { KeyHint } from "../../components/KeyHint";
@@ -64,10 +65,12 @@ const RETRY = "That reply stopped with an error. Please try again.";
  * sheets) and the computer's Claude panel (chat list on the left). The same chats show on both; each runs on the
  * daemon, so a reply keeps going when the page is closed.
  */
-export function QuickChatPane({ profile, phone, onOpenTicket }: {
+export function QuickChatPane({ profile, phone, onOpenTicket, onBack }: {
   profile: Profile;
   phone: boolean;
   onOpenTicket: (id: string) => void;
+  /** Phone: the top bar's ‹, back to the board (the same history entry as the Back gesture, App.tsx). */
+  onBack?: () => void;
 }) {
   const slug = profile.slug;
   const claude = useClaudeName();
@@ -236,7 +239,8 @@ export function QuickChatPane({ profile, phone, onOpenTicket }: {
       toast("Ticket made from the chat. It's in Backlog and its chat carries on from here.", { tone: "ok" });
       // The ticket owns that conversation now: a fresh chat here, so two replies never share it.
       pick(null);
-      onOpenTicket(r.ticket.id);
+      // After the feature-choice dialog has gone back over its history entry, or the ticket's entry would sit on a dead one.
+      afterBackSteps(() => onOpenTicket(r.ticket.id));
     } catch (e: any) {
       toast(`Couldn't make the ticket: ${e.message}`, { tone: "error" });
     } finally {
@@ -249,8 +253,19 @@ export function QuickChatPane({ profile, phone, onOpenTicket }: {
     : current.running ? `Wait for ${claude}'s reply to finish` : !current.started ? `Send ${claude} a message first`
     : "Turn this chat into a Backlog ticket that carries on the conversation";
 
+  // Make ticket sits right above the message box (away from New chat at the top), once the chat has started and
+  // isn't a ticket yet. While Claude replies it stays put but off, and its line says why.
+  const makeBar = current && current.started && !current.ticketId ? (
+    <div className="qc-make">
+      <span className="qc-make-text">{current.running ? `Wait for ${claude}'s reply to finish to make a ticket.` : `Want ${claude} to keep working on this?`}</span>
+      <button type="button" className="btn small qc-make-btn" onClick={() => makeTicket(current)} disabled={!canMake || making} title={makeTitle}>
+        <TicketIcon size={phone ? 16 : 14} aria-hidden />{making ? "Making ticket…" : "Make ticket"}
+      </button>
+    </div>
+  ) : null;
+
   const thread = (
-    <ChatThread key={`${slug}:${threadKey}`} slug={slug} chat={current} phone={phone} onCreated={created} onForked={(c) => {
+    <ChatThread key={`${slug}:${threadKey}`} slug={slug} chat={current} phone={phone} makeBar={makeBar} onCreated={created} onForked={(c) => {
       setChats((cs) => [c, ...(cs ?? []).filter((x) => x.id !== c.id)]);
       pick(c.id);
     }} onOpenTicket={onOpenTicket} onNew={() => pick(null)} />
@@ -280,10 +295,9 @@ export function QuickChatPane({ profile, phone, onOpenTicket }: {
   );
 
   if (phone) {
+    // New chat is the round + in the top bar and Make ticket the bar above the message box, so ⋯ keeps the rest.
     const items = [
-      ...(current && !current.ticketId ? [{ label: making ? "Making ticket…" : "Make ticket from this chat", title: makeTitle, onSelect: () => (canMake ? void makeTicket(current) : toast(makeTitle)) }] : []),
       ...(current?.ticketId ? [{ label: "Open the ticket", onSelect: () => onOpenTicket(current.ticketId!) }] : []),
-      { label: "New chat", icon: <PlusIcon size={16} />, onSelect: () => pick(null) },
       ...(current ? [
         { label: "Rename", onSelect: () => setRenaming(current) },
         { label: "Delete chat", icon: <TrashIcon size={16} />, danger: true, onSelect: () => setDeleting(current) },
@@ -291,10 +305,15 @@ export function QuickChatPane({ profile, phone, onOpenTicket }: {
     ];
     return (
       <div className="qc qc-phone">
+        {/* Full screen like the ticket chat (no app header or tab bar): ‹ to the board, the title opens the chat list,
+            the round + starts a new chat, ⋯ holds Rename and Delete. */}
         <div className="qc-head">
-          <button className="btn ghost small" onClick={() => setSheet("list")} aria-label="Chats in this folder"><ChatIcon size={14} /> Chats</button>
-          <span className="qc-title" title={current?.title}>{current?.title ?? "New chat"}</span>
-          <button className="icon-btn qc-more" onClick={() => setSheet("menu")} aria-label="Chat actions"><MoreIcon /></button>
+          <button className="icon-btn pp-btn" onClick={onBack} aria-label="Back to the board" title="Back to the board"><ChevronLeftIcon size={20} /></button>
+          <button className="qc-title-btn" onClick={() => setSheet("list")} aria-haspopup="dialog" aria-label={`${current?.title ?? "New chat"}. Show all chats`}>
+            <span className="qc-title">{current?.title ?? "New chat"}</span><ChevronDownIcon size={12} aria-hidden />
+          </button>
+          <button className="qc-plus" onClick={() => pick(null)} aria-label="New chat" title="New chat"><PlusIcon size={20} /></button>
+          {items.length > 0 && <button className="icon-btn pp-btn" onClick={() => setSheet("menu")} aria-label="Chat actions"><MoreIcon size={20} /></button>}
         </div>
         {thread}
         {sheet === "list" && (
@@ -319,11 +338,6 @@ export function QuickChatPane({ profile, phone, onOpenTicket }: {
           <span className="qc-title" title={current?.title}>{current?.title ?? "New chat"}</span>
           {current?.ticketId && <button className="link-btn small" onClick={() => onOpenTicket(current.ticketId!)}>Open the ticket</button>}
           <div className="spacer" />
-          {current && !current.ticketId && (
-            <button className="btn ghost small" onClick={() => makeTicket(current)} disabled={!canMake || making} title={makeTitle}>
-              {making ? "Making ticket…" : "Make ticket"}
-            </button>
-          )}
           {/* Rename and Delete in a ⋯ menu, Delete last and red, so it doesn't sit beside Rename in the same look. */}
           {current && (
             <HeaderMenu label="Chat actions" theme={false} items={[
@@ -452,10 +466,12 @@ function group(entries: SessionEntry[], showBox: (e: SessionEntry) => boolean): 
 const delivered = (entries: SessionEntry[], text: string) => entries.some((e) => e.role === "user" && norm(e.text) === norm(text));
 
 /** One chat's conversation and message box (chat null: a new chat, made by its first message). */
-function ChatThread({ slug, chat, phone, onCreated, onForked, onOpenTicket, onNew }: {
+function ChatThread({ slug, chat, phone, makeBar, onCreated, onForked, onOpenTicket, onNew }: {
   slug: string;
   chat: QuickChat | null;
   phone: boolean;
+  /** The Make ticket bar, shown right above the message box. */
+  makeBar: ReactNode;
   onCreated: (c: QuickChat) => void;
   /** Fork from here made this chat: open it. */
   onForked: (c: QuickChat) => void;
@@ -893,6 +909,7 @@ function ChatThread({ slug, chat, phone, onCreated, onForked, onOpenTicket, onNe
           undo={() => api.chatUndoRewind(slug, id!)} />
       )}
       {!closed && undone && !undo && <UndoneNote line={undone} onClose={() => setUndone(null)} />}
+      {!closed && makeBar}
       {!closed && (
         <div className="composer">
           {!phone && <KeyHint keys="M" inset className="qc-compose-hint" />}

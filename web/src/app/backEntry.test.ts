@@ -1,7 +1,7 @@
 // The phone's Back gesture closes the layer on top (web/src/app/backEntry.ts): each layer adds a history entry; Back pops
 // only the top one, and closing a layer another way goes back over its entry so none is left behind.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { afterBackSteps, layersOf, openBackEntry, resetBackEntries } from "./backEntry";
+import { afterBackSteps, keptLayers, layersOf, openBackEntry, resetBackEntries } from "./backEntry";
 
 /** A browser history: entries with state, go() fires popstate later, like a real browser. */
 function fakeHistory() {
@@ -169,4 +169,32 @@ test("a back step whose popstate never comes still lets the step run (once)", as
   expect(n).toBe(0);
   await new Promise((r) => setTimeout(r, 1100));
   expect(n).toBe(1);
+});
+
+test("a ticket opened from a phone tab carries the tab (keep), so Back from a dialog over the ticket leaves the tab open", async () => {
+  const closed: string[] = [];
+  openBackEntry(() => closed.push("ask"), true);
+  const closeChoice = openBackEntry(() => closed.push("choice"));
+  // The feature-choice dialog is closing as the ticket opens: only the tab rides along.
+  closeChoice();
+  const kept = keptLayers(env.h.state);
+  expect(kept).toHaveLength(1);
+  await tick();
+  env.h.pushState({ ckDepth: 1, ckBoard: "b", ckLayers: kept });
+  openBackEntry(() => closed.push("dialog"));
+  env.h.back();
+  await tick();
+  expect(closed).toEqual(["dialog"]);
+  // Closing the ticket (back over its entry) lands on the tab, still open; the next Back closes it.
+  env.h.back();
+  await tick();
+  expect(closed).toEqual(["dialog"]);
+  env.h.back();
+  await tick();
+  expect(closed).toEqual(["dialog", "ask"]);
+});
+
+test("a layer without keep is never carried onto a ticket", () => {
+  openBackEntry(() => {});
+  expect(keptLayers(env.h.state)).toEqual([]);
 });

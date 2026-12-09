@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { afterBackSteps } from "./backEntry";
+import { afterBackSteps, keptLayers, useBackEntry } from "./backEntry";
 import { GUARD_MS, GUARD_NOTE, startExitGuard } from "./exitGuard";
 import { anyLayerOpen } from "../lib/layers";
 import { orderBoards } from "../lib/boardOrder";
@@ -233,6 +233,10 @@ export function App() {
   // The Ask tab's message box stays above the phone keyboard (the page takes the height the keyboard leaves).
   const appRef = useRef<HTMLDivElement>(null);
   useViewportFit(appRef, phone && phoneTab === "ask");
+  // Phone Back (the gesture, browser Back, Ask's ‹) from any tab but Board goes to the Board tab, so the board is always
+  // the last screen before leaving the app (exitGuard.ts takes over there). One entry for every other tab: switching
+  // between them keeps it, the tab bar's Board goes back over it. `keep`: a ticket opened from the tab carries it.
+  useBackEntry(phone && phoneTab !== "board", () => setPhoneTab("board"), { keep: true });
   const [phoneTeamRequest, setPhoneTeamRequest] = useState<(TeamRequest & { n: number }) | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [phoneAccess, setPhoneAccess] = useState(false);
@@ -352,8 +356,10 @@ export function App() {
     const target = hashFor(board, id);
     if (location.hash === target) return;
     const ckDepth = openDepth(history.state, parseHash().slug, board);
+    // The phone tab under the ticket (Ask, Inbox, Team) stays open while a dialog over the ticket comes and goes.
+    const kept = keptLayers(history.state);
     location.hash = target;
-    history.replaceState({ ckDepth, ckBoard: board }, "", target);
+    history.replaceState({ ckDepth, ckBoard: board, ...(kept.length ? { ckLayers: kept } : {}) }, "", target);
   }, [slug]);
 
   // The board's cards open their ticket (stable, so the memoised cards don't redraw on every render).
@@ -935,7 +941,7 @@ export function App() {
 
   return (
     // A phone's Messages pages draw their own header (‹ Board · Messages), so the board's top bar steps aside.
-    <div ref={appRef} className={`app${phone && msgRoute ? " msg-route" : ""}`}>
+    <div ref={appRef} className={`app${phone && msgRoute ? " msg-route" : ""}${phone && phoneTab === "ask" && !msgRoute ? " ask-route" : ""}`}>
       <HintLegend />
       <header className="topbar" ref={topbarRef}>
         <div className="brand">
@@ -1102,7 +1108,7 @@ export function App() {
         </div>
       ) : (
         phone && phoneTab === "ask" ? (
-          <QuickChatPane key={profile.slug} profile={profile} phone onOpenTicket={(id) => openTicket(id)} />
+          <QuickChatPane key={profile.slug} profile={profile} phone onOpenTicket={(id) => openTicket(id)} onBack={() => setPhoneTab("board")} />
         ) : phone && phoneTab === "inbox" ? (
           <InboxPage {...inboxProps} onSetupPush={() => setNotifications(true)} />
         ) : phone && phoneTab === "team" ? (

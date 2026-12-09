@@ -13,7 +13,7 @@ type WindowLike = { addEventListener(type: "popstate", fn: () => void): void };
 const nav = () => (globalThis as unknown as { history: HistoryLike }).history;
 const win = () => (globalThis as unknown as { window: WindowLike }).window;
 
-type Layer = { token: string; onBack: () => void };
+type Layer = { token: string; onBack: () => void; keep?: boolean };
 
 /** Layers with an entry, bottom first. */
 const live: Layer[] = [];
@@ -124,8 +124,8 @@ function push(l: Layer) {
  * Adds a history entry for a layer: Back (popping it) calls `onBack`. Returns what to call when the layer closes any
  * other way; that goes back over its entry (batched with other layers closing in the same moment).
  */
-export function openBackEntry(onBack: () => void): () => void {
-  const layer: Layer = { token: `l${++seq}`, onBack };
+export function openBackEntry(onBack: () => void, keep = false): () => void {
+  const layer: Layer = { token: `l${++seq}`, onBack, keep };
   push(layer);
   return () => {
     if (!live.includes(layer)) return; // closed by Back: its entry is already gone
@@ -143,7 +143,8 @@ export function openBackEntry(onBack: () => void): () => void {
  * still open afterwards (onBack asked "Discard draft?" instead), it gets a fresh entry, so the next Back works too.
  * When it closes another way, its entry is gone from history right after.
  */
-export function useBackEntry(active: boolean, onBack: () => void) {
+export function useBackEntry(active: boolean, onBack: () => void, opts?: { keep?: boolean }) {
+  const keep = !!opts?.keep;
   const fn = useRef(onBack);
   fn.current = onBack;
   const [gen, setGen] = useState(0);
@@ -152,8 +153,18 @@ export function useBackEntry(active: boolean, onBack: () => void) {
     return openBackEntry(() => {
       fn.current();
       setGen((g) => g + 1);
-    });
-  }, [active, gen]);
+    }, keep);
+  }, [active, gen, keep]);
+}
+
+/**
+ * The layers of `state` that stay open under a page opened on top with a new URL (a ticket opened from the phone's Ask
+ * tab): the page's entry carries them, so Back from a dialog over that page doesn't close them. Only layers opened with
+ * `keep` (a phone tab); a dialog closing as the page opens is left out, or its going back would close the page.
+ */
+export function keptLayers(state: unknown): string[] {
+  const kept = new Set(live.filter((l) => l.keep && !closing.has(l.token)).map((l) => l.token));
+  return layersOf(state).filter((t) => kept.has(t));
 }
 
 /** Whether any layer has a history entry now (exitGuard.ts adds its guard only with none). */

@@ -168,3 +168,66 @@ test("after a reload on the main screen the guard under it is reused", () => {
   expect(env.entries.length).toBe(2);
   expect(env.at).toBe(1);
 });
+
+// The phone's Ask, Inbox and Team tabs (App.tsx): one `keep` entry over the board, so Back goes to the Board tab and
+// the guard then works as on the board.
+function openTab(onBoard: () => void) {
+  main = false;
+  return openBackEntry(() => { main = true; onBoard(); }, true);
+}
+
+test("Board, then Ask, then Back lands on the Board tab; the next Back shows the note and the one after leaves", async () => {
+  tap();
+  let tab = "ask";
+  openTab(() => { tab = "board"; });
+  await back();
+  expect(tab).toBe("board");
+  expect(notes).toBe(0);
+  await back();
+  expect(notes).toBe(1);
+  await back();
+  expect(env.left).toBe(true);
+});
+
+test("with the chat list open in Ask, the first Back closes the list and the second goes to the Board tab", async () => {
+  tap();
+  let tab = "ask";
+  let list = true;
+  openTab(() => { tab = "board"; });
+  openBackEntry(() => { list = false; });
+  await back();
+  expect(list).toBe(false);
+  expect(tab).toBe("ask");
+  await back();
+  expect(tab).toBe("board");
+  expect(notes).toBe(0);
+  await back();
+  expect(notes).toBe(1);
+});
+
+test("Team from the More sheet takes over the sheet's entry: one Back goes to the Board tab", async () => {
+  tap();
+  main = false;
+  const closeSheet = openBackEntry(() => {});
+  let tab = "board";
+  closeSheet();
+  openTab(() => { tab = "board"; });
+  tab = "team";
+  await tick();
+  expect(env.entries.length).toBe(3); // guard, main screen, Team
+  await back();
+  expect(tab).toBe("board");
+  await back();
+  expect(notes).toBe(1);
+});
+
+test("leaving Ask with its ‹ or the tab bar goes back over its entry: one Back then shows the note", async () => {
+  tap();
+  const closeTab = openTab(() => {});
+  main = true;
+  closeTab();
+  await tick();
+  expect(env.at).toBe(1);
+  await back();
+  expect(notes).toBe(1);
+});

@@ -3873,8 +3873,32 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
 .qc-closed { display: flex; flex-wrap: wrap; gap: var(--sp-3); align-items: center; justify-content: space-between; }
 .qc-closed-actions { display: flex; gap: var(--sp-2h); }
 .qc-phone { flex-direction: column; }
-.qc-phone .qc-head { padding: var(--sp-2h) var(--sp-3); }
-.qc-phone .qc-title { flex: 1; text-align: center; }
+/* Phone Ask (full screen, like the ticket chat): ‹, the title (opens the chat list), the round + for a new chat, ⋯. */
+.qc-phone .qc-head { gap: var(--sp-1); padding: calc(var(--sp-2) + env(safe-area-inset-top)) var(--sp-2h) var(--sp-2); }
+.qc-title-btn {
+  flex: 1; min-width: 0; min-height: var(--tap); display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-2h);
+  border: 0; background: none; border-radius: var(--r-md); color: var(--text); font: inherit; text-align: left; cursor: pointer;
+}
+.qc-title-btn:active { background: var(--surface-2); }
+.qc-title-btn > svg { flex: none; color: var(--muted); }
+/* Two lines before the cut, so a long title still reads. */
+.qc-phone .qc-title { font-size: var(--fs-md); line-height: 1.3; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+.qc-plus {
+  flex: none; width: calc(var(--sp-7) + var(--sp-3)); height: calc(var(--sp-7) + var(--sp-3)); margin: 0 var(--sp-1); display: inline-grid; place-items: center; padding: 0; cursor: pointer;
+  border: 1px solid var(--border); border-radius: 50%; background: var(--surface); color: var(--text);
+}
+.qc-plus:active { background-color: var(--surface-2); }
+/* Make ticket: a slim bar right above the message box (phone and computer), away from New chat at the top. */
+.qc-make {
+  flex: none; display: flex; align-items: center; gap: var(--sp-3); margin: 0 max(var(--sp-5), calc((100% - var(--thread-max)) / 2)) var(--sp-3);
+  padding: var(--sp-2h) var(--sp-2h) var(--sp-2h) var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface);
+}
+.qc-make-text { flex: 1; min-width: 0; font-size: var(--fs-sm); color: var(--muted); }
+.btn.qc-make-btn { flex: none; display: inline-flex; align-items: center; gap: var(--sp-2h); white-space: nowrap; background: var(--accent-soft); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+.btn.qc-make-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 22%, var(--accent-soft)); }
+.qc-phone .qc-make { margin: 0 var(--sp-3) var(--sp-3); }
+.qc-phone .qc-make-text { font-size: var(--fs-md); }
+.qc-phone .btn.qc-make-btn { min-height: calc(var(--sp-7) + var(--sp-3)); font-size: var(--fs-md); padding: 0 var(--sp-4); }
 .qc-phone .qc-thread .chat-log { padding: var(--sp-4) var(--sp-4) var(--sp-3); }
 .qc-phone .qc-thread .composer { margin: 0 var(--sp-3) var(--sp-3); }
 .qc-sheet-body { display: flex; flex-direction: column; padding: 0 var(--sp-3) max(var(--sp-4), env(safe-area-inset-bottom)); }
@@ -6077,6 +6101,8 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 }
 /* B07: while the phone keyboard is open on the Ask tab, the bottom nav steps aside so the message box sits on the keyboard. */
 .app.kb-open .phone-nav { display: none; }
+/* The phone Ask tab is full screen: no app header, no tab bar (its own ‹ goes back to the board). */
+.app.ask-route > .topbar, .app.ask-route .phone-nav { display: none; }
 
 /* ============ settings windows: loading, empty, errors, saved (MASTER §9) ============ */
 .load-state { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); min-height: 180px; }
