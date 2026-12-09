@@ -1,4 +1,4 @@
-import { aliasLabel } from "../../lib/models";
+import { aliasLabel, usedVersion } from "../../lib/models";
 import { aboutPct } from "../../lib/plan";
 
 /** Plain helpers for task results in a chat (ResultCardView.tsx draws them). No browser imports (root tsc checks the test). */
@@ -48,6 +48,7 @@ export function resultMeta(r: Pick<ResultCard, "model" | "costUsd" | "folderFile
   return [
     who ?? null,
     modelLabel(r.model),
+    usedVersion(r.model)?.isNew ? "new version" : null,
     r.costUsd ? aboutPct(r.costUsd, rate) : null,
     r.folderFiles ? `Changed ${r.folderFiles} file${r.folderFiles === 1 ? "" : "s"} in your folder` : null,
   ].filter(Boolean).join(" · ");

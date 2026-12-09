@@ -78,8 +78,11 @@ export function newerVersion(a: string, b: string): boolean {
 
 /** Versions the board learned from real runs (family → "5.2"); the UI fills it from /api/claude/defaults. */
 let learned: Record<string, string> = {};
-export function setLearnedVersions(v: Record<string, string> | null | undefined): void {
+/** When each family's current version was first seen in a run (family → ISO time), from /api/claude/defaults. */
+let learnedSince: Record<string, string> = {};
+export function setLearnedVersions(v: Record<string, string> | null | undefined, since?: Record<string, string> | null): void {
   learned = v ?? {};
+  learnedSince = since ?? {};
 }
 
 /** Which version an alias means today: learned from runs, else the built-in table, else null. */
@@ -163,4 +166,50 @@ export function modelLabel(m: string | null | undefined): string {
 /** "Opus 5.5 · medium", "Fable 5.2 · xhigh · ultracode": what a ticket runs on (see resolveRun). */
 export function runText(r: RunPick): string {
   return [modelLabel(r.model), r.effort ?? "default effort", r.ultracode ? "ultracode" : null].filter(Boolean).join(" · ");
+}
+
+/** A run on a version that arrived this recently is marked "new version" (the first runs after Claude switched). */
+export const NEW_VERSION_DAYS = 7;
+
+/** What the board says about a pinned model: "old" when a newer version of its family is out, "gone" once Claude said it doesn't exist. */
+export interface ModelWarning {
+  level: "old" | "gone";
+  /** The pinned id, e.g. "claude-sonnet-4-6". */
+  model: string;
+  /** The family alias to switch to ("sonnet"), or null when no picker offers it. */
+  family: string | null;
+  /** One plain line for the card's hover and the ticket. */
+  text: string;
+}
+
+/**
+ * The warning for a ticket's or schedule's model. `gone`: the model id a run last asked for and Claude said doesn't
+ * exist (Ticket.modelGone); it counts only while the model still names it. Aliases ("sonnet") always mean the newest
+ * version, so they never warn.
+ */
+export function modelWarning(model: string | null | undefined, gone?: string | null): ModelWarning | null {
+  const m = model?.trim();
+  if (!m || aliasOf(m)) return null;
+  const fv = familyVersion(m);
+  const fam = fv?.[0] ?? /(opus|sonnet|haiku|fable)/i.exec(m)?.[1]?.toLowerCase() ?? null;
+  const family = fam && MODELS.includes(fam) ? fam : null;
+  if (gone && gone === m) {
+    return { level: "gone", model: m, family, text: `Claude no longer offers ${m}, so runs on it fail.${family ? ` Switch to ${family} to use the newest ${cap(family)}.` : ""}` };
+  }
+  const newest = fv ? aliasVersion(fv[0]) : null;
+  if (fv && newest && newerVersion(newest, fv[1])) {
+    return { level: "old", model: m, family, text: `${modelLabel(m)} is older than ${cap(fv[0])} ${newest}. Claude may stop offering it.${family ? ` Switch to ${family} to always use the newest.` : ""}` };
+  }
+  return null;
+}
+
+/** The version a run really used ("Sonnet 5.5"), and whether it arrived in the last NEW_VERSION_DAYS days. */
+export function usedVersion(id: string | null | undefined, now = Date.now()): { label: string; isNew: boolean; since: string | null } | null {
+  if (!id) return null;
+  const fv = familyVersion(id);
+  if (!fv) return { label: modelLabel(id), isNew: false, since: null };
+  const since = learnedSince[fv[0]] ?? null;
+  const current = aliasVersion(fv[0]) === fv[1];
+  const isNew = current && !!since && now - Date.parse(since) < NEW_VERSION_DAYS * 86_400_000;
+  return { label: `${cap(fv[0])} ${fv[1]}`, isNew, since: isNew ? since : null };
 }

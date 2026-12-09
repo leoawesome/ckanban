@@ -481,6 +481,10 @@ impl Tickets {
                 clean.insert(k.into(), v.clone());
             }
         }
+        // A new model: the "model gone" note was about the old one (the next run checks again).
+        if patch.get("model").is_some_and(|m| current.get("model") != Some(m)) && current.get("modelGone").is_some_and(|g| !g.is_null()) {
+            clean.insert("modelGone".into(), Value::Null);
+        }
         if patch.contains_key("needs") {
             clean.insert("needs".into(), json!(normalize_needs(patch.get("needs"))));
         }

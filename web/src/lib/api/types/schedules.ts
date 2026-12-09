@@ -40,6 +40,10 @@ export interface Schedule {
   quiet?: boolean;
   /** Model for its runs (e.g. "sonnet"); null: the board's. */
   model?: string | null;
+  /** The newest run's model: the full version it really used. */
+  lastModel?: string;
+  /** Set when the newest run failed because Claude no longer offers this schedule's model. */
+  modelGone?: string;
   /** The feature (main ticket or one of its groups) each run goes into as a task; null: each run gets its own card. */
   partOf?: string | null;
   /** That ticket's title (null: it no longer exists). */

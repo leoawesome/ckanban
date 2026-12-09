@@ -295,6 +295,31 @@ pub fn sig_changes(before: &str, after: &str, rows: &[(String, String)]) -> Vec<
 
 /// `startError`: what the card says when a run couldn't even start. A full disk gets Bun's plain words; any other
 /// error its own text (Rust's `io::Error` text, which differs from Node's).
+/// The model a run really used (its last init event's full id) and, when Claude answered that the model it asked for
+/// doesn't exist (a 404 "There's an issue with the selected model (claude-sonnet-4-6)…"), that model's id.
+pub fn run_model(events: &[Value]) -> (Option<String>, Option<String>) {
+    let ty = |e: &Value| e.get("type").and_then(Value::as_str).map(str::to_string);
+    let used = events
+        .iter()
+        .rev()
+        .find(|e| ty(e).as_deref() == Some("system") && e.get("subtype").and_then(Value::as_str) == Some("init"))
+        .and_then(|e| e.get("model").and_then(Value::as_str))
+        .filter(|m| !m.is_empty())
+        .map(str::to_string);
+    let gone = events.iter().rev().filter(|e| ty(e).as_deref() == Some("result")).find_map(|e| {
+        let text = e.get("result").and_then(Value::as_str).unwrap_or("");
+        let not_found = e.get("api_error_type").and_then(Value::as_str) == Some("not_found_error") || e.get("api_error_status").and_then(Value::as_i64) == Some(404);
+        let named = text.find("issue with the selected model (").map(|i| &text[i + "issue with the selected model (".len()..]);
+        let from_text = named.and_then(|r| r.find(')').map(|j| r[..j].to_string()));
+        if named.is_some() || (not_found && text.to_lowercase().contains("model")) {
+            from_text.or_else(|| used.clone())
+        } else {
+            None
+        }
+    });
+    (used, gone)
+}
+
 pub fn start_error(e: &std::io::Error) -> String {
     if e.raw_os_error() == Some(libc::ENOSPC) || e.kind() == std::io::ErrorKind::StorageFull {
         return "Couldn't start: no space left on the disk".into();
@@ -341,5 +366,26 @@ mod tests {
     #[test]
     fn full_disk() {
         assert_eq!(start_error(&std::io::Error::from_raw_os_error(libc::ENOSPC)), "Couldn't start: no space left on the disk");
+    }
+}
+
+#[cfg(test)]
+mod run_model_tests {
+    use super::run_model;
+    use serde_json::json;
+
+    #[test]
+    fn reads_model_used_and_gone() {
+        let ok = [json!({ "type": "system", "subtype": "init", "model": "claude-sonnet-5-5" }), json!({ "type": "result", "is_error": false, "result": "done" })];
+        assert_eq!(run_model(&ok), (Some("claude-sonnet-5-5".into()), None));
+        let gone = [
+            json!({ "type": "system", "subtype": "init", "model": "claude-sonnet-4-6" }),
+            json!({ "type": "result", "is_error": true, "api_error_status": 404, "api_error_type": "not_found_error",
+                "result": "There's an issue with the selected model (claude-sonnet-4-6). It may not exist or you may not have access to it. Run --model to pick a different model." }),
+        ];
+        assert_eq!(run_model(&gone), (Some("claude-sonnet-4-6".into()), Some("claude-sonnet-4-6".into())));
+        let other_404 = [json!({ "type": "result", "is_error": true, "api_error_status": 404, "result": "page not found" })];
+        assert_eq!(run_model(&other_404), (None, None));
+        assert_eq!(run_model(&[]), (None, None));
     }
 }

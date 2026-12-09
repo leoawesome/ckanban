@@ -81,7 +81,7 @@ pub fn claude_projects(root: &Path) -> Value {
 /// `GET /api/claude/defaults`: the user's Claude Code model and effort, and the model versions runs taught the board.
 pub fn claude_defaults(versions: &ModelVersions) -> Value {
     let (model, effort) = claude::claude_defaults(&Dirs::default());
-    json!({ "model": model, "effort": effort, "versions": Value::Object(versions.learned()) })
+    json!({ "model": model, "effort": effort, "versions": Value::Object(versions.learned()), "versionsSince": Value::Object(versions.since()) })
 }
 
 /// `POST /api/pick-folder`: the Mac's folder chooser.

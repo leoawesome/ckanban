@@ -33,6 +33,7 @@ import type { AvatarMood } from "../avatar/avatarLook";
 import { attentionMood, finishMood, isThinkingLine, runMood, runWord } from "../avatar/avatarMood";
 import { useClaudeName } from "../avatar/AvatarFace";
 import { machine } from "../../lib/host";
+import { ModelWarningChip, ticketModelWarning } from "../ticket/ModelWarning";
 
 /**
  * The card's 📌 button: Pin to top, or Unpin on a pinned card. Desktop shows it on hover and focus (always on a pinned
@@ -285,6 +286,8 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   ) });
   const folded = foldChips(extras);
   const hiddenLabels = extras.slice(folded.shown.length).map((x) => x.label);
+  // A pinned model that is older than the newest of its family, or that Claude said is gone (nothing on Done).
+  const modelWarn = ticketModelWarning(ticket);
   const signInChip = signIn && !done && <span className="badge failed sign-in" title={last!.text}>Sign-in needed</span>;
   // The muted line: "7 of 16 tasks · 6% of 5h · 5m". Steps only part way; the plan's 5-hour share (the feature's on a
   // main card, helpers included) yellow from 10%, red when the ticket's last run stopped at its cap; the week's share is
@@ -395,7 +398,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
           {tryIt.warn ? tryIt.text : <><span className="card-try-label">Try this:</span> {tryIt.text}</>}
         </div>
       )}
-      {(pill || facts.length > 0 || ticket.scheduleId || ticket.needs?.length || ticket.devices || ticket.followUp || sameFiles || fence || outsideEdits || hasJobs || ticket.terminalOpen || extras.length > 0) && (
+      {(pill || facts.length > 0 || modelWarn || ticket.scheduleId || ticket.needs?.length || ticket.devices || ticket.followUp || sameFiles || fence || outsideEdits || hasJobs || ticket.terminalOpen || extras.length > 0) && (
         <div className="card-meta" id={a11yId && `${a11yId}-meta`}>
           {pill}
           {ticket.scheduleId && (
@@ -403,6 +406,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
               <ClockIcon size={12} strokeWidth={1.8} />
             </span>
           )}
+          <ModelWarningChip warning={modelWarn} />
           <DeviceChips ticket={ticket} />
           {/* Why Claude stopped following up is history: the ticket shows it, the card doesn't. */}
           {limit && ticket.followUp && (

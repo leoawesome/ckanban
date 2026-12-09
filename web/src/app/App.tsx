@@ -291,7 +291,7 @@ export function App() {
     quiet(api.version, "the version", (v: VersionInfo) => { setHost(v.host); setVersion(v); });
     quiet(api.mcp, "connections", setMcp);
     // Which version each model alias means (learned from runs), for labels like "Fable (5.2)".
-    api.claudeDefaults().then((d) => setLearnedVersions(d.versions)).catch(() => {});
+    api.claudeDefaults().then((d) => setLearnedVersions(d.versions, d.versionsSince)).catch(() => {});
   }, [loadProfiles, loadInbox]);
   // First visit with no boards yet: open New board straight away (it lists recent Claude Code folders).
   const autoOpened = useRef(false);

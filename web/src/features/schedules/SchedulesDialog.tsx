@@ -22,6 +22,8 @@ import { timeAgo, timeUntil } from "../../lib/time";
 import { useNow } from "../../hooks/useNow";
 import { usePhone } from "../../hooks/usePhone";
 import { planOf, planPct } from "../../lib/plan";
+import { modelLabel, modelWarning, usedVersion } from "../../lib/models";
+import { ModelWarningBanner, ModelWarningChip } from "../ticket/ModelWarning";
 
 export const CRON_PRESETS: { label: string; cron: string }[] = [
   { label: "Hourly", cron: "0 * * * *" },
@@ -160,10 +162,13 @@ export function SchedulesDialog({ profile, schedules, jobs, jobFilter, onJobFilt
   const metaLine = (s: Schedule, g: ScheduleGroup) => {
     const parts: string[] = [s.summary];
     if (g !== "finished") {
-      if (s.model) parts.push(s.model[0].toUpperCase() + s.model.slice(1));
+      if (s.model) parts.push(modelLabel(s.model));
       parts.push(s.mode === "auto" ? "Just do it" : "Interview first");
       if (s.partOf) parts.push(s.partOfTitle ? `in ${s.partOfTitle}` : "feature gone, so each run gets its own card");
       if (s.lastFiredAt) parts.push(`last ${s.quiet ? "check" : "ticket"} ${timeAgo(s.lastFiredAt)}`);
+      // The version the newest run really used, marked in the first days after Claude switched to it.
+      const used = usedVersion(s.lastModel);
+      if (used) parts.push(`last run used ${used.label}${used.isNew ? " (new version)" : ""}`);
     }
     // Plan % of the 5-hour window over the last 7 days (an estimate at the recent rate); hidden until the board knows it.
     const used7d = planOf(s.spend7dPlan, "fiveHour");
@@ -175,6 +180,7 @@ export function SchedulesDialog({ profile, schedules, jobs, jobFilter, onJobFilt
   const row = (s: Schedule) => {
     const g = scheduleGroup(s);
     const done = g === "finished";
+    const warn = done ? null : modelWarning(s.model, s.modelGone);
     return (
       <div key={s.id} className={`sched-item sched-${g}`}>
         <div className="mcp-row sched-row">
@@ -183,11 +189,13 @@ export function SchedulesDialog({ profile, schedules, jobs, jobFilter, onJobFilt
             <div className="mcp-name">
               <span>{s.name}</span>
               {s.active && <span className="badge running"><span className="spinner" /> Running</span>}
+              <ModelWarningChip warning={warn} />
               {s.tags?.map((t) => <TagChip key={t} name={t} />)}
             </div>
             <div className={`sched-state ${g}`}>{stateLine(s, g)}</div>
             <div className="muted small sched-meta">{metaLine(s, g)}</div>
             {s.lastError && <div className="mcp-msg">Last run failed to start: {s.lastError}</div>}
+            <ModelWarningBanner warning={warn} onSwitch={(model) => act(`model:${s.id}`, () => api.updateSchedule(profile.slug, s.id, { model }))} />
           </div>
           {!done && (
             <label className="sched-switch" title={s.enabled ? "On: click to pause" : "Paused: click to turn on"}>
@@ -575,6 +583,7 @@ function ScheduleForm({ slug, initial, knownTags, tickets, onDone, onCancel, onD
           {model && !MODELS.some((m) => m.value === model) && <option value={model}>{model}</option>}
         </select>
       </label>
+      <ModelWarningBanner warning={modelWarning(model, initial?.model === model ? initial?.modelGone : null)} onSwitch={async (m) => setModel(m)} />
       <label>
         Where each run goes
         <FeaturePicker tickets={tickets} value={partOf} onChange={setPartOf} maker="schedule" />

@@ -1168,7 +1168,9 @@ impl Families {
         m.insert("verdict".into(), t.get("verdict").filter(|v| !v.is_null()).cloned().unwrap_or(Value::Null));
         m.insert("summary".into(), summary.into());
         m.insert("report".into(), self.report_of(slug, id).map(Value::from).unwrap_or(Value::Null));
-        m.insert("model".into(), t.get("model").filter(|v| !v.is_null()).cloned().unwrap_or(Value::Null));
+        // The version the task really ran on ("claude-opus-5-5"), else the model it asked for.
+        let model = t.get("lastModel").filter(|v| v.is_string()).or_else(|| t.get("model").filter(|v| !v.is_null()));
+        m.insert("model".into(), model.cloned().unwrap_or(Value::Null));
         m.insert("costUsd".into(), ckanban_core::jsnum::num(cost));
         if plain {
             m.insert("folderFiles".into(), self.folder_files(slug, &t).into());

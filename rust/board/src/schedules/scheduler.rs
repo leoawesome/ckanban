@@ -90,6 +90,17 @@ impl Schedules {
         let plan = crate::extras::plan::meter().map_or(serde_json::Value::Null, |m| m.usd_to_plan(spend, self.now()));
         v.insert("spend7dPlan".into(), plan);
         v.insert("quietPerDay".into(), Value::Array(quiet_days(&h.quiet_per_day).into_iter().take(7).collect()));
+        // The newest fired ticket's model: the version it really used, and whether Claude said the schedule's model is
+        // gone (only while the schedule still names that model). One ticket lookup in the index per row.
+        let last = h.last_fired.iter().rev().find_map(|e| e.get("ticketId").and_then(Value::as_str)).and_then(|tid| self.d.tickets.get(slug, tid));
+        if let Some(t) = last {
+            if let Some(m) = t.s("lastModel") {
+                v.insert("lastModel".into(), m.into());
+            }
+            if let Some(g) = t.s("modelGone").filter(|g| Some(*g) == s.get("model").and_then(Value::as_str)) {
+                v.insert("modelGone".into(), g.into());
+            }
+        }
         if !js::truthy(s.get("enabled"))
             && let Some((at, by)) = h.last_pause
         {

@@ -78,12 +78,48 @@ pub struct ModelVersions {
     file: Option<PathBuf>,
     /// family → version, in the order JS keeps the object's keys.
     versions: Mutex<Option<Vec<(String, String)>>>,
+    /// family → when the board first saw its current version (ISO time), saved next to the versions in
+    /// `model-versions-since.json` so the versions file keeps its format. Runs on a version that arrived recently are
+    /// flagged as "new version" in the UI.
+    since: Mutex<Option<Map<String, Value>>>,
 }
 
 impl ModelVersions {
     /// `useModelVersionsFile`: `<data>/model-versions.json`, or None to keep them in memory only.
     pub fn new(file: Option<PathBuf>) -> Self {
-        ModelVersions { file, versions: Mutex::new(None) }
+        ModelVersions { file, versions: Mutex::new(None), since: Mutex::new(None) }
+    }
+
+    fn since_file(&self) -> Option<PathBuf> {
+        self.file.as_ref().map(|f| f.with_file_name("model-versions-since.json"))
+    }
+
+    fn load_since(&self) -> Map<String, Value> {
+        let saved = self.since_file().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| js::parse(&t));
+        match saved.and_then(|v| v.get("since").cloned()) {
+            Some(Value::Object(m)) => m.into_iter().filter(|(_, v)| v.is_string()).collect(),
+            _ => Map::new(),
+        }
+    }
+
+    /// family → when its current version was first seen in a run (only for versions learned since this was added).
+    pub fn since(&self) -> Map<String, Value> {
+        self.since.lock().get_or_insert_with(|| self.load_since()).clone()
+    }
+
+    fn note_since(&self, family: &str) {
+        let saved = {
+            let mut g = self.since.lock();
+            let m = g.get_or_insert_with(|| self.load_since());
+            m.insert(family.to_string(), Value::String(ckanban_core::time::iso(ckanban_core::time::now_ms())));
+            m.clone()
+        };
+        if let Some(f) = self.since_file() {
+            let text = serde_json::to_string_pretty(&serde_json::json!({ "since": saved })).unwrap_or_default();
+            if let Err(e) = ckanban_core::atomic::atomic_write(&f, text) {
+                eprintln!("couldn't save model version dates {e}");
+            }
+        }
     }
 
     fn load(&self) -> Vec<(String, String)> {
@@ -130,7 +166,7 @@ impl ModelVersions {
             }
             match now.iter_mut().find(|(k, _)| *k == family) {
                 Some(e) => e.1 = version,
-                None => now.push((family, version)),
+                None => now.push((family.clone(), version)),
             }
             now.clone()
         };
@@ -141,6 +177,7 @@ impl ModelVersions {
                 eprintln!("couldn't save model versions {e}");
             }
         }
+        self.note_since(&family);
         true
     }
 }
@@ -158,5 +195,21 @@ mod tests {
         assert_eq!(family_version("Claude-OPUS-4"), Some(("opus".into(), "4".into())));
         assert!(newer_version("5.10", "5.9"));
         assert!(!newer_version("5.2", "5.2"));
+    }
+
+    #[test]
+    fn remembers_when_a_version_arrived() {
+        let dir = tempfile::tempdir().unwrap();
+        let mv = ModelVersions::new(Some(dir.path().join("model-versions.json")));
+        let init = |m: &str| serde_json::json!({ "type": "system", "subtype": "init", "model": m });
+        assert!(!mv.learn(&init("claude-sonnet-5-5")));
+        assert!(mv.since().is_empty());
+        assert!(mv.learn(&init("claude-sonnet-5-6")));
+        assert!(mv.since().get("sonnet").and_then(Value::as_str).is_some_and(|t| t.ends_with('Z')));
+        // A fresh daemon reads it back from its own file; the versions file keeps its format.
+        let again = ModelVersions::new(Some(dir.path().join("model-versions.json")));
+        assert_eq!(again.since(), mv.since());
+        let saved = std::fs::read_to_string(dir.path().join("model-versions.json")).unwrap();
+        assert!(!saved.contains("since"));
     }
 }

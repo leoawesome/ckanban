@@ -35,6 +35,7 @@ import { QuestionsForm } from "../ticket/QuestionsForm";
 import { type FormPreview, mockupPath } from "../ticket/formPreview";
 import { waitingChip } from "../ticket/formSteps";
 import { RecoveryBanner } from "../board/RecoveryBanner";
+import { ModelWarningBanner, ticketModelWarning } from "../ticket/ModelWarning";
 import { UndoBar, UndoneNote, UserMessage } from "./MessageActions";
 import { SetupRow } from "../../components/SetupRow";
 import { HelpCardView, HelpPending, type HelpState } from "../../app/HelpMenu";
@@ -1263,6 +1264,10 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         {!running && ticket.recovery && <RecoveryBanner slug={slug} ticket={ticket} onError={onError} />}
         {!running && !ticket.recovery && ticket.error && !ticket.error.startsWith("corrupt") && (
           <ErrorTurn error={ticket.error} onRetry={() => send(RETRY)} retryDisabled={stopping} />
+        )}
+        {!running && (
+          <ModelWarningBanner warning={ticketModelWarning(ticket)}
+            onSwitch={(model) => api.updateTicket(slug, ticket.id, { model }).catch((e) => onError(`Not saved: ${e.message}`))} />
         )}
         {ticket.notice && (
           <div className="banner info inline notice" role="status">

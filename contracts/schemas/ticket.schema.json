@@ -54,6 +54,8 @@
     "pr": { "$ref": "#/$defs/nullableObj" },
     "lastActivityAt": { "type": ["string", "null"] },
     "runEndedAt": { "type": ["string", "null"] },
+    "lastModel": { "type": ["string", "null"], "description": "Full model id the last run really used (its init event)." },
+    "modelGone": { "type": ["string", "null"], "description": "Model id the last run asked for and Claude answered does not exist; null after a run that worked." },
     "runStartedAt": { "type": ["string", "null"] },
     "stalled": { "$ref": "#/$defs/nullableObj" },
     "waitingOn": { "type": ["array", "null"], "items": { "$ref": "#/$defs/obj" } },

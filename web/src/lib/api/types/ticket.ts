@@ -150,6 +150,10 @@ export interface Ticket {
   notice?: string | null;
   /** Model set for this ticket with /model (overrides the board's). */
   model?: string | null;
+  /** Full model id the last run really used ("claude-sonnet-5-5"), from its first event. */
+  lastModel?: string | null;
+  /** The model the last run asked for when Claude said it doesn't exist (a retired version); null after a run that worked. */
+  modelGone?: string | null;
   /** Reasoning effort set for this ticket (overrides the board's). */
   effort?: string | null;
   /** Ultracode for this ticket (true/false), or null for the board's. */

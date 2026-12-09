@@ -673,6 +673,15 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
 }
 .badge.blocked { background: var(--warn-soft); color: var(--warn); }
 .badge.failed { background: var(--err-soft); color: var(--err); }
+/* A pinned model (features/ticket/ModelWarning.tsx): amber when a newer version is out ("gone" uses .badge.failed). */
+.badge.model-old { background: var(--warn-soft); color: var(--warn); }
+/* The first runs on a version Claude just switched to. */
+.badge.model-new { background: var(--info-soft); color: var(--info); margin-left: var(--sp-2); }
+.banner.inline.model-warning { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2h) var(--sp-3h); }
+.banner.inline.model-warning.warn { background: var(--warn-soft); }
+.sched-row .banner.inline.model-warning, .sched-form-modal .banner.inline.model-warning { margin: var(--sp-2) 0 0; }
+@media (pointer: coarse) { .banner.inline.model-warning .btn { min-height: var(--tap); } }
+.used-version { display: inline-flex; align-items: center; flex-wrap: wrap; }
 .badge.stopped { background: var(--surface-2); color: var(--muted); }
 .badge.pr { background: var(--info-soft); color: var(--info); }
 .badge.artifact { background: var(--accent-soft); color: var(--accent-text); }

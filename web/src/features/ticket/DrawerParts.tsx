@@ -3,6 +3,7 @@ import { api, type Profile, type Ticket } from "../../lib/api";
 import { BellIcon } from "../../components/icons";
 import { useLayer } from "../../lib/layers";
 import { RunSettings, RunSheet } from "./RunSettings";
+import { UsedVersion } from "./ModelWarning";
 import { oldChat } from "../chat/cacheNote";
 import { useFeatureStatus } from "./StatusBlock";
 import { taskProgress } from "./tasksText";
@@ -58,6 +59,7 @@ function RunRow({ profile, ticket, onError, onClose }: { profile: Profile; ticke
     <div className="run-popover" ref={ref} role="group" aria-label="Model and effort for this ticket">
       <span className="field-key">Model and effort</span>
       <RunSettings profile={profile} ticket={ticket} onError={onError} startOpen />
+      <UsedVersion model={ticket.lastModel} />
       <button className="btn small" onClick={onClose}>Done</button>
     </div>
   );

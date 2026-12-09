@@ -989,6 +989,16 @@ impl RunLoop {
         base.insert("stalled".into(), Value::Null);
         base.insert("sessionStarted".into(), Value::Bool(started));
         base.insert("runEndedAt".into(), Value::String(now_iso()));
+        // Which model the run really used (an alias like "sonnet" names a full version only here), and whether Claude
+        // said the model it asked for doesn't exist (a retired version): the card warns until the model is changed.
+        let (used, gone) = rules::run_model(&out.events);
+        let saw_init = used.is_some();
+        if let Some(m) = used {
+            base.insert("lastModel".into(), Value::String(m));
+        }
+        if saw_init || gone.is_some() {
+            base.insert("modelGone".into(), gone.map(Value::String).unwrap_or(Value::Null));
+        }
         if (prep.fresh || prep.fresh_chat) && started {
             base.insert("freshSession".into(), Value::Bool(false));
             base.insert("freshAuto".into(), Value::Null);

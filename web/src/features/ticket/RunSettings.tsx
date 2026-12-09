@@ -5,6 +5,7 @@ import { EFFORTS, MODELS } from "../../lib/models";
 import { Select } from "../../components/Select";
 import { ASK_CHROME, BrowserPicker, picksText, useBrowsers } from "../browsers/BrowsersDialog";
 import { Modal } from "../../components/Modal";
+import { UsedVersion } from "./ModelWarning";
 
 const NEXT_RUN = "applies from the next run";
 
@@ -28,6 +29,7 @@ export function RunSheet({ profile, ticket, onError, onClose }: { profile: Profi
     <Modal title="Model and effort" onClose={onClose} className="run-sheet" focusDialog
       action={<button className="btn primary run-sheet-done" onClick={onClose}>Done</button>}>
       <p className="run-sheet-sub muted">For this ticket, from its next run.</p>
+      {ticket.lastModel && <p className="run-sheet-sub"><UsedVersion model={ticket.lastModel} /></p>}
       <RunSettings profile={profile} ticket={ticket} onError={onError} startOpen rows />
     </Modal>
   );
