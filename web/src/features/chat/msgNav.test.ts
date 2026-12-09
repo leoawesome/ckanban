@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { backFromMessage, backLabel, backToList, marker, openFromList, openFromNotification, settleMessagesEntry, type Hist } from "./msgNav";
+import { backFromMessage, backLabel, backToList, marker, openFromInbox, openFromList, openFromNotification, settleMessagesEntry, type Hist } from "./msgNav";
 
 /** A pretend window.history: entries with state and address, a current index; pushState drops what was ahead. */
 function fakeHistory(first: string, state: unknown = null) {
@@ -116,4 +116,18 @@ test("a non-alert a notification opened keeps ‹ Back to the page it opened ove
   expect(backLabel(h.state, false)).toBe("‹ Back");
   expect(backFromMessage(h, BOARD, false)).toBe("back");
   expect(h.url()).toBe("#/kanban/t_1");
+});
+
+test("opened from the phone's Inbox tab: says Inbox, and Back (alert or not) returns to the tab", () => {
+  for (const alert of [true, false]) {
+    const h = fakeHistory(BOARD);
+    openFromInbox(h, "m1");
+    expect(h.url()).toBe(MSG);
+    // The hashchange that follows leaves it as it is.
+    settleMessagesEntry(h, MSG, BOARD, BOARD);
+    expect(h.entries.map((e) => e.url)).toEqual([BOARD, MSG]);
+    expect(backLabel(h.state, alert)).toBe("‹ Inbox");
+    expect(backFromMessage(h, BOARD, alert)).toBe("back");
+    expect(h.url()).toBe(BOARD);
+  }
 });

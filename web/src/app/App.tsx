@@ -18,6 +18,8 @@ import { boardTags, hasTags, parseSearch, tagStyle } from "../features/board/tag
 import { TagFilter } from "../features/board/Tags";
 import { AtIcon, BellIcon, BugIcon, ChatIcon, CheckIcon, ClockIcon, CloseIcon, CopyIcon, DeviceIcon, DevicesIcon, DiffIcon, GlobeIcon, FolderIcon, InboxIcon, PanelsIcon, SlidersIcon, KeyboardIcon, LinkIcon, LoopIcon, Logo, PlugIcon, PlusIcon, SearchIcon, TeamIcon, TerminalIcon } from "../components/icons";
 import { Inbox, type InboxHelper } from "../features/helper/Inbox";
+import { InboxPage } from "../features/helper/InboxPage";
+import type { SnoozeLength } from "../lib/snooze";
 import { NotificationsDialog } from "../features/helper/NotificationsDialog";
 import { RecapDialog } from "../features/recap/RecapDialog";
 import { useRecap } from "../features/recap/useRecap";
@@ -27,7 +29,7 @@ import { AlertsBell } from "../features/helper/AlertsBell";
 import { startPushClient } from "../features/helper/push";
 import { PushPrompt } from "../features/helper/PushPrompt";
 import { PhoneAccessDialog } from "../features/settings/PhoneAccessDialog";
-import { MoreSheet, PhoneNav, type PhoneTab } from "./PhoneNav";
+import { MoreSheet, PHONE_TAB_NAMES, PhoneNav, type PhoneTab } from "./PhoneNav";
 import { useAppBadge } from "../features/helper/appBadge";
 import { useBoardSounds } from "../features/helper/useBoardSounds";
 import { QuickChatPane } from "../features/quickchat/QuickChat";
@@ -226,7 +228,7 @@ export function App() {
   const phone = usePhone();
   const phoneRef = useRef(phone);
   phoneRef.current = phone;
-  // Phone home is the board (bottom tab bar: Board, Ask, Team); More opens the header menu as a sheet.
+  // Phone home is the board (bottom tab bar: Board, Inbox, Ask); More opens the header menu as a sheet, with Team first.
   const [phoneTab, setPhoneTab] = useState<PhoneTab>("board");
   // The Ask tab's message box stays above the phone keyboard (the page takes the height the keyboard leaves).
   const appRef = useRef<HTMLDivElement>(null);
@@ -812,9 +814,20 @@ export function App() {
           { label: "Report a bug", icon: <BugIcon />, onSelect: () => setBugReport(true) },
   ];
   // The phone's More sheet: Search and the everyday items first; the rest fold under "More tools" (Connections stays out
-  // while it needs you). Keyboard shortcuts don't apply on a phone, and Alerts is the bell in the phone's top bar.
+  // while it needs you). Keyboard shortcuts don't apply on a phone, and Alerts are on the phone's Inbox tab.
   const PHONE_MAIN = ["Notifications", "Schedules", "Automations", "Board settings"];
+  const teamNews = liveHuddles > 0 || learnedNew > 0;
   const phoneMain: MenuItem[] = [
+    // Team has no tab of its own on a phone: it is the sheet's first item, with the chips the desktop Team button has.
+    ...(profile ? [{
+      label: "Team", icon: <TeamIcon />, onSelect: () => showPhoneTab("team"), title: "Teammates, squads, huddles and lessons",
+      badge: teamNews ? (
+        <span className="tab-counts">
+          {liveHuddles > 0 && <span className="tab-count ok">{liveHuddles} live</span>}
+          {learnedNew > 0 && <span className="tab-count">new</span>}
+        </span>
+      ) : null,
+    }] : []),
     { label: "Search", icon: <SearchIcon />, onSelect: () => setCommandBar(true), title: "Find tickets on every board, actions and boards" },
     ...PHONE_MAIN.flatMap((l) => menuItems.filter((i) => i.label === l)),
     ...(mcpAttention > 0 ? menuItems.filter((i) => i.label === "Connections") : []),
@@ -838,6 +851,21 @@ export function App() {
     ),
     onNoticeSeen: () => void helperApi.noticeSeen().then(setHelperStatus, () => {}),
   } : undefined;
+  // The desktop Inbox pill and the phone's Inbox tab show the same entries with the same actions.
+  const inboxProps = {
+    items: inbox, snoozed, helper: inboxHelper,
+    onPick: (i: InboxItem) => openFrom(i.profile, i.id),
+    onMarkDone: (i: InboxItem) => void inboxDone(i),
+    onSnooze: (i: InboxItem, on: boolean, len?: SnoozeLength) => void inboxSnooze(i, on, len),
+    onSnoozeAll: (l: InboxItem[]) => void inboxSnoozeAll(l),
+  };
+  // A phone tab, or Team (from More): Team opens on what is new (live huddles first, then lessons the board saved), and
+  // Alerts or a message page covering the tabs is left the way ‹ Board does.
+  const showPhoneTab = (t: PhoneTab) => {
+    if (t === "team" && (phoneTab !== "team" || msgRoute)) setPhoneTeamRequest(liveHuddles ? { action: "huddles", n: Date.now() } : learnedNew ? { action: "learned", n: Date.now() } : null);
+    if (msgRoute && backToBoard(history, hashFor(slug)) === "replace") hashMoved();
+    setPhoneTab(t);
+  };
 
   // ⌘K actions run the same handlers as their buttons, keys and menu items. An open ticket's own entries come first
   // (ticketActions.ts); with a card focused on the board, that card's.
@@ -870,7 +898,7 @@ export function App() {
     ] : []),
     ...(inbox.length || snoozed.length ? [{
       id: "inbox", label: inbox.length ? `Open inbox (${inbox.length} need you)` : `Open inbox (${snoozed.length} snoozed)`, keys: ["I"],
-      run: () => setInboxRequest(Date.now()),
+      run: () => (phone ? showPhoneTab("inbox") : setInboxRequest(Date.now())),
     }] : []),
     ...(profile ? [{ id: "schedules", label: "Schedules", icon: <ClockIcon size={14} />, run: () => openSchedules() }] : []),
     ...(profile ? [{ id: "automations", label: "Automations", icon: <LoopIcon size={14} />, run: () => setAutomationsOpen(true) }] : []),
@@ -962,10 +990,13 @@ export function App() {
           board={!profile ? undefined : !ticketsLoaded ? null : { ...running, queued, awake }} />
         {pill && <span className="pill warn" title={pill.title}>{pill.text}</span>}
         <div className="spacer" />
-        <Inbox items={inbox} snoozed={snoozed} openRequest={inboxRequest} onPick={(i) => openFrom(i.profile, i.id)}
-          onMarkDone={(i) => void inboxDone(i)} onSnooze={(i, on, len) => void inboxSnooze(i, on, len)} onSnoozeAll={(l) => void inboxSnoozeAll(l)}
-          helper={inboxHelper} />
-        <AlertsBell count={alerts} phone={phone} />
+        {/* A phone has the Inbox tab instead (alerts and tickets in one screen), so its top bar keeps room for the board name. */}
+        {!phone && (
+          <>
+            <Inbox {...inboxProps} openRequest={inboxRequest} />
+            <AlertsBell count={alerts} phone={false} />
+          </>
+        )}
         {profile && !phone && (
           <PanelsButton panels={panels} onOpen={(id) => (id === "team" && learnedNew ? openPanel("team", { action: "learned" }) : openPanel(id))}
             badges={liveHuddles > 0 || learnedNew > 0 ? {
@@ -1058,7 +1089,7 @@ export function App() {
       {msgRoute ? (
         msgRoute.id
           ? <MessagePage key={msgRoute.id} id={msgRoute.id} onBack={(alert) => { if (backFromMessage(history, hashFor(slug), alert) === "replace") hashMoved(); }} onOpenTicket={openFrom} />
-          : <AlertsPage onBack={() => { if (backToBoard(history, hashFor(slug)) === "replace") hashMoved(); }} onSetupPush={() => setNotifications(true)} />
+          : <AlertsPage backText={phone && phoneTab !== "board" ? PHONE_TAB_NAMES[phoneTab] : "Board"} onBack={() => { if (backToBoard(history, hashFor(slug)) === "replace") hashMoved(); }} onSetupPush={() => setNotifications(true)} />
       ) : profiles === null ? (
         <div className="empty"><span className="spinner" /> Loading boards…</div>
       ) : !profile ? (
@@ -1072,6 +1103,8 @@ export function App() {
       ) : (
         phone && phoneTab === "ask" ? (
           <QuickChatPane key={profile.slug} profile={profile} phone onOpenTicket={(id) => openTicket(id)} />
+        ) : phone && phoneTab === "inbox" ? (
+          <InboxPage {...inboxProps} onSetupPush={() => setNotifications(true)} />
         ) : phone && phoneTab === "team" ? (
           <main className="phone-team">
             <Suspense fallback={<div className="empty"><span className="spinner" /> Loading Team…</div>}>
@@ -1147,15 +1180,9 @@ export function App() {
         </>
       )}
       {phone && profile && (
-        <PhoneNav tab={msgRoute ? null : phoneTab} liveHuddles={liveHuddles} teamAlert={learnedNew > 0}
-          onTab={(t) => {
-            // Team opens on what is new: live huddles first, then lessons the board saved.
-            if (t === "team" && (phoneTab !== "team" || msgRoute)) setPhoneTeamRequest(liveHuddles ? { action: "huddles", n: Date.now() } : learnedNew ? { action: "learned", n: Date.now() } : null);
-            // Alerts or a message page covers every tab: leave it the way ‹ Board does, then show the tab.
-            if (msgRoute && backToBoard(history, hashFor(slug)) === "replace") hashMoved();
-            setPhoneTab(t);
-          }}
-          onMore={() => setMoreOpen(true)} moreAlert={mcpAttention > 0 || scheduleFails > 0} />
+        <PhoneNav tab={msgRoute ? null : phoneTab} alerts={alerts} inbox={inbox.length} onTab={showPhoneTab}
+          onMore={() => setMoreOpen(true)} moreAlert={teamNews || mcpAttention > 0 || scheduleFails > 0}
+          moreSays={teamNews ? teamButtonText(liveHuddles, learnedNew).label : undefined} />
       )}
       {moreOpen && <MoreSheet items={phoneMain} rare={phoneRare} footer={menuFooter} onClose={() => setMoreOpen(false)}
         top={<UsageBox state={usage} />} bottom={<ThemePicker />} />}

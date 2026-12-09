@@ -70,6 +70,17 @@ export function openFromList(h: Hist, id: string): void {
   h.pushState(mark(null, "msg"), "", messageHash(id));
 }
 
+/** Where a message page was opened from, when not the Alerts list: "inbox" for the phone's Inbox tab. */
+export const FROM_STATE = "ckFrom";
+
+/**
+ * An alert's Details opened from the phone's Inbox tab: a "msg" entry over the board (the tab), so Back (backToList)
+ * steps back onto the Inbox tab; FROM_STATE makes its button say "‹ Inbox".
+ */
+export function openFromInbox(h: Hist, id: string): void {
+  h.pushState({ ...mark(null, "msg"), [FROM_STATE]: "inbox" }, "", messageHash(id));
+}
+
 /**
  * A tapped notification while the app is open (push.ts): its message opens on a new entry over the page the user is
  * on, so Back returns there. Returns false when the address isn't a message page (the caller just sets the hash).
@@ -82,10 +93,11 @@ export function openFromNotification(h: Hist, hash: string, currentHash: string)
 }
 
 /**
- * What the message page's back button says: "‹ Back" over the page a notification opened it on, else "‹ Alerts" for
- * an alert (urgent, reminder, practice) and "‹ Board" for any other message.
+ * What the message page's back button says: "‹ Back" over the page a notification opened it on, "‹ Inbox" when the
+ * phone's Inbox tab opened it, else "‹ Alerts" for an alert (urgent, reminder, practice) and "‹ Board" for any other message.
  */
-export const backLabel = (state: unknown, alert = true) => (marker(state) === "notif" ? "‹ Back" : alert ? "‹ Alerts" : "‹ Board");
+export const backLabel = (state: unknown, alert = true) => (marker(state) === "notif" ? "‹ Back"
+  : (state as Record<string, unknown> | null)?.[FROM_STATE] === "inbox" ? "‹ Inbox" : alert ? "‹ Alerts" : "‹ Board");
 
 /**
  * The message page's own back for a message that isn't an alert: a notification's entry as for alerts; with the list
@@ -93,7 +105,8 @@ export const backLabel = (state: unknown, alert = true) => (marker(state) === "n
  */
 export function backFromMessage(h: Hist, boardHash: string, alert: boolean): "back" | "replace" {
   const now = marker(h.state);
-  if (alert || now === "notif") return backToList(h, boardHash);
+  // From the Inbox tab only the board (the tab) is under it, whatever the message is.
+  if (alert || now === "notif" || (h.state as Record<string, unknown> | null)?.[FROM_STATE] === "inbox") return backToList(h, boardHash);
   if (now === "msg") {
     h.go(-2);
     return "back";

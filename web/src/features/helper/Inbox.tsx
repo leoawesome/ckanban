@@ -11,7 +11,7 @@ import { snoozeEndText, snoozeForever, type SnoozeLength } from "../../lib/snooz
 import { useNow } from "../../hooks/useNow";
 import { useMedia, usePhone } from "../../hooks/usePhone";
 import { SwipeRow } from "./SwipeRow";
-import { InboxIcon, MoreIcon } from "../../components/icons";
+import { MoreIcon } from "../../components/icons";
 import { KeyHint } from "../../components/KeyHint";
 import { isHeldLine, type HelperStatus } from "./helper";
 import { HelperStatusLine } from "../chat/Messages";
@@ -86,18 +86,8 @@ export function RowMore({ label, actions }: { label: string; actions: { label: s
   );
 }
 
-/**
- * Top-bar "N need you" across every board, in two groups: what Claude is waiting on (questions, blocked, ...) then what
- * is ready to check (review, reply), each newest first, on one grey line "Ready for review · 10m" (red only for failed
- * or blocked). Items waiting over a week fold into "Older" with Snooze all. Each entry shows one button (Mark done for
- * review, else Answer/Open); its other actions appear on hover or focus, or behind ⋯ on a touch screen. On a touch
- * screen a row also swipes: right marks done, left snoozes for a day (SwipeRow.tsx). A cleared row
- * shrinks away and clicks pause briefly, so the next row's button can't be hit by mistake.
- * Snoozed ones sit in a collapsed section with time left and Unsnooze.
- * ↑↓ move, Enter opens, d marks done, s snoozes (or unsnoozes; on the Older row: snoozes them all), Esc closes.
- * I on the board opens it with the first entry focused (App.tsx, through openRequest).
- */
-export function Inbox({ items, snoozed = [], onPick, onMarkDone, onSnooze, onSnoozeAll, openRequest, helper }: {
+/** What the Inbox list needs: the entries and what each action does. */
+interface InboxProps {
   items: InboxItem[];
   snoozed?: InboxItem[];
   onPick: (i: InboxItem) => void;
@@ -105,42 +95,107 @@ export function Inbox({ items, snoozed = [], onPick, onMarkDone, onSnooze, onSno
   /** len: how long (Snooze and the s key: a day). */
   onSnooze: (i: InboxItem, on: boolean, len?: SnoozeLength) => void;
   onSnoozeAll: (list: InboxItem[]) => void;
-  openRequest?: number;
   helper?: InboxHelper;
-}) {
+}
+
+/**
+ * Top-bar "N need you" across every board (desktop): the pill and its popover, which holds InboxList. I on the board
+ * opens it with the first entry focused (App.tsx, through openRequest). Phones show InboxList on the Inbox tab instead
+ * (InboxPage.tsx).
+ */
+export function Inbox({ items, snoozed = [], openRequest, ...rest }: InboxProps & { openRequest?: number }) {
   const claude = useClaudeName();
   const [open, setOpen] = useState(false);
-  const [showSnoozed, setShowSnoozed] = useState(false);
-  const [showOlder, setShowOlder] = useState(false);
-  const { page, more } = usePaged();
-  const { clear, busy, leaving } = useSafeClear();
+  // Set by I and ⌘K "Open inbox": the list focuses its first entry once on screen. 0 while a plain click opened it.
+  const [focusReq, setFocusReq] = useState(0);
   const root = useRef<HTMLDivElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
   const pill = useRef<HTMLButtonElement>(null);
+  const close = () => { setOpen(false); setFocusReq(0); };
   useLayer(() => {
-    setOpen(false);
+    close();
     pill.current?.focus();
   }, { active: open });
 
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
-      if (!root.current?.contains(e.target as Node)) setOpen(false);
+      if (!root.current?.contains(e.target as Node)) close();
     };
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
   }, [open]);
 
-  // I and ⌘K "Open inbox": open the list with the first entry focused, once the list is on screen (a frame later
-  // can still be too early, while the open waits to render).
-  const focusFirst = useRef(false);
   useEffect(() => {
     if (!openRequest) return;
-    focusFirst.current = true;
+    setFocusReq(openRequest);
     setOpen(true);
   }, [openRequest]);
+
+  // The last entry went (done, snoozed or answered elsewhere): close, or the menu's layer would stay stacked.
+  // With the helper on the pill stays: the empty Inbox shows its status line.
+  const empty = !items.length && !snoozed.length && !rest.helper?.status?.on;
   useEffect(() => {
-    if (!open || !focusFirst.current || !entries().length) return;
+    if (empty) close();
+  }, [empty]);
+
+  const now = useNow();
+  if (empty) return null;
+  // The pill pulses only while something new and urgent waits (cardState.ts).
+  const fresh = items.some((i) => shouldPulse(i.attention, now, openedAt(i.id)));
+  return (
+    <div className="inbox" ref={root}>
+      <button ref={pill} className="inbox-pill" aria-haspopup="menu" aria-expanded={open} onClick={() => (open ? close() : setOpen(true))}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown") {
+            e.preventDefault();
+            setFocusReq(Date.now());
+            setOpen(true);
+          }
+        }}
+        title={`Tickets on any board where ${claude} is waiting on you (I)`} aria-keyshortcuts="I">
+        {items.length ? <><span className={`yt-dot ${fresh ? "pulse" : ""}`} aria-hidden /> {items.length} need you</>
+          : snoozed.length ? <>{snoozed.length} snoozed</> : <span className="muted">Inbox</span>}
+        <KeyHint keys="I" />
+      </button>
+      {open && (
+        <MenuSheet onClose={close}>
+          <InboxList items={items} snoozed={snoozed} {...rest} onClose={close} focusRequest={focusReq} />
+        </MenuSheet>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The Inbox's entries in two groups: what Claude is waiting on (questions, blocked, ...) then what is ready to check
+ * (review, reply), each newest first, on one grey line "Ready for review · 10m" (red only for failed or blocked). Items
+ * waiting over a week fold into "Older" with Snooze all. Each entry shows one button (Mark done for review, else
+ * Answer/Open); its other actions appear on hover or focus, or behind ⋯ on a touch screen. On a touch screen a row also
+ * swipes: right marks done, left snoozes for a day (SwipeRow.tsx). A cleared row shrinks away and clicks pause briefly,
+ * so the next row's button can't be hit by mistake. Snoozed ones sit in a collapsed section with time left and Unsnooze.
+ * ↑↓ move, Enter opens, d marks done, s snoozes (or unsnoozes; on the Older row: snoozes them all), Esc closes.
+ * Drawn in the desktop popover (onClose closes it) and on the phone's Inbox tab (`page`).
+ */
+export function InboxList({ items, snoozed = [], onPick, onMarkDone, onSnooze, onSnoozeAll, helper, onClose, focusRequest, page: onPage }: InboxProps & {
+  onClose?: () => void;
+  /** Non-zero: focus the first entry once it is on screen (a frame later can still be too early). */
+  focusRequest?: number;
+  /** The phone's Inbox tab: no helper status block (the tab shows its own), and no "Tab closes". */
+  page?: boolean;
+}) {
+  const claude = useClaudeName();
+  const [showSnoozed, setShowSnoozed] = useState(false);
+  const [showOlder, setShowOlder] = useState(false);
+  const { page, more } = usePaged();
+  const { clear, busy, leaving } = useSafeClear();
+  const menu = useRef<HTMLDivElement>(null);
+
+  const focusFirst = useRef(false);
+  useEffect(() => {
+    if (focusRequest) focusFirst.current = true;
+  }, [focusRequest]);
+  useEffect(() => {
+    if (!focusFirst.current || !entries().length) return;
     focusFirst.current = false;
     focusAt(0);
   });
@@ -157,7 +212,7 @@ export function Inbox({ items, snoozed = [], onPick, onMarkDone, onSnooze, onSno
     else if (e.key === "ArrowUp") { e.preventDefault(); focusAt(at < 0 ? -1 : at - 1); }
     else if (e.key === "Home") { e.preventDefault(); focusAt(0); }
     else if (e.key === "End") { e.preventDefault(); focusAt(-1); }
-    else if (e.key === "Tab") setOpen(false);
+    else if (e.key === "Tab") onClose?.();
     else if ((e.key.toLowerCase() === "d" || e.key.toLowerCase() === "s") && !e.metaKey && !e.ctrlKey && !e.altKey) {
       // s on the "Older · N" row: Snooze all, like its button.
       if (list[at]?.dataset.older !== undefined) {
@@ -184,27 +239,17 @@ export function Inbox({ items, snoozed = [], onPick, onMarkDone, onSnooze, onSno
     }
   };
 
-  // The last entry went (done, snoozed or answered elsewhere): close, or the menu's layer would stay stacked.
-  // With the helper on the pill stays: the empty Inbox shows its status line.
-  const empty = !items.length && !snoozed.length && !helper?.status?.on;
-  useEffect(() => {
-    if (empty) setOpen(false);
-  }, [empty]);
-
   const now = useNow();
   const touch = useMedia(TOUCH_QUERY);
   const phone = usePhone();
   /** Tooltip text, without its key part on a touch screen. */
   const tip = (text: string, keys: string) => (touch ? text : `${text} ${keys}`);
-  if (empty) return null;
   const several = new Set([...items, ...snoozed].map((i) => i.profile)).size > 1;
   const groups = groupInbox(items, now);
-  // The pill pulses only while something new and urgent waits (cardState.ts).
-  const fresh = items.some((i) => shouldPulse(i.attention, now, openedAt(i.id)));
   const later = [...snoozed].sort((a, b) => a.snoozedUntil!.localeCompare(b.snoozedUntil!));
   const pick = (i: InboxItem) => {
     if (busy()) return;
-    setOpen(false);
+    onClose?.();
     onPick(i);
   };
   // "Show N more" is one more row for ↑↓; after it the focus lands on the first row it added.
@@ -262,34 +307,8 @@ export function Inbox({ items, snoozed = [], onPick, onMarkDone, onSnooze, onSno
   };
 
   return (
-    <div className="inbox" ref={root}>
-      <button ref={pill} className={phone ? "btn ghost topbar-icon inbox-phone-btn" : "inbox-pill"} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}
-        onKeyDown={(e) => {
-          if (e.key === "ArrowDown") {
-            e.preventDefault();
-            if (open) focusAt(0);
-            else {
-              focusFirst.current = true;
-              setOpen(true);
-            }
-          }
-        }}
-        title={`Tickets on any board where ${claude} is waiting on you (I)`} aria-keyshortcuts="I"
-        aria-label={phone ? (items.length ? `Inbox, ${items.length} need you` : snoozed.length ? `Inbox, ${snoozed.length} snoozed` : "Inbox") : undefined}>
-        {phone ? (
-          // Phone top bar: an icon next to the Alerts bell, with the "need you" number as a small badge.
-          <>
-            <InboxIcon size={20} />
-            {items.length > 0 && <span className="inbox-count" aria-hidden>{items.length > 99 ? "99+" : items.length}</span>}
-          </>
-        ) : items.length ? <><span className={`yt-dot ${fresh ? "pulse" : ""}`} aria-hidden /> {items.length} need you</>
-          : snoozed.length ? <>{snoozed.length} snoozed</> : <span className="muted">Inbox</span>}
-        <KeyHint keys="I" />
-      </button>
-      {open && (
-        <MenuSheet onClose={() => setOpen(false)}>
-          <div className="inbox-menu" role="menu" ref={menu} onKeyDown={onMenuKey}>
-            {helper && (
+          <div className={`inbox-menu${onPage ? " inbox-page-list" : ""}`} role="menu" aria-label="Tickets that need you" ref={menu} onKeyDown={onMenuKey}>
+            {helper && !onPage && (
               <div className="inbox-helper">
                 {helper.status?.notice && (
                   <div className="inbox-notice small">
@@ -343,8 +362,5 @@ export function Inbox({ items, snoozed = [], onPick, onMarkDone, onSnooze, onSno
               </>
             )}
           </div>
-        </MenuSheet>
-      )}
-    </div>
   );
 }

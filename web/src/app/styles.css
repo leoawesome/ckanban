@@ -3891,7 +3891,11 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .app { height: 100dvh; }
   .topbar { gap: var(--sp-3); padding: calc(var(--sp-3) + env(safe-area-inset-top)) max(var(--sp-4), env(safe-area-inset-right)) var(--sp-3) max(var(--sp-4), env(safe-area-inset-left)); }
   .topbar .profile-select { min-width: 0; }
-  .topbar .profile-select .select-trigger { min-width: 0; max-width: 46vw; }
+  /* The board picker takes every bit of width the top bar has left (logo, search and + only), so a name like
+     "rocketbots-ai-agent" shows in full at 390px; a longer one ends in "…". */
+  .topbar > .spacer { display: none; }
+  .topbar .profile-select { flex: 1 1 auto; max-width: none; }
+  .topbar .profile-select .select-trigger { min-width: 0; width: 100%; max-width: 100%; min-height: var(--tap); font-size: var(--fs-lg); }
   .topbar-icon { width: 36px; height: 36px; padding: 0; justify-content: center; align-items: center; border-radius: var(--r-md); }
   .topbar .btn.ghost.topbar-icon { border-color: var(--border); }
   .banner { padding-left: var(--sp-4); padding-right: var(--sp-4); }
@@ -3922,6 +3926,37 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .pn-icon { position: relative; display: flex; }
   .pn-badge { position: absolute; top: -5px; right: -12px; background: var(--accent-strong); color: var(--on-accent); font-size: var(--fs-2xs); font-weight: 700; border-radius: var(--r-md); padding: 0 var(--sp-2h); line-height: 16px; }
   .pn-dot { position: absolute; top: -2px; right: -4px; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+  /* The Inbox tab's number turns red while an urgent alert waits. */
+  .pn-badge.urgent { background: var(--err); color: var(--surface); }
+  /* More sheet: Team's "2 live" and "new" chips sit at the row's end. */
+  .sheet-item .tab-counts { display: inline-flex; gap: var(--sp-2); }
+
+  /* The Inbox tab (InboxPage.tsx): urgent alerts, then tickets that need you, as cards on the page background. */
+  .phone-inbox {
+    flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: var(--sp-4);
+    padding: var(--sp-3) max(var(--sp-5), env(safe-area-inset-right)) var(--sp-6) max(var(--sp-5), env(safe-area-inset-left));
+  }
+  .phone-inbox-title { margin: 0; font-size: var(--fs-xl); font-weight: 700; }
+  .phone-inbox-sec { display: flex; flex-direction: column; gap: var(--sp-3h); }
+  .phone-inbox-head { margin: var(--sp-2) var(--sp-1) 0; font-size: var(--fs-xs); font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .phone-inbox-status:empty { display: none; }
+  .inbox-page-list {
+    position: static; z-index: auto; width: auto; max-height: none; overflow: visible; padding: 0; background: none; border: 0; box-shadow: none; animation: none;
+    display: flex; flex-direction: column; gap: var(--sp-3h);
+  }
+  .inbox-page-list .inbox-board { padding: var(--sp-2) var(--sp-1) 0; }
+  .inbox-page-list .inbox-entry { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); padding-bottom: var(--sp-3); }
+  .inbox-page-list .inbox-entry.leaving { padding-bottom: 0; }
+  .inbox-page-list .inbox-entry:hover, .inbox-page-list .inbox-entry:focus-within { background: var(--surface); }
+  .inbox-page-list .inbox-item { min-height: var(--tap); padding: var(--sp-4) var(--sp-4) var(--sp-3); }
+  .inbox-page-list .inbox-title { font-size: var(--fs-lg); white-space: normal; overflow-wrap: anywhere; }
+  .inbox-page-list .inbox-why { font-size: var(--fs-sm); }
+  .inbox-page-list .inbox-actions { padding: 0 var(--sp-4); }
+  .inbox-page-list .inbox-actions .btn { min-height: var(--tap); font-size: var(--fs-md); }
+  .inbox-page-list .row-more-btn { width: var(--tap); }
+  .inbox-page-list .swipe-row { background: var(--surface); }
+  .inbox-page-list .inbox-empty { margin: 0; padding: var(--sp-4); text-align: center; }
+  .phone-inbox-history { align-self: center; min-height: var(--tap); font-size: var(--fs-md); }
 
   /* More sheet */
   .sheet-wrap { position: fixed; inset: 0; z-index: var(--z-sheet); background: var(--scrim); display: flex; align-items: flex-end; }

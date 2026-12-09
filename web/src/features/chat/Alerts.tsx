@@ -5,7 +5,7 @@ import { CheckIcon, MoreIcon } from "../../components/icons";
 import { MenuSheet } from "../../components/MenuSheet";
 import { PushHint } from "../helper/PushHint";
 import { HelperStatusLine } from "./Messages";
-import { openFromList } from "./msgNav";
+import { openFromInbox, openFromList } from "./msgNav";
 import { hashFor } from "../../app/hash";
 import { useLayer } from "../../lib/layers";
 import { useNow } from "../../hooks/useNow";
@@ -14,22 +14,23 @@ import { toast } from "../../components/toast";
 
 const ticketHash = (board: string, ticketId: string) => hashFor(board, ticketId);
 
-/** A message's full page on a new history entry, so Back returns to Alerts. */
-function openDetails(id: string) {
+/**
+ * A message's full page on a new history entry, so Back returns to Alerts (or, from the phone's Inbox tab, to the
+ * Inbox: its page says "‹ Inbox").
+ */
+function openDetails(id: string, fromInbox = false) {
   const from = location.href;
-  openFromList(history, id);
+  if (fromInbox) openFromInbox(history, id);
+  else openFromList(history, id);
   hashMoved(from);
 }
 
 /**
- * #/~messages: the urgent alerts still waiting on the user (one card per alert, its reminders folded in), then the ones
- * handled in the last 7 days. Reloads on messages.updated and on each new urgent alert or reminder (the helper store's
- * messagesRev), so a card moves to Handled within seconds when its ticket is opened elsewhere.
+ * The alerts list from the server: reloads on messages.updated and on each new urgent alert or reminder (the helper
+ * store's messagesRev), and keeps the bell's count in step. Shared by the Alerts page and the phone's Inbox tab.
  */
-export function AlertsPage({ onBack, onSetupPush }: { onBack: () => void; onSetupPush: () => void }) {
-  const { status, messagesRev } = useHelper();
-  const phone = usePhone();
-  const now = useNow();
+export function useAlertsView() {
+  const { messagesRev } = useHelper();
   const [view, setView] = useState<AlertsView | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Requests that come back after a newer one are dropped.
@@ -44,13 +45,32 @@ export function AlertsPage({ onBack, onSetupPush }: { onBack: () => void; onSetu
     }, (e) => g === gen.current && setError((e as Error).message));
   };
   useEffect(load, [messagesRev]);
+  return { view, error, load };
+}
+
+/** The urgent alerts still waiting, one card each (the phone's Inbox tab draws them above its tickets). */
+export function AlertCards({ cards, onDone, fromInbox = false }: { cards: AlertCard[]; onDone: () => void; fromInbox?: boolean }) {
+  const now = useNow();
+  return <>{cards.map((c) => <WaitingCard key={c.id} card={c} now={now} onDone={onDone} fromInbox={fromInbox} />)}</>;
+}
+
+/**
+ * #/~messages: the urgent alerts still waiting on the user (one card per alert, its reminders folded in), then the ones
+ * handled in the last 7 days. Reloads on messages.updated and on each new urgent alert or reminder (the helper store's
+ * messagesRev), so a card moves to Handled within seconds when its ticket is opened elsewhere.
+ */
+export function AlertsPage({ onBack, onSetupPush, backText = "Board" }: { onBack: () => void; onSetupPush: () => void; backText?: string }) {
+  const { status } = useHelper();
+  const phone = usePhone();
+  const now = useNow();
+  const { view, error, load } = useAlertsView();
 
   const waiting = view?.waiting ?? [];
   const handled = view?.handled ?? [];
   return (
     <main className="messages-page alerts-page">
       <div className="messages-top">
-        <button className="link-btn msg-back" onClick={onBack}>‹ Board</button>
+        <button className="link-btn msg-back" onClick={onBack}>‹ {backText}</button>
         <h2>Alerts</h2>
         <span />
       </div>
@@ -61,7 +81,7 @@ export function AlertsPage({ onBack, onSetupPush }: { onBack: () => void; onSetu
         {view && (waiting.length ? (
           <section className="alerts-sec" aria-label={`Waiting on you, ${waiting.length}`}>
             <h3 className="alerts-head">Waiting on you · {waiting.length}</h3>
-            {waiting.map((c) => <WaitingCard key={c.id} card={c} now={now} onDone={load} />)}
+            <AlertCards cards={waiting} onDone={load} />
           </section>
         ) : (
           <div className="alerts-empty" role="status">
@@ -89,7 +109,7 @@ export function AlertsPage({ onBack, onSetupPush }: { onBack: () => void; onSetu
  * One alert still waiting: its full text, board, how long it waited (red) and reminders; Open ticket, Got it, ⋯. An
  * alert about no ticket (practice, "Browser logged out") has Got it as its main button and no board in its line.
  */
-function WaitingCard({ card: c, now, onDone }: { card: AlertCard; now: number; onDone: () => void }) {
+function WaitingCard({ card: c, now, onDone, fromInbox }: { card: AlertCard; now: number; onDone: () => void; fromInbox: boolean }) {
   const [busy, setBusy] = useState<"got-it" | "not-urgent" | null>(null);
   const { where, reminded } = alertMeta(c);
   // About no ticket: a practice alert, or one like "Browser logged out". Got it is its main button, no Open.
@@ -111,7 +131,7 @@ function WaitingCard({ card: c, now, onDone }: { card: AlertCard; now: number; o
   // Opening the ticket marks it seen (the ticket view), which clears the alert; ?read= marks the message read.
   const open = () => {
     // Several tickets, or its one ticket is gone: Details lists what it was about.
-    if (several || !c.board || !c.ticketId) openDetails(c.id);
+    if (several || !c.board || !c.ticketId) openDetails(c.id, fromInbox);
     else location.hash = alertTarget(c, ticketHash, { read: true });
   };
   const waited = `waiting ${waitedFor(c.at, now)}`;
@@ -130,7 +150,7 @@ function WaitingCard({ card: c, now, onDone }: { card: AlertCard; now: number; o
       <div className="alert-acts">
         {!solo && <button className="btn primary alert-open" onClick={open}>{several ? "Open tickets" : "Open ticket"}</button>}
         <button className={`btn${solo ? " primary alert-open" : ""}`} disabled={!!busy} onClick={() => void stop("got-it")}>{busy === "got-it" ? "Stopping…" : "Got it"}</button>
-        <CardMenu disabled={!!busy} onNotUrgent={() => void stop("not-urgent")} onDetails={() => openDetails(c.id)} />
+        <CardMenu disabled={!!busy} onNotUrgent={() => void stop("not-urgent")} onDetails={() => openDetails(c.id, fromInbox)} />
       </div>
     </article>
   );

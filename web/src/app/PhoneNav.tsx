@@ -1,29 +1,44 @@
 import { useRef, useState, type ReactNode } from "react";
 import type { MenuItem } from "./HeaderMenu";
-import { BoardIcon, ChatIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, MoreIcon, TeamIcon } from "../components/icons";
+import { BoardIcon, ChatIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, InboxIcon, MoreIcon } from "../components/icons";
 import { useBackEntry } from "./backEntry";
 import { useFocusTrap, useLayer } from "../lib/layers";
 import { useBackdropClose, useSwipeClose } from "../lib/sheet";
 import { usePhone } from "../hooks/usePhone";
 
-export type PhoneTab = "board" | "ask" | "team";
+/** The screens the bottom bar switches between. Team has no tab: it opens from the More sheet (its first item). */
+export type PhoneTab = "board" | "inbox" | "ask" | "team";
+/** Each screen's name, for back buttons that return to it ("‹ Inbox"). */
+export const PHONE_TAB_NAMES: Record<PhoneTab, string> = { board: "Board", inbox: "Inbox", ask: "Ask", team: "Team" };
+
+/** "Inbox, 2 urgent alerts and 5 tickets need you": the Inbox tab's name with its badge spelled out. */
+export function inboxTabSays(alerts: number, tickets: number): string | undefined {
+  const parts = [
+    ...(alerts ? [`${alerts} urgent ${alerts === 1 ? "alert" : "alerts"}`] : []),
+    ...(tickets ? [`${tickets} ${tickets === 1 ? "ticket needs" : "tickets need"} you`] : []),
+  ];
+  return parts.length ? parts.join(" and ") : undefined;
+}
 
 /**
- * Bottom tab bar on phones (≤720px): Board · Ask · Team · More (Schedules is in More). The board is home; urgent alerts
- * are the bell in the top bar (AlertsBell.tsx).
+ * Bottom tab bar on phones (≤720px): Board · Inbox · Ask · More. The board is home. Inbox holds urgent alerts and the
+ * tickets that need you (InboxPage.tsx); its number is both together, red while an urgent alert waits. Team and the
+ * rest are in More, whose dot lights for live huddles, new lessons or anything else there that needs attention.
  */
-export function PhoneNav({ tab, onTab, liveHuddles, teamAlert, onMore, moreAlert }: {
+export function PhoneNav({ tab, onTab, alerts, inbox, onMore, moreAlert, moreSays }: {
   /** The tab showing; null while Alerts or a message page covers them (none is marked current). */
   tab: PhoneTab | null;
   onTab: (t: PhoneTab) => void;
-  /** Live huddles on this board: a count on Team. */
-  liveHuddles: number;
-  /** Lessons the board saved since the user last looked: a dot on Team. */
-  teamAlert: boolean;
+  /** Urgent alerts waiting on the user. */
+  alerts: number;
+  /** Tickets that need the user, on every board. */
+  inbox: number;
   onMore: () => void;
   moreAlert: boolean;
+  /** What the More dot means, for screen readers. */
+  moreSays?: string;
 }) {
-  // The badge and dot are decoration: each button's name says what they mean ("Team, 2 live huddles").
+  // The badge and dot are decoration: each button's name says what they mean ("Inbox, 2 urgent alerts").
   const item = (label: string, icon: ReactNode, on: boolean, onClick: () => void, badge?: ReactNode, says?: string) => (
     <button className={`pn-item${on ? " on" : ""}`} aria-current={on ? "page" : undefined} onClick={onClick}
       aria-label={says ? `${label}, ${says}` : undefined}>
@@ -31,16 +46,17 @@ export function PhoneNav({ tab, onTab, liveHuddles, teamAlert, onMore, moreAlert
       <span className="pn-label">{label}</span>
     </button>
   );
-  const huddles = `${liveHuddles} live ${liveHuddles === 1 ? "huddle" : "huddles"}`;
+  const total = alerts + inbox;
   return (
     <nav className="phone-nav" aria-label="Sections">
       {item("Board", <BoardIcon size={20} />, tab === "board", () => onTab("board"))}
+      {item("Inbox", <InboxIcon size={20} />, tab === "inbox", () => onTab("inbox"),
+        total > 0 && <span className={`pn-badge${alerts > 0 ? " urgent" : ""}`}>{total > 99 ? "99+" : total}</span>,
+        inboxTabSays(alerts, inbox))}
       {item("Ask", <ChatIcon size={20} />, tab === "ask", () => onTab("ask"))}
-      {item("Team", <TeamIcon size={20} />, tab === "team", () => onTab("team"),
-        liveHuddles > 0 ? <span className="pn-badge">{liveHuddles}</span> : teamAlert && <span className="pn-dot" />,
-        liveHuddles > 0 ? huddles : teamAlert ? "new lessons" : undefined)}
-      {item("More", <MoreIcon size={20} />, false, onMore, moreAlert && <span className="pn-dot" />,
-        moreAlert ? "something needs attention" : undefined)}
+      {/* Team opens from More, so More is the current tab while Team shows. */}
+      {item("More", <MoreIcon size={20} />, tab === "team", onMore, moreAlert && <span className="pn-dot" />,
+        moreAlert ? moreSays ?? "something needs attention" : undefined)}
     </nav>
   );
 }
