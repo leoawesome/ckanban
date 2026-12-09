@@ -25,6 +25,10 @@ pub struct ActivityDigest {
     /// Files the run's Edit/Write/NotebookEdit tool calls named, first seen first.
     pub edited: Vec<String>,
     edited_set: HashSet<String>,
+    /// The files the newest run that edited anything named, and that run's number (the shared-folder warning,
+    /// `git/overlap.rs`). Not in `to_json` (Bun had no such field).
+    pub run_edited: Vec<String>,
+    pub run_edited_no: Option<f64>,
     /// The entries `ticketRuns()` looks at, trimmed to the fields it reads: run markers, inits, results and the first
     /// event of each new run number.
     pub run_entries: Vec<Value>,
@@ -37,6 +41,14 @@ pub struct ActivityDigest {
 impl ActivityDigest {
     fn fresh() -> Self {
         ActivityDigest { last_run: Some(Value::Null), ..Default::default() }
+    }
+
+    /// The files the run now in the log (its last line's run) has edited so far; none when it edited nothing yet.
+    pub fn current_run_edits(&self) -> &[String] {
+        match (self.last_run.as_ref().and_then(Value::as_f64), self.run_edited_no) {
+            (Some(a), Some(b)) if a == b => &self.run_edited,
+            _ => &[],
+        }
     }
 
     pub fn session_total(&self, sid: &str) -> Option<&[f64]> {
@@ -125,13 +137,22 @@ fn add_line(d: &mut ActivityDigest, line: &str) {
     if edit && ty == Some("assistant")
         && let Some(blocks) = ev.pointer("/message/content").and_then(Value::as_array)
     {
+        let no = e.get("run").and_then(Value::as_f64);
         for b in blocks {
             if b.get("type").and_then(Value::as_str) == Some("tool_use")
                 && b.get("name").and_then(Value::as_str).is_some_and(|n| EDIT_TOOLS.contains(&n))
                 && let Some(f) = b.pointer("/input/file_path").and_then(Value::as_str)
-                && d.edited_set.insert(f.to_string())
             {
-                d.edited.push(f.to_string());
+                if d.run_edited_no != no {
+                    d.run_edited.clear();
+                    d.run_edited_no = no;
+                }
+                if !d.run_edited.iter().any(|x| x == f) {
+                    d.run_edited.push(f.to_string());
+                }
+                if d.edited_set.insert(f.to_string()) {
+                    d.edited.push(f.to_string());
+                }
             }
         }
     }
@@ -276,6 +297,17 @@ mod tests {
         assert_eq!(b.session_total("s"), Some(&[0.5][..]));
         assert_eq!(b.run_entries.len(), 4);
         assert_eq!(b.last_run, Some(Value::from(2)));
+        // Run 2 hasn't edited anything: the shared-folder warning sees no files for it.
+        assert_eq!(a.current_run_edits(), ["/a.ts"]);
+        assert!(b.current_run_edits().is_empty());
+        let more = [
+            r#"{"run":2,"at":"t6","event":{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Write","input":{"file_path":"/b.ts"}},{"type":"tool_use","name":"Edit","input":{"file_path":"/b.ts"}}]}}}"#,
+            r#"{"run":2,"at":"t7","event":{"type":"user","message":{"content":[]}}}"#,
+        ];
+        std::fs::OpenOptions::new().append(true).open(&file).unwrap().write_all(format!("{}\n{}\n", more[0], more[1]).as_bytes()).unwrap();
+        let c = ds.get_now(&file);
+        assert_eq!(c.current_run_edits(), ["/b.ts"]);
+        assert_eq!(c.edited, vec!["/a.ts", "/b.ts"]);
     }
 
     use std::io::Write;

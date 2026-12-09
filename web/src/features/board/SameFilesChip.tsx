@@ -3,13 +3,14 @@ import { createPortal } from "react-dom";
 import type { Ticket } from "../../lib/api";
 import { useLayer } from "../../lib/layers";
 import { MenuSheet } from "../../components/MenuSheet";
-import { columnName, moreFilesText, SAME_FILES_WHY, sameFilesChipText, sameFilesOthers, sameFilesTitle } from "./sameFiles";
+import { columnName, moreFilesText, sameFilesChipText, sameFilesHint, sameFilesOthers, sameFilesTitle, sameFilesWhy } from "./sameFiles";
 
 const MENU_WIDTH = 360;
 
 /**
  * "Same files as N tickets" on a card (and in the ticket panel): its copy of the folder changes files another active
- * ticket's copy changes too (`ticket.sameFiles`, worked out by the board in the background). A click opens who and
+ * ticket's copy changes too, or that another run editing the same shared folder has edited (`ticket.sameFiles`, worked
+ * out by the board in the background). A click opens who and
  * which files, as a popover on a computer and a bottom sheet on a phone, like the follow-up chip's menu.
  */
 export function SameFilesChip({ ticket, onOpenTicket, disabled }: {
@@ -73,7 +74,7 @@ export function SameFilesChip({ ticket, onOpenTicket, disabled }: {
   return (
     <>
       <button ref={button} type="button" className="badge same-files" aria-haspopup="dialog" aria-expanded={open} disabled={disabled}
-        title="Another ticket's copy changes some of the same files. Click to see which."
+        title={sameFilesHint(others)}
         onClick={(e) => { e.stopPropagation(); setOpen((o) => !o); }} onKeyDown={(e) => e.stopPropagation()}>
         <span className="same-files-mark" aria-hidden>!</span>{sameFilesChipText(others.length)}
       </button>
@@ -97,7 +98,7 @@ export function SameFilesChip({ ticket, onOpenTicket, disabled }: {
                 )}
               </section>
             ))}
-            <p className="sf-why">{SAME_FILES_WHY}</p>
+            <p className="sf-why">{sameFilesWhy(others)}</p>
             <div className="sf-row">
               {others.length === 1 && onOpenTicket && (
                 <button type="button" className="btn small" onClick={openOther(others[0].id)}>Open that ticket</button>

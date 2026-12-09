@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { columnName, moreFilesText, sameFilesChipText, sameFilesOthers, sameFilesTitle } from "./sameFiles";
+import { columnName, moreFilesText, SAME_FILES_WHY, SAME_FOLDER_WHY, sameFilesChipText, sameFilesOthers, sameFilesTitle, sameFilesWhy } from "./sameFiles";
 
 const other = { id: "t_1", title: "Other", status: "review", files: ["a.ts"], moreFiles: 0 };
 
@@ -19,5 +19,9 @@ describe("same files warning", () => {
     expect(columnName("review")).toBe("Review");
     expect(moreFilesText(0)).toBeNull();
     expect(moreFilesText(4)).toBe("and 4 more");
+  });
+  test("runs in one shared folder get their own reason", () => {
+    expect(sameFilesWhy([other])).toBe(SAME_FILES_WHY);
+    expect(sameFilesWhy([other, { ...other, id: "t_2", inFolder: true }])).toBe(SAME_FOLDER_WHY);
   });
 });

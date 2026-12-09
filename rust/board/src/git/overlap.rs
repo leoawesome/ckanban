@@ -12,6 +12,13 @@
 //! changed one the comparison of `diff::changed_files` (names only). Only active copies are looked at, from the board
 //! index; never every ticket. The result is kept in memory (`same_files`, read by every ticket view as `sameFiles`);
 //! a card whose value changed gets a `ticket.updated`. No lock is held across git.
+//!
+//! Shared folders (no version history, or a board that works in the folder): runs editing the board's folder in place
+//! at the same time (`RunControl::folder_editors`) are compared too, by the files each one's current run has edited so
+//! far (its run log's Edit/Write calls, `ActivityDigest::current_run_edits`, read only from where the last pass
+//! stopped). Every such run counts on its own, tasks of one feature included: they all write into one folder. Their
+//! entries carry `inFolder: true` so the card says why it matters there. Only while both runs are going: when a run
+//! ends, the next pass drops it.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -23,6 +30,8 @@ use serde_json::{Value, json};
 use tokio::sync::Notify;
 
 use super::{diff, repo};
+use crate::api::RunControl;
+use crate::runs::activity_digest::ActivityDigests;
 use crate::index::family::{family_root, main_of};
 use crate::index::store::BoardList;
 
@@ -43,6 +52,8 @@ pub struct CopyFiles {
     pub status: String,
     pub family: String,
     pub files: Vec<String>,
+    /// A run editing the shared folder (not a copy).
+    pub in_folder: bool,
 }
 
 /// Each card that shares a file with a card of another family: `{others: [{id, title, status, files, moreFiles}]}`,
@@ -63,9 +74,11 @@ pub fn overlaps(copies: &[CopyFiles]) -> HashMap<String, Value> {
             shared.sort_unstable();
             let more = shared.len().saturating_sub(SHOWN_FILES);
             shared.truncate(SHOWN_FILES);
-            out.entry(a.id.clone()).or_default().push(json!({
-                "id": b.id, "title": b.title, "status": b.status, "files": shared, "moreFiles": more,
-            }));
+            let mut o = json!({ "id": b.id, "title": b.title, "status": b.status, "files": shared, "moreFiles": more });
+            if b.in_folder {
+                o["inFolder"] = true.into();
+            }
+            out.entry(a.id.clone()).or_default().push(o);
         }
     }
     out.into_iter().map(|(id, others)| (id, json!({ "others": others }))).collect()
@@ -148,11 +161,12 @@ struct Cached {
 
 /// The background pass, stopped with the core.
 pub fn start(core: &Arc<crate::core::Core>) {
-    let (tickets, root) = (core.tickets.clone(), core.root.clone());
+    let (tickets, root, runs) = (core.tickets.clone(), core.root.clone(), core.services.runs.clone());
     let task = tokio::spawn(async move {
         let mut cache: HashMap<PathBuf, Cached> = HashMap::new();
+        let digests = ActivityDigests::new();
         loop {
-            pass(&tickets, &root, &mut cache).await;
+            pass(&tickets, &root, &runs, &digests, &mut cache).await;
             let done = Instant::now();
             tokio::select! {
                 _ = tokio::time::sleep(EVERY) => {}
@@ -165,7 +179,13 @@ pub fn start(core: &Arc<crate::core::Core>) {
     core.on_stop("same-files", move || task.abort());
 }
 
-async fn pass(tickets: &Arc<crate::tickets::writer::Tickets>, root: &Path, cache: &mut HashMap<PathBuf, Cached>) {
+async fn pass(
+    tickets: &Arc<crate::tickets::writer::Tickets>,
+    root: &Path,
+    runs: &Arc<dyn RunControl>,
+    digests: &Arc<ActivityDigests>,
+    cache: &mut HashMap<PathBuf, Cached>,
+) {
     let r = root.to_path_buf();
     let profiles = tokio::task::spawn_blocking(move || ckanban_core::DataDir::new(r).list_profiles().unwrap_or_default())
         .await
@@ -187,10 +207,14 @@ async fn pass(tickets: &Arc<crate::tickets::writer::Tickets>, root: &Path, cache
             for (id, title, status, family, wt, pr_base) in &copies {
                 seen.insert(wt.clone());
                 let Some(files) = files_of(wt, base_set.as_deref(), pr_base.as_deref(), cache).await else { continue };
-                found.push(CopyFiles { id: id.clone(), title: title.clone(), status: status.clone(), family: family.clone(), files });
+                found.push(CopyFiles { id: id.clone(), title: title.clone(), status: status.clone(), family: family.clone(), files, in_folder: false });
             }
         }
-        publish(tickets, &slug, overlaps(&found)).await;
+        let mut next = overlaps(&found);
+        let (t, r, d, sl) = (tickets.clone(), runs.clone(), digests.clone(), slug.clone());
+        let in_folder = tokio::task::spawn_blocking(move || folder_runs(&t, r.as_ref(), &d, &sl, &project)).await.unwrap_or_default();
+        merge(&mut next, overlaps(&in_folder));
+        publish(tickets, &slug, next).await;
     }
     // Copies no longer active (or boards gone) leave the cache and the store.
     cache.retain(|k, _| seen.contains(k));
@@ -198,6 +222,54 @@ async fn pass(tickets: &Arc<crate::tickets::writer::Tickets>, root: &Path, cache
     for slug in gone {
         publish(tickets, &slug, HashMap::new()).await;
         STORE.write().remove(&slug);
+    }
+}
+
+/// The runs editing the board's folder in place now, each with the files its current run has edited (relative to the
+/// folder; files outside it left out). Blocking: reads the new part of each run's log. Fewer than two runs: none.
+fn folder_runs(tickets: &crate::tickets::writer::Tickets, runs: &dyn RunControl, digests: &ActivityDigests, slug: &str, project: &Path) -> Vec<CopyFiles> {
+    let Some(path) = project.to_str().filter(|p| !p.is_empty()) else { return Vec::new() };
+    let editors: Vec<String> = runs.folder_editors(path).into_iter().filter(|(s, _)| s == slug).map(|(_, id)| id).collect();
+    if editors.len() < 2 {
+        return Vec::new();
+    }
+    let real = std::fs::canonicalize(project).ok();
+    editors
+        .into_iter()
+        .filter_map(|id| {
+            let t = tickets.get(slug, &id)?;
+            let d = digests.get_now(&tickets.ticket_dir(slug, &id).join("activity.jsonl"));
+            let files = relative_files(d.current_run_edits(), project, real.as_deref());
+            Some(CopyFiles { id: id.clone(), title: t.title.clone(), status: t.status.clone(), family: id, files, in_folder: true })
+        })
+        .collect()
+}
+
+/// Claude's absolute file paths as paths inside the folder (the folder may be named through a link, as `/tmp` is).
+pub fn relative_files(files: &[String], project: &Path, real: Option<&Path>) -> Vec<String> {
+    let mut out: Vec<String> = files
+        .iter()
+        .filter_map(|f| {
+            let f = Path::new(f);
+            let rel = f.strip_prefix(project).ok().or_else(|| real.and_then(|r| f.strip_prefix(r).ok()))?;
+            let s = rel.to_string_lossy().into_owned();
+            (!s.is_empty()).then_some(s)
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Adds `more`'s other cards to `into`'s (a card can share files with copies and with runs in the folder).
+fn merge(into: &mut HashMap<String, Value>, more: HashMap<String, Value>) {
+    for (id, v) in more {
+        match into.get_mut(&id).and_then(|e| e.get_mut("others")).and_then(Value::as_array_mut) {
+            Some(list) => list.extend(v["others"].as_array().cloned().unwrap_or_default()),
+            None => {
+                into.insert(id, v);
+            }
+        }
     }
 }
 
@@ -245,7 +317,7 @@ mod tests {
     use crate::index::family::tests::board;
 
     fn copy(id: &str, family: &str, files: &[&str]) -> CopyFiles {
-        CopyFiles { id: id.into(), title: id.to_uppercase(), status: "in_progress".into(), family: family.into(), files: files.iter().map(|f| f.to_string()).collect() }
+        CopyFiles { id: id.into(), title: id.to_uppercase(), status: "in_progress".into(), family: family.into(), files: files.iter().map(|f| f.to_string()).collect(), in_folder: false }
     }
 
     #[test]
@@ -262,6 +334,29 @@ mod tests {
         let b: Vec<&str> = out["b"]["others"].as_array().unwrap().iter().map(|o| o["id"].as_str().unwrap()).collect();
         assert_eq!(b, ["a", "a2"]);
         assert_eq!(out["a2"]["others"][0]["files"], json!(["src/x.rs"]));
+    }
+
+    #[test]
+    fn runs_in_one_folder_are_marked_and_merged() {
+        let mut a = copy("a", "a", &["src/x.rs"]);
+        let mut b = copy("b", "a", &["src/x.rs", "y.md"]);
+        a.in_folder = true;
+        b.in_folder = true;
+        // Same feature, one folder: each run counts on its own (folder_runs gives each its own id as family).
+        let (a, b) = (CopyFiles { family: "a".into(), ..a }, CopyFiles { family: "b".into(), ..b });
+        let folder = overlaps(&[a, b]);
+        assert_eq!(folder["a"], json!({ "others": [{ "id": "b", "title": "B", "status": "in_progress", "files": ["src/x.rs"], "moreFiles": 0, "inFolder": true }] }));
+        let mut all = overlaps(&[copy("a", "a", &["z"]), copy("c", "c", &["z"])]);
+        merge(&mut all, folder);
+        let ids: Vec<&str> = all["a"]["others"].as_array().unwrap().iter().map(|o| o["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["c", "b"]);
+        assert_eq!(all["b"]["others"][0]["id"], json!("a"));
+    }
+
+    #[test]
+    fn edited_paths_inside_the_folder_only() {
+        let files: Vec<String> = ["/p/src/a.ts", "/private/p/b.ts", "/elsewhere/c.ts", "/p/src/a.ts", "/p"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(relative_files(&files, Path::new("/p"), Some(Path::new("/private/p"))), ["b.ts", "src/a.ts"]);
     }
 
     #[test]
@@ -333,12 +428,13 @@ mod tests {
         let fb = diff::changed_files(&b, "main", None).await.unwrap();
         assert_eq!(fa, ["shared.txt"]);
         assert_eq!(fb, ["new.txt", "shared.txt"]);
-        let out = overlaps(&[CopyFiles { id: "a".into(), title: "A".into(), status: "in_progress".into(), family: "a".into(), files: fa }, CopyFiles {
+        let out = overlaps(&[CopyFiles { id: "a".into(), title: "A".into(), status: "in_progress".into(), family: "a".into(), files: fa, in_folder: false }, CopyFiles {
             id: "b".into(),
             title: "B".into(),
             status: "review".into(),
             family: "b".into(),
             files: fb,
+            in_folder: false,
         }]);
         assert_eq!(out["a"]["others"][0]["files"], json!(["shared.txt"]));
         // The key moves with the working tree, not with edits to an already changed file's contents only.
