@@ -2,6 +2,7 @@ import type { HuddleLine } from "../../../features/board/cardState";
 import type { Status } from "../../../features/board/columns";
 import type { SameFilesOther } from "../../../features/board/sameFiles";
 import type { DontTouchCheck } from "../../../features/ticket/dontTouchText";
+import type { EditCheck } from "../../../features/ticket/editCheckText";
 import type { TicketKind } from "../../../features/family/family";
 import type { PrStatus, TicketPr } from "../../../features/ticket/prText";
 import type { BrowserPick, TicketDevices } from "./browsers";
@@ -253,6 +254,8 @@ export interface Ticket {
   dontTouch?: string[] | null;
   /** The list against the files the last run's ticket changed (null or missing: no checked line, or no run yet). */
   dontTouchCheck?: DontTouchCheck | null;
+  /** The files the ticket changed against its runs' own edits, at the last run's end (null: they matched). */
+  editCheck?: EditCheck | null;
   /** A plan child waiting on the user (questions, a proposal to apply, in Planning); the plan won't start it. */
   userWait?: string | null;
   /** Set once this ticket's plan was started: the board runs its children unattended. */

@@ -775,9 +775,9 @@ impl RunLoop {
         })
         .await
         .unwrap_or(None);
-        // The ticket's "Don't touch" list against the files it changed (only this ticket's).
+        // The run-end checks of the files it changed: its "Don't touch" list and its own edits (only this ticket's).
         if !self.shutting_down() {
-            self.check_dont_touch(&run.slug, &run.id).await;
+            self.check_run_end(&run.slug, &run.id).await;
         }
         if let Some(end) = quiet_end
             && !self.shutting_down()

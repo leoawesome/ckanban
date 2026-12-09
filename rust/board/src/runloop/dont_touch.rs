@@ -1,11 +1,14 @@
-//! The "Don't touch" check at a run's end: the ticket's own changed files against the checked lines of its list
-//! (`tickets::dont_touch`), saved on the ticket as `dontTouchCheck`. Only this ticket, only when its run ends; never a
-//! pass over the board.
+//! The checks at a run's end, each only for this ticket and only when its run ends; never a pass over the board:
+//! - "Don't touch": the ticket's changed files against the checked lines of its list (`tickets::dont_touch`), saved as
+//!   `dontTouchCheck`;
+//! - "changed outside Claude's edits": the same changed files against the files its runs' edit calls named
+//!   (`tickets::edit_check`), saved as `editCheck`.
 //!
 //! The changed files are what the Changes tab compares (`git::routes::changes`: the copy against where it started, a
 //! main ticket's copy since it started, a ticket working in the folder since its first run). When that has nothing to
 //! say (a folder without version history, or work already put into the main version so the copy shows no change), the
-//! files the ticket's runs named in their Edit and Write calls (its activity log digest) are used instead.
+//! "Don't touch" check uses the files the ticket's runs named in their Edit and Write calls (its activity log digest)
+//! instead, and the edit check has nothing to compare (null).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -13,78 +16,114 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 
 use super::board::RunLoop;
-use crate::tickets::dont_touch;
+use crate::tickets::{dont_touch, edit_check};
 
-/// `file` as a path from `root` (None when it is outside it).
-fn relative(file: &str, root: &Path) -> Option<String> {
-    let rel = Path::new(file).strip_prefix(root).ok()?;
-    let s = rel.to_string_lossy().into_owned();
-    (!s.is_empty()).then_some(s)
+/// `file` as a path from the first of `roots` it is inside (None when it is outside all of them).
+fn relative(file: &str, roots: &[PathBuf]) -> Option<String> {
+    let f = Path::new(file);
+    roots.iter().find_map(|r| {
+        let s = f.strip_prefix(r).ok()?.to_string_lossy().into_owned();
+        (!s.is_empty()).then_some(s)
+    })
 }
 
 impl RunLoop {
-    /// Checks the ticket's list against its changed files and saves the result (null when it has no checked line).
-    pub(super) async fn check_dont_touch(self: &Arc<Self>, slug: &str, id: &str) {
+    /// Both run-end checks: the changed files are worked out once.
+    pub(super) async fn check_run_end(self: &Arc<Self>, slug: &str, id: &str) {
         let Some(t) = self.get(slug, id) else { return };
         let lines = dont_touch::lines_of(&t.json);
-        if !dont_touch::has_checked(&lines) {
-            if t.get("dontTouchCheck").is_some_and(|v| !v.is_null()) {
-                self.save_check(slug, id, Value::Null).await;
-            }
-            return;
-        }
+        let has_list = dont_touch::has_checked(&lines);
+        let is_main = t.main;
+        let had = |k: &str| t.get(k).is_some_and(|v| !v.is_null());
         let Some(profile) = self.profile(slug) else { return };
         let project = PathBuf::from(profile.get("path").and_then(Value::as_str).unwrap_or(""));
         let tj = Value::Object(t.json.clone());
-        let from_changes = match crate::git::routes::changes(&Value::Object(profile.clone()), &project, &tj, false).await {
+        let (changed, complete) = match crate::git::routes::changes(&Value::Object(profile.clone()), &project, &tj, false).await {
             Ok(d) => {
-                let mut names: Vec<String> = Vec::new();
-                for f in d.files.iter().filter(|f| !f.more) {
-                    names.push(f.path.clone());
-                    if let Some(o) = &f.old_path {
-                        names.push(o.clone());
-                    }
-                }
-                names
+                let files: Vec<edit_check::Changed> =
+                    d.files.iter().filter(|f| !f.more).map(|f| edit_check::Changed { path: f.path.clone(), old_path: f.old_path.clone() }).collect();
+                (files, d.more_files.is_none())
             }
-            Err(_) => Vec::new(),
+            Err(_) => (Vec::new(), true),
         };
-        let (files, from) = if from_changes.is_empty() {
-            // The run's own folder: its copy, else the project folder.
-            let root = t.s("worktree").filter(|w| !w.is_empty()).map(PathBuf::from).unwrap_or_else(|| project.clone());
-            let log = self.tickets.ticket_dir(slug, id).join("activity.jsonl");
-            let edited = self.digests.get(&log).await.edited;
-            let mut files: Vec<String> = edited.iter().filter_map(|f| relative(f, &root).or_else(|| relative(f, &project))).collect();
-            files.sort();
-            files.dedup();
-            (files, "edits")
+        let edited = self.edited_files(slug, id, is_main, &project).await;
+        let now = crate::tickets::writer::now();
+
+        let dont = if has_list {
+            let (files, from): (Vec<String>, &str) = if changed.is_empty() {
+                (edited.clone(), "edits")
+            } else {
+                (changed.iter().flat_map(|c| std::iter::once(c.path.clone()).chain(c.old_path.clone())).collect(), "changes")
+            };
+            Some(dont_touch::check_value(&lines, &files, from, &now))
         } else {
-            (from_changes, "changes")
+            had("dontTouchCheck").then_some(Value::Null)
         };
-        let v = dont_touch::check_value(&lines, &files, from, &crate::tickets::writer::now());
-        self.save_check(slug, id, v).await;
+        let edits = if changed.is_empty() { Value::Null } else { edit_check::check_value(&changed, &edited, complete, &now) };
+        let edits = (!edits.is_null() || had("editCheck")).then_some(edits);
+        if dont.is_some() || edits.is_some() {
+            self.save_checks(slug, id, dont, edits).await;
+        }
     }
 
-    async fn save_check(self: &Arc<Self>, slug: &str, id: &str, v: Value) {
+    /// The files the edit calls named, as paths from the project folder: the ticket's own runs' calls; for a main
+    /// ticket also its tasks' (their work lands in its copy), as `families::read_changes` gathers them. Each log is
+    /// read through the digest cache (only what was appended since last time); a family has a handful of tasks.
+    async fn edited_files(self: &Arc<Self>, slug: &str, id: &str, is_main: bool, project: &Path) -> Vec<String> {
+        let (me, slug, id, project) = (self.clone(), slug.to_string(), id.to_string(), project.to_path_buf());
+        tokio::task::spawn_blocking(move || {
+            // (log, the folder its runs worked in: their copy, else the project folder)
+            let mut sources: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
+            let folder = |json: &Map<String, Value>| json.get("worktree").and_then(Value::as_str).filter(|w| !w.is_empty()).map(PathBuf::from);
+            if is_main {
+                let list = me.tickets.list(&slug);
+                for r in crate::index::family::feature_rows(&list, &id) {
+                    let t = list.at(r.idx);
+                    if r.depth == 0 || !t.main {
+                        sources.push((me.tickets.ticket_dir(&slug, &t.id).join("activity.jsonl"), folder(&t.json)));
+                    }
+                }
+            }
+            if sources.is_empty() {
+                let w = me.get(&slug, &id).and_then(|t| folder(&t.json));
+                sources.push((me.tickets.ticket_dir(&slug, &id).join("activity.jsonl"), w));
+            }
+            // As given and as the disk resolves them (`/var` is `/private/var` on a Mac): an edit call names the path
+            // its own shell saw.
+            let resolved = |p: &Path| -> Vec<PathBuf> {
+                let mut v = vec![p.to_path_buf()];
+                v.extend(std::fs::canonicalize(p).ok().filter(|c| c != p));
+                v
+            };
+            let project_roots = resolved(&project);
+            let mut out: Vec<String> = Vec::new();
+            for (log, w) in sources {
+                let mut roots = w.as_deref().map(resolved).unwrap_or_default();
+                roots.extend(project_roots.iter().cloned());
+                out.extend(me.digests.get_now(&log).edited.iter().filter_map(|f| relative(f, &roots)));
+            }
+            out.sort();
+            out.dedup();
+            out
+        })
+        .await
+        .unwrap_or_default()
+    }
+
+    async fn save_checks(self: &Arc<Self>, slug: &str, id: &str, dont: Option<Value>, edits: Option<Value>) {
         let (me, slug, id) = (self.clone(), slug.to_string(), id.to_string());
         let _ = tokio::task::spawn_blocking(move || {
             let mut p = Map::new();
-            p.insert("dontTouchCheck".into(), v);
+            if let Some(v) = dont {
+                p.insert("dontTouchCheck".into(), v);
+            }
+            if let Some(v) = edits {
+                p.insert("editCheck".into(), v);
+            }
             if me.get(&slug, &id).is_some() {
                 me.patch_quiet(&slug, &id, p);
             }
         })
         .await;
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn paths_from_the_run_folder() {
-        assert_eq!(relative("/w/copy/src/a.ts", Path::new("/w/copy")).as_deref(), Some("src/a.ts"));
-        assert_eq!(relative("/elsewhere/a.ts", Path::new("/w/copy")), None);
     }
 }
