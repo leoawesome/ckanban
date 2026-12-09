@@ -559,8 +559,7 @@ impl RunLoop {
         let t = tokio::task::spawn_blocking(move || me.recoverable(&s, &i)).await.map_err(|e| RunError::other(e.to_string()))??;
         if let Some(sid) = ts(&t, "sessionId") {
             // STAND-IN (R9/R7b): a session open in the board's own terminal (the dock) isn't closed here yet.
-            let title = ts(&t, "workdir").and_then(|w| crate::runs::claude::session_title(w, sid, &Default::default()));
-            if crate::runs::claude::is_session_live(sid, title.as_deref()).await {
+            if self.provider.open_elsewhere(sid, ts(&t, "workdir")).await {
                 return Ok((t, true));
             }
         }

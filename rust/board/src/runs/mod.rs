@@ -20,7 +20,6 @@
 pub mod activity;
 pub mod activity_digest;
 pub mod awake;
-pub mod claude;
 pub mod connectors;
 pub mod js;
 pub mod live_cut;
@@ -30,5 +29,8 @@ pub mod retry;
 pub mod run_log;
 pub mod run_log_compress;
 pub mod run_temp;
-pub mod runner;
 pub mod side_call;
+
+// Moved into the Claude provider (`provider/claude/`); still reachable here for the launch points milestone 2 moves.
+pub use crate::provider::claude::install as claude;
+pub use crate::provider::claude::runner;

@@ -31,37 +31,6 @@ pub fn sentences(text: &str) -> String {
     clip(js::trim(&joined), 1500)
 }
 
-/// `forkSessionFile` with the same folder: the transcript copied under a new session id.
-fn fork_session_file(src: &Path, from: &str, to: &str, cwd: &str) -> Result<PathBuf, String> {
-    let real = std::fs::canonicalize(cwd).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| cwd.to_string());
-    let dest = crate::sessions::files::projects_dir(None).join(crate::runs::claude::encode_project_dir(&real)).join(format!("{to}.jsonl"));
-    if dest.exists() {
-        return Err(format!("a Claude session {to} already exists"));
-    }
-    let raw = std::fs::read_to_string(src).map_err(|e| e.to_string())?;
-    let out: Vec<String> = raw
-        .split('\n')
-        .map(|line| {
-            if js::trim(line).is_empty() {
-                return line.to_string();
-            }
-            let Some(mut ev) = js::parse(line) else { return line.to_string() };
-            if !ev.is_object() {
-                return line.to_string();
-            }
-            if ev.get("sessionId").and_then(Value::as_str) == Some(from) {
-                ev["sessionId"] = Value::String(to.into());
-            }
-            js::stringify(&ev)
-        })
-        .collect();
-    if let Some(d) = dest.parent() {
-        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
-    }
-    ckanban_core::atomic::atomic_write(&dest, out.join("\n")).map_err(|e| e.to_string())?;
-    Ok(dest)
-}
-
 impl RunLoop {
     /// `askTicket`. Blocking; the fork runs in the background.
     pub fn ask_ticket(&self, slug: &str, asker_id: &str, target_id: &str, question: &str) -> Result<String, String> {
@@ -86,7 +55,7 @@ impl RunLoop {
             return Ok(format!("{} has no conversation yet, so it can't answer; you'll get that as an event.", target.id));
         };
         let fork = uuid();
-        let file = fork_session_file(&src, ts(&target, "sessionId").unwrap_or(""), &fork, &dir)?;
+        let file = crate::provider::claude::fork_session_file(&src, ts(&target, "sessionId").unwrap_or(""), &fork, &dir)?;
         let prompt = format!(
             "{} ({}) asks you a question about your work on this ticket. This is a copy of your conversation: answer from what you did and know, in at most 5 sentences. You may read files, but don't change anything and don't start new work. Don't write a CKANBAN_RESULT line.\n\nQuestion: {}",
             asker.title,

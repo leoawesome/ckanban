@@ -46,6 +46,10 @@ satellite, Bun answering a route or board mode being off, that is how it was bef
 
 ## The run engine (R3, `src/runs/`)
 
+Since the provider layer (milestone 1 of Codex), `runner` and `claude` live in `src/provider/claude/` (`runner.rs`,
+`install.rs`) and `RunHandle` in `src/provider/run.rs`; `runs::runner` and `runs::claude` still name them. Ticket runs
+go through `RunLoop::provider` (see `src/provider/README.md`).
+
 A library for the run loop (R7a); nothing calls it at run time yet except `LiveCut` (the event stream's
 `ActivityCut`). One file per Bun file, listed in `src/runs/mod.rs`. What R7a calls:
 

@@ -26,7 +26,7 @@ use crate::bus::Bus;
 use crate::families::Families;
 use crate::git::landing::Git;
 use crate::index::ticket::Tk;
-use crate::runs::runner::RunHandle;
+use crate::provider::{Provider, RunHandle};
 use crate::tickets::writer::{Refusal, TextMask, Tickets};
 
 /// What went wrong for the caller: Bun's `ConflictError` is 409, `StillRefused` 410 (never sent: Telegram reads it),
@@ -255,6 +255,8 @@ pub struct RunLoop {
     pub devices: Arc<dyn DeviceInfo>,
     pub satellite: Arc<dyn Satellite>,
     pub opts: RunLoopOptions,
+    /// The AI that works the tickets (Claude Code, as `opts.claude_bin`).
+    pub provider: Arc<dyn Provider>,
     pub(crate) rt: tokio::runtime::Handle,
     pub(crate) state: Mutex<State>,
     pub(crate) decide: ReentrantMutex<()>,
@@ -343,6 +345,7 @@ pub fn msg_state(m: &Map<String, Value>) -> &str {
 impl RunLoop {
     pub fn new(d: RunLoopDeps) -> Arc<RunLoop> {
         let versions = crate::runs::model_versions::ModelVersions::new(Some(d.root.join("model-versions.json")));
+        let provider: Arc<dyn Provider> = Arc::new(crate::provider::claude::ClaudeProvider::new(d.opts.claude_bin.clone()));
         Arc::new_cyclic(|me| RunLoop {
             me: me.clone(),
             root: d.root,
@@ -356,6 +359,7 @@ impl RunLoop {
             devices: d.devices,
             satellite: d.satellite,
             opts: d.opts,
+            provider,
             rt: tokio::runtime::Handle::current(),
             state: Mutex::new(State::default()),
             decide: ReentrantMutex::new(()),

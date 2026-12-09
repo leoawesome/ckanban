@@ -24,6 +24,7 @@ pub mod git; // R6
 pub mod huddles; // R11a
 pub mod index; // R1
 pub mod prompts; // R4
+pub mod provider; // the AI provider layer (Claude today)
 pub mod quickchat; // R8
 pub mod runloop; // R7a
 pub mod runs; // R3

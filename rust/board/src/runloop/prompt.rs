@@ -3,7 +3,6 @@
 //! `withSetupNote`, `scheduleContext` (`board-main.ts`, `board-features.ts`, `board-recovery.ts`, `board-repo.ts`,
 //! `board-tickets.ts`), and `followUpPlace` (`web/src/features/ticket/followUp.ts`).
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -16,7 +15,7 @@ use crate::index::family::{feature_root, feature_rows, main_of};
 use crate::index::store::BoardList;
 use crate::index::ticket::Tk;
 use crate::prompts::types::{self as pt, BoardBrowserChoice, Comment, FollowUpPlace, IdTitle, MainRole, RunRole, ToolRole};
-use crate::runs::runner::{self, BuildArgs, NO_EDIT_TOOLS};
+use crate::provider::{Conversation, Features, Identity};
 
 /// `BOARD_NOTE_RE` of `src/core/store.ts`: the board's own notes, not a result.
 pub const BOARD_NOTES: [&str; 8] = [
@@ -416,7 +415,7 @@ impl RunLoop {
 
     /// `sessionExists`: Claude has a stored session with this id.
     pub fn session_exists(&self, id: &str) -> bool {
-        crate::sessions::files::find_session_file(&crate::sessions::files::projects_dir(None), id).is_some()
+        self.provider.history().transcript(id).is_some()
     }
 
     /// `withSetupNote`: a work run in a copy whose setup command hasn't run learns how to run it.
@@ -465,17 +464,14 @@ impl RunLoop {
         out
     }
 
-    /// `mcpConfig(helper mcp, servers)`: the board's servers, then ours.
+    /// The tool servers a run gets: these, then the board's own (this program's `mcp`).
+    pub(crate) fn tool_set(&self, servers: Map<String, Value>) -> crate::provider::BoardTools {
+        crate::provider::BoardTools { servers, ckanban: self.opts.mcp_argv.clone() }
+    }
+
+    /// `mcpConfig(helper mcp, servers)`: the board's servers, then ours, as Claude's `--mcp-config`.
     pub(crate) fn mcp_config(&self, servers: Map<String, Value>) -> String {
-        let mut m = Map::new();
-        for (k, v) in servers {
-            if k != "ckanban" {
-                m.insert(k, v);
-            }
-        }
-        let (command, args) = self.opts.mcp_argv.split_first().map(|(c, a)| (c.clone(), a.to_vec())).unwrap_or_else(|| ("ckanban".into(), vec!["mcp".into()]));
-        m.insert("ckanban".into(), json!({ "command": command, "args": args }));
-        crate::runs::js::stringify(&json!({ "mcpServers": m }))
+        crate::provider::claude::mcp_config(&self.tool_set(servers))
     }
 
     /// `browserServers`: tool servers for the board browsers in a list (without starting them). `claim`: the run's
@@ -502,19 +498,12 @@ impl RunLoop {
         out
     }
 
-    /// `chatArgs`: the flags a run of the ticket's chat gets.
+    /// `chatArgs` + `chatEnv`: what a run of the ticket's chat is, for the provider (no folder, prompt or callbacks
+    /// yet): its conversation, model and effort, limits, tool servers, identity (`<board>/<ticket>`, `output_dir`)
+    /// and the board's saved keys.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn chat_args(&self, slug: &str, t: &Tk, profile: &Map<String, Value>, refine: bool, session_id: &str, resume: bool, system_prompt: Option<String>, cap: Option<f64>, browsers: Option<&RunBrowsers>) -> Vec<String> {
+    pub(super) fn run_setup(&self, slug: &str, t: &Tk, profile: &Map<String, Value>, refine: bool, session_id: &str, resume: bool, system_prompt: Option<String>, cap: Option<f64>, browsers: Option<&RunBrowsers>, output_dir: &str) -> crate::provider::RunSetup {
         let (effort, ultracode) = run_options(Some(t), Some(profile), !refine);
-        let connectors = crate::runs::connectors::board_connector_options(profile.get("claudeAiConnectors"));
-        let mut disallowed = Vec::new();
-        if refine {
-            disallowed.extend(runner::planning_disallowed_tools());
-        }
-        if t.main {
-            disallowed.extend(NO_EDIT_TOOLS.split(',').map(str::to_string));
-        }
-        disallowed.extend(connectors.disallowed);
         let mut servers = self.board_tools(slug);
         match browsers {
             Some(b) => servers.extend(b.servers.clone()),
@@ -525,30 +514,22 @@ impl RunLoop {
             }
         }
         let model = ts(t, "model").map(str::to_string).or_else(|| if t.main { profile.get("mainModel").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string) } else { None }).or_else(|| profile.get("model").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string));
-        runner::build_args(&BuildArgs {
-            session_id: session_id.into(),
-            resume,
+        let conversation = if resume { Conversation::Resume(session_id.into()) } else { Conversation::New(session_id.into()) };
+        crate::provider::RunSetup {
+            conversation: Some(conversation),
+            instructions: system_prompt,
             model,
-            disallowed,
-            mcp: Some(self.mcp_config(servers)),
-            system_prompt,
-            max_budget_usd: cap,
             effort,
-            ultracode,
-            no_chrome: browsers.is_some_and(|b| b.no_chrome),
+            planning: refine,
+            no_edit: t.main,
+            tools: self.tool_set(servers),
+            identity: Identity { ticket: Some(format!("{slug}/{}", t.id)), output_dir: Some(output_dir.into()), ..Default::default() },
+            env: (self.opts.key_env)(slug),
+            board: profile.clone(),
+            features: Features { chrome: !browsers.is_some_and(|b| b.no_chrome), ultracode, ..Default::default() },
+            cap_usd: cap,
             ..Default::default()
-        })
-    }
-
-    /// `chatEnv`: the environment a run of the ticket gets (saved keys first, the board's variables win).
-    pub(super) fn chat_env(&self, slug: &str, id: &str, output_dir: &str) -> BTreeMap<String, String> {
-        let profile = self.profile(slug);
-        let connectors = crate::runs::connectors::board_connector_options(profile.as_ref().and_then(|p| p.get("claudeAiConnectors")));
-        let mut env = (self.opts.key_env)(slug);
-        env.extend(connectors.env);
-        env.insert("CKANBAN_OUTPUT_DIR".into(), output_dir.into());
-        env.insert("CKANBAN_TICKET".into(), format!("{slug}/{id}"));
-        env
+        }
     }
 
     /// `runBrowsers`: each chosen board browser's tool server for the run. Nothing starts and nothing is held here:
@@ -624,9 +605,10 @@ impl RunLoop {
         let profile = self.profile(slug)?;
         let cwd = ts(&t, "workdir").or_else(|| ts(&t, "worktree")).or_else(|| profile.get("path").and_then(Value::as_str)).unwrap_or("").to_string();
         let refine = super::rules::chat_mode_for(&t.status) == "refine";
-        let args = self.chat_args(slug, &t, &profile, refine, &sid, true, None, None, None);
         let out = self.outputs_dir(slug, id);
-        let env = self.chat_env(slug, id, &out.to_string_lossy());
+        let setup = self.run_setup(slug, &t, &profile, refine, &sid, true, None, None, None, &out.to_string_lossy());
+        // The Context panel runs Claude's own `/context`: Claude's command line for now (milestone 2 moves it).
+        let (args, env) = (crate::provider::claude::run_args(&setup), crate::provider::claude::run_env(&setup));
         Some(crate::chat::context::ContextSpec { session_id: sid, cwd, args, env })
     }
 }
