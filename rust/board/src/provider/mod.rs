@@ -22,7 +22,9 @@ use crate::runs::side_call::{SideCallInput, SideCallResult};
 /// Which conversation a run works in. The id is opaque: only its provider reads it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Conversation {
-    /// A new conversation under the id the board saved for the ticket.
+    /// A new conversation under the id the board saved for the ticket. A provider that picks its own ids (Codex's
+    /// thread ids) reports the real one through `conversation_id`, and the board must save that before a resume (not
+    /// wired yet: Claude takes the board's id).
     New(String),
     /// Continue this one.
     Resume(String),
