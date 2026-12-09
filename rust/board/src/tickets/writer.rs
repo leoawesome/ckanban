@@ -701,8 +701,7 @@ impl Tickets {
             texts.extend(q.iter().filter_map(|m| m.get("text").and_then(Value::as_str).map(str::to_string)));
         }
         if let Some(sid) = t.get("sessionId").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-            let projects = crate::sessions::files::projects_dir(None);
-            if let Some(f) = crate::sessions::files::find_session_file(&projects, sid)
+            if let Some(f) = crate::provider::from_env().history().transcript(sid)
                 && let Ok(text) = std::fs::read_to_string(f)
             {
                 texts.push(text);

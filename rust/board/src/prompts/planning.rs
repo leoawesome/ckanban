@@ -161,9 +161,11 @@ pub fn planning_prompt(t: &Ticket, ticket_file: &str) -> String {
 }
 
 pub fn resume_command(dir: &str, session_id: &str) -> String {
+    // Claude-only: the "open in a terminal" command line (`Capabilities::terminal`).
     format!("cd {} && claude --resume {session_id}", shell_quote(dir))
 }
 
+// Claude-only: the "open in a terminal" command line (`Capabilities::terminal`).
 pub fn planning_command(dir: &str, session_id: &str, prompt: &str, exists: bool) -> String {
     let flag = if exists { format!("--resume {session_id}") } else { format!("--session-id {session_id}") };
     format!("cd {} && claude {flag} {}", shell_quote(dir), shell_quote(prompt))

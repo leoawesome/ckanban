@@ -749,7 +749,7 @@ impl SignIn {
         if kind == "local" {
             let name = p.get("claudeName").filter(|v| !v.is_null()).map(js::string).unwrap_or_default();
             let cfg = self.local_server(&name)?;
-            let mut env: Vec<(String, String)> = ckanban_board::runs::runner::inherited_env(
+            let mut env: Vec<(String, String)> = ckanban_board::provider::run::inherited_env(
                 std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))),
             );
             for (k, v) in cfg.env {

@@ -7,20 +7,22 @@
 //! Claude that stops reading can't block the reading of its output. Callbacks (`on_event`, `on_waiting`, `on_stall`)
 //! run on the run's task, in order: they must not block (hand slow work to `spawn_blocking`).
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::process::{ExitStatus, Stdio};
+use std::process::Stdio;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::sync::{Notify, mpsc, oneshot, watch};
+use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
-use super::{claude, connectors, js};
+use super::install as claude;
+use crate::provider::run::{Cmd, Ctl, ControlReply};
+use crate::runs::{connectors, js};
+pub use crate::provider::run::{BackgroundTask, OnEvent, OnStall, OnWaiting, RunHandle, RunOutput};
 
 /// How long `stop_task` waits for Claude Code's answer.
 pub const CONTROL_TIMEOUT_MS: u64 = 10_000;
@@ -29,10 +31,7 @@ pub const BACKGROUND_GRACE_MS: u64 = 10_000;
 /// After Claude's turn ended with a result line, how long background tasks still running may go on before the board
 /// stops them so the run can end (a watch that never ends, such as a `pgrep -f` loop matching its own shell).
 pub const RESULT_TASK_GRACE_MS: u64 = 60_000;
-/// How long a monitor-mode huddle session stays open between turns before it exits.
-pub const MONITOR_IDLE_MS: u64 = 30 * 60_000;
-/// Board setting "Stall after": minutes without stream output before a run counts as stalled (0: never).
-pub const DEFAULT_STALL_MINUTES: u64 = 20;
+pub use crate::provider::run::{DEFAULT_STALL_MINUTES, MONITOR_IDLE_MS, RUN_IDENTITY_ENV, exit_code, inherited_env};
 /// After TERM, how long a stopped run gets before KILL.
 const KILL_AFTER: Duration = Duration::from_secs(5);
 const TASK_DONE: [&str; 4] = ["completed", "failed", "killed", "stopped"];
@@ -195,9 +194,6 @@ pub fn user_message(text: &str) -> String {
     js::stringify(&json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "text", "text": text }] } })) + "\n"
 }
 
-/// A run's identity vars: each run gets its own, never the ones of a run the daemon was started from.
-pub const RUN_IDENTITY_ENV: [&str; 4] = ["CKANBAN_TICKET", "CKANBAN_HUDDLE_AGENT", "CKANBAN_OUTPUT_DIR", "CKANBAN_FRONTDESK"];
-
 /// Switches Claude Code's own claude.ai artifact tools on in a `claude -p` run (`mcp__claude-artifacts__*`): headless
 /// runs count as SDK and get none without it. Undocumented (checked in Claude Code 2.1.337), so a later Claude Code
 /// may drop it; the prompts then fall back to the board's helper.
@@ -212,53 +208,9 @@ pub fn artifact_env(env: &mut BTreeMap<String, String>, on: bool) {
     env.insert(ARTIFACT_AUTO_OPEN_ENV.into(), "0".into());
 }
 
-/// The board's artifacts setting (More, the board's settings): on unless the board saved it off. A board that never
-/// saved it (no value, or null) counts as on, so new boards get the artifact tools; only an explicit off turns them off.
-pub fn artifacts_on(profile: Option<&Map<String, Value>>) -> bool {
-    match profile.and_then(|p| p.get("artifacts")) {
-        None | Some(Value::Null) => true,
-        v => js::truthy(v),
-    }
-}
+pub use crate::provider::artifacts_on;
 
-/// `inheritedEnv`: the environment minus run identity vars, so a child can't act as a run it doesn't belong to.
-pub fn inherited_env(env: impl IntoIterator<Item = (String, String)>) -> Vec<(String, String)> {
-    env.into_iter().filter(|(k, _)| !RUN_IDENTITY_ENV.contains(&k.as_str())).collect()
-}
 
-/// The exit code Bun gives: the code, or 128 + the signal that ended it.
-pub fn exit_code(s: ExitStatus) -> i32 {
-    use std::os::unix::process::ExitStatusExt;
-    s.code().or_else(|| s.signal().map(|n| 128 + n)).unwrap_or(-1)
-}
-
-/// A background task Claude is waiting on (`BackgroundTask` in `src/core/types.ts`).
-#[derive(Debug, Clone, PartialEq)]
-pub struct BackgroundTask {
-    pub id: String,
-    pub description: String,
-    /// When the board first saw it.
-    pub started_at: String,
-}
-
-impl BackgroundTask {
-    pub fn to_json(&self) -> Value {
-        json!({ "id": self.id, "description": self.description, "startedAt": self.started_at })
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct RunOutput {
-    pub code: i32,
-    /// The last 2048 characters of stderr.
-    pub stderr: String,
-    /// Every event but the partial-message deltas (`stream_event`).
-    pub events: Vec<Value>,
-}
-
-pub type OnEvent = Box<dyn FnMut(&Value) + Send>;
-pub type OnWaiting = Box<dyn FnMut(Option<&[BackgroundTask]>) + Send>;
-pub type OnStall = Box<dyn FnMut(bool) + Send>;
 
 /// What `start_run` takes (`startRun`'s options).
 pub struct RunOptions {
@@ -308,135 +260,12 @@ impl RunOptions {
     }
 }
 
-type ControlReply = oneshot::Sender<Result<(), String>>;
-
-enum Cmd {
-    Write { text: String, local: bool },
-    Control { request: Value, reply: ControlReply },
-    EndWhenIdle,
-    KeepWaiting,
-    Stop,
-}
-
-struct Shared {
-    /// Claude's stdin is open (a message written now reaches it).
-    open: bool,
-    queue: VecDeque<Cmd>,
-}
-
-struct Ctl {
-    shared: Mutex<Shared>,
-    wake: Notify,
-    stopped: AtomicBool,
-    pid: AtomicU32,
-}
-
-impl Ctl {
-    fn push(&self, c: Cmd) {
-        self.shared.lock().queue.push_back(c);
-        self.wake.notify_one();
-    }
-}
-
-/// A running `claude -p` (`RunHandle`). Cheap to clone; every clone controls the same run.
-#[derive(Clone)]
-pub struct RunHandle {
-    ctl: Arc<Ctl>,
-    done: watch::Receiver<Option<Arc<RunOutput>>>,
-}
-
-impl RunHandle {
-    /// Waits for the run to end (`done`).
-    pub async fn wait(&self) -> Arc<RunOutput> {
-        let mut rx = self.done.clone();
-        let got = rx.wait_for(Option::is_some).await;
-        match got {
-            Ok(v) => v.clone().expect("checked"),
-            Err(_) => Arc::new(RunOutput { code: -1, stderr: "the run's task ended".into(), events: Vec::new() }),
-        }
-    }
-
-    /// The run has ended.
-    pub fn finished(&self) -> bool {
-        self.done.borrow().is_some()
-    }
-
-    /// Hands Claude another user message while it works; it reads it at its next step. False once input is closed.
-    /// local: a built-in slash command (/compact) that is never echoed back, so it doesn't hold input open.
-    pub fn send(&self, text: &str, local: bool) -> bool {
-        if self.stopped() {
-            return false;
-        }
-        let mut g = self.ctl.shared.lock();
-        if !g.open {
-            return false;
-        }
-        g.queue.push_back(Cmd::Write { text: text.to_string(), local });
-        drop(g);
-        self.ctl.wake.notify_one();
-        true
-    }
-
-    /// A run started with `idle_ms`: stop keeping input open, and end it now if Claude is idle.
-    pub fn end_when_idle(&self) {
-        self.ctl.push(Cmd::EndWhenIdle);
-    }
-
-    /// Stops one background task (a workflow, a background agent) and keeps the run going (a stop_task control
-    /// request). Ok, or the error Claude Code gave (also when input is closed or it doesn't answer).
-    pub async fn stop_task(&self, task_id: &str) -> Result<(), String> {
-        if self.stopped() {
-            return Err("the run is stopping".into());
-        }
-        let (tx, rx) = oneshot::channel();
-        {
-            let mut g = self.ctl.shared.lock();
-            if !g.open {
-                return Err("the run is finishing".into());
-            }
-            g.queue.push_back(Cmd::Control { request: json!({ "subtype": "stop_task", "task_id": task_id }), reply: tx });
-        }
-        self.ctl.wake.notify_one();
-        rx.await.unwrap_or_else(|_| Err("the run ended".into()))
-    }
-
-    /// A stalled run: the user chose Keep waiting, so the watchdog starts counting again.
-    pub fn keep_waiting(&self) {
-        self.ctl.push(Cmd::KeepWaiting);
-    }
-
-    pub fn stopped(&self) -> bool {
-        self.ctl.stopped.load(Ordering::SeqCst)
-    }
-
-    /// Claude's process id once started (its process group has the same id).
-    pub fn pid(&self) -> Option<u32> {
-        Some(self.ctl.pid.load(Ordering::SeqCst)).filter(|p| *p != 0)
-    }
-
-    /// Stops the run: input closed, TERM to the whole process group (tools Claude started too), KILL after 5 s.
-    /// Unlike Bun, a stop before Claude has started counts too: it is stopped as soon as it starts.
-    pub fn stop(&self) {
-        if self.ctl.stopped.swap(true, Ordering::SeqCst) || self.finished() {
-            return;
-        }
-        self.ctl.push(Cmd::Stop);
-    }
-}
-
 /// `startRun`: spawns Claude and returns its handle at once (on a tokio runtime).
 pub fn start_run(opts: RunOptions) -> RunHandle {
     // With a first message, input counts as open at once (Bun's stdin is writable as soon as `startRun` returns): a
     // message sent before the process is up is queued behind the first one.
     let open = opts.input.is_some();
-    let ctl = Arc::new(Ctl { shared: Mutex::new(Shared { open, queue: VecDeque::new() }), wake: Notify::new(), stopped: AtomicBool::new(false), pid: AtomicU32::new(0) });
-    let (tx, rx) = watch::channel(None);
-    let c = ctl.clone();
-    tokio::spawn(async move {
-        let out = run(opts, c).await;
-        let _ = tx.send(Some(Arc::new(out)));
-    });
-    RunHandle { ctl, done: rx }
+    crate::provider::run::spawn_run(open, move |ctl| run(opts, ctl))
 }
 
 /// Sends TERM or KILL to the run's process group (else to Claude alone). Only while Claude hasn't been reaped: after
@@ -568,7 +397,7 @@ impl Run {
 
     /// Takes what the handle queued.
     fn drain(&mut self) {
-        let cmds: Vec<Cmd> = self.ctl.shared.lock().queue.drain(..).collect();
+        let cmds: Vec<Cmd> = self.ctl.take();
         for c in cmds {
             self.apply(c);
         }
@@ -579,7 +408,8 @@ impl Run {
             Cmd::Write { text, local } => {
                 self.write(&text, local);
             }
-            Cmd::Control { request, reply } => {
+            Cmd::StopTask { task_id, reply } => {
+                let request = json!({ "subtype": "stop_task", "task_id": task_id });
                 self.requests += 1;
                 let id = format!("ckanban-{}", self.requests);
                 let line = js::stringify(&json!({ "type": "control_request", "request_id": id, "request": request })) + "\n";
@@ -735,7 +565,7 @@ impl Run {
         for t in &tasks {
             // Nobody waits for the answer: input ends right after, which also ends whatever is left.
             let (reply, _) = oneshot::channel();
-            self.apply(Cmd::Control { request: json!({ "subtype": "stop_task", "task_id": t.id }), reply });
+            self.apply(Cmd::StopTask { task_id: t.id.clone(), reply });
         }
         let names: Vec<&str> = tasks.iter().map(|t| t.description.as_str()).collect();
         let ev = json!({
@@ -812,7 +642,7 @@ async fn run(mut opts: RunOptions, ctl: Arc<Ctl>) -> RunOutput {
     let mut cmd = tokio::process::Command::new(&opts.bin);
     // A ticket's process gets a temp folder of its own, removed when it ends (`run_temp.rs`).
     let temp = match opts.env.get("CKANBAN_TICKET") {
-        Some(t) if !opts.env.contains_key("TMPDIR") => super::run_temp::RunTemp::make(t),
+        Some(t) if !opts.env.contains_key("TMPDIR") => crate::runs::run_temp::RunTemp::make(t),
         _ => None,
     };
     let env = inherited_env(std::env::vars().map(|(k, v)| if k == "PATH" { (k, claude::path_for_runs(&v)) } else { (k, v) }));

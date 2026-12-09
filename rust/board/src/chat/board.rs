@@ -1,6 +1,8 @@
 //! The board's side of Rewind, Undo rewind and Fork (`src/board/board-rewind.ts`, `withRewind`, `dropRewindCopies`
 //! of `board.ts`, `forkTicket` of `board-tickets.ts`) and the Planning chat's terminal command (`planningCommand`).
 //! Blocking: called from the routes' blocking threads.
+//!
+//! Claude-only: Rewind, Fork and the terminal command use Claude Code's session files and command line (`Capabilities::rewind`, `Capabilities::terminal`).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -199,6 +201,7 @@ impl RunLoop {
     }
 
     /// `planningCommand`: the terminal command that opens this ticket's Planning chat in Claude Code.
+    // Claude-only: the "open in a terminal" command line (`Capabilities::terminal`).
     pub fn planning_command(&self, slug: &str, id: &str) -> Result<String, String> {
         let s = block(self.git.ensure_session(slug, id))?;
         let t = self.get(slug, id).ok_or_else(|| format!("ticket {id} not found"))?;
@@ -209,12 +212,12 @@ impl RunLoop {
     }
 }
 
-/// `claudeSessionFile`: the transcript of a session, wherever Claude keeps it.
+/// `claudeSessionFile`: the transcript of a conversation, wherever its provider keeps it.
 pub fn session_file(sid: &str) -> Option<PathBuf> {
     if sid.is_empty() {
         return None;
     }
-    crate::sessions::files::find_session_file(&crate::sessions::files::projects_dir(None), sid)
+    crate::provider::from_env().history().transcript(sid)
 }
 
 /// The folder as text.

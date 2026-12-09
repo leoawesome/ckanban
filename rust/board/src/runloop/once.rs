@@ -19,10 +19,10 @@ use crate::git::repo::RepoKind;
 use crate::index::ticket::Tk;
 use crate::prompts::types::{self as pt, RunRole};
 use crate::quickchat::text::{Draft, DraftTracker, localize_attachments};
-use crate::runs::activity::{extract_final_text, summarize_event};
+use crate::runs::activity::summarize_event;
 use crate::runs::js;
 use crate::runs::result::{RunResult, parse_result};
-use crate::runs::runner::{self, BackgroundTask, RunOptions, RunOutput};
+use crate::provider::{BackgroundTask, OnEvent, OnStall, OnWaiting, RunHandle, RunOutput, RunWatch, Spend};
 
 /// What `executeOnce` worked out before the process starts (blocking work).
 struct Prep {
@@ -60,12 +60,13 @@ fn s(v: &Value, k: &str) -> Option<String> {
 }
 
 /// `spentWith`: a run's messages plus its workflows' helper agents.
+// Claude-only: Claude Code's Workflow tool writes its helpers' transcripts next to the session; they are priced here.
 pub fn spent_with(spend: &Mutex<RunSpend>) -> f64 {
     let mut sp = spend.lock();
     let mut total: f64 = sp.main_order.iter().filter_map(|k| sp.main.get(k)).sum();
     let dirs = sp.workflow_dirs.clone();
     for d in dirs {
-        total += crate::sessions::workflows::workflow_dir_cost(Path::new(&d), &mut sp.files);
+        total += crate::provider::claude::history::workflows::workflow_dir_cost(Path::new(&d), &mut sp.files);
     }
     total
 }
@@ -118,8 +119,8 @@ impl RunLoop {
             // Unattended runs refuse to share a session with an open terminal; chat messages are the user's call.
             if session.existed && !stop && chat.is_none() {
                 let t0 = self.get(&slug, &id);
-                let title = t0.as_ref().and_then(|t| ts(t, "workdir")).and_then(|w| crate::runs::claude::session_title(w, &session.session_id, &Default::default()));
-                if crate::runs::claude::is_session_live(&session.session_id, title.as_deref()).await {
+                let workdir = t0.as_ref().and_then(|t| ts(t, "workdir"));
+                if self.provider.open_elsewhere(&session.session_id, workdir).await {
                     let msg = rules::SESSION_OPEN_MSG.to_string();
                     self.blocking_end(&run, msg.clone(), obj(json!({ "outcome": "blocked", "error": msg, "lastActivity": null }))).await;
                     return;
@@ -444,7 +445,7 @@ impl RunLoop {
         let mut texts: Vec<Option<&str>> = vec![Some(&t.body), chat.as_ref().map(|c| c.text.as_str())];
         let comment_texts: Vec<String> = new_comments.iter().filter_map(|c| s(c, "text")).collect();
         texts.extend(comment_texts.iter().map(|c| Some(c.as_str())));
-        let artifacts = runner::artifacts_on(Some(&profile)) || crate::prompts::rules::mentions_artifact(&texts);
+        let artifacts = crate::provider::artifacts_on(Some(&profile)) || crate::prompts::rules::mentions_artifact(&texts);
         let repo = session.repo.as_str();
         let role: Option<RunRole> = self.role_of(slug, &t, repo, session.in_place);
         // "What we did before" goes into a chat's first Planning turn, a fresh session's prompt and a first run.
@@ -604,7 +605,7 @@ impl RunLoop {
 
     /// The notes on top of the prompt and the claude process (blocking): from the browsers to `startRun`.
     #[allow(clippy::type_complexity)]
-    fn launch(self: &Arc<Self>, run: &Arc<ActiveRun>, session: &Session, mut prep: Prep, browsers: Option<RunBrowsers>, resumed: bool) -> Option<(Arc<runner::RunHandle>, Arc<Mutex<Live>>, Arc<Mutex<RunSpend>>, Option<f64>, Prep)> {
+    fn launch(self: &Arc<Self>, run: &Arc<ActiveRun>, session: &Session, mut prep: Prep, browsers: Option<RunBrowsers>, resumed: bool) -> Option<(Arc<RunHandle>, Arc<Mutex<Live>>, Arc<Mutex<RunSpend>>, Option<f64>, Prep)> {
         let (slug, id) = (run.slug.clone(), run.id.clone());
         let chat = run.chat();
         let slash = chat.as_ref().and_then(|c| c.slash.clone());
@@ -684,7 +685,7 @@ impl RunLoop {
             self.append_activity(&slug, &id, prep.run_no, &json!({ "type": "ckanban_run", "kind": kind }));
         }
         let live = Arc::new(Mutex::new(Live { last_write: 0.0, pending_activity: None, draft: DraftTracker::default(), draft_gen: 0, draft_timer: false, shows_interrupted: t.is("interrupted"), proposals: Default::default() }));
-        let args = self.chat_args(&slug, &t, &prep.profile, prep.refine, &session.session_id, session.existed, prep.system_prompt.clone(), cap, browsers.as_ref());
+        let mut setup = self.run_setup(&slug, &t, &prep.profile, prep.refine, &session.session_id, session.existed, prep.system_prompt.clone(), cap, browsers.as_ref(), &prep.output_dir.to_string_lossy());
         let me = self.clone();
         let r = run.clone();
         let lv = live.clone();
@@ -698,7 +699,7 @@ impl RunLoop {
         let kind = if refine || chat.is_some() { crate::activity::Kind::Chat } else { crate::activity::Kind::Run };
         let work = crate::activity::start(kind, &slug, Some(&id), None);
         let pulse = work.work.clone();
-        let on_event: runner::OnEvent = Box::new(move |ev: &Value| {
+        let on_event: OnEvent = Box::new(move |ev: &Value| {
             work.work.event(ev);
             me.on_event(&r, &lv, &sp, run_no, refine, ev);
             crate::chat::commands::remember_init(&init_cwd, ev, &init_projects);
@@ -708,22 +709,20 @@ impl RunLoop {
                 w.feed(ev);
             }
         });
-        let mut o = RunOptions::new(self.opts.claude_bin.clone(), session.dir.clone(), args, on_event);
-        o.input = Some(prep.prompt.clone());
-        o.input_local = slash.as_deref() == Some("local") && !resumed;
-        o.planning = prep.refine;
-        o.env = self.chat_env(&slug, &id, &prep.output_dir.to_string_lossy());
-        runner::artifact_env(&mut o.env, prep.artifacts);
-        o.stall_ms = self.stall_ms(&prep.profile);
+        setup.cwd = session.dir.clone();
+        setup.prompt = Some(prep.prompt.clone());
+        setup.prompt_is_command = slash.as_deref() == Some("local") && !resumed;
+        setup.features.artifacts = prep.artifacts;
         let (me, r) = (self.clone(), run.clone());
         let profile = prep.profile.clone();
-        o.on_stall = Some(Box::new(move |stalled: bool| me.on_stall(&r, &profile, stalled)));
+        let on_stall: OnStall = Box::new(move |stalled: bool| me.on_stall(&r, &profile, stalled));
         let (me, r, lv) = (self.clone(), run.clone(), live.clone());
-        o.on_waiting = Some(Box::new(move |tasks: Option<&[BackgroundTask]>| {
+        let on_waiting: OnWaiting = Box::new(move |tasks: Option<&[BackgroundTask]>| {
             pulse.waiting_on_tasks(tasks.is_some());
             me.on_waiting(&r, &lv, tasks)
-        }));
-        let handle = Arc::new(runner::start_run(o));
+        });
+        let watch = RunWatch { on_event, on_waiting: Some(on_waiting), stall_ms: self.stall_ms(&prep.profile), on_stall: Some(on_stall) };
+        let handle = Arc::new(self.provider.start(setup, watch));
         run.st.lock().handle = Some(handle.clone());
         // The one-session line is in this run's prompt: a restart during the run resumes with the normal resume prompt.
         if prep.one_session_start && !resumed {
@@ -939,7 +938,7 @@ impl RunLoop {
 
     /// After the process ended (blocking): what the card shows; Next says whether the board goes on.
     #[allow(clippy::too_many_arguments)]
-    fn finish(&self, run: &Arc<ActiveRun>, session: &Session, prep: Prep, out: &RunOutput, handle: &runner::RunHandle, live: Arc<Mutex<Live>>, spend: Arc<Mutex<RunSpend>>, cap: Option<f64>, started_at: &str, healed: bool) -> Next {
+    fn finish(&self, run: &Arc<ActiveRun>, session: &Session, prep: Prep, out: &RunOutput, handle: &RunHandle, live: Arc<Mutex<Live>>, spend: Arc<Mutex<RunSpend>>, cap: Option<f64>, started_at: &str, healed: bool) -> Next {
         let (slug, id) = (run.slug.as_str(), run.id.as_str());
         run.st.lock().spend = None;
         let telegram_from = run.st.lock().telegram_from;
@@ -964,7 +963,7 @@ impl RunLoop {
         // The run's transcript is complete: its summary (open questions, proposals) is read now, before the card says
         // how the run ended.
         self.sessions.refresh(slug, id, &session.session_id);
-        let final_text = extract_final_text(&out.events);
+        let final_text = self.provider.final_text(&out.events);
         let (stop_requested, restart_requested, cap_hit, chat, target) = {
             let st = run.st.lock();
             (st.stop_requested, st.restart_requested, st.workflow_cap_hit, st.chat.clone(), st.target_status.clone())
@@ -978,15 +977,8 @@ impl RunLoop {
                 }
             });
         }
-        let mut result: Option<RunResult> = parse_result(&final_text).or_else(|| {
-            out.events.iter().filter(|e| e.get("type").and_then(Value::as_str) == Some("result")).filter_map(|e| e.get("result").and_then(Value::as_str)).filter_map(parse_result).next_back()
-        });
-        let started = session.existed
-            || self.session_exists(&session.session_id)
-            || out.events.iter().any(|e| {
-                let ty = e.get("type").and_then(Value::as_str);
-                (ty == Some("system") && e.get("subtype").and_then(Value::as_str) == Some("init")) || ty == Some("assistant")
-            });
+        let mut result: Option<RunResult> = parse_result(&final_text).or_else(|| self.provider.turn_texts(&out.events).iter().filter_map(|t| parse_result(t)).next_back());
+        let started = session.existed || self.session_exists(&session.session_id) || self.provider.conversation_started(&out.events);
         let refine = prep.refine;
         let quiet = prep.quiet;
         let pending = live.lock().pending_activity.clone();
@@ -1043,16 +1035,16 @@ impl RunLoop {
             return Next::Done;
         }
         if let Some(cap) = cap
-            && out.events.iter().any(|e| e.get("type").and_then(Value::as_str) == Some("result") && e.get("subtype").and_then(Value::as_str) == Some("error_max_budget_usd"))
+            && self.provider.cap_reached(&out.events)
         {
             let with_wf = if spend.lock().workflow_dirs.is_empty() { None } else { Some(spent_with(&spend)) };
             self.cap_reached(slug, id, base, cap, with_wf);
             return Next::Done;
         }
         // The account hit its usage limit: not a failure of the work.
-        let limited = if quiet || result.is_some() { None } else { crate::runs::retry::limit_message(&out.events, if out.code != 0 { &out.stderr } else { "" }) };
+        let limited = if quiet || result.is_some() { None } else { self.provider.limit(&out.events, if out.code != 0 { &out.stderr } else { "" }) };
         if let Some(m) = limited {
-            self.limit_hit(slug, id, base, &m);
+            self.limit_hit(slug, id, base, &m.message);
             return Next::Done;
         }
         if out.code != 0 {
@@ -1062,16 +1054,16 @@ impl RunLoop {
             } else if !js::trim(&final_text).is_empty() {
                 js::trim(&final_text).to_string()
             } else {
-                format!("claude exited with code {}", out.code)
+                self.provider.exit_words(out.code)
             };
             let workdir = self.get(slug, id).is_some_and(|t| t.is("workdir"));
-            if !healed && !workdir && rules::session_missing(&error, &out.events) {
+            if !healed && !workdir && self.provider.conversation_missing(&error, &out.events) {
                 eprintln!("[board] ticket {slug}/{id}: session {} not found, starting a new one", session.session_id);
                 self.patch_quiet(slug, id, obj(json!({ "sessionId": super::board::uuid(), "sessionStarted": false, "error": null })));
                 return Next::Healed;
             }
             let retried = run.st.lock().retried;
-            let transient = if retried || stop_requested { None } else { crate::runs::retry::transient_error(&out.events, &out.stderr) };
+            let transient = if retried || stop_requested { None } else { self.provider.transient_error(&out.events, &out.stderr) };
             if let Some(tr) = transient {
                 run.st.lock().retried = true;
                 let delay = self.opts.retry_delay_ms;
@@ -1081,10 +1073,10 @@ impl RunLoop {
                 self.patch_quiet(slug, id, obj(json!({ "sessionStarted": started, "error": null, "lastActivity": "Temporary API error, retrying shortly…" })));
                 return Next::Retry(delay);
             }
-            let shown = if rules::session_missing(&error, &out.events) && !rules::session_missing(&error, &[]) {
-                format!("No conversation found with session ID: {}", session.session_id)
+            let shown = if self.provider.conversation_missing(&error, &out.events) && !self.provider.conversation_missing(&error, &[]) {
+                self.provider.missing_words(&session.session_id)
             } else {
-                rules::claude_setup_hint(&error).map(str::to_string).unwrap_or(error)
+                self.provider.setup_hint(&error).map(str::to_string).unwrap_or(error)
             };
             let lines: Vec<&str> = shown.split('\n').collect();
             let tail = lines[lines.len().saturating_sub(3)..].join("\n");
@@ -1344,11 +1336,11 @@ impl RunLoop {
             if let (Some(tool), Some(p)) = (ev.get("tool_use_id").and_then(Value::as_str), ev.get("workflow_progress").filter(|p| p.is_array())) {
                 self.state.lock().workflow_live.insert(format!("{slug}/{id}/{tool}"), p.clone());
             }
-        } else if ty == Some("assistant") && let Some(usage) = ev.get("message").and_then(|m| m.get("usage")).filter(|u| js::truthy(Some(u))) {
+        } else if let Some(m) = self.provider.message_spend(ev) {
+            // Only dollars count toward the cap; a plan's share used has no dollar value.
+            let Spend::Usd(cost) = m.spend else { return };
             let mut sp = spend.lock();
-            let mid = ev.get("message").and_then(|m| m.get("id")).and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| format!("#{}", sp.main.len()));
-            let model = ev.get("message").and_then(|m| m.get("model")).map(js::to_string).unwrap_or_default();
-            let cost = crate::sessions::workflows::message_cost(&model, usage);
+            let mid = m.id.unwrap_or_else(|| format!("#{}", sp.main.len()));
             if sp.main.insert(mid.clone(), cost).is_none() {
                 sp.main_order.push(mid);
             }
@@ -1362,8 +1354,9 @@ impl RunLoop {
                     Some(Value::Array(a)) => a.iter().map(|c| c.get("text").and_then(Value::as_str).unwrap_or("")).collect::<Vec<_>>().join("\n"),
                     _ => String::new(),
                 };
+                // Claude-only: a Workflow tool launch names the folder of its helpers' transcripts.
                 if text.starts_with("Workflow launched")
-                    && let Some(dir) = crate::sessions::workflows::transcript_dir_of(&text)
+                    && let Some(dir) = crate::provider::claude::history::workflows::transcript_dir_of(&text)
                 {
                     let mut sp = spend.lock();
                     if !sp.workflow_dirs.contains(&dir) {

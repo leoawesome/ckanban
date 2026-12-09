@@ -20,18 +20,15 @@ use futures_util::future::BoxFuture;
 use parking_lot::Mutex;
 
 use crate::core::Core;
-use crate::runs::side_call::{SideCallInput, SideCallResult, SideCaller};
+use crate::runs::side_call::{SideCallInput, SideCallResult};
 
-/// A side call (`SideCaller::call`), replaceable in tests.
+/// A side call (`Provider::side_call`), replaceable in tests.
 pub type SideFn = Arc<dyn Fn(SideCallInput) -> BoxFuture<'static, SideCallResult> + Send + Sync>;
 
-/// The real side caller.
+/// The real side caller: the provider's.
 pub fn side_caller() -> SideFn {
-    let caller = Arc::new(SideCaller { bin: None, cwd: None, env: None });
-    Arc::new(move |i| {
-        let c = caller.clone();
-        Box::pin(async move { c.call(i).await })
-    })
+    let provider = crate::provider::from_env();
+    Arc::new(move |i| provider.side_call(i))
 }
 
 pub struct Extras {
@@ -74,7 +71,7 @@ impl Extras {
                 new_id: Arc::new(learner::new_id),
                 settle_ms: std::env::var("CKANBAN_LEARN_SETTLE_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(120_000),
                 tidy_check_ms: 3_600_000,
-                user_rules: Some(crate::sessions::files::config_dir().join(lessons::RULES_FILE)),
+                user_rules: Some(crate::provider::claude::history::files::config_dir().join(lessons::RULES_FILE)),
             },
         );
         let linker = Arc::new(linker::Linker { index: core.index.clone(), tickets: core.tickets.clone(), side, now: now.clone() });

@@ -33,7 +33,8 @@ use crate::prompts::huddle as hp;
 use crate::prompts::types as pt;
 use crate::runloop::board::RunLoop;
 use crate::runloop::types::ChatOptions;
-use crate::runs::runner::{self, BuildArgs, MONITOR_IDLE_MS, NO_EDIT_TOOLS, RunHandle, RunOptions};
+use crate::provider::run::MONITOR_IDLE_MS;
+use crate::provider::{Conversation, Features, Identity, OnEvent, RunHandle, RunSetup, RunWatch};
 use crate::team::Fail;
 
 /// The environment variable a helper's run carries, `<huddle>/<handle>/<token>` (`HUDDLE_AGENT_ENV`).
@@ -80,15 +81,14 @@ impl AgentRun {
 /// How helpers run.
 #[derive(Clone)]
 pub struct AgentOptions {
-    pub claude_bin: String,
     /// How long a monitor's session stays open between turns (`MONITOR_IDLE_MS`; tests shorten it).
     pub idle_ms: u64,
 }
 
 impl AgentOptions {
-    pub fn from_env(claude_bin: &str) -> Self {
+    pub fn from_env() -> Self {
         let idle_ms = std::env::var("CKANBAN_HUDDLE_IDLE_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(MONITOR_IDLE_MS);
-        AgentOptions { claude_bin: claude_bin.to_string(), idle_ms }
+        AgentOptions { idle_ms }
     }
 }
 
@@ -469,15 +469,12 @@ impl Agents {
             Some(&summary.to_string_lossy()),
             plan.exists().then(|| plan.to_string_lossy().to_string()).as_deref(),
         );
-        let connectors = crate::runs::connectors::board_connector_options(profile.get("claudeAiConnectors"));
         // The host ticket's browsers: board browsers start now and stay open until this helper's run ends.
         let lease = Self::lease(slug, hid, handle);
         let browsers = if self.board.browsers.is_some() { Some(self.board.run_browsers(slug, &host_id, &lease, &output_dir).await) } else { None };
         if run.st.lock().stop_requested || Self::shutting_down(&hs) {
             return Ok(());
         }
-        let mut disallowed: Vec<String> = if b(&p, "canEdit") { Vec::new() } else { NO_EDIT_TOOLS.split(',').map(str::to_string).collect() };
-        disallowed.extend(connectors.disallowed.clone());
         let mut servers = self.board.board_tools(slug);
         let no_chrome = browsers.as_ref().is_some_and(|b| b.no_chrome);
         let system = match browsers.as_ref().and_then(|b| b.note.clone()) {
@@ -488,22 +485,26 @@ impl Agents {
             servers.extend(b.servers.clone());
         }
         let model = opt_s(&p, "model").or_else(|| profile.get("model").and_then(Value::as_str)).filter(|m| !m.is_empty()).map(str::to_string);
-        let args = runner::build_args(&BuildArgs {
-            session_id: session_id.clone(),
-            resume,
+        let setup = RunSetup {
+            cwd: dir,
+            conversation: Some(if resume { Conversation::Resume(session_id.clone()) } else { Conversation::New(session_id.clone()) }),
+            prompt: Some(input),
+            instructions: Some(system),
             model: model.clone(),
-            disallowed,
-            mcp: Some(self.board.mcp_config(servers)),
-            system_prompt: Some(system),
-            no_chrome,
+            no_edit: !b(&p, "canEdit"),
+            tools: Some(self.board.tool_set(servers)),
+            identity: Identity {
+                ticket: Some(format!("{slug}/{host_id}")),
+                output_dir: Some(output_dir.to_string_lossy().to_string()),
+                huddle_agent: Some(format!("{hid}/{handle}/{}", s(&p, "token"))),
+                ..Default::default()
+            },
+            env: (self.board.opts.key_env)(slug),
+            board: profile.clone(),
+            features: Features { chrome: !no_chrome, artifacts: crate::provider::artifacts_on(Some(&profile)), ultracode: false },
+            keep_open_ms: if s(&p, "mode") == "monitor" { self.opts.idle_ms } else { 0 },
             ..Default::default()
-        });
-        let mut env = (self.board.opts.key_env)(slug);
-        env.extend(connectors.env);
-        env.insert("CKANBAN_OUTPUT_DIR".into(), output_dir.to_string_lossy().to_string());
-        env.insert("CKANBAN_TICKET".into(), format!("{slug}/{host_id}"));
-        env.insert(HUDDLE_AGENT_ENV.into(), format!("{hid}/{handle}/{}", s(&p, "token")));
-        runner::artifact_env(&mut env, runner::artifacts_on(Some(&profile)));
+        };
 
         // Writes from the run's events, applied in order off the runtime.
         let (wtx, mut wrx) = mpsc::unbounded_channel::<Write>();
@@ -520,7 +521,7 @@ impl Agents {
         let mut last_write = 0.0;
         // Listed for the menu bar under its host ticket while this helper's process runs (idle between turns).
         let work = crate::activity::start(crate::activity::Kind::Huddle, slug, Some(&host_id), None);
-        let on_event: runner::OnEvent = {
+        let on_event: OnEvent = {
             let (me, run, started, wtx) = (self.clone(), run.clone(), started.clone(), wtx.clone());
             let (slug, hid, handle, hs) = (slug.to_string(), hid.to_string(), handle.to_string(), hs.clone());
             let default_model = model.clone().unwrap_or_default();
@@ -591,7 +592,7 @@ impl Agents {
                     && let (Some(id), Some(usage)) = (msg.and_then(|m| m.get("id")).and_then(Value::as_str), msg.and_then(|m| m.get("usage")))
                 {
                     let model = msg.and_then(|m| m.get("model")).and_then(Value::as_str).filter(|m| !m.is_empty()).unwrap_or(&default_model);
-                    let cost = crate::sessions::workflows::message_cost(model, usage);
+                    let cost = crate::provider::claude::prices::message_cost(model, usage);
                     let mut st = run.st.lock();
                     st.turn.get_or_insert_with(HashMap::new).insert(id.to_string(), cost);
                     if ev.get("parent_tool_use_id").is_none_or(Value::is_null) {
@@ -619,11 +620,7 @@ impl Agents {
                 }
             })
         };
-        let mut o = RunOptions::new(self.opts.claude_bin.clone(), dir, args, on_event);
-        o.input = Some(input);
-        o.env = env;
-        o.idle_ms = if s(&p, "mode") == "monitor" { self.opts.idle_ms } else { 0 };
-        let handle_ = runner::start_run(o);
+        let handle_ = self.board.provider.start(setup, RunWatch { on_event, on_waiting: None, stall_ms: 0, on_stall: None });
         // A Stop that came while the run was starting found no process to stop.
         let stop_now = {
             let mut st = run.st.lock();

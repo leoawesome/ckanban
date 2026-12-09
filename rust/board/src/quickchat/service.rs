@@ -27,10 +27,9 @@ use super::index::{CHAT_PAGE, Chat, ChatIndex};
 use super::text::{self, CONTINUE_TEXT, Draft, DraftTracker, MESSAGE_MAX, TITLE_MAX};
 use crate::bus::Bus;
 use crate::runs::activity::summarize_event;
-use crate::runs::connectors::board_connector_options;
+use crate::provider::{BoardTools, Conversation, Features, Identity, Narrow, OnEvent, Provider, RunHandle, RunSetup, RunWatch};
 use crate::runs::js as rjs;
-use crate::runs::runner::{self, BuildArgs, RunHandle, RunOptions};
-use crate::sessions::{files, js};
+use crate::sessions::js;
 
 const DRAFT_THROTTLE_MS: u64 = 120;
 const ACTIVITY_THROTTLE_MS: f64 = 1000.0;
@@ -54,7 +53,7 @@ fn fail<T>(status: u16, message: impl Into<String>) -> Result<T, ChatError> {
     Err(ChatError { status, message: message.into() })
 }
 
-pub type McpConfig = Arc<dyn Fn(&str) -> String + Send + Sync>;
+pub type McpConfig = Arc<dyn Fn(&str) -> BoardTools + Send + Sync>;
 pub type SessionExists = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 pub type Flag = Arc<dyn Fn() -> bool + Send + Sync>;
 
@@ -65,9 +64,9 @@ pub struct QuickChatOptions {
     pub claude_bin: String,
     /// More environment for every run (tests: the fake Claude's settings).
     pub env: BTreeMap<String, String>,
-    /// MCP config for the runs (default: this program's `mcp` with the board's own tools).
+    /// Tool servers for the runs (default: this program's `mcp` with the board's own tools).
     pub mcp: Option<McpConfig>,
-    /// Whether Claude has a transcript for a session (default: one in Claude's projects folder).
+    /// Whether the provider has a transcript for a conversation (default: it says so).
     pub session_exists: Option<SessionExists>,
 }
 
@@ -180,7 +179,7 @@ impl Unbilled {
         self.began = true;
         let id = m.get("id").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| format!("#{}", self.calls.len()));
         let model = m.get("model").map(rjs::to_string).unwrap_or_default();
-        let cost = crate::sessions::workflows::message_cost(&model, usage);
+        let cost = crate::provider::claude::prices::message_cost(&model, usage);
         match self.calls.iter_mut().find(|(k, _)| *k == id) {
             Some((_, c)) => *c = c.max(cost),
             None => self.calls.push((id, cost)),
@@ -195,6 +194,8 @@ impl Unbilled {
 pub struct QuickChats {
     dir: DataDir,
     bus: Arc<Bus>,
+    /// The AI its chats run on (Claude Code as `opts.claude_bin`).
+    provider: Arc<dyn Provider>,
     opts: QuickChatOptions,
     rt: tokio::runtime::Handle,
     runs: Mutex<HashMap<String, Arc<ActiveChat>>>,
@@ -262,6 +263,7 @@ impl QuickChats {
                 index: ChatIndex::new(move |slug| d1.chats_dir(slug), Box::new(move |slug, id| read_chat(&d2.chats_dir(slug).join(format!("{id}.json")), id))),
                 dir,
                 bus,
+                provider: crate::provider::for_bin(opts.claude_bin.clone()),
                 opts,
                 rt: tokio::runtime::Handle::current(),
                 runs: Mutex::new(HashMap::new()),
@@ -341,7 +343,7 @@ impl QuickChats {
     pub(crate) fn session_exists(&self, id: &str) -> bool {
         match &self.opts.session_exists {
             Some(f) => f(id),
-            None => files::find_session_file(&files::projects_dir(None), id).is_some(),
+            None => self.provider.history().transcript(id).is_some(),
         }
     }
 
@@ -585,18 +587,16 @@ impl QuickChats {
                     return Ok(());
                 }
             }
-            let (env, args) = self.run_setup(&slug, &profile, &c, resume)?;
+            let mut setup = self.run_setup(&slug, &profile, &c, resume)?;
+            setup.cwd = PathBuf::from(profile.get("path").and_then(Value::as_str).unwrap_or("."));
+            setup.prompt = Some(text::localize_attachments(&run.prompt, &self.attachments_dir()));
             run.state.lock().unbilled = Unbilled::default();
             let me = self.clone();
             let r = run.clone();
-            let on_event: runner::OnEvent = Box::new(move |ev: &Value| me.on_event(&r, ev));
-            let cwd = PathBuf::from(profile.get("path").and_then(Value::as_str).unwrap_or("."));
-            let mut o = RunOptions::new(self.opts.claude_bin.clone(), cwd, args, on_event);
-            o.env = env;
-            o.input = Some(text::localize_attachments(&run.prompt, &self.attachments_dir()));
+            let on_event: OnEvent = Box::new(move |ev: &Value| me.on_event(&r, ev));
             let handle = {
                 let mut st = run.state.lock();
-                let h = runner::start_run(o);
+                let h = self.provider.start(setup, RunWatch { on_event, on_waiting: None, stall_ms: 0, on_stall: None });
                 st.handle = Some(h.clone());
                 h
             };
@@ -743,15 +743,19 @@ impl QuickChats {
         if !self.session_exists(&sid) {
             return Ok(None);
         }
-        let (env, args) = self.run_setup(slug, &profile, &c, true)?;
+        let setup = self.run_setup(slug, &profile, &c, true)?;
+        // Claude-only: the Context panel runs Claude's own `/context` with the chat's command line (`Capabilities::context_panel`).
+        let args = crate::provider::claude::run_args(&setup);
+        let mut env = crate::provider::claude::run_env(&setup);
+        crate::provider::claude::runner::artifact_env(&mut env, setup.features.artifacts);
         let cwd = profile.get("path").and_then(Value::as_str).unwrap_or("").to_string();
         Ok(Some(crate::chat::context::ContextSpec { session_id: sid, cwd, args, env }))
     }
 
-    fn run_setup(&self, slug: &str, profile: &Map<String, Value>, c: &Map<String, Value>, resume: bool) -> Result<(BTreeMap<String, String>, Vec<String>), String> {
-        let connectors = board_connector_options(profile.get("claudeAiConnectors"));
+    /// The run a message of the chat starts (`runSetup`), without its folder and message.
+    fn run_setup(&self, slug: &str, profile: &Map<String, Value>, c: &Map<String, Value>, resume: bool) -> Result<RunSetup, String> {
         let hooks = self.hooks();
-        let extra_env = hooks.as_ref().and_then(|h| h.env(slug, c));
+        let mut extra_env = hooks.as_ref().and_then(|h| h.env(slug, c)).unwrap_or_default();
         let extra_note = hooks.as_ref().and_then(|h| h.note(slug, c)).filter(|n| !n.is_empty());
         let limits = match &hooks {
             Some(h) => h.limits(slug, c)?,
@@ -770,14 +774,11 @@ impl QuickChats {
         };
         let key_names: Option<Vec<String>> = (!desk).then(|| env.keys().cloned().collect());
         env.extend(self.opts.env.clone());
-        env.extend(connectors.env);
-        env.extend(extra_env.unwrap_or_default());
-        env.insert(QUICK_CHAT_ENV.into(), format!("{slug}/{}", s(c, "id").unwrap_or("")));
-        // The Telegram front desk (limits) runs narrowed to its own tools: no artifact tools there.
-        runner::artifact_env(&mut env, limits.is_none() && runner::artifacts_on(Some(profile)));
-        let mcp = match &self.opts.mcp {
+        let frontdesk = extra_env.remove("CKANBAN_FRONTDESK");
+        env.extend(extra_env);
+        let tools = match &self.opts.mcp {
             Some(f) => f(slug),
-            None => self.mcp_config(slug),
+            None => self.tool_set(slug),
         };
         let effort = match profile.get("effort").and_then(Value::as_str) {
             Some("ultracode") => Some("xhigh".to_string()),
@@ -788,32 +789,29 @@ impl QuickChats {
         if let Some(names) = &key_names {
             note = format!("{note} {}", text::quick_chat_keys_note(names));
         }
-        let mut disallowed = connectors.disallowed;
-        if let Some(l) = &limits {
-            disallowed.extend(l.disallowed.iter().cloned());
-        }
-        let args = runner::build_args(&BuildArgs {
-            session_id: s(c, "sessionId").unwrap_or("").to_string(),
-            resume,
-            model: profile.get("model").and_then(Value::as_str).map(str::to_string),
-            disallowed,
-            mcp: Some(mcp),
-            system_prompt: Some(match extra_note {
+        let sid = s(c, "sessionId").unwrap_or("").to_string();
+        Ok(RunSetup {
+            conversation: Some(if resume { Conversation::Resume(sid) } else { Conversation::New(sid) }),
+            instructions: Some(match extra_note {
                 Some(n) => format!("{note}\n\n{n}"),
                 None => note,
             }),
-            max_budget_usd: limits.as_ref().and_then(|l| l.max_budget_usd),
+            model: profile.get("model").and_then(Value::as_str).map(str::to_string),
             effort,
-            settings: limits.as_ref().and_then(|l| l.settings.clone()),
-            tools: limits.as_ref().and_then(|l| l.tools.clone()),
-            strict_mcp: limits.as_ref().is_some_and(|l| l.strict_mcp),
+            tools: Some(tools),
+            narrow: limits.as_ref().map(|l| Narrow { tools: l.tools.clone(), denied: l.disallowed.clone(), only_board_tools: l.strict_mcp, settings: l.settings.clone() }),
+            identity: Identity { frontdesk, quick_chat: Some(format!("{slug}/{}", s(c, "id").unwrap_or(""))), ..Default::default() },
+            env,
+            board: profile.clone(),
+            // The Telegram front desk (limits) runs narrowed to its own tools: no artifact tools there.
+            features: Features { chrome: true, artifacts: limits.is_none() && crate::provider::artifacts_on(Some(profile)), ultracode: false },
+            cap_usd: limits.as_ref().and_then(|l| l.max_budget_usd),
             ..Default::default()
-        });
-        Ok((env, args))
+        })
     }
 
     /// `mcpConfig(helperArgv + "mcp", board tools)`: the board's own servers, then this program's `mcp`.
-    fn mcp_config(&self, slug: &str) -> String {
+    fn tool_set(&self, slug: &str) -> BoardTools {
         let mut servers = Map::new();
         let file = self.dir.profile_dir(slug).join(BOARD_TOOLS_FILE);
         if let Some(Value::Object(m)) = std::fs::read_to_string(file).ok().and_then(|t| rjs::parse(&t)).and_then(|v| v.get("mcpServers").cloned()) {
@@ -825,8 +823,7 @@ impl QuickChats {
         }
         // STAND-IN (R9): board browsers' MCP servers (`browserServers`).
         let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "ckanban".into());
-        servers.insert(SERVER_NAME.into(), json!({ "command": exe, "args": ["mcp"] }));
-        rjs::stringify(&json!({ "mcpServers": servers }))
+        BoardTools { servers, ckanban: vec![exe, "mcp".into()] }
     }
 
     /// A run ended: messages that came meanwhile get their own reply, then the chat goes out again. Blocking.
@@ -1033,7 +1030,7 @@ mod tests {
         let mut env = BTreeMap::new();
         // The board's own variables win over a saved key of the same name.
         env.insert("SHARED_NAME".to_string(), "board-wins".to_string());
-        let opts = QuickChatOptions { claude_bin: "/nonexistent/claude".into(), env, mcp: Some(Arc::new(|_| "{}".into())), session_exists: Some(Arc::new(|_| true)) };
+        let opts = QuickChatOptions { claude_bin: "/nonexistent/claude".into(), env, mcp: Some(Arc::new(|_| BoardTools::default())), session_exists: Some(Arc::new(|_| true)) };
         let c = QuickChats::new(dir, Arc::new(Bus::new()), opts);
         c.set_keys(
             Arc::new(|slug: &str| {
@@ -1095,7 +1092,7 @@ mod tests {
         let p = dir.path().join("profiles").join(SLUG);
         std::fs::create_dir_all(&p).unwrap();
         std::fs::write(p.join("profile.json"), json!({ "slug": SLUG, "name": "KB", "path": dir.path() }).to_string()).unwrap();
-        let opts = QuickChatOptions { claude_bin: "/nonexistent".into(), env: BTreeMap::new(), mcp: Some(Arc::new(|_| "{}".into())), session_exists: Some(Arc::new(|_| true)) };
+        let opts = QuickChatOptions { claude_bin: "/nonexistent".into(), env: BTreeMap::new(), mcp: Some(Arc::new(|_| BoardTools::default())), session_exists: Some(Arc::new(|_| true)) };
         let c = QuickChats::new(dir.path(), Arc::new(Bus::new()), opts);
         chat(&c, "a1", false);
         let note = note_of(&c.context_spec(SLUG, "a1").unwrap().unwrap().args);

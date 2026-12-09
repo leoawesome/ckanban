@@ -41,6 +41,7 @@ impl ChatExtras {
     pub fn new(tickets: Arc<Tickets>, sessions: Arc<Sessions>, huddles: Arc<Huddles>, chats: Arc<QuickChats>, bus: Arc<Bus>, side: SideFn) -> Arc<Self> {
         let (t2, c2) = (tickets.clone(), chats.clone());
         let contexts = ContextUsage::new(ContextOptions {
+            // Claude-only: the Context panel starts Claude Code itself (`Capabilities::context_panel`).
             claude_bin: std::env::var("CKANBAN_CLAUDE_BIN").unwrap_or_else(|_| "claude".into()),
             timeout_ms: CONTEXT_TIMEOUT_MS,
             // Saved next to the ticket's or chat's own files, only while it exists (a delete takes the file with it).

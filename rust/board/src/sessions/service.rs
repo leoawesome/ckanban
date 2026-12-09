@@ -1,4 +1,4 @@
-//! `Sessions`: the R5 service in board mode. Holds the session cache, the projects folder change feed, the watcher and
+//! `Sessions`: the R5 service in board mode. Holds the session cache, the conversations folder change feed, the watcher and
 //! what the routes read tickets from; fills `api::SessionInfo` for the other modules.
 
 use std::path::Path;
@@ -10,18 +10,18 @@ use serde_json::Value;
 
 use super::cache::{SUMMARIES_FILE, SessionCache, TextMask};
 use super::feed::SessionFeed;
-use super::files;
 use super::ticket_files::{FileTickets, TicketSource};
 use super::watcher::{Emit, Watcher, session_event};
 use crate::api::{RunControl, SessionInfo, StandIn};
 use crate::core::Core;
+use crate::provider::HistoryFiles;
 
 /// How often the watcher looks (Bun's 2 s).
 pub const WATCH_EVERY: Duration = Duration::from_secs(2);
 
 pub struct Sessions {
-    /// Claude's projects folder (`<config>/projects`).
-    pub projects: std::path::PathBuf,
+    /// The provider's conversations folder (Claude's `<config>/projects`): finds, reads and parses its files.
+    pub files: Arc<dyn HistoryFiles>,
     pub cache: Arc<SessionCache>,
     pub tickets: Arc<dyn TicketSource>,
     pub feed: Arc<SessionFeed>,
@@ -33,16 +33,22 @@ pub struct Sessions {
 }
 
 impl Sessions {
-    /// The service for the data folder `root`, with Claude's projects folder from the environment (CLAUDE_CONFIG_DIR).
+    /// The service for the data folder `root`, with the provider's own conversations folder (Claude's from the
+    /// environment, CLAUDE_CONFIG_DIR).
     pub fn new(root: &Path, mask: TextMask) -> Arc<Self> {
-        Self::with(root, &files::projects_dir(None), mask)
+        Self::with_files(root, crate::provider::chat_files(None), mask)
     }
 
-    pub fn with(root: &Path, projects: &Path, mask: TextMask) -> Arc<Self> {
-        let cache = SessionCache::new(projects, Some(root.join(SUMMARIES_FILE)), Arc::new(ckanban_core::time::now_ms), mask);
-        let feed = SessionFeed::new(projects);
+    /// The same with the conversations in `folder`.
+    pub fn with(root: &Path, folder: &Path, mask: TextMask) -> Arc<Self> {
+        Self::with_files(root, crate::provider::chat_files(Some(folder)), mask)
+    }
+
+    fn with_files(root: &Path, files: Arc<dyn HistoryFiles>, mask: TextMask) -> Arc<Self> {
+        let cache = SessionCache::with_files(files.clone(), Some(root.join(SUMMARIES_FILE)), Arc::new(ckanban_core::time::now_ms), mask);
+        let feed = SessionFeed::new(files.clone());
         Arc::new(Sessions {
-            projects: projects.to_path_buf(),
+            files,
             cache,
             tickets: FileTickets::new(ckanban_core::DataDir::new(root)),
             feed,

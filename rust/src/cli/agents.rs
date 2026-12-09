@@ -1,5 +1,7 @@
 //! `ckanban mcp install|uninstall|status`: registers this CLI's `mcp` with Claude Code (`claude mcp add --scope user`)
 //! and Codex (`$CODEX_HOME/config.toml`), as `AgentRegistry` in `src/integrations/agents.ts` does. No HTTP.
+//!
+//! Claude-only (with its own Codex part): runs `claude mcp add|remove`; it runs no board work (`Capabilities::connections`).
 
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;

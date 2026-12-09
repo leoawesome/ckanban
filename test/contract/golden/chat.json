@@ -1,0 +1,459 @@
+[
+  {
+    "label": "Tool steps: conversation",
+    "value": {
+      "entries": [
+        {
+          "uuid": "t-u1",
+          "at": "2026-12-01T10:00:01.000Z",
+          "role": "user",
+          "kind": "text",
+          "text": "The login button does nothing on the settings page. Please fix it.",
+          "rewind": true
+        },
+        {
+          "uuid": "t-a2",
+          "at": "2026-12-01T10:00:03.000Z",
+          "role": "assistant",
+          "kind": "text",
+          "text": "I'll look at the settings page."
+        },
+        {
+          "uuid": "t-a2:1",
+          "at": "2026-12-01T10:00:03.000Z",
+          "role": "assistant",
+          "kind": "tool",
+          "text": "Read: /Users/dev/project/src/settings.tsx",
+          "toolUseId": "toolu_read1"
+        },
+        {
+          "uuid": "t-a3",
+          "at": "2026-12-01T10:00:05.000Z",
+          "role": "assistant",
+          "kind": "tool",
+          "text": "Grep: onClick",
+          "toolUseId": "toolu_grep1"
+        },
+        {
+          "uuid": "t-a4",
+          "at": "2026-12-01T10:00:07.000Z",
+          "role": "assistant",
+          "kind": "tool",
+          "text": "Bash: npm test -- settings",
+          "toolUseId": "toolu_bash1",
+          "error": true
+        },
+        {
+          "uuid": "t-a5",
+          "at": "2026-12-01T10:00:09.000Z",
+          "role": "assistant",
+          "kind": "tool",
+          "text": "Edit: /Users/dev/project/src/settings.tsx",
+          "toolUseId": "toolu_edit1"
+        },
+        {
+          "uuid": "t-a6",
+          "at": "2026-12-01T10:00:11.000Z",
+          "role": "assistant",
+          "kind": "tool",
+          "text": "TodoWrite",
+          "toolUseId": "toolu_todo1"
+        },
+        {
+          "uuid": "t-a7",
+          "at": "2026-12-01T10:00:13.000Z",
+          "role": "assistant",
+          "kind": "tool",
+          "text": "Bash: npm test -- settings",
+          "toolUseId": "toolu_bash2"
+        },
+        {
+          "uuid": "t-a8",
+          "at": "2026-12-01T10:00:15.000Z",
+          "role": "assistant",
+          "kind": "text",
+          "text": "Fixed: the Log in button had no click handler. It now calls `login`, and the settings test passes."
+        }
+      ],
+      "start": 0,
+      "total": 9,
+      "title": null
+    }
+  },
+  {
+    "label": "Tool steps: tool toolu_read1",
+    "value": {
+      "status": 200,
+      "data": {
+        "id": "toolu_read1",
+        "name": "Read",
+        "input": {
+          "file_path": "/Users/dev/project/src/settings.tsx"
+        },
+        "output": "     1\timport { login } from './auth';\n     2\texport function Settings() {\n     3\t  return <button>Log in</button>;\n     4\t}\n",
+        "isError": false,
+        "truncated": false
+      }
+    }
+  },
+  {
+    "label": "Tool steps: tool toolu_bash1",
+    "value": {
+      "status": 200,
+      "data": {
+        "id": "toolu_bash1",
+        "name": "Bash",
+        "input": {
+          "command": "npm test -- settings",
+          "description": "Run the settings tests"
+        },
+        "output": "FAIL src/settings.test.tsx\n  x clicking Log in calls login (12 ms)\n1 failed",
+        "isError": true,
+        "truncated": false
+      }
+    }
+  },
+  {
+    "label": "Tool steps: tool toolu_edit1",
+    "value": {
+      "status": 200,
+      "data": {
+        "id": "toolu_edit1",
+        "name": "Edit",
+        "input": {
+          "file_path": "/Users/dev/project/src/settings.tsx",
+          "old_string": "<button>Log in</button>",
+          "new_string": "<button onClick={login}>Log in</button>"
+        },
+        "output": "The file /Users/dev/project/src/settings.tsx has been updated.",
+        "isError": false,
+        "truncated": false
+      }
+    }
+  },
+  {
+    "label": "Sub-agents: conversation",
+    "value": {
+      "entries": [
+        {
+          "uuid": "g-u1",
+          "at": "2026-12-01T10:00:01.000Z",
+          "role": "user",
+          "kind": "text",
+          "text": "Find where we send emails and check the retry logic.",
+          "rewind": true
+        },
+        {
+          "uuid": "g-a1",
+          "at": "2026-12-01T10:00:02.000Z",
+          "role": "assistant",
+          "kind": "text",
+          "text": "I'll send two helpers to look."
+        },
+        {
+          "uuid": "toolu_agent1",
+          "at": "2026-12-01T10:00:02.000Z",
+          "role": "assistant",
+          "kind": "agent",
+          "text": "Task: Find email senders",
+          "agent": {
+            "toolUseId": "toolu_agent1",
+            "description": "Find email senders",
+            "type": "Explore",
+            "background": false,
+            "status": "done",
+            "startedAt": "2026-12-01T10:00:02.000Z",
+            "endedAt": "2026-12-01T10:00:03.000Z",
+            "updatedAt": "2026-12-01T10:00:06.000Z",
+            "steps": [
+              {
+                "kind": "tool",
+                "text": "Grep: sendMail",
+                "id": "toolu_a1_0"
+              },
+              {
+                "kind": "tool",
+                "text": "Read: /Users/dev/project/src/jobs/digest.ts",
+                "id": "toolu_a1_1"
+              }
+            ],
+            "stepCount": 2,
+            "current": null,
+            "result": "Emails go out from src/mail/send.ts and src/jobs/digest.ts.",
+            "error": null
+          }
+        },
+        {
+          "uuid": "toolu_agent2",
+          "at": "2026-12-01T10:00:02.000Z",
+          "role": "assistant",
+          "kind": "agent",
+          "text": "Agent: Check retry logic",
+          "agent": {
+            "toolUseId": "toolu_agent2",
+            "description": "Check retry logic",
+            "type": "general-purpose",
+            "background": true,
+            "status": "done",
+            "startedAt": "2026-12-01T10:00:02.000Z",
+            "endedAt": "2026-12-01T10:00:06.000Z",
+            "updatedAt": "2026-12-01T10:00:06.000Z",
+            "steps": [
+              {
+                "kind": "tool",
+                "text": "Read: /Users/dev/project/src/mail/send.ts",
+                "id": "toolu_a2_0"
+              }
+            ],
+            "stepCount": 1,
+            "current": null,
+            "result": "Retries never back off: send.ts retries at once, 5 times.",
+            "error": null
+          }
+        },
+        {
+          "uuid": "g-a2",
+          "at": "2026-12-01T10:00:05.000Z",
+          "role": "assistant",
+          "kind": "text",
+          "text": "The first helper is done; waiting for the retry check."
+        },
+        {
+          "uuid": "g-a3",
+          "at": "2026-12-01T10:00:07.000Z",
+          "role": "assistant",
+          "kind": "text",
+          "text": "Emails go out from two places, and the retry loop has no back-off. I can add one if you want."
+        }
+      ],
+      "start": 0,
+      "total": 6,
+      "title": null
+    }
+  },
+  {
+    "label": "Sub-agents: agent toolu_agent1",
+    "value": {
+      "toolUseId": "toolu_agent1",
+      "description": "Find email senders",
+      "type": "Explore",
+      "background": false,
+      "status": "done",
+      "startedAt": "2026-12-01T10:00:02.000Z",
+      "endedAt": "2026-12-01T10:00:03.000Z",
+      "updatedAt": "2026-12-01T10:00:06.000Z",
+      "steps": [
+        {
+          "kind": "tool",
+          "text": "Grep: sendMail",
+          "id": "toolu_a1_0"
+        },
+        {
+          "kind": "tool",
+          "text": "Read: /Users/dev/project/src/jobs/digest.ts",
+          "id": "toolu_a1_1"
+        }
+      ],
+      "stepCount": 2,
+      "current": null,
+      "result": "Emails go out from src/mail/send.ts and src/jobs/digest.ts.",
+      "error": null
+    }
+  },
+  {
+    "label": "Sub-agents: agent toolu_agent2",
+    "value": {
+      "toolUseId": "toolu_agent2",
+      "description": "Check retry logic",
+      "type": "general-purpose",
+      "background": true,
+      "status": "done",
+      "startedAt": "2026-12-01T10:00:02.000Z",
+      "endedAt": "2026-12-01T10:00:06.000Z",
+      "updatedAt": "2026-12-01T10:00:06.000Z",
+      "steps": [
+        {
+          "kind": "tool",
+          "text": "Read: /Users/dev/project/src/mail/send.ts",
+          "id": "toolu_a2_0"
+        }
+      ],
+      "stepCount": 1,
+      "current": null,
+      "result": "Retries never back off: send.ts retries at once, 5 times.",
+      "error": null
+    }
+  },
+  {
+    "label": "Sub-agents: tool toolu_a1_0",
+    "value": {
+      "status": 200,
+      "data": {
+        "id": "toolu_a1_0",
+        "name": "Grep",
+        "input": {
+          "pattern": "sendMail",
+          "path": "src"
+        },
+        "output": "src/mail/send.ts\nsrc/jobs/digest.ts",
+        "isError": false,
+        "truncated": false
+      }
+    }
+  },
+  {
+    "label": "Resumed: conversation",
+    "value": {
+      "entries": [
+        {
+          "uuid": "r-u1",
+          "at": "2026-12-01T10:00:01.000Z",
+          "role": "user",
+          "kind": "text",
+          "text": "Add a dark mode toggle to the header.",
+          "rewind": true
+        },
+        {
+          "uuid": "r-a1",
+          "at": "2026-12-01T10:00:02.000Z",
+          "role": "assistant",
+          "kind": "tool",
+          "text": "Write: /Users/dev/project/src/theme.ts",
+          "toolUseId": "toolu_r1"
+        },
+        {
+          "uuid": "r-a2",
+          "at": "2026-12-01T10:00:04.000Z",
+          "role": "assistant",
+          "kind": "text",
+          "text": "Added the toggle.\nCKANBAN_RESULT: {\"status\":\"done\",\"prUrl\":null,\"summary\":\"Added the toggle.\"}"
+        },
+        {
+          "uuid": "r-s1",
+          "at": "2026-12-01T10:00:05.000Z",
+          "role": "user",
+          "kind": "board",
+          "text": "Conversation compacted"
+        },
+        {
+          "uuid": "r-u4",
+          "at": "2026-12-01T10:00:07.000Z",
+          "role": "user",
+          "kind": "text",
+          "text": "The toggle should remember the choice after a reload.",
+          "rewind": true
+        },
+        {
+          "uuid": "r-a3",
+          "at": "2026-12-01T10:00:08.000Z",
+          "role": "assistant",
+          "kind": "tool",
+          "text": "Edit: /Users/dev/project/src/theme.ts",
+          "toolUseId": "toolu_r2"
+        },
+        {
+          "uuid": "r-a4",
+          "at": "2026-12-01T10:00:10.000Z",
+          "role": "assistant",
+          "kind": "text",
+          "text": "It now remembers the choice in local storage.\nCKANBAN_RESULT: {\"status\":\"done\",\"prUrl\":null,\"summary\":\"Remembers the choice.\"}"
+        }
+      ],
+      "start": 0,
+      "total": 7,
+      "title": null
+    }
+  },
+  {
+    "label": "Resumed: tool toolu_r2",
+    "value": {
+      "status": 200,
+      "data": {
+        "id": "toolu_r2",
+        "name": "Edit",
+        "input": {
+          "file_path": "/Users/dev/project/src/theme.ts",
+          "old_string": "export const dark = false;",
+          "new_string": "export const dark = localStorage.dark === '1';"
+        },
+        "output": "The file /Users/dev/project/src/theme.ts has been updated.",
+        "isError": false,
+        "truncated": false
+      }
+    }
+  },
+  {
+    "label": "Live: conversation",
+    "value": {
+      "entries": [
+        {
+          "uuid": "l-u1",
+          "at": "2026-12-01T10:00:01.000Z",
+          "role": "user",
+          "kind": "text",
+          "text": "Update the README with the new install steps.",
+          "rewind": true
+        },
+        {
+          "uuid": "l-a1",
+          "at": "2026-12-01T10:00:02.000Z",
+          "role": "assistant",
+          "kind": "text",
+          "text": "Reading the README first."
+        },
+        {
+          "uuid": "l-a1:1",
+          "at": "2026-12-01T10:00:02.000Z",
+          "role": "assistant",
+          "kind": "tool",
+          "text": "Read: /Users/dev/project/README.md",
+          "toolUseId": "toolu_l1"
+        },
+        {
+          "uuid": "l-a2",
+          "at": "2026-12-01T10:00:04.000Z",
+          "role": "assistant",
+          "kind": "tool",
+          "text": "Bash: ls docs",
+          "toolUseId": "toolu_l2"
+        }
+      ],
+      "start": 0,
+      "total": 4,
+      "title": null
+    }
+  },
+  {
+    "label": "Live: tool toolu_l1",
+    "value": {
+      "status": 200,
+      "data": {
+        "id": "toolu_l1",
+        "name": "Read",
+        "input": {
+          "file_path": "/Users/dev/project/README.md"
+        },
+        "output": "# Project\n\nRun make install.",
+        "isError": false,
+        "truncated": false
+      }
+    }
+  },
+  {
+    "label": "Live: tool toolu_l2",
+    "value": {
+      "status": 200,
+      "data": {
+        "id": "toolu_l2",
+        "name": "Bash",
+        "input": {
+          "command": "ls docs",
+          "description": "List the docs"
+        },
+        "output": null,
+        "isError": false,
+        "truncated": false
+      }
+    }
+  }
+]

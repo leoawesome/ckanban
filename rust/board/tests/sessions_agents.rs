@@ -3,7 +3,8 @@
 //! recorded `expect`, keys in the same order. Cases with `files` build a temp folder; "$TMP" stands for it.
 
 use ckanban_board::sessions::search::{self, ChatMatch, ChatSource, ReadLine};
-use ckanban_board::sessions::{Obj, subagents, tooldetail, workflows};
+use ckanban_board::provider::claude::history::{subagents, tooldetail, workflows};
+use ckanban_board::sessions::{Obj, settle};
 use ckanban_core::jsnum::num;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -87,7 +88,7 @@ fn answer(f: &str, i: &Value, tmp: Option<&Path>) -> Value {
             let t = i.get("t").filter(|t| !t.is_null());
             Value::Object(subagents::with_transcript(&obj(&i["a"]), t))
         }
-        "settleAgent" => Value::Object(subagents::settle_agent(&obj(&i["a"]), i["runActive"].as_bool().unwrap(), i["now"].as_f64().unwrap())),
+        "settleAgent" => Value::Object(settle::settle_agent(&obj(&i["a"]), i["runActive"].as_bool().unwrap(), i["now"].as_f64().unwrap())),
         "parseWorkflowMeta" => workflows::workflow_meta_json(i["script"].as_str().unwrap()),
         "workflowFromCall" => {
             Value::Object(workflows::workflow_from_call(i["toolUseId"].as_str().unwrap(), &i["input"], i["at"].as_str().unwrap()))
@@ -116,7 +117,7 @@ fn answer(f: &str, i: &Value, tmp: Option<&Path>) -> Value {
             workflows::workflow_agent_detail(&obj(&i["w"]), run, i["agentId"].as_str().unwrap()).unwrap_or(Value::Null)
         }
         "settleWorkflow" => {
-            Value::Object(workflows::settle_workflow(&obj(&i["w"]), i["runActive"].as_bool().unwrap(), i["now"].as_f64().unwrap()))
+            Value::Object(settle::settle_workflow(&obj(&i["w"]), i["runActive"].as_bool().unwrap(), i["now"].as_f64().unwrap()))
         }
         "workflowScript" => {
             let run = i.get("run").filter(|r| !r.is_null());
@@ -148,7 +149,7 @@ fn answer(f: &str, i: &Value, tmp: Option<&Path>) -> Value {
                 Err(e) => json!({ "error": e }),
             }
         }
-        "toolOutputs" => sorted(search::tool_outputs(i["raw"].as_str().unwrap())),
+        "toolOutputs" => sorted(tooldetail::tool_outputs(i["raw"].as_str().unwrap())),
         "matchesText" => {
             let r = &i["r"];
             let matches: Vec<ChatMatch> = r["matches"]

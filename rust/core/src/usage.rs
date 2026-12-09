@@ -138,6 +138,7 @@ pub enum Credentials {
     Error(String),
 }
 
+// Claude-only: the plan check reads Claude Code's own credentials (`Capabilities::usage_meter` in the board).
 /// Parses Claude Code's stored credentials JSON (keychain secret or ~/.claude/.credentials.json).
 pub fn parse_credentials(raw: &str) -> Credentials {
     let Ok(j) = serde_json::from_str::<Value>(raw) else {

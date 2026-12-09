@@ -3,6 +3,8 @@
 //! `claude mcp remove|add --scope user ckanban -- <argv>` (run in the home folder, 60 s at most); Codex through
 //! `~/.codex/config.toml` (`$CODEX_HOME`), rewritten atomically with its permissions kept. The status list is
 //! `crate::agents` (the front's `GET /api/agents`).
+//!
+//! Claude-only (with its own Codex part): runs `claude mcp add|remove`; it runs no board work (`Capabilities::connections`).
 
 #![allow(dead_code)]
 

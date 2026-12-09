@@ -7,9 +7,9 @@ use std::sync::{Arc, LazyLock};
 
 use serde_json::Value;
 
-use super::board::{RunLoop, ts, uuid};
+use super::board::{RunLoop, ts};
+use crate::provider::{Conversation, Features, Identity, RunSetup, RunWatch};
 use crate::runs::js;
-use crate::runs::runner::{self, BuildArgs, NO_EDIT_TOOLS, RunOptions};
 
 static SENTENCE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"[^.!?]+[.!?]+(\s|$)|[^.!?]+$").unwrap());
 
@@ -31,37 +31,6 @@ pub fn sentences(text: &str) -> String {
     clip(js::trim(&joined), 1500)
 }
 
-/// `forkSessionFile` with the same folder: the transcript copied under a new session id.
-fn fork_session_file(src: &Path, from: &str, to: &str, cwd: &str) -> Result<PathBuf, String> {
-    let real = std::fs::canonicalize(cwd).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| cwd.to_string());
-    let dest = crate::sessions::files::projects_dir(None).join(crate::runs::claude::encode_project_dir(&real)).join(format!("{to}.jsonl"));
-    if dest.exists() {
-        return Err(format!("a Claude session {to} already exists"));
-    }
-    let raw = std::fs::read_to_string(src).map_err(|e| e.to_string())?;
-    let out: Vec<String> = raw
-        .split('\n')
-        .map(|line| {
-            if js::trim(line).is_empty() {
-                return line.to_string();
-            }
-            let Some(mut ev) = js::parse(line) else { return line.to_string() };
-            if !ev.is_object() {
-                return line.to_string();
-            }
-            if ev.get("sessionId").and_then(Value::as_str) == Some(from) {
-                ev["sessionId"] = Value::String(to.into());
-            }
-            js::stringify(&ev)
-        })
-        .collect();
-    if let Some(d) = dest.parent() {
-        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
-    }
-    ckanban_core::atomic::atomic_write(&dest, out.join("\n")).map_err(|e| e.to_string())?;
-    Ok(dest)
-}
-
 impl RunLoop {
     /// `askTicket`. Blocking; the fork runs in the background.
     pub fn ask_ticket(&self, slug: &str, asker_id: &str, target_id: &str, question: &str) -> Result<String, String> {
@@ -75,33 +44,40 @@ impl RunLoop {
             return Err("the question is empty".into());
         }
         let label = format!("{} \"{}\"", target.id, target.title);
-        let src = ts(&target, "sessionId").and_then(|s| crate::sessions::files::find_session_file(&crate::sessions::files::projects_dir(None), s));
+        let sid = ts(&target, "sessionId").unwrap_or("").to_string();
+        let src = (!sid.is_empty()).then(|| self.provider.history().transcript(&sid)).flatten();
         let dir = ts(&target, "workdir").or_else(|| ts(&target, "worktree")).map(str::to_string).or_else(|| profile.get("path").and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
         let fam = self.families.clone();
         let (s2, a2) = (slug.to_string(), asker_id.to_string());
         let reply = move |line: String| fam.push_event(&s2, &a2, &line);
-        let (Some(src), true) = (src, Path::new(&dir).exists()) else {
+        let (Some(_), true) = (src, Path::new(&dir).exists()) else {
             let line = format!("no answer from {label} to \"{question}\": it has no conversation yet.");
             self.rt.spawn_blocking(move || reply(line));
             return Ok(format!("{} has no conversation yet, so it can't answer; you'll get that as an event.", target.id));
         };
-        let fork = uuid();
-        let file = fork_session_file(&src, ts(&target, "sessionId").unwrap_or(""), &fork, &dir)?;
+        let fork = self.provider.fork(&sid, Path::new(&dir))?;
         let prompt = format!(
             "{} ({}) asks you a question about your work on this ticket. This is a copy of your conversation: answer from what you did and know, in at most 5 sentences. You may read files, but don't change anything and don't start new work. Don't write a CKANBAN_RESULT line.\n\nQuestion: {}",
             asker.title,
             asker.id,
             js::trim(question)
         );
-        let mut disallowed: Vec<String> = NO_EDIT_TOOLS.split(',').map(str::to_string).collect();
-        disallowed.push("Bash".into());
         let model = ts(&target, "model").map(str::to_string).or_else(|| profile.get("model").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string));
-        let args = runner::build_args(&BuildArgs { session_id: fork.clone(), resume: true, model, disallowed, effort: Some("low".into()), ..Default::default() });
-        let mut o = RunOptions::new(self.opts.claude_bin.clone(), PathBuf::from(&dir), args, Box::new(|_| {}));
-        o.input = Some(prompt);
-        o.env.insert("CKANBAN_OUTPUT_DIR".into(), self.tickets.ticket_dir(slug, &target.id).join("outputs").to_string_lossy().into_owned());
-        runner::artifact_env(&mut o.env, runner::artifacts_on(Some(&profile)));
-        let handle = Arc::new(runner::start_run(o));
+        // Read only, no tool servers, no board settings: the fork answers from what it already knows.
+        let setup = RunSetup {
+            cwd: PathBuf::from(&dir),
+            conversation: Some(Conversation::Resume(fork.clone())),
+            prompt: Some(prompt),
+            model,
+            effort: Some("low".into()),
+            no_edit: true,
+            no_commands: true,
+            tools: None,
+            identity: Identity { output_dir: Some(self.tickets.ticket_dir(slug, &target.id).join("outputs").to_string_lossy().into_owned()), ..Default::default() },
+            features: Features { chrome: true, artifacts: crate::provider::artifacts_on(Some(&profile)), ..Default::default() },
+            ..Default::default()
+        };
+        let handle = Arc::new(self.provider.start(setup, RunWatch { on_event: Box::new(|_| {}), on_waiting: None, stall_ms: 0, on_stall: None }));
         let reply = Arc::new(reply);
         let cut: Arc<dyn Fn() + Send + Sync> = {
             let (reply, label, q) = (reply.clone(), label.clone(), question.to_string());
@@ -125,11 +101,12 @@ impl RunLoop {
             }
             let out = handle.wait().await;
             me.asks.lock().retain(|(h, _)| !Arc::ptr_eq(h, &handle));
-            let _ = std::fs::remove_file(&file);
+            let p = me.provider.clone();
+            let _ = tokio::task::spawn_blocking(move || p.discard(&fork)).await;
             if me.shutting_down() {
                 return;
             }
-            let text = js::trim(&super::text::result_body(&crate::runs::activity::extract_final_text(&out.events))).to_string();
+            let text = js::trim(&super::text::result_body(&me.provider.final_text(&out.events))).to_string();
             let line = if timed_out || text.is_empty() {
                 let within = if timed_out { format!(" within {} minute{}", if minutes == 0 { "a few".to_string() } else { minutes.to_string() }, if minutes == 1 { "" } else { "s" }) } else { String::new() };
                 format!("no answer from {label} to \"{q}\"{within}.")

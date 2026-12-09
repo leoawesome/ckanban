@@ -16,8 +16,7 @@ use super::index::CHAT_PAGE;
 use super::service::{ChatError, QuickChats};
 use crate::runs::js as rjs;
 use crate::sessions::service::Sessions;
-use crate::sessions::subagents::{self, AGENT_STEP_TAIL};
-use crate::sessions::workflows;
+use crate::sessions::settle::{self, AGENT_STEP_TAIL};
 
 /// What the routes read from a request. The server checked the Host, the Origin of a change and the JSON type.
 #[derive(Debug, Clone)]
@@ -453,12 +452,12 @@ impl QuickChats {
                 let Some(o) = e.as_object() else { return e.clone() };
                 let mut o = o.clone();
                 if let Some(w) = o.get("workflow").and_then(Value::as_object) {
-                    let mut w = workflows::settle_workflow(w, active, now);
+                    let mut w = settle::settle_workflow(w, active, now);
                     w.shift_remove("script");
                     w.shift_remove("scriptPath");
                     o.insert("workflow".into(), Value::Object(w));
                 } else if let Some(ag) = o.get("agent").and_then(Value::as_object) {
-                    let mut ag = subagents::settle_agent(ag, active, now);
+                    let mut ag = settle::settle_agent(ag, active, now);
                     if let Some(Value::Array(steps)) = ag.get_mut("steps") {
                         let cut = steps.len().saturating_sub(AGENT_STEP_TAIL);
                         steps.drain(..cut);

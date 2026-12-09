@@ -8,17 +8,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{Value, json};
 
-use crate::runs::claude::{self, Dirs, FindClaude};
+// `which` and the folder chooser are plain helpers; the projects list and defaults are Claude-only (below).
+use crate::provider::claude::install::{self as claude, Dirs};
 use crate::runs::model_versions::ModelVersions;
 
-/// `GET /api/health`: whether `claude`, `git` and `gh` can be found, and whether terminals can start (a pty).
+/// `GET /api/health`: whether the AI (`claude`), `git` and `gh` can be found, and whether terminals can start (a pty).
 pub async fn health() -> Value {
     let path = std::env::var("PATH").unwrap_or_default();
-    let claude = match std::env::var("CKANBAN_CLAUDE_BIN").ok().filter(|b| !b.is_empty()) {
-        // `which(bin)` of a set binary: Bun.which, which takes a path too.
-        Some(bin) => claude::which(&bin, &path).is_some(),
-        None => claude::find_claude(FindClaude::default()).await.0,
-    };
+    let claude = crate::provider::from_env().setup().await.found;
     let gh = claude::which("gh", &path).is_some();
     let git = tokio::task::spawn_blocking(git_usable).await.unwrap_or(false);
     // Terminals run on portable-pty in board mode: always there on macOS.
@@ -60,7 +57,7 @@ pub fn board_paths(root: &Path) -> Vec<String> {
         .collect()
 }
 
-/// `GET /api/claude/projects`: folders Claude Code ran in, each with whether a board already uses it.
+/// Claude-only: `GET /api/claude/projects`: folders Claude Code ran in, each with whether a board already uses it.
 pub fn claude_projects(root: &Path) -> Value {
     let taken = board_paths(root);
     Value::Array(
@@ -78,7 +75,7 @@ pub fn claude_projects(root: &Path) -> Value {
     )
 }
 
-/// `GET /api/claude/defaults`: the user's Claude Code model and effort, and the model versions runs taught the board.
+/// Claude-only: `GET /api/claude/defaults`: the user's Claude Code model and effort, and the model versions runs taught the board.
 pub fn claude_defaults(versions: &ModelVersions) -> Value {
     let (model, effort) = claude::claude_defaults(&Dirs::default());
     json!({ "model": model, "effort": effort, "versions": Value::Object(versions.learned()), "versionsSince": Value::Object(versions.since()) })

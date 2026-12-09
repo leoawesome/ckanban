@@ -362,6 +362,7 @@ pub fn desk_deny_rules(data_root: &Path) -> Vec<String> {
         paths.push(format!("{}/*.json", abs(r)));
         paths.push(format!("{}/profiles/*/board-tools.json", abs(r)));
     }
+    // Claude-only: the front desk's deny rules name Claude Code's own secret files (`Narrow::settings`).
     for p in [".aws/**", ".config/gh/**", ".netrc", ".git-credentials", ".npmrc", ".claude.json", ".claude/.credentials.json", ".claude/settings*.json", ".docker/config.json"] {
         paths.push(format!("{home}{p}"));
     }

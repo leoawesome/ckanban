@@ -266,40 +266,6 @@ pub fn read_chat(src: &ChatSource, index: f64, before: Option<f64>, after: Optio
     Ok((lines.into(), false))
 }
 
-/// Tool results in a raw transcript by tool_use id (search_chat with includeTools).
-pub fn tool_outputs(raw: &str) -> HashMap<String, String> {
-    let mut out = HashMap::new();
-    for line in raw.split('\n') {
-        if !line.contains("tool_result") {
-            continue;
-        }
-        let Ok(ev) = serde_json::from_str::<Value>(line) else { continue };
-        let Some(content) = js::at(&ev, &["message", "content"]).and_then(Value::as_array) else { continue };
-        for b in content {
-            if b.get("type").and_then(Value::as_str) != Some("tool_result") {
-                continue;
-            }
-            let Some(id) = b.get("tool_use_id").and_then(Value::as_str) else { continue };
-            let text = match b.get("content") {
-                Some(Value::String(s)) => s.clone(),
-                Some(Value::Array(a)) => a
-                    .iter()
-                    .map(|x| match x {
-                        Value::String(s) => s.clone(),
-                        Value::Object(o) => js::string_or_empty(o.get("text")),
-                        _ => String::new(),
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-                _ => String::new(),
-            };
-            let text = if js::len16(&text) > 20_000 { js::cut16(&text, 20_000).to_string() } else { text };
-            out.insert(id.to_string(), text);
-        }
-    }
-    out
-}
-
 fn when(at: &str) -> String {
     if at.is_empty() { "unknown time".into() } else { js::cut16(at, 16).replacen('T', " ", 1) }
 }

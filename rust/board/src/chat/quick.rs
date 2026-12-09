@@ -1,5 +1,7 @@
 //! A quick chat's Rewind (the chat only: quick chats never change files back), Undo rewind, Fork from here and Make
 //! ticket (`src/chat/quickchat.ts`). Blocking: called from the routes' blocking threads.
+//!
+//! Claude-only: Rewind and Fork from here cut and copy Claude Code's session file (`Capabilities::rewind`).
 
 use std::sync::Arc;
 

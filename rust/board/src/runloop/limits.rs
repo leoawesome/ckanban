@@ -9,7 +9,7 @@ use super::board::{RunError, RunLoop, now_iso, obj};
 use super::limit::{AUTO_CONTINUE_PER_DAY, CONTINUE_DELAY_MS, CONTINUE_TEXT, clock_time, day_key, parse_reset};
 use super::types::ChatOptions;
 use crate::index::ticket::Tk;
-use crate::runs::runner::DEFAULT_STALL_MINUTES;
+use crate::provider::run::DEFAULT_STALL_MINUTES;
 
 /// `n.toFixed(2)`.
 pub fn fixed2(n: f64) -> String {

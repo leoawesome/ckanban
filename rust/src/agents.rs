@@ -2,6 +2,8 @@
 //! `AgentRegistry.status()` in `src/integrations/agents.ts`: whether each agent's CLI is there and whether `ckanban mcp`
 //! is registered with it, pointing at this ckanban (`ckanban-rs mcp`). Install and uninstall are
 //! `outside/agents_admin.rs`.
+//!
+//! Claude-only (with its own Codex part): looks for the user's own `claude` and its settings to offer the board's tools to it; it runs no board work (`Capabilities::connections`).
 
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;

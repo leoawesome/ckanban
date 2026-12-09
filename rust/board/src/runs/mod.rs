@@ -4,7 +4,7 @@
 //! | --- | --- | --- |
 //! | `runner` | `runner.ts` | `build_args`, `control_response`, `start_run` → `RunHandle` (send, stop_task, end_when_idle, keep_waiting, stop, wait) |
 //! | `claude` | `claude.ts` | Claude's projects and sessions, defaults, live sessions, `find_claude` |
-//! | `side_call` | `side-call.ts` | one-shot `claude -p` answers and the ticket's side ledger |
+//! | `side_call` | `side-call.ts` | a side call's input and result, and the ticket's side ledger (the Claude caller is in `provider/claude/`) |
 //! | `result` | `result.ts` | the `CKANBAN_RESULT:` line |
 //! | `retry` | `retry.ts` (+ `isLimitText`, `limitMessage` of `usage/limit.ts`) | passing API errors, the usage limit |
 //! | `activity` | `activity.ts` | one plain line per event, the final text |
@@ -20,7 +20,6 @@
 pub mod activity;
 pub mod activity_digest;
 pub mod awake;
-pub mod claude;
 pub mod connectors;
 pub mod js;
 pub mod live_cut;
@@ -30,5 +29,9 @@ pub mod retry;
 pub mod run_log;
 pub mod run_log_compress;
 pub mod run_temp;
-pub mod runner;
 pub mod side_call;
+
+// Moved into the Claude provider (`provider/claude/`); still reachable here under the paths the launch tests
+// (`tests/launch_args.rs`, `tests/runs.rs`, `tests/runner_fake.rs`) name. Board code goes through `provider::`.
+pub use crate::provider::claude::install as claude;
+pub use crate::provider::claude::runner;

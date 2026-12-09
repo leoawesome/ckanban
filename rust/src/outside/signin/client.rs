@@ -274,7 +274,7 @@ impl StdioMcp {
         // The exit watcher owns the child and reaps it; close() kills its group by id until then.
         tokio::spawn(async move {
             let code = match child.wait().await {
-                Ok(s) => ckanban_board::runs::runner::exit_code(s),
+                Ok(s) => ckanban_board::provider::run::exit_code(s),
                 Err(_) => -1,
             };
             let _ = tokio::time::timeout(Duration::from_millis(500), reader).await;

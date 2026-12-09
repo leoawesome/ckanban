@@ -11,7 +11,7 @@ use parking_lot::Mutex;
 use regex::Regex;
 use serde_json::Value;
 
-use super::js;
+use crate::runs::js;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClaudeProject {
