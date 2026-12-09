@@ -59,6 +59,7 @@ pub struct LearnerOptions {
     pub settle_ms: u64,
     /// How often a due tidy pass is checked; 0: never on its own. Default hourly.
     pub tidy_check_ms: u64,
+    // Claude-only: the user's Claude Code instructions; another provider has its own file.
     /// The user's own instructions every run reads (`~/.claude/CLAUDE.md`); a lesson that only repeats them isn't saved.
     pub user_rules: Option<PathBuf>,
 }

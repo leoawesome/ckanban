@@ -18,6 +18,8 @@
 //!   the history when it changed and works out the cards' numbers; request paths only read memory.
 //!
 //! Every number is keyed by plan (`{ "claude": {...} }`) so another plan can be added next to it later.
+//!
+//! Claude-only: prices Claude Code's transcripts and reads its plan check (`Capabilities::usage_meter`).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};

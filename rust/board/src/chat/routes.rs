@@ -85,6 +85,7 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
             if let Some(b) = blocked {
                 return Err((409, b));
             }
+            // Claude-only: reads Claude Code's session file for rewind (`Capabilities::rewind`).
             let file: PathBuf = session_file(&sid).ok_or_else(|| (404, "The conversation file is missing.".to_string()))?;
             let messages = rewind::messages_from(&entries, &uuid);
             let files = b.get("files") != Some(&Value::Bool(false));

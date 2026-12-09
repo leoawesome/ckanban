@@ -276,7 +276,7 @@ impl RunLoop {
         let ps = |k: &str| p.and_then(|p| p.get(k)).and_then(Value::as_str).unwrap_or("").to_string();
         let mut texts: Vec<Option<&str>> = vec![Some(&t.body), last.as_deref()];
         texts.extend(recent.iter().map(|c| Some(c.text.as_str())));
-        let artifacts = crate::runs::runner::artifacts_on(p) || crate::prompts::rules::mentions_artifact(&texts);
+        let artifacts = crate::provider::artifacts_on(p) || crate::prompts::rules::mentions_artifact(&texts);
         let base = ps("baseBranch");
         let ctx = pt::FreshContext {
             repo: repo.into(),
@@ -469,11 +469,6 @@ impl RunLoop {
         crate::provider::BoardTools { servers, ckanban: self.opts.mcp_argv.clone() }
     }
 
-    /// `mcpConfig(helper mcp, servers)`: the board's servers, then ours, as Claude's `--mcp-config`.
-    pub(crate) fn mcp_config(&self, servers: Map<String, Value>) -> String {
-        crate::provider::claude::mcp_config(&self.tool_set(servers))
-    }
-
     /// `browserServers`: tool servers for the board browsers in a list (without starting them). `claim`: the run's
     /// secret from `grant`, so its tools can hold the browser on their first call (None: they can't, e.g. /context).
     pub(super) fn browser_servers(&self, picks: Option<&Value>, out_dir: Option<&std::path::Path>, claim: Option<&str>) -> Map<String, Value> {
@@ -522,7 +517,7 @@ impl RunLoop {
             effort,
             planning: refine,
             no_edit: t.main,
-            tools: self.tool_set(servers),
+            tools: Some(self.tool_set(servers)),
             identity: Identity { ticket: Some(format!("{slug}/{}", t.id)), output_dir: Some(output_dir.into()), ..Default::default() },
             env: (self.opts.key_env)(slug),
             board: profile.clone(),
@@ -607,7 +602,7 @@ impl RunLoop {
         let refine = super::rules::chat_mode_for(&t.status) == "refine";
         let out = self.outputs_dir(slug, id);
         let setup = self.run_setup(slug, &t, &profile, refine, &sid, true, None, None, None, &out.to_string_lossy());
-        // The Context panel runs Claude's own `/context`: Claude's command line for now (milestone 2 moves it).
+        // Claude-only: the Context panel runs Claude's own `/context` with the chat's command line (`Capabilities::context_panel`).
         let (args, env) = (crate::provider::claude::run_args(&setup), crate::provider::claude::run_env(&setup));
         Some(crate::chat::context::ContextSpec { session_id: sid, cwd, args, env })
     }

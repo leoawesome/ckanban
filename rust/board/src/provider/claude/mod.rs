@@ -6,10 +6,12 @@
 //! | --- | --- |
 //! | `runner.rs` | `build_args`, `control_response`, `start_run` (the process, its stdin queue and timers) |
 //! | `install.rs` | finding `claude`, its projects and sessions, its defaults, sessions open in a terminal |
+//! | `side_call.rs` | a side call: one `claude -p --output-format json` answer |
 //! | this file | `ClaudeProvider`, and a ticket run's command line and environment (`run_args`, `run_env`) |
 
 pub mod install;
 pub mod runner;
+pub mod side_call;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -18,8 +20,9 @@ use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 
-use super::{BoardTools, ChatHistory, Conversation, LimitHit, MessageSpend, Provider, RunHandle, RunSetup, RunWatch, Setup, Spend};
-use crate::runs::side_call::{SideCallInput, SideCallResult, SideCaller};
+use super::{BoardTools, Capabilities, ChatHistory, Conversation, LimitHit, MessageSpend, Provider, RunHandle, RunSetup, RunWatch, Setup, Spend};
+use crate::runs::side_call::{SideCallInput, SideCallResult};
+use side_call::SideCaller;
 use crate::runs::{connectors, js};
 use runner::{BuildArgs, NO_EDIT_TOOLS, RunOptions};
 
@@ -48,8 +51,8 @@ pub fn mcp_config(tools: &BoardTools) -> String {
     js::stringify(&json!({ "mcpServers": m }))
 }
 
-/// `chatArgs`: a ticket run's flags. Its own limits first (Planning, no edits), then the claude.ai connectors the
-/// board turned off.
+/// `chatArgs`: a run's flags. Its own limits first (Planning, no edits, no commands), then the claude.ai connectors
+/// the board turned off, then a narrowed run's (the front desk).
 pub fn run_args(s: &RunSetup) -> Vec<String> {
     let connectors = connectors::board_connector_options(s.board.get("claudeAiConnectors"));
     let mut disallowed = Vec::new();
@@ -59,7 +62,12 @@ pub fn run_args(s: &RunSetup) -> Vec<String> {
     if s.no_edit {
         disallowed.extend(NO_EDIT_TOOLS.split(',').map(str::to_string));
     }
+    if s.no_commands {
+        disallowed.push("Bash".into());
+    }
     disallowed.extend(connectors.disallowed);
+    let narrow = s.narrow.clone().unwrap_or_default();
+    disallowed.extend(narrow.denied);
     let (session_id, resume) = match &s.conversation {
         Some(Conversation::Resume(id)) => (id.clone(), true),
         Some(Conversation::New(id)) => (id.clone(), false),
@@ -70,17 +78,19 @@ pub fn run_args(s: &RunSetup) -> Vec<String> {
         resume,
         model: s.model.clone(),
         disallowed,
-        mcp: Some(mcp_config(&s.tools)),
+        mcp: s.tools.as_ref().map(mcp_config),
         system_prompt: s.instructions.clone(),
         max_budget_usd: s.cap_usd,
         effort: s.effort.clone(),
         ultracode: s.features.ultracode,
         no_chrome: !s.features.chrome,
-        ..Default::default()
+        settings: narrow.settings,
+        tools: narrow.tools,
+        strict_mcp: narrow.only_board_tools,
     })
 }
 
-/// `chatEnv`: a ticket run's environment added to the daemon's: the saved keys, the connectors switch, then its
+/// `chatEnv`: a run's environment added to the daemon's: the saved keys, the connectors switch, then its
 /// identity (the board's variables win). The artifacts switch is added by `start` only (the context check has none).
 pub fn run_env(s: &RunSetup) -> BTreeMap<String, String> {
     let connectors = connectors::board_connector_options(s.board.get("claudeAiConnectors"));
@@ -141,9 +151,20 @@ impl Provider for ClaudeProvider {
         "claude"
     }
 
+    fn capabilities(&self) -> Capabilities {
+        Capabilities { context_panel: true, rewind: true, terminal: true, connections: true, usage_meter: true, artifacts: true, slash_commands: true }
+    }
+
     fn setup(&self) -> BoxFuture<'static, Setup> {
-        async {
-            let (found, path) = install::find_claude(install::FindClaude::default()).await;
+        let bin = self.bin.clone();
+        async move {
+            // A binary the user set is looked up as given (Bun.which); `claude` also in the folders it installs to.
+            let (found, path) = if bin == "claude" {
+                install::find_claude(install::FindClaude::default()).await
+            } else {
+                let path = std::env::var("PATH").unwrap_or_default();
+                (install::which(&bin, &path).is_some(), install::path_for_runs(&path))
+            };
             let (default_model, _) = tokio::task::spawn_blocking(|| install::claude_defaults(&install::Dirs::default())).await.unwrap_or_default();
             // Claude Code says it is signed out only when a run starts ("Please run /login"); its plan isn't readable.
             let models = crate::runs::model_versions::KNOWN_VERSIONS.iter().map(|(m, _)| m.to_string()).collect();
@@ -164,6 +185,7 @@ impl Provider for ClaudeProvider {
         o.planning = setup.planning;
         o.env = run_env(&setup);
         runner::artifact_env(&mut o.env, setup.features.artifacts);
+        o.idle_ms = setup.keep_open_ms;
         o.stall_ms = watch.stall_ms;
         o.on_stall = watch.on_stall;
         o.on_waiting = watch.on_waiting;
@@ -175,6 +197,12 @@ impl Provider for ClaudeProvider {
         let to = crate::git::landing::random_uuid();
         fork_session_file(&src, from, &to, &cwd.to_string_lossy())?;
         Ok(to)
+    }
+
+    fn discard(&self, id: &str) {
+        if let Some(f) = self.history.transcript(id) {
+            let _ = std::fs::remove_file(f);
+        }
     }
 
     fn open_elsewhere(&self, id: &str, workdir: Option<&str>) -> BoxFuture<'static, bool> {
@@ -233,6 +261,14 @@ impl Provider for ClaudeProvider {
         crate::runloop::rules::session_missing(error, events)
     }
 
+    fn exit_words(&self, code: i32) -> String {
+        format!("claude exited with code {code}")
+    }
+
+    fn missing_words(&self, id: &str) -> String {
+        format!("No conversation found with session ID: {id}")
+    }
+
     fn history(&self) -> &dyn ChatHistory {
         &self.history
     }
@@ -251,7 +287,7 @@ mod tests {
         RunSetup {
             conversation: Some(Conversation::Resume("s1".into())),
             no_edit: true,
-            tools: BoardTools { servers: serde_json::Map::from_iter([("ckanban".to_string(), json!({ "command": "x" })), ("b".to_string(), json!({ "command": "b" }))]), ckanban: vec!["/bin/ck".into(), "mcp".into()] },
+            tools: Some(BoardTools { servers: serde_json::Map::from_iter([("ckanban".to_string(), json!({ "command": "x" })), ("b".to_string(), json!({ "command": "b" }))]), ckanban: vec!["/bin/ck".into(), "mcp".into()] }),
             identity: crate::provider::Identity { ticket: Some("b/t_1".into()), output_dir: Some("/o".into()), ..Default::default() },
             env: BTreeMap::from([("CKANBAN_TICKET".to_string(), "old".to_string()), ("KEY".to_string(), "v".to_string())]),
             features: crate::provider::Features { chrome: true, ..Default::default() },

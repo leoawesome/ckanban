@@ -345,7 +345,7 @@ pub fn msg_state(m: &Map<String, Value>) -> &str {
 impl RunLoop {
     pub fn new(d: RunLoopDeps) -> Arc<RunLoop> {
         let versions = crate::runs::model_versions::ModelVersions::new(Some(d.root.join("model-versions.json")));
-        let provider: Arc<dyn Provider> = Arc::new(crate::provider::claude::ClaudeProvider::new(d.opts.claude_bin.clone()));
+        let provider: Arc<dyn Provider> = crate::provider::for_bin(d.opts.claude_bin.clone());
         Arc::new_cyclic(|me| RunLoop {
             me: me.clone(),
             root: d.root,

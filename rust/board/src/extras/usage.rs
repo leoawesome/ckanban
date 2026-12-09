@@ -59,6 +59,7 @@ pub fn read_lines(src: &dyn ReadAt, from: u64, to: u64, each: &mut dyn FnMut(&st
 
 // ---------- machine-wide Claude Code cost ----------
 
+// Claude-only: Claude Code's transcripts, for the plan meter (`Capabilities::usage_meter`).
 pub fn claude_projects_dir() -> PathBuf {
     let base = std::env::var("CLAUDE_CONFIG_DIR").ok().filter(|s| !s.is_empty()).map(PathBuf::from).unwrap_or_else(|| ckanban_core::home::home_dir().join(".claude"));
     base.join("projects")

@@ -439,7 +439,7 @@ impl RunLoop {
         let mut texts: Vec<Option<&str>> = vec![Some(&t.body), chat.as_ref().map(|c| c.text.as_str())];
         let comment_texts: Vec<String> = new_comments.iter().filter_map(|c| s(c, "text")).collect();
         texts.extend(comment_texts.iter().map(|c| Some(c.as_str())));
-        let artifacts = crate::runs::runner::artifacts_on(Some(&profile)) || crate::prompts::rules::mentions_artifact(&texts);
+        let artifacts = crate::provider::artifacts_on(Some(&profile)) || crate::prompts::rules::mentions_artifact(&texts);
         let repo = session.repo.as_str();
         let role: Option<RunRole> = self.role_of(slug, &t, repo, session.in_place);
         // "What we did before" goes into a chat's first Planning turn, a fresh session's prompt and a first run.
@@ -1038,7 +1038,7 @@ impl RunLoop {
             } else if !js::trim(&final_text).is_empty() {
                 js::trim(&final_text).to_string()
             } else {
-                format!("claude exited with code {}", out.code)
+                self.provider.exit_words(out.code)
             };
             let workdir = self.get(slug, id).is_some_and(|t| t.is("workdir"));
             if !healed && !workdir && self.provider.conversation_missing(&error, &out.events) {
@@ -1058,7 +1058,7 @@ impl RunLoop {
                 return Next::Retry(delay);
             }
             let shown = if self.provider.conversation_missing(&error, &out.events) && !self.provider.conversation_missing(&error, &[]) {
-                format!("No conversation found with session ID: {}", session.session_id)
+                self.provider.missing_words(&session.session_id)
             } else {
                 self.provider.setup_hint(&error).map(str::to_string).unwrap_or(error)
             };

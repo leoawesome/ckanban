@@ -210,6 +210,7 @@ pub fn is_claude_command(cmd: &str) -> bool {
     CLAUDE_RE.is_match(cmd)
 }
 
+// Claude-only: finds `claude` processes with a session open (`Capabilities::terminal`).
 /// `liveSessionMatch`: a claude command line with the session's id (or its title) in it.
 pub fn live_session_match(commands: &[&str], id: &str, title: Option<&str>) -> bool {
     commands.iter().any(|c| is_claude_command(c) && (c.contains(id) || title.is_some_and(|t| !t.is_empty() && c.contains(t))))

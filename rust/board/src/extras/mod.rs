@@ -20,18 +20,15 @@ use futures_util::future::BoxFuture;
 use parking_lot::Mutex;
 
 use crate::core::Core;
-use crate::runs::side_call::{SideCallInput, SideCallResult, SideCaller};
+use crate::runs::side_call::{SideCallInput, SideCallResult};
 
-/// A side call (`SideCaller::call`), replaceable in tests.
+/// A side call (`Provider::side_call`), replaceable in tests.
 pub type SideFn = Arc<dyn Fn(SideCallInput) -> BoxFuture<'static, SideCallResult> + Send + Sync>;
 
-/// The real side caller.
+/// The real side caller: the provider's.
 pub fn side_caller() -> SideFn {
-    let caller = Arc::new(SideCaller { bin: None, cwd: None, env: None });
-    Arc::new(move |i| {
-        let c = caller.clone();
-        Box::pin(async move { c.call(i).await })
-    })
+    let provider = crate::provider::from_env();
+    Arc::new(move |i| provider.side_call(i))
 }
 
 pub struct Extras {

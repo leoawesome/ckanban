@@ -9,6 +9,8 @@
 //! `board-tools.json` (owner-only: it can hold secrets).
 //!
 //! The routes have no user-only check, as in Bun (`connections.test.ts` keeps that quirk).
+//!
+//! Claude-only: the servers, their sign-ins and probes go through `claude mcp ...` and Claude Code's settings (`Capabilities::connections`).
 
 #![allow(dead_code)]
 

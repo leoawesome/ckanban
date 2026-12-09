@@ -413,7 +413,7 @@ impl crate::git::ops::BoardOps for TicketOps {
         })
     }
     fn session_exists(&self, session_id: &str) -> bool {
-        crate::sessions::files::find_session_file(&crate::sessions::files::projects_dir(None), session_id).is_some()
+        crate::provider::from_env().history().transcript(session_id).is_some()
     }
     fn record_milestone(&self, slug: &str, id: &str, text: &str, landed: &str) -> Result<(), String> {
         match self.families.get() {

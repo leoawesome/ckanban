@@ -2,6 +2,8 @@
 //! (`pr/refresh`, `pr/merge`, `pr/send-failures`, `pr/resolve-conflicts`, `check-pr` of `src/api/ticket-actions.ts`),
 //! over R6's `landing::Git::branch_folder` and `git::pr`. Fork from a message (a cut point, R7b) goes through the same
 //! `copy_ticket_before`.
+//!
+//! Claude-only: Branch and Fork from here copy Claude Code's session file into the new ticket's folder (`Capabilities::rewind`).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

@@ -806,6 +806,7 @@ pub static BOARD_INSTRUCTIONS: LazyLock<String> = LazyLock::new(|| {
 });
 
 /// What every run on a board reads anyway: the board's instructions, the project's CLAUDE.md and the user's own
+// Claude-only: the user's Claude Code instructions; another provider has its own file.
 /// `~/.claude/CLAUDE.md` (None: no such file), as one block for a prompt.
 pub fn already_text(project: Option<&str>, user: Option<&str>) -> String {
     let cut = |t: &str| {

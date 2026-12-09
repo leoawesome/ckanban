@@ -11,7 +11,7 @@ and `rust/board/tests/launch_args.rs`).
    `setup_hint(error)` turns "not installed / signed out" failures into plain words.
 2. **Runs**: `start(RunSetup, RunWatch) -> RunHandle` starts a run in a conversation (`Conversation::New` or
    `Resume`, ids opaque to the board); `fork(from, cwd)` copies a conversation; `open_elsewhere` says it is open in a
-   terminal. The `RunHandle` (`run.rs`) is the same for every provider: `send` (a message mid-run), `stop`,
+   terminal; `discard` deletes a fork. The `RunHandle` (`run.rs`) is the same for every provider: `send` (a message mid-run), `stop`,
    `stop_task` (one background task), `keep_waiting`, `end_when_idle`, `wait`. Permission asks are the provider's own
    business (Claude answers its control requests in `claude/runner.rs`).
 3. **Run events**: a run reports events in the board's run-log format (`activity.jsonl`, the `activity` bus event,
@@ -23,17 +23,38 @@ and `rust/board/tests/launch_args.rs`).
 4. **Board tools and identity**: `RunSetup::tools` (`BoardTools`: the board's own `ckanban mcp` plus its other
    servers) and `RunSetup::identity` (`Identity`: `CKANBAN_TICKET`, `CKANBAN_OUTPUT_DIR`, ...). The board's MCP
    server trusts the identity variables, so every provider must hand them to the server it starts.
-5. **Chat history**: `history()` (`ChatHistory`): only `transcript(id)` so far. Reading transcripts into the chat
+5. **Chat history**: `history()` (`ChatHistory`): only `transcript(id)` so far; `discard(id)` deletes a fork. Reading transcripts into the chat
    view (`sessions/`) moves here in milestone 3.
 6. **Side calls**: `side_call(SideCallInput)`: one short answer outside any conversation.
 
-## What goes through it (milestone 1)
+## What goes through it
 
-Ticket runs: work runs, chats and Planning chats, main tickets, tool ticket steps, done-check and stall resumes,
-retries, Stop, messages sent mid-run, stopping one background task, Keep waiting, and the take-over check. Not yet
-(milestone 2): quick chat, huddle helpers, ask_ticket, side calls' callers, the Context panel's `/context`, the
-front desk, gate's health check; they still call `claude/runner.rs` and `claude/install.rs` directly (also reachable
-as `runs::runner` and `runs::claude`).
+Every run the board starts: ticket runs (work runs, chats and Planning chats, main tickets, tool ticket steps,
+done-check and stall resumes, retries, Stop, messages sent mid-run, stopping one background task, Keep waiting, the
+take-over check), quick chats and the Telegram front desk (`quickchat/`), huddle helpers (`huddles/agents.rs`),
+ask_ticket (`runloop/ask.rs`: `fork`, `start`, then `discard` of the copy), and every side call (naming, linker,
+learner, helper, Say it simpler, Help me understand, Ask Claude first: `extras::side_caller()`). The health check uses
+`setup()`. Board code finds a conversation's transcript with `history().transcript(id)`. `for_bin`/`from_env` in
+`mod.rs` is the one place that picks the provider.
+
+`RunSetup` covers what those runs differ in: `planning`, `no_edit`, `no_commands` (ask_ticket: read only),
+`tools: None` (ask_ticket: no tool servers), `narrow` (the front desk: only some built-in tools, only the board's
+servers, more denied tools, provider settings), `keep_open_ms` (a huddle helper in monitor mode), and
+`Identity::quick_chat`.
+
+## Claude-only features (`Capabilities`)
+
+Some board features read or drive Claude Code's own files and commands and stay outside the interface; each is marked
+`// Claude-only:` in the code and has a flag in `Provider::capabilities()`, so a provider without it can have it
+hidden: the Context panel (`chat/context.rs`), Rewind, Fork from here and Branch (`chat/rewind.rs`, `chat/board.rs`,
+`chat/quick.rs`, `runloop/branch.rs`), open in a terminal (`browsers/terminals.rs`, the terminal command lines), the
+Connections and Agents settings and Claude's sign-in (`src/outside/mcp`, `src/outside/agents_admin.rs`,
+`src/outside/claude_signin.rs`), the plan meter (`extras/plan.rs`, `extras/usage.rs`, core's usage check), the
+artifact helper (`src/artifact.rs`) and the `/` menu (`chat/commands.rs`). Turning transcripts into the chat view
+(`sessions/`) is chat history and moves into the provider in milestone 3.
+
+The old paths `runs::runner`, `runs::claude` and `runs::side_call::SideCaller` still lead to the Claude code, for the
+launch tests that name them; board code doesn't use them.
 
 ## Adding a provider
 

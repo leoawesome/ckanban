@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::process::{ExitStatus, Stdio};
+use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -31,10 +31,7 @@ pub const BACKGROUND_GRACE_MS: u64 = 10_000;
 /// After Claude's turn ended with a result line, how long background tasks still running may go on before the board
 /// stops them so the run can end (a watch that never ends, such as a `pgrep -f` loop matching its own shell).
 pub const RESULT_TASK_GRACE_MS: u64 = 60_000;
-/// How long a monitor-mode huddle session stays open between turns before it exits.
-pub const MONITOR_IDLE_MS: u64 = 30 * 60_000;
-/// Board setting "Stall after": minutes without stream output before a run counts as stalled (0: never).
-pub const DEFAULT_STALL_MINUTES: u64 = 20;
+pub use crate::provider::run::{DEFAULT_STALL_MINUTES, MONITOR_IDLE_MS, RUN_IDENTITY_ENV, exit_code, inherited_env};
 /// After TERM, how long a stopped run gets before KILL.
 const KILL_AFTER: Duration = Duration::from_secs(5);
 const TASK_DONE: [&str; 4] = ["completed", "failed", "killed", "stopped"];
@@ -197,9 +194,6 @@ pub fn user_message(text: &str) -> String {
     js::stringify(&json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "text", "text": text }] } })) + "\n"
 }
 
-/// A run's identity vars: each run gets its own, never the ones of a run the daemon was started from.
-pub const RUN_IDENTITY_ENV: [&str; 4] = ["CKANBAN_TICKET", "CKANBAN_HUDDLE_AGENT", "CKANBAN_OUTPUT_DIR", "CKANBAN_FRONTDESK"];
-
 /// Switches Claude Code's own claude.ai artifact tools on in a `claude -p` run (`mcp__claude-artifacts__*`): headless
 /// runs count as SDK and get none without it. Undocumented (checked in Claude Code 2.1.337), so a later Claude Code
 /// may drop it; the prompts then fall back to the board's helper.
@@ -214,25 +208,9 @@ pub fn artifact_env(env: &mut BTreeMap<String, String>, on: bool) {
     env.insert(ARTIFACT_AUTO_OPEN_ENV.into(), "0".into());
 }
 
-/// The board's artifacts setting (More, the board's settings): on unless the board saved it off. A board that never
-/// saved it (no value, or null) counts as on, so new boards get the artifact tools; only an explicit off turns them off.
-pub fn artifacts_on(profile: Option<&Map<String, Value>>) -> bool {
-    match profile.and_then(|p| p.get("artifacts")) {
-        None | Some(Value::Null) => true,
-        v => js::truthy(v),
-    }
-}
+pub use crate::provider::artifacts_on;
 
-/// `inheritedEnv`: the environment minus run identity vars, so a child can't act as a run it doesn't belong to.
-pub fn inherited_env(env: impl IntoIterator<Item = (String, String)>) -> Vec<(String, String)> {
-    env.into_iter().filter(|(k, _)| !RUN_IDENTITY_ENV.contains(&k.as_str())).collect()
-}
 
-/// The exit code Bun gives: the code, or 128 + the signal that ended it.
-pub fn exit_code(s: ExitStatus) -> i32 {
-    use std::os::unix::process::ExitStatusExt;
-    s.code().or_else(|| s.signal().map(|n| 128 + n)).unwrap_or(-1)
-}
 
 /// What `start_run` takes (`startRun`'s options).
 pub struct RunOptions {

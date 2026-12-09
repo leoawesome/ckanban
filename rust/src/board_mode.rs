@@ -352,7 +352,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     }));
     // R11c: what runs for a huddle (helpers' runs, ticket sessions' replies, auto huddles, the session viewer), set
     // before recover() so helpers cut off by the last stop carry on.
-    let agents = Agents::new(&huddles, runs.clone(), Some(sessions.clone()), AgentOptions::from_env(&runs.opts.claude_bin));
+    let agents = Agents::new(&huddles, runs.clone(), Some(sessions.clone()), AgentOptions::from_env());
     huddles.set_runner(agents.clone());
     // R11a: huddles see ticket changes (a host moved to Done closes its huddles), wakes owed from before the start are
     // delivered, and the idle watchdog looks at the live ones every 30 s, off the runtime.
@@ -1489,6 +1489,7 @@ impl BoardMode {
         let bus = self.core.bus.clone();
         let emit: outside::Emit = Arc::new(move |v: Value| bus.emit_json(v));
         let home = ckanban_core::home::home_dir();
+        // Claude-only: Claude Code's config for the Connections window (`Capabilities::connections`).
         let claude_dir = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| home.clone());
         let claude_config = claude_dir.join(".claude.json");
         let mcp = outside::mcp::Mcp::new(outside::mcp::McpOptions::new(&self.root), emit.clone());

@@ -4,6 +4,8 @@
 //! Bun keeps a title cache refreshed in passes because reading a session summary there could mean a transcript read
 //! on its event loop; here titles come from `SessionInfo` (an in-memory cache), and the poll runs on a blocking
 //! thread, so it simply asks each time.
+//!
+//! Claude-only: looks for `claude` command lines (`Capabilities::terminal`).
 
 use std::collections::HashSet;
 use std::sync::Arc;

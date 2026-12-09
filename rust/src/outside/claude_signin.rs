@@ -16,6 +16,8 @@
 //!   output is only matched, never shown.
 //! - One phone notification when the sign-in will run out within 3 days (once per expiry date), and one when Claude is
 //!   signed out (again only after a sign-in); what was sent is in `claude-signin.json`.
+//!
+//! Claude-only: Claude Code's own account (`claude auth ...`); another provider brings its own sign-in (`Provider::setup`).
 
 use std::path::PathBuf;
 use std::process::Stdio;

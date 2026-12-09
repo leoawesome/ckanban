@@ -2,6 +2,8 @@
 //! board lists them for the composer's `/` picker and decides how to send a message that starts with one
 //! (`slash_message`). Claude Code's bundled skills are learned from a run's init event (`remember_init`) and saved in
 //! `<data>/claude-commands.json`, Bun's file.
+//!
+//! Claude-only: Claude Code's skills and commands, from its `.claude` folders and init event (`Capabilities::slash_commands`).
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};

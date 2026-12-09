@@ -2651,11 +2651,9 @@ fn ticket_topic(title: &str, body: &str) -> String {
     format!("{title} (from the ticket: {shown})")
 }
 
-/// `claudeSessionExists`: the transcript is somewhere under Claude's projects folder.
+/// `claudeSessionExists`: the provider keeps a transcript of the conversation.
 fn session_exists(sid: &str) -> bool {
-    let projects = ckanban_core::home::home_dir().join(".claude").join("projects");
-    let Ok(rd) = std::fs::read_dir(projects) else { return false };
-    rd.flatten().any(|d| d.path().join(format!("{sid}.jsonl")).exists())
+    !sid.is_empty() && crate::provider::from_env().history().transcript(sid).is_some()
 }
 
 /// The names of the files in an outputs folder, relative to it (a walk bounded like `listOutputs`).

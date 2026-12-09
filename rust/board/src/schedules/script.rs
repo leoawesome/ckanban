@@ -220,7 +220,7 @@ pub fn run_command(command: &str, cwd: &Path, env: &[(String, String)], timeout_
     cmd.arg("-c").arg(command).current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
     // `inheritedEnv()`: the server's environment without a run's identity (not the board's run identity: a job
     // command is not a board run).
-    for k in crate::runs::runner::RUN_IDENTITY_ENV {
+    for k in crate::provider::run::RUN_IDENTITY_ENV {
         cmd.env_remove(k);
     }
     for (k, v) in env {

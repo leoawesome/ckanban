@@ -15,6 +15,11 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, oneshot, watch};
 
+/// How long a monitor-mode huddle session stays open between turns before it exits.
+pub const MONITOR_IDLE_MS: u64 = 30 * 60_000;
+/// Board setting "Stall after": minutes without stream output before a run counts as stalled (0: never).
+pub const DEFAULT_STALL_MINUTES: u64 = 20;
+
 /// A background task the run is waiting on (a background agent, a workflow, a long shell): `BackgroundTask` in
 /// `src/core/types.ts`. Ids are the provider's own, opaque to the board.
 #[derive(Debug, Clone, PartialEq)]
@@ -187,3 +192,18 @@ impl RunHandle {
         self.ctl.push(Cmd::Stop);
     }
 }
+
+/// A run's identity vars: each run gets its own, never the ones of a run the daemon was started from.
+pub const RUN_IDENTITY_ENV: [&str; 4] = ["CKANBAN_TICKET", "CKANBAN_HUDDLE_AGENT", "CKANBAN_OUTPUT_DIR", "CKANBAN_FRONTDESK"];
+
+/// `inheritedEnv`: the environment minus run identity vars, so a child can't act as a run it doesn't belong to.
+pub fn inherited_env(env: impl IntoIterator<Item = (String, String)>) -> Vec<(String, String)> {
+    env.into_iter().filter(|(k, _)| !RUN_IDENTITY_ENV.contains(&k.as_str())).collect()
+}
+
+/// The exit code Bun gives: the code, or 128 + the signal that ended it.
+pub fn exit_code(s: std::process::ExitStatus) -> i32 {
+    use std::os::unix::process::ExitStatusExt;
+    s.code().or_else(|| s.signal().map(|n| 128 + n)).unwrap_or(-1)
+}
+

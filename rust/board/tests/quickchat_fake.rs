@@ -74,7 +74,7 @@ fn open(dir: tempfile::TempDir, root: PathBuf, projects: PathBuf, config: &Path,
     let opts = QuickChatOptions {
         claude_bin: fake(),
         env,
-        mcp: Some(Arc::new(|_| "{\"mcpServers\":{}}".to_string())),
+        mcp: Some(Arc::new(|_| ckanban_board::provider::BoardTools::default())),
         session_exists: Some(Arc::new(move |id| files::find_session_file(&p, id).is_some())),
     };
     let bus = Arc::new(Bus::new());

@@ -6,6 +6,8 @@
 //! async callers run it in `spawn_blocking`.
 //! Used by `ckanban artifact` (cli/artifact.rs), the MCP tools read_artifact and publish_artifact (mcp/artifact.rs),
 //! and, through `ckanban artifact publish-output`, the Share menu's Publish (outside/edge.rs).
+//!
+//! Claude-only: claude.ai artifact pages need Claude Code's Artifact tool (`Capabilities::artifacts`).
 
 use std::collections::HashMap;
 use std::io::{Read, Write};

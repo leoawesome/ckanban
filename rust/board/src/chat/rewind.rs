@@ -2,6 +2,8 @@
 //! before it, and Undo. Hidden git snapshots under `refs/ckanban/rewind/<ticket>/<ms>-<key>` (never a branch, never
 //! the user's own history), the session file cut with a `.before-rewind` copy beside it. Async (git runs as child
 //! processes); callers on a blocking thread use `tickets::writer::block`.
+//!
+//! Claude-only: cuts Claude Code's session file (`Capabilities::rewind`).
 
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;

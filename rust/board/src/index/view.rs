@@ -313,6 +313,7 @@ impl Viewer {
         let links = collect_links(session.as_ref().and_then(|s| s.get("artifacts")), &live.teammate_artifacts(slug, id), &results, t.get("shareLinks"));
         let resume = match sid {
             Some(s) if truthy(t.get("sessionId")) => {
+                // Claude-only: the "open in a terminal" command line (`Capabilities::terminal`).
                 Value::String(format!("cd {} && claude --resume {s}", shell_quote(&coalesce(&[t.get("workdir"), t.get("worktree"), profile.get("path")]))))
             }
             _ => Value::Null,
