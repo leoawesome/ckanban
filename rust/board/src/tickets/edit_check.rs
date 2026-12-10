@@ -51,9 +51,9 @@ pub struct Changed {
 
 /// The ticket's `editCheck`. `edited` are the edit calls' files as paths from the project folder; `complete` is false
 /// when the changed list was cut short (a very large change), so an edited file missing from it may still have
-/// changed and `unchanged` is left empty. `own`, when given, are the files that still differ from the base branch: a
-/// main ticket's copy takes in work from the main version (other tickets' merged work), which its Changes tab shows
-/// since it started but which no run of its own made, so only these can be `outside`.
+/// changed and `unchanged` is left empty. `own`, when given, are the files that still differ from the base branch: the
+/// Changes tab can hold other people's work (a main ticket's copy took in the main version; a pull request into
+/// another branch is compared with that branch), which no run of this ticket made, so only these can be `outside`.
 pub fn check_value(changed: &[Changed], edited: &[String], own: Option<&HashSet<String>>, complete: bool, at: &str) -> Value {
     let edited_set: HashSet<&str> = edited.iter().map(String::as_str).collect();
     let mut outside: Vec<String> = changed

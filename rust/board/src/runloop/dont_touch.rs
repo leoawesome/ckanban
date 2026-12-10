@@ -59,9 +59,11 @@ impl RunLoop {
         } else {
             had("dontTouchCheck").then_some(Value::Null)
         };
-        // A main ticket's Changes tab counts from where it started, so it also holds work its copy took in from the
-        // main version: only files still different from the base branch can be "outside".
-        let own = if is_main && !changed.is_empty() { self.own_files(&profile, &t.json).await } else { None };
+        // The Changes tab can hold work no run of this ticket made: a main ticket's counts from where it started, so it
+        // also has what its copy took in from the main version; a ticket whose pull request went into another branch
+        // compares against that branch, so it has everything the main version gained since. Only files that also
+        // still differ from the base branch can be "outside".
+        let own = if changed.is_empty() { None } else { self.own_files(&profile, &t.json).await };
         let edits = if changed.is_empty() { Value::Null } else { edit_check::check_value(&changed, &edited, own.as_ref(), complete, &now) };
         let edits = (!edits.is_null() || had("editCheck")).then_some(edits);
         if dont.is_some() || edits.is_some() {
@@ -113,15 +115,16 @@ impl RunLoop {
         .unwrap_or_default()
     }
 
-    /// The files a ticket's copy still changes against the base branch (names only), or None when git can't tell.
+    /// The files a ticket's copy still changes against the base branch (names only), or None when git can't tell (no
+    /// copy: a ticket working in the folder itself keeps the Changes tab's list as it is).
     async fn own_files(&self, profile: &Map<String, Value>, t: &Map<String, Value>) -> Option<std::collections::HashSet<String>> {
         let wt = t.get("worktree").and_then(Value::as_str).filter(|w| !w.is_empty()).map(PathBuf::from)?;
         let base = match profile.get("baseBranch").and_then(Value::as_str).filter(|b| !b.is_empty()) {
             Some(b) => b.to_string(),
             None => crate::git::repo::detect_base_branch(&wt).await,
         };
-        let pr_base = t.get("pr").and_then(|p| p.get("base")).and_then(Value::as_str);
-        crate::git::diff::changed_files(&wt, &base, pr_base).await.map(|v| v.into_iter().collect())
+        // The base branch itself, never the pull request's base (that is what the Changes tab already compares).
+        crate::git::diff::changed_files(&wt, &base, None).await.map(|v| v.into_iter().collect())
     }
 
     async fn save_checks(self: &Arc<Self>, slug: &str, id: &str, dont: Option<Value>, edits: Option<Value>) {
