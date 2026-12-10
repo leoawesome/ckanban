@@ -15,6 +15,8 @@ const TASK = "t_20261201_task";
 const STRAY = "t_20261201_stry";
 const FEAT = "t_20261201_feat";
 const PLAIN = "t_20261201_plai";
+const OTHER = "t_20261201_othr";
+const MOVER = "t_20261201_movr";
 
 function ticket(home: string, id: string, f: Record<string, unknown>): void {
   const dir = join(home, "profiles", SLUG, "tickets", id);
@@ -36,6 +38,8 @@ function seed(home: string, project: string): void {
   ticket(home, STRAY, { title: "Released before the rule", tool: true, kind: "build", parentId: null });
   ticket(home, FEAT, { title: "A task in a feature", tool: true, kind: "build", partOf: MAIN });
   ticket(home, PLAIN, { title: "Plain" });
+  ticket(home, OTHER, { title: "Another feature", mode: "interview", main: true });
+  ticket(home, MOVER, { title: "A task moved to another feature", tool: true, kind: "build", parentId: MAIN });
 }
 
 let d: Daemon;
@@ -92,5 +96,13 @@ describe("task mark and parent", () => {
     expect(meta(STRAY).title).toBe("Released, renamed");
     expect(meta(FEAT).tool).toBe(true);
     expect(meta(PLAIN).tool).toBeUndefined();
+  });
+
+  test("moving a plan's task into another feature keeps it a task", async () => {
+    const r = await d.api("PATCH", `${P}/tickets/${MOVER}`, { partOf: OTHER });
+    expect(r.status).toBe(200);
+    expect(r.data).toMatchObject({ id: MOVER, partOf: OTHER, tool: true });
+    expect(r.data.parentId).toBeFalsy();
+    expect(meta(MOVER)).toMatchObject({ partOf: OTHER, tool: true });
   });
 });

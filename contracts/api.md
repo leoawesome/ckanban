@@ -925,7 +925,7 @@ else is 400: planned tickets are retired. From a run, an unsuitable
 `partOf` is replaced and explained in `note`. Starting statuses from another ticket's run are checked for loops (409).
 
 **PATCH body.** Any of: `status`, `title`, `body`, `expectedBody`, `mode`, `order`, `notice: null`, `dependsOn`,
-`needs`, `tags`, `suggestedTags`, `parentId: null` (only clearing; lets a task go from its plan: also clears `planKey`, `dependsOn` and, unless it still has a `partOf`, its task mark `tool`), `partOf` (id or null), `parentSuggestion: null`,
+`needs`, `tags`, `suggestedTags`, `parentId: null` (only clearing; lets a task go from its plan: also clears `planKey` and `dependsOn`; unless it still has a `partOf`, it becomes its own work as an unlink does: `tool` and `showOnBoard` null, and `main: true` when it has tasks of its own), `partOf` (id or null), `parentSuggestion: null`,
 `showOnBoard`, `important`, `pinned`, `skipDoneCheck` (user only), `runCapUsd` (user only), `model`, `effort`, `ultracode` (user only), `chrome`,
 `browsers` (user only), `dontTouch` (see "Ticket cards, family, plans and work"), `confirmParallel`, `closeHuddle` (user only; true or false, else 400), `freshChat` (true or false, else 400), `oneSession` (only `true`, else 400).
 Notes:

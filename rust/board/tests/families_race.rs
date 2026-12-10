@@ -307,3 +307,51 @@ fn an_event_pushed_while_the_plan_is_marked_done_never_sits_in_a_done_plan() {
         assert!(!(p["state"] == "done" && inbox > 0), "round {round}: an event sits in a done plan: {p:?}");
     }
 }
+
+/// Moving a plan's task into a feature keeps it a task: the new `partOf` is written before the plan link is
+/// cleared, so no write leaves a task with no parent (which loads as a normal ticket).
+#[test]
+fn relinking_a_plan_task_keeps_its_task_mark() {
+    let b = board();
+    let main = ticket(&b, "Main", json!({ "main": true }));
+    let feature = ticket(&b, "Feature", json!({ "main": true }));
+    let task = ticket(&b, "Task", json!({ "tool": true, "kind": "build", "parentId": main }));
+    let t = b.f.set_part_of("b", &task, Some(&feature), None, true).unwrap();
+    assert!(t.tool, "still a task");
+    assert_eq!(t.part_of.as_deref(), Some(feature.as_str()));
+    assert_eq!(t.parent_id, None);
+}
+
+/// Unlinking a group task (with tasks of its own) makes it its own work, as before: a main ticket, no task mark.
+#[test]
+fn unlinking_a_group_task_makes_it_a_main_ticket() {
+    let b = board();
+    let main = ticket(&b, "Main", json!({ "main": true }));
+    let group = ticket(&b, "Group", json!({ "tool": true, "kind": "group", "parentId": main, "showOnBoard": true }));
+    ticket(&b, "Sub", json!({ "tool": true, "kind": "build", "parentId": group }));
+    let g = b.f.set_part_of("b", &group, None, None, true).unwrap();
+    assert!(!g.tool);
+    assert!(g.main);
+    assert!(g.get("showOnBoard").is_none_or(Value::is_null));
+}
+
+/// Letting a task go from its plan (`parentId: null`) clears its mark; one with tasks of its own becomes a main
+/// ticket; one that still hangs on a feature by `partOf` stays a task.
+#[test]
+fn releasing_a_task_clears_its_task_mark() {
+    let b = board();
+    let main = ticket(&b, "Main", json!({ "main": true }));
+    let plain = ticket(&b, "Plain task", json!({ "tool": true, "kind": "build", "parentId": main, "showOnBoard": true }));
+    let group = ticket(&b, "Group", json!({ "tool": true, "kind": "group", "parentId": main }));
+    ticket(&b, "Sub", json!({ "tool": true, "kind": "build", "parentId": group }));
+    let linked = ticket(&b, "Linked task", json!({ "tool": true, "kind": "build", "parentId": main, "partOf": main }));
+    let release = |id: &str| b.tickets.update("b", id, &json!({ "parentId": null }).as_object().unwrap().clone(), true).unwrap();
+    let p = release(&plain);
+    assert!(!p.tool && !p.main);
+    assert_eq!(p.get("tool"), Some(&Value::Null));
+    assert_eq!(p.get("showOnBoard"), Some(&Value::Null));
+    let g = release(&group);
+    assert!(!g.tool && g.main);
+    let l = release(&linked);
+    assert!(l.tool);
+}

@@ -317,7 +317,15 @@ impl Families {
                 return Err(problem);
             }
         }
+        // The ticket as it was: whether it was a task decides below (clearing the plan link alone makes a task with no
+        // other parent a normal ticket).
+        let was_tool = t.tool;
         if t.parent_id.as_deref().is_some_and(|p| Some(p) != parent) {
+            // The new parent goes in first, so the file never holds a task with no parent (which loads as a normal
+            // ticket) between the two writes.
+            if let Some(parent) = parent {
+                self.patch(slug, id, one("partOf", Value::from(parent)))?;
+            }
             t = self.tickets.update(slug, id, &one("parentId", Value::Null), false).map_err(msg)?;
         }
         let mut patch = Map::new();
@@ -325,7 +333,7 @@ impl Families {
         patch.insert("partOfVia".into(), if parent.is_some() { via.map(Value::from).unwrap_or(Value::Null) } else { Value::Null });
         patch.insert("parentSuggestion".into(), Value::Null);
         patch.insert("parentChecked".into(), true.into());
-        if parent.is_none() && t.tool {
+        if parent.is_none() && was_tool {
             patch.extend(self.own_work_patch(slug, &t, false));
         }
         let made_from = t.s("madeFrom").filter(|s| !s.is_empty());

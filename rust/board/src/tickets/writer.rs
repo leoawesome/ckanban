@@ -535,10 +535,17 @@ impl Tickets {
             clean.insert("parentId".into(), Value::Null);
             clean.insert("planKey".into(), Value::Null);
             clean.insert("dependsOn".into(), json!([]));
-            // Let go from its plan, a task becomes a normal ticket: its task mark goes too (unless it still hangs on
-            // a feature by `partOf`, where it stays a task of that feature).
+            // Let go from its plan, a task becomes its own work, as unlinking it does (`own_work_patch`): its task mark
+            // goes, it gets its own card, and a task that has tasks of its own becomes a main ticket. Unless it still
+            // hangs on a feature by `partOf`, where it stays a task of that feature.
             if current.tool && current.part_of.is_none() {
                 clean.insert("tool".into(), Value::Null);
+                if current.get("showOnBoard").is_some_and(|v| !v.is_null()) {
+                    clean.insert("showOnBoard".into(), Value::Null);
+                }
+                if !current.main && children_of(&list, id).iter().any(|c| c.tool) {
+                    clean.insert("main".into(), Value::Bool(true));
+                }
             }
         }
         if let Some(deps) = patch.get("dependsOn").filter(|_| !cleared_parent) {
