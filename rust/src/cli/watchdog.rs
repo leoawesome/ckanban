@@ -697,7 +697,9 @@ mod tests {
         assert!(lock(&dir, Duration::from_millis(300)).is_none());
         assert!(t.elapsed() >= Duration::from_millis(300));
         drop(held);
-        assert!(lock(&dir, Duration::ZERO).is_some());
+        // Free again. Not at once: another test starting a program at this moment gives the child a copy of the lock
+        // until it runs its program (the file is close-on-exec), which on a busy Mac can take a moment.
+        assert!(lock(&dir, Duration::from_secs(2)).is_some());
         write_state(&dir, &State { reloads: 1, ..Default::default() });
         mark_restart(&dir);
         queue_notice(&dir, Notice { at: 0.0, kind: "reload".into(), text: "x".into() });
