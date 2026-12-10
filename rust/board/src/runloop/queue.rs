@@ -238,7 +238,9 @@ impl RunLoop {
             return;
         }
         if self.restart_pending() {
-            self.patch_quiet(slug, id, obj(json!({ "refineStarted": true, "interrupted": { "at": now_iso(), "mode": "refine", "prompt": { "text": "" }, "held": true } })));
+            let mut p = obj(json!({ "refineStarted": true, "interrupted": { "at": now_iso(), "mode": "refine", "prompt": { "text": "" }, "held": true } }));
+            p.extend(self.conversation_mark(slug, &t));
+            self.patch_quiet(slug, id, p);
             return;
         }
         let chat = super::types::Chat { text: String::new(), mode: "refine".into(), ..Default::default() };

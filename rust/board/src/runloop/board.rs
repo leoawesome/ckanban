@@ -390,6 +390,19 @@ impl RunLoop {
         self.providers.for_run(&self.tickets.provider_of(slug, &t, profile.as_ref()))
     }
 
+    /// The `conversationProvider` to save in the same patch that marks a conversation as started (`refineStarted`):
+    /// the AI ticket `t` (as it is before that mark) resolves to. Without it, a started mark with no saved AI reads
+    /// as an old Claude chat (`provider::conversation_provider`), so a Codex ticket's Planning chat ran on Claude.
+    /// Nothing when the ticket already has a saved AI. Blocking.
+    pub(super) fn conversation_mark(&self, slug: &str, t: &Tk) -> Map<String, Value> {
+        let mut m = Map::new();
+        if t.s("conversationProvider").is_none_or(str::is_empty) {
+            let profile = self.profile(slug);
+            m.insert("conversationProvider".into(), Value::String(self.tickets.provider_of(slug, t, profile.as_ref())));
+        }
+        m
+    }
+
     pub(super) fn arc(&self) -> Arc<RunLoop> {
         self.me.upgrade().expect("the run loop is alive")
     }
@@ -604,7 +617,9 @@ impl RunLoop {
         // The user chats on a Backlog card: it is being shaped now, so it shows in Planning.
         let parent_active = t.parent_id.as_deref().and_then(|p| self.get(slug, p)).is_some_and(|p| crate::index::attention::plan_active(&p));
         if t.status == "backlog" && user && !opts.follow_up && !local && !parent_active {
-            t = self.patch(slug, id, obj(json!({ "status": "planning", "refineStarted": true })))?;
+            let mut p = obj(json!({ "status": "planning", "refineStarted": true }));
+            p.extend(self.conversation_mark(slug, &t));
+            t = self.patch(slug, id, p)?;
         }
         // The user (or the board's automatic continue) picks it up again: the limit wait is over.
         if t.is("limit") && !opts.peer && !opts.host_wake && !opts.follow_up {
@@ -1008,7 +1023,13 @@ impl RunLoop {
             }
             _ => json!({ "status": "in_progress", "outcome": null, "error": null, "limit": null, "capHit": null, "lastActivity": "Starting…", "runStartedAt": now, "waitingOn": null, "stalled": null }),
         };
-        self.patch(slug, id, obj(p))?;
+        let mut p = obj(p);
+        if p.contains_key("refineStarted")
+            && let Some(t) = &t
+        {
+            p.extend(self.conversation_mark(slug, t));
+        }
+        self.patch(slug, id, p)?;
         Ok(())
     }
 
