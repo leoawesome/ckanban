@@ -51,12 +51,14 @@ pub struct Changed {
 
 /// The ticket's `editCheck`. `edited` are the edit calls' files as paths from the project folder; `complete` is false
 /// when the changed list was cut short (a very large change), so an edited file missing from it may still have
-/// changed and `unchanged` is left empty.
-pub fn check_value(changed: &[Changed], edited: &[String], complete: bool, at: &str) -> Value {
+/// changed and `unchanged` is left empty. `own`, when given, are the files that still differ from the base branch: a
+/// main ticket's copy takes in work from the main version (other tickets' merged work), which its Changes tab shows
+/// since it started but which no run of its own made, so only these can be `outside`.
+pub fn check_value(changed: &[Changed], edited: &[String], own: Option<&HashSet<String>>, complete: bool, at: &str) -> Value {
     let edited_set: HashSet<&str> = edited.iter().map(String::as_str).collect();
     let mut outside: Vec<String> = changed
         .iter()
-        .filter(|c| !edited_set.contains(c.path.as_str()) && !is_lockfile(&c.path))
+        .filter(|c| !edited_set.contains(c.path.as_str()) && !is_lockfile(&c.path) && own.is_none_or(|o| o.contains(&c.path)))
         .map(|c| c.path.clone())
         .collect();
     outside.sort();
@@ -92,19 +94,19 @@ mod tests {
 
     #[test]
     fn everything_edited_is_null() {
-        assert_eq!(check_value(&[ch("a.ts"), ch("b/c.ts")], &s(&["a.ts", "b/c.ts"]), true, "t"), Value::Null);
-        assert_eq!(check_value(&[], &[], true, "t"), Value::Null);
+        assert_eq!(check_value(&[ch("a.ts"), ch("b/c.ts")], &s(&["a.ts", "b/c.ts"]), None, true, "t"), Value::Null);
+        assert_eq!(check_value(&[], &[], None, true, "t"), Value::Null);
     }
 
     #[test]
     fn changed_without_an_edit_and_edited_without_a_change() {
-        let v = check_value(&[ch("a.ts"), ch("gen/out.json"), ch("z.ts")], &s(&["a.ts", "gone.ts"]), true, "now");
+        let v = check_value(&[ch("a.ts"), ch("gen/out.json"), ch("z.ts")], &s(&["a.ts", "gone.ts"]), None, true, "now");
         assert_eq!(v, json!({ "at": "now", "outside": ["gen/out.json", "z.ts"], "moreOutside": 0, "unchanged": ["gone.ts"], "moreUnchanged": 0 }));
     }
 
     #[test]
     fn lockfiles_are_skipped_both_ways() {
-        let v = check_value(&[ch("bun.lock"), ch("rust/Cargo.lock"), ch("web/package-lock.json")], &s(&["yarn.lock"]), true, "t");
+        let v = check_value(&[ch("bun.lock"), ch("rust/Cargo.lock"), ch("web/package-lock.json")], &s(&["yarn.lock"]), None, true, "t");
         assert_eq!(v, Value::Null);
         assert!(!is_lockfile("src/lock.ts"));
         assert!(is_lockfile("go.sum"));
@@ -113,22 +115,32 @@ mod tests {
     #[test]
     fn a_rename_counts_its_old_name_as_changed() {
         let moved = Changed { path: "new.ts".into(), old_path: Some("old.ts".into()) };
-        let v = check_value(&[moved], &s(&["old.ts", "new.ts"]), true, "t");
+        let v = check_value(&[moved], &s(&["old.ts", "new.ts"]), None, true, "t");
         assert_eq!(v, Value::Null);
     }
 
     #[test]
     fn a_cut_short_list_names_no_unchanged_files() {
-        let v = check_value(&[ch("a.ts")], &s(&["b.ts"]), false, "t");
+        let v = check_value(&[ch("a.ts")], &s(&["b.ts"]), None, false, "t");
         assert_eq!(v["outside"], json!(["a.ts"]));
         assert_eq!(v["unchanged"], json!([]));
-        assert_eq!(check_value(&[ch("a.ts")], &s(&["a.ts", "b.ts"]), false, "t"), Value::Null);
+        assert_eq!(check_value(&[ch("a.ts")], &s(&["a.ts", "b.ts"]), None, false, "t"), Value::Null);
+    }
+
+    #[test]
+    fn work_taken_in_from_the_main_version_is_not_outside() {
+        let own: HashSet<String> = ["mine.ts".to_string()].into();
+        let v = check_value(&[ch("mine.ts"), ch("merged/other.ts")], &[], Some(&own), true, "t");
+        assert_eq!(v["outside"], json!(["mine.ts"]));
+        // Everything already in the main version: nothing to flag; an edited file the copy changed isn't "unchanged".
+        let none: HashSet<String> = HashSet::new();
+        assert_eq!(check_value(&[ch("mine.ts"), ch("merged/other.ts")], &s(&["mine.ts"]), Some(&none), true, "t"), Value::Null);
     }
 
     #[test]
     fn long_lists_are_counted_past_the_shown_ones() {
         let many: Vec<Changed> = (0..SHOWN + 3).map(|i| ch(&format!("f{i:03}.ts"))).collect();
-        let v = check_value(&many, &[], true, "t");
+        let v = check_value(&many, &[], None, true, "t");
         assert_eq!(v["outside"].as_array().unwrap().len(), SHOWN);
         assert_eq!(v["moreOutside"], json!(3));
     }
