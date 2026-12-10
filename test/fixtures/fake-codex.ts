@@ -8,9 +8,11 @@
 // What a turn does depends on words in its message: CALL-TOOL (a ckanban update_status call), SHELL (a command),
 // ASK (asks to change a file and to run a board tool, and reports the answers), SLEEP (starts a detached `sleep 300`
 // and waits to be interrupted), JOB (a shell in a session of its own starts a background `bun` job and exits, as
-// `server &` does, then waits to be interrupted), RESULT-DONE (the answer ends with a done result line), SLOW (waits 1.5 s before answering, for steering), SLOW-START (answers turn/start after 3 s), FAIL-MODEL / LIMIT (the turn fails
+// `server &` does, and a shared `sccache` ({sharedPid}), then waits to be interrupted), RESULT-DONE (the answer ends with a done result line), SLOW (waits 1.5 s before answering, for steering), SLOW-START (answers turn/start after 3 s), FAIL-MODEL / LIMIT (the turn fails
 // with modelNotFound / usageLimitExceeded). The final answer is "Done: <message>" plus "+ <steer>" per steer.
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 
@@ -88,6 +90,14 @@ async function runTurn(text: string) {
     sh.stdout.on("data", (d) => (out += d));
     await new Promise((r) => sh.on("close", r));
     log({ jobPid: Number(out.trim()) });
+    // A shared program the run happened to start (as cargo starts the `sccache` server): it must outlive Stop.
+    const dir = mkdtempSync(join(tmpdir(), "fake-codex-"));
+    symlinkSync(process.execPath, join(dir, "sccache"));
+    const sh2 = spawn("/bin/sh", ["-c", `"${join(dir, "sccache")}" -e "setTimeout(() => {}, 300000)" >/dev/null 2>&1 & echo $!`], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+    let out2 = "";
+    sh2.stdout.on("data", (d) => (out2 += d));
+    await new Promise((r) => sh2.on("close", r));
+    log({ sharedPid: Number(out2.trim()) });
     note("item/started", { item: item("commandExecution", { command: "/bin/zsh -lc 'server &'", status: "inProgress" }) });
     await new Promise<void>((r) => (t.wake = r));
   }

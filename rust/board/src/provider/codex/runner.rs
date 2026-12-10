@@ -578,31 +578,45 @@ async fn sweep(tree: &HashSet<u32>) {
     }
 }
 
-/// The user's processes (other than this one) whose environment has `RUN_TAG_ENV=tag`. Blocking (one `sysctl` or
-/// `/proc` read per process): call it on the blocking pool.
+/// Programs a run may start once for everyone (a build cache, a terminal multiplexer, key agents): they keep the
+/// environment of the run that happened to start them, but other tickets and the user rely on them, so a stop never
+/// kills them.
+pub const SHARED_PROGRAMS: [&str; 9] = ["sccache", "tmux", "screen", "watchman", "gpg-agent", "ssh-agent", "dirmngr", "keyboxd", "Docker"];
+
+/// The user's processes (other than this one and shared programs, `SHARED_PROGRAMS`) whose environment has
+/// `RUN_TAG_ENV=tag`. Blocking (one `sysctl` or `/proc` read per process): call it on the blocking pool.
 pub fn tagged(tag: &str) -> Vec<u32> {
-    let want = format!("{RUN_TAG_ENV}={tag}");
     let me = std::process::id();
     let uid = unsafe { libc::getuid() };
     let mut found = Vec::new();
     // One `ps` for the pids of this user's processes (a few hundred to a few thousand: only read on a stop).
-    let Ok(out) = std::process::Command::new("ps").args(["-axo", "pid=,uid="]).stdin(Stdio::null()).stderr(Stdio::null()).output() else { return found };
+    let Ok(out) = std::process::Command::new("/bin/ps").args(["-axo", "pid=,uid="]).stdin(Stdio::null()).stderr(Stdio::null()).output() else { return found };
     for l in String::from_utf8_lossy(&out.stdout).lines() {
         let mut w = l.split_whitespace();
         let (Some(Ok(pid)), Some(Ok(u))) = (w.next().map(str::parse::<u32>), w.next().map(str::parse::<u32>)) else { continue };
         if u != uid || pid <= 1 || pid == me {
             continue;
         }
-        if env_of(pid).is_some_and(|env| env.split(|b| *b == 0).any(|v| v == want.as_bytes())) {
+        if has_tag(pid, tag) {
             found.push(pid);
         }
     }
     found
 }
 
-/// A process's environment as `NAME=value` strings separated by NUL (None when it can't be read).
+/// `pid` still carries `RUN_TAG_ENV=tag` and isn't a shared program (checked again right before each signal, so a
+/// pid freed and reused since the listing is left alone).
+pub fn has_tag(pid: u32, tag: &str) -> bool {
+    let want = format!("{RUN_TAG_ENV}={tag}");
+    let Some((exe, env)) = exe_env_of(pid) else { return false };
+    let name = exe.rsplit('/').next().unwrap_or("");
+    !SHARED_PROGRAMS.contains(&name) && env.split(|b| *b == 0).any(|v| v == want.as_bytes())
+}
+
+/// A process's executable path and its environment as `NAME=value` strings separated by NUL (None when it can't
+/// be read).
 #[cfg(target_os = "macos")]
-fn env_of(pid: u32) -> Option<Vec<u8>> {
+fn exe_env_of(pid: u32) -> Option<(String, Vec<u8>)> {
     // KERN_PROCARGS2: argc, the executable path, argv, then the environment, NUL separated.
     let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as i32];
     let mut size: libc::size_t = 0;
@@ -614,21 +628,42 @@ fn env_of(pid: u32) -> Option<Vec<u8>> {
         return None;
     }
     buf.truncate(size);
-    let argc = i32::from_ne_bytes(buf[..4].try_into().ok()?).max(0) as usize;
+    let argc = i32::from_ne_bytes(buf.get(..4)?.try_into().ok()?).max(0) as usize;
+    let path_len = buf.get(4..)?.iter().position(|b| *b == 0)?;
+    let exe = String::from_utf8_lossy(&buf[4..4 + path_len]).into_owned();
     // Skip the path and its padding, then argc arguments: what is left is the environment.
-    let mut i = 4 + buf[4..].iter().position(|b| *b == 0)?;
+    let mut i = 4 + path_len;
     while buf.get(i) == Some(&0) {
         i += 1;
     }
     for _ in 0..argc {
         i += buf.get(i..)?.iter().position(|b| *b == 0)? + 1;
     }
-    Some(buf.split_off(i.min(buf.len())))
+    Some((exe, buf.split_off(i.min(buf.len()))))
 }
 
 #[cfg(not(target_os = "macos"))]
-fn env_of(pid: u32) -> Option<Vec<u8>> {
-    std::fs::read(format!("/proc/{pid}/environ")).ok()
+fn exe_env_of(pid: u32) -> Option<(String, Vec<u8>)> {
+    let exe = std::fs::read_link(format!("/proc/{pid}/exe")).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    Some((exe, std::fs::read(format!("/proc/{pid}/environ")).ok()?))
+}
+
+/// Signals each of `pids` that still carries the tag (on the blocking pool).
+async fn signal_tagged(pids: Vec<u32>, tag: &str, sig: i32) -> Vec<u32> {
+    let t = tag.to_string();
+    tokio::task::spawn_blocking(move || {
+        pids.into_iter()
+            .filter(|p| {
+                let ok = has_tag(*p, &t);
+                if ok {
+                    unsafe { libc::kill(*p as i32, sig) };
+                }
+                ok
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 /// After a stop: kills what is left of Codex's tree (`sweep`) and every process tagged with this run's `tag`.
@@ -639,13 +674,9 @@ async fn sweep_run(tree: &HashSet<u32>, tag: &str) {
     if left.is_empty() {
         return;
     }
-    for p in &left {
-        unsafe { libc::kill(*p as i32, libc::SIGTERM) };
-    }
+    let left = signal_tagged(left, tag, libc::SIGTERM).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
-    for p in &left {
-        unsafe { libc::kill(*p as i32, libc::SIGKILL) };
-    }
+    signal_tagged(left, tag, libc::SIGKILL).await;
 }
 
 /// A tag no other run of this daemon (or another daemon) has.
