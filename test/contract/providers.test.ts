@@ -74,6 +74,22 @@ describe("GET /api/providers", () => {
   });
 });
 
+describe("Codex default", () => {
+  test("is the model Codex's own config sets, listed even when Codex doesn't offer it", async () => {
+    writeFileSync(d.env.FAKE_CODEX_STATE, JSON.stringify({ configModel: "gpt-fake-config", configEffort: "high" }));
+    try {
+      const codex = (await d.api("POST", "/api/providers/refresh", {})).data.find((p: any) => p.id === "codex");
+      expect(codex.models.filter((m: any) => m.default).map((m: any) => m.id)).toEqual(["gpt-fake-config"]);
+      expect(codex.models[0]).toEqual({ id: "gpt-fake-config", label: "gpt-fake-config", efforts: ["low", "medium", "high"], default: true, defaultEffort: "high" });
+      expect(codex.models.map((m: any) => m.id)).toEqual(["gpt-fake-config", "gpt-fake-1", "gpt-fake-mini"]);
+    } finally {
+      rmSync(d.env.FAKE_CODEX_STATE, { force: true });
+    }
+    const after = (await d.api("POST", "/api/providers/refresh", {})).data.find((p: any) => p.id === "codex");
+    expect(after.models.find((m: any) => m.default).id).toBe("gpt-fake-1");
+  });
+});
+
 describe("the board's AI settings", () => {
   test("provider, codexModel and codexEffort are checked and saved; null clears", async () => {
     expect((await d.api("PATCH", P, { provider: "gpt" })).status).toBe(400);
@@ -161,6 +177,23 @@ describe("a ticket's provider", () => {
     expect((await ticket(t.id)).sessionId).toBe(done.sessionId);
   }, 70_000);
 
+  test("a long Codex command shows on the card and in the chat while it runs", async () => {
+    const t = (await create({ title: "Long command SLEEP", provider: "codex", model: "gpt-fake-1", effort: "low", status: "ready", mode: "auto" })).data;
+    const running = await until(async () => {
+      const x = await ticket(t.id);
+      return x.running && x.lastActivity === "Running sleep" ? x : null;
+    }, 30_000, "the card to show the running command").catch(async (e) => {
+      console.error(JSON.stringify(await ticket(t.id)));
+      throw e;
+    });
+    expect(running.running).toBe(true);
+    const events = readJsonl(join(d.home, "profiles", SLUG, "tickets", t.id, "activity.jsonl")).map((l: any) => l.event);
+    const step = events.flatMap((e: any) => (e.type === "assistant" ? e.message.content : [])).find((b: any) => b.type === "tool_use" && b.name === "Bash");
+    expect(step.input.command).toBe("sleep 300");
+    expect((await d.api("POST", `${T(t.id)}/stop`, {})).status).toBeLessThan(300);
+    await until(async () => !(await ticket(t.id)).running, 30_000, "the run to stop");
+  }, 70_000);
+
   test("a Codex ticket whose Codex isn't signed in ends with what to do", async () => {
     writeFileSync(d.env.FAKE_CODEX_STATE, JSON.stringify({ signedOut: true }));
     try {
@@ -221,6 +254,60 @@ describe("a ticket's provider", () => {
     // The same AI again is fine.
     expect((await d.api("PATCH", T(t.id), { provider: "claude" })).status).toBe(200);
     expect((await ticket(t.id)).provider).toBe("claude");
+  }, 40_000);
+});
+
+describe("a Codex ticket's Planning chat runs on Codex", () => {
+  const log = () => readJsonl(d.env.FAKE_CODEX_LOG) as any[];
+  const startedFor = (id: string) => log().some((l) => l.method === "thread/start" && l.params.config?.mcp_servers?.ckanban?.env?.CKANBAN_TICKET === `${SLUG}/${id}`);
+  const ranOnCodex = async (id: string) => {
+    await until(() => startedFor(id), 30_000, "the Planning chat to start on Codex");
+    const done = await until(async () => {
+      const x = await ticket(id);
+      return x.sessionStarted === true && !x.running ? x : null;
+    }, 30_000, "the Planning chat to end");
+    expect(done.status).toBe("planning");
+    expect(done.conversationProvider).toBe("codex");
+    expect(meta(id).conversationProvider).toBe("codex");
+  };
+
+  test("moved from Backlog to Planning", async () => {
+    const t = (await create({ title: "Plan on Codex", body: "x", provider: "codex", model: "gpt-fake-1", effort: "low" })).data;
+    expect((await d.api("PATCH", T(t.id), { status: "planning" })).status).toBe(200);
+    await ranOnCodex(t.id);
+  }, 70_000);
+
+  test("created straight in Planning", async () => {
+    const t = (await create({ title: "Quick plan on Codex", body: "x", provider: "codex", status: "planning" })).data;
+    await ranOnCodex(t.id);
+  }, 70_000);
+
+  test("a message typed on its Backlog card", async () => {
+    const t = (await create({ title: "Typed on Codex", body: "x", provider: "codex" })).data;
+    expect((await d.api("POST", `${T(t.id)}/chat`, { text: "shape it" })).status).toBe(202);
+    await ranOnCodex(t.id);
+  }, 70_000);
+
+  test("an old started chat with no saved AI still carries on with Claude", async () => {
+    const t = (await create({ title: "Old Claude chat", body: "x", provider: "codex" })).data;
+    // As a ticket from before the feature: its Planning chat started, and no conversationProvider was saved.
+    const file = join(d.home, "profiles", SLUG, "tickets", t.id, "ticket.md");
+    // Written again until the board reads it (its own late write of the new ticket may land after the first one).
+    await until(async () => {
+      const raw = readFileSync(file, "utf8");
+      if (!raw.includes("\nrefineStarted: true\n")) writeFileSync(file, raw.replace(/\ntitle: .*\n/, (m) => `${m}refineStarted: true\n`));
+      return (await ticket(t.id)).refineStarted === true;
+    }, 10_000, "the board to read the edited ticket");
+    expect((await d.api("POST", `${T(t.id)}/chat`, { text: "carry on" })).status).toBe(202);
+    const done = await until(async () => {
+      const x = await ticket(t.id);
+      return x.sessionStarted === true && !x.running ? x : null;
+    }, 30_000, "the chat run to end").catch(async (e) => {
+      console.error(JSON.stringify(await ticket(t.id)));
+      throw e;
+    });
+    expect(done.conversationProvider).toBe("claude");
+    expect(startedFor(t.id)).toBe(false);
   }, 40_000);
 });
 
