@@ -5841,6 +5841,40 @@ button.composer-old:hover { color: var(--text); }
 .task-models-table td:first-child { font-weight: 500; }
 .task-what { display: block; font-weight: 400; }
 .task-models-foot { display: flex; align-items: center; gap: var(--sp-3h); flex-wrap: wrap; margin-top: var(--sp-2h); }
+/* Task models' AI column on a phone: each row is a card, name on top, its AI under it, then model and effort side by side. */
+@media (max-width: 720px) {
+  .task-models-table.with-ai thead { display: none; }
+  .task-models-table.with-ai, .task-models-table.with-ai tbody { display: block; }
+  .task-models-table.with-ai tr {
+    display: grid; grid-template-columns: 1fr 1fr; grid-template-areas: "name name" "ai ai" "model effort"; gap: var(--sp-3);
+    border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-3h); margin-bottom: var(--sp-3);
+  }
+  .task-models-table.with-ai td { display: block; padding: 0; border-top: 0; min-width: 0; }
+  .task-models-table.with-ai .task-name { grid-area: name; }
+  .task-models-table.with-ai .task-ai { grid-area: ai; }
+  .task-models-table.with-ai .task-model { grid-area: model; }
+  .task-models-table.with-ai .task-effort { grid-area: effort; }
+  .task-models-table.with-ai .roster-select .select-trigger { width: 100%; min-height: var(--tap); font-size: var(--fs-md); padding: var(--sp-2h) var(--sp-3h); }
+}
+
+/* Board settings: AI section (each AI's sign-in state and plan usage, Check again) */
+.ai-section { gap: var(--sp-3); }
+.ai-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-3h) var(--sp-4); }
+.ai-row-main { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+.ai-row-head { display: flex; align-items: center; gap: var(--sp-3); }
+.badge.ai-state.ok { background: var(--ok-soft); color: var(--ok); }
+.badge.ai-state.warn { background: var(--warn-soft); color: var(--warn); }
+.badge.ai-state.off { background: var(--surface-2); color: var(--muted); }
+.ai-bar { height: var(--sp-2h); width: min(240px, 100%); background: var(--surface-2); border-radius: var(--r-pill); overflow: hidden; }
+.ai-bar > i { display: block; height: 100%; background: var(--ok); border-radius: var(--r-pill); transition: width var(--dur-fast); }
+.ai-bar.warn > i { background: var(--warn); }
+.ai-warn { color: var(--warn); font-weight: 600; }
+.ai-check { flex: none; min-height: 40px; }
+@media (max-width: 720px) {
+  .ai-row { flex-direction: column; align-items: stretch; }
+  .ai-section .row.two { grid-template-columns: 1fr; }
+  .ai-check { min-height: var(--tap); }
+}
 /* Phone chat fixes (ticket Chat tab): one-line banner, question footer that wraps, 40px step rows that open to their
    full text, proposed tickets with their status under the title, 14px minimum for step rows and file buttons. */
 .qfoot .qback:not(:disabled) { color: var(--text); }

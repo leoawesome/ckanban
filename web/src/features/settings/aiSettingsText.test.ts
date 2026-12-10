@@ -1,0 +1,60 @@
+import { expect, test } from "bun:test";
+import type { ProviderInfo } from "../../lib/api/types/providers";
+import { aiState, aiWindows, otherWindowsLine, planName, usageLine, usageWarning } from "./aiSettingsText";
+
+const now = Date.parse("2026-12-11T15:00:00");
+const inHours = (h: number) => new Date(now + h * 3600_000).toISOString();
+const caps = { contextPanel: false, rewind: false, terminal: false, connections: false, usageMeter: false, artifacts: false, slashCommands: false };
+const codex = (over: Partial<ProviderInfo> = {}): ProviderInfo => ({
+  id: "codex", name: "Codex", installed: true, signedIn: true, account: null, plan: "plus", models: [], capabilities: caps,
+  usage: {
+    kind: "plan", plan: "plus", warnAt: 80, windows: [
+      { id: "primary", label: "5 hour", usedPercent: 42, resetsAt: inHours(3.5), warn: false, full: false },
+      { id: "secondary", label: "weekly", usedPercent: 18, resetsAt: inHours(80), warn: false, full: false },
+    ],
+  },
+  ...over,
+});
+const claude = (usage: unknown): ProviderInfo => ({
+  id: "claude", name: "Claude", installed: true, signedIn: null, account: null, plan: "max", models: [], capabilities: caps, usage,
+});
+
+test("Codex signed in on a plan: percent of the 5 hour window and its reset", () => {
+  expect(aiState(codex(), "Codex", true)).toEqual({ tone: "ok", label: "Signed in", hint: null });
+  expect(usageLine(codex(), now)).toBe("ChatGPT Plus · 42% of the 5 hour limit, resets 18:30");
+  expect(otherWindowsLine(codex(), now)).toBe("Weekly: 18%");
+  expect(usageWarning(codex(), now)).toBeNull();
+});
+
+test("a window above 80% warns; a full one says its tickets wait", () => {
+  const u = (p: number) => codex({ usage: { kind: "plan", plan: "pro", windows: [{ id: "primary", label: "5 hour", usedPercent: p, resetsAt: inHours(1) }] } });
+  expect(aiWindows(u(85), now)[0].warn).toBe(true);
+  expect(usageWarning(u(85), now)).toBe("Almost at the 5 hour limit (85%).");
+  expect(usageWarning(u(100), now)).toBe("The 5 hour limit is used up: its tickets wait until it resets.");
+  expect(aiWindows(u(79), now)[0].warn).toBe(false);
+  expect(planName(u(10))).toBe("ChatGPT Pro");
+});
+
+test("a window whose reset has passed shows 0%", () => {
+  const u = codex({ usage: { kind: "plan", windows: [{ id: "primary", label: "5 hour", usedPercent: 99, resetsAt: inHours(-1) }] } });
+  expect(aiWindows(u, now)[0]).toEqual({ label: "5 hour", percent: 0, resetsAt: null, warn: false });
+});
+
+test("signed out, not installed, API key and not asked yet", () => {
+  expect(aiState(codex({ signedIn: false }), "Codex", true)).toEqual({ tone: "warn", label: "Not signed in", hint: "Open Terminal, run codex login, then tap Check again." });
+  expect(usageLine(codex({ signedIn: false }), now)).toBeNull();
+  expect(aiWindows(codex({ signedIn: false }), now)).toEqual([]);
+  expect(otherWindowsLine(codex({ signedIn: false }), now)).toBeNull();
+  expect(aiState(codex({ installed: false }), "Codex", false).label).toBe("Not installed");
+  expect(aiState(null, "Codex", true).hint).toBe("Install Codex on this Mac, then tap Check again.");
+  expect(usageLine(codex({ usage: { kind: "apiKey", windows: [] } }), now)).toBe("Signed in with an API key: there is no plan limit to show.");
+  expect(usageLine(codex({ usage: null }), now)).toBe("ChatGPT Plus · Plan usage shows after its first run or within a few minutes.");
+});
+
+test("Claude: its kept /api/usage numbers", () => {
+  const c = claude({ windows: [{ key: "five_hour", label: "5-hour", percent: 31, resetsAt: null }, { key: "seven_day_opus", label: "x", percent: 90, resetsAt: null }], fetchedAt: "" });
+  expect(aiState(c, "Claude", true).label).toBe("Signed in");
+  expect(usageLine(c, now)).toBe("Max plan · 31% of the 5 hour limit");
+  expect(usageWarning(c, now)).toBeNull();
+  expect(aiState(claude({ error: "No credentials", fetchedAt: "" }), "Claude", true).label).toBe("Installed");
+});
