@@ -72,7 +72,11 @@ function ChannelRow({ ch, title, detail, onToggle, children }: {
  * the helper knows about you, and More (its model, message format, kinds). Picking one shows its settings on the right
  * (desktop) or on a screen with a back arrow (phone), like the Automations window. Every switch saves at once.
  */
-export function NotificationsDialog({ profile, onClose }: { profile: string | null; onClose: () => void }) {
+export function NotificationsDialog({ profile, onClose, start }: {
+  profile: string | null; onClose: () => void;
+  /** Open on this setting (on a phone, straight on its own screen), e.g. "push" from the Get started checklist. */
+  start?: Pane;
+}) {
   const [state, setState] = useState<NotifyState | null>(null);
   const [url, setUrl] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -80,8 +84,8 @@ export function NotificationsDialog({ profile, onClose }: { profile: string | nu
   const { status } = useHelper();
   const phone = usePhone();
   /** The setting shown on the right (desktop) or on its own screen (phone, while phoneOpen). */
-  const [pane, setPane] = useState<Pane>("helper");
-  const [phoneOpen, setPhoneOpen] = useState(false);
+  const [pane, setPane] = useState<Pane>(start ?? "helper");
+  const [phoneOpen, setPhoneOpen] = useState(!!start);
   const [recapIsOn, setRecapIsOn] = useRecapSetting();
 
   /** Every setting here saves at once: "✓ Saved" shows for a moment after each one. */
@@ -343,7 +347,7 @@ export function NotificationsDialog({ profile, onClose }: { profile: string | nu
   );
 }
 
-type Pane = "helper" | "mac" | "push" | "ntfy" | "telegram" | "night" | "recap" | "sounds" | "knows" | "more";
+export type Pane = "helper" | "mac" | "push" | "ntfy" | "telegram" | "night" | "recap" | "sounds" | "knows" | "more";
 /** One row in the Notifications list: tone "none" = no dot (a settings page, not a channel). */
 type PaneItem = { id: Pane; title: string; sub: string; tone: "ok" | "blocked" | "" | "none" };
 

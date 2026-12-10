@@ -248,7 +248,8 @@ export function App() {
     if (accountSignIn) setMoreOpen(false);
   }, [accountSignIn]);
   const [phoneAccess, setPhoneAccess] = useState(false);
-  const [notifications, setNotifications] = useState(false);
+  // "push": opened from the Get started checklist, on the Phone push setting.
+  const [notifications, setNotifications] = useState<boolean | "push">(false);
   const { recap, closeRecap } = useRecap();
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [browsersOpen, setBrowsersOpen] = useState(false);
@@ -1193,7 +1194,7 @@ export function App() {
             filter={filtering ? { all: visibleTickets, doneMore: doneUnseen, clear: () => { clearSearch(); setFilters(new Set()); } } : undefined}
             backlogTop={!filtering && boardIsNew(profile.createdAt) ? (
               <SetupChecklist key={profile.slug} slug={profile.slug} ranTicket={doneUnseen > 0 || tickets.some((t) => t.status === "review" || t.status === "done")}
-                onNewTicket={() => setNewTicket(true)} onAlerts={() => setNotifications(true)} onPhone={() => setPhoneAccess(true)} />
+                onNewTicket={() => setNewTicket(true)} onAlerts={() => setNotifications("push")} onPhone={() => setPhoneAccess(true)} />
             ) : undefined} />
         </>
       )}
@@ -1221,7 +1222,7 @@ export function App() {
             openTicket(id, board);
           }} />
       )}
-      {notifications && <NotificationsDialog profile={profile?.slug ?? null} onClose={() => setNotifications(false)} />}
+      {notifications && <NotificationsDialog profile={profile?.slug ?? null} start={notifications === "push" ? "push" : undefined} onClose={() => setNotifications(false)} />}
       {recap && <RecapDialog shown={recap} onClose={closeRecap} onOpen={(r) => { closeRecap(); openFrom(r.profile, r.id); }} />}
 
       {phone && profile && phonePanel && (
