@@ -23,16 +23,21 @@
 //!   `commandOutput`, `peer`, `huddleId`, `setup`, `wake`, `rewind` and the board's own cards (questions, proposals...).
 //!
 //! No optional key is required: a provider without sub-agents, workflows, rewind or slash commands never sets them.
-//! Codex's session items fit as:
-//! - `userMessage`: a `user` entry (`text`, or `board` for the board's own prompts, read by
-//!   `sessions::markers::user_text` as for Claude).
-//! - `agentMessage`: an `assistant` `text` entry; board blocks in its text are read by `sessions::markers` as for
-//!   Claude.
-//! - `reasoning`: no entry (Claude's thinking blocks aren't shown in the chat either).
-//! - `commandExecution`, `fileChange`, `mcpToolCall`: an `assistant` `tool` entry with a one-line label and
-//!   `toolUseId` = the item id; `tool_detail` gives its full input and output. A board tool's call (`mcpToolCall` with
-//!   the board server's tool name and arguments) becomes its card through `sessions::markers::card_entry`, given as
-//!   `{name: "mcp__ckanban__<tool>", input}` (the name Claude gives it).
+//! Codex's items (`codex/history/parser.rs`, read from the rollout file's `item_completed` lines) fit as:
+//! - `UserMessage`: a `user` entry (`text`, or `board` for the board's own prompts, read by
+//!   `sessions::markers::user_text` as for Claude); no `rewind` (Claude-only).
+//! - `AgentMessage` (commentary and final answer alike): an `assistant` `text` entry; board blocks in its text are read
+//!   by `sessions::markers` as for Claude.
+//! - `Reasoning`: no entry (Claude's thinking blocks aren't shown in the chat either).
+//! - `CommandExecution`, `FileChange`, `McpToolCall` (and any other step, named by its kind): an `assistant` `tool`
+//!   entry with `toolUseId` = the item id, labelled with Claude's tool names so the chat draws them the same way
+//!   (`Bash: <command>`, `Write: <path>` for a new file, `MultiEdit: <path>` for a changed one, one row per file,
+//!   `mcp__<server>__<tool>`); `error` when it failed. `tool_detail` gives its full input and output. A board tool's
+//!   call (`mcpToolCall` of the `ckanban` server) becomes its card through `sessions::markers::card_entry`.
+//!
+//! Several providers' folders are read as one through `Combined` (`provider::all_chat_files`): the board's session
+//! cache finds a conversation in the main folder's scan or, failing that, through `HistoryFiles::find` (Codex: from
+//! the thread id's day folder, without walking the sessions tree), and the change feed watches every `roots` folder.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -98,13 +103,31 @@ pub trait HistoryReader: Send {
 pub trait HistoryFiles: Send + Sync {
     /// The folder the change feed watches.
     fn root(&self) -> &Path;
-    /// Every conversation file under the folder, by conversation id.
+    /// Every conversation file under the folder, by conversation id (a provider whose folder grows without bound may
+    /// list only its recent files and find the rest with `find`).
     fn scan(&self) -> HashMap<String, PathBuf>;
+    /// A conversation's file from its id alone, without a folder walk (Codex: the date folder its thread id names).
+    /// None: not there, or the provider finds files only through `scan`.
+    fn find(&self, _id: &str) -> Option<PathBuf> {
+        None
+    }
+    /// Every folder the change feed watches (`root` first).
+    fn roots(&self) -> Vec<PathBuf> {
+        vec![self.root().to_path_buf()]
+    }
+    /// `changed` for a path under one of `roots`.
+    fn changed_under(&self, _root: &Path, parts: &[String]) -> Option<(String, bool)> {
+        self.changed(parts)
+    }
     /// Which conversation a changed path belongs to (its parts under `root`): its id, and whether the path is the
     /// conversation file itself (else something next to it, such as a sub-agent's file). None: nothing to look at.
     fn changed(&self, parts: &[String]) -> Option<(String, bool)>;
     /// A fresh reader for one conversation file.
     fn reader(&self) -> Box<dyn HistoryReader>;
+    /// A fresh reader for this file (a folder of several providers' files picks the file's own provider).
+    fn reader_for(&self, _file: &Path) -> Box<dyn HistoryReader> {
+        self.reader()
+    }
     /// The provider's parsing code, hashed into the saved summaries' tag so a parsing fix remakes them.
     fn code(&self) -> &'static [&'static str];
     /// A change marker for what sits next to the conversation file (empty when nothing does), added to its version.
@@ -126,6 +149,113 @@ pub trait HistoryFiles: Send + Sync {
     fn recent(&self, project_path: &str, limit: usize) -> Vec<Obj>;
     /// A huddle helper's conversation as steps.
     fn helper_steps(&self, raw: &str) -> HelperSteps;
+}
+
+/// Several providers' conversations folders as one (`provider::all_chat_files`): the first is the main one (its `root`,
+/// `recent`, huddle helpers' steps); a conversation id is looked up in each in order, and everything about a file goes
+/// to the provider whose folder holds it. Conversation ids are unique across providers (Claude's session ids and
+/// Codex's thread ids are both UUIDs).
+pub struct Combined {
+    parts: Vec<Arc<dyn HistoryFiles>>,
+    code: &'static [&'static str],
+}
+
+impl Combined {
+    /// `parts`: the main folder first. Not empty.
+    pub fn new(parts: Vec<Arc<dyn HistoryFiles>>) -> Self {
+        assert!(!parts.is_empty(), "Combined needs a folder");
+        // Made once per board (the sessions service): every provider's parsing code goes into the summaries' tag.
+        let code: Vec<&'static str> = parts.iter().flat_map(|p| p.code().iter().copied()).collect();
+        Combined { parts, code: Box::leak(code.into_boxed_slice()) }
+    }
+
+    fn main(&self) -> &Arc<dyn HistoryFiles> {
+        &self.parts[0]
+    }
+
+    /// The provider whose folder holds `file` (the main one when none does).
+    fn owner(&self, file: &Path) -> &Arc<dyn HistoryFiles> {
+        self.parts.iter().find(|p| p.roots().iter().any(|r| file.starts_with(r))).unwrap_or(self.main())
+    }
+}
+
+impl HistoryFiles for Combined {
+    fn root(&self) -> &Path {
+        self.main().root()
+    }
+
+    fn scan(&self) -> HashMap<String, PathBuf> {
+        let mut all = HashMap::new();
+        for p in self.parts.iter().rev() {
+            all.extend(p.scan());
+        }
+        all
+    }
+
+    fn find(&self, id: &str) -> Option<PathBuf> {
+        self.parts.iter().find_map(|p| p.find(id))
+    }
+
+    fn roots(&self) -> Vec<PathBuf> {
+        self.parts.iter().flat_map(|p| p.roots()).collect()
+    }
+
+    fn changed(&self, parts: &[String]) -> Option<(String, bool)> {
+        self.main().changed(parts)
+    }
+
+    fn changed_under(&self, root: &Path, parts: &[String]) -> Option<(String, bool)> {
+        let p = self.parts.iter().find(|p| p.roots().iter().any(|r| r == root))?;
+        p.changed_under(root, parts)
+    }
+
+    fn reader(&self) -> Box<dyn HistoryReader> {
+        self.main().reader()
+    }
+
+    fn reader_for(&self, file: &Path) -> Box<dyn HistoryReader> {
+        self.owner(file).reader_for(file)
+    }
+
+    fn code(&self) -> &'static [&'static str] {
+        self.code
+    }
+
+    fn side_version(&self, file: &Path) -> String {
+        self.owner(file).side_version(file)
+    }
+
+    fn merge_key(&self, file: &Path, p: &Parsed) -> Option<String> {
+        self.owner(file).merge_key(file, p)
+    }
+
+    fn merge(&self, file: &Path, p: &Parsed) -> Vec<Value> {
+        self.owner(file).merge(file, p)
+    }
+
+    fn tool_detail(&self, file: &Path, tool_use_id: &str) -> Option<Value> {
+        self.owner(file).tool_detail(file, tool_use_id)
+    }
+
+    fn tool_outputs(&self, file: &Path) -> Option<HashMap<String, String>> {
+        self.owner(file).tool_outputs(file)
+    }
+
+    fn workflow_script(&self, file: Option<&Path>, workflow: &Obj) -> Option<String> {
+        file.map_or(self.main(), |f| self.owner(f)).workflow_script(file, workflow)
+    }
+
+    fn workflow_agent(&self, file: Option<&Path>, view: &Obj, agent_id: &str) -> Option<Value> {
+        file.map_or(self.main(), |f| self.owner(f)).workflow_agent(file, view, agent_id)
+    }
+
+    fn recent(&self, project_path: &str, limit: usize) -> Vec<Obj> {
+        self.main().recent(project_path, limit)
+    }
+
+    fn helper_steps(&self, raw: &str) -> HelperSteps {
+        self.main().helper_steps(raw)
+    }
 }
 
 /// Chat history: the provider's stored conversations.

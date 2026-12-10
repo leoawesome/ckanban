@@ -1,7 +1,10 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { type ClaudeSession, type Profile, type Status, type Ticket, type TicketMode } from "../../lib/api";
-import { mainHint, modelWord, runsOn } from "./newTicketText";
-import { EFFORTS, modelOptions } from "../../lib/models";
+import { mainHint, runsOn } from "./newTicketText";
+import type { ProviderId } from "../../lib/models";
+import { aiEfforts, aiModelLabel, aiModelOptions, defaultAiModel } from "../../lib/aiModels";
+import { providerInfo, useProviders } from "../../hooks/useProviders";
+import { AiPick, aiChoices } from "./AiPick";
 import { Select } from "../../components/Select";
 import { FeatureChoice, useFeatureChoice } from "./FeatureChoice";
 import { DescriptionEditor } from "../ticket/DescriptionEditor";
@@ -22,15 +25,16 @@ import { listLines } from "../ticket/dontTouchText";
 
 export function NewTicketDialog({ slug, folder, profile, knownTags = [], tickets = [], onClose, onCreate }: {
   slug: string;
-  /** The board: its model, Main ticket model and effort are what "Board default" means here. */
-  profile?: Pick<Profile, "model" | "mainModel" | "effort"> | null;
+  /** The board: its model, Main ticket model and effort (and its AI with Codex's model and effort) are what "Board
+   *  default" means here. */
+  profile?: Pick<Profile, "model" | "mainModel" | "effort" | "provider" | "codexModel" | "codexEffort"> | null;
   folder: string;
   /** This board's tags (most used first), offered in the Tags field. */
   knownTags?: { name: string; count: number }[];
   /** The board's tickets: a new ticket that shares words with an open feature is offered to it. */
   tickets?: Ticket[];
   onClose: () => void;
-  onCreate: (input: { title: string; body: string; status: Status; sessionId?: string; mode?: TicketMode; important?: boolean; tags?: string[]; partOf?: string; model?: string; effort?: string; dontTouch?: string[] }) => Promise<void>;
+  onCreate: (input: { title: string; body: string; status: Status; sessionId?: string; mode?: TicketMode; important?: boolean; tags?: string[]; partOf?: string; model?: string; effort?: string; provider?: ProviderId; dontTouch?: string[] }) => Promise<void>;
 }) {
   const [mode, setMode] = useState<TicketMode>("interview");
   const [session, setSession] = useState<ClaudeSession | null>(null);
@@ -45,6 +49,12 @@ export function NewTicketDialog({ slug, folder, profile, knownTags = [], tickets
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState("");
   const [runOpen, setRunOpen] = useState(false);
+  // Who works on it: the board's AI unless picked here. An AI that isn't installed or signed in can't be picked, so the
+  // pick falls back to Claude (the server would refuse the run).
+  const providers = useProviders();
+  const boardAi: ProviderId = profile?.provider || "claude";
+  const [picked, setPicked] = useState<ProviderId | null>(null);
+  const usable = (id: ProviderId) => id === "claude" || (!!providerInfo(providers, id)?.installed && providerInfo(providers, id)?.signedIn !== false);
   // The "Don't touch" list, folded until opened.
   const [fence, setFence] = useState("");
   const [fenceOpen, setFenceOpen] = useState(false);
@@ -65,9 +75,27 @@ export function NewTicketDialog({ slug, folder, profile, knownTags = [], tickets
   // Same rule as the server (http.ts): the user's ticket on its own, not part of a feature or a linked chat, is a main
   // ticket, and main tickets run on the board's Main ticket model when it is set.
   const isMain = !partOf && !session;
-  const boardModel = (isMain ? profile?.mainModel : null) || profile?.model || null;
-  const boardEffort = (profile?.effort === "ultracode" ? "xhigh" : profile?.effort) || null;
-  const runs = runsOn({ model, effort, boardModel, boardEffort });
+  // A linked Claude Code chat can only go on with Claude.
+  const ai: ProviderId = session ? "claude" : [picked ?? boardAi].find(usable) ?? "claude";
+  const aiInfo = providerInfo(providers, ai);
+  const claudeModel = (isMain ? profile?.mainModel : null) || profile?.model || null;
+  const claudeEffort = (profile?.effort === "ultracode" ? "xhigh" : profile?.effort) || null;
+  const boardModelOf = (id: ProviderId) => id === "claude" ? claudeModel : profile?.codexModel || defaultAiModel(providerInfo(providers, id));
+  const boardModel = boardModelOf(ai);
+  const boardEffort = ai === "claude" ? claudeEffort : profile?.codexEffort || null;
+  const label = (m: string) => aiModelLabel(ai, m, aiInfo);
+  const runs = runsOn({ model, effort, boardModel, boardEffort, word: label });
+  const choices = aiChoices(providers, (id) => {
+    const m = id === ai && model ? model : boardModelOf(id);
+    return m ? aiModelLabel(id, m, providerInfo(providers, id)) : "Default model";
+  });
+  const pickAi = (id: ProviderId) => {
+    if (id === ai) return;
+    // Model names differ per AI: a new pick starts at that AI's board default.
+    setPicked(id);
+    setModel("");
+    setEffort("");
+  };
   // On a phone the description starts at 4 rows and grows to 6 while typing, so Start stays in view.
   const phone = usePhone();
   useLayoutEffect(() => {
@@ -81,7 +109,7 @@ export function NewTicketDialog({ slug, folder, profile, knownTags = [], tickets
     if (busy || !title.trim() || images.uploading) return;
     setBusy(true);
     try {
-      await onCreate({ title: title.trim(), body, status, sessionId: session?.id, mode, ...(important ? { important } : {}), ...(tags.length ? { tags } : {}), ...(partOf ? { partOf } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(listLines(fence).length ? { dontTouch: listLines(fence) } : {}) });
+      await onCreate({ title: title.trim(), body, status, sessionId: session?.id, mode, ...(important ? { important } : {}), ...(tags.length ? { tags } : {}), ...(partOf ? { partOf } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(ai !== boardAi ? { provider: ai } : {}), ...(listLines(fence).length ? { dontTouch: listLines(fence) } : {}) });
     } catch (e: any) {
       setErr(e.message);
       setBusy(false);
@@ -128,6 +156,13 @@ export function NewTicketDialog({ slug, folder, profile, knownTags = [], tickets
           } />
         <FeatureChoice state={fc} hideNoMatchOnPhone />
         <DontTouchBox value={fence} onChange={setFence} open={fenceOpen} onToggle={() => setFenceOpen((o) => !o)} optional disabled={busy} />
+        {/* Only when there is more than one AI to choose from: Claude alone needs no pick. */}
+        {!session && choices.length > 1 && (
+          <div className="ai-pick-field">
+            <span className="field-label" id="ai-pick-label">Who works on it</span>
+            <AiPick choices={choices} value={ai} onChange={pickAi} disabled={busy} />
+          </div>
+        )}
         <div className="new-ticket-how">
           <ModeToggle value={mode} onChange={setMode} keyHint="⌘I" />
           {/* Small: only what runs. Tapping it shows the Model and Effort pickers below. */}
@@ -142,12 +177,12 @@ export function NewTicketDialog({ slug, folder, profile, knownTags = [], tickets
             <div>
               <span className="field-label">Model</span>
               <Select ariaLabel="Model for this ticket" value={model} onChange={setModel}
-                options={[{ value: "", label: `Board default${boardModel ? ` (${modelWord(boardModel)})` : ""}` }, ...modelOptions()]} />
+                options={[{ value: "", label: `Board default${boardModel ? ` (${label(boardModel)})` : ""}` }, ...aiModelOptions(ai, aiInfo)]} />
             </div>
             <div>
               <span className="field-label">Effort</span>
               <Select ariaLabel="Effort for this ticket" value={effort} onChange={setEffort}
-                options={[{ value: "", label: `Board default${boardEffort ? ` (${boardEffort})` : ""}` }, ...EFFORTS.map((e) => ({ value: e, label: e }))]} />
+                options={[{ value: "", label: `Board default${boardEffort ? ` (${boardEffort})` : ""}` }, ...aiEfforts(ai, aiInfo, model || boardModel).map((e) => ({ value: e, label: e }))]} />
             </div>
           </div>
         )}
@@ -155,7 +190,7 @@ export function NewTicketDialog({ slug, folder, profile, knownTags = [], tickets
           <span className="muted small mode-hint">
             {/* The main-ticket hint: a tooltip on desktop, and a tap shows it on a phone (no hover there). The ⓘ stays on
                 the hint's last line. */}
-            <span className="mode-hint-text">{modeHint(mode)}{hint && <>{"\u00a0"}<button type="button" className="info-tip" title={hint} aria-label="What happens next" aria-expanded={mainInfo}
+            <span className="mode-hint-text">{modeHint(mode, ai === "codex" ? "Codex" : "Claude")}{hint && <>{"\u00a0"}<button type="button" className="info-tip" title={hint} aria-label="What happens next" aria-expanded={mainInfo}
               onClick={() => setMainInfo((v) => !v)}>ⓘ</button></>}</span>
           </span>
           {hint && mainInfo && <span className="muted small new-ticket-main-hint">{hint}</span>}
@@ -173,12 +208,12 @@ export function NewTicketDialog({ slug, folder, profile, knownTags = [], tickets
           {!title.trim() && !busy && <span className="why-off new-ticket-why">Add a title to start</span>}
           <button type="button" className="btn ghost" disabled={busy || !title.trim() || images.uploading} onClick={() => submit("backlog")} title={`Put it in Backlog; nothing runs until you start it (${MOD}S)`}>Save for later<KeyHint keys="⌘S" /></button>
           <button type="button" className="btn primary icon-label" onClick={() => submit(startStatus)} disabled={busy || !title.trim() || images.uploading}
-            title={mode === "interview" ? "Goes to Planning: Claude asks its questions now" : "Goes to In Progress, or waits its turn if every slot is busy"}>
+            title={mode === "interview" ? `Goes to Planning: ${ai === "codex" ? "Codex" : "Claude"} asks its questions now` : "Goes to In Progress, or waits its turn if every slot is busy"}>
             {images.uploading ? "Uploading…" : busy ? "Starting…" : <>Start <kbd className="kbd-on-primary">⌘↵</kbd></>}
             <KeyHint keys="⌘↵" />
           </button>
         </div>
-        {!session && (
+        {!session && ai === "claude" && (
           <button type="button" className="link-btn small new-ticket-from-chat" onClick={() => setPicking(true)}>Continue a Claude Code chat instead…</button>
         )}
       </form>

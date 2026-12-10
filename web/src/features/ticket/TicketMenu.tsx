@@ -11,7 +11,7 @@ import { usePlanRate } from "../../hooks/usePlanTotals";
  * "⋯" menu in the ticket panel header: the session (resume command, branch, ID, linked session),
  * then Report a bug and Delete. ↑↓ move, Esc closes only the menu.
  */
-export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, boardCap, onCap, onBranch, onMoveToBoard, onPickSession, onUnlink, onCheckPr, onReportBug, onDelete, onHuddle, onContext, onPin, doneCheck, shapeCheck }: {
+export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, boardCap, onCap, onBranch, onMoveToBoard, onPickSession, onUnlink, onCheckPr, onReportBug, onDelete, onHuddle, onContext, onPin, doneCheck, shapeCheck, otherAi }: {
   /** "Model and effort" with the current choice under it; picking it opens the dropdowns. */
   runSettings?: { value: string; onOpen: () => void };
   /** Open the chat's Context panel (how much Claude is holding in mind). */
@@ -43,6 +43,9 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
   doneCheck?: () => void;
   /** Turn the shape check on or off (missing: the ticket can't have one, a main ticket or a task). */
   shapeCheck?: () => void;
+  /** The ticket runs on another AI (its name, "Codex"): the Claude Code items (resume in a terminal, copy this ticket,
+   *  linking a Claude Code chat) are left out, not greyed. */
+  otherAi?: string | null;
 }) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
@@ -110,10 +113,10 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
               </>
             )}
             <div className="menu-heading">
-              Claude Code
-              {live && <span className="badge ok live-badge"><span className="live-dot" /> open in terminal</span>}
+              {otherAi ?? "Claude Code"}
+              {!otherAi && live && <span className="badge ok live-badge"><span className="live-dot" /> open in terminal</span>}
             </div>
-            {ticket.resumeCommand && (
+            {!otherAi && ticket.resumeCommand && (
               <button role="menuitem" className="term-block" disabled={working}
                 title={working ? "Wait until Claude is done" : ticket.resumeCommand}
                 onClick={() => copyItem("resume", ticket.resumeCommand!)}>
@@ -136,7 +139,7 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
               <span className="menu-label">{copied === "id" ? "Copied ✓" : "Copy ticket ID"}</span>
               <span className="menu-value">{ticket.id}</span>
             </button>
-            {ticket.session && (
+            {!otherAi && ticket.session && (
               <button role="menuitem" className="menu-item" disabled={working}
                 title={working ? "Wait until Claude is done" : "New ticket in Planning with a copy of this conversation and the work this one has saved"}
                 onClick={pick(onBranch)}>
@@ -145,7 +148,7 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
                 <span className="menu-hint">{working ? "Wait until Claude is done" : "copy chat + work"}</span>
               </button>
             )}
-            {hasSession && !working && (
+            {!otherAi && hasSession && !working && (
               <>
                 <button role="menuitem" className="menu-item" onClick={pick(onPickSession)}>
                   <span className="menu-icon" aria-hidden><TerminalIcon size={14} /></span>
@@ -158,7 +161,7 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
                 </button>
               </>
             )}
-            {canLink && (
+            {!otherAi && canLink && (
               <button role="menuitem" className="menu-item" onClick={pick(onPickSession)}>
                 <span className="menu-icon" aria-hidden><TerminalIcon size={14} /></span>
                 <span className="menu-label">Continue a Claude Code chat…</span>

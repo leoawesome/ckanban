@@ -89,7 +89,7 @@ pub fn wanted(method: &str, path: &str) -> bool {
     let p: Vec<&str> = parts.iter().map(String::as_str).collect();
     match (method, p.as_slice()) {
         ("POST", ["attachments"]) | ("GET", ["attachments", _]) | ("GET", ["attachments", _, "info"]) => true,
-        ("GET", ["avatars"]) | ("PUT" | "DELETE", ["avatars", _]) | ("PUT", ["avatars", "claude", "name"]) => true,
+        ("GET", ["avatars"]) | ("PUT" | "DELETE", ["avatars", _]) | ("PUT", ["avatars", "claude" | "codex", "name"]) => true,
         ("GET" | "POST", ["snippets"]) | ("PATCH" | "DELETE", ["snippets", _]) => true,
         ("POST", ["profiles"]) | ("PATCH" | "DELETE", ["profiles", _]) => true,
         ("POST", ["profiles", _, "tickets"]) | ("PATCH" | "DELETE", ["profiles", _, "tickets", _]) => true,
@@ -1662,7 +1662,7 @@ impl Writes {
                 if !o.contains_key("name") {
                     return Err(bad("send {\"name\": \"...\"}"));
                 }
-                files::with_claude_name(&map, o.get("name"))?
+                files::with_bot_name(&map, p[1], o.get("name"))?
             } else if req.method == "PUT" {
                 files::with_avatar(&map, p[1], sent.as_ref().unwrap_or(&Value::Null))?
             } else {

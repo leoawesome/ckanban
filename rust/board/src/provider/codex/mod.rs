@@ -8,10 +8,12 @@
 //! | `translate.rs` | Codex's notifications as the board's run events (the mapping table is at its top) |
 //! | `runner.rs` | one run: the child, the handshake, turns, steering, stop and the sweep of leftover processes |
 //! | `setup.rs` | finding `codex`, whether it is signed in, its plan and models |
+//! | `history/` | its rollout files as the board's chat |
 //! | this file | `CodexProvider`: the `Provider` methods that read run events |
 //!
-//! Not here yet: chat history (rollout files, the history task) and the usage meter (the usage task).
+//! Not here yet: the usage meter (the usage task).
 
+pub mod history;
 pub mod rpc;
 pub mod runner;
 pub mod setup;
@@ -195,9 +197,7 @@ impl Provider for CodexProvider {
     }
 
     fn history(&self) -> &dyn ChatHistory {
-        // Codex's reader is the history task's; until then the board never asks a Codex provider for it
-        // (`provider::history(CODEX)` answers Err first). Claude's reader finds no Codex thread.
-        &super::claude::history::ClaudeHistory
+        &history::CodexHistory
     }
 
     fn side_call(&self, input: SideCallInput) -> BoxFuture<'static, SideCallResult> {

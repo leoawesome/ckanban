@@ -142,7 +142,8 @@ pub struct SessionCache {
 }
 
 impl SessionCache {
-    /// The cache of the provider's conversations in `folder` (Claude's; Codex's come from `provider::chat_files("codex", ..)` once its history lands).
+    /// The cache of Claude's conversations in `folder` (the board's own cache reads every provider's: `with_files` of
+    /// `provider::all_chat_files`).
     pub fn new(folder: &Path, summary_file: Option<PathBuf>, now: Clock, mask: TextMask) -> Arc<Self> {
         Self::with_files(crate::provider::claude_files(Some(folder)), summary_file, now, mask)
     }
@@ -407,8 +408,10 @@ impl SessionCache {
                 self.state.lock().index = Some((now, files));
             }
         }
+        let listed = self.state.lock().index.as_ref().and_then(|(_, files)| files.get(id).cloned());
+        // Not in the scan: the provider may find it from the id alone (Codex's date folders), outside the lock.
+        let f = listed.or_else(|| self.files.find(id));
         let mut st = self.state.lock();
-        let f = st.index.as_ref().and_then(|(_, files)| files.get(id).cloned());
         match &f {
             Some(f) => {
                 st.files.insert(id.to_string(), f.clone());
@@ -448,7 +451,7 @@ impl SessionCache {
                     it.clone()
                 }
                 None => {
-                    let it = Arc::new(Mutex::new(Item::new(f, ino, self.files.reader())));
+                    let it = Arc::new(Mutex::new(Item::new(f, ino, self.files.reader_for(f))));
                     st.items.insert(id.to_string(), (seq, it.clone()));
                     it
                 }
@@ -476,7 +479,7 @@ impl SessionCache {
         let mut it = item.lock();
         let rewritten = it.file != f || it.ino != ino || size < it.offset || (size == it.size && mtime != it.mtime_ms && it.offset > 0);
         if rewritten {
-            *it = Item::new(f, ino, self.files.reader());
+            *it = Item::new(f, ino, self.files.reader_for(f));
         }
         it.size = size;
         it.mtime_ms = mtime;
