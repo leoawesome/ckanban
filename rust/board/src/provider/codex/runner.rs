@@ -91,6 +91,8 @@ struct Run {
     /// Codex's process tree as last listed (stop, end of input): what to sweep once it is gone.
     tree: HashSet<u32>,
     tree_taken: bool,
+    /// The tool servers the board put in the thread's settings: only their tool calls are approved.
+    board_servers: Vec<String>,
     daemon: Map<String, Value>,
 }
 
@@ -143,11 +145,23 @@ impl Run {
         if self.writer.is_none() {
             return;
         }
-        let cmds: Vec<Cmd> = {
+        let (cmds, carry_on) = {
             let mut g = self.ctl.shared.lock();
-            g.open = false;
-            g.queue.drain(..).collect()
+            // A message `send` accepted just now keeps the run going (as Claude's runner writes it instead of
+            // ending input): it starts the next turn. A stop or a failure ends the run anyway.
+            let has_message = g.queue.iter().any(|c| matches!(c, Cmd::Write { local: false, .. }));
+            let carry_on = has_message && !self.stopping && self.fail.is_none() && self.ready;
+            if !carry_on {
+                g.open = false;
+            }
+            (g.queue.drain(..).collect::<Vec<Cmd>>(), carry_on)
         };
+        if carry_on {
+            for c in cmds {
+                self.apply(c);
+            }
+            return;
+        }
         for c in cmds {
             if let Cmd::StopTask { reply, .. } = c {
                 let _ = reply.send(Err("the run is finishing".into()));
@@ -219,7 +233,7 @@ impl Run {
 
     fn interrupt(&mut self) {
         let (Some(turn), thread) = (self.turn_id.clone(), self.tr.thread_id.clone()) else { return };
-        if self.interrupt_until.is_some() {
+        if self.asks.values().any(|(a, _)| matches!(a, Ask::Interrupt)) {
             return;
         }
         self.interrupt_until = Some(Instant::now() + INTERRUPT_WAIT);
@@ -278,8 +292,11 @@ impl Run {
                     self.interrupt();
                 } else if !self.turn {
                     self.close();
+                } else {
+                    // A turn asked for but without its id yet: interrupted as soon as the id comes (`got_turn_id`),
+                    // and input closed after `INTERRUPT_WAIT` either way.
+                    self.interrupt_until = Some(Instant::now() + INTERRUPT_WAIT);
                 }
-                // A turn asked for but without its id yet: interrupted as soon as the id comes (`got_turn_id`).
             }
         }
     }
@@ -296,7 +313,7 @@ impl Run {
         match (method, id) {
             (Some(m), Some(id)) => {
                 let params = msg.get("params").cloned().unwrap_or(Value::Null);
-                let reply = match rpc::answer(&m, &params, rpc::read_only(&self.s), self.s.planning) {
+                let reply = match rpc::answer(&m, &params, rpc::read_only(&self.s), self.s.planning, &self.board_servers) {
                     Ok(result) => json!({ "id": id, "result": result }),
                     Err((code, message)) => json!({ "id": id, "error": { "code": code, "message": message } }),
                 };
@@ -332,6 +349,7 @@ impl Run {
                     _ => None,
                 };
                 let p = rpc::thread_params(&self.s, resume.as_deref(), &self.daemon);
+                self.board_servers = p.pointer("/config/mcp_servers").and_then(Value::as_object).map(|m| m.keys().cloned().collect()).unwrap_or_default();
                 self.ask(if resume.is_some() { "thread/resume" } else { "thread/start" }, p, Ask::Thread, START_WAIT);
             }
             Ask::Thread => {
@@ -443,7 +461,9 @@ impl Run {
                 Ask::Init | Ask::Account | Ask::Thread => self.fail_now("Codex didn't answer in time".into()),
                 Ask::Turn => {
                     self.turn = false;
-                    self.last_turn_failed = Some("Codex didn't start the turn in time".into());
+                    if !self.stopping {
+                        self.last_turn_failed = Some("Codex didn't start the turn in time".into());
+                    }
                     self.close();
                 }
                 Ask::Steer(text) => self.answered(Ask::Steer(text), &Value::Null, Some("no answer".into())),
@@ -623,6 +643,7 @@ async fn run(bin: String, s: RunSetup, w: RunWatch, ctl: Arc<Ctl>) -> RunOutput 
         pid,
         tree: HashSet::new(),
         tree_taken: false,
+        board_servers: Vec::new(),
         daemon,
     };
     r.arm_stall();

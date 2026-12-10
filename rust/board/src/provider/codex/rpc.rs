@@ -166,9 +166,9 @@ pub fn initialize_params() -> Value {
 
 /// The board's answer to a request from Codex: Ok(result) or Err((code, message)). Nobody watches a board run, so
 /// every ask gets an answer at once: writes and commands are accepted in a run that may edit and declined in a
-/// read-only one; a board tool call is accepted (except a huddle from a Planning chat); a question for the person or
+/// read-only one; a tool call of one of the board's servers is accepted (except a huddle from a Planning chat); a question for the person or
 /// a form from a tool server is declined; anything else is an error, never silence.
-pub fn answer(method: &str, params: &Value, read_only: bool, planning: bool) -> Result<Value, (i64, String)> {
+pub fn answer(method: &str, params: &Value, read_only: bool, planning: bool, board_servers: &[String]) -> Result<Value, (i64, String)> {
     let yes = !read_only;
     Ok(match method {
         "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" => json!({ "decision": if yes { "accept" } else { "decline" } }),
@@ -181,7 +181,9 @@ pub fn answer(method: &str, params: &Value, read_only: bool, planning: bool) -> 
             let tool = meta.and_then(|m| m.get("tool_name")).and_then(Value::as_str).unwrap_or("");
             let server = params.get("serverName").and_then(Value::as_str).unwrap_or("");
             let huddle = planning && server == BOARD_SERVER && tool == "start_huddle";
-            json!({ "action": if kind == Some("mcp_tool_call") && !huddle { "accept" } else { "decline" } })
+            // Only the board's own servers: a server of the user's that asks first keeps asking, and nobody is here.
+            let ours = board_servers.iter().any(|b| b == server);
+            json!({ "action": if kind == Some("mcp_tool_call") && ours && !huddle { "accept" } else { "decline" } })
         }
         "item/tool/requestUserInput" => json!({ "answers": {} }),
         "item/tool/call" => json!({ "success": false, "errorMessage": "This tool isn't available in a board run." }),
@@ -242,9 +244,9 @@ mod tests {
             assert_eq!(p["threadId"], "th1");
             assert!(p.get("ephemeral").is_none());
             for m in ["item/commandExecution/requestApproval", "item/fileChange/requestApproval"] {
-                assert_eq!(answer(m, &json!({}), true, s.planning).unwrap()["decision"], "decline");
+                assert_eq!(answer(m, &json!({}), true, s.planning, &board()).unwrap()["decision"], "decline");
             }
-            assert_eq!(answer("applyPatchApproval", &json!({}), true, false).unwrap()["decision"], "denied");
+            assert_eq!(answer("applyPatchApproval", &json!({}), true, false, &board()).unwrap()["decision"], "denied");
             assert_eq!(turn_params("th1", "x", None, read_only(&s))["sandboxPolicy"]["type"], "readOnly");
         }
         let mut s = setup();
@@ -252,16 +254,22 @@ mod tests {
         assert_eq!(thread_params(&s, None, &Map::new())["config"]["mcp_servers"]["ckanban"]["disabled_tools"], json!(["start_huddle"]));
     }
 
+    fn board() -> Vec<String> {
+        vec!["ckanban".to_string()]
+    }
+
     #[test]
     fn every_ask_gets_an_answer() {
-        assert_eq!(answer("item/fileChange/requestApproval", &json!({}), false, false).unwrap()["decision"], "accept");
-        assert_eq!(answer("item/permissions/requestApproval", &json!({}), false, false).unwrap()["permissions"], json!({}));
+        assert_eq!(answer("item/fileChange/requestApproval", &json!({}), false, false, &board()).unwrap()["decision"], "accept");
+        assert_eq!(answer("item/permissions/requestApproval", &json!({}), false, false, &board()).unwrap()["permissions"], json!({}));
         let tool = |name: &str| json!({ "serverName": "ckanban", "_meta": { "codex_approval_kind": "mcp_tool_call", "tool_name": name } });
-        assert_eq!(answer("mcpServer/elicitation/request", &tool("update_status"), true, true).unwrap()["action"], "accept");
-        assert_eq!(answer("mcpServer/elicitation/request", &tool("start_huddle"), true, true).unwrap()["action"], "decline");
-        assert_eq!(answer("mcpServer/elicitation/request", &json!({ "mode": "form", "message": "Your name?" }), false, false).unwrap()["action"], "decline");
-        assert_eq!(answer("item/tool/requestUserInput", &json!({}), false, false).unwrap(), json!({ "answers": {} }));
-        assert_eq!(answer("item/tool/call", &json!({}), false, false).unwrap()["success"], false);
-        assert!(answer("attestation/generate", &json!({}), false, false).is_err());
+        assert_eq!(answer("mcpServer/elicitation/request", &tool("update_status"), true, true, &board()).unwrap()["action"], "accept");
+        assert_eq!(answer("mcpServer/elicitation/request", &tool("start_huddle"), true, true, &board()).unwrap()["action"], "decline");
+        assert_eq!(answer("mcpServer/elicitation/request", &json!({ "mode": "form", "message": "Your name?" }), false, false, &board()).unwrap()["action"], "decline");
+        let users = json!({ "serverName": "mine", "_meta": { "codex_approval_kind": "mcp_tool_call", "tool_name": "x" } });
+        assert_eq!(answer("mcpServer/elicitation/request", &users, false, false, &board()).unwrap()["action"], "decline");
+        assert_eq!(answer("item/tool/requestUserInput", &json!({}), false, false, &board()).unwrap(), json!({ "answers": {} }));
+        assert_eq!(answer("item/tool/call", &json!({}), false, false, &board()).unwrap()["success"], false);
+        assert!(answer("attestation/generate", &json!({}), false, false, &board()).is_err());
     }
 }

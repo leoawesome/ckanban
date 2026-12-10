@@ -220,3 +220,40 @@ async fn setup_finds_codex_its_plan_and_models() {
     let missing = CodexProvider::new(f.dir.path().join("nope").to_string_lossy().into_owned()).setup().await;
     assert!(!missing.found);
 }
+
+#[tokio::test]
+async fn a_message_sent_as_the_turn_ends_starts_another_turn() {
+    let Some(f) = fake() else { return };
+    let handle: Arc<std::sync::OnceLock<ckanban_board::provider::RunHandle>> = Default::default();
+    let (h2, sent) = (handle.clone(), Arc::new(Mutex::new(false)));
+    let s2 = sent.clone();
+    let w = RunWatch {
+        on_event: Box::new(move |e: &Value| {
+            // Sent from the result's own callback: the run is about to end its input.
+            if ty(e) == "result" && !*s2.lock() && let Some(h) = h2.get() {
+                *s2.lock() = h.send("one more", false);
+            }
+        }),
+        on_waiting: None,
+        stall_ms: 0,
+        on_stall: None,
+    };
+    let h = f.provider.start(f.setup("first"), w);
+    let _ = handle.set(h.clone());
+    let out = h.wait().await;
+    assert!(*sent.lock());
+    assert_eq!(f.provider.turn_texts(&out.events), ["Done: first", "Done: one more"]);
+}
+
+#[tokio::test]
+async fn stop_before_the_turn_has_its_id_ends_quickly() {
+    let Some(f) = fake() else { return };
+    let (w, _seen) = watch();
+    let h = f.provider.start(f.setup("SLOW-START"), w);
+    until("the turn to be asked for", || !f.sent("turn/start").is_empty()).await;
+    let t = Instant::now();
+    h.stop();
+    let out = h.wait().await;
+    assert!(t.elapsed() < Duration::from_secs(12), "stop took {:?}", t.elapsed());
+    assert_eq!(out.code, 0, "{}", out.stderr);
+}

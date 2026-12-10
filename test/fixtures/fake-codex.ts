@@ -7,7 +7,7 @@
 // FAKE_CODEX_STATE=<file> (JSON, read at start): {signedOut: true} → account/read says signed out.
 // What a turn does depends on words in its message: CALL-TOOL (a ckanban update_status call), SHELL (a command),
 // ASK (asks to change a file and to run a board tool, and reports the answers), SLEEP (starts a detached `sleep 300`
-// and waits to be interrupted), RESULT-DONE (the answer ends with a done result line), SLOW (waits 1.5 s before answering, for steering), FAIL-MODEL / LIMIT (the turn fails
+// and waits to be interrupted), RESULT-DONE (the answer ends with a done result line), SLOW (waits 1.5 s before answering, for steering), SLOW-START (answers turn/start after 3 s), FAIL-MODEL / LIMIT (the turn fails
 // with modelNotFound / usageLimitExceeded). The final answer is "Done: <message>" plus "+ <steer>" per steer.
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
@@ -138,8 +138,13 @@ rl.on("line", (line) => {
       if (turn) return fail("a turn is already running");
       const text = (m.params.input ?? []).map((i: any) => i.text).join("");
       turn = { id: uuid(), steers: [], interrupted: false };
-      reply({ turn: { id: turn.id, status: "inProgress", items: [] } });
-      void runTurn(text);
+      const answer = () => {
+        reply({ turn: { id: turn!.id, status: "inProgress", items: [] } });
+        void runTurn(text);
+      };
+      // SLOW-START: the turn's id comes only after 3 s (a Stop before it).
+      if (text.includes("SLOW-START")) setTimeout(answer, 3000);
+      else answer();
       return;
     }
     case "turn/steer": {
