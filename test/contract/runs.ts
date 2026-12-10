@@ -102,7 +102,7 @@ export async function settled(d: Daemon, slug: string, id: string, ok: (t: any) 
       return !last.running && last.status !== "in_progress" && ok(last) ? last : null;
     }, ms, `ticket ${id} to settle`);
   } catch (e) {
-    throw new Error(`${(e as Error).message}; last view: ${JSON.stringify({ status: last?.status, running: last?.running, outcome: last?.outcome, error: last?.error, lastActivity: last?.lastActivity })}\n${d.log().slice(-3000)}`);
+    throw new Error(`${(e as Error).message}; last view: ${JSON.stringify({ status: last?.status, running: last?.running, outcome: last?.outcome, error: last?.error, lastActivity: last?.lastActivity, doneChecks: last?.doneChecks?.map((e: any) => ({ state: e.state, try: e.try, exitCode: e.exitCode, timedOut: e.timedOut, durationMs: e.durationMs })) })}\n${d.log().slice(-3000)}`);
   }
 }
 

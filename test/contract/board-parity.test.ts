@@ -76,6 +76,10 @@ async function script(d: Daemon, s: Scripts): Promise<Step[]> {
 
   // The reads.
   for (const scope of ["board", "done", "ids", "list", "count"]) await call(`tickets ${scope}`, "GET", `${T}?scope=${scope}`);
+  // Each column counts its own places, so the Backlog main ticket and the Review "Asks" share place 1 and fall to the
+  // order the board last wrote them (it differs under load): by column, then place, to compare.
+  const onBoard = steps.find((x) => x.what === "tickets board")!.data as { tickets: { status: string; order: number }[] };
+  onBoard.tickets?.sort((x, y) => x.status.localeCompare(y.status) || x.order - y.order);
   // The list is newest id first, and ids made the same day are random: sorted by title to compare.
   const list = steps.find((x) => x.what === "tickets list")!.data as { tickets: { title: string }[] };
   list.tickets?.sort((x, y) => x.title.localeCompare(y.title));

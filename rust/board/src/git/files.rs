@@ -91,7 +91,7 @@ fn git_ignored(root: &Path, rels: &[String]) -> HashSet<String> {
     if rels.is_empty() {
         return HashSet::new();
     }
-    let child = std::process::Command::new("git")
+    let child = std::process::Command::new(crate::git::cmd::git_bin())
         .args(["check-ignore", "--stdin", "-z"])
         .current_dir(root)
         .stdin(std::process::Stdio::piped())

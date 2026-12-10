@@ -297,7 +297,13 @@ describe("auto huddle", () => {
   beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), "ck-contract-auto-"));
     writeFileSync(join(dir, "calls.json"), "[]");
-    a = await startDaemon({ fakeMode: "call", env: { FAKE_CALLS_FILE: join(dir, "calls.json"), FAKE_CALL_OUT: join(dir, "out.jsonl") } });
+    // Only the work run replays the calls: its prompt is the only one with the auto huddle rule. Without the match every
+    // fake Claude of this daemon did, and the board's own background ones (the connector check `claude -p ok` at start,
+    // `/context` after a run) read calls.json late under load and slipped their answers in between the work run's.
+    a = await startDaemon({
+      fakeMode: "call",
+      env: { FAKE_CALLS_FILE: join(dir, "calls.json"), FAKE_CALL_OUT: join(dir, "out.jsonl"), FAKE_CALL_MATCH: "# Auto huddle (review before landing)" },
+    });
     expect((await a.api("POST", "/api/profiles", { name: "Auto", path: a.project })).status).toBe(201);
   }, 60_000);
   afterAll(async () => {
@@ -334,7 +340,6 @@ describe("auto huddle", () => {
         return null;
       }
     }, 30_000, "the run's calls");
-    // Later runs (the huddle's helpers) also make the calls; only the work run's five count, in order.
     writeFileSync(join(dir, "calls.json"), "[]");
     expect(out.map((o: any) => o.status)).toEqual([400, 400, 400, 201, 409]);
     expect(JSON.parse(out[0].text).error).toStartWith("reason is required");

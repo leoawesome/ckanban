@@ -44,6 +44,8 @@ if (related && rest.length === 0) {
       console.error(`--related: ${plan.reason} changed, which can affect any test: running them all.`);
     } else {
       console.error(`--related: ${changed.length} changed file(s); running only the tests they can affect.`);
+      // Which contract tests (the Rust server's) it picked, one line per changed server file or contract helper.
+      for (const w of plan.why) console.error(`--related:   ${w}`);
       runs = [[`--changed=${base}`]];
       if (plan.extra.length) runs.push(plan.extra.map((f) => `./${f}`));
       full = false;

@@ -1727,7 +1727,7 @@ pub fn has_uncommitted_changes(dir: &str) -> bool {
     if !std::path::Path::new(dir).exists() {
         return false;
     }
-    match std::process::Command::new("git").args(["status", "--porcelain"]).current_dir(dir).stdin(std::process::Stdio::null()).output() {
+    match std::process::Command::new(crate::git::cmd::git_bin()).args(["status", "--porcelain"]).current_dir(dir).stdin(std::process::Stdio::null()).output() {
         Ok(o) => !o.status.success() || !String::from_utf8_lossy(&o.stdout).trim().is_empty(),
         Err(_) => true,
     }

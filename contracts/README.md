@@ -30,6 +30,15 @@ HTTP, the CLI and reading the data folder. The tests import nothing from `src/` 
 Rust one side by side (`board-parity`, `board-reads`, `board-writes`, `board-family-writes`, `mcp-parity`) now check
 the server against Bun's answers and files recorded before P4 (`test/contract/golden/`, `golden.ts`).
 
+Which of these a `bun run test --related` runs after a server change: `RUST_AREAS` in `scripts/test-plan.ts` maps a
+Rust folder to the tests named for it (`rust/board/src/quickchat/` runs `quickchat*.test.ts`), always with the smoke
+set `board-start`, `system` and `board-reads` (the daemon starts, takes its lock, serves health, version and the board
+reads). A changed Rust file in no listed area (unmapped) runs every contract test, so a missing entry never skips one;
+so do shared server code (the crates' top-level files such as `lib.rs`, `api.rs`, `main.rs`, `routes.rs`, any
+`Cargo.toml`/`Cargo.lock` or `build.rs`, and `rust/core/`) and a helper here (`daemon.ts` and the other non-test
+files). The run prints each changed file and the rule it matched. Name a new test after its area, or add its prefix to
+the table. The full `bun run test` always runs them all.
+
 - `daemon.ts` starts a daemon: a free port, a temp data folder (`CKANBAN_HOME`), a temp `HOME`, a temp Claude config
   folder, a temp plain project folder (no git), the fake Claude from `test/fixtures/fake-claude.ts`, and stub
   `osascript`, `caffeinate`, `open` and `tailscale` commands on `PATH` (no Mac banners, no keep-awake); a test can add

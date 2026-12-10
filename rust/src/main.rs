@@ -122,6 +122,9 @@ async fn dev() -> u8 {
         Ok(l) => l,
         Err(e) => return fail(format!("can't listen on 127.0.0.1:{public_port}: {e}")),
     };
+    // Which git every git call runs (Apple's /usr/bin/git stub costs seconds per call on a busy Mac): found once here,
+    // off the async threads, before the board's first git call.
+    tokio::task::spawn_blocking(ckanban_board::git::cmd::git_bin);
     // The board (board_mode.rs): the data folder's lock, the core, runs, the helper, schedules.
     let board = match board_mode::prepare(&root, public_port, remote_port).await {
         Ok(b) => b,

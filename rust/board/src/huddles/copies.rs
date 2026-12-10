@@ -66,7 +66,7 @@ fn list_files(dir: &Path, kind: &str) -> Result<Vec<String>, String> {
     if kind == "folder" {
         return Ok(walk(dir));
     }
-    let r = std::process::Command::new("git")
+    let r = std::process::Command::new(crate::git::cmd::git_bin())
         .args(["ls-files", "-z", "--cached", "--others", "--exclude-standard"])
         .current_dir(dir)
         .output()

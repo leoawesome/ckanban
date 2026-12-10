@@ -123,7 +123,7 @@ pub fn find_dependency_dirs(root: &Path) -> Vec<PathBuf> {
 }
 
 pub(super) fn git_in(root: &Path, args: &[&str], path: &Path) -> Option<std::process::Output> {
-    std::process::Command::new("git")
+    std::process::Command::new(crate::git::cmd::git_bin())
         .args(args)
         .arg(path)
         .current_dir(root)

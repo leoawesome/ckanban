@@ -3,7 +3,7 @@ import { mkdirSync, utimesSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { changedFiles, codeKey, fixtureUsers, passedAt, recordPass, relatedBase, relatedPlan } from "./test-plan";
+import { CONTRACT_SMOKE, RUST_AREAS, changedFiles, codeKey, fixtureUsers, passedAt, recordPass, relatedBase, relatedPlan } from "./test-plan";
 
 const tempDir = (prefix: string) => mkdtempSync(join(tmpdir(), prefix));
 async function run(cmd: string[], cwd: string): Promise<{ stdout: string }> {
@@ -86,18 +86,53 @@ test("changed files count the branch's commits since main plus uncommitted and n
   expect(changedFiles(dir, base)).toEqual(["README.md", "committed.ts", "new.ts"]);
 });
 
-test("--related runs everything when shared setup changes, and every contract test when the Rust server changes", () => {
-  expect(relatedPlan(["web/src/app/App.tsx"])).toEqual({ full: false, extra: [] });
+test("--related runs everything when shared setup changes, and contract tests picked for the Rust server change", () => {
+  expect(relatedPlan(["web/src/app/App.tsx"])).toEqual({ full: false, extra: [], why: [] });
   expect(relatedPlan(["web/src/app/App.tsx", "package.json"])).toEqual({ full: true, reason: "package.json" });
   expect(relatedPlan(["test/preload.ts"]).full).toBe(true);
   expect(relatedPlan(["scripts/build-rust.sh"]).full).toBe(true);
-  const rust = relatedPlan(["rust/board/src/lib.rs"]);
-  expect(rust.full).toBe(false);
-  if (!rust.full) {
-    expect(rust.extra).toContain("test/contract/tickets.test.ts");
-    expect(rust.extra.every((f) => f.startsWith("test/contract/"))).toBe(true);
+  expect(relatedPlan(["rust/README.md"])).toEqual({ full: false, extra: [], why: [] });
+});
+
+const CONTRACT_TESTS = (() => {
+  const plan = relatedPlan(["rust/board/src/lib.rs"]);
+  if (plan.full) throw new Error("a Rust change should not run the whole suite");
+  return plan.extra;
+})();
+
+test("a quickchat-only Rust change runs the quickchat contract tests plus the smoke set", () => {
+  const plan = relatedPlan(["rust/board/src/quickchat/text.rs"]);
+  expect(plan.full).toBe(false);
+  if (plan.full) return;
+  const quick = CONTRACT_TESTS.filter((t) => t.startsWith("test/contract/quickchat"));
+  expect(quick.length).toBeGreaterThan(0);
+  expect(plan.extra).toEqual([...new Set([...quick, ...CONTRACT_SMOKE])].sort());
+  expect(plan.extra).not.toContain("test/contract/tickets.test.ts");
+  expect(plan.why).toEqual([expect.stringContaining("rust/board/src/quickchat/text.rs: rust/board/src/quickchat/ -> quickchat*")]);
+});
+
+test("an unmapped or shared Rust file, or a contract helper, runs every contract test", () => {
+  for (const f of ["rust/board/src/lib.rs", "rust/board/src/runloop/mod.rs", "rust/src/main.rs", "rust/core/src/lib.rs", "rust/Cargo.lock", "rust/board/Cargo.toml", "rust/build.rs", "test/contract/daemon.ts"]) {
+    // Paired with a mapped area, so the shared file is what widens the run.
+    const plan = relatedPlan(["rust/board/src/quickchat/text.rs", f]);
+    expect(plan.full).toBe(false);
+    if (plan.full) continue;
+    expect(plan.extra).toEqual(CONTRACT_TESTS);
+    expect(plan.why.join("\n")).toContain(`${f}: `);
+    expect(plan.why.join("\n")).toMatch(/running all contract tests/);
   }
-  expect(relatedPlan(["rust/README.md"])).toEqual({ full: false, extra: [] });
+  expect(CONTRACT_TESTS).toContain("test/contract/tickets.test.ts");
+  expect(CONTRACT_TESTS.every((f) => f.startsWith("test/contract/") && f.endsWith(".test.ts"))).toBe(true);
+  const unmapped = relatedPlan(["rust/board/src/runloop/mod.rs"]);
+  expect(unmapped).toEqual({ full: false, extra: CONTRACT_TESTS, why: ["rust/board/src/runloop/mod.rs: unmapped, running all contract tests"] });
+});
+
+test("every Rust area and the smoke set name contract tests that exist", () => {
+  for (const t of CONTRACT_SMOKE) expect(CONTRACT_TESTS).toContain(t);
+  for (const [area, prefixes] of RUST_AREAS) {
+    expect(area.startsWith("rust/")).toBe(true);
+    for (const p of prefixes) expect([area, CONTRACT_TESTS.some((t) => t.startsWith(`test/contract/${p}`))]).toEqual([area, true]);
+  }
 });
 
 test("--related runs the tests that use a changed fixture, directly or through a helper in test/", () => {

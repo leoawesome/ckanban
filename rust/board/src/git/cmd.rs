@@ -2,10 +2,12 @@
 //! stays a child process, as in Bun; none of it runs on a lock or blocks the runtime.
 
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
@@ -38,7 +40,7 @@ pub async fn run_input(cmd: &[&str], cwd: &Path, env: &[(&str, &str)], timeout: 
     let Some((bin, args)) = cmd.split_first() else {
         return RunResult { code: -1, stdout: String::new(), stderr: "no command".into() };
     };
-    let mut c = Command::new(bin);
+    let mut c = if *bin == "git" { Command::new(git_bin_async().await) } else { Command::new(bin) };
     c.args(args)
         .current_dir(cwd)
         .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
@@ -164,6 +166,77 @@ pub fn git_usable() -> bool {
     ok
 }
 
+/// Apple's /usr/bin/git is a stub: each call asks xcode-select where the real git is and, with Xcode.app selected,
+/// runs `xcodebuild -license check` first. That costs about 0.3 s per call on a quiet Mac and 3-5 s on a busy one,
+/// and a run's start alone makes a dozen git calls in a row. So the real binary is found once (`xcrun --find git`)
+/// and run directly. Anywhere else (another git first on PATH, not a Mac, no developer tools, xcrun fails): "git".
+static REAL_GIT: OnceLock<Option<PathBuf>> = OnceLock::new();
+/// How long `xcrun --find git` may take before the board keeps the stub.
+const XCRUN_LIMIT: Duration = Duration::from_secs(10);
+
+/// The git to run, for `Command::new`. Blocking the first time only (see `REAL_GIT`); `git_bin_async` from async code.
+/// The daemon finds it once at start, off the async threads.
+pub fn git_bin() -> &'static OsStr {
+    match REAL_GIT.get_or_init(find_real_git) {
+        // Still there (an Xcode update may move it while the board runs).
+        Some(p) if is_exec(p) => p.as_os_str(),
+        _ => OsStr::new("git"),
+    }
+}
+
+/// `git_bin` for async code: the first lookup runs on the blocking pool.
+pub async fn git_bin_async() -> &'static OsStr {
+    if REAL_GIT.get().is_none() {
+        let _ = tokio::task::spawn_blocking(git_bin).await;
+    }
+    git_bin()
+}
+
+fn find_real_git() -> Option<PathBuf> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    real_git(which_path("git").as_deref(), git_usable, xcrun_find_git)
+}
+
+/// The real git behind Apple's stub: only when `on_path` is the stub and it can run (`usable`: not the placeholder
+/// of a Mac without developer tools, where xcrun would pop up the install dialog), and `found` names an absolute,
+/// runnable file other than the stub.
+pub fn real_git(on_path: Option<&Path>, usable: impl FnOnce() -> bool, found: impl FnOnce() -> Option<String>) -> Option<PathBuf> {
+    if on_path != Some(Path::new("/usr/bin/git")) || !usable() {
+        return None;
+    }
+    let p = PathBuf::from(found()?.trim());
+    (p.is_absolute() && p != Path::new("/usr/bin/git") && is_exec(&p)).then_some(p)
+}
+
+/// `xcrun --find git`, stopped after `XCRUN_LIMIT`.
+fn xcrun_find_git() -> Option<String> {
+    let mut child = std::process::Command::new("/usr/bin/xcrun")
+        .args(["--find", "git"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(st)) if st.success() => break,
+            Ok(None) if started.elapsed() < XCRUN_LIMIT => std::thread::sleep(Duration::from_millis(20)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            _ => return None,
+        }
+    }
+    let mut out = String::new();
+    std::io::Read::read_to_string(&mut child.stdout.take()?, &mut out).ok()?;
+    Some(out)
+}
+
 /// `which(bin)`: git counts only when it can run (`git_usable`).
 pub async fn which(bin: &str) -> bool {
     let bin = bin.to_string();
@@ -182,6 +255,38 @@ pub fn env_with(extra: &[(&str, &str)]) -> HashMap<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_real_git_is_used_only_behind_apples_stub() {
+        let d = tempfile::tempdir().unwrap();
+        let real = d.path().join("git");
+        std::fs::write(&real, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&real, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let stub = Some(Path::new("/usr/bin/git"));
+        let found = || Some(format!("{}\n", real.display()));
+        assert_eq!(real_git(stub, || true, found), Some(real.clone()));
+        // Another git first on PATH (Homebrew), or none: PATH decides, as before; xcrun isn't asked.
+        assert_eq!(real_git(Some(Path::new("/opt/homebrew/bin/git")), || true, || panic!("asked xcrun")), None);
+        assert_eq!(real_git(None, || true, || panic!("asked xcrun")), None);
+        // No developer tools: the stub is a placeholder; xcrun would pop up the install dialog.
+        assert_eq!(real_git(stub, || false, || panic!("asked xcrun")), None);
+        // xcrun failed, named the stub itself, a relative path or a file that isn't there.
+        assert_eq!(real_git(stub, || true, || None), None);
+        assert_eq!(real_git(stub, || true, || Some("/usr/bin/git".into())), None);
+        assert_eq!(real_git(stub, || true, || Some("git".into())), None);
+        assert_eq!(real_git(stub, || true, || Some(d.path().join("nope").display().to_string())), None);
+    }
+
+    #[tokio::test]
+    async fn git_runs_through_the_found_binary() {
+        let d = tempfile::tempdir().unwrap();
+        let r = run(&["git", "--version"], d.path(), &[], None).await;
+        assert_eq!(r.code, 0, "{}", r.stderr);
+        assert!(r.stdout.starts_with("git version"), "{}", r.stdout);
+        let bin = git_bin();
+        assert!(bin == "git" || Path::new(bin).is_absolute(), "{bin:?}");
+        assert_ne!(bin, "/usr/bin/git");
+    }
 
     #[tokio::test]
     async fn runs_a_command_and_reports_code_and_output() {

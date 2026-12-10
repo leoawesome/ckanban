@@ -98,7 +98,7 @@ fn clone_dir_sys(src: &Path, _dst: &Path) -> Result<CloneHow, String> {
 
 fn git_out(dir: &Path, args: &[&str]) -> Result<String, String> {
     // Hooks off, as in repo.rs NO_HOOKS: the project's hooks are for the user's own checkouts.
-    let out = Command::new("git")
+    let out = Command::new(crate::git::cmd::git_bin())
         .args(["-c", "core.hooksPath=/dev/null"])
         .args(args)
         .current_dir(dir)

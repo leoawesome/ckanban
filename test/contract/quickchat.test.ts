@@ -120,6 +120,8 @@ describe("a quick chat", () => {
       expect(drafts.every((e) => e.profile === SLUG && typeof e.text === "string")).toBe(true);
       expect(drafts.some((e) => e.text.startsWith("Work ") && !e.final)).toBe(true);
       expect(drafts.at(-1).final).toContain("Work complete.");
+      // The API answers idle before the stream delivers the last chat.updated (seen under load): wait for it too.
+      await until(() => s.events.findLast((e) => e.type === "chat.updated" && e.id === id)?.chat?.running === false, 20_000, "the last chat.updated");
       const updates = s.events.filter((e) => e.type === "chat.updated" && e.id === id);
       expect(updates.some((e) => e.chat?.running === true)).toBe(true);
       expect(updates.at(-1)).toMatchObject({ profile: SLUG, chat: { id, running: false } });

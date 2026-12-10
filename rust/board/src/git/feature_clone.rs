@@ -112,7 +112,7 @@ pub(super) fn feature_branch_of<'a>(t: &Value, main: &'a Value) -> Option<&'a st
 }
 
 fn git_sync(dir: &Path, args: &[&str]) -> Option<std::process::Output> {
-    std::process::Command::new("git").args(args).current_dir(dir).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()
+    std::process::Command::new(crate::git::cmd::git_bin()).args(args).current_dir(dir).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()
 }
 
 /// Removes a clone just made (its folder, its worktree entry, its new branch). Blocking.
@@ -255,7 +255,7 @@ impl Git {
         tokio::task::spawn_blocking(move || {
             cloner(&r, &f, &d, &b)?;
             // The feature's run may have edited its copy during the clone: a task never starts with those half edits.
-            let st = std::process::Command::new("git").args(["status", "--porcelain"]).current_dir(&d).stdin(std::process::Stdio::null()).output();
+            let st = std::process::Command::new(crate::git::cmd::git_bin()).args(["status", "--porcelain"]).current_dir(&d).stdin(std::process::Stdio::null()).output();
             if !st.as_ref().is_ok_and(|o| o.status.success() && o.stdout.is_empty()) {
                 undo_clone(&r, &d, &b);
                 return Err("the feature's copy changed while it was being copied".to_string());

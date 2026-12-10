@@ -23,11 +23,43 @@ const NOT_CODE = ["*.md", "test/timings.json"];
 /** A change to one of these can affect any test (setup, runner, dependencies), so `--related` runs them all. */
 const FULL_IF_CHANGED = ["package.json", "bun.lock", "bunfig.toml", "tsconfig.json", "scripts/test.ts", "scripts/test-plan.ts", "scripts/test-server.ts", "scripts/build-rust.sh", "test/preload.ts"];
 /**
- * The server is the Rust binary (rust/): bun's import graph doesn't reach it, so a change there runs every contract
- * test (test/contract, which start the binary); its own unit tests are `cargo test`.
+ * The server is the Rust binary (rust/): bun's import graph doesn't reach it, so a change there runs contract tests
+ * (test/contract, which start the binary) picked by RUST_AREAS below; its own unit tests are `cargo test`.
  */
 const RUST = "rust/";
 const CONTRACT = "test/contract/";
+/**
+ * Rust areas whose contract tests are known: a changed file under the folder (or the file itself) runs the contract
+ * tests whose names start with one of the prefixes, plus CONTRACT_SMOKE. Order matters only for the printed reason.
+ * Any other Rust file (no entry here, or SHARED_RUST) runs every contract test: a missing entry never skips a test.
+ * Add an area only when its tests are clearly named for it; the feature's full run still covers anything missed.
+ */
+export const RUST_AREAS: [area: string, tests: string[]][] = [
+  ["rust/board/src/quickchat/", ["quickchat"]],
+  ["rust/board/src/huddles/", ["huddle"]],
+  ["rust/board/src/team/", ["huddle", "board-extras"]],
+  ["rust/board/src/schedules/", ["schedule", "jobs", "automations"]],
+  ["rust/board/src/browsers/", ["browsers", "cli-remote-browser", "runs-control", "mcp"]],
+  ["rust/board/src/helper/", ["helper", "phone-caller"]],
+  ["rust/board/src/sessions/", ["sessions-read", "chat-session", "one-session", "chat"]],
+  ["rust/board/src/chat/", ["chat"]],
+  ["rust/src/outside/cloudflare/", ["cloudflare", "remote"]],
+  ["rust/src/outside/claude_signin.rs", ["claude-signin"]],
+  ["rust/src/outside/signin/", ["claude-signin"]],
+  ["rust/src/mcp/", ["mcp", "connections", "passes", "cli-"]],
+  ["rust/src/cli/", ["cli-"]],
+];
+/**
+ * Rust code every area shares (crate wiring, routing, the data folder code in rust/core, build files): a change runs
+ * every contract test. The crates' top-level files (rust/board/src/lib.rs, api.rs, core.rs, rust/src/main.rs,
+ * routes.rs...) aren't in RUST_AREAS, so they run everything too.
+ */
+const SHARED_RUST = [/(^|\/)Cargo\.(toml|lock)$/, /(^|\/)build\.rs$/, /^rust\/core\//];
+/**
+ * Always run on a Rust change, so every server change is checked starting and serving basic routes: the daemon's
+ * start and lock (board-start), health, version and cron routes (system), and the board and ticket reads (board-reads).
+ */
+export const CONTRACT_SMOKE = ["board-start", "system", "board-reads"].map((n) => `${CONTRACT}${n}.test.ts`);
 /**
  * Fixtures (the fake claude, sample files) are started or read by path, so bun's import graph doesn't link them to
  * their tests. A change here runs the test files that name the fixture, directly or through a helper in test/.
@@ -105,23 +137,58 @@ export function changedFiles(cwd: string, base: string): string[] {
   return [...new Set([...diff.split("\n"), ...added.split("\n")].filter(Boolean))].sort();
 }
 
-export type RelatedPlan = { full: true; reason: string } | { full: false; extra: string[] };
+export type RelatedPlan = { full: true; reason: string } | { full: false; extra: string[]; why: string[] };
 
 /**
- * For `--related`: run everything (a shared file changed), or bun's affected files plus any started by path, plus
- * every contract test when the Rust server changed.
+ * For `--related`: run everything (a shared file changed), or bun's affected files plus any started by path, plus the
+ * contract tests a Rust or contract-helper change can affect (`rustContract`). `why` says which and why, for printing.
  */
 export function relatedPlan(changed: string[], cwd = process.cwd()): RelatedPlan {
   for (const f of changed) if (FULL_IF_CHANGED.includes(f)) return { full: true, reason: f };
   const extra = new Set<string>();
   const files = sourceFiles(cwd);
-  if (changed.some((f) => f.startsWith(RUST) && !f.endsWith(".md"))) {
-    for (const t of files.keys()) if (t.startsWith(CONTRACT) && TEST_FILE.test(t) && !changed.includes(t)) extra.add(t);
-  }
+  const contract = [...files.keys()].filter((t) => t.startsWith(CONTRACT) && TEST_FILE.test(t)).sort();
+  const picked = rustContract(changed, contract);
+  for (const t of picked.tests) if (!changed.includes(t)) extra.add(t);
   for (const f of changed) for (const t of STARTED_BY_PATH[f] ?? []) if (!changed.includes(t)) extra.add(t);
   const fixtures = [...new Set(changed.filter((f) => f.startsWith(FIXTURES)).map((f) => f.slice(FIXTURES.length).split("/")[0]))];
   for (const t of fixtureUsers(fixtures, files)) if (!changed.includes(t)) extra.add(t);
-  return { full: false, extra: [...extra].sort() };
+  return { full: false, extra: [...extra].sort(), why: picked.why };
+}
+
+/**
+ * The contract tests (out of `contract`) that changed Rust files and contract helpers can affect, and one line per
+ * changed file saying which rule it matched. A Rust file no rule covers, shared Rust code, or a helper in test/contract
+ * (daemon.ts and friends, used by every test) runs them all; a mapped area runs its tests plus CONTRACT_SMOKE.
+ */
+export function rustContract(changed: string[], contract: string[]): { tests: string[]; why: string[] } {
+  const tests = new Set<string>();
+  const why: string[] = [];
+  let all = false;
+  for (const f of changed) {
+    if (f.startsWith(CONTRACT) && !TEST_FILE.test(f) && /\.tsx?$/.test(f)) {
+      why.push(`${f}: contract test helper, running all contract tests`);
+      all = true;
+      continue;
+    }
+    if (!f.startsWith(RUST) || f.endsWith(".md")) continue;
+    if (SHARED_RUST.some((re) => re.test(f))) {
+      why.push(`${f}: shared server code, running all contract tests`);
+      all = true;
+      continue;
+    }
+    const area = RUST_AREAS.find(([a]) => (a.endsWith("/") ? f.startsWith(a) : f === a));
+    if (!area) {
+      why.push(`${f}: unmapped, running all contract tests`);
+      all = true;
+      continue;
+    }
+    const [dir, prefixes] = area;
+    const hits = contract.filter((t) => prefixes.some((p) => t.slice(CONTRACT.length).startsWith(p)));
+    why.push(`${f}: ${dir} -> ${prefixes.map((p) => `${p}*`).join(", ")} (${hits.length} test file(s)) + smoke`);
+    for (const t of [...hits, ...CONTRACT_SMOKE]) if (contract.includes(t)) tests.add(t);
+  }
+  return { tests: all ? contract : [...tests].sort(), why };
 }
 
 /** Every .ts/.tsx file the suite can reach, with its text (about 900 small files: a fixed-size scan, done once per run). */

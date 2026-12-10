@@ -1786,7 +1786,7 @@ fn wait<T: Send>(f: impl std::future::Future<Output = T> + Send) -> T {
 
 /// `git <args>` in dir: its output, None when it fails or takes longer than 20 s.
 fn git(dir: &Path, args: &[String]) -> Option<String> {
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = std::process::Command::new(crate::git::cmd::git_bin());
     cmd.args(args);
     limited(cmd, dir)
 }
