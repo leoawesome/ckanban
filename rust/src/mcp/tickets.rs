@@ -162,7 +162,7 @@ async fn create_ticket(a: &Value, cx: &Ctx) -> R<String> {
     if let Some(p) = opt_str(a, "partOf") {
         input.insert("partOf".into(), json!(trim(p)));
     }
-    for key in ["kind", "model", "effort"] {
+    for key in ["kind", "model", "effort", "provider"] {
         if let Some(v) = opt_str(a, key) {
             input.insert(key.into(), json!(trim(v)));
         }
@@ -177,10 +177,11 @@ async fn create_ticket(a: &Value, cx: &Ctx) -> R<String> {
         }
     }
     let tk = cx.client.create_ticket(&slug, &Value::Object(input), cx.run_env()).await?;
-    let how = ["kind", "model"]
-        .iter()
-        .filter(|k| t(&tk, k))
-        .map(|k| sh(&tk, k))
+    // The AI is named only when it isn't Claude, so a Claude ticket's reply reads as before.
+    let ai = s(&tk, "provider").filter(|p| !p.is_empty() && *p != ckanban_board::provider::CLAUDE).map(|p| ckanban_board::provider::provider_name(p).to_string());
+    let how = ai
+        .into_iter()
+        .chain(["kind", "model"].iter().filter(|k| t(&tk, k)).map(|k| sh(&tk, k)))
         .chain(t(&tk, "effort").then(|| format!("{} effort", sh(&tk, "effort"))))
         .collect::<Vec<_>>()
         .join(", ");

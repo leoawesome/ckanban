@@ -183,14 +183,16 @@ const KIND_DEFAULTS: [(&str, &str, &str); 8] = [
     ("round", "sonnet", "low"),
 ];
 
-/// The kinds' models in one line for prompts (`taskModelsText`).
+/// The kinds' models in one line for prompts (`taskModelsText`). The AI is named only for a row that picks one
+/// ("review: Codex gpt-6.2-sol at high"), so the line reads as before when no row does.
 pub fn task_models_text(overrides: Option<&Value>) -> String {
     let mut groups: Vec<(String, Vec<&str>)> = Vec::new();
     for (kind, model, effort) in KIND_DEFAULTS {
         let o = overrides.and_then(|v| v.as_object()).and_then(|m| m.get(kind));
         let text = |k: &str| o.and_then(|o| o.get(k)).and_then(Value::as_str).filter(|s| !s.is_empty());
-        let key = match (text("model"), text("effort")) {
-            (Some(m), Some(e)) => format!("{m} at {e}"),
+        let key = match (text("provider"), text("model"), text("effort")) {
+            (Some(ai), m, e) => format!("{} {} at {}", crate::provider::provider_name(ai), m.unwrap_or("its default model"), e.unwrap_or("its default effort")),
+            (None, Some(m), Some(e)) => format!("{m} at {e}"),
             _ => format!("{model} at {effort}"),
         };
         match groups.iter_mut().find(|(k, _)| *k == key) {
@@ -292,6 +294,18 @@ Don't use propose_ticket in this chat, and don't create other tickets.
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn task_models_line_names_the_ai_only_for_a_row_that_picks_one() {
+        let plain = "explore, with_you: sonnet at medium; build, fix, test: opus at medium; review: fable at high; group, round: sonnet at low";
+        assert_eq!(task_models_text(None), plain);
+        assert_eq!(task_models_text(Some(&serde_json::json!({ "review": { "provider": "", "model": "fable", "effort": "high" } }))), plain);
+        let codex = serde_json::json!({ "review": { "provider": "codex", "model": "gpt-6.2-sol", "effort": "high" }, "test": { "provider": "codex", "model": "", "effort": "" } });
+        assert_eq!(
+            task_models_text(Some(&codex)),
+            "explore, with_you: sonnet at medium; build, fix: opus at medium; test: Codex its default model at its default effort; review: Codex gpt-6.2-sol at high; group, round: sonnet at low"
+        );
+    }
 
     #[test]
     fn review_section() {

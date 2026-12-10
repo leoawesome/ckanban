@@ -1,11 +1,13 @@
 # provider
 
-The layer between the board and the AI that works its tickets. Claude Code (`claude/`) is the only provider today;
-the board holds one as `RunLoop::provider` (`Arc<dyn Provider>`). Users see no difference: the Claude provider gives
+The layer between the board and the AI that works its tickets: Claude Code (`claude/`) and Codex (`codex/`, runs and
+setup; its plan usage meter is `codex/usage.rs`). The board knows two ids, `claude` and `codex` (`PROVIDER_IDS`). Ticket runs pick theirs from `Providers`
+(`RunLoop::providers`, the registry) by the ticket's resolved id (`RunLoop::run_provider`); everything that stays
+Claude uses `RunLoop::provider` (`Arc<dyn Provider>`). Users see no difference: the Claude provider gives
 exactly the command line, environment and events the board used before (pinned by `test/contract/launch-golden.test.ts`
 and `rust/board/tests/launch_args.rs`).
 
-## The six pieces (`mod.rs`)
+## The pieces (`mod.rs`)
 
 1. **Setup**: `setup()` finds the tool and says what it knows (signed in, plan, default model, models);
    `setup_hint(error)` turns "not installed / signed out" failures into plain words.
@@ -33,8 +35,15 @@ and `rust/board/tests/launch_args.rs`).
    folder (`recent`) and a huddle helper's steps (`helper_steps`). `history.rs` documents the common format and how
    Codex's items (userMessage, agentMessage, reasoning, commandExecution, fileChange, mcpToolCall) fit it; no
    Claude-only key is required. Claude's side is `claude/history/` (`parser.rs`, `subagents.rs`, `workflows.rs`,
-   `tooldetail.rs`, `huddle.rs`, `files.rs`); `claude/prices.rs` has Claude's list prices.
+   `tooldetail.rs`, `huddle.rs`, `files.rs`); `claude/prices.rs` has Claude's list prices. Codex's is
+   `codex/history/` (`parser.rs`, `files.rs`); its sub-agents, workflows and huddle steps answer empty.
 6. **Side calls**: `side_call(SideCallInput)`: one short answer outside any conversation.
+7. **Plan usage** (optional, default none): `usage()` is the kept plan usage `GET /api/providers` serves (never starts
+   a process on a request); `watch_usage()` starts keeping it fresh (board start, `Providers::watch_usage`). Codex
+   (`codex/usage.rs`): kept from its runs' `account/rateLimits/updated` reports, else polled with
+   `account/rateLimits/read` every 5 minutes while signed in (every 30 while missing, signed out or on an API key);
+   its `limit()` takes the reset time from the full window. Claude's meter stays `/api/usage`; the dollar cap is
+   Claude's only (`runloop/once.rs`).
 
 ## What goes through it
 
@@ -51,6 +60,29 @@ are the places that pick the provider.
 `tools: None` (ask_ticket: no tool servers), `narrow` (the front desk: only some built-in tools, only the board's
 servers, more denied tools, provider settings), `keep_open_ms` (a huddle helper in monitor mode), and
 `Identity::quick_chat`.
+
+## Which AI works a ticket
+
+Data: the ticket's `provider` ("claude" | "codex", missing = inherit) and `conversationProvider` (written by the run
+that starts its first conversation, a Planning chat included); the board's `provider`, `codexModel`, `codexEffort`;
+Task models rows' optional `provider`. `Tickets::provider_of` (`tickets/writer.rs`) resolves: the conversation's AI
+(`conversation_provider`: the field, else Claude when a conversation started before it existed), else the ticket's
+own, else `inherited_provider`: the kind's Task models row (tool tickets), the main ticket's, the board's, Claude
+(`resolve_provider`). A tool ticket gets its resolved id written at creation (`tickets/routes.rs`, with its model and
+effort from `norm::kind_pick`). PATCH refuses a change once a conversation exists (409, `routes::provider_fixed`).
+Models and efforts are checked per AI (`norm::valid_model_for`, `valid_effort_for`). A run of an id `Providers` lacks
+ends `failed` with `not_available`'s words. A new conversation's id as the provider reports it (`conversation_id`) is
+saved as the ticket's `sessionId` at the first event that names it, when it differs from the board's.
+
+`history(id)`, `transcript(id, conversation)` and `chat_files(id, folder)` pick chat history per AI. The board's
+session cache and change feed read every AI's folder at once (`all_chat_files`: `history::Combined` of Claude's
+projects folder and Codex's `~/.codex/sessions`), so a ticket's chat, card and search come from whichever folder holds
+its conversation id. Codex's reader is `codex/history/` (rollout files, found by thread id from the day folder the
+UUIDv7 id names; never a walk of the whole sessions tree).
+
+`GET /api/providers` (`catalog.rs`): per AI `{id, name, installed, signedIn, account, plan, models[{id, label,
+efforts, default}], capabilities, usage}`, probed with `setup()` at start and kept (refreshed in the background after
+5 minutes).
 
 ## Claude-only features (`Capabilities`)
 
@@ -69,19 +101,26 @@ launch tests that name them; board code doesn't use them.
 
 ## Adding a provider
 
-Make a folder next to `claude/` with a type that implements `Provider`, and choose it where `RunLoop::new` builds the
-Claude one. Keep the shared types free of the new provider's own terms; a feature it lacks is ignored (`Features`).
+Make a folder next to `claude/` with a type that implements `Provider`, and push it onto the list in
+`Providers::new` (`mod.rs`): runs of tickets whose resolved `provider` is its id then use it, and `/api/providers`
+lists its `setup()`. Keep the shared types free of the new provider's own terms; a feature it lacks is ignored (`Features`).
 
-Worked example, Codex (`codex app-server`, no code yet): Codex keeps one long-lived process speaking JSON-RPC over
-stdio, with threads and turns instead of a process per message. Its provider would start that process once (or per
-board) and give each run its own task built with `run::spawn_run`, so the board still gets a `RunHandle`. `start`
-sends `thread/start` (or `thread/resume` for `Conversation::Resume`, with the thread id as the opaque id; for a new
-conversation Codex picks the id, reported through `conversation_id`) then `turn/start` with the first message; a
-`Cmd::Write` from `send` becomes `turn/steer` while a turn runs (or a new `turn/start` between turns); `Cmd::Stop`
-becomes `turn/interrupt`; `fork` is `thread/fork`. Permission asks (`item/permissions/requestApproval`) are answered
-by the provider as Claude's control requests are. Its notifications (`item/agentMessage/delta`, `item/completed`,
-`turn/completed`, `account/rateLimits/updated`) are translated into run-log events, and `message_spend` returns
-`Spend::Plan` with the window's used percent and reset time (no dollars, so `cap_usd` can't apply). Board tools go in
-`thread/start`'s `config.mcp_servers`, with every `Identity::vars()` name listed in `env_vars`: Codex passes a tool
-server only the variables it lists. Chat history reads `~/.codex/sessions/.../rollout-*.jsonl`. Facts and the tested
-message flow are in ticket t_20261207_ijl8's notes.
+Codex (`codex/`, see its `mod.rs` for the files): one `codex app-server` per run (own process group), started with
+`run::spawn_run` so the board gets the usual `RunHandle`. `start` sends `initialize`, `account/read` (signed out: the
+run ends at once with `runner::NOT_SIGNED_IN`, which `setup_hint` turns into "Run `codex login`..."), `thread/start`
+(or `thread/resume` for `Conversation::Resume`; Codex picks a new thread's id and the synthetic `init` event reports
+it), then `turn/start` with the first message. `send` becomes `turn/steer` while a turn runs, else a new `turn/start`;
+`stop` is `turn/interrupt`, then input closed, then the group killed, and the shell commands Codex left (they live in
+groups of their own) are swept from its process tree listed at the stop, plus every process tagged with the run's
+`CKANBAN_CODEX_RUN` (a background job whose shell is gone; macOS hides system programs' environment, so those are
+found only through the tree). Notifications become run events
+(`translate.rs` has the table); every request Codex sends is answered at once (`rpc::answer`). Rights: work runs
+`approvalPolicy: never` + `sandbox: danger-full-access` (as Claude bypasses permissions); Planning chats and main
+tickets `workspace-write` with the outputs folder as Codex's folder (always writable in Codex) and nothing else writable
+(the project folder named in their instructions); read-only answers `read-only`; sent again on every resume and turn. Board tools: `thread/start.config.mcp_servers`,
+the board's own as `ckanban` (replacing a same-name server of the user's `~/.codex/config.toml`) with the identity in
+its `env`; the board's other servers get their own `env` and the daemon's `CKANBAN_*` settings, never the identity.
+The run's own environment keeps the identity, so its shell commands (the `ckanban` CLI) know the run, as in Claude.
+`setup()` asks a short app-server for `account/read` and `model/list` (`Setup::model_choices`, `ultra` left out).
+`POST /api/providers/refresh` is "Check again". Tests: `tests/codex_fake.rs` with `test/fixtures/fake-codex.ts`;
+contract daemons get the fake as `CKANBAN_CODEX_BIN`, never the Mac's real Codex.

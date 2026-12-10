@@ -11,8 +11,8 @@ export const modelWord = (m: string) => {
 };
 
 /** The New ticket form's small chip: only what runs ("Opus · high", "Default model"), and whether both are the board's. */
-export function runsOn(o: { model: string; effort: string; boardModel: string | null; boardEffort: string | null }): { what: string; boardDefault: boolean } {
+export function runsOn(o: { model: string; effort: string; boardModel: string | null; boardEffort: string | null; word?: (m: string) => string }): { what: string; boardDefault: boolean } {
   const m = o.model || o.boardModel;
   const e = o.effort || o.boardEffort;
-  return { what: [m ? modelWord(m) : "Default model", e].filter(Boolean).join(" · "), boardDefault: !o.model && !o.effort };
+  return { what: [m ? (o.word ?? modelWord)(m) : "Default model", e].filter(Boolean).join(" · "), boardDefault: !o.model && !o.effort };
 }

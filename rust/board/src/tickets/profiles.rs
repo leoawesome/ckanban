@@ -11,7 +11,8 @@ use ckanban_core::record::JsonRecord;
 use serde_json::{Map, Value, json};
 
 use super::files::{drop_snippet_scope, js_string};
-use super::norm::{EFFORTS, KIND_DEFAULTS, TICKET_KINDS, effort_help, model_help, slugify, valid_effort, valid_model};
+use super::norm::{EFFORTS, KIND_DEFAULTS, TICKET_KINDS, effort_help, effort_help_for, model_help, model_help_for, slugify, valid_effort, valid_effort_for, valid_model, valid_model_for};
+use crate::provider::{CODEX, known_provider, provider_help};
 use super::routes::{Reply, Req, Writes, cap_value, user_only_refusal};
 use super::writer::{Refusal, bad, block, now};
 use crate::git::{repo, setup};
@@ -114,6 +115,8 @@ pub fn create(w: &Writes, req: &Req) -> Result<Reply, Refusal> {
     if b.get("ultracode") == Some(&Value::Bool(true)) {
         p.insert("ultracode".into(), true.into());
     }
+    let ai = ai_settings(&b)?;
+    p.extend(ai.into_iter().filter(|(_, v)| !v.is_null()));
     if b.get("folderTurns") == Some(&Value::Bool(true)) {
         p.insert("folderTurns".into(), true.into());
     }
@@ -131,7 +134,32 @@ pub fn create(w: &Writes, req: &Req) -> Result<Reply, Refusal> {
     Ok(Reply::Json(201, Value::Object(saved)))
 }
 
-/// `parseTaskModels`: null clears; else kind → {model, effort}, only overrides kept.
+/// The board's AI settings in a create or PATCH body, checked: `provider` (the default AI, null or "" for Claude),
+/// `codexModel`, `codexEffort` (null or "" for Codex's own default). Only the keys the body has.
+fn ai_settings(b: &Map<String, Value>) -> Result<Map<String, Value>, Refusal> {
+    let mut out = Map::new();
+    if let Some(v) = b.get("provider") {
+        let id = v.as_str().unwrap_or("");
+        if !(v.is_null() || id.is_empty() || known_provider(id)) {
+            return Err(bad(format!("\"{}\" is not an AI. Use {}.", js_string(Some(v), ""), provider_help())));
+        }
+        out.insert("provider".into(), if id.is_empty() { Value::Null } else { id.into() });
+    }
+    for (k, valid, help) in [("codexModel", valid_model_for as fn(&str, &str) -> bool, model_help_for(CODEX)), ("codexEffort", valid_effort_for, effort_help_for(CODEX))] {
+        if let Some(v) = b.get(k) {
+            let text = v.as_str().unwrap_or("");
+            if !(v.is_null() || text.is_empty() || valid(CODEX, text)) {
+                return Err(bad(format!("{k}: \"{}\" is not a Codex {}. Use {help}.", js_string(Some(v), ""), if k == "codexModel" { "model" } else { "effort level" })));
+            }
+            out.insert(k.into(), if text.is_empty() { Value::Null } else { text.into() });
+        }
+    }
+    Ok(out)
+}
+
+/// `parseTaskModels`: null clears; else kind → {model, effort, provider?}, only overrides kept. `provider` empty or
+/// missing: the row's AI is the ticket's (model and effort are Claude's names, as before). A row that picks Codex
+/// holds Codex names, and may leave them empty for the board's `codexModel`/`codexEffort`.
 fn parse_task_models(v: &Value) -> Result<Value, String> {
     if v.is_null() {
         return Ok(Value::Null);
@@ -147,6 +175,24 @@ fn parse_task_models(v: &Value) -> Result<Value, String> {
         }
         let model = pick.get("model");
         let effort = pick.get("effort");
+        let provider = pick.get("provider").and_then(Value::as_str).filter(|p| !p.is_empty());
+        if let Some(ai) = provider {
+            if !known_provider(ai) {
+                return Err(format!("taskModels.{kind}: \"{ai}\" is not an AI. Use {}.", provider_help()));
+            }
+            if ai == CODEX {
+                let text = |v: Option<&Value>| v.and_then(Value::as_str).unwrap_or("").to_string();
+                let (model, effort) = (text(model), text(effort));
+                if !(model.is_empty() || valid_model_for(CODEX, &model)) {
+                    return Err(format!("taskModels.{kind}: \"{model}\" is not a Codex model. Use {}.", model_help_for(CODEX)));
+                }
+                if !(effort.is_empty() || valid_effort_for(CODEX, &effort)) {
+                    return Err(format!("taskModels.{kind}: \"{effort}\" is not a Codex effort level. Use {}.", effort_help_for(CODEX)));
+                }
+                out.insert(kind.clone(), json!({ "provider": ai, "model": model, "effort": effort }));
+                continue;
+            }
+        }
         if !model.and_then(Value::as_str).is_some_and(valid_model) {
             return Err(format!("taskModels.{kind}: \"{}\" is not a model name. Use {}.", js_string(model, "undefined"), model_help()));
         }
@@ -155,7 +201,9 @@ fn parse_task_models(v: &Value) -> Result<Value, String> {
         }
         let (model, effort) = (model.and_then(Value::as_str).unwrap_or(""), effort.and_then(Value::as_str).unwrap_or(""));
         let d = KIND_DEFAULTS.iter().find(|(k, _, _)| k == kind).map(|(_, m, e)| (*m, *e)).unwrap_or(("", ""));
-        if model != d.0 || effort != d.1 {
+        if let Some(ai) = provider {
+            out.insert(kind.clone(), json!({ "provider": ai, "model": model, "effort": effort }));
+        } else if model != d.0 || effort != d.1 {
             out.insert(kind.clone(), json!({ "model": model, "effort": effort }));
         }
     }
@@ -208,6 +256,9 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
     }
     if let Some(v) = b.get("taskModels") {
         set(&mut next, "taskModels", parse_task_models(v).map_err(bad)?);
+    }
+    for (k, v) in ai_settings(&b)? {
+        set(&mut next, &k, v);
     }
     if let Some(v) = b.get("freshChatTokens") {
         let ok = v.is_null() || v.as_f64().is_some_and(|n| n > 0.0 && n <= 10_000_000.0);

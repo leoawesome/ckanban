@@ -140,6 +140,10 @@ pub struct BoardMode {
     installer: Arc<crate::self_update::Installer>,
     /// `learnedVersions` for `claude/defaults` (`<data>/model-versions.json`; R7a's runs will share one).
     versions: ModelVersions,
+    /// `GET /api/providers`: each AI's setup, probed off the request path and kept.
+    catalog: Arc<ckanban_board::provider::catalog::Catalog>,
+    /// Claude's plan usage as last kept (no request to Anthropic), for `/api/providers`; set by `start_plan`.
+    plan_kept: OnceLock<Arc<dyn Fn() -> Value + Send + Sync>>,
     /// P2: the outside services (MCP servers, passes and sign-ins, phone access, agents, bug reports), once the server
     /// starts them (`connect_outside`).
     outside: OnceLock<Arc<crate::outside::routes::Outside>>,
@@ -437,6 +441,11 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     let h = huddles.clone();
     let _ = tokio::task::spawn_blocking(move || h.op(|h| h.recover())).await;
     let awake = start_run_timers(&core, &runs, ops.clone(), root, helper_runner.clone());
+    // `GET /api/providers`: each AI's setup, probed now in the background and kept.
+    let catalog = ckanban_board::provider::catalog::Catalog::new(runs.providers.clone());
+    catalog.warm();
+    // Codex's plan usage: kept from its runs, and asked in the background every few minutes while it is signed in.
+    runs.providers.watch_usage();
     // The worktree sweep, after recover() like Bun's (which starts it once recover has begun).
     git::sweep_after_recover(&core, landing.clone());
     // After recover(): a missed run's ticket must not be mistaken for an interrupted one. Only this owner of the
@@ -586,6 +595,8 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         updates: UpdateChecker::new(),
         installer,
         versions: ModelVersions::new(Some(root.join("model-versions.json"))),
+        catalog,
+        plan_kept: OnceLock::new(),
         helper,
         telegram,
         helper_tell,
@@ -697,6 +708,10 @@ pub enum Own {
     CronPreview,
     ClaudeProjects,
     ClaudeDefaults,
+    /// `GET /api/providers`: the AIs tickets can run on.
+    Providers,
+    /// `POST /api/providers/refresh`: Check again (probes every AI now).
+    ProvidersRefresh,
     PickFolder,
     /// `GET`/`POST /api/restart` (R7a: the restart gate; POST restarts once no run is active).
     Restart,
@@ -728,6 +743,8 @@ pub fn own_route(method: &Method, path: &str) -> Option<Own> {
         ("cron", Some("preview")) if get && parts.len() == 2 => Own::CronPreview,
         ("claude", Some("projects")) if get => Own::ClaudeProjects,
         ("claude", Some("defaults")) if get => Own::ClaudeDefaults,
+        ("providers", None) if get && parts.len() == 1 => Own::Providers,
+        ("providers", Some("refresh")) if post && parts.len() == 2 => Own::ProvidersRefresh,
         ("pick-folder", _) if post => Own::PickFolder,
         ("restart", None) if (get || post) && parts.len() == 1 => Own::Restart,
         ("restart", Some("now")) if post && parts.len() == 2 => Own::RestartNow,
@@ -1759,6 +1776,12 @@ impl BoardMode {
                 self.json_at(StatusCode::OK, &v)
             }
             Own::ClaudeDefaults => self.json_at(StatusCode::OK, &system::claude_defaults(&self.versions)),
+            Own::Providers | Own::ProvidersRefresh => {
+                let plan = self.plan_kept.get().cloned();
+                let usage = |id: &str| if id == ckanban_board::provider::CLAUDE { plan.as_ref().map(|f| f()).unwrap_or(Value::Null) } else { Value::Null };
+                let v = if matches!(own, Own::ProvidersRefresh) { self.catalog.refresh(usage).await } else { self.catalog.list(usage).await };
+                self.json_at(StatusCode::OK, &v)
+            }
             Own::PickFolder => self.json_at(StatusCode::OK, &system::pick_folder().await),
             Own::Awake => self.json_at(StatusCode::OK, &json!({ "held": self.awake.held() })),
             Own::Disk => {
@@ -1930,6 +1953,8 @@ impl BoardMode {
     /// Plan %: the background job that keeps the plan's window history and the cards' numbers (`extras/plan.rs`),
     /// asking for plan usage through the same cache as the header (`native`).
     pub fn start_plan(&self, native: Arc<crate::routes::Native>) {
+        let kept = native.clone();
+        let _ = self.plan_kept.set(Arc::new(move || kept.plan_cached()));
         self.extras.start_plan(Arc::new(move |ask| {
             let n = native.clone();
             Box::pin(async move { if ask { n.plan_usage().await } else { n.plan_cached() } })

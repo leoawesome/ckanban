@@ -1,5 +1,6 @@
 //! The conversations folder change feed (`src/core/changefeed.ts`), on FSEvents through `notify`: one recursive
-//! watch on the provider's conversations folder (`HistoryFiles::root`, Claude's `<config>/projects`) reporting new
+//! watch on the provider's conversations folders (`HistoryFiles::roots`: Claude's `<config>/projects`, Codex's
+//! `~/.codex/sessions`, which is watched once it exists, `rewatch`) reporting new
 //! and growing conversation files and changes next to them (sub-agents, workflows), which the provider names
 //! (`HistoryFiles::changed`), so the watcher looks only at the sessions that changed. While the watch isn't running (`live()` false) the watcher does full passes as before.
 
@@ -27,11 +28,19 @@ pub enum Change {
 
 type Listener = Arc<dyn Fn(&Change) + Send + Sync>;
 
+/// One watched folder: as given, and as FSEvents reports it (symlinks resolved, e.g. /private/var for /var).
+struct Root {
+    root: PathBuf,
+    real: PathBuf,
+}
+
 pub struct SessionFeed {
     files: Arc<dyn HistoryFiles>,
     root: PathBuf,
-    /// The root as FSEvents reports it (symlinks resolved, e.g. /private/var for /var).
-    real: PathBuf,
+    /// Every folder the provider keeps conversations in (`HistoryFiles::roots`, the main one first) and whether it is
+    /// watched yet (another provider's folder may appear later: `rewatch`).
+    roots: Vec<Root>,
+    watched: Mutex<Vec<bool>>,
     watcher: Mutex<Option<notify::RecommendedWatcher>>,
     live: AtomicBool,
     next: AtomicU64,
@@ -41,9 +50,16 @@ pub struct SessionFeed {
 impl SessionFeed {
     pub fn new(files: Arc<dyn HistoryFiles>) -> Arc<Self> {
         let root = files.root().to_path_buf();
+        let mut roots: Vec<Root> = Vec::new();
+        for r in std::iter::once(root.clone()).chain(files.roots()) {
+            if !roots.iter().any(|x| x.root == r) {
+                roots.push(Root { real: r.canonicalize().unwrap_or_else(|_| r.clone()), root: r });
+            }
+        }
         Arc::new(SessionFeed {
             files,
-            real: root.canonicalize().unwrap_or_else(|_| root.clone()),
+            watched: Mutex::new(vec![false; roots.len()]),
+            roots,
             root,
             watcher: Mutex::new(None),
             live: AtomicBool::new(false),
@@ -84,12 +100,36 @@ impl SessionFeed {
             return false;
         }
         *slot = Some(w);
+        drop(slot);
+        self.watched.lock()[0] = true;
         self.live.store(true, Ordering::SeqCst);
+        self.rewatch();
         true
+    }
+
+    /// Watches the other folders that exist now (Codex's sessions folder appears with its first conversation). A
+    /// stat per missing folder: cheap enough for every watcher tick. Blocking.
+    pub fn rewatch(&self) {
+        if !self.live() {
+            return;
+        }
+        let todo: Vec<usize> = self.watched.lock().iter().enumerate().filter(|(_, w)| !**w).map(|(i, _)| i).collect();
+        for i in todo {
+            let r = &self.roots[i];
+            if !r.root.is_dir() {
+                continue;
+            }
+            let mut slot = self.watcher.lock();
+            let Some(w) = slot.as_mut() else { return };
+            if w.watch(&r.root, RecursiveMode::Recursive).is_ok() {
+                self.watched.lock()[i] = true;
+            }
+        }
     }
 
     pub fn stop(&self) {
         self.watcher.lock().take();
+        self.watched.lock().iter_mut().for_each(|w| *w = false);
         self.live.store(false, Ordering::SeqCst);
     }
 
@@ -105,21 +145,29 @@ impl SessionFeed {
     }
 
     fn absolute(&self, p: &Path) {
-        let rel = p.strip_prefix(&self.real).or_else(|_| p.strip_prefix(&self.root));
-        if let Ok(rel) = rel {
-            self.path(Some(rel));
+        for r in &self.roots {
+            if let Ok(rel) = p.strip_prefix(&r.real).or_else(|_| p.strip_prefix(&r.root)) {
+                return self.path_under(&r.root, Some(rel));
+            }
         }
     }
 
-    /// A path the watch reported, relative to the conversations folder (None: it couldn't say).
+    /// A path the watch reported, relative to the main conversations folder (None: it couldn't say).
     pub fn path(&self, rel: Option<&Path>) {
+        let root = self.root.clone();
+        self.path_under(&root, rel)
+    }
+
+    /// A path the watch reported, relative to `root`, one of the watched folders.
+    pub fn path_under(&self, root: &Path, rel: Option<&Path>) {
         let Some(rel) = rel else { return self.emit(&Change::Unknown) };
         let parts: Vec<String> = rel.components().filter_map(|c| match c {
             Component::Normal(s) => s.to_str().map(str::to_string),
             _ => None,
         }).collect();
-        let Some((session_id, own)) = self.files.changed(&parts) else { return };
-        let file = own.then(|| self.root.join(rel));
+        let found = if root == self.root { self.files.changed(&parts) } else { self.files.changed_under(root, &parts) };
+        let Some((session_id, own)) = found else { return };
+        let file = own.then(|| root.join(rel));
         self.emit(&Change::Session { session_id, file });
     }
 
@@ -144,7 +192,7 @@ mod tests {
 
     #[test]
     fn names_the_session() {
-        let feed = SessionFeed::new(crate::provider::chat_files(Some(Path::new("/x/projects"))));
+        let feed = SessionFeed::new(crate::provider::claude_files(Some(Path::new("/x/projects"))));
         let got = Arc::new(Mutex::new(Vec::new()));
         let g = got.clone();
         let id = feed.subscribe(move |c| g.lock().push(c.clone()));
@@ -166,7 +214,7 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let root = t.path().join("projects");
         std::fs::create_dir_all(root.join("-p")).unwrap();
-        let feed = SessionFeed::new(crate::provider::chat_files(Some(&root)));
+        let feed = SessionFeed::new(crate::provider::claude_files(Some(&root)));
         assert!(feed.start());
         assert!(feed.live());
         let got = Arc::new(Mutex::new(Vec::new()));

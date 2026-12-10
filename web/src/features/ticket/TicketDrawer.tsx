@@ -47,7 +47,9 @@ import { FixChecksBanner } from "./FixChecks";
 import { PrList } from "./PrList";
 import { Select } from "../../components/Select";
 import { phoneStatus, turnReason, turnStep } from "./phoneStatus";
-import { useClaudeName } from "../avatar/AvatarFace";
+import { useBotName, useClaudeName } from "../avatar/AvatarFace";
+import { useProvider } from "../../hooks/useProviders";
+import { aiModelLabel, defaultAiModel } from "../../lib/aiModels";
 import { SessionPicker, sessionLabel } from "../../components/SessionPicker";
 import { TicketMenu } from "./TicketMenu";
 import { ticketPlan, UsagePanel, usageChipText, usageChipTitle } from "../usage/UsagePanel";
@@ -114,6 +116,12 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   onPin?: (on: boolean) => void;
 }) {
   const claude = useClaudeName();
+  // The ticket's AI: another one than Claude hides the Claude-only parts (left out, not greyed).
+  const ai = useProvider(ticket, profile);
+  const aiName = useBotName(ai.id);
+  const otherAi = ai.id === "claude" ? null : aiName;
+  const aiModel = otherAi ? ticket.model || profile.codexModel || defaultAiModel(ai.info) : null;
+  const aiTag = otherAi ? `${aiName}${aiModel ? ` · ${aiModelLabel(ai.id, aiModel, ai.info)}` : ""}` : null;
   // Errors from actions in this ticket show here, next to what failed, not in the page's top strip.
   const [panelError, setPanelError] = useState<string | null>(null);
   const onError = (msg: string) => setPanelError(msg);
@@ -528,7 +536,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     add("message", "Write a message to Claude", focusComposer, ["/"]);
     if (ticket.status !== "done" && (finished || ticket.status === "review")) add("done", "Mark done", () => setStatus("done"), next === "done" ? [MOD, "Shift", "Enter"] : undefined);
     if (!working && !finished && taskWait !== "waits" && (ticket.status === "backlog" || ticket.status === "planning")) add("start", isTask ? "Start this task" : "Start work", startWork, next === "start" ? [MOD, "Shift", "Enter"] : undefined);
-    if (!working && !editing && !isTask && ticket.status === "backlog") add("refine", "Refine with Claude", () => setStatus("planning"), ["R"]);
+    if (!working && !editing && !isTask && ticket.status === "backlog") add("refine", `Refine with ${aiName}`, () => setStatus("planning"), ["R"]);
     add("star", ticket.important ? "Remove the star" : "Star as important", toggleStar, ["S"]);
     if (canPin) add("pin", pinned ? "Unpin" : "Pin to top", togglePin, ["P"]);
     add("move", "Move to a column…", openStatusPicker, ["M"]);
@@ -621,7 +629,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
           )}
           {!working && !isTask && ticket.status === "backlog" && (
             <button className="btn" onClick={() => setStatus("planning")} title="Move to Planning: Claude interviews you (R)">
-              Refine with Claude<KeyHint keys={startTarget === "planning" && !proposalPending ? "⌘⇧↵ · R" : "R"} />
+              Refine with {aiName}<KeyHint keys={startTarget === "planning" && !proposalPending ? "⌘⇧↵ · R" : "R"} />
             </button>
           )}
           {ticket.status === "review" && (
@@ -883,6 +891,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                   )}
                   {!finish && !att && !featureBusy(ticket) && (ticket.huddleBusy ? huddleBadge(ticket) : outcomeBadge(ticket, false))}
                   {costChip}
+                  {aiTag && <span className="ai-tag" title={`This ticket runs on ${aiTag}`}>{aiTag}</span>}
                   <SameFilesChip ticket={ticket} onOpenTicket={onOpenTicket} />
                   {!phone && <BigChangeChip slug={slug} ticket={ticket} onError={onError} />}
                   {!phone && <RunStepsChip slug={slug} ticket={ticket} onError={onError} always />}
@@ -910,14 +919,14 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
               onCap={(usd) => api.updateTicket(slug, ticket.id, { runCapUsd: usd })}
               doneCheck={profile.doneCheck?.trim() ? () => act(() => api.updateTicket(slug, ticket.id, { skipDoneCheck: !ticket.skipDoneCheck })) : undefined}
               shapeCheck={shapeAllowed(ticket) && ticket.status !== "done" ? () => act(() => api.updateTicket(slug, ticket.id, { shapeCheck: !ticket.shapeCheck })) : undefined}
-              onBranch={() => setConfirmBranch(true)}
+              onBranch={() => setConfirmBranch(true)} otherAi={otherAi}
               onMoveToBoard={moveTo?.boards.length ? () => setMoveBoard(moveTo.boards[0].slug) : undefined}
               onPickSession={() => setPicking(true)}
               onUnlink={() => act(() => api.linkSession(slug, ticket.id, null))}
               onCheckPr={() => act(() => api.checkPr(slug, ticket.id))}
               onReportBug={() => setReportingBug(true)}
               onHuddle={tabs.includes("huddle") ? undefined : () => setTab("huddle")}
-              onContext={() => { setTab("chat"); setContextRequest(Date.now()); }}
+              onContext={ai.capabilities.contextPanel ? () => { setTab("chat"); setContextRequest(Date.now()); } : undefined}
               onDelete={() => setConfirmDelete(true)} />
             {!phone && <button className="icon-btn" onClick={onClose} aria-label="Close" title="Close (Esc)"><CloseIcon /><KeyHint keys="Esc" /></button>}
           </div>
@@ -992,7 +1001,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
             ) : tab === "outputs" ? (
               <div className="panel-scroll panel-outputs"><Outputs slug={slug} ticket={ticket} onCount={setOutputCount} focus={outputFocus} from={outputFrom} onBackToChat={backToChat} onOpenFile={(name) => setLinkFile({ id: ticket.id, name })} /></div>
             ) : (
-              <Chat slug={slug} ticket={ticket} tickets={tickets} contextRequest={contextRequest} onOpenTicket={onOpenTicket} onError={onError} onPendingProposal={onPendingProposal} onFilesChanged={diffState.reload}
+              <Chat slug={slug} ticket={ticket} tickets={tickets} contextRequest={contextRequest} boardAi={profile.provider} onOpenTicket={onOpenTicket} onError={onError} onPendingProposal={onPendingProposal} onFilesChanged={diffState.reload}
                 onOpenTasks={tabs.includes("family") ? () => openTab("family") : undefined}
                 huddle={huddle} onOpenHuddle={() => setTab("huddle")} onOpenTeam={onOpenTeam} help={help}
                 onOpenOutput={openOutput} formRequest={formRequest} turnBar={turnBar} />
@@ -1008,7 +1017,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
             columns={statusOptions} current={boardColumnOf(ticket)} onMove={(s) => setStatus(menuPick(ticket, s as Status))}
             goal={att && goal && !working ? { label: goal.button, onGo: goTo } : null}
             cost={planChip} onCost={() => openTab("usage")}
-            onContext={() => { setTab("chat"); setContextRequest(Date.now()); }}
+            onContext={ai.capabilities.contextPanel ? () => { setTab("chat"); setContextRequest(Date.now()); } : undefined}
             pin={canPin ? { on: pinned, toggle: togglePin } : null} star={{ on: !!ticket.important, toggle: toggleStar }}
             help={help} onHelp={(kind) => { setTab("chat"); void help.ask(kind); }} onRename={rename} />
         )}

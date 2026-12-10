@@ -20,7 +20,10 @@ import { DeleteCard } from "../../components/DeleteCard";
 import { ScheduleDeleteCard } from "../schedules/ScheduleDeleteCard";
 import { HelperRuleCard } from "../helper/HelperRuleCard";
 import { AgentRows } from "./AgentRow";
-import { useClaudeName } from "../avatar/AvatarFace";
+import { useBotName } from "../avatar/AvatarFace";
+import { useProvider } from "../../hooks/useProviders";
+import { aiNoteText, type AiNoteCaps } from "./aiNote";
+import type { ProviderId } from "../../lib/models";
 import { avatarColor } from "../avatar/avatar";
 import { WorkflowBlocks } from "./WorkflowBlock";
 import { ToolRows } from "./ToolRows";
@@ -50,7 +53,7 @@ import { TaskCard, TaskSheet, TaskTrail, useSheet, WaitingButton } from "../tick
 import { shortNote, waitingItems, type WaitingItem } from "../ticket/taskCards";
 import { useSimpler } from "../ticket/Simpler";
 import { replyText, simplifiable } from "../ticket/simplifyText";
-import { ErrorTurn, LIVE_THINKING, LetterAvatar, ReplyActions, ReplyAnnouncer, SendOrStop, StepsLine, TimeDivider, Turn, WorkingRow, useWorkingRing } from "./ConvTurn";
+import { ChatBot, ErrorTurn, LIVE_THINKING, LetterAvatar, ReplyActions, ReplyAnnouncer, SendOrStop, StepsLine, TimeDivider, Turn, WorkingRow, useWorkingRing } from "./ConvTurn";
 import { DoneCheckCard } from "./DoneCheckCard";
 import { TryItCard } from "./TryItCard";
 import { IdeasCard } from "../ideas/IdeasCard";
@@ -109,7 +112,9 @@ const OutsideAvatar = () => <span className="turn-av outside-av" aria-hidden><Te
 /** How long the typing bubble stays out of view before the docked fox row stands in for it. */
 const DOCK_AFTER_MS = 250;
 
-export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenOutput, onError, onPendingProposal, huddle = null, onOpenHuddle, onOpenTeam, help, onFilesChanged, contextRequest = 0, formRequest = 0, turnBar }: {
+export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenOutput, onError, onPendingProposal, huddle = null, onOpenHuddle, onOpenTeam, help, onFilesChanged, contextRequest = 0, formRequest = 0, turnBar, boardAi = null }: {
+  /** The board's AI, for a ticket that inherits it (its chat's AI wins once there is one). */
+  boardAi?: ProviderId | null;
   /** A Date.now() stamp: a new one opens the Context panel (the ticket ⋯ menu's Context item). */
   contextRequest?: number;
   /** A Date.now() stamp: a new one scrolls to the open questions form (back from a preview opened from it). */
@@ -142,7 +147,11 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
    */
   turnBar?: { forForm: boolean; render: (openForm: (() => void) | null) => ReactNode } | null;
 }) {
-  const claude = useClaudeName();
+  // The ticket's AI: Claude-only parts (rewind, fork, the / menu, Context, the terminal line, Claude version warnings)
+  // are left out for an AI without them, driven by its capabilities.
+  const ai = useProvider(ticket, { provider: boardAi });
+  const caps = ai.capabilities;
+  const claude = useBotName(ai.id);
   const [page, setPage] = useState<{ entries: SessionEntry[]; start: number } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   // Scrolled up: offer a jump back down; "fresh" = something new arrived meanwhile.
@@ -166,7 +175,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const snippets = useSnippetPicker({ slug, ref: composer, setValue: setDraft });
   const commands = useSlashCommands(slug, ticket.id);
   const simpler = useSimpler(slug, ticket.id);
-  const slash = useSlashPicker({ commands, ref: composer, setValue: setDraft });
+  const slash = useSlashPicker({ commands: caps.slashCommands ? commands : [], ref: composer, setValue: setDraft });
   // The phone "+" sheet's Snippet and Skill type `@` / `/` at the caret and open their picker.
   const typeTrigger = useTypeTrigger(composer, setDraft, () => {
     snippets.handlers.onSelect();
@@ -593,7 +602,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     if (e.kind === "board" || e.commandOutput || e.peer?.automation || e.peer?.outside) return [...base, e];
     if (e.huddleId) return [...base, e, !!onOpenHuddle];
     if (e.peer?.ticketId) return [...base, e, ticketById.get(e.peer.ticketId)?.title];
-    if (e.role === "user") return [...base, e, actionsOff, ticket.title, counts.textAfter[b.index], commands, tgMarks.in.has(e.uuid), b === seenBlock, claude];
+    if (e.role === "user") return [...base, e, actionsOff, ticket.title, counts.textAfter[b.index], commands, tgMarks.in.has(e.uuid), b === seenBlock, claude, caps.rewind];
     const files = cards.get(e.uuid);
     return [...base, e, simpler.sig(e.uuid), tgMarks.out.has(e.uuid), files ? files.map((f) => `${f.name}:${f.size}`).join("|") : "",
       !!ticket.canCopyFile, !!onOpenOutput];
@@ -673,7 +682,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
             );
           }
           if (e.role === "user") {
-            const canGo = !!e.rewind && !old;
+            const canGo = !!e.rewind && !old && caps.rewind;
             return (
               <UserMessage key={e.uuid} entry={e.uuid} at={e.at} text={e.text} className={old ? "inherited" : undefined} off={actionsOff} onError={latestError}
                 seen={b === seenBlock ? claude : undefined}
@@ -792,7 +801,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
               {e.moved === "planning" && (
                 <div className="chat-moved">
                   Moved to <b>Planning</b>: this was a planning request, so nothing was changed. Answer or refine here, then
-                  drag the card to In Progress when you want Claude to do it.
+                  drag the card to In Progress when you want {claude} to do it.
                 </div>
               )}
             </Turn>
@@ -1114,13 +1123,16 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // old-chat line when the next message re-reads a lot (it opens the Context panel).
   const plusExtras: MenuItem[] = [
     { label: "Snippet", icon: <kbd className="sheet-kbd">@</kbd>, title: "Insert a saved snippet", onSelect: () => typeTrigger("@") },
-    ...(commands?.length ? [{ label: "Skill", icon: <kbd className="sheet-kbd">/</kbd>, title: "Pick a skill or command", onSelect: () => typeTrigger("/") }] : []),
-    ...(old && old.tokens > OLD_LINE_MIN_TOKENS
+    ...(caps.slashCommands && commands?.length ? [{ label: "Skill", icon: <kbd className="sheet-kbd">/</kbd>, title: "Pick a skill or command", onSelect: () => typeTrigger("/") }] : []),
+    ...(caps.contextPanel && old && old.tokens > OLD_LINE_MIN_TOKENS
       ? [{ label: old.phoneLine, icon: <ClockIcon />, title: `${old.title} Tap to see what fills Claude's memory.`, onSelect: () => setContextLocal(Date.now()) }]
       : []),
   ];
   return (
+    <ChatBot.Provider value={ai.id}>
     <div className="chat">
+      {/* Another AI than Claude: one line on what this ticket can't do (the buttons themselves are left out). */}
+      {ai.id !== "claude" && <AiNote name={claude} caps={caps} phone={phone} />}
       {/* A log for screen readers, but quiet: replies are announced once by ReplyAnnouncer, not chunk by chunk. */}
       <div className="chat-log" ref={scroller} role="log" aria-live="off" aria-label="Conversation"
         onScroll={(e) => {
@@ -1153,7 +1165,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
               </>
             ) : ticket.status === "backlog" ? (
               <>
-                <p><b>Parked.</b> Move it to Planning when you want Claude to help shape it: it will ask a few questions, then propose a clear title and description.</p>
+                <p><b>Parked.</b> Move it to Planning when you want {claude} to help shape it: it will ask a few questions, then propose a clear title and description.</p>
                 <button className="btn" onClick={() => api.updateTicket(slug, ticket.id, { status: "planning" }).catch((e) => onError(e.message))}>
                   Move to Planning
                 </button>
@@ -1321,7 +1333,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         {!running && !ticket.recovery && ticket.error && !ticket.error.startsWith("corrupt") && (
           <ErrorTurn error={ticket.error} onRetry={() => send(RETRY)} retryDisabled={stopping} />
         )}
-        {!running && (
+        {!running && ai.id === "claude" && (
           <ModelWarningBanner warning={ticketModelWarning(ticket)}
             onSwitch={(model) => api.updateTicket(slug, ticket.id, { model }).catch((e) => onError(`Not saved: ${e.message}`))} />
         )}
@@ -1346,7 +1358,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         )}
       </div>
 
-      {ticket.terminalOpen && !running && (
+      {ticket.terminalOpen && !running && caps.terminal && (
         <div className="composer-warn">
           Also open in your terminal: type in one place at a time.{" "}
           <button className="link-btn small" aria-expanded={showWarnDetails} onClick={() => setShowWarnDetails((v) => !v)}>
@@ -1430,15 +1442,15 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
             lays the row's parts around the text; on a phone + also holds snippet, skill and the old-chat line). */}
         <div className="composer-foot one-row">
           <ImagePickButton images={images} target={composer} disabled={stopping} merged extra={phone ? plusExtras : undefined} />
-          <ContextChip slug={slug} kind="ticket" id={ticket.id} openRequest={Math.max(contextRequest, contextLocal)} quietBelow={phone ? 80 : undefined} />
+          {caps.contextPanel && <ContextChip slug={slug} kind="ticket" id={ticket.id} openRequest={Math.max(contextRequest, contextLocal)} quietBelow={phone ? 80 : undefined} />}
           {/* The old-chat line only for a big re-read (over 100k tokens); Send still asks for any old chat. */}
           <span className="composer-meta">
-            {phone ? null : old && old.tokens > OLD_LINE_MIN_TOKENS ? (
+            {phone ? null : caps.contextPanel && old && old.tokens > OLD_LINE_MIN_TOKENS ? (
               <button className="muted small composer-hint composer-old" title={`${old.title} Click to see what fills Claude's memory.`}
                 onClick={() => setContextLocal(Date.now())}>{old.line}</button>
             ) : (
               <span className="muted small composer-hint">
-                {refine && "Refine mode: Claude won't change files."}
+                {refine && `Refine mode: ${claude} won't change files.`}
                 <span className="composer-keys"> Enter to send · Shift+Enter for a new line · Esc to leave the box{queued.some((q) => fromUser(q) && editable(q)) && " · ↑ to edit your queued message"}</span>
               </span>
             )}
@@ -1452,9 +1464,14 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       </div>
       {sheetTask && (
         <TaskSheet title={sheetTask.title} onClose={sheet.close} onOpenFull={() => onOpenTicket(sheetTask.id)}>
-          <Chat key={sheetTask.id} slug={slug} ticket={sheetTask} tickets={tickets} onOpenTicket={onOpenTicket} onError={onError} />
+          <Chat key={sheetTask.id} slug={slug} ticket={sheetTask} tickets={tickets} onOpenTicket={onOpenTicket} onError={onError} boardAi={boardAi} />
         </TaskSheet>
       )}
     </div>
+    </ChatBot.Provider>
   );
+}
+
+function AiNote({ name, caps, phone }: { name: string; caps: AiNoteCaps; phone: boolean }) {
+  return <div className="ai-note" role="note">{aiNoteText(name, caps, phone)}</div>;
 }

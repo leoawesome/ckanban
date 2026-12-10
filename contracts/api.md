@@ -210,6 +210,8 @@ The upgrade needs an `Origin` equal to the board's own origin (local) or the tai
 | POST | `/api/restart/now` | body ignored; the user only | 200 `{running}`: holds new work and restarts at once (a moment after answering); wins over a quiet wait. Runs cut off carry on after the restart | 403 `{error}` not the user (a run, script or other program) |
 | GET | `/api/claude/projects` | | 200 list of Claude Code projects (`listClaudeProjects`) each with `hasProfile` | |
 | GET | `/api/claude/defaults` | | 200 `claudeDefaults()` plus `versions` (learned model versions) and `versionsSince` (family → when its current version was first seen in a run) | |
+| GET | `/api/providers` | | 200 `ProviderInfo[]`, one per AI in the order claude, codex: `{id, name, installed, signedIn: boolean \| null, account: null, plan: string \| null, models: {id, label, efforts: string[], default: boolean, defaultEffort?: string \| null}[], capabilities: {contextPanel, rewind, terminal, connections, usageMeter, artifacts, slashCommands}, usage}`. Never an email. Setup is probed at start and kept; an answer older than 5 minutes is refreshed in the background (the request gets the kept one), so the route never waits on the tools except before the first probe ends. `usage` is Claude's plan usage as `GET /api/usage` last kept (no request to Anthropic). Codex's is its plan windows as last kept (from its runs' reports, else a background poll of `account/rateLimits/read` every 5 minutes while signed in; never asked on the request): `{kind: "plan", plan, windows: {id: "primary" \| "secondary", label: "5 hour" \| "weekly" \| ..., windowMinutes, usedPercent, resetsAt: ISO \| null, warn: usedPercent >= warnAt, full}[], warnAt: 80, warn, limitReached, limitType: string \| null, checkedAt: ISO, from: "run" \| "poll"}` (a window whose reset has passed shows 0%); signed in with an API key: `{kind: "apiKey", windows: [], ...}`; null when not found, signed out or not asked yet. The dollar cap (`runCapUsd`) never applies to Codex runs; a Codex run that hits its limit waits with `outcome: "limit"` and `limit.resetAt` from its full window (`limit.provider: "codex"`, no `limit.account`), and continues like Claude's. Codex's models and efforts come from its own `model/list` (`ultra` left out), `plan` from its `account/read`; not found: `installed: false` with no models; found but signed out: `signedIn: false` | |
+| POST | `/api/providers/refresh` | `{}` | 200, the same list after probing every AI again now ("Check again" after installing or signing in); waits for the probe | |
 | POST | `/api/pick-folder` | body ignored | 200 `{path}` from the native folder picker | |
 | GET | `/api/version-history` | query `path` (absolute) | 200 `{git, repo}`: `git` true when git is installed (else false); `repo` is `repoKind()` (`plain`, `empty`, `local` or `remote`) or null when git is missing or the folder doesn't exist | 400 path missing or not absolute |
 | POST | `/api/version-history` | `{path}` (absolute), or `{path, cancel: true}` | 200 `enableVersionHistory()` result plus `repo`; 202 `{pending: true}` while runs edit that folder in place: the request is saved in `version-history-pending.json` and the board turns it on by itself (same checks again) once the last of them ends, then drops it (a failure is a comment on the newest of those tickets); `cancel: true` drops the request, 200 `{pending: false}`. From the hold until it is on, tickets that would edit that folder in place wait (a direct start is refused with a plain message) | 400 path, 400 git not installed, 404 folder missing, 409 version history is being turned on there right now, 500 git failed |
@@ -524,9 +526,9 @@ deleted (`removed`).
 | GET | `/api/avatars` | | 200 the saved avatar set: name -> `{animal?, tile?, name?}` | |
 | PUT | `/api/avatars/:name` | `{animal?, tile?}` | 200 the new set | 403 run/huddle header, 400 invalid JSON, 400 bad name, 400 `nothing to save: pick a known animal or tile`, 400 over 500 avatars |
 | DELETE | `/api/avatars/:name` | | 200 the new set | 403, 400 bad name |
-| PUT | `/api/avatars/claude/name` | `{name: string \| null}` ("" or "Claude" resets) | 200 the new set | 400 body not `{name}`, 403, 400 over 500 avatars |
+| PUT | `/api/avatars/claude/name`, `/api/avatars/codex/name` | `{name: string \| null}` ("" or the bot's own name, "Claude" or "Codex", resets) | 200 the new set | 400 body not `{name}`, 403, 400 over 500 avatars |
 
-Each bot (`claude`, `you` or a teammate in handle form: lowercase letters, digits and dashes, at most 64 characters) has one look: `animal` is one of `penguin, lion, tiger, fox, panda, owl, cat, bear, rabbit, koala, frog, dog` and `tile` one of `black, white, cream, sky, navy, teal, forest, mint, sand, coral, violet` (both lists in the picker's order). Values must match exactly: lowercase, no trimming, strings only. A PUT replaces that bot's look with the valid fields it sends and drops everything else (unknown fields, the old cartoon fields `face, color, hair, hairColor, hat, accessory, eyes, detail, background`, unknown animals or tiles); it answers 400 when nothing valid is left. Both fields are optional: a missing one means that bot's default, which the browser fills in. `name` is only kept on `claude` and only set through `/api/avatars/claude/name`; a PUT or DELETE of `claude` keeps it. Reads clean the file the same way, so an old cartoon entry reads as nothing (and Claude's as only its name) until the next save writes the clean set. Rule: `rust/board/src/tickets/files.rs`; schema `schemas/avatars.schema.json`.
+Each bot (`claude`, `you` or a teammate in handle form: lowercase letters, digits and dashes, at most 64 characters) has one look: `animal` is one of `penguin, lion, tiger, fox, panda, owl, cat, bear, rabbit, koala, frog, dog` and `tile` one of `black, white, cream, sky, navy, teal, forest, mint, sand, coral, violet` (both lists in the picker's order). Values must match exactly: lowercase, no trimming, strings only. A PUT replaces that bot's look with the valid fields it sends and drops everything else (unknown fields, the old cartoon fields `face, color, hair, hairColor, hat, accessory, eyes, detail, background`, unknown animals or tiles); it answers 400 when nothing valid is left. Both fields are optional: a missing one means that bot's default, which the browser fills in. `name` is only kept on `claude` and `codex` and only set through `/api/avatars/<claude|codex>/name`; a PUT or DELETE of that bot keeps it. Reads clean the file the same way, so an old cartoon entry reads as nothing (and Claude's as only its name) until the next save writes the clean set. Rule: `rust/board/src/tickets/files.rs`; schema `schemas/avatars.schema.json`.
 
 ## Connections: MCP servers, agents, snippets, passes
 
@@ -618,9 +620,9 @@ for an unknown board.
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
 | GET | `/api/profiles` | | 200 `(Profile & {pathExists, running})[]` | |
-| POST | `/api/profiles` | `{name, path, baseBranch?, model?, effort?, ultracode?, folderTurns?, workspace?: "worktree"\|"folder"}`; `~` expands | 201 `Profile` | 400 name, 400 not a directory, 400 effort, 400 folder used by another board, 400 workspace |
+| POST | `/api/profiles` | `{name, path, baseBranch?, model?, effort?, ultracode?, provider?, codexModel?, codexEffort?, folderTurns?, workspace?: "worktree"\|"folder"}`; `~` expands | 201 `Profile` | 400 name, 400 not a directory, 400 effort, 400 provider/codexModel/codexEffort, 400 folder used by another board, 400 workspace |
 | GET | `/api/profiles/:slug` | | 200 `Profile` | 404 |
-| PATCH | `/api/profiles/:slug` | any of `name, path, baseBranch, model, mainModel, taskModels, freshChatTokens, chrome, browsers, checkinOfferDismissed, effort, ultracode, copyFiles, setupCommand, cleanupCommand, doneCheck, autoHuddles, keepAwake, folderTurns, lessUsed, runCapUsd, artifacts, workspace, claudeAiConnectors, stallMinutes, setupDetected` | 200 `Profile` | 400 validation; 403 `chrome`/`browsers` from a run or huddle, `browsers` user only; 403 `runCapUsd` or `doneCheck` from a run |
+| PATCH | `/api/profiles/:slug` | any of `name, path, baseBranch, model, mainModel, taskModels, provider, codexModel, codexEffort, freshChatTokens, chrome, browsers, checkinOfferDismissed, effort, ultracode, copyFiles, setupCommand, cleanupCommand, doneCheck, autoHuddles, keepAwake, folderTurns, lessUsed, runCapUsd, artifacts, workspace, claudeAiConnectors, stallMinutes, setupDetected` | 200 `Profile` | 400 validation; 403 `chrome`/`browsers` from a run or huddle, `browsers` user only; 403 `runCapUsd` or `doneCheck` from a run |
 | DELETE | `/api/profiles/:slug` | | 204 | 409 board has running tickets |
 | POST | `/api/profiles/:slug/detect-setup` | body ignored | 200 `SetupDetection` | |
 | POST | `/api/profiles/:slug/detect-check` | body ignored | 200 `{command, from}`: the done check the board suggests for the folder (`npm test`/`bun run test`/`pnpm test`/`yarn test` for a `test` script in package.json, `cargo test`, `go test ./...`, `pytest` or `uv run pytest`/`poetry run pytest`), `{command: "", from: null}` when none | |
@@ -939,16 +941,31 @@ up the waiting jobs itself and only the user's click cancels anything.
 
 **POST body.** `title` (required), `body`, `status` (one of `STATUSES`, default `backlog`), `mode` (`auto` or
 `interview`, default interview), `parentId`, `planKey`, `dependsOn: string[]`, `needs: string[]`, `tags: string[]`,
-`partOf`, `important`, `kind` (`TICKET_KINDS`), `model`, `effort`, `dontTouch` (see "Ticket cards, family, plans and work"), `main: boolean` (the user's own new ticket, with no run header, `parentId`, `partOf` or `sessionId`, is a main ticket even with `main: false`), `gather: {id, group}[]` (only with
+`partOf`, `important`, `kind` (`TICKET_KINDS`), `provider` (see "Which AI" below), `model`, `effort`, `dontTouch` (see "Ticket cards, family, plans and work"), `main: boolean` (the user's own new ticket, with no run header, `parentId`, `partOf` or `sessionId`, is a main ticket even with `main: false`), `gather: {id, group}[]` (only with
 `main: true`), `newGroup`, `sessionId` (link an existing Claude session). Rules: `main: true` from a run
 needs a run answering the user's typed message (else 403) and refuses `parentId` and `sessionId` (400). A main
 ticket's (or tool group's) run adds tool tickets to its own family (400 unknown dependency). `parentId` from anyone
 else is 400: planned tickets are retired. From a run, an unsuitable
 `partOf` is replaced and explained in `note`. Starting statuses from another ticket's run are checked for loops (409).
 
+**Which AI.** `provider` is `"claude"`, `"codex"`, or null/`""`/missing (inherit); anything else 400 `"x" is not an AI.
+Use "claude" or "codex".`. A ticket's AI resolves as: the AI of the conversation it already has
+(`conversationProvider`, else claude when a conversation started before the field existed), else its own `provider`,
+else (tool tickets) its kind's Task models row `provider`, else its main ticket's, else the board's `provider`, else
+claude (`Tickets::provider_of`). A tool ticket created by a main ticket's run gets the resolved one written as
+`provider`, with its model and effort from that AI (Claude: the kind's Task models row or default; Codex: a row that
+picks Codex, else the board's `codexModel`/`codexEffort`, else none). `model` and `effort` are checked against the
+ticket's AI (a Codex ticket takes Codex model ids and the efforts none to ultra; a Claude ticket refuses them). A run
+saves `conversationProvider` when it starts the ticket's first conversation (a Planning chat counts) and, for an AI
+that picks its own conversation ids, its id as `sessionId` at the first event that names it. A PATCH that changes the
+AI once a conversation exists (setting `provider`, or null when the inherited AI differs) is 409 `This ticket's chat
+is with Claude, so it can't switch to Codex: one AI can't carry on another's chat. Create a new ticket for Codex
+instead.`; setting the same AI again is fine. From a run or huddle `provider` is 403. A ticket whose AI the board has
+no code for yet ends its run at once as `failed` with `Codex is not available on this board yet. ...`.
+
 **PATCH body.** Any of: `status`, `title`, `body`, `expectedBody`, `mode`, `order`, `notice: null`, `dependsOn`,
 `needs`, `tags`, `suggestedTags`, `parentId: null` (only clearing; lets a task go from its plan: also clears `planKey` and `dependsOn`; unless it still has a `partOf`, it becomes its own work as an unlink does: `tool` and `showOnBoard` null, and `main: true` when it has tasks of its own), `partOf` (id or null), `parentSuggestion: null`,
-`showOnBoard`, `important`, `pinned`, `skipDoneCheck` (user only), `runCapUsd` (user only), `model`, `effort`, `ultracode` (user only), `chrome`,
+`showOnBoard`, `important`, `pinned`, `skipDoneCheck` (user only), `runCapUsd` (user only), `provider` (user only, see "Which AI"), `model`, `effort`, `ultracode` (user only), `chrome`,
 `browsers` (user only), `dontTouch` (see "Ticket cards, family, plans and work"), `confirmParallel`, `closeHuddle` (user only; true or false, else 400), `freshChat` (true or false, else 400), `oneSession` (only `true`, else 400).
 Notes:
 - `review` and `reviewAnswers` each go alone in the body (else 400). `review` (user only, else 403) is the Changes
@@ -1250,7 +1267,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 - A device take's `place` is the request's position in the one waiting line shared by all devices, so requests for
   other devices count too: two tickets each waiting for a different device are told 1 and 2.
 - `/api/notify` POST reads the body before the user-only check: invalid JSON gives 400 even for a refused caller.
-- `PUT /api/avatars/claude/name` only matches with PUT; other methods on that path fall through to 404.
+- `PUT /api/avatars/claude/name` (and `codex/name`) only matches with PUT; other methods on that path fall through to 404.
 - `/api/telegram/front-desk/file` reads its body without the JSON content-type rule (it is answered before that check).
 - `POST /api/profiles` with a JSON body of `null` throws a TypeError and answers 500 instead of 400; the same for
   `POST /api/bug-report`, `POST .../tickets` and other routes that read `b.<field>` without a null guard.

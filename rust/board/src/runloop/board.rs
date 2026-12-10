@@ -257,8 +257,11 @@ pub struct RunLoop {
     pub devices: Arc<dyn DeviceInfo>,
     pub satellite: Arc<dyn Satellite>,
     pub opts: RunLoopOptions,
-    /// The AI that works the tickets (Claude Code, as `opts.claude_bin`).
+    /// Claude Code (as `opts.claude_bin`): the AI of every run that stays Claude (ask_ticket, huddle helpers) and of
+    /// the board's checks that don't belong to one ticket.
     pub provider: Arc<dyn Provider>,
+    /// The AIs ticket runs can use, by id: each run takes the one its ticket resolves to (`run_provider`).
+    pub providers: crate::provider::Providers,
     pub(crate) rt: tokio::runtime::Handle,
     pub(crate) state: Mutex<State>,
     pub(crate) decide: ReentrantMutex<()>,
@@ -347,7 +350,8 @@ pub fn msg_state(m: &Map<String, Value>) -> &str {
 impl RunLoop {
     pub fn new(d: RunLoopDeps) -> Arc<RunLoop> {
         let versions = crate::runs::model_versions::ModelVersions::new(Some(d.root.join("model-versions.json")));
-        let provider: Arc<dyn Provider> = crate::provider::for_bin(d.opts.claude_bin.clone());
+        let providers = crate::provider::Providers::new(d.opts.claude_bin.clone());
+        let provider: Arc<dyn Provider> = providers.claude();
         Arc::new_cyclic(|me| RunLoop {
             me: me.clone(),
             root: d.root,
@@ -362,6 +366,7 @@ impl RunLoop {
             satellite: d.satellite,
             opts: d.opts,
             provider,
+            providers,
             rt: tokio::runtime::Handle::current(),
             state: Mutex::new(State::default()),
             decide: ReentrantMutex::new(()),
@@ -375,6 +380,14 @@ impl RunLoop {
             schedules: std::sync::OnceLock::new(),
             mac_only: std::sync::OnceLock::new(),
         })
+    }
+
+    /// The AI a run of ticket `id` uses: its conversation's, else its own, else what it inherits
+    /// (`Tickets::provider_of`). Err: plain words for the card (an AI the board doesn't have yet). Blocking.
+    pub fn run_provider(&self, slug: &str, id: &str) -> Result<Arc<dyn Provider>, String> {
+        let Some(t) = self.get(slug, id) else { return Ok(self.provider.clone()) };
+        let profile = self.profile(slug);
+        self.providers.for_run(&self.tickets.provider_of(slug, &t, profile.as_ref()))
     }
 
     pub(super) fn arc(&self) -> Arc<RunLoop> {

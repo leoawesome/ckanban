@@ -1,0 +1,41 @@
+import type { ProviderId } from "../../models";
+
+/** One model of an AI as its pickers show it. */
+export interface ProviderModel {
+  id: string;
+  label: string;
+  /** Effort levels this model takes. */
+  efforts: string[];
+  /** The AI's own default model. */
+  default: boolean;
+  /** The model's own default effort (Codex), when the AI says. */
+  defaultEffort?: string | null;
+}
+
+/** Board features only some AIs have (the server's `Capabilities`): hide the ones an AI lacks. */
+export interface ProviderCapabilities {
+  contextPanel: boolean;
+  rewind: boolean;
+  terminal: boolean;
+  connections: boolean;
+  usageMeter: boolean;
+  artifacts: boolean;
+  slashCommands: boolean;
+}
+
+/** One AI from GET /api/providers. Setup is probed in the background and kept; never an email. */
+export interface ProviderInfo {
+  id: ProviderId;
+  /** "Claude", "Codex". */
+  name: string;
+  installed: boolean;
+  /** null: the AI can't tell before a run (Claude). */
+  signedIn: boolean | null;
+  /** The kind of sign-in, never an email; null when unknown. */
+  account: string | null;
+  plan: string | null;
+  models: ProviderModel[];
+  capabilities: ProviderCapabilities;
+  /** Plan usage as last kept (Claude: GET /api/usage's answer); null when unknown. */
+  usage: unknown;
+}

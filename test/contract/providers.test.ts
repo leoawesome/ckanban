@@ -1,0 +1,252 @@
+// Outside-in contract: which AI works a ticket (contracts/api.md "Which AI", GET /api/providers). The ticket and board
+// fields (`provider`, `codexModel`, `codexEffort`, Task models rows with `provider`), model names checked per AI, the
+// AI a main ticket's tool tickets get written on them, `conversationProvider` saved by the first run, the refusal to
+// change the AI once a conversation exists, and a Codex ticket's run on the fake `codex app-server`
+// (test/fixtures/fake-codex.ts): its thread saved as the conversation, its steps in the run log, the board's tools
+// with the run's identity, and plain words when Codex isn't signed in. The fake Claude's "call" mode makes the main ticket's create calls (see board-families.test.ts).
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type Daemon, startDaemon, until } from "./daemon";
+import { parseTicketFile, readJsonl } from "./files";
+import { schemaProblems } from "./schema";
+
+let d: Daemon;
+const SLUG = "ai";
+const P = `/api/profiles/${SLUG}`;
+const T = (id: string) => `${P}/tickets/${id}`;
+const CALL_MARK = "CONTRACT-PROVIDER-PLAN";
+const dir = mkdtempSync(join(tmpdir(), "ck-contract-providers-"));
+const calls = join(dir, "calls.json");
+const out = join(dir, "call-out.jsonl");
+
+beforeAll(async () => {
+  writeFileSync(calls, "[]");
+  d = await startDaemon({ env: { FAKE_CALLS_FILE: calls, FAKE_CALL_OUT: out, FAKE_CALL_MATCH: CALL_MARK } });
+  expect((await d.api("POST", "/api/profiles", { name: "AI", path: d.project })).status).toBe(201);
+}, 60_000);
+
+afterAll(async () => {
+  await d?.stop();
+  rmSync(dir, { recursive: true, force: true });
+}, 30_000);
+
+const meta = (id: string) => parseTicketFile(readFileSync(join(d.home, "profiles", SLUG, "tickets", id, "ticket.md"), "utf8")).meta;
+const ticket = async (id: string) => (await d.api("GET", T(id))).data;
+const create = async (body: Record<string, unknown>) => d.api("POST", `${P}/tickets`, body);
+
+describe("GET /api/providers", () => {
+  test("lists Claude and Codex, with setup, models and capabilities, never an email", async () => {
+    const r = await d.api("GET", "/api/providers");
+    expect(r.status).toBe(200);
+    expect(r.data.map((p: any) => p.id)).toEqual(["claude", "codex"]);
+    const [claude, codex] = r.data;
+    expect(claude).toMatchObject({ id: "claude", name: "Claude", installed: true, account: null });
+    expect(claude.models.map((m: any) => m.id)).toEqual(["opus", "fable", "sonnet", "haiku"]);
+    expect(claude.models[0].efforts).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    expect(claude.capabilities).toEqual({ contextPanel: true, rewind: true, terminal: true, connections: true, usageMeter: true, artifacts: true, slashCommands: true });
+    expect("usage" in claude).toBe(true);
+    // The fake Codex: signed in on a plan, its listed models with their efforts (never "ultra"), no Claude-only feature.
+    expect(codex).toMatchObject({ id: "codex", name: "Codex", installed: true, signedIn: true, plan: "plus", account: null, usage: null });
+    expect(codex.models).toEqual([
+      { id: "gpt-fake-1", label: "GPT Fake 1", efforts: ["low", "medium", "high"], default: true, defaultEffort: "medium" },
+      { id: "gpt-fake-mini", label: "GPT Fake Mini", efforts: ["low"], default: false, defaultEffort: "low" },
+    ]);
+    expect(Object.values(codex.capabilities).every((v) => v === false)).toBe(true);
+    // The account's email never leaves the probe.
+    expect(r.text).not.toMatch(/@/);
+    // Kept: a second answer is the same.
+    expect((await d.api("GET", "/api/providers")).data.map((p: any) => p.installed)).toEqual([true, true]);
+  });
+
+  test("Check again probes once more and answers with the new state", async () => {
+    writeFileSync(d.env.FAKE_CODEX_STATE, JSON.stringify({ signedOut: true }));
+    try {
+      const r = await d.api("POST", "/api/providers/refresh", {});
+      expect(r.status).toBe(200);
+      expect(r.data.find((p: any) => p.id === "codex")).toMatchObject({ installed: true, signedIn: false, plan: null });
+      expect((await d.api("GET", "/api/providers")).data[1].signedIn).toBe(false);
+    } finally {
+      rmSync(d.env.FAKE_CODEX_STATE, { force: true });
+    }
+    expect((await d.api("POST", "/api/providers/refresh", {})).data[1].signedIn).toBe(true);
+  });
+});
+
+describe("the board's AI settings", () => {
+  test("provider, codexModel and codexEffort are checked and saved; null clears", async () => {
+    expect((await d.api("PATCH", P, { provider: "gpt" })).status).toBe(400);
+    expect((await d.api("PATCH", P, { codexModel: "opus" })).status).toBe(400);
+    expect((await d.api("PATCH", P, { codexEffort: "turbo" })).status).toBe(400);
+    const ok = await d.api("PATCH", P, { provider: "claude", codexModel: "gpt-6-luna", codexEffort: "low" });
+    expect(ok.status).toBe(200);
+    expect(ok.data).toMatchObject({ provider: "claude", codexModel: "gpt-6-luna", codexEffort: "low" });
+    expect((await d.api("PATCH", P, { provider: null })).data.provider).toBeNull();
+    expect(schemaProblems("profile.schema.json", JSON.parse(readFileSync(join(d.home, "profiles", SLUG, "profile.json"), "utf8")), SLUG)).toEqual([]);
+  });
+
+  test("a Task models row may pick an AI, with that AI's names", async () => {
+    const bad = await d.api("PATCH", P, { taskModels: { review: { provider: "codex", model: "fable", effort: "high" } } });
+    expect(bad.status).toBe(400);
+    expect(bad.data.error).toContain("is not a Codex model");
+    expect((await d.api("PATCH", P, { taskModels: { review: { provider: "nope", model: "fable", effort: "high" } } })).status).toBe(400);
+    const ok = await d.api("PATCH", P, { taskModels: { review: { provider: "codex", model: "gpt-6.2-sol", effort: "high" }, test: { provider: "codex", model: "", effort: "" } } });
+    expect(ok.status).toBe(200);
+    expect(ok.data.taskModels).toEqual({ review: { provider: "codex", model: "gpt-6.2-sol", effort: "high" }, test: { provider: "codex", model: "", effort: "" } });
+  });
+});
+
+describe("a ticket's provider", () => {
+  test("is checked, saved, and decides which model names it takes", async () => {
+    const bad = await create({ title: "Bad AI", provider: "gpt" });
+    expect(bad.status).toBe(400);
+    expect(bad.data.error).toBe('"gpt" is not an AI. Use "claude" or "codex".');
+    expect((await create({ title: "Mixed", provider: "codex", model: "opus" })).status).toBe(400);
+    expect((await create({ title: "Mixed 2", model: "gpt-6.2-sol" })).status).toBe(400);
+    expect((await create({ title: "Codex effort", provider: "codex", model: "gpt-6.2-sol", effort: "ultra" })).status).toBe(201);
+    const c = await create({ title: "A Codex ticket", provider: "codex", model: "gpt-6.2-sol", effort: "high" });
+    expect(c.status).toBe(201);
+    expect(c.data).toMatchObject({ provider: "codex", model: "gpt-6.2-sol", effort: "high" });
+    expect(meta(c.data.id)).toMatchObject({ provider: "codex", model: "gpt-6.2-sol" });
+    // Missing: inherit; nothing written.
+    const plain = await create({ title: "Plain" });
+    expect(plain.data.provider).toBeUndefined();
+    // No conversation yet: the AI may change, and null goes back to inheriting.
+    expect((await d.api("PATCH", T(plain.data.id), { provider: "codex" })).data.provider).toBe("codex");
+    expect((await d.api("PATCH", T(plain.data.id), { model: "gpt-6-luna" })).status).toBe(200);
+    expect((await d.api("PATCH", T(plain.data.id), { model: "opus" })).status).toBe(400);
+    expect((await d.api("PATCH", T(plain.data.id), { provider: null, model: null })).data.provider).toBeNull();
+    // Only the user changes it.
+    expect((await d.api("PATCH", T(plain.data.id), { provider: "codex" }, { "x-ckanban-run": `${SLUG}/${plain.data.id}` })).status).toBe(403);
+  });
+
+  test("a Codex ticket runs on Codex: its thread is saved, its steps logged, its tools know the run", async () => {
+    const log = () => readJsonl(d.env.FAKE_CODEX_LOG) as any[];
+    const t = (await create({ title: "Run on Codex CALL-TOOL SHELL RESULT-DONE", provider: "codex", model: "gpt-fake-1", effort: "low", status: "ready", mode: "auto" })).data;
+    const done = await until(async () => {
+      const x = await ticket(t.id);
+      return x.outcome && !x.running ? x : null;
+    }, 30_000, "the Codex run to end");
+    expect(done.error ?? null).toBeNull();
+    expect(done.outcome).toBe("done");
+    expect(done.conversationProvider).toBe("codex");
+    const start = log().find((l) => l.method === "thread/start" && l.params.config?.mcp_servers?.ckanban?.env?.CKANBAN_TICKET === `${SLUG}/${t.id}`)!;
+    // The user's new ticket is a main ticket, which never edits the project: Codex works in its outputs folder, the
+    // only folder it may write (notes, reports), and is told where the project is.
+    expect(done.main).toBe(true);
+    const outputs = join(d.home, "profiles", SLUG, "tickets", t.id, "outputs");
+    expect(start.params).toMatchObject({ model: "gpt-fake-1", approvalPolicy: "never", sandbox: "workspace-write", ephemeral: false, cwd: outputs });
+    expect(start.params.developerInstructions).toContain("The project folder is ");
+    expect(start.params.config.mcp_servers.ckanban.default_tools_approval_mode).toBe("approve");
+    const servers = start.params.config.mcp_servers;
+    expect(servers.ckanban.env.CKANBAN_TICKET).toBe(`${SLUG}/${t.id}`);
+    expect(servers.ckanban.env.CKANBAN_HOME).toBe(d.home);
+    for (const [name, s] of Object.entries<any>(servers)) if (name !== "ckanban") expect(s.env?.CKANBAN_TICKET).toBeUndefined();
+    const turn = log().find((l) => l.method === "turn/start" && l.params.input[0].text.includes("CALL-TOOL"))!;
+    expect(turn.params.effort).toBe("low");
+    expect(turn.params.sandboxPolicy).toMatchObject({ type: "workspaceWrite", writableRoots: [], networkAccess: true, excludeSlashTmp: true });
+    // The thread id Codex picked is the ticket's conversation now.
+    expect(done.sessionId).toBe(turn.params.threadId);
+    const events = readJsonl(join(d.home, "profiles", SLUG, "tickets", t.id, "activity.jsonl")).map((l: any) => l.event);
+    expect(events.find((e: any) => e.type === "system" && e.subtype === "init")).toMatchObject({ provider: "codex", session_id: done.sessionId, model: "gpt-fake-1" });
+    const tools = events.flatMap((e: any) => (e.type === "assistant" ? e.message.content : [])).filter((b: any) => b.type === "tool_use").map((b: any) => b.name);
+    expect(tools).toEqual(["mcp__ckanban__update_status", "Bash"]);
+    expect(events.at(-1)).toMatchObject({ type: "result", subtype: "success" });
+
+    // A chat message carries on in the same thread.
+    expect((await d.api("POST", `${T(t.id)}/chat`, { text: "And again RESULT-DONE" })).status).toBe(202);
+    await until(() => log().some((l) => l.method === "thread/resume" && l.params.threadId === done.sessionId), 30_000, "the chat to resume the thread");
+    await until(async () => !(await ticket(t.id)).running, 30_000, "the chat run to end");
+    expect((await ticket(t.id)).sessionId).toBe(done.sessionId);
+  }, 70_000);
+
+  test("a Codex ticket whose Codex isn't signed in ends with what to do", async () => {
+    writeFileSync(d.env.FAKE_CODEX_STATE, JSON.stringify({ signedOut: true }));
+    try {
+      const t = (await create({ title: "Codex signed out", provider: "codex", status: "ready", mode: "auto" })).data;
+      const done = await until(async () => {
+        const x = await ticket(t.id);
+        return x.outcome === "failed" && !x.running ? x : null;
+      }, 30_000, "the Codex run to end");
+      expect(done.error).toBe("Codex isn't signed in. Run `codex login` in a terminal, then press Check again in Settings.");
+    } finally {
+      rmSync(d.env.FAKE_CODEX_STATE, { force: true });
+    }
+  }, 40_000);
+
+  test("a Codex ticket that hits its plan limit waits for the window's reset, then continues in the same thread", async () => {
+    const log = () => readJsonl(d.env.FAKE_CODEX_LOG) as any[];
+    const t = (await create({ title: "Codex limit", body: "Work until the plan runs out: LIMIT", provider: "codex", model: "gpt-fake-1", effort: "low", status: "ready", mode: "auto", runCapUsd: 0.01 })).data;
+    const waiting = await until(async () => {
+      const x = await ticket(t.id);
+      return x.outcome === "limit" && !x.running ? x : null;
+    }, 30_000, "the Codex run to hit its limit");
+    // The reset is the full 5 hour window's (2 hours ahead in the fake), not a guess from the words.
+    const inTwoHours = Date.now() + 7_200_000;
+    expect(Math.abs(Date.parse(waiting.limit.resetAt) - inTwoHours)).toBeLessThan(60_000);
+    expect(waiting.limit).toMatchObject({ provider: "codex", message: "You've hit your usage limit.", auto: true });
+    expect(waiting.limit.account).toBeUndefined();
+    // The dollar cap never stops a Codex run.
+    expect(waiting.capHit ?? null).toBeNull();
+    // The meter shows the run's report: the 5 hour window full.
+    const codex = (await d.api("GET", "/api/providers")).data.find((p: any) => p.id === "codex");
+    expect(codex.usage).toMatchObject({ kind: "plan", plan: "plus", from: "run", warn: true, limitReached: true, warnAt: 80 });
+    expect(codex.usage.windows[0]).toMatchObject({ id: "primary", label: "5 hour", windowMinutes: 300, usedPercent: 100, warn: true, full: true });
+    expect(codex.usage.windows[1]).toMatchObject({ id: "secondary", label: "weekly" });
+
+    expect((await d.api("POST", `${T(t.id)}/limit`, { action: "continue" })).status).toBe(202);
+    await until(() => log().some((l) => l.method === "thread/resume" && l.params.threadId === waiting.sessionId), 30_000, "the continue to resume the thread");
+    const after = await until(async () => {
+      const x = await ticket(t.id);
+      return x.outcome && x.outcome !== "limit" && !x.running ? x : null;
+    }, 30_000, "the continued run to end");
+    expect(after.limit ?? null).toBeNull();
+    expect(log().some((l) => l.method === "turn/start" && l.params.threadId === waiting.sessionId && l.params.input[0].text.startsWith("continue"))).toBe(true);
+  }, 70_000);
+
+  test("the first run saves the conversation's AI, and the AI can't change after that", async () => {
+    const t = (await create({ title: "Talk first", body: "x" })).data;
+    expect((await d.api("POST", `${T(t.id)}/chat`, { text: "hello" })).status).toBe(202);
+    const ran = await until(async () => {
+      const x = await ticket(t.id);
+      return x.sessionStarted === true && !x.running ? x : null;
+    }, 30_000, "the chat run to end");
+    expect(ran.conversationProvider).toBe("claude");
+    expect(meta(t.id).conversationProvider).toBe("claude");
+    expect(schemaProblems("ticket.schema.json", { ...meta(t.id), body: "x" }, t.id)).toEqual([]);
+    const refused = await d.api("PATCH", T(t.id), { provider: "codex" });
+    expect(refused.status).toBe(409);
+    expect(refused.data.error).toBe("This ticket's chat is with Claude, so it can't switch to Codex: one AI can't carry on another's chat. Create a new ticket for Codex instead.");
+    // The same AI again is fine.
+    expect((await d.api("PATCH", T(t.id), { provider: "claude" })).status).toBe(200);
+    expect((await ticket(t.id)).provider).toBe("claude");
+  }, 40_000);
+});
+
+describe("a main ticket's tool tickets get their AI written on them", () => {
+  test("from the kind's Task models row, else the main ticket's, else the board's", async () => {
+    const main = (await create({ title: "The feature", body: "Plan it." })).data;
+    const run = { "x-ckanban-run": `${SLUG}/${main.id}` };
+    writeFileSync(calls, JSON.stringify([
+      { method: "POST", path: `${P}/tickets`, headers: run, body: { title: "Build it", body: "b", kind: "build", planKey: "b" } },
+      { method: "POST", path: `${P}/tickets`, headers: run, body: { title: "Review it", body: "r", kind: "review", planKey: "r", dependsOn: ["b"] } },
+      { method: "POST", path: `${P}/tickets`, headers: run, body: { title: "Test it", body: "t", kind: "test", planKey: "t", dependsOn: ["b"] } },
+      { method: "POST", path: `${P}/tickets`, headers: run, body: { title: "Explore on Codex", body: "e", kind: "explore", provider: "codex", planKey: "e", dependsOn: ["b"] } },
+    ]));
+    expect((await d.api("POST", `${T(main.id)}/chat`, { text: `${CALL_MARK}: plan` })).status).toBe(202);
+    await until(() => readJsonl(out).length >= 4, 30_000, "the main ticket's run to make its calls");
+    const made = readJsonl(out).slice(0, 4).map((a: any) => ({ status: a.status, t: JSON.parse(a.text) }));
+    expect(made.map((m) => m.status)).toEqual([201, 201, 201, 201]);
+    const by = (title: string) => made.find((m) => m.t.title === title)!.t;
+    // Build: no row, main ticket on Claude: Claude with its kind's model.
+    expect(by("Build it")).toMatchObject({ tool: true, provider: "claude", model: "opus", effort: "medium" });
+    // Review: its row picks Codex.
+    expect(by("Review it")).toMatchObject({ provider: "codex", model: "gpt-6.2-sol", effort: "high" });
+    // Test: its row picks Codex with no names: the board's Codex settings.
+    expect(by("Test it")).toMatchObject({ provider: "codex", model: "gpt-6-luna", effort: "low" });
+    // The planner's own pick wins; Codex names from the board.
+    expect(by("Explore on Codex")).toMatchObject({ provider: "codex", model: "gpt-6-luna", effort: "low" });
+    expect(meta(by("Review it").id).provider).toBe("codex");
+  }, 60_000);
+});

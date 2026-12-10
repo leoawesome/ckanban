@@ -489,7 +489,7 @@ mod tests {
 
     fn index_with(sessions: Vec<(&str, Vec<Msg>)>, owners: Vec<Owner>) -> Arc<ChatIndex> {
         let dir = tempfile::tempdir().unwrap();
-        let files = crate::provider::chat_files(Some(dir.path()));
+        let files = crate::provider::claude_files(Some(dir.path()));
         let cache = SessionCache::with_files(files.clone(), None, Arc::new(|| 0.0), Arc::new(|s: &str| s.to_string()));
         let ix = ChatIndex::new(files, cache, None);
         {
@@ -546,7 +546,7 @@ mod tests {
         };
         let body = [line("u1", "user", "where is the needle"), line("u2", "assistant", "The needle is in the haystack")].join("\n") + "\n";
         std::fs::write(folder.join("s-1.jsonl"), body).unwrap();
-        let files = crate::provider::chat_files(Some(&projects));
+        let files = crate::provider::claude_files(Some(&projects));
         let cache = SessionCache::with_files(files.clone(), None, Arc::new(ckanban_core::time::now_ms), Arc::new(|s: &str| s.to_string()));
         let saved = home.path().join(INDEX_DIR);
         let ix = ChatIndex::new(files.clone(), cache.clone(), Some(saved.clone()));

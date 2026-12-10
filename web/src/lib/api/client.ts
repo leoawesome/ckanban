@@ -16,6 +16,8 @@ const queryOf = (q: Record<string, number | undefined>): string => {
 import type { Health, Profile, RepoKind, SetupDetection, Snippet, SnippetInput, TicketPage, TicketRow, VersionHistory } from "./types/board";
 import type { BrowsersState, DeviceView } from "./types/browsers";
 import type { DiskSpace, FreeUp, RestartState, UpdateInstall, VersionInfo } from "./types/disk";
+import type { ProviderInfo } from "./types/providers";
+import type { ProviderId } from "../models";
 import type { ClaudeAccountsState } from "./types/claudeAccounts";
 import type { ClaudeSignInState } from "./types/claudeSignin";
 import type { AgentInfo, ChatSearch, ClaudeProject, ClaudeSession, HelpCard, HelpKind, QuickChat, SessionEntry, ToolDetail, WorkflowAgentDetail } from "./types/chat";
@@ -60,6 +62,10 @@ export const api = {
   claudeProjects: () => req<ClaudeProject[]>("GET", "/api/claude/projects"),
   /** Claude's own default model, and the version each alias means as learned from real runs ({ fable: "5.2" }). */
   claudeDefaults: () => req<{ model: string | null; effort?: string | null; versions?: Record<string, string>; versionsSince?: Record<string, string> }>("GET", "/api/claude/defaults"),
+  /** Every AI tickets can run on: installed, signed in, models, capabilities (kept by the server, refreshed in the background). */
+  providers: () => req<ProviderInfo[]>("GET", "/api/providers"),
+  /** "Check again": probes every AI now and answers with the new list. */
+  refreshProviders: () => req<ProviderInfo[]>("POST", "/api/providers/refresh", {}),
   pickFolder: () => req<{ path: string | null }>("POST", "/api/pick-folder"),
   versionHistory: (path: string) => req<VersionHistory>("GET", `/api/version-history?path=${encodeURIComponent(path)}`),
   /** Turned on now, or `{pending: true}` while tickets change files in the folder: the board turns it on once they finish. */
@@ -335,6 +341,8 @@ export const api = {
     needs?: string[]; tags?: string[]; important?: boolean; proposedAs?: string; partOf?: string; kind?: TicketKind;
     /** This ticket's model and effort (left out = board default). */
     model?: string; effort?: string;
+    /** Which AI works it (left out = inherited: the board's for a ticket of its own). */
+    provider?: ProviderId;
     /** The "Don't touch" list, one line each. */
     dontTouch?: string[];
   }) => req<Ticket>("POST", t(slug), input),
@@ -350,7 +358,7 @@ export const api = {
       "POST", `${t(slug, id)}/gather`, { tickets, newGroup }),
   plan: (slug: string, id: string, action: "start" | "pause" | "resume" | "done") =>
     req<Ticket>("POST", `${t(slug, id)}/plan`, { action }),
-  updateTicket: (slug: string, id: string, patch: Partial<Pick<Ticket, "title" | "body" | "status" | "order" | "mode" | "notice" | "needs" | "tags" | "suggestedTags" | "important" | "runCapUsd" | "model" | "effort" | "ultracode" | "chrome" | "browsers" | "dontTouch">> & { expectedBody?: string; pinned?: boolean; skipDoneCheck?: boolean; shapeCheck?: boolean; freshChat?: boolean; oneSession?: true }) =>
+  updateTicket: (slug: string, id: string, patch: Partial<Pick<Ticket, "title" | "body" | "status" | "order" | "mode" | "notice" | "needs" | "tags" | "suggestedTags" | "important" | "runCapUsd" | "model" | "effort" | "provider" | "ultracode" | "chrome" | "browsers" | "dontTouch">> & { expectedBody?: string; pinned?: boolean; skipDoneCheck?: boolean; shapeCheck?: boolean; freshChat?: boolean; oneSession?: true }) =>
     req<Ticket>("PATCH", t(slug, id), patch),
   /** cancelJobs: ids of the waiting jobs the user chose to cancel with it (left out: every job stays scheduled). */
   deleteTicket: (slug: string, id: string, cancelJobs?: string[]) =>

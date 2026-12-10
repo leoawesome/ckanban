@@ -9,11 +9,12 @@ import { toast } from "../../components/toast";
 import { usePhone } from "../../hooks/usePhone";
 import { api } from "../../lib/api";
 import { ANIMALS, tileLabel } from "./animals";
-import { AvatarFace, resetAvatar, saveAvatar, saveClaudeName, useClaudeName, useSavedAvatars } from "./AvatarFace";
+import { AvatarFace, resetAvatar, saveAvatar, saveBotName, useSavedAvatars } from "./AvatarFace";
+import { providerInfo, useProviders } from "../../hooks/useProviders";
 import { editorPeople, lookLine, pickAnimal, sameLook, type AvatarPerson } from "./avatarEditorText";
 import {
-  AVATAR_ANIMALS, AVATAR_MOODS, AVATAR_TILES, avatarFor, avatarKey, claudeName, cleanClaudeName, defaultAvatar, DEFAULT_CLAUDE_NAME, MAX_CLAUDE_NAME,
-  type AvatarLook, type AvatarMood, type SavedAvatars,
+  AVATAR_ANIMALS, AVATAR_MOODS, AVATAR_TILES, avatarFor, avatarKey, BOT_NAMES, botName, cleanBotName, defaultAvatar, isNamedBot, MAX_CLAUDE_NAME,
+  type AvatarLook, type AvatarMood, type NamedBot, type SavedAvatars,
 } from "./avatarLook";
 
 export type { AvatarPerson } from "./avatarEditorText";
@@ -51,7 +52,10 @@ const failed = (e: unknown) => toast(`Couldn't save the avatar: ${(e as Error)?.
 export function AvatarEditor({ slug, initial, extra, onClose }: { slug: string | null; initial: string; extra: AvatarPerson[]; onClose: () => void }) {
   const phone = usePhone();
   const saved = useSavedAvatars();
-  const savedName = useClaudeName();
+  const savedName = botName(saved, "claude");
+  // Codex is listed once it is installed here, or once the user gave it a look or a name.
+  const providers = useProviders();
+  const codexShown = !!providerInfo(providers, "codex")?.installed || Object.prototype.hasOwnProperty.call(saved, "codex");
   const [teammates, setTeammates] = useState<{ name: string; role?: string }[] | null>(null);
   useEffect(() => {
     if (!slug) return;
@@ -59,7 +63,7 @@ export function AvatarEditor({ slug, initial, extra, onClose }: { slug: string |
     api.huddlePresets(slug).then((list) => { if (live) setTeammates(list); }, () => {});
     return () => { live = false; };
   }, [slug]);
-  const people = editorPeople(savedName, teammates, extra);
+  const people = editorPeople(savedName, teammates, extra, codexShown ? botName(saved, "codex") : null);
   const [cur, setCur] = useState(() => avatarKey(initial) || "claude");
   // On a phone the editor opens on the bot that was tapped; "‹ All bots" goes to the list.
   const [view, setView] = useState<"list" | "detail">("detail");
@@ -74,60 +78,63 @@ export function AvatarEditor({ slug, initial, extra, onClose }: { slug: string |
     p?.catch(failed);
   };
 
-  // Claude's name: saves a moment after the last key, or when the field is left.
-  const [nameText, setNameText] = useState(savedName === DEFAULT_CLAUDE_NAME ? "" : savedName);
+  // A named bot's name (Claude's, Codex's): saves a moment after the last key, or when the field is left. The text is
+  // the shown bot's; a name still waiting saves to the bot it was typed for.
+  const nameBot: NamedBot | null = isNamedBot(cur) ? cur : null;
+  const typedName = (bot: NamedBot, s: SavedAvatars) => { const n = botName(s, bot); return n === BOT_NAMES[bot] ? "" : n; };
+  const [nameText, setNameText] = useState(() => (nameBot ? typedName(nameBot, saved) : ""));
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingName = useRef<string | null>(null);
+  const pendingName = useRef<{ bot: NamedBot; text: string } | null>(null);
   const flushName = () => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
-    const v = pendingName.current;
+    const p = pendingName.current;
     pendingName.current = null;
-    if (v === null) return;
-    const next = cleanClaudeName(v);
-    if ((next || DEFAULT_CLAUDE_NAME) === claudeName(currentSaved.current)) return;
-    saveClaudeName(next).catch((e) => {
+    if (p === null) return;
+    const next = cleanBotName(p.text, p.bot);
+    if ((next || BOT_NAMES[p.bot]) === botName(currentSaved.current, p.bot)) return;
+    saveBotName(p.bot, next).catch((e) => {
       failed(e);
-      const back = claudeName(currentSaved.current);
-      setNameText(back === DEFAULT_CLAUDE_NAME ? "" : back);
+      if (curRef.current === p.bot) setNameText(typedName(p.bot, currentSaved.current));
     });
   };
+  const curRef = useRef(cur);
+  curRef.current = cur;
   const currentSaved = useRef(saved);
   currentSaved.current = saved;
   const flushRef = useRef(flushName);
   flushRef.current = flushName;
   useEffect(() => () => flushRef.current(), []); // closing the editor saves a name still waiting
   const typeName = (v: string) => {
+    if (!nameBot) return;
     setNameText(v);
-    pendingName.current = v;
+    pendingName.current = { bot: nameBot, text: v };
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(flushName, NAME_SAVE_MS);
   };
 
   const def = defaultAvatar(cur);
-  const isDefault = sameLook(look, def) && (cur !== "claude" || savedName === DEFAULT_CLAUDE_NAME);
+  const isDefault = sameLook(look, def) && (!nameBot || botName(saved, nameBot) === BOT_NAMES[nameBot]);
   const reset = async () => {
     try {
       if (hasSavedLook(saved, cur)) await resetAvatar(cur);
-      if (cur === "claude") {
+      if (nameBot) {
         if (timer.current) clearTimeout(timer.current);
         timer.current = null;
         pendingName.current = null;
         setNameText("");
-        if (claudeName(currentSaved.current) !== DEFAULT_CLAUDE_NAME) await saveClaudeName("");
+        if (botName(currentSaved.current, nameBot) !== BOT_NAMES[nameBot]) await saveBotName(nameBot, "");
       }
     } catch (e) {
       failed(e);
-      if (cur === "claude") {
-        const back = claudeName(currentSaved.current);
-        setNameText(back === DEFAULT_CLAUDE_NAME ? "" : back);
-      }
+      if (nameBot) setNameText(typedName(nameBot, currentSaved.current));
     }
   };
 
   const choose = (who: string) => {
     flushName();
     setCur(who);
+    setNameText(isNamedBot(who) ? typedName(who, currentSaved.current) : "");
     setView("detail");
   };
 
@@ -140,7 +147,7 @@ export function AvatarEditor({ slug, initial, extra, onClose }: { slug: string |
   const ids = useId();
   const showList = !phone || view === "list";
   const showDetail = !phone || view === "detail";
-  const labelOf = (p: AvatarPerson) => (p.who === "claude" ? savedName : p.label);
+  const labelOf = (p: AvatarPerson) => (isNamedBot(p.who) ? botName(saved, p.who) : p.label);
 
   // On document.body: the Team page sits in panels that may clip or transform a fixed overlay.
   return createPortal(
@@ -177,14 +184,14 @@ export function AvatarEditor({ slug, initial, extra, onClose }: { slug: string |
                 </div>
               </div>
             </div>
-            {cur === "claude" && (
+            {nameBot && (
               <div className="ave-name">
                 <label htmlFor={`${ids}-name`}>Name</label>
-                <input id={`${ids}-name`} type="text" value={nameText} placeholder={DEFAULT_CLAUDE_NAME} maxLength={MAX_CLAUDE_NAME}
+                <input id={`${ids}-name`} type="text" value={nameText} placeholder={BOT_NAMES[nameBot]} maxLength={MAX_CLAUDE_NAME}
                   autoComplete="off" spellCheck={false} enterKeyHint="done" aria-describedby={`${ids}-name-hint`}
                   onChange={(e) => typeName(e.target.value)} onBlur={flushName}
                   onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); flushName(); } }} />
-                <small id={`${ids}-name-hint`}>Shown in place of “Claude” on every board.</small>
+                <small id={`${ids}-name-hint`}>Shown in place of “{BOT_NAMES[nameBot]}” on every board.</small>
               </div>
             )}
             <section className="ave-sec" aria-labelledby={`${ids}-animal`}>

@@ -419,6 +419,7 @@ impl Tickets {
             raised_by: input.get("raisedBy").cloned(),
             kind: s("kind"),
             effort: s("effort"),
+            provider: s("provider"),
             main: truthy(input.get("main")),
             waits_for_start: truthy(input.get("waitsForStart")),
             tool: truthy(input.get("tool")),
@@ -458,7 +459,7 @@ impl Tickets {
 
     /// `Board.updateTicket`: the user's or a run's change to a ticket. `patch` holds Bun's patch fields (`title`,
     /// `body`, `status`, `order`, `mode`, `notice`, `dependsOn`, `needs`, `tags`, `suggestedTags`, `important`, `dontTouch`,
-    /// `runCapUsd`, `model`, `effort`, `ultracode`, `chrome`, `browsers`, `expectedBody`, `parentId: null`, `pinned`).
+    /// `runCapUsd`, `model`, `effort`, `provider`, `ultracode`, `chrome`, `browsers`, `expectedBody`, `parentId: null`, `pinned`).
     /// A Conflict is 409, other refusals 400.
     pub fn update(&self, slug: &str, id: &str, patch: &Map<String, Value>, by_user: bool) -> Result<Arc<Tk>, Refusal> {
         let mut current = self.get(slug, id).ok_or_else(|| bad(format!("ticket {id} not found")))?;
@@ -476,7 +477,7 @@ impl Tickets {
             }
             clean.insert("title".into(), t.into());
         }
-        for k in ["body", "order", "mode", "notice", "runCapUsd", "model", "effort", "ultracode", "chrome", "browsers"] {
+        for k in ["body", "order", "mode", "notice", "runCapUsd", "model", "effort", "provider", "ultracode", "chrome", "browsers"] {
             if let Some(v) = patch.get(k) {
                 clean.insert(k.into(), v.clone());
             }
@@ -643,6 +644,28 @@ impl Tickets {
         main_of(&list, t).map(|i| list.tickets[i].clone())
     }
 
+    /// Which AI works ticket `t` (`provider` ids): the AI of the conversation it already has (it can't change), else
+    /// its own `provider`, else what it inherits (`inherited_provider`). Reads one ticket list (the index), no files.
+    pub fn provider_of(&self, slug: &str, t: &Tk, profile: Option<&Map<String, Value>>) -> String {
+        if let Some(p) = crate::provider::conversation_provider(&t.json) {
+            return p.to_string();
+        }
+        match t.s("provider").filter(|p| crate::provider::known_provider(p)) {
+            Some(own) => own.to_string(),
+            None => self.inherited_provider(slug, t, profile),
+        }
+    }
+
+    /// The AI ticket `t` gets without its own `provider` (`provider::resolve_provider`'s later layers): its kind's
+    /// Task models row (tool tickets), else its main ticket's, else the board's (`profile`), else Claude.
+    pub fn inherited_provider(&self, slug: &str, t: &Tk, profile: Option<&Map<String, Value>>) -> String {
+        let row = if t.tool { super::norm::kind_provider(t.s("kind"), profile.and_then(|p| p.get("taskModels"))) } else { None };
+        let main = if row.is_none() { self.main_of(slug, t).filter(|m| m.id != t.id) } else { None };
+        let main_ai = main.as_ref().map(|m| self.provider_of(slug, m, profile));
+        let board = profile.and_then(|p| p.get("provider")).and_then(Value::as_str);
+        crate::provider::resolve_provider(None, row, main_ai.as_deref(), board).to_string()
+    }
+
     /// `Board.deleteTicket`: a main ticket takes its tool tickets with it, deepest first; refused while a merge runs.
     pub fn delete(&self, slug: &str, id: &str) -> Result<(), Refusal> {
         let hooks = self.hooks();
@@ -708,7 +731,7 @@ impl Tickets {
             texts.extend(q.iter().filter_map(|m| m.get("text").and_then(Value::as_str).map(str::to_string)));
         }
         if let Some(sid) = t.get("sessionId").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-            if let Some(f) = crate::provider::from_env().history().transcript(sid)
+            if let Some(f) = crate::provider::transcript(crate::provider::conversation_provider(&t.json).unwrap_or(crate::provider::CLAUDE), sid)
                 && let Ok(text) = std::fs::read_to_string(f)
             {
                 texts.push(text);

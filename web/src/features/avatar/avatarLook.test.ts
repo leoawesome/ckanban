@@ -129,3 +129,17 @@ test("Claude's default is the fox on cream; a saved look still wins", () => {
     expect(`${l.animal}/${l.tile}`).not.toBe("fox/navy");
   }
 });
+
+test("Codex: an owl on black by default, its own name kept like Claude's", async () => {
+  const { CODEX_LOOK, botName, cleanBotName } = await import("./avatarLook");
+  expect(defaultAvatar("codex")).toEqual({ animal: "owl", tile: "black" });
+  expect(CODEX_LOOK).toEqual({ animal: "owl", tile: "black" });
+  for (const l of Object.values(TEAMMATE_LOOKS)) expect(l).not.toEqual(CODEX_LOOK);
+  for (let i = 0; i < 2000; i++) expect(hashedLook(`helper${i}`)).not.toEqual(CODEX_LOOK);
+  expect(botName({ codex: { name: "Hoot" } }, "codex")).toBe("Hoot");
+  expect(botName({ codex: { name: "codex" } }, "codex")).toBe("Codex");
+  expect(botName({}, "codex")).toBe("Codex");
+  expect(cleanBotName(" CODEX ", "codex")).toBe("");
+  expect(cleanBotName("Claude", "codex")).toBe("Claude");
+  expect(avatarFor("codex", { codex: { tile: "sky" } })).toEqual({ animal: "owl", tile: "sky" });
+});

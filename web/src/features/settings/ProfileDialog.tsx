@@ -1,4 +1,8 @@
-import { EFFORTS, KIND_DEFAULTS, MODELS, modelOptions, setLearnedVersions, taskModel, TASK_ROWS, type ModelPick, type TaskModels } from "../../lib/models";
+import { EFFORTS, KIND_DEFAULTS, MODELS, modelOptions, setLearnedVersions, taskModel, TASK_ROWS, type ModelPick, type ProviderId, type TaskModels } from "../../lib/models";
+import type { TicketKind } from "../family/family";
+import { aiEfforts, aiModelOptions } from "../../lib/aiModels";
+import { providerInfo, useProviders } from "../../hooks/useProviders";
+import { AiSection, aiUsable } from "./AiSection";
 import { useEffect, useId, useMemo, useState } from "react";
 import { api, type ClaudeProject, type Profile, type RepoKind, type SetupDetection, type Workspace } from "../../lib/api";
 import { capInputText, parseCap } from "../usage/capText";
@@ -20,6 +24,21 @@ function taskModelsOf(picks: ModelPick[]): TaskModels {
   TASK_ROWS.forEach((r, i) => r.kinds.forEach((k) => { out[k] = picks[i]; }));
   return out;
 }
+
+/** A row's pick as saved: a row that picks Codex keeps its Codex names ("" = the board's Codex settings); any other row
+ *  holds Claude names (taskModel), with its AI ("" = the ticket's). */
+function rowPick(kind: TicketKind, overrides?: TaskModels | null): ModelPick {
+  const o = overrides?.[kind];
+  if (o?.provider === "codex") return { provider: "codex", model: o.model ?? "", effort: o.effort ?? "" };
+  return { ...taskModel(kind, overrides), provider: o?.provider === "claude" ? "claude" : "" };
+}
+
+/** The AI column's choices. */
+const AI_COLUMN: { value: ProviderId | ""; label: string }[] = [
+  { value: "", label: "Same as ticket" },
+  { value: "claude", label: "Claude" },
+  { value: "codex", label: "Codex" },
+];
 
 const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
@@ -43,8 +62,22 @@ export function ProfileDialog({ profile, onClose, onSaved, onDeleted, onOpenTeam
   const [model, setModel] = useState(profile?.model ?? "");
   const [mainModel, setMainModel] = useState(profile?.mainModel ?? "");
   // Task models: one pick per row of the table (a row's first kind; saving sets every kind of the row).
-  const [taskPicks, setTaskPicks] = useState<ModelPick[]>(() => TASK_ROWS.map((r) => taskModel(r.kinds[0], profile?.taskModels)));
-  const taskPicksDefault = TASK_ROWS.every((r, i) => taskPicks[i].model === KIND_DEFAULTS[r.kinds[0]].model && taskPicks[i].effort === KIND_DEFAULTS[r.kinds[0]].effort);
+  const [taskPicks, setTaskPicks] = useState<ModelPick[]>(() => TASK_ROWS.map((r) => rowPick(r.kinds[0], profile?.taskModels)));
+  const taskPicksDefault = TASK_ROWS.every((r, i) => !taskPicks[i].provider && taskPicks[i].model === KIND_DEFAULTS[r.kinds[0]].model && taskPicks[i].effort === KIND_DEFAULTS[r.kinds[0]].effort);
+  // A row's AI: Codex starts on the board's Codex settings, Claude or "same as ticket" on the kind's Claude default.
+  const setTaskAi = (i: number, ai: ProviderId | "") => setTaskPicks((ps) => ps.map((p, j) => {
+    if (j !== i || (p.provider ?? "") === ai) return p;
+    if (ai === "codex") return { provider: "codex", model: "", effort: "" };
+    return p.provider === "codex" ? { ...KIND_DEFAULTS[TASK_ROWS[i].kinds[0]], provider: ai } : { ...p, provider: ai };
+  }));
+  // The board's AI settings: its default AI and the Codex model and effort Codex tickets use without their own.
+  const [boardAi, setBoardAi] = useState<ProviderId>(profile?.provider ?? "claude");
+  const [codexModel, setCodexModel] = useState(profile?.codexModel ?? "");
+  const [codexEffort, setCodexEffort] = useState(profile?.codexEffort ?? "");
+  const providers = useProviders();
+  const codexInfo = providerInfo(providers, "codex");
+  // The AI column and the cap's Codex note show once Codex is on this computer, or when the board already uses it.
+  const codexInUse = !!codexInfo?.installed || boardAi === "codex" || taskPicks.some((p) => p.provider === "codex");
   const setTaskPick = (i: number, patch: Partial<ModelPick>) => setTaskPicks((ps) => ps.map((p, j) => (j === i ? { ...p, ...patch } : p)));
   const [freshText, setFreshText] = useState(profile?.freshChatTokens ? String(Math.round(profile.freshChatTokens / 1000)) : "");
   const freshK = freshText.trim() ? Number(freshText) : null;
@@ -159,7 +192,8 @@ export function ProfileDialog({ profile, onClose, onSaved, onDeleted, onOpenTeam
       const p = profile
         ? await api.updateProfile(profile.slug, {
           name, path, model: model || null, effort: effort || null, ultracode, autoHuddles, keepAwake, folderTurns, runCapUsd: cap || null, artifacts, stallMinutes, workspace,
-          mainModel: mainModel || null, taskModels: taskModelsOf(taskPicks), freshChatTokens: freshK === null ? null : Math.round(freshK * 1000),
+          mainModel: mainModel || null, taskModels: taskModelsOf(taskPicks),
+          provider: boardAi === "claude" ? null : boardAi, codexModel: codexModel || null, codexEffort: codexEffort || null, freshChatTokens: freshK === null ? null : Math.round(freshK * 1000),
           claudeAiConnectors: connectorMode === "some" ? keepConnectors : connectorMode,
           // A file typed but not yet added with Enter still counts.
           copyFiles: newFile.trim() && !copyFiles.includes(newFile.trim()) ? [...copyFiles, newFile.trim()] : copyFiles,
@@ -207,7 +241,8 @@ export function ProfileDialog({ profile, onClose, onSaved, onDeleted, onOpenTeam
 
   // Unsaved changes: the form now vs as it opened (× , Esc, swipe, Back and Cancel ask before dropping them).
   const formNow = JSON.stringify([name, path, model, mainModel, taskPicks, freshText, effort, ultracode, autoHuddles, keepAwake, folderTurns, capText, artifacts,
-    connectorMode, keepConnectors, workspace, stallText, copyFiles, newFile, setupCommand, cleanupCommand, doneCheck, reviewText]);
+    connectorMode, keepConnectors, workspace, stallText, copyFiles, newFile, setupCommand, cleanupCommand, doneCheck, reviewText,
+    boardAi, codexModel, codexEffort]);
   const [formOpened] = useState(formNow);
   const dirty = !saving && formNow !== formOpened;
   // Why Save is off, said next to it (the field's own error may be folded away under More options).
@@ -310,9 +345,9 @@ export function ProfileDialog({ profile, onClose, onSaved, onDeleted, onOpenTeam
 
         <div className="row two">
           <label>
-            Model
+            {profile && codexInUse ? "Claude model" : "Model"}
             <Select
-              ariaLabel="Model"
+              ariaLabel={profile && codexInUse ? "Claude model" : "Model"}
               ariaDescribedBy={`${ids}-model-help`}
               value={model}
               onChange={setModel}
@@ -351,6 +386,8 @@ export function ProfileDialog({ profile, onClose, onSaved, onDeleted, onOpenTeam
           </label>
         </div>}
         </>}
+        {profile && <AiSection provider={boardAi} onProvider={setBoardAi} codexModel={codexModel} onCodexModel={setCodexModel}
+          codexEffort={codexEffort} onCodexEffort={setCodexEffort} />}
 
         {profile && advanced && (
           <>
@@ -409,6 +446,7 @@ export function ProfileDialog({ profile, onClose, onSaved, onDeleted, onOpenTeam
               <span id={`${ids}-cap`}>Spending cap per run</span>
               <span id={`${ids}-cap-help`} className="muted small">
                 A run pauses in the Inbox once it uses this much, set in dollars. Empty: no cap.
+                {codexInUse && " Doesn't apply to Codex tickets: they stop at their plan's limit."}
               </span>
               <input inputMode="decimal" value={capText} onChange={(e) => setCapText(e.target.value)} placeholder="No cap, e.g. 5"
                 aria-labelledby={`${ids}-cap`} aria-invalid={!!capError} aria-describedby={capError ? "cap-error" : `${ids}-cap-help`} />
@@ -430,29 +468,51 @@ export function ProfileDialog({ profile, onClose, onSaved, onDeleted, onOpenTeam
             </label>
             <div className="field task-models">
               <span className="field-label">Task models</span>
-              <span className="muted small">Which Claude model each kind of task uses on this board. Names always mean the newest version.</span>
-              <table className="task-models-table">
-                <thead><tr><th>Task</th><th>Model</th><th>Effort</th></tr></thead>
+              <span className="muted small">
+                {codexInUse
+                  ? "Which AI and model each kind of task uses on this board. Same as ticket: the task's main ticket's AI, with these Claude models when that is Claude."
+                  : "Which Claude model each kind of task uses on this board. Names always mean the newest version."}
+              </span>
+              <table className={`task-models-table ${codexInUse ? "with-ai" : ""}`}>
+                <thead><tr><th>Task</th>{codexInUse && <th>AI</th>}<th>Model</th><th>Effort</th></tr></thead>
                 <tbody>
-                  {TASK_ROWS.map((r, i) => (
-                    <tr key={r.label}>
-                      <td>{r.label}<span className="muted small task-what">{r.what}</span></td>
-                      <td>
-                        <Select ariaLabel={`${r.label} model`} className="roster-select" value={taskPicks[i].model}
-                          onChange={(v) => setTaskPick(i, { model: v })} options={modelOptions(taskPicks[i].model)} />
-                      </td>
-                      <td>
-                        <Select ariaLabel={`${r.label} effort`} className="roster-select" value={taskPicks[i].effort}
-                          onChange={(v) => setTaskPick(i, { effort: v })} options={EFFORTS.map((e) => ({ value: e, label: e }))} />
-                      </td>
-                    </tr>
-                  ))}
+                  {TASK_ROWS.map((r, i) => {
+                    const pick = taskPicks[i];
+                    const codexRow = pick.provider === "codex";
+                    return (
+                      <tr key={r.label}>
+                        <td className="task-name">{r.label}<span className="muted small task-what">{r.what}</span></td>
+                        {codexInUse && (
+                          <td className="task-ai">
+                            <Select ariaLabel={`${r.label} AI`} className="roster-select" value={pick.provider ?? ""}
+                              onChange={(v) => setTaskAi(i, v)}
+                              options={AI_COLUMN.map((o) => ({ ...o, disabled: o.value !== "" && o.value !== pick.provider && !aiUsable(o.value, providerInfo(providers, o.value)) }))} />
+                          </td>
+                        )}
+                        <td className="task-model">
+                          <Select ariaLabel={`${r.label} model`} className="roster-select" value={pick.model}
+                            onChange={(v) => setTaskPick(i, { model: v })}
+                            options={codexRow ? [{ value: "", label: "Board's model" }, ...aiModelOptions("codex", codexInfo, pick.model || null)] : modelOptions(pick.model)} />
+                        </td>
+                        <td className="task-effort">
+                          <Select ariaLabel={`${r.label} effort`} className="roster-select" value={pick.effort}
+                            onChange={(v) => setTaskPick(i, { effort: v })}
+                            options={codexRow
+                              ? [{ value: "", label: "Board's" }, ...aiEfforts("codex", codexInfo, pick.model || codexModel || null).map((e) => ({ value: e, label: e }))]
+                              : EFFORTS.map((e) => ({ value: e, label: e }))} />
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
               <div className="task-models-foot">
                 <button type="button" className="btn small" disabled={taskPicksDefault}
                   onClick={() => setTaskPicks(TASK_ROWS.map((r) => KIND_DEFAULTS[r.kinds[0]]))}>Reset to defaults</button>
-                <span className="muted small">A model the main ticket picks for one task still wins. Applies to new tasks.</span>
+                <span className="muted small">
+                  A model the main ticket picks for one task still wins. Applies to new tasks.
+                  {codexInUse && " The dollar cap doesn't apply to Codex tasks."}
+                </span>
               </div>
             </div>
             <label>

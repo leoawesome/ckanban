@@ -27,6 +27,9 @@
     "maxParallel": { "type": "number", "description": "Obsolete, ignored." },
     "model": { "type": ["string", "null"] },
     "effort": { "type": ["string", "null"], "description": "low, medium, high, xhigh, max; empty or null: Claude's own." },
+    "provider": { "enum": ["claude", "codex", null], "description": "The board's default AI for its tickets; missing or null: claude." },
+    "codexModel": { "type": ["string", "null"], "description": "Codex model id for Codex tickets without their own; null: Codex's own default." },
+    "codexEffort": { "type": ["string", "null"], "description": "Codex reasoning effort (none, minimal, low, medium, high, xhigh, max, ultra) for Codex tickets without their own; null: Codex's own default." },
     "ultracode": { "type": "boolean" },
     "chrome": { "type": ["string", "null"], "description": "A Chrome deviceId, \"ask\", or null." },
     "browsers": { "type": ["array", "null"], "items": { "$ref": "#/$defs/browserPick" } },
@@ -58,6 +61,6 @@
     "claudeAiConnectors": { "type": ["string", "array"], "items": { "type": "string" }, "description": "\"all\", \"none\" or a list of connector names. Missing: all." },
     "mainModel": { "type": ["string", "null"] },
     "freshChatTokens": { "type": ["number", "null"] },
-    "taskModels": { "type": ["object", "null"], "additionalProperties": true, "description": "Per ticket kind: model and effort (web/src/lib/models.ts TaskModels)." }
+    "taskModels": { "type": ["object", "null"], "additionalProperties": true, "description": "Per ticket kind: {model, effort, provider?} (web/src/lib/models.ts TaskModels). provider empty or missing: the ticket's AI, model and effort in Claude's names; \"codex\": Codex names, empty for the board's codexModel/codexEffort." }
   }
 }
