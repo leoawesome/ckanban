@@ -39,7 +39,7 @@ function seed(home: string, project: string): void {
   writeFileSync(join(home, "profiles", SLUG, "profile.json"), JSON.stringify({ name: "Extras", slug: SLUG, path: join(project, "gone"), baseBranch: "", model: null, createdAt: "2026-10-01T00:00:00.000Z" }, null, 2) + "\n");
   const a = ticket(home, A, { title: "Login page", status: "done", runCount: 2 }, "Fix the login page");
   ticket(home, B, { title: "Login button", order: 2 }, "The login button");
-  ticket(home, C, { title: "A task", order: 3, tool: true });
+  ticket(home, C, { title: "A task", order: 3, tool: true, parentId: A });
   const ev = (run: number, at: string, event: object) => JSON.stringify({ run, at, event }) + "\n";
   writeFileSync(join(a, "activity.jsonl"), [
     ev(1, "2026-11-01T09:00:00.000Z", { type: "system", subtype: "init", permissionMode: "plan" }),

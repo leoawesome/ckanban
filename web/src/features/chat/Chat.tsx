@@ -1351,7 +1351,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       <div className="composer">
         <textarea ref={composer} rows={phone ? 1 : 2} value={draft} disabled={stopping} className={images.dragOver ? "drop-target" : undefined} {...images.handlers}
           aria-label={running ? `Steer ${claude}` : `Message ${claude}`} aria-describedby={images.error ? "chat-attach-error" : undefined}
-          placeholder={formWaiting && !running ? `Or reply to ${claude} here instead…` : phone
+          placeholder={formWaiting && !running ? (phone ? "Or reply here…" : `Or reply to ${claude} here instead…`) : phone
             ? running ? `Steer ${claude}…` : refine ? "Describe your idea…" : `Ask ${claude}…`
             : running ? `Steer ${claude}: it reads this at its next step, no restart…` : refine ? `Describe your idea or answer ${claude}…` : `Ask ${claude} to change or continue something…`}
           onChange={(e) => setDraft(e.target.value)}

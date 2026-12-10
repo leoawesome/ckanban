@@ -5816,6 +5816,8 @@ button.composer-old:hover { color: var(--text); }
   .panel-ticket .details-pinned { border-top: 1px solid var(--border); }
   .panel-ticket .status-fold { width: 100%; min-height: 44px; margin: calc(-1 * var(--sp-2h)) 0; }
   .panel-ticket .status-fold h4 { margin: 0; }
+  /* Inline code and paths in the description: a bit smaller, broken anywhere, each wrapped line keeping its rounded box. */
+  .panel-ticket .md :not(pre) > code { font-size: var(--fs-xs); overflow-wrap: anywhere; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
   .panel-ticket .field-row { flex-direction: column; align-items: stretch; gap: var(--sp-2); }
   .panel-ticket .field-row > .field-key { font-size: var(--fs-sm); }
   .panel-ticket .phone-tags .tag-editor { min-height: 44px; }
@@ -5973,9 +5975,20 @@ button.composer-old:hover { color: var(--text); }
 /* The old Ticket tab's content, under Move to: full width of the sheet, its own padding. */
 .ts-details { margin: 0 calc(-1 * var(--sp-5)) var(--sp-3); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 .ts-label { font-size: var(--fs-xs); color: var(--muted); }
-.ts-cols { display: flex; flex-wrap: wrap; gap: var(--sp-2h); margin: var(--sp-2h) 0 var(--sp-4); }
-.ts-col { min-height: 40px; padding: 0 var(--sp-5); border: 1px solid var(--border); border-radius: var(--r-pill); background: var(--surface); color: var(--text); font: inherit; font-size: var(--fs-md); cursor: pointer; }
-.ts-col.current { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+/* Move to: one row per column (its colour dot from .sp-col-*, the name, a hint under Planning and In Progress, a tick on the current one), as the desktop dropdown. */
+.ts-cols { display: flex; flex-direction: column; margin: var(--sp-1) 0 var(--sp-4); }
+.ts-col {
+  display: flex; align-items: center; gap: var(--sp-3h); width: 100%; min-height: 44px; padding: var(--sp-2h) 0; margin: 0;
+  border: 0; border-top: 1px solid var(--border); background: none; color: var(--text); font: inherit; font-size: var(--fs-md); text-align: left;
+  cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.ts-col:first-child { border-top: 0; }
+.ts-col .sp-dot { width: 10px; height: 10px; }
+.ts-col-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.ts-col-text small { font-size: var(--fs-sm); font-weight: 400; color: var(--muted); }
+.ts-col-tick { flex: none; display: flex; color: var(--accent-text); }
+.ts-col.current { color: var(--accent-text); font-weight: 600; }
+.ts-col:active { background: var(--surface-2); }
 .ts-col:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ts-goal { align-self: flex-start; min-height: 40px; margin: calc(-1 * var(--sp-2)) 0 var(--sp-4); }
 .ts-rows { display: flex; flex-direction: column; }

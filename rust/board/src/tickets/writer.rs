@@ -520,21 +520,25 @@ impl Tickets {
         }
         let cleared_parent = patch.get("parentId") == Some(&Value::Null) && current.parent_id.is_some();
         if cleared_parent {
-            let planner = current.parent_id.clone().unwrap_or_default();
             let list = self.list(slug);
-            let me = &current;
-            let users: Vec<&Arc<Tk>> = children_of(&list, &planner)
-                .into_iter()
-                .filter(|s| s.id != id && !resolve_deps(s, &[(*s).clone(), me.clone()]).0.is_empty())
-                .collect();
-            if !users.is_empty() {
-                let names: Vec<String> = users.iter().map(|u| format!("\"{}\"", u.title)).collect();
-                let verb = if users.len() == 1 { "depends" } else { "depend" };
-                return Err(bad(format!("{} {verb} on this ticket; change their dependsOn first", names.join(", "))));
+            if let Some(why) = release_refusal(&list, &current) {
+                return Err(bad(why));
             }
             clean.insert("parentId".into(), Value::Null);
             clean.insert("planKey".into(), Value::Null);
             clean.insert("dependsOn".into(), json!([]));
+            // Let go from its plan, a task becomes its own work, as unlinking it does (`own_work_patch`): its task mark
+            // goes, it gets its own card, and a task that has tasks of its own becomes a main ticket. Unless it still
+            // hangs on a feature by `partOf`, where it stays a task of that feature.
+            if current.tool && current.part_of.is_none() {
+                clean.insert("tool".into(), Value::Null);
+                if current.get("showOnBoard").is_some_and(|v| !v.is_null()) {
+                    clean.insert("showOnBoard".into(), Value::Null);
+                }
+                if !current.main && children_of(&list, id).iter().any(|c| c.tool) {
+                    clean.insert("main".into(), Value::Bool(true));
+                }
+            }
         }
         if let Some(deps) = patch.get("dependsOn").filter(|_| !cleared_parent) {
             clean.insert("dependsOn".into(), deps.clone());
@@ -801,6 +805,20 @@ pub fn block<T>(f: impl std::future::Future<Output = T>) -> T {
 }
 
 /// `childrenOf`: a planner's children, oldest first.
+/// Why the ticket can't leave its plan now (a sibling depends on it), or None. `update` checks it before clearing
+/// `parentId`; a caller that writes something else first (`set_part_of`) checks it before that write.
+pub fn release_refusal(list: &crate::index::store::BoardList, me: &Arc<Tk>) -> Option<String> {
+    let planner = me.parent_id.as_deref()?;
+    let users: Vec<&Arc<Tk>> =
+        children_of(list, planner).into_iter().filter(|s| s.id != me.id && !resolve_deps(s, &[(*s).clone(), me.clone()]).0.is_empty()).collect();
+    if users.is_empty() {
+        return None;
+    }
+    let names: Vec<String> = users.iter().map(|u| format!("\"{}\"", u.title)).collect();
+    let verb = if users.len() == 1 { "depends" } else { "depend" };
+    Some(format!("{} {verb} on this ticket; change their dependsOn first", names.join(", ")))
+}
+
 pub fn children_of<'a>(list: &'a crate::index::store::BoardList, planner: &str) -> Vec<&'a Arc<Tk>> {
     let mut out: Vec<&Arc<Tk>> = list.tickets.iter().filter(|t| t.parent_id.as_deref() == Some(planner)).collect();
     out.sort_by(|a, b| a.created_at.cmp(&b.created_at).then(a.order.partial_cmp(&b.order).unwrap_or(std::cmp::Ordering::Equal)));

@@ -381,6 +381,9 @@ removes the whole folder (`Store.deleteTicket`).
   file is left as is.
 - **Load-time migration** (nothing written): an old `addOnOf` or `followUpOf` key is dropped and becomes `partOf`
   (unless set) and `madeFrom` (unless set) (`withoutAddOn`). The file changes on the ticket's next save.
+  A truthy `tool` on a ticket with no parent (neither `parentId` nor `partOf` truthy) is dropped: a task let go from
+  its plan before the release cleared the mark is a normal ticket. A real task always gets its parent in the same
+  write as `tool`, so it keeps the mark. The file changes on the ticket's next save.
 - **Startup migration: planned tickets retired** (written once, `board/retire-plans.ts`, run by the daemon after the
   tickets load, in slices). An old planner is a ticket with neither `main` nor `tool` that has at least one child by
   `parentId` with neither `main` nor `tool`. It gets `main: true`, or `tool: true, kind: group` when it has a

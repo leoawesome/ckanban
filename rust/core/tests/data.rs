@@ -160,6 +160,8 @@ fn round_trip(home: &Path, max_jsonl_bytes: u64) -> Report {
                 Ok(t) if ticket::serialize(&t) == raw => {}
                 // Bun turns an old add-on link into a family link on load (withoutAddOn): its next save differs too.
                 Ok(_) if raw.contains("\naddOnOf:") || raw.contains("\nfollowUpOf:") => r.migrated += 1,
+                // A task mark with no parent is dropped on load (without_stray_tool): its next save differs too.
+                Ok(t) if raw.contains("\ntool: true") && !t.meta.contains_key("tool") => r.migrated += 1,
                 Ok(t) => r.differ.push(format!("{rel}\n--- file\n{raw}\n--- rust\n{}", ticket::serialize(&t))),
                 Err(e) => r.unreadable.push(format!("{rel}: {e}")),
             }

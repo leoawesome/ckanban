@@ -317,15 +317,36 @@ impl Families {
                 return Err(problem);
             }
         }
+        // The ticket as it was: whether it was a task decides below (clearing the plan link alone makes a task with no
+        // other parent a normal ticket).
+        let was_tool = t.tool;
         if t.parent_id.as_deref().is_some_and(|p| Some(p) != parent) {
-            t = self.tickets.update(slug, id, &one("parentId", Value::Null), false).map_err(msg)?;
+            // The new parent goes in first, so the file never holds a task with no parent (which loads as a normal
+            // ticket) between the two writes.
+            // Refused before anything is written (a sibling depends on it), so a refusal leaves the file as it was.
+            if let Some(why) = crate::tickets::writer::release_refusal(&self.list(slug), &t) {
+                return Err(why);
+            }
+            if let Some(parent) = parent {
+                self.patch(slug, id, one("partOf", Value::from(parent)))?;
+            }
+            match self.tickets.update(slug, id, &one("parentId", Value::Null), false) {
+                Ok(n) => t = n,
+                Err(e) => {
+                    // Refused all the same (a sibling started depending on it meanwhile): the link goes back.
+                    if parent.is_some() {
+                        let _ = self.patch(slug, id, one("partOf", t.get("partOf").cloned().unwrap_or(Value::Null)));
+                    }
+                    return Err(msg(e));
+                }
+            }
         }
         let mut patch = Map::new();
         patch.insert("partOf".into(), parent.map(Value::from).unwrap_or(Value::Null));
         patch.insert("partOfVia".into(), if parent.is_some() { via.map(Value::from).unwrap_or(Value::Null) } else { Value::Null });
         patch.insert("parentSuggestion".into(), Value::Null);
         patch.insert("parentChecked".into(), true.into());
-        if parent.is_none() && t.tool {
+        if parent.is_none() && was_tool {
             patch.extend(self.own_work_patch(slug, &t, false));
         }
         let made_from = t.s("madeFrom").filter(|s| !s.is_empty());
