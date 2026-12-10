@@ -36,12 +36,12 @@ impl Sessions {
     /// The service for the data folder `root`, with the provider's own conversations folder (Claude's from the
     /// environment, CLAUDE_CONFIG_DIR).
     pub fn new(root: &Path, mask: TextMask) -> Arc<Self> {
-        Self::with_files(root, crate::provider::chat_files(None), mask)
+        Self::with_files(root, crate::provider::claude_files(None), mask)
     }
 
     /// The same with the conversations in `folder`.
     pub fn with(root: &Path, folder: &Path, mask: TextMask) -> Arc<Self> {
-        Self::with_files(root, crate::provider::chat_files(Some(folder)), mask)
+        Self::with_files(root, crate::provider::claude_files(Some(folder)), mask)
     }
 
     fn with_files(root: &Path, files: Arc<dyn HistoryFiles>, mask: TextMask) -> Arc<Self> {

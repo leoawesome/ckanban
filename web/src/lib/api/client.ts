@@ -10,6 +10,7 @@ import { req } from "./request";
 import type { Health, Profile, RepoKind, SetupDetection, Snippet, SnippetInput, TicketPage, TicketRow, VersionHistory } from "./types/board";
 import type { BrowsersState, DeviceView } from "./types/browsers";
 import type { DiskSpace, FreeUp, RestartState, UpdateInstall, VersionInfo } from "./types/disk";
+import type { ProviderInfo } from "./types/providers";
 import type { ClaudeAccountsState } from "./types/claudeAccounts";
 import type { ClaudeSignInState } from "./types/claudeSignin";
 import type { AgentInfo, ClaudeProject, ClaudeSession, HelpCard, HelpKind, QuickChat, SessionEntry, ToolDetail, WorkflowAgentDetail } from "./types/chat";
@@ -54,6 +55,8 @@ export const api = {
   claudeProjects: () => req<ClaudeProject[]>("GET", "/api/claude/projects"),
   /** Claude's own default model, and the version each alias means as learned from real runs ({ fable: "5.2" }). */
   claudeDefaults: () => req<{ model: string | null; effort?: string | null; versions?: Record<string, string>; versionsSince?: Record<string, string> }>("GET", "/api/claude/defaults"),
+  /** Every AI tickets can run on: installed, signed in, models, capabilities (kept by the server, refreshed in the background). */
+  providers: () => req<ProviderInfo[]>("GET", "/api/providers"),
   pickFolder: () => req<{ path: string | null }>("POST", "/api/pick-folder"),
   versionHistory: (path: string) => req<VersionHistory>("GET", `/api/version-history?path=${encodeURIComponent(path)}`),
   /** Turned on now, or `{pending: true}` while tickets change files in the folder: the board turns it on once they finish. */

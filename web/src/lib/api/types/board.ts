@@ -1,6 +1,6 @@
 import type { Loop } from "../../../features/schedules/automationTypes";
 import type { Status } from "../../../features/board/columns";
-import type { TaskModels } from "../../models";
+import type { ProviderId, TaskModels } from "../../models";
 import type { BrowserPick } from "./browsers";
 import type { QuickChat, SessionSummary } from "./chat";
 import type { McpState } from "./connections";
@@ -87,6 +87,12 @@ export interface Profile {
   claudeAiConnectors?: "all" | "none" | string[];
   /** "Task models": model and effort per kind of task, only the kinds changed from the defaults (models.ts KIND_DEFAULTS). */
   taskModels?: TaskModels | null;
+  /** The board's default AI for its tickets; missing or null: Claude. */
+  provider?: ProviderId | null;
+  /** Codex model for Codex tickets without their own; null: Codex's own default. */
+  codexModel?: string | null;
+  /** Codex reasoning effort for Codex tickets without their own; null: Codex's own default. */
+  codexEffort?: string | null;
   pathExists?: boolean;
   running?: number;
 }

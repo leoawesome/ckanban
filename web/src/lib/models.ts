@@ -6,9 +6,15 @@ import type { TicketKind } from "../features/family/family";
 export const MODELS = ["opus", "fable", "sonnet", "haiku"];
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
+/** The AIs a ticket can run on (the ticket and board field `provider`). */
+export type ProviderId = "claude" | "codex";
+export const PROVIDERS: ProviderId[] = ["claude", "codex"];
+
 export interface ModelPick {
   model: string;
   effort: string;
+  /** A Task models row's AI; missing or "": the ticket's (model and effort are then Claude's names). A row that picks Codex holds Codex names, "" for the board's codexModel/codexEffort. */
+  provider?: ProviderId | "";
 }
 
 /** Board setting "Task models": only the kinds the user changed (see taskModel). */
@@ -39,18 +45,23 @@ export const TASK_ROWS: { label: string; what: string; kinds: TicketKind[] }[] =
 const validPick = (p: unknown): p is ModelPick =>
   !!p && typeof (p as ModelPick).model === "string" && !!(p as ModelPick).model && typeof (p as ModelPick).effort === "string" && !!(p as ModelPick).effort;
 
-/** The model and effort a kind of tool ticket gets on a board: its Task models override, else the default. */
+/** The Claude model and effort a kind of tool ticket gets on a board: its Task models override, else the default.
+ *  A row that picks another AI isn't Claude's override (as the server's `kind_defaults`). */
 export function taskModel(kind: TicketKind, overrides?: TaskModels | null): ModelPick {
   const o = overrides?.[kind];
-  return validPick(o) ? { model: o.model, effort: o.effort } : KIND_DEFAULTS[kind];
+  return validPick(o) && (!o.provider || o.provider === "claude") ? { model: o.model, effort: o.effort } : KIND_DEFAULTS[kind];
 }
 
-/** The kinds' models in a line for prompts: "explore, with_you: sonnet at medium; build, fix, test: opus at medium; …". */
+/** The kinds' models in a line for prompts: "explore, with_you: sonnet at medium; build, fix, test: opus at medium; …".
+ *  A row that picks an AI names it ("review: Codex gpt-6.2-sol at high"), as the server's `task_models_text`. */
 export function taskModelsText(overrides?: TaskModels | null): string {
   const groups = new Map<string, TicketKind[]>();
   for (const kind of Object.keys(KIND_DEFAULTS) as TicketKind[]) {
+    const row = overrides?.[kind];
     const p = taskModel(kind, overrides);
-    const key = `${p.model} at ${p.effort}`;
+    const key = row?.provider
+      ? `${row.provider === "codex" ? "Codex" : "Claude"} ${row.model || "its default model"} at ${row.effort || "its default effort"}`
+      : `${p.model} at ${p.effort}`;
     groups.set(key, [...(groups.get(key) ?? []), kind]);
   }
   return [...groups].map(([pick, kinds]) => `${kinds.join(", ")}: ${pick}`).join("; ");

@@ -498,7 +498,8 @@ impl RunLoop {
     /// and the board's saved keys.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn run_setup(&self, slug: &str, t: &Tk, profile: &Map<String, Value>, refine: bool, session_id: &str, resume: bool, system_prompt: Option<String>, cap: Option<f64>, browsers: Option<&RunBrowsers>, output_dir: &str) -> crate::provider::RunSetup {
-        let (effort, ultracode) = run_options(Some(t), Some(profile), !refine);
+        let ai = self.tickets.provider_of(slug, t, Some(profile));
+        let (mut effort, mut ultracode) = run_options(Some(t), Some(profile), !refine);
         let mut servers = self.board_tools(slug);
         match browsers {
             Some(b) => servers.extend(b.servers.clone()),
@@ -508,7 +509,16 @@ impl RunLoop {
                 servers.extend(self.browser_servers(picks.as_ref(), Some(&out), None));
             }
         }
-        let model = ts(t, "model").map(str::to_string).or_else(|| if t.main { profile.get("mainModel").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string) } else { None }).or_else(|| profile.get("model").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string));
+        let mut model = ts(t, "model").map(str::to_string).or_else(|| if t.main { profile.get("mainModel").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string) } else { None }).or_else(|| profile.get("model").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string));
+        // Another AI than Claude: the ticket's own names, else the board's setting for that AI (Codex: `codexModel`,
+        // `codexEffort`); Claude's board model, main ticket model and ultracode don't apply to it.
+        if ai != crate::provider::CLAUDE {
+            let (mk, ek) = crate::tickets::norm::provider_setting_keys(&ai);
+            let text = |k: &str| profile.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
+            model = ts(t, "model").map(str::to_string).or_else(|| text(mk));
+            effort = ts(t, "effort").map(str::to_string).or_else(|| text(ek));
+            ultracode = false;
+        }
         let conversation = if resume { Conversation::Resume(session_id.into()) } else { Conversation::New(session_id.into()) };
         crate::provider::RunSetup {
             conversation: Some(conversation),

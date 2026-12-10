@@ -8,6 +8,7 @@ export * from "./files";
 export * from "./helper";
 export * from "./huddle";
 export * from "./schedules";
+export * from "./providers";
 export * from "./settings";
 export * from "./ticket";
 export * from "./usage";

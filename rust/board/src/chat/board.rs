@@ -217,7 +217,7 @@ pub fn session_file(sid: &str) -> Option<PathBuf> {
     if sid.is_empty() {
         return None;
     }
-    crate::provider::from_env().history().transcript(sid)
+    crate::provider::transcript(crate::provider::CLAUDE, sid)
 }
 
 /// The folder as text.

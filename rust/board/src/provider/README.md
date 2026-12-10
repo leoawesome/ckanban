@@ -1,7 +1,9 @@
 # provider
 
-The layer between the board and the AI that works its tickets. Claude Code (`claude/`) is the only provider today;
-the board holds one as `RunLoop::provider` (`Arc<dyn Provider>`). Users see no difference: the Claude provider gives
+The layer between the board and the AI that works its tickets. Claude Code (`claude/`) is the only provider with code
+today; the board knows two ids, `claude` and `codex` (`PROVIDER_IDS`). Ticket runs pick theirs from `Providers`
+(`RunLoop::providers`, the registry) by the ticket's resolved id (`RunLoop::run_provider`); everything that stays
+Claude uses `RunLoop::provider` (`Arc<dyn Provider>`). Users see no difference: the Claude provider gives
 exactly the command line, environment and events the board used before (pinned by `test/contract/launch-golden.test.ts`
 and `rust/board/tests/launch_args.rs`).
 
@@ -52,6 +54,26 @@ are the places that pick the provider.
 servers, more denied tools, provider settings), `keep_open_ms` (a huddle helper in monitor mode), and
 `Identity::quick_chat`.
 
+## Which AI works a ticket
+
+Data: the ticket's `provider` ("claude" | "codex", missing = inherit) and `conversationProvider` (written by the run
+that starts its first conversation, a Planning chat included); the board's `provider`, `codexModel`, `codexEffort`;
+Task models rows' optional `provider`. `Tickets::provider_of` (`tickets/writer.rs`) resolves: the conversation's AI
+(`conversation_provider`: the field, else Claude when a conversation started before it existed), else the ticket's
+own, else `inherited_provider`: the kind's Task models row (tool tickets), the main ticket's, the board's, Claude
+(`resolve_provider`). A tool ticket gets its resolved id written at creation (`tickets/routes.rs`, with its model and
+effort from `norm::kind_pick`). PATCH refuses a change once a conversation exists (409, `routes::provider_fixed`).
+Models and efforts are checked per AI (`norm::valid_model_for`, `valid_effort_for`). A run of an id `Providers` lacks
+ends `failed` with `not_available`'s words. A new conversation's id as the provider reports it (`conversation_id`) is
+saved as the ticket's `sessionId` at the first event that names it, when it differs from the board's.
+
+`history(id)`, `transcript(id, conversation)` and `chat_files(id, folder)` pick chat history per AI (Codex: an error
+until its reader lands); the session cache and change feed watch Claude's folder (`claude_files`).
+
+`GET /api/providers` (`catalog.rs`): per AI `{id, name, installed, signedIn, account, plan, models[{id, label,
+efforts, default}], capabilities, usage}`, probed with `setup()` at start and kept (refreshed in the background after
+5 minutes).
+
 ## Claude-only features (`Capabilities`)
 
 Some board features read or drive Claude Code's own files and commands and stay outside the interface; each is marked
@@ -69,8 +91,9 @@ launch tests that name them; board code doesn't use them.
 
 ## Adding a provider
 
-Make a folder next to `claude/` with a type that implements `Provider`, and choose it where `RunLoop::new` builds the
-Claude one. Keep the shared types free of the new provider's own terms; a feature it lacks is ignored (`Features`).
+Make a folder next to `claude/` with a type that implements `Provider`, and push it onto the list in
+`Providers::new` (`mod.rs`): runs of tickets whose resolved `provider` is its id then use it, and `/api/providers`
+lists its `setup()`. Keep the shared types free of the new provider's own terms; a feature it lacks is ignored (`Features`).
 
 Worked example, Codex (`codex app-server`, no code yet): Codex keeps one long-lived process speaking JSON-RPC over
 stdio, with threads and turns instead of a process per message. Its provider would start that process once (or per

@@ -165,6 +165,8 @@ pub struct NewTicket {
     pub raised_by: Option<Value>,
     pub kind: Option<String>,
     pub effort: Option<String>,
+    /// Which AI works it ("claude", "codex"); None: inherited.
+    pub provider: Option<String>,
     pub main: bool,
     pub waits_for_start: bool,
     pub tool: bool,
@@ -223,6 +225,7 @@ pub fn new_ticket(input: NewTicket, id: &str, order: f64, at: &str) -> Ticket {
         ("raisedBy", obj(&input.raised_by)),
         ("kind", some(&input.kind)),
         ("effort", some(&input.effort)),
+        ("provider", some(&input.provider)),
         ("main", input.main.then_some(Value::Bool(true))),
         ("waitsForStart", input.waits_for_start.then_some(Value::Bool(true))),
         ("tool", input.tool.then_some(Value::Bool(true))),

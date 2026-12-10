@@ -2653,7 +2653,7 @@ fn ticket_topic(title: &str, body: &str) -> String {
 
 /// `claudeSessionExists`: the provider keeps a transcript of the conversation.
 fn session_exists(sid: &str) -> bool {
-    !sid.is_empty() && crate::provider::from_env().history().transcript(sid).is_some()
+    !sid.is_empty() && crate::provider::transcript(crate::provider::CLAUDE, sid).is_some()
 }
 
 /// The names of the files in an outputs folder, relative to it (a walk bounded like `listOutputs`).

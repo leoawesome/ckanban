@@ -210,6 +210,7 @@ The upgrade needs an `Origin` equal to the board's own origin (local) or the tai
 | POST | `/api/restart/now` | body ignored; the user only | 200 `{running}`: holds new work and restarts at once (a moment after answering); wins over a quiet wait. Runs cut off carry on after the restart | 403 `{error}` not the user (a run, script or other program) |
 | GET | `/api/claude/projects` | | 200 list of Claude Code projects (`listClaudeProjects`) each with `hasProfile` | |
 | GET | `/api/claude/defaults` | | 200 `claudeDefaults()` plus `versions` (learned model versions) and `versionsSince` (family → when its current version was first seen in a run) | |
+| GET | `/api/providers` | | 200 `ProviderInfo[]`, one per AI in the order claude, codex: `{id, name, installed, signedIn: boolean \| null, account: null, plan: string \| null, models: {id, label, efforts: string[], default: boolean}[], capabilities: {contextPanel, rewind, terminal, connections, usageMeter, artifacts, slashCommands}, usage}`. Never an email. Setup is probed at start and kept; an answer older than 5 minutes is refreshed in the background (the request gets the kept one), so the route never waits on the tools except before the first probe ends. `usage` is Claude's plan usage as `GET /api/usage` last kept (no request to Anthropic), null for others. An AI the board has no code for yet (Codex until its runs land) is `installed: false` with no models | |
 | POST | `/api/pick-folder` | body ignored | 200 `{path}` from the native folder picker | |
 | GET | `/api/version-history` | query `path` (absolute) | 200 `{git, repo}`: `git` true when git is installed (else false); `repo` is `repoKind()` (`plain`, `empty`, `local` or `remote`) or null when git is missing or the folder doesn't exist | 400 path missing or not absolute |
 | POST | `/api/version-history` | `{path}` (absolute), or `{path, cancel: true}` | 200 `enableVersionHistory()` result plus `repo`; 202 `{pending: true}` while runs edit that folder in place: the request is saved in `version-history-pending.json` and the board turns it on by itself (same checks again) once the last of them ends, then drops it (a failure is a comment on the newest of those tickets); `cancel: true` drops the request, 200 `{pending: false}`. From the hold until it is on, tickets that would edit that folder in place wait (a direct start is refused with a plain message) | 400 path, 400 git not installed, 404 folder missing, 409 version history is being turned on there right now, 500 git failed |
@@ -618,9 +619,9 @@ for an unknown board.
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
 | GET | `/api/profiles` | | 200 `(Profile & {pathExists, running})[]` | |
-| POST | `/api/profiles` | `{name, path, baseBranch?, model?, effort?, ultracode?, folderTurns?, workspace?: "worktree"\|"folder"}`; `~` expands | 201 `Profile` | 400 name, 400 not a directory, 400 effort, 400 folder used by another board, 400 workspace |
+| POST | `/api/profiles` | `{name, path, baseBranch?, model?, effort?, ultracode?, provider?, codexModel?, codexEffort?, folderTurns?, workspace?: "worktree"\|"folder"}`; `~` expands | 201 `Profile` | 400 name, 400 not a directory, 400 effort, 400 provider/codexModel/codexEffort, 400 folder used by another board, 400 workspace |
 | GET | `/api/profiles/:slug` | | 200 `Profile` | 404 |
-| PATCH | `/api/profiles/:slug` | any of `name, path, baseBranch, model, mainModel, taskModels, freshChatTokens, chrome, browsers, checkinOfferDismissed, effort, ultracode, copyFiles, setupCommand, cleanupCommand, doneCheck, autoHuddles, keepAwake, folderTurns, lessUsed, runCapUsd, artifacts, workspace, claudeAiConnectors, stallMinutes, setupDetected` | 200 `Profile` | 400 validation; 403 `chrome`/`browsers` from a run or huddle, `browsers` user only; 403 `runCapUsd` or `doneCheck` from a run |
+| PATCH | `/api/profiles/:slug` | any of `name, path, baseBranch, model, mainModel, taskModels, provider, codexModel, codexEffort, freshChatTokens, chrome, browsers, checkinOfferDismissed, effort, ultracode, copyFiles, setupCommand, cleanupCommand, doneCheck, autoHuddles, keepAwake, folderTurns, lessUsed, runCapUsd, artifacts, workspace, claudeAiConnectors, stallMinutes, setupDetected` | 200 `Profile` | 400 validation; 403 `chrome`/`browsers` from a run or huddle, `browsers` user only; 403 `runCapUsd` or `doneCheck` from a run |
 | DELETE | `/api/profiles/:slug` | | 204 | 409 board has running tickets |
 | POST | `/api/profiles/:slug/detect-setup` | body ignored | 200 `SetupDetection` | |
 | POST | `/api/profiles/:slug/detect-check` | body ignored | 200 `{command, from}`: the done check the board suggests for the folder (`npm test`/`bun run test`/`pnpm test`/`yarn test` for a `test` script in package.json, `cargo test`, `go test ./...`, `pytest` or `uv run pytest`/`poetry run pytest`), `{command: "", from: null}` when none | |
@@ -938,16 +939,31 @@ up the waiting jobs itself and only the user's click cancels anything.
 
 **POST body.** `title` (required), `body`, `status` (one of `STATUSES`, default `backlog`), `mode` (`auto` or
 `interview`, default interview), `parentId`, `planKey`, `dependsOn: string[]`, `needs: string[]`, `tags: string[]`,
-`partOf`, `important`, `kind` (`TICKET_KINDS`), `model`, `effort`, `dontTouch` (see "Ticket cards, family, plans and work"), `main: boolean` (the user's own new ticket, with no run header, `parentId`, `partOf` or `sessionId`, is a main ticket even with `main: false`), `gather: {id, group}[]` (only with
+`partOf`, `important`, `kind` (`TICKET_KINDS`), `provider` (see "Which AI" below), `model`, `effort`, `dontTouch` (see "Ticket cards, family, plans and work"), `main: boolean` (the user's own new ticket, with no run header, `parentId`, `partOf` or `sessionId`, is a main ticket even with `main: false`), `gather: {id, group}[]` (only with
 `main: true`), `newGroup`, `sessionId` (link an existing Claude session). Rules: `main: true` from a run
 needs a run answering the user's typed message (else 403) and refuses `parentId` and `sessionId` (400). A main
 ticket's (or tool group's) run adds tool tickets to its own family (400 unknown dependency). `parentId` from anyone
 else is 400: planned tickets are retired. From a run, an unsuitable
 `partOf` is replaced and explained in `note`. Starting statuses from another ticket's run are checked for loops (409).
 
+**Which AI.** `provider` is `"claude"`, `"codex"`, or null/`""`/missing (inherit); anything else 400 `"x" is not an AI.
+Use "claude" or "codex".`. A ticket's AI resolves as: the AI of the conversation it already has
+(`conversationProvider`, else claude when a conversation started before the field existed), else its own `provider`,
+else (tool tickets) its kind's Task models row `provider`, else its main ticket's, else the board's `provider`, else
+claude (`Tickets::provider_of`). A tool ticket created by a main ticket's run gets the resolved one written as
+`provider`, with its model and effort from that AI (Claude: the kind's Task models row or default; Codex: a row that
+picks Codex, else the board's `codexModel`/`codexEffort`, else none). `model` and `effort` are checked against the
+ticket's AI (a Codex ticket takes Codex model ids and the efforts none to ultra; a Claude ticket refuses them). A run
+saves `conversationProvider` when it starts the ticket's first conversation (a Planning chat counts) and, for an AI
+that picks its own conversation ids, its id as `sessionId` at the first event that names it. A PATCH that changes the
+AI once a conversation exists (setting `provider`, or null when the inherited AI differs) is 409 `This ticket's chat
+is with Claude, so it can't switch to Codex: one AI can't carry on another's chat. Create a new ticket for Codex
+instead.`; setting the same AI again is fine. From a run or huddle `provider` is 403. A ticket whose AI the board has
+no code for yet ends its run at once as `failed` with `Codex is not available on this board yet. ...`.
+
 **PATCH body.** Any of: `status`, `title`, `body`, `expectedBody`, `mode`, `order`, `notice: null`, `dependsOn`,
 `needs`, `tags`, `suggestedTags`, `parentId: null` (only clearing; lets a task go from its plan: also clears `planKey` and `dependsOn`; unless it still has a `partOf`, it becomes its own work as an unlink does: `tool` and `showOnBoard` null, and `main: true` when it has tasks of its own), `partOf` (id or null), `parentSuggestion: null`,
-`showOnBoard`, `important`, `pinned`, `skipDoneCheck` (user only), `runCapUsd` (user only), `model`, `effort`, `ultracode` (user only), `chrome`,
+`showOnBoard`, `important`, `pinned`, `skipDoneCheck` (user only), `runCapUsd` (user only), `provider` (user only, see "Which AI"), `model`, `effort`, `ultracode` (user only), `chrome`,
 `browsers` (user only), `dontTouch` (see "Ticket cards, family, plans and work"), `confirmParallel`, `closeHuddle` (user only; true or false, else 400), `freshChat` (true or false, else 400), `oneSession` (only `true`, else 400).
 Notes:
 - `review` and `reviewAnswers` each go alone in the body (else 400). `review` (user only, else 403) is the Changes

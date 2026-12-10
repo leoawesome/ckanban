@@ -126,6 +126,16 @@ fn read_stdin() -> R<String> {
     Ok(String::from_utf8_lossy(&b).into_owned())
 }
 
+/// --provider: the AI that works the ticket ("claude", "codex"); "default" is null (inherit it again).
+fn provider_flag(p: &Parsed) -> R<Option<Value>> {
+    match p.str("provider").map(str::trim) {
+        None => Ok(None),
+        Some("default") => Ok(Some(Value::Null)),
+        Some(ai) if ckanban_board::provider::known_provider(ai) => Ok(Some(json!(ai))),
+        Some(_) => Err("--provider must be claude, codex or default".into()),
+    }
+}
+
 /// --body / --body-file (either may be "-" for stdin).
 fn body_from(p: &Parsed) -> R<Option<String>> {
     match (p.str("body"), p.str("body-file")) {
@@ -369,6 +379,9 @@ pub fn ticket(argv: &[String], c: &Client) -> R<()> {
             if let Some(g) = tags_flag(&p).filter(|g| !g.is_empty()) {
                 input.insert("tags".into(), json!(g));
             }
+            if let Some(ai) = provider_flag(&p)?.filter(|v| !v.is_null()) {
+                input.insert("provider".into(), ai);
+            }
             let tk = c.req("POST", &t(&slug, None), Some(&Value::Object(input)), &[], false)?;
             let f = |k: &str| js_str(tk.get(k));
             print(&tk, format!("Created {} on {slug} in {} ({} mode): {}", f("id"), f("status"), f("mode"), f("title")));
@@ -404,6 +417,9 @@ pub fn ticket(argv: &[String], c: &Client) -> R<()> {
                         return Err("--show-on-board must be true or false".into());
                     }
                     patch.insert("showOnBoard".into(), json!(show == "true"));
+                }
+                if let Some(ai) = provider_flag(&p)? {
+                    patch.insert("provider".into(), ai);
                 }
                 if patch.is_empty() {
                     return Err("nothing to change: pass --title, --body, --status, --mode, --needs, --tags or --show-on-board".into());

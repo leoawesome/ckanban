@@ -22,7 +22,7 @@ use crate::quickchat::text::{Draft, DraftTracker, localize_attachments};
 use crate::runs::activity::summarize_event;
 use crate::runs::js;
 use crate::runs::result::{RunResult, parse_result};
-use crate::provider::{BackgroundTask, OnEvent, OnStall, OnWaiting, RunHandle, RunOutput, RunWatch, Spend};
+use crate::provider::{BackgroundTask, OnEvent, OnStall, OnWaiting, Provider, RunHandle, RunOutput, RunWatch, Spend};
 
 /// What `executeOnce` worked out before the process starts (blocking work).
 struct Prep {
@@ -41,6 +41,8 @@ struct Prep {
     ticket: Arc<Tk>,
     /// The board's artifacts setting is on or the run works on an artifact: Claude Code's artifact tools are switched on.
     artifacts: bool,
+    /// The AI this run uses (`RunLoop::run_provider`).
+    provider: Arc<dyn Provider>,
 }
 
 /// The run's state while its process runs (Bun's closure variables).
@@ -53,6 +55,11 @@ struct Live {
     shows_interrupted: bool,
     /// propose_ticket calls waiting for their result, by tool call id (also the card's id in the chat).
     proposals: std::collections::HashMap<String, Value>,
+    /// The AI this run uses.
+    provider: Arc<dyn Provider>,
+    /// A new conversation's id as the board saved it, until the first event that names the conversation: a provider
+    /// that picks its own ids (Codex) gets the real one saved as the ticket's `sessionId` then.
+    new_conversation: Option<String>,
 }
 
 fn s(v: &Value, k: &str) -> Option<String> {
@@ -100,6 +107,18 @@ impl RunLoop {
             if self.shutting_down() {
                 return;
             }
+            // The AI of this run: the ticket's (fixed once it has a conversation). One the board doesn't have yet
+            // ends the run with plain words.
+            let me = self.clone();
+            let (s2, i2) = (slug.clone(), id.clone());
+            let provider = match tokio::task::spawn_blocking(move || me.run_provider(&s2, &i2)).await {
+                Ok(Ok(p)) => p,
+                Ok(Err(msg)) => {
+                    self.blocking_end(&run, msg.clone(), obj(json!({ "outcome": "failed", "error": msg, "lastActivity": null }))).await;
+                    return;
+                }
+                Err(_) => return,
+            };
             // A run log compressed while the ticket sat in Done comes back first.
             let log = self.tickets.ticket_dir(&slug, &id).join("activity.jsonl");
             if let Err(e) = crate::runs::run_log::restore_log(&log).await {
@@ -120,7 +139,7 @@ impl RunLoop {
             if session.existed && !stop && chat.is_none() {
                 let t0 = self.get(&slug, &id);
                 let workdir = t0.as_ref().and_then(|t| ts(t, "workdir"));
-                if self.provider.open_elsewhere(&session.session_id, workdir).await {
+                if provider.open_elsewhere(&session.session_id, workdir).await {
                     let msg = rules::SESSION_OPEN_MSG.to_string();
                     self.blocking_end(&run, msg.clone(), obj(json!({ "outcome": "blocked", "error": msg, "lastActivity": null }))).await;
                     return;
@@ -134,7 +153,8 @@ impl RunLoop {
             let r = run.clone();
             let sess = session.clone();
             let rt = resume_text.clone();
-            let prep = match tokio::task::spawn_blocking(move || me.prepare(&r, &sess, rt.as_deref())).await {
+            let pv = provider.clone();
+            let prep = match tokio::task::spawn_blocking(move || me.prepare(&r, &sess, rt.as_deref(), pv)).await {
                 Ok(Some(p)) => p,
                 _ => return,
             };
@@ -417,7 +437,7 @@ impl RunLoop {
     }
 
     /// The prompt and what the run needs (blocking): Bun's `executeOnce` from the ticket read to the notes.
-    fn prepare(&self, run: &Arc<ActiveRun>, session: &Session, resume_text: Option<&str>) -> Option<Prep> {
+    fn prepare(&self, run: &Arc<ActiveRun>, session: &Session, resume_text: Option<&str>, provider: Arc<dyn Provider>) -> Option<Prep> {
         let (slug, id) = (run.slug.as_str(), run.id.as_str());
         let t = self.get(slug, id)?;
         let chat = run.chat();
@@ -606,7 +626,7 @@ impl RunLoop {
         }
         let _ = run_no;
         let one_session_start = one_session_start || one_session_chat;
-        Some(Prep { prompt, system_prompt, fresh, fresh_chat, refine, quiet, run_no, one_session_start, output_dir, profile, ticket: t, artifacts })
+        Some(Prep { prompt, system_prompt, fresh, fresh_chat, refine, quiet, run_no, one_session_start, output_dir, profile, ticket: t, artifacts, provider })
     }
 
     /// The notes on top of the prompt and the claude process (blocking): from the browsers to `startRun`.
@@ -690,7 +710,23 @@ impl RunLoop {
             };
             self.append_activity(&slug, &id, prep.run_no, &json!({ "type": "ckanban_run", "kind": kind }));
         }
-        let live = Arc::new(Mutex::new(Live { last_write: 0.0, pending_activity: None, draft: DraftTracker::default(), draft_gen: 0, draft_timer: false, shows_interrupted: t.is("interrupted"), proposals: Default::default() }));
+        let new_conversation = (!session.existed).then(|| session.session_id.clone());
+        let live = Arc::new(Mutex::new(Live {
+            last_write: 0.0,
+            pending_activity: None,
+            draft: DraftTracker::default(),
+            draft_gen: 0,
+            draft_timer: false,
+            shows_interrupted: t.is("interrupted"),
+            proposals: Default::default(),
+            provider: prep.provider.clone(),
+            new_conversation,
+        }));
+        // The AI of the ticket's conversation, saved when its first conversation starts (a Planning chat counts): it
+        // can't change afterwards, and the chat history is read with it.
+        if t.s("conversationProvider").is_none_or(str::is_empty) {
+            self.patch_quiet(&slug, &id, obj(json!({ "conversationProvider": prep.provider.id() })));
+        }
         let mut setup = self.run_setup(&slug, &t, &prep.profile, prep.refine, &session.session_id, session.existed, prep.system_prompt.clone(), cap, browsers.as_ref(), &prep.output_dir.to_string_lossy());
         // Which Claude account the card names ("Runs on B"); null with one account. Only written when it changed.
         let account = ckanban_core::claude_accounts::for_run(&self.root, setup.needs_chrome)
@@ -735,7 +771,7 @@ impl RunLoop {
             me.on_waiting(&r, &lv, tasks)
         });
         let watch = RunWatch { on_event, on_waiting: Some(on_waiting), stall_ms: self.stall_ms(&prep.profile), on_stall: Some(on_stall) };
-        let handle = Arc::new(self.provider.start(setup, watch));
+        let handle = Arc::new(prep.provider.start(setup, watch));
         run.st.lock().handle = Some(handle.clone());
         // The one-session line is in this run's prompt: a restart during the run resumes with the normal resume prompt.
         if prep.one_session_start && !resumed {
@@ -815,7 +851,21 @@ impl RunLoop {
         if ty == Some("stream_event") {
             return;
         }
-        self.watch_workflows(slug, id, ev, spend);
+        let (provider, new_conversation) = {
+            let l = live.lock();
+            (l.provider.clone(), l.new_conversation.clone())
+        };
+        // A new conversation: the id the provider gives it, saved before any resume (Claude takes the board's id,
+        // so nothing is written for it).
+        if let Some(asked) = new_conversation
+            && let Some(real) = provider.conversation_id(std::slice::from_ref(ev))
+        {
+            live.lock().new_conversation = None;
+            if real != asked && self.get(slug, id).is_some_and(|t| t.s("sessionId") == Some(asked.as_str())) {
+                self.patch_quiet(slug, id, obj(json!({ "sessionId": real })));
+            }
+        }
+        self.watch_workflows(slug, id, ev, spend, provider.as_ref());
         if self.versions.learn(ev) {
             // Learned a newer model version: nothing else to do here (the file is saved).
         }
@@ -976,7 +1026,8 @@ impl RunLoop {
         // The run's transcript is complete: its summary (open questions, proposals) is read now, before the card says
         // how the run ended.
         self.sessions.refresh(slug, id, &session.session_id);
-        let final_text = self.provider.final_text(&out.events);
+        let provider = prep.provider.clone();
+        let final_text = provider.final_text(&out.events);
         let (stop_requested, restart_requested, cap_hit, chat, target) = {
             let st = run.st.lock();
             (st.stop_requested, st.restart_requested, st.workflow_cap_hit, st.chat.clone(), st.target_status.clone())
@@ -990,8 +1041,8 @@ impl RunLoop {
                 }
             });
         }
-        let mut result: Option<RunResult> = parse_result(&final_text).or_else(|| self.provider.turn_texts(&out.events).iter().filter_map(|t| parse_result(t)).next_back());
-        let started = session.existed || self.session_exists(&session.session_id) || self.provider.conversation_started(&out.events);
+        let mut result: Option<RunResult> = parse_result(&final_text).or_else(|| provider.turn_texts(&out.events).iter().filter_map(|t| parse_result(t)).next_back());
+        let started = session.existed || crate::provider::transcript(provider.id(), &session.session_id).is_some() || provider.conversation_started(&out.events);
         let refine = prep.refine;
         let quiet = prep.quiet;
         let pending = live.lock().pending_activity.clone();
@@ -1052,14 +1103,14 @@ impl RunLoop {
             return Next::Done;
         }
         if let Some(cap) = cap
-            && self.provider.cap_reached(&out.events)
+            && provider.cap_reached(&out.events)
         {
             let with_wf = if spend.lock().workflow_dirs.is_empty() { None } else { Some(spent_with(&spend)) };
             self.cap_reached(slug, id, base, cap, with_wf);
             return Next::Done;
         }
         // The account hit its usage limit: not a failure of the work.
-        let limited = if quiet || result.is_some() { None } else { self.provider.limit(&out.events, if out.code != 0 { &out.stderr } else { "" }) };
+        let limited = if quiet || result.is_some() { None } else { provider.limit(&out.events, if out.code != 0 { &out.stderr } else { "" }) };
         if let Some(m) = limited {
             // With several accounts and switching by itself on: carry on now on the account new runs use.
             let reset = super::limit::parse_reset(&m.message, self.now());
@@ -1078,16 +1129,16 @@ impl RunLoop {
             } else if !js::trim(&final_text).is_empty() {
                 js::trim(&final_text).to_string()
             } else {
-                self.provider.exit_words(out.code)
+                provider.exit_words(out.code)
             };
             let workdir = self.get(slug, id).is_some_and(|t| t.is("workdir"));
-            if !healed && !workdir && self.provider.conversation_missing(&error, &out.events) {
+            if !healed && !workdir && provider.conversation_missing(&error, &out.events) {
                 eprintln!("[board] ticket {slug}/{id}: session {} not found, starting a new one", session.session_id);
                 self.patch_quiet(slug, id, obj(json!({ "sessionId": super::board::uuid(), "sessionStarted": false, "error": null })));
                 return Next::Healed;
             }
             let retried = run.st.lock().retried;
-            let transient = if retried || stop_requested { None } else { self.provider.transient_error(&out.events, &out.stderr) };
+            let transient = if retried || stop_requested { None } else { provider.transient_error(&out.events, &out.stderr) };
             if let Some(tr) = transient {
                 run.st.lock().retried = true;
                 let delay = self.opts.retry_delay_ms;
@@ -1097,10 +1148,10 @@ impl RunLoop {
                 self.patch_quiet(slug, id, obj(json!({ "sessionStarted": started, "error": null, "lastActivity": "Temporary API error, retrying shortly…" })));
                 return Next::Retry(delay);
             }
-            let shown = if self.provider.conversation_missing(&error, &out.events) && !self.provider.conversation_missing(&error, &[]) {
-                self.provider.missing_words(&session.session_id)
+            let shown = if provider.conversation_missing(&error, &out.events) && !provider.conversation_missing(&error, &[]) {
+                provider.missing_words(&session.session_id)
             } else {
-                self.provider.setup_hint(&error).map(str::to_string).unwrap_or(error)
+                provider.setup_hint(&error).map(str::to_string).unwrap_or(error)
             };
             let lines: Vec<&str> = shown.split('\n').collect();
             let tail = lines[lines.len().saturating_sub(3)..].join("\n");
@@ -1363,13 +1414,13 @@ impl RunLoop {
     }
 
     /// `watchWorkflows`: keep a run's workflow progress for the chat, and what it spends for the cap.
-    fn watch_workflows(&self, slug: &str, id: &str, ev: &Value, spend: &Arc<Mutex<RunSpend>>) {
+    fn watch_workflows(&self, slug: &str, id: &str, ev: &Value, spend: &Arc<Mutex<RunSpend>>, provider: &dyn Provider) {
         let ty = ev.get("type").and_then(Value::as_str);
         if ty == Some("system") && ev.get("subtype").and_then(Value::as_str) == Some("task_progress") {
             if let (Some(tool), Some(p)) = (ev.get("tool_use_id").and_then(Value::as_str), ev.get("workflow_progress").filter(|p| p.is_array())) {
                 self.state.lock().workflow_live.insert(format!("{slug}/{id}/{tool}"), p.clone());
             }
-        } else if let Some(m) = self.provider.message_spend(ev) {
+        } else if let Some(m) = provider.message_spend(ev) {
             // Only dollars count toward the cap; a plan's share used has no dollar value.
             let Spend::Usd(cost) = m.spend else { return };
             let mut sp = spend.lock();
@@ -1488,7 +1539,8 @@ mod one_session_prompt_tests {
         let dir = runs.board_path("b").map(PathBuf::from).unwrap();
         let session = Session { dir, session_id: "s-1".into(), existed, is_git: false, repo: RepoKind::Plain, in_place: true };
         let me = runs.clone();
-        let p = tokio::task::spawn_blocking(move || me.prepare(&run, &session, None)).await.unwrap().unwrap();
+        let pv = me.provider.clone();
+        let p = tokio::task::spawn_blocking(move || me.prepare(&run, &session, None, pv)).await.unwrap().unwrap();
         (p.prompt, p.one_session_start)
     }
 

@@ -1,3 +1,4 @@
+import type { ProviderId } from "../../models";
 import type { HuddleLine } from "../../../features/board/cardState";
 import type { Status } from "../../../features/board/columns";
 import type { SameFilesOther } from "../../../features/board/sameFiles";
@@ -157,6 +158,10 @@ export interface Ticket {
   modelGone?: string | null;
   /** Reasoning effort set for this ticket (overrides the board's). */
   effort?: string | null;
+  /** Which AI works the ticket; missing or null: inherited (its kind's Task models row for a task, else its main ticket's, else the board's, else Claude). */
+  provider?: ProviderId | null;
+  /** The AI of the ticket's conversation, saved when its first conversation started; the ticket's AI can't change after that. */
+  conversationProvider?: ProviderId | null;
   /** Ultracode for this ticket (true/false), or null for the board's. */
   ultracode?: boolean | null;
   /** Chrome for its runs: a deviceId from More → Browsers, "ask", or null (the ticket above it, else the board). */

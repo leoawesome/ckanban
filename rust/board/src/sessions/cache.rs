@@ -142,9 +142,9 @@ pub struct SessionCache {
 }
 
 impl SessionCache {
-    /// The cache of the provider's conversations in `folder` (the provider is picked by `provider::chat_files`).
+    /// The cache of the provider's conversations in `folder` (Claude's; Codex's come from `provider::chat_files("codex", ..)` once its history lands).
     pub fn new(folder: &Path, summary_file: Option<PathBuf>, now: Clock, mask: TextMask) -> Arc<Self> {
-        Self::with_files(crate::provider::chat_files(Some(folder)), summary_file, now, mask)
+        Self::with_files(crate::provider::claude_files(Some(folder)), summary_file, now, mask)
     }
 
     pub fn with_files(files: Arc<dyn HistoryFiles>, summary_file: Option<PathBuf>, now: Clock, mask: TextMask) -> Arc<Self> {

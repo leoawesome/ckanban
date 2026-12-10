@@ -144,7 +144,7 @@ mod tests {
 
     #[test]
     fn names_the_session() {
-        let feed = SessionFeed::new(crate::provider::chat_files(Some(Path::new("/x/projects"))));
+        let feed = SessionFeed::new(crate::provider::claude_files(Some(Path::new("/x/projects"))));
         let got = Arc::new(Mutex::new(Vec::new()));
         let g = got.clone();
         let id = feed.subscribe(move |c| g.lock().push(c.clone()));
@@ -166,7 +166,7 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let root = t.path().join("projects");
         std::fs::create_dir_all(root.join("-p")).unwrap();
-        let feed = SessionFeed::new(crate::provider::chat_files(Some(&root)));
+        let feed = SessionFeed::new(crate::provider::claude_files(Some(&root)));
         assert!(feed.start());
         assert!(feed.live());
         let got = Arc::new(Mutex::new(Vec::new()));

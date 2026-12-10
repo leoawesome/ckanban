@@ -6,6 +6,7 @@
 //! is an opaque string the provider understands (Claude's session id, Codex's thread id), and spend is dollars or a
 //! share of a plan's window.
 
+pub mod catalog;
 pub mod claude;
 pub mod history;
 pub mod run;
@@ -21,14 +22,116 @@ pub use run::{BackgroundTask, OnEvent, OnStall, OnWaiting, RunHandle, RunOutput}
 
 use crate::runs::side_call::{SideCallInput, SideCallResult};
 
-/// The provider runs use: Claude Code as `bin` (`CKANBAN_CLAUDE_BIN`, else `claude`). The one place that picks it.
+/// Claude Code's provider id (the ticket and board field `provider`).
+pub const CLAUDE: &str = "claude";
+/// Codex's provider id. No Codex code yet: a run, history or setup of it says it is not available.
+pub const CODEX: &str = "codex";
+/// Every provider id a ticket or board may name, in the order lists show them.
+pub const PROVIDER_IDS: [&str; 2] = [CLAUDE, CODEX];
+
+/// A provider id the board knows ("claude", "codex").
+pub fn known_provider(id: &str) -> bool {
+    PROVIDER_IDS.contains(&id)
+}
+
+/// `"claude" or "codex"`, for refusals.
+pub fn provider_help() -> String {
+    PROVIDER_IDS.iter().map(|p| format!("\"{p}\"")).collect::<Vec<_>>().join(" or ")
+}
+
+/// A provider's name as people read it.
+pub fn provider_name(id: &str) -> &'static str {
+    match id {
+        CODEX => "Codex",
+        _ => "Claude",
+    }
+}
+
+/// Words for a provider the board can't use yet (Codex until its runs land).
+pub fn not_available(id: &str) -> String {
+    format!("{} is not available on this board yet. Pick Claude for this ticket, or wait for the {} update.", provider_name(id), provider_name(id))
+}
+
+/// Which provider works a ticket, by its layers (each `None` or empty when unset): the ticket's own `provider`, else
+/// (tool tickets) its kind's Task models row, else the main ticket's, else the board's, else Claude. Pure: the callers
+/// look the layers up (`RunLoop::provider_id_of`, the create route for a new tool ticket).
+pub fn resolve_provider<'a>(own: Option<&'a str>, kind_row: Option<&'a str>, main: Option<&'a str>, board: Option<&'a str>) -> &'a str {
+    [own, kind_row, main, board].into_iter().flatten().find(|p| known_provider(p)).unwrap_or(CLAUDE)
+}
+
+/// The provider of the conversation a ticket (its JSON) already has: `conversationProvider`, else Claude when a
+/// conversation started before the field existed (every one did on Claude); None when no conversation started yet
+/// (a Planning chat counts).
+pub fn conversation_provider(t: &Map<String, Value>) -> Option<&str> {
+    let saved = t.get("conversationProvider").and_then(Value::as_str).filter(|p| known_provider(p));
+    let started = ["sessionStarted", "refineStarted"].iter().any(|k| t.get(*k) == Some(&Value::Bool(true)))
+        || t.get("earlierSessions").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+    saved.or_else(|| started.then_some(CLAUDE))
+}
+
+/// The provider runs use: Claude Code as `bin` (`CKANBAN_CLAUDE_BIN`, else `claude`). Board parts that stay Claude
+/// (Telegram, huddle helpers, ask_ticket, side calls) use it directly; ticket runs pick through `Providers`.
 pub fn for_bin(bin: impl Into<String>) -> std::sync::Arc<dyn Provider> {
     std::sync::Arc::new(claude::ClaudeProvider::new(bin))
 }
 
+/// The providers ticket runs can use, by id. The one place a provider is added: Claude now; the Codex provider adds
+/// itself in `Providers::new` (`list.push(codex::CodexProvider::new(..))`) and is then picked for every ticket whose
+/// resolved `provider` is "codex".
+#[derive(Clone)]
+pub struct Providers {
+    list: Vec<std::sync::Arc<dyn Provider>>,
+}
+
+impl Providers {
+    /// Claude Code as `claude_bin`.
+    pub fn new(claude_bin: impl Into<String>) -> Self {
+        let list = vec![for_bin(claude_bin)];
+        Providers { list }
+    }
+
+    /// The registry with these providers (tests).
+    pub fn with(list: Vec<std::sync::Arc<dyn Provider>>) -> Self {
+        Providers { list }
+    }
+
+    /// The provider with this id, if the board has it.
+    pub fn get(&self, id: &str) -> Option<std::sync::Arc<dyn Provider>> {
+        self.list.iter().find(|p| p.id() == id).cloned()
+    }
+
+    /// Claude Code (always there).
+    pub fn claude(&self) -> std::sync::Arc<dyn Provider> {
+        self.get(CLAUDE).unwrap_or_else(|| self.list[0].clone())
+    }
+
+    /// The provider for a run of a ticket whose provider is `id`; Err: plain words for the card.
+    pub fn for_run(&self, id: &str) -> Result<std::sync::Arc<dyn Provider>, String> {
+        self.get(id).ok_or_else(|| not_available(id))
+    }
+}
+
+/// The chat history of a provider's conversations. Codex has none until its history reader lands.
+pub fn history(provider: &str) -> Result<&'static dyn ChatHistory, String> {
+    match provider {
+        CLAUDE => Ok(&claude::history::ClaudeHistory),
+        _ => Err(format!("{} chat history is not available yet", provider_name(provider))),
+    }
+}
+
+/// The stored transcript of conversation `id` of `provider`, if any. Blocking.
+pub fn transcript(provider: &str, id: &str) -> Option<PathBuf> {
+    history(provider).ok()?.transcript(id)
+}
+
 /// The conversations folder the chat view, cards and search read (`folder`, else the provider's own). The one place
-/// that picks the provider for chat history.
-pub fn chat_files(folder: Option<&Path>) -> std::sync::Arc<dyn HistoryFiles> {
+/// that picks the provider for chat history; the provider is picked per conversation (`conversation_provider`).
+pub fn chat_files(provider: &str, folder: Option<&Path>) -> Result<std::sync::Arc<dyn HistoryFiles>, String> {
+    Ok(history(provider)?.files(folder))
+}
+
+/// Claude's conversations folder (`chat_files` of Claude, which is always there).
+pub fn claude_files(folder: Option<&Path>) -> std::sync::Arc<dyn HistoryFiles> {
     claude::history::ClaudeHistory.files(folder)
 }
 
@@ -50,8 +153,9 @@ pub fn from_env() -> std::sync::Arc<dyn Provider> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Conversation {
     /// A new conversation under the id the board saved for the ticket. A provider that picks its own ids (Codex's
-    /// thread ids) reports the real one through `conversation_id`, and the board must save that before a resume (not
-    /// wired yet: Claude takes the board's id).
+    /// thread ids) reports the real one through `conversation_id`; a ticket run saves it as the ticket's `sessionId`
+    /// at the first event that names it (`runloop/once.rs`, `Live::new_conversation`), so the next run resumes it.
+    /// Claude takes the board's id, so nothing is written for it.
     New(String),
     /// Continue this one.
     Resume(String),

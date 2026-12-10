@@ -16,7 +16,8 @@ use serde_json::{Map, Value, json};
 use super::files::{self, js_string};
 use super::hooks::{BoardHooks, SelfMove};
 use super::huddle_gate;
-use super::norm::{SELF_MOVES, STATUSES, TICKET_KINDS, effort_help, kind_defaults, model_help, strings, valid_effort, valid_model};
+use super::norm::{SELF_MOVES, STATUSES, TICKET_KINDS, effort_help_for, kind_pick, kind_provider, model_help_for, strings, valid_effort_for, valid_model_for};
+use crate::provider::{conversation_provider, known_provider, provider_help, provider_name, resolve_provider};
 use super::rights::{Rights, Who, is_manager, split_run};
 use super::writer::{Refusal, Tickets, bad, block, now};
 use crate::api::SessionInfo;
@@ -482,10 +483,24 @@ impl Writes {
             Some(Value::String(k)) if TICKET_KINDS.contains(&k.as_str()) => Some(k.clone()),
             Some(_) => return Err(bad(format!("kind must be one of {}", TICKET_KINDS.join(", ")))),
         };
-        check_model_effort(&b)?;
-        let defaults = if tool { kind_defaults(kind.as_deref(), self.profile(slug).as_ref().and_then(|p| p.get("taskModels"))) } else { None };
-        let model = b.get("model").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string).or_else(|| defaults.as_ref().map(|d| d.0.clone()));
-        let effort = b.get("effort").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string).or_else(|| defaults.as_ref().map(|d| d.1.clone()));
+        // The AI: missing means inherit. A tool ticket gets its resolved one written on it (as its model and effort):
+        // its own, else its kind's Task models row, else its main ticket's, else the board's, else Claude.
+        let asked = provider_param(&b)?;
+        let profile = self.profile(slug);
+        let board_ai = profile.as_ref().and_then(|p| p.get("provider")).and_then(Value::as_str);
+        let provider = if tool {
+            let row = kind_provider(kind.as_deref(), profile.as_ref().and_then(|p| p.get("taskModels")));
+            let top = planner.as_ref().map(|pl| self.tickets.main_of(slug, pl).unwrap_or_else(|| pl.clone()));
+            let main_ai = top.as_ref().map(|m| self.tickets.provider_of(slug, m, profile.as_ref()));
+            Some(resolve_provider(asked.as_deref(), row, main_ai.as_deref(), board_ai).to_string())
+        } else {
+            asked
+        };
+        let ai = provider.clone().unwrap_or_else(|| resolve_provider(None, None, None, board_ai).to_string());
+        check_model_effort(&b, &ai)?;
+        let defaults = if tool { kind_pick(&ai, kind.as_deref(), profile.as_ref()) } else { (None, None) };
+        let model = b.get("model").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string).or(defaults.0);
+        let effort = b.get("effort").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string).or(defaults.1);
         let run_ticket = match &from_run {
             Some((rs, rid)) if rs == slug && !rid.is_empty() && !req.huddle => self.tickets.get(slug, rid),
             _ => None,
@@ -538,6 +553,7 @@ impl Writes {
             input.insert("raisedBy".into(), r);
         }
         put_opt(&mut input, "kind", kind);
+        put_opt(&mut input, "provider", provider);
         put_opt(&mut input, "model", model);
         put_opt(&mut input, "effort", effort);
         if main {
@@ -830,6 +846,24 @@ impl Writes {
         if (b.contains_key("model") || b.contains_key("effort") || b.contains_key("ultracode")) && req.run.is_some() {
             return Err((403, "only the user can change a ticket's model or effort".into()));
         }
+        // The AI: fixed once the ticket has a conversation (a Planning chat counts), since one AI can't carry on
+        // another's chat.
+        let mut ai = None;
+        if b.contains_key("provider") {
+            if req.run.is_some() || req.huddle {
+                return Err((403, "only the user can change which AI works a ticket".into()));
+            }
+            let asked = provider_param(&b)?;
+            let profile = self.profile(slug);
+            let next = asked.clone().unwrap_or_else(|| self.tickets.inherited_provider(slug, &target, profile.as_ref()));
+            if let Some(had) = conversation_provider(&target.json)
+                && had != next
+            {
+                return Err((409, provider_fixed(had, &next)));
+            }
+            patch.insert("provider".into(), asked.map(Value::String).unwrap_or(Value::Null));
+            ai = Some(next);
+        }
         if b.contains_key("chrome") || b.contains_key("browsers") {
             if req.run.is_some() || req.huddle {
                 return Err((403, "only the user picks a ticket's browsers".into()));
@@ -855,7 +889,10 @@ impl Writes {
                 patch.insert("effort".into(), "xhigh".into());
             }
         }
-        check_model_effort(&b)?;
+        if b.contains_key("model") || b.contains_key("effort") {
+            let ai = ai.unwrap_or_else(|| self.tickets.provider_of(slug, &target, self.profile(slug).as_ref()));
+            check_model_effort(&b, &ai)?;
+        }
         if let Some(mo) = b.get("model") {
             patch.insert("model".into(), mo.clone());
         }
@@ -1667,19 +1704,40 @@ fn null_obj(v: Value) -> Value {
     if v.is_null() { json!({}) } else { v }
 }
 
-/// The model and effort checks of create and PATCH.
-fn check_model_effort(b: &Map<String, Value>) -> Result<(), Refusal> {
+/// The model and effort checks of create and PATCH, for a ticket worked by `provider` (a Codex ticket takes Codex's
+/// model names, a Claude ticket Claude's).
+fn check_model_effort(b: &Map<String, Value>, provider: &str) -> Result<(), Refusal> {
     if let Some(m) = b.get("model").filter(|v| !v.is_null())
-        && !m.as_str().is_some_and(valid_model)
+        && !m.as_str().is_some_and(|m| valid_model_for(provider, m))
     {
-        return Err(bad(format!("\"{}\" is not a model name. Use {}.", js_string(Some(m), ""), model_help())));
+        return Err(bad(format!("\"{}\" is not a model name. Use {}.", js_string(Some(m), ""), model_help_for(provider))));
     }
     if let Some(e) = b.get("effort").filter(|v| !v.is_null())
-        && !e.as_str().is_some_and(valid_effort)
+        && !e.as_str().is_some_and(|e| valid_effort_for(provider, e))
     {
-        return Err(bad(format!("\"{}\" is not an effort level. Use {}.", js_string(Some(e), ""), effort_help())));
+        return Err(bad(format!("\"{}\" is not an effort level. Use {}.", js_string(Some(e), ""), effort_help_for(provider))));
     }
     Ok(())
+}
+
+/// A create or PATCH body's `provider`: Some(id), None for missing, null or "" (inherit); refused when unknown.
+fn provider_param(b: &Map<String, Value>) -> Result<Option<String>, Refusal> {
+    match b.get("provider") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(p)) if p.is_empty() => Ok(None),
+        Some(Value::String(p)) if known_provider(p) => Ok(Some(p.clone())),
+        Some(v) => Err(bad(format!("\"{}\" is not an AI. Use {}.", js_string(Some(v), ""), provider_help()))),
+    }
+}
+
+/// The refusal of a change of AI on a ticket whose conversation is with `had`.
+pub fn provider_fixed(had: &str, next: &str) -> String {
+    format!(
+        "This ticket's chat is with {}, so it can't switch to {}: one AI can't carry on another's chat. Create a new ticket for {} instead.",
+        provider_name(had),
+        provider_name(next),
+        provider_name(next)
+    )
 }
 
 /// `startsRun`: Ready (In progress queues there) and Planning start a Claude run.
