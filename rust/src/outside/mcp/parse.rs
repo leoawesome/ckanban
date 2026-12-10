@@ -180,6 +180,28 @@ pub fn apply_session_status(mut o: Obj, session: Option<&Session>) -> Obj {
     o
 }
 
+/// A claude.ai connector's status after a recheck: `claude mcp get` (the real state) first, then what a test
+/// session saw, else the status the board already had (a connector neither names is not an error: the Connect box
+/// asks again).
+pub fn connector_status(mut o: Obj, got: Option<(&'static str, Option<String>)>, session: Option<&Session>) -> Obj {
+    match got {
+        Some((status, message)) => {
+            o.insert("status".into(), json!(status));
+            o.insert("message".into(), json!(message));
+            o
+        }
+        None => apply_session_status(o, session),
+    }
+}
+
+/// Claude's `mcp-needs-auth-cache.json` text without `name`, or None when the name isn't in it (or it isn't a JSON
+/// object): then the file is left alone.
+pub fn without_needs_auth(text: &str, name: &str) -> Option<String> {
+    let mut v: Value = serde_json::from_str(text).ok()?;
+    v.as_object_mut()?.remove(name)?;
+    serde_json::to_string(&v).ok()
+}
+
 /// Server names per scope in Claude's config files, seen from `cwd`.
 pub struct Scopes {
     pub user: HashSet<String>,
@@ -545,6 +567,28 @@ pub(crate) mod tests {
         assert_eq!(unparsed, vec!["weird line"]);
         assert_eq!(serde_json::to_string(&servers).unwrap(), r#"[{"name":"notes","target":"/bin/echo hi there","transport":"stdio","status":"connected","message":null},{"name":"lin","target":"https://mcp.linear.app/sse","transport":"sse","status":"needs_auth","message":"Needs authentication"},{"name":"claude.ai Slack","target":"https://x.io/mcp?token=***","transport":"http","status":"failed","message":"Failed to connect — CONNECTION_CLOSED: boom"}]"#);
         assert_eq!(parse_mcp_list("No MCP servers configured. Use `claude mcp add`").0.len(), 0);
+    }
+
+    #[test]
+    fn connector_status_prefers_mcp_get_and_keeps_the_old_status_when_nothing_names_it() {
+        let o: Obj = serde_json::from_str(r#"{"name":"claude.ai E","status":"needs_auth","message":"Needs authentication"}"#).unwrap();
+        let saw_needs: Session = vec![("claude.ai E".into(), "needs_auth")];
+        let got = connector_status(o.clone(), Some(("connected", None)), Some(&saw_needs));
+        assert_eq!((got["status"].clone(), got["message"].clone()), (json!("connected"), Value::Null));
+        let saw_ok: Session = vec![("claude.ai E".into(), "connected")];
+        assert_eq!(connector_status(o.clone(), None, Some(&saw_ok))["status"], "connected");
+        let other: Session = vec![("claude.ai F".into(), "connected")];
+        assert_eq!(connector_status(o.clone(), None, Some(&other)), o);
+        assert_eq!(connector_status(o.clone(), None, None), o);
+    }
+
+    #[test]
+    fn needs_auth_cache_loses_only_the_named_connector() {
+        let text = r#"{"claude.ai E":{"timestamp":1,"id":"mcpsrv_1"},"claude.ai F":{"timestamp":2}}"#;
+        assert_eq!(without_needs_auth(text, "claude.ai E").as_deref(), Some(r#"{"claude.ai F":{"timestamp":2}}"#));
+        assert_eq!(without_needs_auth(text, "claude.ai G"), None);
+        assert_eq!(without_needs_auth("not json", "claude.ai E"), None);
+        assert_eq!(without_needs_auth("[]", "claude.ai E"), None);
     }
 
     #[test]

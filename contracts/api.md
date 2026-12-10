@@ -543,7 +543,7 @@ Each bot (`claude`, `you` or a teammate in handle form: lowercase letters, digit
 | POST | `/api/mcp/:name/login-paste` | `{text}` | 200 `McpState` | `McpError` |
 | POST | `/api/mcp/:name/cancel-login` | | 200 `McpState` | |
 | POST | `/api/mcp/:name/logout` | | 200 `McpState` | `McpError` |
-| POST | `/api/mcp/:name/recheck` | | 200 `McpState` | 502 couldn't check |
+| POST | `/api/mcp/:name/recheck` | | 200 `McpState` (a claude.ai connector: checked with `claude mcp get`, taken off Claude's needs-sign-in list once connected; one no check names keeps its status) | 502 couldn't check (not a claude.ai connector, or not in the list) |
 | GET | `/api/mcp/:name/config` | query `board?` | 200 `McpManager.config()` | `McpError` |
 | GET | `/api/agents` | | 200 `AgentRegistry.status()` (agents.ts) | |
 | POST | `/api/agents/:id/install` | `:id` in `AGENT_IDS` | 200 status | 404 unknown id, `AgentError` |
