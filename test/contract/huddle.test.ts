@@ -350,7 +350,8 @@ describe("huddles", () => {
     expect(stopped).toMatchObject({ stopReason: "budget", maxCostUsd: 0.005 });
     expect(stopped.participants.find((p: any) => p.handle === "reviewer")).toMatchObject({ status: "stopped" });
     expect(stopped.participants.find((p: any) => p.handle === "reviewer").costUsd).toBeGreaterThanOrEqual(0.01);
-    const stopLine = readJsonl(messagesFile(h.id)).findLast((m: any) => m.kind === "system" && m.text.startsWith("■ Paused at the $0.01 budget"));
+    // The board saves "stopped" first and writes this note right after: wait for it rather than look once.
+    const stopLine = await until(() => readJsonl(messagesFile(h.id)).findLast((m: any) => m.kind === "system" && m.text.startsWith("■ Paused at the $0.01 budget")), 10_000, "the budget stop note");
     expect(stopLine).toMatchObject({ from: "system", mentions: ["you"] });
     expect(readJson(huddleFile(h.id))).toMatchObject({ status: "stopped", stopReason: "budget" });
 
