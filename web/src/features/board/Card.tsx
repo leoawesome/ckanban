@@ -35,10 +35,11 @@ import { attentionLabel, cardFamily, cardNote, folderShareText, folderWaitPill, 
 import { boardColumnOf } from "./columns";
 import { shapeChip } from "../chat/shapeText";
 import { usePhone } from "../../hooks/usePhone";
-import { ClaudeFace } from "../chat/ConvTurn";
+import { ChatBot, ClaudeFace } from "../chat/ConvTurn";
 import type { AvatarMood } from "../avatar/avatarLook";
 import { attentionMood, finishMood, isThinkingLine, runMood, runWord } from "../avatar/avatarMood";
-import { useClaudeName } from "../avatar/AvatarFace";
+import { useBotName } from "../avatar/AvatarFace";
+import { ticketProvider } from "../../hooks/useProviders";
 import { machine } from "../../lib/host";
 import { ModelWarningChip, ticketModelWarning } from "../ticket/ModelWarning";
 
@@ -256,7 +257,10 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   const step = useStepAge(ownWorking ? ticket.lastActivityAt : null);
   const quiet = ownWorking && !!step?.quiet;
   const last = ticket.session?.lastMessage;
-  const claudeName = useClaudeName();
+  // The ticket's AI (its chat's once there is one): its name labels the last message and the note, its face is drawn
+  // (ChatBot below). A ticket that hasn't picked one yet shows Claude, as before.
+  const ai = ticketProvider(ticket);
+  const claudeName = useBotName(ai);
   const done = ticket.status === "done";
   // 📌 Pinned: the dark card at the top of its column (Done unpins it).
   const pinned = !!ticket.pinnedAt && !done;
@@ -364,6 +368,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   useEffect(() => (moving && ref.current ? watchMotion(ref.current) : undefined), [moving]);
   const runEdge = (working || !!huddleLine) && !att && !pinned;
   return (
+    <ChatBot.Provider value={ai}>
     <article ref={ref}
       className={`card ${dragging ? "dragging" : ""} ${done ? "is-done" : ""} ${queued && !working ? "is-queued" : ""} ${working || huddleLine ? "is-running" : ""} ${quiet ? "is-quiet" : ""} ${att ? `needs-you att-${att.kind}` : ""}${arrival.ring ? " just-arrived" : ""}${pinned ? " is-pinned" : ""}${pinBtn ? " has-pin" : ""}${pinBtn && phone ? " pin-phone" : ""}`}
       onClick={() => { clearArrival(ticket.id); onClick?.(); }} onMouseEnter={arrival.isNew ? () => clearArrival(ticket.id) : undefined}>
@@ -416,7 +421,8 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
         </div>
       )}
       {/* With several Claude accounts: which one this run uses ("Runs on B", "Uses Chrome · runs on A"). */}
-      {ownWorking && accountSwapText(ticket) ? <div className="card-acct swap">{accountSwapText(ticket)}</div>
+      {/* Claude's accounts only: another AI's run isn't on one (the server still notes the board's Claude account). */}
+      {ai !== "claude" ? null : ownWorking && accountSwapText(ticket) ? <div className="card-acct swap">{accountSwapText(ticket)}</div>
         : ownWorking && cardAccountLine(ticket) && <div className="card-acct">{cardAccountLine(ticket)}</div>}
       {tryIt && (
         <div className={`card-try${tryIt.warn ? " warn" : ""}`} title={tryIt.text}>
@@ -460,5 +466,6 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
       {limit && !dragging && capWait(ticket) && <CapActions slug={limit.slug} ticket={ticket} onError={limit.onError} small />}
       {limit && !dragging && stallWait(ticket) && <StallActions slug={limit.slug} ticket={ticket} onError={limit.onError} small secondary={false} />}
     </article>
+    </ChatBot.Provider>
   );
 });

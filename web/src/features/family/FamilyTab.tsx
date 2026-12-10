@@ -4,7 +4,8 @@ import { resolveRun, runText } from "../../lib/models";
 import { useEffect, useMemo, useState } from "react";
 import { api, COLUMNS, type FamilyViewRow, type Profile, type Ticket } from "../../lib/api";
 import { childrenByParent, familyOf, runsTasks, familyState, featureRows, featureTasks, groupsOf, groupSummary, hideableCard, MAX_LEVEL, matchWords, newestFirst, settled, STATE_WORDS, shownState, subFeatureState, type FamilyRow, type FamilyState } from "./family";
-import { ClaudeFace } from "../chat/ConvTurn";
+import { ChatBot, ClaudeFace } from "../chat/ConvTurn";
+import { ticketProvider } from "../../hooks/useProviders";
 import { familyMood } from "../avatar/avatarMood";
 import { familyText } from "./FamilyPanel";
 import { Modal } from "../../components/Modal";
@@ -196,8 +197,8 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
             {isOpen(r) ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
           </button>
         ) : <span className="ft-chev none" aria-hidden>{holds(r, kids) && <ChevronDownIcon size={12} />}</span>}
-        {/* Its Claude's face in the row's state (the words beside it say the state too). */}
-        <span className="ft-face" aria-hidden><ClaudeFace mood={familyMood(groupState)} size={24} /></span>
+        {/* Its AI's face (Claude's or Codex's) in the row's state (the words beside it say the state too). */}
+        <span className="ft-face" aria-hidden><ChatBot.Provider value={ticketProvider(t, profile)}><ClaudeFace mood={familyMood(groupState)} size={24} /></ChatBot.Provider></span>
         {/* The title and its line open a short summary of the task (keyboard: Tab, then Enter). */}
         <button type="button" className="ft-open ft-body" onClick={() => setPeek(peek === t.id ? null : t.id)} aria-expanded={peek === t.id} title={t.title}>
           <span className="ft-title">{subRow(r) && <span className="part-chip ft-sub">Sub-feature</span>}{t.important && <ImportantStar />}{t.title}</span>

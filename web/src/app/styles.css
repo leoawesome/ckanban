@@ -4289,7 +4289,8 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .new-ticket-modal .title-row input { padding-right: calc(var(--sp-7) + var(--sp-4)); }
   .new-ticket-modal .title-row .star-toggle { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); border-color: transparent; }
   .new-ticket-modal .mode-hint-text .info-tip { min-height: var(--tap); min-width: var(--tap); margin: calc(-1 * var(--sp-4)) 0; vertical-align: middle; }
-  .new-ticket-run-panel { gap: var(--sp-3); }
+  /* Stacked on a phone, so "Board default (medium)" and the model name read in full. */
+  .new-ticket-run-panel { gap: var(--sp-3); flex-direction: column; }
   .new-ticket-run-panel .select-trigger { font-size: var(--fs-lg); }
   .new-ticket-actions .btn.primary:disabled { opacity: 1; background: var(--surface-2); border-color: var(--border); color: var(--muted); }
   .new-ticket-actions .btn.ghost:disabled { opacity: 0.55; }
@@ -4745,8 +4746,13 @@ body:has(.overlay) .push-prompt { display: none; }
   color: var(--text); font: inherit; font-size: var(--fs-sm); font-weight: 600; cursor: pointer;
   transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
 }
-.ai-pick-opt:hover:not([aria-disabled="true"]):not(:disabled) { background: var(--surface-2); }
-.ai-pick-opt[aria-checked="true"], .ai-pick-opt[aria-checked="true"]:hover { border-color: var(--accent); background: var(--accent-soft); }
+/* Hover only where there is one (a phone's tap leaves :hover stuck), and never on the picked one: it keeps its fill. */
+@media (hover: hover) {
+  .ai-pick-opt:hover:not([aria-disabled="true"]):not(:disabled):not([aria-checked="true"]) { background: var(--surface-2); }
+}
+.ai-pick-opt[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); }
+/* A black tile (Codex's owl) gets a thin edge on the dark sheet, so its circle doesn't melt into it. */
+[data-theme="dark"] .ai-pick-opt[data-tile="black"] .av { border-radius: var(--r-pill); box-shadow: 0 0 0 1.5px var(--border-strong); }
 .ai-pick-opt:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ai-pick-opt[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
 .ai-pick-opt small { font-size: var(--fs-xs); font-weight: 400; color: var(--muted); max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
