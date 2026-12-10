@@ -58,8 +58,10 @@ lto = "thin"
 # The quick build `bun run test` makes when rust/ changed (scripts/test-server.ts), shared with `cargo test` (the test
 # profile inherits dev), so a check compiles once. Line tables only: backtraces keep file and line, and the build
 # folder is far smaller than with full debug info (fewer files to write and for the Mac's scanners to check).
-# No incremental: each ticket copy builds from scratch, where incremental data only adds about 1 GB, and without it
-# sccache (~/.cargo/config.toml) can share the workspace's own unchanged crates (core, board) between copies.
+# No incremental: a ticket copy builds our own crates once or twice, where incremental data only adds about 1 GB and
+# makes the build slower. It doesn't carry over between copies either (rustc's records name each copy's own paths):
+# a copy seeded with another copy's incremental data took 49 s for a one-line change, 35 s without it. What copies
+# share is the library crates, through a seeded build folder (scripts/test-server.ts) and sccache.
 [profile.dev]
 debug = "line-tables-only"
 incremental = false

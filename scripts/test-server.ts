@@ -9,6 +9,8 @@
 //   binary whose stamp (written by scripts/build-rust.sh) says it was built from that tree. No compile at all.
 // - quick build: rust/ changed (or there is no version history to tell): `cargo build` with the dev profile, which
 //   `cargo test` shares, so a check compiles the libraries once. The result goes into the cache when it has a key.
+//   A fresh copy's build folder starts from a shared, copy-on-write clone of the libraries (seedFrom, below), so only
+//   our own crates and what really differs compile.
 // - release build: CI, or CKANBAN_TEST_RELEASE=1: scripts/build-rust.sh as before.
 //
 // The chosen binary is linked into the copy at node_modules/.cache/ckanban-rs/ckanban-rs (never pointed at the main
@@ -17,7 +19,7 @@
 // Any doubt means build.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { constants as fsConstants, copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -163,6 +165,171 @@ function short(key: string): string {
   return key.slice(0, 12);
 }
 
+// Seeding a fresh copy's build folder.
+//
+// A quick build in a new ticket copy starts with an empty rust/target/debug, so cargo runs rustc for all ~190 library
+// crates (from sccache when they are still in its cache, a full compile when not) and their build scripts, before it
+// compiles our own crates. A copy whose build folder doesn't exist yet now starts from a copy-on-write clone (APFS
+// clonefile: no disk used until a file changes) of a shared one holding only those libraries, and cargo's own
+// freshness checks decide what to rebuild. Measured on a one-line rust/board change: 58 s without, 35 s with.
+//
+// Never a stale server: the seed holds no unit of our own crates (ckanban-rs, ckanban-board, ckanban-core). Cargo
+// judges our own crates by file times, and a seed built after this copy's checkout would make another copy's build
+// look fresh, so they are removed when the seed is saved, checked again before it is used, and always compiled here
+// from this copy's sources. A library unit is identified by its name, version, features, profile and rustc, never by
+// file times, so a reused one is exactly the one cargo asked for (and anything else is rebuilt as usual).
+// Without APFS cloning (or with the seed on another volume) nothing is seeded: the build runs as before.
+
+/** Seeds kept: each is one Cargo.lock's libraries (about 1.3 GB, shared with the copies cloned from it). */
+const KEEP_SEEDS = 2;
+const seedDir = () => process.env.CKANBAN_TEST_BUILD_SEED || join(homedir(), ".cache", "ckanban-test-build");
+/** Files at the top of a build folder that are cargo's own locks, never part of a seed. */
+const CARGO_LOCKS = [".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock"];
+
+/** The seed key: what the libraries are built from. Null without a Cargo.lock or rustc (then no seeding). */
+export function seedKey(cwd: string, rustcVersion: string | null): string | null {
+  const lock = readText(join(cwd, "rust", "Cargo.lock"));
+  if (!lock || !rustcVersion) return null;
+  return createHash("sha256").update(`${rustcVersion}\n${process.arch}\n${lock}`).digest("hex").slice(0, 24);
+}
+
+/** Our own crates' names (rust/Cargo.toml and its workspace members), in the forms cargo names their files. */
+export function ownCrates(cwd: string): string[] {
+  const root = readText(join(cwd, "rust", "Cargo.toml"));
+  if (!root) return [];
+  const dirs = ["."];
+  const members = /^members\s*=\s*\[([^\]]*)\]/m.exec(root)?.[1];
+  for (const m of members?.matchAll(/"([^"]+)"/g) ?? []) dirs.push(m[1]!);
+  const names = new Set<string>();
+  for (const d of new Set(dirs)) {
+    const text = d === "." ? root : readText(join(cwd, "rust", d, "Cargo.toml"));
+    const name = text && /^\[package\][^[]*?^name\s*=\s*"([^"]+)"/ms.exec(text)?.[1];
+    if (name) names.add(name).add(name.replace(/-/g, "_"));
+  }
+  return [...names];
+}
+
+/**
+ * Entries of a build folder that belong to our own crates, as paths relative to it: old layout (.fingerprint/,
+ * deps/, build/ with `<name>-<hash>`) and new (build/<name>/<hash>/), top-level outputs, incremental data, locks.
+ */
+export function ownUnits(debug: string, crates: string[]): string[] {
+  const mine = (n: string) => crates.some((c) => n === c || n === `lib${c}` || n.startsWith(`${c}-`) || n.startsWith(`${c}.`) || n.startsWith(`lib${c}-`) || n.startsWith(`lib${c}.`));
+  const out: string[] = [];
+  const list = (d: string) => {
+    try {
+      return readdirSync(join(debug, d));
+    } catch {
+      return [];
+    }
+  };
+  for (const n of list(".")) if (mine(n) || n === "incremental" || CARGO_LOCKS.includes(n)) out.push(n);
+  for (const d of [".fingerprint", "deps", "build", "examples"]) for (const n of list(d)) if (mine(n)) out.push(join(d, n));
+  return out;
+}
+
+/** Copy-on-write clone of a folder (APFS clonefile through `cp -c`). False, with nothing left behind, when it can't. */
+function cloneDir(src: string, dst: string): boolean {
+  if (process.platform !== "darwin") return false;
+  try {
+    // cp -c falls back to a full copy where cloning isn't supported: only clone within one volume, after a probe.
+    const parent = join(dst, "..");
+    mkdirSync(parent, { recursive: true });
+    if (statSync(src).dev !== statSync(parent).dev) return false;
+    const probe = join(parent, `.clone-probe-${process.pid}`);
+    try {
+      writeFileSync(`${probe}.src`, "x");
+      copyFileSync(`${probe}.src`, probe, fsConstants.COPYFILE_FICLONE_FORCE);
+    } finally {
+      rmSync(probe, { force: true });
+      rmSync(`${probe}.src`, { force: true });
+    }
+    const r = spawnSync("/bin/cp", ["-c", "-R", "-p", src, dst], { stdio: ["ignore", "ignore", "pipe"] });
+    if (r.status === 0) return true;
+  } catch {}
+  rmSync(dst, { recursive: true, force: true });
+  return false;
+}
+
+export interface Seed {
+  key: string | null;
+  used: boolean;
+  /** For the log, before the build. */
+  line: string;
+  /** For the final choice line. */
+  short: string;
+}
+
+/** Start this copy's rust/target/debug from the shared seed, when the folder doesn't exist yet and a seed fits. */
+export function seedFrom(cwd: string, rustcVersion: string | null): Seed {
+  const key = seedKey(cwd, rustcVersion);
+  const no = (why: string): Seed => ({ key, used: false, line: `no shared libraries reused (${why}).`, short: "nothing reused" });
+  const debug = join(cwd, "rust", "target", "debug");
+  if (existsSync(debug)) return { key, used: false, line: "this copy's own earlier build reused; cargo rebuilds what changed.", short: "own build folder" };
+  if (!key) return no("no Cargo.lock or rustc");
+  const crates = ownCrates(cwd);
+  if (!crates.length) return no("couldn't tell our own crates");
+  const src = join(seedDir(), key, "debug");
+  if (!existsSync(src)) return no(`none saved yet for this Cargo.lock and rustc, ${short(key)}`);
+  // A seed holding any unit of our own crates is never used (see above).
+  if (ownUnits(src, crates).length) return no(`seed ${short(key)} holds our own crates`);
+  const tmp = `${debug}.seed-${process.pid}`;
+  rmSync(tmp, { recursive: true, force: true });
+  if (!cloneDir(src, tmp)) return no("copy-on-write cloning not available here");
+  try {
+    renameSync(tmp, debug);
+  } catch {
+    rmSync(tmp, { recursive: true, force: true });
+    return no("couldn't place the seed");
+  }
+  try {
+    const now = new Date();
+    utimesSync(join(seedDir(), key), now, now);
+  } catch {}
+  return {
+    key,
+    used: true,
+    line: `build folder seeded with the shared libraries ${short(key)} (same Cargo.lock and rustc; our own crates always compile here, cargo rebuilds anything else that differs).`,
+    short: `libraries reused from shared seed ${short(key)}`,
+  };
+}
+
+/** Save this copy's libraries as the seed for its key (once per key), without our own crates. */
+export function saveSeed(cwd: string, key: string): boolean {
+  const dst = join(seedDir(), key);
+  if (existsSync(dst)) return false;
+  const crates = ownCrates(cwd);
+  if (!crates.length) return false;
+  const tmp = `${dst}.${process.pid}.tmp`;
+  rmSync(tmp, { recursive: true, force: true });
+  if (!cloneDir(join(cwd, "rust", "target", "debug"), join(tmp, "debug"))) {
+    rmSync(tmp, { recursive: true, force: true });
+    return false;
+  }
+  for (const rel of ownUnits(join(tmp, "debug"), crates)) rmSync(join(tmp, "debug", rel), { recursive: true, force: true });
+  try {
+    if (ownUnits(join(tmp, "debug"), crates).length) throw new Error("own crates left");
+    renameSync(tmp, dst);
+  } catch {
+    rmSync(tmp, { recursive: true, force: true });
+    return false;
+  }
+  // Keep the KEEP_SEEDS most recently used (a fixed small count).
+  try {
+    const all = readdirSync(seedDir())
+      .filter((n) => {
+        // A save cut off midway leaves a .tmp folder: gone after an hour.
+        if (!n.endsWith(".tmp")) return true;
+        if (Date.now() - statSync(join(seedDir(), n)).mtimeMs > 3_600_000) rmSync(join(seedDir(), n), { recursive: true, force: true });
+        return false;
+      })
+      .map((n) => ({ dir: join(seedDir(), n), at: statSync(join(seedDir(), n)).mtimeMs }))
+      .sort((a, b) => b.at - a.at);
+    for (const e of all.slice(KEEP_SEEDS)) rmSync(e.dir, { recursive: true, force: true });
+  } catch {}
+  return true;
+}
+
 /**
  * Get the server for this check. Prints build output as it goes; the returned line says which path it took.
  * `release` forces scripts/build-rust.sh (CI, CKANBAN_TEST_RELEASE=1).
@@ -205,13 +372,17 @@ export function chooseServer(cwd: string, release: boolean): Choice {
   const why = !tree ? "rust/ has changes or no version history" : !rv ? "rustc not found" : "no built server for this rust/ yet";
   console.error(`Rust server: quick build (${why})…`);
   const t0 = Date.now();
+  // A fresh copy starts its build folder from the shared libraries (see seedFrom); cargo decides what to rebuild.
+  const seed = seedFrom(cwd, rv ?? rustc(cwd));
+  console.error(`Rust server: ${seed.line}`);
   // A long TMPDIR breaks sccache's socket path (see scripts/build-rust.sh).
   const env = { ...process.env };
   if ((env.TMPDIR ?? "").length > 60 && existsSync("/tmp")) env.TMPDIR = "/tmp/";
   const r = spawnSync(cargo(), ["build"], { cwd: join(cwd, "rust"), stdio: "inherit", env });
   const secs = Math.round((Date.now() - t0) / 1000);
   const built = join(cwd, "rust", "target", "debug", "ckanban-rs");
-  if (r.status !== 0 || !existsSync(built)) return { how: "quick", bin: built, exitCode: r.status || 1, line: `Rust server: quick build failed (${secs}s).` };
+  if (r.status !== 0 || !existsSync(built)) return { how: "quick", bin: built, exitCode: r.status || 1, line: `Rust server: quick build failed (${secs}s; ${seed.short}).` };
+  const saved = seed.key && !seed.used ? saveSeed(cwd, seed.key) : false;
   // Cache it only if rust/ is still the tree we keyed (nothing edited during the build).
   let stored: string | null = null;
   if (key && rustTree(cwd) === tree) {
@@ -219,5 +390,5 @@ export function chooseServer(cwd: string, release: boolean): Choice {
     prune();
   }
   // Never link cargo's own output: the next build may rewrite that file in place while a test still runs it.
-  return { how: "quick", bin: place(cwd, stored ?? built, !stored), exitCode: 0, line: `Rust server: quick build (${why}, ${secs}s).` };
+  return { how: "quick", bin: place(cwd, stored ?? built, !stored), exitCode: 0, line: `Rust server: quick build (${why}, ${secs}s; ${seed.short}${saved ? "; saved its libraries for the next copy" : ""}).` };
 }

@@ -37,7 +37,9 @@ reads). A changed Rust file in no listed area (unmapped) runs every contract tes
 so do shared server code (the crates' top-level files such as `lib.rs`, `api.rs`, `main.rs`, `routes.rs`, any
 `Cargo.toml`/`Cargo.lock` or `build.rs`, and `rust/core/`) and a helper here (`daemon.ts` and the other non-test
 files). The run prints each changed file and the rule it matched. Name a new test after its area, or add its prefix to
-the table. The full `bun run test` always runs them all.
+the table. The full `bun run test` always runs them all. When landing a ticket brings in new `main` commits, a clean
+rebase re-runs only `--related` (this branch's changed files, measured from the new `main`); a rebase with conflicts
+re-runs them all.
 
 - `daemon.ts` starts a daemon: a free port, a temp data folder (`CKANBAN_HOME`), a temp `HOME`, a temp Claude config
   folder, a temp plain project folder (no git), the fake Claude from `test/fixtures/fake-claude.ts`, and stub

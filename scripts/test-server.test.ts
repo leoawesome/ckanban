@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chooseServer, parseStamp, rustc, rustTree, serverKey } from "./test-server";
+import { chooseServer, ownCrates, ownUnits, parseStamp, rustc, rustTree, seedKey, serverKey } from "./test-server";
 
 const tempDir = (prefix: string) => mkdtempSync(join(tmpdir(), prefix));
 function run(cmd: string[], cwd: string, env: Record<string, string | undefined> = process.env): string {
@@ -12,21 +12,27 @@ function run(cmd: string[], cwd: string, env: Record<string, string | undefined>
 }
 
 let cache = "";
+let seeds = "";
 const before = process.env.CKANBAN_TEST_BIN_CACHE;
+const beforeSeed = process.env.CKANBAN_TEST_BUILD_SEED;
 beforeAll(() => {
   cache = tempDir("ck-test-bin-");
   process.env.CKANBAN_TEST_BIN_CACHE = cache;
+  seeds = tempDir("ck-test-seed-");
+  process.env.CKANBAN_TEST_BUILD_SEED = seeds;
 });
 afterAll(() => {
   if (before === undefined) delete process.env.CKANBAN_TEST_BIN_CACHE;
   else process.env.CKANBAN_TEST_BIN_CACHE = before;
+  if (beforeSeed === undefined) delete process.env.CKANBAN_TEST_BUILD_SEED;
+  else process.env.CKANBAN_TEST_BUILD_SEED = beforeSeed;
 });
 
 /**
  * A copy of the project in miniature: rust/ with one source file, the real scripts/build-rust.sh, and a fake cargo
  * (CARGO) that "builds" a server printing `version`. Committed on main.
  */
-function makeCopy(version = "v1"): { dir: string; env: Record<string, string | undefined> } {
+function makeCopy(version = "v1", lock?: string): { dir: string; env: Record<string, string | undefined> } {
   const dir = tempDir("ck-test-server-");
   run(["git", "init", "-q", "-b", "main"], dir);
   for (const [k, v] of [["user.email", "t@example.com"], ["user.name", "T"], ["commit.gpgsign", "false"]]) run(["git", "config", k!, v!], dir);
@@ -35,13 +41,24 @@ function makeCopy(version = "v1"): { dir: string; env: Record<string, string | u
   mkdirSync(join(dir, "web"));
   writeFileSync(join(dir, "web", "index.html"), "<!doctype html>\n");
   writeFileSync(join(dir, "rust", "src", "main.rs"), `// ${version}\n`);
+  // A workspace like the real one: the server crate plus a library member.
+  writeFileSync(join(dir, "rust", "Cargo.toml"), `[package]\nname = "ckanban-rs"\n\n[workspace]\nmembers = [".", "core"]\n`);
+  mkdirSync(join(dir, "rust", "core"));
+  writeFileSync(join(dir, "rust", "core", "Cargo.toml"), `[package]\nname = "ckanban-core"\n`);
+  if (lock) writeFileSync(join(dir, "rust", "Cargo.lock"), lock);
   writeFileSync(join(dir, ".gitignore"), "node_modules/\nrust/target/\nfake-cargo\n");
   copyFileSync(join(import.meta.dir, "build-rust.sh"), join(dir, "scripts", "build-rust.sh"));
   // Release and dev builds both write a script that prints the source's first line.
   const cargo = join(dir, "fake-cargo");
   writeFileSync(
     cargo,
-    `#!/bin/sh\nout=debug; for a in "$@"; do [ "$a" = --release ] && out=release; done\nmkdir -p target/$out\nprintf '#!/bin/sh\\necho %s\\n' "$(head -1 src/main.rs)" > target/$out/ckanban-rs\nchmod +x target/$out/ckanban-rs\n`,
+    `#!/bin/sh\nout=debug; for a in "$@"; do [ "$a" = --release ] && out=release; done\n` +
+      // A dev build notes whether it found a seeded library (build/serde), then leaves a build folder in cargo's
+      // layout: a library's unit and our own crates' units, outputs, incremental data and lock.
+      `if [ $out = debug ]; then if [ -d target/debug/build/serde ]; then s=seeded; else s=fresh; fi\n` +
+      `mkdir -p target/debug/build/serde/h1 target/debug/build/ckanban-rs/h2 target/debug/.fingerprint/ckanban-core-h3 target/debug/incremental/x\n` +
+      `touch target/debug/libckanban_core.rlib target/debug/.cargo-lock; echo $s > target/debug/seen; fi\n` +
+      `mkdir -p target/$out\nprintf '#!/bin/sh\\necho %s\\n' "$(head -1 src/main.rs)" > target/$out/ckanban-rs\nchmod +x target/$out/ckanban-rs\n`,
   );
   chmodSync(cargo, 0o755);
   run(["git", "add", "."], dir);
@@ -150,4 +167,52 @@ test("build-rust.sh writes no stamp for a dirty rust/", () => {
   run(["/bin/bash", "scripts/build-rust.sh"], dir, env);
   expect(existsSync(join(dir, "rust/target/release/ckanban-rs"))).toBe(true);
   expect(existsSync(join(dir, "rust/target/release/ckanban-rs.stamp"))).toBe(false);
+});
+
+test("the seed key and our own crates' units", () => {
+  const { dir } = makeCopy("v-units", "lock-a\n");
+  expect(ownCrates(dir).sort()).toEqual(["ckanban-core", "ckanban-rs", "ckanban_core", "ckanban_rs"]);
+  expect(seedKey(dir, "rustc 1")).toBeTruthy();
+  expect(seedKey(dir, "rustc 1")).not.toBe(seedKey(dir, "rustc 2"));
+  expect(seedKey(dir, null)).toBeNull();
+  expect(seedKey(makeCopy("v-nolock").dir, "rustc 1")).toBeNull();
+  const debug = tempDir("ck-test-units-");
+  for (const d of ["build/serde/h1", "build/ckanban-rs/h2", "build/ckanban-core-h4", ".fingerprint/ckanban-core-h3", ".fingerprint/serde-h5", "deps", "incremental/x"]) mkdirSync(join(debug, d), { recursive: true });
+  for (const f of ["libckanban_core.rlib", "libckanban_core.d", "ckanban-rs", "ckanban-rs.d", ".cargo-lock", "deps/libckanban_rs-h6.rlib", "deps/libserde-h7.rlib", "deps/ckanban_rs_extra-h8"]) writeFileSync(join(debug, f), "");
+  expect(ownUnits(debug, ownCrates(dir)).sort()).toEqual(
+    [".cargo-lock", ".fingerprint/ckanban-core-h3", "build/ckanban-core-h4", "build/ckanban-rs", "ckanban-rs", "ckanban-rs.d", "deps/libckanban_rs-h6.rlib", "incremental", "libckanban_core.d", "libckanban_core.rlib"].sort(),
+  );
+});
+
+test.skipIf(process.platform !== "darwin")("a fresh copy's build folder starts from the saved libraries, never with our own crates", () => {
+  const first = makeCopy("v-seed1", "lock-seed\n");
+  writeFileSync(join(first.dir, "rust/src/main.rs"), "// v-seed1b\n");
+  const a = choose(first.dir, first.env);
+  expect(a.how).toBe("quick");
+  expect(a.line).toContain("nothing reused");
+  expect(readFileSync(join(first.dir, "rust/target/debug/seen"), "utf8").trim()).toBe("fresh");
+  const key = seedKey(first.dir, rustc(first.dir));
+  if (!key) return; // no rustc: no seeding at all, the build ran as before (checked above)
+  expect(a.line).toContain("saved its libraries");
+  const saved = join(seeds, key, "debug");
+  expect(existsSync(join(saved, "build/serde/h1"))).toBe(true);
+  expect(ownUnits(saved, ownCrates(first.dir))).toEqual([]);
+
+  // A new copy with the same Cargo.lock: seeded before cargo runs, and the server is built from its own source.
+  const second = makeCopy("v-seed2", "lock-seed\n");
+  writeFileSync(join(second.dir, "rust/src/main.rs"), "// v-seed2b\n");
+  const b = choose(second.dir, second.env);
+  expect(b.how).toBe("quick");
+  expect(b.line).toContain(`libraries reused from shared seed ${key.slice(0, 12)}`);
+  expect(readFileSync(join(second.dir, "rust/target/debug/seen"), "utf8").trim()).toBe("seeded");
+  expect(says(b.bin)).toBe("// v-seed2b");
+
+  // A seed that somehow holds one of our own crates is never used.
+  mkdirSync(join(saved, "build", "ckanban-rs", "h9"), { recursive: true });
+  const third = makeCopy("v-seed3", "lock-seed\n");
+  writeFileSync(join(third.dir, "rust/src/main.rs"), "// v-seed3b\n");
+  const c = choose(third.dir, third.env);
+  expect(c.line).toContain("nothing reused");
+  expect(readFileSync(join(third.dir, "rust/target/debug/seen"), "utf8").trim()).toBe("fresh");
+  expect(says(c.bin)).toBe("// v-seed3b");
 });

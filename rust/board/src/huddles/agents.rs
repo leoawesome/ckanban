@@ -485,6 +485,7 @@ impl Agents {
             servers.extend(b.servers.clone());
         }
         let model = opt_s(&p, "model").or_else(|| profile.get("model").and_then(Value::as_str)).filter(|m| !m.is_empty()).map(str::to_string);
+        let keep_open = s(&p, "mode") == "monitor";
         let setup = RunSetup {
             cwd: dir,
             conversation: Some(if resume { Conversation::Resume(session_id.clone()) } else { Conversation::New(session_id.clone()) }),
@@ -502,7 +503,7 @@ impl Agents {
             env: (self.board.opts.key_env)(slug),
             board: profile.clone(),
             features: Features { chrome: !no_chrome, artifacts: crate::provider::artifacts_on(Some(&profile)), ultracode: false },
-            keep_open_ms: if s(&p, "mode") == "monitor" { self.opts.idle_ms } else { 0 },
+            keep_open_ms: if keep_open { self.opts.idle_ms } else { 0 },
             ..Default::default()
         };
 
@@ -629,6 +630,15 @@ impl Agents {
         };
         if stop_now {
             handle_.stop();
+        }
+        // A switch to tagged mode while the run was starting found no process to end (set_mode saves the mode, then
+        // asks the handle); the mode was read above, so a monitor's keep-open would hold it open for MONITOR_IDLE_MS.
+        // Read it again now that the handle is set: one of the two sides always sees the other.
+        if keep_open {
+            let tagged = self.op_read(slug, hid, handle).await.is_none_or(|(_, p)| s(&p, "mode") != "monitor");
+            if tagged {
+                handle_.end_when_idle();
+            }
         }
         let out = handle_.wait().await;
         drop(wtx);
