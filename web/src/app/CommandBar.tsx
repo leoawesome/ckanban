@@ -264,7 +264,8 @@ export function CommandBar({ profiles, current, tickets, needYou, actions, onOpe
                           <span className="cmdbar-snippet-label">{item.hit.who === "you" ? "You" : "Claude"}</span> <Marked text={item.hit.snippet} at={item.at} />
                         </span>
                       </span>
-                      <span className={`cmdbar-board${item.hit.board === current ? " here" : ""}`}>{boardName(item.hit.board)}</span>
+                      {/* On a phone the open board's name is left out: the ticket's title gets the room. */}
+                      {!(phone && item.hit.board === current) && <span className={`cmdbar-board${item.hit.board === current ? " here" : ""}`}>{boardName(item.hit.board)}</span>}
                       {item.hit.at && <time className="cmdbar-when" dateTime={item.hit.at} title={fullTime(item.hit.at)}>{timeAgo(item.hit.at)}</time>}
                     </>
                   )}

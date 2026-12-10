@@ -749,8 +749,8 @@ mod tests {
     #[tokio::test]
     async fn the_silence_limit_counts_from_the_last_output() {
         let t = tempfile::tempdir().unwrap();
-        // Quiet for less than the limit each time: runs to the end.
-        let chatty = run_shell(t.path(), "echo a; sleep 0.4; echo b; sleep 0.4; echo c", Limit::Silence(Duration::from_millis(700)), Some("/bin/sh"), &[], None).await;
+        // Quiet for less than the limit each time (with room for a busy Mac), longer than it in all: runs to the end.
+        let chatty = run_shell(t.path(), "echo a; sleep 0.8; echo b; sleep 0.8; echo c", Limit::Silence(Duration::from_millis(1500)), Some("/bin/sh"), &[], None).await;
         assert!(chatty.ok && chatty.output == "a\nb\nc", "{chatty:?}");
         // Quiet too long: stopped, with the reason after its output.
         let quiet = run_shell(t.path(), "echo hi; sleep 30", Limit::Silence(Duration::from_millis(300)), Some("/bin/sh"), &[], None).await;
