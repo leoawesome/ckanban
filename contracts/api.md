@@ -1174,6 +1174,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 | POST | `/ask` | `{target, question}`; only the run of this ticket | 202 `{message}` | 403, 404 target, 400 |
 | POST | `/merge-into-main` | only the tool ticket's own run | 200 `{message}` | 403, 409 |
 | POST | `/land` | `{summary}`; the main ticket's own run or the user | 200 `{message}` | 403, 409 |
+| POST | `/note` | `{text}`: one line, at most 120 characters (spaces squeezed; empty clears it); only the ticket's own run or chat | 200 `{note}`; sets `runNote` and `runNoteAt` | 403, 400 too long or not text |
 | POST | `/branch` | | 201 `{ticket: TicketView, warning}` | 403 run header, 400, 409 |
 | POST | `/move` | `{board}` | 201 `TicketView` on the target board | 403 run header, 404 board, 400 |
 | POST | `/follow-up-work` | `{title, body, start?, important?}` | 201 `TicketView` of the new work | 403 run header, 400 (also on a main ticket: its own plan adds steps) |

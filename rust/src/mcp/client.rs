@@ -229,6 +229,9 @@ impl Client {
     pub async fn update_status(&self, slug: &str, id: &str, patch: &Value, run: Option<&str>) -> R<Value> {
         self.req("POST", &format!("{}/status", Self::t(slug, Some(id))), Some(patch), Self::by(run)).await
     }
+    pub async fn set_note(&self, slug: &str, id: &str, text: &str, run: Option<&str>) -> R<Value> {
+        self.req("POST", &format!("{}/note", Self::t(slug, Some(id))), Some(&json!({ "text": text })), Self::by(run)).await
+    }
     pub async fn gather(&self, slug: &str, id: &str, tickets: &Value, new_group: Option<&str>, run: Option<&str>, hide: bool) -> R<Value> {
         let mut body = json!({ "tickets": tickets, "newGroup": new_group });
         if hide {

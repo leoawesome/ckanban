@@ -234,3 +234,14 @@ export function tryLine(t: { tryIt?: { at: string; text: string } | null }, work
   const text = t.tryIt.text.trim();
   return text ? { text, warn: false } : { text: TRY_MISSING, warn: true };
 }
+
+/** Claude's own note on the card ("did X, next is Y", from `set_note`). `fresh` while its run is working and the note
+ *  was written in this run; an older note stays muted until the next one. None on Done cards. */
+export function cardNote(
+  t: { status: string; runNote?: string | null; runNoteAt?: string | null; runStartedAt?: string | null },
+  ownWorking: boolean,
+): { text: string; fresh: boolean } | null {
+  if (!t.runNote || t.status === "done") return null;
+  const fresh = ownWorking && !!t.runNoteAt && (!t.runStartedAt || t.runNoteAt >= t.runStartedAt);
+  return { text: t.runNote, fresh };
+}

@@ -600,6 +600,13 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
   font-size: var(--fs-2xs); font-weight: 600; line-height: 1.5; border-radius: var(--r-pill); padding: 0 var(--sp-3); background: var(--accent-soft); color: var(--accent-text); }
 .part-chip.task { background: var(--warn-soft); color: var(--warn); }
 .card-shown-note { margin-top: var(--sp-1); font-size: var(--fs-2xs); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Claude's own note ("did X, next is Y"): one line on a desktop card, two on a phone; text colour while its run works. */
+.card-note {
+  margin-top: var(--sp-2); font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden;
+}
+.card-note.fresh { color: var(--text); animation: activity-in var(--dur-base) var(--ease-out); }
+@media (max-width: 720px) { .card-note { -webkit-line-clamp: 2; } }
 .card-via { margin-top: var(--sp-1); font-size: var(--fs-2xs); color: var(--muted); font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A tool ticket's chat: its feature is in charge. */
 .tool-note { margin: var(--sp-3) var(--sp-4) 0; padding: var(--sp-2h) var(--sp-3h); border-radius: var(--r-sm); background: var(--surface-2); color: var(--muted); font-size: var(--fs-xs); }
@@ -3009,7 +3016,7 @@ input[aria-invalid="true"] { border-color: var(--err); }
   /* Every loop gets a still version (the rule above would freeze it on its last frame). */
   .run-edge { display: none; }
   :is(.yt-dot, .yt-face).pulse::after { animation: none; transform: none; inset: -2px; background: color-mix(in srgb, currentColor 30%, transparent); }
-  .badge .live-dot, .card-activity, .badge.finish, .finish-icon { animation: none; }
+  .badge .live-dot, .card-activity, .card-note.fresh, .badge.finish, .finish-icon { animation: none; }
   /* No travel: the arriving card keeps a still outline until it is hovered or opened. */
   .card.just-arrived::after { animation: none; }
   /* A still, full bar: Undo is there, with no countdown motion. */

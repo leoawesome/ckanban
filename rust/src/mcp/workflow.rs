@@ -21,6 +21,7 @@ pub async fn run(name: &str, a: &Value, cx: &Ctx) -> Option<R<String>> {
         "release_devices" => release_devices(a, cx).await,
         "move_ticket" => move_ticket(a, cx).await,
         "update_status" => update_status(a, cx).await,
+        "set_note" => set_note(a, cx).await,
         "gather_tickets" => gather_tickets(a, cx).await,
         "plan_control" => plan_control(a, cx).await,
         _ => return None,
@@ -170,6 +171,25 @@ async fn update_status(a: &Value, cx: &Ctx) -> R<String> {
     }
     let r = cx.client.update_status(&slug, &id, &Value::Object(patch), cx.run_env()).await?;
     Ok(format!("Updated the status of \"{}\" ({}). The whole status now:\n\n{}", sh(&r, "title"), sh(&r, "topId"), sh(&r, "markdown")))
+}
+
+/// set_note: one short line on this run's own card ("did X, next is Y"); an empty text clears it.
+async fn set_note(a: &Value, cx: &Ctx) -> R<String> {
+    let Some(own) = cx.run_ticket() else { return err("set_note works inside a board run or ticket chat, on its own ticket") };
+    if cx.env.get(HUDDLE_AGENT_ENV).is_some() {
+        return err("huddle helpers don't have a card note; tell @main what you found");
+    }
+    let slug = cx.slug(a).await?;
+    let text = match get(a, "text") {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(t)) => t.clone(),
+        Some(_) => return err("text must be one short line of text"),
+    };
+    let r = cx.client.set_note(&slug, own, &text, cx.run_env()).await?;
+    Ok(match s(&r, "note") {
+        Some(n) => format!("The card of {own} now shows: {n}"),
+        None => format!("Cleared the note on the card of {own}."),
+    })
 }
 
 async fn gather_tickets(a: &Value, cx: &Ctx) -> R<String> {

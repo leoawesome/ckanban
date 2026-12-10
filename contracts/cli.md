@@ -729,6 +729,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `plan_control` | POST `{t}/{id}/plan` body `{action: start\|resume}` | start or resume a main ticket's tool tickets |
 | `gather_tickets` | POST `{t}/{id}/gather` | gather tickets into a feature (optionally a new group, hide) |
 | `update_status` | POST `{t}/{id}/status` | update a feature's status sections, returns its markdown |
+| `set_note` | POST `{t}/{own}/note` | write Claude's one-line note on its own card (`runNote`); refused outside a run and for huddle helpers |
 | `ask_ticket` | POST `{t}/{own}/ask` | ask another ticket's session (a fork) a question; answer arrives later as an event |
 | `merge_into_main` | POST `{t}/{own}/merge-into-main` (long) | bring a tool ticket's work into its main ticket's copy |
 | `land_milestone` | POST `{t}/{own}/land` (long) | land the main ticket's copy (push and PR, or merge into the folder) |
@@ -783,7 +784,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `read_artifact` | none (local Claude Code helper session) | read a claude.ai artifact's HTML |
 | `publish_artifact` | none (writes the page under `CKANBAN_OUTPUT_DIR`, local helper session) | publish an HTML page as a claude.ai artifact |
 
-71 tools in total (the table above lists every one). Huddle, huddle preset, schedule run and job calls carry `x-ckanban-source: mcp` plus `x-ckanban-run` / `x-ckanban-huddle-agent` when set; most other changing calls carry `x-ckanban-run` when in a run.
+72 tools in total (the table above lists every one). Huddle, huddle preset, schedule run and job calls carry `x-ckanban-source: mcp` plus `x-ckanban-run` / `x-ckanban-huddle-agent` when set; most other changing calls carry `x-ckanban-run` when in a run.
 
 ### Tool arguments (`tools/list`)
 
@@ -808,6 +809,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `release_devices` | `names` string[], `profile` string |  |
 | `move_ticket` | `profile` string, `id`* string, `status`* string (backlog\|planning\|ready\|in_progress\|review\|done) |  |
 | `update_status` | `profile` string, `id` string, `goal` string, `done` string, `broken` string, `waitingOnYou` string, `nextStep` string, `prNotes` object, `prs` string[] |  |
+| `set_note` | `text`* string, `profile` string |  |
 | `gather_tickets` | `profile` string, `id` string, `tickets`* object[], `newGroup` string, `hide` boolean |  |
 | `plan_control` | `profile` string, `action`* string (start\|resume), `id` string |  |
 | `chat_ticket` | `profile` string, `id`* string, `message`* string |  |

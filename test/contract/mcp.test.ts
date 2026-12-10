@@ -262,6 +262,26 @@ describe("workflow group", () => {
     expect(after?.using ?? []).toEqual([]);
   });
 
+  test("set_note writes Claude's one-line note on its own card, and clears it", async () => {
+    const set = await run.call("set_note", { text: "  Built the tool;\n next: the card line " });
+    expect(set.text).toBe(`The card of ${host} now shows: Built the tool; next: the card line`);
+    const t = await ticket(host);
+    expect(t.runNote).toBe("Built the tool; next: the card line");
+    expect(typeof t.runNoteAt).toBe("string");
+    const long = await run.call("set_note", { text: "a".repeat(121) });
+    expect(long.isError).toBe(true);
+    expect(long.text).toContain("keep it to 120 or fewer");
+    expect((await ticket(host)).runNote).toBe("Built the tool; next: the card line");
+    expect((await run.call("set_note", { text: "" })).text).toBe(`Cleared the note on the card of ${host}.`);
+    expect((await ticket(host)).runNote).toBeNull();
+    expect((await user.call("set_note", { text: "x" })).text).toBe("set_note works inside a board run or ticket chat, on its own ticket");
+    // Over HTTP: only the ticket's own run writes it.
+    const other = await newTicket("Someone else's card");
+    const r = await d.api("POST", `${P}/tickets/${other}/note`, { text: "x" }, { "x-ckanban-run": `${SLUG}/${host}` });
+    expect(r.status).toBe(403);
+    expect((await d.api("POST", `${P}/tickets/${other}/note`, { text: "x" })).status).toBe(403);
+  });
+
   test("own-ticket tools are refused outside a board run", async () => {
     expect((await user.call("follow_up", { note: "x", after: "1h" })).text).toBe("follow_up works inside a board run or ticket chat, on its own ticket");
     expect((await user.call("cancel_follow_up", { reason: "x" })).text).toBe("cancel_follow_up works inside a board run or ticket chat, on its own ticket");

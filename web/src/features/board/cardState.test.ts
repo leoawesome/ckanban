@@ -1,6 +1,6 @@
 // Card state rules (web/src/features/board/cardState.ts): which "Your turn" dots pulse, sign-in errors, finish marks, chip folding.
 import { expect, test } from "bun:test";
-import { cardHuddleLine, finishMark, folderShareText, folderWaitPill, foldChips, huddleLineText, overCap, previewShown, shouldPulse, TRY_MISSING, tryLine, signInError, stepAge, stepsShown } from "./cardState";
+import { cardHuddleLine, cardNote, finishMark, folderShareText, folderWaitPill, foldChips, huddleLineText, overCap, previewShown, shouldPulse, TRY_MISSING, tryLine, signInError, stepAge, stepsShown } from "./cardState";
 
 const now = Date.parse("2026-11-01T12:00:00Z");
 const ago = (min: number) => new Date(now - min * 60_000).toISOString();
@@ -138,4 +138,13 @@ test("the card's Try this line shows the last run's try, or the warning, outside
   expect(tryLine({ tryIt: { at, text: "x" } }, false, "backlog")).toBeNull();
   expect(tryLine({ tryIt: null }, false, "review")).toBeNull();
   expect(tryLine({}, false, "review")).toBeNull();
+});
+
+test("cardNote: Claude's note, bright in its own run, muted after it and hidden on Done", () => {
+  const base = { status: "in_progress", runNote: "Built the tool; next: the card", runNoteAt: "2026-12-10T10:05:00.000Z", runStartedAt: "2026-12-10T10:00:00.000Z" };
+  expect(cardNote(base, true)).toEqual({ text: base.runNote, fresh: true });
+  expect(cardNote(base, false)).toEqual({ text: base.runNote, fresh: false });
+  expect(cardNote({ ...base, runStartedAt: "2026-12-10T11:00:00.000Z" }, true)?.fresh).toBe(false);
+  expect(cardNote({ ...base, status: "done" }, false)).toBeNull();
+  expect(cardNote({ ...base, runNote: null }, true)).toBeNull();
 });

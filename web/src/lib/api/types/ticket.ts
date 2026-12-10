@@ -140,6 +140,10 @@ export interface Ticket {
   lastActivity: string | null;
   /** When lastActivity last changed (the run's latest step). */
   lastActivityAt?: string | null;
+  /** Claude's own short note for the card ("did X, next is Y"), written with the `set_note` tool; kept after the run. */
+  runNote?: string | null;
+  /** When runNote was written. */
+  runNoteAt?: string | null;
   lastRunAt: string | null;
   /** When the current run or chat reply started (live elapsed time on the card). */
   runStartedAt?: string | null;

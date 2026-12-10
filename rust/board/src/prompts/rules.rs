@@ -17,8 +17,18 @@ macro_rules! wait_rule {
 }
 pub const WAIT_RULE: &str = wait_rule!();
 
+/// Claude's own line on the card ("did X, next is Y"): part of `RESULT_RULE`, so every run kind that works a ticket gets it.
+macro_rules! card_note_rule {
+    () => {
+        "At each real milestone of the work (a step done, a decision made, a new blocker), call the ckanban `set_note` tool with one plain line for this ticket's card saying what is done and what comes next, for example \"Built the board tool; next: the card line\" (at most 120 characters). Skip it for a quick reply."
+    };
+}
+pub const CARD_NOTE_RULE: &str = card_note_rule!();
+
 pub const RESULT_RULE: &str = concat!(
     wait_rule!(),
+    "\n\n",
+    card_note_rule!(),
     "\n\n",
     r#"When you finish this run, end your final message with exactly one line in this format (valid JSON, single line):
 CKANBAN_RESULT: {"status":"done"|"blocked"|"questions","prUrl":<string or null>,"summary":"<1-2 sentence summary for the user, outcome first>"}

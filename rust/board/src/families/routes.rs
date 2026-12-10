@@ -1,6 +1,6 @@
 //! A ticket's family routes in board mode (`src/api/ticket-info.ts`, `ticket-actions.ts`): `GET family`,
 //! `GET family-view`, `GET`/`POST status`, `POST status/notes`, `POST own-work`, `POST gather`, `POST plan`, and
-//! `merge-into-main` and `land` over R6's landing (`git::landing::Git`).
+//! `merge-into-main` and `land` over R6's landing (`git::landing::Git`), and `POST note` (Claude's short note on its card).
 //! Called from the write routes (`tickets::routes::Writes`) after the board and the ticket were found.
 
 use std::sync::Arc;
@@ -18,7 +18,7 @@ use crate::tickets::writer::{Refusal, bad};
 pub fn wanted(method: &str, rest: &[&str]) -> bool {
     matches!(
         (method, rest),
-        ("GET", ["family"]) | ("GET", ["family-view"]) | ("GET" | "POST", ["status"]) | ("POST", ["status", "notes"]) | ("POST", ["own-work" | "gather" | "plan" | "merge-into-main" | "land"])
+        ("GET", ["family"]) | ("GET", ["family-view"]) | ("GET" | "POST", ["status"]) | ("POST", ["status", "notes"]) | ("POST", ["own-work" | "gather" | "plan" | "merge-into-main" | "land" | "note"])
     )
 }
 
@@ -107,6 +107,19 @@ pub fn answer(f: &Arc<Families>, req: &Req, slug: &str, id: &str, rest: &[&str])
             json_ok(f.view(slug, &t))
         }
         ("POST", ["gather"]) => gather(f, req, slug, id),
+        // set_note: a ticket's own run writes one short line for its card ("did X, next is Y").
+        ("POST", ["note"]) => {
+            if run_ticket(req, slug)?.as_deref() != Some(id) || req.huddle {
+                return Err((403, "set_note works only from the ticket's own run or chat".into()));
+            }
+            let b = body_obj(req)?;
+            let text = card_note(b.get("text")).map_err(|e| (400, e))?;
+            let mut p = Map::new();
+            p.insert("runNoteAt".into(), if text.is_some() { crate::tickets::writer::now().into() } else { Value::Null });
+            p.insert("runNote".into(), text.map(Value::from).unwrap_or(Value::Null));
+            let t = f.tickets.patch(slug, id, p)?;
+            json_ok(json!({ "note": t.json.get("runNote").cloned().unwrap_or(Value::Null) }))
+        }
         ("POST", ["plan"]) => plan(f, req, slug, id),
         // merge_into_main: a tool ticket's own run fast-forwards its main ticket's copy (R6's landing).
         ("POST", ["merge-into-main"]) => {
@@ -134,6 +147,27 @@ pub fn answer(f: &Arc<Families>, req: &Req, slug: &str, id: &str, rest: &[&str])
         }
         _ => Err((404, "not found".into())),
     }
+}
+
+/// The longest card note, in characters: one line on a desktop card, two on a phone.
+pub const CARD_NOTE_MAX: usize = 120;
+
+/// A card note as saved: one line, spaces squeezed; None clears it. Too long or not text is refused.
+pub fn card_note(v: Option<&Value>) -> Result<Option<String>, String> {
+    let raw = match v {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::String(s)) => s,
+        Some(_) => return Err("text must be one short line of text".into()),
+    };
+    let text = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let n = text.chars().count();
+    if n > CARD_NOTE_MAX {
+        return Err(format!("the note is {n} characters; keep it to {CARD_NOTE_MAX} or fewer, like \"Built the board tool; next: the card line\""));
+    }
+    Ok(Some(text))
 }
 
 /// `GET .../family`: the whole family from the top ticket down, with each one's session and last result.
@@ -404,5 +438,16 @@ mod tests {
         assert!(!is_pr_url("https://github.com/o/r/pull/x"));
         assert!(!is_pr_url("https://example.com/x"));
         assert!(!is_pr_url("https://github.com/o/r/pull/12/files"));
+    }
+
+    #[test]
+    fn card_notes() {
+        assert_eq!(card_note(Some(&json!("  Did X;\n next is   Y "))).unwrap().as_deref(), Some("Did X; next is Y"));
+        assert_eq!(card_note(Some(&json!("   "))).unwrap(), None);
+        assert_eq!(card_note(None).unwrap(), None);
+        assert_eq!(card_note(Some(&Value::Null)).unwrap(), None);
+        assert!(card_note(Some(&json!(5))).is_err());
+        assert!(card_note(Some(&json!("é".repeat(CARD_NOTE_MAX)))).is_ok());
+        assert!(card_note(Some(&json!("a".repeat(CARD_NOTE_MAX + 1)))).unwrap_err().contains("121 characters"));
     }
 }

@@ -31,7 +31,7 @@ import { DontTouchChip } from "../ticket/DontTouch";
 import { IdeasChip } from "../ideas/IdeasChip";
 import { openIdeas } from "../ideas/ideasText";
 import { cardChip } from "../ticket/dontTouchText";
-import { attentionLabel, cardFamily, folderShareText, folderWaitPill, familyLineText, partChip, cardHuddleLine, HUDDLE_WORKING, huddleLineText, familyWorkingNames, finishMark, foldChips, openedAt, overCap, previewShown, shouldPulse, tryLine, signInError, stepAge, stepsShown, stepsText, type FinishMark } from "./cardState";
+import { attentionLabel, cardFamily, cardNote, folderShareText, folderWaitPill, familyLineText, partChip, cardHuddleLine, HUDDLE_WORKING, huddleLineText, familyWorkingNames, finishMark, foldChips, openedAt, overCap, previewShown, shouldPulse, tryLine, signInError, stepAge, stepsShown, stepsText, type FinishMark } from "./cardState";
 import { boardColumnOf } from "./columns";
 import { shapeChip } from "../chat/shapeText";
 import { usePhone } from "../../hooks/usePhone";
@@ -248,6 +248,8 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
       : <span className="badge queued" title="Starts as soon as nothing else holds it back (another ticket editing the folder, or a restart)">Queued · #{queued}</span>)
     : ownWorking ? null : outcomeBadge(ticket);
   const showActivity = ownWorking && ticket.lastActivity && !quietActivity(ticket.lastActivity);
+  // Claude's own "did X, next is Y" line, above the live line; muted once its run is over.
+  const note = cardNote(ticket, ownWorking);
   // Its own huddle working while its own run isn't: a blue working line in place of the last message ("Needs you" wins).
   const huddleLine = cardHuddleLine(ticket, { working, needsYou: !!att });
   // How long since the run's last step; amber and a slower spinner once it has been quiet for 3 minutes.
@@ -391,6 +393,9 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
       </div>
       {part?.note && <div className="card-shown-note" title={part.note}>{part.note}</div>}
       {via && <div className="card-via" title={`Found in the step “${via}”`}>via {via}</div>}
+      {note && (
+        <div key={note.text} className={`card-note${note.fresh ? " fresh" : ""}`} title={`${claudeName}'s note: ${note.text}`}>{note.text}</div>
+      )}
       {!showActivity && fc?.line && !att ? (
         <FamilyLineView line={fc.line} fc={fc} id={a11yId && `${a11yId}-line`} />
       ) : huddleLine ? (

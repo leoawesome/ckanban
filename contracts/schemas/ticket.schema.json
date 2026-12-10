@@ -26,6 +26,8 @@
     "prUrl": { "type": ["string", "null"] },
     "outcome": { "$ref": "#/$defs/outcome" },
     "lastActivity": { "type": ["string", "null"] },
+    "runNote": { "type": ["string", "null"], "description": "Claude's own one-line note for the card (set_note), kept after the run." },
+    "runNoteAt": { "type": ["string", "null"] },
     "lastRunAt": { "type": ["string", "null"] },
     "runCount": { "type": "integer", "minimum": 0 },
     "error": { "type": ["string", "null"] },
