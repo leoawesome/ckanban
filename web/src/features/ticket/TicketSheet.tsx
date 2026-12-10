@@ -3,8 +3,11 @@ import { api, type HelpKind } from "../../lib/api";
 import { chipText, type ContextView } from "../chat/contextText";
 import { HELP_ITEMS, type HelpState } from "../../app/HelpMenu";
 import { messageHash, useHelper } from "../helper/helper";
-import { ChevronRightIcon } from "../../components/icons";
+import { CheckIcon, ChevronRightIcon } from "../../components/icons";
 import { Modal } from "../../components/Modal";
+
+/** Move to rows that show their column's hint under the name. */
+const LIST_HINT = new Set(["planning", "in_progress"]);
 
 /** The helper's line about this ticket's open wait (the Inbox's "Urgent: Phone 14:02; …") and its message, while the helper is on. */
 export function useHelperLine(slug: string, ticketId: string): { line: string; msg?: string } | null {
@@ -85,10 +88,19 @@ export function TicketSheet({ slug, ticketId, title, details, columns, current, 
       <div ref={box} className="ts-body">
         <div className="ts-label" id="ts-move">Move to</div>
         <div className="ts-cols" role="group" aria-labelledby="ts-move">
-          {columns.map((c) => (
-            <button key={c.value} type="button" className={`ts-col${c.value === current ? " current" : ""}`} aria-pressed={c.value === current}
-              title={c.hint} onClick={() => { onClose(); if (c.value !== current) onMove(c.value); }}>{c.label}</button>
-          ))}
+          {columns.map((c) => {
+            const here = c.value === current;
+            // Only the columns that make Claude act get a hint line; the others are plain enough from their name.
+            const hint = LIST_HINT.has(c.value) ? c.hint : undefined;
+            return (
+              <button key={c.value} type="button" className={`ts-col sp-col-${c.value}${here ? " current" : ""}`} aria-pressed={here}
+                onClick={() => { onClose(); if (!here) onMove(c.value); }}>
+                <span className="sp-dot" aria-hidden />
+                <span className="ts-col-text">{c.label}{hint && <small>{hint}</small>}</span>
+                <span className="ts-col-tick" aria-hidden>{here && <CheckIcon size={16} />}</span>
+              </button>
+            );
+          })}
         </div>
         {goal && (
           <button type="button" className="btn primary ts-goal" onClick={go(goal.onGo)}>{goal.label} <ChevronRightIcon size={12} /></button>
