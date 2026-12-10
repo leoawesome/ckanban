@@ -73,6 +73,8 @@ import { PanelsButton } from "./PanelsButton";
 import { toast, Toaster } from "../components/toast";
 import { clearArrival, noteServerMove } from "../features/board/arrivals";
 import { SampleOffer } from "../features/board/SampleOffer";
+import { SetupChecklist } from "../features/board/SetupChecklist";
+import { boardIsNew } from "../features/board/setupSteps";
 
 import type { HuddleSeed, TeamRequest } from "../features/team/Team";
 import { liveHuddleCount, useBoardHuddles, useHuddleIdleTick } from "../features/huddle/huddle";
@@ -1188,7 +1190,11 @@ export function App() {
           <Board tickets={boardTickets} loading={!ticketsLoaded} done={{ more: filtering ? 0 : doneUnseen + (doneWaiting?.size ?? 0), loading: doneLoading, loadMore: loadMoreDone }} filtered={filtering} onOpen={openCard} onMove={move} onPin={pin} onAdd={() => setNewTicket(true)} restartPending={restart.pending}
             collapsed={collapsed} onCollapse={setColumnCollapsed}
             slug={slug ?? undefined} jobs={jobs ?? undefined} onOpenJobs={openSchedules} via={searchVia}
-            filter={filtering ? { all: visibleTickets, doneMore: doneUnseen, clear: () => { clearSearch(); setFilters(new Set()); } } : undefined} />
+            filter={filtering ? { all: visibleTickets, doneMore: doneUnseen, clear: () => { clearSearch(); setFilters(new Set()); } } : undefined}
+            backlogTop={!filtering && boardIsNew(profile.createdAt) ? (
+              <SetupChecklist key={profile.slug} slug={profile.slug} ranTicket={doneUnseen > 0 || tickets.some((t) => t.status === "review" || t.status === "done")}
+                onNewTicket={() => setNewTicket(true)} onAlerts={() => setNotifications(true)} onPhone={() => setPhoneAccess(true)} />
+            ) : undefined} />
         </>
       )}
       {phone && profile && (

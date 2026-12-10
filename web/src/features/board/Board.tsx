@@ -77,6 +77,8 @@ interface Props {
   onPin?: (id: string, on: boolean) => void;
   /** Done loads in pages: `more` cards aren't loaded yet (counted in its badge), loadMore fetches the next page. */
   done?: DonePaging;
+  /** Drawn at the top of Backlog's list, above its cards (a new board's Get started checklist). */
+  backlogTop?: ReactNode;
 }
 
 /** Done's cards not loaded yet, and how to load the next page. */
@@ -208,7 +210,7 @@ function MoreDone({ paging, loaded }: { paging: DonePaging; loaded: number }) {
 
 const NO_QUEUE: Ticket[] = [];
 
-function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = false, onOpen, onAdd, collapsed, onCollapse, filtered, loading, ctx, phone = false, done, match, dragId = null }: {
+function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = false, onOpen, onAdd, collapsed, onCollapse, filtered, loading, ctx, phone = false, done, match, dragId = null, top }: {
   id: Status; label: string; hint: string; claude: boolean; tickets: Ticket[]; loading: boolean;
   /** In Progress only: tickets waiting their turn on the folder, in start order. */
   queue?: Ticket[];
@@ -222,6 +224,8 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
   match?: { total: number; clear: () => void };
   /** The card being dragged: a windowed column keeps it drawn. */
   dragId?: string | null;
+  /** Drawn at the top of the list, above the cards. */
+  top?: ReactNode;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: `col:${id}`, data: { status: id } });
   const all = [...tickets, ...queue];
@@ -293,6 +297,7 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
               <button className="link-btn" onClick={match.clear}>Clear filters</button>
             </div>
           )}
+          {!loading && top}
           {loading && Array.from({ length: PLACEHOLDERS[id] }, (_, i) => <div key={i} className="card skeleton-card" aria-hidden><i /><i /><i /></div>)}
           {win.top > 0 && <div className="card-spacer" aria-hidden style={{ height: win.top, flex: "none" }} />}
           {drawn.map((t) => (
@@ -367,7 +372,7 @@ const KEYBOARD_OPTIONS = {
 };
 const ACCESSIBILITY = { screenReaderInstructions: { draggable: CARD_HELP } };
 
-export function Board({ tickets, loading = false, onOpen, onMove, onAdd, filtered = false, restartPending = false, slug, jobs, onOpenJobs, via, collapsed, onCollapse: setColumnCollapsed, filter, onPin, done }: Props) {
+export function Board({ tickets, loading = false, onOpen, onMove, onAdd, filtered = false, restartPending = false, slug, jobs, onOpenJobs, via, collapsed, onCollapse: setColumnCollapsed, filter, onPin, done, backlogTop }: Props) {
   // The latest onPin, so the cards' context doesn't change on every render.
   const pinRef = useRef(onPin);
   pinRef.current = onPin;
@@ -506,7 +511,7 @@ export function Board({ tickets, loading = false, onOpen, onMove, onAdd, filtere
       <main className={`board${fadeIn ? " fade-in" : ""}`} ref={boardRef} onScroll={phone ? onBoardScroll : undefined}>
         {BOARD_COLUMNS.map((c) => (
           <Column key={c.id} {...c} tickets={byColumn.get(c.id) ?? []} queue={c.id === "in_progress" ? byColumn.get("ready") : undefined} held={restartPending} onOpen={onOpen} onAdd={onAdd} filtered={filtered} loading={loading} ctx={ctx} phone={phone}
-            done={c.id === "done" ? done : undefined} dragId={dragId}
+            done={c.id === "done" ? done : undefined} dragId={dragId} top={c.id === "backlog" ? backlogTop : undefined}
             match={phone && filter && totals ? { total: totals(c.id), clear: filter.clear } : undefined}
             collapsed={!phone && collapsed.has(c.id)} onCollapse={(v) => setColumnCollapsed(c.id, v)} />
         ))}
