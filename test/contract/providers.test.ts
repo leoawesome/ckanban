@@ -132,9 +132,12 @@ describe("a ticket's provider", () => {
     expect(done.outcome).toBe("done");
     expect(done.conversationProvider).toBe("codex");
     const start = log().find((l) => l.method === "thread/start" && l.params.config?.mcp_servers?.ckanban?.env?.CKANBAN_TICKET === `${SLUG}/${t.id}`)!;
-    // The user's new ticket is a main ticket, which never edits files: Codex gets it read-only.
+    // The user's new ticket is a main ticket, which never edits the project: Codex works in its outputs folder, the
+    // only folder it may write (notes, reports), and is told where the project is.
     expect(done.main).toBe(true);
-    expect(start.params).toMatchObject({ model: "gpt-fake-1", approvalPolicy: "never", sandbox: "read-only", ephemeral: false });
+    const outputs = join(d.home, "profiles", SLUG, "tickets", t.id, "outputs");
+    expect(start.params).toMatchObject({ model: "gpt-fake-1", approvalPolicy: "never", sandbox: "workspace-write", ephemeral: false, cwd: outputs });
+    expect(start.params.developerInstructions).toContain("The project folder is ");
     expect(start.params.config.mcp_servers.ckanban.default_tools_approval_mode).toBe("approve");
     const servers = start.params.config.mcp_servers;
     expect(servers.ckanban.env.CKANBAN_TICKET).toBe(`${SLUG}/${t.id}`);
@@ -142,7 +145,7 @@ describe("a ticket's provider", () => {
     for (const [name, s] of Object.entries<any>(servers)) if (name !== "ckanban") expect(s.env?.CKANBAN_TICKET).toBeUndefined();
     const turn = log().find((l) => l.method === "turn/start" && l.params.input[0].text.includes("CALL-TOOL"))!;
     expect(turn.params.effort).toBe("low");
-    expect(turn.params.sandboxPolicy).toEqual({ type: "readOnly", networkAccess: true });
+    expect(turn.params.sandboxPolicy).toMatchObject({ type: "workspaceWrite", writableRoots: [], networkAccess: true, excludeSlashTmp: true });
     // The thread id Codex picked is the ticket's conversation now.
     expect(done.sessionId).toBe(turn.params.threadId);
     const events = readJsonl(join(d.home, "profiles", SLUG, "tickets", t.id, "activity.jsonl")).map((l: any) => l.event);
