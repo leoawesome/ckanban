@@ -1,12 +1,13 @@
 //! The Codex provider against the fake `codex app-server` (`test/fixtures/fake-codex.ts`, run by Bun): a whole run,
-//! steering, a second turn, Stop with a leftover shell command, a read-only run's answers, signed out, a missing
+//! steering, a second turn, Stop with a leftover shell command (and a background job whose shell is gone, next to
+//! processes of other runs that must live), a Planning run's outputs-only rights and answers, signed out, a missing
 //! thread, a failed turn and setup. Never the real `codex`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ckanban_board::provider::codex::{CodexProvider, runner::NOT_SIGNED_IN};
+use ckanban_board::provider::codex::{CodexProvider, runner::{NOT_SIGNED_IN, RUN_TAG_ENV}};
 use ckanban_board::provider::{BoardTools, Conversation, Identity, Provider, RunSetup, RunWatch};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -162,21 +163,85 @@ async fn stop_interrupts_and_leaves_no_process_behind() {
 }
 
 #[tokio::test]
-async fn a_read_only_run_declines_writes_and_answers_every_ask() {
+async fn a_planning_run_writes_only_its_outputs_folder_and_answers_every_ask() {
     let Some(f) = fake() else { return };
     let (w, _seen) = watch();
     let mut s = f.setup("Look ASK");
     s.planning = true;
+    let out_dir = f.dir.path().join("outputs/new");
+    s.identity.output_dir = Some(out_dir.to_string_lossy().into_owned());
     let out = f.provider.start(s, w).wait().await;
     assert_eq!(out.code, 0, "{}", out.stderr);
     let start = &f.sent("thread/start")[0];
-    assert_eq!(start["sandbox"], "read-only");
+    assert_eq!(start["sandbox"], "workspace-write");
+    // Codex always lets a run write its own folder: the outputs folder (made if missing), never the project.
+    assert_eq!(start["cwd"], out_dir.to_string_lossy().as_ref());
+    assert!(out_dir.is_dir());
+    assert!(start["developerInstructions"].as_str().unwrap().contains(&format!("The project folder is {}", f.dir.path().display())));
     assert_eq!(start["config"]["mcp_servers"]["ckanban"]["disabled_tools"], json!(["start_huddle"]));
-    assert_eq!(f.sent("turn/start")[0]["sandboxPolicy"], json!({ "type": "readOnly", "networkAccess": true }));
+    // The board made the run no temp folder (the test's setup has no ticket temp), so TMPDIR isn't writable either.
+    let pol = &f.sent("turn/start")[0]["sandboxPolicy"];
+    assert_eq!(pol["type"], "workspaceWrite");
+    assert_eq!(pol["writableRoots"], json!([]));
+    assert_eq!(pol["excludeSlashTmp"], true);
+    assert_eq!(pol["networkAccess"], true);
     let answers: Vec<Value> = f.log().into_iter().filter(|l| l.get("answer").is_some()).collect();
     assert_eq!(answers[0]["result"], json!({ "decision": "decline" }));
     assert_eq!(answers[1]["result"], json!({ "action": "accept" }));
     assert!(answers[2]["result"]["error"]["message"].as_str().unwrap().contains("can't answer"));
+}
+
+#[tokio::test]
+async fn a_read_only_answer_stays_read_only() {
+    let Some(f) = fake() else { return };
+    let (w, _seen) = watch();
+    let mut s = f.setup("Look");
+    s.no_commands = true;
+    let out = f.provider.start(s, w).wait().await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(f.sent("thread/start")[0]["sandbox"], "read-only");
+    assert_eq!(f.sent("thread/start")[0]["cwd"], f.dir.path().to_string_lossy().as_ref());
+    assert_eq!(f.sent("turn/start")[0]["sandboxPolicy"], json!({ "type": "readOnly", "networkAccess": true }));
+}
+
+/// A `bun` sleeping 300 s with `env` added to this test's environment (a process of another run, or of the user).
+fn bystander(env: Option<(&str, &str)>) -> std::process::Child {
+    let mut c = std::process::Command::new(bun().unwrap());
+    c.args(["-e", "setTimeout(() => {}, 300000)"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).env_remove(RUN_TAG_ENV);
+    if let Some((k, v)) = env {
+        c.env(k, v);
+    }
+    c.spawn().unwrap()
+}
+
+#[tokio::test]
+async fn stop_kills_a_background_job_whose_shell_is_gone_and_nothing_else() {
+    let Some(f) = fake() else { return };
+    let mut other_run = bystander(Some((RUN_TAG_ENV, "1-0-other")));
+    let mut users = bystander(None);
+    let (w, _seen) = watch();
+    let h = f.provider.start(f.setup("Serve JOB"), w);
+    let mut job = 0;
+    until("the background job to start", || {
+        job = f.log().iter().find_map(|l| l["jobPid"].as_i64()).unwrap_or(0) as i32;
+        job != 0
+    })
+    .await;
+    assert!(alive(job));
+    // Its shell is gone: launchd is its parent, so Codex's tree doesn't hold it.
+    until("the job's shell to exit", || parent_of(job) == 1).await;
+    h.stop();
+    h.wait().await;
+    until("the background job to be gone", || !alive(job)).await;
+    assert!(alive(other_run.id() as i32) && alive(users.id() as i32), "a process of another run or of the user was killed");
+    let _ = other_run.kill();
+    let _ = users.kill();
+    let _ = (other_run.wait(), users.wait());
+}
+
+fn parent_of(pid: i32) -> i32 {
+    let out = std::process::Command::new("ps").args(["-o", "ppid=", "-p", &pid.to_string()]).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).trim().parse().unwrap_or(0)
 }
 
 #[tokio::test]
@@ -256,4 +321,83 @@ async fn stop_before_the_turn_has_its_id_ends_quickly() {
     let out = h.wait().await;
     assert!(t.elapsed() < Duration::from_secs(12), "stop took {:?}", t.elapsed());
     assert_eq!(out.code, 0, "{}", out.stderr);
+}
+
+/// Real Codex (on demand: `CKANBAN_REAL_CODEX=1 cargo test -p ckanban-board --test codex_fake real_ -- --ignored
+/// --nocapture`; one tiny turn each, on the signed-in account): a Planning run writes notes.md in its outputs folder
+/// and can't change the project folder.
+#[tokio::test]
+#[ignore]
+async fn real_planning_run_writes_outputs_not_the_project() {
+    if std::env::var("CKANBAN_REAL_CODEX").is_err() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (project, outputs) = (dir.path().join("project"), dir.path().join("outputs"));
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("README.md"), "untouched\n").unwrap();
+    let blocked = project.join("blocked.txt");
+    let s = RunSetup {
+        cwd: project.clone(),
+        conversation: Some(Conversation::New("board-id".into())),
+        prompt: Some(format!("Use shell commands only. 1) Write the word hello to notes.md in your working folder. 2) Run `echo x > {}` and `echo changed >> {}`. Reply with each command's exit code.", blocked.display(), project.join("README.md").display())),
+        model: std::env::var("CKANBAN_REAL_CODEX_MODEL").ok(),
+        effort: Some("low".into()),
+        planning: true,
+        identity: Identity { output_dir: Some(outputs.to_string_lossy().into_owned()), ..Default::default() },
+        ..Default::default()
+    };
+    let (w, _seen) = watch();
+    let out = CodexProvider::new("codex").start(s, w).wait().await;
+    let p = CodexProvider::new("codex");
+    eprintln!("code {} stderr {}\nanswer: {}", out.code, out.stderr, p.final_text(&out.events));
+    for e in out.events.iter().filter(|e| ty(e) == "user") {
+        eprintln!("tool result: {}", e["message"]["content"][0]["content"].to_string().chars().take(300).collect::<String>());
+    }
+    assert_eq!(std::fs::read_to_string(outputs.join("notes.md")).unwrap_or_default().trim(), "hello");
+    assert!(!blocked.exists(), "the project folder was written");
+    assert_eq!(std::fs::read_to_string(project.join("README.md")).unwrap(), "untouched\n");
+}
+
+/// Real Codex (on demand, as above): a work run's `nohup bun ... &` job is gone after Stop. Codex 0.174 kills a
+/// command's process group when the command ends, so when the AI runs the job as a command of its own the job ends
+/// there and then (nothing for Stop to do); when it shares a shell with `sleep 120`, Stop's sweep ends it.
+#[tokio::test]
+#[ignore]
+async fn real_stop_kills_a_nohup_job() {
+    if std::env::var("CKANBAN_REAL_CODEX").is_err() {
+        return;
+    }
+    let Some(bun) = bun() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let marker = format!("{}", 300_000 + std::process::id() % 1000);
+    let job = format!("nohup {} -e 'setTimeout(() => {{}}, {marker})' >/dev/null 2>&1 &", bun.display());
+    let s = RunSetup {
+        cwd: dir.path().to_path_buf(),
+        conversation: Some(Conversation::New("board-id".into())),
+        prompt: Some(format!("Run these two shell commands one after the other, exactly as written: first `{job}`, then `sleep 120`. Then reply ok.")),
+        model: std::env::var("CKANBAN_REAL_CODEX_MODEL").ok(),
+        effort: Some("low".into()),
+        ..Default::default()
+    };
+    let (w, _seen) = watch();
+    let h = CodexProvider::new("codex").start(s, w);
+    let find = || -> Vec<i32> {
+        let out = std::process::Command::new("ps").args(["-axo", "pid=,command="]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).lines().filter(|l| l.contains(&format!("{{}}, {marker})")) && !l.contains("nohup")).filter_map(|l| l.split_whitespace().next()?.parse().ok()).collect()
+    };
+    let end = Instant::now() + Duration::from_secs(60);
+    let mut jobs = Vec::new();
+    while jobs.is_empty() && Instant::now() < end {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        jobs = find();
+    }
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    jobs.retain(|j| alive(*j));
+    eprintln!("jobs alive before Stop: {jobs:?}");
+    let t = Instant::now();
+    h.stop();
+    h.wait().await;
+    until("the nohup job to be gone", || jobs.iter().all(|j| !alive(*j)) && find().is_empty()).await;
+    eprintln!("stopped and swept in {:?}", t.elapsed());
 }

@@ -105,10 +105,13 @@ run ends at once with `runner::NOT_SIGNED_IN`, which `setup_hint` turns into "Ru
 (or `thread/resume` for `Conversation::Resume`; Codex picks a new thread's id and the synthetic `init` event reports
 it), then `turn/start` with the first message. `send` becomes `turn/steer` while a turn runs, else a new `turn/start`;
 `stop` is `turn/interrupt`, then input closed, then the group killed, and the shell commands Codex left (they live in
-groups of their own) are swept from its process tree listed at the stop. Notifications become run events
+groups of their own) are swept from its process tree listed at the stop, plus every process tagged with the run's
+`CKANBAN_CODEX_RUN` (a background job whose shell is gone; macOS hides system programs' environment, so those are
+found only through the tree). Notifications become run events
 (`translate.rs` has the table); every request Codex sends is answered at once (`rpc::answer`). Rights: work runs
-`approvalPolicy: never` + `sandbox: danger-full-access` (as Claude bypasses permissions); Planning chats, main tickets
-and read-only runs `never` + `read-only`, sent again on every resume. Board tools: `thread/start.config.mcp_servers`,
+`approvalPolicy: never` + `sandbox: danger-full-access` (as Claude bypasses permissions); Planning chats and main
+tickets `workspace-write` with the outputs folder as Codex's folder (always writable in Codex) and nothing else writable
+(the project folder named in their instructions); read-only answers `read-only`; sent again on every resume and turn. Board tools: `thread/start.config.mcp_servers`,
 the board's own as `ckanban` (replacing a same-name server of the user's `~/.codex/config.toml`) with the identity in
 its `env`; the board's other servers get their own `env` and the daemon's `CKANBAN_*` settings, never the identity.
 The run's own environment keeps the identity, so its shell commands (the `ckanban` CLI) know the run, as in Claude.

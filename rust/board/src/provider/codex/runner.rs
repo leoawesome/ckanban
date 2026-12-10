@@ -10,6 +10,10 @@
 //! Stop: `turn/interrupt`, up to `INTERRUPT_WAIT` for the turn to end, then input closed; Codex gets `EXIT_WAIT` to
 //! exit before its process group is killed. Shell commands Codex started don't die with it (they live in groups of
 //! their own), so the board lists Codex's process tree before it closes and kills what is left of it afterwards.
+//! A background job whose shell already exited (`server &`) is no longer in that tree: every Codex run carries its
+//! own tag in its environment (`RUN_TAG_ENV`), which its commands inherit, and after a stop the board also kills the
+//! user's processes that carry this run's tag (`tagged`). macOS hides the environment of its own system programs
+//! (`/bin/sleep`), so those are found only through the tree.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::process::Stdio;
@@ -37,6 +41,10 @@ const INTERRUPT_WAIT: Duration = Duration::from_secs(5);
 /// After input is closed, how long Codex has to exit before its group is killed (TERM, then KILL after as long again).
 const EXIT_WAIT: Duration = Duration::from_secs(5);
 const STDERR_TAIL: usize = 2048;
+
+/// The variable that tags every process of one Codex run (`<daemon pid>-<run number>-<start time>`), so Stop can find
+/// a job whose shell is gone; another run's tag, or none, is never touched.
+pub const RUN_TAG_ENV: &str = "CKANBAN_CODEX_RUN";
 
 /// Words for "Codex isn't signed in" (`setup_hint` turns them into what to do).
 pub const NOT_SIGNED_IN: &str = "Codex is not signed in on this Mac";
@@ -91,6 +99,10 @@ struct Run {
     /// Codex's process tree as last listed (stop, end of input): what to sweep once it is gone.
     tree: HashSet<u32>,
     tree_taken: bool,
+    /// This run's `RUN_TAG_ENV` value.
+    tag: String,
+    /// What the run may change (`rpc::rights`).
+    rights: rpc::Rights,
     /// The tool servers the board put in the thread's settings: only their tool calls are approved.
     board_servers: Vec<String>,
     daemon: Map<String, Value>,
@@ -189,7 +201,7 @@ impl Run {
 
     fn start_turn(&mut self, text: String) {
         let thread = self.tr.thread_id.clone();
-        let p = rpc::turn_params(&thread, &text, self.s.effort.as_deref(), rpc::read_only(&self.s));
+        let p = rpc::turn_params(&thread, &text, self.s.effort.as_deref(), &self.rights);
         self.turn = true;
         self.turn_id = None;
         self.idle_timer = None;
@@ -313,7 +325,7 @@ impl Run {
         match (method, id) {
             (Some(m), Some(id)) => {
                 let params = msg.get("params").cloned().unwrap_or(Value::Null);
-                let reply = match rpc::answer(&m, &params, rpc::read_only(&self.s), self.s.planning, &self.board_servers) {
+                let reply = match rpc::answer(&m, &params, !self.rights.may_edit(), self.s.planning, &self.board_servers) {
                     Ok(result) => json!({ "id": id, "result": result }),
                     Err((code, message)) => json!({ "id": id, "error": { "code": code, "message": message } }),
                 };
@@ -348,7 +360,7 @@ impl Run {
                     Some(Conversation::Resume(id)) => Some(id.clone()),
                     _ => None,
                 };
-                let p = rpc::thread_params(&self.s, resume.as_deref(), &self.daemon);
+                let p = rpc::thread_params(&self.s, &self.rights, resume.as_deref(), &self.daemon);
                 self.board_servers = p.pointer("/config/mcp_servers").and_then(Value::as_object).map(|m| m.keys().cloned().collect()).unwrap_or_default();
                 self.ask(if resume.is_some() { "thread/resume" } else { "thread/start" }, p, Ask::Thread, START_WAIT);
             }
@@ -566,6 +578,84 @@ async fn sweep(tree: &HashSet<u32>) {
     }
 }
 
+/// The user's processes (other than this one) whose environment has `RUN_TAG_ENV=tag`. Blocking (one `sysctl` or
+/// `/proc` read per process): call it on the blocking pool.
+pub fn tagged(tag: &str) -> Vec<u32> {
+    let want = format!("{RUN_TAG_ENV}={tag}");
+    let me = std::process::id();
+    let uid = unsafe { libc::getuid() };
+    let mut found = Vec::new();
+    // One `ps` for the pids of this user's processes (a few hundred to a few thousand: only read on a stop).
+    let Ok(out) = std::process::Command::new("ps").args(["-axo", "pid=,uid="]).stdin(Stdio::null()).stderr(Stdio::null()).output() else { return found };
+    for l in String::from_utf8_lossy(&out.stdout).lines() {
+        let mut w = l.split_whitespace();
+        let (Some(Ok(pid)), Some(Ok(u))) = (w.next().map(str::parse::<u32>), w.next().map(str::parse::<u32>)) else { continue };
+        if u != uid || pid <= 1 || pid == me {
+            continue;
+        }
+        if env_of(pid).is_some_and(|env| env.split(|b| *b == 0).any(|v| v == want.as_bytes())) {
+            found.push(pid);
+        }
+    }
+    found
+}
+
+/// A process's environment as `NAME=value` strings separated by NUL (None when it can't be read).
+#[cfg(target_os = "macos")]
+fn env_of(pid: u32) -> Option<Vec<u8>> {
+    // KERN_PROCARGS2: argc, the executable path, argv, then the environment, NUL separated.
+    let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as i32];
+    let mut size: libc::size_t = 0;
+    if unsafe { libc::sysctl(mib.as_mut_ptr(), 3, std::ptr::null_mut(), &mut size, std::ptr::null_mut(), 0) } != 0 || size < 4 {
+        return None;
+    }
+    let mut buf = vec![0u8; size];
+    if unsafe { libc::sysctl(mib.as_mut_ptr(), 3, buf.as_mut_ptr().cast(), &mut size, std::ptr::null_mut(), 0) } != 0 {
+        return None;
+    }
+    buf.truncate(size);
+    let argc = i32::from_ne_bytes(buf[..4].try_into().ok()?).max(0) as usize;
+    // Skip the path and its padding, then argc arguments: what is left is the environment.
+    let mut i = 4 + buf[4..].iter().position(|b| *b == 0)?;
+    while buf.get(i) == Some(&0) {
+        i += 1;
+    }
+    for _ in 0..argc {
+        i += buf.get(i..)?.iter().position(|b| *b == 0)? + 1;
+    }
+    Some(buf.split_off(i.min(buf.len())))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn env_of(pid: u32) -> Option<Vec<u8>> {
+    std::fs::read(format!("/proc/{pid}/environ")).ok()
+}
+
+/// After a stop: kills what is left of Codex's tree (`sweep`) and every process tagged with this run's `tag`.
+async fn sweep_run(tree: &HashSet<u32>, tag: &str) {
+    sweep(tree).await;
+    let t = tag.to_string();
+    let left = tokio::task::spawn_blocking(move || tagged(&t)).await.unwrap_or_default();
+    if left.is_empty() {
+        return;
+    }
+    for p in &left {
+        unsafe { libc::kill(*p as i32, libc::SIGTERM) };
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    for p in &left {
+        unsafe { libc::kill(*p as i32, libc::SIGKILL) };
+    }
+}
+
+/// A tag no other run of this daemon (or another daemon) has.
+fn new_tag() -> String {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = N.fetch_add(1, Ordering::SeqCst);
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    format!("{}-{n}-{nanos}", std::process::id())
+}
+
 async fn run(bin: String, s: RunSetup, w: RunWatch, ctl: Arc<Ctl>) -> RunOutput {
     let path_now = std::env::var("PATH").unwrap_or_default();
     let mut cmd = tokio::process::Command::new(&bin);
@@ -586,6 +676,14 @@ async fn run(bin: String, s: RunSetup, w: RunWatch, ctl: Arc<Ctl>) -> RunOutput 
     if let Some(t) = &temp {
         cmd.env("TMPDIR", t.path());
     }
+    let tag = new_tag();
+    cmd.env(RUN_TAG_ENV, &tag);
+    let rights = rpc::rights(&s, temp.is_some());
+    // The outputs folder is the thread's folder for an outputs-only run: it must exist (else nothing is writable).
+    let rights = match &rights {
+        rpc::Rights::Outputs { dir, .. } if std::fs::create_dir_all(dir).is_err() => rpc::Rights::ReadOnly,
+        _ => rights,
+    };
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0).kill_on_drop(false);
     let mut child = match cmd.spawn() {
         Ok(c) => c,
@@ -643,6 +741,8 @@ async fn run(bin: String, s: RunSetup, w: RunWatch, ctl: Arc<Ctl>) -> RunOutput 
         pid,
         tree: HashSet::new(),
         tree_taken: false,
+        tag,
+        rights,
         board_servers: Vec::new(),
         daemon,
     };
@@ -695,7 +795,7 @@ async fn run(bin: String, s: RunSetup, w: RunWatch, ctl: Arc<Ctl>) -> RunOutput 
         }
     }
     if r.stopping {
-        sweep(&r.tree).await;
+        sweep_run(&r.tree, &r.tag).await;
     }
     let stderr = stderr_task.await.unwrap_or_default();
     if let Some(t) = temp {
