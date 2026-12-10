@@ -4,6 +4,7 @@ import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { api, copy, type ActivityEntry } from "../../lib/api";
 import { ATTACHMENT_SRC, fileHref, fileKind, formatSize, opensInline } from "../../lib/attachText";
 import { FileLinkContext } from "../../lib/fileLinkContext";
+import { diagramBlocks, drawDiagrams, redrawOnTheme } from "./diagrams";
 import { draftText } from "./draftText";
 import { codePath, textPaths } from "./filePaths";
 import { opensNewTab } from "../../lib/links";
@@ -52,6 +53,7 @@ function thumbnails(html: string, commands?: SlashCommand[] | null, handles?: st
   fileCards(doc);
   if (files?.size) fileChips(doc, files);
   foldPaths(doc);
+  diagramBlocks(doc);
   copyBars(doc);
   if (drafts) draftCards(doc);
   return doc.body.innerHTML;
@@ -352,6 +354,10 @@ export function Markdown({ text, commands, handles, drafts }: { text: string; co
   const html = useMemo(() => thumbnails(clean, commands, handles, files, drafts), [clean, commands, handles?.join(" "), files, drafts]);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => fillSizes(ref.current), [html]);
+  useEffect(() => {
+    void drawDiagrams(ref.current);
+    return redrawOnTheme(ref.current);
+  }, [html]);
   return (
     <div ref={ref} className="md" dangerouslySetInnerHTML={{ __html: html }}
       onDoubleClick={(e) => { if ((e.target as HTMLElement).closest(".code-copy, .draft-copy, .path-chip, .path-fold-btn")) e.stopPropagation(); }}

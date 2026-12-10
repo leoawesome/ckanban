@@ -858,6 +858,22 @@ textarea { resize: vertical; font-size: var(--fs-md); }
 .md .code-copy:hover { background: var(--border); }
 .md .code-copy.done { color: var(--ok); }
 .md .code-copy.failed { color: var(--err); }
+/* Mermaid diagrams (features/chat/diagrams.ts): the drawing fits the message width; "Show source" opens the code. */
+.md .diagram { margin: 1em 0; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); overflow: hidden; }
+.md .diagram-view { padding: var(--sp-4); display: flex; justify-content: center; color: var(--muted); font-size: var(--fs-md); }
+.md .diagram-view svg { display: block; max-width: 100%; height: auto; }
+.md .diagram.failed .diagram-view { color: var(--err); justify-content: flex-start; }
+.md .diagram-src { border-top: 1px solid var(--border); }
+.md .diagram-src summary {
+  display: flex; align-items: center; min-height: 40px; padding: 0 var(--sp-3h); cursor: pointer; list-style: none;
+  color: var(--accent-text); font-size: var(--fs-md); font-weight: 600;
+}
+.md .diagram-src summary::-webkit-details-marker { display: none; }
+.md .diagram-src summary::before { content: "▸"; margin-right: var(--sp-2h); }
+.md .diagram-src[open] summary::before { content: "▾"; }
+.md .diagram-src summary:hover { background: var(--surface-2); }
+.md .diagram-src summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.md .diagram-src .code-block { margin: 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; }
 @media (max-width: 720px) {
   .md pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 }
