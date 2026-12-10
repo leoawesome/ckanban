@@ -128,6 +128,12 @@ export function nextInColumn(tickets: Placed[], id: string): string | null {
 /** The status menu: no Queued entry; In Progress starts the work now, or queues it until a slot is free. */
 export const STATUS_MENU = BOARD_COLUMNS.map((c) => (c.id === "in_progress" ? { ...c, hint: "Claude starts the work now, or as soon as a slot is free" } : c));
 
+/** Phone Move to list: one-line hints that fit at 390px. Only the columns that make Claude act get one; the desktop dropdown keeps STATUS_MENU's longer wording. */
+export const PHONE_MOVE_HINT: Partial<Record<Status, string>> = {
+  planning: "Talk it through with Claude first",
+  in_progress: "Claude starts now, or when a slot is free",
+};
+
 /** The status a menu pick saves: In Progress on a ticket that isn't there yet queues it, since only Claude puts a ticket in progress. */
 export const menuPick = (t: Placed, picked: Status): Status =>
   picked === boardColumnOf(t) ? t.status : picked === "in_progress" ? "ready" : picked;

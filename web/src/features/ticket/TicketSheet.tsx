@@ -5,9 +5,7 @@ import { HELP_ITEMS, type HelpState } from "../../app/HelpMenu";
 import { messageHash, useHelper } from "../helper/helper";
 import { CheckIcon, ChevronRightIcon } from "../../components/icons";
 import { Modal } from "../../components/Modal";
-
-/** Move to rows that show their column's hint under the name. */
-const LIST_HINT = new Set(["planning", "in_progress"]);
+import { PHONE_MOVE_HINT, type Status } from "../board/columns";
 
 /** The helper's line about this ticket's open wait (the Inbox's "Urgent: Phone 14:02; …") and its message, while the helper is on. */
 export function useHelperLine(slug: string, ticketId: string): { line: string; msg?: string } | null {
@@ -90,8 +88,7 @@ export function TicketSheet({ slug, ticketId, title, details, columns, current, 
         <div className="ts-cols" role="group" aria-labelledby="ts-move">
           {columns.map((c) => {
             const here = c.value === current;
-            // Only the columns that make Claude act get a hint line; the others are plain enough from their name.
-            const hint = LIST_HINT.has(c.value) ? c.hint : undefined;
+            const hint = PHONE_MOVE_HINT[c.value as Status];
             return (
               <button key={c.value} type="button" className={`ts-col sp-col-${c.value}${here ? " current" : ""}`} aria-pressed={here}
                 onClick={() => { onClose(); if (!here) onMove(c.value); }}>
