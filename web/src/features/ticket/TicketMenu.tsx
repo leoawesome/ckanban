@@ -203,8 +203,9 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
               </button>
             )}
             <div className="menu-sep" role="separator" />
-            <CapRow ticket={ticket} boardCap={boardCap} onCap={onCap} />
-            <div className="menu-sep" role="separator" />
+            {/* The dollar cap is Claude's: another AI's runs don't count dollars, so it isn't offered there. */}
+            {!otherAi && <><CapRow ticket={ticket} boardCap={boardCap} onCap={onCap} />
+            <div className="menu-sep" role="separator" /></>}
             {onPin && (
               <button role="menuitem" className="menu-item" onClick={pick(onPin)}
                 title={ticket.pinnedAt ? "Let the card go back to its usual place in the column" : "Keep the card at the top of its column, wherever it moves, until Done"}>

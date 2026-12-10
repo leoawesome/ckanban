@@ -1,6 +1,6 @@
 import { EFFORTS, KIND_DEFAULTS, MODELS, modelOptions, setLearnedVersions, taskModel, TASK_ROWS, type ModelPick, type ProviderId, type TaskModels } from "../../lib/models";
 import type { TicketKind } from "../family/family";
-import { aiEfforts, aiModelOptions } from "../../lib/aiModels";
+import { aiEfforts, aiModelLabel, aiModelOptions, defaultAiModel } from "../../lib/aiModels";
 import { providerInfo, useProviders } from "../../hooks/useProviders";
 import { AiSection, aiUsable } from "./AiSection";
 import { useEffect, useId, useMemo, useState } from "react";
@@ -76,6 +76,11 @@ export function ProfileDialog({ profile, onClose, onSaved, onDeleted, onOpenTeam
   const [codexEffort, setCodexEffort] = useState(profile?.codexEffort ?? "");
   const providers = useProviders();
   const codexInfo = providerInfo(providers, "codex");
+  // What a Codex task row left on "Board's" really uses: the Codex model and effort above, else Codex's own defaults.
+  // Named in the row (closed picker) as the mockup does, so the row says what runs.
+  const codexBoardModel = codexModel || defaultAiModel(codexInfo);
+  const codexBoardEffort = (rowModel: string): string | null => codexEffort
+    || codexInfo?.models.find((m) => m.id === (rowModel || codexBoardModel))?.defaultEffort || null;
   // The AI column and the cap's Codex note show once Codex is on this computer, or when the board already uses it.
   const codexInUse = !!codexInfo?.installed || boardAi === "codex" || taskPicks.some((p) => p.provider === "codex");
   const setTaskPick = (i: number, patch: Partial<ModelPick>) => setTaskPicks((ps) => ps.map((p, j) => (j === i ? { ...p, ...patch } : p)));
@@ -492,14 +497,16 @@ export function ProfileDialog({ profile, onClose, onSaved, onDeleted, onOpenTeam
                         <td className="task-model">
                           <Select ariaLabel={`${r.label} model`} className="roster-select" value={pick.model}
                             onChange={(v) => setTaskPick(i, { model: v })}
-                            options={codexRow ? [{ value: "", label: "Board's model" }, ...aiModelOptions("codex", codexInfo, pick.model || null)] : modelOptions(pick.model)} />
+                            options={codexRow ? [{ value: "", label: "Board's model", hint: codexBoardModel ? aiModelLabel("codex", codexBoardModel, codexInfo) : undefined }, ...aiModelOptions("codex", codexInfo, pick.model || null)] : modelOptions(pick.model)}
+                            renderValue={codexRow ? (o) => (o?.value === "" && codexBoardModel ? aiModelLabel("codex", codexBoardModel, codexInfo) : o?.label) : undefined} />
                         </td>
                         <td className="task-effort">
                           <Select ariaLabel={`${r.label} effort`} className="roster-select" value={pick.effort}
                             onChange={(v) => setTaskPick(i, { effort: v })}
                             options={codexRow
-                              ? [{ value: "", label: "Board's" }, ...aiEfforts("codex", codexInfo, pick.model || codexModel || null).map((e) => ({ value: e, label: e }))]
-                              : EFFORTS.map((e) => ({ value: e, label: e }))} />
+                              ? [{ value: "", label: "Board's", hint: codexBoardEffort(pick.model) ?? undefined }, ...aiEfforts("codex", codexInfo, pick.model || codexBoardModel).map((e) => ({ value: e, label: e }))]
+                              : EFFORTS.map((e) => ({ value: e, label: e }))}
+                            renderValue={codexRow ? (o) => (o?.value === "" ? codexBoardEffort(pick.model) ?? o.label : o?.label) : undefined} />
                         </td>
                       </tr>
                     );

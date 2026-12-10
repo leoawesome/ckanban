@@ -67,7 +67,7 @@ function AiOption({ choice, on, disabled, onPick }: { choice: AiChoice; on: bool
   const look = useAvatar(choice.id);
   const name = useBotName(choice.id);
   return (
-    <button type="button" role="radio" aria-checked={on} data-ai={choice.id} className="ai-pick-opt" tabIndex={on ? 0 : -1}
+    <button type="button" role="radio" aria-checked={on} data-ai={choice.id} data-tile={look.tile} className="ai-pick-opt" tabIndex={on ? 0 : -1}
       aria-disabled={choice.off || undefined} aria-describedby={choice.off ? "ai-pick-hint" : undefined} disabled={disabled}
       onClick={() => { if (!choice.off) onPick(); }}>
       <AvatarFace look={look} size={52} />

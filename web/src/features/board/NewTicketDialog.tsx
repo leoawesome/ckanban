@@ -82,7 +82,9 @@ export function NewTicketDialog({ slug, folder, profile, knownTags = [], tickets
   const claudeEffort = (profile?.effort === "ultracode" ? "xhigh" : profile?.effort) || null;
   const boardModelOf = (id: ProviderId) => id === "claude" ? claudeModel : profile?.codexModel || defaultAiModel(providerInfo(providers, id));
   const boardModel = boardModelOf(ai);
-  const boardEffort = ai === "claude" ? claudeEffort : profile?.codexEffort || null;
+  // Codex: the board's Codex effort, else what the model itself defaults to, so "Board default (medium)" names it.
+  const boardEffort = ai === "claude" ? claudeEffort
+    : profile?.codexEffort || aiInfo?.models.find((m) => m.id === (model || boardModel))?.defaultEffort || null;
   const label = (m: string) => aiModelLabel(ai, m, aiInfo);
   const runs = runsOn({ model, effort, boardModel, boardEffort, word: label });
   const choices = aiChoices(providers, (id) => {

@@ -1,7 +1,7 @@
-import type { ReactNode } from "react";
+import { useContext, type ReactNode } from "react";
 import { ArrowDownIcon } from "../../components/icons";
-import { ClaudeFace, LiveLine } from "./ConvTurn";
-import { useClaudeName } from "../avatar/AvatarFace";
+import { ChatBot, ClaudeFace, LiveLine } from "./ConvTurn";
+import { useBotName } from "../avatar/AvatarFace";
 
 /**
  * The strip just above the message box (mockup C's two parts, drawn in B's style).
@@ -39,7 +39,7 @@ export function NeedsYouBar({ detail, onAnswer, answerLabel = "Answer", children
   /** The quick replies. */
   children?: ReactNode;
 }) {
-  const claude = useClaudeName();
+  const claude = useBotName(useContext(ChatBot));
   return (
     <div className="needs-bar" role="region" aria-label={`${claude} needs you`}>
       <div className="needs-head">

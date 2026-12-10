@@ -47,7 +47,8 @@ import { FixChecksBanner } from "./FixChecks";
 import { PrList } from "./PrList";
 import { Select } from "../../components/Select";
 import { phoneStatus, turnReason, turnStep } from "./phoneStatus";
-import { useBotName, useClaudeName } from "../avatar/AvatarFace";
+import { useBotName } from "../avatar/AvatarFace";
+import { ChatBot } from "../chat/ConvTurn";
 import { useProvider } from "../../hooks/useProviders";
 import { aiModelLabel, defaultAiModel } from "../../lib/aiModels";
 import { SessionPicker, sessionLabel } from "../../components/SessionPicker";
@@ -115,10 +116,11 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   /** 📌 Pin (true) or unpin this ticket (with the board's Undo note). */
   onPin?: (on: boolean) => void;
 }) {
-  const claude = useClaudeName();
-  // The ticket's AI: another one than Claude hides the Claude-only parts (left out, not greyed).
+  // The ticket's AI: another one than Claude hides the Claude-only parts (left out, not greyed). Its name stands in for
+  // Claude's in the panel's words (Stop, notes), and its face in the finish mark.
   const ai = useProvider(ticket, profile);
   const aiName = useBotName(ai.id);
+  const claude = aiName;
   const otherAi = ai.id === "claude" ? null : aiName;
   const aiModel = otherAi ? ticket.model || profile.codexModel || defaultAiModel(ai.info) : null;
   const aiTag = otherAi ? `${aiName}${aiModel ? ` · ${aiModelLabel(ai.id, aiModel, ai.info)}` : ""}` : null;
@@ -827,6 +829,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     )}</>,
   };
   return (
+    <ChatBot.Provider value={ai.id}>
     <FileLinksProvider slug={slug} ticketId={ticket.id} panel={panelRef}>
     <div ref={wrapRef} className={`drawer-wrap${slideIn ? "" : " no-fade"}${leaving ? " leaving" : ""}${beside ? " beside-panels" : ""}`}
       style={beside ? { right: beside.right, top: beside.top } : undefined} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -1075,5 +1078,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
       </aside>
     </div>
     </FileLinksProvider>
+    </ChatBot.Provider>
   );
 }

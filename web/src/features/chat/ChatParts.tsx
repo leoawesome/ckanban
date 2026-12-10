@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import { type SessionEntry, type Ticket } from "../../lib/api";
 import { liveLine, runMood } from "../avatar/avatarMood";
-import { useClaudeName } from "../avatar/AvatarFace";
+import { useBotName } from "../avatar/AvatarFace";
+import { ticketProvider } from "../../hooks/useProviders";
 import { CopyIcon, DownloadIcon, FileTextIcon, MoreIcon } from "../../components/icons";
 import { MoreSheet } from "../../app/PhoneNav";
 import { replyText } from "../ticket/simplifyText";
-import { ClaudeFace } from "./ConvTurn";
+import { ChatBot, ClaudeFace } from "./ConvTurn";
 import { wakeLabel } from "./chatTurns";
 import { commandNote, messageCommand, type SlashCommand } from "./slashText";
 import { norm } from "../../lib/pendingBubbles";
@@ -214,13 +215,17 @@ export const SIDE_WAIT_MS = 3000;
  */
 export function StepsWorking({ ticket, tickets, onOpenTicket }: { ticket: Ticket; tickets: Ticket[]; onOpenTicket: (id: string) => void }) {
   const steps = useMemo(() => stepsWorking(tickets, ticket), [tickets, ticket]);
-  const claude = useClaudeName();
+  const one0 = steps.length === 1 && steps[0].running ? steps[0] : null;
+  // One working step: its own AI's face and name (a Codex task under a Claude ticket shows the owl); else the chat's.
+  const bot = useContext(ChatBot);
+  const ai = one0 ? ticketProvider(one0) : bot;
+  const claude = useBotName(ai);
   const line = stepsLine(steps);
   if (!line) return null;
-  const one = steps.length === 1 && steps[0].running ? steps[0] : null;
+  const one = one0;
   return (
     <div className="steps-live" role="status" aria-live="polite" title={stepsLineText(steps.map((t) => t.title))}>
-      <ClaudeFace mood={one ? runMood(one.lastActivity) : "working"} size={24} />
+      <ChatBot.Provider value={ai}><ClaudeFace mood={one ? runMood(one.lastActivity) : "working"} size={24} /></ChatBot.Provider>
       <span className="steps-live-text">
         {line.lead}{" "}
         {/* One task per line: a button can't flow inline like text, so ", " between long names could start a line. */}
