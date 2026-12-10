@@ -100,7 +100,7 @@ for (let i = 0; i < DONE; i++) {
   const doneAt = new Date(Date.UTC(2026, 10, 13) - i * 600_000).toISOString();
   const old = i >= DONE - 6;
   const at = old ? "2026-09-01T00:00:00.000Z" : doneAt;
-  const dir = mk(`t_20261001_d${b36(i)}`, `Done ${i} ${said(i, 3)}`, "done", { outcome: "done", doneAt: at, runCount: old ? 3 : 1 }, at);
+  const dir = mk(`t_20261001_d${b36(i)}`, `Done ${i} ${said(i, 3)}`, "done", { outcome: "done", doneAt: at, runCount: old ? 3 : 1, ...(i % 5 === 0 ? { sessionId: doneSession(i) } : {}) }, at);
   if (i === DONE - 1) runLog(dir, 10, 500, true);
   else if (old) runLog(dir, 3, 60, false);
   else if (i % 100 === 0) runLog(dir, 1, 20, false);
@@ -143,6 +143,11 @@ for (const [k, sid] of [["c1", "44444444-4444-4444-8444-444444444441"], ["c2", "
   session(sid, 200);
   mk(`t_20261101_${k}aa`, `Medium chat ${k}`, "review", { sessionId: sid, worktree: FOLDER, outcome: "done", runCount: 1 });
 }
+// Every 5th Done ticket has a short chat (a real board has a transcript for most tickets): chat search indexes them.
+function doneSession(i: number) {
+  return `66666666-0000-4000-8000-${String(i).padStart(12, "0")}`;
+}
+for (let i = 0; i < DONE; i += 5) session(doneSession(i), 20);
 const S2 = "22222222-2222-4222-8222-222222222222";
 session(S2, 1250);
 const chats = join(HOME, "profiles", SLUG, "chats");

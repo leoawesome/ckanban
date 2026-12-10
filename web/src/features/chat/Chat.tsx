@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { taskStart, TASK_START_HINT } from "../ticket/taskStart";
+import { finishJump, useChatJump } from "../chatsearch/chatJump";
 import {
   api, NotStarted, onReconnect, subscribe, type Huddle, type OutputFile, type QueuedMessage, type SessionEntry, type Ticket,
 } from "../../lib/api";
@@ -487,6 +488,41 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     });
   };
 
+  // A ⌘K chat search hit (chatJump.ts): this chat loads older pages until the message is in, then scrolls to it and
+  // rings it. A hit in one of this ticket's tasks opens that task's panel, whose chat takes it.
+  const hitJump = useChatJump();
+  const jumpLoading = useRef(false);
+  useEffect(() => {
+    if (!hitJump || hitJump.board !== slug || hitJump.openIn !== ticket.id && hitJump.ticket !== ticket.id) return;
+    if (hitJump.ticket !== ticket.id) {
+      if (sheet.id !== hitJump.ticket) sheet.open(hitJump.ticket);
+      return;
+    }
+    if (!page || jumpLoading.current) return;
+    if (page.entries.some((e) => e.uuid === hitJump.uuid)) {
+      // Drawn on the next frames (a long page can take a few): look for up to 2 seconds.
+      const until = performance.now() + 2000;
+      let frame = 0;
+      const look = () => {
+        const el = scroller.current?.querySelector<HTMLElement>(`[data-entry="${CSS.escape(hitJump.uuid)}"]`);
+        if (el) {
+          stickToBottom.current = false;
+          flash(el, "center");
+          finishJump(hitJump);
+        } else if (performance.now() < until) frame = requestAnimationFrame(look);
+        else finishJump(hitJump);
+      };
+      frame = requestAnimationFrame(look);
+      return () => cancelAnimationFrame(frame);
+    }
+    // Not loaded yet: the pages before, 500 entries at a time; gone (rewound past it): nothing to show.
+    if (page.start === 0) return finishJump(hitJump);
+    jumpLoading.current = true;
+    api.conversation(slug, ticket.id, page.start, 500).then((r) => {
+      setPage((prev) => prev && prev.start === page.start ? { entries: [...r.entries, ...prev.entries], start: r.start } : prev);
+    }).catch(() => finishJump(hitJump)).finally(() => { jumpLoading.current = false; });
+  }, [hitJump?.n, page, sheet.id, ticket.id]);
+
   const loadEarlier = async () => {
     if (!page || page.start === 0) return;
     setLoadingEarlier(true);
@@ -638,7 +674,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           if (e.role === "user") {
             const canGo = !!e.rewind && !old;
             return (
-              <UserMessage key={e.uuid} at={e.at} text={e.text} className={old ? "inherited" : undefined} off={actionsOff} onError={latestError}
+              <UserMessage key={e.uuid} entry={e.uuid} at={e.at} text={e.text} className={old ? "inherited" : undefined} off={actionsOff} onError={latestError}
                 seen={b === seenBlock ? claude : undefined}
                 fork={canGo ? { title: ticket.title, run: () => latest.current.forkFrom(e.uuid) } : undefined}
                 rewind={canGo ? {
@@ -665,7 +701,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           }
           const shown = () => simpler.textFor(e.uuid) ?? replyText(e.text);
           return (
-            <Turn key={e.uuid} start={l.start} at={e.at} className={inherited}>
+            <Turn key={e.uuid} entry={e.uuid} start={l.start} at={e.at} className={inherited}>
               {e.text && <div className="reply-text"><Markdown text={shown()} drafts /></div>}
               {tgMarks.out.has(e.uuid) && <span className="tg-mark" title="This reply was sent to you in Telegram">sent to Telegram</span>}
               {e.text && replyText(e.text) && (

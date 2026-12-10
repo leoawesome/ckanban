@@ -26,6 +26,7 @@ pub mod chat_cache;
 pub mod feed;
 pub mod ticket_files;
 pub mod cache;
+pub mod chat_index;
 pub mod routes;
 pub mod service;
 pub mod watcher;

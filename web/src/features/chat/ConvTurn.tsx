@@ -72,7 +72,7 @@ export function LetterAvatar({ seed, name }: { seed: string; name: string }) {
   return <span className="turn-av" style={{ background: avatarColor(seed) }} aria-hidden>{avatarLetter(name)}</span>;
 }
 
-export function Turn({ start, avatar = <ClaudeAvatar />, name: given, sub, at, className, style, children }: {
+export function Turn({ start, avatar = <ClaudeAvatar />, name: given, sub, at, className, style, entry, children }: {
   /** First row of the turn: shows the name line. */
   start: boolean;
   /** Drawn on every row; only the group's last row shows it (styles.css). null: none, for a row that isn't a message
@@ -86,12 +86,14 @@ export function Turn({ start, avatar = <ClaudeAvatar />, name: given, sub, at, c
   className?: string;
   /** E.g. a sender's colour (`--peer`) for its tinted bubble and name. */
   style?: CSSProperties;
+  /** The message's uuid, for a jump to it (⌘K's chat search). */
+  entry?: string;
   children: ReactNode;
 }) {
   const claude = useClaudeName();
   const name = given ?? claude;
   return (
-    <div className={`turn${start ? " start" : ""}${className ? ` ${className}` : ""}`} style={style}>
+    <div className={`turn${start ? " start" : ""}${className ? ` ${className}` : ""}`} style={style} data-entry={entry}>
       {avatar}
       {start && (
         <div className="turn-name">

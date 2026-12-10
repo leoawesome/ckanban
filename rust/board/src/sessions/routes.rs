@@ -56,7 +56,8 @@ pub fn wanted(method: &str, path: &str) -> bool {
     let p: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
     matches!(
         p.as_slice(),
-        ["api", "profiles", _, "sessions"]
+        ["api", "chat-search"]
+            | ["api", "profiles", _, "sessions"]
             | ["api", "profiles", _, "chat", "search" | "read"]
             | ["api", "profiles", _, "tickets", _, "conversation"]
             | ["api", "profiles", _, "tickets", _, "tool" | "agent", _]
@@ -119,6 +120,9 @@ impl Sessions {
         let mut parts = Vec::with_capacity(raw.len());
         for p in raw {
             parts.push(percent_encoding::percent_decode_str(p).decode_utf8().ok()?.into_owned());
+        }
+        if parts.first().map(String::as_str) == Some("chat-search") {
+            return self.chat_search_route(req);
         }
         let slug = parts.get(1)?.clone();
         let Some(profile) = self.tickets.profile(&slug) else { return err(404, format!("board {slug} not found")) };
@@ -344,6 +348,20 @@ impl Sessions {
             Ok(r) => ok(json!({ "text": search::matches_text(&tid, &query, &r, tools) })),
             Err(e) => err(400, e),
         }
+    }
+
+    /// `/api/chat-search?q=&limit=`: messages on every board's tickets that have every word (⌘K's "In chats"). For the
+    /// page only: a run or huddle helper looks things up with search_chat, which keeps to the chats it may read.
+    fn chat_search_route(&self, req: &Req) -> Option<Reply> {
+        if req.run.is_some() || req.huddle {
+            return err(403, "chat search across boards is for the board's page; in a run, use search_chat");
+        }
+        let q = req.query.as_deref();
+        let query = query_get(q, "q").unwrap_or_default();
+        let limit = query_get(q, "limit").and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(super::chat_index::DEFAULT_LIMIT);
+        self.chat_index_kick();
+        let (hits, total) = self.chat_index.search(&query, limit);
+        ok(json!({ "hits": hits, "total": total, "indexing": self.chat_index.indexing() }))
     }
 
     fn read_route(&self, req: &Req, slug: &str, q: Option<&str>) -> Option<Reply> {

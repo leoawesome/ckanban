@@ -253,3 +253,24 @@ export interface ClaudeSession {
   live: boolean;
   ticket: { id: string; title: string } | null;
 }
+
+/** One message ⌘K's chat search found (`GET /api/chat-search`). */
+export interface ChatHit {
+  board: string;
+  ticketId: string;
+  title: string;
+  status: string;
+  /** A task without a card of its own opens in this ticket's chat (its main ticket). */
+  openIn?: string;
+  uuid: string;
+  at: string;
+  who: "you" | "claude";
+  snippet: string;
+}
+
+export interface ChatSearch {
+  hits: ChatHit[];
+  total: number;
+  /** The daemon is still reading chats for the first time: some aren't searched yet. */
+  indexing: boolean;
+}

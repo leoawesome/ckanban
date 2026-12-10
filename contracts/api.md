@@ -633,6 +633,7 @@ for an unknown board.
 | POST | `/api/profiles/:slug/find-links` | user only | 200 `Linker.find()` suggestions | 403, 502 |
 | POST | `/api/profiles/:slug/automation-setup` | user only | 201 `TicketView` (new Planning ticket, `automationSetup: true`) | 403 |
 | POST | `/api/profiles/:slug/checkin-setup` | user only | 201 `TicketView` (`checkinSetup: true`) | 403 |
+| GET | `/api/chat-search` | query `q` (every word must start a word of the message, any order), `limit?` (default 8, at most 50); the page only | 200 `{hits: [{board, ticketId, title, status, uuid, at, who: "you"\|"claude", snippet}], total, indexing}`: user and Claude messages of every board's tickets, newest first, at most 2 a ticket | 403 from a run or huddle helper |
 | GET | `/api/profiles/:slug/chat/search` | query `ticket` (default: the caller's own run ticket), `q`, `tools=1` | 200 `{text}` | 400 no ticket or bad query, 404 ticket, 403 out of reach |
 | GET | `/api/profiles/:slug/chat/read` | query `ref` (`<sessionId>:<n>`), `before?`, `after?` | 200 `{text}` | 400 bad ref, 404 no such chat, 403 out of reach |
 

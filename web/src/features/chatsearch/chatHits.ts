@@ -1,0 +1,28 @@
+// Words of a ⌘K query found in a chat snippet, for the highlight: the daemon matches where a word of the message
+// starts with a word of the query, any case (rust/board/src/sessions/chat_index.rs); this marks the same places.
+
+/** The query's words, lower case, no repeats (at most 8, as the daemon uses). */
+export function queryWords(q: string): string[] {
+  const seen = new Set<string>();
+  return q.toLowerCase().split(/\s+/).map((w) => w.replace(/^["'“”]+|["'“”]+$/g, "")).filter((w) => w && !seen.has(w) && seen.add(w)).slice(0, 8);
+}
+
+const wordChar = (c: string | undefined) => !!c && /[\p{L}\p{N}_]/u.test(c);
+
+/** Character indexes (UTF-16, as `highlightRuns` takes them) of every match of a query word at a word start. */
+export function wordHits(text: string, q: string): number[] {
+  const lower = text.toLowerCase();
+  // Lower-casing can change a string's length (rare letters): then nothing is marked rather than the wrong letters.
+  if (lower.length !== text.length) return [];
+  const at = new Set<number>();
+  for (const w of queryWords(q)) {
+    let from = 0;
+    for (;;) {
+      const i = lower.indexOf(w, from);
+      if (i < 0) break;
+      if (!wordChar(w[0]) || !wordChar(text[i - 1])) for (let k = i; k < i + w.length; k++) at.add(k);
+      from = i + 1;
+    }
+  }
+  return [...at].sort((a, b) => a - b);
+}

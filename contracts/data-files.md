@@ -115,7 +115,7 @@ it listed).
   spend-days.json  telegram-spend.json  telegram-desk-spend.json  helper-spend.jsonl  usage-windows.json   CORE (history)
   plan-windows.json                                                                               CORE (history, plan %)
   messages.json  waits.json  helper-state.json  telegram-*.json  claude-signin.json                STATE
-  session-summaries.json  usage-last.json  mcp-seen.json  claude-ai-connectors.json
+  session-summaries.json  usage-last.json  mcp-seen.json  claude-ai-connectors.json  chat-index/<sessionId>.json
   claude-commands.json  model-versions.json  automation-bin/ckanban                               CACHE
   last-update.json                                                                                STATE (last update)
   daemon.log(.1,.2)  debug/  share-tmp/  side-calls/  artifact-helper/  signin/
@@ -211,6 +211,7 @@ helper-state.json
 version-history-pending.json
 telegram-*.json
 session-summaries.json
+chat-index/<file>                 # chat search: each session's messages ({format, v, msgs}); safe to delete
 usage-last.json
 mcp-seen.json
 claude-ai-connectors.json

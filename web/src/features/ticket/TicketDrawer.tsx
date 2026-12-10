@@ -1,6 +1,7 @@
 import { shapeAllowed } from "../chat/shapeText";
 import { useKeyboardFit } from "../../lib/sheet";
 import { hashIsTicket, readTabLink } from "./tabLink";
+import { useChatJump } from "../chatsearch/chatJump";
 import { READ_TAKEN } from "../helper/helper";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { setCoveredFrom } from "../board/cardMotion";
@@ -146,6 +147,11 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     // A card badge or Start huddle shows the current round; a dock row its own.
     setHuddlePick(tabRequest.huddleId ?? null);
   }, [tabRequest?.n]);
+  // A ⌘K chat search hit in this ticket's chat (or one of its tasks'): the Chat tab, where the chat takes the jump.
+  const jump = useChatJump();
+  useEffect(() => {
+    if (jump && jump.board === slug && jump.openIn === ticket.id) setTab("chat");
+  }, [jump?.n, ticket.id]);
   // Opening the ticket tells a follow-up's Claude the user looked (the server writes it at most every 5 minutes) and
   // stops its helper reminders. Sent again whenever the drawer shows it anew: it starts waiting on the user while open
   // (after a short wait, so the board has its wait on record), or the user comes back to the board's window.

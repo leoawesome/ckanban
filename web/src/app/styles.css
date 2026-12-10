@@ -2957,6 +2957,9 @@ button.badge.job-chip:hover { filter: brightness(0.96); text-decoration: underli
 .cmdbar-title mark { background: none; color: var(--accent-text); font-weight: 700; }
 .cmdbar-snippet { display: block; margin-top: var(--sp-1); font-size: var(--fs-xs); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cmdbar-snippet-label { font-weight: 600; }
+/* A chat message (⌘K "In chats"): up to two lines of it, so a phrase isn't cut off at the window's edge. */
+.cmdbar-snippet.cmdbar-chat-text { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.cmdbar-when { flex: none; font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
 .cmdbar-icon { width: 14px; flex: none; display: flex; justify-content: center; color: var(--muted); }
 .cmdbar-board { flex: none; font-size: var(--fs-xs); color: var(--muted); max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cmdbar-board.here { font-weight: 600; }

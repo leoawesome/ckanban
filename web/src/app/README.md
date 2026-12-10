@@ -6,3 +6,5 @@ The shell of the web UI: the entry point (`main.tsx`), `App.tsx`, the header, ph
 `liveEvents.ts`: one live connection per browser. The tab holding the "ckanban-events" Web Lock opens `/api/events`, relays every event on a BroadcastChannel and sends a heartbeat each second; a visible tab that hears nothing for 5 s takes the lock over (`steal`), the leader lets go when the page freezes or is put away, reopens a connection that gave up, and every take-over makes each tab refetch once.
 
 `Shortcuts.tsx` also holds the B / ⌘B board switcher: main boards first, then a folded "Less used" group (the board's `lessUsed` flag, set from each row's ⋯ menu through `PATCH /api/profiles/:slug`). The order comes from `lib/boardOrder.ts`, which the header menu, ⌘K and the 1…9 and `[` `]` keys share.
+
+`CommandBar.tsx` (⌘K) also lists "In chats": messages from every board's ticket chats that have every typed word (the daemon's `GET /api/chat-search`); picking one opens that chat at the message (`features/chatsearch/`).

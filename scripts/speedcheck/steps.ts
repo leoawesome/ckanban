@@ -194,6 +194,22 @@ export const DESKTOP: Step[] = [
     },
   },
   {
+    // Chat search: a phrase from deep in the long chat ticket's transcript, found by the daemon's chat index.
+    step: "⌘K search in chats", limitMs: 1500,
+    run: async (c) => {
+      const p = c.page;
+      await p.key("k", 4, "KeyK");
+      need(await p.waitFor(`document.querySelector('.cmdbar input')`, 3000), "⌘K did not open");
+      const t = performance.now();
+      await p.type("item 1203 line");
+      const ok = await p.waitFor(`[...document.querySelectorAll('[role=option][id^="cmd-c_"]')].some(o => o.textContent.includes("Long chat ticket") && o.textContent.includes("1203"))`, 10_000);
+      const ms = ok === null ? null : performance.now() - t;
+      await p.key("Escape", 0, "Escape");
+      await Bun.sleep(300);
+      return { ms };
+    },
+  },
+  {
     step: "Drag a card Backlog → Review", limitMs: 2000,
     run: async (c) => {
       const p = c.page;

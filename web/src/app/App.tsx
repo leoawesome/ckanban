@@ -63,6 +63,7 @@ import { FindLinksDialog } from "../features/ticket/FindLinksDialog";
 import { Select } from "../components/Select";
 import { BoardSwitcher, ShortcutsDialog } from "./Shortcuts";
 import { CommandBar, type CommandAction } from "./CommandBar";
+import { requestChatJump } from "../features/chatsearch/chatJump";
 import { HintLegend, KeyHint, useHintReveal } from "../components/KeyHint";
 import { teamButtonText } from "../features/huddle/huddleText";
 import { TicketDrawer } from "../features/ticket/TicketDrawer";
@@ -1168,7 +1169,7 @@ export function App() {
               <TagFilter tickets={tickets} picked={tagFilter} onChange={setTagFilter} />
             </div>
             <button className="link-btn phone-only board-search-all" onClick={() => setCommandBar(true)}>
-              <SearchIcon size={16} />Search every board and action ›
+              <SearchIcon size={16} />Search chats, every board and action ›
             </button>
             {/* One live region for the whole board, always mounted so the first count is read too. */}
             <span className="sr-only" role="status">
@@ -1259,6 +1260,12 @@ export function App() {
           onOpenTicket={(board, id) => {
             if (board !== slug) switchBoard(board);
             openTicket(id, board);
+          }}
+          onOpenChat={(hit) => {
+            const openIn = hit.openIn ?? hit.ticketId;
+            requestChatJump({ board: hit.board, ticket: hit.ticketId, openIn, uuid: hit.uuid });
+            if (hit.board !== slug) switchBoard(hit.board);
+            openTicket(openIn, hit.board);
           }} />
       )}
       {schedulesOpen && profile && (

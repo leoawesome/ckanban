@@ -520,6 +520,11 @@ impl SessionCache {
         Some(r)
     }
 
+    /// The session's own transcript parsed (only what it gained since the last read), for the chat search index.
+    pub fn parsed_own(self: &Arc<Self>, id: &str) -> Option<Arc<Parsed>> {
+        self.parsed(id)
+    }
+
     /// The session parsed, with what the provider keeps next to it (sub-agents' transcripts, workflow runs) merged in.
     pub fn get(self: &Arc<Self>, id: &str) -> Option<Arc<Parsed>> {
         let f = self.locate(id)?;

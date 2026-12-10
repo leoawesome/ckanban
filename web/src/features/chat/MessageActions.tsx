@@ -33,7 +33,7 @@ export interface ForkSpec {
  * seen: Claude has taken the message: "✓ Seen by Claude" first in the row under the bubble (always shown, also on a
  * phone, where it shares the line with the ⋯).
  */
-export function UserMessage({ at, text, sending, seen, className, bubbleClass, off, fork, rewind, onError, children }: {
+export function UserMessage({ at, text, sending, seen, className, bubbleClass, off, fork, rewind, onError, entry, children }: {
   at?: string;
   /** What Copy copies (pasted images become "[image]"). */
   text: string;
@@ -42,6 +42,8 @@ export function UserMessage({ at, text, sending, seen, className, bubbleClass, o
   seen?: string;
   className?: string;
   bubbleClass?: string;
+  /** The message's uuid, for a jump to it (⌘K's chat search). */
+  entry?: string;
   /** Why Fork and Rewind are off now (a run is going), or null. */
   off: string | null;
   fork?: ForkSpec;
@@ -79,7 +81,7 @@ export function UserMessage({ at, text, sending, seen, className, bubbleClass, o
     toggle();
   };
   return (
-    <div className={`me-wrap user-msg${panel ? " open" : ""}${shown ? " shown" : ""}${className ? ` ${className}` : ""}`}>
+    <div className={`me-wrap user-msg${panel ? " open" : ""}${shown ? " shown" : ""}${className ? ` ${className}` : ""}`} data-entry={entry}>
       <div className={`conv-msg user${bubbleClass ? ` ${bubbleClass}` : ""}`} onClick={phone && !sending ? tap : undefined}>{children}</div>
       <div className={`me-actions${sending ? " sending" : ""}`}>
         {sending ? <span className="msg-time">Sending…</span> : (

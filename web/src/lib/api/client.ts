@@ -7,12 +7,18 @@ import type { SlashCommand } from "../../features/chat/slashText";
 import type { TicketUsage, UsageResult } from "../../features/usage/usage";
 import { isImageFile } from "../attachText";
 import { req } from "./request";
+
+/** `?a=1&b=2` of the values given (none: ""). */
+const queryOf = (q: Record<string, number | undefined>): string => {
+  const parts = Object.entries(q).filter(([, v]) => v !== undefined).map(([k, v]) => `${k}=${v}`);
+  return parts.length ? `?${parts.join("&")}` : "";
+};
 import type { Health, Profile, RepoKind, SetupDetection, Snippet, SnippetInput, TicketPage, TicketRow, VersionHistory } from "./types/board";
 import type { BrowsersState, DeviceView } from "./types/browsers";
 import type { DiskSpace, FreeUp, RestartState, UpdateInstall, VersionInfo } from "./types/disk";
 import type { ClaudeAccountsState } from "./types/claudeAccounts";
 import type { ClaudeSignInState } from "./types/claudeSignin";
-import type { AgentInfo, ClaudeProject, ClaudeSession, HelpCard, HelpKind, QuickChat, SessionEntry, ToolDetail, WorkflowAgentDetail } from "./types/chat";
+import type { AgentInfo, ChatSearch, ClaudeProject, ClaudeSession, HelpCard, HelpKind, QuickChat, SessionEntry, ToolDetail, WorkflowAgentDetail } from "./types/chat";
 import type { AgentStatus, McpAddInput, McpConfig, McpState } from "./types/connections";
 import type { FileContent, FileEntry, FileRootName, OutputFile, TicketDiff, TicketFile } from "./types/files";
 import type { RecapAnswer } from "./types/recap";
@@ -406,9 +412,10 @@ export const api = {
   sendQueued: (slug: string, id: string, msgId: string) => req<Ticket>("POST", `${t(slug, id)}/queued/${msgId}`),
   discardQueued: (slug: string, id: string, msgId: string) => req<Ticket>("DELETE", `${t(slug, id)}/queued/${msgId}`),
   editQueued: (slug: string, id: string, msgId: string, text: string) => req<Ticket>("PATCH", `${t(slug, id)}/queued/${msgId}`, { text }),
-  conversation: (slug: string, id: string, before?: number) =>
+  /** A page of the chat: the entries before `before` (default: the newest), `limit` of them (the server's default 100, at most 500). */
+  conversation: (slug: string, id: string, before?: number, limit?: number) =>
     req<{ entries: SessionEntry[]; start: number; total: number; title: string | null }>(
-      "GET", `${t(slug, id)}/conversation${before !== undefined ? `?before=${before}` : ""}`),
+      "GET", `${t(slug, id)}/conversation${queryOf({ before, limit })}`),
   /** Rewind: what going back to one of the user's messages would change (files null: they can't be changed back, filesReason says why). */
   rewindPreview: (slug: string, id: string, uuid: string) =>
     req<{ blocked: string | null; files: { path: string; status: "A" | "D" | "M" }[] | null; filesReason: "no-history" | "no-snapshot" | null }>(
@@ -471,6 +478,9 @@ export const api = {
   /** ⌘K: every ticket that isn't Done, on every board. */
   openTickets: () => req<TicketRow[]>("GET", "/api/tickets?scope=open"),
   /** ⌘K: the Done tickets on every board that best match q (board: the one the user is on, first on ties). */
+  /** Messages on every board's tickets that have every word of q (⌘K's "In chats"), newest first. */
+  chatSearch: (q: string, limit = 8) =>
+    req<ChatSearch>("GET", `/api/chat-search?q=${encodeURIComponent(q)}&limit=${limit}`),
   findDoneTickets: (q: string, board: string | null) =>
     req<TicketRow[]>("GET", `/api/tickets?scope=done&limit=20&q=${encodeURIComponent(q)}${board ? `&board=${encodeURIComponent(board)}` : ""}`),
   snippets: (slug: string) => req<Snippet[]>("GET", `/api/snippets?profile=${encodeURIComponent(slug)}`),

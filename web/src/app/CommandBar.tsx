@@ -1,9 +1,11 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, COLUMNS, type Profile, type Ticket, type TicketRow } from "../lib/api";
+import { api, COLUMNS, type ChatHit, type Profile, type Ticket, type TicketRow } from "../lib/api";
 import { avatarColor, avatarLetter } from "../features/avatar/avatar";
 import { mainTicketOf, onBoard } from "../features/family/family";
 import { fuzzyMatch, highlightRuns, rankTickets, type Snippet } from "../lib/fuzzy";
-import { CheckIcon, ChevronRightIcon, SearchIcon } from "../components/icons";
+import { ChatIcon, CheckIcon, ChevronRightIcon, SearchIcon } from "../components/icons";
+import { wordHits } from "../features/chatsearch/chatHits";
+import { fullTime, timeAgo } from "../lib/time";
 import { usePhone } from "../hooks/usePhone";
 import { useFocusTrap, useLayer } from "../lib/layers";
 import { useBackdropClose } from "../lib/sheet";
@@ -24,9 +26,10 @@ export interface CommandAction {
 type Item =
   | { kind: "ticket"; key: string; row: TicketRow; at: number[]; snippet?: Snippet }
   | { kind: "action"; key: string; action: CommandAction; at: number[] }
+  | { kind: "chat"; key: string; hit: ChatHit; at: number[] }
   | { kind: "board"; key: string; profile: Profile; num: number | null; at: number[] };
 
-const GROUP_TITLE = { ticket: "Tickets", action: "Actions", board: "Boards" } as const;
+const GROUP_TITLE = { ticket: "Tickets", chat: "In chats", action: "Actions", board: "Boards" } as const;
 const SWITCH = "Switch to ";
 const SNIPPET_LABEL = { summary: "Result", body: "Description", pr: "Pull request" } as const;
 
@@ -51,19 +54,25 @@ const doneFound = new Map<string, TicketRow[]>();
 const DONE_FOUND_MAX = 30;
 /** Waits this long after the last key before searching Done on the daemon. */
 const SEARCH_WAIT_MS = 180;
+/** Recent chat searches (query → answer), as doneFound. */
+const chatFound = new Map<string, { hits: ChatHit[]; total: number; indexing: boolean }>();
+/** Chat messages listed under the tickets. */
+const CHAT_HITS = 8;
 
 /**
  * ⌘K: one box for tickets on every board, board actions and board switching.
  * Tickets on the shown board come from the live list; other boards' open tickets load when the bar opens (kept for
  * the session), and Done tickets on every board come from a search on the daemon a moment after typing.
  */
-export function CommandBar({ profiles, current, tickets, needYou, actions, onOpenTicket, onSwitchBoard, onClose }: {
+export function CommandBar({ profiles, current, tickets, needYou, actions, onOpenTicket, onOpenChat, onSwitchBoard, onClose }: {
   profiles: Profile[];
   current: string | null;
   tickets: Ticket[];
   needYou: Map<string, number>;
   actions: CommandAction[];
   onOpenTicket: (board: string, id: string) => void;
+  /** Opens a ticket's chat at one message (a hit of the chat search). */
+  onOpenChat: (hit: ChatHit) => void;
   onSwitchBoard: (slug: string) => void;
   onClose: () => void;
 }) {
@@ -73,6 +82,9 @@ export function CommandBar({ profiles, current, tickets, needYou, actions, onOpe
   // Done tickets matching what is typed (the last search's until the next one answers: the ranking drops misses).
   const [found, setFound] = useState<TicketRow[]>([]);
   const [searching, setSearching] = useState(false);
+  // Chat messages with every typed word (the daemon's chat search), the last answer's until the next one comes.
+  const [chats, setChats] = useState<{ hits: ChatHit[]; total: number; indexing: boolean }>({ hits: [], total: 0, indexing: false });
+  const [chatSearching, setChatSearching] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useLayer(onClose);
   useFocusTrap(box);
@@ -103,6 +115,26 @@ export function CommandBar({ profiles, current, tickets, needYou, actions, onOpe
     }, SEARCH_WAIT_MS);
     return () => { live = false; clearTimeout(timer); };
   }, [query, current]);
+
+  // Two letters at least: one letter would match most messages.
+  const chatQuery = query.length >= 2 ? query : "";
+  useEffect(() => {
+    if (!chatQuery) { setChats({ hits: [], total: 0, indexing: false }); setChatSearching(false); return; }
+    const key = chatQuery.toLowerCase();
+    const hit = chatFound.get(key);
+    if (hit) setChats(hit);
+    setChatSearching(!hit);
+    let live = true;
+    const timer = setTimeout(() => {
+      api.chatSearch(chatQuery, CHAT_HITS).then((r) => {
+        chatFound.delete(key);
+        chatFound.set(key, r);
+        if (chatFound.size > DONE_FOUND_MAX) chatFound.delete(chatFound.keys().next().value!);
+        if (live) setChats(r);
+      }).catch(() => { if (live) setChats({ hits: [], total: 0, indexing: false }); }).finally(() => { if (live) setChatSearching(false); });
+    }, SEARCH_WAIT_MS);
+    return () => { live = false; clearTimeout(timer); };
+  }, [chatQuery]);
 
   const here = profiles.find((p) => p.slug === current) ?? null;
   const rows = useMemo(() => {
@@ -150,14 +182,16 @@ export function CommandBar({ profiles, current, tickets, needYou, actions, onOpe
       .map(({ x, at }) => ({ kind: "action", key: `a:${x.id}`, action: x, at }));
     const boardItems: Item[] = matched(profiles, (p) => p.name)
       .map(({ x, i, at }) => ({ kind: "board", key: `b:${x.slug}`, profile: x, num: i < 9 ? i + 1 : null, at }));
-    return [...ticketItems, ...actionItems, ...boardItems];
-  }, [query, rows, current, actions, profiles]);
+    const chatItems: Item[] = chatQuery ? chats.hits.map((h) => ({ kind: "chat", key: `c:${h.board}/${h.ticketId}/${h.uuid}`, hit: h, at: wordHits(h.snippet, chatQuery) })) : [];
+    return [...ticketItems, ...chatItems, ...actionItems, ...boardItems];
+  }, [query, rows, current, actions, profiles, chats, chatQuery]);
 
   const at = Math.min(active, Math.max(0, items.length - 1));
   const run = (item: Item | undefined) => {
     if (!item) return;
     onClose();
     if (item.kind === "ticket") onOpenTicket(item.row.profile, item.row.id);
+    else if (item.kind === "chat") onOpenChat(item.hit);
     else if (item.kind === "action") item.action.run();
     else onSwitchBoard(item.profile.slug);
   };
@@ -172,6 +206,7 @@ export function CommandBar({ profiles, current, tickets, needYou, actions, onOpe
     else if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); run(items[at]); }
   };
 
+  const boardName = (slug: string) => profiles.find((p) => p.slug === slug)?.name ?? slug;
   const status = (r: TicketRow) => (r.running && r.status !== "in_progress" ? "Running" : COLUMNS.find((c) => c.id === r.status)?.label ?? r.status);
   const optionId = (item: Item) => `cmd-${item.key.replace(/[^\w-]/g, "_")}`;
 
@@ -180,7 +215,7 @@ export function CommandBar({ profiles, current, tickets, needYou, actions, onOpe
       <div ref={box} className="cmdbar" role="dialog" aria-modal="true" aria-label="Command bar">
         <div className="cmdbar-input">
           <SearchIcon className="icon" />
-          <input autoFocus value={q} placeholder={phone ? "Search tickets and actions" : "Search tickets on every board, actions and boards…"} aria-label="Search tickets, actions and boards"
+          <input autoFocus value={q} placeholder={phone ? "Search tickets and chats" : "Search tickets and chats on every board, actions and boards…"} aria-label="Search tickets, chats, actions and boards"
             role="combobox" aria-expanded aria-controls="cmdbar-list" aria-autocomplete="list"
             aria-activedescendant={items[at] ? optionId(items[at]) : undefined}
             onChange={(e) => { setQ(e.target.value); setActive(0); }} onKeyDown={onKey} />
@@ -198,6 +233,8 @@ export function CommandBar({ profiles, current, tickets, needYou, actions, onOpe
                     {GROUP_TITLE[item.kind]}
                     {item.kind === "ticket" && !q.trim() && <span className="cmdbar-group-note">active, most recent first</span>}
                     {item.kind === "ticket" && (others === null || searching) && <span className="spinner" />}
+                    {item.kind === "chat" && <span className="cmdbar-group-note">{chatNote(chats.total, chats.hits.length, chats.indexing)}</span>}
+                    {item.kind === "chat" && chatSearching && <span className="spinner" />}
                   </div>
                 )}
                 <div id={optionId(item)} role="option" aria-selected={on} className={`cmdbar-item${on ? " active" : ""}`}
@@ -216,6 +253,19 @@ export function CommandBar({ profiles, current, tickets, needYou, actions, onOpe
                       </span>
                       <span className={`cmdbar-board${item.row.profile === current ? " here" : ""}`}>{item.row.profileName}</span>
                       <span className={`cmdbar-status st-${item.row.running ? "running" : item.row.status}`}>{status(item.row)}</span>
+                    </>
+                  )}
+                  {item.kind === "chat" && (
+                    <>
+                      <span className="cmdbar-icon" aria-hidden><ChatIcon size={14} /></span>
+                      <span className="cmdbar-title">
+                        {item.hit.title}
+                        <span className="cmdbar-snippet cmdbar-chat-text">
+                          <span className="cmdbar-snippet-label">{item.hit.who === "you" ? "You" : "Claude"}</span> <Marked text={item.hit.snippet} at={item.at} />
+                        </span>
+                      </span>
+                      <span className={`cmdbar-board${item.hit.board === current ? " here" : ""}`}>{boardName(item.hit.board)}</span>
+                      {item.hit.at && <time className="cmdbar-when" dateTime={item.hit.at} title={fullTime(item.hit.at)}>{timeAgo(item.hit.at)}</time>}
                     </>
                   )}
                   {item.kind === "action" && (
@@ -243,9 +293,15 @@ export function CommandBar({ profiles, current, tickets, needYou, actions, onOpe
           <span><kbd>↑</kbd> <kbd>↓</kbd> move</span>
           <span><kbd>↵</kbd> open</span>
           <span><kbd>esc</kbd> close</span>
-          <span className="cmdbar-foot-note">Searches tickets (title, description, last result, review link) on every board, actions and boards</span>
+          <span className="cmdbar-foot-note">Searches tickets (title, description, last result, review link) and what you and Claude said in their chats, on every board</span>
         </div>
       </div>
     </div>
   );
+}
+
+/** The "In chats" header's note: how many messages matched, and whether the first reading of every chat still runs. */
+export function chatNote(total: number, shown: number, indexing: boolean): string {
+  const count = total > shown ? `${shown} of ${total} messages, newest first` : total === 1 ? "1 message" : `${total} messages, newest first`;
+  return indexing ? `${count} · still reading older chats` : count;
 }

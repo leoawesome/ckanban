@@ -107,8 +107,12 @@ are `serde_json` maps with Bun's key order. `sessions/` works only on the common
   written and the sessions the feed reported, a full pass every minute (Done tickets every 10), the first pass only
   takes stock.
 - `routes.rs`: in board mode Rust answers `GET` conversation, tool, agent, workflow script and helper agent,
-  `chat/search`, `chat/read` and `sessions`. Bun still answers a workflow stop and a chat search or read from another
+  `chat/search`, `chat/read`, `sessions` and `/api/chat-search` (the page only). Bun still answers a workflow stop and a chat search or read from another
   ticket's run (family and "asked by the user" reach: R2b's rules are in, the run state they read comes with R7a).
+- `chat_index.rs`: chat search for ⌘K (`GET /api/chat-search`): a background pass every 30 s keeps the user's and
+  Claude's messages of every board's tickets (a transcript is parsed again only when it changed; Done tickets every
+  10 minutes; a running chat at most once a minute) and saves each session's messages in `chat-index/` so a restart
+  doesn't parse every transcript again. A search scans the index in memory, outside the lock.
 - `ticket_files.rs`: `TicketSource`, read from the ticket files until the ticket store (R1/R2a) replaces it.
 - `service.rs`: `Sessions`, the `SessionInfo` the other modules use (summaries from the watcher, no file read).
 
