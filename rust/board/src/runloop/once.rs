@@ -49,6 +49,8 @@ struct Prep {
 struct Live {
     last_write: f64,
     pending_activity: Option<String>,
+    /// A write of `pending_activity` is set for the end of the throttle window (non-Claude runs).
+    activity_timer: bool,
     draft: DraftTracker,
     draft_gen: u64,
     draft_timer: bool,
@@ -97,6 +99,10 @@ impl RunLoop {
                         p.extend(obj(json!({ "outcome": if fetch { "blocked" } else { "failed" }, "error": msg, "lastActivity": null })));
                         if r.chat().is_some_and(|c| c.refine()) {
                             p.insert("refineStarted".into(), Value::Bool(false));
+                            // No conversation began: the AI saved when Planning started isn't fixed yet.
+                            if me.get(&r.slug, &r.id).is_some_and(|t| !t.is("sessionStarted")) {
+                                p.insert("conversationProvider".into(), Value::Null);
+                            }
                         }
                         me.patch_quiet(&r.slug, &r.id, p);
                     })
@@ -716,6 +722,7 @@ impl RunLoop {
         let live = Arc::new(Mutex::new(Live {
             last_write: 0.0,
             pending_activity: None,
+            activity_timer: false,
             draft: DraftTracker::default(),
             draft_gen: 0,
             draft_timer: false,
@@ -891,19 +898,49 @@ impl RunLoop {
             return;
         }
         let now = self.now();
-        let write = {
+        let (write, later) = {
             let mut l = live.lock();
             l.pending_activity = Some(sum.clone());
             if now - l.last_write >= rules::ACTIVITY_THROTTLE_MS as f64 {
                 l.last_write = now;
                 l.pending_activity = None;
-                true
+                (true, None)
+            } else if l.provider.id() != crate::provider::CLAUDE && !l.activity_timer {
+                // Codex sends a step and then nothing until it ends (a long command): the step that came inside the
+                // throttle window is written when the window closes, so the card doesn't keep the step before it.
+                // Claude runs keep their old behaviour (the next event or the run's end writes it).
+                l.activity_timer = true;
+                (false, Some((rules::ACTIVITY_THROTTLE_MS as f64 - (now - l.last_write)).max(0.0) as u64))
             } else {
-                false
+                (false, None)
             }
         };
         if write {
             self.patch_quiet(slug, id, obj(json!({ "lastActivity": sum })));
+        }
+        if let Some(ms) = later {
+            let (me, lv, r) = (self.clone(), live.clone(), run.clone());
+            self.rt.spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+                let _ = tokio::task::spawn_blocking(move || {
+                    let sum = {
+                        let mut l = lv.lock();
+                        l.activity_timer = false;
+                        let sum = l.pending_activity.take();
+                        if sum.is_some() {
+                            l.last_write = me.now();
+                        }
+                        sum
+                    };
+                    if let Some(sum) = sum
+                        && !r.st.lock().stop_requested
+                        && me.is_running(&r.slug, &r.id)
+                    {
+                        me.patch_quiet(&r.slug, &r.id, obj(json!({ "lastActivity": sum })));
+                    }
+                })
+                .await;
+            });
         }
     }
 
@@ -1047,7 +1084,8 @@ impl RunLoop {
         let started = session.existed || crate::provider::transcript(provider.id(), &session.session_id).is_some() || provider.conversation_started(&out.events);
         let refine = prep.refine;
         let quiet = prep.quiet;
-        let pending = live.lock().pending_activity.clone();
+        // Taken, so a step's write set for the end of its throttle window (non-Claude runs) finds nothing left.
+        let pending = live.lock().pending_activity.take();
         let mut base = self.end_status(run);
         base.insert("stalled".into(), Value::Null);
         base.insert("sessionStarted".into(), Value::Bool(started));

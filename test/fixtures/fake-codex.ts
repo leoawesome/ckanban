@@ -6,7 +6,8 @@
 // gives to the fake's own requests ({answer, result}) and per detached child it starts ({sleepPid}, {jobPid}).
 // FAKE_CODEX_STATE=<file> (JSON, read at start): {signedOut: true} → account/read says signed out (and
 // account/rateLimits/read fails as Codex's does); {apiKey: true} → signed in with an API key; {usedPercent: N} → the
-// 5 hour window account/rateLimits/read reports (default 42; at 100 it says the limit is reached).
+// 5 hour window account/rateLimits/read reports (default 42; at 100 it says the limit is reached); {configModel,
+// configEffort} → the model and effort config/read says Codex's config.toml sets (default none).
 // What a turn does depends on words in its message: CALL-TOOL (a ckanban update_status call), SHELL (a command),
 // ASK (asks to change a file and to run a board tool, and reports the answers), SLEEP (starts a detached `sleep 300`
 // and waits to be interrupted), JOB (a shell in a session of its own starts a background `bun` job and exits, as
@@ -157,6 +158,8 @@ rl.on("line", (line) => {
     case "account/rateLimits/read":
       if (state.signedOut) return fail("codex account authentication required to read rate limits");
       return reply({ ordinaryUsageAllowed: true, rateLimits: windows(state.usedPercent ?? 42, inTwoHours()), rateLimitsByLimitId: {} });
+    case "config/read":
+      return reply({ config: { model: state.configModel ?? null, model_reasoning_effort: state.configEffort ?? null }, origins: {} });
     case "model/list":
       return reply({
         data: [
