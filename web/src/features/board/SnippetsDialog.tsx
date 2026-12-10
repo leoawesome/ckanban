@@ -12,8 +12,8 @@ import { Select } from "../../components/Select";
 import { firstLine } from "./snippetText";
 import { reloadSnippets, useSnippets } from "./snippets";
 
-type Draft = { name: string; scope: string; text: string };
-const blank = (): Draft => ({ name: "", scope: "global", text: "" });
+type Draft = { name: string; scope: string; text: string; button: boolean };
+const blank = (): Draft => ({ name: "", scope: "global", text: "", button: false });
 
 /**
  * ⋯ → Snippets: reusable prompt text, inserted by typing `@name` in a ticket description or the chat.
@@ -34,11 +34,11 @@ export function SnippetsDialog({ profile, onClose }: { profile: Profile; onClose
   const [confirm, setConfirm] = useState<Snippet | null>(null);
   const ids = useId();
 
-  const dirty = draft.name !== saved.name || draft.scope !== saved.scope || draft.text !== saved.text;
+  const dirty = draft.name !== saved.name || draft.scope !== saved.scope || draft.text !== saved.text || draft.button !== saved.button;
   const ask = useDiscardAsk(dirty);
 
   const load = (s: Snippet | null) => {
-    const d = s ? { name: s.name, scope: s.scope, text: s.text } : blank();
+    const d = s ? { name: s.name, scope: s.scope, text: s.text, button: s.button === true } : blank();
     setSel(s?.id ?? "new");
     setDraft(d);
     setSaved(d);
@@ -64,9 +64,9 @@ export function SnippetsDialog({ profile, onClose }: { profile: Profile; onClose
     setBusy(true);
     setErr(null);
     try {
-      const input = { name: draft.name.trim().replace(/^@/, ""), scope: draft.scope, text: draft.text };
+      const input = { name: draft.name.trim().replace(/^@/, ""), scope: draft.scope, text: draft.text, button: draft.button };
       const s = current ? await api.updateSnippet(current.id, input) : await api.createSnippet(input);
-      const d = { name: s.name, scope: s.scope, text: s.text };
+      const d = { name: s.name, scope: s.scope, text: s.text, button: s.button === true };
       await reloadSnippets(profile.slug);
       setSel(s.id);
       setDraft(d);
@@ -106,7 +106,7 @@ export function SnippetsDialog({ profile, onClose }: { profile: Profile; onClose
                     <button key={s.id} role="listitem" className={`auto-item${!phone && s.id === sel ? " sel" : ""}`} onClick={() => pick(s)} title={firstLine(s.text)}>
                       <span className="auto-item-main">
                         <span className="auto-item-name mono">@{s.name}</span>
-                        <span className="auto-item-sub">{scopeLabel(s)} · {firstLine(s.text)}</span>
+                        <span className="auto-item-sub">{scopeLabel(s)}{s.button ? " · Button" : ""} · {firstLine(s.text)}</span>
                       </span>
                       {phone && <ChevronRightIcon size={16} className="auto-chev" />}
                     </button>
@@ -140,6 +140,14 @@ export function SnippetsDialog({ profile, onClose }: { profile: Profile; onClose
                     <Select ariaLabel="Available on" value={draft.scope} onChange={(scope) => setDraft({ ...draft, scope })}
                       options={[{ value: "global", label: "All boards" }, { value: profile.slug, label: `This board only (${profile.name})` }]} />
                   </div>
+                  <label className="snippet-switch">
+                    <span>
+                      Show as button
+                      <span id={`${ids}-button-help`} className="muted small">On a phone, a button above the reply box in ticket chats. Tap to send it, press and hold to edit it first.</span>
+                    </span>
+                    <input type="checkbox" role="switch" className="switch" checked={draft.button} aria-describedby={`${ids}-button-help`}
+                      onChange={(e) => setDraft({ ...draft, button: e.target.checked })} />
+                  </label>
                   <label>
                     <span>Text<span className="req" aria-hidden>*</span></span>
                     <textarea rows={9} value={draft.text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} aria-required="true"

@@ -21,6 +21,8 @@ function seed(home: string): void {
   const f = join(home, "automation-passes.json");
   writeFileSync(f, JSON.stringify({ version: 1, passes: [pass] }, null, 2) + "\n");
   chmodSync(f, 0o600);
+  // The starter snippets came after Bun (they'd add four snippets to the comparison): this data folder already had them.
+  writeFileSync(join(home, "snippet-starters.json"), JSON.stringify({ addedAt: at }, null, 2) + "\n");
 }
 
 interface Step {

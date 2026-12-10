@@ -1644,7 +1644,10 @@ impl Writes {
         let root = self.root();
         let bus = &self.tickets.bus;
         let r = match (req.method.as_str(), p.len()) {
-            ("GET", 1) => Ok(Reply::Json(200, Value::Array(files::list_snippets(&root, param(&req.query, "profile").as_deref())))),
+            ("GET", 1) => {
+                files::add_starter_snippets(&root, bus);
+                Ok(Reply::Json(200, Value::Array(files::list_snippets(&root, param(&req.query, "profile").as_deref()))))
+            }
             ("POST", 1) => body(req).and_then(|b| files::create_snippet(&root, &null_obj(b), bus)).map(|s| Reply::Json(201, s)),
             ("PATCH", 2) => body(req).and_then(|b| files::update_snippet(&root, p[1], &null_obj(b), bus)).map(|s| Reply::Json(200, s)),
             ("DELETE", 2) => files::remove_snippet(&root, p[1], bus).map(|()| Reply::Empty(204)),

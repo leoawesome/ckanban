@@ -116,11 +116,13 @@ export interface Snippet {
   name: string;
   text: string;
   scope: string;
+  /** "Show as button": a phone button above a ticket chat's reply box. Missing in older files (off). */
+  button?: boolean;
   createdAt: string;
   updatedAt: string;
 }
 
-export type SnippetInput = Pick<Snippet, "name" | "text" | "scope">;
+export type SnippetInput = Pick<Snippet, "name" | "text" | "scope" | "button">;
 
 export type BusEvent =
   | { type: "ticket.updated"; profile: string; ticket: Ticket }

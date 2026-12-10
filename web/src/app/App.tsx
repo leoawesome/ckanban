@@ -59,6 +59,7 @@ import { NewTicketDialog } from "../features/board/NewTicketDialog";
 import { ProfileDialog } from "../features/settings/ProfileDialog";
 import { SchedulesDialog } from "../features/schedules/SchedulesDialog";
 import { SnippetsDialog } from "../features/board/SnippetsDialog";
+import { OPEN_SNIPPETS_EVENT } from "../features/board/snippets";
 import { FindLinksDialog } from "../features/ticket/FindLinksDialog";
 import { Select } from "../components/Select";
 import { BoardSwitcher, ShortcutsDialog } from "./Shortcuts";
@@ -213,6 +214,11 @@ export function App() {
     setSchedulesOpen(true);
   }, []);
   const [snippetsOpen, setSnippetsOpen] = useState(false);
+  useEffect(() => {
+    const on = () => setSnippetsOpen(true);
+    window.addEventListener(OPEN_SNIPPETS_EVENT, on);
+    return () => window.removeEventListener(OPEN_SNIPPETS_EVENT, on);
+  }, []);
   const [findLinksOpen, setFindLinksOpen] = useState(false);
   // Automations (this board) and the board's passes in Connections: they fetch for themselves and refetch when this
   // counter moves (the server says an automation or a pass changed).

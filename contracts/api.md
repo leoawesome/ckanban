@@ -552,8 +552,8 @@ Each bot (`claude`, `you` or a teammate in handle form: lowercase letters, digit
 | POST | `/api/claude-signin/start` | body ignored | 200 `{status, login}` with `login.url` once Claude printed its link (waits up to 20 s) | 403 not the user |
 | POST | `/api/claude-signin/paste` | `{id, code}` (`CODE#STATE`) | 200 `{status, login}` after Claude's verdict (up to 45 s) | 400 no id, empty or no `#`; 403 not the user; 409 sign-in `id` replaced or not waiting for a code |
 | POST | `/api/claude-signin/cancel` | `{id}` | 200 `{status, login}` (`id` stopped if it is the current one; a newer one is left alone) | 400 no id, 403 not the user |
-| GET | `/api/snippets` | query `profile?` | 200 `Snippet[]` (global plus that board's) | |
-| POST | `/api/snippets` | snippet fields | 201 `Snippet` | `SnippetError` |
+| GET | `/api/snippets` | query `profile?` | 200 `Snippet[]` (global plus that board's); the first call on a data folder adds the starter snippets (`continue`, `run-the-tests`, `land-it`, `what-is-left`, global, `button: true`) unless one of that name exists, then writes `snippet-starters.json` so deleted starters never come back | |
+| POST | `/api/snippets` | snippet fields (`name`, `text`, `scope`, optional `button` boolean: show as a phone button above a ticket chat's reply box) | 201 `Snippet` | `SnippetError` |
 | PATCH | `/api/snippets/:id` | snippet fields | 200 `Snippet` | `SnippetError` |
 | DELETE | `/api/snippets/:id` | | 204 | `SnippetError` |
 | GET | `/api/passes` | | 200 `{passes: (PassView & {usedBy, usedByNames, boardName})[], automations}` | |

@@ -36,3 +36,8 @@ export function useSnippets(slug: string): Snippet[] | null {
   }, [slug]);
   return cache.get(slug) ?? null;
 }
+
+/** The window event App listens to for opening the Snippets window (the phone strip's Edit button). */
+export const OPEN_SNIPPETS_EVENT = "ckanban:open-snippets";
+export const openSnippets = () => window.dispatchEvent(new CustomEvent(OPEN_SNIPPETS_EVENT));
+

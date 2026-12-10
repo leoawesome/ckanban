@@ -102,7 +102,7 @@ it listed).
     huddles/<h_id>.json             CORE
     huddles/<h_id>.messages.jsonl   CORE
   attachments/<32 hex>.<ext>        CORE
-  avatars.json  snippets.json  huddle-presets.json  huddle-templates.json  huddle-notes/<role>.md   CORE
+  avatars.json  snippets.json  snippet-starters.json  huddle-presets.json  huddle-templates.json  huddle-notes/<role>.md   CORE
   learned/pile.json  learned/changes.json                                                         CORE
   learned/scanned-at.json                                                                         CACHE
   notify.json  push.json  remote.json  automation-passes.json  helper.json                        CORE (some secrets)
@@ -165,6 +165,7 @@ profiles/<slug>/huddles/<id>.messages.jsonl
 attachments/<name>
 avatars.json
 snippets.json
+snippet-starters.json
 huddle-presets.json
 huddle-templates.json
 huddle-notes/<role>.md
@@ -732,7 +733,8 @@ chat.
 | `learned/pile.json` | JSON object, pretty +nl: `Pile` `{ candidates, scanned, since?, tidyAt?, sortTriedAt?, trimTriedAt?, seen? }` (`learn.ts`); a helper's lessons (huddle status done) are added as `watching` candidates even when the side call that sorts them fails. A board lesson's candidate may also have `repeats` (why it was dropped instead of saved: it only repeats what every run reads anyway) and `sharpenedAt` (when a repeat correction from a later ticket last made its rule sharper); a correction that matches a saved rule is added to that rule's `saved` candidate, made for it when there is none | `Learner` (atomic) | every read |
 | `learned/changes.json` | JSON array, pretty +nl, of `LearnChange` (last 500); `kind` is `saved`, `merged`, `rewrote`, `removed` or `sharpened` (a saved rule made sharper after the same mistake came back); what Undo uses | `Learner` (atomic) | every read |
 | `avatars.json` | JSON object, pretty +nl: name -> `{animal?, tile?, name?}` (a known 3D animal and tile colour, exact lowercase values; `name` only on `claude`), cleaned on read and write (unknown fields and the old cartoon fields dropped, an entry with nothing valid dropped), at most 500. Never rewritten on startup. Schema: `schemas/avatars.schema.json` | `save_avatars` in `rust/board/src/tickets/files.rs` (atomic) | every read |
-| `snippets.json` | JSON array, pretty +nl, of `Snippet` `{ id, name, text, scope: "global" \| <slug>, createdAt, updatedAt }` | `Snippets` (atomic) | every read |
+| `snippets.json` | JSON array, pretty +nl, of `Snippet` `{ id, name, text, scope: "global" \| <slug>, button?, createdAt, updatedAt }`; `button: true` shows it as a phone button above a ticket chat's reply box (missing = off) | `Snippets` (atomic) | every read |
+| `snippet-starters.json` | JSON object, pretty +nl: `{ addedAt }`, written once the starter snippets were added, so deleted ones stay deleted | `add_starter_snippets` in `rust/board/src/tickets/files.rs` (atomic) | every snippet list read (exists or not) |
 | `attachments/<32 hex>.<ext>` | The pasted or uploaded file's bytes. Types: png, jpg, gif, webp, pdf, docx, xlsx, pptx and common text/code extensions; at most 25 MB; magic bytes checked. Shared by all boards; tickets link to them in Markdown | `saveAttachment` (`attachments.ts`, plain write) | n/a |
 
 All CORE.

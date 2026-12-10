@@ -80,7 +80,7 @@ fn format_of(rel: &str) -> Option<Format> {
         (_, "huddle-presets.json") => formats::HUDDLE_PRESETS,
         (_, "huddle-templates.json") => formats::HUDDLE_TEMPLATES,
         (_, "avatars.json") => formats::AVATARS,
-        (_, "snippets.json") => formats::SNIPPETS,
+        (_, "snippets.json" | "snippet-starters.json") => formats::SNIPPETS,
         (_, "notify.json") => formats::NOTIFY,
         (_, "push.json") => formats::PUSH,
         (_, "remote.json") => formats::REMOTE,

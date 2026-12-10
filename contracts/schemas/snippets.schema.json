@@ -16,6 +16,7 @@
         "name": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "description": "Without the @; at most 40 chars. Unique per scope." },
         "text": { "type": "string", "minLength": 1, "description": "Not only whitespace; at most 20000 chars." },
         "scope": { "type": "string", "minLength": 1, "description": "\"global\" or a board's slug." },
+        "button": { "type": "boolean", "description": "Show as a phone button above a ticket chat's reply box. Missing (older files) means off." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       }
