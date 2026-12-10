@@ -98,6 +98,8 @@ pub struct ChatOptions {
     /// The id its queued message gets (a fresh one when None): the route's outside-session mark names it before
     /// the message is sent, and Send keeps a re-sent message's id.
     pub msg_id: Option<String>,
+    /// A Connect box's or key box's "carry on" message: Claude reads it, the chat never shows it (`boardResume`).
+    pub board_resume: bool,
 }
 
 impl ChatOptions {
@@ -139,6 +141,9 @@ impl ChatOptions {
         if self.follow_up {
             m.insert("followUp".into(), Value::Bool(true));
         }
+        if self.board_resume {
+            m.insert("boardResume".into(), Value::Bool(true));
+        }
         m
     }
 
@@ -156,6 +161,7 @@ impl ChatOptions {
             host_wake: b("hostWake"),
             follow_up: b("followUp"),
             next_run: b("nextRun"),
+            board_resume: b("boardResume"),
             ..Default::default()
         }
     }

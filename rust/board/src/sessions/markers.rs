@@ -19,6 +19,30 @@ pub static STAY_RE: LazyLock<Regex> = LazyLock::new(|| js_re(r"<ckanban-stay\s*/
 
 const CONTEXT_TAG: &str = "<ckanban-context";
 
+/// The attribute of a board message the chat never shows: the "carry on" message a Connect box's or key box's answer
+/// resumes Claude with. Claude still reads it; the answered box is the only sign in the chat.
+pub const HIDDEN_ATTR: &str = "hidden";
+/// Its value for a box's resume message.
+pub const HIDDEN_RESUME: &str = "resume";
+
+/// A box's resume message as it is sent and stored in the conversation: a board block marked `hidden="resume"`.
+pub fn board_resume(text: &str) -> String {
+    crate::prompts::rules::context("Board: the user answered the box; carry on", text, &[(HIDDEN_ATTR, HIDDEN_RESUME.to_string())])
+}
+
+static HIDDEN_BLOCK: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?s)<ckanban-context\b[^>]*\shidden="[^"]*"[^>]*>.*?</ckanban-context>"#).expect("valid regex"));
+
+/// The message without its hidden board blocks, and whether it had any.
+pub fn without_hidden(content: &str) -> (std::borrow::Cow<'_, str>, bool) {
+    if !content.contains(" hidden=\"") {
+        return (std::borrow::Cow::Borrowed(content), false);
+    }
+    let out = HIDDEN_BLOCK.replace_all(content, "");
+    let had = matches!(out, std::borrow::Cow::Owned(_));
+    (out, had)
+}
+
 fn get<'a>(v: &'a Value, k: &str) -> Option<&'a Value> {
     v.as_object()?.get(k)
 }
@@ -413,6 +437,13 @@ pub fn user_text(content: &Value) -> Option<UserText> {
         _ => return None,
     };
     let plain = |kind, text: String| UserText { kind, text, huddle: None, setup: None, command: None, wake: None };
+    // A box's resume message: never shown (only a setup the same run did stays, as its row).
+    let (stripped, hidden) = without_hidden(content);
+    let content: &str = &stripped;
+    if hidden && js::trim(content.find(CONTEXT_TAG).map_or(content, |c| &content[..c])).is_empty() {
+        let setup = content.find(CONTEXT_TAG).and_then(|c| text::parse_setup_block(&content[c..]));
+        return setup.map(|setup| UserText { setup: Some(setup), ..plain("board", String::new()) });
+    }
     if let Some(ctx) = content.find(CONTEXT_TAG) {
         // Board-sent prompt: show only what the user typed; pure instructions become a short note.
         let typed = js::trim(&content[..ctx]).to_string();
@@ -593,6 +624,35 @@ pub fn card_entry(block: &Value) -> Option<Obj> {
         return Some(one("huddle", Value::Object(h)));
     }
     None
+}
+
+#[cfg(test)]
+mod hidden_tests {
+    use super::{board_resume, user_text};
+    use serde_json::json;
+
+    #[test]
+    fn a_box_resume_message_is_never_shown() {
+        let resume = board_resume("Gmail is connected. Carry on.");
+        assert!(resume.starts_with("<ckanban-context note=") && resume.contains(r#" hidden="resume">"#) && resume.contains("\nGmail is connected. Carry on.\n"), "{resume}");
+        assert_eq!(user_text(&json!(resume)), None);
+        // With the board's own instructions after it (a ticket chat's run prompt): still nothing, not a board note.
+        let with_rules = format!("{resume}\n\n<ckanban-context note=\"Board rules\">\n# Rules\n</ckanban-context>");
+        assert_eq!(user_text(&json!(with_rules)), None);
+        // As content blocks, as Claude Code stores a prompt.
+        assert_eq!(user_text(&json!([{ "type": "text", "text": resume }])), None);
+        // A message the user typed in the same prompt still shows, without the board's part.
+        let both = format!("{resume}\n\nwhat about March?");
+        let u = user_text(&json!(both)).unwrap();
+        assert_eq!((u.kind, u.text.as_str()), ("text", "what about March?"));
+        // A setup the same run did keeps its row.
+        let setup = format!("{resume}\n\n<ckanban-context note=\"Setup\">\n<ckanban-setup>{{\"command\":\"bun install\"}}</ckanban-setup>\n</ckanban-context>");
+        let u = user_text(&json!(setup)).unwrap();
+        assert_eq!((u.kind, u.text.as_str()), ("board", ""));
+        assert!(u.setup.is_some());
+        // Other board blocks are unchanged.
+        assert_eq!(user_text(&json!("<ckanban-context note=\"x\">\nbody\n</ckanban-context>")).unwrap().text, "x");
+    }
 }
 
 #[cfg(test)]

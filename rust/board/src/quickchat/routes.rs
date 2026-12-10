@@ -226,7 +226,18 @@ impl QuickChats {
                 };
                 let me = self.clone();
                 let text = text_of(&b);
-                blocking(move || me.send(&slug, Some(&cid), &text)).await.map_or_else(|| err(500, "send failed"), |r| r.map_or_else(from, |v| reply(200, v)))
+                let sessions = sessions.clone();
+                let sid = chat.get("sessionId").and_then(Value::as_str).unwrap_or("").to_string();
+                blocking(move || {
+                    let v = me.send(&slug, Some(&cid), &text)?;
+                    // The user's own message while a Connect box waits: the box closes, and a sign-in finishing later
+                    // tells Claude nothing.
+                    let entries = sessions.cache.get(&sid).map(|p| p.entries.clone()).unwrap_or_default();
+                    me.carry_on_connect(&slug, &cid, &entries);
+                    Ok(me.get(&slug, &cid).map_or(v, |c| me.view(&slug, &c)))
+                })
+                .await
+                .map_or_else(|| err(500, "send failed"), |r| r.map_or_else(from, |v| reply(200, v)))
             }
             (5, Some("stop"), "POST") => {
                 if !user().await {

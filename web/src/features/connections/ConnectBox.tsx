@@ -3,6 +3,7 @@ import { api, safeHref, subscribe, type ConnectAsk, type McpServer } from "../..
 import { openSignIn } from "./passConnect";
 import { CLAUDE_AI_CONNECTORS, shortName } from "./claudeSignIn";
 import { PasteRedirect } from "./PasteRedirect";
+import { BoxDone } from "./BoxDone";
 import { CONNECTOR_POLL_FOR_MS, CONNECTOR_POLL_MS, connectBoxState, reasonSentence } from "./connectBoxState";
 
 /**
@@ -18,8 +19,9 @@ export function ConnectBox({ slug, ticketId, chatId, uuid, ask, answered, old, o
   chatId?: string;
   uuid: string;
   ask: ConnectAsk;
-  /** The ticket's (or quick chat's) connectCards entry for this box, once answered. */
-  answered?: { state: "connected" | "skipped" };
+  /** The ticket's (or quick chat's) connectCards entry for this box, once answered (carried: closed by a message the
+   *  user wrote meanwhile; the server then refuses a late answer, and the re-check below stops). */
+  answered?: { state: "connected" | "skipped" | "carried"; at?: string };
   /** An unanswered box a newer connect box replaced: shown closed. */
   old?: boolean;
   onError: (m: string) => void;
@@ -117,10 +119,17 @@ export function ConnectBox({ slug, ticketId, chatId, uuid, ask, answered, old, o
   }, [signing, claudeAi, live]);
 
   if (state === "connected") {
-    return <div className="keys-box done connect-box"><span className="keys-saved">✓ {name} is connected. Claude is carrying on.</span></div>;
+    return <BoxDone ok className="connect-box" verb="Connected" at={answered?.at}>✓ {name} is connected. Claude is carrying on.</BoxDone>;
   }
   if (state === "skipped") {
-    return <div className="keys-box done connect-box"><span className="muted small">Skipped. Claude carries on without {name}.</span></div>;
+    return <BoxDone ok={false} className="connect-box" verb="Skipped" at={answered?.at}>Skipped. Claude carries on without {name}.</BoxDone>;
+  }
+  if (state === "carried") {
+    return (
+      <BoxDone ok={false} className="connect-box" verb="Closed" at={answered?.at}>
+        Closed because you wrote in the chat. If Claude still needs {name}, connect it in Connections (the ⋯ menu).
+      </BoxDone>
+    );
   }
   if (state === "old") {
     return <div className="keys-box done connect-box"><span className="muted small">🔌 Claude asked to connect {name} here; the newer connect box below replaces this one.</span></div>;

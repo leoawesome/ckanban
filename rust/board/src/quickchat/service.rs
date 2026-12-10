@@ -1127,7 +1127,7 @@ mod tests {
         assert_eq!(c.answer_key_box(SLUG, "a1", "tu_keys", &keys, &e).unwrap_err().status, 409, "answered once");
         let held = c.get(SLUG, "a1").unwrap();
         let msg = held["pending"][0].as_str().unwrap();
-        assert!(msg.starts_with("Saved on this Mac for this board: $SENTRY_AUTH_TOKEN (Sentry token)") && !msg.contains("v-123"), "{msg}");
+        assert!(msg.contains("\nSaved on this Mac for this board: $SENTRY_AUTH_TOKEN (Sentry token)") && !msg.contains("v-123"), "{msg}");
         // Connect box.
         assert_eq!(c.answer_connect_box(SLUG, "a1", "tu_connect", &json!({ "state": "maybe" }), &e).unwrap_err().status, 400);
         assert_eq!(c.answer_connect_box(SLUG, "d1", "tu_connect", &json!({ "state": "connected" }), &e).unwrap_err().status, 403);
@@ -1137,10 +1137,45 @@ mod tests {
         assert_eq!(v["keyCards"]["tu_keys"]["saved"], json!(["SENTRY_AUTH_TOKEN"]), "the key box stays answered");
         assert_eq!(c.answer_connect_box(SLUG, "a1", "tu_connect", &json!({ "state": "connected" }), &e).unwrap_err().status, 409);
         let held = c.get(SLUG, "a1").unwrap();
-        assert!(held["pending"][1].as_str().unwrap().starts_with("I skipped connecting Gmail."));
+        assert!(held["pending"][1].as_str().unwrap().contains("\nI skipped connecting Gmail."));
         // "I'll do it myself" saves nothing and still resumes.
         chat(&c, "a2", false);
         let v = c.answer_key_box(SLUG, "a2", "tu_keys", &json!({ "self": true }), &e).unwrap();
         assert_eq!(v["keyCards"]["tu_keys"]["self"], true);
+        // Every resume message is the board's, hidden from the chat (and from all that counts the user's messages).
+        for m in c.get(SLUG, "a1").unwrap()["pending"].as_array().unwrap().iter().chain(c.get(SLUG, "a2").unwrap()["pending"].as_array().unwrap()) {
+            let m = m.as_str().unwrap();
+            assert!(m.contains(r#"hidden="resume""#), "{m}");
+            assert_eq!(crate::sessions::markers::user_text(&json!(m)), None, "{m}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_message_while_the_connect_box_waits_closes_it_and_a_late_answer_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = chats(dir.path(), true);
+        chat(&c, "a1", false);
+        c.shutting_down.store(true, Ordering::SeqCst);
+        let e = entries();
+        c.carry_on_connect(SLUG, "a1", &e);
+        let held = c.get(SLUG, "a1").unwrap();
+        assert_eq!(held["connectCards"]["tu_connect"]["state"], "carried");
+        assert!(held.get("pending").is_none(), "Claude is told nothing");
+        for state in ["connected", "skipped"] {
+            let err = c.answer_connect_box(SLUG, "a1", "tu_connect", &json!({ "state": state }), &e).unwrap_err();
+            assert_eq!(err.status, 409);
+            assert!(err.message.contains("already answered: you carried on in the chat"), "{}", err.message);
+        }
+        // The key box stays open after a message.
+        assert!(c.answer_key_box(SLUG, "a1", "tu_keys", &json!({ "self": true }), &e).is_ok());
+        // An answered box stays as it was; a box being answered is left to that answer.
+        chat(&c, "a2", false);
+        c.answer_connect_box(SLUG, "a2", "tu_connect", &json!({ "state": "connected" }), &e).unwrap();
+        c.carry_on_connect(SLUG, "a2", &e);
+        assert_eq!(c.get(SLUG, "a2").unwrap()["connectCards"]["tu_connect"]["state"], "connected");
+        chat(&c, "a3", false);
+        c.answering.lock().insert(format!("{SLUG}/a3/tu_connect"));
+        c.carry_on_connect(SLUG, "a3", &e);
+        assert!(c.get(SLUG, "a3").unwrap().get("connectCards").is_none());
     }
 }

@@ -394,6 +394,10 @@ fn chat(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str) -> Res
     if let Some(g) = &r.guest {
         runs.note(slug, id, &format!("Message sent {}.", who.by_guest(g)));
     }
+    // The user's own message while a Connect box waits: the box closes, and a sign-in finishing later tells Claude nothing.
+    if sender.is_none() && req.run.is_none() && !req.huddle && outside.is_none() {
+        w.carry_on_connect(slug, id);
+    }
     let now = runs.tickets.get(slug, id).unwrap_or(t);
     Ok(Reply::Json(202, w.view_pub(slug, &now)))
 }

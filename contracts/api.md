@@ -651,12 +651,15 @@ a browser: ...`.
 | POST | `/chats/:cid/fork` | `{uuid}`; user only | 201 `{id, text, chat}` | 403, 404 not a message it can fork from, 409 blocked, 400 the copy failed |
 | GET | `/chats/:cid/tool/:toolUseId` | | 200 tool call detail | 404 |
 | POST | `/chats/:cid/key-cards/:uuid` | `{keys: {NAME: value}}` or `{self: true}`; user only | 202 `QuickChatView` with `keyCards[uuid] = {saved, self?, at}`; only names the box asked for are saved, for the chat's board (the same store as a ticket's key box); the chat carries on in a new run with a message naming the keys (never a value) | 403 user only or a front desk chat, 400 no key or no box id, 404 box gone, 409 in flight, already answered, the chat became a ticket, or saved but not delivered |
-| POST | `/chats/:cid/connect-cards/:uuid` | `{state: "connected"\|"skipped"}`; user only | 202 `QuickChatView` with `connectCards[uuid] = {state, service, at}`; the chat carries on in a new run saying the service is connected or skipped | 403 user only or a front desk chat, 400 bad state or no box id, 404 box gone, 409 in flight, already answered or the chat became a ticket |
+| POST | `/chats/:cid/connect-cards/:uuid` | `{state: "connected"\|"skipped"}`; user only | 202 `QuickChatView` with `connectCards[uuid] = {state, service, at}`; the chat carries on in a new run saying the service is connected or skipped (a hidden board message, see below) | 403 user only or a front desk chat, 400 bad state or no box id, 404 box gone, 409 in flight, already answered (`...: you carried on in the chat` when the box was closed by a message) or the chat became a ticket |
 
 A key box or Connect box in a quick chat is a conversation entry with `keys` (`{keys: [{envName, label, help?,
 createUrl?}], reason, replace}`) or `connect` (`{service, reason}`), its `uuid` the tool call's id, as in a ticket's
 chat. It is open while its uuid is not in the chat's `keyCards` / `connectCards`; only the newest one of each kind
-counts. A normal quick chat's runs get the board's saved keys as environment variables (the board's own and the chat's
+counts. When the user sends a message (`POST /chats/:cid/messages`) while the chat's newest Connect box is still open,
+the box closes: `connectCards[uuid] = {state: "carried", service, at}`, Claude is told nothing, and a later answer to it
+is refused (409), so a sign-in that finishes afterwards (another tab, the phone) can't resume Claude late; a box being
+answered at that moment is left to that answer, and key boxes stay open. The resume message is the board's, never shown as the user's: it is a board block `<ckanban-context note="..." hidden="resume">text</ckanban-context>` (Claude reads the text; the conversation parser drops any `<ckanban-context ... hidden="...">` block from a user message, and a message that is only such blocks gives no entry, so chat views, search, counts and quick replies never see it). A normal quick chat's runs get the board's saved keys as environment variables (the board's own and the chat's
 fixed variables win) and their names in the run note; the Telegram front desk's chats get neither, and `ask_keys`,
 `ask_connection` and `backup_file` refuse there.
 
@@ -991,7 +994,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
-| POST | `/chat` | `{text, fresh?, keep?}` | 202 `TicketView` (while a run works, the message is in `queued` and steers it; `/model` and `/effort` only set the ticket and its `notice`; from outside the board (see `x-ckanban-source`) also an `outsideIn` mark, newest 30) | 400 no text, 403 run rights, 409 loop or conflict, 500 other refusals (see Quirks) |
+| POST | `/chat` | `{text, fresh?, keep?}` | 202 `TicketView` (the user's own message, not a run's, huddle's or outside session's, closes the chat's newest open Connect box as `connectCards[uuid] = {state: "carried", service, at}`, as in a quick chat; while a run works, the message is in `queued` and steers it; `/model` and `/effort` only set the ticket and its `notice`; from outside the board (see `x-ckanban-source`) also an `outsideIn` mark, newest 30) | 400 no text, 403 run rights, 409 loop or conflict, 500 other refusals (see Quirks) |
 | POST | `/queued/:msgId` | body ignored | 202 `TicketView` (sends a queued message now) | 404, 409 |
 | PATCH | `/queued/:msgId` | `{text}` | 200 `TicketView` | 400, 404, 409 |
 | DELETE | `/queued/:msgId` | | 200 `TicketView` | 404, 409 |
@@ -1106,8 +1109,8 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
 | PUT | `/automation-cards/:uuid` | `{loopId}`; user only | 200 `TicketView` | 403, 400 unknown loop |
-| POST | `/connect-cards/:uuid` | `{state: "connected"\|"skipped"}`; user only | 202 `TicketView` with `connectCards[uuid] = {state, service, at}`; the ticket goes on in a new run with a message saying the service is connected or skipped | 403, 400 bad state, 409 in flight or already answered, 404 box gone |
-| POST | `/key-cards/:uuid` | `{keys: {NAME: value}}` or `{self: true}`; user only | 202 `TicketView` | 403, 409 in flight or already answered or saved but not delivered, 404 box gone, 400 no key |
+| POST | `/connect-cards/:uuid` | `{state: "connected"\|"skipped"}`; user only | 202 `TicketView` with `connectCards[uuid] = {state, service, at}`; the ticket goes on in a new run with a message saying the service is connected or skipped, sent as a hidden board message (queued with `boardResume: true`; see the quick chat boxes) | 403, 400 bad state, 409 in flight or already answered (`...: you carried on in the chat` when a message closed it), 404 box gone |
+| POST | `/key-cards/:uuid` | `{keys: {NAME: value}}` or `{self: true}`; user only | 202 `TicketView`; the resume message is a hidden board message as for `/connect-cards` | 403, 409 in flight or already answered or saved but not delivered, 404 box gone, 400 no key |
 | PUT | `/squad-cards/:uuid` | `{state: "saved"\|"dismissed", name?, scope?}` | 200 `TicketView` | 403 run/huddle header, 400 |
 | PUT | `/teammate-cards/:uuid` | `{state: "saved"\|"dismissed", name?, scope?}` | 200 `TicketView` | 403 run/huddle header, 400 |
 | PUT | `/closed-forms/:uuid` | body ignored; user only | 200 `TicketView` with `closedForms[uuid] = {at, by: "user", run}`; closing it again answers 200 unchanged | 403, 400 bad id, 409 a run works or the id isn't the open form, 404 unknown ticket |

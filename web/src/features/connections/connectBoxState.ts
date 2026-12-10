@@ -5,6 +5,7 @@ import { canLogin } from "./claudeSignIn";
 export type ConnectBoxState =
   | "connected" // answered: connected, Claude carries on
   | "skipped" // answered: the user skipped it
+  | "carried" // closed: the user wrote in the chat while it waited, so Claude wasn't told
   | "old" // unanswered, a newer connect box replaced it
   | "loading" // Claude's tools aren't listed yet
   | "missing" // the tool isn't in Connections (any more)
@@ -20,13 +21,13 @@ export type ConnectBoxState =
  * later (a done ticket's old chat) never starts a run on its own.
  */
 export function connectBoxState(o: {
-  answered?: { state: "connected" | "skipped" } | null;
+  answered?: { state: "connected" | "skipped" | "carried" } | null;
   old?: boolean;
   servers: McpServer[] | null;
   service: string;
   signing: boolean;
 }): ConnectBoxState {
-  if (o.answered) return o.answered.state === "connected" ? "connected" : "skipped";
+  if (o.answered) return o.answered.state;
   if (o.old) return "old";
   if (!o.servers) return "loading";
   const s = o.servers.find((x) => x.name === o.service);
