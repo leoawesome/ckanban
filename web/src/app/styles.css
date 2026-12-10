@@ -6530,19 +6530,6 @@ textarea.dont-touch-input { font-size: var(--fs-lg); line-height: 1.4; min-heigh
 .dont-touch-why { color: var(--muted); font-size: var(--fs-xs); }
 .dont-touch-actions { display: flex; gap: var(--sp-3); flex-wrap: wrap; margin-top: var(--sp-3h); }
 .dont-touch-actions .btn { min-height: calc(var(--sp-7) + var(--sp-3)); }
-/* "Changed outside Claude's edits": a quiet info note, not a warning (EditCheck.tsx). */
-.badge.edit-check { background: var(--info-soft); color: var(--info); white-space: normal; }
-.same-files-mark.edit-check-mark { background: var(--info); color: var(--info-soft); }
-.edit-check-box { border: 1px solid var(--info); background: var(--info-soft); border-radius: var(--r-md); padding: var(--sp-4); }
-.edit-check-box h4 { display: flex; align-items: center; gap: var(--sp-2h); margin: 0 0 var(--sp-2h); font-size: var(--fs-sm); color: var(--info); }
-.edit-check-box p { margin: 0 0 var(--sp-2h); font-size: var(--fs-sm); color: var(--text); }
-.edit-check-box ul { margin: 0; padding-left: var(--sp-5); font-size: var(--fs-sm); color: var(--text); }
-.edit-check-box li { margin: var(--sp-1) 0; overflow-wrap: anywhere; }
-.edit-check-box code { font-size: var(--fs-xs); }
-.edit-check-why { color: var(--muted); font-size: var(--fs-xs); }
-.edit-check-sub { margin: var(--sp-3) 0 var(--sp-1); font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
-.edit-check-actions { display: flex; gap: var(--sp-3); flex-wrap: wrap; margin-top: var(--sp-3h); }
-.edit-check-actions .btn { min-height: calc(var(--sp-7) + var(--sp-3)); }
 =======
 /* Done check (DoneCheckCard.tsx, mockup c): one card per check in the ticket's chat; ok, err or warn tint, plain for
    notes (skipped, stopped, Try again, Mark done anyway). Board settings: the "Found in …: cmd · Use it" row. */

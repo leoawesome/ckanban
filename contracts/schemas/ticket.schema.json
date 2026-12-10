@@ -87,17 +87,6 @@
         "from": { "enum": ["changes", "edits"] }
       }
     },
-    "editCheck": {
-      "type": ["object", "null"],
-      "required": ["at", "outside", "moreOutside", "unchanged", "moreUnchanged"],
-      "properties": {
-        "at": { "type": "string" },
-        "outside": { "type": "array", "items": { "type": "string" } },
-        "moreOutside": { "type": "number" },
-        "unchanged": { "type": "array", "items": { "type": "string" } },
-        "moreUnchanged": { "type": "number" }
-      }
-    },
     "tags": { "$ref": "#/$defs/strings" },
     "suggestedTags": { "$ref": "#/$defs/strings" },
     "branchedFrom": { "type": ["string", "null"] },

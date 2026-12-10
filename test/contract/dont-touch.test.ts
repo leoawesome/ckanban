@@ -98,20 +98,4 @@ describe("don't-touch list", () => {
     expect(none.dontTouchCheck ?? null).toBeNull();
     expect(s.runs("nolist")[0].prompt ?? "").not.toContain("# Don't touch");
   }, 90_000);
-
-  test("files changed outside the run's own edits are noted, lockfiles left out; a matching run gets none", async () => {
-    const v = await run(GIT, "Outside edits", "outside", [
-      { writes: { "src/ui/own.ts": "mine\n" }, files: { "src/ui/script.ts": "by a command\n", "bun.lock": "lock\n" }, sh: ["git add -A", "git commit -q -m work"] },
-    ]);
-    const s2 = await settled(d, GIT, v.id, (x) => x.editCheck !== undefined && x.editCheck !== null);
-    // The fake CLI also names src/app.ts in an Edit call that changes nothing: an edit with no change left.
-    expect(s2.editCheck).toMatchObject({ outside: ["src/ui/script.ts"], moreOutside: 0, unchanged: ["src/app.ts"], moreUnchanged: 0 });
-    expect(typeof s2.editCheck.at).toBe("string");
-    expect(meta(GIT, v.id).editCheck.outside).toEqual(["src/ui/script.ts"]);
-    const own = await run(GIT, "Own edits only", "ownonly", [{ writes: { "src/ui/only.ts": "mine\n", "src/app.ts": "edited\n" }, sh: ["git add -A", "git commit -q -m work"] }]);
-    expect(own.editCheck ?? null).toBeNull();
-    // A folder without version history has nothing to compare against.
-    const plain = await run(PLAIN, "Plain outside", "plainout", [{ writes: { "x.ts": "a\n" }, files: { "y.ts": "b\n" } }]);
-    expect(plain.editCheck ?? null).toBeNull();
-  }, 90_000);
 });

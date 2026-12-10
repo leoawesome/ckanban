@@ -11,7 +11,6 @@
 //!   titles, slugs, models.
 
 pub mod dont_touch;
-pub mod edit_check;
 pub mod files;
 pub mod hooks;
 pub mod huddle_gate;

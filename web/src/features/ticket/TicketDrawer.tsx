@@ -68,7 +68,6 @@ import { BigChangeChip } from "../board/BigChangeChip";
 import { bigChangeOf } from "../board/bigChange";
 import { sameFilesOthers } from "../board/sameFiles";
 import { DontTouchField, DontTouchFlag } from "./DontTouch";
-import { EditCheckBox } from "./EditCheck";
 import { PartOfField } from "../family/FamilyPanel";
 import { taskStart, TASK_START_HINT } from "./taskStart";
 import { FileLinksProvider } from "../files/FileViewer";
@@ -550,11 +549,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
         {/* The "Don't touch" list: the warning when the last run crossed it, then the folded box. Outside the phone's
             Status fold so the warning is always in view. */}
         <DontTouchFlag slug={slug} ticket={ticket} onError={onError}
-          canSee={(f) => !!diffState.diff?.files.some((x) => x.path === f)}
-          onSee={(f) => { setChangesFocus((c) => ({ path: f, n: (c?.n ?? 0) + 1 })); setSheet(null); openTab("changes"); }}
-          onAsked={() => { setSheet(null); setTab("chat"); }} />
-        {/* Files changed outside Claude's own edits: a quiet note to look before approving. */}
-        <EditCheckBox slug={slug} ticket={ticket} onError={onError}
           canSee={(f) => !!diffState.diff?.files.some((x) => x.path === f)}
           onSee={(f) => { setChangesFocus((c) => ({ path: f, n: (c?.n ?? 0) + 1 })); setSheet(null); openTab("changes"); }}
           onAsked={() => { setSheet(null); setTab("chat"); }} />

@@ -399,8 +399,7 @@ removes the whole folder (`Store.deleteTicket`).
   startFrom, dontTouch`).
 - **Don't touch:** `dontTouch: string[]` (null when cleared) is the user's list; `dontTouchCheck: {at, crossed: [{file,
   line}], moreCrossed, changed, from}` (or null) is written at the end of each of the ticket's runs (see api.md,
-  Tickets). `editCheck: {at, outside, moreOutside, unchanged, moreUnchanged}` (or null), the changed files
-  against the run's own edit calls, is written there too. `body` is not in the front matter.
+  Tickets). `body` is not in the front matter.
 - **Woken from Done:** `wokeFromDone: <iso>` on a main ticket that a schedule's or automation's task needing the user
   (or its stuck plan) moved from Done to Review. The board moves it back to Done and writes `wokeFromDone: null` once
   nothing waits on the user (see api.md, Schedules). Any status move through `updateTicket` (the user, a chat's own
