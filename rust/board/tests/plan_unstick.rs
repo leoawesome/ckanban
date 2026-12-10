@@ -131,7 +131,7 @@ fn state(b: &Board, id: &str) -> String {
 fn label(b: &Board, id: &str) -> Option<String> {
     let list = b.tickets.list("b");
     let t = b.tickets.get("b", id).unwrap();
-    ticket_attention(&list, &t, None, false, None, &|_| false, &HashSet::new).map(|a| a.label)
+    ticket_attention(&list, &t, None, false, None, &|_| false, &HashSet::new, &|ai| ai.to_string()).map(|a| a.label)
 }
 
 #[test]

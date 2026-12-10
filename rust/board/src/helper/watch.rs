@@ -242,7 +242,7 @@ impl Watcher {
         let board = self.core.board.clone();
         let running = board.running(slug, id);
         let host = board.host(slug, id);
-        let att = ticket_attention(&list, &t, s.as_ref(), running, host.as_ref(), &|x| board.running(slug, x), &|| board.schedule_ids(slug))?;
+        let att = ticket_attention(&list, &t, s.as_ref(), running, host.as_ref(), &|x| board.running(slug, x), &|| board.schedule_ids(slug), &|ai| board.bot_name(ai))?;
         if att.kind == "questions"
             && let Some(step) = att.step_id.as_deref().and_then(|sid| board.ticket(slug, sid))
         {

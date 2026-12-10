@@ -44,7 +44,8 @@ test("task rows", () => {
 
 test("the thinking line: a fixed marker from the server, shown with Claude's name; old saved lines still count", () => {
   expect(THINKING_LINE).toBe(SERVER_THINKING_LINE);
-  for (const line of [THINKING_LINE, "Claude is replying…"]) {
+  // "Codex is thinking…": a Codex ticket's marker (rules.rs thinking_line), shown with the user's name for Codex.
+  for (const line of [THINKING_LINE, "Codex is thinking…", "Claude is replying…"]) {
     expect(isThinkingLine(line)).toBe(true);
     expect(isQuietLine(line)).toBe(true);
     expect(liveLine(line, "Claude")).toBe("Claude is thinking…");

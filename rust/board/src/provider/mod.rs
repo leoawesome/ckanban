@@ -48,6 +48,13 @@ pub fn provider_name(id: &str) -> &'static str {
     }
 }
 
+/// The name of a ticket's AI as the API sends the ticket ("Claude", "Codex"), picked as the card does
+/// (`ticketProvider`): its chat's AI, else its own, else Claude.
+pub fn ticket_ai_name(t: &Value) -> &'static str {
+    let known = |k: &str| t.get(k).and_then(Value::as_str).filter(|p| known_provider(p));
+    provider_name(known("conversationProvider").or_else(|| known("provider")).unwrap_or(CLAUDE))
+}
+
 /// Words for a provider the board can't use yet (Codex until its runs land).
 pub fn not_available(id: &str) -> String {
     format!("{} is not available on this board yet. Pick Claude for this ticket, or wait for the {} update.", provider_name(id), provider_name(id))

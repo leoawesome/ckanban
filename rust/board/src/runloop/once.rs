@@ -500,6 +500,9 @@ impl RunLoop {
             });
         }
         let mut pticket = prompt_ticket(&t);
+        if provider.id() != crate::provider::CLAUDE {
+            pticket.ai_name = Some(crate::tickets::files::bot_name(&self.root, provider.id()));
+        }
         // A task keeps its main ticket's "Don't touch" list unless it has one of its own.
         if pticket.dont_touch.as_ref().is_none_or(|l| l.is_empty())
             && t.parent_id.is_some()

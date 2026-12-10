@@ -7,7 +7,9 @@ import { CSS } from "@dnd-kit/utilities";
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BOARD_COLUMNS, type Job, type Status, type Ticket } from "../../lib/api";
 import { Card } from "./Card";
-import { boardColumnOf, dropOrder, groupByColumn, regroupByColumn } from "./columns";
+import { boardColumnOf, columnHint, dropOrder, groupByColumn, regroupByColumn } from "./columns";
+import { useBotName } from "../avatar/AvatarFace";
+import type { ProviderId } from "../../lib/models";
 import { playMove } from "./arrivals";
 import { reducedMotion } from "../../lib/motion";
 import { useCardTabs } from "../../hooks/useCardTabs";
@@ -48,6 +50,8 @@ export function useCollapsedColumns() {
 
 interface Props {
   tickets: Ticket[];
+  /** The board's default AI: the column hints name it ("Codex interviews you…"). Missing: Claude. */
+  ai?: ProviderId;
   /** The board's tickets haven't loaded yet: grey placeholder cards, no counts and no "empty" texts. */
   loading?: boolean;
   onOpen: (id: string) => void;
@@ -372,7 +376,7 @@ const KEYBOARD_OPTIONS = {
 };
 const ACCESSIBILITY = { screenReaderInstructions: { draggable: CARD_HELP } };
 
-export function Board({ tickets, loading = false, onOpen, onMove, onAdd, filtered = false, restartPending = false, slug, jobs, onOpenJobs, via, collapsed, onCollapse: setColumnCollapsed, filter, onPin, done, backlogTop }: Props) {
+export function Board({ tickets, ai = "claude", loading = false, onOpen, onMove, onAdd, filtered = false, restartPending = false, slug, jobs, onOpenJobs, via, collapsed, onCollapse: setColumnCollapsed, filter, onPin, done, backlogTop }: Props) {
   // The latest onPin, so the cards' context doesn't change on every render.
   const pinRef = useRef(onPin);
   pinRef.current = onPin;
@@ -382,6 +386,9 @@ export function Board({ tickets, loading = false, onOpen, onMove, onAdd, filtere
     onPin: canPin ? (id: string, on: boolean) => pinRef.current?.(id, on) : undefined,
   }), [slug, jobs, onOpenJobs, via, canPin]);
   const phone = usePhone();
+  // The columns with their hints naming the board's AI (the same words as before for Claude).
+  const aiName = useBotName(ai);
+  const columns = useMemo(() => BOARD_COLUMNS.map((c) => ({ ...c, hint: columnHint(c.hint, aiName) })), [aiName]);
   // Options kept the same object between draws: new ones would give dnd-kit new sensors, and every card would redraw.
   const sensors = useSensors(
     // Phones: long-press picks a card up, so a swipe still scrolls the board.
@@ -488,13 +495,13 @@ export function Board({ tickets, loading = false, onOpen, onMove, onAdd, filtere
       {phone && (
         // Five equal tabs that all fit: the count on top (✦ where Claude starts work, an amber dot when one needs you), the name under it.
         <nav className="col-jump" aria-label="Columns">
-          {BOARD_COLUMNS.map((c, i) => {
+          {columns.map((c, i) => {
             const list = [...(byColumn.get(c.id) ?? []), ...(c.id === "in_progress" ? byColumn.get("ready") ?? [] : [])];
             const n = list.length + (c.id === "done" ? done?.more ?? 0 : 0);
             const needYou = list.some((t) => t.attention);
             return (
               <button key={c.id} className={`col-tab${i === shownCol ? " on" : ""}`} aria-current={i === shownCol || undefined} title={c.hint}
-                aria-label={`${c.label}${loading ? "" : `, ${n}`}${needYou ? ", needs you" : ""}${c.claude ? ", Claude starts work here" : ""}`}
+                aria-label={`${c.label}${loading ? "" : `, ${n}`}${needYou ? ", needs you" : ""}${c.claude ? `, ${aiName} starts work here` : ""}`}
                 aria-expanded={i === shownCol ? hintOpen : undefined} onClick={() => (i === shownCol ? setHintOpen((v) => !v) : jumpTo(i))}>
                 <span className="col-tab-count" aria-hidden>
                   {loading ? "·" : n}
@@ -507,9 +514,9 @@ export function Board({ tickets, loading = false, onOpen, onMove, onAdd, filtere
           })}
         </nav>
       )}
-      {phone && hintOpen && <p className="col-jump-hint" role="status">{BOARD_COLUMNS[shownCol]?.hint}</p>}
+      {phone && hintOpen && <p className="col-jump-hint" role="status">{columns[shownCol]?.hint}</p>}
       <main className={`board${fadeIn ? " fade-in" : ""}`} ref={boardRef} onScroll={phone ? onBoardScroll : undefined}>
-        {BOARD_COLUMNS.map((c) => (
+        {columns.map((c) => (
           <Column key={c.id} {...c} tickets={byColumn.get(c.id) ?? []} queue={c.id === "in_progress" ? byColumn.get("ready") : undefined} held={restartPending} onOpen={onOpen} onAdd={onAdd} filtered={filtered} loading={loading} ctx={ctx} phone={phone}
             done={c.id === "done" ? done : undefined} dragId={dragId} top={c.id === "backlog" ? backlogTop : undefined}
             match={phone && filter && totals ? { total: totals(c.id), clear: filter.clear } : undefined}

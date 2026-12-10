@@ -6,10 +6,11 @@ import type { AvatarMood } from "./avatarLook";
 import type { FamilyState } from "../family/family";
 import type { FinishMark } from "../board/cardState";
 
-/** The server's live line right after a message is sent (src/board/board.ts THINKING_LINE), and the one tickets
- * saved before it ("Claude is replying…"). Both are a fixed marker: liveLine shows them with the user's name for Claude. */
+/** The server's live line right after a message is sent (THINKING_LINE in rust/board/src/runloop/rules.rs; another
+ * AI's names it, `thinking_line`), and the one tickets saved before it ("Claude is replying…"). All are a fixed marker:
+ * liveLine shows them with the name the user gave the ticket's AI. */
 export const THINKING_LINE = "Claude is thinking…";
-const THINKING_LINES = new Set([THINKING_LINE, "Claude is replying…"]);
+const THINKING_LINES = new Set([THINKING_LINE, "Codex is thinking…", "Claude is replying…"]);
 
 /** The run has no step yet: it is thinking about its reply (the marker line, old or new). */
 export const isThinkingLine = (activity: string | null | undefined): boolean => !!activity && THINKING_LINES.has(activity);

@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { setCoveredFrom } from "../board/cardMotion";
 import { parkNeedsConfirm, parkText, parkTitle, runningTools, stopTitle } from "../family/familyActions";
 import { api, COLUMNS, NotStarted, safeHref, startWorkTarget, type ClaudeSession, type Job, type Profile, type Status, type Ticket } from "../../lib/api";
-import { boardColumnOf, menuPick, STATUS_MENU } from "../board/columns";
+import { boardColumnOf, columnHint, menuPick, STATUS_MENU } from "../board/columns";
 import { StatusPill } from "../../components/StatusPill";
 import { PANEL_LEAVE_MS, reducedMotion } from "../../lib/motion";
 import { Elapsed, finishBadge, huddleBadge, outcomeBadge, useFinishMark } from "../board/Card";
@@ -416,7 +416,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const col = COLUMNS.find((c) => c.id === ticket.status);
   // A task (tool ticket) isn't shaped in Planning: no Planning column, no Refine with Claude.
   const isTask = !!ticket.tool;
-  const statusOptions = STATUS_MENU.filter((c) => !(isTask && c.id === "planning")).map((c) => ({ value: c.id, label: c.label, hint: c.hint }));
+  const statusOptions = STATUS_MENU.filter((c) => !(isTask && c.id === "planning")).map((c) => ({ value: c.id, label: c.label, hint: columnHint(c.hint, claude) }));
   // A task in Backlog: "start" waits for the user (Start this task), "waits" is started by its main ticket's plan.
   const taskWait = taskStart(ticket);
   const startTarget = startWorkTarget(ticket);
@@ -609,7 +609,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
         {colHelp && (
           <p className="field-help">
             {taskWait ? TASK_START_HINT[taskWait] : att?.kind === "questions" ? `Your turn: ${turnReason(att)}`
-              : <>{col!.claude && <SparkIcon className="icon spark" />}{col!.hint}</>}
+              : <>{col!.claude && <SparkIcon className="icon spark" />}{columnHint(col!.hint, claude)}</>}
           </p>
         )}
 

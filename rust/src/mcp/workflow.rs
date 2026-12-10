@@ -136,7 +136,7 @@ async fn move_ticket(a: &Value, cx: &Ctx) -> R<String> {
     if t(&tk, "selfMove") {
         return Ok(format!("{} moves to {} once this reply ends. Tell the user.", sh(&tk, "id"), sh(&tk, "selfMove")));
     }
-    let running = if t(&tk, "running") { " (Claude is working on it)" } else { "" };
+    let running = if t(&tk, "running") { format!(" ({} is working on it)", ckanban_board::provider::ticket_ai_name(&tk)) } else { String::new() };
     Ok(format!("Moved {} to {}{running}.", sh(&tk, "id"), sh(&tk, "status")))
 }
 

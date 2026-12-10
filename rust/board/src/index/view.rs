@@ -280,7 +280,7 @@ pub fn attention_of(root: &Path, slug: &str, list: &BoardList, t: &Tk, live: &dy
     let running = live.running(slug, &t.id);
     let host = live.host(slug, &t.id);
     let is_running = |x: &str| live.running(slug, x);
-    let a = ticket_attention(list, t, session, running, host.as_ref(), &is_running, &|| schedule_ids(root, slug));
+    let a = ticket_attention(list, t, session, running, host.as_ref(), &is_running, &|| schedule_ids(root, slug), &|ai| crate::tickets::files::bot_name(root, ai));
     let (a, z) = with_snooze(t, session, a, now_ms(), host.as_ref());
     (
         a.map(|a| a.to_json()).unwrap_or(Value::Null),

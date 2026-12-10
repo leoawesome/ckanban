@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Status } from "./columns";
-import { boardColumnOf, columnNeighbours, columnOrder, dropOrder, groupByColumn, menuPick, nextInColumn, regroupByColumn, STATUS_MENU } from "./columns";
+import { boardColumnOf, columnHint, columnNeighbours, columnOrder, dropOrder, groupByColumn, menuPick, nextInColumn, regroupByColumn, STATUS_MENU } from "./columns";
 import { opensNewTab } from "../../lib/links";
 
 const tk = (id: string, status: Status, order: number, extra: { slotWait?: { at: string }; pinnedAt?: string | null } = {}) => ({ id, status, order, ...extra });
@@ -130,4 +130,11 @@ test("next after Done uses the column the ticket is in now, in the board's curre
   expect(nextInColumn([tk("q", "ready", 0), tk("i1", "in_progress", 5)], "i1")).toBe("q");
   // Not on the board (hidden by a search): no next, the panel closes.
   expect(nextInColumn(tickets, "gone")).toBeNull();
+});
+
+test("column hints name the AI; Claude's words stay as they are", () => {
+  const planning = STATUS_MENU.find((c) => c.id === "planning")!.hint;
+  expect(columnHint(planning, "Claude")).toBe(planning);
+  expect(columnHint(planning, "Codex")).toBe("Codex interviews you and shapes the ticket");
+  expect(columnHint("Talk it through with Claude first", "Hoot")).toBe("Talk it through with Hoot first");
 });

@@ -97,7 +97,7 @@ impl Helper {
             let s = t.s("sessionId").filter(|s| !s.is_empty()).and_then(|s| board.session(s));
             let list = board.list(slug);
             let host = board.host(slug, id);
-            let a = ticket_attention(&list, &t, s.as_ref(), board.running(slug, id), host.as_ref(), &|x| board.running(slug, x), &|| board.schedule_ids(slug));
+            let a = ticket_attention(&list, &t, s.as_ref(), board.running(slug, id), host.as_ref(), &|x| board.running(slug, x), &|| board.schedule_ids(slug), &|ai| board.bot_name(ai));
             with_snooze(&t, s.as_ref(), a, now, host.as_ref()).1.map(|(_, until)| until)
         });
         let runner = HelperRunner::new(core.clone(), side, emit.clone(), snoozed);

@@ -13,6 +13,12 @@ use crate::runs::js;
 pub const INSTALLING: &str = "Installing project dependencies…";
 /// The live line right after a message is sent, while Claude thinks (the UI shows it with the name the user gave Claude).
 pub const THINKING_LINE: &str = "Claude is thinking…";
+
+/// The thinking line of a run on AI `ai`: Claude's is `THINKING_LINE`, another AI's names it ("Codex is thinking…").
+/// A fixed marker too: the UI shows it with the name the user gave that AI (`avatarMood.ts`, keep in step).
+pub fn thinking_line(ai: &str) -> String {
+    if ai == crate::provider::CLAUDE { THINKING_LINE.to_string() } else { format!("{} is thinking…", crate::provider::provider_name(ai)) }
+}
 /// What the chat says about a message held back by a pending restart.
 pub const RESTART_HOLD_TEXT: &str = "The board restarts soon; your message is sent right after (at most 2 minutes).";
 pub const ACTIVITY_THROTTLE_MS: u64 = 1000;
@@ -331,6 +337,12 @@ pub fn start_error(e: &std::io::Error) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn thinking_line_names_the_ai() {
+        assert_eq!(thinking_line("claude"), THINKING_LINE);
+        assert_eq!(thinking_line("codex"), "Codex is thinking…");
+    }
 
     fn m(v: Value) -> Map<String, Value> {
         v.as_object().unwrap().clone()

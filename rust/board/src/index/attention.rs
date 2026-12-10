@@ -252,6 +252,9 @@ pub struct Opts<'a> {
     pub huddle: Option<&'a Value>,
     pub step: Option<StepWait>,
     pub schedules: Option<HashSet<String>>,
+    /// The name the board shows for an AI (`files::bot_name`), for a label that names the ticket's AI when it isn't
+    /// Claude. Missing: the AI's own name.
+    pub bot_name: Option<&'a dyn Fn(&str) -> String>,
 }
 
 fn pending_unanswered(s: Option<&Value>, list: &str, t: &Tk, cards: &str) -> bool {
@@ -361,6 +364,12 @@ fn own_attention(t: &Tk, s: Option<&Value>, running: bool, o: &Opts) -> Option<A
     }
     let last = get(s, "lastMessage");
     if t.status == "planning" && get_str(last, "role") == Some("assistant") && !truthy(get(last, "peerReply")) && !t.is("interrupted") {
+        // The chat's AI by the name the user gave it; a Claude chat keeps its words.
+        let ai = crate::provider::conversation_provider(&t.json).unwrap_or(crate::provider::CLAUDE);
+        if ai != crate::provider::CLAUDE {
+            let name = o.bot_name.map_or_else(|| crate::provider::provider_name(ai).to_string(), |f| f(ai));
+            return Some(Attention::new("reply", format!("{name} replied"), since));
+        }
         return Some(Attention::new("reply", "Claude replied", since));
     }
     None
@@ -432,7 +441,17 @@ pub fn attention_for(t: &Tk, s: Option<&Value>, running: bool, o: &Opts) -> Opti
 }
 
 /// `ticketAttention`: attentionFor with its options read from the board.
-pub fn ticket_attention(list: &BoardList, t: &Tk, s: Option<&Value>, running: bool, huddle: Option<&Value>, is_running: &dyn Fn(&str) -> bool, schedules: &dyn Fn() -> HashSet<String>) -> Option<Attention> {
+/// `bot_name`: the name the board shows for an AI (`files::bot_name`).
+pub fn ticket_attention(
+    list: &BoardList,
+    t: &Tk,
+    s: Option<&Value>,
+    running: bool,
+    huddle: Option<&Value>,
+    is_running: &dyn Fn(&str) -> bool,
+    schedules: &dyn Fn() -> HashSet<String>,
+    bot_name: &dyn Fn(&str) -> String,
+) -> Option<Attention> {
     if t.tool {
         return None;
     }
@@ -443,7 +462,7 @@ pub fn ticket_attention(list: &BoardList, t: &Tk, s: Option<&Value>, running: bo
     });
     let step = if t.main { oldest_step(list, &t.id, is_running) } else { None };
     let has_deletes = matches!(get(s, "pendingScheduleDeletes"), Some(Value::Array(a)) if !a.is_empty());
-    attention_for(t, s, running, &Opts { managed, plan_complete, huddle, step, schedules: has_deletes.then(schedules) })
+    attention_for(t, s, running, &Opts { managed, plan_complete, huddle, step, schedules: has_deletes.then(schedules), bot_name: Some(bot_name) })
 }
 
 /// `snoozeKey`.
@@ -497,7 +516,7 @@ mod tests {
     fn own_attention_rules() {
         let none = |_: &str| false;
         let l = board(vec![]);
-        let at = |t: Value, s: Option<Value>| ticket_attention(&l, &tk(t), s.as_ref(), false, None, &none, &HashSet::new).map(|a| a.label);
+        let at = |t: Value, s: Option<Value>| ticket_attention(&l, &tk(t), s.as_ref(), false, None, &none, &HashSet::new, &|_| "Hoot".to_string()).map(|a| a.label);
         assert_eq!(at(json!({"id": "a", "status": "review", "updatedAt": "u"}), None).as_deref(), Some("Ready for review"));
         assert_eq!(at(json!({"id": "a", "status": "review", "outcome": "failed"}), None).as_deref(), Some("Run failed"));
         assert_eq!(at(json!({"id": "a", "status": "review", "outcome": "blocked", "capHit": {"capUsd": 5}}), None).as_deref(), Some("Stopped at $5.00 cap"));
@@ -509,13 +528,20 @@ mod tests {
             at(json!({"id": "a", "status": "planning"}), Some(json!({"lastMessage": {"role": "assistant", "at": "x"}}))).as_deref(),
             Some("Claude replied")
         );
+        // Another AI's chat names it by the name the user gave it; a Claude chat keeps its words.
+        let reply = Some(json!({"lastMessage": {"role": "assistant", "at": "x"}}));
+        assert_eq!(at(json!({"id": "a", "status": "planning", "conversationProvider": "codex"}), reply.clone()).as_deref(), Some("Hoot replied"));
+        assert_eq!(at(json!({"id": "a", "status": "planning", "conversationProvider": "claude"}), reply.clone()).as_deref(), Some("Claude replied"));
+        let o = Opts::default();
+        let t = tk(json!({"id": "a", "status": "planning", "conversationProvider": "codex"}));
+        assert_eq!(attention_for(&t, reply.as_ref(), false, &o).map(|a| a.label).as_deref(), Some("Codex replied"));
     }
 
     #[test]
     fn a_proposal_asks_only_when_its_card_did_not_write_the_ticket() {
         let none = |_: &str| false;
         let l = board(vec![]);
-        let at = |t: Value, s: Value| ticket_attention(&l, &tk(t), Some(&s), false, None, &none, &HashSet::new).map(|a| a.label);
+        let at = |t: Value, s: Value| ticket_attention(&l, &tk(t), Some(&s), false, None, &none, &HashSet::new, &|_| "Hoot".to_string()).map(|a| a.label);
         let card = |id: &str, extra: Value| {
             let mut p = json!({"title": "New", "description": "New body"});
             p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
@@ -562,7 +588,7 @@ mod tests {
         ]);
         let none = |_: &str| false;
         let m = l.get("m").unwrap();
-        let a = ticket_attention(&l, m, None, false, None, &none, &HashSet::new).unwrap();
+        let a = ticket_attention(&l, m, None, false, None, &none, &HashSet::new, &|_| "Hoot".to_string()).unwrap();
         assert_eq!((a.kind.as_str(), a.label.as_str(), a.step_id.as_deref()), ("failed", "Test: checkout failed: last line", Some("s")));
         let t = tk(json!({"id": "z", "status": "review", "snooze": {"until": "9999-12-31T23:59:59.000Z", "key": "review|Ready for review||||"}}));
         let (a, z) = with_snooze(&t, None, Some(Attention::new("review", "Ready for review", "u")), 0.0, None);

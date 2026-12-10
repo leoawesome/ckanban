@@ -1014,12 +1014,17 @@ impl RunLoop {
             self.patch(slug, id, obj(json!({ "followUpRun": follow_up_run.unwrap_or(Value::Null) })))?;
         }
         let now = now_iso();
+        // A reply's live line names the ticket's AI (only looked up for a reply: a work run says "Starting…").
+        let thinking = || match &t {
+            Some(t) if chat.is_some() => rules::thinking_line(&self.tickets.provider_of(slug, t, self.profile(slug).as_ref())),
+            _ => THINKING_LINE.to_string(),
+        };
         let p = match &chat {
             Some(c) if c.quiet || (run.no_edit && c.act() && !c.host_wake) => {
-                json!({ "error": null, "lastActivity": THINKING_LINE, "runStartedAt": now, "waitingOn": null, "stalled": null })
+                json!({ "error": null, "lastActivity": thinking(), "runStartedAt": now, "waitingOn": null, "stalled": null })
             }
             Some(c) if c.refine() => {
-                json!({ "error": null, "lastActivity": THINKING_LINE, "refineStarted": true, "runStartedAt": now, "waitingOn": null, "stalled": null })
+                json!({ "error": null, "lastActivity": thinking(), "refineStarted": true, "runStartedAt": now, "waitingOn": null, "stalled": null })
             }
             _ => json!({ "status": "in_progress", "outcome": null, "error": null, "limit": null, "capHit": null, "lastActivity": "Starting…", "runStartedAt": now, "waitingOn": null, "stalled": null }),
         };

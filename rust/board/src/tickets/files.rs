@@ -4,7 +4,8 @@
 //! (`src/board/snippets.ts`, `<data>/snippets.json`). Pure file work; the routes are in `routes.rs`.
 
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
 
 use ckanban_core::atomic::new_id;
 use ckanban_core::datafile::{formats, write_json};
@@ -322,7 +323,33 @@ pub fn list_avatars(root: &Path) -> Map<String, Value> {
 /// Saves the looks cleaned: pretty, final newline, atomic.
 pub fn save_avatars(root: &Path, map: &Map<String, Value>) -> Result<(), Refusal> {
     let clean = clean_avatars(&Value::Object(map.clone()));
-    write_json(&avatars_file(root), &Value::Object(clean), formats::AVATARS).map_err(|e| (500, e.to_string()))
+    let r = write_json(&avatars_file(root), &Value::Object(clean), formats::AVATARS).map_err(|e| (500, e.to_string()));
+    BOT_NAMES.lock().unwrap_or_else(|e| e.into_inner()).remove(root);
+    r
+}
+
+/// Each data folder's named-bot names as last read, so labels that name a ticket's AI don't read the file each time.
+/// Cleared by `save_avatars`, the only writer.
+static BOT_NAMES: LazyLock<Mutex<HashMap<PathBuf, HashMap<String, String>>>> = LazyLock::new(Default::default);
+
+/// The name the board shows for a named bot (`claude`, `codex`): the user's choice in the avatar editor, else its
+/// default ("Claude", "Codex"); the id itself for any other key. As the web's `botName`.
+pub fn bot_name(root: &Path, key: &str) -> String {
+    let Some(default) = named_bot(key) else { return key.to_string() };
+    let lock = || BOT_NAMES.lock().unwrap_or_else(|e| e.into_inner());
+    let cached = lock().get(root).map(|names| names.get(key).cloned());
+    let name = match cached {
+        Some(n) => n,
+        None => {
+            // Read with the lock let go: the file is small, but the Mac may be slow to open it.
+            let map = list_avatars(root);
+            let names: HashMap<String, String> = NAMED_BOTS.iter().filter_map(|(k, _)| kept_name(&map, k).map(|n| (k.to_string(), n))).collect();
+            let n = names.get(key).cloned();
+            lock().insert(root.to_path_buf(), names);
+            n
+        }
+    };
+    name.unwrap_or_else(|| default.to_string())
 }
 
 fn kept_name(map: &Map<String, Value>, name: &str) -> Option<String> {
@@ -610,6 +637,20 @@ mod tests {
         assert_eq!(upload_ext("application/octet-stream", Some("a.exe")), None);
         assert_eq!(attachment_header("Bild ä.png"), "attachment; filename=\"Bild _.png\"; filename*=UTF-8''Bild%20%C3%A4.png");
         assert_eq!(clean_file_name(" a [b]\n<c> "), "a (b) c");
+    }
+
+    #[test]
+    fn bot_names_follow_the_avatar_editor() {
+        let root = std::env::temp_dir().join(format!("ck-botname-{}", new_id()));
+        std::fs::create_dir_all(&root).unwrap();
+        assert_eq!(bot_name(&root, "codex"), "Codex");
+        assert_eq!(bot_name(&root, "claude"), "Claude");
+        assert_eq!(bot_name(&root, "other"), "other");
+        save_avatars(&root, &json!({ "codex": { "animal": "owl", "tile": "black", "name": "Hoot" } }).as_object().unwrap().clone()).unwrap();
+        // The save clears the kept names: the next read sees the new one.
+        assert_eq!(bot_name(&root, "codex"), "Hoot");
+        assert_eq!(bot_name(&root, "claude"), "Claude");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
