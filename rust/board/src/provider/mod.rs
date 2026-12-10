@@ -146,6 +146,9 @@ pub struct RunSetup {
     /// Keep taking messages this long after the AI goes idle, then end the run (a huddle helper in monitor mode).
     /// 0: end as soon as it is idle with nothing unread.
     pub keep_open_ms: u64,
+    /// The run needs Claude in Chrome (`claude_accounts::needs_chrome`): with several Claude accounts it runs on the
+    /// one Chrome is paired with; every other run uses the active account.
+    pub needs_chrome: bool,
 }
 
 /// A run with narrower rights than a chat's (the Telegram front desk). Tool names are the provider's own (Claude's

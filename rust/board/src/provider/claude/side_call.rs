@@ -66,7 +66,14 @@ impl SideCaller {
         let _ = tokio::fs::create_dir_all(&cwd).await;
         let bin = self.bin.clone().or_else(|| std::env::var("CKANBAN_CLAUDE_BIN").ok()).unwrap_or_else(|| "claude".into());
         let env = self.env.clone().unwrap_or_else(|| {
-            std::env::vars().map(|(k, v)| if k == "PATH" { (k, claude::path_for_runs(&v)) } else { (k, v) }).collect()
+            let mut env: Vec<(String, String)> = std::env::vars().map(|(k, v)| if k == "PATH" { (k, claude::path_for_runs(&v)) } else { (k, v) }).collect();
+            // With several Claude accounts, side calls use the active one (they never need Chrome).
+            let root = ckanban_core::DataDir::from_env().root;
+            if let Some(dir) = ckanban_core::claude_accounts::for_run(&root, false).and_then(|a| a.dir) {
+                env.retain(|(k, _)| k != "CLAUDE_CONFIG_DIR");
+                env.push(("CLAUDE_CONFIG_DIR".into(), dir.to_string_lossy().into_owned()));
+            }
+            env
         });
         let mut cmd = tokio::process::Command::new(&bin);
         cmd.args(side_call_args(&i)).current_dir(&cwd).env_clear().envs(helper_env(env));

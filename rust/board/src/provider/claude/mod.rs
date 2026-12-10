@@ -105,6 +105,21 @@ pub fn run_env(s: &RunSetup) -> BTreeMap<String, String> {
     env
 }
 
+/// With several Claude accounts (`ckanban_core::claude_accounts`): the config folder of the account this run uses
+/// (None for A, or when the run's environment already names one), and no Chrome on an account Chrome isn't paired
+/// with. Reads the small accounts file once.
+pub fn run_account(s: &mut RunSetup) -> Option<PathBuf> {
+    if s.env.contains_key("CLAUDE_CONFIG_DIR") {
+        return None;
+    }
+    let root = ckanban_core::DataDir::from_env().root;
+    let pick = ckanban_core::claude_accounts::for_run(&root, s.needs_chrome)?;
+    if !pick.chrome {
+        s.features.chrome = false;
+    }
+    pick.dir
+}
+
 /// `forkSessionFile` with the same folder: the transcript copied under a new session id. Blocking.
 pub fn fork_session_file(src: &Path, from: &str, to: &str, cwd: &str) -> Result<PathBuf, String> {
     let real = std::fs::canonicalize(cwd).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| cwd.to_string());
@@ -171,13 +186,17 @@ impl Provider for ClaudeProvider {
         crate::runloop::rules::claude_setup_hint(error)
     }
 
-    fn start(&self, setup: RunSetup, watch: RunWatch) -> RunHandle {
+    fn start(&self, mut setup: RunSetup, watch: RunWatch) -> RunHandle {
+        let account = run_account(&mut setup);
         let args = run_args(&setup);
         let mut o = RunOptions::new(self.bin.clone(), setup.cwd.clone(), args, watch.on_event);
         o.input = setup.prompt.clone();
         o.input_local = setup.prompt_is_command;
         o.planning = setup.planning;
         o.env = run_env(&setup);
+        if let Some(dir) = account {
+            o.env.insert("CLAUDE_CONFIG_DIR".into(), dir.to_string_lossy().into_owned());
+        }
         runner::artifact_env(&mut o.env, setup.features.artifacts);
         o.idle_ms = setup.keep_open_ms;
         o.stall_ms = watch.stall_ms;

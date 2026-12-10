@@ -4,6 +4,7 @@ import type { ClaudeSignInState } from "../../lib/api/types/claudeSignin";
 import { ClaudeMissingSheet } from "./ClaudeMissingSheet";
 import { ClaudeSignInSheet } from "./ClaudeSignInSheet";
 import { stripOf } from "./signinText";
+import { reloadAccounts, requestSignIn, useSignInRequest } from "../claudeAccounts/useClaudeAccounts";
 
 /**
  * Under the header on every screen when Claude Code's sign-in on the Mac needs the user: yellow a few days before it
@@ -27,6 +28,8 @@ export function ClaudeSignInStrip() {
     };
   }, []);
 
+  // "+ Add account" or Sign in on an added Claude account (AccountList) opens its sheet here.
+  const account = useSignInRequest();
   const strip = stripOf(state?.status);
   return (
     <>
@@ -36,6 +39,7 @@ export function ClaudeSignInStrip() {
           <button className={`btn${strip.tone === "err" ? " primary" : ""}`} onClick={() => setOpen(true)}>{strip.fix ? "How to fix" : "Sign in"}</button>
         </div>
       )}
+      {account && <ClaudeSignInSheet account={account} onClose={() => { requestSignIn(null); reloadAccounts(true); }} />}
       {open && (strip?.fix ? <ClaudeMissingSheet path={state?.status.ckanbanPath ?? null} onClose={() => setOpen(false)} /> : <ClaudeSignInSheet onClose={() => setOpen(false)} />)}
     </>
   );

@@ -8,6 +8,7 @@ import type { Huddle, HuddleMessage } from "./huddle";
 import type { Job, Schedule } from "./schedules";
 import type { Ticket, Workspace } from "./ticket";
 import type { DiskSpace, FreeUp, RestartState, UpdateInstall } from "./disk";
+import type { ClaudeAccountsState } from "./claudeAccounts";
 import type { ClaudeSignInState } from "./claudeSignin";
 
 export type { Status } from "../../../features/board/columns";
@@ -143,6 +144,7 @@ export type BusEvent =
   | { type: "disk.space"; space: DiskSpace }
   | { type: "disk.freeup"; status: FreeUp }
   | { type: "claude-signin.updated"; state: ClaudeSignInState }
+  | { type: "claude-accounts.updated"; state: ClaudeAccountsState }
   | { type: "helper.updated" }
   /** ticket: the one ticket the message is about (the toast's Open goes there), null or missing when none. */
   | { type: "helper.message"; id: string; level: string; oneLine: string; ticket?: { board: string; ticketId: string } | null }

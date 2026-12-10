@@ -585,6 +585,16 @@ Each bot (`claude`, `you` or a teammate in handle form: lowercase letters, digit
   Cancel or a new start stop its whole process group. Start, paste and cancel are user only (`userOnly`): a run's or huddle helper's header, the MCP server and the
   CLI are refused. The code goes to the child's stdin only, never to a log, a file or an answer. Event
   `claude-signin.updated` `{state}` (without `url`).
+- Several Claude accounts (`claude_accounts.rs`): `GET /api/claude-signin/accounts` (`?check=1` checks each added
+  account's sign-in now) answers `{accounts: [{id, name, email, signedIn, usage}], active, chrome}` at once from memory;
+  `usage` is each added account's own `/api/usage`-shaped answer (null for A, whose usage stays `/api/usage`), refreshed in the background with
+  the same one-a-minute gap, then event `claude-accounts.updated` `{state}`. User only (`userOnly`): `POST
+  .../accounts/add` (the next letter, at most 6; `{added, state}`), `.../active {id}` (new runs use it), `.../chrome
+  {id}` (the account Chrome is paired with), `.../remove {id}` (off the list only; A can't be removed; 404 unknown
+  id). `POST /api/claude-signin/start {account}` signs an added account in, in its own folder (404 unknown).
+  Runs: a ticket run that needs Chrome (it picked a Chrome itself, or its title, text or tags say "chrome" or
+  "browser") uses the Chrome account, every other run and side call the active one; an account other than Chrome's
+  runs without `--chrome`. The ticket gets `claudeAccount` `{name, chrome}` (null with one account).
 - None of the `/api/mcp` and `/api/agents` routes has a user-only or run check (see Quirks).
 - Pass creation (`AddPassInput`): `{kind: "key", name, secret, envName?, url?, board?}` (`envName` defaults from the
   name, e.g. `LINEAR_KEY`; 409 when taken on the same board or for automations), `{kind: "mcp", url, name?}` (https,

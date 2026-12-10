@@ -203,6 +203,8 @@ plan-windows.json
 messages.json
 claude-signin.json
 claude-signin-child.json
+claude-accounts.json
+claude-accounts/**
 waits.json
 waits.json.corrupt-<ms>
 helper-state.json
@@ -777,6 +779,8 @@ Read once and held in memory; the daemon's next save overwrites outside edits.
 | --- | --- | --- |
 | `messages.json` | compact JSON +nl `{ version: 1, messages: StoredMessage[] }` (helper's sent and held alerts) | `MessageStore.save` (`helper/messages.ts`), fixed-tmp |
 | `claude-signin.json` | compact JSON `{ warnedFor?: string, signedOutTold?: boolean, missingTold?: boolean }` (which sign-in notifications were sent) | `claude_signin.rs`, atomic | read at each status check |
+| `claude-accounts.json` | pretty JSON `{ accounts: [{ id, name, email? }], active, chrome }` (account A is id `default`, Claude Code's own folder); missing: one account, runs unchanged | `claude_accounts.rs`, atomic | read at each run start and side call (small) |
+| `claude-accounts/<id>/` | an added account's `CLAUDE_CONFIG_DIR`: links to A's history and settings folders, its own `.claude.json`; `claude-accounts/usage-<id>.json` its usage cache (`usage-last.json` format) | `ckanban_core::claude_accounts::prepare`, never deleted by the board | Claude Code |
 | `claude-signin-child.json` | compact JSON `{ pid, startedAt, daemon }`, only while a sign-in from the board runs | `claude_signin.rs`, atomic | read at daemon start: a sign-in left by a daemon killed hard is stopped if that pid is still a `claude auth login --claudeai` group leader started at `startedAt` (±10 s); removed |
 | `waits.json` | JSON (indent 1) +nl `{ version: 1, records, notifyUserAt, firstSummaryPending? }`; unreadable file renamed `waits.json.corrupt-<ms>` | `WaitStore.save` (`helper/waits.ts`), fixed-tmp |
 | `helper-state.json` | JSON (indent 1) +nl `RunnerState` (`helper/runner.ts`) | atomic |

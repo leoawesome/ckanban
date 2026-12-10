@@ -1063,6 +1063,7 @@ textarea { resize: vertical; font-size: var(--fs-md); }
 .card-try { margin-top: var(--sp-1); font-size: var(--fs-xs); color: var(--text); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .card-try-label { font-weight: 600; color: var(--accent-text); }
 .card-try.warn { color: var(--warn); font-weight: 600; }
+.card-acct { margin-top: var(--sp-1); font-size: var(--fs-xs); color: var(--muted); }
 .card-last .who.assistant { color: var(--accent-text); }
 .card-last .who.user { color: var(--text); }
 .card-last .when { opacity: 0.8; }
@@ -2963,6 +2964,8 @@ button.pill:hover { color: var(--text); }
 .usage-pill { white-space: nowrap; }
 .usage-pop {
   position: absolute; left: 0; top: calc(100% + 6px); z-index: var(--z-menu); width: 300px; padding: var(--sp-5);
+  /* Several Claude accounts make it taller: it scrolls instead of running off a short window. */
+  max-height: calc(100dvh - var(--sp-7) * 2); overflow-y: auto;
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); box-shadow: var(--shadow-pop);
 }
 .usage-pop h4 { margin: 0 0 var(--sp-3h); font-size: var(--fs-sm); }
@@ -2979,6 +2982,38 @@ button.pill:hover { color: var(--text); }
 .usage-bar i.err { background: var(--err); }
 .usage-bar i.info { background: var(--info); }
 .usage-sub { font-size: var(--fs-xs); color: var(--muted); }
+/* Several Claude accounts (claudeAccounts/AccountList.tsx): "New runs use", one row per account, Chrome's account. */
+.acct-list { margin-bottom: var(--sp-4); padding-bottom: var(--sp-3h); border-bottom: 1px solid var(--border); }
+.acct-list h4 { margin: 0 0 var(--sp-3); font-size: var(--fs-sm); }
+.acct-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
+.acct-row { border: 1px solid transparent; border-radius: var(--r-md); }
+.acct-row.on { background: var(--accent-soft); border-color: var(--accent); }
+.acct-pick {
+  display: flex; align-items: center; gap: var(--sp-3h); width: 100%; min-height: var(--tap); padding: var(--sp-3) var(--sp-3h);
+  background: none; border: 0; border-radius: var(--r-md); color: var(--text); text-align: left; cursor: pointer;
+}
+.acct-pick:hover:not(:disabled), .acct-pick:active:not(:disabled) { background: var(--surface-2); }
+.acct-pick:disabled:not([aria-pressed="true"]) { opacity: 0.6; }
+.acct-row.on .acct-pick:hover { background: none; cursor: default; }
+.acct-pick:disabled { cursor: default; }
+.acct-pick:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.acct-av {
+  flex: none; width: 28px; height: 28px; border-radius: var(--r-pill); display: grid; place-items: center;
+  font-size: var(--fs-sm); font-weight: 700; background: var(--surface-2); color: var(--text);
+}
+.acct-row.on .acct-av { background: var(--accent-strong); color: var(--on-accent); }
+.acct-who { flex: 1; min-width: 0; display: grid; }
+.acct-name { font-size: var(--fs-sm); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-email { font-weight: 400; color: var(--muted); }
+.acct-sub { font-size: var(--fs-xs); color: var(--muted); }
+.acct-bar.usage-bar { margin: var(--sp-2) 0 0; height: 4px; }
+.acct-chrome { flex: none; font-size: var(--fs-2xs); font-weight: 600; padding: var(--sp-1) var(--sp-3); border-radius: var(--r-pill); background: var(--info-soft); color: var(--info); }
+.acct-fix { display: flex; gap: var(--sp-3); padding: 0 var(--sp-3h) var(--sp-3); }
+.acct-add.link-btn { display: block; min-height: 32px; margin-top: var(--sp-2); padding: var(--sp-2) var(--sp-3h); }
+.acct-note { margin-top: var(--sp-3); font-size: var(--fs-xs); color: var(--muted); }
+.acct-note p { margin: var(--sp-3) 0 0; }
+.acct-chrome-pick { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
+.acct-dot { display: inline-block; width: 8px; height: 8px; margin-right: var(--sp-2h); border-radius: var(--r-pill); background: var(--warn); vertical-align: 1px; }
 .usage-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); font-size: var(--fs-xs); color: var(--muted); border-top: 1px solid var(--border); padding-top: var(--sp-3h); }
 
 /* branched tickets: the copied conversation is dimmed, a divider marks the branch point */
@@ -4060,6 +4095,10 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .usage-box-reset { grid-column: 2 / 4; font-size: var(--fs-xs); color: var(--muted); }
   .usage-box-label { color: var(--muted); }
   .usage-box-row .usage-bar { margin: 0; }
+  .usage-box .acct-list { margin: var(--sp-4) 0 0; padding: var(--sp-3h) 0 0; border-bottom: 0; border-top: 1px solid var(--border); }
+  .usage-box .acct-add.link-btn { min-height: var(--tap); font-size: var(--fs-md); }
+  .usage-box .acct-chrome-pick .chip { min-height: var(--tap); min-width: var(--tap); }
+  .usage-box .acct-fix .btn { min-height: var(--tap); }
   .usage-box-row b { text-align: right; font-variant-numeric: tabular-nums; }
 
   /* More sheet: a title row with Close, one icon column, rarely used items folded under "More tools". */

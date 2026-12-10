@@ -10,6 +10,7 @@ import { req } from "./request";
 import type { Health, Profile, RepoKind, SetupDetection, Snippet, SnippetInput, TicketPage, TicketRow, VersionHistory } from "./types/board";
 import type { BrowsersState, DeviceView } from "./types/browsers";
 import type { DiskSpace, FreeUp, RestartState, UpdateInstall, VersionInfo } from "./types/disk";
+import type { ClaudeAccountsState } from "./types/claudeAccounts";
 import type { ClaudeSignInState } from "./types/claudeSignin";
 import type { AgentInfo, ClaudeProject, ClaudeSession, HelpCard, HelpKind, QuickChat, SessionEntry, ToolDetail, WorkflowAgentDetail } from "./types/chat";
 import type { AgentStatus, McpAddInput, McpConfig, McpState } from "./types/connections";
@@ -128,7 +129,14 @@ export const api = {
   freeUp: () => req<FreeUp>("POST", "/api/disk/free-up", {}),
   /** Claude Code's own sign-in on the Mac: the strip's status, and the sheet's start, paste and cancel (user only). */
   claudeSignIn: () => req<ClaudeSignInState>("GET", "/api/claude-signin"),
-  claudeSignInStart: () => req<ClaudeSignInState>("POST", "/api/claude-signin/start", {}),
+  /** account: sign an added Claude account in (none: Claude Code's own, account A). */
+  claudeSignInStart: (account?: string) => req<ClaudeSignInState>("POST", "/api/claude-signin/start", account ? { account } : {}),
+  /** Several Claude accounts: the list (check: ask each added one's sign-in now), and the user's changes. */
+  claudeAccounts: (check = false) => req<ClaudeAccountsState>("GET", `/api/claude-signin/accounts${check ? "?check=1" : ""}`),
+  claudeAccountAdd: () => req<{ added: string; state: ClaudeAccountsState }>("POST", "/api/claude-signin/accounts/add", {}),
+  claudeAccountUse: (id: string) => req<ClaudeAccountsState>("POST", "/api/claude-signin/accounts/active", { id }),
+  claudeAccountChrome: (id: string) => req<ClaudeAccountsState>("POST", "/api/claude-signin/accounts/chrome", { id }),
+  claudeAccountRemove: (id: string) => req<ClaudeAccountsState>("POST", "/api/claude-signin/accounts/remove", { id }),
   claudeSignInPaste: (id: number, code: string) => req<ClaudeSignInState>("POST", "/api/claude-signin/paste", { id, code }),
   claudeSignInCancel: (id: number) => req<ClaudeSignInState>("POST", "/api/claude-signin/cancel", { id }),
   bugDraft: (ref: { profile: string; ticketId: string } | null) =>

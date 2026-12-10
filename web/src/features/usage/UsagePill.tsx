@@ -7,6 +7,24 @@ import { runStatusText } from "../board/boardStats";
 import { pillText, planNow, resetLine, resetText, shortLabel, staleNote, usageError, usageTone, usageWindows, worstTone } from "./usage";
 import type { UsageState } from "../../hooks/useUsage";
 import { machine } from "../../lib/host";
+import { AccountList } from "../claudeAccounts/AccountList";
+import { accountById, accountLabel, outOfUsage, several, usageOf } from "../claudeAccounts/accountsText";
+import { reloadAccounts, useClaudeAccounts, useSignInRequest } from "../claudeAccounts/useClaudeAccounts";
+import type { ClaudeAccountsState } from "../../lib/api/types/claudeAccounts";
+import type { UsageResult } from "./usage";
+
+/** With several Claude accounts: the active one, its usage (A's is /api/usage), and whether Chrome's account (when it
+ *  isn't the active one) is out of usage. One account: A's usage as before. */
+function activeUsage(accounts: ClaudeAccountsState | null, aUsage: UsageResult | null) {
+  if (!several(accounts)) return { name: null, usage: aUsage, chromeOut: false };
+  const active = accountById(accounts, accounts.active);
+  const chrome = accountById(accounts, accounts.chrome);
+  return {
+    name: active?.name ?? null,
+    usage: active ? usageOf(active, aUsage) : aUsage,
+    chromeOut: !!chrome && chrome.id !== accounts.active && outOfUsage(usageOf(chrome, aUsage)),
+  };
+}
 
 /** What the status pill says about the board shown; null until its tickets have loaded. */
 export interface BoardRuns {
@@ -26,11 +44,21 @@ export interface BoardRuns {
  * with the phone UsageBox. `board`: undefined without a board, null while its tickets load (no count is shown then).
  */
 export function StatusPill({ state, board, openRequest }: { state: UsageState; board?: BoardRuns | null; openRequest?: number }) {
-  const { usage, loading, load, plan } = state;
+  const { loading, plan } = state;
+  const accounts = useClaudeAccounts();
+  const acc = activeUsage(accounts, state.usage);
+  const usage = acc.usage;
+  const load = () => { state.load(); reloadAccounts(); };
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const pill = useRef<HTMLButtonElement>(null);
   const now = useNow();
+
+  // An added account's sign-in sheet opened from the panel: the panel steps aside.
+  const signIn = useSignInRequest();
+  useEffect(() => {
+    if (signIn) setOpen(false);
+  }, [signIn]);
 
   // ⌘K "Usage" opens the panel.
   useEffect(() => {
@@ -57,7 +85,9 @@ export function StatusPill({ state, board, openRequest }: { state: UsageState; b
   const tone = failed || !windows.length ? "ok" : worstTone(windows);
   const runs = board ? runStatusText(board.runs, board.queued) : null;
   const loadingRuns = board === null;
-  const label = pillText(runs, planNow(plan, windows)) || (loadingRuns ? "" : "Usage");
+  // The plan totals the board keeps are account A's: with another account active, its own windows are shown.
+  const numbers = pillText(runs, acc.name && acc.name !== "A" ? planNow(null, windows) : planNow(plan, windows));
+  const label = [acc.name ? accountLabel(acc.name) : null, numbers].filter(Boolean).join(" · ") || (loadingRuns ? "" : "Usage");
 
   return (
     <div className="usage" ref={root}>
@@ -65,6 +95,7 @@ export function StatusPill({ state, board, openRequest }: { state: UsageState; b
         aria-label={loadingRuns ? `Loading the board${label ? `. ${label}` : ""}` : undefined}
         onClick={() => setOpen((v) => !v)} title="Runs on this board, and how much of your Claude plan's 5-hour and weekly windows is used">
         {loadingRuns && <span className="pill-skeleton" aria-hidden />}
+        {acc.chromeOut && <span className="acct-dot" role="img" aria-label="Chrome's account is out of usage" title="Chrome's account is out of usage: tickets that use Chrome wait until it resets" />}
         {loadingRuns && label ? ` · ${label}` : label}
       </button>
       {open && (
@@ -83,7 +114,8 @@ export function StatusPill({ state, board, openRequest }: { state: UsageState; b
               </>}
             </div>
           )}
-          <h4>Claude plan usage</h4>
+          <AccountList aUsage={state.usage} />
+          <h4>{acc.name ? `Account ${acc.name} plan usage` : "Claude plan usage"}</h4>
           {error && <p className="usage-error">{error}</p>}
           {!usage && <p className="muted small">Loading…</p>}
           {usage && !failed && !windows.length && <p className="muted small">No usage limits reported for this account.</p>}
@@ -113,7 +145,10 @@ export function StatusPill({ state, board, openRequest }: { state: UsageState; b
 
 /** Phone More sheet: Claude plan usage as compact bars with reset times. */
 export function UsageBox({ state }: { state: UsageState }) {
-  const { usage, loading, load } = state;
+  const { loading } = state;
+  const acc = activeUsage(useClaudeAccounts(), state.usage);
+  const usage = acc.usage;
+  const load = () => { state.load(); reloadAccounts(); };
   const now = useNow();
   const error = usageError(usage);
   const stale = staleNote(usage);
@@ -122,7 +157,7 @@ export function UsageBox({ state }: { state: UsageState }) {
   return (
     <div className="usage-box">
       <div className="usage-box-head">
-        <span>Claude plan usage</span>
+        <span>{acc.name ? `Account ${acc.name} plan usage` : "Claude plan usage"}</span>
         <span className="usage-box-updated" title={usage ? fullTime(usage.fetchedAt) : undefined}>
           {usage && !error ? `Updated ${timeAgo(usage.fetchedAt)}` : ""}
         </span>
@@ -143,6 +178,7 @@ export function UsageBox({ state }: { state: UsageState }) {
         );
       })}
       {stale && <p className="usage-stale">{stale}</p>}
+      <AccountList aUsage={state.usage} />
     </div>
   );
 }

@@ -41,6 +41,7 @@ import { BoardDownStrip, useBoardDown } from "../features/offline/BoardDownStrip
 import { restartPill } from "../features/update/updateText";
 import type { RestartState, VersionInfo } from "../lib/api/types/disk";
 import { ClaudeSignInStrip } from "../features/claudeSignin/ClaudeSignInStrip";
+import { useSignInRequest } from "../features/claudeAccounts/useClaudeAccounts";
 import { useUsage } from "../hooks/useUsage";
 import { Board, useCollapsedColumns } from "../features/board/Board";
 import { doneNotDrawn, joinsBoard } from "../features/board/donePaging";
@@ -239,6 +240,11 @@ export function App() {
   useBackEntry(phone && phoneTab !== "board", () => setPhoneTab("board"), { keep: true });
   const [phoneTeamRequest, setPhoneTeamRequest] = useState<(TeamRequest & { n: number }) | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
+  // An added Claude account's sign-in sheet opened from the More sheet's usage box: the More sheet steps aside.
+  const accountSignIn = useSignInRequest();
+  useEffect(() => {
+    if (accountSignIn) setMoreOpen(false);
+  }, [accountSignIn]);
   const [phoneAccess, setPhoneAccess] = useState(false);
   const [notifications, setNotifications] = useState(false);
   const { recap, closeRecap } = useRecap();

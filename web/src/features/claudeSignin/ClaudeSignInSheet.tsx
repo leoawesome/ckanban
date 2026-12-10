@@ -16,7 +16,7 @@ const message = (e: unknown) => (e as Error)?.message || "The board didn't answe
  * sheet left open on another device can't cancel or fill in a newer one; it says it was replaced instead. The code goes
  * straight to the Mac's Claude and is cleared from the field once sent.
  */
-export function ClaudeSignInSheet({ onClose }: { onClose: () => void }) {
+export function ClaudeSignInSheet({ onClose, account }: { onClose: () => void; account?: { id: string; name: string } }) {
   const [login, setLogin] = useState<ClaudeSignInLogin | null>(null);
   const [url, setUrl] = useState<string | null>(null);
   const [opened, setOpened] = useState(false);
@@ -36,7 +36,7 @@ export function ClaudeSignInSheet({ onClose }: { onClose: () => void }) {
     const mine = ++seq.current;
     setLogin(null); setUrl(null); setOpened(false); setCode(""); setFieldError(null); setError(null);
     try {
-      const s = await api.claudeSignInStart();
+      const s = await api.claudeSignInStart(account?.id);
       if (closed.current) {
         if (s.login) api.claudeSignInCancel(s.login.id).catch(() => {});
         return;
@@ -115,8 +115,8 @@ export function ClaudeSignInSheet({ onClose }: { onClose: () => void }) {
         <div className="cs-done" role="status">
           <span className="cs-n cs-ok" aria-hidden><CheckIcon size={16} /></span>
           <div>
-            <b>Claude is signed in again.</b>
-            <p className="cs-hint">Tasks can run now. Cards that stopped with Sign-in needed can be retried.</p>
+            <b>{account ? `Account ${account.name} is signed in.` : "Claude is signed in again."}</b>
+            <p className="cs-hint">{account ? "Tap it in the usage panel to make new runs use it." : "Tasks can run now. Cards that stopped with Sign-in needed can be retried."}</p>
           </div>
         </div>
         <div className="cs-actions">
@@ -184,9 +184,9 @@ export function ClaudeSignInSheet({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <Modal title="Sign Claude back in" onClose={close} className="cs-sheet">
+    <Modal title={account ? `Sign in account ${account.name}` : "Sign Claude back in"} onClose={close} className="cs-sheet">
       <div className="cs-content">
-        <p className="cs-sub">This signs in Claude on your {machine()}. You can do it from here.</p>
+        <p className="cs-sub">{account ? `Sign in with the other Claude account. It is kept apart from account A on your ${machine()}.` : `This signs in Claude on your ${machine()}. You can do it from here.`}</p>
         {body}
       </div>
     </Modal>

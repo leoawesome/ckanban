@@ -523,6 +523,7 @@ impl RunLoop {
             board: profile.clone(),
             features: Features { chrome: !browsers.is_some_and(|b| b.no_chrome), ultracode, ..Default::default() },
             cap_usd: cap,
+            needs_chrome: ckanban_core::claude_accounts::needs_chrome(&t.json),
             ..Default::default()
         }
     }

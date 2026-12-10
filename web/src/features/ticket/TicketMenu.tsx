@@ -196,7 +196,7 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
                 title="The run builds a rough version first and waits for your look before the details and tests">
                 <span className="menu-icon" aria-hidden><span className={`menu-box${ticket.shapeCheck ? " on" : ""}`}>{ticket.shapeCheck && <CheckIcon size={12} />}</span></span>
                 <span className="menu-label">Shape check: show me the rough version first</span>
-                {ticket.main && <span className="menu-hint">when Claude does it in one session</span>}
+                {ticket.main && <span className="menu-hint">when Claude does it in one go</span>}
               </button>
             )}
             <div className="menu-sep" role="separator" />

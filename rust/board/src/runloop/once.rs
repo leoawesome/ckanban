@@ -692,6 +692,13 @@ impl RunLoop {
         }
         let live = Arc::new(Mutex::new(Live { last_write: 0.0, pending_activity: None, draft: DraftTracker::default(), draft_gen: 0, draft_timer: false, shows_interrupted: t.is("interrupted"), proposals: Default::default() }));
         let mut setup = self.run_setup(&slug, &t, &prep.profile, prep.refine, &session.session_id, session.existed, prep.system_prompt.clone(), cap, browsers.as_ref(), &prep.output_dir.to_string_lossy());
+        // Which Claude account the card names ("Runs on B"); null with one account. Only written when it changed.
+        let account = ckanban_core::claude_accounts::for_run(&self.root, setup.needs_chrome)
+            .map(|a| json!({ "name": a.name, "chrome": setup.needs_chrome && a.chrome }))
+            .unwrap_or(Value::Null);
+        if t.get("claudeAccount").unwrap_or(&Value::Null) != &account {
+            self.patch_quiet(&slug, &id, obj(json!({ "claudeAccount": account })));
+        }
         let me = self.clone();
         let r = run.clone();
         let lv = live.clone();

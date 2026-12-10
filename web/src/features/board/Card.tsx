@@ -11,6 +11,7 @@ import { capWait } from "../usage/capText";
 import { LimitActions } from "../../components/LimitActions";
 import { StallActions, stallWait } from "../../components/StallActions";
 import { clockTime, limitLabel, limitWait } from "../usage/limitText";
+import { cardAccountLine, chromeLimitLabel, chromeWaitText } from "../claudeAccounts/accountsText";
 import { DeviceChips } from "../helper/Needs";
 import { ImportantStar } from "../../components/StarToggle";
 import { elapsed, fullTime, plainPreview, timeAgo } from "../../lib/time";
@@ -178,7 +179,11 @@ export function outcomeBadge(t: Ticket, face = true) {
     case "needs_input": return <span className="badge blocked" title="Needs your input">{twoLabels("Needs your input", "Your input")}</span>;
     case "failed": return <span className="badge failed">Failed</span>;
     case "stopped": return <span className="badge stopped">Stopped</span>;
-    case "limit": return <span className="badge limit" title={t.limit?.message ?? t.error ?? limitLabel(t)}>{twoLabels(limitLabel(t), "Limit hit")}</span>;
+    case "limit": {
+      // A ticket that needs Chrome waits for Chrome's account, whichever account new runs use.
+      const chrome = chromeLimitLabel(t);
+      return <span className="badge limit" title={chromeWaitText(t) ?? t.limit?.message ?? t.error ?? limitLabel(t)}>{twoLabels(chrome ?? limitLabel(t), "Limit hit")}</span>;
+    }
     case "done": return t.status === "review" ? <span className="badge ok" title="Ready for review">{twoLabels("Ready for review", "Review")}</span> : null;
     default: return null;
   }
@@ -368,7 +373,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
           {waitFace ? <span className={`yt-face${pulse ? " pulse" : ""}`} aria-hidden><ClaudeFace mood={waitFace} size={20} /></span>
             : <span className={`yt-dot ${pulse ? "pulse" : ""}`} aria-hidden />}
           <span className="yt-label">{attentionLabel(att, fromSteps ? stepsWaiting.length : 0, familyWorks)}</span>
-          <span className="yt-why" title={ticket.error ?? undefined}>{att.kind === "limit" ? limitLabel(ticket) : att.label}</span>
+          <span className="yt-why" title={ticket.error ?? undefined}>{att.kind === "limit" ? (chromeWaitText(ticket) ?? limitLabel(ticket)) : att.label}</span>
         </div>
       )}
       {part && (
@@ -404,6 +409,8 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
           {plainPreview(last.from === "huddle" ? digestPreview(last.text) : last.text)}
         </div>
       )}
+      {/* With several Claude accounts: which one this run uses ("Runs on B", "Uses Chrome · runs on A"). */}
+      {ownWorking && cardAccountLine(ticket) && <div className="card-acct">{cardAccountLine(ticket)}</div>}
       {tryIt && (
         <div className={`card-try${tryIt.warn ? " warn" : ""}`} title={tryIt.text}>
           {tryIt.warn ? tryIt.text : <><span className="card-try-label">Try this:</span> {tryIt.text}</>}

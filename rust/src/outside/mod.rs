@@ -14,6 +14,7 @@
 
 pub mod agents_admin;
 pub mod bugreport;
+pub mod claude_accounts;
 pub mod claude_signin;
 pub mod cloudflare;
 pub mod edge;
