@@ -42,6 +42,7 @@ import { FamilyTab } from "../family/FamilyTab";
 import { familyOf, featureRows, runsTasks, taskTally, tasksUnder } from "../family/family";
 import { Outputs } from "../files/Outputs";
 import { PrBox } from "./PrBox";
+import { FixChecksBanner } from "./FixChecks";
 import { PrList } from "./PrList";
 import { Select } from "../../components/Select";
 import { phoneStatus, turnReason, turnStep } from "./phoneStatus";
@@ -946,6 +947,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                 <button className="icon-btn" aria-label="Dismiss" onClick={() => setPanelError(null)}><CloseIcon /></button>
               </div>
             )}
+            <FixChecksBanner slug={slug} ticket={ticket} onError={onError} />
             {limitWait(ticket) && (
               <WaitBanner line={limitLabel(ticket)}
                 details={<>{limitHint(ticket)}{ticket.limit?.message && <span className="muted small">{ticket.limit.message}</span>}</>}

@@ -87,3 +87,34 @@ const REVIEW: Record<string, string> = {
 export function reviewText(decision: string | null): string {
   return decision ? REVIEW[decision] ?? decision.charAt(0) + decision.slice(1).toLowerCase().replace(/_/g, " ") : "No review required";
 }
+
+/** A Review ticket's open PR with failing checks: what "Fix it" on the card and the ticket's red bar say. */
+export interface FailingChecks {
+  number: number | null;
+  names: string[];
+}
+
+/**
+ * The failing checks "Fix it" sends to Claude, or null when there is nothing to fix: only a ticket in Review (the
+ * board only watches those PRs) whose current PR is open and has at least one failed check. Tickets without a PR
+ * (no git, no GitHub) never get one.
+ */
+export function failingChecksOf(t: { status: string; pr?: PrStatus | null; prUrl: string | null; running?: boolean }): FailingChecks | null {
+  if (t.status !== "review" || t.running) return null;
+  const pr = currentPr(t);
+  if (!pr || pr.state !== "OPEN" || !pr.failing) return null;
+  const names = pr.checks.filter((c) => c.state === "fail").map((c) => c.name);
+  return { number: pr.number, names };
+}
+
+/** The card's chip: "1 check failed", "3 checks failed". */
+export function failingChipText(f: FailingChecks): string {
+  const n = Math.max(f.names.length, 1);
+  return `${n} ${n === 1 ? "check" : "checks"} failed`;
+}
+
+/** The ticket's red bar: "2 checks failed on PR #412: test, lint". */
+export function failingLine(f: FailingChecks): string {
+  const on = f.number != null ? ` on PR #${f.number}` : "";
+  return f.names.length ? `${failingChipText(f)}${on}: ${f.names.join(", ")}` : `${failingChipText(f)}${on}`;
+}

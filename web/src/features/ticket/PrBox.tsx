@@ -7,6 +7,7 @@ import { currentPr, mergeBlock, reviewText } from "./prText";
 import { fullTime, timeAgo } from "../../lib/time";
 import { useNow } from "../../hooks/useNow";
 import { toast } from "../../components/toast";
+import { FixItButton } from "./FixChecks";
 
 const MARK: Record<PrCheck["state"], { sym: string; tone: string; verb: string }> = {
   pass: { sym: "✓", tone: "ok", verb: "passed" },
@@ -17,7 +18,7 @@ const MARK: Record<PrCheck["state"], { sym: string; tone: string; verb: string }
 
 /**
  * Review drawer box for the ticket's pull request: one row per check, conflicts, reviews and comments, plus
- * "Send failures to Claude", "Resolve conflicts" and "Merge & done". Asks the server for a fresh status on open (it reuses one under 30s old).
+ * "Fix it" (sends the failures to Claude), "Resolve conflicts" and "Merge & done". Asks the server for a fresh status on open (it reuses one under 30s old).
  */
 export function PrBox({ profile, ticket, onError }: { profile: Profile; ticket: Ticket & { prUrl: string }; onError: (msg: string) => void }) {
   useNow();
@@ -25,7 +26,6 @@ export function PrBox({ profile, ticket, onError }: { profile: Profile; ticket: 
   const pr = currentPr(ticket);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [sending, setSending] = useState(false);
   const [confirmMerge, setConfirmMerge] = useState(false);
 
   const refresh = async (force: boolean) => {
@@ -42,18 +42,6 @@ export function PrBox({ profile, ticket, onError }: { profile: Profile; ticket: 
   useEffect(() => {
     refresh(false);
   }, [slug, ticket.id, ticket.prUrl]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const sendFailures = async () => {
-    setSending(true);
-    try {
-      await api.prSendFailures(slug, ticket.id);
-      toast("Sent the CI failures to Claude.");
-    } catch (e: any) {
-      onError(e.message);
-    } finally {
-      setSending(false);
-    }
-  };
 
   const number = pr?.number ?? ticket.prUrl.split("/").pop();
   const block = mergeBlock(pr);
@@ -113,12 +101,7 @@ export function PrBox({ profile, ticket, onError }: { profile: Profile; ticket: 
             {pr.comments > 0 && <span className="muted small">· {pr.comments} {pr.comments === 1 ? "comment" : "comments"}</span>}
           </div>
           <div className="pr-actions">
-            {failing.length > 0 && (
-              <button className="btn primary small" onClick={sendFailures} disabled={sending}
-                title={`Send the failing ${failing.length === 1 ? "check" : "checks"} and ${failing.length === 1 ? "its" : "their"} log to Claude to fix`}>
-                {sending ? "Sending…" : "Send failures to Claude"}
-              </button>
-            )}
+            {failing.length > 0 && <FixItButton slug={slug} ticketId={ticket.id} onError={onError} small />}
             <span title={block ?? "Squash-merges, deletes the branch, moves the card to Done"}>
               <button className={`btn small ${!block ? "primary" : ""}`} disabled={!!block} onClick={() => setConfirmMerge(true)}>Merge & done</button>
             </span>

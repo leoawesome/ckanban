@@ -22,6 +22,7 @@ import { watchMotion } from "./cardMotion";
 import { FolderShareNote } from "./FolderShareNote";
 import { SameFilesChip } from "./SameFilesChip";
 import { BigChangeChip } from "./BigChangeChip";
+import { FixChecksRow } from "../ticket/FixChecks";
 import { bigChangeOf } from "./bigChange";
 import { RunStepsChip } from "./RunStepsChip";
 import { unseenSteps } from "./runSteps";
@@ -448,6 +449,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
           )}
         </div>
       )}
+      <FixChecksRow slug={limit?.slug} ticket={ticket} onError={limit?.onError} disabled={dragging} />
       {(share?.offer || share?.pending) && share.path && !dragging && <FolderShareNote path={share.path} offer={share.offer} pending={!!share.pending} />}
       {limit && !dragging && limitWait(ticket) && <LimitActions slug={limit.slug} ticket={ticket} onError={limit.onError} small secondary={false} />}
       {limit && !dragging && capWait(ticket) && <CapActions slug={limit.slug} ticket={ticket} onError={limit.onError} small />}

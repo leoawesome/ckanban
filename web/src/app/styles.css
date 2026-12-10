@@ -6717,3 +6717,12 @@ textarea.dont-touch-input { font-size: var(--fs-lg); line-height: 1.4; min-heigh
 .menu-box { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; border: 1.5px solid var(--border-strong); border-radius: var(--r-sm); }
 .menu-box.on { background: var(--accent); border-color: var(--accent); color: var(--on-color); }
 .field-row .head-check { align-self: flex-start; }
+
+/* A Review ticket's PR has failed checks (FixChecks.tsx): the card's red chip with Fix it, and the ticket's red bar. */
+.fix-checks-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2h); margin-top: var(--sp-3); }
+.banner.fail { background: var(--err-soft); color: var(--err); }
+.banner.inline.fix-checks-banner { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2h) var(--sp-4); margin-top: var(--sp-4); }
+.fix-checks-banner > span.fix-checks-line { flex: 1 1 200px; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .fix-checks-row .fix-it, .fix-checks-banner .fix-it { min-height: var(--tap); }
+}
