@@ -175,6 +175,36 @@ describe("a ticket's provider", () => {
     }
   }, 40_000);
 
+  test("a Codex ticket that hits its plan limit waits for the window's reset, then continues in the same thread", async () => {
+    const log = () => readJsonl(d.env.FAKE_CODEX_LOG) as any[];
+    const t = (await create({ title: "Codex limit", body: "Work until the plan runs out: LIMIT", provider: "codex", model: "gpt-fake-1", effort: "low", status: "ready", mode: "auto", runCapUsd: 0.01 })).data;
+    const waiting = await until(async () => {
+      const x = await ticket(t.id);
+      return x.outcome === "limit" && !x.running ? x : null;
+    }, 30_000, "the Codex run to hit its limit");
+    // The reset is the full 5 hour window's (2 hours ahead in the fake), not a guess from the words.
+    const inTwoHours = Date.now() + 7_200_000;
+    expect(Math.abs(Date.parse(waiting.limit.resetAt) - inTwoHours)).toBeLessThan(60_000);
+    expect(waiting.limit).toMatchObject({ provider: "codex", message: "You've hit your usage limit.", auto: true });
+    expect(waiting.limit.account).toBeUndefined();
+    // The dollar cap never stops a Codex run.
+    expect(waiting.capHit ?? null).toBeNull();
+    // The meter shows the run's report: the 5 hour window full.
+    const codex = (await d.api("GET", "/api/providers")).data.find((p: any) => p.id === "codex");
+    expect(codex.usage).toMatchObject({ kind: "plan", plan: "plus", from: "run", warn: true, limitReached: true, warnAt: 80 });
+    expect(codex.usage.windows[0]).toMatchObject({ id: "primary", label: "5 hour", windowMinutes: 300, usedPercent: 100, warn: true, full: true });
+    expect(codex.usage.windows[1]).toMatchObject({ id: "secondary", label: "weekly" });
+
+    expect((await d.api("POST", `${T(t.id)}/limit`, { action: "continue" })).status).toBe(202);
+    await until(() => log().some((l) => l.method === "thread/resume" && l.params.threadId === waiting.sessionId), 30_000, "the continue to resume the thread");
+    const after = await until(async () => {
+      const x = await ticket(t.id);
+      return x.outcome && x.outcome !== "limit" && !x.running ? x : null;
+    }, 30_000, "the continued run to end");
+    expect(after.limit ?? null).toBeNull();
+    expect(log().some((l) => l.method === "turn/start" && l.params.threadId === waiting.sessionId && l.params.input[0].text.startsWith("continue"))).toBe(true);
+  }, 70_000);
+
   test("the first run saves the conversation's AI, and the AI can't change after that", async () => {
     const t = (await create({ title: "Talk first", body: "x" })).data;
     expect((await d.api("POST", `${T(t.id)}/chat`, { text: "hello" })).status).toBe(202);
