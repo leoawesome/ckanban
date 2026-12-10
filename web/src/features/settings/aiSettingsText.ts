@@ -1,0 +1,115 @@
+// Words for the AI section of Board settings: each AI's sign-in state and plan usage, from its GET /api/providers entry.
+// Plain helpers, no React, so tests can import them.
+import type { ProviderInfo } from "../../lib/api/types/providers";
+import { clockTime } from "../usage/limitText";
+
+/** The badge beside an AI's name. `ok`: ready to run tickets; `warn`: needs the user; `off`: not on this computer. */
+export interface AiState {
+  tone: "ok" | "warn" | "off";
+  label: string;
+  /** What to do about it, when the user must act. */
+  hint: string | null;
+}
+
+/** One plan window as the section draws it. */
+export interface AiWindow {
+  label: string;
+  percent: number;
+  resetsAt: string | null;
+  warn: boolean;
+}
+
+/** Codex's `usage` (server `codex/usage.rs`). */
+interface CodexUsage {
+  kind: "plan" | "apiKey";
+  plan?: string | null;
+  windows?: { id: string; label: string; usedPercent: number; resetsAt: string | null; warn?: boolean; full?: boolean }[];
+  warnAt?: number;
+}
+
+/** Claude's `usage` (the kept GET /api/usage answer). */
+interface ClaudeUsage {
+  windows?: { key: string; label: string; percent: number; resetsAt: string | null }[];
+}
+
+/** Usage at or above this percent shows as a warning (the server's `warnAt`). */
+export const WARN_AT = 80;
+
+/** Whether Claude's usage holds numbers (then it is signed in: the numbers come from its account). */
+const claudeWindows = (info: ProviderInfo): AiWindow[] => {
+  const u = info.usage as ClaudeUsage | null;
+  if (!u || !Array.isArray(u.windows)) return [];
+  // The 5 hour and weekly windows; the per-model weekly ones stay in the header's usage box.
+  return u.windows
+    .filter((w) => w.key === "five_hour" || w.key === "seven_day")
+    .map((w) => ({ label: w.key === "five_hour" ? "5 hour" : "weekly", percent: w.percent, resetsAt: w.resetsAt, warn: w.percent >= WARN_AT }));
+};
+
+/** Plan windows to show, the 5 hour one first; empty when the AI hasn't said. */
+export function aiWindows(info: ProviderInfo | null, now = Date.now()): AiWindow[] {
+  // Signed out or gone: numbers kept from before would mislead.
+  if (!info?.installed || info.signedIn === false) return [];
+  if (info.id === "claude") return claudeWindows(info);
+  const u = info.usage as CodexUsage | null;
+  if (!u || u.kind !== "plan" || !Array.isArray(u.windows)) return [];
+  const warnAt = u.warnAt ?? WARN_AT;
+  return u.windows.map((w) => {
+    // A window whose reset has passed starts again from 0 (the server says so too; this covers a kept answer).
+    const reset = !!w.resetsAt && Date.parse(w.resetsAt) <= now;
+    const percent = reset ? 0 : Math.round(w.usedPercent);
+    return { label: w.label, percent, resetsAt: reset ? null : w.resetsAt, warn: percent >= warnAt };
+  });
+}
+
+/** "ChatGPT Plus" for Codex's "plus", "Max" for Claude's "max"; null when unknown. */
+export function planName(info: ProviderInfo | null): string | null {
+  const raw = (info?.id === "codex" ? (info.usage as CodexUsage | null)?.plan : null) ?? info?.plan;
+  if (!raw) return null;
+  const word = raw.replace(/[_-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  return info?.id === "codex" && !/^chatgpt/i.test(raw) ? `ChatGPT ${word}` : `${word} plan`;
+}
+
+/** Sign-in state and what to do. `mac`: say "Terminal"; elsewhere "a terminal". */
+export function aiState(info: ProviderInfo | null, name: string, mac: boolean): AiState {
+  const terminal = mac ? "Open Terminal" : "Open a terminal";
+  const cmd = name === "Codex" ? "codex login" : "claude";
+  if (!info || !info.installed) {
+    return { tone: "off", label: "Not installed", hint: `Install ${name} on this ${mac ? "Mac" : "computer"}, then tap Check again.` };
+  }
+  if (info.signedIn === false) {
+    return { tone: "warn", label: "Not signed in", hint: `${terminal}, run ${cmd}, then tap Check again.` };
+  }
+  // Claude can't tell before a run (signedIn null): its usage numbers come from its account, so they mean signed in.
+  if (info.signedIn === null && !claudeWindows(info).length) return { tone: "ok", label: "Installed", hint: null };
+  return { tone: "ok", label: "Signed in", hint: null };
+}
+
+/** The line under the name: "ChatGPT Plus · 42% of the 5 hour limit, resets 18:30". */
+export function usageLine(info: ProviderInfo | null, now = Date.now()): string | null {
+  if (!info?.installed || info.signedIn === false) return null;
+  const plan = planName(info);
+  if (info.id === "codex" && (info.usage as CodexUsage | null)?.kind === "apiKey") {
+    return "Signed in with an API key: there is no plan limit to show.";
+  }
+  const [main] = aiWindows(info, now);
+  if (!main) {
+    const wait = info.id === "codex" ? "Plan usage shows after its first run or within a few minutes." : null;
+    return [plan, wait].filter(Boolean).join(" · ") || null;
+  }
+  const reset = main.resetsAt ? `, resets ${clockTime(main.resetsAt, now)}` : "";
+  return [plan, `${main.percent}% of the ${main.label} limit${reset}`].filter(Boolean).join(" · ");
+}
+
+/** The other windows in one short line ("Weekly: 18%"), or null. */
+export function otherWindowsLine(info: ProviderInfo | null, now = Date.now()): string | null {
+  const rest = aiWindows(info, now).slice(1);
+  if (!rest.length) return null;
+  return rest.map((w) => `${w.label[0].toUpperCase()}${w.label.slice(1)}: ${w.percent}%`).join(" · ");
+}
+
+/** The warning when any window is at or above WARN_AT ("Almost at the weekly limit"), else null. */
+export function usageWarning(info: ProviderInfo | null, now = Date.now()): string | null {
+  const w = aiWindows(info, now).filter((x) => x.warn).sort((a, b) => b.percent - a.percent)[0];
+  if (!w) return null;
+  return w.percent >= 100 ? `The ${w.label} limit is used up: its tickets wait until it resets.` : `Almost at the ${w.label} limit (${w.percent}%).`;
+}
