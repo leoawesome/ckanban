@@ -52,7 +52,7 @@ pub fn parse(raw: &str) -> Result<Ticket, TicketError> {
         Value::Object(m) if m.get("id").is_some_and(|v| truthy(Some(v))) => m,
         _ => return Err(TicketError::InvalidFrontmatter),
     };
-    let mut meta = without_add_on(meta);
+    let mut meta = without_stray_tool(without_add_on(meta));
     meta.shift_remove("body");
     Ok(Ticket { meta, body: body.to_string() })
 }
@@ -62,6 +62,17 @@ pub fn serialize(t: &Ticket) -> String {
     let mut meta = t.meta.clone();
     meta.shift_remove("body");
     format!("---\n{}---\n{}", stringify_map(&meta), t.body)
+}
+
+/// A task mark (`tool`) on a ticket with no parent (neither `parentId` nor `partOf`) is dropped on load: such a ticket
+/// was let go from its plan before the release cleared the mark, and is a normal ticket. A real task always has its
+/// parent set in the same write as the mark, so this never touches one. Nothing is written here; the file loses the key
+/// on the ticket's next save.
+pub fn without_stray_tool(mut meta: Map<String, Value>) -> Map<String, Value> {
+    if meta.contains_key("tool") && truthy(meta.get("tool")) && !truthy(meta.get("parentId")) && !truthy(meta.get("partOf")) {
+        meta.shift_remove("tool");
+    }
+    meta
 }
 
 /// `withoutAddOn`: an old `addOnOf` (or `followUpOf`) link loads as `partOf` (unless set) and `madeFrom` (unless set).
@@ -301,6 +312,12 @@ mod tests {
         assert!(!t.meta.contains_key("body"));
         let t = parse("---\nid: t_1\naddOnOf: t_2\npartOfVia: chat\n---\nb").unwrap();
         assert_eq!(Value::Object(t.meta), json!({"id": "t_1", "partOfVia": null, "partOf": "t_2", "madeFrom": "t_2"}));
+        // A task mark with no parent is dropped; with a plan or a feature parent it stays.
+        let t = parse("---\nid: t_1\ntool: true\nparentId: null\n---\n").unwrap();
+        assert_eq!(Value::Object(t.meta), json!({"id": "t_1", "parentId": null}));
+        assert_eq!(parse("---\nid: t_1\ntool: true\nparentId: t_2\n---\n").unwrap().meta["tool"], json!(true));
+        assert_eq!(parse("---\nid: t_1\ntool: true\npartOf: t_2\n---\n").unwrap().meta["tool"], json!(true));
+        assert_eq!(parse("---\nid: t_1\ntool: null\n---\n").unwrap().meta["tool"], json!(null));
     }
 
     #[test]

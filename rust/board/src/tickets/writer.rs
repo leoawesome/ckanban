@@ -535,6 +535,11 @@ impl Tickets {
             clean.insert("parentId".into(), Value::Null);
             clean.insert("planKey".into(), Value::Null);
             clean.insert("dependsOn".into(), json!([]));
+            // Let go from its plan, a task becomes a normal ticket: its task mark goes too (unless it still hangs on
+            // a feature by `partOf`, where it stays a task of that feature).
+            if current.tool && current.part_of.is_none() {
+                clean.insert("tool".into(), Value::Null);
+            }
         }
         if let Some(deps) = patch.get("dependsOn").filter(|_| !cleared_parent) {
             clean.insert("dependsOn".into(), deps.clone());
