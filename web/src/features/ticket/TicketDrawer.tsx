@@ -11,7 +11,7 @@ import { boardColumnOf, menuPick, STATUS_MENU } from "../board/columns";
 import { StatusPill } from "../../components/StatusPill";
 import { PANEL_LEAVE_MS, reducedMotion } from "../../lib/motion";
 import { Elapsed, finishBadge, huddleBadge, outcomeBadge, useFinishMark } from "../board/Card";
-import { featureBusy } from "../board/cardState";
+import { cardNote, featureBusy } from "../board/cardState";
 import { JobChip } from "../schedules/Jobs";
 import { CapActions } from "../../components/CapActions";
 import { capLabel, capWait } from "../usage/capText";
@@ -297,6 +297,11 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   };
   const { panelKeysRef } = usePanelKeys({ isTopLayer, nav, step });
   const working = ticket.status === "in_progress" || !!ticket.running;
+  // Claude's own "did X, next is Y" line, as on the card: in text colour while this run works, muted after it.
+  const note = cardNote(ticket, working);
+  const noteLine = note && (
+    <div key={note.text} className={`head-note${note.fresh ? " fresh" : ""}`} title={`${claude}'s note: ${note.text}`}>{note.text}</div>
+  );
   // A main ticket whose tool tickets work: Stop stops them (and it) after a confirm.
   const familyBusy = runningTools(ticket) > 0;
   const att = working ? null : ticket.attention ?? null;
@@ -883,6 +888,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                   {!phone && <RunStepsChip slug={slug} ticket={ticket} onError={onError} always />}
                   {checkOn && <span className="head-check" title={`The board runs ${profile.doneCheck!.trim()} before this ticket can end as done. Skip it in the ⋯ menu.`}>Done check on</span>}
                 </div>
+                {noteLine}
               </div>
             )}
             <JobChip jobs={jobs} ticketId={ticket.id} onOpen={onOpenJobs} />
@@ -923,6 +929,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
               <RunStepsChip slug={slug} ticket={ticket} onError={onError} always />
             </div>
           )}
+          {phone && noteLine && <div className="head-note-row">{noteLine}</div>}
           {runOpen && <RunPopover profile={profile} ticket={ticket} onError={onError} onClose={() => setRunOpen(false)} />}
           {/* Row 2: the tabs as pills. Always shown, so a tab is one click away however far the chat is scrolled; when they
               don't fit, the strip scrolls sideways on its own. */}
