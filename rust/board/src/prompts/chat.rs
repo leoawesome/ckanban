@@ -559,11 +559,12 @@ pub fn chat_prompt(
             "\n\n",
             *REPLY_RULE,
         );
-        return cat!(
-            typed,
-            if typed.is_empty() { "" } else { "\n\n" },
-            context(if typed.is_empty() { "Board asked Claude to help refine this ticket" } else { "" }, &body, &[]),
-        );
+        let asked = match &t.ai_name {
+            _ if !typed.is_empty() => String::new(),
+            Some(ai) => format!("Board asked {ai} to help refine this ticket"),
+            None => "Board asked Claude to help refine this ticket".to_string(),
+        };
+        return cat!(typed, if typed.is_empty() { "" } else { "\n\n" }, context(&asked, &body, &[]),);
     }
     let auto = automation_note(typed);
     let act = match main {
@@ -783,6 +784,15 @@ pub fn form_closed_note(skipped_questions: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn refine_context_names_the_ai() {
+        let mut t = crate::prompts::types::Ticket { id: "t1".into(), title: "T".into(), status: "planning".into(), ..Default::default() };
+        let ask = |t: &crate::prompts::types::Ticket| super::chat_prompt(t, "", "refine", "/o", false, "none", false, "", None, None);
+        assert!(ask(&t).contains("<ckanban-context note=\"Board asked Claude to help refine this ticket\">"));
+        t.ai_name = Some("Hoot".into());
+        assert!(ask(&t).contains("<ckanban-context note=\"Board asked Hoot to help refine this ticket\">"));
+    }
+
     #[test]
     fn form_skipped_note_only_when_a_form_waits() {
         assert_eq!(super::form_skipped_note(0), "");

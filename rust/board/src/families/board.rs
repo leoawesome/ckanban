@@ -1095,7 +1095,7 @@ impl Families {
         let host = self.reads.live.host(slug, &t.id);
         let is_running = |x: &str| self.is_running(slug, x);
         let root = self.tickets.root().to_path_buf();
-        ticket_attention(list, t, self.session(t).as_ref(), running, host.as_ref(), &is_running, &|| schedule_ids(&root, slug))
+        ticket_attention(list, t, self.session(t).as_ref(), running, host.as_ref(), &is_running, &|| schedule_ids(&root, slug), &|ai| crate::tickets::files::bot_name(&root, ai))
     }
 
     /// `lastSummary`: the ticket's newest Claude comment that isn't a board note.

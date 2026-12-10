@@ -433,7 +433,7 @@ pub fn ticket(argv: &[String], c: &Client) -> R<()> {
             let joined = rest.join(" ").trim().to_string();
             let msg = need(if joined.is_empty() { p.str("message") } else { Some(joined.as_str()) }, "ticket chat <id> <message>")?;
             let tk = c.req("POST", &format!("{}/chat", t(&slug, Some(tid))), Some(&json!({ "text": msg })), &[], false)?;
-            let working = if args::truthy(tk.get("running")) { "; Claude is working on it." } else { "." };
+            let working = if args::truthy(tk.get("running")) { format!("; {} is working on it.", ckanban_board::provider::ticket_ai_name(&tk)) } else { ".".into() };
             print(&tk, format!("Sent to {}{working}", js_str(tk.get("id"))));
         }
         "comment" => {

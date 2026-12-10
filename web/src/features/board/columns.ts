@@ -22,6 +22,10 @@ export const COLUMNS: { id: Status; label: string; hint: string; claude: boolean
   { id: "done", label: "Done", hint: "Finished", claude: false },
 ];
 
+/** A column's hint naming AI `ai` where it names Claude ("Codex interviews you and shapes the ticket"); with "Claude" the
+ *  words stay as they are. */
+export const columnHint = (hint: string, ai: string): string => hint.replace(/\bClaude\b/g, ai);
+
 /** Columns the board shows: queued (`ready`) tickets sit in In Progress, under the running ones. */
 export const BOARD_COLUMNS = COLUMNS.filter((c) => c.id !== "ready");
 

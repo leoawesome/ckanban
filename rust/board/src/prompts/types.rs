@@ -31,6 +31,10 @@ pub struct Ticket {
     pub dont_touch: Option<Vec<String>>,
     /// The shape check is on: show a rough version before the details (`rules::shape_rule`).
     pub shape_check: Option<bool>,
+    /// The name the board shows for the ticket's AI when it isn't Claude ("Codex", or the user's name for it); set by
+    /// the run, not read from the ticket. None: Claude, whose words stay as they were.
+    #[serde(skip)]
+    pub ai_name: Option<String>,
 }
 
 impl Ticket {

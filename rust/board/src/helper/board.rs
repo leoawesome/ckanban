@@ -22,6 +22,10 @@ pub trait HelperBoard: Send + Sync {
     fn running(&self, slug: &str, id: &str) -> bool;
     fn host(&self, slug: &str, id: &str) -> Option<Value>;
     fn schedule_ids(&self, slug: &str) -> HashSet<String>;
+    /// The name the board shows for an AI (`files::bot_name`): its own name unless the board says otherwise.
+    fn bot_name(&self, ai: &str) -> String {
+        crate::provider::provider_name(ai).to_string()
+    }
     /// A schedule of the board has `quiet` (a check-in is set up).
     fn has_checkin(&self, slug: &str) -> bool;
     /// Writes an "ai" comment on a ticket.

@@ -1219,8 +1219,8 @@ impl Writes {
         let host = live.host(slug, id);
         let list = self.tickets.list(slug);
         let root = self.root();
-        let a = ticket_attention(&list, &t, session.as_ref(), live.running(slug, id), host.as_ref(), &|x| live.running(slug, x), &|| {
-            schedule_ids(&root, slug)
+        let a = ticket_attention(&list, &t, session.as_ref(), live.running(slug, id), host.as_ref(), &|x| live.running(slug, x), &|| schedule_ids(&root, slug), &|ai| {
+            files::bot_name(&root, ai)
         });
         let Some(a) = a else { return Err((409, "this ticket doesn't need you, nothing to snooze".into())) };
         let until = if forever {

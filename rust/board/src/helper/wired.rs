@@ -73,6 +73,9 @@ impl HelperBoard for BoardSide {
     fn schedule_ids(&self, slug: &str) -> HashSet<String> {
         crate::index::view::schedule_ids(&self.root, slug)
     }
+    fn bot_name(&self, ai: &str) -> String {
+        crate::tickets::files::bot_name(&self.root, ai)
+    }
     fn has_checkin(&self, slug: &str) -> bool {
         let dir = self.root.join("profiles").join(slug).join("schedules");
         let Ok(d) = std::fs::read_dir(dir) else { return false };
