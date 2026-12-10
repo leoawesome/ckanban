@@ -256,8 +256,10 @@ describe("a main ticket's tool ticket merges into its copy, then the main ticket
     expect(JSON.stringify(after.prs ?? after.prUrl)).toContain(PR);
     const status = JSON.parse(readFileSync(join(tdir(SLUG, main.id), "outputs", "status.json"), "utf8"));
     expect(status.milestones.at(-1)).toMatchObject({ summary: "Feature built", landed: `opened ${PR}` });
-    expect(comments(SLUG, main.id).at(-1)).toMatchObject({ author: "ai", text: `Milestone landed: Feature built (opened ${PR}).` });
-    expect(ev.all.slice(before).some((e) => e.type === "ticket.updated" && e.ticket?.id === main.id)).toBe(true);
+    // Among the comments, not necessarily the last: the main ticket's own run can add its "done" comment right after.
+    expect(comments(SLUG, main.id).some((c) => c.author === "ai" && c.text === `Milestone landed: Feature built (opened ${PR}).`)).toBe(true);
+    // The live feed sends it a moment after the answer: wait for it rather than look once (flaky on a busy Mac).
+    await until(() => ev.all.slice(before).some((e) => e.type === "ticket.updated" && e.ticket?.id === main.id), 10_000, "ticket.updated after landing");
     // The project folder's main didn't move: landing with a remote goes through the pull request.
     expect(existsSync(join(d.project, "feature.txt"))).toBe(false);
 
