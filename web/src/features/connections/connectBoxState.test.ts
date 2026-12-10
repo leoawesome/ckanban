@@ -84,7 +84,7 @@ function fakeClock() {
 test("recheckLoop: checks every period from the start, at once on return, one at a time, and gives up", async () => {
   const clock = fakeClock();
   const starts: number[] = [];
-  let finish: (() => void) | null = null;
+  let finish: () => void = () => {};
   let gaveUp = false;
   const loop = recheckLoop({
     timers: clock.timers,
@@ -96,7 +96,7 @@ test("recheckLoop: checks every period from the start, at once on return, one at
   expect(starts).toEqual([CONNECTOR_POLL_MS]);
   // The check takes 2 s: the next starts one period after this one started, not after it ended.
   await clock.advance(2_000);
-  finish!();
+  finish();
   await clock.advance(0);
   await clock.advance(CONNECTOR_POLL_MS - 2_000);
   expect(starts).toEqual([CONNECTOR_POLL_MS, 2 * CONNECTOR_POLL_MS]);
@@ -105,20 +105,20 @@ test("recheckLoop: checks every period from the start, at once on return, one at
   loop.now();
   loop.now();
   expect(starts.length).toBe(2);
-  finish!();
+  finish();
   await clock.advance(0);
   expect(starts.length).toBe(3);
   // Coming back between checks runs one at once; a second signal at the same moment adds nothing.
-  finish!();
+  finish();
   await clock.advance(100);
   const before = starts.length;
   loop.now();
   loop.now();
   await clock.advance(0);
   expect(starts.length).toBe(before + 1);
-  finish!();
+  finish();
   // After forMs it stops and gives up.
-  for (let i = 0; i < 30 && !gaveUp; i++) { await clock.advance(CONNECTOR_POLL_MS); finish?.(); }
+  for (let i = 0; i < 30 && !gaveUp; i++) { await clock.advance(CONNECTOR_POLL_MS); finish(); }
   expect(gaveUp).toBe(true);
   expect(clock.pending()).toBe(0);
   loop.now();
@@ -128,11 +128,11 @@ test("recheckLoop: checks every period from the start, at once on return, one at
 test("recheckLoop: stop ends it, even with a check under way", async () => {
   const clock = fakeClock();
   let n = 0;
-  let finish: (() => void) | null = null;
+  let finish: () => void = () => {};
   const loop = recheckLoop({ timers: clock.timers, check: () => { n++; return new Promise<void>((r) => { finish = r; }); }, giveUp: () => {} });
   await clock.advance(CONNECTOR_POLL_MS);
   loop.stop();
-  finish!();
+  finish();
   await clock.advance(10 * CONNECTOR_POLL_MS);
   loop.now();
   expect(n).toBe(1);
