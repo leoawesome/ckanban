@@ -878,22 +878,46 @@ textarea { resize: vertical; font-size: var(--fs-md); }
 .md .code-copy:hover { background: var(--border); }
 .md .code-copy.done { color: var(--ok); }
 .md .code-copy.failed { color: var(--err); }
-/* Mermaid diagrams (features/chat/diagrams.ts): the drawing fits the message width; "Show source" opens the code. */
+/* Mermaid diagrams (features/chat/diagrams.ts): the drawing fits the message width; under it "Show source" opens the
+   code and "Full size" (once drawn) opens DiagramZoom.tsx. */
 .md .diagram { margin: 1em 0; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); overflow: hidden; }
 .md .diagram-view { padding: var(--sp-4); display: flex; justify-content: center; color: var(--muted); font-size: var(--fs-md); }
 .md .diagram-view svg { display: block; max-width: 100%; height: auto; }
+.md .diagram.drawn .diagram-view { cursor: zoom-in; }
 .md .diagram.failed .diagram-view { color: var(--err); justify-content: flex-start; }
-.md .diagram-src { border-top: 1px solid var(--border); }
-.md .diagram-src summary {
-  display: flex; align-items: center; min-height: 40px; padding: 0 var(--sp-3h); cursor: pointer; list-style: none;
-  color: var(--accent-text); font-size: var(--fs-md); font-weight: 600;
+.md .diagram-bar { display: flex; border-top: 1px solid var(--border); }
+.md :is(.diagram-src-btn, .diagram-zoom) {
+  display: flex; align-items: center; gap: var(--sp-2h); min-height: 40px; padding: 0 var(--sp-3h); border: 0; background: transparent;
+  color: var(--accent-text); font: inherit; font-size: var(--fs-md); font-weight: 600; cursor: pointer;
 }
-.md .diagram-src summary::-webkit-details-marker { display: none; }
-.md .diagram-src summary::before { content: "▸"; margin-right: var(--sp-2h); }
-.md .diagram-src[open] summary::before { content: "▾"; }
-.md .diagram-src summary:hover { background: var(--surface-2); }
-.md .diagram-src summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.md .diagram-src-btn { flex: 1; }
+.md .diagram-src-btn::before { content: "▸"; }
+.md .diagram.src-open .diagram-src-btn::before { content: "▾"; }
+.md .diagram-zoom { display: none; border-left: 1px solid var(--border); }
+.md .diagram.drawn .diagram-zoom { display: flex; }
+.md :is(.diagram-src-btn, .diagram-zoom):hover { background: var(--surface-2); }
+.md :is(.diagram-src-btn, .diagram-zoom):active { background: var(--border); }
+.md :is(.diagram-src-btn, .diagram-zoom):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.md .diagram-src { display: none; }
+.md .diagram.src-open .diagram-src { display: block; }
 .md .diagram-src .code-block { margin: 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; }
+/* The full-size view: zoom buttons, then the drawing in an area that scrolls both ways. Fills the phone's sheet. */
+.modal.diagram-modal { max-width: min(1200px, 100%); max-height: 88vh; display: flex; flex-direction: column; overflow: hidden; }
+.diagram-zoom-bar { display: flex; align-items: center; gap: var(--sp-3); padding: 0 var(--sp-5) var(--sp-3); border-bottom: 1px solid var(--border); }
+.diagram-zoom-bar .btn { min-width: var(--tap); min-height: var(--tap); justify-content: center; font-size: var(--fs-lg); }
+.diagram-zoom-bar .btn.ghost { font-size: var(--fs-md); }
+.diagram-zoom-pct { min-width: calc(var(--sp-7) + var(--sp-4)); text-align: center; color: var(--muted); font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
+.diagram-zoom-area { flex: 1; min-height: 0; display: flex; overflow: auto; padding: var(--sp-5); background: var(--surface); overscroll-behavior: contain; }
+/* margin: auto centres the drawing yet, unlike align/justify center, never cuts off the part that scrolls. */
+.diagram-zoom-area svg { display: block; flex: none; height: auto; margin: auto; }
+/* Desktop: pinned near the top, so the zoom buttons stay put while the window grows and shrinks. */
+@media (min-width: 721px) {
+  .overlay > .modal.diagram-modal { margin: 10vh auto auto; transform-origin: top center; }
+}
+@media (max-width: 720px) {
+  .modal-overlay > .modal.diagram-modal { height: 100%; }
+  .diagram-zoom-area { padding: var(--sp-4); }
+}
 @media (max-width: 720px) {
   .md pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 }

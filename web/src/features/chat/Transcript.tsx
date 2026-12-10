@@ -4,7 +4,8 @@ import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { api, copy, type ActivityEntry } from "../../lib/api";
 import { ATTACHMENT_SRC, fileHref, fileKind, formatSize, opensInline } from "../../lib/attachText";
 import { FileLinkContext } from "../../lib/fileLinkContext";
-import { diagramBlocks, drawDiagrams, redrawOnTheme } from "./diagrams";
+import { diagramBlocks, drawDiagrams, endsInOpenFence, redrawOnTheme, toggleSource } from "./diagrams";
+import { DiagramZoom } from "./DiagramZoom";
 import { draftText } from "./draftText";
 import { codePath, textPaths } from "./filePaths";
 import { opensNewTab } from "../../lib/links";
@@ -33,7 +34,7 @@ const PURIFY = {
 
 const IMAGE_NAME = /\.(?:png|jpg|gif|webp)$/;
 
-function thumbnails(html: string, commands?: SlashCommand[] | null, handles?: string[], files?: Set<string>, drafts?: boolean): string {
+function thumbnails(html: string, commands?: SlashCommand[] | null, handles?: string[], files?: Set<string>, drafts?: boolean, writing?: boolean): string {
   const doc = new DOMParser().parseFromString(html, "text/html");
   if (commands?.length) mentionChips(doc, commands);
   if (handles?.length) handleChips(doc, handles);
@@ -53,7 +54,7 @@ function thumbnails(html: string, commands?: SlashCommand[] | null, handles?: st
   fileCards(doc);
   if (files?.size) fileChips(doc, files);
   foldPaths(doc);
-  diagramBlocks(doc);
+  diagramBlocks(doc, writing);
   copyBars(doc);
   if (drafts) draftCards(doc);
   return doc.body.innerHTML;
@@ -351,7 +352,9 @@ export function Markdown({ text, commands, handles, drafts }: { text: string; co
     void links.find(wanted).then((s) => { if (live) setFiles(s.size ? s : undefined); });
     return () => { live = false; };
   }, [links, wanted.join("\n")]);
-  const html = useMemo(() => thumbnails(clean, commands, handles, files, drafts), [clean, commands, handles?.join(" "), files, drafts]);
+  const writing = useMemo(() => endsInOpenFence(text), [text]);
+  const html = useMemo(() => thumbnails(clean, commands, handles, files, drafts, writing), [clean, commands, handles?.join(" "), files, drafts, writing]);
+  const [zoomed, setZoomed] = useState<HTMLElement | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => fillSizes(ref.current), [html]);
   useEffect(() => {
@@ -359,9 +362,26 @@ export function Markdown({ text, commands, handles, drafts }: { text: string; co
     return redrawOnTheme(ref.current);
   }, [html]);
   return (
+    <>
     <div ref={ref} className="md" dangerouslySetInnerHTML={{ __html: html }}
-      onDoubleClick={(e) => { if ((e.target as HTMLElement).closest(".code-copy, .draft-copy, .path-chip, .path-fold-btn")) e.stopPropagation(); }}
+      onDoubleClick={(e) => { if ((e.target as HTMLElement).closest(".code-copy, .draft-copy, .path-chip, .path-fold-btn, .diagram")) e.stopPropagation(); }}
       onClick={(e) => {
+        const srcBtn = (e.target as HTMLElement).closest(".diagram-src-btn");
+        if (srcBtn) {
+          e.stopPropagation();
+          toggleSource(srcBtn.closest(".diagram")!);
+          return;
+        }
+        // A drawn diagram, or its Full size button, opens it full size.
+        const diagram = (e.target as HTMLElement).closest<HTMLElement>(".diagram-zoom, .diagram.drawn .diagram-view")?.closest(".diagram");
+        if (diagram) {
+          const view = diagram.querySelector<HTMLElement>(".diagram-view");
+          if (view?.querySelector("svg")) {
+            e.stopPropagation();
+            setZoomed(view);
+            return;
+          }
+        }
         const draft = (e.target as HTMLElement).closest<HTMLButtonElement>(".draft-copy");
         if (draft) {
           e.stopPropagation();
@@ -392,6 +412,8 @@ export function Markdown({ text, commands, handles, drafts }: { text: string; co
         const img = e.target as HTMLElement;
         if (img.tagName === "IMG" && img.classList.contains("attachment")) window.open(img.getAttribute("src")!, "_blank", "noopener");
       }} />
+    {zoomed && <DiagramZoom view={zoomed} onClose={() => setZoomed(null)} />}
+    </>
   );
 }
 

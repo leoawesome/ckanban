@@ -1,34 +1,69 @@
 /**
  * Mermaid diagrams in messages. Markdown (Transcript.tsx) turns a ```mermaid code block into a `.diagram` box
  * (diagramBlocks); once the box is on the page, drawDiagrams draws it. The mermaid library is big, so it loads only
- * when a message has a diagram. Diagrams follow the light or dark theme and redraw when it changes.
+ * when a message has a diagram. Diagrams follow the light or dark theme and redraw when it changes. A tap on a drawing
+ * (or its Full size button) opens it full size with zoom (DiagramZoom.tsx).
  */
 import DOMPurify from "dompurify";
 import { THEME_EVENT } from "../../app/theme";
+export { endsInOpenFence } from "./diagramText";
 
-/** A ```mermaid block becomes: the drawing, then "Show source" that opens the code (with its Copy bar). */
-export function diagramBlocks(doc: Document) {
-  doc.querySelectorAll("pre > code.language-mermaid").forEach((code) => {
+/** MaximizeIcon from icons.tsx, as markup: these boxes are built as HTML, not React. */
+const MAXIMIZE_SVG = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" class="icon"><path d="M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9"/></svg>';
+
+/**
+ * A ```mermaid block becomes: the drawing, then a row with "Show source" (opens the code with its Copy bar) and
+ * "Full size" (shown once drawn). `writing`: the message still streams and its last block isn't closed yet, so that
+ * block waits instead of failing on a half-written diagram. The buttons are wired in Markdown's click handler.
+ */
+export function diagramBlocks(doc: Document, writing = false) {
+  const codes = [...doc.querySelectorAll("pre > code.language-mermaid")];
+  const last = [...doc.querySelectorAll("pre")].pop();
+  codes.forEach((code) => {
     const pre = code.parentElement!;
-    const box = doc.createElement("div");
-    box.className = "diagram";
-    const view = doc.createElement("div");
-    view.className = "diagram-view";
-    view.textContent = "Drawing diagram…";
-    const src = doc.createElement("details");
-    src.className = "diagram-src";
-    const summary = doc.createElement("summary");
-    summary.textContent = "Show source";
+    const el = (tag: string, cls: string, text?: string) => {
+      const e = doc.createElement(tag);
+      e.className = cls;
+      if (text !== undefined) e.textContent = text;
+      return e;
+    };
+    const box = el("div", "diagram");
+    if (writing && pre === last) box.dataset.writing = "1";
+    const view = el("div", "diagram-view", "Drawing diagram…");
+    const bar = el("div", "diagram-bar");
+    const srcBtn = el("button", "diagram-src-btn", "Show source");
+    srcBtn.setAttribute("type", "button");
+    srcBtn.setAttribute("aria-expanded", "false");
+    const zoom = el("button", "diagram-zoom");
+    zoom.setAttribute("type", "button");
+    zoom.title = "Open full size";
+    zoom.innerHTML = `${MAXIMIZE_SVG}<span>Full size</span>`;
+    bar.append(srcBtn, zoom);
+    const src = el("div", "diagram-src");
     pre.replaceWith(box);
-    src.append(summary, pre);
-    box.append(view, src);
+    src.append(pre);
+    box.append(view, bar, src);
   });
+}
+
+/** "Show source" / "Hide source" on a diagram box. */
+export function toggleSource(box: Element, open = !box.classList.contains("src-open")) {
+  box.classList.toggle("src-open", open);
+  const btn = box.querySelector(".diagram-src-btn");
+  btn?.setAttribute("aria-expanded", String(open));
+  if (btn) btn.textContent = open ? "Hide source" : "Show source";
 }
 
 type Mermaid = typeof import("mermaid").default;
 let lib: Promise<Mermaid> | undefined;
 let configured = "";
 let seq = 0;
+/**
+ * Drawings already made, by theme and source, so a message that re-renders (it streams, the chat refreshes) shows its
+ * diagrams at once instead of drawing them again. Capped: oldest out first.
+ */
+const drawn = new Map<string, string>();
+const DRAWN_MAX = 60;
 
 /** The drawing uses the board's own colours and font, read from the tokens in styles.css. */
 function themeVars() {
@@ -88,7 +123,7 @@ const SVG_PURIFY = {
 
 /** Draw every diagram box under `root` that isn't drawn yet in the current theme. */
 export async function drawDiagrams(root: HTMLElement | null) {
-  const boxes = [...(root?.querySelectorAll<HTMLElement>(".diagram") ?? [])];
+  const boxes = [...(root?.querySelectorAll<HTMLElement>(".diagram:not([data-writing])") ?? [])];
   if (!boxes.length) return;
   let m: Mermaid;
   try {
@@ -106,12 +141,19 @@ export async function drawDiagrams(root: HTMLElement | null) {
     const view = box.querySelector<HTMLElement>(".diagram-view");
     if (!view) continue;
     try {
-      const { svg } = await m.render(`ck-diagram-${++seq}`, text);
+      const cacheKey = `${key}\n${text}`;
+      let svg = drawn.get(cacheKey);
+      if (svg === undefined) {
+        svg = DOMPurify.sanitize((await m.render(`ck-diagram-${++seq}`, text)).svg, SVG_PURIFY) as unknown as string;
+        drawn.set(cacheKey, svg);
+        if (drawn.size > DRAWN_MAX) drawn.delete(drawn.keys().next().value!);
+      }
       if (box.dataset.drawn !== key) continue; // the theme changed while drawing; the newer draw wins
-      view.innerHTML = DOMPurify.sanitize(svg, SVG_PURIFY) as unknown as string;
+      view.innerHTML = svg;
       view.setAttribute("role", "img");
       view.setAttribute("aria-label", "Diagram");
       box.classList.remove("failed");
+      box.classList.add("drawn");
     } catch {
       failed(box, "Couldn't draw this diagram. Its source is below.");
     }
@@ -120,12 +162,13 @@ export async function drawDiagrams(root: HTMLElement | null) {
 
 function failed(box: HTMLElement, note: string) {
   box.classList.add("failed");
+  box.classList.remove("drawn");
   const view = box.querySelector<HTMLElement>(".diagram-view");
   if (view) {
     view.textContent = note;
     view.removeAttribute("role");
   }
-  box.querySelector("details")?.setAttribute("open", "");
+  toggleSource(box, true);
 }
 
 /** Redraw diagrams under `root` when the theme changes; returns the cleanup. */
