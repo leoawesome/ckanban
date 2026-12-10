@@ -210,7 +210,7 @@ impl SessionParser {
         }
     }
 
-    fn peer_entry(u: &UserText, uuid: &str, at: &str) -> Obj {
+    pub(crate) fn peer_entry(u: &UserText, uuid: &str, at: &str) -> Obj {
         let from = if u.kind == "text" && u.huddle.is_none() { markers::from_ticket(&u.text) } else { None };
         let auto = if u.kind == "text" && u.huddle.is_none() && from.is_none() { markers::from_automation(&u.text) } else { None };
         let text = match (&from, &auto) {
@@ -549,7 +549,7 @@ fn plural(n: usize, word: &str) -> String {
     format!("{n} {word}{}", if n > 1 { "s" } else { "" })
 }
 
-fn last_message(entries: &[Value]) -> Value {
+pub(crate) fn last_message(entries: &[Value]) -> Value {
     let found = entries.iter().enumerate().rev().find(|(_, e)| {
         str_at(e, "kind") == Some("text") && (truthy(e.get("text")) || CARD_KEYS.iter().any(|k| truthy(e.get(*k))))
     });
@@ -611,7 +611,7 @@ fn uuids(entries: &[&Value], key: &str) -> Value {
     Value::Array(entries.iter().filter(|e| truthy(e.get(key))).map(|e| e.get("uuid").cloned().unwrap_or(Value::Null)).collect())
 }
 
-fn pending_since(entries: &[Value]) -> Obj {
+pub(crate) fn pending_since(entries: &[Value]) -> Obj {
     let mut last_user: isize = -1;
     for (i, e) in entries.iter().enumerate() {
         if str_at(e, "role") == Some("user")

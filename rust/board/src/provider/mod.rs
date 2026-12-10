@@ -8,6 +8,7 @@
 
 pub mod catalog;
 pub mod claude;
+pub mod codex;
 pub mod history;
 pub mod run;
 
@@ -111,10 +112,11 @@ impl Providers {
     }
 }
 
-/// The chat history of a provider's conversations. Codex has none until its history reader lands.
+/// The chat history of a provider's conversations.
 pub fn history(provider: &str) -> Result<&'static dyn ChatHistory, String> {
     match provider {
         CLAUDE => Ok(&claude::history::ClaudeHistory),
+        CODEX => Ok(&codex::history::CodexHistory),
         _ => Err(format!("{} chat history is not available yet", provider_name(provider))),
     }
 }
@@ -128,6 +130,13 @@ pub fn transcript(provider: &str, id: &str) -> Option<PathBuf> {
 /// that picks the provider for chat history; the provider is picked per conversation (`conversation_provider`).
 pub fn chat_files(provider: &str, folder: Option<&Path>) -> Result<std::sync::Arc<dyn HistoryFiles>, String> {
     Ok(history(provider)?.files(folder))
+}
+
+/// Every provider's own conversations folder as one (Claude's first: its folder is the main one the change feed needs;
+/// Codex's `~/.codex/sessions`, found by thread id). The board's session cache and change feed read through this, so
+/// a ticket's chat, card and search come from whichever provider holds its conversation id.
+pub fn all_chat_files() -> std::sync::Arc<dyn HistoryFiles> {
+    std::sync::Arc::new(history::Combined::new(vec![claude_files(None), codex::history::CodexHistory.files(None)]))
 }
 
 /// Claude's conversations folder (`chat_files` of Claude, which is always there).

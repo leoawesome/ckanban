@@ -20,7 +20,8 @@ use crate::provider::HistoryFiles;
 pub const WATCH_EVERY: Duration = Duration::from_secs(2);
 
 pub struct Sessions {
-    /// The provider's conversations folder (Claude's `<config>/projects`): finds, reads and parses its files.
+    /// The providers' conversations folders (Claude's `<config>/projects`, Codex's `~/.codex/sessions`): finds,
+    /// reads and parses their files.
     pub files: Arc<dyn HistoryFiles>,
     pub cache: Arc<SessionCache>,
     pub tickets: Arc<dyn TicketSource>,
@@ -33,10 +34,11 @@ pub struct Sessions {
 }
 
 impl Sessions {
-    /// The service for the data folder `root`, with the provider's own conversations folder (Claude's from the
-    /// environment, CLAUDE_CONFIG_DIR).
+    /// The service for the data folder `root`, with every provider's own conversations folder (Claude's from the
+    /// environment, CLAUDE_CONFIG_DIR; Codex's, CODEX_HOME): a ticket's chat is read from whichever holds its
+    /// conversation.
     pub fn new(root: &Path, mask: TextMask) -> Arc<Self> {
-        Self::with_files(root, crate::provider::claude_files(None), mask)
+        Self::with_files(root, crate::provider::all_chat_files(), mask)
     }
 
     /// The same with the conversations in `folder`.
@@ -81,14 +83,19 @@ impl Sessions {
         let emit: Emit = Arc::new(move |slug, id, s| bus.emit_json(session_event(slug, id, s)));
         let w = Watcher::new(self.cache.clone(), self.tickets.clone(), Some(self.feed.clone()), emit, Arc::new(ckanban_core::time::now_ms));
         *self.watcher.lock() = Some(w.clone());
+        let me_feed = self.feed.clone();
         let task = tokio::spawn(async move {
             let mut every = tokio::time::interval(WATCH_EVERY);
             every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
                 every.tick().await;
-                let w = w.clone();
+                let (w, feed) = (w.clone(), me_feed.clone());
                 // One tick at a time: the next waits until this one's pass is done.
-                if tokio::task::spawn_blocking(move || w.tick()).await.is_err() {
+                let pass = move || {
+                    feed.rewatch();
+                    w.tick()
+                };
+                if tokio::task::spawn_blocking(pass).await.is_err() {
                     eprintln!("[board] session watcher: a pass failed");
                 }
             }

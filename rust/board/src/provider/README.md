@@ -35,7 +35,8 @@ and `rust/board/tests/launch_args.rs`).
    folder (`recent`) and a huddle helper's steps (`helper_steps`). `history.rs` documents the common format and how
    Codex's items (userMessage, agentMessage, reasoning, commandExecution, fileChange, mcpToolCall) fit it; no
    Claude-only key is required. Claude's side is `claude/history/` (`parser.rs`, `subagents.rs`, `workflows.rs`,
-   `tooldetail.rs`, `huddle.rs`, `files.rs`); `claude/prices.rs` has Claude's list prices.
+   `tooldetail.rs`, `huddle.rs`, `files.rs`); `claude/prices.rs` has Claude's list prices. Codex's is
+   `codex/history/` (`parser.rs`, `files.rs`); its sub-agents, workflows and huddle steps answer empty.
 6. **Side calls**: `side_call(SideCallInput)`: one short answer outside any conversation.
 
 ## What goes through it
@@ -67,8 +68,11 @@ Models and efforts are checked per AI (`norm::valid_model_for`, `valid_effort_fo
 ends `failed` with `not_available`'s words. A new conversation's id as the provider reports it (`conversation_id`) is
 saved as the ticket's `sessionId` at the first event that names it, when it differs from the board's.
 
-`history(id)`, `transcript(id, conversation)` and `chat_files(id, folder)` pick chat history per AI (Codex: an error
-until its reader lands); the session cache and change feed watch Claude's folder (`claude_files`).
+`history(id)`, `transcript(id, conversation)` and `chat_files(id, folder)` pick chat history per AI. The board's
+session cache and change feed read every AI's folder at once (`all_chat_files`: `history::Combined` of Claude's
+projects folder and Codex's `~/.codex/sessions`), so a ticket's chat, card and search come from whichever folder holds
+its conversation id. Codex's reader is `codex/history/` (rollout files, found by thread id from the day folder the
+UUIDv7 id names; never a walk of the whole sessions tree).
 
 `GET /api/providers` (`catalog.rs`): per AI `{id, name, installed, signedIn, account, plan, models[{id, label,
 efforts, default}], capabilities, usage}`, probed with `setup()` at start and kept (refreshed in the background after
