@@ -89,19 +89,23 @@ impl RunLoop {
         }
     }
 
-    /// `limitHit`: wait for the reset, then continue on its own unless turned off or capped.
-    pub(super) fn limit_hit(&self, slug: &str, id: &str, base: Map<String, Value>, message: &str) {
+    /// `limitHit`: wait for the reset (`reset_ms` when the provider knows it, else read from its words), then continue
+    /// on its own unless turned off or capped. `provider`: the AI whose limit it is (only Claude's names an account).
+    pub(super) fn limit_hit(&self, slug: &str, id: &str, base: Map<String, Value>, message: &str, reset_ms: Option<f64>, provider: &str) {
         let Some(t) = self.get(slug, id) else { return };
         let now = self.now();
-        let reset = parse_reset(message, now);
+        let reset = reset_ms.filter(|r| r.is_finite() && *r > 0.0).unwrap_or_else(|| parse_reset(message, now));
         let today = day_key(now);
         let used = t.get("autoContinued").filter(|a| a.get("day").and_then(Value::as_str) == Some(&today)).and_then(|a| a.get("count")).and_then(Value::as_f64).unwrap_or(0.0);
         let capped = used >= AUTO_CONTINUE_PER_DAY as f64;
         let off = t.get("autoContinue") == Some(&Value::Bool(false));
         let auto = !off && !capped;
         let mut limit = obj(json!({ "resetAt": ckanban_core::time::iso(reset), "auto": auto, "at": ckanban_core::time::iso(now), "message": message }));
+        if provider != crate::provider::CLAUDE {
+            limit.insert("provider".into(), Value::String(provider.to_string()));
+        }
         // With several Claude accounts: which one ran out, so the ticket can carry on with another (not Chrome's).
-        if let Some(a) = t.get("claudeAccount").filter(|a| a.get("id").is_some()) {
+        if let Some(a) = t.get("claudeAccount").filter(|a| a.get("id").is_some() && provider == crate::provider::CLAUDE) {
             limit.insert("account".into(), a.get("id").cloned().unwrap_or(Value::Null));
             limit.insert("chrome".into(), a.get("chrome").cloned().unwrap_or(Value::Bool(false)));
         }

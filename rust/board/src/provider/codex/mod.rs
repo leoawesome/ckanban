@@ -9,17 +9,18 @@
 //! | `runner.rs` | one run: the child, the handshake, turns, steering, stop and the sweep of leftover processes |
 //! | `setup.rs` | finding `codex`, whether it is signed in, its plan and models |
 //! | `history/` | its rollout files as the board's chat |
+//! | `usage.rs` | the plan usage meter (kept from runs and a background poll) and a limit's reset time |
 //! | this file | `CodexProvider`: the `Provider` methods that read run events |
-//!
-//! Not here yet: the usage meter (the usage task).
 
 pub mod history;
 pub mod rpc;
 pub mod runner;
 pub mod setup;
 pub mod translate;
+pub mod usage;
 
 use std::path::Path;
+use std::sync::Arc;
 
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
@@ -31,11 +32,13 @@ use crate::runs::side_call::{SideCallInput, SideCallResult};
 /// Codex, started as `bin` (`CKANBAN_CODEX_BIN`, else `codex` found on PATH or where it installs).
 pub struct CodexProvider {
     pub bin: String,
+    /// The plan usage, kept from runs and the background poll.
+    pub meter: Arc<usage::Meter>,
 }
 
 impl CodexProvider {
     pub fn new(bin: impl Into<String>) -> Self {
-        CodexProvider { bin: bin.into() }
+        CodexProvider { bin: bin.into(), meter: usage::Meter::new() }
     }
 
     /// `CKANBAN_CODEX_BIN`, else `codex`.
@@ -74,16 +77,10 @@ const LIMIT_KINDS: [&str; 4] = ["usageLimitExceeded", "rateLimitExceeded", "apiK
 /// The error kinds worth one more try.
 const TRANSIENT_KINDS: [&str; 5] = ["serverOverloaded", "internalServerError", "responseStreamDisconnected", "responseStreamConnectionFailed", "httpConnectionFailed"];
 
-/// The latest window reset (ms) in the run's last `rate_limits` event among the windows that are full.
+/// When the limit resets (ms), from the run's last `rate_limits` event (`usage::limit_reset`).
 fn reset_of(events: &[Value]) -> Option<f64> {
     let rl = events.iter().rev().find(|e| ty(e) == Some("system") && e.get("subtype").and_then(Value::as_str) == Some("rate_limits"))?.get("rate_limits")?;
-    ["primary", "secondary"]
-        .iter()
-        .filter_map(|w| rl.get(*w))
-        .filter(|w| w.get("usedPercent").and_then(Value::as_f64).is_some_and(|p| p >= 100.0))
-        .filter_map(|w| w.get("resetsAt").and_then(Value::as_f64))
-        .map(|s| s * 1000.0)
-        .reduce(f64::max)
+    usage::limit_reset(rl)
 }
 
 impl Provider for CodexProvider {
@@ -104,8 +101,15 @@ impl Provider for CodexProvider {
         setup::hint(error)
     }
 
-    fn start(&self, setup: RunSetup, watch: RunWatch) -> RunHandle {
+    fn start(&self, setup: RunSetup, mut watch: RunWatch) -> RunHandle {
         let bin = self.program().unwrap_or_else(|| self.bin.clone());
+        // The run's plan reports keep the meter fresh for free.
+        let meter = self.meter.clone();
+        let mut on_event = watch.on_event;
+        watch.on_event = Box::new(move |ev: &Value| {
+            meter.note_event(ev);
+            on_event(ev);
+        });
         runner::start(bin, setup, watch)
     }
 
@@ -169,7 +173,8 @@ impl Provider for CodexProvider {
             return None;
         }
         let message = last.get("result").and_then(Value::as_str).unwrap_or("Codex usage limit reached").to_string();
-        Some(LimitHit { message, resets_at_ms: reset_of(events) })
+        // The run's last plan report, else the kept one (a limit can come before any report in this run).
+        Some(LimitHit { message, resets_at_ms: reset_of(events).or_else(|| self.meter.limit_reset()) })
     }
 
     fn transient_error(&self, events: &[Value], _stderr: &str) -> Option<String> {
@@ -203,6 +208,14 @@ impl Provider for CodexProvider {
     fn side_call(&self, input: SideCallInput) -> BoxFuture<'static, SideCallResult> {
         // Side calls stay Claude's (naming, linker, helper...).
         super::from_env().side_call(input)
+    }
+
+    fn usage(&self) -> Value {
+        self.meter.usage()
+    }
+
+    fn watch_usage(&self) {
+        usage::watch(self.meter.clone(), self.bin.clone());
     }
 }
 

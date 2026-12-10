@@ -36,7 +36,8 @@ impl Catalog {
         self.refresh_soon();
     }
 
-    /// Every AI, in `PROVIDER_IDS` order; `usage(id)` gives each one's usage (null when unknown).
+    /// Every AI, in `PROVIDER_IDS` order; `usage(id)` gives each one's usage, else the provider's own kept answer
+    /// (`Provider::usage`, Codex's plan windows), else null.
     pub async fn list(self: &Arc<Self>, usage: impl Fn(&str) -> Value) -> Value {
         let kept = self.kept.lock().clone();
         let list = match kept {
@@ -53,7 +54,10 @@ impl Catalog {
                 .map(|e| {
                     let mut e = e.clone();
                     let id = e.get("id").and_then(Value::as_str).unwrap_or("").to_string();
-                    e["usage"] = usage(&id);
+                    e["usage"] = match usage(&id) {
+                        Value::Null => self.providers.get(&id).map(|p| p.usage()).unwrap_or(Value::Null),
+                        v => v,
+                    };
                     e
                 })
                 .collect(),

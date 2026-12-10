@@ -4,11 +4,14 @@
 // provider's README). Never reaches OpenAI.
 // FAKE_CODEX_LOG=<file>: appends one JSON line per request the board sends ({method, params}), per answer the board
 // gives to the fake's own requests ({answer, result}) and per detached child it starts ({sleepPid}).
-// FAKE_CODEX_STATE=<file> (JSON, read at start): {signedOut: true} → account/read says signed out.
+// FAKE_CODEX_STATE=<file> (JSON, read at start): {signedOut: true} → account/read says signed out (and
+// account/rateLimits/read fails as Codex's does); {apiKey: true} → signed in with an API key; {usedPercent: N} → the
+// 5 hour window account/rateLimits/read reports (default 42; at 100 it says the limit is reached).
 // What a turn does depends on words in its message: CALL-TOOL (a ckanban update_status call), SHELL (a command),
 // ASK (asks to change a file and to run a board tool, and reports the answers), SLEEP (starts a detached `sleep 300`
 // and waits to be interrupted), RESULT-DONE (the answer ends with a done result line), SLOW (waits 1.5 s before answering, for steering), SLOW-START (answers turn/start after 3 s), FAIL-MODEL / LIMIT (the turn fails
-// with modelNotFound / usageLimitExceeded). The final answer is "Done: <message>" plus "+ <steer>" per steer.
+// with modelNotFound / usageLimitExceeded; LIMIT first reports the 5 hour window full, resetting in 2 hours from now,
+// LIMIT-QUIET sends no plan report at all). The final answer is "Done: <message>" plus "+ <steer>" per steer.
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
@@ -19,6 +22,15 @@ const send = (m: unknown) => process.stdout.write(JSON.stringify(m) + "\n");
 const note = (method: string, params: unknown) => send({ method, params });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const uuid = () => crypto.randomUUID();
+/// The plan windows as Codex reports them; the 5 hour one `used` % full, resetting at `reset` (epoch seconds).
+const windows = (used: number, reset: number) => ({
+  limitId: "codex",
+  primary: { usedPercent: used, windowDurationMins: 300, resetsAt: reset },
+  secondary: { usedPercent: 1, windowDurationMins: 10080, resetsAt: reset + 6 * 86400 },
+  planType: "plus",
+  rateLimitReachedType: used >= 100 ? "rate_limit_reached" : null,
+});
+const inTwoHours = () => Math.floor(Date.now() / 1000) + 7200;
 
 let threadId = "";
 let model = "gpt-fake-1";
@@ -40,7 +52,7 @@ async function runTurn(text: string) {
   const t = turn!;
   note("turn/started", { threadId, turn: { id: t.id, status: "inProgress" } });
   note("item/completed", { threadId, turnId: t.id, item: { type: "userMessage", id: uuid(), content: [{ type: "text", text }] } });
-  note("account/rateLimits/updated", { rateLimits: { limitId: "codex", primary: { usedPercent: 3, windowDurationMins: 300, resetsAt: 1796933701 }, secondary: { usedPercent: 1, windowDurationMins: 10080, resetsAt: 1797265992 } } });
+  if (!text.includes("LIMIT-QUIET")) note("account/rateLimits/updated", { rateLimits: windows(3, inTwoHours()) });
   const msg = item("agentMessage", { text: "Working on it", phase: "commentary" });
   note("item/started", { item: { ...msg, text: "" } });
   note("item/agentMessage/delta", { itemId: msg.id, delta: "Working " });
@@ -48,6 +60,7 @@ async function runTurn(text: string) {
   note("item/completed", { item: msg });
   if (text.includes("FAIL-MODEL") || text.includes("LIMIT")) {
     const limit = text.includes("LIMIT");
+    if (limit && !text.includes("LIMIT-QUIET")) note("account/rateLimits/updated", { rateLimits: windows(100, inTwoHours()) });
     const error = limit
       ? { message: "You've hit your usage limit.", codexErrorInfo: "usageLimitExceeded" }
       : { message: `The '${model}' model is not supported when using Codex with a ChatGPT account.`, codexErrorInfo: "modelNotFound" };
@@ -118,7 +131,12 @@ rl.on("line", (line) => {
     case "initialized":
       return;
     case "account/read":
-      return reply(state.signedOut ? { account: null, requiresOpenaiAuth: true } : { account: { type: "chatgpt", planType: "plus", email: "someone@example.com" }, requiresOpenaiAuth: true });
+      if (state.signedOut) return reply({ account: null, requiresOpenaiAuth: true });
+      if (state.apiKey) return reply({ account: { type: "apiKey" }, requiresOpenaiAuth: true });
+      return reply({ account: { type: "chatgpt", planType: "plus", email: "someone@example.com" }, requiresOpenaiAuth: true });
+    case "account/rateLimits/read":
+      if (state.signedOut) return fail("codex account authentication required to read rate limits");
+      return reply({ ordinaryUsageAllowed: true, rateLimits: windows(state.usedPercent ?? 42, inTwoHours()), rateLimitsByLimitId: {} });
     case "model/list":
       return reply({
         data: [

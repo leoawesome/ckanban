@@ -56,7 +56,9 @@ fn fake() -> Option<Fake> {
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test/fixtures/fake-codex.ts").canonicalize().expect("fake codex");
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("codex");
-    std::fs::write(&bin, format!("#!/bin/sh\nexec \"{}\" \"{}\" \"$@\"\n", bun.display(), script.display())).unwrap();
+    // Its state file is the folder's own unless the run names one (a poll names none).
+    let state = dir.path().join("state.json");
+    std::fs::write(&bin, format!("#!/bin/sh\nexport FAKE_CODEX_STATE=\"${{FAKE_CODEX_STATE:-{}}}\"\nexec \"{}\" \"{}\" \"$@\"\n", state.display(), bun.display(), script.display())).unwrap();
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
     let provider = CodexProvider::new(bin.to_string_lossy().into_owned());
@@ -200,6 +202,9 @@ async fn signed_out_missing_thread_and_failed_turns_say_why() {
     assert_eq!(out.code, 1);
     let hit = f.provider.limit(&out.events, &out.stderr).expect("a limit");
     assert_eq!(hit.message, "You've hit your usage limit.");
+    // The reset is the full window's, as the run's last plan report gave it (2 hours from now in the fake).
+    let in_two_hours = ckanban_core::time::now_ms() + 7_200_000.0;
+    assert!(hit.resets_at_ms.is_some_and(|r| (r - in_two_hours).abs() < 60_000.0), "{:?}", hit.resets_at_ms);
 
     let out = f.provider.start(f.setup("FAIL-MODEL"), watch().0).wait().await;
     assert_eq!(out.code, 1);
@@ -256,4 +261,43 @@ async fn stop_before_the_turn_has_its_id_ends_quickly() {
     let out = h.wait().await;
     assert!(t.elapsed() < Duration::from_secs(12), "stop took {:?}", t.elapsed());
     assert_eq!(out.code, 0, "{}", out.stderr);
+}
+
+#[tokio::test]
+async fn the_usage_meter_keeps_what_runs_and_polls_report_and_a_limit_resets_with_it() {
+    use ckanban_board::provider::codex::usage::{Poll, poll};
+    let Some(f) = fake() else { return };
+    assert_eq!(f.provider.usage(), Value::Null);
+    // A run's plan report fills the meter, with no poll.
+    let out = f.provider.start(f.setup("hi"), watch().0).wait().await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let u = f.provider.usage();
+    assert_eq!(u["from"], "run");
+    assert_eq!(u["windows"][0]["usedPercent"], 3.0);
+    assert_eq!(u["windows"][0]["label"], "5 hour");
+
+    // A poll: account/read, then account/rateLimits/read.
+    let state = f.dir.path().join("state.json");
+    let polled = |p: Poll| f.provider.meter.polled(p);
+    std::fs::write(&state, r#"{"usedPercent":85}"#).unwrap();
+    let p = poll(&f.provider.bin).await;
+    assert!(matches!(&p, Poll::Plan { plan: Some(plan), .. } if plan == "plus"), "{p:?}");
+    polled(p);
+    let u = f.provider.usage();
+    assert_eq!((u["from"].clone(), u["windows"][0]["usedPercent"].clone(), u["warn"].clone(), u["limitReached"].clone()), (json!("poll"), json!(85.0), json!(true), json!(false)));
+
+    // A limit with no plan report in its run resets when the kept answer says.
+    std::fs::write(&state, r#"{"usedPercent":100}"#).unwrap();
+    polled(poll(&f.provider.bin).await);
+    std::fs::remove_file(&state).unwrap();
+    let out = f.provider.start(f.setup("LIMIT-QUIET"), watch().0).wait().await;
+    let hit = f.provider.limit(&out.events, &out.stderr).expect("a limit");
+    let in_two_hours = ckanban_core::time::now_ms() + 7_200_000.0;
+    assert!(hit.resets_at_ms.is_some_and(|r| (r - in_two_hours).abs() < 60_000.0), "{:?}", hit.resets_at_ms);
+
+    std::fs::write(&state, r#"{"apiKey":true}"#).unwrap();
+    assert_eq!(poll(&f.provider.bin).await, Poll::ApiKey);
+    std::fs::write(&state, r#"{"signedOut":true}"#).unwrap();
+    assert_eq!(poll(&f.provider.bin).await, Poll::SignedOut);
+    assert_eq!(poll("/nowhere/codex").await, Poll::NotFound);
 }

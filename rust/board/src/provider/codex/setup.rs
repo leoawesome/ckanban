@@ -98,6 +98,14 @@ pub async fn probe(bin: &str) -> Setup {
 /// One short app-server: initialize, account/read, model/list; then input closed (it exits) and the process killed if
 /// it hasn't.
 async fn ask(program: &Path, path: &str) -> Option<(Value, Value)> {
+    let mut a = ask_each(program, path, &["account/read", "model/list"]).await?.into_iter();
+    Some((a.next().unwrap_or(Value::Null), a.next().unwrap_or(Value::Null)))
+}
+
+/// One short app-server asked `methods` in turn (no params), after the handshake; then input closed (it exits) and
+/// the process killed if it hasn't. None when it doesn't start or the first method gets no answer; a later method
+/// that fails or gets an error answers null.
+pub async fn ask_each(program: &Path, path: &str, methods: &[&str]) -> Option<Vec<Value>> {
     let mut child = tokio::process::Command::new(program)
         .arg("app-server")
         .env("PATH", path)
@@ -113,15 +121,23 @@ async fn ask(program: &Path, path: &str) -> Option<(Value, Value)> {
     stdin.write_all(rpc::request(1, "initialize", rpc::initialize_params()).as_bytes()).await.ok()?;
     reply(1, &mut lines).await?;
     stdin.write_all(rpc::notify("initialized").as_bytes()).await.ok()?;
-    stdin.write_all(rpc::request(2, "account/read", json!({})).as_bytes()).await.ok()?;
-    let account = reply(2, &mut lines).await?;
-    stdin.write_all(rpc::request(3, "model/list", json!({})).as_bytes()).await.ok()?;
-    let models = reply(3, &mut lines).await.unwrap_or(Value::Null);
+    let mut out = Vec::new();
+    for (i, m) in methods.iter().enumerate() {
+        let id = i as u64 + 2;
+        let got = match stdin.write_all(rpc::request(id, m, json!({})).as_bytes()).await {
+            Ok(()) => reply(id, &mut lines).await,
+            Err(_) => None,
+        };
+        if i == 0 && got.is_none() {
+            return None;
+        }
+        out.push(got.unwrap_or(Value::Null));
+    }
     drop(stdin);
     if tokio::time::timeout(Duration::from_secs(3), child.wait()).await.is_err() {
         let _ = child.kill().await;
     }
-    Some((account, models))
+    Some(out)
 }
 
 /// The result of request `id` (notifications and other answers skipped); None when Codex ends first.

@@ -444,6 +444,8 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     // `GET /api/providers`: each AI's setup, probed now in the background and kept.
     let catalog = ckanban_board::provider::catalog::Catalog::new(runs.providers.clone());
     catalog.warm();
+    // Codex's plan usage: kept from its runs, and asked in the background every few minutes while it is signed in.
+    runs.providers.watch_usage();
     // The worktree sweep, after recover() like Bun's (which starts it once recover has begun).
     git::sweep_after_recover(&core, landing.clone());
     // After recover(): a missed run's ticket must not be mistaken for an interrupted one. Only this owner of the

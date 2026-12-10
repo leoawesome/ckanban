@@ -1,13 +1,13 @@
 # provider
 
 The layer between the board and the AI that works its tickets: Claude Code (`claude/`) and Codex (`codex/`, runs and
-setup; its chat history and usage meter come later). The board knows two ids, `claude` and `codex` (`PROVIDER_IDS`). Ticket runs pick theirs from `Providers`
+setup; its plan usage meter is `codex/usage.rs`). The board knows two ids, `claude` and `codex` (`PROVIDER_IDS`). Ticket runs pick theirs from `Providers`
 (`RunLoop::providers`, the registry) by the ticket's resolved id (`RunLoop::run_provider`); everything that stays
 Claude uses `RunLoop::provider` (`Arc<dyn Provider>`). Users see no difference: the Claude provider gives
 exactly the command line, environment and events the board used before (pinned by `test/contract/launch-golden.test.ts`
 and `rust/board/tests/launch_args.rs`).
 
-## The six pieces (`mod.rs`)
+## The pieces (`mod.rs`)
 
 1. **Setup**: `setup()` finds the tool and says what it knows (signed in, plan, default model, models);
    `setup_hint(error)` turns "not installed / signed out" failures into plain words.
@@ -38,6 +38,12 @@ and `rust/board/tests/launch_args.rs`).
    `tooldetail.rs`, `huddle.rs`, `files.rs`); `claude/prices.rs` has Claude's list prices. Codex's is
    `codex/history/` (`parser.rs`, `files.rs`); its sub-agents, workflows and huddle steps answer empty.
 6. **Side calls**: `side_call(SideCallInput)`: one short answer outside any conversation.
+7. **Plan usage** (optional, default none): `usage()` is the kept plan usage `GET /api/providers` serves (never starts
+   a process on a request); `watch_usage()` starts keeping it fresh (board start, `Providers::watch_usage`). Codex
+   (`codex/usage.rs`): kept from its runs' `account/rateLimits/updated` reports, else polled with
+   `account/rateLimits/read` every 5 minutes while signed in (every 30 while missing, signed out or on an API key);
+   its `limit()` takes the reset time from the full window. Claude's meter stays `/api/usage`; the dollar cap is
+   Claude's only (`runloop/once.rs`).
 
 ## What goes through it
 

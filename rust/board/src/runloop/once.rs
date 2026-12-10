@@ -681,7 +681,9 @@ impl RunLoop {
             }
         }
         let t = self.get(&slug, &id)?;
-        let cap = if prep.refine || prep.quiet { None } else { run_cap_for(&t, Some(&prep.profile)) };
+        // The dollar cap is Claude's: a plan's share used (Codex) has no dollar value, so no cap applies there.
+        let dollars = prep.provider.id() == crate::provider::CLAUDE;
+        let cap = if prep.refine || prep.quiet || !dollars { None } else { run_cap_for(&t, Some(&prep.profile)) };
         if !prep.refine && !prep.quiet && t.is("capNextUsd") {
             self.patch_quiet(&slug, &id, obj(json!({ "capNextUsd": null })));
         }
@@ -1112,14 +1114,16 @@ impl RunLoop {
         // The account hit its usage limit: not a failure of the work.
         let limited = if quiet || result.is_some() { None } else { provider.limit(&out.events, if out.code != 0 { &out.stderr } else { "" }) };
         if let Some(m) = limited {
-            // With several accounts and switching by itself on: carry on now on the account new runs use.
-            let reset = super::limit::parse_reset(&m.message, self.now());
+            // The provider's reset time (Codex: its plan window), else the one in its words (Claude).
+            let reset = m.resets_at_ms.unwrap_or_else(|| super::limit::parse_reset(&m.message, self.now()));
+            // With several Claude accounts and switching by itself on: carry on now on the account new runs use.
             if !stop_requested
+                && provider.id() == crate::provider::CLAUDE
                 && let Some(text) = self.account_ran_out(slug, id, reset, started)
             {
                 return Next::Again(text);
             }
-            self.limit_hit(slug, id, base, &m.message);
+            self.limit_hit(slug, id, base, &m.message, m.resets_at_ms, provider.id());
             return Next::Done;
         }
         if out.code != 0 {

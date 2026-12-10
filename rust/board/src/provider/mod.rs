@@ -1,5 +1,5 @@
 //! The AI provider layer: what the board needs from the AI that works its tickets, in six pieces (setup, runs, run
-//! events, board tools and identity, chat history, side calls). Claude Code (`claude/`) is the only provider today.
+//! events, board tools and identity, chat history, side calls, and optionally plan usage). Claude Code (`claude/`) and Codex (`codex/`).
 //! See `README.md` for the pieces and how a second provider (Codex) fits in.
 //!
 //! Shared types say nothing about how a provider runs: a run is a `RunHandle` (not a child process), a conversation id
@@ -98,6 +98,13 @@ impl Providers {
     /// The provider with this id, if the board has it.
     pub fn get(&self, id: &str) -> Option<std::sync::Arc<dyn Provider>> {
         self.list.iter().find(|p| p.id() == id).cloned()
+    }
+
+    /// Starts every provider's usage watch (`Provider::watch_usage`; board start, on a tokio runtime).
+    pub fn watch_usage(&self) {
+        for p in &self.list {
+            p.watch_usage();
+        }
     }
 
     /// Claude Code (always there).
@@ -412,4 +419,13 @@ pub trait Provider: Send + Sync {
     // 6. Side calls.
     /// One short answer outside any conversation (the board's naming, linker, helper calls).
     fn side_call(&self, input: SideCallInput) -> BoxFuture<'static, SideCallResult>;
+
+    // 7. Plan usage (Codex's; Claude's meter is the board's `/api/usage`, priced from its transcripts).
+    /// The plan usage last seen, as `GET /api/providers` serves it (`usage`); kept, so it never starts a process or
+    /// reads a file. Null when unknown.
+    fn usage(&self) -> Value {
+        Value::Null
+    }
+    /// Starts keeping `usage` fresh in the background (once, at board start, on a tokio runtime).
+    fn watch_usage(&self) {}
 }
