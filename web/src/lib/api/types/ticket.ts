@@ -237,6 +237,8 @@ export interface Ticket {
   tags?: string[];
   /** Tags Claude suggested: shown dashed until the user keeps (moves to tags) or drops each one. */
   suggestedTags?: string[];
+  /** Line comments sent from the Changes tab, each waiting for Claude ("sent"), fixed or still open, with Claude's note. */
+  review?: SentComment[] | null;
   /** Shared devices its run uses now (since when) and the ones it waits for; null when neither. */
   devices?: TicketDevices | null;
   /** It would start now, but another ticket is editing the board's folder in place (board setting "One ticket at a time in my folder" on). */
@@ -510,4 +512,16 @@ export interface Proposal {
   partOf?: string | null;
   /** A small job: starting the work makes this main ticket do it itself as one session. */
   oneSession?: true;
+}
+
+/** A line comment sent from the Changes tab (`Ticket.review`). */
+export interface SentComment {
+  id: string;
+  path: string;
+  line: number;
+  /** The code on that line when the comment was written. */
+  code: string;
+  text: string;
+  state: "sent" | "fixed" | "open";
+  note?: string;
 }

@@ -58,6 +58,7 @@ pub async fn run(name: &str, a: &Value, cx: &Ctx) -> Option<R<String>> {
         "create_ticket" => create_ticket(a, cx).await,
         "update_ticket" => update_ticket(a, cx).await,
         "suggest_tags" => suggest_tags(a, cx).await,
+        "answer_review" => answer_review(a, cx).await,
         _ => return None,
     })
 }
@@ -263,6 +264,28 @@ async fn update_ticket(a: &Value, cx: &Ctx) -> R<String> {
         return Ok(format!("{}: when this run ends, the board turns it into a plain ticket and continues this session with the work (the project's files editable). Finish this reply now; don't start the change in this run.", sh(&tk, "id")));
     }
     Ok(format!("Updated {}: {}", sh(&tk, "id"), ticket_line(&tk)))
+}
+
+/// Marks the user's sent line comments fixed or open (`reviewAnswers`; the daemon checks the answers).
+async fn answer_review(a: &Value, cx: &Ctx) -> R<String> {
+    let Some(answers) = get(a, "answers").filter(|v| v.as_array().is_some_and(|l| !l.is_empty())) else {
+        return err("answers must list at least one { id, fixed, note } entry");
+    };
+    let id = match s(a, "id").map(trim).filter(|x| !x.is_empty()).or(cx.run_ticket()) {
+        Some(id) => id.to_string(),
+        None => return err("id is required outside a board run"),
+    };
+    let slug = cx.slug(a).await?;
+    let u = cx.client.update_ticket(&slug, &id, &json!({ "reviewAnswers": answers }), cx.run_env()).await?;
+    let list = js::arr(&u, "review");
+    let open = list.iter().filter(|c| c.get("state").and_then(Value::as_str) == Some("open")).count();
+    let fixed = list.iter().filter(|c| c.get("state").and_then(Value::as_str) == Some("fixed")).count();
+    let unknown: Vec<&str> = js::arr(&u, "reviewUnknown").iter().filter_map(Value::as_str).collect();
+    let mut out = format!("Answered on {}: {fixed} fixed, {open} open. The Changes tab shows each comment's state.", sh(&u, "id"));
+    if !unknown.is_empty() {
+        out.push_str(&format!(" Not found (check the ids in the review message): {}.", unknown.join(", ")));
+    }
+    Ok(out)
 }
 
 async fn suggest_tags(a: &Value, cx: &Ctx) -> R<String> {

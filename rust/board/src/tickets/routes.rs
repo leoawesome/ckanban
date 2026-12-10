@@ -622,6 +622,44 @@ impl Writes {
     }
 
     /// `PATCH /api/profiles/:p/tickets/:id`.
+    /// The Changes tab's sent line comments (`review`, the user's whole list) and Claude's or the user's answers to
+    /// them (`reviewAnswers`, from the ticket's own run or the user). Each goes alone in the body.
+    fn patch_review(&self, req: &Req, slug: &str, id: &str, own: bool, b: &Map<String, Value>) -> Result<Reply, Refusal> {
+        if b.len() != 1 {
+            return Err(bad("send review or reviewAnswers on its own"));
+        }
+        let mut unknown = Vec::new();
+        let t = if let Some(list) = b.get("review") {
+            if req.run.is_some() || req.huddle {
+                return Err((403, "only the user changes the sent line comments; a run answers them with reviewAnswers".into()));
+            }
+            let list = super::review::clean_review(list).map_err(bad)?;
+            let mut p = Map::new();
+            p.insert("review".into(), list);
+            self.tickets.patch(slug, id, p)?
+        } else {
+            if !own && (req.run.is_some() || req.huddle) {
+                return Err((403, "only the ticket's own run or the user can answer its line comments".into()));
+            }
+            let answers = super::review::parse_answers(&b["reviewAnswers"]).map_err(bad)?;
+            self.tickets.update_with(slug, id, |fm| {
+                let (list, miss) = super::review::apply_answers(fm.get("review"), &answers);
+                unknown = miss;
+                let mut p = Map::new();
+                p.insert("review".into(), list);
+                Ok(p)
+            })?
+        };
+        let mut v = match self.view(slug, &t) {
+            Value::Object(m) => m,
+            _ => Map::new(),
+        };
+        if !unknown.is_empty() {
+            v.insert("reviewUnknown".into(), json!(unknown));
+        }
+        Ok(Reply::Json(200, Value::Object(v)))
+    }
+
     fn patch(&self, req: &Req, slug: &str, id: &str) -> Result<Reply, Refusal> {
         let b = body_obj(req)?;
         if let Some(st) = b.get("status").filter(|v| !v.is_null())
@@ -631,6 +669,9 @@ impl Writes {
         }
         let target = self.tickets.get(slug, id).ok_or_else(|| (404, format!("ticket {id} not found")))?;
         let own = req.run.as_deref() == Some(format!("{slug}/{id}").as_str()) && !req.huddle;
+        if b.contains_key("review") || b.contains_key("reviewAnswers") {
+            return self.patch_review(req, slug, id, own, &b);
+        }
         let only_own = !b.is_empty() && b.keys().all(|k| k == "important" || k == "suggestedTags");
         let status_in = b.get("status").and_then(Value::as_str);
         // One session: the ticket's own run asks for it alone (applied when the run ends); the user sends it with the

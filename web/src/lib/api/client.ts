@@ -19,7 +19,7 @@ import type { DroppedPushDevice, InboxItem, NotifyPatch, NotifyState, PushDevice
 import type { GenericSquadResult, HandIn, Huddle, HuddleFinding, HuddleLearning, HuddleMessage, HuddleMode, HuddleNote, HuddleNotes, HuddleParticipant, HuddlePreset, HuddleTemplate, LayerInfo, Level, ParticipantSession, RosterEntry, SquadCardRef, SquadCardState, SquadDraft, TeammateCardState } from "./types/huddle";
 import type { CronPreview, Job, Schedule, ScheduleHistoryItem, ScheduleInput } from "./types/schedules";
 import type { BugBlock, BugBlockId, BugReportResult, LearnCandidate, LearnChange, LearnedView, RemoteState, CfState } from "./types/settings";
-import type { ActivityEntry, Comment, FamilyViewRow, FeatureStatus, Proposal, RewindResult, RewindUndoState, RunUndo, RunUndoResult, Ticket, TicketMode, UndoRewindResult, Workspace } from "./types/ticket";
+import type { ActivityEntry, Comment, FamilyViewRow, FeatureStatus, Proposal, RewindResult, RewindUndoState, RunUndo, RunUndoResult, SentComment, Ticket, TicketMode, UndoRewindResult, Workspace } from "./types/ticket";
 import type { PlanTotals, TeamUsage, TodaySpend } from "./types/usage";
 
 const inTicket = (ticket?: string | null) => (ticket ? `&ticket=${encodeURIComponent(ticket)}` : "");
@@ -339,6 +339,11 @@ export const api = {
   /** cancelJobs: ids of the waiting jobs the user chose to cancel with it (left out: every job stays scheduled). */
   deleteTicket: (slug: string, id: string, cancelJobs?: string[]) =>
     req<void | { cancelledJobs: Job[] }>("DELETE", `${t(slug, id)}${cancelJobs?.length ? `?cancelJobs=${cancelJobs.map(encodeURIComponent).join(",")}` : ""}`),
+  /** The Changes tab's whole list of sent line comments (null clears it). */
+  setReview: (slug: string, id: string, review: SentComment[] | null) => req<Ticket>("PATCH", t(slug, id), { review }),
+  /** Mark sent line comments fixed or open (the user's own answer, as Claude's answer_review does). */
+  answerReview: (slug: string, id: string, answers: { id: string; fixed: boolean; note?: string }[]) =>
+    req<Ticket>("PATCH", t(slug, id), { reviewAnswers: answers }),
   /** Part of parent's family (null unlinks). */
   setPartOf: (slug: string, id: string, parent: string | null) => req<Ticket>("PATCH", t(slug, id), { partOf: parent }),
   /** "Show on board" for a task: it gets a card (true) or lives in its feature only again (false). */

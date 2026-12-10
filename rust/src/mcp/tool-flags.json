@@ -8,6 +8,7 @@
 {"name":"create_ticket","changes":true,"allowInRun":false,"plannerScope":true},
 {"name":"update_ticket","changes":true,"allowInRun":false,"plannerScope":true},
 {"name":"suggest_tags","changes":true,"allowInRun":true,"plannerScope":false},
+{"name":"answer_review","changes":true,"allowInRun":true,"plannerScope":false},
 {"name":"follow_up","changes":true,"allowInRun":true,"plannerScope":false},
 {"name":"cancel_follow_up","changes":true,"allowInRun":true,"plannerScope":false},
 {"name":"notify_user","changes":true,"allowInRun":true,"plannerScope":false},

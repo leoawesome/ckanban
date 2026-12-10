@@ -464,7 +464,7 @@ describe("ckanban mcp (stdio)", () => {
     expect(byId.get(3)).toEqual({ jsonrpc: "2.0", id: 3, error: { code: -32601, message: "method not found: nope" } });
     expect(byId.get(4)).toEqual({ jsonrpc: "2.0", id: 4, result: {} });
     const names = byId.get(5).result.tools.map((t: any) => t.name);
-    expect(names).toHaveLength(70);
+    expect(names).toHaveLength(71);
     // Every tool the contract's table lists, and no other.
     expect([...names].sort()).toEqual(contractTools().sort());
   });

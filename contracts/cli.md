@@ -721,6 +721,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `update_ticket` | PATCH `{t}/{id}` | change title, body, status, mode, deps, needs, tags, important, pinned, plan link, showOnBoard; `oneSession` from a main ticket's own run asks to run as one session |
 | `move_ticket` | PATCH `{t}/{id}` body `{status}` | move a ticket to a column |
 | `suggest_tags` | GET `{t}/{id}`, PATCH `{t}/{id}` body `{suggestedTags}` | suggest tags the user keeps or drops |
+| `answer_review` | PATCH `{t}/{id}` body `{reviewAnswers}` | mark the user's sent line comments fixed or open |
 | `chat_ticket` | POST `{t}/{id}/chat` | send a chat message to a ticket (may start a run) |
 | `comment_ticket` | POST `{t}/{id}/comments` | add a comment |
 | `stop_ticket` | POST `{t}/{id}/stop` | stop a ticket's run |
@@ -782,7 +783,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `read_artifact` | none (local Claude Code helper session) | read a claude.ai artifact's HTML |
 | `publish_artifact` | none (writes the page under `CKANBAN_OUTPUT_DIR`, local helper session) | publish an HTML page as a claude.ai artifact |
 
-70 tools in total (the table above lists every one). Huddle, huddle preset, schedule run and job calls carry `x-ckanban-source: mcp` plus `x-ckanban-run` / `x-ckanban-huddle-agent` when set; most other changing calls carry `x-ckanban-run` when in a run.
+71 tools in total (the table above lists every one). Huddle, huddle preset, schedule run and job calls carry `x-ckanban-source: mcp` plus `x-ckanban-run` / `x-ckanban-huddle-agent` when set; most other changing calls carry `x-ckanban-run` when in a run.
 
 ### Tool arguments (`tools/list`)
 
@@ -799,6 +800,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `create_ticket` | `profile` string, `title`* string, `body` string, `status` string (backlog\|planning\|ready\|in_progress\|review\|done), `mode` string (interview\|auto), `key` string, `dependsOn` string[], `needs` string[], `tags` string[], `kind` string (explore\|build\|test\|review\|fix\|group\|round\|with_you), `partOf` string, `model` string, `effort` string (low\|medium\|high\|xhigh\|max), `partOfThisTicket` boolean, `main` boolean, `gather` object[], `newGroup` string |  |
 | `update_ticket` | `profile` string, `id`* string, `title` string, `body` string, `status` string (backlog\|planning\|ready\|in_progress\|review\|done), `mode` string (interview\|auto), `dependsOn` string[], `needs` string[], `tags` string[], `important` boolean, `release` boolean, `showOnBoard` boolean, `oneSession` boolean |  |
 | `suggest_tags` | `tags`* string[], `profile` string, `id` string |  |
+| `answer_review` | `answers`* object[], `profile` string, `id` string |  |
 | `follow_up` | `after` string, `at` string, `note`* string, `cancelOnReply` boolean, `profile` string |  |
 | `cancel_follow_up` | `reason`* string, `profile` string |  |
 | `notify_user` | `message`* string, `urgent` boolean, `why` string, `profile` string |  |

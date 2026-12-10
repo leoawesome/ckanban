@@ -3162,6 +3162,11 @@ button.pill:hover { color: var(--text); }
 }
 .cbox textarea:focus { border-color: var(--accent); }
 .cbox-acts { display: flex; gap: var(--sp-2h); justify-content: flex-end; margin-top: var(--sp-2h); }
+/* A sent comment: its state badge (with a word, never colour alone), Claude's note; fixed ones step back. */
+.cbox-who .badge { margin-right: var(--sp-2); vertical-align: baseline; }
+.cbox.sent.st-fixed { background: var(--surface-2); }
+.cbox-note { margin-top: var(--sp-2h); font-size: var(--fs-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
+.cbox-note-who { font-weight: 600; }
 .changes-tray { display: flex; align-items: center; gap: var(--sp-3h); padding: var(--sp-3h) var(--sp-5); border-top: 1px solid var(--border); background: var(--surface); }
 .changes-tray b { color: var(--accent-text); }
 /* Phone: one pane at a time, the file list full width, then the tapped file's diff with Back. */

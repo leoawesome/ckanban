@@ -929,6 +929,14 @@ else is 400: planned tickets are retired. From a run, an unsuitable
 `showOnBoard`, `important`, `pinned`, `skipDoneCheck` (user only), `runCapUsd` (user only), `model`, `effort`, `ultracode` (user only), `chrome`,
 `browsers` (user only), `dontTouch` (see "Ticket cards, family, plans and work"), `confirmParallel`, `closeHuddle` (user only; true or false, else 400), `freshChat` (true or false, else 400), `oneSession` (only `true`, else 400).
 Notes:
+- `review` and `reviewAnswers` each go alone in the body (else 400). `review` (user only, else 403) is the Changes
+  tab's whole list of sent line comments, `{id, path, line, code, text, state, note?}[]` with `state` one of `sent`,
+  `fixed`, `open`; at most 50, `id` 1-40 characters and unique, `path` 1-500, `line` a whole number from 1, `code` up to
+  500, `text` 1-4000, `note` up to 1000 (else 400); unknown fields are dropped, `[]` or `null` clears it. It is saved
+  on the ticket as `review`. `reviewAnswers` (`{id, fixed, note?}[]`, 1-50; from the user or the ticket's own run,
+  any other run or a huddle 403) sets each named comment's `state` to `fixed` or `open` and its `note` (an answer
+  without a note keeps the old one when the state stays and drops it when the state changes); the answer is
+  `TicketView` plus `reviewUnknown` listing ids the ticket's list doesn't hold.
 - A move from `planning` or `backlog` to `ready` (any path: this PATCH, a drag, `move_ticket`, the CLI, a chat's own
   move) starts the work in a fresh chat when the planning chat is over 50k tokens (`coldTokens`, else `tokens`, of the
   session summary's `cache`), and keeps it when shorter or unknown. `freshChat` (sent by "Apply & start work") overrides

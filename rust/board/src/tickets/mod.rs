@@ -9,6 +9,7 @@
 //! - `rights`: who may change which ticket (`runRights`).
 //! - `routes`: the HTTP routes; `profiles`: the board routes; `files`: attachments, avatars, snippets; `norm`: tags,
 //!   titles, slugs, models.
+//! - `review`: the Changes tab's sent line comments (`review`) and the answers that mark them fixed or open.
 
 pub mod dont_touch;
 pub mod files;
@@ -17,6 +18,7 @@ pub mod huddle_gate;
 pub mod norm;
 pub mod profiles;
 pub mod proposal_write;
+pub mod review;
 pub mod rights;
 pub mod routes;
 pub mod wiring;

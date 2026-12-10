@@ -170,6 +170,29 @@ describe("tickets group", () => {
     expect((await user.call("create_ticket", { title: "" })).text).toBe("title is required");
   });
 
+  test("review keeps the sent line comments and answer_review marks them, from the ticket's own run", async () => {
+    const one = { id: "c_a1", path: "src/a.ts", line: 3, code: "x()", text: "Rename this", state: "sent" };
+    const two = { ...one, id: "c_b2", line: 9, text: "Log it" };
+    const set = await d.api("PATCH", `${P}/tickets/${host}`, { review: [one, { ...two, extra: true }] });
+    expect(set.status).toBe(200);
+    expect(set.data.review).toEqual([one, two]);
+    expect((await d.api("PATCH", `${P}/tickets/${host}`, { review: [{ ...one, line: 0 }] })).status).toBe(400);
+    expect((await d.api("PATCH", `${P}/tickets/${host}`, { review: [one], title: "x" })).status).toBe(400);
+    expect((await d.api("PATCH", `${P}/tickets/${host}`, { review: [] }, { "x-ckanban-run": `${SLUG}/${host}` })).status).toBe(403);
+
+    const answered = await run.call("answer_review", { answers: [{ id: "c_a1", fixed: true, note: "Renamed to y()" }, { id: "c_b2", fixed: false, note: "Needs a logger" }, { id: "c_zz", fixed: true }] });
+    expect(answered.text).toBe(`Answered on ${host}: 1 fixed, 1 open. The Changes tab shows each comment's state. Not found (check the ids in the review message): c_zz.`);
+    expect((await ticket(host)).review).toEqual([{ ...one, state: "fixed", note: "Renamed to y()" }, { ...two, state: "open", note: "Needs a logger" }]);
+    expect((await run.call("answer_review", { answers: [] })).text).toBe("answers must list at least one { id, fixed, note } entry");
+    // Another ticket's run can't answer them.
+    const other = await newTicket("Other run");
+    expect((await d.api("PATCH", `${P}/tickets/${host}`, { reviewAnswers: [{ id: "c_a1", fixed: false }] }, { "x-ckanban-run": `${SLUG}/${other}` })).status).toBe(403);
+    // The user reopens one.
+    const reopened = await d.api("PATCH", `${P}/tickets/${host}`, { reviewAnswers: [{ id: "c_a1", fixed: false }] });
+    expect(reopened.data.review[0]).toEqual({ ...one, state: "open" });
+    expect((await d.api("PATCH", `${P}/tickets/${host}`, { review: null })).data.review).toBe(null);
+  });
+
   test("search_chat and read_chat find a chat message", async () => {
     const id = await newTicket("Chatty");
     expect((await d.api("POST", `${P}/tickets/${id}/chat`, { text: "the staging password lives in the vault" })).status).toBeLessThan(300);

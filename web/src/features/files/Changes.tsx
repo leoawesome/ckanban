@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { api, type DiffFile, type DiffLine, type Ticket, type TicketDiff } from "../../lib/api";
-import { baseName, buildTree, isReviewComments, reviewKey, reviewMessage, treeOrder, type ReviewComment, type TreeDir } from "../ticket/review";
+import { api, type DiffFile, type DiffLine, type SentComment, type Ticket, type TicketDiff } from "../../lib/api";
+import { anchorLine, baseName, buildTree, commentId, isOpen, isReviewComments, reviewKey, reviewMessage, shownState, treeOrder, withSent, type ReviewComment, type ShownState, type TreeDir } from "../ticket/review";
 import { browserStore, forget } from "../../lib/drafts";
 import { usePersistentState } from "../../hooks/usePersistentState";
 import { useMedia, usePhone } from "../../hooks/usePhone";
@@ -44,11 +44,11 @@ export type DiffState = ReturnType<typeof useTicketDiff>;
 /** The ticket's changes can be shown: it has a worktree, or works in the board's folder since a known commit. */
 const hasChanges = (t: Ticket) => !!t.worktree || (!!t.baseSha && !t.workdir);
 
-const newId = () => Math.random().toString(36).slice(2, 10);
 
 /**
  * The ticket's Changes tab, and the Changes panel in the side column: changed files on the left (grouped by folder once
- * there are many), the selected file's diff with line comments on the right. On a phone, or `compact` (the side column),
+ * there are many), the selected file's diff with line comments on the right. Comments not sent yet stay in this browser;
+ * sent ones live on the ticket (`review`) with their state (waiting, fixed, open) and Claude's note. On a phone, or `compact` (the side column),
  * one pane at a time: the list, then the tapped file's diff with Back.
  */
 export function Changes({ slug, ticket, state, onSent, onError, compact = false, focus = null }: {
@@ -78,7 +78,13 @@ export function Changes({ slug, ticket, state, onSent, onError, compact = false,
   const tree = useMemo(() => buildTree(files), [files]);
   const ordered = useMemo(() => (asTree ? treeOrder(tree) : files.slice().sort((a, b) => a.path.localeCompare(b.path))), [tree, files, asTree]);
   const file = files.find((f) => f.path === picked) ?? ordered[0] ?? null;
-  const countFor = (path: string) => comments.filter((c) => c.path === path).length;
+  const sent: ReviewComment[] = ticket.review ?? [];
+  const running = !!ticket.running;
+  const openSent = sent.filter((c) => isOpen(c, running));
+  const fixedCount = sent.filter((c) => c.state === "fixed").length;
+  const waitingCount = sent.filter((c) => shownState(c, running) === "waiting").length;
+  // Comments that still need something: drafts, and sent ones not marked fixed.
+  const countFor = (path: string) => comments.filter((c) => c.path === path).length + sent.filter((c) => c.path === path && c.state !== "fixed").length;
   const inFolder = !ticket.worktree;
   const diffOn = phone && reading && !!file;
   useLayer(() => setReading(false), { active: diffOn, skipInInputs: true });
@@ -95,11 +101,20 @@ export function Changes({ slug, ticket, state, onSent, onError, compact = false,
     return () => document.removeEventListener("mousedown", away);
   }, [menu]);
 
+  const saveSent = (list: ReviewComment[]) => api.setReview(slug, ticket.id, list.length ? (list as SentComment[]) : null);
   const send = async () => {
     if (!comments.length || sending) return;
     setSending(true);
+    // Ids Claude answers by; drafts written before sent comments were kept get one now.
+    const fresh = comments.map((c) => (c.id.startsWith("c_") ? c : { ...c, id: commentId() }));
     try {
-      await api.chat(slug, ticket.id, reviewMessage(comments));
+      await saveSent(withSent(sent, fresh));
+      try {
+        await api.chat(slug, ticket.id, reviewMessage(fresh));
+      } catch (e) {
+        await saveSent(sent).catch(() => {});
+        throw e;
+      }
       setComments([]);
       // onSent switches tabs and unmounts this before the persisted state would save the empty list.
       forget(browserStore(), reviewKey(slug, ticket.id));
@@ -109,6 +124,33 @@ export function Changes({ slug, ticket, state, onSent, onError, compact = false,
     } finally {
       setSending(false);
     }
+  };
+  const sendOpen = async () => {
+    if (!openSent.length || sending) return;
+    setSending(true);
+    try {
+      await saveSent(sent.map((c) => (isOpen(c, running) ? { ...c, state: "sent" as const, note: undefined } : c)));
+      try {
+        await api.chat(slug, ticket.id, reviewMessage(openSent, true));
+      } catch (e) {
+        await saveSent(sent).catch(() => {});
+        throw e;
+      }
+      onSent();
+    } catch (e: any) {
+      onError(`Comments not sent: ${e.message}`);
+    } finally {
+      setSending(false);
+    }
+  };
+  const mark = (id: string, fixed: boolean) => {
+    api.answerReview(slug, ticket.id, [{ id, fixed }]).catch((e) => onError(`Couldn't mark the comment: ${e.message}`));
+  };
+  const removeSent = (id: string) => {
+    saveSent(sent.filter((c) => c.id !== id)).catch((e) => onError(`Couldn't remove the comment: ${e.message}`));
+  };
+  const clearFixed = () => {
+    saveSent(sent.filter((c) => c.state !== "fixed")).catch((e) => onError(`Couldn't clear the comments: ${e.message}`));
   };
 
   const fileRow = (f: DiffFile, label: string, depth: number) => {
@@ -198,8 +240,21 @@ export function Changes({ slug, ticket, state, onSent, onError, compact = false,
           {(!phone || diffOn) && (
             <div className="changes-diff">
               {diffOn && <button className="changes-back" onClick={() => setReading(false)}><ChevronLeftIcon size={14} /> Files</button>}
-              {file && <FileDiff key={file.path} file={file} narrow={phone} comments={comments.filter((c) => c.path === file.path)} setComments={setComments} />}
+              {file && <FileDiff key={file.path} file={file} narrow={phone} comments={comments.filter((c) => c.path === file.path)} setComments={setComments}
+                sent={sent.filter((c) => c.path === file.path)} running={running} onMark={mark} onRemoveSent={removeSent} />}
             </div>
+          )}
+        </div>
+      )}
+      {sent.length > 0 && (
+        <div className="changes-tray sent">
+          <span role="status">{sentSummary(sent.length, fixedCount, openSent.length, waitingCount)}</span>
+          <span className="spacer" />
+          {fixedCount > 0 && <button className="btn" disabled={sending} onClick={clearFixed}>Clear fixed</button>}
+          {openSent.length > 0 && !running && (
+            <button className={`btn${comments.length ? "" : " primary"}`} disabled={sending} onClick={sendOpen}>
+              {`Send ${openSent.length} open again`}
+            </button>
           )}
         </div>
       )}
@@ -217,6 +272,15 @@ export function Changes({ slug, ticket, state, onSent, onError, compact = false,
   );
 }
 
+/** "3 sent comments: 2 fixed, 1 open" (only the counts that aren't zero). */
+export function sentSummary(total: number, fixed: number, open: number, waiting: number): string {
+  const parts = [waiting && `${waiting} waiting for Claude`, fixed && `${fixed} fixed`, open && `${open} open`].filter(Boolean);
+  return `${total} sent comment${total === 1 ? "" : "s"}${parts.length ? `: ${parts.join(", ")}` : ""}`;
+}
+
+const STATE_LABEL: Record<ShownState, string> = { waiting: "Waiting for Claude", fixed: "Fixed", open: "Open", unanswered: "No answer" };
+const STATE_BADGE: Record<ShownState, string> = { waiting: "running", fixed: "ok", open: "blocked", unanswered: "blocked" };
+
 type Editing = { line: number; code: string; id: string | null; text: string };
 
 /** A changed file's name, its folder (if any) after it in grey, so a long path still shows the name. */
@@ -230,25 +294,35 @@ function FileLabel({ label }: { label: string }) {
   );
 }
 
-function FileDiff({ file, narrow = false, comments, setComments }: {
+function FileDiff({ file, narrow = false, comments, setComments, sent, running, onMark, onRemoveSent }: {
   file: DiffFile;
   /** Phone or side column: no old line numbers, a slim gutter, long lines wrap. */
   narrow?: boolean;
   comments: ReviewComment[];
   setComments: (fn: (prev: ReviewComment[]) => ReviewComment[]) => void;
+  /** This file's sent comments, shown on the line whose code they were written on. */
+  sent: ReviewComment[];
+  running: boolean;
+  onMark: (id: string, fixed: boolean) => void;
+  onRemoveSent: (id: string) => void;
 }) {
   const [editing, setEditing] = useState<Editing | null>(null);
   // Touch screens: the whole line is the tap target (a 40px "+" would widen the diff); the "+" stays for mouse and keys.
   const coarse = useMedia("(pointer: coarse)");
   const lines = new Set(file.hunks.flatMap((h) => h.lines.map((l) => l.new)));
   const orphans = comments.filter((c) => !lines.has(c.line));
+  const anchors = useMemo(() => {
+    const all = file.hunks.flatMap((h) => h.lines);
+    return new Map(sent.map((c) => [c.id, anchorLine(c, all)]));
+  }, [file, sent]);
+  const sentOrphans = sent.filter((c) => anchors.get(c.id) == null);
 
   const save = () => {
     if (!editing || !editing.text.trim()) return;
     const { id, line, code, text } = editing;
     setComments((all) => id
       ? all.map((c) => (c.id === id ? { ...c, text } : c))
-      : [...all, { id: newId(), path: file.path, line, code, text }]);
+      : [...all, { id: commentId(), path: file.path, line, code, text }]);
     setEditing(null);
   };
   const remove = (id: string) => setComments((all) => all.filter((c) => c.id !== id));
@@ -281,8 +355,27 @@ function FileDiff({ file, narrow = false, comments, setComments }: {
     </div>
   );
 
+  const sentBox = (c: ReviewComment) => {
+    const st = shownState(c, running);
+    const at = anchors.get(c.id);
+    return (
+      <div key={c.id} className={`cbox sent st-${st}`}>
+        <div className="cbox-who"><span className={`badge ${STATE_BADGE[st]}`}>{STATE_LABEL[st]}</span> Sent to Claude · line {at ?? c.line}</div>
+        <div className="cbox-text">{c.text}</div>
+        {c.note && <div className="cbox-note"><span className="cbox-note-who">Claude:</span> {c.note}</div>}
+        <div className="cbox-acts">
+          {st !== "waiting" && (
+            <button className="btn small ghost" onClick={() => onMark(c.id, st !== "fixed")}>{st === "fixed" ? "Reopen" : "Mark fixed"}</button>
+          )}
+          <button className="btn small ghost danger" onClick={() => onRemoveSent(c.id)}>Remove</button>
+        </div>
+      </div>
+    );
+  };
+
   const row = (l: DiffLine, key: string) => {
     const here = l.new === null ? [] : comments.filter((c) => c.line === l.new);
+    const hereSent = l.new === null ? [] : sent.filter((c) => anchors.get(c.id) === l.new);
     const adding = editing && !editing.id && l.new !== null && editing.line === l.new;
     return (
       <Fragment key={key}>
@@ -304,8 +397,8 @@ function FileDiff({ file, narrow = false, comments, setComments }: {
           </td>
           <td className="code"><span className="sign">{l.type === "add" ? "+" : l.type === "del" ? "-" : " "}</span>{l.text}</td>
         </tr>
-        {(here.length > 0 || adding) && (
-          <tr className="dl-cmt"><td colSpan={3}>{here.map(shown)}{adding && editor}</td></tr>
+        {(here.length > 0 || hereSent.length > 0 || adding) && (
+          <tr className="dl-cmt"><td colSpan={3}>{hereSent.map(sentBox)}{here.map(shown)}{adding && editor}</td></tr>
         )}
       </Fragment>
     );
@@ -318,9 +411,10 @@ function FileDiff({ file, narrow = false, comments, setComments }: {
         <span className="diff-add">+{file.additions}</span>
         <span className="diff-del">−{file.deletions}</span>
       </div>
-      {orphans.length > 0 && (
+      {(orphans.length > 0 || sentOrphans.length > 0) && (
         <div className="diff-orphans">
           <div className="muted small">Comments on lines no longer in this diff:</div>
+          {sentOrphans.map(sentBox)}
           {orphans.map(shown)}
         </div>
       )}

@@ -198,6 +198,7 @@
     "automationCards": { "$ref": "#/$defs/obj" },
     "keyCards": { "$ref": "#/$defs/obj" },
     "connectCards": { "$ref": "#/$defs/obj" },
+    "review": { "type": ["array", "null"] },
     "closedForms": { "$ref": "#/$defs/obj" },
     "cardWrite": { "$ref": "#/$defs/obj" },
     "automationSetup": { "type": "boolean" },
