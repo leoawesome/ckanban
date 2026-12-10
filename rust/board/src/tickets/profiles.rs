@@ -12,7 +12,8 @@ use serde_json::{Map, Value, json};
 
 use super::files::{drop_snippet_scope, js_string};
 use super::norm::{EFFORTS, KIND_DEFAULTS, TICKET_KINDS, effort_help, effort_help_for, model_help, model_help_for, slugify, valid_effort, valid_effort_for, valid_model, valid_model_for};
-use crate::provider::{CODEX, known_provider, provider_help};
+use crate::provider::{CLAUDE, known_provider, provider_help, provider_name};
+use crate::tickets::norm::{OTHER_AIS, provider_setting_keys};
 use super::routes::{Reply, Req, Writes, cap_value, user_only_refusal};
 use super::writer::{Refusal, bad, block, now};
 use crate::git::{repo, setup};
@@ -135,7 +136,8 @@ pub fn create(w: &Writes, req: &Req) -> Result<Reply, Refusal> {
 }
 
 /// The board's AI settings in a create or PATCH body, checked: `provider` (the default AI, null or "" for Claude),
-/// `codexModel`, `codexEffort` (null or "" for Codex's own default). Only the keys the body has.
+/// `codexModel`, `codexEffort`, `geminiModel`, `geminiEffort`, `grokModel`, `grokEffort` (null or "" for that AI's own
+/// default). Only the keys the body has.
 fn ai_settings(b: &Map<String, Value>) -> Result<Map<String, Value>, Refusal> {
     let mut out = Map::new();
     if let Some(v) = b.get("provider") {
@@ -145,13 +147,18 @@ fn ai_settings(b: &Map<String, Value>) -> Result<Map<String, Value>, Refusal> {
         }
         out.insert("provider".into(), if id.is_empty() { Value::Null } else { id.into() });
     }
-    for (k, valid, help) in [("codexModel", valid_model_for as fn(&str, &str) -> bool, model_help_for(CODEX)), ("codexEffort", valid_effort_for, effort_help_for(CODEX))] {
-        if let Some(v) = b.get(k) {
-            let text = v.as_str().unwrap_or("");
-            if !(v.is_null() || text.is_empty() || valid(CODEX, text)) {
-                return Err(bad(format!("{k}: \"{}\" is not a Codex {}. Use {help}.", js_string(Some(v), ""), if k == "codexModel" { "model" } else { "effort level" })));
+    for ai in OTHER_AIS {
+        let (mk, ek) = provider_setting_keys(ai);
+        for (k, is_model) in [(mk, true), (ek, false)] {
+            if let Some(v) = b.get(k) {
+                let text = v.as_str().unwrap_or("");
+                let ok = if is_model { valid_model_for(ai, text) } else { valid_effort_for(ai, text) };
+                if !(v.is_null() || text.is_empty() || ok) {
+                    let help = if is_model { model_help_for(ai) } else { effort_help_for(ai) };
+                    return Err(bad(format!("{k}: \"{}\" is not a {} {}. Use {help}.", js_string(Some(v), ""), provider_name(ai), if is_model { "model" } else { "effort level" })));
+                }
+                out.insert(k.into(), if text.is_empty() { Value::Null } else { text.into() });
             }
-            out.insert(k.into(), if text.is_empty() { Value::Null } else { text.into() });
         }
     }
     Ok(out)
@@ -180,14 +187,15 @@ fn parse_task_models(v: &Value) -> Result<Value, String> {
             if !known_provider(ai) {
                 return Err(format!("taskModels.{kind}: \"{ai}\" is not an AI. Use {}.", provider_help()));
             }
-            if ai == CODEX {
+            if ai != CLAUDE {
                 let text = |v: Option<&Value>| v.and_then(Value::as_str).unwrap_or("").to_string();
                 let (model, effort) = (text(model), text(effort));
-                if !(model.is_empty() || valid_model_for(CODEX, &model)) {
-                    return Err(format!("taskModels.{kind}: \"{model}\" is not a Codex model. Use {}.", model_help_for(CODEX)));
+                let name = provider_name(ai);
+                if !(model.is_empty() || valid_model_for(ai, &model)) {
+                    return Err(format!("taskModels.{kind}: \"{model}\" is not a {name} model. Use {}.", model_help_for(ai)));
                 }
-                if !(effort.is_empty() || valid_effort_for(CODEX, &effort)) {
-                    return Err(format!("taskModels.{kind}: \"{effort}\" is not a Codex effort level. Use {}.", effort_help_for(CODEX)));
+                if !(effort.is_empty() || valid_effort_for(ai, &effort)) {
+                    return Err(format!("taskModels.{kind}: \"{effort}\" is not a {name} effort level. Use {}.", effort_help_for(ai)));
                 }
                 out.insert(kind.clone(), json!({ "provider": ai, "model": model, "effort": effort }));
                 continue;

@@ -93,6 +93,14 @@ export interface Profile {
   codexModel?: string | null;
   /** Codex reasoning effort for Codex tickets without their own; null: Codex's own default. */
   codexEffort?: string | null;
+  /** Gemini model for Gemini tickets without their own; null: Gemini's own default. */
+  geminiModel?: string | null;
+  /** Gemini thinking level for Gemini tickets without their own; null: Gemini's own default. */
+  geminiEffort?: string | null;
+  /** Grok model for Grok tickets without their own; null: Grok's own default. */
+  grokModel?: string | null;
+  /** Grok reasoning effort for Grok tickets without their own; null: Grok's own default. */
+  grokEffort?: string | null;
   pathExists?: boolean;
   running?: number;
 }

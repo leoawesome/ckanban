@@ -126,13 +126,13 @@ fn read_stdin() -> R<String> {
     Ok(String::from_utf8_lossy(&b).into_owned())
 }
 
-/// --provider: the AI that works the ticket ("claude", "codex"); "default" is null (inherit it again).
+/// --provider: the AI that works the ticket ("claude", "codex", "gemini", "grok"); "default" is null (inherit it again).
 fn provider_flag(p: &Parsed) -> R<Option<Value>> {
     match p.str("provider").map(str::trim) {
         None => Ok(None),
         Some("default") => Ok(Some(Value::Null)),
         Some(ai) if ckanban_board::provider::known_provider(ai) => Ok(Some(json!(ai))),
-        Some(_) => Err("--provider must be claude, codex or default".into()),
+        Some(_) => Err(format!("--provider must be {}, or default", ckanban_board::provider::PROVIDER_IDS.join(", "))),
     }
 }
 

@@ -6,8 +6,11 @@ import type { TicketKind } from "../features/family/family";
 export const MODELS = ["opus", "fable", "sonnet", "haiku"];
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
-/** The AIs a ticket can run on (the ticket and board field `provider`). */
+/** The AIs the UI handles today (pickers, bot names and faces). */
 export type ProviderId = "claude" | "codex";
+/** Every AI id the server knows for the ticket and board field `provider` (GET /api/providers lists them all): Gemini
+ * runs through Google's agy; Grok is reserved. The UI handles `ProviderId` until its Gemini work lands. */
+export type AiId = ProviderId | "gemini" | "grok";
 export const PROVIDERS: ProviderId[] = ["claude", "codex"];
 
 export interface ModelPick {

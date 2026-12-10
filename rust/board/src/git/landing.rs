@@ -495,10 +495,10 @@ impl Git {
         let session_id = s(&t, "sessionId").unwrap_or("").to_string();
         let workdir = set(&t, "workdir");
         let worktree = set(&t, "worktree");
-        // A Codex thread has no Claude transcript to find: the ticket says its conversation started (until the
-        // Codex history reader can find the thread's own file). A thread Codex lost fails its resume and starts over.
+        // Another AI's conversation (a Codex thread, a Gemini session) has no Claude transcript to find: the ticket says
+        // its conversation started. One the AI lost fails its resume and starts over.
         let codex_started = |t: &Value| {
-            truthy(t, "sessionStarted") && t.as_object().and_then(crate::provider::conversation_provider) == Some(crate::provider::CODEX)
+            truthy(t, "sessionStarted") && t.as_object().and_then(crate::provider::conversation_provider).is_some_and(|p| p != crate::provider::CLAUDE)
         };
         Ok(Session {
             dir: PathBuf::from(workdir.or(worktree).map(str::to_string).unwrap_or_else(|| path.to_string_lossy().into_owned())),

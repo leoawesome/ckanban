@@ -1,0 +1,285 @@
+//! An ACP agent's `session/update` notifications as the board's run events (Claude's stream-json shapes, see the
+//! provider README), so the card's live line, the run log, the draft and every reader in `once.rs` work unchanged.
+//!
+//! | ACP | Board event |
+//! | --- | --- |
+//! | `session/new` / `session/resume` answer | `system`/`init` with `provider`, `session_id`, `model`, `cwd` |
+//! | first `agent_message_chunk` of a message | `stream_event` `message_start` + `content_block_start` (the draft starts) |
+//! | `agent_message_chunk` | `stream_event` `content_block_delta` `text_delta` |
+//! | the message's end (another message, a tool call, the prompt's end) | `assistant` with one `text` block |
+//! | `agent_thought_chunk`s | `assistant` with one `thinking` block, at the thought's end |
+//! | `tool_call` | `assistant` `tool_use` (Claude's tool name: `Dialect::tool`, else by ACP `kind`) |
+//! | `tool_call` / `tool_call_update` with status `completed` or `failed` | `user` `tool_result` (`is_error` when failed); a `tool_use` first if none was sent |
+//! | a message the board sends (`session/prompt`) | `user` with `isReplay` and its text (the board's "message was read") |
+//! | `session/prompt` answer | `result`: `success` (`end_turn`), `error_during_execution` otherwise, with `usage` |
+//! | `session/prompt` error | `result` with `is_error`, the error's words and `error_kind` (`limit`, `transient`) |
+//!
+//! `usage_update`, `session_info_update`, `available_commands_update`, `config_option_update`, `plan` and the
+//! replayed `user_message_chunk` are left out.
+
+use std::collections::HashSet;
+
+use serde_json::{Map, Value, json};
+
+use super::dialect::Dialect;
+
+/// The longest tool output kept in a run event (the full output stays in the agent's own files).
+const OUTPUT_MAX: usize = 20_000;
+
+fn s<'a>(v: &'a Value, k: &str) -> &'a str {
+    v.get(k).and_then(Value::as_str).unwrap_or("")
+}
+
+fn clip(text: &str) -> String {
+    if text.len() <= OUTPUT_MAX {
+        return text.to_string();
+    }
+    let mut end = OUTPUT_MAX;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}\n… (cut)", &text[..end])
+}
+
+/// A tool call's input as the agent gives it (`rawInput`, else agy's `args`).
+fn input_of(u: &Value) -> Value {
+    u.get("rawInput").filter(|v| !v.is_null()).or_else(|| u.get("args")).cloned().unwrap_or_else(|| json!({}))
+}
+
+/// The first path a tool call names.
+fn first_path(u: &Value) -> String {
+    u.pointer("/locations/0/path").and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+/// How the board shows a tool call: (Claude's tool name, input). The dialect's own names first, then ACP's `kind`.
+pub fn tool_of(d: &dyn Dialect, u: &Value) -> (String, Value) {
+    let input = input_of(u);
+    let name = s(u, "name");
+    if let Some(t) = d.tool(name, &input) {
+        return t;
+    }
+    let title = s(u, "title").to_string();
+    match s(u, "kind") {
+        "execute" => ("Bash".into(), json!({ "command": title })),
+        "read" => ("Read".into(), json!({ "file_path": first_path(u) })),
+        "edit" => ("Edit".into(), json!({ "file_path": first_path(u) })),
+        "delete" => ("Delete".into(), json!({ "file_path": first_path(u) })),
+        "search" => ("Grep".into(), json!({ "pattern": title })),
+        "fetch" => ("WebFetch".into(), json!({ "url": title })),
+        _ => {
+            let n = if !name.is_empty() { name.to_string() } else if !title.is_empty() { title } else { "Tool".into() };
+            (n, input)
+        }
+    }
+}
+
+/// A finished tool call's output text: its content blocks' text (a diff as "Changed: <path>"), else `rawOutput`.
+pub fn tool_output(u: &Value) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for c in u.get("content").and_then(Value::as_array).into_iter().flatten() {
+        match s(c, "type") {
+            "content" => {
+                let t = c.pointer("/content/text").and_then(Value::as_str).unwrap_or("");
+                if !t.is_empty() {
+                    parts.push(t.to_string());
+                }
+            }
+            "diff" => parts.push(format!("Changed: {}", s(c, "path"))),
+            "terminal" => {}
+            _ => {}
+        }
+    }
+    if parts.is_empty() {
+        match u.get("rawOutput") {
+            Some(Value::String(t)) => parts.push(t.clone()),
+            Some(Value::Object(o)) => {
+                if let Some(t) = o.get("output").and_then(Value::as_str) {
+                    parts.push(t.to_string());
+                } else if !o.is_empty() {
+                    parts.push(Value::Object(o.clone()).to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    clip(&parts.join("\n"))
+}
+
+/// One run's translation state.
+pub struct Translator {
+    pub provider: &'static str,
+    pub session_id: String,
+    pub model: String,
+    /// The message being streamed: its id and text so far.
+    msg: Option<(String, String)>,
+    /// The thought being streamed.
+    thought: String,
+    /// The text of the prompt's last message (its answer).
+    turn_text: String,
+    /// Tool calls already shown as a tool_use.
+    shown: HashSet<String>,
+    /// Tool calls already finished (an update after the end is left out).
+    finished: HashSet<String>,
+    n: u64,
+}
+
+fn assistant(id: &str, model: &str, block: Value) -> Value {
+    json!({ "type": "assistant", "message": { "id": id, "type": "message", "role": "assistant", "model": model, "content": [block] }, "parent_tool_use_id": null })
+}
+
+fn stream(event: Value) -> Value {
+    json!({ "type": "stream_event", "event": event, "parent_tool_use_id": null })
+}
+
+impl Translator {
+    pub fn new(provider: &'static str) -> Self {
+        Translator { provider, session_id: String::new(), model: String::new(), msg: None, thought: String::new(), turn_text: String::new(), shown: HashSet::new(), finished: HashSet::new(), n: 0 }
+    }
+
+    /// The run's first event, once the agent answered `session/new` or `session/resume` (`result`).
+    pub fn init(&mut self, session_id: &str, result: &Value, cwd: &str) -> Value {
+        self.session_id = session_id.to_string();
+        if let Some(m) = result.pointer("/models/currentModelId").and_then(Value::as_str) {
+            self.model = m.to_string();
+        }
+        json!({
+            "type": "system",
+            "subtype": "init",
+            "provider": self.provider,
+            "session_id": self.session_id,
+            "model": self.model,
+            "cwd": cwd,
+            "tools": [],
+            "mcp_servers": [],
+            "slash_commands": [],
+        })
+    }
+
+    /// A message the board sent, as the board's "message was read".
+    pub fn sent(&self, text: &str) -> Value {
+        json!({ "type": "user", "isReplay": true, "message": { "role": "user", "content": [{ "type": "text", "text": text }] } })
+    }
+
+    fn next_id(&mut self, what: &str) -> String {
+        self.n += 1;
+        format!("{what}-{}", self.n)
+    }
+
+    /// Ends the message and thought being streamed (their `assistant` events).
+    pub fn flush(&mut self) -> Vec<Value> {
+        let mut out = Vec::new();
+        if !self.thought.trim().is_empty() {
+            let id = self.next_id("thought");
+            out.push(assistant(&id, &self.model, json!({ "type": "thinking", "thinking": std::mem::take(&mut self.thought) })));
+        }
+        self.thought.clear();
+        if let Some((id, text)) = self.msg.take()
+            && !text.trim().is_empty()
+        {
+            self.turn_text = text.clone();
+            out.push(assistant(&id, &self.model, json!({ "type": "text", "text": text })));
+        }
+        out
+    }
+
+    /// The board events for one `session/update`'s `update`.
+    pub fn update(&mut self, d: &dyn Dialect, u: &Value) -> Vec<Value> {
+        match s(u, "sessionUpdate") {
+            "agent_message_chunk" => {
+                let text = u.pointer("/content/text").and_then(Value::as_str).unwrap_or("");
+                let mid = s(u, "messageId").to_string();
+                let mut out = Vec::new();
+                let same = self.msg.as_ref().is_some_and(|(id, _)| mid.is_empty() || *id == mid);
+                if !same {
+                    out.extend(self.flush());
+                    let id = if mid.is_empty() { self.next_id("msg") } else { mid };
+                    self.msg = Some((id, String::new()));
+                    out.push(stream(json!({ "type": "message_start" })));
+                    out.push(stream(json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "text", "text": "" } })));
+                }
+                if !text.is_empty() {
+                    if let Some((_, t)) = self.msg.as_mut() {
+                        t.push_str(text);
+                    }
+                    out.push(stream(json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": text } })));
+                }
+                out
+            }
+            "agent_thought_chunk" => {
+                if let Some(t) = u.pointer("/content/text").and_then(Value::as_str) {
+                    self.thought.push_str(t);
+                }
+                Vec::new()
+            }
+            "tool_call" | "tool_call_update" => self.tool(d, u),
+            _ => Vec::new(),
+        }
+    }
+
+    fn tool(&mut self, d: &dyn Dialect, u: &Value) -> Vec<Value> {
+        let id = s(u, "toolCallId").to_string();
+        if id.is_empty() || self.finished.contains(&id) {
+            return Vec::new();
+        }
+        let mut out = self.flush();
+        if !self.shown.contains(&id) && (s(u, "sessionUpdate") == "tool_call" || u.get("kind").is_some() || u.get("name").is_some()) {
+            let (name, input) = tool_of(d, u);
+            self.shown.insert(id.clone());
+            out.push(assistant(&id, &self.model, json!({ "type": "tool_use", "id": id, "name": name, "input": input })));
+        }
+        let status = s(u, "status");
+        if matches!(status, "completed" | "failed") {
+            if !self.shown.contains(&id) {
+                let (name, input) = tool_of(d, u);
+                out.push(assistant(&id, &self.model, json!({ "type": "tool_use", "id": id, "name": name, "input": input })));
+            }
+            self.shown.remove(&id);
+            self.finished.insert(id.clone());
+            let content = tool_output(u);
+            out.push(json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": id, "content": content, "is_error": status == "failed" }] }, "parent_tool_use_id": null }));
+        }
+        out
+    }
+
+    /// The prompt's end: its answer (`stopReason`, `usage`) as a `result` event, after the last message.
+    pub fn result(&mut self, answer: &Value) -> Vec<Value> {
+        let mut out = self.flush();
+        let stop = s(answer, "stopReason");
+        let mut r = Map::new();
+        r.insert("type".into(), "result".into());
+        r.insert("subtype".into(), (if stop == "end_turn" { "success" } else { "error_during_execution" }).into());
+        // A cancelled prompt (Stop) is not a failure; a refusal or a cut-off answer is.
+        let failed = !matches!(stop, "end_turn" | "cancelled");
+        r.insert("is_error".into(), failed.into());
+        let text = std::mem::take(&mut self.turn_text);
+        let text = if failed && text.trim().is_empty() { format!("{} stopped: {stop}", self.provider_name()) } else { text };
+        r.insert("result".into(), text.into());
+        r.insert("session_id".into(), self.session_id.clone().into());
+        r.insert("num_turns".into(), 1.into());
+        r.insert("stop_reason".into(), stop.into());
+        if let Some(u) = answer.get("usage").filter(|u| u.is_object()) {
+            let n = |k: &str| u.get(k).and_then(Value::as_u64).unwrap_or(0);
+            r.insert("usage".into(), json!({ "input_tokens": n("inputTokens"), "output_tokens": n("outputTokens") + n("thoughtTokens"), "cache_read_input_tokens": n("cachedReadTokens"), "cache_creation_input_tokens": n("cachedWriteTokens") }));
+        }
+        out.push(Value::Object(r));
+        self.shown.clear();
+        out
+    }
+
+    /// The prompt failed (a JSON-RPC error): a `result` with its words and `kind` (`limit`, `transient`, or none).
+    pub fn failed(&mut self, words: &str, kind: Option<&str>) -> Vec<Value> {
+        let mut out = self.flush();
+        self.turn_text.clear();
+        let mut r = json!({ "type": "result", "subtype": "error_during_execution", "is_error": true, "result": words, "session_id": self.session_id, "num_turns": 1 });
+        if let Some(k) = kind {
+            r["error_kind"] = k.into();
+        }
+        out.push(r);
+        self.shown.clear();
+        out
+    }
+
+    fn provider_name(&self) -> &'static str {
+        crate::provider::provider_name(self.provider)
+    }
+}

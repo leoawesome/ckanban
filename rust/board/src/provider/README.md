@@ -1,7 +1,9 @@
 # provider
 
-The layer between the board and the AI that works its tickets: Claude Code (`claude/`) and Codex (`codex/`, runs and
-setup; its plan usage meter is `codex/usage.rs`). The board knows two ids, `claude` and `codex` (`PROVIDER_IDS`). Ticket runs pick theirs from `Providers`
+The layer between the board and the AI that works its tickets: Claude Code (`claude/`), Codex (`codex/`, runs and
+setup; its plan usage meter is `codex/usage.rs`) and Gemini (`gemini/`, a dialect of the shared ACP provider `acp/`).
+The board knows four ids, `claude`, `codex`, `gemini` and `grok` (`PROVIDER_IDS`; `grok` is reserved: listed as not
+installed, its runs end `failed` with `not_available` until its dialect lands). Ticket runs pick theirs from `Providers`
 (`RunLoop::providers`, the registry) by the ticket's resolved id (`RunLoop::run_provider`); everything that stays
 Claude uses `RunLoop::provider` (`Arc<dyn Provider>`). Users see no difference: the Claude provider gives
 exactly the command line, environment and events the board used before (pinned by `test/contract/launch-golden.test.ts`
@@ -124,3 +126,28 @@ The run's own environment keeps the identity, so its shell commands (the `ckanba
 `setup()` asks a short app-server for `account/read` and `model/list` (`Setup::model_choices`, `ultra` left out).
 `POST /api/providers/refresh` is "Check again". Tests: `tests/codex_fake.rs` with `test/fixtures/fake-codex.ts`;
 contract daemons get the fake as `CKANBAN_CODEX_BIN`, never the Mac's real Codex.
+
+ACP agents (`acp/`, see its `mod.rs` for the files): one shared provider, `AcpProvider`, for any agent that speaks the
+Agent Client Protocol over stdio, with what each does its own way in a `Dialect` (program and command line, setup,
+model ids, tool names as Claude's, limit and passing-error words, a lost session's words, history). One agent process
+per run (own process group, `run::spawn_run`): `initialize` → `session/new` (the agent picks the session id; the `init`
+event reports it and the board saves it) or `session/resume` (falling back to `session/load` once, its replay left
+out) → `session/set_model` every run (agy forgets the model on resume) → `session/prompt`, the board's instructions
+after the first message inside a `<ckanban-context>` block (an ACP agent takes no system prompt). A prompt is a turn;
+ACP can't add to a running one, so a message sent mid-run waits and is the next prompt. Stop: `session/cancel` (the
+prompt answers `cancelled`), then input closed and the group killed after 5 s, with Codex's sweep of leftover commands
+(`RUN_TAG_ENV`). Rights: a work run or chat passes the agent's skip-permissions switch and any ask is allowed; a
+Planning chat or main ticket runs without it and each `session/request_permission` is answered by `rpc::permitted`
+(reads, commands and tool calls yes, a file change only inside the outputs folder, no huddle from Planning); a
+read-only run gets reads only. Board tools: `mcpServers` with the board's own `ckanban` (the run's identity in its
+`env` list) and its other servers (the daemon's `CKANBAN_*` only). Spend: none reported (no dollar cap, no plan meter).
+
+Gemini (`gemini/`): `agy acp [--dangerously-skip-permissions]`, `agy` found on PATH, else `~/.gemini/bin/agy` (launchd's
+PATH misses it), `CKANBAN_GEMINI_BIN` overrides. `setup()` runs `agy models` (signed out: "Please sign in"); agy's ids
+carry the effort (`gemini-4-hydrogen-low`), so the board shows one model per base id with efforts low..xhigh and
+`model_id` joins them back. Quota words ("You've reached your quota limit. Resets in 2h30m0s.", "You have exhausted
+your quota on this model.") are a `LimitHit` with the reset; "high traffic" is a passing error. History
+(`gemini/history.rs`): `~/.gemini/antigravity-cli/brain/<session id>/.system_generated/logs/transcript_full.jsonl`,
+found by id (never a walk of the brain folder; `scan` is empty), fed incrementally like Codex's rollouts. Tests:
+`gemini/tests.rs` (the probe's real capture in `gemini/fixtures/`), `tests/acp_fake.rs` with `test/fixtures/fake-agy.ts`;
+contract daemons get the fake as `agy` on PATH, never the Mac's real agy.

@@ -1,0 +1,157 @@
+//! The shared ACP (Agent Client Protocol) provider: any agent that speaks ACP over stdio, with what it does its own
+//! way in a `Dialect` (`dialect.rs`). Gemini's agent (`agy acp`, `provider/gemini/`) is the first; Grok's
+//! (`grok agent stdio`) is the next. Conversations are ACP sessions (the session id is the board's conversation id:
+//! the agent picks it, the run reports it in its `init` event and the board saves it as the ticket's `sessionId`).
+//! Spend is not reported in dollars or plan shares, so the board's dollar cap doesn't apply.
+//!
+//! | File | What |
+//! | --- | --- |
+//! | `dialect.rs` | the `Dialect` trait (program, command line, setup, model ids, tool names, limits, history) |
+//! | `rpc.rs` | the messages: handshake, session params (tool servers with the run's identity), prompts, permission answers |
+//! | `translate.rs` | `session/update` as the board's run events (the mapping table is at its top) |
+//! | `runner.rs` | one run: the child, the handshake, prompts, queued messages, stop and the sweep of leftover processes |
+//! | this file | `AcpProvider`: the `Provider` methods that read run events |
+
+pub mod dialect;
+pub mod rpc;
+pub mod runner;
+pub mod translate;
+
+use std::path::Path;
+use std::sync::Arc;
+
+use futures_util::FutureExt;
+use futures_util::future::BoxFuture;
+use serde_json::Value;
+
+pub use dialect::Dialect;
+
+use super::{Capabilities, ChatHistory, LimitHit, MessageSpend, Provider, RunHandle, RunSetup, RunWatch, Setup};
+use crate::runs::side_call::{SideCallInput, SideCallResult};
+
+/// An ACP agent as a provider.
+pub struct AcpProvider {
+    pub dialect: Arc<dyn Dialect>,
+}
+
+impl AcpProvider {
+    pub fn new(dialect: impl Dialect) -> Self {
+        AcpProvider { dialect: Arc::new(dialect) }
+    }
+}
+
+fn ty(e: &Value) -> Option<&str> {
+    e.get("type").and_then(Value::as_str)
+}
+
+fn results(events: &[Value]) -> impl DoubleEndedIterator<Item = &Value> {
+    events.iter().filter(|e| ty(e) == Some("result"))
+}
+
+/// The last prompt's error words, when it failed.
+fn last_error(events: &[Value]) -> Option<&str> {
+    let last = results(events).next_back()?;
+    (last.get("is_error") == Some(&Value::Bool(true))).then(|| last.get("result").and_then(Value::as_str)).flatten()
+}
+
+impl Provider for AcpProvider {
+    fn id(&self) -> &'static str {
+        self.dialect.id()
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::default()
+    }
+
+    fn setup(&self) -> BoxFuture<'static, Setup> {
+        self.dialect.setup()
+    }
+
+    fn setup_hint(&self, error: &str) -> Option<&'static str> {
+        self.dialect.setup_hint(error)
+    }
+
+    fn start(&self, setup: RunSetup, watch: RunWatch) -> RunHandle {
+        let program = self.dialect.program().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| self.dialect.id().to_string());
+        runner::start(self.dialect.clone(), program, setup, watch)
+    }
+
+    fn fork(&self, _from: &str, _cwd: &Path) -> Result<String, String> {
+        Err(format!("{} conversations can't be copied yet", self.dialect.name()))
+    }
+
+    fn discard(&self, _id: &str) {}
+
+    fn open_elsewhere(&self, _id: &str, _workdir: Option<&str>) -> BoxFuture<'static, bool> {
+        async { false }.boxed()
+    }
+
+    fn final_text(&self, events: &[Value]) -> String {
+        crate::runs::activity::extract_final_text(events)
+    }
+
+    fn turn_texts(&self, events: &[Value]) -> Vec<String> {
+        results(events).filter_map(|e| e.get("result").and_then(Value::as_str)).map(str::to_string).collect()
+    }
+
+    fn conversation_started(&self, events: &[Value]) -> bool {
+        events.iter().any(|e| (ty(e) == Some("system") && e.get("subtype").and_then(Value::as_str) == Some("init")) || ty(e) == Some("assistant"))
+    }
+
+    fn conversation_id(&self, events: &[Value]) -> Option<String> {
+        events
+            .iter()
+            .find(|e| ty(e) == Some("system") && e.get("subtype").and_then(Value::as_str) == Some("init"))
+            .and_then(|e| e.get("session_id"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    }
+
+    fn message_spend(&self, _event: &Value) -> Option<MessageSpend> {
+        None
+    }
+
+    fn cap_reached(&self, _events: &[Value]) -> bool {
+        false
+    }
+
+    fn limit(&self, events: &[Value], stderr: &str) -> Option<LimitHit> {
+        let now = ckanban_core::time::now_ms();
+        if let Some(e) = last_error(events) {
+            return self.dialect.limit(e, now);
+        }
+        // The agent ended before a prompt could answer: its last words.
+        if results(events).next().is_none() && !stderr.trim().is_empty() {
+            return self.dialect.limit(stderr, now);
+        }
+        None
+    }
+
+    fn transient_error(&self, events: &[Value], _stderr: &str) -> Option<String> {
+        let e = last_error(events)?;
+        (self.dialect.transient(e) && self.dialect.limit(e, ckanban_core::time::now_ms()).is_none()).then(|| e.to_string())
+    }
+
+    fn conversation_missing(&self, error: &str, _events: &[Value]) -> bool {
+        self.dialect.conversation_missing(error)
+    }
+
+    fn exit_words(&self, code: i32) -> String {
+        format!("{} exited with code {code}", self.dialect.name())
+    }
+
+    fn missing_words(&self, id: &str) -> String {
+        // The words Claude's runs give, so the card offers the same "Start fresh session" fix.
+        format!("No conversation found with session ID: {id}")
+    }
+
+    fn history(&self) -> &dyn ChatHistory {
+        self.dialect.history()
+    }
+
+    fn side_call(&self, input: SideCallInput) -> BoxFuture<'static, SideCallResult> {
+        // Side calls stay Claude's (naming, linker, helper...).
+        super::from_env().side_call(input)
+    }
+}
