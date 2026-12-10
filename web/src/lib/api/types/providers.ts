@@ -8,6 +8,8 @@ export interface ProviderModel {
   efforts: string[];
   /** The AI's own default model. */
   default: boolean;
+  /** The model's own default effort (Codex), when the AI says. */
+  defaultEffort?: string | null;
 }
 
 /** Board features only some AIs have (the server's `Capabilities`): hide the ones an AI lacks. */

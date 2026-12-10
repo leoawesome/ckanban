@@ -60,6 +60,13 @@ impl Catalog {
         )
     }
 
+    /// "Check again": probes every AI now (the user installed or signed in) and answers like `list`. A user's click,
+    /// so it waits for the probe (each AI's own timeout bounds it).
+    pub async fn refresh(self: &Arc<Self>, usage: impl Fn(&str) -> Value) -> Value {
+        self.probe().await;
+        self.list(usage).await
+    }
+
     fn refresh_soon(self: &Arc<Self>) {
         if self.probing.swap(true, Ordering::SeqCst) {
             return;
@@ -90,6 +97,7 @@ impl Catalog {
 pub fn entry(id: &str, setup: Option<&Setup>, caps: Capabilities) -> Value {
     let models: Vec<Value> = match (id, setup) {
         (CLAUDE, Some(s)) => claude_models(s),
+        (_, Some(s)) if !s.model_choices.is_empty() => s.model_choices.iter().map(|m| json!({ "id": m.id, "label": m.label, "efforts": m.efforts, "default": m.default, "defaultEffort": m.default_effort })).collect(),
         (_, Some(s)) => s.models.iter().map(|m| json!({ "id": m, "label": m, "efforts": [], "default": s.default_model.as_deref() == Some(m.as_str()) })).collect(),
         _ => Vec::new(),
     };

@@ -57,6 +57,8 @@ export const api = {
   claudeDefaults: () => req<{ model: string | null; effort?: string | null; versions?: Record<string, string>; versionsSince?: Record<string, string> }>("GET", "/api/claude/defaults"),
   /** Every AI tickets can run on: installed, signed in, models, capabilities (kept by the server, refreshed in the background). */
   providers: () => req<ProviderInfo[]>("GET", "/api/providers"),
+  /** "Check again": probes every AI now and answers with the new list. */
+  refreshProviders: () => req<ProviderInfo[]>("POST", "/api/providers/refresh", {}),
   pickFolder: () => req<{ path: string | null }>("POST", "/api/pick-folder"),
   versionHistory: (path: string) => req<VersionHistory>("GET", `/api/version-history?path=${encodeURIComponent(path)}`),
   /** Turned on now, or `{pending: true}` while tickets change files in the folder: the board turns it on once they finish. */

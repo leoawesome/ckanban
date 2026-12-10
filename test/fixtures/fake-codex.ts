@@ -1,0 +1,167 @@
+#!/usr/bin/env bun
+// Fake `codex app-server` for tests (Rust `rust/board/tests/codex_fake.rs` and the contract daemon's `codex` stub):
+// JSON-RPC over stdio, one JSON object per line, no "jsonrpc" field, as codex-cli 0.174 speaks it (see the Codex
+// provider's README). Never reaches OpenAI.
+// FAKE_CODEX_LOG=<file>: appends one JSON line per request the board sends ({method, params}), per answer the board
+// gives to the fake's own requests ({answer, result}) and per detached child it starts ({sleepPid}).
+// FAKE_CODEX_STATE=<file> (JSON, read at start): {signedOut: true} → account/read says signed out.
+// What a turn does depends on words in its message: CALL-TOOL (a ckanban update_status call), SHELL (a command),
+// ASK (asks to change a file and to run a board tool, and reports the answers), SLEEP (starts a detached `sleep 300`
+// and waits to be interrupted), RESULT-DONE (the answer ends with a done result line), SLOW (waits 1.5 s before answering, for steering), FAIL-MODEL / LIMIT (the turn fails
+// with modelNotFound / usageLimitExceeded). The final answer is "Done: <message>" plus "+ <steer>" per steer.
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+
+const log = (x: unknown) => process.env.FAKE_CODEX_LOG && appendFileSync(process.env.FAKE_CODEX_LOG, JSON.stringify(x) + "\n");
+const state = process.env.FAKE_CODEX_STATE && existsSync(process.env.FAKE_CODEX_STATE) ? JSON.parse(readFileSync(process.env.FAKE_CODEX_STATE, "utf8")) : {};
+const send = (m: unknown) => process.stdout.write(JSON.stringify(m) + "\n");
+const note = (method: string, params: unknown) => send({ method, params });
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const uuid = () => crypto.randomUUID();
+
+let threadId = "";
+let model = "gpt-fake-1";
+let turn: { id: string; steers: string[]; interrupted: boolean; wake?: () => void } | null = null;
+let myId = 1000;
+const waiting = new Map<number, (r: unknown) => void>();
+const ask = (method: string, params: unknown) =>
+  new Promise((resolve) => {
+    const id = ++myId;
+    waiting.set(id, resolve);
+    send({ method, id, params });
+  });
+
+function item(type: string, extra: Record<string, unknown>) {
+  return { type, id: `exec-${uuid()}`, ...extra };
+}
+
+async function runTurn(text: string) {
+  const t = turn!;
+  note("turn/started", { threadId, turn: { id: t.id, status: "inProgress" } });
+  note("item/completed", { threadId, turnId: t.id, item: { type: "userMessage", id: uuid(), content: [{ type: "text", text }] } });
+  note("account/rateLimits/updated", { rateLimits: { limitId: "codex", primary: { usedPercent: 3, windowDurationMins: 300, resetsAt: 1796933701 }, secondary: { usedPercent: 1, windowDurationMins: 10080, resetsAt: 1797265992 } } });
+  const msg = item("agentMessage", { text: "Working on it", phase: "commentary" });
+  note("item/started", { item: { ...msg, text: "" } });
+  note("item/agentMessage/delta", { itemId: msg.id, delta: "Working " });
+  note("item/agentMessage/delta", { itemId: msg.id, delta: "on it" });
+  note("item/completed", { item: msg });
+  if (text.includes("FAIL-MODEL") || text.includes("LIMIT")) {
+    const limit = text.includes("LIMIT");
+    const error = limit
+      ? { message: "You've hit your usage limit.", codexErrorInfo: "usageLimitExceeded" }
+      : { message: `The '${model}' model is not supported when using Codex with a ChatGPT account.`, codexErrorInfo: "modelNotFound" };
+    note("error", { error, willRetry: false, threadId, turnId: t.id });
+    note("turn/completed", { threadId, turn: { id: t.id, status: "failed", error, items: [] } });
+    turn = null;
+    return;
+  }
+  if (text.includes("CALL-TOOL")) {
+    const call = item("mcpToolCall", { server: "ckanban", tool: "update_status", arguments: { sections: { Done: "fake" } }, status: "inProgress" });
+    note("item/started", { item: call });
+    note("item/completed", { item: { ...call, status: "completed", result: { content: [{ type: "text", text: "Status updated" }] } } });
+  }
+  if (text.includes("SHELL")) {
+    const cmd = item("commandExecution", { command: "/bin/zsh -lc 'echo hi'", cwd: process.cwd(), status: "inProgress" });
+    note("item/started", { item: cmd });
+    note("item/completed", { item: { ...cmd, status: "completed", exitCode: 0, aggregatedOutput: "hi\n" } });
+  }
+  if (text.includes("ASK")) {
+    const file = await ask("item/fileChange/requestApproval", { threadId, turnId: t.id, itemId: "exec-f", reason: null });
+    log({ answer: "item/fileChange/requestApproval", result: file });
+    const tool = await ask("mcpServer/elicitation/request", { threadId, turnId: t.id, serverName: "ckanban", mode: "form", _meta: { codex_approval_kind: "mcp_tool_call", tool_name: "update_status" }, message: "Allow?", requestedSchema: { type: "object", properties: {} } });
+    log({ answer: "mcpServer/elicitation/request", result: tool });
+    const other = await ask("attestation/generate", {});
+    log({ answer: "attestation/generate", result: other });
+  }
+  if (text.includes("SLEEP")) {
+    const child = spawn("sleep", ["300"], { detached: true, stdio: "ignore" });
+    child.unref();
+    log({ sleepPid: child.pid });
+    note("item/started", { item: item("commandExecution", { command: "/bin/zsh -lc 'sleep 300'", status: "inProgress" }) });
+    await new Promise<void>((r) => (t.wake = r));
+  }
+  if (text.includes("SLOW")) await sleep(1500);
+  if (t.interrupted) return;
+  let words = `Done: ${text.slice(0, 60)}${t.steers.map((s) => ` + ${s}`).join("")}`;
+  if (text.includes("RESULT-DONE")) words += '\nCKANBAN_RESULT: {"status":"done","prUrl":null,"summary":"fake codex done"}';
+  const fin = item("agentMessage", { text: words, phase: "final_answer" });
+  note("item/started", { item: { ...fin, text: "" } });
+  note("item/completed", { item: fin });
+  note("thread/tokenUsage/updated", { tokenUsage: { last: { totalTokens: 10 } } });
+  note("turn/completed", { threadId, turn: { id: t.id, status: "completed", items: [fin], durationMs: 5 } });
+  turn = null;
+}
+
+function threadReply(id: string, params: any) {
+  threadId = id;
+  if (params?.model) model = params.model;
+  return { thread: { id, cwd: params?.cwd ?? process.cwd(), path: `/tmp/rollout-${id}.jsonl`, status: { type: "idle" }, turns: [] }, model, reasoningEffort: "medium", approvalPolicy: params?.approvalPolicy, sandbox: { type: params?.sandbox } };
+}
+
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const m = JSON.parse(line);
+  if (m.method === undefined && m.id !== undefined) {
+    const w = waiting.get(m.id);
+    waiting.delete(m.id);
+    w?.(m.result ?? { error: m.error });
+    return;
+  }
+  log({ method: m.method, params: m.params });
+  const reply = (result: unknown) => send({ id: m.id, result });
+  const fail = (message: string) => send({ id: m.id, error: { code: -32600, message } });
+  switch (m.method) {
+    case "initialize":
+      return reply({ userAgent: "fake-codex/0.0.0", codexHome: "/tmp/fake-codex", platformFamily: "unix", platformOs: "macos" });
+    case "initialized":
+      return;
+    case "account/read":
+      return reply(state.signedOut ? { account: null, requiresOpenaiAuth: true } : { account: { type: "chatgpt", planType: "plus", email: "someone@example.com" }, requiresOpenaiAuth: true });
+    case "model/list":
+      return reply({
+        data: [
+          { id: "gpt-fake-1", model: "gpt-fake-1", displayName: "GPT Fake 1", hidden: false, isDefault: true, defaultReasoningEffort: "medium", supportedReasoningEfforts: ["low", "medium", "high", "ultra"].map((e) => ({ reasoningEffort: e })) },
+          { id: "gpt-fake-mini", model: "gpt-fake-mini", displayName: "GPT Fake Mini", hidden: false, isDefault: false, defaultReasoningEffort: "low", supportedReasoningEfforts: [{ reasoningEffort: "low" }] },
+          { id: "gpt-hidden", hidden: true },
+        ],
+        nextCursor: null,
+      });
+    case "thread/start":
+      reply(threadReply(uuid(), m.params));
+      return note("thread/started", { thread: { id: threadId } });
+    case "thread/resume":
+      if (!/^[0-9a-f-]{36}$/.test(m.params.threadId) || m.params.threadId.startsWith("00000000")) return fail(`no rollout found for thread id ${m.params.threadId}`);
+      return reply(threadReply(m.params.threadId, m.params));
+    case "turn/start": {
+      if (turn) return fail("a turn is already running");
+      const text = (m.params.input ?? []).map((i: any) => i.text).join("");
+      turn = { id: uuid(), steers: [], interrupted: false };
+      reply({ turn: { id: turn.id, status: "inProgress", items: [] } });
+      void runTurn(text);
+      return;
+    }
+    case "turn/steer": {
+      if (!turn || m.params.expectedTurnId !== turn.id) return fail("no active turn to steer");
+      const text = (m.params.input ?? []).map((i: any) => i.text).join("");
+      turn.steers.push(text);
+      reply({ turnId: turn.id });
+      return note("item/completed", { item: { type: "userMessage", id: uuid(), content: [{ type: "text", text }] } });
+    }
+    case "turn/interrupt": {
+      reply({});
+      if (!turn) return;
+      const t = turn;
+      t.interrupted = true;
+      turn = null;
+      t.wake?.();
+      return note("turn/completed", { threadId, turn: { id: t.id, status: "interrupted", items: [] } });
+    }
+    case "thread/compact/start":
+      return reply({});
+    default:
+      return fail(`unknown method ${m.method}`);
+  }
+});
+rl.on("close", () => process.exit(0));

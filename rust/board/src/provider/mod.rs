@@ -8,6 +8,7 @@
 
 pub mod catalog;
 pub mod claude;
+pub mod codex;
 pub mod history;
 pub mod run;
 
@@ -24,7 +25,7 @@ use crate::runs::side_call::{SideCallInput, SideCallResult};
 
 /// Claude Code's provider id (the ticket and board field `provider`).
 pub const CLAUDE: &str = "claude";
-/// Codex's provider id. No Codex code yet: a run, history or setup of it says it is not available.
+/// Codex's provider id (`codex/`: runs and setup; its chat history is not read yet).
 pub const CODEX: &str = "codex";
 /// Every provider id a ticket or board may name, in the order lists show them.
 pub const PROVIDER_IDS: [&str; 2] = [CLAUDE, CODEX];
@@ -75,18 +76,17 @@ pub fn for_bin(bin: impl Into<String>) -> std::sync::Arc<dyn Provider> {
     std::sync::Arc::new(claude::ClaudeProvider::new(bin))
 }
 
-/// The providers ticket runs can use, by id. The one place a provider is added: Claude now; the Codex provider adds
-/// itself in `Providers::new` (`list.push(codex::CodexProvider::new(..))`) and is then picked for every ticket whose
-/// resolved `provider` is "codex".
+/// The providers ticket runs can use, by id. The one place a provider is added (`Providers::new`): Claude and Codex;
+/// Codex is picked for every ticket whose resolved `provider` is "codex".
 #[derive(Clone)]
 pub struct Providers {
     list: Vec<std::sync::Arc<dyn Provider>>,
 }
 
 impl Providers {
-    /// Claude Code as `claude_bin`.
+    /// Claude Code as `claude_bin`, and Codex (`CKANBAN_CODEX_BIN`, else `codex`).
     pub fn new(claude_bin: impl Into<String>) -> Self {
-        let list = vec![for_bin(claude_bin)];
+        let list: Vec<std::sync::Arc<dyn Provider>> = vec![for_bin(claude_bin), std::sync::Arc::new(codex::CodexProvider::from_env())];
         Providers { list }
     }
 
@@ -332,6 +332,20 @@ pub struct Setup {
     pub plan: Option<String>,
     pub default_model: Option<String>,
     pub models: Vec<String>,
+    /// The models with their labels and efforts, when the provider lists them (Codex's `model/list`); empty: the
+    /// catalog builds them itself (Claude's aliases).
+    pub model_choices: Vec<ModelChoice>,
+}
+
+/// One model a provider offers, as its pickers show it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ModelChoice {
+    pub id: String,
+    pub label: String,
+    pub efforts: Vec<String>,
+    /// The provider's default model.
+    pub default: bool,
+    pub default_effort: Option<String>,
 }
 
 /// One AI provider. Blocking methods say so; call them from `spawn_blocking`.

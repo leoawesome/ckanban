@@ -1,8 +1,9 @@
 // Outside-in contract: which AI works a ticket (contracts/api.md "Which AI", GET /api/providers). The ticket and board
 // fields (`provider`, `codexModel`, `codexEffort`, Task models rows with `provider`), model names checked per AI, the
 // AI a main ticket's tool tickets get written on them, `conversationProvider` saved by the first run, the refusal to
-// change the AI once a conversation exists, and a Codex ticket's run ending with plain words while the board has no
-// Codex code. The fake Claude's "call" mode makes the main ticket's create calls (see board-families.test.ts).
+// change the AI once a conversation exists, and a Codex ticket's run on the fake `codex app-server`
+// (test/fixtures/fake-codex.ts): its thread saved as the conversation, its steps in the run log, the board's tools
+// with the run's identity, and plain words when Codex isn't signed in. The fake Claude's "call" mode makes the main ticket's create calls (see board-families.test.ts).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -46,12 +47,30 @@ describe("GET /api/providers", () => {
     expect(claude.models[0].efforts).toEqual(["low", "medium", "high", "xhigh", "max"]);
     expect(claude.capabilities).toEqual({ contextPanel: true, rewind: true, terminal: true, connections: true, usageMeter: true, artifacts: true, slashCommands: true });
     expect("usage" in claude).toBe(true);
-    // No Codex code yet: listed, not installed, nothing to pick.
-    expect(codex).toMatchObject({ id: "codex", name: "Codex", installed: false, signedIn: null, models: [], usage: null });
-    expect(codex.capabilities.rewind).toBe(false);
+    // The fake Codex: signed in on a plan, its listed models with their efforts (never "ultra"), no Claude-only feature.
+    expect(codex).toMatchObject({ id: "codex", name: "Codex", installed: true, signedIn: true, plan: "plus", account: null, usage: null });
+    expect(codex.models).toEqual([
+      { id: "gpt-fake-1", label: "GPT Fake 1", efforts: ["low", "medium", "high"], default: true, defaultEffort: "medium" },
+      { id: "gpt-fake-mini", label: "GPT Fake Mini", efforts: ["low"], default: false, defaultEffort: "low" },
+    ]);
+    expect(Object.values(codex.capabilities).every((v) => v === false)).toBe(true);
+    // The account's email never leaves the probe.
     expect(r.text).not.toMatch(/@/);
     // Kept: a second answer is the same.
-    expect((await d.api("GET", "/api/providers")).data.map((p: any) => p.installed)).toEqual([true, false]);
+    expect((await d.api("GET", "/api/providers")).data.map((p: any) => p.installed)).toEqual([true, true]);
+  });
+
+  test("Check again probes once more and answers with the new state", async () => {
+    writeFileSync(d.env.FAKE_CODEX_STATE, JSON.stringify({ signedOut: true }));
+    try {
+      const r = await d.api("POST", "/api/providers/refresh", {});
+      expect(r.status).toBe(200);
+      expect(r.data.find((p: any) => p.id === "codex")).toMatchObject({ installed: true, signedIn: false, plan: null });
+      expect((await d.api("GET", "/api/providers")).data[1].signedIn).toBe(false);
+    } finally {
+      rmSync(d.env.FAKE_CODEX_STATE, { force: true });
+    }
+    expect((await d.api("POST", "/api/providers/refresh", {})).data[1].signedIn).toBe(true);
   });
 });
 
@@ -102,14 +121,55 @@ describe("a ticket's provider", () => {
     expect((await d.api("PATCH", T(plain.data.id), { provider: "codex" }, { "x-ckanban-run": `${SLUG}/${plain.data.id}` })).status).toBe(403);
   });
 
-  test("a Codex ticket's run ends at once with plain words while the board has no Codex", async () => {
-    const t = (await create({ title: "Run on Codex", provider: "codex", status: "ready", mode: "auto" })).data;
+  test("a Codex ticket runs on Codex: its thread is saved, its steps logged, its tools know the run", async () => {
+    const log = () => readJsonl(d.env.FAKE_CODEX_LOG) as any[];
+    const t = (await create({ title: "Run on Codex CALL-TOOL SHELL RESULT-DONE", provider: "codex", model: "gpt-fake-1", effort: "low", status: "ready", mode: "auto" })).data;
     const done = await until(async () => {
       const x = await ticket(t.id);
-      return x.outcome === "failed" && !x.running ? x : null;
+      return x.outcome && !x.running ? x : null;
     }, 30_000, "the Codex run to end");
-    expect(done.error).toStartWith("Codex is not available on this board yet.");
-    expect(done.conversationProvider).toBeUndefined();
+    expect(done.error ?? null).toBeNull();
+    expect(done.outcome).toBe("done");
+    expect(done.conversationProvider).toBe("codex");
+    const start = log().find((l) => l.method === "thread/start" && l.params.config?.mcp_servers?.ckanban?.env?.CKANBAN_TICKET === `${SLUG}/${t.id}`)!;
+    // The user's new ticket is a main ticket, which never edits files: Codex gets it read-only.
+    expect(done.main).toBe(true);
+    expect(start.params).toMatchObject({ model: "gpt-fake-1", approvalPolicy: "never", sandbox: "read-only", ephemeral: false });
+    expect(start.params.config.mcp_servers.ckanban.default_tools_approval_mode).toBe("approve");
+    const servers = start.params.config.mcp_servers;
+    expect(servers.ckanban.env.CKANBAN_TICKET).toBe(`${SLUG}/${t.id}`);
+    expect(servers.ckanban.env.CKANBAN_HOME).toBe(d.home);
+    for (const [name, s] of Object.entries<any>(servers)) if (name !== "ckanban") expect(s.env?.CKANBAN_TICKET).toBeUndefined();
+    const turn = log().find((l) => l.method === "turn/start" && l.params.input[0].text.includes("CALL-TOOL"))!;
+    expect(turn.params.effort).toBe("low");
+    expect(turn.params.sandboxPolicy).toEqual({ type: "readOnly", networkAccess: true });
+    // The thread id Codex picked is the ticket's conversation now.
+    expect(done.sessionId).toBe(turn.params.threadId);
+    const events = readJsonl(join(d.home, "profiles", SLUG, "tickets", t.id, "activity.jsonl")).map((l: any) => l.event);
+    expect(events.find((e: any) => e.type === "system" && e.subtype === "init")).toMatchObject({ provider: "codex", session_id: done.sessionId, model: "gpt-fake-1" });
+    const tools = events.flatMap((e: any) => (e.type === "assistant" ? e.message.content : [])).filter((b: any) => b.type === "tool_use").map((b: any) => b.name);
+    expect(tools).toEqual(["mcp__ckanban__update_status", "Bash"]);
+    expect(events.at(-1)).toMatchObject({ type: "result", subtype: "success" });
+
+    // A chat message carries on in the same thread.
+    expect((await d.api("POST", `${T(t.id)}/chat`, { text: "And again RESULT-DONE" })).status).toBe(202);
+    await until(() => log().some((l) => l.method === "thread/resume" && l.params.threadId === done.sessionId), 30_000, "the chat to resume the thread");
+    await until(async () => !(await ticket(t.id)).running, 30_000, "the chat run to end");
+    expect((await ticket(t.id)).sessionId).toBe(done.sessionId);
+  }, 70_000);
+
+  test("a Codex ticket whose Codex isn't signed in ends with what to do", async () => {
+    writeFileSync(d.env.FAKE_CODEX_STATE, JSON.stringify({ signedOut: true }));
+    try {
+      const t = (await create({ title: "Codex signed out", provider: "codex", status: "ready", mode: "auto" })).data;
+      const done = await until(async () => {
+        const x = await ticket(t.id);
+        return x.outcome === "failed" && !x.running ? x : null;
+      }, 30_000, "the Codex run to end");
+      expect(done.error).toBe("Codex isn't signed in. Run `codex login` in a terminal, then press Check again in Settings.");
+    } finally {
+      rmSync(d.env.FAKE_CODEX_STATE, { force: true });
+    }
   }, 40_000);
 
   test("the first run saves the conversation's AI, and the AI can't change after that", async () => {

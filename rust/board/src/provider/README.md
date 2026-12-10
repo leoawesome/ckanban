@@ -1,7 +1,7 @@
 # provider
 
-The layer between the board and the AI that works its tickets. Claude Code (`claude/`) is the only provider with code
-today; the board knows two ids, `claude` and `codex` (`PROVIDER_IDS`). Ticket runs pick theirs from `Providers`
+The layer between the board and the AI that works its tickets: Claude Code (`claude/`) and Codex (`codex/`, runs and
+setup; its chat history and usage meter come later). The board knows two ids, `claude` and `codex` (`PROVIDER_IDS`). Ticket runs pick theirs from `Providers`
 (`RunLoop::providers`, the registry) by the ticket's resolved id (`RunLoop::run_provider`); everything that stays
 Claude uses `RunLoop::provider` (`Arc<dyn Provider>`). Users see no difference: the Claude provider gives
 exactly the command line, environment and events the board used before (pinned by `test/contract/launch-golden.test.ts`
@@ -95,16 +95,19 @@ Make a folder next to `claude/` with a type that implements `Provider`, and push
 `Providers::new` (`mod.rs`): runs of tickets whose resolved `provider` is its id then use it, and `/api/providers`
 lists its `setup()`. Keep the shared types free of the new provider's own terms; a feature it lacks is ignored (`Features`).
 
-Worked example, Codex (`codex app-server`, no code yet): Codex keeps one long-lived process speaking JSON-RPC over
-stdio, with threads and turns instead of a process per message. Its provider would start that process once (or per
-board) and give each run its own task built with `run::spawn_run`, so the board still gets a `RunHandle`. `start`
-sends `thread/start` (or `thread/resume` for `Conversation::Resume`, with the thread id as the opaque id; for a new
-conversation Codex picks the id, reported through `conversation_id`) then `turn/start` with the first message; a
-`Cmd::Write` from `send` becomes `turn/steer` while a turn runs (or a new `turn/start` between turns); `Cmd::Stop`
-becomes `turn/interrupt`; `fork` is `thread/fork`. Permission asks (`item/permissions/requestApproval`) are answered
-by the provider as Claude's control requests are. Its notifications (`item/agentMessage/delta`, `item/completed`,
-`turn/completed`, `account/rateLimits/updated`) are translated into run-log events, and `message_spend` returns
-`Spend::Plan` with the window's used percent and reset time (no dollars, so `cap_usd` can't apply). Board tools go in
-`thread/start`'s `config.mcp_servers`, with every `Identity::vars()` name listed in `env_vars`: Codex passes a tool
-server only the variables it lists. Chat history reads `~/.codex/sessions/.../rollout-*.jsonl`. Facts and the tested
-message flow are in ticket t_20261207_ijl8's notes.
+Codex (`codex/`, see its `mod.rs` for the files): one `codex app-server` per run (own process group), started with
+`run::spawn_run` so the board gets the usual `RunHandle`. `start` sends `initialize`, `account/read` (signed out: the
+run ends at once with `runner::NOT_SIGNED_IN`, which `setup_hint` turns into "Run `codex login`..."), `thread/start`
+(or `thread/resume` for `Conversation::Resume`; Codex picks a new thread's id and the synthetic `init` event reports
+it), then `turn/start` with the first message. `send` becomes `turn/steer` while a turn runs, else a new `turn/start`;
+`stop` is `turn/interrupt`, then input closed, then the group killed, and the shell commands Codex left (they live in
+groups of their own) are swept from its process tree listed at the stop. Notifications become run events
+(`translate.rs` has the table); every request Codex sends is answered at once (`rpc::answer`). Rights: work runs
+`approvalPolicy: never` + `sandbox: danger-full-access` (as Claude bypasses permissions); Planning chats, main tickets
+and read-only runs `never` + `read-only`, sent again on every resume. Board tools: `thread/start.config.mcp_servers`,
+the board's own as `ckanban` (replacing a same-name server of the user's `~/.codex/config.toml`) with the identity in
+its `env`; the board's other servers get their own `env` and the daemon's `CKANBAN_*` settings, never the identity.
+The run's own environment keeps the identity, so its shell commands (the `ckanban` CLI) know the run, as in Claude.
+`setup()` asks a short app-server for `account/read` and `model/list` (`Setup::model_choices`, `ultra` left out).
+`POST /api/providers/refresh` is "Check again". Tests: `tests/codex_fake.rs` with `test/fixtures/fake-codex.ts`;
+contract daemons get the fake as `CKANBAN_CODEX_BIN`, never the Mac's real Codex.

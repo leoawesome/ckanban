@@ -1,0 +1,699 @@
+//! One Codex run: a `codex app-server` child of its own (own process group), driven over JSON-RPC, behind the board's
+//! usual `RunHandle` (`run::spawn_run`).
+//!
+//! Order: `initialize` → `initialized` → `account/read` (signed out: the run ends at once with plain words, instead
+//! of Codex retrying a 401 for 20 seconds) → `thread/start` or `thread/resume` → `turn/start` with the first message.
+//! A message sent while a turn runs becomes `turn/steer` (Codex answers it in the same turn); one sent before the
+//! turn has its id, or refused as a steer, waits and starts the next turn. With nothing waiting after a turn, input
+//! ends (or stays open `keep_open_ms`), Codex exits, the run ends.
+//!
+//! Stop: `turn/interrupt`, up to `INTERRUPT_WAIT` for the turn to end, then input closed; Codex gets `EXIT_WAIT` to
+//! exit before its process group is killed. Shell commands Codex started don't die with it (they live in groups of
+//! their own), so the board lists Codex's process tree before it closes and kills what is left of it afterwards.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::process::Stdio;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use serde_json::{Map, Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::sync::mpsc;
+use tokio::time::Instant;
+
+use super::rpc;
+use super::translate::Translator;
+use crate::provider::run::{Cmd, Ctl, RunHandle, RunOutput, exit_code, inherited_env};
+use crate::provider::{Conversation, RunSetup, RunWatch};
+use crate::runs::js;
+
+/// How long Codex may take to answer the handshake and the thread's start (its tool servers start first).
+const START_WAIT: Duration = Duration::from_secs(120);
+/// How long other requests may wait for their answer.
+const ASK_WAIT: Duration = Duration::from_secs(30);
+/// After `turn/interrupt`, how long the turn has to end before input is closed anyway.
+const INTERRUPT_WAIT: Duration = Duration::from_secs(5);
+/// After input is closed, how long Codex has to exit before its group is killed (TERM, then KILL after as long again).
+const EXIT_WAIT: Duration = Duration::from_secs(5);
+const STDERR_TAIL: usize = 2048;
+
+/// Words for "Codex isn't signed in" (`setup_hint` turns them into what to do).
+pub const NOT_SIGNED_IN: &str = "Codex is not signed in on this Mac";
+
+/// Starts a Codex run (on a tokio runtime).
+pub fn start(bin: String, setup: RunSetup, watch: RunWatch) -> RunHandle {
+    let open = setup.prompt.is_some();
+    crate::provider::run::spawn_run(open, move |ctl| run(bin, setup, watch, ctl))
+}
+
+#[derive(Debug)]
+enum Ask {
+    Init,
+    Account,
+    Thread,
+    Turn,
+    Steer(String),
+    Interrupt,
+    Other,
+}
+
+struct Run {
+    ctl: Arc<Ctl>,
+    s: RunSetup,
+    w: RunWatch,
+    tr: Translator,
+    events: Vec<Value>,
+    writer: Option<mpsc::UnboundedSender<String>>,
+    next_id: u64,
+    asks: HashMap<u64, (Ask, Instant)>,
+    /// The thread is ready for turns.
+    ready: bool,
+    /// A turn was asked for or runs; its id once Codex gave it.
+    turn: bool,
+    turn_id: Option<String>,
+    /// Messages for the next turn (or for steering once the turn's id is known).
+    queued: VecDeque<String>,
+    /// The run failed before or outside a turn: these words end it.
+    fail: Option<String>,
+    /// The last turn's end: failed (its words) or not.
+    last_turn_failed: Option<String>,
+    keep_ms: u64,
+    idle_timer: Option<Instant>,
+    stalled: bool,
+    stall_at: Option<Instant>,
+    stopping: bool,
+    interrupt_until: Option<Instant>,
+    exit_at: Option<Instant>,
+    kill_at: Option<Instant>,
+    exited: bool,
+    pid: u32,
+    /// Codex's process tree as last listed (stop, end of input): what to sweep once it is gone.
+    tree: HashSet<u32>,
+    tree_taken: bool,
+    daemon: Map<String, Value>,
+}
+
+impl Run {
+    fn send(&mut self, line: String) -> bool {
+        match &self.writer {
+            Some(w) => w.send(line).is_ok(),
+            None => false,
+        }
+    }
+
+    fn ask(&mut self, method: &str, params: Value, what: Ask, wait: Duration) {
+        self.next_id += 1;
+        let id = self.next_id;
+        if self.send(rpc::request(id, method, params)) {
+            self.asks.insert(id, (what, Instant::now() + wait));
+        }
+    }
+
+    fn emit(&mut self, ev: Value) {
+        if ev.get("type").and_then(Value::as_str) != Some("stream_event") {
+            self.events.push(ev.clone());
+        }
+        (self.w.on_event)(&ev);
+    }
+
+    fn arm_stall(&mut self) {
+        if self.w.stall_ms > 0 {
+            self.stall_at = Some(Instant::now() + Duration::from_millis(self.w.stall_ms));
+        }
+    }
+
+    fn output_seen(&mut self) {
+        self.arm_stall();
+        if self.stalled {
+            self.stalled = false;
+            if let Some(f) = self.w.on_stall.as_mut() {
+                f(false);
+            }
+        }
+    }
+
+    /// Nothing runs and nothing waits.
+    fn quiet(&self) -> bool {
+        self.ready && !self.turn && self.queued.is_empty()
+    }
+
+    /// Ends the run: input closed, Codex given `EXIT_WAIT` to exit.
+    fn close(&mut self) {
+        if self.writer.is_none() {
+            return;
+        }
+        let cmds: Vec<Cmd> = {
+            let mut g = self.ctl.shared.lock();
+            g.open = false;
+            g.queue.drain(..).collect()
+        };
+        for c in cmds {
+            if let Cmd::StopTask { reply, .. } = c {
+                let _ = reply.send(Err("the run is finishing".into()));
+            }
+        }
+        self.idle_timer = None;
+        self.writer = None;
+        self.exit_at = Some(Instant::now() + EXIT_WAIT);
+    }
+
+    fn fail_now(&mut self, words: String) {
+        if self.fail.is_none() {
+            self.fail = Some(words);
+        }
+        self.close();
+    }
+
+    /// Idle with nothing waiting: end, or keep input open `keep_ms` for more messages first.
+    fn finish(&mut self) {
+        if self.stopping || self.keep_ms == 0 {
+            return self.close();
+        }
+        self.idle_timer = Some(Instant::now() + Duration::from_millis(self.keep_ms));
+    }
+
+    fn start_turn(&mut self, text: String) {
+        let thread = self.tr.thread_id.clone();
+        let p = rpc::turn_params(&thread, &text, self.s.effort.as_deref(), rpc::read_only(&self.s));
+        self.turn = true;
+        self.turn_id = None;
+        self.idle_timer = None;
+        self.ask("turn/start", p, Ask::Turn, START_WAIT);
+    }
+
+    fn steer(&mut self, text: String) {
+        let (Some(turn), thread) = (self.turn_id.clone(), self.tr.thread_id.clone()) else {
+            self.queued.push_back(text);
+            return;
+        };
+        let p = json!({ "threadId": thread, "expectedTurnId": turn, "input": rpc::input(&text) });
+        self.ask("turn/steer", p, Ask::Steer(text), ASK_WAIT);
+    }
+
+    /// The turn has its id: messages that waited for it steer it now.
+    fn got_turn_id(&mut self, id: &str) {
+        if id.is_empty() || self.turn_id.is_some() {
+            return;
+        }
+        self.turn_id = Some(id.to_string());
+        if self.stopping {
+            self.interrupt();
+            return;
+        }
+        let waiting: Vec<String> = self.queued.drain(..).collect();
+        for t in waiting {
+            self.steer(t);
+        }
+    }
+
+    fn next_turn(&mut self) {
+        if self.stopping {
+            return self.close();
+        }
+        match self.queued.pop_front() {
+            Some(t) => self.start_turn(t),
+            None => self.finish(),
+        }
+    }
+
+    fn interrupt(&mut self) {
+        let (Some(turn), thread) = (self.turn_id.clone(), self.tr.thread_id.clone()) else { return };
+        if self.interrupt_until.is_some() {
+            return;
+        }
+        self.interrupt_until = Some(Instant::now() + INTERRUPT_WAIT);
+        self.ask("turn/interrupt", json!({ "threadId": thread, "turnId": turn }), Ask::Interrupt, INTERRUPT_WAIT);
+    }
+
+    fn drain(&mut self) {
+        for c in self.ctl.take() {
+            self.apply(c);
+        }
+    }
+
+    fn apply(&mut self, c: Cmd) {
+        match c {
+            Cmd::Write { text, local } => {
+                if self.stopping || self.writer.is_none() {
+                    return;
+                }
+                if local {
+                    // Codex's own commands aren't Claude's; only /compact has a match.
+                    if js::trim(&text) == "/compact" && self.ready {
+                        let thread = self.tr.thread_id.clone();
+                        self.ask("thread/compact/start", json!({ "threadId": thread }), Ask::Other, ASK_WAIT);
+                    }
+                    return;
+                }
+                self.idle_timer = None;
+                if !self.ready {
+                    self.queued.push_back(text);
+                } else if self.turn {
+                    self.steer(text);
+                } else {
+                    self.start_turn(text);
+                }
+            }
+            Cmd::StopTask { reply, .. } => {
+                let _ = reply.send(Err("Codex runs have no background tasks the board can stop".into()));
+            }
+            Cmd::EndWhenIdle => {
+                self.keep_ms = 0;
+                if self.idle_timer.is_some() && self.quiet() {
+                    self.close();
+                }
+            }
+            Cmd::KeepWaiting => {
+                if self.stalled {
+                    self.stalled = false;
+                    self.arm_stall();
+                }
+            }
+            Cmd::Stop => {
+                self.stopping = true;
+                self.ctl.shared.lock().open = false;
+                self.queued.clear();
+                if self.turn && self.turn_id.is_some() {
+                    self.interrupt();
+                } else if !self.turn {
+                    self.close();
+                }
+                // A turn asked for but without its id yet: interrupted as soon as the id comes (`got_turn_id`).
+            }
+        }
+    }
+
+    fn handle_line(&mut self, line: &str) {
+        if js::trim(line).is_empty() {
+            return;
+        }
+        self.drain();
+        self.output_seen();
+        let Some(msg) = js::parse(line) else { return };
+        let method = msg.get("method").and_then(Value::as_str).map(str::to_string);
+        let id = msg.get("id").cloned().filter(|i| !i.is_null());
+        match (method, id) {
+            (Some(m), Some(id)) => {
+                let params = msg.get("params").cloned().unwrap_or(Value::Null);
+                let reply = match rpc::answer(&m, &params, rpc::read_only(&self.s), self.s.planning) {
+                    Ok(result) => json!({ "id": id, "result": result }),
+                    Err((code, message)) => json!({ "id": id, "error": { "code": code, "message": message } }),
+                };
+                self.send(reply.to_string() + "\n");
+            }
+            (Some(m), None) => self.notification(&m, msg.get("params").unwrap_or(&Value::Null)),
+            (None, Some(id)) => {
+                let Some(n) = id.as_u64() else { return };
+                let Some((what, _)) = self.asks.remove(&n) else { return };
+                let err = msg.get("error").map(|e| e.get("message").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| e.to_string()));
+                self.answered(what, msg.get("result").unwrap_or(&Value::Null), err);
+            }
+            _ => {}
+        }
+    }
+
+    fn answered(&mut self, what: Ask, result: &Value, err: Option<String>) {
+        match what {
+            Ask::Init => {
+                if let Some(e) = err {
+                    return self.fail_now(format!("Codex didn't start: {e}"));
+                }
+                self.send(rpc::notify("initialized"));
+                self.ask("account/read", json!({}), Ask::Account, START_WAIT);
+            }
+            Ask::Account => {
+                let signed_out = err.is_none() && result.get("account").is_none_or(Value::is_null) && result.get("requiresOpenaiAuth").and_then(Value::as_bool) == Some(true);
+                if signed_out {
+                    return self.fail_now(NOT_SIGNED_IN.into());
+                }
+                let resume = match &self.s.conversation {
+                    Some(Conversation::Resume(id)) => Some(id.clone()),
+                    _ => None,
+                };
+                let p = rpc::thread_params(&self.s, resume.as_deref(), &self.daemon);
+                self.ask(if resume.is_some() { "thread/resume" } else { "thread/start" }, p, Ask::Thread, START_WAIT);
+            }
+            Ask::Thread => {
+                if let Some(e) = err {
+                    return self.fail_now(e);
+                }
+                let cwd = self.s.cwd.to_string_lossy().into_owned();
+                let init = self.tr.init(result, &cwd);
+                self.ready = true;
+                self.emit(init);
+                if self.stopping {
+                    return self.close();
+                }
+                let first = self.s.prompt.take().or_else(|| self.queued.pop_front());
+                match first {
+                    Some(t) => self.start_turn(t),
+                    None => self.finish(),
+                }
+            }
+            Ask::Turn => match err {
+                Some(e) => {
+                    self.turn = false;
+                    let ev = json!({ "type": "result", "subtype": "error_during_execution", "is_error": true, "result": e, "session_id": self.tr.thread_id, "codex_status": "failed" });
+                    self.last_turn_failed = Some(e);
+                    self.emit(ev);
+                    self.next_turn();
+                }
+                None => {
+                    let id = result.pointer("/turn/id").and_then(Value::as_str).unwrap_or("").to_string();
+                    self.got_turn_id(&id);
+                }
+            },
+            Ask::Steer(text) => {
+                // The turn ended before the steer reached it: the message starts the next one.
+                if err.is_some() {
+                    if self.turn {
+                        self.queued.push_back(text);
+                    } else if !self.stopping {
+                        self.start_turn(text);
+                    }
+                }
+            }
+            Ask::Interrupt | Ask::Other => {}
+        }
+    }
+
+    fn notification(&mut self, method: &str, p: &Value) {
+        match method {
+            "turn/started" => {
+                self.tr.turn_started();
+                let id = p.pointer("/turn/id").and_then(Value::as_str).unwrap_or("").to_string();
+                self.got_turn_id(&id);
+            }
+            "turn/completed" => {
+                let status = p.pointer("/turn/status").and_then(Value::as_str).unwrap_or("");
+                self.last_turn_failed = (status == "failed").then(|| {
+                    let e = p.pointer("/turn/error").filter(|e| !e.is_null()).cloned().or_else(|| self.tr.last_error.clone()).unwrap_or(Value::Null);
+                    super::translate::error_words(&e)
+                });
+                for ev in self.tr.notification(method, p) {
+                    self.emit(ev);
+                }
+                self.turn = false;
+                self.turn_id = None;
+                self.interrupt_until = None;
+                self.next_turn();
+                return;
+            }
+            _ => {}
+        }
+        for ev in self.tr.notification(method, p) {
+            self.emit(ev);
+        }
+    }
+
+    fn next_deadline(&self) -> Option<Instant> {
+        [self.stall_at, self.idle_timer, self.interrupt_until, self.exit_at, self.kill_at].into_iter().flatten().chain(self.asks.values().map(|(_, at)| *at)).min()
+    }
+
+    async fn fire_timers(&mut self) {
+        let now = Instant::now();
+        if self.stall_at.is_some_and(|t| t <= now) {
+            self.stall_at = None;
+            if self.idle_timer.is_some() {
+                self.arm_stall();
+            } else {
+                self.stalled = true;
+                if let Some(f) = self.w.on_stall.as_mut() {
+                    f(true);
+                }
+            }
+        }
+        if self.idle_timer.is_some_and(|t| t <= now) {
+            self.idle_timer = None;
+            self.drain();
+            if self.quiet() {
+                self.close();
+            }
+        }
+        if self.interrupt_until.is_some_and(|t| t <= now) {
+            self.interrupt_until = None;
+            self.remember_tree().await;
+            self.close();
+        }
+        let due: Vec<u64> = self.asks.iter().filter(|(_, (_, at))| *at <= now).map(|(id, _)| *id).collect();
+        for id in due {
+            let Some((what, _)) = self.asks.remove(&id) else { continue };
+            match what {
+                Ask::Init | Ask::Account | Ask::Thread => self.fail_now("Codex didn't answer in time".into()),
+                Ask::Turn => {
+                    self.turn = false;
+                    self.last_turn_failed = Some("Codex didn't start the turn in time".into());
+                    self.close();
+                }
+                Ask::Steer(text) => self.answered(Ask::Steer(text), &Value::Null, Some("no answer".into())),
+                Ask::Interrupt | Ask::Other => {}
+            }
+        }
+        if self.exit_at.is_some_and(|t| t <= now) {
+            self.exit_at = None;
+            if !self.exited {
+                self.remember_tree().await;
+                kill_group(self.pid, libc::SIGTERM);
+                self.kill_at = Some(Instant::now() + EXIT_WAIT);
+            }
+        }
+        if self.kill_at.is_some_and(|t| t <= now) {
+            self.kill_at = None;
+            if !self.exited {
+                kill_group(self.pid, libc::SIGKILL);
+            }
+        }
+    }
+
+    /// Lists Codex's process tree now (while Codex is alive its children can still be found by parent).
+    async fn remember_tree(&mut self) {
+        if self.exited || self.pid == 0 {
+            return;
+        }
+        self.tree.extend(descendants(self.pid).await);
+    }
+}
+
+/// Sends `sig` to the process group `pid` leads (else to the process alone).
+fn kill_group(pid: u32, sig: i32) {
+    let pid = pid as i32;
+    if pid <= 0 {
+        return;
+    }
+    unsafe {
+        if libc::kill(-pid, sig) != 0 {
+            libc::kill(pid, sig);
+        }
+    }
+}
+
+/// Every process below `root` (`ps`, one call).
+pub async fn descendants(root: u32) -> Vec<u32> {
+    let Ok(out) = tokio::process::Command::new("ps").args(["-axo", "pid=,ppid="]).stdin(Stdio::null()).stderr(Stdio::null()).output().await else { return Vec::new() };
+    let pairs: Vec<(u32, u32)> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| {
+            let mut w = l.split_whitespace();
+            Some((w.next()?.parse().ok()?, w.next()?.parse().ok()?))
+        })
+        .collect();
+    let mut found = Vec::new();
+    let mut todo = vec![root];
+    while let Some(p) = todo.pop() {
+        for (c, pp) in &pairs {
+            if *pp == p && !found.contains(c) && *c != root {
+                found.push(*c);
+                todo.push(*c);
+            }
+        }
+    }
+    found
+}
+
+/// The processes of `tree` still alive whose parent is gone (re-parented to launchd) or is in the tree: what Codex
+/// left behind. Each is killed with its own group (a shell command's children).
+async fn sweep(tree: &HashSet<u32>) {
+    if tree.is_empty() {
+        return;
+    }
+    let Ok(out) = tokio::process::Command::new("ps").args(["-axo", "pid=,ppid=,pgid="]).stdin(Stdio::null()).stderr(Stdio::null()).output().await else { return };
+    let left: Vec<(u32, u32)> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| {
+            let mut w = l.split_whitespace();
+            let (pid, ppid, pgid): (u32, u32, u32) = (w.next()?.parse().ok()?, w.next()?.parse().ok()?, w.next()?.parse().ok()?);
+            (tree.contains(&pid) && (ppid == 1 || tree.contains(&ppid))).then_some((pid, pgid))
+        })
+        .collect();
+    if left.is_empty() {
+        return;
+    }
+    for (pid, pgid) in &left {
+        if pid == pgid {
+            kill_group(*pid, libc::SIGTERM);
+        } else {
+            unsafe { libc::kill(*pid as i32, libc::SIGTERM) };
+        }
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    for (pid, pgid) in &left {
+        if pid == pgid {
+            kill_group(*pid, libc::SIGKILL);
+        } else {
+            unsafe { libc::kill(*pid as i32, libc::SIGKILL) };
+        }
+    }
+}
+
+async fn run(bin: String, s: RunSetup, w: RunWatch, ctl: Arc<Ctl>) -> RunOutput {
+    let path_now = std::env::var("PATH").unwrap_or_default();
+    let mut cmd = tokio::process::Command::new(&bin);
+    let temp = match s.identity.ticket.as_deref() {
+        Some(t) if !s.env.contains_key("TMPDIR") => crate::runs::run_temp::RunTemp::make(t),
+        _ => None,
+    };
+    let env = inherited_env(std::env::vars().map(|(k, v)| if k == "PATH" { (k, super::path_for_runs(&v)) } else { (k, v) }));
+    cmd.arg("app-server").current_dir(&s.cwd).env_clear().envs(env).envs(&s.env);
+    if !s.env.contains_key("PATH") && path_now.is_empty() {
+        cmd.env("PATH", super::path_for_runs(""));
+    }
+    // The run's identity reaches its shell commands as in Claude runs (the `ckanban` CLI knows it is in a run); tool
+    // servers get only what `rpc::mcp_servers` lists for each.
+    for (k, v) in s.identity.vars() {
+        cmd.env(k, v);
+    }
+    if let Some(t) = &temp {
+        cmd.env("TMPDIR", t.path());
+    }
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0).kill_on_drop(false);
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => return RunOutput { code: -1, stderr: format!("failed to start {bin}: {e}"), events: Vec::new() },
+    };
+    let pid = child.id().unwrap_or(0);
+    let stdout = child.stdout.take().expect("piped stdout");
+    let mut stderr = child.stderr.take().expect("piped stderr");
+    let stderr_task = tokio::spawn(async move {
+        let mut buf = Vec::new();
+        let _ = stderr.read_to_end(&mut buf).await;
+        String::from_utf8_lossy(&buf).into_owned()
+    });
+    let mut stdin = child.stdin.take().expect("piped stdin");
+    let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+    let c = ctl.clone();
+    tokio::spawn(async move {
+        while let Some(line) = rx.recv().await {
+            if stdin.write_all(line.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
+                c.shared.lock().open = false;
+                return;
+            }
+        }
+    });
+    let keep_ms = s.keep_open_ms;
+    let daemon = rpc::daemon_vars(std::env::vars());
+    if s.prompt.is_none() {
+        // Nothing to say: the thread starts (or resumes) and the run ends.
+        ctl.shared.lock().open = false;
+    }
+    let mut r = Run {
+        ctl: ctl.clone(),
+        s,
+        w,
+        tr: Translator::default(),
+        events: Vec::new(),
+        writer: Some(tx),
+        next_id: 0,
+        asks: HashMap::new(),
+        ready: false,
+        turn: false,
+        turn_id: None,
+        queued: VecDeque::new(),
+        fail: None,
+        last_turn_failed: None,
+        keep_ms,
+        idle_timer: None,
+        stalled: false,
+        stall_at: None,
+        stopping: false,
+        interrupt_until: None,
+        exit_at: None,
+        kill_at: None,
+        exited: false,
+        pid,
+        tree: HashSet::new(),
+        tree_taken: false,
+        daemon,
+    };
+    r.arm_stall();
+    r.ask("initialize", rpc::initialize_params(), Ask::Init, START_WAIT);
+    ctl.pid.store(pid, Ordering::SeqCst);
+    if ctl.stopped.load(Ordering::SeqCst) {
+        r.drain();
+    }
+
+    let mut lines = BufReader::new(stdout);
+    let mut buf: Vec<u8> = Vec::new();
+    let mut stdout_done = false;
+    let mut code = None;
+    while !(stdout_done && code.is_some()) {
+        // Once a stop is asked, Codex's tree is listed while Codex still lives, so what it leaves behind can be swept.
+        if r.stopping && !r.tree_taken {
+            r.tree_taken = true;
+            r.remember_tree().await;
+        }
+        let deadline = r.next_deadline();
+        tokio::select! {
+            _ = ctl.wake.notified() => r.drain(),
+            got = lines.read_until(b'\n', &mut buf), if !stdout_done => {
+                match got {
+                    Ok(0) | Err(_) => {
+                        stdout_done = true;
+                        if !buf.is_empty() {
+                            let line = String::from_utf8_lossy(&buf).into_owned();
+                            buf.clear();
+                            r.handle_line(&line);
+                        }
+                    }
+                    Ok(_) => {
+                        if buf.last() == Some(&b'\n') {
+                            buf.pop();
+                        }
+                        let line = String::from_utf8_lossy(&buf).into_owned();
+                        buf.clear();
+                        r.handle_line(&line);
+                    }
+                }
+            }
+            status = child.wait(), if code.is_none() => {
+                r.exited = true;
+                code = Some(status.map(exit_code).unwrap_or(-1));
+                r.writer = None;
+            }
+            _ = tokio::time::sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => r.fire_timers().await,
+        }
+    }
+    if r.stopping {
+        sweep(&r.tree).await;
+    }
+    let stderr = stderr_task.await.unwrap_or_default();
+    if let Some(t) = temp {
+        t.finish().await;
+    }
+    if r.stalled
+        && let Some(f) = r.w.on_stall.as_mut()
+    {
+        f(false);
+    }
+    r.ctl.shared.lock().open = false;
+    let code = code.unwrap_or(-1);
+    let (code, words) = match (&r.fail, &r.last_turn_failed) {
+        (Some(f), _) => (1, f.clone()),
+        (None, Some(t)) => (1, t.clone()),
+        // Codex ended before any turn did (it crashed, or was killed).
+        (None, None) if !r.events.iter().any(|e| e.get("type").and_then(Value::as_str) == Some("result")) && code != 0 && !r.stopping => (code, String::new()),
+        _ => (0, String::new()),
+    };
+    let stderr = if words.is_empty() { stderr } else if js::trim(&stderr).is_empty() { words } else { format!("{}\n{words}", js::trim(&stderr)) };
+    RunOutput { code, stderr: js::tail16(&stderr, STDERR_TAIL).to_string(), events: std::mem::take(&mut r.events) }
+}

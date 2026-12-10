@@ -177,7 +177,7 @@ impl Provider for ClaudeProvider {
             let (default_model, _) = tokio::task::spawn_blocking(|| install::claude_defaults(&install::Dirs::default())).await.unwrap_or_default();
             // Claude Code says it is signed out only when a run starts ("Please run /login"); its plan isn't readable.
             let models = crate::runs::model_versions::KNOWN_VERSIONS.iter().map(|(m, _)| m.to_string()).collect();
-            Setup { found, path, signed_in: None, plan: None, default_model, models }
+            Setup { found, path, signed_in: None, plan: None, default_model, models, ..Default::default() }
         }
         .boxed()
     }

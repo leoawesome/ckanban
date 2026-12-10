@@ -708,6 +708,8 @@ pub enum Own {
     ClaudeDefaults,
     /// `GET /api/providers`: the AIs tickets can run on.
     Providers,
+    /// `POST /api/providers/refresh`: Check again (probes every AI now).
+    ProvidersRefresh,
     PickFolder,
     /// `GET`/`POST /api/restart` (R7a: the restart gate; POST restarts once no run is active).
     Restart,
@@ -740,6 +742,7 @@ pub fn own_route(method: &Method, path: &str) -> Option<Own> {
         ("claude", Some("projects")) if get => Own::ClaudeProjects,
         ("claude", Some("defaults")) if get => Own::ClaudeDefaults,
         ("providers", None) if get && parts.len() == 1 => Own::Providers,
+        ("providers", Some("refresh")) if post && parts.len() == 2 => Own::ProvidersRefresh,
         ("pick-folder", _) if post => Own::PickFolder,
         ("restart", None) if (get || post) && parts.len() == 1 => Own::Restart,
         ("restart", Some("now")) if post && parts.len() == 2 => Own::RestartNow,
@@ -1771,9 +1774,10 @@ impl BoardMode {
                 self.json_at(StatusCode::OK, &v)
             }
             Own::ClaudeDefaults => self.json_at(StatusCode::OK, &system::claude_defaults(&self.versions)),
-            Own::Providers => {
+            Own::Providers | Own::ProvidersRefresh => {
                 let plan = self.plan_kept.get().cloned();
-                let v = self.catalog.list(|id| if id == ckanban_board::provider::CLAUDE { plan.as_ref().map(|f| f()).unwrap_or(Value::Null) } else { Value::Null }).await;
+                let usage = |id: &str| if id == ckanban_board::provider::CLAUDE { plan.as_ref().map(|f| f()).unwrap_or(Value::Null) } else { Value::Null };
+                let v = if matches!(own, Own::ProvidersRefresh) { self.catalog.refresh(usage).await } else { self.catalog.list(usage).await };
                 self.json_at(StatusCode::OK, &v)
             }
             Own::PickFolder => self.json_at(StatusCode::OK, &system::pick_folder().await),
