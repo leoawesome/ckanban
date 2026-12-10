@@ -355,3 +355,17 @@ fn releasing_a_task_clears_its_task_mark() {
     let l = release(&linked);
     assert!(l.tool);
 }
+
+/// Relinking a plan task a sibling depends on is refused before anything is written: the file stays as it was.
+#[test]
+fn relinking_a_task_a_sibling_depends_on_changes_nothing() {
+    let b = board();
+    let main = ticket(&b, "Main", json!({ "main": true }));
+    let feature = ticket(&b, "Feature", json!({ "main": true }));
+    let a = ticket(&b, "A", json!({ "tool": true, "kind": "build", "parentId": main }));
+    ticket(&b, "B", json!({ "tool": true, "kind": "build", "parentId": main, "dependsOn": [a] }));
+    let before = b.tickets.get("b", &a).unwrap().json.clone();
+    let e = b.f.set_part_of("b", &a, Some(&feature), None, true).unwrap_err();
+    assert!(e.contains("depends on this ticket"), "{e}");
+    assert_eq!(b.tickets.get("b", &a).unwrap().json, before);
+}
