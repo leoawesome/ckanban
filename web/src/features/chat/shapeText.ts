@@ -12,9 +12,13 @@ export function shapeChangeMessage(text: string): string {
   return `Change the shape: ${text.trim()}`;
 }
 
-/** The shape check applies to this ticket: a standalone ticket (not a main ticket, not a task). */
-export function shapeAllowed(t: { main?: boolean | null; tool?: boolean | null }): boolean {
-  return !t.main && !t.tool;
+/**
+ * The ticket menu offers the shape check: a standalone ticket, or a main ticket with no tasks yet (it applies once that
+ * ticket's work runs as one session; a main ticket that splits into tasks never uses it). Never a task.
+ */
+export function shapeAllowed(t: { main?: boolean | null; tool?: boolean | null; familyCard?: { tasks?: number } | null }): boolean {
+  if (t.tool) return false;
+  return !t.main || !t.familyCard?.tasks;
 }
 
 /**

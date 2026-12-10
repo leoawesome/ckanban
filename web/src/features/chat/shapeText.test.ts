@@ -4,9 +4,11 @@ import { linesText, shapeAllowed, shapeChangeMessage, shapeChip, shapeWaiting } 
 const item = { at: "2026-12-10T10:00:00Z", note: "", screenshots: [], files: [] };
 
 describe("shape check", () => {
-  test("only standalone tickets get it", () => {
+  test("standalone tickets and main tickets without tasks get it", () => {
     expect(shapeAllowed({})).toBe(true);
-    expect(shapeAllowed({ main: true })).toBe(false);
+    expect(shapeAllowed({ main: true })).toBe(true);
+    expect(shapeAllowed({ main: true, familyCard: { tasks: 0 } })).toBe(true);
+    expect(shapeAllowed({ main: true, familyCard: { tasks: 2 } })).toBe(false);
     expect(shapeAllowed({ tool: true })).toBe(false);
   });
   test("waits until the user answers or a run starts", () => {

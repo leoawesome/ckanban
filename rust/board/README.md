@@ -650,7 +650,8 @@ view's `bigChange` compares it with the limit as it is now (`index/view.rs`); th
 
 ## Shape check (`runloop/shape.rs`, `prompts::rules::shape_rule`)
 
-A standalone ticket (not main, not a task) with `shapeCheck` on (set by the user only) gets a rule in its run prompts:
+A standalone ticket (not main, not a task) with `shapeCheck` on (set by the user only; the menu also offers it on a main
+ticket with no tasks, where it takes effect once the work runs as one session) gets a rule in its run prompts:
 build a rough version first, then stop with status `questions` and `shape: {note, screenshots}` in the result line.
 Before `finish`, the board lists the files the ticket's change touches (`review_size::change_stats`, the same
 comparison as the review size; in a plain folder, the files Claude's edit tools wrote) and keeps the entry as `shape`
