@@ -101,7 +101,7 @@ pub fn wanted(method: &str, path: &str) -> bool {
         (m, ["profiles", _, "tickets", _, rest @ ..]) if crate::chat::routes::wanted(m, rest) => true,
         (m, ["profiles", _, "tickets", _, rest @ ..]) if crate::chat::extras::wanted(m, rest) => true,
         ("GET", ["profiles", _, "commands"]) => true,
-        ("PUT", ["profiles", _, "tickets", _, "automation-cards" | "squad-cards" | "teammate-cards" | "closed-forms" | "schedule-delete-cards" | "helper-rule-cards" | "proposal-cards", _]) => {
+        ("PUT", ["profiles", _, "tickets", _, "automation-cards" | "squad-cards" | "teammate-cards" | "closed-forms" | "schedule-delete-cards" | "helper-rule-cards" | "proposal-cards" | "idea-cards", _]) => {
             true
         }
         _ => false,
@@ -1296,6 +1296,44 @@ impl Writes {
                     }
                 }
                 put(current()?.as_ref(), "helperRuleCards", c)
+            }
+            "idea-cards" => {
+                // "Ideas I didn't act on": Make a ticket (a new Backlog ticket from the idea) or Dismiss.
+                self.user_only(req, "Answering an idea")?;
+                let b = body_obj(req)?;
+                let state = b.get("state").and_then(Value::as_str);
+                if !matches!(state, Some("ticket" | "dismissed")) {
+                    return Err(bad("state must be ticket or dismissed"));
+                }
+                let t = current()?;
+                let Some(idea) = crate::runloop::ideas::find(&t.json, uuid).cloned() else {
+                    return Err((404, "This idea isn't on this ticket any more.".into()));
+                };
+                if let Some(done) = t.get("ideaCards").and_then(|c| c.get(uuid)).filter(|v| truthy(Some(v))) {
+                    let msg = if done.get("state").and_then(Value::as_str) == Some("ticket") {
+                        "A ticket was already made from this idea."
+                    } else {
+                        "This idea was already dismissed."
+                    };
+                    return Err((409, msg.into()));
+                }
+                let mut c = json!({ "state": "dismissed", "at": now() });
+                if state == Some("ticket") {
+                    let title = idea.get("title").and_then(Value::as_str).unwrap_or("").to_string();
+                    let why = idea.get("why").and_then(Value::as_str).unwrap_or("");
+                    let mut input = Map::new();
+                    input.insert("title".into(), title.clone().into());
+                    input.insert("body".into(), crate::runloop::ideas::ticket_body(why, id, &t.title).into());
+                    input.insert("status".into(), "backlog".into());
+                    input.insert("madeFrom".into(), id.into());
+                    if let Some(f) = t.get("partOf").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                        input.insert("partOf".into(), f.into());
+                    }
+                    let made = self.tickets.create(slug, input).map_err(|(s, e)| (if s == 500 { 500 } else { 400 }, e))?;
+                    self.tickets.note(slug, &made.id, &format!("Made from an idea a run of {id} (\"{}\") left alone.", t.title));
+                    c = json!({ "state": "ticket", "at": now(), "ticketId": made.id });
+                }
+                put(current()?.as_ref(), "ideaCards", c)
             }
             "key-cards" => self.key_card(req, slug, id, uuid),
             "connect-cards" => self.connect_card(req, slug, id, uuid),

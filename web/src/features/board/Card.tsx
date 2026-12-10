@@ -24,6 +24,8 @@ import { BigChangeChip } from "./BigChangeChip";
 import { bigChangeOf } from "./bigChange";
 import { sameFilesOthers } from "./sameFiles";
 import { DontTouchChip } from "../ticket/DontTouch";
+import { IdeasChip } from "../ideas/IdeasChip";
+import { openIdeas } from "../ideas/ideasText";
 import { cardChip } from "../ticket/dontTouchText";
 import { attentionLabel, cardFamily, folderShareText, folderWaitPill, familyLineText, partChip, cardHuddleLine, HUDDLE_WORKING, huddleLineText, familyWorkingNames, finishMark, foldChips, openedAt, overCap, previewShown, shouldPulse, tryLine, signInError, stepAge, stepsShown, stepsText, type FinishMark } from "./cardState";
 import { boardColumnOf } from "./columns";
@@ -261,6 +263,8 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   const now = useNow(att || (showsAgo && Date.now() - Date.parse(lastAt!) < 86_400_000) ? true : showsAgo ? "hourly" : false);
   const pulse = shouldPulse(att, now, openedAt(ticket.id));
   // What the last run says now behaves differently (or a warning that it named nothing), under its last message.
+  // Changes the runs left alone because the ticket didn't ask for them: "N ideas", each one tap from a Backlog ticket.
+  const ideas = !!limit && openIdeas(ticket).length > 0;
   const tryIt = tryLine(ticket, ownWorking || !!huddleLine, boardColumnOf(ticket));
   // Waiting on the user's answer: Claude's waiting face stays in place of the dot (the end-of-run mark leaves after a moment).
   const waitFace = att ? attentionMood(att.kind) : null;
@@ -398,7 +402,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
           {tryIt.warn ? tryIt.text : <><span className="card-try-label">Try this:</span> {tryIt.text}</>}
         </div>
       )}
-      {(pill || facts.length > 0 || modelWarn || ticket.scheduleId || ticket.needs?.length || ticket.devices || ticket.followUp || sameFiles || bigChange || fence || hasJobs || ticket.terminalOpen || extras.length > 0) && (
+      {(pill || facts.length > 0 || modelWarn || ticket.scheduleId || ticket.needs?.length || ticket.devices || ticket.followUp || sameFiles || bigChange || ideas || fence || hasJobs || ticket.terminalOpen || extras.length > 0) && (
         <div className="card-meta" id={a11yId && `${a11yId}-meta`}>
           {pill}
           {ticket.scheduleId && (
@@ -414,6 +418,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
           )}
           {sameFiles && <SameFilesChip ticket={ticket} onOpenTicket={onOpenTicket} disabled={dragging} />}
           {bigChange && <BigChangeChip slug={limit?.slug} ticket={ticket} onError={limit?.onError} disabled={dragging} />}
+          {ideas && <IdeasChip slug={limit?.slug} ticket={ticket} onOpenTicket={onOpenTicket} onError={limit?.onError} disabled={dragging} />}
           {fence && <DontTouchChip ticket={ticket} />}
           {hasJobs && <JobChip jobs={jobs!} ticketId={ticket.id} onOpen={dragging ? undefined : onOpenJobs} />}
           {ticket.workdir && ticket.terminalOpen && <span className="badge running" title="This ticket's Claude Code chat is open in a terminal"><span className="live-dot" /> In terminal</span>}

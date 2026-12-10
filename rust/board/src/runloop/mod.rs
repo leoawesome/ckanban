@@ -18,6 +18,7 @@ mod followups;
 mod limits;
 pub mod once;
 pub mod done_check;
+pub mod ideas;
 pub mod try_it;
 pub mod prompt;
 mod queue;

@@ -161,6 +161,16 @@
       "description": "Every run's tryIt entry, oldest first, the newest 20 (the chat shows each where it happened).",
       "items": { "type": "object", "additionalProperties": true, "required": ["at", "text"], "properties": { "at": { "type": "string" }, "text": { "type": "string" } } }
     },
+    "ideas": {
+      "type": "array",
+      "description": "Changes runs wanted to make but left alone because the ticket didn't ask for them, from their result lines' ideas (at most 5 a run), oldest first, the newest 30. Written only when a run left some.",
+      "items": { "type": "object", "additionalProperties": true, "required": ["id", "at", "title", "why"], "properties": { "id": { "type": "string" }, "at": { "type": "string" }, "title": { "type": "string" }, "why": { "type": "string" } } }
+    },
+    "ideaCards": {
+      "type": "object",
+      "description": "The user's answer to each idea, by its id (PUT .../idea-cards/:ideaId): state ticket (a Backlog ticket was made, ticketId) or dismissed.",
+      "additionalProperties": { "type": "object", "additionalProperties": true, "required": ["state", "at"], "properties": { "state": { "enum": ["ticket", "dismissed"] }, "at": { "type": "string" }, "ticketId": { "type": "string" } } }
+    },
     "pinnedAt": { "type": ["string", "null"], "description": "Cleared by the Store when the status becomes done." },
     "autoHuddle": { "$ref": "#/$defs/nullableObj" },
     "followUp": { "$ref": "#/$defs/nullableObj" },

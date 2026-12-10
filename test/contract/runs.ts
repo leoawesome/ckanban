@@ -10,6 +10,10 @@ export interface Step {
   mode?: string;
   status?: "done" | "blocked" | "questions";
   summary?: string;
+  /** The result line's tryIt. */
+  tryIt?: string;
+  /** The result line's ideas. */
+  ideas?: unknown[];
   prUrl?: string;
   noiseKb?: number;
   files?: Record<string, string>;

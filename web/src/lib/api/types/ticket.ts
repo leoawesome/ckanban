@@ -296,6 +296,10 @@ export interface Ticket {
   tryIt?: TryIt | null;
   /** Every run's thing to try, oldest first, the newest 20 (the chat shows each where it happened). */
   tryIts?: TryIt[];
+  /** Changes runs left alone because the ticket didn't ask for them, oldest first, the newest 30 (contracts: ideas). */
+  ideas?: Idea[];
+  /** The user's answer to each idea, by its id: made into a Backlog ticket, or dismissed. */
+  ideaCards?: Record<string, IdeaCard>;
   /** The last run stopped at its spending cap. */
   capHit?: { capUsd: number; at: string } | null;
   /** Cap for the next run only ("Continue with +$Y"). */
@@ -400,6 +404,22 @@ export interface Question {
   context?: string;
   options: QuestionOption[];
   multiSelect: boolean;
+}
+
+/** A change a run wanted to make outside its ticket and left alone (contracts: ticket.schema.json ideas). */
+export interface Idea {
+  id: string;
+  /** When its run ended (the chat places the run's ideas there). */
+  at: string;
+  title: string;
+  why: string;
+}
+
+export interface IdeaCard {
+  state: "ticket" | "dismissed";
+  at: string;
+  /** The Backlog ticket made from it. */
+  ticketId?: string;
 }
 
 /** One thing the user can try that behaves differently since a run (contracts: ticket.schema.json tryIt). */

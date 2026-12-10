@@ -52,6 +52,8 @@ import { replyText, simplifiable } from "../ticket/simplifyText";
 import { ErrorTurn, LIVE_THINKING, LetterAvatar, ReplyActions, ReplyAnnouncer, SendOrStop, StepsLine, TimeDivider, Turn, WorkingRow, useWorkingRing } from "./ConvTurn";
 import { DoneCheckCard } from "./DoneCheckCard";
 import { TryItCard } from "./TryItCard";
+import { IdeasCard } from "../ideas/IdeasCard";
+import { ideaGroups } from "../ideas/ideasText";
 import { fromAutomation, fromTicket, heldSteps, labelOutside, layoutTurns, outsideKey, mergeTurnSteps, placeByTime, plainActivity, stepsSummary, telegramMarks, type TurnLayout } from "./chatTurns";
 import { DockedLive, NeedsYouBar } from "./ComposerStrip";
 import { dockShown, needsYou } from "./stripRules";
@@ -797,6 +799,11 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // Each run's "Try this" (or the warning that it named nothing), after that run's last reply.
   const triesAt = placeByTime(ticket.tryIts ?? [], blockAts, page, ready);
   const tryView = (i: number) => triesAt.get(i)?.map((t) => <TryItCard key={`try-${t.at}`} item={t} />);
+  // Each run's "Ideas Claude didn't act on", after that run's last reply.
+  const ideasAt = placeByTime(ideaGroups(ticket.ideas ?? []), blockAts, page, ready);
+  const ideasView = (i: number) => ideasAt.get(i)?.map((g) => (
+    <IdeasCard key={`ideas-${g.at}`} slug={slug} ticketId={ticket.id} ideas={g.ideas} cards={ticket.ideaCards} onOpenTicket={onOpenTicket} onError={onError} />
+  ));
   // A step's messages in a row form one labelled block.
   type Note = { kind: "note"; at: string; ticketId: string; text: string; file?: string };
   type Side = Note | { kind: "step"; at: string; step: StepInfo; msgs: StepMsg[] };
@@ -1131,6 +1138,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
               {undoCards(i)}
               {checkView(i)}
               {tryView(i)}
+              {ideasView(i)}
               {sideView(i)}
               {i === dividerAt && divider}
               {layout[i].divider && <TimeDivider label={layout[i].divider!} />}
@@ -1151,6 +1159,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         {undoCards(blocks.length)}
         {checkView(blocks.length)}
         {tryView(blocks.length)}
+        {ideasView(blocks.length)}
         {sideView(blocks.length)}
         {help && <HelpPending help={help} />}
         {/* Replies sent while Claude wasn't working are part of the timeline: plain bubbles, before Claude's reply. */}

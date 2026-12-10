@@ -1178,6 +1178,10 @@ impl RunLoop {
         if let Some(p) = super::try_it::patch(&current.json, result.as_ref(), changed, &now_iso()) {
             self.patch_quiet(slug, id, p);
         }
+        // "Ideas I didn't act on": changes the run left alone because the ticket didn't ask for them.
+        if let Some(p) = super::ideas::patch(&current.json, result.as_ref(), &now_iso()) {
+            self.patch_quiet(slug, id, p);
+        }
         let urls: Vec<String> = result.as_ref().map(|r| r.pr_urls.clone()).unwrap_or_default();
         if let Some(auto) = current.get("autoHuddle").filter(|a| js::truthy(Some(a)))
             && target.is_none()
