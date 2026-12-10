@@ -22,6 +22,8 @@ export interface Step {
   /** Written like `files`, each also named in a Write tool call (the run's log lists it). */
   writes?: Record<string, string>;
   sh?: string[];
+  /** Emitted as tool calls and their results (an error result when `error` is set); nothing is run. */
+  tools?: { name: string; input: Record<string, unknown>; error?: string }[];
   outputs?: Record<string, string>;
   calls?: { method: string; path: string; body?: unknown }[];
   waitFile?: string;

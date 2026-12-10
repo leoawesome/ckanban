@@ -67,6 +67,7 @@ import { FollowUpChip } from "./FollowUpChip";
 import { SameFilesChip } from "../board/SameFilesChip";
 import { BigChangeChip } from "../board/BigChangeChip";
 import { bigChangeOf } from "../board/bigChange";
+import { RunStepsChip } from "../board/RunStepsChip";
 import { sameFilesOthers } from "../board/sameFiles";
 import { DontTouchField, DontTouchFlag } from "./DontTouch";
 import { PartOfField } from "../family/FamilyPanel";
@@ -872,6 +873,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                   {costChip}
                   <SameFilesChip ticket={ticket} onOpenTicket={onOpenTicket} />
                   {!phone && <BigChangeChip slug={slug} ticket={ticket} onError={onError} />}
+                  {!phone && <RunStepsChip slug={slug} ticket={ticket} onError={onError} always />}
                   {checkOn && <span className="head-check" title={`The board runs ${profile.doneCheck!.trim()} before this ticket can end as done. Skip it in the ⋯ menu.`}>Done check on</span>}
                 </div>
               </div>
@@ -907,10 +909,11 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
             {!phone && <button className="icon-btn" onClick={onClose} aria-label="Close" title="Close (Esc)"><CloseIcon /><KeyHint keys="Esc" /></button>}
           </div>
           {/* Phones: the "Same files" warning gets its own slim line under the title (desktop: in the status line). */}
-          {phone && (sameFilesOthers(ticket).length > 0 || !!bigChangeOf(ticket)) && (
+          {phone && (sameFilesOthers(ticket).length > 0 || !!bigChangeOf(ticket) || !!ticket.runSteps) && (
             <div className="head-same-files">
               <SameFilesChip ticket={ticket} onOpenTicket={onOpenTicket} />
               <BigChangeChip slug={slug} ticket={ticket} onError={onError} />
+              <RunStepsChip slug={slug} ticket={ticket} onError={onError} always />
             </div>
           )}
           {runOpen && <RunPopover profile={profile} ticket={ticket} onError={onError} onClose={() => setRunOpen(false)} />}

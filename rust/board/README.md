@@ -630,6 +630,16 @@ are recorded there and in the ticket's `run-undo.json`. `GET/POST .../run-undo[/
 (refused while a run edits the folder, which is held meanwhile). The last 10 per folder, none older than 14 days, are
 kept: pruned after each run and at daemon start.
 
+## What a run did (`runs/run_steps.rs`, `runloop/run_steps.rs`)
+
+When a run ends, its own events (already in memory as `RunOutput::events`, so no log is read) are turned into a short
+report: the shell commands worth a look (pushes, publishing, installs for the whole Mac, deletes outside the run's
+folder, data sent online, sudo, edits outside the folder) and the files Claude's tools read, changed or tried to
+change. Commands are read by a small word splitter, not a shell, so the list is a pointer for the user, not a guard.
+The newest 10 runs go into the ticket's `run-steps.json`; the ticket keeps only counts (`runSteps`) so cards stay
+small. `POST .../run-steps/seen` is the user's only. `cargo test -p ckanban-board --lib real_logs -- --ignored
+--nocapture` with `RUN_STEPS_LOGS` (log paths, one per line) prints what real logs would list, to look for noise.
+
 ## Review size (`git/review_size.rs`, `runloop/review_size.rs`)
 
 After a run that may change files, a board with `reviewLimit` on (default 400 lines) measures the ticket's whole change

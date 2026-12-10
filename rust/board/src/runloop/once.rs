@@ -204,6 +204,8 @@ impl RunLoop {
             if let Some(u) = undo {
                 self.undo_end(u, &out.events).await;
             }
+            // What the run did: its commands worth a look and the files it touched (the card and the ticket panel).
+            self.record_run_steps(&slug, &id, prep.run_no, &session.dir, &out.events).await;
             let changed = match &check_mark {
                 // Version history tells exactly what changed; a plain folder also trusts Claude's edit tools.
                 Some(_) if own_edits_only => done_check::edited_in(&out.events),

@@ -2,6 +2,7 @@ import type { HuddleLine } from "../../../features/board/cardState";
 import type { Status } from "../../../features/board/columns";
 import type { SameFilesOther } from "../../../features/board/sameFiles";
 import type { BigChange } from "../../../features/board/bigChange";
+import type { RunStepsSummary } from "../../../features/board/runSteps";
 import type { DontTouchCheck } from "../../../features/ticket/dontTouchText";
 import type { TicketKind } from "../../../features/family/family";
 import type { PrStatus, TicketPr } from "../../../features/ticket/prText";
@@ -260,6 +261,8 @@ export interface Ticket {
   changeSize?: { lines: number; files: number; at: string } | null;
   /** Set while `changeSize.lines` is past the board's `reviewLimit` and the ticket isn't Done. */
   bigChange?: BigChange | null;
+  /** What the newest run that used a tool did (counts; GET .../run-steps has the lists). */
+  runSteps?: RunStepsSummary | null;
   /** "Don't touch": one line each. Files and folders are checked when a run ends; other lines are told to Claude. */
   dontTouch?: string[] | null;
   /** The list against the files the last run's ticket changed (null or missing: no checked line, or no run yet). */

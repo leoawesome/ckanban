@@ -26,6 +26,7 @@
 // first is taken and removed; none left behaves as FAKE_MODE. A step: { mode?, status?, summary?, prUrl?, noiseKb? (that
 // many assistant text events of about 1 KB each, for a long run log), files?: {rel: text}
 // (written in cwd), tryIt?: string (the result line's tryIt), ideas?: unknown[] (the result line's ideas), shape?: object (the result line's shape), writes?: {rel: text} (as files, each also named in a Write tool call), sh?: string[] (each run with sh -c in cwd), outputs?: {rel: text} (in CKANBAN_OUTPUT_DIR),
+// tools?: [{name, input, error?}] (each emitted as a tool call and its result, an error result when error is set; nothing is run),
 // calls?: [{method, path, body?}] (sent to the board with x-ckanban-run: CKANBAN_TICKET, `{ticket}` standing for its id; each answer appended to
 // <dir>/<name>.out.jsonl as {method, path, status, data}), waitFile?: path (waits until it exists before it ends) }.
 // Side calls (`--output-format json`) never take a step. Every run that takes a step appends {name, cwd, ticket, args, prompt} to <dir>/<name>.runs.jsonl.
@@ -157,6 +158,7 @@ if (process.env.FAKE_ARGS_FILE) {
   }) + "\n");
 }
 type Step = { mode?: string; status?: string; summary?: string; tryIt?: string; ideas?: unknown[]; shape?: object; prUrl?: string; noiseKb?: number; files?: Record<string, string>; writes?: Record<string, string>; sh?: string[]; outputs?: Record<string, string>;
+  tools?: { name: string; input: Record<string, unknown>; error?: string }[];
   calls?: { method: string; path: string; body?: unknown }[]; waitFile?: string };
 let scriptName: string | null = null;
 let step: Step | null = null;
@@ -279,6 +281,11 @@ if (step) {
       emit({ type: "assistant", message: { content: [{ type: "tool_use", id: `tu_w_${rel}`, name: "Write", input: { file_path: `${process.cwd()}/${rel}` } }] } });
     }
   }
+  (step.tools ?? []).forEach((t, i) => {
+    const id = `tu_t${i}`;
+    emit({ type: "assistant", message: { content: [{ type: "tool_use", id, name: t.name, input: t.input }] } });
+    emit({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: !!t.error, content: t.error ?? "ok" }] } });
+  });
   for (const cmd of step.sh ?? []) {
     const r = Bun.spawnSync(["sh", "-c", cmd], { cwd: process.cwd(), stdout: "pipe", stderr: "pipe" });
     if (r.exitCode !== 0) process.stderr.write(`fake step: ${cmd} failed: ${r.stderr.toString()}\n`);

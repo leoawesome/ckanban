@@ -84,6 +84,7 @@ it listed).
       side-spend.jsonl              CORE
       help.json                     CORE
       run-undo.json                 CORE   (runs that can be undone: plain folders only)
+      run-steps.json                CORE   (what each of the last 10 runs did: commands worth a look, files)
       simplified.json               CACHE
       context.json                  CACHE
       outputs/...                   CORE   (the run's deliverables; any files)
@@ -144,6 +145,7 @@ profiles/<slug>/tickets/<id>/activity.jsonl.gz
 profiles/<slug>/tickets/<id>/side-spend.jsonl
 profiles/<slug>/tickets/<id>/help.json
 profiles/<slug>/tickets/<id>/run-undo.json
+profiles/<slug>/tickets/<id>/run-steps.json
 profiles/<slug>/tickets/<id>/simplified.json
 profiles/<slug>/tickets/<id>/context.json
 profiles/<slug>/tickets/<id>/outputs/**
@@ -265,7 +267,7 @@ usage), then checks every one against its schema and its write style (pretty or 
 Checked without a JSON Schema: the attachment's bytes and name, the automation's `.sh` script, and both
 `huddle-notes/_all.md` files (exact Markdown layout).
 
-Saved files with no schema or check yet, and why: `run-undo.json` (checked by `run-undo.test.ts`), `activity.jsonl.gz` (only for tickets Done for 30 days),
+Saved files with no schema or check yet, and why: `run-undo.json` (checked by `run-undo.test.ts`), `run-steps.json` (checked by `run-steps.test.ts`), `activity.jsonl.gz` (only for tickets Done for 30 days),
 `learned/changes.json` and `profiles/<slug>/learned-rules.md` (need the learner to find a lesson in a real run),
 `.key-backups/` (raw file copies written by the `ckanban mcp` process's `backup_file` tool, not by the daemon), `outputs/` files other than `status.json` (made by runs or the
 board on events the test doesn't cause), `browsers.json`, `board-browsers.json` and `browsers/` (start Chrome),

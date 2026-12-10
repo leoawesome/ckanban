@@ -26,6 +26,8 @@ pub fn wanted(method: &str, rest: &[&str]) -> bool {
             | ("POST", ["follow-up", "now"])
             | ("POST", ["workflow", _, "stop"])
             | ("GET", ["run-undo"])
+            | ("GET", ["run-steps"])
+            | ("POST", ["run-steps", "seen"])
             | ("POST", ["run-undo", _, "undo" | "redo"])
             | ("POST", ["done-check"])
     )
@@ -139,6 +141,15 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
             Ok(Reply::Json(if *what == "merge" { 200 } else { 202 }, view(id)))
         }
         ["run-undo"] => Ok(Reply::Json(200, runs.run_undo_list(slug, id))),
+        ["run-steps"] => Ok(Reply::Json(200, runs.run_steps_list(slug, id))),
+        ["run-steps", "seen"] => {
+            // The user's click only: a run or a huddle helper can't hide the steps worth a look.
+            if req.run.is_some() || req.huddle || !(req.user)() {
+                return Err(user_only_refusal("Marking a run's steps as seen"));
+            }
+            runs.run_steps_seen(slug, id).map_err(err)?;
+            Ok(Reply::Json(200, view(id)))
+        }
         ["run-undo", undo_id, what] => {
             // The user's click only: no board run or huddle helper, and the browser check (or the phone gate) passes.
             if req.run.is_some() || req.huddle || !(req.user)() {

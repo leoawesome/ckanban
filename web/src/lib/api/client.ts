@@ -19,6 +19,7 @@ import type { DroppedPushDevice, InboxItem, NotifyPatch, NotifyState, PushDevice
 import type { GenericSquadResult, HandIn, Huddle, HuddleFinding, HuddleLearning, HuddleMessage, HuddleMode, HuddleNote, HuddleNotes, HuddleParticipant, HuddlePreset, HuddleTemplate, LayerInfo, Level, ParticipantSession, RosterEntry, SquadCardRef, SquadCardState, SquadDraft, TeammateCardState } from "./types/huddle";
 import type { CronPreview, Job, Schedule, ScheduleHistoryItem, ScheduleInput } from "./types/schedules";
 import type { BugBlock, BugBlockId, BugReportResult, LearnCandidate, LearnChange, LearnedView, RemoteState, CfState } from "./types/settings";
+import type { RunStepsEntry } from "../../features/board/runSteps";
 import type { ActivityEntry, Comment, FamilyViewRow, FeatureStatus, Proposal, RewindResult, RewindUndoState, RunUndo, RunUndoResult, SentComment, Ticket, TicketMode, UndoRewindResult, Workspace } from "./types/ticket";
 import type { PlanTotals, TeamUsage, TodaySpend } from "./types/usage";
 
@@ -411,6 +412,10 @@ export const api = {
     req<RewindUndoState>("GET", `${t(slug, id)}/rewind-undo${files ? "" : "?files=0"}`),
   /** Undo rewind: the chat, and with files the project files, come back as they were just before the last rewind. */
   undoRewind: (slug: string, id: string, files = true) => req<UndoRewindResult>("POST", `${t(slug, id)}/rewind-undo`, { files }),
+  /** What the ticket's last runs did (newest first): commands worth a look and the files they touched. */
+  runSteps: (slug: string, id: string) => req<{ runs: RunStepsEntry[] }>("GET", `${t(slug, id)}/run-steps`),
+  /** The user looked at those commands: the card's chip goes until a run adds more. */
+  runStepsSeen: (slug: string, id: string) => req<Ticket>("POST", `${t(slug, id)}/run-steps/seen`, {}),
   /** Undo a run: the ticket's runs that edited a folder without version history in place, oldest first. */
   runUndoList: (slug: string, id: string) => req<{ runs: RunUndo[] }>("GET", `${t(slug, id)}/run-undo`),
   /** Undo (or redo, once after an undo) one of those runs; kept: files left as they are now, and why. */

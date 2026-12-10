@@ -103,8 +103,8 @@ function files(home: string): Record<string, string> {
     for (const n of readdirSync(dir)) {
       const f = join(dir, n);
       if (statSync(f).isDirectory()) walk(f);
-      // A run's undo record came after Bun (undoing a run in a plain folder, run-undo.test.ts checks it).
-      else if (n !== "run-undo.json") out[relative(home, f)] = readFileSync(f, "utf8");
+      // A run's undo record and what a run did came after Bun (run-undo.test.ts and run-steps.test.ts check them).
+      else if (n !== "run-undo.json" && n !== "run-steps.json") out[relative(home, f)] = readFileSync(f, "utf8");
     }
   };
   if (existsSync(join(home, "profiles"))) walk(join(home, "profiles"));
@@ -142,12 +142,14 @@ function masker(): (text: string) => string {
     .replace(/^parentChecked: true\n/gm, "")
     .replace(/^parentSuggestion: null\n/gm, "")
     // A ticket's review size came after Bun (review-size.test.ts checks it).
-    .replace(/^changeSize:\n(?:  .*\n)*/gm, "");
+    .replace(/^changeSize:\n(?:  .*\n)*/gm, "")
+    // What a run did came after Bun too (run-steps.test.ts checks it).
+    .replace(/^runSteps:\n(?:  .*\n)*/gm, "");
 }
 
-/** Keys sorted (key order isn't part of the API), the linker's racy marks and the review size (after Bun) dropped. */
+/** Keys sorted (key order isn't part of the API), the linker's racy marks, the review size and what a run did (after Bun) dropped. */
 const sorted = (v: unknown): unknown => Array.isArray(v) ? v.map(sorted)
-  : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== "parentChecked" && k !== "parentSuggestion" && k !== "changeSize").sort(([x], [y]) => x.localeCompare(y)).map(([k, x]) => [k, sorted(x)])) : v;
+  : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== "parentChecked" && k !== "parentSuggestion" && k !== "changeSize" && k !== "runSteps").sort(([x], [y]) => x.localeCompare(y)).map(([k, x]) => [k, sorted(x)])) : v;
 
 const roots: string[] = [];
 afterAll(() => {

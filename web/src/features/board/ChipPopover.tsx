@@ -29,16 +29,25 @@ export function ChipPopover({ chipClass, chipTitle, chip, label, disabled, gone,
   useLayer(close, { active: open });
 
   // Below the chip if it fits, else above, else as high as it fits (it scrolls inside).
+  // Placed again when its content grows (a panel that loads its list after it opens).
   useLayoutEffect(() => {
     if (!open || !button.current || !menu.current) return;
-    const r = button.current.getBoundingClientRect();
-    const width = Math.min(MENU_WIDTH, window.innerWidth - 16);
-    const left = Math.max(8, Math.min(r.left, window.innerWidth - width - 8));
-    const h = Math.min(menu.current.offsetHeight, window.innerHeight - 16);
-    const top = r.bottom + 6 + h <= window.innerHeight - 8 ? r.bottom + 6
-      : r.top - 6 - h >= 8 ? r.top - 6 - h
-      : Math.max(8, window.innerHeight - 8 - h);
-    setPos({ top, left });
+    const place = () => {
+      if (!button.current || !menu.current) return;
+      const r = button.current.getBoundingClientRect();
+      const width = Math.min(MENU_WIDTH, window.innerWidth - 16);
+      const left = Math.max(8, Math.min(r.left, window.innerWidth - width - 8));
+      const h = Math.min(menu.current.offsetHeight, window.innerHeight - 16);
+      const top = r.bottom + 6 + h <= window.innerHeight - 8 ? r.bottom + 6
+        : r.top - 6 - h >= 8 ? r.top - 6 - h
+        : Math.max(8, window.innerHeight - 8 - h);
+      setPos((p) => (p && p.top === top && p.left === left ? p : { top, left }));
+    };
+    place();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(place);
+    ro.observe(menu.current);
+    return () => ro.disconnect();
   }, [open]);
 
   useEffect(() => {

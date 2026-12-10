@@ -22,6 +22,8 @@ import { FolderShareNote } from "./FolderShareNote";
 import { SameFilesChip } from "./SameFilesChip";
 import { BigChangeChip } from "./BigChangeChip";
 import { bigChangeOf } from "./bigChange";
+import { RunStepsChip } from "./RunStepsChip";
+import { unseenSteps } from "./runSteps";
 import { sameFilesOthers } from "./sameFiles";
 import { DontTouchChip } from "../ticket/DontTouch";
 import { IdeasChip } from "../ideas/IdeasChip";
@@ -340,6 +342,8 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   const sameFiles = sameFilesOthers(ticket).length > 0;
   // Its change is past the board's review limit (measured after each run).
   const bigChange = !!bigChangeOf(ticket);
+  // Commands worth a look in its runs (pushes, installs, deletes outside its folder) the user hasn't marked seen.
+  const steps = unseenSteps(ticket) > 0;
   // Its last run against its "Don't touch" list: a warning when it crossed it, a quiet note when it stayed inside.
   const fence = !!cardChip(ticket);
   const pill = signInChip || (finish ? finishBadge(finish) : badge) || (ticket.autoHuddle && ownWorking && autoHuddleChip(ticket.autoHuddle)) || shareChip || planPill || null;
@@ -405,7 +409,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
           {tryIt.warn ? tryIt.text : <><span className="card-try-label">Try this:</span> {tryIt.text}</>}
         </div>
       )}
-      {(pill || facts.length > 0 || modelWarn || ticket.scheduleId || ticket.needs?.length || ticket.devices || ticket.followUp || shape || sameFiles || bigChange || ideas || fence || hasJobs || ticket.terminalOpen || extras.length > 0) && (
+      {(pill || facts.length > 0 || modelWarn || ticket.scheduleId || ticket.needs?.length || ticket.devices || ticket.followUp || shape || sameFiles || bigChange || ideas || steps || fence || hasJobs || ticket.terminalOpen || extras.length > 0) && (
         <div className="card-meta" id={a11yId && `${a11yId}-meta`}>
           {pill}
           {ticket.scheduleId && (
@@ -423,6 +427,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
           {sameFiles && <SameFilesChip ticket={ticket} onOpenTicket={onOpenTicket} disabled={dragging} />}
           {bigChange && <BigChangeChip slug={limit?.slug} ticket={ticket} onError={limit?.onError} disabled={dragging} />}
           {ideas && <IdeasChip slug={limit?.slug} ticket={ticket} onOpenTicket={onOpenTicket} onError={limit?.onError} disabled={dragging} />}
+          {steps && <RunStepsChip slug={limit?.slug} ticket={ticket} onError={limit?.onError} disabled={dragging} />}
           {fence && <DontTouchChip ticket={ticket} />}
           {hasJobs && <JobChip jobs={jobs!} ticketId={ticket.id} onOpen={dragging ? undefined : onOpenJobs} />}
           {ticket.workdir && ticket.terminalOpen && <span className="badge running" title="This ticket's Claude Code chat is open in a terminal"><span className="live-dot" /> In terminal</span>}

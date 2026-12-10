@@ -28,6 +28,7 @@ mod slots;
 mod history;
 pub mod undo;
 mod review_size;
+mod run_steps;
 pub mod text;
 pub mod wiring;
 

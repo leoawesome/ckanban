@@ -123,6 +123,12 @@
     "snooze": { "$ref": "#/$defs/nullableObj" },
     "important": { "type": "boolean" },
     "skipDoneCheck": { "type": ["boolean", "null"], "description": "The user's per-ticket skip of the board's done check (true; null or missing: the check applies)." },
+    "runSteps": {
+      "type": ["object", "null"],
+      "description": "What the newest run that used a tool did (counts; the lists are in run-steps.json): commands worth a look, files changed, read and tried; unseen: commands worth a look since the user last marked them seen.",
+      "additionalProperties": true,
+      "properties": { "run": { "type": "number" }, "at": { "type": "string" }, "risky": { "type": "number" }, "changed": { "type": "number" }, "read": { "type": "number" }, "tried": { "type": "number" }, "unseen": { "type": "number" } }
+    },
     "changeSize": {
       "type": ["object", "null"],
       "description": "The ticket's whole change measured after its last run that may change files: lines added plus removed and files, lock and generated files left out.",
