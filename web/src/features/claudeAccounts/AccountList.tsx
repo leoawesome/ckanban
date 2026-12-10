@@ -5,7 +5,7 @@ import { useNow } from "../../hooks/useNow";
 import type { ClaudeAccount } from "../../lib/api/types/claudeAccounts";
 import type { UsageResult } from "../usage/usage";
 import { usageTone } from "../usage/usage";
-import { DEFAULT_ACCOUNT, accountById, several, switchedText, topPercent, usageLine, usageOf } from "./accountsText";
+import { DEFAULT_ACCOUNT, accountById, autoSwitchLine, several, switchedText, topPercent, usageLine, usageOf } from "./accountsText";
 import { requestSignIn, setAccounts, useClaudeAccounts } from "./useClaudeAccounts";
 
 const failed = (e: unknown) => toast((e as Error)?.message || "The board didn't answer. Try again.", { tone: "error" });
@@ -45,6 +45,9 @@ export function AccountList({ aUsage }: { aUsage: UsageResult | null }) {
   const remove = (a: ClaudeAccount) => {
     api.claudeAccountRemove(a.id).then(setAccounts).catch(failed);
   };
+  const setAuto = (on: boolean) => {
+    api.claudeAccountAuto(on).then(setAccounts).catch(failed);
+  };
   const markChrome = (id: string) => {
     api.claudeAccountChrome(id).then(setAccounts).catch(failed);
   };
@@ -80,6 +83,15 @@ export function AccountList({ aUsage }: { aUsage: UsageResult | null }) {
             );
           })}
         </ul>
+      )}
+      {many && (
+        <label className="acct-auto">
+          <span className="acct-who">
+            <span className="acct-name">Switch by itself</span>
+            <span className="acct-sub">{autoSwitchLine(s)}</span>
+          </span>
+          <input type="checkbox" role="switch" className="switch" aria-label="Switch by itself" checked={s.auto} onChange={(e) => setAuto(e.target.checked)} />
+        </label>
       )}
       <button type="button" className="link-btn acct-add" onClick={add} disabled={busy}>+ Add account</button>
       {many && (

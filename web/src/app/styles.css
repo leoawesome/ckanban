@@ -1064,6 +1064,7 @@ textarea { resize: vertical; font-size: var(--fs-md); }
 .card-try-label { font-weight: 600; color: var(--accent-text); }
 .card-try.warn { color: var(--warn); font-weight: 600; }
 .card-acct { margin-top: var(--sp-1); font-size: var(--fs-xs); color: var(--muted); }
+.card-acct.swap { padding: var(--sp-1) var(--sp-2); border-radius: var(--r-sm); background: var(--info-soft); color: var(--info); }
 .card-last .who.assistant { color: var(--accent-text); }
 .card-last .who.user { color: var(--text); }
 .card-last .when { opacity: 0.8; }
@@ -3011,6 +3012,9 @@ button.pill:hover { color: var(--text); }
 .acct-fix { display: flex; gap: var(--sp-3); padding: 0 var(--sp-3h) var(--sp-3); }
 .acct-add.link-btn { display: block; min-height: 32px; margin-top: var(--sp-2); padding: var(--sp-2) var(--sp-3h); }
 .acct-note { margin-top: var(--sp-3); font-size: var(--fs-xs); color: var(--muted); }
+.acct-auto { display: flex; align-items: center; gap: var(--sp-3); min-height: var(--tap); margin-top: var(--sp-2); padding: var(--sp-2) var(--sp-3h) 0; border-top: 1px solid var(--border); cursor: pointer; }
+.acct-auto .acct-who { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.acct-auto-mark { margin-left: var(--sp-2); padding: 0 var(--sp-2); border-radius: var(--r-pill); background: var(--ok-soft); color: var(--ok); font-size: var(--fs-2xs); font-weight: 600; }
 .acct-note p { margin: var(--sp-3) 0 0; }
 .acct-chrome-pick { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
 .acct-dot { display: inline-block; width: 8px; height: 8px; margin-right: var(--sp-2h); border-radius: var(--r-pill); background: var(--warn); vertical-align: 1px; }

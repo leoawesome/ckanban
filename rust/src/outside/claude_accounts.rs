@@ -6,7 +6,9 @@
 //!   `?check=1` (after a sign-in) checks the status now. A's usage is `/api/usage`, as before.
 //! - `POST accounts/add`: the next letter, its folder made (`prepare`: links to A's history, nothing deleted); the
 //!   sheet then signs it in with `POST claude-signin/start {account}`.
-//! - `POST accounts/active {id}`: new runs use it (runs already going keep theirs). `POST accounts/chrome {id}`: the
+//! - `POST accounts/active {id}`: new runs use it (runs already going keep theirs), and it is the account switching
+//!   by itself comes back to. `POST accounts/auto {on}`: switch by itself when the account in use runs out (the board's
+//!   limit checks do the switching, `runloop::accounts`). `POST accounts/chrome {id}`: the
 //!   account Chrome is paired with. `POST accounts/remove {id}`: off the list only; its folder and Keychain login stay,
 //!   so adding it again is quick and nothing of the user's is deleted.
 //! - Changes are for the user only (the router's `userOnly`, as the sign-in).
@@ -36,8 +38,6 @@ pub struct ClaudeAccounts {
     root: PathBuf,
     bin: String,
     emit: Emit,
-    /// Changes of the list one at a time (read, change, write).
-    write: Mutex<()>,
     usage: Mutex<HashMap<String, Arc<UsageCache>>>,
     status: Mutex<HashMap<String, Status>>,
     refreshing: Mutex<bool>,
@@ -45,7 +45,7 @@ pub struct ClaudeAccounts {
 
 impl ClaudeAccounts {
     pub fn new(root: PathBuf, bin: String, emit: Emit) -> Arc<Self> {
-        Arc::new(ClaudeAccounts { root, bin, emit, write: Mutex::new(()), usage: Mutex::new(HashMap::new()), status: Mutex::new(HashMap::new()), refreshing: Mutex::new(false) })
+        Arc::new(ClaudeAccounts { root, bin, emit, usage: Mutex::new(HashMap::new()), status: Mutex::new(HashMap::new()), refreshing: Mutex::new(false) })
     }
 
     /// An added account's folder, when it is on the list (the sign-in's `account`).
@@ -88,7 +88,7 @@ impl ClaudeAccounts {
                 })
             })
             .collect();
-        json!({ "accounts": rows, "active": list.active, "chrome": list.chrome })
+        json!({ "accounts": rows, "active": list.active, "chrome": list.chrome, "home": list.home, "auto": list.auto })
     }
 
     fn changed(&self) {
@@ -124,12 +124,13 @@ impl ClaudeAccounts {
             {
                 self.status.lock().insert(a.id.clone(), Status { checked_at: ckanban_core::time::now_ms(), signed_in: Some(signed_in) });
                 if email.is_some() && email != a.email {
-                    let _g = self.write.lock();
-                    let mut now = Accounts::load(&self.root);
-                    if let Some(x) = now.list.iter_mut().find(|x| x.id == a.id) {
-                        x.email = email;
-                        let _ = now.save(&self.root);
-                    }
+                    let _ = accounts::update(&self.root, |now| match now.list.iter_mut().find(|x| x.id == a.id) {
+                        Some(x) => {
+                            x.email = email;
+                            (true, ())
+                        }
+                        None => (false, ()),
+                    });
                 }
             }
             if let Some(c) = self.cache(&a.id) {
@@ -142,21 +143,17 @@ impl ClaudeAccounts {
 
     /// Changes the list under the write lock, saves it and tells the pages.
     fn change(&self, f: impl FnOnce(&mut Accounts) -> Result<(), Answer>) -> Result<Value, Answer> {
-        {
-            let _g = self.write.lock();
-            let mut list = Accounts::load(&self.root);
-            f(&mut list)?;
-            list.save(&self.root).map_err(|e| Answer::error(500, &format!("Could not save the accounts: {e}")))?;
-        }
+        accounts::update(&self.root, |list| match f(list) {
+            Ok(()) => (true, Ok(())),
+            Err(a) => (false, Err(a)),
+        })
+        .map_err(|e| Answer::error(500, &format!("Could not save the accounts: {e}")))??;
         self.changed();
         Ok(self.view())
     }
 
     async fn add(self: &Arc<Self>) -> Result<Value, Answer> {
-        let next = {
-            let _g = self.write.lock();
-            Accounts::load(&self.root).next()
-        };
+        let next = Accounts::load(&self.root).next();
         let Some(next) = next else { return Err(Answer::error(400, &format!("At most {} accounts", accounts::MAX_ACCOUNTS))) };
         let dir = accounts::config_dir(&self.root, &next.id).expect("an added account has a folder");
         let home = accounts::home_config_dir();
@@ -202,12 +199,22 @@ impl ClaudeAccounts {
             Ok(b) => b,
             Err(a) => return a,
         };
+        if sub == Some("auto") {
+            let Some(on) = b.get("on").and_then(Value::as_bool) else { return Answer::error(400, "on is required") };
+            return match self.change(|l| {
+                l.set_auto(on);
+                Ok(())
+            }) {
+                Ok(v) => Answer::Json(200, v),
+                Err(a) => a,
+            };
+        }
         let Some(id) = b.get("id").and_then(Value::as_str).map(str::to_string) else { return Answer::error(400, "id is required") };
         let known = |l: &Accounts| if l.get(&id).is_some() { Ok(()) } else { Err(Answer::error(404, "No such account")) };
         let r = match sub {
             Some("active") => self.change(|l| {
                 known(l)?;
-                l.active = id.clone();
+                l.pick(&id);
                 Ok(())
             }),
             Some("chrome") => self.change(|l| {
@@ -221,7 +228,8 @@ impl ClaudeAccounts {
                     return Err(Answer::error(400, "Account A is Claude Code's own sign-in and stays"));
                 }
                 l.list.retain(|a| a.id != id);
-                for k in [&mut l.active, &mut l.chrome] {
+                l.out.remove(&id);
+                for k in [&mut l.active, &mut l.chrome, &mut l.home] {
                     if *k == id {
                         *k = accounts::DEFAULT_ID.into();
                     }
@@ -279,6 +287,11 @@ mod tests {
         assert_eq!(ckanban_core::claude_accounts::for_run(&root, true).unwrap().name, "A");
         let (s, _) = json_of(acc.answer(&call("POST", &p("claude-signin/accounts/active"), br#"{"id":"zz"}"#, &ok)).await);
         assert_eq!(s, 404);
+        assert_eq!((v["home"].as_str(), v["auto"].as_bool()), (Some("b"), Some(true)));
+        let (s, v) = json_of(acc.answer(&call("POST", &p("claude-signin/accounts/auto"), br#"{"on":false}"#, &ok)).await);
+        assert_eq!((s, v["auto"].as_bool()), (200, Some(false)));
+        let (s, _) = json_of(acc.answer(&call("POST", &p("claude-signin/accounts/auto"), br#"{}"#, &ok)).await);
+        assert_eq!(s, 400);
         let (s, _) = json_of(acc.answer(&call("POST", &p("claude-signin/accounts/remove"), br#"{"id":"default"}"#, &ok)).await);
         assert_eq!(s, 400);
         let (_, v) = json_of(acc.answer(&call("POST", &p("claude-signin/accounts/remove"), br#"{"id":"b"}"#, &ok)).await);

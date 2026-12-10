@@ -54,12 +54,23 @@ export function cardAccountLine(t: { claudeAccount?: { name: string; chrome: boo
   return a.chrome ? `Uses Chrome · runs on ${a.name}` : `Runs on ${a.name}`;
 }
 
-/** A Chrome ticket waiting on the usage limit: "Waiting: Chrome's account A is out of usage. Starts at 14:00." */
+/** A Chrome ticket waiting on the usage limit: "Uses Chrome, so it waits for A. Starts at 22:00." */
 export function chromeWaitText(t: { claudeAccount?: { name: string; chrome: boolean } | null; limit?: { resetAt: string } | null }, now = Date.now()): string | null {
   const a = t.claudeAccount;
   if (!a?.chrome) return null;
   const at = t.limit?.resetAt ? ` Starts at ${clockTime(t.limit.resetAt, now)}.` : "";
-  return `Waiting: Chrome's account ${a.name} is out of usage.${at}`;
+  return `Uses Chrome, so it waits for ${a.name}.${at}`;
+}
+
+/** A run whose account ran out and carried on with another: "A ran out at 17:42. Carrying on with B." */
+export function accountSwapText(t: { accountSwap?: { from: string; to: string; at: string } | null }, now = Date.now()): string | null {
+  const s = t.accountSwap;
+  return s ? `${s.from} ran out at ${clockTime(s.at, now)}. Carrying on with ${s.to}.` : null;
+}
+
+/** The line under "Switch by itself": "When one runs out, use the next. Back to A when it resets." */
+export function autoSwitchLine(s: ClaudeAccountsState): string {
+  return `When one runs out, use the next. Back to ${accountById(s, s.home)?.name ?? "A"} when it resets.`;
 }
 
 /** The card badge for that wait: "Chrome's account A is out · starts 4:00" (null for other tickets). */

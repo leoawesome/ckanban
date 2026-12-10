@@ -16,6 +16,7 @@ pub mod board;
 mod dont_touch;
 mod followups;
 mod limits;
+mod accounts;
 pub mod once;
 pub mod done_check;
 pub mod ideas;

@@ -136,6 +136,7 @@ export const api = {
   claudeAccountAdd: () => req<{ added: string; state: ClaudeAccountsState }>("POST", "/api/claude-signin/accounts/add", {}),
   claudeAccountUse: (id: string) => req<ClaudeAccountsState>("POST", "/api/claude-signin/accounts/active", { id }),
   claudeAccountChrome: (id: string) => req<ClaudeAccountsState>("POST", "/api/claude-signin/accounts/chrome", { id }),
+  claudeAccountAuto: (on: boolean) => req<ClaudeAccountsState>("POST", "/api/claude-signin/accounts/auto", { on }),
   claudeAccountRemove: (id: string) => req<ClaudeAccountsState>("POST", "/api/claude-signin/accounts/remove", { id }),
   claudeSignInPaste: (id: number, code: string) => req<ClaudeSignInState>("POST", "/api/claude-signin/paste", { id, code }),
   claudeSignInCancel: (id: number) => req<ClaudeSignInState>("POST", "/api/claude-signin/cancel", { id }),

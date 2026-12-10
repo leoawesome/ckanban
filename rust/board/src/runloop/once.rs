@@ -694,7 +694,7 @@ impl RunLoop {
         let mut setup = self.run_setup(&slug, &t, &prep.profile, prep.refine, &session.session_id, session.existed, prep.system_prompt.clone(), cap, browsers.as_ref(), &prep.output_dir.to_string_lossy());
         // Which Claude account the card names ("Runs on B"); null with one account. Only written when it changed.
         let account = ckanban_core::claude_accounts::for_run(&self.root, setup.needs_chrome)
-            .map(|a| json!({ "name": a.name, "chrome": setup.needs_chrome && a.chrome }))
+            .map(|a| json!({ "id": a.id, "name": a.name, "chrome": setup.needs_chrome && a.chrome }))
             .unwrap_or(Value::Null);
         if t.get("claudeAccount").unwrap_or(&Value::Null) != &account {
             self.patch_quiet(&slug, &id, obj(json!({ "claudeAccount": account })));
@@ -999,6 +999,10 @@ impl RunLoop {
         base.insert("stalled".into(), Value::Null);
         base.insert("sessionStarted".into(), Value::Bool(started));
         base.insert("runEndedAt".into(), Value::String(now_iso()));
+        // "A ran out. Carrying on with B." shows while the run that carried on goes; its end clears it.
+        if self.get(slug, id).is_some_and(|t| t.get("accountSwap").is_some_and(|v| !v.is_null())) {
+            base.insert("accountSwap".into(), Value::Null);
+        }
         // Which model the run really used (an alias like "sonnet" names a full version only here), and whether Claude
         // said the model it asked for doesn't exist (a retired version): the card warns until the model is changed.
         let (used, gone) = rules::run_model(&out.events);
@@ -1057,6 +1061,13 @@ impl RunLoop {
         // The account hit its usage limit: not a failure of the work.
         let limited = if quiet || result.is_some() { None } else { self.provider.limit(&out.events, if out.code != 0 { &out.stderr } else { "" }) };
         if let Some(m) = limited {
+            // With several accounts and switching by itself on: carry on now on the account new runs use.
+            let reset = super::limit::parse_reset(&m.message, self.now());
+            if !stop_requested
+                && let Some(text) = self.account_ran_out(slug, id, reset, started)
+            {
+                return Next::Again(text);
+            }
             self.limit_hit(slug, id, base, &m.message);
             return Next::Done;
         }

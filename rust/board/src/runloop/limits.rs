@@ -100,6 +100,11 @@ impl RunLoop {
         let off = t.get("autoContinue") == Some(&Value::Bool(false));
         let auto = !off && !capped;
         let mut limit = obj(json!({ "resetAt": ckanban_core::time::iso(reset), "auto": auto, "at": ckanban_core::time::iso(now), "message": message }));
+        // With several Claude accounts: which one ran out, so the ticket can carry on with another (not Chrome's).
+        if let Some(a) = t.get("claudeAccount").filter(|a| a.get("id").is_some()) {
+            limit.insert("account".into(), a.get("id").cloned().unwrap_or(Value::Null));
+            limit.insert("chrome".into(), a.get("chrome").cloned().unwrap_or(Value::Bool(false)));
+        }
         if capped && !off {
             limit.insert("capped".into(), Value::Bool(true));
         }
@@ -154,10 +159,21 @@ impl RunLoop {
 
     /// `dueContinues`: tickets waiting for a usage limit to reset whose automatic continue is due.
     pub fn due_continues(&self, slug: &str, delay_ms: f64) -> Vec<String> {
+        self.due_waits(slug, delay_ms, None).0
+    }
+
+    /// The tickets whose automatic continue is due, and those that can carry on with the account in use (`to`) now.
+    fn due_waits(&self, slug: &str, delay_ms: f64, to: Option<&ckanban_core::claude_accounts::Accounts>) -> (Vec<String>, Vec<String>) {
         let now = self.now();
         let list = self.tickets.list(slug);
-        list.tickets
+        let carry: Vec<String> = match to {
+            Some(to) => list.tickets.iter().filter(|t| Self::carry_due(t, to) && !self.is_running(slug, &t.id)).map(|t| t.id.clone()).collect(),
+            None => Vec::new(),
+        };
+        let due = list
+            .tickets
             .iter()
+            .filter(|t| !carry.contains(&t.id))
             .filter(|t| {
                 let l = t.get("limit");
                 t.s("outcome") == Some("limit")
@@ -167,13 +183,22 @@ impl RunLoop {
                     && l.and_then(|l| l.get("resetAt")).and_then(Value::as_str).map(super::followup::iso_ms).is_some_and(|r| r + delay_ms <= now)
             })
             .map(|t| t.id.clone())
-            .collect()
+            .collect();
+        (due, carry)
     }
 
-    /// One pass of the limit watcher (blocking).
+    /// One pass of the limit watcher (blocking): Claude accounts that reset first, so the continues below use them.
     pub fn limit_tick(&self) {
+        self.accounts_tick();
+        let to = self.carry_target();
         for slug in self.boards() {
-            for id in self.due_continues(&slug, CONTINUE_DELAY_MS) {
+            let (due, carry) = self.due_waits(&slug, CONTINUE_DELAY_MS, to.as_ref());
+            if let Some(to) = &to {
+                for id in carry {
+                    self.carry_on(&slug, &id, to);
+                }
+            }
+            for id in due {
                 if let Err(e) = self.continue_after_limit(&slug, &id, true) {
                     eprintln!("ticket {slug}/{id}: automatic continue after the usage limit failed: {e}");
                 }

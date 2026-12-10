@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
+import { toast } from "../../components/toast";
 import { api, onReconnect, subscribe } from "../../lib/api";
 import type { ClaudeAccountsState } from "../../lib/api/types/claudeAccounts";
 
@@ -22,7 +23,11 @@ export function reloadAccounts(check = false) {
 function start() {
   reloadAccounts();
   const offReconnect = onReconnect(() => reloadAccounts());
-  const off = subscribe((e) => { if (e.type === "claude-accounts.updated") setAccounts(e.state); });
+  const off = subscribe((e) => {
+    if (e.type === "claude-accounts.updated") setAccounts(e.state);
+    // The board switched accounts by itself: "A ran out. New runs use B until A resets at 22:00."
+    if (e.type === "claude-accounts.switched") { toast(e.text); reloadAccounts(); }
+  });
   stop = () => { off(); offReconnect(); };
 }
 

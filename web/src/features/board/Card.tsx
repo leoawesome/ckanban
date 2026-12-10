@@ -11,7 +11,7 @@ import { capWait } from "../usage/capText";
 import { LimitActions } from "../../components/LimitActions";
 import { StallActions, stallWait } from "../../components/StallActions";
 import { clockTime, limitLabel, limitWait } from "../usage/limitText";
-import { cardAccountLine, chromeLimitLabel, chromeWaitText } from "../claudeAccounts/accountsText";
+import { accountSwapText, cardAccountLine, chromeLimitLabel, chromeWaitText } from "../claudeAccounts/accountsText";
 import { DeviceChips } from "../helper/Needs";
 import { ImportantStar } from "../../components/StarToggle";
 import { elapsed, fullTime, plainPreview, timeAgo } from "../../lib/time";
@@ -410,7 +410,8 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
         </div>
       )}
       {/* With several Claude accounts: which one this run uses ("Runs on B", "Uses Chrome · runs on A"). */}
-      {ownWorking && cardAccountLine(ticket) && <div className="card-acct">{cardAccountLine(ticket)}</div>}
+      {ownWorking && accountSwapText(ticket) ? <div className="card-acct swap">{accountSwapText(ticket)}</div>
+        : ownWorking && cardAccountLine(ticket) && <div className="card-acct">{cardAccountLine(ticket)}</div>}
       {tryIt && (
         <div className={`card-try${tryIt.warn ? " warn" : ""}`} title={tryIt.text}>
           {tryIt.warn ? tryIt.text : <><span className="card-try-label">Try this:</span> {tryIt.text}</>}

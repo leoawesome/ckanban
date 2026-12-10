@@ -145,6 +145,7 @@ export type BusEvent =
   | { type: "disk.freeup"; status: FreeUp }
   | { type: "claude-signin.updated"; state: ClaudeSignInState }
   | { type: "claude-accounts.updated"; state: ClaudeAccountsState }
+  | { type: "claude-accounts.switched"; text: string }
   | { type: "helper.updated" }
   /** ticket: the one ticket the message is about (the toast's Open goes there), null or missing when none. */
   | { type: "helper.message"; id: string; level: string; oneLine: string; ticket?: { board: string; ticketId: string } | null }

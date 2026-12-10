@@ -291,7 +291,9 @@ export interface Ticket {
   limit?: { resetAt: string; auto: boolean; capped?: boolean; at: string; message: string } | null;
   /** With several Claude accounts: the one its last run used ("B"); chrome: it needs Chrome, so it stays on Chrome's
    *  account. Missing or null with one account. */
-  claudeAccount?: { name: string; chrome: boolean } | null;
+  claudeAccount?: { id?: string; name: string; chrome: boolean } | null;
+  /** The run's account ran out and it carried on with another one (cleared when that run ends). */
+  accountSwap?: { from: string; to: string; at: string } | null;
   /** false: automatic continues after the usage limit are off for this ticket. */
   autoContinue?: boolean;
   /** Per-run spending cap for this ticket: a positive amount, 0 for none; missing/null: the board's. */

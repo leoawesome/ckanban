@@ -97,6 +97,7 @@ export function StatusPill({ state, board, openRequest }: { state: UsageState; b
         {loadingRuns && <span className="pill-skeleton" aria-hidden />}
         {acc.chromeOut && <span className="acct-dot" role="img" aria-label="Chrome's account is out of usage" title="Chrome's account is out of usage: tickets that use Chrome wait until it resets" />}
         {loadingRuns && label ? ` · ${label}` : label}
+        {several(accounts) && accounts.auto && <span className="acct-auto-mark" title="Switches account by itself when one runs out">Auto</span>}
       </button>
       {open && (
         <div className="usage-pop" role="dialog" aria-label="Runs and Claude plan usage">

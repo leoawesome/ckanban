@@ -586,15 +586,23 @@ Each bot (`claude`, `you` or a teammate in handle form: lowercase letters, digit
   CLI are refused. The code goes to the child's stdin only, never to a log, a file or an answer. Event
   `claude-signin.updated` `{state}` (without `url`).
 - Several Claude accounts (`claude_accounts.rs`): `GET /api/claude-signin/accounts` (`?check=1` checks each added
-  account's sign-in now) answers `{accounts: [{id, name, email, signedIn, usage}], active, chrome}` at once from memory;
+  account's sign-in now) answers `{accounts: [{id, name, email, signedIn, usage}], active, chrome, home, auto}` at once from memory;
   `usage` is each added account's own `/api/usage`-shaped answer (null for A, whose usage stays `/api/usage`), refreshed in the background with
   the same one-a-minute gap, then event `claude-accounts.updated` `{state}`. User only (`userOnly`): `POST
-  .../accounts/add` (the next letter, at most 6; `{added, state}`), `.../active {id}` (new runs use it), `.../chrome
+  .../accounts/add` (the next letter, at most 6; `{added, state}`), `.../active {id}` (new runs use it, and it is `home`), `.../auto {on}` (switch by itself; off keeps the account in use as home; 400 without `on`), `.../chrome
   {id}` (the account Chrome is paired with), `.../remove {id}` (off the list only; A can't be removed; 404 unknown
   id). `POST /api/claude-signin/start {account}` signs an added account in, in its own folder (404 unknown).
   Runs: a ticket run that needs Chrome (it picked a Chrome itself, or its title, text or tags say "chrome" or
   "browser") uses the Chrome account, every other run and side call the active one; an account other than Chrome's
-  runs without `--chrome`. The ticket gets `claudeAccount` `{name, chrome}` (null with one account).
+  runs without `--chrome`. The ticket gets `claudeAccount` `{id, name, chrome}` (null with one account).
+  Switch by itself (`auto`, default on): a run that hits its usage limit marks its account out (`out`); when it was
+  the active one, the next account (list order) not out and whose saved usage isn't full becomes active and event
+  `claude-accounts.switched` `{text}` goes out ("A ran out. New runs use B until A resets at 22:00."). A run that
+  doesn't need Chrome (and whose automatic continue is on) then carries on at once with "continue" in the same
+  session on the active account, with `accountSwap` `{from, to, at}` on the ticket until that run ends; a ticket
+  already waiting on a limit (`limit.account`, `limit.chrome`) carries on the same way at the next limit-watcher pass.
+  Chrome runs keep Chrome's account and wait for its reset. When `home` resets the watcher makes it active again
+  ("A reset. New runs use A again."); when every account was out, the first one to reset is used.
 - None of the `/api/mcp` and `/api/agents` routes has a user-only or run check (see Quirks).
 - Pass creation (`AddPassInput`): `{kind: "key", name, secret, envName?, url?, board?}` (`envName` defaults from the
   name, e.g. `LINEAR_KEY`; 409 when taken on the same board or for automations), `{kind: "mcp", url, name?}` (https,

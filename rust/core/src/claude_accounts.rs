@@ -13,8 +13,14 @@
 //!   account is marked as Chrome's. A run that needs Chrome always uses that account; every other run uses the active
 //!   one. Which runs need Chrome is `needs_chrome`.
 //!
-//! `claude-accounts.json`: `{"accounts":[{"id","name","email"?}], "active": id, "chrome": id}`; a small fixed-size
-//! file, read whole.
+//! - Switch by itself (`auto`, on unless turned off): the account the user picked is "home". When the account new runs
+//!   use hits its usage limit (`ran_out`), new runs use the next account with usage left; when home resets (`tick`),
+//!   new runs go back to it. A tap on an account (`pick`) makes it home and the one in use. Which accounts are out
+//!   and until when is `out` (epoch ms), from the limit messages of runs, and each account's saved usage numbers.
+//!
+//! `claude-accounts.json`: `{"accounts":[{"id","name","email"?}], "active": id, "chrome": id, "home": id, "auto": bool,
+//! "out": {id: resetMs}}`; a small fixed-size file, read whole. Every change goes through `update` (one at a time in
+//! this process: the board's limit checks and the user's taps both write it).
 
 use std::path::{Path, PathBuf};
 
@@ -47,6 +53,21 @@ pub struct Accounts {
     pub list: Vec<Account>,
     pub active: String,
     pub chrome: String,
+    /// The account the user picked: new runs go back to it when it resets.
+    pub home: String,
+    /// Switch by itself when the account in use runs out.
+    pub auto: bool,
+    /// Accounts known to be out of usage, and when they reset (epoch ms).
+    pub out: std::collections::BTreeMap<String, f64>,
+}
+
+/// What `ran_out` or `tick` changed about the account new runs use (names, for the message).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Switch {
+    /// `from` ran out; new runs use `to` until `from` resets at `until`.
+    Out { from: String, to: String, until: f64 },
+    /// `name` reset and new runs use it (again: it is home).
+    Reset { name: String, again: bool },
 }
 
 /// Which account a run uses, when there is more than one.
@@ -66,8 +87,35 @@ fn default_account() -> Account {
 
 impl Default for Accounts {
     fn default() -> Self {
-        Accounts { list: vec![default_account()], active: DEFAULT_ID.into(), chrome: DEFAULT_ID.into() }
+        Accounts { list: vec![default_account()], active: DEFAULT_ID.into(), chrome: DEFAULT_ID.into(), home: DEFAULT_ID.into(), auto: true, out: Default::default() }
     }
+}
+
+/// The account's saved plan usage says a window is full: when the last full one resets (epoch ms). A's numbers are
+/// `usage-last.json`, an added account's `claude-accounts/usage-<id>.json` (both written by the usage checks).
+pub fn full_until(root: &Path, id: &str, now: f64) -> Option<f64> {
+    let file = if id == DEFAULT_ID { root.join("usage-last.json") } else { root.join(DIR).join(format!("usage-{id}.json")) };
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
+    v.pointer("/last/windows")?
+        .as_array()?
+        .iter()
+        .filter(|w| w.get("percent").and_then(Value::as_f64).is_some_and(|p| p >= 100.0))
+        .filter_map(|w| w.get("resetsAt").and_then(Value::as_str).and_then(crate::time::parse_date))
+        .filter(|r| *r > now)
+        .reduce(f64::max)
+}
+
+static WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Reads the list, lets `f` change it and saves it when `f` says it changed (one change at a time). Blocking, short.
+pub fn update<T>(root: &Path, f: impl FnOnce(&mut Accounts) -> (bool, T)) -> std::io::Result<T> {
+    let _g = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut a = Accounts::load(root);
+    let (changed, out) = f(&mut a);
+    if changed {
+        a.save(root)?;
+    }
+    Ok(out)
 }
 
 /// Claude Code's own folder (A's): `CLAUDE_CONFIG_DIR`, else `~/.claude`.
@@ -103,7 +151,17 @@ impl Accounts {
         }
         let known = |k: &str| v.get(k).and_then(Value::as_str).filter(|i| list.iter().any(|a| a.id == *i)).unwrap_or(DEFAULT_ID).to_string();
         let (active, chrome) = (known("active"), known("chrome"));
-        Accounts { list, active, chrome }
+        let home = if v.get("home").is_some() { known("home") } else { active.clone() };
+        let auto = v.get("auto").and_then(Value::as_bool).unwrap_or(true);
+        let out = v
+            .get("out")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .filter(|(id, _)| list.iter().any(|a| a.id == **id))
+            .filter_map(|(id, r)| Some((id.clone(), r.as_f64()?)))
+            .collect();
+        Accounts { list, active, chrome, home, auto, out }
     }
 
     pub fn to_json(&self) -> Value {
@@ -120,7 +178,8 @@ impl Accounts {
                 Value::Object(m)
             })
             .collect();
-        json!({ "accounts": list, "active": self.active, "chrome": self.chrome })
+        let out: Map<String, Value> = self.out.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+        json!({ "accounts": list, "active": self.active, "chrome": self.chrome, "home": self.home, "auto": self.auto, "out": out })
     }
 
     /// The saved list, or A alone when there is none (or it can't be read).
@@ -146,6 +205,83 @@ impl Accounts {
             name: c.to_string(),
             email: None,
         })
+    }
+
+    fn name(&self, id: &str) -> String {
+        self.get(id).map(|a| a.name.clone()).unwrap_or_else(|| "A".into())
+    }
+
+    /// The account is out of usage now: a run hit its limit and it hasn't reset, or its saved numbers say it is full.
+    pub fn is_out(&self, root: &Path, id: &str, now: f64) -> bool {
+        self.out.get(id).is_some_and(|r| *r > now) || full_until(root, id, now).is_some()
+    }
+
+    /// A tap on an account: new runs use it, and it is the one they go back to.
+    pub fn pick(&mut self, id: &str) {
+        self.active = id.into();
+        self.home = id.into();
+    }
+
+    /// Switch by itself on or off. Off keeps the account in use now, which becomes the user's pick.
+    pub fn set_auto(&mut self, on: bool) {
+        self.auto = on;
+        if !on {
+            self.home = self.active.clone();
+        }
+    }
+
+    /// A run on account `id` hit its usage limit, which resets at `reset`. Marks it out; when it is the account new
+    /// runs use and switching by itself is on, the next account (in list order) with usage left becomes it.
+    pub fn ran_out(&mut self, root: &Path, id: &str, reset: f64, now: f64) -> Option<Switch> {
+        self.get(id)?;
+        self.out.insert(id.into(), reset);
+        if !self.auto || self.active != id || self.list.len() < 2 {
+            return None;
+        }
+        let at = self.list.iter().position(|a| a.id == id).unwrap_or(0);
+        let n = self.list.len();
+        let next = (1..n).map(|k| &self.list[(at + k) % n]).find(|a| !self.is_out(root, &a.id, now))?.id.clone();
+        self.active = next.clone();
+        Some(Switch::Out { from: self.name(id), to: self.name(&next), until: reset })
+    }
+
+    /// Where a run cut off on `ran_out_id` carries on now: the account new runs use, when switching by itself is on,
+    /// it is another one with usage left, and the run doesn't need Chrome (those stay on Chrome's account).
+    pub fn carry_on_with(&self, root: &Path, ran_out_id: &str, needs_chrome: bool, now: f64) -> Option<&Account> {
+        if self.list.len() < 2 || !self.auto || needs_chrome || self.active == ran_out_id || self.is_out(root, &self.active, now) {
+            return None;
+        }
+        self.get(&self.active)
+    }
+
+    /// Forgets the limits that have reset. The first return is whether anything changed (to save); the second, when
+    /// the account new runs use changed or came back: home is back when it reset, else an account that reset while
+    /// every account was out is used.
+    pub fn tick(&mut self, root: &Path, now: f64) -> (bool, Option<Switch>) {
+        let reset: Vec<String> = self.out.iter().filter(|(_, r)| **r <= now).map(|(id, _)| id.clone()).collect();
+        if reset.is_empty() {
+            return (false, None);
+        }
+        for id in &reset {
+            self.out.remove(id);
+        }
+        if !self.auto || self.list.len() < 2 {
+            return (true, None);
+        }
+        if self.active != self.home && reset.contains(&self.home) && !self.is_out(root, &self.home, now) {
+            self.active = self.home.clone();
+            return (true, Some(Switch::Reset { name: self.name(&self.home), again: true }));
+        }
+        if reset.contains(&self.active) && !self.is_out(root, &self.active, now) {
+            return (true, Some(Switch::Reset { name: self.name(&self.active), again: self.active == self.home }));
+        }
+        if self.is_out(root, &self.active, now) {
+            if let Some(id) = reset.iter().find(|id| !self.is_out(root, id, now)).cloned() {
+                self.active = id.clone();
+                return (true, Some(Switch::Reset { name: self.name(&id), again: id == self.home }));
+            }
+        }
+        (true, None)
     }
 
     /// The account a run uses: Chrome's when it needs Chrome, else the active one. None with one account only.
@@ -267,6 +403,86 @@ mod tests {
         let a = Accounts::from_json(&json!({ "accounts": [{ "id": "../x" }, { "id": "b", "name": "B" }, { "id": "b" }], "active": "zz", "chrome": "b" }));
         assert_eq!(a.list.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["default", "b"]);
         assert_eq!((a.active.as_str(), a.chrome.as_str()), ("default", "b"));
+    }
+
+    fn two(root: &Path) -> Accounts {
+        let mut a = Accounts::default();
+        a.list.push(a.next().unwrap());
+        a.save(root).unwrap();
+        a
+    }
+
+    #[test]
+    fn old_files_switch_by_itself_from_the_pick() {
+        let a = Accounts::from_json(&json!({ "accounts": [{ "id": "b", "name": "B" }], "active": "b", "chrome": "default" }));
+        assert_eq!((a.home.as_str(), a.auto, a.out.len()), ("b", true, 0));
+        let back = Accounts::from_json(&a.to_json());
+        assert_eq!(back, a);
+    }
+
+    #[test]
+    fn out_swaps_to_the_next_then_back_when_home_resets() {
+        let root = tmp("swap");
+        let mut a = two(&root);
+        let (now, reset) = (1_000_000.0, 5_000_000.0);
+        assert_eq!(a.ran_out(&root, "default", reset, now), Some(Switch::Out { from: "A".into(), to: "B".into(), until: reset }));
+        assert_eq!((a.active.as_str(), a.home.as_str()), ("b", "default"));
+        // A plain run cut off on A carries on with B; a Chrome run stays on A.
+        assert_eq!(a.carry_on_with(&root, "default", false, now).map(|x| x.name.as_str()), Some("B"));
+        assert_eq!(a.carry_on_with(&root, "default", true, now), None);
+        assert_eq!(a.for_run(&root, true).unwrap().name, "A");
+        // Before the reset nothing changes; after it, A again.
+        assert_eq!(a.tick(&root, reset - 1.0), (false, None));
+        assert_eq!(a.tick(&root, reset), (true, Some(Switch::Reset { name: "A".into(), again: true })));
+        assert_eq!(a.active, "default");
+    }
+
+    #[test]
+    fn every_account_out_waits_for_the_first_reset() {
+        let root = tmp("allout");
+        let mut a = two(&root);
+        a.ran_out(&root, "default", 9_000.0, 100.0);
+        // B runs out too: nowhere to go, B stays in use and runs wait.
+        assert_eq!(a.ran_out(&root, "b", 5_000.0, 200.0), None);
+        assert_eq!(a.active, "b");
+        assert_eq!(a.carry_on_with(&root, "b", false, 200.0), None);
+        // B resets first: new runs use B, and a run that waited on A carries on with it.
+        assert_eq!(a.tick(&root, 5_000.0), (true, Some(Switch::Reset { name: "B".into(), again: false })));
+        assert_eq!(a.carry_on_with(&root, "default", false, 5_000.0).map(|x| x.name.as_str()), Some("B"));
+        assert_eq!(a.tick(&root, 9_000.0), (true, Some(Switch::Reset { name: "A".into(), again: true })));
+    }
+
+    #[test]
+    fn off_and_manual_picks() {
+        let root = tmp("off");
+        let mut a = two(&root);
+        a.set_auto(false);
+        assert_eq!(a.ran_out(&root, "default", 5_000.0, 0.0), None);
+        assert_eq!(a.active, "default");
+        assert_eq!(a.carry_on_with(&root, "default", false, 0.0), None);
+        assert_eq!(a.tick(&root, 5_000.0), (true, None));
+        // A tap is the new home: it stays until it runs out.
+        a.set_auto(true);
+        a.pick("b");
+        assert_eq!(a.ran_out(&root, "b", 7_000.0, 6_000.0).map(|_| a.active.clone()), Some("default".into()));
+        assert_eq!(a.tick(&root, 7_000.0).1, Some(Switch::Reset { name: "B".into(), again: true }));
+        // An account out of usage by its own numbers is skipped.
+        std::fs::create_dir_all(root.join(DIR)).unwrap();
+        std::fs::write(root.join(DIR).join("usage-b.json"), r#"{"last":{"windows":[{"key":"five_hour","percent":100,"resetsAt":"2100-01-01T00:00:00Z"}]}}"#).unwrap();
+        assert!(a.is_out(&root, "b", 0.0));
+        a.pick("default");
+        assert_eq!(a.ran_out(&root, "default", 9_000.0, 8_000.0), None);
+        assert_eq!(a.active, "default");
+    }
+
+    #[test]
+    fn update_saves_only_changes() {
+        let root = tmp("update");
+        update(&root, |_| (false, ())).unwrap();
+        assert!(!root.join(FILE).exists());
+        two(&root);
+        update(&root, |a| (true, a.set_auto(false))).unwrap();
+        assert!(!Accounts::load(&root).auto);
     }
 
     #[test]

@@ -39,7 +39,7 @@ async function runTicket(title: string, body = ""): Promise<any> {
 test("one account: the list is A alone and runs get no folder of ours", async () => {
   const r = await d.api("GET", "/api/claude-signin/accounts");
   expect(r.status).toBe(200);
-  expect(r.data).toMatchObject({ active: "default", chrome: "default" });
+  expect(r.data).toMatchObject({ active: "default", chrome: "default", home: "default", auto: true });
   expect(r.data.accounts.map((a: any) => a.name)).toEqual(["A"]);
   const { id, call } = await runTicket("Fix a typo");
   expect(call.env.CLAUDE_CONFIG_DIR).toBe(d.env.CLAUDE_CONFIG_DIR);
@@ -72,19 +72,19 @@ test("add B, make it active: plain runs use B's folder, Chrome runs stay on A", 
   expect(plain.call.env.CLAUDE_CONFIG_DIR).toBe(folder);
   expect(plain.call.args).toContain("--no-chrome");
   await until(async () => (await view(d, SLUG, plain.id)).claudeAccount?.name === "B" || null);
-  expect((await view(d, SLUG, plain.id)).claudeAccount).toEqual({ name: "B", chrome: false });
+  expect((await view(d, SLUG, plain.id)).claudeAccount).toEqual({ id: "b", name: "B", chrome: false });
 
   const chrome = await runTicket("X replies", "Use Chrome to post the replies.");
   expect(chrome.call.env.CLAUDE_CONFIG_DIR).toBe(d.env.CLAUDE_CONFIG_DIR);
   await until(async () => (await view(d, SLUG, chrome.id)).claudeAccount?.name === "A" || null);
-  expect((await view(d, SLUG, chrome.id)).claudeAccount).toEqual({ name: "A", chrome: true });
+  expect((await view(d, SLUG, chrome.id)).claudeAccount).toEqual({ id: "default", name: "A", chrome: true });
 });
 
 test("remove B: off the list, A active again, its folder kept", async () => {
   expect((await phone(d, "POST", "/api/claude-signin/accounts/remove", { id: "default" })).status).toBe(400);
   const r = await phone(d, "POST", "/api/claude-signin/accounts/remove", { id: "b" });
   expect(r.status).toBe(200);
-  expect(r.data).toMatchObject({ active: "default", chrome: "default" });
+  expect(r.data).toMatchObject({ active: "default", chrome: "default", home: "default", auto: true });
   expect(r.data.accounts).toHaveLength(1);
   expect(existsSync(join(d.home, "claude-accounts", "b", "projects"))).toBe(true);
 });

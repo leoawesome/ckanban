@@ -1,0 +1,118 @@
+//! Switching Claude accounts by itself (`ckanban_core::claude_accounts`, "Switch by itself" in the usage panel).
+//! - A run cut off by its account's usage limit marks the account out; when it was the one new runs use, the next
+//!   account with usage left takes over (`ran_out`). The run then carries on at once in the same conversation on that
+//!   account (history is shared), unless it needs Chrome (it stays on Chrome's account and waits for the reset) or
+//!   the ticket's automatic continue is off.
+//! - Every limit-watcher pass (`accounts_tick`, 30 s) forgets limits that reset and moves new runs back to the user's
+//!   pick; tickets already waiting on an account that ran out carry on with the one in use (`carry_due`).
+//! Cheap: one small file read per pass, and the saved usage numbers of at most a few accounts only while one is out.
+//! Each switch is a `claude-accounts.switched` event with the words the page shows as a toast.
+
+use serde_json::{Value, json};
+
+use super::board::{RunLoop, obj};
+use super::limit::{CONTINUE_TEXT, clock_time};
+use super::types::ChatOptions;
+use ckanban_core::claude_accounts::{self as accounts, Accounts, Switch};
+
+/// The account the ticket's last run used (`claudeAccount`, written as the run starts): (id, needs Chrome).
+fn run_account(t: &crate::index::ticket::Tk) -> Option<(String, bool)> {
+    let a = t.get("claudeAccount")?;
+    Some((a.get("id")?.as_str()?.to_string(), a.get("chrome").and_then(Value::as_bool).unwrap_or(false)))
+}
+
+impl RunLoop {
+    fn account_switched(&self, s: &Switch, now: f64) {
+        let text = match s {
+            Switch::Out { from, to, until } => format!("{from} ran out. New runs use {to} until {from} resets at {}.", clock_time(*until, now)),
+            Switch::Reset { name, again: true } => format!("{name} reset. New runs use {name} again."),
+            Switch::Reset { name, again: false } => format!("{name} reset. New runs use {name}."),
+        };
+        eprintln!("[board] Claude accounts: {text}");
+        self.bus.emit_json(json!({ "type": "claude-accounts.switched", "text": text }));
+    }
+
+    /// A run hit its usage limit (resets at `reset`): marks its account out and switches new runs when that is on.
+    /// Some(text to resume with) when the run carries on now on the account new runs use.
+    pub(super) fn account_ran_out(&self, slug: &str, id: &str, reset: f64, started: bool) -> Option<String> {
+        let t = self.get(slug, id)?;
+        let (acct, chrome) = run_account(&t)?;
+        let now = self.now();
+        let root = self.root.clone();
+        let (switch, to) = accounts::update(&root, |a| {
+            if a.list.len() < 2 {
+                return (false, (None, None));
+            }
+            let s = a.ran_out(&root, &acct, reset, now);
+            let to = a.carry_on_with(&root, &acct, chrome, now).map(|x| x.name.clone());
+            (true, (s, to))
+        })
+        .map_err(|e| eprintln!("[board] Claude accounts: could not save: {e}"))
+        .ok()?;
+        if let Some(s) = &switch {
+            self.account_switched(s, now);
+        }
+        if t.get("autoContinue") == Some(&Value::Bool(false)) {
+            return None;
+        }
+        let to = to?;
+        let from = t.get("claudeAccount").and_then(|a| a.get("name")).and_then(Value::as_str).unwrap_or("A").to_string();
+        let at = clock_time(now, now);
+        self.note(slug, id, &format!("{from} ran out of usage at {at}. Carrying on with {to} in the same conversation."));
+        self.patch_quiet(
+            slug,
+            id,
+            obj(json!({ "sessionStarted": started, "error": null, "accountSwap": { "from": from, "to": to, "at": ckanban_core::time::iso(now) }, "lastActivity": format!("Carrying on with {to}…") })),
+        );
+        Some(CONTINUE_TEXT.to_string())
+    }
+
+    /// The account a waiting ticket can carry on with now: the one new runs use, when switching by itself is on and
+    /// it has usage left. Read once per pass.
+    pub(super) fn carry_target(&self) -> Option<Accounts> {
+        let a = Accounts::load(&self.root);
+        (a.list.len() > 1 && a.auto && !a.is_out(&self.root, &a.active, self.now())).then_some(a)
+    }
+
+    /// A ticket waiting on a usage limit whose account ran out can carry on with `to` now (not a Chrome ticket, and
+    /// its automatic continue is on).
+    pub(super) fn carry_due(t: &crate::index::ticket::Tk, to: &Accounts) -> bool {
+        let l = t.get("limit");
+        let waits_on = l.and_then(|l| l.get("account")).and_then(Value::as_str);
+        let chrome = l.and_then(|l| l.get("chrome")).and_then(Value::as_bool).unwrap_or(true);
+        t.s("outcome") == Some("limit")
+            && t.status != "done"
+            && !chrome
+            && t.get("autoContinue") != Some(&Value::Bool(false))
+            && waits_on.is_some_and(|w| w != to.active && to.out.contains_key(w))
+    }
+
+    /// Carries a waiting ticket on with `to` (its account ran out; nothing counts against the daily continues).
+    pub(super) fn carry_on(&self, slug: &str, id: &str, to: &Accounts) {
+        let _g = self.decide.lock();
+        let Some(t) = self.get(slug, id) else { return };
+        if !Self::carry_due(&t, to) || self.is_running(slug, id) {
+            return;
+        }
+        let from = t.get("claudeAccount").and_then(|a| a.get("name")).and_then(Value::as_str).unwrap_or("A").to_string();
+        let name = to.get(&to.active).map(|a| a.name.clone()).unwrap_or_default();
+        let at = t.get("limit").and_then(|l| l.get("at")).and_then(Value::as_str).map(super::followup::iso_ms).unwrap_or_else(|| self.now());
+        let when = clock_time(at, self.now());
+        self.note(slug, id, &format!("{from} ran out of usage at {when}. Carrying on with {name} in the same conversation."));
+        self.patch_quiet(slug, id, obj(json!({ "accountSwap": { "from": from, "to": name, "at": ckanban_core::time::iso(at) } })));
+        if let Err(e) = self.chat(slug, id, CONTINUE_TEXT, ChatOptions::default()) {
+            eprintln!("ticket {slug}/{id}: carrying on with account {name} failed: {e}");
+        }
+    }
+
+    /// Forgets limits that reset and moves new runs back (one small file; saved only when something reset).
+    pub(super) fn accounts_tick(&self) {
+        let root = self.root.clone();
+        let now = self.now();
+        match accounts::update(&root, |a| a.tick(&root, now)) {
+            Ok(Some(s)) => self.account_switched(&s, now),
+            Ok(None) => {}
+            Err(e) => eprintln!("[board] Claude accounts: could not save: {e}"),
+        }
+    }
+}

@@ -19,4 +19,8 @@ export interface ClaudeAccountsState {
   active: string;
   /** The account Chrome's extension is signed in to: runs that need Chrome always use it. */
   chrome: string;
+  /** The account the user picked: switching by itself comes back to it when it resets. */
+  home: string;
+  /** Switch by itself: when the account in use runs out, new runs use the next one. */
+  auto: boolean;
 }

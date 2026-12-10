@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ClaudeAccountsState } from "../../lib/api/types/claudeAccounts";
-import { cardAccountLine, chromeLimitLabel, chromeWaitText, outOfUsage, several, switchedText, topPercent, usageLine } from "./accountsText";
+import { accountSwapText, autoSwitchLine, cardAccountLine, chromeLimitLabel, chromeWaitText, outOfUsage, several, switchedText, topPercent, usageLine } from "./accountsText";
 
 const u = (five: number, week: number, resetsAt: string | null = null) => ({
   fetchedAt: "2026-12-10T10:00:00Z",
@@ -16,6 +16,8 @@ const two: ClaudeAccountsState = {
   ],
   active: "b",
   chrome: "default",
+  home: "default",
+  auto: true,
 };
 
 describe("several Claude accounts", () => {
@@ -47,8 +49,11 @@ describe("several Claude accounts", () => {
     expect(cardAccountLine({ claudeAccount: { name: "A", chrome: true } })).toBe("Uses Chrome · runs on A");
     const at = new Date(2026, 11, 10, 14, 0).toISOString();
     expect(chromeWaitText({ claudeAccount: { name: "A", chrome: true }, limit: { resetAt: at } }, new Date(2026, 11, 10, 12, 0).getTime()))
-      .toBe("Waiting: Chrome's account A is out of usage. Starts at 14:00.");
+      .toBe("Uses Chrome, so it waits for A. Starts at 14:00.");
     expect(chromeWaitText({ claudeAccount: { name: "B", chrome: false } })).toBeNull();
+    expect(accountSwapText({ accountSwap: { from: "A", to: "B", at: new Date(2026, 11, 10, 17, 42).toISOString() } }, new Date(2026, 11, 10, 17, 50).getTime()))
+      .toBe("A ran out at 17:42. Carrying on with B.");
+    expect(autoSwitchLine(two)).toBe("When one runs out, use the next. Back to A when it resets.");
     expect(chromeLimitLabel({ claudeAccount: { name: "A", chrome: true }, limit: { resetAt: at } }, new Date(2026, 11, 10, 12, 0).getTime()))
       .toBe("Chrome's account A is out · starts 14:00");
     expect(chromeLimitLabel({ claudeAccount: null })).toBeNull();
