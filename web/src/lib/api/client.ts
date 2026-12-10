@@ -11,6 +11,7 @@ import type { Health, Profile, RepoKind, SetupDetection, Snippet, SnippetInput, 
 import type { BrowsersState, DeviceView } from "./types/browsers";
 import type { DiskSpace, FreeUp, RestartState, UpdateInstall, VersionInfo } from "./types/disk";
 import type { ProviderInfo } from "./types/providers";
+import type { ProviderId } from "../models";
 import type { ClaudeAccountsState } from "./types/claudeAccounts";
 import type { ClaudeSignInState } from "./types/claudeSignin";
 import type { AgentInfo, ClaudeProject, ClaudeSession, HelpCard, HelpKind, QuickChat, SessionEntry, ToolDetail, WorkflowAgentDetail } from "./types/chat";
@@ -332,6 +333,8 @@ export const api = {
     needs?: string[]; tags?: string[]; important?: boolean; proposedAs?: string; partOf?: string; kind?: TicketKind;
     /** This ticket's model and effort (left out = board default). */
     model?: string; effort?: string;
+    /** Which AI works it (left out = inherited: the board's for a ticket of its own). */
+    provider?: ProviderId;
     /** The "Don't touch" list, one line each. */
     dontTouch?: string[];
   }) => req<Ticket>("POST", t(slug), input),
@@ -347,7 +350,7 @@ export const api = {
       "POST", `${t(slug, id)}/gather`, { tickets, newGroup }),
   plan: (slug: string, id: string, action: "start" | "pause" | "resume" | "done") =>
     req<Ticket>("POST", `${t(slug, id)}/plan`, { action }),
-  updateTicket: (slug: string, id: string, patch: Partial<Pick<Ticket, "title" | "body" | "status" | "order" | "mode" | "notice" | "needs" | "tags" | "suggestedTags" | "important" | "runCapUsd" | "model" | "effort" | "ultracode" | "chrome" | "browsers" | "dontTouch">> & { expectedBody?: string; pinned?: boolean; skipDoneCheck?: boolean; shapeCheck?: boolean; freshChat?: boolean; oneSession?: true }) =>
+  updateTicket: (slug: string, id: string, patch: Partial<Pick<Ticket, "title" | "body" | "status" | "order" | "mode" | "notice" | "needs" | "tags" | "suggestedTags" | "important" | "runCapUsd" | "model" | "effort" | "provider" | "ultracode" | "chrome" | "browsers" | "dontTouch">> & { expectedBody?: string; pinned?: boolean; skipDoneCheck?: boolean; shapeCheck?: boolean; freshChat?: boolean; oneSession?: true }) =>
     req<Ticket>("PATCH", t(slug, id), patch),
   /** cancelJobs: ids of the waiting jobs the user chose to cancel with it (left out: every job stays scheduled). */
   deleteTicket: (slug: string, id: string, cancelJobs?: string[]) =>

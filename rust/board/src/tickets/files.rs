@@ -209,6 +209,9 @@ const ANIMALS: [&str; 12] = ["penguin", "lion", "tiger", "fox", "panda", "owl", 
 const TILES: [&str; 11] = ["black", "white", "cream", "sky", "navy", "teal", "forest", "mint", "sand", "coral", "violet"];
 const MAX_AVATARS: usize = 500;
 pub const CLAUDE_KEY: &str = "claude";
+/// The bots whose entry may hold a display name, each with the name it shows by default (keep in step with the web's
+/// `BOT_NAMES` in `web/src/features/avatar/avatarLook.ts`).
+pub const NAMED_BOTS: [(&str, &str); 2] = [(CLAUDE_KEY, "Claude"), ("codex", "Codex")];
 const MAX_CLAUDE_NAME: usize = 24;
 
 static AVATAR_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z0-9]+(?:-[a-z0-9]+)*$").unwrap());
@@ -217,8 +220,18 @@ pub fn is_avatar_name(v: &str) -> bool {
     v.encode_utf16().count() <= 64 && AVATAR_NAME.is_match(v)
 }
 
+/// The default name of a bot that may be renamed ("Claude", "Codex"), or None for any other key.
+pub fn named_bot(key: &str) -> Option<&'static str> {
+    NAMED_BOTS.iter().find(|(k, _)| *k == key).map(|(_, d)| *d)
+}
+
 /// `cleanClaudeName`: one line, spaces collapsed, trimmed, at most 24 characters; "" for "Claude" or nothing usable.
 pub fn clean_claude_name(v: Option<&Value>) -> String {
+    clean_bot_name(v, "Claude")
+}
+
+/// `cleanBotName`: as `clean_claude_name`, "" for the bot's own default name (`default`, any case).
+pub fn clean_bot_name(v: Option<&Value>, default: &str) -> String {
     let Some(Value::String(s)) = v else { return String::new() };
     let mut one = String::new();
     let mut ctrl = false;
@@ -242,7 +255,7 @@ pub fn clean_claude_name(v: Option<&Value>) -> String {
     let trimmed = crate::index::text::js_trim(&squashed);
     let name: String = trimmed.chars().take(MAX_CLAUDE_NAME).collect();
     let name = crate::index::text::js_trim(&name).to_string();
-    if name.to_lowercase() == "claude" { String::new() } else { name }
+    if name.to_lowercase() == default.to_lowercase() { String::new() } else { name }
 }
 
 /// Unicode `Cf` (format) characters a name may carry: soft hyphen, zero-width and direction marks, BOM and the like.
@@ -254,8 +267,8 @@ fn one_of(list: &[&str], v: Option<&Value>) -> Option<String> {
     v.and_then(Value::as_str).filter(|s| list.contains(s)).map(str::to_string)
 }
 
-/// One saved look: a known `animal` and `tile` (exact, lowercase values) and, on Claude's entry only, its display
-/// name. Everything else, the old cartoon parts included, is dropped; a missing field means that bot's default, which
+/// One saved look: a known `animal` and `tile` (exact, lowercase values) and, on a named bot's entry only (Claude,
+/// Codex), its display name. Everything else, the old cartoon parts included, is dropped; a missing field means that bot's default, which
 /// the browser fills in.
 pub fn clean_look(v: &Value, key: Option<&str>) -> Map<String, Value> {
     let mut out = Map::new();
@@ -266,8 +279,8 @@ pub fn clean_look(v: &Value, key: Option<&str>) -> Map<String, Value> {
     if let Some(t) = one_of(&TILES, x.get("tile")) {
         out.insert("tile".into(), t.into());
     }
-    if key == Some(CLAUDE_KEY) {
-        let name = clean_claude_name(x.get("name"));
+    if let Some(default) = key.and_then(named_bot) {
+        let name = clean_bot_name(x.get("name"), default);
         if !name.is_empty() {
             out.insert("name".into(), name.into());
         }
@@ -313,14 +326,12 @@ pub fn save_avatars(root: &Path, map: &Map<String, Value>) -> Result<(), Refusal
 }
 
 fn kept_name(map: &Map<String, Value>, name: &str) -> Option<String> {
-    if name != CLAUDE_KEY {
-        return None;
-    }
-    let n = clean_claude_name(map.get(name).and_then(|l| l.get("name")));
+    let default = named_bot(name)?;
+    let n = clean_bot_name(map.get(name).and_then(|l| l.get("name")), default);
     (!n.is_empty()).then_some(n)
 }
 
-/// One bot's look saved; Claude's display name stays.
+/// One bot's look saved; a named bot's display name stays.
 pub fn with_avatar(map: &Map<String, Value>, name: &str, look: &Value) -> Result<Map<String, Value>, Refusal> {
     if !is_avatar_name(name) {
         return Err(bad("name may only use lowercase letters, digits and dashes"));
@@ -341,7 +352,7 @@ pub fn with_avatar(map: &Map<String, Value>, name: &str, look: &Value) -> Result
     Ok(out)
 }
 
-/// `withoutAvatar`: Claude's display name stays.
+/// `withoutAvatar`: a named bot's display name stays.
 pub fn without_avatar(map: &Map<String, Value>, name: &str) -> Map<String, Value> {
     let kept = kept_name(map, name);
     let mut out = Map::new();
@@ -357,14 +368,20 @@ pub fn without_avatar(map: &Map<String, Value>, name: &str) -> Map<String, Value
 
 /// Claude's display name set or reset; its animal and tile stay.
 pub fn with_claude_name(map: &Map<String, Value>, raw: Option<&Value>) -> Result<Map<String, Value>, Refusal> {
+    with_bot_name(map, CLAUDE_KEY, raw)
+}
+
+/// A named bot's (Claude's, Codex's) display name set or reset; its animal and tile stay.
+pub fn with_bot_name(map: &Map<String, Value>, key: &str, raw: Option<&Value>) -> Result<Map<String, Value>, Refusal> {
+    let Some(default) = named_bot(key) else { return Err(bad("only Claude and Codex have a name")) };
     if let Some(v) = raw
         && !v.is_null()
         && !v.is_string()
     {
         return Err(bad("name must be text"));
     }
-    let name = clean_claude_name(raw);
-    let mut next = match map.get(CLAUDE_KEY) {
+    let name = clean_bot_name(raw, default);
+    let mut next = match map.get(key) {
         Some(Value::Object(l)) => l.clone(),
         _ => Map::new(),
     };
@@ -372,20 +389,20 @@ pub fn with_claude_name(map: &Map<String, Value>, raw: Option<&Value>) -> Result
     if !name.is_empty() {
         next.insert("name".into(), name.clone().into());
     }
-    if !map.contains_key(CLAUDE_KEY) && !name.is_empty() && map.len() >= MAX_AVATARS {
+    if !map.contains_key(key) && !name.is_empty() && map.len() >= MAX_AVATARS {
         return Err(bad(format!("at most {MAX_AVATARS} avatars can be saved")));
     }
     let keep = !next.is_empty();
     let mut out = Map::new();
     for (k, v) in map {
-        if k != CLAUDE_KEY {
+        if k != key {
             out.insert(k.clone(), v.clone());
         } else if keep {
             out.insert(k.clone(), Value::Object(next.clone()));
         }
     }
     if keep {
-        out.insert(CLAUDE_KEY.into(), Value::Object(next));
+        out.insert(key.into(), Value::Object(next));
     }
     Ok(out)
 }
@@ -572,5 +589,14 @@ mod tests {
         assert_eq!(with_avatar(&m, "qa", &json!({ "face": "cat" })).unwrap_err().1, "nothing to save: pick a known animal or tile");
         assert!(with_avatar(&m, "Bad Name", &json!({ "animal": "cat" })).is_err());
         assert_eq!(clean_claude_name(Some(&json!("claude"))), "");
+        // Codex has its own name, kept like Claude's; "Codex" itself resets it.
+        let m = with_bot_name(&m, "codex", Some(&json!("Hoot"))).unwrap();
+        assert_eq!(m["codex"], json!({ "name": "Hoot" }));
+        let m = with_avatar(&m, "codex", &json!({ "animal": "cat" })).unwrap();
+        assert_eq!(m["codex"], json!({ "animal": "cat", "name": "Hoot" }));
+        assert_eq!(Value::Object(without_avatar(&m, "codex"))["codex"], json!({ "name": "Hoot" }));
+        assert_eq!(with_bot_name(&m, "codex", Some(&json!("CODEX"))).unwrap()["codex"], json!({ "animal": "cat" }));
+        assert_eq!(clean_bot_name(Some(&json!("codex")), "Codex"), "");
+        assert!(with_bot_name(&m, "qa", Some(&json!("Q"))).is_err());
     }
 }

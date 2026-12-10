@@ -19,40 +19,55 @@ export interface AvatarLook {
   tile: AvatarTile;
 }
 
-/** Saved choices by name: "claude", "you" or a teammate name. A field left out is that bot's default. Claude's entry
- * may also hold `name`, the name the board shows in place of "Claude" (claudeName). */
+/** Saved choices by name: "claude", "codex", "you" or a teammate name. A field left out is that bot's default. A named
+ * bot's entry (Claude's, Codex's) may also hold `name`, the name the board shows in place of its own (botName). */
 export type SavedAvatars = Record<string, Partial<AvatarLook> & { name?: string }>;
 
 /** The name the board shows for Claude when the user gave none. */
 export const DEFAULT_CLAUDE_NAME = "Claude";
+/** The bots the user may rename, with the name each shows by default. The server has the same list (`NAMED_BOTS`). */
+export const BOT_NAMES = { claude: DEFAULT_CLAUDE_NAME, codex: "Codex" } as const;
+export type NamedBot = keyof typeof BOT_NAMES;
+export const isNamedBot = (k: string): k is NamedBot => Object.prototype.hasOwnProperty.call(BOT_NAMES, k);
 /** Longest name kept (characters); the server keeps the same. */
 export const MAX_CLAUDE_NAME = 24;
 
 /** A name as kept: one line, spaces collapsed, trimmed, at most MAX_CLAUDE_NAME characters; "" when unusable or "Claude".
  * Same rule as the server's. */
 export function cleanClaudeName(v: unknown): string {
+  return cleanBotName(v, "claude");
+}
+
+/** cleanClaudeName for any named bot: "" for its own default name ("Codex" for Codex). */
+export function cleanBotName(v: unknown, bot: NamedBot): string {
   if (typeof v !== "string") return "";
   const one = v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\p{Cf}+/gu, "").replace(/\s+/g, " ").trim();
   const name = Array.from(one).slice(0, MAX_CLAUDE_NAME).join("").trim();
-  return name.toLowerCase() === "claude" ? "" : name;
+  return name.toLowerCase() === BOT_NAMES[bot].toLowerCase() ? "" : name;
+}
+
+/** The name the board shows for a named bot: the user's saved name, else its own ("Claude", "Codex"; missing, empty
+ * or damaged too). */
+export function botName(saved: SavedAvatars | null | undefined, bot: NamedBot): string {
+  if (!saved || typeof saved !== "object" || !Object.prototype.hasOwnProperty.call(saved, bot)) return BOT_NAMES[bot];
+  const e = saved[bot];
+  return (e && typeof e === "object" && cleanBotName(e.name, bot)) || BOT_NAMES[bot];
 }
 
 /** The name the board shows for Claude: the user's saved name, else "Claude" (missing, empty or damaged too). */
-export function claudeName(saved?: SavedAvatars | null): string {
-  if (!saved || typeof saved !== "object" || !Object.prototype.hasOwnProperty.call(saved, "claude")) return DEFAULT_CLAUDE_NAME;
-  const e = saved.claude;
-  return (e && typeof e === "object" && cleanClaudeName(e.name)) || DEFAULT_CLAUDE_NAME;
-}
+export const claudeName = (saved?: SavedAvatars | null): string => botName(saved, "claude");
 
 const look = (animal: AvatarAnimal, tile: AvatarTile): AvatarLook => ({ animal, tile });
 
 /** The main Claude: a fox on cream (light enough to read as a circle on light and dark pages). */
 export const CLAUDE_LOOK = look("fox", "cream");
+/** Codex, the second AI a ticket can run on: an owl on black. */
+export const CODEX_LOOK = look("owl", "black");
 /** The human user: a penguin on sky. */
 export const YOU_LOOK = look("penguin", "sky");
 
 /** Built-in teammates (the keys faceLookKey knows). Teammates that share an animal have different tiles, and none has
- * Claude's or the user's look. */
+ * Claude's, Codex's or the user's look. */
 export const TEAMMATE_LOOKS: Record<string, AvatarLook> = {
   main: look("lion", "navy"),
   facilitator: look("koala", "mint"),
@@ -89,11 +104,11 @@ const same = (a: AvatarLook, b: AvatarLook) => a.animal === b.animal && a.tile =
 
 /** The tiles hashedLook picks from: the list before cream came, so a teammate's hashed look stayed the same when it did. */
 const HASH_TILES: readonly AvatarTile[] = ["black", "white", "sky", "navy", "teal", "forest", "mint", "sand", "coral", "violet"];
-/** Looks hashedLook never gives: Claude's, the user's and Claude's old fox on navy (skipped then, so still skipped). */
-const HASH_SKIP: AvatarLook[] = [CLAUDE_LOOK, YOU_LOOK, look("fox", "navy")];
+/** Looks hashedLook never gives: Claude's, Codex's, the user's and Claude's old fox on navy (skipped then, so still skipped). */
+const HASH_SKIP: AvatarLook[] = [CLAUDE_LOOK, CODEX_LOOK, YOU_LOOK, look("fox", "navy")];
 
 /** A stable look for a teammate with no built-in one: FNV-1a of its handle without -N picks the animal and the tile.
- * It never lands on Claude's or the user's look (the next tile instead). */
+ * It never lands on Claude's, Codex's or the user's look (the next tile instead). */
 export function hashedLook(handle: string): AvatarLook {
   let h = 0x811c9dc5;
   for (const c of handleBase(handle).replace(/-\d+$/, "")) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193);
@@ -104,11 +119,12 @@ export function hashedLook(handle: string): AvatarLook {
   return look(animal, HASH_TILES[t]);
 }
 
-/** The default look: Claude, the user, a built-in teammate (by preset, handle without -N, or words in its role, as
+/** The default look: Claude, Codex, the user, a built-in teammate (by preset, handle without -N, or words in its role, as
  * faceLookKey), else a stable look from the name (hashedLook). */
 export function defaultAvatar(who: AvatarWho): AvatarLook {
   const p = typeof who === "string" ? { handle: handleBase(who) } : who;
   if (p.handle === "claude" && typeof who === "string") return { ...CLAUDE_LOOK };
+  if (p.handle === "codex" && typeof who === "string") return { ...CODEX_LOOK };
   if (p.handle === "you" || p.kind === "human") return { ...YOU_LOOK };
   const key = faceLookKey(p);
   if (key && TEAMMATE_LOOKS[key]) return { ...TEAMMATE_LOOKS[key] };
@@ -136,5 +152,5 @@ export function avatarFor(who: AvatarWho, saved?: SavedAvatars | null): AvatarLo
   return base;
 }
 
-/** The name a choice is saved under: "claude", "you" or the teammate's name in handle form. */
+/** The name a choice is saved under: "claude", "codex", "you" or the teammate's name in handle form. */
 export const avatarKey = (who: AvatarWho): string => savedKeys(who)[0];

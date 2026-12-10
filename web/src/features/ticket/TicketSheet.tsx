@@ -36,7 +36,8 @@ export function TicketSheet({ slug, ticketId, title, details, columns, current, 
   /** The plan used, "6% of 5-hour · 1.2% of week", or null before the plan numbers are known. */
   cost: string | null;
   onCost: () => void;
-  onContext: () => void;
+  /** Missing: the ticket's AI has no Context panel (the row is left out). */
+  onContext?: () => void;
   pin?: { on: boolean; toggle: () => void } | null;
   star: { on: boolean; toggle: () => void };
   help: HelpState;
@@ -50,12 +51,14 @@ export function TicketSheet({ slug, ticketId, title, details, columns, current, 
   const box = useRef<HTMLDivElement>(null);
   const alert = useHelperLine(slug, ticketId);
   const [ctx, setCtx] = useState<ContextView | null>(null);
+  const hasContext = !!onContext;
   useEffect(() => {
+    if (!hasContext) return;
     let live = true;
     // The last check's result only (no new check): the Context panel itself checks when opened.
     api.ticketContext(slug, ticketId, false).then((v) => live && setCtx(v), () => {});
     return () => { live = false; };
-  }, [slug, ticketId]);
+  }, [slug, ticketId, hasContext]);
   useEffect(() => {
     if (!focusMove) return;
     requestAnimationFrame(() => box.current?.closest(".modal")?.querySelector<HTMLButtonElement>(".ts-col.current")?.focus());
@@ -105,7 +108,7 @@ export function TicketSheet({ slug, ticketId, title, details, columns, current, 
         {details && <div className="ts-details">{details}</div>}
         <div className="ts-rows">
           {cost && <Row label="Plan used" value={cost} onClick={go(onCost)} />}
-          <Row label="Chat memory used" value={memory ?? "Check"} onClick={go(onContext)} />
+          {onContext && <Row label="Chat memory used" value={memory ?? "Check"} onClick={go(onContext)} />}
           {pin && <Row label="Pin to top" value={pin.on ? "On" : "Off"} pressed={pin.on} onClick={pin.toggle} />}
           <Row label="Star as important" value={star.on ? "On" : "Off"} pressed={star.on} onClick={star.toggle} />
           {alert && (alert.msg

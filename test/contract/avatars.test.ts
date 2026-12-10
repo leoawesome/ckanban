@@ -92,6 +92,19 @@ describe("avatars: an animal and a tile per bot", () => {
     expect(saved().claude).toEqual({ name: "Sparky" });
   });
 
+  test("Codex has its own name, kept like Claude's; only Claude and Codex have one", async () => {
+    let r = await d.api("PUT", "/api/avatars/codex/name", { name: " Hoot " });
+    expect(r.data.codex).toEqual({ name: "Hoot" });
+    r = await d.api("PUT", "/api/avatars/codex", { tile: "navy", name: "Other" });
+    expect(r.data.codex).toEqual({ tile: "navy", name: "Hoot" });
+    r = await d.api("DELETE", "/api/avatars/codex");
+    expect(r.data.codex).toEqual({ name: "Hoot" });
+    r = await d.api("PUT", "/api/avatars/codex/name", { name: "CODEX" });
+    expect(r.data.codex).toBeUndefined();
+    expect((await d.api("PUT", "/api/avatars/qa/name", { name: "Q" })).status).toBe(404);
+    expect(saved().codex).toBeUndefined();
+  });
+
   test("runs can't change avatars; the name pattern and the 500 cap hold", async () => {
     expect((await d.api("PUT", "/api/avatars/qa", { animal: "cat" }, { "x-ckanban-huddle-agent": "1" })).status).toBe(403);
     for (const bad of ["Bad", "a_b", "-a", "a--b", "x".repeat(65)]) {

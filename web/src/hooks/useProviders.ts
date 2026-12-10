@@ -1,0 +1,77 @@
+// The AIs a ticket can run on (GET /api/providers: Claude, Codex), whether each is installed and signed in, its models
+// and which board features it has. Asked once per page and kept (the server keeps its own answer for 5 minutes and
+// probes in the background); a failed ask leaves Claude alone, with every feature.
+import { useEffect, useState } from "react";
+import { api } from "../lib/api";
+import type { ProviderCapabilities, ProviderInfo } from "../lib/api/types/providers";
+import type { ProviderId } from "../lib/models";
+
+/** Every board feature on: Claude's, and the fallback while the list loads or when it can't be read. */
+export const ALL_CAPABILITIES: ProviderCapabilities = {
+  contextPanel: true, rewind: true, terminal: true, connections: true, usageMeter: true, artifacts: true, slashCommands: true,
+};
+
+let kept: ProviderInfo[] | null = null;
+let keptAt = 0;
+let asking: Promise<void> | null = null;
+const listeners = new Set<() => void>();
+/** Ask again after this long, at the next screen that needs the list (sign-in may have changed). */
+const KEEP_MS = 5 * 60_000;
+
+function load(): void {
+  if (asking || (kept && Date.now() - keptAt < KEEP_MS)) return;
+  asking = api.providers().then(
+    (list) => { kept = Array.isArray(list) ? list : []; keptAt = Date.now(); },
+    () => { kept ??= []; keptAt = Date.now(); },
+  ).finally(() => {
+    asking = null;
+    listeners.forEach((l) => l());
+  });
+}
+
+/** For tests and the screenshot setup: replace the kept list. */
+export function setProviders(list: ProviderInfo[] | null): void {
+  kept = list;
+  keptAt = list ? Date.now() : 0;
+  listeners.forEach((l) => l());
+}
+
+/** The AIs as the server last said (null until the first answer). */
+export function useProviders(): ProviderInfo[] | null {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const f = () => tick((n) => n + 1);
+    listeners.add(f);
+    load();
+    return () => void listeners.delete(f);
+  }, []);
+  return kept;
+}
+
+/** One AI's entry, or null when the server didn't list it (yet). */
+export const providerInfo = (list: ProviderInfo[] | null, id: ProviderId): ProviderInfo | null => list?.find((p) => p.id === id) ?? null;
+
+/** The AI a ticket runs on: the AI of its chat once there is one, else its own pick, else the board's default, else Claude. */
+export function ticketProvider(
+  t: { provider?: ProviderId | null; conversationProvider?: ProviderId | null } | null | undefined,
+  board?: { provider?: ProviderId | null } | null,
+): ProviderId {
+  return t?.conversationProvider || t?.provider || board?.provider || "claude";
+}
+
+/** A ticket's AI and the board features it has. Claude: every feature, also before the list loads. */
+export function useProvider(
+  t: { provider?: ProviderId | null; conversationProvider?: ProviderId | null } | null | undefined,
+  board?: { provider?: ProviderId | null } | null,
+): { id: ProviderId; info: ProviderInfo | null; capabilities: ProviderCapabilities } {
+  const list = useProviders();
+  const id = ticketProvider(t, board);
+  const info = providerInfo(list, id);
+  const capabilities = id === "claude" ? { ...ALL_CAPABILITIES, ...(info?.capabilities ?? {}) } : info?.capabilities ?? NO_CAPABILITIES;
+  return { id, info, capabilities };
+}
+
+/** A non-Claude AI before its entry is known: no Claude-only feature shows. */
+const NO_CAPABILITIES: ProviderCapabilities = {
+  contextPanel: false, rewind: false, terminal: false, connections: false, usageMeter: false, artifacts: false, slashCommands: false,
+};

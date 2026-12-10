@@ -525,9 +525,9 @@ deleted (`removed`).
 | GET | `/api/avatars` | | 200 the saved avatar set: name -> `{animal?, tile?, name?}` | |
 | PUT | `/api/avatars/:name` | `{animal?, tile?}` | 200 the new set | 403 run/huddle header, 400 invalid JSON, 400 bad name, 400 `nothing to save: pick a known animal or tile`, 400 over 500 avatars |
 | DELETE | `/api/avatars/:name` | | 200 the new set | 403, 400 bad name |
-| PUT | `/api/avatars/claude/name` | `{name: string \| null}` ("" or "Claude" resets) | 200 the new set | 400 body not `{name}`, 403, 400 over 500 avatars |
+| PUT | `/api/avatars/claude/name`, `/api/avatars/codex/name` | `{name: string \| null}` ("" or the bot's own name, "Claude" or "Codex", resets) | 200 the new set | 400 body not `{name}`, 403, 400 over 500 avatars |
 
-Each bot (`claude`, `you` or a teammate in handle form: lowercase letters, digits and dashes, at most 64 characters) has one look: `animal` is one of `penguin, lion, tiger, fox, panda, owl, cat, bear, rabbit, koala, frog, dog` and `tile` one of `black, white, cream, sky, navy, teal, forest, mint, sand, coral, violet` (both lists in the picker's order). Values must match exactly: lowercase, no trimming, strings only. A PUT replaces that bot's look with the valid fields it sends and drops everything else (unknown fields, the old cartoon fields `face, color, hair, hairColor, hat, accessory, eyes, detail, background`, unknown animals or tiles); it answers 400 when nothing valid is left. Both fields are optional: a missing one means that bot's default, which the browser fills in. `name` is only kept on `claude` and only set through `/api/avatars/claude/name`; a PUT or DELETE of `claude` keeps it. Reads clean the file the same way, so an old cartoon entry reads as nothing (and Claude's as only its name) until the next save writes the clean set. Rule: `rust/board/src/tickets/files.rs`; schema `schemas/avatars.schema.json`.
+Each bot (`claude`, `you` or a teammate in handle form: lowercase letters, digits and dashes, at most 64 characters) has one look: `animal` is one of `penguin, lion, tiger, fox, panda, owl, cat, bear, rabbit, koala, frog, dog` and `tile` one of `black, white, cream, sky, navy, teal, forest, mint, sand, coral, violet` (both lists in the picker's order). Values must match exactly: lowercase, no trimming, strings only. A PUT replaces that bot's look with the valid fields it sends and drops everything else (unknown fields, the old cartoon fields `face, color, hair, hairColor, hat, accessory, eyes, detail, background`, unknown animals or tiles); it answers 400 when nothing valid is left. Both fields are optional: a missing one means that bot's default, which the browser fills in. `name` is only kept on `claude` and `codex` and only set through `/api/avatars/<claude|codex>/name`; a PUT or DELETE of that bot keeps it. Reads clean the file the same way, so an old cartoon entry reads as nothing (and Claude's as only its name) until the next save writes the clean set. Rule: `rust/board/src/tickets/files.rs`; schema `schemas/avatars.schema.json`.
 
 ## Connections: MCP servers, agents, snippets, passes
 
@@ -1264,7 +1264,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 - A device take's `place` is the request's position in the one waiting line shared by all devices, so requests for
   other devices count too: two tickets each waiting for a different device are told 1 and 2.
 - `/api/notify` POST reads the body before the user-only check: invalid JSON gives 400 even for a refused caller.
-- `PUT /api/avatars/claude/name` only matches with PUT; other methods on that path fall through to 404.
+- `PUT /api/avatars/claude/name` (and `codex/name`) only matches with PUT; other methods on that path fall through to 404.
 - `/api/telegram/front-desk/file` reads its body without the JSON content-type rule (it is answered before that check).
 - `POST /api/profiles` with a JSON body of `null` throws a TypeError and answers 500 instead of 400; the same for
   `POST /api/bug-report`, `POST .../tickets` and other routes that read `b.<field>` without a null guard.

@@ -6,8 +6,8 @@ const OPTIONS: { value: TicketMode; label: string; hint: string }[] = [
   { value: "auto", label: "Just do it", hint: "Claude works on its own and reports back." },
 ];
 
-/** The one short sentence for a mode (shown under the toggle, so it needs no label). */
-export const modeHint = (m: TicketMode) => OPTIONS.find((o) => o.value === m)?.hint ?? "";
+/** The one short sentence for a mode (shown under the toggle, so it needs no label); `ai` names who works ("Codex"). */
+export const modeHint = (m: TicketMode, ai = "Claude") => (OPTIONS.find((o) => o.value === m)?.hint ?? "").replace(/^Claude\b/, ai);
 
 /** `keyHint`: the key that switches between the two (shown while ⌘ is held). */
 export function ModeToggle({ value, onChange, disabled, keyHint }: { value: TicketMode; onChange: (m: TicketMode) => void; disabled?: boolean; keyHint?: string }) {

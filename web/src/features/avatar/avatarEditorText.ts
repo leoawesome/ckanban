@@ -18,11 +18,12 @@ export const BUILTIN_TEAMMATES: AvatarPerson[] = [
   { who: "facilitator", label: "Facilitator" },
 ];
 
-/** The editor's list: Claude, You, then every teammate (the board's own list when loaded, else the built-ins), then
+/** The editor's list: Claude, Codex (codexLabel, when Codex is on this Mac), You, then every teammate (the board's own list when loaded, else the built-ins), then
  * anyone else the caller passed. Each once, by the name its choice is saved under. */
-export function editorPeople(claudeLabel: string, teammates: { name: string; role?: string }[] | null, extra: AvatarPerson[] = []): AvatarPerson[] {
-  const out: AvatarPerson[] = [{ who: "claude", label: claudeLabel }, { who: "you", label: "You" }];
-  const seen = new Set(["claude", "you"]);
+export function editorPeople(claudeLabel: string, teammates: { name: string; role?: string }[] | null, extra: AvatarPerson[] = [], codexLabel: string | null = null): AvatarPerson[] {
+  const out: AvatarPerson[] = [{ who: "claude", label: claudeLabel }, ...(codexLabel ? [{ who: "codex", label: codexLabel }] : []), { who: "you", label: "You" }];
+  // "codex" is kept out of the teammate list even when Codex isn't shown: it is the AI's name.
+  const seen = new Set(["claude", "codex", "you"]);
   const add = (p: AvatarPerson) => {
     const k = avatarKey(p.who);
     if (!k || seen.has(k)) return;

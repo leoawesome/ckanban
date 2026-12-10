@@ -10,7 +10,7 @@ import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import { req } from "../../lib/api";
 import { animalMarkup } from "./animals";
 import { AvatarOverlay, AvatarTileSvg, MoodRing, TileFill } from "./AvatarFrame";
-import { avatarFor, avatarKey, claudeName, cleanAvatarLook, type AvatarLook, type AvatarMood, type AvatarWho, type SavedAvatars } from "./avatarLook";
+import { avatarFor, avatarKey, botName, claudeName, cleanAvatarLook, isNamedBot, type NamedBot, type AvatarLook, type AvatarMood, type AvatarWho, type SavedAvatars } from "./avatarLook";
 import { startEngine, usePicture, useSupport3D } from "./face3d";
 import { faceShow, stripStyle } from "./face3dPlan";
 import type { LiveView } from "./three/avatar3d";
@@ -170,17 +170,22 @@ export function saveAvatar(who: AvatarWho, look: AvatarLook): Promise<SavedAvata
 
 /** Saves the name shown in place of "Claude" (every board); "" goes back to "Claude". Returns the choices as stored. */
 export function saveClaudeName(name: string): Promise<SavedAvatars> {
-  const cur = saved ?? {};
-  const { name: _, ...rest } = cur.claude ?? {};
-  return change({ ...cur, claude: name ? { ...rest, name } : rest }, () => req<SavedAvatars>("PUT", "/api/avatars/claude/name", { name }));
+  return saveBotName("claude", name);
 }
 
-/** Drops the saved choice: the default look comes back (Claude's name stays). */
+/** Saves the name shown in place of a named bot's own ("Claude", "Codex"; every board); "" goes back to it. */
+export function saveBotName(bot: NamedBot, name: string): Promise<SavedAvatars> {
+  const cur = saved ?? {};
+  const { name: _, ...rest } = cur[bot] ?? {};
+  return change({ ...cur, [bot]: name ? { ...rest, name } : rest }, () => req<SavedAvatars>("PUT", `/api/avatars/${bot}/name`, { name }));
+}
+
+/** Drops the saved choice: the default look comes back (a named bot's name stays). */
 export function resetAvatar(who: AvatarWho): Promise<SavedAvatars> {
   const key = avatarKey(who), cur = saved ?? {};
   const { [key]: old, ...rest } = cur;
-  const name = key === "claude" && old?.name;
-  return change(name ? { ...rest, claude: { name } } : rest, () => req<SavedAvatars>("DELETE", `/api/avatars/${encodeURIComponent(key)}`));
+  const name = isNamedBot(key) && old?.name;
+  return change(name ? { ...rest, [key]: { name } } : rest, () => req<SavedAvatars>("DELETE", `/api/avatars/${encodeURIComponent(key)}`));
 }
 
 /** Every saved choice (empty until loaded); re-renders when one changes. */
@@ -203,4 +208,9 @@ export function useAvatar(who: AvatarWho): AvatarLook {
 /** The name the board shows for Claude (the user's choice, else "Claude"); re-renders when it is saved. */
 export function useClaudeName(): string {
   return claudeName(useSavedAvatars());
+}
+
+/** The name the board shows for a named bot ("Claude", "Codex" or the user's choice); re-renders when it is saved. */
+export function useBotName(bot: NamedBot): string {
+  return botName(useSavedAvatars(), bot);
 }
