@@ -116,8 +116,12 @@ test("the Connect box in a quick chat: Connected and Skip are kept and the chat 
   expect((await phone(d, "POST", url, { state: "skipped" })).status).toBe(409);
   const next = await until(() => readJsonl(argsFile).slice(runsBefore).find((a) => a.prompt?.includes("is connected")), 20_000, "the run after Connected");
   expect(next.prompt).toContain("Gmail is connected.");
+  expect(next.prompt).toContain('hidden="resume"');
   await idle(id);
   expect((await d.api("GET", `${base}/${id}`)).data.connectCards.tu_connect.state).toBe("connected");
+  // The board's "carry on" message is never shown as the user's.
+  const conv = (await d.api("GET", `${base}/${id}/conversation`)).data;
+  expect(conv.entries.filter((e: any) => e.role === "user" && /is connected/.test(e.text ?? ""))).toEqual([]);
 
   const other = await askedChat("find another invoice");
   runsBefore = readJsonl(argsFile).length;
@@ -127,6 +131,20 @@ test("the Connect box in a quick chat: Connected and Skip are kept and the chat 
   const after = await until(() => readJsonl(argsFile).slice(runsBefore).find((a) => a.prompt?.includes("skipped connecting")), 20_000, "the run after Skip");
   expect(after.prompt).toContain("I skipped connecting Gmail. Carry on without it");
   await idle(other);
+});
+
+test("the Connect box in a quick chat: a message the user sends while it waits closes it, and a late answer is refused", async () => {
+  const id = await askedChat("find a third invoice");
+  const sent = await phone(d, "POST", `${base}/${id}/messages`, { text: "never mind, use the PDF" });
+  expect(sent.status).toBe(200);
+  expect(sent.data.connectCards.tu_connect).toMatchObject({ state: "carried", service: "claude.ai Gmail" });
+  const late = await phone(d, "POST", `${base}/${id}/connect-cards/tu_connect`, { state: "connected" });
+  expect(late.status).toBe(409);
+  expect(late.data.error).toContain("you carried on in the chat");
+  // The key box stays open: it can still be answered.
+  await idle(id);
+  expect((await phone(d, "POST", `${base}/${id}/key-cards/tu_keys`, { self: true })).status).toBe(202);
+  await idle(id);
 });
 
 test("a front desk chat has no boxes: its answers are refused", async () => {

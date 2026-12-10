@@ -1489,7 +1489,7 @@ impl Writes {
             c.insert("at".into(), now().into());
             self.tickets.set_entry(slug, id, "keyCards", uuid, Value::Object(c)).map(|_| ())
         };
-        let text = keys_answer_text(&asked, &saved, self_);
+        let text = crate::sessions::markers::board_resume(&keys_answer_text(&asked, &saved, self_));
         if let Err(e) = block(self.hooks().chat_next_run(slug, id, &text)) {
             if saved.is_empty() {
                 return Err((500, e));
@@ -1527,14 +1527,48 @@ impl Writes {
         let _release = Release(self, flight);
         let t = self.tickets.get(slug, id).ok_or_else(|| (404, format!("ticket {id} not found")))?;
         if t.get("connectCards").and_then(|c| c.get(uuid)).is_some_and(|v| truthy(Some(v))) {
-            return Err((409, "This connect box was already answered".into()));
+            let carried = t.get("connectCards").and_then(|c| c.get(uuid)).and_then(|c| c.get("state")).and_then(Value::as_str) == Some("carried");
+            return Err((409, if carried { "This connect box was already answered: you carried on in the chat" } else { "This connect box was already answered" }.into()));
         }
         let Some(ask) = self.chat_entry(&t, uuid, "connect") else { return Err((404, "That connect box isn't in this chat any more".into())) };
         let service = ask.get("service").and_then(Value::as_str).unwrap_or("the service").to_string();
-        let text = connect_answer_text(&service, &state);
+        let text = crate::sessions::markers::board_resume(&connect_answer_text(&service, &state));
         block(self.hooks().chat_next_run(slug, id, &text)).map_err(|e| (500, e))?;
         self.tickets.set_entry(slug, id, "connectCards", uuid, json!({ "state": state, "service": service, "at": now() }))?;
         Ok(Reply::Json(202, self.view_now(slug, id)))
+    }
+
+    /// The user wrote in the ticket's chat while its newest Connect box still waited: the box closes as "carried"
+    /// (Claude is told nothing), so a sign-in that finishes later (in this tab, another tab or the phone) can't send
+    /// "connected" after the user moved on. A box being answered right now is left to that answer. Blocking (reads
+    /// the current session's entries, from the session feed's cache).
+    pub fn carry_on_connect(&self, slug: &str, id: &str) {
+        let Some(t) = self.tickets.get(slug, id) else { return };
+        let Some(sid) = t.get("sessionId").and_then(Value::as_str).filter(|s| !s.is_empty()) else { return };
+        let entries = self.sessions.entries(sid);
+        let Some(last) = entries.iter().rev().find(|e| truthy(e.get("connect"))) else { return };
+        let Some(uuid) = last.get("uuid").and_then(Value::as_str).filter(|u| !u.is_empty()) else { return };
+        if t.get("connectCards").and_then(|c| c.get(uuid)).is_some_and(|v| truthy(Some(v))) {
+            return;
+        }
+        let flight = format!("{slug}/{id}/{uuid}");
+        if !self.in_flight.lock().insert(flight.clone()) {
+            return;
+        }
+        let service = last.get("connect").and_then(|c| c.get("service")).and_then(Value::as_str).unwrap_or("the service");
+        // Read again under the write: an answer that landed meanwhile stays.
+        let r = self.tickets.update_with(slug, id, |meta| {
+            let mut m = meta.get("connectCards").and_then(Value::as_object).cloned().unwrap_or_default();
+            if m.get(uuid).is_some_and(|v| truthy(Some(v))) {
+                return Ok(Map::new());
+            }
+            m.insert(uuid.to_string(), json!({ "state": "carried", "service": service, "at": now() }));
+            Ok(Map::from_iter([("connectCards".to_string(), Value::Object(m))]))
+        });
+        self.in_flight.lock().remove(&flight);
+        if let Err((_, e)) = r {
+            eprintln!("board: {slug}/{id}: couldn't close the connect box: {e}");
+        }
     }
 
     // ---- Attachments, avatars, snippets ----
@@ -1743,6 +1777,123 @@ mod connect_card_tests {
         assert!(connect_answer_text("claude.ai", "skipped").starts_with("I skipped connecting claude.ai. Carry on"));
         assert!(wanted("POST", "/api/profiles/b/tickets/t_1/connect-cards/u1"));
         assert!(!wanted("PUT", "/api/profiles/b/tickets/t_1/connect-cards/u1"));
+    }
+
+    use crate::api::SessionInfo;
+    use crate::core::{Core, Services};
+    use futures_util::future::BoxFuture;
+    use parking_lot::Mutex;
+
+    /// The ticket's conversation: a key box and a Connect box.
+    struct Convo;
+    impl SessionInfo for Convo {
+        fn summary(&self, _: &str) -> Option<Value> {
+            None
+        }
+        fn version(&self, _: &str) -> Option<String> {
+            None
+        }
+        fn entries(&self, _: &str) -> Vec<Value> {
+            vec![
+                json!({ "uuid": "tu_keys", "role": "assistant", "keys": { "keys": [{ "envName": "SENTRY_AUTH_TOKEN", "label": "Sentry token" }], "reason": "r", "replace": false } }),
+                json!({ "uuid": "tu_connect", "role": "assistant", "connect": { "service": "claude.ai Enterpret", "reason": "r" } }),
+            ]
+        }
+    }
+
+    /// What the answers told Claude.
+    #[derive(Default)]
+    struct Told(Mutex<Vec<String>>);
+    impl BoardHooks for Told {
+        fn chat_next_run(&self, _: &str, _: &str, text: &str) -> BoxFuture<'_, Result<(), String>> {
+            self.0.lock().push(text.to_string());
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    fn board() -> (tempfile::TempDir, Arc<Core>, Writes, Arc<Told>) {
+        let d = tempfile::tempdir().unwrap();
+        let project = d.path().join("project");
+        std::fs::create_dir_all(d.path().join("profiles/b/tickets")).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        let profile = json!({ "name": "B", "slug": "b", "path": project, "workspace": "folder", "createdAt": "2026-11-01T00:00:00.000Z" });
+        std::fs::write(d.path().join("profiles/b/profile.json"), profile.to_string()).unwrap();
+        let core = Core::new(d.path(), Services::stand_ins());
+        let told = Arc::new(Told::default());
+        core.tickets.set_hooks(told.clone());
+        let writes = Writes::new(core.tickets.clone(), core.reads.clone(), Arc::new(Convo), Arc::new(|_: &str, k: &[(String, Option<Value>, Value)]| Ok(k.iter().map(|x| x.0.clone()).collect())));
+        (d, core, writes, told)
+    }
+
+    fn ticket(core: &Core) -> String {
+        let mut m = Map::new();
+        m.insert("title".into(), "T".into());
+        m.insert("body".into(), "".into());
+        m.insert("status".into(), "review".into());
+        let id = core.tickets.create("b", m).unwrap().id.clone();
+        core.tickets.update_with("b", &id, |_| Ok(Map::from_iter([("sessionId".to_string(), json!("s1"))]))).unwrap();
+        id
+    }
+
+    fn post(w: &Writes, id: &str, what: &str, body: Value) -> (u16, Value) {
+        let req = Req {
+            method: "POST".into(),
+            path: format!("/api/profiles/b/tickets/{id}/{what}"),
+            query: String::new(),
+            run: None,
+            huddle: false,
+            source: Some("ui".into()),
+            content_type: "application/json".into(),
+            file_name: None,
+            body: body.to_string().into_bytes(),
+            user: Arc::new(|| true),
+        };
+        match w.answer(&req) {
+            Some(Reply::Json(st, v)) => (st, v),
+            _ => panic!("no JSON answer"),
+        }
+    }
+
+    #[test]
+    fn box_answers_resume_claude_with_a_hidden_board_message() {
+        let (_d, core, w, told) = board();
+        let id = ticket(&core);
+        let (st, v) = post(&w, &id, "connect-cards/tu_connect", json!({ "state": "connected" }));
+        assert_eq!(st, 202, "{v}");
+        assert_eq!(v["connectCards"]["tu_connect"]["state"], "connected");
+        let (st, v) = post(&w, &id, "key-cards/tu_keys", json!({ "keys": { "SENTRY_AUTH_TOKEN": "v-1" } }));
+        assert_eq!(st, 202, "{v}");
+        let sent = told.0.lock().clone();
+        assert_eq!(sent.len(), 2);
+        for text in &sent {
+            // Claude reads it, marked as the board's; the chat (and everything that counts the user's messages) never shows it.
+            assert!(text.contains(r#"hidden="resume""#) && !text.contains("v-1"), "{text}");
+            assert_eq!(crate::sessions::markers::user_text(&json!(text)), None, "{text}");
+        }
+        assert!(sent[0].contains("Enterpret is connected."));
+        assert!(sent[1].contains("$SENTRY_AUTH_TOKEN"));
+    }
+
+    #[test]
+    fn a_message_while_the_connect_box_waits_closes_it_and_a_late_answer_is_refused() {
+        let (_d, core, w, told) = board();
+        let id = ticket(&core);
+        w.carry_on_connect("b", &id);
+        let t = core.tickets.get("b", &id).unwrap();
+        assert_eq!(t.get("connectCards").unwrap()["tu_connect"]["state"], "carried");
+        assert_eq!(t.get("connectCards").unwrap()["tu_connect"]["service"], "claude.ai Enterpret");
+        let (st, v) = post(&w, &id, "connect-cards/tu_connect", json!({ "state": "connected" }));
+        assert_eq!(st, 409);
+        assert!(v["error"].as_str().unwrap().contains("already answered: you carried on in the chat"), "{v}");
+        assert_eq!(post(&w, &id, "connect-cards/tu_connect", json!({ "state": "skipped" })).0, 409);
+        assert!(told.0.lock().is_empty(), "Claude is told nothing");
+        // The key box stays open after a message: it can still be answered.
+        assert_eq!(post(&w, &id, "key-cards/tu_keys", json!({ "self": true })).0, 202);
+        // An answered box stays as it was.
+        let id2 = ticket(&core);
+        assert_eq!(post(&w, &id2, "connect-cards/tu_connect", json!({ "state": "skipped" })).0, 202);
+        w.carry_on_connect("b", &id2);
+        assert_eq!(core.tickets.get("b", &id2).unwrap().get("connectCards").unwrap()["tu_connect"]["state"], "skipped");
     }
 }
 

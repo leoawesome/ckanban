@@ -3,7 +3,8 @@ import { api, safeHref, subscribe, type ConnectAsk, type McpServer } from "../..
 import { openSignIn } from "./passConnect";
 import { CLAUDE_AI_CONNECTORS, shortName } from "./claudeSignIn";
 import { PasteRedirect } from "./PasteRedirect";
-import { CONNECTOR_POLL_FOR_MS, CONNECTOR_POLL_MS, connectBoxState, reasonSentence } from "./connectBoxState";
+import { BoxDone } from "./BoxDone";
+import { connectBoxState, reasonSentence, recheckLoop } from "./connectBoxState";
 
 /**
  * Claude asked to connect one of its tools (ask_connection): "Connect <service>" and "Skip, carry on without it". The
@@ -18,8 +19,9 @@ export function ConnectBox({ slug, ticketId, chatId, uuid, ask, answered, old, o
   chatId?: string;
   uuid: string;
   ask: ConnectAsk;
-  /** The ticket's (or quick chat's) connectCards entry for this box, once answered. */
-  answered?: { state: "connected" | "skipped" };
+  /** The ticket's (or quick chat's) connectCards entry for this box, once answered (carried: closed by a message the
+   *  user wrote meanwhile; the server then refuses a late answer, and the re-check below stops). */
+  answered?: { state: "connected" | "skipped" | "carried"; at?: string };
   /** An unanswered box a newer connect box replaced: shown closed. */
   old?: boolean;
   onError: (m: string) => void;
@@ -93,34 +95,47 @@ export function ConnectBox({ slug, ticketId, chatId, uuid, ask, answered, old, o
     }
   }, [server]);
 
-  // A claude.ai connector is connected on claude.ai: re-check it now and then until it is (or the box gives up).
+  // A claude.ai connector is connected on claude.ai: re-check it every few seconds until it is (or the box gives up),
+  // and at once when the user comes back to this tab (likely from claude.ai, where a hidden tab's timers run slowly).
   useEffect(() => {
     if (!signing || !claudeAi || !live) return;
     let on = true;
-    const until = Date.now() + CONNECTOR_POLL_FOR_MS;
-    let timer: ReturnType<typeof setTimeout>;
-    const check = async () => {
-      if (!on) return;
-      if (Date.now() > until) {
+    const loop = recheckLoop({
+      check: async () => {
+        try {
+          const s = await api.mcpRecheck(ask.service);
+          if (on) setServers(s.servers);
+        } catch {}
+      },
+      giveUp: () => {
+        if (!on) return;
         setSigning(false);
         setNote(`${name} isn't connected yet. Finish on claude.ai, then press Connect again.`);
-        return;
-      }
-      try {
-        const s = await api.mcpRecheck(ask.service);
-        if (on) setServers(s.servers);
-      } catch {}
-      if (on) timer = setTimeout(check, CONNECTOR_POLL_MS);
+      },
+    });
+    const back = () => { if (document.visibilityState === "visible") loop.now(); };
+    document.addEventListener("visibilitychange", back);
+    window.addEventListener("focus", back);
+    return () => {
+      on = false;
+      loop.stop();
+      document.removeEventListener("visibilitychange", back);
+      window.removeEventListener("focus", back);
     };
-    timer = setTimeout(check, CONNECTOR_POLL_MS);
-    return () => { on = false; clearTimeout(timer); };
   }, [signing, claudeAi, live]);
 
   if (state === "connected") {
-    return <div className="keys-box done connect-box"><span className="keys-saved">✓ {name} is connected. Claude is carrying on.</span></div>;
+    return <BoxDone ok className="connect-box" verb="Connected" at={answered?.at}>✓ {name} is connected. Claude is carrying on.</BoxDone>;
   }
   if (state === "skipped") {
-    return <div className="keys-box done connect-box"><span className="muted small">Skipped. Claude carries on without {name}.</span></div>;
+    return <BoxDone ok={false} className="connect-box" verb="Skipped" at={answered?.at}>Skipped. Claude carries on without {name}.</BoxDone>;
+  }
+  if (state === "carried") {
+    return (
+      <BoxDone ok={false} className="connect-box" verb="Closed" at={answered?.at}>
+        Closed because you wrote in the chat. If Claude still needs {name}, connect it in Connections (the ⋯ menu).
+      </BoxDone>
+    );
   }
   if (state === "old") {
     return <div className="keys-box done connect-box"><span className="muted small">🔌 Claude asked to connect {name} here; the newer connect box below replaces this one.</span></div>;

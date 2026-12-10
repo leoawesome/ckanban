@@ -63,6 +63,32 @@ test("the connect box: Connected marks it answered and resumes the ticket in a n
   const next = await until(() => readJsonl(argsFile).slice(runsBefore).find((a) => a.prompt?.includes("is connected")), 20_000, "the run after Connected");
   expect(next.prompt).toContain("Gmail is connected.");
   expect(next.prompt).not.toContain("claude.ai Gmail");
+  // Sent as the board's hidden "carry on" message: the chat never shows it as the user's.
+  expect(next.prompt).toContain('hidden="resume"');
+  await until(async () => {
+    const t = (await d.api("GET", base)).data;
+    return !t.running && !(t.queued ?? []).length;
+  }, 20_000, "the run after Connected to end");
+  const conv = (await d.api("GET", `${base}/conversation`)).data;
+  expect(conv.entries.filter((e: any) => e.role === "user" && /is connected|carry on/i.test(e.text ?? ""))).toEqual([]);
+});
+
+test("the connect box: a message the user sends while it waits closes it, and a late Connected is refused", async () => {
+  const base = await askedRun("Gmail, then never mind");
+  const runsBefore = readJsonl(argsFile).length;
+  expect((await d.api("POST", `${base}/chat`, { text: "never mind, use the PDF I attached" })).status).toBe(202);
+  expect((await d.api("GET", base)).data.connectCards.tu_connect).toMatchObject({ state: "carried", service: "claude.ai Gmail" });
+  const late = await phone(d, "POST", `${base}/connect-cards/tu_connect`, { state: "connected" });
+  expect(late.status).toBe(409);
+  expect(late.data.error).toContain("you carried on in the chat");
+  await until(async () => {
+    const t = (await d.api("GET", base)).data;
+    return !t.running && !(t.queued ?? []).length;
+  }, 20_000, "the user's run to end");
+  // Claude got the user's message, and no "carry on" message from the box.
+  const runs = readJsonl(argsFile).slice(runsBefore);
+  expect(runs.some((a) => a.prompt?.includes("never mind, use the PDF"))).toBe(true);
+  expect(runs.some((a) => a.prompt?.includes('hidden="resume"'))).toBe(false);
 });
 
 test("the connect box: Skip resumes the ticket saying the user skipped it", async () => {

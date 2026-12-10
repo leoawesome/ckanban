@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, safeHref, type KeysAsk } from "../../lib/api";
 import { machine } from "../../lib/host";
+import { BoxDone } from "./BoxDone";
 
 /**
  * Claude asked for keys (ask_keys): one password field per key, Save keys and "I'll do it myself". Save sends the
@@ -16,7 +17,7 @@ export function KeysBox({ slug, ticketId, chatId, uuid, ask, answered, old, onEr
   uuid: string;
   ask: KeysAsk;
   /** The ticket's (or quick chat's) keyCards entry for this box, once answered. */
-  answered?: { saved: string[]; self?: boolean };
+  answered?: { saved: string[]; self?: boolean; at?: string };
   /** An unanswered box a newer key box replaced: shown closed (later chat messages alone keep it open). */
   old?: boolean;
   onError: (m: string) => void;
@@ -28,15 +29,9 @@ export function KeysBox({ slug, ticketId, chatId, uuid, ask, answered, old, onEr
 
   if (answered) {
     const n = answered.saved.length;
-    return (
-      <div className="keys-box done">
-        <span className="keys-saved">
-          {answered.self || !n
-            ? "✓ You'll add it yourself. Claude carries on without it."
-            : `✓ ${n === 1 ? "1 key" : `${n} keys`} saved on this ${machine()} (${answered.saved.map((x) => `$${x}`).join(", ")}). Claude is putting ${n === 1 ? "it" : "them"} in place.`}
-        </span>
-      </div>
-    );
+    return answered.self || !n
+      ? <BoxDone ok verb="Answered" at={answered.at}>✓ You'll add it yourself. Claude is carrying on without it.</BoxDone>
+      : <BoxDone ok verb="Saved" at={answered.at}>✓ {answered.saved.join(", ")} saved on this {machine()}. Claude is carrying on.</BoxDone>;
   }
   if (old) {
     return <div className="keys-box done"><span className="muted small">🔒 Claude asked for {names.join(", ")} here; the newer key box below replaces this one.</span></div>;

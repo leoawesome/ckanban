@@ -231,9 +231,10 @@ impl RunHooks {
         })
     }
 
-    /// A key card's answer goes to a new run (`board.chat(..., {nextRun: true})`).
+    /// A key card's or connect card's answer goes to a new run (`board.chat(..., {nextRun: true})`), as a board
+    /// message the chat hides (`boardResume`; the text is already marked `hidden`).
     pub fn chat_next_run(&self, slug: &str, id: &str, text: &str) -> Result<(), String> {
-        self.runs.chat(slug, id, text, ChatOptions { next_run: true, ..Default::default() }).map(|_| ()).map_err(|e| e.message)
+        self.runs.chat(slug, id, text, ChatOptions { next_run: true, board_resume: true, ..Default::default() }).map(|_| ()).map_err(|e| e.message)
     }
 
     /// `closeForm`: the user closes the open questions form without answering.

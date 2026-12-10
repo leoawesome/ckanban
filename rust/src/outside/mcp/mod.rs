@@ -38,6 +38,10 @@ pub struct McpOptions {
     pub cwd: PathBuf,
     /// Claude's global config: `$CLAUDE_CONFIG_DIR/.claude.json` or `~/.claude.json`.
     pub config_file: PathBuf,
+    /// Claude's "needs sign-in" list: `$CLAUDE_CONFIG_DIR/mcp-needs-auth-cache.json` or
+    /// `~/.claude/mcp-needs-auth-cache.json`. Claude skips a claude.ai connector named there for 4 hours (it reports
+    /// it as needing sign-in without trying), even after the user connects it on claude.ai.
+    pub auth_cache_file: PathBuf,
     pub seen_file: Option<PathBuf>,
     pub connectors_file: Option<PathBuf>,
     /// The data folder: its boards (and their `board-tools.json`) and `signin/`, where sign-ins to board-only tools run.
@@ -54,11 +58,14 @@ impl McpOptions {
     /// Bun's defaults (`daemon.ts`): `CKANBAN_CLAUDE_BIN` or `claude`, the home folder, the data folder's files.
     pub fn new(data_root: &Path) -> Self {
         let home = ckanban_core::home::home_dir();
-        let config_dir = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| home.clone());
+        let claude_dir = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from);
+        let config_dir = claude_dir.clone().unwrap_or_else(|| home.clone());
+        let auth_dir = claude_dir.unwrap_or_else(|| home.join(".claude"));
         McpOptions {
             claude_bin: std::env::var("CKANBAN_CLAUDE_BIN").unwrap_or_else(|_| "claude".into()),
             cwd: home,
             config_file: config_dir.join(".claude.json"),
+            auth_cache_file: auth_dir.join("mcp-needs-auth-cache.json"),
             seen_file: Some(data_root.join("mcp-seen.json")),
             connectors_file: Some(data_root.join("claude-ai-connectors.json")),
             data_root: data_root.to_path_buf(),
@@ -496,20 +503,44 @@ impl Mcp {
         Some(out)
     }
 
+    /// A claude.ai connector: `claude mcp get` sees its real state in about 4 s; a test session doesn't, because it
+    /// skips any connector in Claude's "needs sign-in" list. When it is connected, its name comes off that list, so
+    /// the next session (the run that carries on) connects it. If neither check names it, the answer is the status
+    /// the board already has, so an open Connect box keeps checking. Each check is logged with its time.
     async fn recheck_connector(&self, name: &str) -> Option<Obj> {
-        let session = self.session_statuses().await;
+        let started = std::time::Instant::now();
+        let r = self.run(&["mcp", "get", name], Duration::from_secs(30), None, None).await;
+        let got = if r.code == 0 { parse_mcp_get(&r.stdout) } else { None };
+        let session = if got.is_none() { self.session_statuses().await } else { None };
+        let cleared = matches!(got, Some(("connected", _))) && self.forget_needs_auth(name);
         let out = {
             let mut i = self.inner.lock();
             let idx = i.servers.iter().position(|x| s(x, "name") == name)?;
-            session_get(session.as_ref(), name)?;
-            let o = apply_session_status(i.servers[idx].clone(), session.as_ref());
+            let o = connector_status(i.servers[idx].clone(), got.clone(), session.as_ref());
             let o = Self::decorate(&mut i, o);
             i.servers[idx] = o.clone();
             o
         };
+        let how = match (&got, session_get(session.as_ref(), name)) {
+            (Some(_), _) => "claude mcp get",
+            (None, Some(_)) => "a test session",
+            (None, None) => "no check named it, kept",
+        };
+        let note = if cleared { "; taken off Claude's needs-sign-in list" } else { "" };
+        eprintln!("ckanban-rs: [mcp] recheck {name}: {} in {} ms ({how}{note})", s(&out, "status"), started.elapsed().as_millis());
         self.save_seen();
         self.emit();
         Some(out)
+    }
+
+    /// Takes `name` off Claude's "needs sign-in" list, as Claude does itself after it connects one; true if it was on
+    /// it. Other names and any newer write by Claude stay (the file is small: read, change one key, replace).
+    fn forget_needs_auth(&self, name: &str) -> bool {
+        let file = &self.o.auth_cache_file;
+        let Ok(text) = std::fs::read_to_string(file) else { return false };
+        let Some(next) = without_needs_auth(&text, name) else { return false };
+        let tmp = file.with_extension(format!("json.ckanban-{}", std::process::id()));
+        std::fs::write(&tmp, next).and_then(|_| std::fs::rename(&tmp, file)).map_err(|_| std::fs::remove_file(&tmp)).is_ok()
     }
 
     // ----- settings -----

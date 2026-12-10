@@ -7,6 +7,7 @@ use serde_json::{Map, Value, json};
 
 use super::service::{ChatError, QuickChats};
 use crate::sessions::js;
+use crate::sessions::markers::board_resume;
 use crate::tickets::routes::{connect_answer_text, keys_answer_text};
 
 fn fail<T>(status: u16, message: impl Into<String>) -> Result<T, ChatError> {
@@ -45,8 +46,9 @@ impl QuickChats {
         if js::truthy(c.get("ticketId")) || self.making.lock().contains(&format!("{slug}/{id}")) {
             return fail(409, "This chat became a ticket. Continue it in the ticket's chat.");
         }
-        if c.get(field).and_then(|m| m.get(uuid)).is_some_and(|v| js::truthy(Some(v))) {
-            return fail(409, format!("This {what} was already answered"));
+        if let Some(v) = c.get(field).and_then(|m| m.get(uuid)).filter(|v| js::truthy(Some(v))) {
+            let carried = v.get("state").and_then(Value::as_str) == Some("carried");
+            return fail(409, format!("This {what} was already answered{}", if carried { ": you carried on in the chat" } else { "" }));
         }
         Ok((guard, (*c).clone()))
     }
@@ -99,7 +101,7 @@ impl QuickChats {
             answer.insert("self".into(), true.into());
         }
         answer.insert("at".into(), ckanban_core::time::iso(ckanban_core::time::now_ms()).into());
-        let text = keys_answer_text(&asked, &saved, self_);
+        let text = board_resume(&keys_answer_text(&asked, &saved, self_));
         if let Err(e) = self.send_next_run(slug, id, &text) {
             if saved.is_empty() {
                 return Err(e);
@@ -123,10 +125,31 @@ impl QuickChats {
         let (_guard, _) = self.box_checks(slug, id, uuid, "connectCards", "connect box")?;
         let Some(ask) = box_in(entries, uuid, "connect") else { return fail(404, "That connect box isn't in this chat any more") };
         let service = ask.get("service").and_then(Value::as_str).unwrap_or("the service").to_string();
-        self.send_next_run(slug, id, &connect_answer_text(&service, &state))?;
+        self.send_next_run(slug, id, &board_resume(&connect_answer_text(&service, &state)))?;
         let at = ckanban_core::time::iso(ckanban_core::time::now_ms());
         self.mark_box(slug, id, "connectCards", uuid, json!({ "state": state, "service": service, "at": at }))?;
         let c = self.get_or_404(slug, id)?;
         Ok(self.view(slug, &c))
+    }
+
+    /// The user wrote in the chat while its newest Connect box still waited: the box closes as "carried" (Claude is
+    /// told nothing), so a sign-in that finishes later (this tab, another tab or the phone) can't send "connected"
+    /// after the user moved on. A box being answered right now is left to that answer. `entries`: the chat's
+    /// conversation. Blocking.
+    pub fn carry_on_connect(&self, slug: &str, id: &str, entries: &[Value]) {
+        let Some(last) = entries.iter().rev().find(|e| js::truthy(e.get("connect"))) else { return };
+        let Some(uuid) = last.get("uuid").and_then(Value::as_str).filter(|u| !u.is_empty()) else { return };
+        let flight = format!("{slug}/{id}/{uuid}");
+        if !self.answering.lock().insert(flight.clone()) {
+            return;
+        }
+        let _guard = Answering(self, flight);
+        let Some(c) = self.get(slug, id) else { return };
+        if c.get("connectCards").and_then(|m| m.get(uuid)).is_some_and(|v| js::truthy(Some(v))) {
+            return;
+        }
+        let service = last.get("connect").and_then(|c| c.get("service")).and_then(Value::as_str).unwrap_or("the service");
+        let at = ckanban_core::time::iso(ckanban_core::time::now_ms());
+        let _ = self.mark_box(slug, id, "connectCards", uuid, json!({ "state": "carried", "service": service, "at": at }));
     }
 }

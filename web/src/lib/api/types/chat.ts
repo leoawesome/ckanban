@@ -44,8 +44,11 @@ export interface QuickChat {
   /** Key boxes (ask_keys) answered, by entry uuid: the names saved, or self for "I'll do it myself". */
   keyCards?: Record<string, { saved: string[]; self?: boolean; at: string }>;
   /** Connect boxes (ask_connection) answered, by entry uuid: connected, or skipped by the user. */
-  connectCards?: Record<string, { state: "connected" | "skipped"; service: string; at: string }>;
+  connectCards?: Record<string, ConnectCard>;
 }
+
+/** A Connect box's answer. carried: the user wrote in the chat while it waited, so it closed and Claude wasn't told. */
+export interface ConnectCard { state: "connected" | "skipped" | "carried"; service: string; at: string }
 
 export interface QueuedMessage {
   id: string;
@@ -62,6 +65,8 @@ export interface QueuedMessage {
   outside?: { host: string };
   /** A slash command: Claude Code runs it as its own turn, after the current one. */
   slash?: "prompt" | "local";
+  /** A Connect box's or key box's "carry on" message from the board: Claude reads it, the chat never shows it. */
+  boardResume?: boolean;
 }
 
 export interface SessionMessage {
