@@ -8,11 +8,17 @@ function fakeHistory() {
   const entries: unknown[] = [{ ckDepth: 1, ckBoard: "b" }];
   let at = 0;
   const pops: (() => void)[] = [];
+  let pending = 0;
   const h = {
     get state() { return entries[at]; },
     pushState(state: unknown) { entries.splice(at + 1); entries.push(structuredClone(state)); at++; },
     replaceState(state: unknown) { entries[at] = structuredClone(state); },
-    go(n: number) { setTimeout(() => { at = Math.max(0, Math.min(entries.length - 1, at + n)); pops.forEach((f) => f()); }, 0); },
+    go(n: number) {
+      pending++;
+      setTimeout(() => { pending--; at = Math.max(0, Math.min(entries.length - 1, at + n)); pops.forEach((f) => f()); }, 0);
+    },
+    /** go() steps not landed yet (tick waits for them). */
+    get pending() { return pending; },
     back() { h.go(-1); },
     get length() { return entries.length; },
     get index() { return at; },
@@ -21,7 +27,14 @@ function fakeHistory() {
   return { h, win, pops };
 }
 
-const tick = () => new Promise((r) => setTimeout(r, 5));
+/**
+ * Waits a moment, then until every queued go() step has landed. A fixed wait alone was flaky on a busy machine: the
+ * wait's timer is set before the code under test queues its go() timer, and both can come due in the same turn.
+ */
+const tick = async () => {
+  do await new Promise((r) => setTimeout(r, 5));
+  while (env.h.pending > 0);
+};
 let env: ReturnType<typeof fakeHistory>;
 const g = globalThis as any;
 const saved = { history: g.history, window: g.window };
