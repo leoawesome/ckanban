@@ -105,6 +105,26 @@ pub fn full_until(root: &Path, id: &str, now: f64) -> Option<f64> {
         .reduce(f64::max)
 }
 
+/// Whether account `id` has a login: A always counts (its own Keychain login is never read or changed here); an added
+/// account has its own credentials file or its own Keychain item (only whether the item exists is asked, never its
+/// secret, so no Keychain prompt). Blocking, a few ms (one `security` call on a Mac): called only when a switch is
+/// being decided, never on every run. A wrong yes is as before (the run fails "Not logged in"); a wrong no only waits.
+pub fn signed_in(root: &Path, id: &str) -> bool {
+    let Some(dir) = config_dir(root, id) else { return true };
+    if dir.join(".credentials.json").is_file() {
+        return true;
+    }
+    let keychain = cfg!(target_os = "macos") && std::env::var("CKANBAN_NO_KEYCHAIN").ok().as_deref() != Some("1");
+    keychain
+        && std::process::Command::new("security")
+            .args(["find-generic-password", "-s", &keychain_service(&dir)])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+}
+
 static WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Reads the list, lets `f` change it and saves it when `f` says it changed (one change at a time). Blocking, short.
@@ -216,6 +236,12 @@ impl Accounts {
         self.out.get(id).is_some_and(|r| *r > now) || full_until(root, id, now).is_some()
     }
 
+    /// New runs can move to the account now: it has usage left and it is signed in (`signed_in`, checked last: it
+    /// asks the Keychain).
+    pub fn usable(&self, root: &Path, id: &str, now: f64) -> bool {
+        !self.is_out(root, id, now) && signed_in(root, id)
+    }
+
     /// A tap on an account: new runs use it, and it is the one they go back to.
     pub fn pick(&mut self, id: &str) {
         self.active = id.into();
@@ -231,7 +257,8 @@ impl Accounts {
     }
 
     /// A run on account `id` hit its usage limit, which resets at `reset`. Marks it out; when it is the account new
-    /// runs use and switching by itself is on, the next account (in list order) with usage left becomes it.
+    /// runs use and switching by itself is on, the next account (in list order) with usage left that is signed in becomes
+    /// it. With none, nothing changes and the run waits for the reset.
     pub fn ran_out(&mut self, root: &Path, id: &str, reset: f64, now: f64) -> Option<Switch> {
         self.get(id)?;
         self.out.insert(id.into(), reset);
@@ -240,15 +267,15 @@ impl Accounts {
         }
         let at = self.list.iter().position(|a| a.id == id).unwrap_or(0);
         let n = self.list.len();
-        let next = (1..n).map(|k| &self.list[(at + k) % n]).find(|a| !self.is_out(root, &a.id, now))?.id.clone();
+        let next = (1..n).map(|k| &self.list[(at + k) % n]).find(|a| self.usable(root, &a.id, now))?.id.clone();
         self.active = next.clone();
         Some(Switch::Out { from: self.name(id), to: self.name(&next), until: reset })
     }
 
     /// Where a run cut off on `ran_out_id` carries on now: the account new runs use, when switching by itself is on,
-    /// it is another one with usage left, and the run doesn't need Chrome (those stay on Chrome's account).
+    /// it is another one with usage left and signed in, and the run doesn't need Chrome (those stay on Chrome's account).
     pub fn carry_on_with(&self, root: &Path, ran_out_id: &str, needs_chrome: bool, now: f64) -> Option<&Account> {
-        if self.list.len() < 2 || !self.auto || needs_chrome || self.active == ran_out_id || self.is_out(root, &self.active, now) {
+        if self.list.len() < 2 || !self.auto || needs_chrome || self.active == ran_out_id || !self.usable(root, &self.active, now) {
             return None;
         }
         self.get(&self.active)
@@ -256,7 +283,7 @@ impl Accounts {
 
     /// Forgets the limits that have reset. The first return is whether anything changed (to save); the second, when
     /// the account new runs use changed or came back: home is back when it reset, else an account that reset while
-    /// every account was out is used.
+    /// every account was out is used (only one that is signed in).
     pub fn tick(&mut self, root: &Path, now: f64) -> (bool, Option<Switch>) {
         let reset: Vec<String> = self.out.iter().filter(|(_, r)| **r <= now).map(|(id, _)| id.clone()).collect();
         if reset.is_empty() {
@@ -268,7 +295,7 @@ impl Accounts {
         if !self.auto || self.list.len() < 2 {
             return (true, None);
         }
-        if self.active != self.home && reset.contains(&self.home) && !self.is_out(root, &self.home, now) {
+        if self.active != self.home && reset.contains(&self.home) && self.usable(root, &self.home, now) {
             self.active = self.home.clone();
             return (true, Some(Switch::Reset { name: self.name(&self.home), again: true }));
         }
@@ -276,7 +303,7 @@ impl Accounts {
             return (true, Some(Switch::Reset { name: self.name(&self.active), again: self.active == self.home }));
         }
         if self.is_out(root, &self.active, now) {
-            if let Some(id) = reset.iter().find(|id| !self.is_out(root, id, now)).cloned() {
+            if let Some(id) = reset.iter().find(|id| self.usable(root, id, now)).cloned() {
                 self.active = id.clone();
                 return (true, Some(Switch::Reset { name: self.name(&id), again: id == self.home }));
             }
@@ -405,11 +432,40 @@ mod tests {
         assert_eq!((a.active.as_str(), a.chrome.as_str()), ("default", "b"));
     }
 
+    /// A and B, B signed in (its own credentials file).
     fn two(root: &Path) -> Accounts {
         let mut a = Accounts::default();
         a.list.push(a.next().unwrap());
         a.save(root).unwrap();
+        let dir = config_dir(root, "b").unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(".credentials.json"), "{}").unwrap();
         a
+    }
+
+    #[test]
+    fn signed_out_accounts_are_skipped() {
+        let root = tmp("signedout");
+        let mut a = two(&root);
+        assert!(signed_in(&root, DEFAULT_ID) && signed_in(&root, "b"));
+        std::fs::remove_file(config_dir(&root, "b").unwrap().join(".credentials.json")).unwrap();
+        // No Keychain item either: the folder's hash has none (only whether it exists is asked).
+        assert!(!signed_in(&root, "b"));
+        // A runs out: B has usage left but no login, so nothing switches and a cut-off run waits for A's reset.
+        assert_eq!(a.ran_out(&root, "default", 5_000.0, 0.0), None);
+        assert_eq!(a.active, "default");
+        assert_eq!(a.carry_on_with(&root, "default", false, 0.0), None);
+        // B is the pick but out, A in use and out too; B resets first: it isn't used while it has no login...
+        a.pick("b");
+        a.out.insert("b".into(), 1_000.0);
+        a.active = "default".into();
+        a.out.insert("default".into(), 9_000.0);
+        assert_eq!(a.tick(&root, 1_000.0), (true, None));
+        assert_eq!(a.active, "default");
+        // ...and once signed in, a run cut off on A carries on with B.
+        std::fs::write(config_dir(&root, "b").unwrap().join(".credentials.json"), "{}").unwrap();
+        a.active = "b".into();
+        assert_eq!(a.carry_on_with(&root, "default", false, 1_000.0).map(|x| x.name.as_str()), Some("B"));
     }
 
     #[test]

@@ -3,19 +3,21 @@
 // CLAUDE_CONFIG_DIR while a ticket that needs Chrome stays on A (Chrome's account) and gets the run's environment as
 // before. Changes are for the user only (the owner's phone stands in for the user, as in claude-signin.test.ts).
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Daemon, startDaemon, until } from "./daemon";
 import { readJsonl } from "./files";
 import { phone, writeRemoteJson } from "./phone";
-import { view } from "./runs";
+import { Scripts, scriptDir, settled, view } from "./runs";
 
 let d: Daemon;
+const s = new Scripts(scriptDir(mkdtempSync(join(tmpdir(), "ck-contract-accounts-"))));
 const SLUG = "accounts";
 
 beforeAll(async () => {
   d = await startDaemon({
-    env: { FAKE_ENV_KEYS: "CLAUDE_CONFIG_DIR", FAKE_ENV_PREFIXES: "CKANBAN_TICKET" },
+    env: { FAKE_ENV_KEYS: "CLAUDE_CONFIG_DIR", FAKE_ENV_PREFIXES: "CKANBAN_TICKET", FAKE_SCRIPT_DIR: s.dir },
     before: ({ home }) => writeRemoteJson(home, true),
   });
   expect((await d.api("POST", "/api/profiles", { name: "Accounts", path: d.project })).status).toBe(201);
@@ -26,7 +28,10 @@ afterAll(async () => {
 }, 30_000);
 
 const calls = (): any[] => (existsSync(d.env.FAKE_ARGS_FILE) ? readJsonl(d.env.FAKE_ARGS_FILE) : []);
-const runOf = (id: string) => calls().filter((c) => !c.side && (c.env?.CKANBAN_TICKET ?? "").endsWith(`/${id}`)).at(-1);
+// Runs only: not side calls such as the context check (`-p /context --output-format json`).
+const runsOf = (id: string) => calls().filter((c) => !c.side && c.args.includes("--input-format") && (c.env?.CKANBAN_TICKET ?? "").endsWith(`/${id}`));
+const runOf = (id: string) => runsOf(id).at(-1);
+const saved = () => JSON.parse(readFileSync(join(d.home, "claude-accounts.json"), "utf8"));
 
 async function runTicket(title: string, body = ""): Promise<any> {
   const r = await d.api("POST", `/api/profiles/${SLUG}/tickets`, { title, body, mode: "auto", status: "ready" });
@@ -79,6 +84,40 @@ test("add B, make it active: plain runs use B's folder, Chrome runs stay on A", 
   await until(async () => (await view(d, SLUG, chrome.id)).claudeAccount?.name === "A" || null);
   expect((await view(d, SLUG, chrome.id)).claudeAccount).toEqual({ id: "default", name: "A", chrome: true });
 });
+
+// The fake `claude` hits the usage limit on the first run (FAKE_MODE limit's message), then finishes. The test daemon
+// never reads the Keychain (CKANBAN_NO_KEYCHAIN), so B is signed in exactly when its folder has a credentials file.
+let waiting = "";
+
+test("A runs out and B is signed out: nothing switches, the run waits for A's reset", async () => {
+  expect((await phone(d, "POST", "/api/claude-signin/accounts/active", { id: "default" })).data.active).toBe("default");
+  const tag = s.set("out-a", [{ mode: "limit" }, { summary: "Carried on." }]);
+  const { id } = await runTicket("Long refactor", `x ${tag}`);
+  const v = await settled(d, SLUG, id, (x) => x.outcome === "limit");
+  expect(v.limit.account).toBe("default");
+  expect(v.accountSwap ?? null).toBeNull();
+  expect(runsOf(id)).toHaveLength(1);
+  expect(saved()).toMatchObject({ active: "default", home: "default" });
+  expect(typeof saved().out.default).toBe("number");
+  waiting = id;
+}, 30_000);
+
+test("with B signed in, a run cut off on A carries on with B in the same conversation", async () => {
+  const folder = join(d.home, "claude-accounts", "b");
+  writeFileSync(join(folder, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "x" } }));
+  const tag = s.set("swap", [{ mode: "limit" }, { summary: "Carried on." }]);
+  const { id } = await runTicket("Another refactor", `x ${tag}`);
+  await until(() => runsOf(id).length === 2 || null, 30_000, "the carry-on run");
+  const [first, second] = runsOf(id);
+  expect(first.env.CLAUDE_CONFIG_DIR).toBe(d.env.CLAUDE_CONFIG_DIR);
+  expect(second.env.CLAUDE_CONFIG_DIR).toBe(folder);
+  const v = await settled(d, SLUG, id, (x) => x.outcome !== "limit" && x.claudeAccount?.name === "B");
+  expect(v.claudeAccount).toEqual({ id: "b", name: "B", chrome: false });
+  expect(saved()).toMatchObject({ active: "b", home: "default" });
+  // The ticket left waiting on A carries on with B at the limit watcher's next pass (every 30 s).
+  await until(() => runsOf(waiting).length === 2 || null, 45_000, "the waiting ticket carried on");
+  expect(runOf(waiting).env.CLAUDE_CONFIG_DIR).toBe(folder);
+}, 60_000);
 
 test("remove B: off the list, A active again, its folder kept", async () => {
   expect((await phone(d, "POST", "/api/claude-signin/accounts/remove", { id: "default" })).status).toBe(400);

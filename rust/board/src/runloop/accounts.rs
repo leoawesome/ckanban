@@ -5,6 +5,8 @@
 //!   the ticket's automatic continue is off.
 //! - Every limit-watcher pass (`accounts_tick`, 30 s) forgets limits that reset and moves new runs back to the user's
 //!   pick; tickets already waiting on an account that ran out carry on with the one in use (`carry_due`).
+//! - Only an account that is signed in is switched to or carried on with (`claude_accounts::signed_in`, asked only
+//!   when a switch is decided); with none, runs wait for the reset as when every account is out.
 //! Cheap: one small file read per pass, and the saved usage numbers of at most a few accounts only while one is out.
 //! Each switch is a `claude-accounts.switched` event with the words the page shows as a toast.
 
@@ -68,7 +70,8 @@ impl RunLoop {
     }
 
     /// The account a waiting ticket can carry on with now: the one new runs use, when switching by itself is on and
-    /// it has usage left. Read once per pass.
+    /// it has usage left. Read once per pass; whether it is signed in is asked by `limit_tick` only when a ticket
+    /// waits to carry on.
     pub(super) fn carry_target(&self) -> Option<Accounts> {
         let a = Accounts::load(&self.root);
         (a.list.len() > 1 && a.auto && !a.is_out(&self.root, &a.active, self.now())).then_some(a)

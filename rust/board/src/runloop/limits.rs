@@ -191,11 +191,20 @@ impl RunLoop {
     pub fn limit_tick(&self) {
         self.accounts_tick();
         let to = self.carry_target();
+        // Whether the account in use is signed in: asked once per pass, and only when a ticket could carry on with it.
+        let mut signed_in: Option<bool> = None;
         for slug in self.boards() {
-            let (due, carry) = self.due_waits(&slug, CONTINUE_DELAY_MS, to.as_ref());
-            if let Some(to) = &to {
-                for id in carry {
-                    self.carry_on(&slug, &id, to);
+            let (mut due, carry) = self.due_waits(&slug, CONTINUE_DELAY_MS, to.as_ref());
+            if let Some(to) = &to
+                && !carry.is_empty()
+            {
+                if *signed_in.get_or_insert_with(|| ckanban_core::claude_accounts::signed_in(&self.root, &to.active)) {
+                    for id in carry {
+                        self.carry_on(&slug, &id, to);
+                    }
+                } else {
+                    // Signed out: they wait for their own account's reset, like every other limit wait.
+                    due = self.due_waits(&slug, CONTINUE_DELAY_MS, None).0;
                 }
             }
             for id in due {
