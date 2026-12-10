@@ -11,7 +11,7 @@ import { usePlanRate } from "../../hooks/usePlanTotals";
  * "⋯" menu in the ticket panel header: the session (resume command, branch, ID, linked session),
  * then Report a bug and Delete. ↑↓ move, Esc closes only the menu.
  */
-export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, boardCap, onCap, onBranch, onMoveToBoard, onPickSession, onUnlink, onCheckPr, onReportBug, onDelete, onHuddle, onContext, onPin, doneCheck }: {
+export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, boardCap, onCap, onBranch, onMoveToBoard, onPickSession, onUnlink, onCheckPr, onReportBug, onDelete, onHuddle, onContext, onPin, doneCheck, shapeCheck }: {
   /** "Model and effort" with the current choice under it; picking it opens the dropdowns. */
   runSettings?: { value: string; onOpen: () => void };
   /** Open the chat's Context panel (how much Claude is holding in mind). */
@@ -41,6 +41,8 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
   onPin?: () => void;
   /** Turn the per-ticket skip of the board's done check on or off (missing: the board has no check). */
   doneCheck?: () => void;
+  /** Turn the shape check on or off (missing: the ticket can't have one, a main ticket or a task). */
+  shapeCheck?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
@@ -187,6 +189,13 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
                 title="The board runs its done check when a run changed files and says it's done">
                 <span className="menu-icon" aria-hidden><span className={`menu-box${ticket.skipDoneCheck ? " on" : ""}`}>{ticket.skipDoneCheck && <CheckIcon size={12} />}</span></span>
                 <span className="menu-label">Skip the done check for this ticket</span>
+              </button>
+            )}
+            {shapeCheck && (
+              <button role="menuitemcheckbox" aria-checked={!!ticket.shapeCheck} className="menu-item" onClick={pick(shapeCheck)}
+                title="The run builds a rough version first and waits for your look before the details and tests">
+                <span className="menu-icon" aria-hidden><span className={`menu-box${ticket.shapeCheck ? " on" : ""}`}>{ticket.shapeCheck && <CheckIcon size={12} />}</span></span>
+                <span className="menu-label">Shape check: show me the rough version first</span>
               </button>
             )}
             <div className="menu-sep" role="separator" />

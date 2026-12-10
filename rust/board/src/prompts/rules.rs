@@ -368,6 +368,14 @@ pub fn run_changes_files(main: bool, tool: bool, refine: bool) -> bool {
     !main && (!refine || tool)
 }
 
+/// The shape check (`runloop/shape.rs`): a rough version first, then a stop for the user's look. Empty when off.
+pub fn shape_rule(t: &Ticket) -> String {
+    if !t.shape_on() {
+        return String::new();
+    }
+    r#"Shape check is on for this ticket: the user wants to see the rough shape before the details. When you start building, first make the roughest version that shows the shape of the change (which files, how the data is laid out, screens roughed in; placeholders are fine), with no tests, no polish and nothing landed. For a screen change, save one or two screenshots of it in the outputs folder. Then stop: end with status "questions", a summary saying the rough version is ready to check, and "shape":{"note":"<how the data is laid out and what the user should look at, in plain words, a few short lines>","screenshots":["<file name in the outputs folder>"]} in the result line (the board lists the changed files itself, and shows "Shape is right, finish it" and a box to say what to change). If the user says what to change, change the rough version and show the shape again the same way. Once the user says the shape is right, do the details and tests and finish as usual, with no further shape check. A task that changes no files skips this."#.to_string()
+}
+
 /// Where a work run edits files (`whereRule`).
 pub fn where_rule(t: &Ticket, repo: &str, linked: bool, in_place: bool) -> String {
     if linked {

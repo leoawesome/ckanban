@@ -215,6 +215,10 @@ impl RunLoop {
             if measure && !self.shutting_down() {
                 self.measure_review_size(&slug, &id, session.in_place, session.repo).await;
             }
+            if !self.shutting_down() {
+                let files = self.shape_files(&slug, &id, &session, &out.events).await;
+                run.st.lock().shape_files = files;
+            }
             let me = self.clone();
             let r = run.clone();
             let out2 = out.clone();
@@ -1180,6 +1184,11 @@ impl RunLoop {
         }
         // "Ideas I didn't act on": changes the run left alone because the ticket didn't ask for them.
         if let Some(p) = super::ideas::patch(&current.json, result.as_ref(), &now_iso()) {
+            self.patch_quiet(slug, id, p);
+        }
+        // The shape check: the rough version's shape, waiting for the user's look (or cleared once a run ends without one).
+        let shape_files = run.st.lock().shape_files.take();
+        if let Some(p) = super::shape::patch(&current.json, result.as_ref(), shape_files, &now_iso()) {
             self.patch_quiet(slug, id, p);
         }
         let urls: Vec<String> = result.as_ref().map(|r| r.pr_urls.clone()).unwrap_or_default();

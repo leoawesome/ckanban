@@ -110,6 +110,8 @@ pub struct RunSt {
     pub check_abort: Option<Arc<tokio::sync::Notify>>,
     /// The attempt that just ended changed files (worked out before `finish`, only on boards with a done check).
     pub check_changed: bool,
+    /// The files a shape check lists (worked out before `finish`, only when the run ends with one: `shape.rs`).
+    pub shape_files: Option<Vec<Value>>,
 }
 
 pub struct ActiveRun {

@@ -24,6 +24,9 @@ pub struct RunResult {
     pub try_it: Option<String>,
     /// Changes the run wanted to make but left alone because the ticket didn't ask for them (at most `MAX_IDEAS`).
     pub ideas: Vec<Idea>,
+    /// A shape check (`shape: {note, screenshots}`): the run built a rough version and stops for the user's look
+    /// (`runloop/shape.rs`). Only an object counts.
+    pub shape: Option<Value>,
 }
 
 /// One change a run would like to make outside its ticket: the card offers it as a new Backlog ticket.
@@ -84,6 +87,9 @@ impl RunResult {
             let l = self.ideas.iter().map(|i| serde_json::json!({ "title": i.title, "why": i.why })).collect();
             m.insert("ideas".into(), Value::Array(l));
         }
+        if let Some(sh) = &self.shape {
+            m.insert("shape".into(), sh.clone());
+        }
         Value::Object(m)
     }
 }
@@ -115,6 +121,7 @@ pub fn parse_result(text: &str) -> Option<RunResult> {
         verdict,
         try_it: v.get("tryIt").and_then(Value::as_str).map(|t| js::trim(t).to_string()),
         ideas: parse_ideas(v.get("ideas")),
+        shape: v.get("shape").filter(|s| s.is_object()).cloned(),
         status,
     })
 }
@@ -144,5 +151,8 @@ mod tests {
         let long = "x".repeat(300);
         let l = parse_result(&format!(r#"CKANBAN_RESULT: {{"status":"done","ideas":["{long}"]}}"#)).unwrap();
         assert_eq!(l.ideas[0].title.chars().count(), TITLE_MAX);
+        let s = parse_result("CKANBAN_RESULT: {\"status\":\"questions\",\"shape\":{\"note\":\"n\"}}").unwrap();
+        assert_eq!(s.shape.unwrap()["note"], "n");
+        assert!(parse_result("CKANBAN_RESULT: {\"status\":\"questions\",\"shape\":\"x\"}").unwrap().shape.is_none());
     }
 }

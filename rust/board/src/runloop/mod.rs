@@ -20,6 +20,7 @@ pub mod once;
 pub mod done_check;
 pub mod ideas;
 pub mod try_it;
+pub mod shape;
 pub mod prompt;
 mod queue;
 mod recovery;

@@ -771,6 +771,15 @@ impl Writes {
             }
             patch.insert("skipDoneCheck".into(), v.clone());
         }
+        if let Some(v) = b.get("shapeCheck") {
+            if req.run.is_some() || req.huddle {
+                return Err((403, "only the user can switch a ticket's shape check".into()));
+            }
+            if !v.is_boolean() {
+                return Err(bad("shapeCheck must be true or false"));
+            }
+            patch.insert("shapeCheck".into(), v.clone());
+        }
         if let Some(cap) = b.get("runCapUsd") {
             if req.run.is_some() {
                 return Err((403, "only the user can change a ticket's spending cap".into()));

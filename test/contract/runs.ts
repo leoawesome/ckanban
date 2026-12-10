@@ -14,6 +14,8 @@ export interface Step {
   tryIt?: string;
   /** The result line's ideas. */
   ideas?: unknown[];
+  /** The result line's shape (a shape check). */
+  shape?: object;
   prUrl?: string;
   noiseKb?: number;
   files?: Record<string, string>;

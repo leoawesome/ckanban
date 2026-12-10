@@ -300,6 +300,12 @@ export interface Ticket {
   ideas?: Idea[];
   /** The user's answer to each idea, by its id: made into a Backlog ticket, or dismissed. */
   ideaCards?: Record<string, IdeaCard>;
+  /** The shape check is on: runs show a rough version and wait for the user's look before the details (standalone tickets). */
+  shapeCheck?: boolean | null;
+  /** The last run's shape check, waiting for the user; null once a later run ends without one. */
+  shape?: ShapeCheck | null;
+  /** Every shape check, oldest first, the newest 10 (the chat shows each where it happened). */
+  shapeChecks?: ShapeCheck[];
   /** The last run stopped at its spending cap. */
   capHit?: { capUsd: number; at: string } | null;
   /** Cap for the next run only ("Continue with +$Y"). */
@@ -427,6 +433,19 @@ export interface TryIt {
   at: string;
   /** Empty: the run changed files but named nothing to try, a warning that it may not have done the task. */
   text: string;
+}
+
+/** A rough version's shape, shown for the user's look (contracts: ticket.schema.json shape). */
+export interface ShapeCheck {
+  at: string;
+  /** How the data is laid out and what to look at, from the run. */
+  note: string;
+  /** Image names in the ticket's outputs folder. */
+  screenshots: string[];
+  /** The files the change touches; `lines` null for a binary file or a folder without version history. */
+  files: { path: string; lines: number | null }[];
+  /** Files left out of `files` (more than 100). */
+  moreFiles?: number;
 }
 
 export interface DoneCheck {

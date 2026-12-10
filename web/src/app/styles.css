@@ -6530,7 +6530,6 @@ textarea.dont-touch-input { font-size: var(--fs-lg); line-height: 1.4; min-heigh
 .dont-touch-why { color: var(--muted); font-size: var(--fs-xs); }
 .dont-touch-actions { display: flex; gap: var(--sp-3); flex-wrap: wrap; margin-top: var(--sp-3h); }
 .dont-touch-actions .btn { min-height: calc(var(--sp-7) + var(--sp-3)); }
-=======
 /* Done check (DoneCheckCard.tsx, mockup c): one card per check in the ticket's chat; ok, err or warn tint, plain for
    notes (skipped, stopped, Try again, Mark done anyway). Board settings: the "Found in …: cmd · Use it" row. */
 .done-check { display: flex; flex-direction: column; gap: var(--sp-2); border-radius: var(--r-md); padding: var(--sp-2h) var(--sp-3); margin: var(--sp-2) 0; font-size: var(--fs-sm); background: var(--surface-2); color: var(--muted); max-width: var(--thread-max); }
@@ -6549,6 +6548,28 @@ textarea.dont-touch-input { font-size: var(--fs-lg); line-height: 1.4; min-heigh
 .done-check-out pre { margin: 0 0 var(--sp-2); background: var(--surface); color: var(--text); border-radius: var(--r-sm); padding: var(--sp-2); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; }
 .done-check-out .muted { color: var(--muted); }
 .done-check-acts { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
+/* A shape check in the chat (ShapeCard.tsx): the rough version's files, data note and screenshots, then the answer. */
+.shape-card { margin: var(--sp-2) 0; max-width: var(--thread-max); border-color: var(--warn); }
+.shape-section { display: flex; flex-direction: column; gap: var(--sp-2); }
+.shape-label { font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
+.shape-card .run-card-files li { justify-content: space-between; }
+.shape-lines { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+.shape-note { font-size: var(--fs-sm); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.shape-shots { display: flex; gap: var(--sp-3); flex-wrap: wrap; }
+.shape-shot { padding: 0; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-2); cursor: pointer; overflow: hidden; width: 160px; height: 100px; }
+.shape-shot img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.shape-acts { display: flex; flex-direction: column; gap: var(--sp-3); }
+.shape-acts > .btn { align-self: flex-start; }
+.shape-change { display: flex; gap: var(--sp-3); align-items: flex-end; }
+.shape-change textarea { flex: 1; min-height: calc(var(--sp-7) + var(--sp-3)); }
+.btn.shape-btn { min-height: calc(var(--sp-7) + var(--sp-3)); }
+@media (max-width: 720px) {
+  .shape-acts > .btn { align-self: stretch; }
+  .btn.shape-btn { min-height: var(--tap); }
+  .shape-change { flex-direction: column; align-items: stretch; }
+  .shape-change textarea { font-size: var(--fs-lg); min-height: var(--tap); }
+  .shape-shot { width: calc(50% - var(--sp-2)); }
+}
 /* A run's "Try this" in the chat (TryItCard.tsx): accent tint, amber when the run named nothing. */
 .try-it { display: flex; flex-direction: column; gap: var(--sp-1); border-radius: var(--r-md); padding: var(--sp-2h) var(--sp-3); margin: var(--sp-2) 0; font-size: var(--fs-sm); background: var(--accent-soft); color: var(--text); max-width: var(--thread-max); }
 .try-it-title { font-weight: 600; color: var(--accent-text); }

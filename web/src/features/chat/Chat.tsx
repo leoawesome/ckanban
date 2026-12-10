@@ -54,6 +54,8 @@ import { DoneCheckCard } from "./DoneCheckCard";
 import { TryItCard } from "./TryItCard";
 import { IdeasCard } from "../ideas/IdeasCard";
 import { ideaGroups } from "../ideas/ideasText";
+import { ShapeCard } from "./ShapeCard";
+import { shapeWaiting } from "./shapeText";
 import { fromAutomation, fromTicket, heldSteps, labelOutside, layoutTurns, outsideKey, mergeTurnSteps, placeByTime, plainActivity, stepsSummary, telegramMarks, type TurnLayout } from "./chatTurns";
 import { DockedLive, NeedsYouBar } from "./ComposerStrip";
 import { dockShown, needsYou } from "./stripRules";
@@ -804,6 +806,12 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const ideasView = (i: number) => ideasAt.get(i)?.map((g) => (
     <IdeasCard key={`ideas-${g.at}`} slug={slug} ticketId={ticket.id} ideas={g.ideas} cards={ticket.ideaCards} onOpenTicket={onOpenTicket} onError={onError} />
   ));
+  // Each shape check (a rough version waiting for the user's look), after that run's reply; the current one has its answer buttons.
+  const shapesAt = placeByTime(ticket.shapeChecks ?? [], blockAts, page, ready);
+  const shapeView = (i: number) => shapesAt.get(i)?.map((x) => (
+    <ShapeCard key={`shape-${x.at}`} slug={slug} ticketId={ticket.id} item={x} waiting={shapeWaiting(ticket, x, running, lastMineAt)}
+      onSend={(text) => void send(text, { draft: false })} onOpenOutput={onOpenOutput ? (n) => onOpenOutput(n) : undefined} />
+  ));
   // A step's messages in a row form one labelled block.
   type Note = { kind: "note"; at: string; ticketId: string; text: string; file?: string };
   type Side = Note | { kind: "step"; at: string; step: StepInfo; msgs: StepMsg[] };
@@ -1139,6 +1147,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
               {checkView(i)}
               {tryView(i)}
               {ideasView(i)}
+              {shapeView(i)}
               {sideView(i)}
               {i === dividerAt && divider}
               {layout[i].divider && <TimeDivider label={layout[i].divider!} />}
@@ -1160,6 +1169,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         {checkView(blocks.length)}
         {tryView(blocks.length)}
         {ideasView(blocks.length)}
+        {shapeView(blocks.length)}
         {sideView(blocks.length)}
         {help && <HelpPending help={help} />}
         {/* Replies sent while Claude wasn't working are part of the timeline: plain bubbles, before Claude's reply. */}

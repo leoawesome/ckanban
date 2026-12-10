@@ -29,11 +29,17 @@ pub struct Ticket {
     pub checkin_setup: Option<bool>,
     /// The "Don't touch" list, one line each.
     pub dont_touch: Option<Vec<String>>,
+    /// The shape check is on: show a rough version before the details (`rules::shape_rule`).
+    pub shape_check: Option<bool>,
 }
 
 impl Ticket {
     pub fn is_interview(&self) -> bool {
         self.mode.as_deref() == Some("interview")
+    }
+    /// The shape check applies: switched on, on a standalone ticket (not a main ticket, not a task).
+    pub fn shape_on(&self) -> bool {
+        self.shape_check == Some(true) && self.main != Some(true) && self.tool != Some(true)
     }
     pub fn has_tags(&self) -> bool {
         self.tags.as_ref().is_some_and(|t| !t.is_empty())

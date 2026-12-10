@@ -1,3 +1,4 @@
+import { shapeAllowed } from "../chat/shapeText";
 import { useKeyboardFit } from "../../lib/sheet";
 import { hashIsTicket, readTabLink } from "./tabLink";
 import { READ_TAKEN } from "../helper/helper";
@@ -893,6 +894,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
               boardCap={profile.runCapUsd ?? null}
               onCap={(usd) => api.updateTicket(slug, ticket.id, { runCapUsd: usd })}
               doneCheck={profile.doneCheck?.trim() ? () => act(() => api.updateTicket(slug, ticket.id, { skipDoneCheck: !ticket.skipDoneCheck })) : undefined}
+              shapeCheck={shapeAllowed(ticket) && ticket.status !== "done" ? () => act(() => api.updateTicket(slug, ticket.id, { shapeCheck: !ticket.shapeCheck })) : undefined}
               onBranch={() => setConfirmBranch(true)}
               onMoveToBoard={moveTo?.boards.length ? () => setMoveBoard(moveTo.boards[0].slug) : undefined}
               onPickSession={() => setPicking(true)}

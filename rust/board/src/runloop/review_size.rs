@@ -41,26 +41,12 @@ impl RunLoop {
         .ok()
         .flatten();
         let Some((profile, t)) = looked else { return };
-        let get = |k: &str| t.get(k).and_then(Value::as_str).filter(|x| !x.is_empty()).map(str::to_string);
         let size = if in_place && matches!(repo_kind, RepoKind::Plain | RepoKind::Empty) {
             let me = self.clone();
             let (s, i) = (slug.to_string(), id.to_string());
             tokio::task::spawn_blocking(move || me.plain_review_size(&s, &i)).await.ok()
-        } else if let Some(wt) = get("worktree") {
-            let wt = Path::new(&wt);
-            let base = match profile.get("baseBranch").and_then(Value::as_str).filter(|b| !b.is_empty()) {
-                Some(b) => b.to_string(),
-                None => repo::detect_base_branch(wt).await,
-            };
-            let pr_base = t.get("pr").and_then(|p| p.get("base")).and_then(Value::as_str);
-            // A main ticket: everything in its copy since it started, as its Changes tab shows.
-            let start = get("startSha").filter(|_| t.get("main").is_some_and(|m| m == &Value::Bool(true)));
-            diff::numstat(wt, &base, pr_base, start.as_deref()).await.map(|s| review_size::total(&s))
-        } else if let (None, Some(sha), Some(path)) = (get("workdir"), get("baseSha"), profile.get("path").and_then(Value::as_str)) {
-            // A ticket working in the folder itself (with version history): the folder since its first run.
-            diff::numstat(Path::new(path), "", None, Some(&sha)).await.map(|s| review_size::total(&s))
         } else {
-            None
+            change_stats(&profile, &t).await.map(|s| review_size::total(&s))
         };
         let Some((lines, files)) = size else { return };
         self.save_review_size(slug, id, lines, files).await;
@@ -90,5 +76,28 @@ impl RunLoop {
         }
         let (lines, files) = self.plain_review_size(slug, id);
         self.patch_quiet(slug, id, obj(json!({ "changeSize": { "lines": lines, "files": files, "at": now_iso() } })));
+    }
+}
+
+/// Lines changed per file in a ticket's whole change, the same comparison as its Changes tab: its copy against where it
+/// started (a main ticket: since it started), or the folder since its first run. None: no version history to compare
+/// with (a plain folder, a linked session). Used by the review-size warning and the shape check (`shape.rs`).
+pub(super) async fn change_stats(profile: &serde_json::Map<String, Value>, t: &Value) -> Option<Vec<(Option<u64>, String)>> {
+    let get = |k: &str| t.get(k).and_then(Value::as_str).filter(|x| !x.is_empty()).map(str::to_string);
+    if let Some(wt) = get("worktree") {
+        let wt = Path::new(&wt);
+        let base = match profile.get("baseBranch").and_then(Value::as_str).filter(|b| !b.is_empty()) {
+            Some(b) => b.to_string(),
+            None => repo::detect_base_branch(wt).await,
+        };
+        let pr_base = t.get("pr").and_then(|p| p.get("base")).and_then(Value::as_str);
+        // A main ticket: everything in its copy since it started, as its Changes tab shows.
+        let start = get("startSha").filter(|_| t.get("main").is_some_and(|m| m == &Value::Bool(true)));
+        diff::numstat(wt, &base, pr_base, start.as_deref()).await
+    } else if let (None, Some(sha), Some(path)) = (get("workdir"), get("baseSha"), profile.get("path").and_then(Value::as_str)) {
+        // A ticket working in the folder itself (with version history): the folder since its first run.
+        diff::numstat(Path::new(path), "", None, Some(&sha)).await
+    } else {
+        None
     }
 }

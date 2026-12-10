@@ -637,3 +637,12 @@ After a run that may change files, a board with `reviewLimit` on (default 400 li
 `diff::numstat` (the Changes tab's comparison, counts only), in a plain folder as the sum of the ticket's runs not
 undone (each run's `lines` in `run-undo.json`, counted from its undo copy). Main tickets with tasks are skipped. The
 view's `bigChange` compares it with the limit as it is now (`index/view.rs`); the card's chip offers to split the rest.
+
+## Shape check (`runloop/shape.rs`, `prompts::rules::shape_rule`)
+
+A standalone ticket (not main, not a task) with `shapeCheck` on (set by the user only) gets a rule in its run prompts:
+build a rough version first, then stop with status `questions` and `shape: {note, screenshots}` in the result line.
+Before `finish`, the board lists the files the ticket's change touches (`review_size::change_stats`, the same
+comparison as the review size; in a plain folder, the files Claude's edit tools wrote) and keeps the entry as `shape`
+(the one waiting) and in `shapeChecks` (newest 10). A later run that ends without one clears `shape`. The user answers
+in the chat ("Shape is right, finish it" or what to change); the prompt says what to do with each.

@@ -29,6 +29,7 @@ import { openIdeas } from "../ideas/ideasText";
 import { cardChip } from "../ticket/dontTouchText";
 import { attentionLabel, cardFamily, folderShareText, folderWaitPill, familyLineText, partChip, cardHuddleLine, HUDDLE_WORKING, huddleLineText, familyWorkingNames, finishMark, foldChips, openedAt, overCap, previewShown, shouldPulse, tryLine, signInError, stepAge, stepsShown, stepsText, type FinishMark } from "./cardState";
 import { boardColumnOf } from "./columns";
+import { shapeChip } from "../chat/shapeText";
 import { usePhone } from "../../hooks/usePhone";
 import { ClaudeFace } from "../chat/ConvTurn";
 import type { AvatarMood } from "../avatar/avatarLook";
@@ -266,6 +267,8 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   // Changes the runs left alone because the ticket didn't ask for them: "N ideas", each one tap from a Backlog ticket.
   const ideas = !!limit && openIdeas(ticket).length > 0;
   const tryIt = tryLine(ticket, ownWorking || !!huddleLine, boardColumnOf(ticket));
+  // A rough version waits for the user's look (the shape check).
+  const shape = shapeChip(ticket, ownWorking || !!huddleLine);
   // Waiting on the user's answer: Claude's waiting face stays in place of the dot (the end-of-run mark leaves after a moment).
   const waitFace = att ? attentionMood(att.kind) : null;
   const artifact = newestArtifact(ticket);
@@ -402,7 +405,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
           {tryIt.warn ? tryIt.text : <><span className="card-try-label">Try this:</span> {tryIt.text}</>}
         </div>
       )}
-      {(pill || facts.length > 0 || modelWarn || ticket.scheduleId || ticket.needs?.length || ticket.devices || ticket.followUp || sameFiles || bigChange || ideas || fence || hasJobs || ticket.terminalOpen || extras.length > 0) && (
+      {(pill || facts.length > 0 || modelWarn || ticket.scheduleId || ticket.needs?.length || ticket.devices || ticket.followUp || shape || sameFiles || bigChange || ideas || fence || hasJobs || ticket.terminalOpen || extras.length > 0) && (
         <div className="card-meta" id={a11yId && `${a11yId}-meta`}>
           {pill}
           {ticket.scheduleId && (
@@ -416,6 +419,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
           {limit && ticket.followUp && (
             <FollowUpChip slug={limit.slug} ticket={ticket} onError={limit.onError} disabled={dragging} />
           )}
+          {shape && <span className="pill warn" title="A rough version is ready: open the ticket to check its shape">Shape check</span>}
           {sameFiles && <SameFilesChip ticket={ticket} onOpenTicket={onOpenTicket} disabled={dragging} />}
           {bigChange && <BigChangeChip slug={limit?.slug} ticket={ticket} onError={limit?.onError} disabled={dragging} />}
           {ideas && <IdeasChip slug={limit?.slug} ticket={ticket} onOpenTicket={onOpenTicket} onError={limit?.onError} disabled={dragging} />}

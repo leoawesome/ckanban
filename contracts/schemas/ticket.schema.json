@@ -171,6 +171,12 @@
       "description": "The user's answer to each idea, by its id (PUT .../idea-cards/:ideaId): state ticket (a Backlog ticket was made, ticketId) or dismissed.",
       "additionalProperties": { "type": "object", "additionalProperties": true, "required": ["state", "at"], "properties": { "state": { "enum": ["ticket", "dismissed"] }, "at": { "type": "string" }, "ticketId": { "type": "string" } } }
     },
+    "shapeCheck": { "type": ["boolean", "null"], "description": "The user's per-ticket shape check (true; null or missing: off). Only standalone tickets (not main, not tool) use it: runs build a rough version first and stop with status questions and a shape in the result line." },
+    "shape": {
+      "description": "The last finished run's shape check, waiting for the user's look: its note, screenshots (names in the outputs folder), the files the ticket's change touches (lines added plus removed; null for a binary file or a folder without version history, at most 100, the rest counted in moreFiles). Null once a later run ends without one.",
+      "oneOf": [{ "type": "null" }, { "type": "object", "additionalProperties": true, "required": ["at", "note", "screenshots", "files"], "properties": { "at": { "type": "string" }, "note": { "type": "string" }, "screenshots": { "type": "array", "items": { "type": "string" } }, "files": { "type": "array", "items": { "type": "object", "required": ["path", "lines"], "properties": { "path": { "type": "string" }, "lines": { "type": ["integer", "null"] } } } }, "moreFiles": { "type": "integer" } } }]
+    },
+    "shapeChecks": { "type": "array", "description": "Every shape check, oldest first, the newest 10 (the chat shows each where it happened).", "items": { "type": "object", "additionalProperties": true, "required": ["at", "note", "screenshots", "files"], "properties": { "at": { "type": "string" }, "note": { "type": "string" }, "screenshots": { "type": "array", "items": { "type": "string" } }, "files": { "type": "array", "items": { "type": "object", "required": ["path", "lines"], "properties": { "path": { "type": "string" }, "lines": { "type": ["integer", "null"] } } } }, "moreFiles": { "type": "integer" } } } },
     "pinnedAt": { "type": ["string", "null"], "description": "Cleared by the Store when the status becomes done." },
     "autoHuddle": { "$ref": "#/$defs/nullableObj" },
     "followUp": { "$ref": "#/$defs/nullableObj" },
