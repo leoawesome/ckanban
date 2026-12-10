@@ -58,3 +58,11 @@ test("Claude: its kept /api/usage numbers", () => {
   expect(usageWarning(c, now)).toBeNull();
   expect(aiState(claude({ error: "No credentials", fetchedAt: "" }), "Claude", true).label).toBe("Installed");
 });
+
+test("each AI says how to sign in: Gemini in Antigravity, Grok and Codex in Terminal", () => {
+  const off = (id: "gemini" | "grok", name: string): ProviderInfo => ({ ...codex({ signedIn: false }), id, name, usage: null });
+  expect(aiState(off("gemini", "Gemini"), "Gemini", true).hint).toBe("Open Antigravity and sign in, then tap Check again.");
+  expect(aiState(off("grok", "Grok"), "Grok", true).hint).toBe("Open Terminal, run grok login, then tap Check again.");
+  expect(aiState(off("grok", "Grok"), "Grok", false).hint).toBe("Open a terminal, run grok login, then tap Check again.");
+  expect(aiState(null, "Grok", true).hint).toBe("Install Grok on this Mac, then tap Check again.");
+});

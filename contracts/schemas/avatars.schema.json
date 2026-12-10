@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://ckanban.dev/contracts/schemas/avatars.schema.json",
   "title": "Avatars",
-  "description": "avatars.json (data folder root): the avatar each bot shows on every board, a map name -> look, where name is \"claude\", \"you\" or a teammate name in handle form. A look is a 3D animal and a tile colour. Written by the server's save_avatars (rust/board/src/tickets/files.rs; pretty JSON, 2-space indent, final newline, atomic temp+rename). Reading and writing both clean the map: names that don't match the pattern (or are over 64 chars) are skipped, at most 500 names are kept, only an exact known animal and tile are kept (lowercase, no trimming, no other type), name only on \"claude\" and \"codex\", and a name with no valid field is dropped. So unknown fields and the old cartoon fields (face, color, hair, hairColor, hat, accessory, eyes, detail, background) are dropped on read and gone after the next save; the file is never rewritten until the user saves. Every field is optional: a missing one means that bot's default, which the browser fills in; the server never writes defaults.",
+  "description": "avatars.json (data folder root): the avatar each bot shows on every board, a map name -> look, where name is \"claude\", \"you\" or a teammate name in handle form. A look is a 3D animal and a tile colour. Written by the server's save_avatars (rust/board/src/tickets/files.rs; pretty JSON, 2-space indent, final newline, atomic temp+rename). Reading and writing both clean the map: names that don't match the pattern (or are over 64 chars) are skipped, at most 500 names are kept, only an exact known animal and tile are kept (lowercase, no trimming, no other type), name only on \"claude\", \"codex\", \"gemini\" and \"grok\", and a name with no valid field is dropped. So unknown fields and the old cartoon fields (face, color, hair, hairColor, hat, accessory, eyes, detail, background) are dropped on read and gone after the next save; the file is never rewritten until the user saves. Every field is optional: a missing one means that bot's default, which the browser fills in; the server never writes defaults.",
   "type": "object",
   "patternProperties": {
     "^[a-z0-9]+(-[a-z0-9]+)*$": {
@@ -53,7 +53,7 @@
         "name": {
           "type": "string",
           "minLength": 1,
-          "description": "Only on the \"claude\" and \"codex\" entries: the name shown in place of \"Claude\" or \"Codex\"; one line, at most 24 characters, never that default name itself."
+          "description": "Only on the \"claude\", \"codex\", \"gemini\" and \"grok\" entries: the name shown in place of \"Claude\", \"Codex\", \"Gemini\" or \"Grok\"; one line, at most 24 characters, never that default name itself."
         }
       }
     }

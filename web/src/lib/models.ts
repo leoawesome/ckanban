@@ -6,17 +6,22 @@ import type { TicketKind } from "../features/family/family";
 export const MODELS = ["opus", "fable", "sonnet", "haiku"];
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
-/** The AIs the UI handles today (pickers, bot names and faces). */
-export type ProviderId = "claude" | "codex";
-/** Every AI id the server knows for the ticket and board field `provider` (GET /api/providers lists them all): Gemini
- * runs through Google's agy; Grok is reserved. The UI handles `ProviderId` until its Gemini work lands. */
-export type AiId = ProviderId | "gemini" | "grok";
-export const PROVIDERS: ProviderId[] = ["claude", "codex"];
+/** Every AI id the server knows for the ticket and board field `provider` (GET /api/providers lists them all, in this
+ * order): Claude, Codex, Gemini (Google's agy) and Grok. Each has a bot (name and face, avatarLook.ts BOT_NAMES). The
+ * screens list the AIs from GET /api/providers, so a later AI needs only its id here, its name and its bot look. */
+export type ProviderId = "claude" | "codex" | "gemini" | "grok";
+/** Kept for code written before the UI knew every AI. */
+export type AiId = ProviderId;
+export const PROVIDERS: ProviderId[] = ["claude", "codex", "gemini", "grok"];
+/** The AI as people say it, before the user renames its bot. */
+export const AI_NAMES: Record<ProviderId, string> = { claude: "Claude", codex: "Codex", gemini: "Gemini", grok: "Grok" };
+export const isProviderId = (v: unknown): v is ProviderId => typeof v === "string" && (PROVIDERS as string[]).includes(v);
 
 export interface ModelPick {
   model: string;
   effort: string;
-  /** A Task models row's AI; missing or "": the ticket's (model and effort are then Claude's names). A row that picks Codex holds Codex names, "" for the board's codexModel/codexEffort. */
+  /** A Task models row's AI; missing or "": the ticket's (model and effort are then Claude's names). A row that picks
+   *  another AI holds that AI's names, "" for the board's model and effort for it (codexModel, geminiModel...). */
   provider?: ProviderId | "";
 }
 
@@ -63,7 +68,7 @@ export function taskModelsText(overrides?: TaskModels | null): string {
     const row = overrides?.[kind];
     const p = taskModel(kind, overrides);
     const key = row?.provider
-      ? `${row.provider === "codex" ? "Codex" : "Claude"} ${row.model || "its default model"} at ${row.effort || "its default effort"}`
+      ? `${AI_NAMES[row.provider] ?? row.provider} ${row.model || "its default model"} at ${row.effort || "its default effort"}`
       : `${p.model} at ${p.effort}`;
     groups.set(key, [...(groups.get(key) ?? []), kind]);
   }

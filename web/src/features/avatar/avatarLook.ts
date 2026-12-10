@@ -26,7 +26,7 @@ export type SavedAvatars = Record<string, Partial<AvatarLook> & { name?: string 
 /** The name the board shows for Claude when the user gave none. */
 export const DEFAULT_CLAUDE_NAME = "Claude";
 /** The bots the user may rename, with the name each shows by default. The server has the same list (`NAMED_BOTS`). */
-export const BOT_NAMES = { claude: DEFAULT_CLAUDE_NAME, codex: "Codex" } as const;
+export const BOT_NAMES = { claude: DEFAULT_CLAUDE_NAME, codex: "Codex", gemini: "Gemini", grok: "Grok" } as const;
 export type NamedBot = keyof typeof BOT_NAMES;
 export const isNamedBot = (k: string): k is NamedBot => Object.prototype.hasOwnProperty.call(BOT_NAMES, k);
 /** Longest name kept (characters); the server keeps the same. */
@@ -63,11 +63,17 @@ const look = (animal: AvatarAnimal, tile: AvatarTile): AvatarLook => ({ animal, 
 export const CLAUDE_LOOK = look("fox", "cream");
 /** Codex, the second AI a ticket can run on: an owl on black. */
 export const CODEX_LOOK = look("owl", "black");
+/** Gemini (Google's agy): a panda on sky. */
+export const GEMINI_LOOK = look("panda", "sky");
+/** Grok: a cat on black. */
+export const GROK_LOOK = look("cat", "black");
+/** Each AI's bot look, by its id (models.ts PROVIDERS). */
+export const AI_LOOKS: Record<NamedBot, AvatarLook> = { claude: CLAUDE_LOOK, codex: CODEX_LOOK, gemini: GEMINI_LOOK, grok: GROK_LOOK };
 /** The human user: a penguin on sky. */
 export const YOU_LOOK = look("penguin", "sky");
 
 /** Built-in teammates (the keys faceLookKey knows). Teammates that share an animal have different tiles, and none has
- * Claude's, Codex's or the user's look. */
+ * an AI's or the user's look. */
 export const TEAMMATE_LOOKS: Record<string, AvatarLook> = {
   main: look("lion", "navy"),
   facilitator: look("koala", "mint"),
@@ -104,8 +110,8 @@ const same = (a: AvatarLook, b: AvatarLook) => a.animal === b.animal && a.tile =
 
 /** The tiles hashedLook picks from: the list before cream came, so a teammate's hashed look stayed the same when it did. */
 const HASH_TILES: readonly AvatarTile[] = ["black", "white", "sky", "navy", "teal", "forest", "mint", "sand", "coral", "violet"];
-/** Looks hashedLook never gives: Claude's, Codex's, the user's and Claude's old fox on navy (skipped then, so still skipped). */
-const HASH_SKIP: AvatarLook[] = [CLAUDE_LOOK, CODEX_LOOK, YOU_LOOK, look("fox", "navy")];
+/** Looks hashedLook never gives: every AI's (Claude's, Codex's, Gemini's, Grok's), the user's and Claude's old fox on navy (skipped then, so still skipped). */
+const HASH_SKIP: AvatarLook[] = [...Object.values(AI_LOOKS), YOU_LOOK, look("fox", "navy")];
 
 /** A stable look for a teammate with no built-in one: FNV-1a of its handle without -N picks the animal and the tile.
  * It never lands on Claude's, Codex's or the user's look (the next tile instead). */
@@ -123,8 +129,7 @@ export function hashedLook(handle: string): AvatarLook {
  * faceLookKey), else a stable look from the name (hashedLook). */
 export function defaultAvatar(who: AvatarWho): AvatarLook {
   const p = typeof who === "string" ? { handle: handleBase(who) } : who;
-  if (p.handle === "claude" && typeof who === "string") return { ...CLAUDE_LOOK };
-  if (p.handle === "codex" && typeof who === "string") return { ...CODEX_LOOK };
+  if (typeof who === "string" && isNamedBot(p.handle)) return { ...AI_LOOKS[p.handle] };
   if (p.handle === "you" || p.kind === "human") return { ...YOU_LOOK };
   const key = faceLookKey(p);
   if (key && TEAMMATE_LOOKS[key]) return { ...TEAMMATE_LOOKS[key] };

@@ -50,7 +50,7 @@ import { phoneStatus, turnReason, turnStep } from "./phoneStatus";
 import { useBotName } from "../avatar/AvatarFace";
 import { ChatBot } from "../chat/ConvTurn";
 import { useProvider } from "../../hooks/useProviders";
-import { aiModelLabel, defaultAiModel } from "../../lib/aiModels";
+import { aiModelLabel, boardAiModel, defaultAiModel } from "../../lib/aiModels";
 import { SessionPicker, sessionLabel } from "../../components/SessionPicker";
 import { TicketMenu } from "./TicketMenu";
 import { ticketPlan, UsagePanel, usageChipText, usageChipTitle } from "../usage/UsagePanel";
@@ -122,7 +122,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const aiName = useBotName(ai.id);
   const claude = aiName;
   const otherAi = ai.id === "claude" ? null : aiName;
-  const aiModel = otherAi ? ticket.model || profile.codexModel || defaultAiModel(ai.info) : null;
+  const aiModel = ai.id !== "claude" ? ticket.model || boardAiModel(profile, ai.id) || defaultAiModel(ai.info) : null;
   const aiTag = otherAi ? `${aiName}${aiModel ? ` · ${aiModelLabel(ai.id, aiModel, ai.info)}` : ""}` : null;
   // Errors from actions in this ticket show here, next to what failed, not in the page's top strip.
   const [panelError, setPanelError] = useState<string | null>(null);

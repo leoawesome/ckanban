@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { type ClaudeSession, type Profile, type Status, type Ticket, type TicketMode } from "../../lib/api";
 import { mainHint, runsOn } from "./newTicketText";
 import type { ProviderId } from "../../lib/models";
-import { aiEfforts, aiModelLabel, aiModelOptions, defaultAiModel } from "../../lib/aiModels";
+import { AI_NAMES, aiEfforts, aiModelLabel, aiModelOptions, boardAiEffort, boardAiModel, defaultAiModel } from "../../lib/aiModels";
 import { providerInfo, useProviders } from "../../hooks/useProviders";
 import { AiPick, aiChoices } from "./AiPick";
 import { Select } from "../../components/Select";
@@ -25,9 +25,9 @@ import { listLines } from "../ticket/dontTouchText";
 
 export function NewTicketDialog({ slug, folder, profile, knownTags = [], tickets = [], onClose, onCreate }: {
   slug: string;
-  /** The board: its model, Main ticket model and effort (and its AI with Codex's model and effort) are what "Board
-   *  default" means here. */
-  profile?: Pick<Profile, "model" | "mainModel" | "effort" | "provider" | "codexModel" | "codexEffort"> | null;
+  /** The board: its model, Main ticket model and effort (and its AI with each other AI's model and effort) are what
+   *  "Board default" means here. */
+  profile?: Pick<Profile, "model" | "mainModel" | "effort" | "provider" | "codexModel" | "codexEffort" | "geminiModel" | "geminiEffort" | "grokModel" | "grokEffort"> | null;
   folder: string;
   /** This board's tags (most used first), offered in the Tags field. */
   knownTags?: { name: string; count: number }[];
@@ -80,11 +80,11 @@ export function NewTicketDialog({ slug, folder, profile, knownTags = [], tickets
   const aiInfo = providerInfo(providers, ai);
   const claudeModel = (isMain ? profile?.mainModel : null) || profile?.model || null;
   const claudeEffort = (profile?.effort === "ultracode" ? "xhigh" : profile?.effort) || null;
-  const boardModelOf = (id: ProviderId) => id === "claude" ? claudeModel : profile?.codexModel || defaultAiModel(providerInfo(providers, id));
+  const boardModelOf = (id: ProviderId) => id === "claude" ? claudeModel : boardAiModel(profile, id) || defaultAiModel(providerInfo(providers, id));
   const boardModel = boardModelOf(ai);
-  // Codex: the board's Codex effort, else what the model itself defaults to, so "Board default (medium)" names it.
+  // Another AI: the board's effort for it, else what the model itself defaults to, so "Board default (medium)" names it.
   const boardEffort = ai === "claude" ? claudeEffort
-    : profile?.codexEffort || aiInfo?.models.find((m) => m.id === (model || boardModel))?.defaultEffort || null;
+    : boardAiEffort(profile, ai) || aiInfo?.models.find((m) => m.id === (model || boardModel))?.defaultEffort || null;
   const label = (m: string) => aiModelLabel(ai, m, aiInfo);
   const runs = runsOn({ model, effort, boardModel, boardEffort, word: label });
   const choices = aiChoices(providers, (id) => {
@@ -192,7 +192,7 @@ export function NewTicketDialog({ slug, folder, profile, knownTags = [], tickets
           <span className="muted small mode-hint">
             {/* The main-ticket hint: a tooltip on desktop, and a tap shows it on a phone (no hover there). The ⓘ stays on
                 the hint's last line. */}
-            <span className="mode-hint-text">{modeHint(mode, ai === "codex" ? "Codex" : "Claude")}{hint && <>{"\u00a0"}<button type="button" className="info-tip" title={hint} aria-label="What happens next" aria-expanded={mainInfo}
+            <span className="mode-hint-text">{modeHint(mode, AI_NAMES[ai])}{hint && <>{"\u00a0"}<button type="button" className="info-tip" title={hint} aria-label="What happens next" aria-expanded={mainInfo}
               onClick={() => setMainInfo((v) => !v)}>ⓘ</button></>}</span>
           </span>
           {hint && mainInfo && <span className="muted small new-ticket-main-hint">{hint}</span>}
@@ -210,7 +210,7 @@ export function NewTicketDialog({ slug, folder, profile, knownTags = [], tickets
           {!title.trim() && !busy && <span className="why-off new-ticket-why">Add a title to start</span>}
           <button type="button" className="btn ghost" disabled={busy || !title.trim() || images.uploading} onClick={() => submit("backlog")} title={`Put it in Backlog; nothing runs until you start it (${MOD}S)`}>Save for later<KeyHint keys="⌘S" /></button>
           <button type="button" className="btn primary icon-label" onClick={() => submit(startStatus)} disabled={busy || !title.trim() || images.uploading}
-            title={mode === "interview" ? `Goes to Planning: ${ai === "codex" ? "Codex" : "Claude"} asks its questions now` : "Goes to In Progress, or waits its turn if every slot is busy"}>
+            title={mode === "interview" ? `Goes to Planning: ${AI_NAMES[ai]} asks its questions now` : "Goes to In Progress, or waits its turn if every slot is busy"}>
             {images.uploading ? "Uploading…" : busy ? "Starting…" : <>Start <kbd className="kbd-on-primary">⌘↵</kbd></>}
             <KeyHint keys="⌘↵" />
           </button>

@@ -105,6 +105,17 @@ describe("avatars: an animal and a tile per bot", () => {
     expect(saved().codex).toBeUndefined();
   });
 
+  test("Gemini and Grok have their own names too", async () => {
+    let r = await d.api("PUT", "/api/avatars/gemini/name", { name: "Twin" });
+    expect(r.data.gemini).toEqual({ name: "Twin" });
+    r = await d.api("PUT", "/api/avatars/grok/name", { name: "Kit" });
+    expect(r.data.grok).toEqual({ name: "Kit" });
+    r = await d.api("PUT", "/api/avatars/gemini/name", { name: "gemini" });
+    expect(r.data.gemini).toBeUndefined();
+    r = await d.api("PUT", "/api/avatars/grok/name", { name: "" });
+    expect(r.data.grok).toBeUndefined();
+  });
+
   test("runs can't change avatars; the name pattern and the 500 cap hold", async () => {
     expect((await d.api("PUT", "/api/avatars/qa", { animal: "cat" }, { "x-ckanban-huddle-agent": "1" })).status).toBe(403);
     for (const bad of ["Bad", "a_b", "-a", "a--b", "x".repeat(65)]) {

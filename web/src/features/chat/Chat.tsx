@@ -1173,13 +1173,13 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
             ) : ticket.status === "planning" ? (
               <>
                 {/* Only shown if the automatic start didn't happen (e.g. session was open in a terminal). */}
-                <p><b>Shape this ticket with Claude.</b> Describe your idea below, or let Claude start the interview.</p>
+                <p><b>Shape this ticket with {claude}.</b> Describe your idea below, or let {claude} start the interview.</p>
                 <button className="btn" onClick={() => send("Help me refine this ticket. Interview me about what's unclear, then propose an improved title and description.")}>
                   Start the interview
                 </button>
               </>
             ) : (
-              <p className="muted">No conversation yet. Move the card to In Progress to let Claude work on it, or send a message.</p>
+              <p className="muted">No conversation yet. Move the card to In Progress to let {claude} work on it, or send a message.</p>
             )}
           </div>
         )}

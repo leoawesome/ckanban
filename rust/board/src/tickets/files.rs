@@ -212,7 +212,7 @@ const MAX_AVATARS: usize = 500;
 pub const CLAUDE_KEY: &str = "claude";
 /// The bots whose entry may hold a display name, each with the name it shows by default (keep in step with the web's
 /// `BOT_NAMES` in `web/src/features/avatar/avatarLook.ts`).
-pub const NAMED_BOTS: [(&str, &str); 2] = [(CLAUDE_KEY, "Claude"), ("codex", "Codex")];
+pub const NAMED_BOTS: [(&str, &str); 4] = [(CLAUDE_KEY, "Claude"), ("codex", "Codex"), ("gemini", "Gemini"), ("grok", "Grok")];
 const MAX_CLAUDE_NAME: usize = 24;
 
 static AVATAR_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z0-9]+(?:-[a-z0-9]+)*$").unwrap());

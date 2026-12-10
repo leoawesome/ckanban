@@ -89,7 +89,7 @@ pub fn wanted(method: &str, path: &str) -> bool {
     let p: Vec<&str> = parts.iter().map(String::as_str).collect();
     match (method, p.as_slice()) {
         ("POST", ["attachments"]) | ("GET", ["attachments", _]) | ("GET", ["attachments", _, "info"]) => true,
-        ("GET", ["avatars"]) | ("PUT" | "DELETE", ["avatars", _]) | ("PUT", ["avatars", "claude" | "codex", "name"]) => true,
+        ("GET", ["avatars"]) | ("PUT" | "DELETE", ["avatars", _]) | ("PUT", ["avatars", "claude" | "codex" | "gemini" | "grok", "name"]) => true,
         ("GET" | "POST", ["snippets"]) | ("PATCH" | "DELETE", ["snippets", _]) => true,
         ("POST", ["profiles"]) | ("PATCH" | "DELETE", ["profiles", _]) => true,
         ("POST", ["profiles", _, "tickets"]) | ("PATCH" | "DELETE", ["profiles", _, "tickets", _]) => true,

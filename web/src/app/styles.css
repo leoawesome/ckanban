@@ -4751,11 +4751,17 @@ body:has(.overlay) .push-prompt { display: none; }
   .ai-pick-opt:hover:not([aria-disabled="true"]):not(:disabled):not([aria-checked="true"]) { background: var(--surface-2); }
 }
 .ai-pick-opt[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); }
-/* A black tile (Codex's owl) gets a thin edge on the dark sheet, so its circle doesn't melt into it. */
+/* A black tile (Codex's owl, Grok's cat) gets a thin edge on the dark sheet, so its circle doesn't melt into it. */
 [data-theme="dark"] .ai-pick-opt[data-tile="black"] .av { border-radius: var(--r-pill); box-shadow: 0 0 0 1.5px var(--border-strong); }
 .ai-pick-opt:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ai-pick-opt[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
 .ai-pick-opt small { font-size: var(--fs-xs); font-weight: 400; color: var(--muted); max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Four or more AIs on a phone: they share the row evenly (no wrap), each name and model line shortened to fit. */
+@media (max-width: 720px) {
+  .ai-pick.many { flex-wrap: nowrap; gap: var(--sp-2); }
+  .ai-pick.many .ai-pick-opt { flex: 1 1 0; min-width: 0; padding: var(--sp-3h) var(--sp-2); }
+  .ai-pick.many .ai-pick-opt small, .ai-pick.many .ai-pick-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
 .ai-pick-hint { margin: 0; padding: var(--sp-3); border-radius: var(--r-sm); background: var(--warn-soft); color: var(--warn); font-size: var(--fs-xs); }
 .ai-pick-hint code { font-family: var(--mono); }
 /* A ticket on another AI than Claude: its AI and model in the header's status line, and one info line at the top of
@@ -5932,6 +5938,9 @@ button.composer-old:hover { color: var(--text); }
 
 /* Board settings: AI section (each AI's sign-in state and plan usage, Check again) */
 .ai-section { gap: var(--sp-3); }
+/* Each AI's model and effort pair: two equal columns, a long default name ("Gemini default (Gemini 4 Hydrogen)") shortened
+   in its picker instead of widening its column. */
+.ai-section .row.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .ai-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-3h) var(--sp-4); }
 .ai-row-main { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
 .ai-row-head { display: flex; align-items: center; gap: var(--sp-3); }
