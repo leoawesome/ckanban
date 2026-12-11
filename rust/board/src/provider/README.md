@@ -100,6 +100,11 @@ artifact helper (`src/artifact.rs`) and the `/` menu (`chat/commands.rs`). These
 `claude::history::files`. The workflow spend of a run (`runloop/once.rs`: Claude Code's Workflow tool writes its
 helpers' transcripts next to the session) reads `claude::history::workflows` and is Claude-only too.
 
+Two flags describe what a provider reports or brings rather than Claude-only code: `context_total` (it reports the
+tokens a conversation uses and its window size, so the board can show "X of N tokens" without the Context panel's
+breakdown) and `browser` (it has its own browser or computer use that runs can use, such as Claude in Chrome; the
+board's own browser tool servers reach every AI either way). Claude has both; Codex and the ACP providers don't yet.
+
 The old paths `runs::runner`, `runs::claude` and `runs::side_call::SideCaller` still lead to the Claude code, for the
 launch tests that name them; board code doesn't use them.
 

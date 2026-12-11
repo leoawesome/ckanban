@@ -21,6 +21,10 @@ export interface ProviderCapabilities {
   usageMeter: boolean;
   artifacts: boolean;
   slashCommands: boolean;
+  /** Reports tokens used and the window size ("X of N tokens"), without the Context panel's breakdown. */
+  contextTotal: boolean;
+  /** Has its own browser or computer use that runs can use (Claude in Chrome). */
+  browser: boolean;
 }
 
 /** One AI from GET /api/providers. Setup is probed in the background and kept; never an email. */

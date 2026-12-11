@@ -48,7 +48,7 @@ describe("GET /api/providers", () => {
     expect(claude).toMatchObject({ id: "claude", name: "Claude", installed: true, account: null });
     expect(claude.models.map((m: any) => m.id)).toEqual(["opus", "fable", "sonnet", "haiku"]);
     expect(claude.models[0].efforts).toEqual(["low", "medium", "high", "xhigh", "max"]);
-    expect(claude.capabilities).toEqual({ contextPanel: true, rewind: true, terminal: true, connections: true, usageMeter: true, artifacts: true, slashCommands: true });
+    expect(claude.capabilities).toEqual({ contextPanel: true, rewind: true, terminal: true, connections: true, usageMeter: true, artifacts: true, slashCommands: true, contextTotal: true, browser: true });
     expect("usage" in claude).toBe(true);
     // The fake Codex: signed in on a plan, its listed models with their efforts (never "ultra"), no Claude-only feature.
     expect(codex).toMatchObject({ id: "codex", name: "Codex", installed: true, signedIn: true, plan: "plus", account: null, usage: null });

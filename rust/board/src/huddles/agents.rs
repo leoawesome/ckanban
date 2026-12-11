@@ -471,7 +471,7 @@ impl Agents {
         );
         // The host ticket's browsers: board browsers start now and stay open until this helper's run ends.
         let lease = Self::lease(slug, hid, handle);
-        let browsers = if self.board.browsers.is_some() { Some(self.board.run_browsers(slug, &host_id, &lease, &output_dir).await) } else { None };
+        let browsers = if self.board.browsers.is_some() { Some(self.board.run_browsers(slug, &host_id, &lease, &output_dir, true).await) } else { None };
         if run.st.lock().stop_requested || Self::shutting_down(&hs) {
             return Ok(());
         }
