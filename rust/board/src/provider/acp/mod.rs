@@ -9,10 +9,12 @@
 //! | `dialect.rs` | the `Dialect` trait (program, command line, setup, model ids, tool names, limits, history) |
 //! | `rpc.rs` | the messages: handshake, session params (tool servers with the run's identity), prompts, permission answers |
 //! | `translate.rs` | `session/update` as the board's run events (the mapping table is at its top) |
+//! | `last_write.rs` | the time of a conversation's last answer, from its transcript's last change (Gemini and Grok) |
 //! | `runner.rs` | one run: the child, the handshake, prompts, queued messages, stop and the sweep of leftover processes |
 //! | this file | `AcpProvider`: the `Provider` methods that read run events |
 
 pub mod dialect;
+pub mod last_write;
 pub mod rpc;
 pub mod runner;
 pub mod translate;

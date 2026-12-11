@@ -182,3 +182,24 @@ fn transcripts_are_found_by_id_and_changes_mapped_back() {
     // 5 calls; the fixture joins two sessions, whose first steps share their ids.
     assert_eq!(files.tool_outputs(&logs.join("transcript_full.jsonl")).unwrap().len(), 4);
 }
+
+/// The card's last message: agy stamps a step when it starts, so the answer that ends the transcript takes the file's
+/// last change (a card showed 03:38:46 for an answer written at 03:39:01).
+#[test]
+fn the_last_answer_is_timed_by_the_transcripts_last_change() {
+    use crate::sessions::cache::SessionCache;
+    use std::sync::Arc;
+    let t = tempfile::tempdir().unwrap();
+    let id = "e1fac750-a12e-437d-a8cd-5be62c45a6f4";
+    let logs = t.path().join(id).join(".system_generated/logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    let file = logs.join("transcript_full.jsonl");
+    std::fs::write(&file, TRANSCRIPT).unwrap();
+    let written = std::time::UNIX_EPOCH + std::time::Duration::from_millis(ckanban_core::time::parse_date("2026-12-10T20:04:28.900Z").unwrap() as u64);
+    std::fs::File::options().write(true).open(&file).unwrap().set_modified(written).unwrap();
+    let cache = SessionCache::with_files(Arc::new(GeminiFiles::new_for_tests(t.path().to_path_buf())), None, Arc::new(ckanban_core::time::now_ms), Arc::new(|s: &str| s.to_string()));
+    let last = &cache.summary(id).unwrap()["lastMessage"];
+    assert_eq!((last["text"].as_str(), last["at"].as_str()), (Some("yes"), Some("2026-12-10T20:04:28Z")));
+    // Read whole, as the chat search reads it, nothing changes.
+    assert_eq!(parse_transcript(TRANSCRIPT).last_message["at"], "2026-12-10T20:04:13Z");
+}

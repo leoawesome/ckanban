@@ -69,7 +69,7 @@ impl ChatHistory for GeminiHistory {
 }
 
 /// The code that turns a transcript into the chat format: its hash goes into the saved summaries' tag.
-const CODE: [&str; 1] = [include_str!("history.rs")];
+const CODE: [&str; 2] = [include_str!("history.rs"), include_str!("../acp/last_write.rs")];
 
 /// One agy brain folder.
 pub struct GeminiFiles {
@@ -393,6 +393,11 @@ impl HistoryFiles for GeminiFiles {
 
     fn reader(&self) -> Box<dyn HistoryReader> {
         Box::new(TranscriptParser::new())
+    }
+
+    /// Its last answer timed by the file's last change (`acp::last_write`).
+    fn reader_for(&self, file: &Path) -> Box<dyn HistoryReader> {
+        Box::new(crate::provider::acp::last_write::LastWrite::new(self.reader(), file.to_path_buf()))
     }
 
     fn code(&self) -> &'static [&'static str] {

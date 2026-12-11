@@ -256,8 +256,8 @@ stdout: `VERSION` alone, e.g. `0.18.1`. From source it prints `dev` (the build d
                        Open work (not Done) newest first, 100 at a time; --status done pages
                        through Done, --query finds tickets by words in any column (at most 100)
   ckanban ticket show <id> [--comments-before <n>]
-  ckanban ticket create --title <t> [--body <md> | --body-file <f>] [--status <s>] [--mode interview|auto] [--needs <r1,r2>] [--tags <t1,t2>] [--provider claude|codex|gemini]
-  ckanban ticket update <id> [--title <t>] [--body <md> | --body-file <f>] [--status <s>] [--mode <m>] [--needs <r1,r2>] [--tags <t1,t2>] [--show-on-board true|false] [--provider claude|codex|gemini|default]
+  ckanban ticket create --title <t> [--body <md> | --body-file <f>] [--status <s>] [--mode interview|auto] [--needs <r1,r2>] [--tags <t1,t2>] [--provider claude|codex|gemini|grok]
+  ckanban ticket update <id> [--title <t>] [--body <md> | --body-file <f>] [--status <s>] [--mode <m>] [--needs <r1,r2>] [--tags <t1,t2>] [--show-on-board true|false] [--provider claude|codex|gemini|grok|default]
   ckanban ticket move <id> <status>
   ckanban ticket chat <id> <message>
   ckanban ticket comment <id> <text>
@@ -466,13 +466,13 @@ Comments (the last 50; 3 earlier not shown: ckanban ticket show t_20261115_cot1 
 
   (The `at` value is printed as the daemon sends it; the code doesn't reformat it. The example's ISO form is an assumption about the daemon's comment format.)
 
-### `ckanban ticket create --title <t> [--body <md> | --body-file <f>] [--status <s>] [--mode interview|auto] [--needs <r1,r2>] [--tags <t1,t2>] [--provider claude|codex|gemini]`
+### `ckanban ticket create --title <t> [--body <md> | --body-file <f>] [--status <s>] [--mode interview|auto] [--needs <r1,r2>] [--tags <t1,t2>] [--provider claude|codex|gemini|grok]`
 
 - Title: `--title`, else the positional args after `create` joined by spaces (so `ticket create Fix the login` works). Trimmed. Empty: error `usage: ckanban ticket create --title <t> [--body <md>]`.
 - Route: `POST /api/profiles/<slug>/tickets` body `{ title, body (default ""), status (default "backlog"), mode (default "interview"), needs? (only when non-empty), tags? (only when non-empty) }`. No `x-ckanban-run` (the CLI refuses inside runs anyway).
 - Text: `Created <id> on <slug> in <status> (<mode> mode): <title>`.
 
-### `ckanban ticket update <id> [--title <t>] [--body ...] [--status <s>] [--mode <m>] [--needs ...] [--tags ...] [--show-on-board true|false] [--provider claude|codex|gemini|default]`
+### `ckanban ticket update <id> [--title <t>] [--body ...] [--status <s>] [--mode <m>] [--needs ...] [--tags ...] [--show-on-board true|false] [--provider claude|codex|gemini|grok|default]`
 
 - Builds a patch: `title` (only if non-blank, trimmed), `body` (if given, even empty), `status`, `mode`, `needs` (if given, even empty), `tags` (if given), `showOnBoard` (must be literally `true` or `false`, else error `--show-on-board must be true or false`), `provider` (`claude`, `codex`, `gemini` or `grok`; `default` sends null: the ticket inherits its AI again; anything else: error `--provider must be claude, codex, gemini, grok, or default`). The server refuses a change of AI once the ticket has a conversation (409, see api.md).
 - Empty patch: error `nothing to change: pass --title, --body, --status, --mode, --needs, --tags or --show-on-board`.
@@ -798,7 +798,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `get_family` | `profile` string, `id`* string | yes |
 | `search_chat` | `profile` string, `query`* string, `ticket` string, `includeTools` boolean | yes |
 | `read_chat` | `profile` string, `ref`* string, `before` number, `after` number | yes |
-| `create_ticket` | `profile` string, `title`* string, `body` string, `status` string (backlog\|planning\|ready\|in_progress\|review\|done), `mode` string (interview\|auto), `key` string, `dependsOn` string[], `needs` string[], `tags` string[], `kind` string (explore\|build\|test\|review\|fix\|group\|round\|with_you), `partOf` string, `model` string, `effort` string (low\|medium\|high\|xhigh\|max\|none\|minimal\|ultra), `provider` string (claude\|codex\|gemini), `partOfThisTicket` boolean, `main` boolean, `gather` object[], `newGroup` string |  |
+| `create_ticket` | `profile` string, `title`* string, `body` string, `status` string (backlog\|planning\|ready\|in_progress\|review\|done), `mode` string (interview\|auto), `key` string, `dependsOn` string[], `needs` string[], `tags` string[], `kind` string (explore\|build\|test\|review\|fix\|group\|round\|with_you), `partOf` string, `model` string, `effort` string (low\|medium\|high\|xhigh\|max\|none\|minimal\|ultra), `provider` string (claude\|codex\|gemini\|grok), `partOfThisTicket` boolean, `main` boolean, `gather` object[], `newGroup` string |  |
 | `update_ticket` | `profile` string, `id`* string, `title` string, `body` string, `status` string (backlog\|planning\|ready\|in_progress\|review\|done), `mode` string (interview\|auto), `dependsOn` string[], `needs` string[], `tags` string[], `important` boolean, `release` boolean, `showOnBoard` boolean, `oneSession` boolean |  |
 | `suggest_tags` | `tags`* string[], `profile` string, `id` string |  |
 | `answer_review` | `answers`* object[], `profile` string, `id` string |  |

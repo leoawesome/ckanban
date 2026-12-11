@@ -191,3 +191,31 @@ fn user_words_and_times() {
     assert_eq!(timestamp("<timestamp>Monday, Jan 5, 2026, 11:05 PM (UTC)</timestamp>").as_deref(), Some("2026-01-05T23:05:00Z"));
     assert_eq!(timestamp("no time"), None);
 }
+
+/// The card's last message: Grok stamps only the user's message, to the minute, so the answer that ends the transcript
+/// takes the file's last change (a card showed 02:59:00 for an answer written at 03:00:10).
+#[test]
+fn the_last_answer_is_timed_by_the_transcripts_last_change() {
+    use crate::sessions::cache::SessionCache;
+    use std::sync::Arc;
+    let tmp = tempfile::tempdir().unwrap();
+    let projects = tmp.path().join("projects");
+    let id = "ed8f58a1-76c1-420b-9254-7b42877beb12";
+    let folder = "/Users/a/.ckanban-worktrees/kanban/t_1";
+    let file = projects.join(slug(folder)).join("agent-transcripts").join(id).join(format!("{id}.jsonl"));
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, TRANSCRIPT).unwrap();
+    let sessions = tmp.path().join("sessions").join(id);
+    std::fs::create_dir_all(&sessions).unwrap();
+    std::fs::write(sessions.join("meta.json"), json!({ "sessionId": id, "workspacePaths": [folder] }).to_string()).unwrap();
+    // The last user message says 9:31 AM (UTC+8); the answer after it was written at 01:32:10 UTC.
+    let written = std::time::UNIX_EPOCH + std::time::Duration::from_millis(ckanban_core::time::parse_date("2026-12-11T01:32:10.400Z").unwrap() as u64);
+    std::fs::File::options().write(true).open(&file).unwrap().set_modified(written).unwrap();
+    let cache = SessionCache::with_files(Arc::new(GrokFiles::new_for_tests(projects)), None, Arc::new(ckanban_core::time::now_ms), Arc::new(|s: &str| s.to_string()));
+    let last = &cache.summary(id).unwrap()["lastMessage"];
+    assert_eq!((last["text"].as_str(), last["at"].as_str()), (Some("done"), Some("2026-12-11T01:32:10Z")));
+    // The user's own message keeps Grok's time.
+    let p = cache.get(id).unwrap();
+    let user = p.entries.iter().rev().find(|e| e["role"] == "user").unwrap();
+    assert_eq!(user["at"], "2026-12-11T01:31:00Z");
+}
