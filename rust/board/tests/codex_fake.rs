@@ -59,7 +59,9 @@ fn fake() -> Option<Fake> {
     let bin = dir.path().join("codex");
     // Its state file is the folder's own unless the run names one (a poll names none).
     let state = dir.path().join("state.json");
-    std::fs::write(&bin, format!("#!/bin/sh\nexport FAKE_CODEX_STATE=\"${{FAKE_CODEX_STATE:-{}}}\"\nexec \"{}\" \"{}\" \"$@\"\n", state.display(), bun.display(), script.display())).unwrap();
+    // Its chat files go to the temp folder, never the Mac's real ~/.codex.
+    let home = dir.path().join("codex-home");
+    std::fs::write(&bin, format!("#!/bin/sh\nexport FAKE_CODEX_STATE=\"${{FAKE_CODEX_STATE:-{}}}\"\nexport CODEX_HOME=\"{}\"\nexec \"{}\" \"{}\" \"$@\"\n", state.display(), home.display(), bun.display(), script.display())).unwrap();
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
     let provider = CodexProvider::new(bin.to_string_lossy().into_owned());

@@ -110,7 +110,7 @@ fn read_prompt(asker: (&str, &str), target: (&str, &str), ai: &str, grok: bool, 
     let (id, title) = target;
     let grok_note = if grok { " Grok keeps no tool output in its chats (only the commands it ran and its own words), so say so when the answer would need what a command printed." } else { "" };
     format!(
-        "{asker_title} ({asker_id}) asks a question about ticket {id} \"{title}\", which {ai} works on. Answer it from that ticket's chat: read it with the board tools search_chat (ticket: \"{id}\"; add includeTools to search commands and their output) and read_chat (with the refs search_chat gives), and get_ticket (id: \"{id}\") for its description, column and comments.{grok_note} You may also read files in this folder. Answer in at most 5 sentences, from what the chat shows; if it doesn't show the answer, say so. Don't change anything and don't start new work. Don't write a CKANBAN_RESULT line.\n\nQuestion: {}",
+        "{asker_title} ({asker_id}) asks a question about ticket {id} \"{title}\", which {ai} works on. Answer it from that ticket's chat: read it with the board tools search_chat (ticket: \"{id}\"; add includeTools to search commands and their output) and read_chat (with the refs search_chat gives), and get_ticket (id: \"{id}\") for its description, column and comments.{grok_note} Answer in at most 5 sentences, from what the chat shows; if it doesn't show the answer, say so. Don't change anything and don't start new work. Don't write a CKANBAN_RESULT line.\n\nQuestion: {}",
         js::trim(question)
     )
 }
@@ -183,7 +183,8 @@ impl RunLoop {
                 no_commands: true,
                 // Only the board's own tool server (no board servers, browsers or the user's own), and only reading tools.
                 tools: Some(BoardTools { servers: Default::default(), ckanban: self.opts.mcp_argv.clone() }),
-                narrow: Some(Narrow { tools: Some(vec!["Read".into(), "Grep".into(), "Glob".into()]), only_board_tools: true, ..Default::default() }),
+                // No built-in tools at all: it reads the chat through the board, never files on disk.
+                narrow: Some(Narrow { tools: Some(Vec::new()), only_board_tools: true, ..Default::default() }),
                 identity: Identity { ask: Some(pass.clone()), ..Default::default() },
                 features: Features::default(),
                 ..Default::default()

@@ -67,7 +67,10 @@ test("a Codex ticket is answered by a read-only Claude run that may read only th
   expect(r.status).toBe(202);
   const answers = await until(() => (existsSync(out) && readJsonl(out).length >= 10 ? readJsonl(out) : null), 30_000, "the reader's calls");
   expect(answers.map((a: any) => a.status)).toEqual([200, 200, 200, 200, 403, 403, 403, 403, 403, 403]);
-  expect(JSON.parse(answers[2].text).text).toContain(codex.id);
+  // The search found the Codex chat's messages: each comes with a ref that read_chat opens.
+  const found = JSON.parse(answers[2].text).text as string;
+  const ref = found.match(/\[([0-9a-f-]{36}:\d+)\]/)?.[1];
+  expect(ref?.startsWith(`${c.sessionId}:`)).toBe(true);
 
   // The reader: a new Claude conversation, read only, low effort, the board's Claude model, only the board's tools.
   const run = launches().find((l) => l.env?.CKANBAN_ASK)!;
@@ -78,12 +81,23 @@ test("a Codex ticket is answered by a read-only Claude run that may read only th
   expect(args).toContain("--session-id");
   expect(args).not.toContain("--resume");
   expect(args).toContain("--strict-mcp-config");
-  expect(at("--tools")).toBe("Read,Grep,Glob");
+  // No built-in tools: only the board's.
+  expect(at("--tools")).toBe("");
   expect(at("--disallowedTools").split(",")).toContain("Bash");
   expect(at("--effort")).toBe("low");
   expect(args.includes("--model") ? at("--model") : "").not.toBe("gpt-fake-1");
   expect(Object.keys(JSON.parse(at("--mcp-config")).mcpServers)).toEqual(["ckanban"]);
   expect(JSON.stringify(run.prompt)).toContain("which Codex works on");
+
+  // A second reader opens that ref with its live pass: the Codex chat itself.
+  writeFileSync(calls, JSON.stringify([
+    { method: "GET", path: `${P}/chat/read?ref=${encodeURIComponent(ref!)}`, headers: ask },
+  ]));
+  const before = readJsonl(out).length;
+  expect((await d.api("POST", `${T(main.id)}/ask`, { target: codex.id, question: "And then?" }, { "x-ckanban-run": `${SLUG}/${main.id}` })).status).toBe(202);
+  const read = await until(() => (readJsonl(out).length > before ? readJsonl(out)[before] : null), 30_000, "the second reader's read");
+  expect(read.status).toBe(200);
+  expect(JSON.parse(read.text).text).toContain("fake codex done");
 
   // The answer reaches the asker; the pass then reads nothing.
   await until(async () => ((await ticket(main.id)).plan?.inbox ?? []).some((l: string) => l.startsWith(`answer from ${codex.id}`)) || null, 30_000, "the answer event");
