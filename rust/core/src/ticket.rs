@@ -171,8 +171,6 @@ pub struct NewTicket {
     pub waits_for_start: bool,
     pub tool: bool,
     pub start_from: Option<String>,
-    /// The "Don't touch" list, one line each (written when not empty).
-    pub dont_touch: Vec<String>,
     /// The old single Chrome setting kept in step with `browsers` (a schedule's pick copied onto its ticket).
     pub chrome: Option<String>,
     /// The ticket's own browser list (`[{kind, id, note}]`), written when not empty: a schedule's pick.
@@ -236,7 +234,6 @@ pub fn new_ticket(input: NewTicket, id: &str, order: f64, at: &str) -> Ticket {
         ("waitsForStart", input.waits_for_start.then_some(Value::Bool(true))),
         ("tool", input.tool.then_some(Value::Bool(true))),
         ("startFrom", some(&input.start_from)),
-        ("dontTouch", list(&input.dont_touch)),
         ("chrome", some(&input.chrome)),
         ("browsers", input.browsers.clone().filter(|b| b.as_array().is_some_and(|a| !a.is_empty()))),
         ("remoteAgent", some(&input.remote_agent)),

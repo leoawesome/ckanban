@@ -27,8 +27,6 @@ pub struct Ticket {
     pub seen_at: Option<String>,
     pub automation_setup: Option<bool>,
     pub checkin_setup: Option<bool>,
-    /// The "Don't touch" list, one line each.
-    pub dont_touch: Option<Vec<String>>,
     /// The shape check is on: show a rough version before the details (`rules::shape_rule`).
     pub shape_check: Option<bool>,
     /// The remote agent that created the ticket (its name), when one did through the board's `/mcp` address.

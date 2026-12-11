@@ -75,7 +75,6 @@ import { BigChangeChip } from "../board/BigChangeChip";
 import { bigChangeOf } from "../board/bigChange";
 import { RunStepsChip } from "../board/RunStepsChip";
 import { sameFilesOthers } from "../board/sameFiles";
-import { DontTouchField, DontTouchFlag } from "./DontTouch";
 import { PartOfField } from "../family/FamilyPanel";
 import { taskStart, TASK_START_HINT } from "./taskStart";
 import { FileLinksProvider } from "../files/FileViewer";
@@ -256,8 +255,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  // "See the change" from the don't-touch warning: the Changes tab opens at that file.
-  const [changesFocus, setChangesFocus] = useState<{ path: string; n: number } | null>(null);
   /** The ⋯ menu's Context item: a stamp the chat's Context chip opens on. */
   const [contextRequest, setContextRequest] = useState(0);
   const [reportingBug, setReportingBug] = useState(false);
@@ -573,13 +570,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
       <div ref={pinnedRef} className="details-pinned" style={split.height !== null ? { height: split.height } : undefined}>
         {/* Phones: the description comes first (CSS order); everything here folds under one "Status" row, open at first
             only on a feature, whose brief is folded and whose "Where we are" is the news. */}
-        {/* The "Don't touch" list: the warning when the last run crossed it, then the folded box. Outside the phone's
-            Status fold so the warning is always in view. */}
-        <DontTouchFlag slug={slug} ticket={ticket} onError={onError}
-          canSee={(f) => !!diffState.diff?.files.some((x) => x.path === f)}
-          onSee={(f) => { setChangesFocus((c) => ({ path: f, n: (c?.n ?? 0) + 1 })); setSheet(null); openTab("changes"); }}
-          onAsked={() => { setSheet(null); setTab("chat"); }} />
-        <DontTouchField slug={slug} ticket={ticket} onError={onError} />
         {phone && (
           <h3 className="sec-h status-fold-h"><button className="fold-head status-fold" aria-expanded={statusShown} onClick={() => setStatusOpen(!statusShown)}>
             <span className="fold-title">Status</span><span className="status-fold-sum">{shortStatus}</span><span className="fold-chev side" aria-hidden>▸</span>
@@ -1001,7 +991,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                 onOpenOutput={(name) => openOutput(name)}
                 onOpenChat={() => setTab("chat")} onOpenTicket={onOpenTicket} onOpenTeam={onOpenTeam} />
             ) : tab === "changes" ? (
-              <Changes slug={slug} ticket={ticket} state={diffState} focus={changesFocus} onSent={() => setTab("chat")} onError={onError} />
+              <Changes slug={slug} ticket={ticket} state={diffState} onSent={() => setTab("chat")} onError={onError} />
             ) : tab === "usage" ? (
               <div className="panel-scroll panel-usage"><UsagePanel usage={usage} error={ticketUsage.error} ai={ai.id} /></div>
             ) : tab === "outputs" ? (

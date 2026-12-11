@@ -8,9 +8,9 @@ import { columnName, moreFilesText, sameFilesChipText, sameFilesHint, sameFilesO
 const MENU_WIDTH = 360;
 
 /**
- * "Same files as N tickets" on a card (and in the ticket panel): its copy of the folder changes files another active
- * ticket's copy changes too, or that another run editing the same shared folder has edited (`ticket.sameFiles`, worked
- * out by the board in the background). A click opens who and
+ * "Same files as N tickets" on a card (and in the ticket panel): another run editing the board's one shared
+ * folder at the same time has edited some of the same files (`ticket.sameFiles`, worked out by the board in the
+ * background; copies of the folder never show it). A click opens who and
  * which files, as a popover on a computer and a bottom sheet on a phone, like the follow-up chip's menu.
  */
 export function SameFilesChip({ ticket, onOpenTicket, disabled }: {
@@ -74,7 +74,7 @@ export function SameFilesChip({ ticket, onOpenTicket, disabled }: {
   return (
     <>
       <button ref={button} type="button" className="badge same-files" aria-haspopup="dialog" aria-expanded={open} disabled={disabled}
-        title={sameFilesHint(others)}
+        title={sameFilesHint()}
         onClick={(e) => { e.stopPropagation(); setOpen((o) => !o); }} onKeyDown={(e) => e.stopPropagation()}>
         <span className="same-files-mark" aria-hidden>!</span>{sameFilesChipText(others.length)}
       </button>
@@ -98,7 +98,7 @@ export function SameFilesChip({ ticket, onOpenTicket, disabled }: {
                 )}
               </section>
             ))}
-            <p className="sf-why">{sameFilesWhy(others)}</p>
+            <p className="sf-why">{sameFilesWhy()}</p>
             <div className="sf-row">
               {others.length === 1 && onOpenTicket && (
                 <button type="button" className="btn small" onClick={openOther(others[0].id)}>Open that ticket</button>

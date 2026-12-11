@@ -350,7 +350,7 @@ impl Viewer {
         // itself. A finished ticket with no run is skipped at once (most of a big board).
         let share = if t.status == "done" && !running { Value::Null } else { live.folder_share(slug, t) };
         m.insert("folderShare".into(), share);
-        // Kept in memory by the background pass (`git::overlap`); null for every card it found nothing for. Another card
+        // Kept in memory by the background pass (`git::overlap`, runs sharing the board's folder only); null for every card it found nothing for. Another card
         // moved out of In Progress or Review since that pass is left out (its status from the in-memory list).
         let same = if t.status == "in_progress" || t.status == "review" {
             crate::git::overlap::still_active(live.same_files(slug, id), |o| list.get(o).map(|x| x.status.as_str()))

@@ -508,13 +508,6 @@ impl RunLoop {
         }
         let mut pticket = prompt_ticket(&t);
         super::prompt::set_prompt_ai(&mut pticket, &self.root, provider.as_ref());
-        // A task keeps its main ticket's "Don't touch" list unless it has one of its own.
-        if pticket.dont_touch.as_ref().is_none_or(|l| l.is_empty())
-            && t.parent_id.is_some()
-            && let Some(m) = self.tickets.main_of(slug, &t).filter(|m| m.id != t.id)
-        {
-            pticket.dont_touch = Some(crate::tickets::dont_touch::lines_of(&m.json)).filter(|l| !l.is_empty());
-        }
         let comments: Vec<pt::Comment> = new_comments.iter().map(comment).collect();
         let attachments = self.root.join("attachments");
         let home = pt::Home {

@@ -6923,32 +6923,6 @@ ul.family-tab-tree { list-style: none; margin: 0; }
   .recap-foot .btn { flex: 1; min-height: var(--tap); }
 }
 
-/* ============ "Don't touch" list (features/ticket/DontTouch.tsx) =====
-   One folded box in New ticket and the ticket's details; chips under it say how each line is read. The card's chip and
-   the details' warning reuse the warn and ok status tokens. */
-.dont-touch { border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); }
-.dont-touch-head { width: 100%; min-height: var(--tap); padding: 0 var(--sp-4); font-size: var(--fs-sm); font-weight: 600; }
-.dont-touch-head[aria-expanded="true"] .fold-chev.side { transform: rotate(90deg); }
-.dont-touch-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--r-md); }
-.dont-touch-note { color: var(--muted); font-weight: 400; }
-.dont-touch-save { margin-left: auto; color: var(--muted); font-weight: 400; font-size: var(--fs-xs); }
-.dont-touch-body { padding: 0 var(--sp-4) var(--sp-4); }
-textarea.dont-touch-input { font-size: var(--fs-lg); line-height: 1.4; min-height: calc(4 * var(--sp-6)); font-family: var(--mono); }
-.dont-touch-hint { margin: var(--sp-2h) 0 0; font-size: var(--fs-xs); color: var(--muted); }
-.dont-touch-lines { list-style: none; margin: var(--sp-3) 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--sp-2h); }
-.dont-touch-line { font-size: var(--fs-xs); padding: var(--sp-1) var(--sp-3); border-radius: var(--r-pill); background: var(--surface-2); color: var(--text); overflow-wrap: anywhere; max-width: 100%; }
-.dont-touch-line.checked { background: var(--info-soft); color: var(--info); }
-.dont-touch-kind { font-weight: 600; }
-.badge.dont-touch-warn { background: var(--warn-soft); color: var(--warn); }
-.badge.dont-touch-ok { background: var(--ok-soft); color: var(--ok); }
-.dont-touch-flag { border: 1px solid var(--warn); background: var(--warn-soft); border-radius: var(--r-md); padding: var(--sp-4); }
-.dont-touch-flag h4 { display: flex; align-items: center; gap: var(--sp-2h); margin: 0 0 var(--sp-2h); font-size: var(--fs-sm); color: var(--warn); }
-.dont-touch-flag ul { margin: 0; padding-left: var(--sp-5); font-size: var(--fs-sm); color: var(--text); }
-.dont-touch-flag li { margin: var(--sp-1) 0; overflow-wrap: anywhere; }
-.dont-touch-flag code { font-size: var(--fs-xs); }
-.dont-touch-why { color: var(--muted); font-size: var(--fs-xs); }
-.dont-touch-actions { display: flex; gap: var(--sp-3); flex-wrap: wrap; margin-top: var(--sp-3h); }
-.dont-touch-actions .btn { min-height: calc(var(--sp-7) + var(--sp-3)); }
 /* Done check (DoneCheckCard.tsx, mockup c): one card per check in the ticket's chat; ok, err or warn tint, plain for
    notes (skipped, stopped, Try again, Mark done anyway). Board settings: the "Found in …: cmd · Use it" row. */
 .done-check { display: flex; flex-direction: column; gap: var(--sp-2); border-radius: var(--r-md); padding: var(--sp-2h) var(--sp-3); margin: var(--sp-2) 0; font-size: var(--fs-sm); background: var(--surface-2); color: var(--muted); max-width: var(--thread-max); }

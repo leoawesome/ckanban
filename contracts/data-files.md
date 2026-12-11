@@ -409,10 +409,9 @@ removes the whole folder (`Store.deleteTicket`).
   prUrl: null, outcome: null, lastActivity: null, lastRunAt: null, runCount: 0, error: null, createdAt, updatedAt`,
   then only the optional fields that were given (`scheduleId, jobId, source, parentId, planKey, proposedAs, madeFrom,
   dependsOn, needs, tags, important, partOf, partOfVia, model, raisedBy, kind, effort, main, waitsForStart, tool,
-  startFrom, dontTouch, chrome, browsers`; `chrome` and `browsers` only from a schedule's pick).
-- **Don't touch:** `dontTouch: string[]` (null when cleared) is the user's list; `dontTouchCheck: {at, crossed: [{file,
-  line}], moreCrossed, changed, from}` (or null) is written at the end of each of the ticket's runs (see api.md,
-  Tickets). `body` is not in the front matter.
+  startFrom, chrome, browsers`; `chrome` and `browsers` only from a schedule's pick).
+- **Retired fields:** `dontTouch` and `dontTouchCheck` (the removed "Don't touch" list) may still be in old ticket
+  files; they are left as they are and ignored. `body` is not in the front matter.
 - **Woken from Done:** `wokeFromDone: <iso>` on a main ticket that a schedule's or automation's task needing the user
   (or its stuck plan) moved from Done to Review. The board moves it back to Done and writes `wokeFromDone: null` once
   nothing waits on the user (see api.md, Schedules). Any status move through `updateTicket` (the user, a chat's own

@@ -51,10 +51,8 @@ const hasChanges = (t: Ticket) => !!t.worktree || (!!t.baseSha && !t.workdir);
  * sent ones live on the ticket (`review`) with their state (waiting, fixed, open) and Claude's note. On a phone, or `compact` (the side column),
  * one pane at a time: the list, then the tapped file's diff with Back.
  */
-export function Changes({ slug, ticket, state, onSent, onError, compact = false, focus = null }: {
+export function Changes({ slug, ticket, state, onSent, onError, compact = false }: {
   slug: string;
-  /** Open this file (each new `n` opens it again), as "See the change" asks. */
-  focus?: { path: string; n: number } | null;
   ticket: Ticket;
   state: DiffState;
   /** One pane at a time, as on a phone (the side panel column). */
@@ -88,11 +86,6 @@ export function Changes({ slug, ticket, state, onSent, onError, compact = false,
   const inFolder = !ticket.worktree;
   const diffOn = phone && reading && !!file;
   useLayer(() => setReading(false), { active: diffOn, skipInInputs: true });
-  useEffect(() => {
-    if (!focus) return;
-    setPicked(focus.path);
-    setReading(true);
-  }, [focus?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   useLayer(() => setMenu(false), { active: menu });
   useEffect(() => {
     if (!menu) return;
