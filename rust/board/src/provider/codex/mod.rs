@@ -89,8 +89,9 @@ impl Provider for CodexProvider {
     }
 
     fn capabilities(&self) -> Capabilities {
-        // It reports the tokens a conversation uses and its window (`system`/`context_usage` events, `translate.rs`).
-        Capabilities { context_total: true, ..Capabilities::default() }
+        // Its plan windows (`usage.rs`) show in the header and its runs' plan share in the ticket's Usage tab; it reports
+        // the tokens a conversation uses and its window (`system`/`context_usage` events, `translate.rs`).
+        Capabilities { usage_meter: true, context_total: true, ..Capabilities::default() }
     }
 
     fn setup(&self) -> BoxFuture<'static, Setup> {
@@ -240,7 +241,7 @@ mod tests {
         assert!(p.transient_error(&[auth], "").is_none());
         assert!(p.conversation_missing("no rollout found for thread id 01a2", &[]));
         assert_eq!(p.conversation_id(&[json!({ "type": "system", "subtype": "init", "session_id": "th" })]).as_deref(), Some("th"));
-        assert_eq!(p.capabilities(), Capabilities { context_total: true, ..Capabilities::default() });
+        assert_eq!(p.capabilities(), Capabilities { usage_meter: true, context_total: true, ..Capabilities::default() });
     }
 
     #[test]

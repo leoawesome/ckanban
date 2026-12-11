@@ -10,12 +10,14 @@
 //! | `rpc.rs` | the messages: handshake, session params (tool servers with the run's identity), prompts, permission answers |
 //! | `translate.rs` | `session/update` as the board's run events (the mapping table is at its top) |
 //! | `runner.rs` | one run: the child, the handshake, prompts, queued messages, stop and the sweep of leftover processes |
+//! | `usage.rs` | the plan usage meter (a background poll of the dialect's usage command), refreshed when a run hits a limit |
 //! | this file | `AcpProvider`: the `Provider` methods that read run events |
 
 pub mod dialect;
 pub mod rpc;
 pub mod runner;
 pub mod translate;
+pub mod usage;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -32,11 +34,12 @@ use crate::runs::side_call::{SideCallInput, SideCallResult};
 /// An ACP agent as a provider.
 pub struct AcpProvider {
     pub dialect: Arc<dyn Dialect>,
+    pub meter: Arc<usage::Meter>,
 }
 
 impl AcpProvider {
     pub fn new(dialect: impl Dialect) -> Self {
-        AcpProvider { dialect: Arc::new(dialect) }
+        AcpProvider { dialect: Arc::new(dialect), meter: usage::Meter::new() }
     }
 }
 
@@ -60,8 +63,8 @@ impl Provider for AcpProvider {
     }
 
     fn capabilities(&self) -> Capabilities {
-        // It reports the tokens a conversation uses and its window (`system`/`context_usage` events, `translate.rs`).
-        Capabilities { context_total: true, ..Capabilities::default() }
+        // Its plan meter (`usage_args`) and the tokens a conversation uses with its window (`system`/`context_usage`).
+        Capabilities { usage_meter: self.dialect.usage_args().is_some(), context_total: true, ..Capabilities::default() }
     }
 
     fn setup(&self) -> BoxFuture<'static, Setup> {
@@ -119,14 +122,19 @@ impl Provider for AcpProvider {
 
     fn limit(&self, events: &[Value], stderr: &str) -> Option<LimitHit> {
         let now = ckanban_core::time::now_ms();
-        if let Some(e) = last_error(events) {
-            return self.dialect.limit(e, now);
-        }
-        // The agent ended before a prompt could answer: its last words.
-        if results(events).next().is_none() && !stderr.trim().is_empty() {
-            return self.dialect.limit(stderr, now);
-        }
-        None
+        let hit = if let Some(e) = last_error(events) {
+            self.dialect.limit(e, now)
+        } else if results(events).next().is_none() && !stderr.trim().is_empty() {
+            // The agent ended before a prompt could answer: its last words.
+            self.dialect.limit(stderr, now)
+        } else {
+            None
+        };
+        let mut hit = hit?;
+        // The meter shows the reached limit soon; its full window's reset when the words name none.
+        self.meter.refresh();
+        hit.resets_at_ms = hit.resets_at_ms.or_else(|| self.meter.limit_reset());
+        Some(hit)
     }
 
     fn transient_error(&self, events: &[Value], _stderr: &str) -> Option<String> {
@@ -149,6 +157,14 @@ impl Provider for AcpProvider {
 
     fn history(&self) -> &dyn ChatHistory {
         self.dialect.history()
+    }
+
+    fn usage(&self) -> Value {
+        self.meter.usage()
+    }
+
+    fn watch_usage(&self) {
+        usage::watch(self.meter.clone(), self.dialect.clone());
     }
 
     fn side_call(&self, input: SideCallInput) -> BoxFuture<'static, SideCallResult> {

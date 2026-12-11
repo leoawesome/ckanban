@@ -7,7 +7,8 @@
 //! | first `agent_message_chunk` of a message | `stream_event` `message_start` + `content_block_start` (the draft starts) |
 //! | `agent_message_chunk` | `stream_event` `content_block_delta` `text_delta` |
 //! | the message's end (another message, a tool call, the prompt's end) | `assistant` with one `text` block |
-//! | `agent_thought_chunk`s | `assistant` with one `thinking` block, at the thought's end |
+//! | `agent_thought_chunk`s | `assistant` with one `thinking` block, at the thought's end; at its first chunk a `live_line` "<AI> is thinking…" |
+//! | the agent's tool servers starting after a prompt went out (`Dialect::tools_starting`, Grok's `_x.ai/mcp/*`) | `system` `live_line` "Waiting for Grok's tools to start (1 of 2 ready)", until the first real update |
 //! | `tool_call` | `assistant` `tool_use` (Claude's tool name: `Dialect::tool`, else by ACP `kind`) |
 //! | `tool_call` / `tool_call_update` with status `completed` or `failed` | `user` `tool_result` (`is_error` when failed); a `tool_use` first if none was sent |
 //! | a message the board sends (`session/prompt`) | `user` with `isReplay` and its text (the board's "message was read") |
@@ -24,7 +25,7 @@ use std::collections::HashSet;
 
 use serde_json::{Map, Value, json};
 
-use super::dialect::Dialect;
+use super::dialect::{Dialect, ToolsStart};
 
 /// The longest tool output kept in a run event (the full output stays in the agent's own files).
 const OUTPUT_MAX: usize = 20_000;
@@ -132,6 +133,17 @@ pub struct Translator {
     windows: std::collections::HashMap<String, u64>,
     /// The agent sends `usage_update` itself (agy): the prompt answer's tokens aren't used then.
     usage_updates: bool,
+    /// A prompt went out and nothing of the agent's own (a message, thought or tool call) came yet.
+    awaiting: bool,
+    /// The agent's tool servers: the last progress it gave, while they are still starting.
+    tools: Option<(u64, u64)>,
+    /// The tools line last shown in this wait (the same one isn't sent twice).
+    tools_line: Option<String>,
+}
+
+/// A line for the card's and the chat's live line only (`runs::activity::summarize_event`); the transcript skips it.
+pub fn live_line(text: &str) -> Value {
+    json!({ "type": "system", "subtype": "live_line", "text": text })
 }
 
 fn assistant(id: &str, model: &str, block: Value) -> Value {
@@ -144,7 +156,7 @@ fn stream(event: Value) -> Value {
 
 impl Translator {
     pub fn new(provider: &'static str) -> Self {
-        Translator { provider, session_id: String::new(), model: String::new(), msg: None, thought: String::new(), turn_text: String::new(), shown: HashSet::new(), finished: HashSet::new(), n: 0, windows: Default::default(), usage_updates: false }
+        Translator { provider, session_id: String::new(), model: String::new(), msg: None, thought: String::new(), turn_text: String::new(), shown: HashSet::new(), finished: HashSet::new(), n: 0, awaiting: false, tools: None, tools_line: None, windows: Default::default(), usage_updates: false }
     }
 
     /// The run's first event, once the agent answered `session/new` or `session/resume` (`result`).
@@ -176,6 +188,43 @@ impl Translator {
         json!({ "type": "user", "isReplay": true, "message": { "role": "user", "content": [{ "type": "text", "text": text }] } })
     }
 
+    /// A prompt went out: until the agent's first update the live line says its tools are starting, if they are.
+    pub fn prompt_started(&mut self) -> Vec<Value> {
+        self.awaiting = true;
+        self.tools_line = None;
+        self.tools_line_now()
+    }
+
+    /// The agent's tool servers starting (`Dialect::tools_starting`).
+    pub fn tools_starting(&mut self, n: ToolsStart) -> Vec<Value> {
+        match n {
+            ToolsStart::Progress { connected, total } => {
+                self.tools = Some((connected.min(total), total));
+                self.tools_line_now()
+            }
+            ToolsStart::Ready => {
+                self.tools = None;
+                // The wait is over and the model call starts: the line goes back to thinking.
+                if self.awaiting && self.tools_line.take().is_some() { vec![live_line(&self.thinking_line())] } else { Vec::new() }
+            }
+        }
+    }
+
+    fn tools_line_now(&mut self) -> Vec<Value> {
+        let Some((connected, total)) = self.tools.filter(|_| self.awaiting) else { return Vec::new() };
+        let line = format!("Waiting for {}'s tools to start ({connected} of {total} ready)", self.provider_name());
+        if self.tools_line.as_deref() == Some(line.as_str()) {
+            return Vec::new();
+        }
+        self.tools_line = Some(line.clone());
+        vec![live_line(&line)]
+    }
+
+    /// The thinking marker the card shows with the AI's name (`runloop::rules::thinking_line`, `avatarMood.ts`).
+    fn thinking_line(&self) -> String {
+        format!("{} is thinking…", self.provider_name())
+    }
+
     fn next_id(&mut self, what: &str) -> String {
         self.n += 1;
         format!("{what}-{}", self.n)
@@ -200,7 +249,12 @@ impl Translator {
 
     /// The board events for one `session/update`'s `update`.
     pub fn update(&mut self, d: &dyn Dialect, u: &Value) -> Vec<Value> {
-        match s(u, "sessionUpdate") {
+        let kind = s(u, "sessionUpdate");
+        if matches!(kind, "agent_message_chunk" | "agent_thought_chunk" | "tool_call" | "tool_call_update") {
+            self.awaiting = false;
+            self.tools_line = None;
+        }
+        match kind {
             "agent_message_chunk" => {
                 let text = u.pointer("/content/text").and_then(Value::as_str).unwrap_or("");
                 let mid = s(u, "messageId").to_string();
@@ -222,10 +276,11 @@ impl Translator {
                 out
             }
             "agent_thought_chunk" => {
-                if let Some(t) = u.pointer("/content/text").and_then(Value::as_str) {
-                    self.thought.push_str(t);
-                }
-                Vec::new()
+                let text = u.pointer("/content/text").and_then(Value::as_str).unwrap_or("");
+                // The thought is sent whole at its end; the live line says so at its start.
+                let starts = self.thought.trim().is_empty() && !text.trim().is_empty();
+                self.thought.push_str(text);
+                if starts { vec![live_line(&self.thinking_line())] } else { Vec::new() }
             }
             "tool_call" | "tool_call_update" => self.tool(d, u),
             "usage_update" => {
@@ -280,6 +335,7 @@ impl Translator {
     /// The prompt's end: its answer (`stopReason`, `usage`) as a `result` event, after the last message.
     pub fn result(&mut self, answer: &Value) -> Vec<Value> {
         let mut out = self.flush();
+        self.awaiting = false;
         let stop = s(answer, "stopReason");
         let mut r = Map::new();
         r.insert("type".into(), "result".into());
@@ -316,6 +372,7 @@ impl Translator {
     /// The prompt failed (a JSON-RPC error): a `result` with its words and `kind` (`limit`, `transient`, or none).
     pub fn failed(&mut self, words: &str, kind: Option<&str>) -> Vec<Value> {
         let mut out = self.flush();
+        self.awaiting = false;
         self.turn_text.clear();
         let mut r = json!({ "type": "result", "subtype": "error_during_execution", "is_error": true, "result": words, "session_id": self.session_id, "num_turns": 1 });
         if let Some(k) = kind {

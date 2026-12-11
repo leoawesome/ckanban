@@ -4,7 +4,8 @@
 //! change anything), setup (`agy models`: signed in and the models), models and efforts (agy's model ids carry the
 //! effort: `gemini-4-hydrogen-low`; the board shows `gemini-4-hydrogen` with efforts low to xhigh), its tool names as
 //! Claude's, its quota words ("You've reached your quota limit. Resets in 2h30m0s.") and its stored conversations
-//! (`history.rs`).
+//! (`history.rs`). Its plan meter is `agy usage --json` (`read_usage`: one weekly bucket per model group, the share
+//! REMAINING, turned into the share used).
 
 pub mod history;
 
@@ -16,6 +17,7 @@ use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 
 use super::acp::dialect::{Dialect, find_program, probe_output};
+use super::acp::usage::{self, Poll as UsagePoll};
 pub use super::acp::dialect::{reset_in as reset_of, split_effort};
 use super::{ChatHistory, LimitHit, ModelChoice, Setup};
 
@@ -125,6 +127,38 @@ pub async fn probe(bin: &str) -> Setup {
 
 fn extra_dirs() -> Vec<String> {
     std::iter::once(own_dir()).chain(EXTRA_DIRS.iter().map(|d| d.to_string())).collect()
+}
+
+/// `agy usage --json`'s answer as the meter's windows: `command.data.groups[].buckets[] = {id, name, window:"weekly",
+/// remaining_fraction (0-1, what is LEFT), reset_time (ISO)}`. With more than one model group, each window's label
+/// names its group ("Gemini Models weekly").
+pub fn read_usage(text: &str) -> UsagePoll {
+    let Some(v) = usage::json_in(text) else {
+        return if usage::signed_out_words(text) { UsagePoll::SignedOut } else { UsagePoll::NoAnswer };
+    };
+    let groups = v.pointer("/command/data/groups").and_then(Value::as_array).cloned().unwrap_or_default();
+    let many = groups.len() > 1;
+    let mut windows = Vec::new();
+    for g in &groups {
+        let group = g.get("name").and_then(Value::as_str).unwrap_or("");
+        for b in g.get("buckets").and_then(Value::as_array).into_iter().flatten() {
+            let Some(left) = b.get("remaining_fraction").and_then(Value::as_f64) else { continue };
+            let period = b.get("window").and_then(Value::as_str).unwrap_or("");
+            let id = b.get("id").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| format!("{group} {period}").trim().to_string());
+            let label = if many && !group.is_empty() { format!("{group} {period}").trim().to_string() } else { period.to_string() };
+            windows.push(usage::Window {
+                id,
+                label,
+                window_minutes: usage::period_minutes(period),
+                used_percent: usage::round2((1.0 - left.clamp(0.0, 1.0)) * 100.0),
+                resets_at_ms: b.get("reset_time").and_then(Value::as_str).and_then(ckanban_core::time::parse_date),
+            });
+        }
+    }
+    if windows.is_empty() {
+        return if usage::signed_out_words(text) { UsagePoll::SignedOut } else { UsagePoll::NoAnswer };
+    }
+    UsagePoll::Plan { plan: None, windows }
 }
 
 /// The words agy uses when the account's quota is used up.
@@ -241,6 +275,14 @@ impl Dialect for GeminiDialect {
 
     fn history(&self) -> &'static dyn ChatHistory {
         &history::GeminiHistory
+    }
+
+    fn usage_args(&self) -> Option<Vec<&'static str>> {
+        Some(vec!["usage", "--json"])
+    }
+
+    fn read_usage(&self, text: &str) -> UsagePoll {
+        read_usage(text)
     }
 }
 

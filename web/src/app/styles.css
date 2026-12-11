@@ -1714,6 +1714,9 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 /* The plan used, "6% of 5-hour · 1.2% of week": a soft blue chip, as on the board's info chips. */
 .head-cost.head-plan { background: var(--info-soft); color: var(--text); border-radius: var(--r-pill); padding: var(--sp-1) var(--sp-3); }
 .head-cost.head-plan:hover, .head-cost.head-plan:focus-visible { background: var(--surface-2); }
+/* An AI that doesn't report plan usage (Gemini, Grok): greyed, still opens the Usage tab with the reason. */
+.head-cost.head-plan.off { background: var(--surface-2); color: var(--muted); }
+.head-cost.head-plan.off:hover, .head-cost.head-plan.off:focus-visible { color: var(--text); }
 /* The sidebar's main-ticket parts: "Where we are" first, the original brief folded, the old-chat note. */
 .where-we-are .section-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--sp-2); }
 .where-we-are h4 { margin: 0; }
@@ -3086,6 +3089,9 @@ button.pill:hover { color: var(--text); }
 .usage-bar i.err { background: var(--err); }
 .usage-bar i.info { background: var(--info); }
 .usage-sub { font-size: var(--fs-xs); color: var(--muted); }
+/* Another AI's plan usage (Codex) under Claude's, with a line between. */
+.usage-ai { margin-top: var(--sp-4); padding-top: var(--sp-3h); border-top: 1px solid var(--border); }
+.usage-ai-plan { font-weight: 500; color: var(--muted); }
 /* Several Claude accounts (claudeAccounts/AccountList.tsx): "New runs use", one row per account, Chrome's account. */
 .acct-list { margin-bottom: var(--sp-4); padding-bottom: var(--sp-3h); border-bottom: 1px solid var(--border); }
 .acct-list h4 { margin: 0 0 var(--sp-3); font-size: var(--fs-sm); }
@@ -3150,6 +3156,8 @@ button.pill:hover { color: var(--text); }
 .usage-mini { display: inline-block; width: 60px; height: 5px; background: var(--surface-2); border-radius: var(--r-pill); vertical-align: middle; margin-left: var(--sp-2h); overflow: hidden; }
 .usage-mini i { display: block; height: 100%; background: var(--accent); }
 .usage-note { margin: 0; font-size: var(--fs-xs); color: var(--muted); }
+/* The Usage tab of an AI that doesn't report plan usage: the plain reason, greyed. */
+.usage-off { margin: 0; padding: var(--sp-3h) var(--sp-4); border-radius: var(--r-md); background: var(--surface-2); color: var(--muted); font-size: var(--fs-sm); }
 .usage-plan > span { display: block; }
 .usage-plan .usage-bar { margin-top: var(--sp-3); }
 .usage-plan .usage-plan-now { margin-top: var(--sp-1); }
@@ -4201,6 +4209,8 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .usage-box-row { display: grid; grid-template-columns: minmax(42px, auto) 1fr 40px; align-items: center; column-gap: var(--sp-3); row-gap: var(--sp-1); min-height: 22px; margin-top: var(--sp-2h); font-size: var(--fs-sm); }
   .usage-box-reset { grid-column: 2 / 4; font-size: var(--fs-xs); color: var(--muted); }
   .usage-box-label { color: var(--muted); }
+  .usage-box-ai { margin-top: var(--sp-3h); padding-top: var(--sp-2h); border-top: 1px solid var(--border); }
+  .usage-box-ai-head { font-size: var(--fs-sm); font-weight: 600; }
   .usage-box-row .usage-bar { margin: 0; }
   .usage-box .acct-list { margin: var(--sp-4) 0 0; padding: var(--sp-3h) 0 0; border-bottom: 0; border-top: 1px solid var(--border); }
   .usage-box .acct-add.link-btn { min-height: var(--tap); font-size: var(--fs-md); }
