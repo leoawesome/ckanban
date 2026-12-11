@@ -12,6 +12,67 @@ import { accountById, accountLabel, outOfUsage, several, usageOf } from "../clau
 import { reloadAccounts, useClaudeAccounts, useSignInRequest } from "../claudeAccounts/useClaudeAccounts";
 import type { ClaudeAccountsState } from "../../lib/api/types/claudeAccounts";
 import type { UsageResult } from "./usage";
+import { reloadProviders, useProviders } from "../../hooks/useProviders";
+import { aiWindows, planName, type AiWindow } from "../settings/aiSettingsText";
+import type { ProviderInfo } from "../../lib/api/types/providers";
+
+/** The AIs other than Claude that report plan usage (signed in, with windows): Codex today. Built from the providers
+ *  list, so another AI's block shows once the server fills its `usage`. */
+function otherAis(list: ProviderInfo[] | null, now: number): { info: ProviderInfo; windows: AiWindow[] }[] {
+  return (list ?? []).filter((p) => p.id !== "claude").map((info) => ({ info, windows: aiWindows(info, now) })).filter((x) => x.windows.length > 0);
+}
+
+/** "5 hour" → "5-hour", "weekly" → "Week" (the words Claude's rows use). */
+const aiLabel = (w: AiWindow): string => (w.label === "weekly" ? "Week" : w.label === "5 hour" ? "5-hour" : w.label[0].toUpperCase() + w.label.slice(1));
+const aiShort = (w: AiWindow): string => (w.label === "weekly" ? "Week" : w.label === "5 hour" ? "5h" : aiLabel(w));
+/** The heading's plan words: " · ChatGPT Team". */
+const planWords = (info: ProviderInfo): string => {
+  const plan = planName(info);
+  return plan ? ` · ${plan}` : "";
+};
+
+/** The popover's blocks for the other AIs: the same bars and reset line as Claude's. */
+function OtherAiBlocks() {
+  const now = useNow();
+  const ais = otherAis(useProviders(), now);
+  return <>{ais.map(({ info, windows }) => (
+    <section key={info.id} className="usage-ai" aria-label={`${info.name} plan usage`}>
+      <h4>{info.name} plan usage<span className="usage-ai-plan">{planWords(info)}</span></h4>
+      {windows.map((w) => {
+        const reset = resetText(w.resetsAt, now);
+        return (
+          <div key={w.label} className="usage-row">
+            <div className="usage-top"><span>{aiLabel(w)}</span><b>{w.percent}%</b></div>
+            <div className="usage-bar"><i className={usageTone(w.percent)} style={{ width: `${Math.min(100, w.percent)}%` }} /></div>
+            {reset && <div className="usage-sub" title={w.resetsAt ? fullTime(w.resetsAt) : undefined}>{reset}</div>}
+          </div>
+        );
+      })}
+    </section>
+  ))}</>;
+}
+
+/** The phone box's rows for the other AIs. */
+function OtherAiRows() {
+  const now = useNow();
+  const ais = otherAis(useProviders(), now);
+  return <>{ais.map(({ info, windows }) => (
+    <section key={info.id} className="usage-box-ai" aria-label={`${info.name} plan usage`}>
+      <div className="usage-box-ai-head">{info.name} plan usage<span className="usage-ai-plan">{planWords(info)}</span></div>
+      {windows.map((w) => {
+        const reset = resetLine(w.resetsAt, now);
+        return (
+          <div key={w.label} className="usage-box-row">
+            <span className="usage-box-label">{aiShort(w)}</span>
+            <span className="usage-bar"><i className={usageTone(w.percent)} style={{ width: `${Math.min(100, w.percent)}%` }} /></span>
+            <b>{w.percent}%</b>
+            {reset && <span className="usage-box-reset" title={w.resetsAt ? fullTime(w.resetsAt) : undefined}>{reset}</span>}
+          </div>
+        );
+      })}
+    </section>
+  ))}</>;
+}
 
 /** With several Claude accounts: the active one, its usage (A's is /api/usage), and whether Chrome's account (when it
  *  isn't the active one) is out of usage. One account: A's usage as before. */
@@ -48,7 +109,7 @@ export function StatusPill({ state, board, openRequest }: { state: UsageState; b
   const accounts = useClaudeAccounts();
   const acc = activeUsage(accounts, state.usage);
   const usage = acc.usage;
-  const load = () => { state.load(); reloadAccounts(); };
+  const load = () => { state.load(); reloadAccounts(); reloadProviders(); };
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const pill = useRef<HTMLButtonElement>(null);
@@ -100,7 +161,7 @@ export function StatusPill({ state, board, openRequest }: { state: UsageState; b
         {several(accounts) && accounts.auto && <span className="acct-auto-mark" title="Switches account by itself when one runs out">Auto</span>}
       </button>
       {open && (
-        <div className="usage-pop" role="dialog" aria-label="Runs and Claude plan usage">
+        <div className="usage-pop" role="dialog" aria-label="Runs and plan usage">
           {board !== undefined && (
             <div className="usage-runs">
               <h4>This board</h4>
@@ -132,6 +193,7 @@ export function StatusPill({ state, board, openRequest }: { state: UsageState; b
             );
           })}
           {stale && <p className="usage-stale">{stale}</p>}
+          <OtherAiBlocks />
           <div className="usage-foot">
             <span title={usage ? fullTime(usage.fetchedAt) : undefined}>
               {usage && !error ? `Updated ${timeAgo(usage.fetchedAt)}` : ""}
@@ -144,12 +206,12 @@ export function StatusPill({ state, board, openRequest }: { state: UsageState; b
   );
 }
 
-/** Phone More sheet: Claude plan usage as compact bars with reset times. */
+/** Phone More sheet: Claude plan usage as compact bars with reset times, then each other AI that reports its plan. */
 export function UsageBox({ state }: { state: UsageState }) {
   const { loading } = state;
   const acc = activeUsage(useClaudeAccounts(), state.usage);
   const usage = acc.usage;
-  const load = () => { state.load(); reloadAccounts(); };
+  const load = () => { state.load(); reloadAccounts(); reloadProviders(); };
   const now = useNow();
   const error = usageError(usage);
   const stale = staleNote(usage);
@@ -179,6 +241,7 @@ export function UsageBox({ state }: { state: UsageState }) {
         );
       })}
       {stale && <p className="usage-stale">{stale}</p>}
+      <OtherAiRows />
       <AccountList aUsage={state.usage} />
     </div>
   );

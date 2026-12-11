@@ -72,6 +72,15 @@ pub fn prompt_ticket(t: &Tk) -> pt::Ticket {
     serde_json::from_value(Value::Object(t.json.clone())).unwrap_or_default()
 }
 
+/// Another AI than Claude: its name and whether it has a browser of its own, so the prompt leaves out Claude-only
+/// tools (Claude in Chrome, claude.ai artifacts). Claude: nothing changes.
+pub fn set_prompt_ai(pt: &mut pt::Ticket, root: &std::path::Path, provider: &dyn crate::provider::Provider) {
+    if provider.id() != crate::provider::CLAUDE {
+        pt.ai_name = Some(crate::tickets::files::bot_name(root, provider.id()));
+        pt.ai_browser = provider.capabilities().browser;
+    }
+}
+
 pub fn comment(v: &Value) -> Comment {
     serde_json::from_value(v.clone()).unwrap_or_default()
 }
@@ -269,7 +278,8 @@ impl RunLoop {
     }
 
     /// `freshPrompt`: the first prompt of a fresh session.
-    pub(super) fn fresh_prompt(&self, slug: &str, t: &Tk, repo: &str, in_place: bool, output_dir: &str, recall: &str) -> String {
+    /// `ai`: the run's prompt ticket, for its AI's name and browser (`set_prompt_ai`).
+    pub(super) fn fresh_prompt(&self, slug: &str, t: &Tk, ai: &pt::Ticket, repo: &str, in_place: bool, output_dir: &str, recall: &str) -> String {
         let (last, recent) = self.last_and_recent(slug, &t.id);
         let profile = self.profile(slug);
         let p = profile.as_ref();
@@ -291,7 +301,10 @@ impl RunLoop {
             artifacts: Some(artifacts),
             recall: Some(recall.into()),
         };
-        crate::prompts::chat::fresh_session_prompt(&prompt_ticket(t), &ctx)
+        let mut pticket = prompt_ticket(t);
+        pticket.ai_name = ai.ai_name.clone();
+        pticket.ai_browser = ai.ai_browser;
+        crate::prompts::chat::fresh_session_prompt(&pticket, &ctx)
     }
 
     /// `freshChatContext`.
@@ -542,7 +555,8 @@ impl RunLoop {
     /// the run may claim them (`grant`, under `lease`), and its tools hold a browser only from their first browser
     /// call (`claim`) until the run ends or makes no browser call for a while. A removed browser (or no Chrome on the
     /// Mac) is left out and the run told so. Nothing chosen: nothing changes.
-    pub(crate) async fn run_browsers(&self, slug: &str, id: &str, lease: &str, out_dir: &std::path::Path) -> RunBrowsers {
+    /// `claude`: the run is Claude's; another AI has no Claude in Chrome, so its runs leave it out (`no_chrome`).
+    pub(crate) async fn run_browsers(&self, slug: &str, id: &str, lease: &str, out_dir: &std::path::Path, claude: bool) -> RunBrowsers {
         let Some(b) = self.browsers.clone() else { return RunBrowsers::default() };
         let picks = self.devices.browser_picks(slug, Some(id));
         let list: Vec<Value> = picks.as_ref().and_then(Value::as_array).cloned().unwrap_or_default();
@@ -584,6 +598,9 @@ impl RunLoop {
                     why: (!installed).then(|| "Google Chrome isn't installed on this Mac".to_string()),
                 });
             }
+        }
+        if !claude {
+            return RunBrowsers { servers, note: crate::prompts::rules::other_ai_browsers_note(&board), no_chrome: true };
         }
         let choice: Option<pt::ChromeChoice> = chrome.and_then(|c| serde_json::from_value(c.to_json()).ok());
         let note = crate::prompts::rules::chrome_choice_note(choice.as_ref(), &board);
