@@ -297,7 +297,7 @@ export interface Ticket {
   /** The run has sent no output for the board's stall time: Stop, Keep waiting or Restart. */
   stalled?: { at: string; minutes: number } | null;
   /** Set with outcome "limit": when it resets and whether the board sends "continue" then. */
-  limit?: { resetAt: string; auto: boolean; capped?: boolean; at: string; message: string } | null;
+  limit?: { resetAt: string; auto: boolean; capped?: boolean; at: string; message: string; provider?: ProviderId } | null;
   /** With several Claude accounts: the one its last run used ("B"); chrome: it needs Chrome, so it stays on Chrome's
    *  account. Missing or null with one account. */
   claudeAccount?: { id?: string; name: string; chrome: boolean } | null;
