@@ -173,7 +173,7 @@ fn call(f: &str, a: &[Value]) -> Out {
         "statusNudgePrompt" => p::status_nudge_prompt(&s(a, 0), &arg::<Vec<String>>(a, 1), &opt::<Vec<Question>>(a, 2).unwrap_or_default()),
         "openQuestionsRule" => p::open_questions_rule(&arg::<Vec<Question>>(a, 0)),
         "planningPrompt" => p::planning_prompt(&ticket(0), &s(a, 1)),
-        "resumeCommand" => p::resume_command(&s(a, 0), &s(a, 1)),
+        "resumeCommand" => p::resume_command("claude", &s(a, 0), &s(a, 1)),
         "planningCommand" => p::planning_command(&s(a, 0), &s(a, 1), &s(a, 2), b(a, 3)),
         "mainPlannedRule" => p::main_planned_rule(&s(a, 0)),
         "mainTicketRules" => p::main_ticket_rules(&arg(a, 0)),

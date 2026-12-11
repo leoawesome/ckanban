@@ -925,6 +925,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
               doneCheck={profile.doneCheck?.trim() ? () => act(() => api.updateTicket(slug, ticket.id, { skipDoneCheck: !ticket.skipDoneCheck })) : undefined}
               shapeCheck={shapeAllowed(ticket) && ticket.status !== "done" ? () => act(() => api.updateTicket(slug, ticket.id, { shapeCheck: !ticket.shapeCheck })) : undefined}
               onBranch={() => setConfirmBranch(true)} otherAi={otherAi}
+              terminal={ai.capabilities.terminal} resumeNote={ai.id === "gemini" ? "The first time, agy may ask you to pick a colour scheme." : undefined}
               onMoveToBoard={moveTo?.boards.length ? () => setMoveBoard(moveTo.boards[0].slug) : undefined}
               onPickSession={() => setPicking(true)}
               onUnlink={() => act(() => api.linkSession(slug, ticket.id, null))}

@@ -160,9 +160,9 @@ pub fn planning_prompt(t: &Ticket, ticket_file: &str) -> String {
     )
 }
 
-pub fn resume_command(dir: &str, session_id: &str) -> String {
-    // Claude-only: the "open in a terminal" command line (`Capabilities::terminal`).
-    format!("cd {} && claude --resume {session_id}", shell_quote(dir))
+/// The terminal command that reopens conversation `session_id` of AI `ai` in `dir` (`provider::terminal`).
+pub fn resume_command(ai: &str, dir: &str, session_id: &str) -> String {
+    crate::provider::terminal::resume_command(ai, dir, session_id)
 }
 
 // Claude-only: the "open in a terminal" command line (`Capabilities::terminal`).
