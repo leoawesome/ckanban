@@ -83,7 +83,7 @@ pub fn answer(f: &Arc<Families>, req: &Req, slug: &str, id: &str, rest: &[&str])
         }
         ("POST", ["status"]) => update_status(f, req, slug, id),
         ("POST", ["status", "notes"]) => {
-            if req.run.is_some() || req.huddle {
+            if req.not_user() || req.huddle {
                 return Err((403, "only the user adds notes to the status (Add a note)".into()));
             }
             let b = body_obj(req)?;
@@ -401,7 +401,7 @@ fn plan(f: &Families, req: &Req, slug: &str, id: &str) -> Result<Reply, Refusal>
     if starts && !is_manager(&t) {
         return Err(bad("only a main ticket runs tickets of its own: turn this ticket into a main ticket first"));
     }
-    let by_planner = req.run.is_some();
+    let by_planner = req.not_user();
     if by_planner {
         if run_ticket(req, slug)?.as_deref() != Some(id) || !starts {
             return Err((403, "a board run may only start or resume its own ticket's plan; pausing and finishing are the user's".into()));

@@ -117,7 +117,8 @@ impl Client {
             b = b.header(ASK_HEADER, a);
         }
         if let Some(a) = &self.agent {
-            b = b.header(AGENT_HEADER, a);
+            // With this daemon's pass: the board takes an agent's name from nobody else (`remote_agents::board_gate`).
+            b = b.header(AGENT_HEADER, a).header(crate::remote_agents::PASS_HEADER, crate::remote_agents::pass());
         }
         for (k, v) in extra {
             b = b.header(k, v);

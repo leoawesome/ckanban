@@ -31,6 +31,11 @@ export function agentMeta(a: { addedAt: string; lastUsedAt: string | null; actio
   return `${added} · ${a.actions} ${a.actions === 1 ? "action" : "actions"}`;
 }
 
+/** The label on a revoked agent: "Revoked today", "Revoked 3 Dec". */
+export function revokedText(iso: string, now = new Date()): string {
+  return `Revoked ${dayText(iso, now)}`;
+}
+
 /** A tool's name in plain words: "create_ticket" → "Create ticket". */
 export function toolText(tool: string): string {
   const s = tool.replace(/^mcp__[^_]+__/, "").replace(/[_-]+/g, " ").trim();

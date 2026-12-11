@@ -5,14 +5,15 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { fullTime } from "../../lib/time";
 import { useNow } from "../../hooks/useNow";
 import { machine } from "../../lib/host";
-import { agentMeta, logTime, toolText, usedText } from "./remoteAgentsText";
+import { agentMeta, logTime, revokedText, toolText, usedText } from "./remoteAgentsText";
 
 type Added = { name: string; key: string; address: string };
 type LogView = { id: string; entries: RemoteAgentLog["entries"]; next: RemoteAgentLog["next"]; loading: boolean; error: string | null };
 
 /**
  * Phone access → Your web address → Remote agents: AI agents on other computers (like Grok) that use the board through
- * the web address with their own key. Add one (its key is shown once), see what each did, revoke it.
+ * the web address with their own key. Add one (its key is shown once), see what each did, revoke it. A revoked agent
+ * stays in the list, greyed, so its log can still be read.
  * Lists are small (a handful of agents); the log is paged by the server.
  */
 export function RemoteAgents({ cfOn, onOpenTicket }: { cfOn: boolean; onOpenTicket?: (board: string, id: string) => void }) {
@@ -57,8 +58,8 @@ export function RemoteAgents({ cfOn, onOpenTicket }: { cfOn: boolean; onOpenTick
 
   const revoke = async (a: RemoteAgent) => {
     await api.revokeRemoteAgent(a.id);
-    setState((s) => s && { ...s, agents: s.agents.filter((x) => x.id !== a.id) });
-    if (log?.id === a.id) setLog(null);
+    const at = new Date().toISOString();
+    setState((s) => s && { ...s, agents: s.agents.map((x) => (x.id === a.id ? { ...x, revokedAt: at } : x)) });
     setRevoking(null);
     toast(`${a.name} can't use the board any more`, { tone: "ok" });
   };
@@ -142,12 +143,14 @@ export function RemoteAgents({ cfOn, onOpenTicket }: { cfOn: boolean; onOpenTick
               {state.agents.map((a) => {
                 const open = log?.id === a.id;
                 return (
-                  <li key={a.id} className="ra-row">
+                  <li key={a.id} className={a.revokedAt ? "ra-row ra-revoked" : "ra-row"}>
                     <div className="ra-main">
                       <div className="ra-info">
                         <div className="ra-name">
                           <span>{a.name}</span>
-                          {a.lastUsedAt && <span className="pill ra-used" title={fullTime(a.lastUsedAt)}>{usedText(a.lastUsedAt)}</span>}
+                          {a.revokedAt
+                            ? <span className="pill ra-gone" title={fullTime(a.revokedAt)}>{revokedText(a.revokedAt)}</span>
+                            : a.lastUsedAt && <span className="pill ra-used" title={fullTime(a.lastUsedAt)}>{usedText(a.lastUsedAt)}</span>}
                         </div>
                         <div className="ra-meta">
                           {agentMeta(a)}
@@ -158,7 +161,7 @@ export function RemoteAgents({ cfOn, onOpenTicket }: { cfOn: boolean; onOpenTick
                           )}
                         </div>
                       </div>
-                      <button className="btn ghost danger" onClick={() => setRevoking(a)}>Revoke</button>
+                      {!a.revokedAt && <button className="btn ghost danger" onClick={() => setRevoking(a)}>Revoke</button>}
                     </div>
                     {open && log && (
                       <div className="ra-log" id={`${ids}-log-${a.id}`}>
@@ -168,7 +171,7 @@ export function RemoteAgents({ cfOn, onOpenTicket }: { cfOn: boolean; onOpenTick
                           <ol className="ra-log-list">
                             {log.entries.map((e, i) => (
                               <li key={`${e.at}-${i}`}>
-                                <span className="ra-log-tool">{toolText(e.tool)}</span>
+                                <span className="ra-log-tool">{toolText(e.tool)}{e.cutOff && <span className="muted"> (cut off by the revoke)</span>}</span>
                                 {e.ticket && (onOpenTicket && e.profile
                                   ? <button className="link-btn ra-log-ticket" onClick={() => onOpenTicket(e.profile!, e.ticket!)}>{e.ticket}</button>
                                   : <span className="ra-log-ticket">{e.ticket}</span>)}
@@ -195,7 +198,7 @@ export function RemoteAgents({ cfOn, onOpenTicket }: { cfOn: boolean; onOpenTick
       {revoking && (
         <ConfirmDialog title={`Revoke ${revoking.name}'s key?`} confirmLabel="Revoke" busyLabel="Revoking…"
           onConfirm={() => revoke(revoking)} onCancel={() => setRevoking(null)}>
-          <p>{revoking.name} can't use the board any more, from this moment. To let it back in, add it again and give it the new key.</p>
+          <p>{revoking.name} can't use the board any more, from this moment. Its log stays here. To let it back in, add it again and give it the new key.</p>
         </ConfirmDialog>
       )}
     </section>

@@ -126,6 +126,8 @@ export interface RemoteAgent {
   lastUsedAt: string | null;
   /** How many tools it has called. */
   actions: number;
+  /** When its key was revoked: it can't use the board any more; kept so its log can still be read. */
+  revokedAt?: string;
 }
 /** Phone access → Your web address → Remote agents (`GET /api/remote-agents`); `enabled` is whether Cloudflare is on. */
 export interface RemoteAgentsState {
@@ -141,6 +143,8 @@ export interface RemoteAgentLogEntry {
   ticket: string | null;
   /** The board the ticket is on. */
   profile: string | null;
+  /** The key was revoked while this call ran; the board may already have done it. */
+  cutOff?: boolean;
 }
 /** A page of the log, newest first; `next` is the `before` value for the older page, null at the end. */
 export interface RemoteAgentLog {

@@ -7,6 +7,15 @@
 //! agent's tool calls are appended to `<data>/remote-agents/<id>.jsonl`, one line per call; past `LOG_MAX_BYTES` the
 //! file moves to `<id>.1.jsonl` (the one before is dropped), so a log is read from its end in bounded time.
 //!
+//! Revoking a key keeps the agent's entry (marked `revokedAt`, its key never works again) and its log, so the user can
+//! still see what a revoked key did. At most `MAX_REVOKED` revoked agents are kept; past that the oldest revoked one
+//! goes, with its log.
+//!
+//! The tools a remote agent calls reach the board's own API from inside the daemon, with the agent's name
+//! (`AGENT_HEADER`) and this daemon's own pass (`PASS_HEADER`, made at start and never written down). The board takes
+//! the name only with that pass, on this Mac's port, and then only the routes the agent's tools use (`board_gate`); its
+//! routes treat the agent like a board run, never like the user.
+//!
 //! The list is small (at most `MAX_AGENTS`) and kept in memory; every file write runs on the blocking pool, one at a
 //! time, and always writes the newest state.
 
@@ -32,8 +41,10 @@ pub const FILE: &str = "remote-agents.json";
 pub const LOG_DIR: &str = "remote-agents";
 /// What every key starts with, so a person (or a secret scanner) can tell what it is.
 pub const KEY_PREFIX: &str = "ckb_";
-/// The most agents one board keeps.
+/// The most agents one board keeps (not counting revoked ones).
 pub const MAX_AGENTS: usize = 50;
+/// Revoked agents kept for their log; past this the oldest revoked one goes, log and all.
+pub const MAX_REVOKED: usize = 50;
 /// The longest agent name (characters).
 pub const NAME_MAX: usize = 60;
 /// A log moves aside past this size.
@@ -61,12 +72,73 @@ pub struct Agent {
     pub last_used_at: Option<String>,
     #[serde(default)]
     pub actions: u64,
+    /// When the key was revoked: it never works again; the entry stays for its log.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revoked_at: Option<String>,
 }
 
 impl Agent {
-    /// The agent as the API shows it: never the key's hash.
+    /// The agent as the API shows it: never the key's hash. `revokedAt` only on a revoked one.
     pub fn view(&self) -> Value {
-        json!({ "id": self.id, "name": self.name, "addedAt": self.added_at, "lastUsedAt": self.last_used_at, "actions": self.actions })
+        let mut v = json!({ "id": self.id, "name": self.name, "addedAt": self.added_at, "lastUsedAt": self.last_used_at, "actions": self.actions });
+        if let Some(at) = &self.revoked_at {
+            v["revokedAt"] = json!(at);
+        }
+        v
+    }
+
+    pub fn active(&self) -> bool {
+        self.revoked_at.is_none()
+    }
+}
+
+/// The header that carries this daemon's own pass on a remote agent's board calls.
+pub const PASS_HEADER: &str = "x-ckanban-agent-pass";
+
+/// This daemon's pass for its remote agents' board calls: random, made once per start, kept only in memory.
+pub fn pass() -> &'static str {
+    static P: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| random(32).iter().map(|x| format!("{x:02x}")).collect());
+    &P
+}
+
+/// Whether a board request may carry a remote agent's name, and whether the route is one its tools use. Called for
+/// every request that has `AGENT_HEADER` or `PASS_HEADER`; Err is the 403's reason.
+/// - Only on this Mac's port (`local`), with exactly one name and this daemon's pass, and none of the board's own
+///   caller headers (a run, a huddle helper, a quick chat, an ask_ticket answer, the front desk).
+/// - Only the routes of `crate::mcp::REMOTE_ALLOWED`'s tools.
+pub fn board_gate(local: bool, method: &str, path: &str, h: &hyper::HeaderMap) -> Result<(), &'static str> {
+    const NOT_OURS: &str = "x-ckanban-agent is set only by the board's own /mcp endpoint";
+    let one = |n: &str| h.get_all(n).iter().count() == 1;
+    if !local || !one(ckanban_board::tickets::routes::AGENT_HEADER) || !one(PASS_HEADER) {
+        return Err(NOT_OURS);
+    }
+    let given = h.get(PASS_HEADER).map(|v| v.as_bytes()).unwrap_or_default();
+    if !same(given, pass().as_bytes()) {
+        return Err(NOT_OURS);
+    }
+    let board = ["x-ckanban-run", "x-ckanban-huddle-agent", "x-ckanban-quick-chat", "x-ckanban-ask", "x-ckanban-frontdesk"];
+    if board.iter().any(|n| h.contains_key(*n)) || h.contains_key(hyper::header::UPGRADE) {
+        return Err(NOT_OURS);
+    }
+    if agent_route(method, path) { Ok(()) } else { Err("remote agents can't use this part of the board") }
+}
+
+/// The board routes `crate::mcp::REMOTE_ALLOWED`'s tools call.
+pub fn agent_route(method: &str, path: &str) -> bool {
+    let Some(rest) = path.strip_prefix("/api/") else { return false };
+    let p: Vec<&str> = rest.split('/').collect();
+    if p.iter().any(|x| x.is_empty()) {
+        return false;
+    }
+    match (method, p.as_slice()) {
+        ("GET", ["profiles"]) => true,
+        ("GET", ["profiles", _, "tickets"]) | ("GET", ["profiles", _, "tickets", _]) => true,
+        ("GET", ["profiles", _, "tickets", _, "family" | "comments"]) => true,
+        ("GET", ["profiles", _, "chat", "search" | "read"]) => true,
+        ("GET", ["profiles", _, "schedules"]) | ("GET", ["profiles", _, "schedules", _, "history"]) | ("GET", ["profiles", _, "jobs"]) => true,
+        ("POST", ["profiles", _, "tickets"]) | ("PATCH", ["profiles", _, "tickets", _]) => true,
+        ("POST", ["profiles", _, "tickets", _, "stop" | "comments" | "chat" | "note" | "status"]) => true,
+        _ => false,
     }
 }
 
@@ -169,13 +241,13 @@ impl Store {
     pub fn create(&self, raw_name: &str) -> Result<(Agent, String), (u16, String)> {
         let name = clean_name(raw_name).map_err(|e| (400, e.to_string()))?;
         let key = new_key();
-        let agent = Agent { id: new_id(), name: name.clone(), key_hash: sha_hex(key.as_bytes()), added_at: ckanban_core::time::iso(ckanban_core::time::now_ms()), last_used_at: None, actions: 0 };
+        let agent = Agent { id: new_id(), name: name.clone(), key_hash: sha_hex(key.as_bytes()), added_at: ckanban_core::time::iso(ckanban_core::time::now_ms()), last_used_at: None, actions: 0, revoked_at: None };
         {
             let mut list = self.agents.lock();
-            if list.len() >= MAX_AGENTS {
+            if list.iter().filter(|a| a.active()).count() >= MAX_AGENTS {
                 return Err((409, format!("at most {MAX_AGENTS} remote agents; revoke one first")));
             }
-            if list.iter().any(|a| a.name.to_lowercase() == name.to_lowercase()) {
+            if list.iter().any(|a| a.active() && a.name.to_lowercase() == name.to_lowercase()) {
                 return Err((409, format!("a remote agent named \"{name}\" already exists")));
             }
             list.push(agent.clone());
@@ -187,28 +259,35 @@ impl Store {
         Ok((agent, key))
     }
 
-    /// Removes an agent: its key stops working at once (requests in progress end, its sessions close) and its log goes.
-    /// Blocking (writes the file). False when there was no such agent.
+    /// Revokes an agent: its key stops working at once (requests in progress end, its sessions close); its entry and
+    /// log stay, marked revoked. Past `MAX_REVOKED` revoked agents the oldest revoked one goes, with its log. Blocking
+    /// (writes the file). False when there was no such agent, or it was already revoked.
     pub fn revoke(&self, id: &str) -> Result<bool, String> {
-        let gone = {
+        let dropped: Vec<String> = {
             let mut list = self.agents.lock();
-            let before = list.len();
-            list.retain(|a| a.id != id);
-            list.len() != before
+            let Some(a) = list.iter_mut().find(|a| a.id == id && a.active()) else { return Ok(false) };
+            a.revoked_at = Some(ckanban_core::time::iso(ckanban_core::time::now_ms()));
+            let mut revoked: Vec<(String, String)> = list.iter().filter_map(|a| a.revoked_at.clone().map(|at| (at, a.id.clone()))).collect();
+            revoked.sort();
+            let extra = revoked.len().saturating_sub(MAX_REVOKED);
+            let dropped: Vec<String> = revoked.into_iter().take(extra).map(|(_, id)| id).collect();
+            list.retain(|a| !dropped.contains(&a.id));
+            dropped
         };
-        if !gone {
-            return Ok(false);
-        }
         self.sessions.lock().retain(|_, s| s.agent != id);
         self.revoked.send_modify(|n| *n += 1);
-        // Under the write lock, so a log line being written for it can't bring its file back.
         let _g = self.writing.lock();
-        if valid_id(id) {
-            let dir = self.root.join(LOG_DIR);
-            let _ = std::fs::remove_file(dir.join(format!("{id}.jsonl")));
-            let _ = std::fs::remove_file(dir.join(format!("{id}.1.jsonl")));
+        let dir = self.root.join(LOG_DIR);
+        for old in dropped.iter().filter(|x| valid_id(x)) {
+            let _ = std::fs::remove_file(dir.join(format!("{old}.jsonl")));
+            let _ = std::fs::remove_file(dir.join(format!("{old}.1.jsonl")));
         }
         self.save_locked().map(|()| true).map_err(|e| e.to_string())
+    }
+
+    /// Whether this agent is kept (active or revoked): its log can be read.
+    pub fn known(&self, id: &str) -> bool {
+        self.agents.lock().iter().any(|a| a.id == id)
     }
 
     /// The agent a key belongs to. Every stored hash is compared in full, whatever matched.
@@ -219,16 +298,16 @@ impl Store {
         let hash = sha_hex(key.as_bytes());
         let mut hit = None;
         for a in self.agents.lock().iter() {
-            if same(a.key_hash.as_bytes(), hash.as_bytes()) {
+            if same(a.key_hash.as_bytes(), hash.as_bytes()) && a.active() {
                 hit = Some(Caller { id: a.id.clone(), name: a.name.clone() });
             }
         }
         hit
     }
 
-    /// Whether this agent still exists (not revoked).
+    /// Whether this agent's key still works (not revoked).
     pub fn alive(&self, id: &str) -> bool {
-        self.agents.lock().iter().any(|a| a.id == id)
+        self.agents.lock().iter().any(|a| a.id == id && a.active())
     }
 
     /// Ends when `id` is revoked (or right away when it already is).
@@ -246,7 +325,8 @@ impl Store {
 
     // ---- Failed attempts ----
 
-    /// Too many failed key attempts from this address lately.
+    /// Too many failed key attempts from this address lately. Asked only after a key failed: a valid key is never
+    /// refused for its address.
     pub fn blocked(&self, ip: IpAddr) -> bool {
         let mut fails = self.fails.lock();
         let Some(q) = fails.get_mut(&ip) else { return false };
@@ -317,8 +397,9 @@ impl Store {
 
     // ---- Use and the log ----
 
-    /// One tool call by an agent: its log line, `lastUsedAt` and `actions`. Written on the blocking pool.
-    pub fn record(self: &Arc<Self>, agent: &str, tool: &str, ticket: Option<String>, profile: Option<String>) {
+    /// One tool call by an agent: its log line, `lastUsedAt` and `actions`. Written on the blocking pool. `cut_off`: the
+    /// key was revoked while the call ran (the board may already have acted on it).
+    pub fn record(self: &Arc<Self>, agent: &str, tool: &str, ticket: Option<String>, profile: Option<String>, cut_off: bool) {
         let at = ckanban_core::time::iso(ckanban_core::time::now_ms());
         {
             let mut list = self.agents.lock();
@@ -327,7 +408,11 @@ impl Store {
             a.actions += 1;
         }
         let me = self.clone();
-        let line = json!({ "at": at, "tool": tool, "ticket": ticket, "profile": profile }).to_string();
+        let mut line = json!({ "at": at, "tool": tool, "ticket": ticket, "profile": profile });
+        if cut_off {
+            line["cutOff"] = json!(true);
+        }
+        let line = line.to_string();
         let agent = agent.to_string();
         tokio::task::spawn_blocking(move || {
             if let Err(e) = me.append_log(&agent, &line) {
@@ -344,8 +429,8 @@ impl Store {
             return Ok(());
         }
         let _g = self.writing.lock();
-        // Revoked meanwhile: no log comes back.
-        if !self.alive(agent) {
+        // Dropped meanwhile (too many revoked agents): no log comes back.
+        if !self.known(agent) {
             return Ok(());
         }
         let dir = self.root.join(LOG_DIR);
@@ -454,10 +539,70 @@ mod tests {
         assert_eq!(s.create(" ").unwrap_err().0, 400);
         // Saved and read back.
         assert_eq!(Store::load(&dir).check(&key).map(|c| c.id), Some(a.id.clone()));
+        // Revoked: the key never works again, but the entry and its log stay.
+        std::fs::create_dir_all(dir.join(LOG_DIR)).unwrap();
+        std::fs::write(dir.join(LOG_DIR).join(format!("{}.jsonl", a.id)), "{\"at\":\"2026-12-11T00:00:00.000Z\",\"tool\":\"get_ticket\"}\n").unwrap();
         assert!(s.revoke(&a.id).unwrap());
         assert_eq!(s.check(&key), None);
+        assert!(!s.alive(&a.id) && s.known(&a.id));
         assert!(!s.revoke(&a.id).unwrap());
         assert_eq!(Store::load(&dir).check(&key), None);
+        let kept = Store::load(&dir).list().into_iter().find(|x| x.id == a.id).unwrap();
+        assert!(kept.view()["revokedAt"].is_string());
+        assert_eq!(s.log_page(&a.id, None).0.len(), 1);
+        // Its name is free again for a new key.
+        assert!(s.create("Grok Bot").is_ok());
+    }
+
+    #[test]
+    fn only_so_many_revoked_agents_are_kept() {
+        let dir = tempfile_dir();
+        let s = Store::load(&dir);
+        let first = s.create("A0").unwrap().0;
+        assert!(s.revoke(&first.id).unwrap());
+        std::fs::create_dir_all(dir.join(LOG_DIR)).unwrap();
+        std::fs::write(dir.join(LOG_DIR).join(format!("{}.jsonl", first.id)), "{}\n").unwrap();
+        for i in 1..=MAX_REVOKED {
+            let a = s.create(&format!("A{i}")).unwrap().0;
+            std::thread::sleep(Duration::from_millis(2));
+            assert!(s.revoke(&a.id).unwrap());
+        }
+        assert_eq!(s.list().len(), MAX_REVOKED);
+        assert!(!s.known(&first.id));
+        assert!(!dir.join(LOG_DIR).join(format!("{}.jsonl", first.id)).exists());
+    }
+
+    #[test]
+    fn the_board_takes_an_agent_name_only_with_the_pass_and_on_its_routes() {
+        let h = |pairs: &[(&str, &str)]| {
+            let mut m = hyper::HeaderMap::new();
+            for (k, v) in pairs {
+                m.append(hyper::header::HeaderName::from_bytes(k.as_bytes()).unwrap(), hyper::header::HeaderValue::from_str(v).unwrap());
+            }
+            m
+        };
+        let ok = h(&[("x-ckanban-agent", "Grok"), (PASS_HEADER, pass())]);
+        assert!(board_gate(true, "POST", "/api/profiles/b/tickets", &ok).is_ok());
+        assert!(board_gate(true, "GET", "/api/profiles/b/tickets/t_1/comments", &ok).is_ok());
+        // Not on the phone or Cloudflare ports, not without the pass or with a wrong one, not with a run's header.
+        assert!(board_gate(false, "POST", "/api/profiles/b/tickets", &ok).is_err());
+        assert!(board_gate(true, "POST", "/api/profiles/b/tickets", &h(&[("x-ckanban-agent", "Grok")])).is_err());
+        assert!(board_gate(true, "POST", "/api/profiles/b/tickets", &h(&[("x-ckanban-agent", "Grok"), (PASS_HEADER, "nope")])).is_err());
+        assert!(board_gate(true, "POST", "/api/profiles/b/tickets", &h(&[("x-ckanban-agent", "Grok"), (PASS_HEADER, pass()), ("x-ckanban-run", "b/t")])).is_err());
+        // Only the routes its tools use.
+        for (m, p) in [
+            ("DELETE", "/api/profiles/b/tickets/t_1"),
+            ("POST", "/api/profiles/b/huddles/h_1/messages"),
+            ("POST", "/api/profiles/b/jobs"),
+            ("POST", "/api/profiles/b/jobs/j_1/run"),
+            ("PATCH", "/api/profiles/b/jobs/j_1"),
+            ("POST", "/api/profiles/b/tickets/t_1/follow-up"),
+            ("GET", "/api/remote-agents"),
+            ("POST", "/api/profiles/b/tickets/t_1/move"),
+            ("GET", "/api/profiles//tickets"),
+        ] {
+            assert!(board_gate(true, m, p, &ok).is_err(), "{m} {p}");
+        }
     }
 
     #[tokio::test]
@@ -481,6 +626,7 @@ mod tests {
     fn failures_block_an_address_after_the_limit() {
         let s = Store::load(&tempfile_dir());
         let ip: IpAddr = "203.0.113.9".parse().unwrap();
+        assert!(!s.blocked(ip));
         for _ in 0..FAIL_LIMIT - 1 {
             s.failed(ip);
         }

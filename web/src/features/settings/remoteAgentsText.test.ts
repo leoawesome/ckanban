@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { agentMeta, dayText, logTime, toolText, usedText } from "./remoteAgentsText";
+import { agentMeta, dayText, logTime, revokedText, toolText, usedText } from "./remoteAgentsText";
 
 const now = new Date(2026, 11, 11, 15, 0, 0);
 const at = (y: number, m: number, d: number, h = 12, min = 0) => new Date(y, m, d, h, min).toISOString();
@@ -10,6 +10,10 @@ describe("remote agents text", () => {
     expect(dayText(at(2026, 11, 10, 23), now)).toBe("yesterday");
     expect(dayText(at(2026, 11, 3), now)).toBe("3 Dec");
     expect(dayText(at(2025, 11, 3), now)).toBe("3 Dec 2025");
+  });
+  test("revoked", () => {
+    expect(revokedText(at(2026, 11, 3), now)).toBe("Revoked 3 Dec");
+    expect(revokedText(at(2026, 11, 11, 9), now)).toBe("Revoked today");
   });
   test("last use", () => {
     expect(usedText(new Date(now.getTime() - 20_000).toISOString(), now)).toBe("Used just now");

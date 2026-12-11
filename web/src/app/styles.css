@@ -4058,6 +4058,9 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
 .ra-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
 .ra-name { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-3); font-weight: 600; overflow-wrap: anywhere; }
 .pill.ra-used { background: var(--ok-soft); color: var(--ok); font-weight: 600; white-space: nowrap; }
+/* A revoked agent: kept for its log, greyed (muted text, not opacity, so it stays readable). */
+.ra-revoked .ra-name { color: var(--muted); font-weight: 500; }
+.pill.ra-gone { white-space: nowrap; }
 .ra-meta { color: var(--muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .ra-log-btn { position: relative; }
 .ra-log-btn::after { content: ""; position: absolute; inset: -4px; }

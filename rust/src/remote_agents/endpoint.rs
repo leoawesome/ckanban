@@ -4,14 +4,17 @@
 //! call the board's own API from the daemon (`crate::mcp`'s shared dispatcher, `Ctx::for_remote`), with the agent's
 //! name and none of the key holder's headers.
 //!
-//! - Every request needs a key that is valid now; anything else is a 401 with a short body. Ten failed attempts from
-//!   one client address (`Cf-Connecting-IP`, else the peer) within ten minutes give 429 until they age out.
+//! - Every request needs a key that is valid now; anything else is a 401 with a short body. The key is checked first:
+//!   a valid key is always served. Only failures count: past ten failed attempts from one client address
+//!   (`Cf-Connecting-IP`, else the peer) within ten minutes, further failures from it get 429 until they age out (a
+//!   shared address, such as an AI company's servers, never locks out a valid key).
 //! - `POST /mcp`: one JSON-RPC message or a batch. Answered as JSON, or as one Server-Sent Event when the client accepts
 //!   only `text/event-stream`; 202 with no body when there is nothing to answer. `initialize` opens a session
 //!   (`Mcp-Session-Id` on the answer); a request naming a session that isn't this agent's open one gets 404 (the client
 //!   then starts again); a request without one is served too.
 //! - `GET /mcp`: 405 (the server sends nothing on its own). `DELETE /mcp`: ends the named session.
-//! - Revoking a key ends its sessions and every request of it in progress (401).
+//! - Revoking a key ends its sessions and every request of it in progress (401); the tool calls it was running are
+//!   logged as cut off (`cutOff`), since the board may already have acted on them.
 //! - Each tool call is logged for its agent (tool, ticket, board) and counted (`Store::record`).
 
 use std::net::{IpAddr, SocketAddr};
@@ -96,14 +99,14 @@ pub fn bearer(h: &hyper::HeaderMap) -> Option<String> {
 
 /// Every request on `/mcp`. `board_port` is the board's own port, which the tools call.
 pub async fn handle(store: &Arc<Store>, board_port: u16, req: Request<hyper::body::Incoming>, peer: SocketAddr) -> Response<Body> {
-    let ip = client_ip(req.headers(), peer);
-    if store.blocked(ip) {
-        note("too many failed key attempts from one address");
-        let mut r = text(StatusCode::TOO_MANY_REQUESTS, "too many failed attempts; try again later\n");
-        r.headers_mut().insert(hyper::header::RETRY_AFTER, HeaderValue::from_static("600"));
-        return r;
-    }
     let Some(caller) = bearer(req.headers()).and_then(|k| store.check(&k)) else {
+        let ip = client_ip(req.headers(), peer);
+        if store.blocked(ip) {
+            note("too many failed key attempts from one address");
+            let mut r = text(StatusCode::TOO_MANY_REQUESTS, "too many failed attempts; try again later\n");
+            r.headers_mut().insert(hyper::header::RETRY_AFTER, HeaderValue::from_static("600"));
+            return r;
+        }
         store.failed(ip);
         note("no valid key");
         return unauthorized();
@@ -140,10 +143,29 @@ pub async fn handle(store: &Arc<Store>, board_port: u16, req: Request<hyper::bod
         Err(_) => return text(StatusCode::PAYLOAD_TOO_LARGE, "request body too large\n"),
     };
     let id = caller.id.clone();
-    // Revoked while it runs: what it was doing is dropped and the client hears 401.
+    // Revoked while it runs: what it was doing is dropped and the client hears 401. Logged first: the board may
+    // already have acted on the calls it was running.
+    let done = std::sync::Mutex::new(0usize);
     tokio::select! {
-        r = serve(store, board_port, caller, &body, session, sse) => r,
-        _ = store.revoked(&id) => unauthorized(),
+        r = serve(store, board_port, caller, &body, session, sse, &done) => r,
+        _ = store.revoked(&id) => {
+            let skip = done.lock().map(|d| *d).unwrap_or(0);
+            log_cut_off(store, &id, &body, skip);
+            unauthorized()
+        }
+    }
+}
+
+/// The tool calls of a request cut off by a revoke (those after the first `skip`, which are already logged).
+fn log_cut_off(store: &Arc<Store>, agent: &str, body: &[u8], skip: usize) {
+    let Ok(msg) = serde_json::from_slice::<Value>(body) else { return };
+    let msgs = match msg {
+        Value::Array(a) => a,
+        m => vec![m],
+    };
+    for m in msgs.iter().filter(|m| m.get("method").and_then(Value::as_str) == Some("tools/call")).skip(skip) {
+        let (tool, ticket) = call_of(m, None);
+        store.record(agent, &tool, ticket, None, true);
     }
 }
 
@@ -154,7 +176,8 @@ fn wants_sse(h: &hyper::HeaderMap) -> bool {
     has("text/event-stream") && !has("application/json") && !has("*/*") && !has("application/*")
 }
 
-async fn serve(store: &Arc<Store>, board_port: u16, caller: Caller, body: &[u8], session: Option<String>, sse: bool) -> Response<Body> {
+/// `done`: how many tool calls are logged so far (for a revoke that cuts the request off).
+async fn serve(store: &Arc<Store>, board_port: u16, caller: Caller, body: &[u8], session: Option<String>, sse: bool, done: &std::sync::Mutex<usize>) -> Response<Body> {
     let msg: Value = match serde_json::from_slice(body) {
         Ok(v) => v,
         Err(_) => return answer(StatusCode::BAD_REQUEST, "application/json", r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"parse error"}}"#),
@@ -171,6 +194,9 @@ async fn serve(store: &Arc<Store>, board_port: u16, caller: Caller, body: &[u8],
         let reply = crate::mcp::handle_message(m, &ctx).await;
         if m.get("method").and_then(Value::as_str) == Some("tools/call") {
             log_call(store, &agent, m, reply.as_deref(), &ctx);
+            if let Ok(mut d) = done.lock() {
+                *d += 1;
+            }
         }
         replies.extend(reply);
     }
@@ -196,13 +222,18 @@ static TICKET_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bt_\d{8}_[a-z
 /// A tool call for the agent's log: its name, the ticket it named (or the one its answer names first, as a new
 /// ticket's), and the board it worked on.
 fn log_call(store: &Arc<Store>, agent: &str, m: &Value, reply: Option<&str>, ctx: &crate::mcp::Ctx) {
+    let (tool, ticket) = call_of(m, reply);
+    let profile = ctx.resolved.lock().ok().and_then(|r| r.clone());
+    store.record(agent, &tool, ticket, profile, false);
+}
+
+/// A tool call's name and the ticket it named (or the one its answer names first).
+fn call_of(m: &Value, reply: Option<&str>) -> (String, Option<String>) {
     let params = m.get("params").cloned().unwrap_or(Value::Null);
     let tool: String = params.get("name").and_then(Value::as_str).unwrap_or("").chars().take(80).collect();
     let args = params.get("arguments").cloned().unwrap_or(Value::Null);
     let named = ["id", "ticket", "ticketId"].iter().find_map(|k| args.get(*k).and_then(Value::as_str)).filter(|s| TICKET_ID.is_match(s)).map(str::to_string);
-    let ticket = named.or_else(|| reply.and_then(|r| TICKET_ID.find(r)).map(|x| x.as_str().to_string()));
-    let profile = ctx.resolved.lock().ok().and_then(|r| r.clone());
-    store.record(agent, &tool, ticket, profile);
+    (tool, named.or_else(|| reply.and_then(|r| TICKET_ID.find(r)).map(|x| x.as_str().to_string())))
 }
 
 #[cfg(test)]

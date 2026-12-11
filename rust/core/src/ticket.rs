@@ -177,6 +177,8 @@ pub struct NewTicket {
     pub chrome: Option<String>,
     /// The ticket's own browser list (`[{kind, id, note}]`), written when not empty: a schedule's pick.
     pub browsers: Option<Value>,
+    /// The remote agent that made it (its name), when one did through the board's `/mcp` address.
+    pub remote_agent: Option<String>,
 }
 
 /// `createTicket`'s ticket (not written): `id`, `order` (the column's entry order) and `at` (now) come from the caller.
@@ -237,6 +239,7 @@ pub fn new_ticket(input: NewTicket, id: &str, order: f64, at: &str) -> Ticket {
         ("dontTouch", list(&input.dont_touch)),
         ("chrome", some(&input.chrome)),
         ("browsers", input.browsers.clone().filter(|b| b.as_array().is_some_and(|a| !a.is_empty()))),
+        ("remoteAgent", some(&input.remote_agent)),
     ];
     for (k, v) in fields {
         if let Some(v) = v {

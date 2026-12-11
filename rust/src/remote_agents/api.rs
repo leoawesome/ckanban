@@ -1,13 +1,15 @@
 //! The user's routes for remote agents (contracts/api.md "Remote agents"), all user only:
 //! - `GET /api/remote-agents`: `{enabled, address, agents}`; `enabled` is the board's Cloudflare address being ready,
-//!   `address` `https://<its host name>/mcp` (else null).
+//!   `address` `https://<its host name>/mcp` (else null). Revoked agents are listed too, with `revokedAt`.
 //! - `POST /api/remote-agents {name}`: `{agent, key}`; the key is in this answer only.
-//! - `DELETE /api/remote-agents/:id`: revokes the key at once.
-//! - `GET /api/remote-agents/:id/log?before=<at>`: `{entries, next}`, newest first, a page at a time.
+//! - `DELETE /api/remote-agents/:id`: revokes the key at once; the agent and its log stay (404 when already revoked).
+//! - `GET /api/remote-agents/:id/log?before=<at>`: `{entries, next}`, newest first, a page at a time (also for a
+//!   revoked agent).
 //!
-//! Refused before anything else: a board run or huddle helper (403), then any caller that isn't the user (403
-//! `userOnly`: on this Mac the user's own browser, on the phone listener the owner's phone through Tailscale, on the
-//! Cloudflare gate port the board's own connector). A remote agent never reaches these routes: its key opens `/mcp`
+//! Refused before anything else: a board run, huddle helper or remote agent's board call (403), then any caller that
+//! isn't the user (403 `userOnly`: on this Mac the user's own browser, on the phone listener the owner's phone through
+//! Tailscale, on the Cloudflare gate port the board's own connector). The two GETs check only the caller, not the
+//! Origin, which a browser leaves out of a same-origin GET (`guard::user_reads`). A remote agent never reaches these routes: its key opens `/mcp`
 //! only, and the board calls its tools make come from the daemon itself, which is never the user.
 
 use std::sync::Arc;
@@ -71,7 +73,7 @@ where
             let (store, id) = (store.clone(), id.to_string());
             match tokio::task::spawn_blocking(move || store.revoke(&id)).await {
                 Ok(Ok(true)) => (200, json!({ "ok": true })),
-                Ok(Ok(false)) => (404, json!({ "error": "no such remote agent" })),
+                Ok(Ok(false)) => (404, json!({ "error": "no such remote agent, or it is already revoked" })),
                 Ok(Err(e)) => (500, json!({ "error": format!("the key is revoked, but the list couldn't be saved: {e}") })),
                 Err(e) => (500, json!({ "error": e.to_string() })),
             }

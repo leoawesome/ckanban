@@ -32,6 +32,12 @@ async function mcp(body: unknown, opts: { key?: string; path?: string; method?: 
   return { status: res.status, text, data, headers: res.headers };
 }
 
+/** The tools a remote agent gets (`REMOTE_ALLOWED` in rust/src/mcp/mod.rs). */
+const ALLOWED = [
+  "list_profiles", "list_tickets", "get_ticket", "get_family", "search_chat", "read_chat", "create_ticket", "update_ticket", "move_ticket",
+  "stop_ticket", "comment_ticket", "chat_ticket", "set_note", "update_status", "list_schedules", "schedule_history", "list_jobs",
+];
+
 const rpc = (method: string, params: unknown = {}) => ({ jsonrpc: "2.0", id: ++seq, method, params });
 
 async function newKey(name: string): Promise<{ id: string; key: string }> {
@@ -74,6 +80,20 @@ describe("the key routes", () => {
     }
   });
 
+  test("the list and a log work from the user's browser without an Origin (a same-origin GET carries none)", async () => {
+    const { id } = await newKey("No origin");
+    const list = await asUser(d.url, "GET", "/api/remote-agents", undefined, { noOrigin: true });
+    expect(list.status).toBe(200);
+    expect(list.data.agents.some((a: any) => a.id === id)).toBe(true);
+    const log = await asUser(d.url, "GET", `/api/remote-agents/${id}/log`, undefined, { noOrigin: true });
+    expect(log.status).toBe(200);
+    expect(log.data).toEqual({ entries: [], next: null });
+    // Changes still need the board's Origin, and other programs are still refused.
+    expect((await asUser(d.url, "DELETE", `/api/remote-agents/${id}`, undefined, { noOrigin: true })).status).toBe(403);
+    expect((await asUser(d.url, "POST", "/api/remote-agents", { name: "Nope" }, { noOrigin: true })).status).toBe(403);
+    expect((await d.api("GET", "/api/remote-agents")).status).toBe(403);
+  });
+
   test("make, list and revoke; the key is shown once and stored only as a hash", async () => {
     const list0 = await asUser(d.url, "GET", "/api/remote-agents");
     expect(list0.status).toBe(200);
@@ -94,7 +114,11 @@ describe("the key routes", () => {
     expect((await asUser(d.url, "POST", "/api/remote-agents", { name: "" })).status).toBe(400);
     expect((await asUser(d.url, "DELETE", `/api/remote-agents/${made.data.agent.id}`)).status).toBe(200);
     expect((await asUser(d.url, "DELETE", `/api/remote-agents/${made.data.agent.id}`)).status).toBe(404);
-    expect((await asUser(d.url, "GET", "/api/remote-agents")).data.agents.some((a: any) => a.id === made.data.agent.id)).toBe(false);
+    // Revoked: still listed (for its log), marked with when.
+    const gone = (await asUser(d.url, "GET", "/api/remote-agents")).data.agents.find((a: any) => a.id === made.data.agent.id);
+    expect(gone).toEqual({ ...made.data.agent, revokedAt: expect.any(String) });
+    // Its name is free for a new key.
+    expect((await asUser(d.url, "POST", "/api/remote-agents", { name: "Lister" })).status).toBe(201);
     // The key never shows up in the daemon's log.
     expect(d.log()).not.toContain(made.data.key);
   });
@@ -120,13 +144,16 @@ describe("/mcp on the gate port", () => {
     }
   });
 
-  test("ten failed attempts from one address give 429; another address is unaffected", async () => {
+  test("ten failed attempts from one address give 429 to further failures; a valid key from it is still served", async () => {
     const { key } = await newKey("Limited");
     for (let i = 0; i < 10; i++) expect((await mcp(rpc("tools/list"), { key: "ckb_wrong", ip: "203.0.113.50" })).status).toBe(401);
     const r = await mcp(rpc("tools/list"), { key: "ckb_wrong", ip: "203.0.113.50" });
     expect(r.status).toBe(429);
     expect(r.headers.get("retry-after")).toBe("600");
+    // A stranger behind the same shared address (like an AI company's servers) can't lock out a valid agent.
+    expect((await mcp(rpc("tools/list"), { key, ip: "203.0.113.50" })).status).toBe(200);
     expect((await mcp(rpc("tools/list"), { key, ip: "203.0.113.51" })).status).toBe(200);
+    expect((await mcp(rpc("tools/list"), { ip: "203.0.113.50" })).status).toBe(429);
   });
 
   test("initialize, tools/list and a session, as JSON or as one SSE event", async () => {
@@ -147,8 +174,8 @@ describe("/mcp on the gate port", () => {
     const names: string[] = list.data.result.tools.map((t: any) => t.name);
     expect(names).toContain("create_ticket");
     expect(names).toContain("list_tickets");
-    // Tools that act on this Mac's files or programs directly are left out, and refused if called.
-    for (const n of ["backup_file", "send_file", "read_artifact", "publish_artifact", "test_automation_script", "report_bug"]) expect(names).not.toContain(n);
+    // Only the allowlist: anything else (huddles, jobs, deleting, files on this Mac...) is left out and refused if called.
+    expect(names.sort()).toEqual(ALLOWED.slice().sort());
     const refused = await mcp(rpc("tools/call", { name: "backup_file", arguments: { path: "/etc/hosts" } }), { key, session });
     expect(refused.data.result.isError).toBe(true);
     expect(refused.data.result.content[0].text).toContain("isn't available to remote agents");
@@ -225,6 +252,108 @@ describe("/mcp on the gate port", () => {
     expect((await asUser(d.url, "DELETE", `/api/remote-agents/${id}`)).status).toBe(200);
     expect((await mcp(rpc("tools/list"), { key, session })).status).toBe(401);
     expect((await mcp(rpc("tools/list"), { key })).status).toBe(401);
-    expect(existsSync(join(d.home, "remote-agents", `${id}.jsonl`))).toBe(false);
+  });
+
+  test("a revoked agent keeps its log: the user can still see what the key did", async () => {
+    const { id, key } = await newKey("Leaked");
+    expect((await mcp(rpc("tools/call", { name: "list_tickets", arguments: { profile: slug } }), { key })).status).toBe(200);
+    let entries: any[] = [];
+    for (let i = 0; i < 50 && entries.length === 0; i++) {
+      entries = (await asUser(d.url, "GET", `/api/remote-agents/${id}/log`)).data.entries;
+      if (!entries.length) await Bun.sleep(100);
+    }
+    expect(entries.map((e: any) => e.tool)).toEqual(["list_tickets"]);
+    expect((await asUser(d.url, "DELETE", `/api/remote-agents/${id}`)).status).toBe(200);
+    expect((await mcp(rpc("tools/list"), { key })).status).toBe(401);
+    const row = (await asUser(d.url, "GET", "/api/remote-agents")).data.agents.find((a: any) => a.id === id);
+    expect(row.name).toBe("Leaked");
+    expect(typeof row.revokedAt).toBe("string");
+    expect(row.actions).toBe(1);
+    const log = await asUser(d.url, "GET", `/api/remote-agents/${id}/log`);
+    expect(log.status).toBe(200);
+    expect(log.data.entries.map((e: any) => e.tool)).toEqual(["list_tickets"]);
+    expect(existsSync(join(d.home, "remote-agents", `${id}.jsonl`))).toBe(true);
+  });
+});
+
+describe("a key has no rights a board run lacks", () => {
+  const call = (key: string, name: string, args: Record<string, unknown>) => mcp(rpc("tools/call", { name, arguments: { profile: slug, ...args } }), { key });
+
+  test("huddle tools and teammates (huddle presets) are refused", async () => {
+    const { key } = await newKey("No huddles");
+    for (const [name, args] of [
+      ["huddle_post", { huddle: "h_x", text: "hi @all" }],
+      ["huddle_brief", { huddle: "h_x", text: "brief" }],
+      ["huddle_findings", { huddle: "h_x", add: [] }],
+      ["huddle_allow_changes", { huddle: "h_x", handle: "a" }],
+      ["huddle_close", { huddle: "h_x" }],
+      ["start_huddle", { reason: "x" }],
+      ["list_huddle_presets", {}],
+      ["save_huddle_preset", { name: "x", prompt: "y" }],
+    ] as const) {
+      const r = await call(key, name, args);
+      expect([name, r.data.result.isError, r.data.result.content[0].text]).toEqual([name, true, expect.stringContaining("isn't available to remote agents")]);
+    }
+  });
+
+  test("a job that runs a shell command can't be made, changed or run", async () => {
+    const { key } = await newKey("No commands");
+    const marker = join(d.home, "remote-agent-ran-a-command");
+    const sched = await call(key, "schedule_job", { at: "in 1 hour", action: { kind: "command", command: `touch ${marker}` } });
+    expect(sched.data.result.isError).toBe(true);
+    for (const [name, args] of [["update_job", { id: "j_x", action: { kind: "command", command: `touch ${marker}` } }], ["run_job_now", { id: "j_x" }], ["cancel_job", { id: "j_x" }]] as const) {
+      expect([name, (await call(key, name, args)).data.result.isError]).toEqual([name, true]);
+    }
+    await Bun.sleep(300);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  test("delete_ticket is refused and the ticket stays", async () => {
+    const { key } = await newKey("No deletes");
+    const t = await d.api("POST", `/api/profiles/${slug}/tickets`, { title: "Keep me" });
+    expect(t.status).toBe(201);
+    const r = await call(key, "delete_ticket", { id: t.data.id });
+    expect(r.data.result.isError).toBe(true);
+    expect((await d.api("GET", `/api/profiles/${slug}/tickets/${t.data.id}`)).status).toBe(200);
+  });
+
+  test("chat_ticket reaches the ticket's Claude marked as the agent's, never as the user's", async () => {
+    const { key } = await newKey("Chatty");
+    const t = await d.api("POST", `/api/profiles/${slug}/tickets`, { title: "Talk to me" });
+    const r = await call(key, "chat_ticket", { id: t.data.id, message: "please do X" });
+    expect(r.data.result.isError).toBeUndefined();
+    const tk = (await d.api("GET", `/api/profiles/${slug}/tickets/${t.data.id}`)).data;
+    expect(tk.outsideIn?.at(-1)?.host).toBe("Chatty");
+    const raw = readFileSync(join(d.home, "profiles", slug, "tickets", t.data.id, "ticket.md"), "utf8");
+    // What Claude is handed says whose message it is.
+    let said = JSON.stringify(tk) + raw;
+    for (let i = 0; i < 30 && !said.includes("Message from the remote agent"); i++) {
+      await Bun.sleep(100);
+      said = JSON.stringify((await d.api("GET", `/api/profiles/${slug}/tickets/${t.data.id}`)).data) + JSON.stringify((await d.api("GET", `/api/profiles/${slug}/chat/read?ref=${t.data.id}`)).data);
+    }
+    expect(said).toContain('Message from the remote agent \\"Chatty\\" (not the user): please do X');
+  });
+
+  test("a ticket a key made remembers the agent (remoteAgent)", async () => {
+    const { key } = await newKey("Maker");
+    const r = await call(key, "create_ticket", { title: "Made by Maker" });
+    const id = r.data.result.content[0].text.match(/t_\d{8}_[a-z0-9]+/)[0];
+    const raw = readFileSync(join(d.home, "profiles", slug, "tickets", id, "ticket.md"), "utf8");
+    expect(raw).toContain("remoteAgent: Maker");
+  });
+
+  test("the board takes an agent's name only from its own /mcp endpoint", async () => {
+    const t = await d.api("POST", `/api/profiles/${slug}/tickets`, { title: "Not forged" });
+    // A program on this Mac adding the header (without the daemon's own pass) is refused, never attributed or helped.
+    for (const [method, path, body] of [
+      ["POST", `/api/profiles/${slug}/tickets`, { title: "Forged" }],
+      ["POST", `/api/profiles/${slug}/tickets/${t.data.id}/comments`, { text: "forged" }],
+      ["DELETE", `/api/profiles/${slug}/tickets/${t.data.id}`, undefined],
+      ["GET", `/api/profiles/${slug}/huddles`, undefined],
+    ] as const) {
+      const r = await d.api(method, path, body, { "x-ckanban-agent": "Grok", "x-ckanban-agent-pass": "guess" });
+      expect([method, path, r.status]).toEqual([method, path, 403]);
+    }
+    expect((await d.api("GET", `/api/profiles/${slug}/tickets/${t.data.id}`)).status).toBe(200);
   });
 });

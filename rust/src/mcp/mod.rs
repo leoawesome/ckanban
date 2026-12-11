@@ -80,16 +80,38 @@ pub struct Ctx {
     /// `clientInfo.name` the MCP client sent (initialize, or a request's `_meta`): "claude-code" for Claude Code.
     pub client_name: std::sync::OnceLock<String>,
     /// A remote agent calling through the board's `/mcp` address with its key (`crate::remote_agents`): no folder, no
-    /// environment, and the tools that act on this Mac's files or programs directly are left out (`REMOTE_BLOCKED`).
+    /// environment, and only the tools in `REMOTE_ALLOWED`.
     pub remote: Option<crate::remote_agents::Caller>,
     /// The board the last tool call worked on (`slug`), for a remote agent's log.
     pub resolved: std::sync::Mutex<Option<String>>,
 }
 
-/// Tools a remote agent doesn't get: they read or write files on this Mac by path, run a program or a Claude here
-/// outside the board's own checks, or send something out in the user's name. Everything else goes through the board's
-/// routes, which treat the agent like any program that isn't the user.
-pub const REMOTE_BLOCKED: [&str; 6] = ["backup_file", "send_file", "read_artifact", "publish_artifact", "test_automation_script", "report_bug"];
+/// The only tools a remote agent gets (an allowlist: a tool added to the board later stays hidden from remote agents
+/// until it is added here): reading and listing tickets, families, comments and chats, making tickets, commenting,
+/// chatting with a ticket (as the agent), changing, moving and stopping tickets as a run may, a feature's status, the
+/// card note, and listing schedules and one-time jobs. Their board routes treat the agent like a board run
+/// (`Req::not_user`), and the board refuses any other route from it (`crate::remote_agents::board_gate`). Left out
+/// on purpose: huddles (they would act as the user), schedules and one-time jobs that run (a job can be a shell
+/// command), deleting, files on this Mac by path, artifacts, cards and pushes in the user's name.
+pub const REMOTE_ALLOWED: [&str; 17] = [
+    "list_profiles",
+    "list_tickets",
+    "get_ticket",
+    "get_family",
+    "search_chat",
+    "read_chat",
+    "create_ticket",
+    "update_ticket",
+    "move_ticket",
+    "stop_ticket",
+    "comment_ticket",
+    "chat_ticket",
+    "set_note",
+    "update_status",
+    "list_schedules",
+    "schedule_history",
+    "list_jobs",
+];
 
 impl Ctx {
     /// A remote agent's context for one request: its own HTTP client to the board (with the agent's name on every
@@ -130,7 +152,7 @@ fn tools_list() -> &'static str {
     T.get_or_init(|| TOOLS_JSON.lines().filter(|l| l.starts_with('{')).map(|l| l.trim_end_matches(',')).collect::<Vec<_>>().join(","))
 }
 
-/// The tools/list array a remote agent gets: every tool but `REMOTE_BLOCKED`.
+/// The tools/list array a remote agent gets: only `REMOTE_ALLOWED`.
 fn remote_tools_list() -> &'static str {
     static T: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     T.get_or_init(|| {
@@ -138,7 +160,7 @@ fn remote_tools_list() -> &'static str {
             .lines()
             .filter(|l| l.starts_with('{'))
             .map(|l| l.trim_end_matches(','))
-            .filter(|l| serde_json::from_str::<Value>(l).ok().and_then(|v| v.get("name").and_then(Value::as_str).map(|n| !REMOTE_BLOCKED.contains(&n))).unwrap_or(false))
+            .filter(|l| serde_json::from_str::<Value>(l).ok().and_then(|v| v.get("name").and_then(Value::as_str).map(|n| REMOTE_ALLOWED.contains(&n))).unwrap_or(false))
             .collect::<Vec<_>>()
             .join(",")
     })
@@ -313,8 +335,8 @@ async fn call_tool(name: &str, args: Option<&Value>, ctx: &Ctx) -> String {
     let Some(f) = flags().get(name).copied() else {
         return result_text(&format!("unknown tool {name}"), true);
     };
-    if ctx.remote.is_some() && REMOTE_BLOCKED.contains(&name) {
-        return result_text(&format!("{name} isn't available to remote agents: it works on this Mac's own files or programs. Ask the user to do it on the board."), true);
+    if ctx.remote.is_some() && !REMOTE_ALLOWED.contains(&name) {
+        return result_text(&format!("{name} isn't available to remote agents. Ask the user to do it on the board."), true);
     }
     let empty = Value::Object(Default::default());
     let args = match args {
@@ -708,6 +730,19 @@ mod tests {
         assert_eq!(flags().len(), 72);
         for t in &list {
             assert!(flags().contains_key(t["name"].as_str().unwrap()));
+        }
+    }
+
+    #[test]
+    fn remote_agents_get_only_the_allowlist() {
+        let list: Vec<Value> = serde_json::from_str(&format!("[{}]", remote_tools_list())).unwrap();
+        let names: Vec<&str> = list.iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(names.len(), REMOTE_ALLOWED.len());
+        for n in REMOTE_ALLOWED {
+            assert!(flags().contains_key(n), "{n} is a tool");
+        }
+        for n in names {
+            assert!(!n.starts_with("huddle_") && !n.contains("huddle") && !n.contains("job_") && n != "delete_ticket" && n != "update_job", "{n}");
         }
     }
 
