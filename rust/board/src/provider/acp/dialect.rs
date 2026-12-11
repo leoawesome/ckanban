@@ -60,6 +60,14 @@ pub trait Dialect: Send + Sync + 'static {
     fn conversation_missing(&self, error: &str) -> bool;
     /// Its stored conversations.
     fn history(&self) -> &'static dyn ChatHistory;
+    /// The arguments that make the program print its plan usage as JSON (`usage --json`); None: no plan meter.
+    fn usage_args(&self) -> Option<Vec<&'static str>> {
+        None
+    }
+    /// That command's output (stdout, then stderr) read as the meter's windows (`acp/usage.rs`).
+    fn read_usage(&self, _text: &str) -> super::usage::Poll {
+        super::usage::Poll::NoAnswer
+    }
 }
 
 /// `bin` as a path when it is one, else found on PATH, then in `dirs` (launchd's PATH is short).

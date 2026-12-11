@@ -17,6 +17,7 @@
 //!   not `session/update` and are left out by the runner. Usage is in the prompt answer's `_meta.usage`.
 //! - A missing conversation: "Path not found." (`FS_NOT_FOUND`).
 //! - History: `history.rs`.
+//! - Plan meter: `grok --no-auto-update usage --json` (`read_usage`: one window, `usedPercent` already a percent).
 
 pub mod history;
 
@@ -28,6 +29,7 @@ use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 
 use super::acp::dialect::{Dialect, ID_EFFORTS, find_program, probe_output, reset_in, split_effort};
+use super::acp::usage::{self, Poll as UsagePoll};
 use super::{ChatHistory, LimitHit, ModelChoice, Setup};
 
 /// Grok's reasoning levels, lowest first.
@@ -125,6 +127,27 @@ pub fn read_whoami(text: &str) -> Option<bool> {
         return Some(true);
     }
     None
+}
+
+/// `grok usage --json`'s answer as the meter's window: `{status:"ok", plan:"Team", period:"monthly", usedPercent
+/// (already a percent: 0.264 is 0.26%), resetsAt (ISO)}`.
+pub fn read_usage(text: &str) -> UsagePoll {
+    let v = usage::json_in(text);
+    let used = v.as_ref().filter(|v| v.get("status").and_then(Value::as_str) == Some("ok")).and_then(|v| v.get("usedPercent").and_then(Value::as_f64).map(|u| (v, u)));
+    let Some((v, used)) = used else {
+        return if usage::signed_out_words(text) { UsagePoll::SignedOut } else { UsagePoll::NoAnswer };
+    };
+    let period = v.get("period").and_then(Value::as_str).unwrap_or("monthly");
+    UsagePoll::Plan {
+        plan: v.get("plan").and_then(Value::as_str).map(str::to_string),
+        windows: vec![usage::Window {
+            id: period.to_string(),
+            label: period.to_string(),
+            window_minutes: usage::period_minutes(period),
+            used_percent: usage::round2(used),
+            resets_at_ms: v.get("resetsAt").and_then(Value::as_str).and_then(ckanban_core::time::parse_date),
+        }],
+    }
 }
 
 /// Finds grok and asks `grok whoami` (signed in) and `grok models` (its models), side by side.
@@ -301,6 +324,14 @@ impl Dialect for GrokDialect {
 
     fn conversation_missing(&self, error: &str) -> bool {
         error.contains("Path not found") || error.contains("FS_NOT_FOUND")
+    }
+
+    fn usage_args(&self) -> Option<Vec<&'static str>> {
+        Some(vec![NO_UPDATE, "usage", "--json"])
+    }
+
+    fn read_usage(&self, text: &str) -> UsagePoll {
+        read_usage(text)
     }
 
     fn history(&self) -> &'static dyn ChatHistory {

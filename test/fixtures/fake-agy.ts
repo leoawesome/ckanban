@@ -15,7 +15,8 @@
 // speaks Grok's dialect as grok 2.0.15 does: `authenticate` (cached_token) before session/new, tool names in
 // `_meta."x.ai/tool"` (read_file, run_terminal_command, write, use_tool "<server>__<tool>"), asks only before an edit
 // (allow_always offered first) unless --always-approve, usage in the answer's `_meta.usage`, `_x.ai/*` notifications,
-// "Path not found." for a lost session, and the monthly limit words for LIMIT.
+// "Path not found." for a lost session, and the monthly limit words for LIMIT. `usage --json` prints each program's
+// plan usage.
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
@@ -35,6 +36,16 @@ if (grok && argv[1] === "whoami") {
 if (grok && argv[1] === "models") {
   if (state.signedOut) console.log("Available models:\n  * default");
   else console.log(`You are logged in.\n\nDefault model: grok-fake\n\nAvailable models:\n${MODELS.map((m, i) => `  ${i ? "-" : "*"} ${m}${i ? "" : " (default)"}`).join("\n")}`);
+  process.exit(0);
+}
+
+// `agy usage --json` / `grok --no-auto-update usage --json`: a plan usage answer in each program's own shape (agy: 25%
+// of its weekly bucket left; Grok: 12.5% of its monthly window used), or the sign-in words when signed out.
+if ((grok ? argv[1] : argv[0]) === "usage") {
+  const reset = new Date(Date.now() + 3 * 86_400_000).toISOString();
+  if (state.signedOut) console.log(grok ? "Not logged in. Run `grok login` to sign in." : "Error: Please sign in to view your usage.");
+  else if (grok) console.log(JSON.stringify({ status: "ok", plan: "Team", period: "monthly", usedPercent: 12.5, resetsAt: reset, payAsYouGo: { mode: "noPersonalLimit", usedCents: 0 }, partialFailure: null }, null, 2));
+  else console.log(JSON.stringify({ status: "SUCCESS", command: { name: "usage", data: { groups: [{ name: "Gemini Models", buckets: [{ id: "gemini-weekly", name: "Weekly Limit Remaining", window: "weekly", remaining_fraction: 0.25, reset_time: reset }] }] } } }));
   process.exit(0);
 }
 
