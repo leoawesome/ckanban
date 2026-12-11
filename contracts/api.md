@@ -605,10 +605,10 @@ Each bot (`claude`, `you` or a teammate in handle form: lowercase letters, digit
   a Claude in Chrome tool (`mcp__claude-in-chrome__*`): the first call writes `usedChrome: true` and `usedChromeAt`
   (and, mid-run, `claudeAccount.chrome: true`, `chromeWhy: "used"`); `"browser"` it picked a Chrome itself
   (`browsers` kind chrome, or the old `chrome`); `"needs"` a `chrome-...` device; `"tag"` tagged chrome or browser;
-  `"text"` its title or text names a deviceId, `select_browser`, `list_connected_browsers` or `claude-in-chrome__`
-  (only mentioning Chrome doesn't count), unless a whole work run of it ended with its result line on Chrome's account
-  without a Chrome call: that writes `ranWithoutChrome` (the time) and the text no longer counts. Evidence is written
-  only with several accounts. A limit wait on Chrome's account copies it as `limit.chromeWhy`.
+  its title and text never count, even when they name a deviceId or `select_browser` (a posting schedule sets a Chrome
+  pick, the schedule's `browsers`, on its tickets instead). A whole work run that ended with its result line on Chrome's
+  account without a Chrome call writes `ranWithoutChrome` (the time). Evidence is written only with several accounts.
+  `"text"` is no longer given; a limit wait saved before may still carry it. A limit wait on Chrome's account copies it as `limit.chromeWhy`.
   Run on B now: `POST /api/profiles/:slug/tickets/:id/limit {action: "run-without-chrome"}` (user only: 403 from a
   run) for a ticket waiting for Chrome's account because it needs Chrome (`outcome: "limit"`, `limit.chrome`, and it
   still needs Chrome): its next run starts now on the account new runs use when it has usage left and is signed in,
