@@ -16,6 +16,7 @@
 //! | `item/completed` userMessage | `user` with `isReplay` and its text (the board's "message was read") |
 //! | `error` | kept for the turn's end; `system`/`codex_retry` when Codex retries by itself |
 //! | `account/rateLimits/updated` | `system`/`rate_limits` with the windows (`message_spend` reads it as a plan share) |
+//! | `thread/tokenUsage/updated` | `system`/`context_usage` with `used` (the last call's total tokens) and `window` |
 //! | `turn/completed` | `result`: `success`, or `error_during_execution` with `is_error` and the error's words |
 
 use serde_json::{Map, Value, json};
@@ -129,6 +130,15 @@ pub fn error_kind(info: Option<&Value>) -> Option<String> {
     }
 }
 
+/// How full the thread is, from `thread/tokenUsage/updated`: (the last model call's total tokens, the model's window).
+/// None without a window (no share to show).
+pub fn context_usage(p: &Value) -> Option<(u64, u64)> {
+    let u = p.get("tokenUsage")?;
+    let used = u.pointer("/last/totalTokens").and_then(Value::as_u64)?;
+    let window = u.get("modelContextWindow").and_then(Value::as_u64).filter(|w| *w > 0)?;
+    Some((used, window))
+}
+
 /// One run's translation state.
 #[derive(Default)]
 pub struct Translator {
@@ -212,6 +222,7 @@ impl Translator {
                 self.rate_limits = Some(rl.clone());
                 vec![json!({ "type": "system", "subtype": "rate_limits", "provider": "codex", "rate_limits": rl })]
             }
+            "thread/tokenUsage/updated" => context_usage(p).map(|(used, window)| vec![json!({ "type": "system", "subtype": "context_usage", "provider": "codex", "session_id": self.thread_id, "model": self.model, "used": used, "window": window })]).unwrap_or_default(),
             "turn/completed" => vec![self.result(p)],
             _ => Vec::new(),
         }
@@ -367,6 +378,22 @@ mod tests {
         assert_eq!(ev[0]["is_error"], true);
         assert_eq!(ev[0]["result"], "The 'x' model is not supported");
         assert_eq!(ev[0]["error_kind"], "modelNotFound");
+    }
+
+    #[test]
+    fn token_usage_becomes_a_context_event() {
+        let mut t = tr();
+        let p = json!({ "threadId": "th1", "turnId": "u1", "tokenUsage": { "total": { "totalTokens": 40000 }, "last": { "totalTokens": 17549, "inputTokens": 17000 }, "modelContextWindow": 258400 } });
+        let ev = t.notification("thread/tokenUsage/updated", &p);
+        assert_eq!(ev.len(), 1);
+        assert_eq!(ev[0]["type"], "system");
+        assert_eq!(ev[0]["subtype"], "context_usage");
+        assert_eq!(ev[0]["used"], 17549);
+        assert_eq!(ev[0]["window"], 258400);
+        assert_eq!(ev[0]["session_id"], "th1");
+        assert_eq!(summarize_event(&ev[0], false), None);
+        // No window: nothing to show.
+        assert!(t.notification("thread/tokenUsage/updated", &json!({ "tokenUsage": { "last": { "totalTokens": 5 } } })).is_empty());
     }
 
     #[test]

@@ -316,9 +316,11 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   // in the hover. The run's time while it works, else how long ago it last spoke.
   const workingNames = fc ? familyWorkingNames(fc) : [];
   const used = fc ? fc.plan : ticket.planUsed;
-  const five = planOf(used, "fiveHour");
-  const week = planOf(used, "week");
-  const ran = (fc ? fc.costUsd : ticket.costUsd ?? 0) > 0;
+  // A Codex ticket shows its share of Codex's own plan (from its plan reports); a feature's total stays Claude's.
+  const codexPlan = !fc && ai === "codex";
+  const five = planOf(used, "fiveHour", codexPlan ? "codex" : "claude");
+  const week = planOf(used, "week", codexPlan ? "codex" : "claude");
+  const ran = codexPlan ? five !== null : (fc ? fc.costUsd : ticket.costUsd ?? 0) > 0;
   const capped = overCap(ticket);
   const facts: { key: string; node: ReactNode }[] = [];
   if (fc && stepsShown(fc)) facts.push({ key: "steps", node: (
@@ -326,7 +328,9 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   ) });
   if (five !== null && (five > 0 || ran)) facts.push({ key: "plan", node: (
     <span className={`card-plan${capped ? " over" : five >= 10 ? " hi" : ""}`}
-      title={`${fc ? "This feature" : "This ticket"} used ${planPct(five)} of your 5-hour plan window${week !== null ? ` and ${planPct(week)} of this week` : ""}${fc ? ", its tasks and huddle helpers included" : ", huddle helpers included"}. Estimated from this ${machine()}'s Claude activity.${capped ? " Its last run stopped at its spending cap." : ""}`}>
+      title={codexPlan
+        ? `This ticket used about ${planPct(five)} of your Codex 5-hour window${week !== null ? ` and ${planPct(week)} of its weekly window` : ""}, from Codex's own plan reports.`
+        : `${fc ? "This feature" : "This ticket"} used ${planPct(five)} of your 5-hour plan window${week !== null ? ` and ${planPct(week)} of this week` : ""}${fc ? ", its tasks and huddle helpers included" : ", huddle helpers included"}. Estimated from this ${machine()}'s Claude activity.${capped ? " Its last run stopped at its spending cap." : ""}`}>
       {planPct(five)} of 5h
     </span>
   ) });
@@ -451,7 +455,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
           {steps && <RunStepsChip slug={limit?.slug} ticket={ticket} onError={limit?.onError} disabled={dragging} />}
           {fence && <DontTouchChip ticket={ticket} />}
           {hasJobs && <JobChip jobs={jobs!} ticketId={ticket.id} onOpen={dragging ? undefined : onOpenJobs} />}
-          {ticket.workdir && ticket.terminalOpen && <span className="badge running" title="This ticket's Claude Code chat is open in a terminal"><span className="live-dot" /> In terminal</span>}
+          {ticket.workdir && ticket.terminalOpen && <span className="badge running" title="This ticket's chat is open in a terminal"><span className="live-dot" /> In terminal</span>}
           {folded.shown.map((x) => <Fragment key={x.key}>{x.node}</Fragment>)}
           {folded.more > 0 && <span className="badge more-chips" title={hiddenLabels.join("\n")} aria-label={`${folded.more} more: ${hiddenLabels.join(", ")}`}>+{folded.more}</span>}
           {facts.length > 0 && (

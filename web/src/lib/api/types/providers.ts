@@ -15,12 +15,19 @@ export interface ProviderModel {
 /** Board features only some AIs have (the server's `Capabilities`): hide the ones an AI lacks. */
 export interface ProviderCapabilities {
   contextPanel: boolean;
+  /** Rewind and Fork from here: go back to before one of the user's messages. */
   rewind: boolean;
+  /** Branch: copy the whole conversation into a new ticket. */
+  branch: boolean;
   terminal: boolean;
   connections: boolean;
   usageMeter: boolean;
   artifacts: boolean;
   slashCommands: boolean;
+  /** Reports tokens used and the window size ("X of N tokens"), without the Context panel's breakdown. */
+  contextTotal: boolean;
+  /** Has its own browser or computer use that runs can use (Claude in Chrome). */
+  browser: boolean;
   /** A message sent while it works reaches it at its next step; off: only after the whole turn (Send now ends it). */
   steer: boolean;
 }

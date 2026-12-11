@@ -265,7 +265,8 @@ pub fn linked_from_index(index: Arc<crate::index::Index>, lookup: Arc<dyn BoardL
             for t in &index.list(slug).tickets {
                 let truthy = |k: &str| t.json.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
                 if let (Some(session), Some(_)) = (truthy("sessionId"), truthy("workdir")) {
-                    out.push((slug.to_string(), t.id.clone(), session.to_string()));
+                    let ai = crate::provider::terminal::session_ai(&t.json);
+                    out.push((slug.to_string(), t.id.clone(), session.to_string(), ai.to_string()));
                 }
             }
         }

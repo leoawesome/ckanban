@@ -108,10 +108,22 @@ impl ChatExtras {
             return current;
         }
         let mut all = Vec::new();
-        for s in &earlier {
-            let sid = s.get("sessionId").and_then(Value::as_str).unwrap_or("");
+        let sid_of = |s: &Value| s.get("sessionId").and_then(Value::as_str).unwrap_or("").to_string();
+        // How many entries the chat right after an earlier one has (the copy of a copied chat).
+        let next_len = |i: usize| match earlier.get(i + 1) {
+            Some(s) => cache.get(&sid_of(s)).map_or(0, |p| p.entries.len()),
+            None => current.len(),
+        };
+        for (i, s) in earlier.iter().enumerate() {
+            let sid = sid_of(s);
+            let sid = sid.as_str();
+            let copied = crate::sessions::ticket_files::copied_part(s, next_len(i));
+            if copied == Some(Some(0)) {
+                continue;
+            }
             if let Some(p) = cache.get(sid) {
-                for e in p.entries.iter() {
+                let upto = copied.flatten().unwrap_or(usize::MAX);
+                for e in p.entries.iter().take(upto) {
                     let mut e = e.clone();
                     if let Some(o) = e.as_object_mut() {
                         o.shift_remove("rewind");
@@ -119,10 +131,8 @@ impl ChatExtras {
                     all.push(e);
                 }
             }
-            all.push(json!({
-                "uuid": format!("fresh-chat-{sid}"), "at": s.get("endedAt").cloned().unwrap_or(Value::Null), "role": "assistant", "kind": "board",
-                "text": "Fresh chat from here: Claude no longer reads the messages above, but can look them up.",
-            }));
+            let text = if copied.is_some() { crate::sessions::ticket_files::copied_note(t, i + 1 == earlier.len()) } else { "Fresh chat from here: Claude no longer reads the messages above, but can look them up.".to_string() };
+            all.push(json!({ "uuid": format!("fresh-chat-{sid}"), "at": s.get("endedAt").cloned().unwrap_or(Value::Null), "role": "assistant", "kind": "board", "text": text }));
         }
         all.extend(current);
         all
@@ -148,11 +158,10 @@ impl ChatExtras {
                 return Err(user_only_refusal("Checking a chat's context"));
             }
             let s = spec().map_err(|e| (409, e))?;
-            let sid = s.as_ref().map(|s| s.session_id.clone());
-            if let Some(s) = s {
-                block(self.contexts.refresh(key, s));
-            }
-            return Ok(self.contexts.view(key, sid.as_deref()));
+            let Some(s) = s else { return Ok(self.contexts.view(key, session().as_deref())) };
+            let sid = s.session_id.clone();
+            block(self.contexts.refresh(key, s));
+            return Ok(self.contexts.view(key, Some(&sid)));
         }
         Ok(self.contexts.view(key, session().as_deref()))
     }
@@ -164,6 +173,12 @@ impl ChatExtras {
         let m = req.method.as_str();
         match rest {
             ["context"] => {
+                if let Some(r) = self.runs.get() {
+                    let (caps, name) = r.context_caps(slug, id);
+                    if !caps.context_panel && !caps.context_total {
+                        return Err((409, format!("{name} doesn't report how full its chat is, so this ticket has no Context view.")));
+                    }
+                }
                 let user = || req.run.is_none() && !req.huddle && (req.user)();
                 let runs = self.runs.get().cloned();
                 let r2 = runs.clone();

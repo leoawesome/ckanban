@@ -20,7 +20,8 @@ fn d() -> GrokDialect {
 fn a_real_prompt_reads_like_a_claude_run() {
     let d = d();
     let mut t = Translator::new("grok");
-    let init = t.init("ed8f58a1", &json!({ "models": { "currentModelId": "grok-4.7" } }), "/w");
+    let models = json!({ "currentModelId": "grok-4.7", "availableModels": [{ "modelId": "grok-4.7", "_meta": { "totalContextTokens": 256000 } }, { "modelId": "grok-mini", "_meta": { "totalContextTokens": 128000 } }] });
+    let init = t.init("ed8f58a1", &json!({ "models": models }), "/w");
     assert_eq!(init["provider"], "grok");
     let mut events = Vec::new();
     for l in UPDATES.lines() {
@@ -57,6 +58,24 @@ fn a_real_prompt_reads_like_a_claude_run() {
     assert_eq!(last["usage"]["input_tokens"], 65888);
     assert_eq!(last["usage"]["output_tokens"], 581);
     assert_eq!(last["usage"]["cache_read_input_tokens"], 44928);
+    // No `usage_update`: the answer's `_meta.totalTokens` against the model's window, just before the result.
+    let ctx: Vec<&Value> = events.iter().filter(|e| e["subtype"] == "context_usage").collect();
+    assert_eq!(ctx.len(), 1);
+    assert_eq!(ctx[0]["used"], 22363, "the conversation's size after the call, not the usage sum");
+    assert_eq!(ctx[0]["window"], 256000);
+    assert_eq!(ctx[0]["session_id"], "ed8f58a1");
+    let at = events.iter().position(|e| e["subtype"] == "context_usage").unwrap();
+    assert_eq!(events[at + 1]["type"], "result");
+    // The effort in the run's model id ("grok-4.7-low") still finds the listed model's window.
+    let mut t3 = Translator::new("grok");
+    t3.init("s3", &json!({ "models": models }), "/w");
+    t3.model = "grok-mini-low".into();
+    let ev = t3.result(&json!({ "stopReason": "end_turn", "_meta": { "totalTokens": 7 } }));
+    assert_eq!(ev[0]["window"], 128000);
+    // A model the list didn't give a window for: nothing (no share to show).
+    let mut t2 = Translator::new("grok");
+    t2.init("s2", &json!({ "models": { "currentModelId": "grok-x" } }), "/w");
+    assert!(t2.result(&json!({ "stopReason": "end_turn", "_meta": { "totalTokens": 5 } })).iter().all(|e| e["subtype"] != "context_usage"));
     let p = crate::provider::acp::AcpProvider::new(d);
     assert_eq!(p.conversation_id(std::slice::from_ref(&init)).as_deref(), Some("ed8f58a1"));
 }
@@ -190,6 +209,32 @@ fn user_words_and_times() {
     assert_eq!(timestamp("<timestamp>Monday, Jan 5, 2026, 11:05 PM (UTC-5:30)</timestamp>").as_deref(), Some("2026-01-06T04:35:00Z"));
     assert_eq!(timestamp("<timestamp>Monday, Jan 5, 2026, 11:05 PM (UTC)</timestamp>").as_deref(), Some("2026-01-05T23:05:00Z"));
     assert_eq!(timestamp("no time"), None);
+}
+
+#[test]
+fn grok_usage_is_one_monthly_window_already_in_percent() {
+    use crate::provider::acp::usage::Poll;
+    // What grok 2.0.15 printed on this Mac.
+    let real = r#"{
+  "status": "ok",
+  "plan": "Team",
+  "period": "monthly",
+  "usedPercent": 0.8200000000000001,
+  "resetsAt": "2027-01-08T03:17:51Z",
+  "payAsYouGo": { "mode": "noPersonalLimit", "usedCents": 0 },
+  "partialFailure": null
+}"#;
+    let Poll::Plan { plan, windows } = read_usage(real) else { panic!("no plan") };
+    assert_eq!(plan.as_deref(), Some("Team"));
+    assert_eq!(windows.len(), 1);
+    assert_eq!((windows[0].id.as_str(), windows[0].label.as_str()), ("monthly", "monthly"));
+    assert_eq!(windows[0].window_minutes, None);
+    assert_eq!(windows[0].used_percent, 0.82);
+    assert_eq!(windows[0].resets_at_ms.map(ckanban_core::time::iso).as_deref(), Some("2027-01-08T03:17:51.000Z"));
+    assert_eq!(read_usage("Not logged in. Run `grok login` to sign in."), Poll::SignedOut);
+    assert_eq!(read_usage(r#"{"status":"error","message":"service down"}"#), Poll::NoAnswer);
+    assert_eq!(d().usage_args(), Some(vec!["--no-auto-update", "usage", "--json"]));
+    assert!(crate::provider::acp::AcpProvider::new(d()).capabilities().usage_meter);
 }
 
 /// The card's last message: Grok stamps only the user's message, to the minute, so the answer that ends the transcript

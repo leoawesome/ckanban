@@ -15,7 +15,7 @@ export type AiDefaults = Record<OtherAi, { model: string; effort: string }>;
 /** "Codex", "Codex or Gemini", "Codex, Gemini or Grok". */
 export const orList = (names: string[]): string => names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names.at(-1)}` : names[0] ?? "";
 import { AI_NAMES, aiEfforts, aiModelOptions, defaultAiModel } from "../../lib/aiModels";
-import { providerInfo, setProviders, useProviders } from "../../hooks/useProviders";
+import { providerInfo, setProviders, useProviders, useWantUsage } from "../../hooks/useProviders";
 import { Select } from "../../components/Select";
 import { hostKind } from "../../lib/host";
 import { aiState, aiWindows, otherWindowsLine, usageLine, usageWarning } from "./aiSettingsText";
@@ -64,6 +64,7 @@ export function AiSection({ provider, onProvider, defaults, onDefaults }: {
 }) {
   const ids = useId();
   const list = useProviders();
+  useWantUsage();
   const [checking, setChecking] = useState(false);
   const [checkErr, setCheckErr] = useState<string | null>(null);
   const check = async () => {

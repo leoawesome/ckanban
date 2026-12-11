@@ -8,7 +8,7 @@ import type { ProviderId } from "../lib/models";
 
 /** Every board feature on: Claude's, and the fallback while the list loads or when it can't be read. */
 export const ALL_CAPABILITIES: ProviderCapabilities = {
-  contextPanel: true, rewind: true, terminal: true, connections: true, usageMeter: true, artifacts: true, slashCommands: true, steer: true,
+  contextPanel: true, rewind: true, branch: true, terminal: true, connections: true, usageMeter: true, artifacts: true, slashCommands: true, contextTotal: true, browser: true, steer: true,
 };
 
 let kept: ProviderInfo[] | null = null;
@@ -27,6 +27,26 @@ function load(): void {
     asking = null;
     listeners.forEach((l) => l());
   });
+}
+
+/** Ask the server again now (the usage Refresh buttons); screens showing the list update when it answers. */
+export function reloadProviders(): void {
+  keptAt = 0;
+  load();
+}
+
+/** How long after a look at the usage the list is asked again: `grok usage` can take 7 to 13 seconds. */
+const USAGE_AGAIN_MS = 20_000;
+
+/** A screen that shows plan usage is open (the usage popover, Settings): the server polls the meters that only poll
+ *  while wanted, and the list is asked again once their answer can be in. */
+export function useWantUsage(): void {
+  useEffect(() => {
+    let live = true;
+    api.providersForUsage().then((list) => { if (live && Array.isArray(list)) setProviders(list); }, () => {});
+    const again = setTimeout(reloadProviders, USAGE_AGAIN_MS);
+    return () => { live = false; clearTimeout(again); };
+  }, []);
 }
 
 /** For tests and the screenshot setup: replace the kept list. */
@@ -73,5 +93,5 @@ export function useProvider(
 
 /** A non-Claude AI before its entry is known: no Claude-only feature shows. */
 const NO_CAPABILITIES: ProviderCapabilities = {
-  contextPanel: false, rewind: false, terminal: false, connections: false, usageMeter: false, artifacts: false, slashCommands: false, steer: false,
+  contextPanel: false, rewind: false, branch: false, terminal: false, connections: false, usageMeter: false, artifacts: false, slashCommands: false, contextTotal: false, browser: false, steer: false,
 };

@@ -11,13 +11,16 @@
 //! | `translate.rs` | `session/update` as the board's run events (the mapping table is at its top) |
 //! | `last_write.rs` | the time of a conversation's last answer, from its transcript's last change (Gemini and Grok) |
 //! | `runner.rs` | one run: the child, the handshake, prompts, queued messages, stop and the sweep of leftover processes |
+//! | `usage.rs` | the plan usage meter (a background poll of the dialect's usage command), refreshed when a run hits a limit |
 //! | this file | `AcpProvider`: the `Provider` methods that read run events |
 
+pub mod copy;
 pub mod dialect;
 pub mod last_write;
 pub mod rpc;
 pub mod runner;
 pub mod translate;
+pub mod usage;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -28,17 +31,18 @@ use serde_json::Value;
 
 pub use dialect::Dialect;
 
-use super::{Capabilities, ChatHistory, LimitHit, MessageSpend, Provider, RunHandle, RunSetup, RunWatch, Setup};
+use super::{Capabilities, ChatHistory, CopyChat, LimitHit, MessageSpend, Provider, RunHandle, RunSetup, RunWatch, Setup};
 use crate::runs::side_call::{SideCallInput, SideCallResult};
 
 /// An ACP agent as a provider.
 pub struct AcpProvider {
     pub dialect: Arc<dyn Dialect>,
+    pub meter: Arc<usage::Meter>,
 }
 
 impl AcpProvider {
     pub fn new(dialect: impl Dialect) -> Self {
-        AcpProvider { dialect: Arc::new(dialect) }
+        AcpProvider { dialect: Arc::new(dialect), meter: usage::Meter::new() }
     }
 }
 
@@ -62,7 +66,10 @@ impl Provider for AcpProvider {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities::default()
+        // `browser` stays off: no own browser worked in a board run on this Mac (provider README, "browser").
+        // Branch copies the whole conversation; neither agent can cut one, so no Rewind. Its plan meter (`usage_args`)
+        // and the tokens a conversation uses with its window (`system`/`context_usage`).
+        Capabilities { branch: true, terminal: true, usage_meter: self.dialect.usage_args().is_some(), context_total: true, ..Capabilities::default() }
     }
 
     fn setup(&self) -> BoxFuture<'static, Setup> {
@@ -73,8 +80,16 @@ impl Provider for AcpProvider {
         self.dialect.setup_hint(error)
     }
 
-    fn start(&self, setup: RunSetup, watch: RunWatch) -> RunHandle {
+    fn start(&self, setup: RunSetup, mut watch: RunWatch) -> RunHandle {
         let program = self.dialect.program().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| self.dialect.id().to_string());
+        // A run on this AI keeps its plan meter polling while it goes (and a while after).
+        self.meter.want();
+        let meter = self.meter.clone();
+        let mut on_event = watch.on_event;
+        watch.on_event = Box::new(move |ev: &Value| {
+            meter.touch();
+            on_event(ev);
+        });
         runner::start(self.dialect.clone(), program, setup, watch)
     }
 
@@ -84,8 +99,27 @@ impl Provider for AcpProvider {
 
     fn discard(&self, _id: &str) {}
 
-    fn open_elsewhere(&self, _id: &str, _workdir: Option<&str>) -> BoxFuture<'static, bool> {
-        async { false }.boxed()
+    fn copy_conversation(&self, from: &str, from_cwd: &Path, to_cwd: &Path, before: Option<&str>) -> BoxFuture<'static, Result<String, String>> {
+        let d = self.dialect.clone();
+        let (from, from_cwd, to_cwd) = (from.to_string(), from_cwd.to_path_buf(), to_cwd.to_path_buf());
+        let whole = before.is_none();
+        async move {
+            if !whole {
+                return Err(format!("{} can only copy a whole conversation", d.name()));
+            }
+            copy::copy(d.as_ref(), &from, &from_cwd, &to_cwd).await
+        }
+        .boxed()
+    }
+
+    fn copy_chat(&self) -> CopyChat {
+        self.dialect.copy_chat()
+    }
+
+    fn open_elsewhere(&self, id: &str, _workdir: Option<&str>) -> BoxFuture<'static, bool> {
+        // `agy --conversation <id>` or `grok --resume <id>` in a terminal (`provider::terminal`).
+        let (ai, id) = (self.dialect.id(), id.to_string());
+        async move { crate::provider::terminal::is_open(ai, &id).await }.boxed()
     }
 
     fn final_text(&self, events: &[Value]) -> String {
@@ -120,14 +154,19 @@ impl Provider for AcpProvider {
 
     fn limit(&self, events: &[Value], stderr: &str) -> Option<LimitHit> {
         let now = ckanban_core::time::now_ms();
-        if let Some(e) = last_error(events) {
-            return self.dialect.limit(e, now);
-        }
-        // The agent ended before a prompt could answer: its last words.
-        if results(events).next().is_none() && !stderr.trim().is_empty() {
-            return self.dialect.limit(stderr, now);
-        }
-        None
+        let hit = if let Some(e) = last_error(events) {
+            self.dialect.limit(e, now)
+        } else if results(events).next().is_none() && !stderr.trim().is_empty() {
+            // The agent ended before a prompt could answer: its last words.
+            self.dialect.limit(stderr, now)
+        } else {
+            None
+        };
+        let mut hit = hit?;
+        // The meter shows the reached limit soon; its full window's reset when the words name none.
+        self.meter.refresh();
+        hit.resets_at_ms = hit.resets_at_ms.or_else(|| self.meter.limit_reset());
+        Some(hit)
     }
 
     fn transient_error(&self, events: &[Value], _stderr: &str) -> Option<String> {
@@ -150,6 +189,18 @@ impl Provider for AcpProvider {
 
     fn history(&self) -> &dyn ChatHistory {
         self.dialect.history()
+    }
+
+    fn usage(&self) -> Value {
+        self.meter.usage()
+    }
+
+    fn watch_usage(&self) {
+        usage::watch(self.meter.clone(), self.dialect.clone());
+    }
+
+    fn want_usage(&self) {
+        self.meter.want();
     }
 
     fn side_call(&self, input: SideCallInput) -> BoxFuture<'static, SideCallResult> {

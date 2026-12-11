@@ -1714,6 +1714,9 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 /* The plan used, "6% of 5-hour · 1.2% of week": a soft blue chip, as on the board's info chips. */
 .head-cost.head-plan { background: var(--info-soft); color: var(--text); border-radius: var(--r-pill); padding: var(--sp-1) var(--sp-3); }
 .head-cost.head-plan:hover, .head-cost.head-plan:focus-visible { background: var(--surface-2); }
+/* An AI that doesn't report plan usage (Gemini, Grok): greyed, still opens the Usage tab with the reason. */
+.head-cost.head-plan.off { background: var(--surface-2); color: var(--muted); }
+.head-cost.head-plan.off:hover, .head-cost.head-plan.off:focus-visible { color: var(--text); }
 /* The sidebar's main-ticket parts: "Where we are" first, the original brief folded, the old-chat note. */
 .where-we-are .section-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--sp-2); }
 .where-we-are h4 { margin: 0; }
@@ -1852,6 +1855,7 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .term-copy { margin-left: auto; color: var(--term-text); font-weight: 600; }
 .term-line { font-family: var(--mono); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .term-line::before { content: "$ "; color: var(--term-prompt); }
+.term-note { font-size: var(--fs-2xs); color: var(--term-muted); white-space: normal; }
 .menu-value { margin-left: auto; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: var(--fs-2xs); color: var(--muted); }
 .menu-item .menu-label + .menu-value { flex: 0 1 auto; }
 .menu-item:disabled { cursor: default; opacity: 0.6; }
@@ -1988,8 +1992,8 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
   display: inline-flex; align-items: center; gap: var(--sp-2); border: 0; background: none; color: var(--muted); font: inherit; font-size: var(--fs-sm);
   border-radius: var(--r-sm); padding: var(--sp-2) var(--sp-3); cursor: pointer;
 }
-.act-btn:hover:not(:disabled), .act-btn:focus-visible { background: var(--surface-2); color: var(--text); }
-.act-btn:disabled { opacity: 0.5; cursor: default; }
+.act-btn:hover:not(:disabled):not([aria-disabled="true"]), .act-btn:focus-visible { background: var(--surface-2); color: var(--text); }
+.act-btn:disabled, .act-btn[aria-disabled="true"] { opacity: 0.5; cursor: default; }
 .act-note { display: inline-flex; align-items: center; gap: var(--sp-2h); padding: var(--sp-2) var(--sp-3); }
 .act-note.error { color: var(--err); }
 .act-note.error .act-btn { color: var(--err); padding: var(--sp-1) var(--sp-2); }
@@ -3090,6 +3094,9 @@ button.pill:hover { color: var(--text); }
 .usage-bar i.err { background: var(--err); }
 .usage-bar i.info { background: var(--info); }
 .usage-sub { font-size: var(--fs-xs); color: var(--muted); }
+/* Another AI's plan usage (Codex) under Claude's, with a line between. */
+.usage-ai { margin-top: var(--sp-4); padding-top: var(--sp-3h); border-top: 1px solid var(--border); }
+.usage-ai-plan { font-weight: 500; color: var(--muted); }
 /* Several Claude accounts (claudeAccounts/AccountList.tsx): "New runs use", one row per account, Chrome's account. */
 .acct-list { margin-bottom: var(--sp-4); padding-bottom: var(--sp-3h); border-bottom: 1px solid var(--border); }
 .acct-list h4 { margin: 0 0 var(--sp-3); font-size: var(--fs-sm); }
@@ -3154,6 +3161,8 @@ button.pill:hover { color: var(--text); }
 .usage-mini { display: inline-block; width: 60px; height: 5px; background: var(--surface-2); border-radius: var(--r-pill); vertical-align: middle; margin-left: var(--sp-2h); overflow: hidden; }
 .usage-mini i { display: block; height: 100%; background: var(--accent); }
 .usage-note { margin: 0; font-size: var(--fs-xs); color: var(--muted); }
+/* The Usage tab of an AI that doesn't report plan usage: the plain reason, greyed. */
+.usage-off { margin: 0; padding: var(--sp-3h) var(--sp-4); border-radius: var(--r-md); background: var(--surface-2); color: var(--muted); font-size: var(--fs-sm); }
 .usage-plan > span { display: block; }
 .usage-plan .usage-bar { margin-top: var(--sp-3); }
 .usage-plan .usage-plan-now { margin-top: var(--sp-1); }
@@ -4172,7 +4181,11 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   @keyframes sheet-up { from { transform: translateY(24px); opacity: 0.6; } }
   .sheet-grip { width: 36px; height: 4px; border-radius: var(--r-sm); background: var(--border); margin: var(--sp-2) auto var(--sp-3); }
   .sheet-item { display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-4); min-height: 48px; border: 0; background: none; border-radius: var(--r-md); text-align: left; font-size: var(--fs-lg); cursor: pointer; color: inherit; }
-  .sheet-item:active { background: var(--surface-2); }
+  .sheet-item:active:not([aria-disabled="true"]) { background: var(--surface-2); }
+  /* A row the ticket's AI can't use: greyed, with why under its label (MenuItem.off). */
+  .sheet-item[aria-disabled="true"] { cursor: default; }
+  .sheet-item[aria-disabled="true"] > .sheet-icon, .sheet-item[aria-disabled="true"] .sheet-off-label { opacity: 0.5; }
+  .sheet-off { display: block; font-size: var(--fs-xs); color: var(--muted); }
   .sheet-item.sep { border-bottom: 1px solid var(--border); border-radius: var(--r-md) var(--r-md) 0 0; }
   .sheet-label { flex: 1; }
   .sheet-foot { text-align: center; padding: var(--sp-3) 0 0; }
@@ -4207,6 +4220,8 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .usage-box-row { display: grid; grid-template-columns: minmax(42px, auto) 1fr 40px; align-items: center; column-gap: var(--sp-3); row-gap: var(--sp-1); min-height: 22px; margin-top: var(--sp-2h); font-size: var(--fs-sm); }
   .usage-box-reset { grid-column: 2 / 4; font-size: var(--fs-xs); color: var(--muted); }
   .usage-box-label { color: var(--muted); }
+  .usage-box-ai { margin-top: var(--sp-3h); padding-top: var(--sp-2h); border-top: 1px solid var(--border); }
+  .usage-box-ai-head { font-size: var(--fs-sm); font-weight: 600; }
   .usage-box-row .usage-bar { margin: 0; }
   .usage-box .acct-list { margin: var(--sp-4) 0 0; padding: var(--sp-3h) 0 0; border-bottom: 0; border-top: 1px solid var(--border); }
   .usage-box .acct-add.link-btn { min-height: var(--tap); font-size: var(--fs-md); }
@@ -4776,6 +4791,10 @@ body:has(.overlay) .push-prompt { display: none; }
    its chat on what isn't available there (Chat.tsx AiNote). */
 .ai-tag { display: inline-flex; align-items: center; padding: var(--sp-1) var(--sp-3); border-radius: var(--r-pill); background: var(--surface-2); color: var(--text); font-size: var(--fs-xs); white-space: nowrap; }
 .ai-note { flex: none; padding: var(--sp-2h) var(--sp-5); background: var(--info-soft); color: var(--info); font-size: var(--fs-xs); }
+/* A tap on the line opens one plain reason per missing feature (lib/aiGaps.ts). */
+details.ai-note > summary { cursor: pointer; }
+details.ai-note > ul { margin: var(--sp-2) 0 var(--sp-1); padding-left: var(--sp-5); }
+@media (max-width: 720px) { details.ai-note > summary { padding-block: var(--sp-3); } }
 .run-ai-fixed { padding: var(--sp-1) var(--sp-3h); font-size: var(--fs-xs); border-radius: var(--r-pill); background: var(--surface-2); color: var(--muted); }
 .run-ai-value { font-size: var(--fs-md); color: var(--text); }
 .new-ticket-run-panel { display: flex; gap: var(--sp-3h); width: 100%; }
@@ -5170,10 +5189,13 @@ a.auto-li-title:hover { color: var(--accent-text); text-decoration: underline; }
   .me-actions .act-btn { opacity: 0; transition: opacity var(--dur-fast); }
   .user-msg:hover .me-actions .act-btn, .user-msg:focus-within .me-actions .act-btn, .user-msg.open .me-actions .act-btn { opacity: 1; }
   .user-msg:hover .me-actions .act-btn:disabled, .user-msg:focus-within .me-actions .act-btn:disabled { opacity: 0.45; }
+  .user-msg:hover .me-actions .act-gap, .user-msg:focus-within .me-actions .act-gap { opacity: 0.45; }
+  /* A computer says why on hover (title) and in the line at the top of the chat; the line under the buttons is the phone's. */
+  .me-gap { display: none; }
 }
 @media (max-width: 720px), (hover: none) {
   .msg-long { display: none; }
-  .me-actions .act-btn:disabled { opacity: 0.45; }
+  .me-actions .act-btn:disabled, .me-actions .act-gap { opacity: 0.45; }
 }
 .user-msg .rewind-confirm { max-width: 430px; text-align: left; align-self: stretch; margin-left: auto; }
 .rewind-confirm.fork-confirm { border-color: var(--border); }
@@ -5830,6 +5852,8 @@ button.composer-old:hover { color: var(--text); }
 .ctx-when .link-btn { font-size: var(--fs-xs); }
 .ctx-error { display: flex; align-items: center; gap: var(--sp-3); justify-content: space-between; padding: var(--sp-3) var(--sp-3h); margin-bottom: var(--sp-3h); border-radius: var(--r-sm); background: var(--err-soft); color: var(--err); font-size: var(--fs-xs); }
 .ctx-loading { display: flex; align-items: center; gap: var(--sp-3); }
+/* Another AI's total-only view: the line saying it gives no breakdown. */
+.ctx-note { margin: 0; }
 @media (max-width: 720px) {
   .composer-meta { flex: 1 1 100%; }
   .composer-foot.one-row .composer-meta { flex: 1 1 auto; }

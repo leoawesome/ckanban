@@ -207,7 +207,7 @@ fn family(f: &Families, slug: &str, id: &str) -> Result<Reply, Refusal> {
             let sid = t.s("sessionId").filter(|s| !s.is_empty());
             let resume = sid.map(|sid| {
                 let dir = [t.get("workdir"), t.get("worktree"), profile.get("path")].into_iter().flatten().find(|v| !v.is_null());
-                crate::prompts::planning::resume_command(&super::plan::tpl(dir), sid)
+                crate::prompts::planning::resume_command(crate::provider::terminal::session_ai(&t.json), &super::plan::tpl(dir), sid)
             });
             m.insert("resumeCommand".into(), resume.map(Value::from).unwrap_or(Value::Null));
             if let Some(p) = t.json.get("prUrl") {

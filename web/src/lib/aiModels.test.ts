@@ -4,7 +4,7 @@ import type { ProviderInfo } from "./api/types/providers";
 
 const codex = {
   id: "codex", name: "Codex", installed: true, signedIn: true, account: null, plan: null, usage: null,
-  capabilities: { contextPanel: false, rewind: false, terminal: false, connections: false, usageMeter: false, artifacts: false, slashCommands: false, steer: false },
+  capabilities: { contextPanel: false, rewind: false, branch: false, terminal: false, connections: false, usageMeter: false, artifacts: false, slashCommands: false, contextTotal: false, browser: false, steer: false },
   models: [
     { id: "gpt-5.5-codex", label: "GPT-5.5 Codex", efforts: ["low", "medium", "high"], default: true },
     { id: "gpt-5.5-codex-mini", label: "GPT-5.5 Codex mini", efforts: ["medium"], default: false },

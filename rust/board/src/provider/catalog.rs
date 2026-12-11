@@ -66,6 +66,11 @@ impl Catalog {
 
     /// "Check again": probes every AI now (the user installed or signed in) and answers like `list`. A user's click,
     /// so it waits for the probe (each AI's own timeout bounds it).
+    /// Someone looks at the AIs' plan usage (the usage popover, Settings): see `Provider::want_usage`.
+    pub fn want_usage(&self) {
+        self.providers.want_usage();
+    }
+
     pub async fn refresh(self: &Arc<Self>, usage: impl Fn(&str) -> Value) -> Value {
         self.probe().await;
         self.list(usage).await
@@ -139,11 +144,14 @@ pub fn capabilities_json(c: Capabilities) -> Value {
     json!({
         "contextPanel": c.context_panel,
         "rewind": c.rewind,
+        "branch": c.branch,
         "terminal": c.terminal,
         "connections": c.connections,
         "usageMeter": c.usage_meter,
         "artifacts": c.artifacts,
         "slashCommands": c.slash_commands,
+        "contextTotal": c.context_total,
+        "browser": c.browser,
         "steer": c.steer,
     })
 }

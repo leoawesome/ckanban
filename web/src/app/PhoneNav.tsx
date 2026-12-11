@@ -86,7 +86,12 @@ export function MoreSheet({ items, rare = [], footer, onClose, label = "More", t
   const swipe = useSwipeClose(box, onClose);
   const backdrop = useBackdropClose(onClose);
   const [tools, setTools] = useState(false);
-  const row = (it: MenuItem) => (
+  const row = (it: MenuItem) => it.off ? (
+    <button key={it.label} className={`sheet-item${it.separator ? " sep" : ""}`} aria-disabled="true" title={it.off}>
+      <span className="sheet-icon" aria-hidden>{it.icon}</span>
+      <span className="sheet-label"><span className="sheet-off-label">{it.label}</span><small className="sheet-off">{it.off}</small></span>
+    </button>
+  ) : (
     <button key={it.label} className={`sheet-item${it.separator ? " sep" : ""}${it.danger ? " danger" : ""}`} title={it.title}
       onClick={() => { onClose(); it.onSelect(); }}>
       <span className="sheet-icon" aria-hidden>{it.icon}</span><span className="sheet-label">{it.label}</span>{it.badge}

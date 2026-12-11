@@ -43,6 +43,20 @@ fn rewind_entry(runs: &RunLoop, slug: &str, id: &str, uuid: &str) -> Option<(Str
     Some((sid, e, entries))
 }
 
+/// The ticket's AI when it can rewind (and fork from a message); else a plain 400.
+fn rewind_ai(runs: &RunLoop, slug: &str, id: &str, what: &str) -> Result<Arc<dyn crate::provider::Provider>, Refusal> {
+    let ai = runs.run_provider(slug, id).map_err(|e| (400, e))?;
+    if !ai.capabilities().rewind {
+        return Err((400, format!("{what} isn't available on {} tickets: {} can't go back to an earlier message.", crate::provider::provider_name(ai.id()), crate::provider::provider_name(ai.id()))));
+    }
+    Ok(ai)
+}
+
+/// Nothing of the conversation comes before entry `uuid` (going back to it starts the chat over).
+fn first_entry(entries: &[Value], uuid: &str) -> bool {
+    entries.first().and_then(|e| e.get("uuid")).and_then(Value::as_str) == Some(uuid)
+}
+
 fn text_of(e: &Value, k: &str) -> String {
     e.get(k).and_then(Value::as_str).unwrap_or("").to_string()
 }
@@ -70,6 +84,7 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
             } else {
                 query(req, "uuid").unwrap_or_default()
             };
+            let ai = rewind_ai(runs, slug, id, "Rewind")?;
             let Some((sid, entry, entries)) = rewind_entry(runs, slug, id, &uuid) else {
                 return Err((404, "This message can't be rewound to.".into()));
             };
@@ -85,7 +100,10 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
             if let Some(b) = blocked {
                 return Err((409, b));
             }
-            // Claude-only: reads Claude Code's session file for rewind (`Capabilities::rewind`).
+            if ai.id() != crate::provider::CLAUDE {
+                return rewind_by_copy(runs, slug, id, ai.as_ref(), (&sid, &uuid), &entry, &entries, dir, b.get("files") != Some(&Value::Bool(false)));
+            }
+            // Claude: its session file is cut in place.
             let file: PathBuf = session_file(&sid).ok_or_else(|| (404, "The conversation file is missing.".to_string()))?;
             let messages = rewind::messages_from(&entries, &uuid);
             let files = b.get("files") != Some(&Value::Bool(false));
@@ -93,13 +111,10 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
             let me = runs.clone();
             let (s, i) = (slug.to_string(), id.to_string());
             let still = move || me.rewind_blocked(&s, &i, true);
-            let r = block(rewind::apply_rewind(dir.as_deref(), id, &uuid, &text, &at, &file, files, &sid, &still)).map_err(|e| match e {
-                rewind::RewindError::Refused(m) => (409, m),
-                rewind::RewindError::Failed(m) => (500, m),
-            })?;
+            let r = block(rewind::apply_rewind(dir.as_deref(), id, &uuid, &text, &at, rewind::ChatCut::File(&file), files, &sid, &still)).map_err(rewind_refusal)?;
             let mut undo = r.undo.clone();
             undo.insert("messages".into(), json!(messages));
-            runs.rewound(slug, id, r.cut.empty, Some(undo)).map_err(run_err)?;
+            runs.rewound(slug, id, r.cut.empty, None, Some(undo)).map_err(run_err)?;
             let saved = r.restored == 0 || r.undo.get("before").is_some_and(|v| !v.is_null());
             Ok(Reply::Json(200, json!({ "text": text, "restored": r.restored, "messages": messages, "files": r.restored, "undo": true, "filesSaved": saved })))
         }
@@ -130,6 +145,7 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
                 return Err((403, "Fork is the user's click, not a board run's".into()));
             }
             user_only(req, "Fork from here")?;
+            rewind_ai(runs, slug, id, "Fork from here")?;
             let b = body_obj(req).unwrap_or_default();
             let uuid = match b.get("uuid") {
                 None | Some(Value::Null) => String::new(),
@@ -143,6 +159,55 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
         }
         _ => Err((404, "not found".into())),
     }
+}
+
+fn rewind_refusal(e: rewind::RewindError) -> Refusal {
+    match e {
+        rewind::RewindError::Refused(m) => (409, m),
+        rewind::RewindError::Failed(m) => (500, m),
+    }
+}
+
+/// Rewind on an AI that can't cut its stored chat (Codex): it copies the conversation up to just before the turn the
+/// message started (`Provider::copy_conversation`), the files come back as for Claude, and the ticket goes on in the
+/// copy; the original stays, so Undo switches back to it. Going back to the first message starts the chat over.
+#[allow(clippy::too_many_arguments)]
+fn rewind_by_copy(runs: &Arc<RunLoop>, slug: &str, id: &str, ai: &dyn crate::provider::Provider, (sid, uuid): (&str, &str), entry: &Value, entries: &[Value], dir: Option<PathBuf>, files: bool) -> Result<Reply, Refusal> {
+    let Some(turn) = entry.get("turnId").and_then(Value::as_str).filter(|t| !t.is_empty()) else {
+        return Err((404, "This message can't be rewound to.".into()));
+    };
+    let (text, at) = (text_of(entry, "text"), text_of(entry, "at"));
+    let messages = rewind::messages_from(entries, uuid);
+    let empty = first_entry(entries, uuid);
+    let _guard = runs.begin_rewind(slug, id).map_err(run_err)?;
+    let copy = if empty {
+        None
+    } else {
+        let cwd = dir.clone().or_else(|| runs.profile(slug).and_then(|p| p.get("path").and_then(Value::as_str).map(PathBuf::from))).unwrap_or_default();
+        match block(ai.copy_conversation(sid, &cwd, &cwd, Some(turn))) {
+            Ok(c) => Some(c),
+            // A message from before an earlier copy (a second Rewind further back): when the copy doesn't know that
+            // turn, the thread that had it is copied instead.
+            Err(e) => match entry.get("turnThread").and_then(Value::as_str).filter(|t| !t.is_empty() && *t != sid) {
+                Some(owner) => Some(block(ai.copy_conversation(owner, &cwd, &cwd, Some(turn))).map_err(|_| (500, e))?),
+                None => return Err((500, e)),
+            },
+        }
+    };
+    let file = copy.as_deref().and_then(|c| super::board::session_file_of(ai.id(), c));
+    let me = runs.clone();
+    let (s, i) = (slug.to_string(), id.to_string());
+    let still = move || me.rewind_blocked(&s, &i, true);
+    let r = block(rewind::apply_rewind(dir.as_deref(), id, uuid, &text, &at, rewind::ChatCut::Copied { file, empty }, files, sid, &still)).map_err(rewind_refusal)?;
+    let mut undo = r.undo.clone();
+    undo.insert("messages".into(), json!(messages));
+    undo.insert("switch".into(), json!(ai.id()));
+    // The user's messages the copy starts with: one more later means a message was sent in it (Undo would lose it).
+    let i = entries.iter().position(|e| e.get("uuid").and_then(Value::as_str) == Some(uuid)).unwrap_or(0);
+    undo.insert("copyMessages".into(), json!(rewind::user_messages(&entries[..i])));
+    runs.rewound(slug, id, empty, copy, Some(undo)).map_err(run_err)?;
+    let saved = r.restored == 0 || r.undo.get("before").is_some_and(|v| !v.is_null());
+    Ok(Reply::Json(200, json!({ "text": text, "restored": r.restored, "messages": messages, "files": r.restored, "undo": true, "filesSaved": saved })))
 }
 
 /// `GET /api/profiles/:p/commands`: skills and commands in the board's folder (the `/` picker of new ticket and

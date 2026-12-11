@@ -31,6 +31,8 @@ pub struct Req {
     pub run: Option<String>,
     /// `x-ckanban-huddle-agent` was sent.
     pub huddle: bool,
+    /// `x-ckanban-ask`, when sent: an ask_ticket answer's pass (`runloop::ask`), which may read one ticket's chat.
+    pub ask: Option<String>,
 }
 
 /// An answer: status and JSON body (`{"error": ...}` for errors, as Bun's `HttpError`).
@@ -154,9 +156,21 @@ impl Sessions {
             return (current, n);
         }
         let mut all = Vec::new();
-        for (sid, ended) in earlier {
+        let raw = t.get("earlierSessions").and_then(Value::as_array).cloned().unwrap_or_default();
+        let last = earlier.len() - 1;
+        // How many entries the chat right after an earlier one has (the copy of a copied chat).
+        let next_len = |i: usize| match earlier.get(i + 1) {
+            Some((s, _)) => self.cache.get(s).map_or(0, |p| p.entries.len()),
+            None => current.len(),
+        };
+        for (i, (sid, ended)) in earlier.iter().cloned().enumerate() {
+            let copied = raw.get(i).and_then(|s| crate::sessions::ticket_files::copied_part(s, next_len(i)));
+            if copied == Some(Some(0)) {
+                continue;
+            }
             if let Some(p) = self.cache.get(&sid) {
-                for e in p.entries.iter() {
+                let upto = copied.flatten().unwrap_or(usize::MAX);
+                for e in p.entries.iter().take(upto) {
                     let mut e = e.clone();
                     if let Some(o) = e.as_object_mut() {
                         o.shift_remove("rewind");
@@ -164,10 +178,8 @@ impl Sessions {
                     all.push(e);
                 }
             }
-            all.push(json!({
-                "uuid": format!("fresh-chat-{sid}"), "at": ended, "role": "assistant", "kind": "board",
-                "text": "Fresh chat from here: Claude no longer reads the messages above, but can look them up.",
-            }));
+            let text = if copied.is_some() { crate::sessions::ticket_files::copied_note(t, i == last) } else { "Fresh chat from here: Claude no longer reads the messages above, but can look them up.".to_string() };
+            all.push(json!({ "uuid": format!("fresh-chat-{sid}"), "at": ended, "role": "assistant", "kind": "board", "text": text }));
         }
         let n = current.len();
         all.extend(current);
@@ -276,6 +288,15 @@ impl Sessions {
     /// Some(Err(reply)) refuses.
     fn reach(&self, req: &Req, slug: &str, target: &str) -> Option<Result<(), Reply>> {
         use crate::tickets::rights::{Who, is_manager, other_board, split_run};
+        // An ask_ticket answer reads exactly its one ticket's chat, whatever else it sent (the daemon's gate already
+        // refused a pass sent with another identity).
+        if let Some(pass) = &req.ask {
+            return Some(match crate::runloop::ask::ask_target(pass) {
+                Some((s, t)) if s == slug && t == target => Ok(()),
+                Some((_, t)) => Err(Reply { status: 403, body: json!({ "error": format!("{target} is out of reach: this ask_ticket answer may only read ticket {t}'s chat") }) }),
+                None => Err(Reply { status: 403, body: json!({ "error": "this ask_ticket answer has ended; its board tools no longer work" }) }),
+            });
+        }
         if req.huddle {
             return Some(Err(Reply { status: 403, body: json!({ "error": "search_chat and read_chat work in a ticket's own runs, not for huddle helpers" }) }));
         }
@@ -334,7 +355,9 @@ impl Sessions {
             let (s, i) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
             (s == slug && !i.is_empty()).then(|| i.to_string())
         });
-        let id = query_get(q, "ticket").filter(|s| !s.is_empty()).or(own);
+        // An ask_ticket answer searches its one ticket by default.
+        let asked = || req.ask.as_deref().and_then(crate::runloop::ask::ask_target).filter(|(s, _)| s == slug).map(|(_, t)| t);
+        let id = query_get(q, "ticket").filter(|s| !s.is_empty()).or(own).or_else(asked);
         let Some(id) = id else { return err(400, "say which ticket's chat to search (ticket)") };
         let Some(t) = self.tickets.ticket(slug, &id) else { return err(404, format!("ticket {id} not found")) };
         let tid = t.get("id").and_then(Value::as_str).unwrap_or(&id).to_string();

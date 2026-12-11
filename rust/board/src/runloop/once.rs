@@ -500,9 +500,7 @@ impl RunLoop {
             });
         }
         let mut pticket = prompt_ticket(&t);
-        if provider.id() != crate::provider::CLAUDE {
-            pticket.ai_name = Some(crate::tickets::files::bot_name(&self.root, provider.id()));
-        }
+        super::prompt::set_prompt_ai(&mut pticket, &self.root, provider.as_ref());
         // A task keeps its main ticket's "Don't touch" list unless it has one of its own.
         if pticket.dont_touch.as_ref().is_none_or(|l| l.is_empty())
             && t.parent_id.is_some()
@@ -546,7 +544,7 @@ impl RunLoop {
                     }
                     x
                 } else if fresh_prompt {
-                    self.fresh_prompt(slug, &t, repo, session.in_place, &out_s, &recall)
+                    self.fresh_prompt(slug, &t, &pticket, repo, session.in_place, &out_s, &recall)
                 } else if let (Some(RunRole::Tool(r)), true) = (&role, run_count == 0.0 || !session.existed) {
                     crate::prompts::main_role::tool_first_prompt(
                         &pticket,

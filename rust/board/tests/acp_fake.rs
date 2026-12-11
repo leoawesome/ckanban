@@ -305,3 +305,61 @@ async fn grok_signed_out_a_lost_session_a_limit_and_setup() {
     let wait = hit.resets_at_ms.unwrap() - ckanban_core::time::now_ms();
     assert!((wait - 7_200_000.0).abs() < 60_000.0);
 }
+
+/// Branch: Gemini copies a whole conversation with `session/fork`, Grok with its own `_x.ai/session/fork` (after its
+/// sign-in); neither can stop before a turn.
+#[tokio::test]
+async fn gemini_and_grok_copy_whole_conversations() {
+    use ckanban_board::provider::CopyChat;
+    for (f, shows) in [(fake(), CopyChat::Never), (fake_grok(), CopyChat::AfterUse)] {
+        let Some(f) = f else { return };
+        let from = "11111111-2222-4333-8444-555555555555";
+        let copy = f.provider.copy_conversation(from, f.dir.path(), Path::new("/dest"), None).await.unwrap();
+        assert!(copy.len() == 36 && copy != from, "{copy}");
+        assert_eq!(f.provider.copy_chat(), shows);
+        let caps = f.provider.capabilities();
+        assert!(caps.branch && !caps.rewind);
+        let e = f.provider.copy_conversation(from, f.dir.path(), Path::new("/dest"), Some("t1")).await.unwrap_err();
+        assert!(e.contains("whole conversation"), "{e}");
+    }
+    // Grok signed out: its words, no copy.
+    let Some(f) = fake_grok() else { return };
+    std::fs::write(f.dir.path().join("state.json"), r#"{"signedOut":true}"#).unwrap();
+    let e = f.provider.copy_conversation("11111111-2222-4333-8444-555555555555", f.dir.path(), Path::new("/d"), None).await.unwrap_err();
+    assert!(e.contains("isn't signed in"), "{e}");
+}
+
+/// The live lines a run wrote (`system` `live_line`), in order.
+fn live_lines(events: &[Value]) -> Vec<String> {
+    events.iter().filter(|e| e["type"] == "system" && e["subtype"] == "live_line").map(|e| e["text"].as_str().unwrap_or("").to_string()).collect()
+}
+
+#[tokio::test]
+async fn grok_says_its_tools_are_starting_then_thinking_and_caps_the_wait() {
+    let Some(f) = fake_grok() else { return };
+    let (w, _) = watch();
+    let out = f.provider.start(grok_setup(&f, "Hi TOOLS-WAIT THINK"), w).wait().await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    // Each progress once (the repeat is left out), then thinking once the tools are up, and again at the thought.
+    assert_eq!(
+        live_lines(&out.events),
+        vec!["Waiting for Grok's tools to start (0 of 2 ready)", "Waiting for Grok's tools to start (1 of 2 ready)", "Grok is thinking…", "Grok is thinking…"]
+    );
+    // The lines come after the prompt went out and before the thought itself.
+    let at = |pred: &dyn Fn(&Value) -> bool| out.events.iter().position(|e| pred(e)).unwrap();
+    assert!(at(&|e| e["isReplay"] == true) < at(&|e| e["subtype"] == "live_line"));
+    assert!(at(&|e| e["subtype"] == "live_line") < at(&|e| e["message"]["content"][0]["type"] == "thinking"));
+    assert_eq!(ckanban_board::runs::activity::summarize_event(&out.events[at(&|e| e["subtype"] == "live_line")], false).as_deref(), Some("Waiting for Grok's tools to start (0 of 2 ready)"));
+    // Grok waits at most 20 s for its tool servers.
+    assert_eq!(f.sent("session/new")[0]["mcpWait"], "20");
+}
+
+#[tokio::test]
+async fn a_thought_says_thinking_at_its_first_chunk_and_gemini_has_no_tools_line() {
+    let Some(f) = fake() else { return };
+    let (w, _) = watch();
+    let out = f.provider.start(f.setup("Hi TOOLS-WAIT THINK"), w).wait().await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(live_lines(&out.events), vec!["Gemini is thinking…"]);
+    assert!(f.sent("session/new")[0]["mcpWait"].is_null());
+}

@@ -43,24 +43,29 @@ and `rust/board/tests/launch_args.rs`).
    a process on a request); `watch_usage()` starts keeping it fresh (board start, `Providers::watch_usage`). Codex
    (`codex/usage.rs`): kept from its runs' `account/rateLimits/updated` reports, else polled with
    `account/rateLimits/read` every 5 minutes while signed in (every 30 while missing, signed out or on an API key);
-   its `limit()` takes the reset time from the full window. Claude's meter stays `/api/usage`; the dollar cap is
-   Claude's only (`runloop/once.rs`).
+   its `limit()` takes the reset time from the full window. Gemini and Grok (`acp/usage.rs`): a background poll of
+   the dialect's usage command (`agy usage --json`, `grok usage --json`, `Dialect::usage_args`/`read_usage`) every 5
+   minutes while it answers with a plan (every 30 when it fails, is signed out or missing), plus one poll at once when
+   a run hits the limit. Claude's meter stays `/api/usage`; the dollar cap is Claude's only (`runloop/once.rs`).
 
 ## What goes through it
 
 Every run the board starts: ticket runs (work runs, chats and Planning chats, main tickets, tool ticket steps,
 done-check and stall resumes, retries, Stop, messages sent mid-run, stopping one background task, Keep waiting, the
 take-over check), quick chats and the Telegram front desk (`quickchat/`), huddle helpers (`huddles/agents.rs`),
-ask_ticket (`runloop/ask.rs`: `fork`, `start`, then `discard` of the copy), and every side call (naming, linker,
+ask_ticket (`runloop/ask.rs`: a Claude target with `fork`, `start`, then `discard` of the copy; a Codex, Gemini or
+Grok target with a fresh Claude run that reads its chat through the board's tools, see `Identity::ask`), and every side call (naming, linker,
 learner, helper, Say it simpler, Help me understand, Ask Claude first: `extras::side_caller()`). The health check uses
 `setup()`. Board code finds a conversation's transcript with `history().transcript(id)`, and the chat view, cards,
 search and huddle viewer read conversations through `chat_files()`. `for_bin`/`from_env` and `chat_files` in `mod.rs`
 are the places that pick the provider.
 
 `RunSetup` covers what those runs differ in: `planning`, `no_edit`, `no_commands` (ask_ticket: read only),
-`tools: None` (ask_ticket: no tool servers), `narrow` (the front desk: only some built-in tools, only the board's
-servers, more denied tools, provider settings), `keep_open_ms` (a huddle helper in monitor mode), and
-`Identity::quick_chat`.
+`tools: None` (ask_ticket's fork: no tool servers), `narrow` (the front desk and ask_ticket's chat reader: only some
+built-in tools, only the board's servers, more denied tools, provider settings), `keep_open_ms` (a huddle helper in
+monitor mode), `Identity::quick_chat`, and `Identity::ask` (`CKANBAN_ASK=<board>/<target>/<secret>`: ask_ticket's
+reader of a non-Claude chat; its board tools list only search_chat, read_chat, get_ticket and get_family, and the
+daemon's gate, `runloop::ask::ask_gate`, lets a request with the pass only read that one ticket, while its run lives).
 
 ## Which AI works a ticket
 
@@ -89,13 +94,39 @@ efforts, default}], capabilities, usage}`, probed with `setup()` at start and ke
 
 Some board features read or drive Claude Code's own files and commands and stay outside the interface; each is marked
 `// Claude-only:` in the code and has a flag in `Provider::capabilities()`, so a provider without it can have it
-hidden: the Context panel (`chat/context.rs`), Rewind, Fork from here and Branch (`chat/rewind.rs`, `chat/board.rs`,
-`chat/quick.rs`, `runloop/branch.rs`), open in a terminal (`browsers/terminals.rs`, the terminal command lines), the
+hidden: the Context panel (`chat/context.rs`), Rewind and Fork from here of quick chats (`chat/quick.rs`), open in a terminal (`browsers/terminals.rs`, the terminal command lines), the
 Connections and Agents settings and Claude's sign-in (`src/outside/mcp`, `src/outside/agents_admin.rs`,
 `src/outside/claude_signin.rs`), the plan meter (`extras/plan.rs`, `extras/usage.rs`, core's usage check), the
 artifact helper (`src/artifact.rs`) and the `/` menu (`chat/commands.rs`). These reach Claude's files through
 `claude::history::files`. The workflow spend of a run (`runloop/once.rs`: Claude Code's Workflow tool writes its
 helpers' transcripts next to the session) reads `claude::history::workflows` and is Claude-only too.
+
+Two flags describe what a provider reports or brings rather than Claude-only code: `context_total` (it reports the
+tokens a conversation uses and its window size, so the board can show "X of N tokens" without the Context panel's
+breakdown) and `browser` (it has its own browser or computer use that runs can use, such as Claude in Chrome; the
+board's own browser tool servers reach every AI either way). Claude has both. Codex and the ACP providers have
+`context_total`: their translators write a `system`/`context_usage` event (`used`, `window`, `session_id`) into the run
+log (Codex `thread/tokenUsage/updated`, agy `usage_update`, Grok the prompt answer's `_meta.totalTokens` against the
+model's `_meta.totalContextTokens` from `session/new`), and `chat/context.rs` (`reported_from_log`) serves the latest as
+a Context result with no categories.
+`browser` stays off for the other AIs after a live check on 11 Dec 2026 (codex-cli 0.174, agy 1.5.28, grok 2.0.15),
+each asked in a board-style run to open example.com: Codex's browser plugin (`cua_repl`) answered "The browser access
+host is unavailable" for both backends (`chrome` needs the ChatGPT extension in the user's Chrome, `iab` the Codex
+desktop app); `agy acp` and `agy -p` offer no browser tools at all (agy's browser lives in the Antigravity app);
+Grok has only `web_fetch`/`web_search` (it read the page). If Codex's `chrome` backend is turned on later, it drives
+the user's own Chrome, the one Claude in Chrome uses: its runs take the device named `chrome` first (the prompt's
+own-browser line says so).
+
+Rewind, Fork from here and Branch of tickets go by the ticket's AI. `rewind` (Rewind and Fork from here) and `branch`
+(Branch) say what it can. Claude's session file is cut and copied by the board (`chat/rewind.rs`, `runloop/branch.rs`),
+as before. Another AI copies its own conversation (`Provider::copy_conversation`): Codex with `thread/fork` (with
+`beforeTurnId` to stop before a turn: Rewind switches the ticket to that copy and Undo switches back, since its
+original stays as it was; the history reader marks the message that started each turn with `rewind` and `turnId`, and
+reads a copy's `history_base` from its original's rollout), Gemini with `session/fork` and Grok with
+`_x.ai/session/fork` (whole conversations only, so `branch` but no `rewind`). Where a copy doesn't show the earlier
+messages in its own chat (`Provider::copy_chat`: Gemini never, Grok only after its first answer), the new ticket keeps
+the original as a `copied` earlier session that the chat shows above its own. The folder's files come back from the
+board's own snapshots for every AI.
 
 The old paths `runs::runner`, `runs::claude` and `runs::side_call::SideCaller` still lead to the Claude code, for the
 launch tests that name them; board code doesn't use them.
@@ -141,7 +172,7 @@ Planning chat or main ticket runs without it and each `session/request_permissio
 (reads, commands and tool calls yes, a file change only inside the outputs folder, no huddle from Planning; the ask is
 first put in that shape by `Dialect::permission_call`, and such a run picks "allow once" over "allow always"); a
 read-only run gets reads only. Board tools: `mcpServers` with the board's own `ckanban` (the run's identity in its
-`env` list) and its other servers (the daemon's `CKANBAN_*` only). Spend: none reported (no dollar cap, no plan meter).
+`env` list) and its other servers (the daemon's `CKANBAN_*` only). Spend: none reported (no dollar cap); the plan meter is `acp/usage.rs` (a background poll of the agent's usage command).
 
 Gemini (`gemini/`): `agy acp [--dangerously-skip-permissions]`, `agy` found on PATH, else `~/.gemini/bin/agy` (launchd's
 PATH misses it), `CKANBAN_GEMINI_BIN` overrides. `setup()` runs `agy models` (signed out: "Please sign in"); agy's ids

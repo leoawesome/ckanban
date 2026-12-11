@@ -6,4 +6,5 @@ Plain helpers with no React components that several features use: the API client
 `boardOrder.ts`: the order boards are listed in (main boards, then the folded "Less used" ones) and which boards the 1…9 keys reach; the header menu, the B dialog, ⌘K and the board keys use it.
 `host.ts`: which computer the board runs on (`host` of `/api/version`, set by App): `machine()` gives "Mac" or "computer" and `fileApp()` "Finder" or "folder" for text the user reads; `hostKind()` hides Mac-only controls (the folder chooser) on Linux.
 `plan.ts`: the shared plan % formatter (`planPct`), the dollar formatter for where dollars remain (`dollars`), `planOf` (one window from a `PlanUsed`) and `usdToPlanPct` (a dollar limit as plan %); the plan types are in `api/types/usage.ts`.
+`aiGaps.ts`: what a ticket's AI can't do, in plain words: one reason per missing capability (the greyed Fork, Rewind and / rows say it) and the line at the top of a non-Claude chat.
 A helper only one feature uses lives in that feature's folder.

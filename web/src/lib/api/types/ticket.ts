@@ -301,6 +301,7 @@ export interface Ticket {
     resetAt: string; auto: boolean; capped?: boolean; at: string; message: string;
     /** Several Claude accounts: the account that ran out, whether it is Chrome's because the ticket uses Chrome, and why. */
     account?: string | null; chrome?: boolean; chromeWhy?: "used" | "browser" | "needs" | "tag" | "text";
+    provider?: ProviderId;
   } | null;
   /** With several Claude accounts: the one its last run used ("B"); chrome: it needs Chrome, so it stays on Chrome's
    *  account. Missing or null with one account. */

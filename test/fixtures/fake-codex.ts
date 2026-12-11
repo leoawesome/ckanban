@@ -7,14 +7,20 @@
 // FAKE_CODEX_STATE=<file> (JSON, read at start): {signedOut: true} → account/read says signed out (and
 // account/rateLimits/read fails as Codex's does); {apiKey: true} → signed in with an API key; {usedPercent: N} → the
 // 5 hour window account/rateLimits/read reports (default 42; at 100 it says the limit is reached); {configModel,
-// configEffort} → the model and effort config/read says Codex's config.toml sets (default none).
+// configEffort} → the model and effort config/read says Codex's config.toml sets (default none); {forkNoFile: true} →
+// thread/fork writes no rollout for the copy (as when Codex writes it only later).
 // What a turn does depends on words in its message: CALL-TOOL (a ckanban update_status call), SHELL (a command),
 // ASK (asks to change a file and to run a board tool, and reports the answers), SLEEP (starts a detached `sleep 300`
 // and waits to be interrupted), JOB (a shell in a session of its own starts a background `bun` job and exits, as
 // `server &` does, and a shared `sccache` ({sharedPid}), then waits to be interrupted), RESULT-DONE (the answer ends with a done result line), SLOW (waits 1.5 s before answering, for steering), SLOW-START (answers turn/start after 3 s), FAIL-MODEL / LIMIT (the turn fails
 // with modelNotFound / usageLimitExceeded; LIMIT first reports the 5 hour window full, resetting in 2 hours from now,
 // LIMIT-QUIET sends no plan report at all). The final answer is "Done: <message>" plus "+ <steer>" per steer.
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, symlinkSync } from "node:fs";
+// Thread ids are UUIDv7, as Codex's, and each thread keeps a small rollout file (its messages, each with its turn's
+// id) under <CODEX_HOME or HOME/.codex>/sessions/YYYY/MM/DD, so the board can find and read its chat. thread/fork
+// writes the copy's rollout as Codex does: a first line whose `history_base` names the thread and how many bytes of
+// its rollout come first (up to the turn `beforeTurnId`, which must be one of that thread's own: a turn from before an
+// earlier copy isn't, so the copy can't go back to it).
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
@@ -26,6 +32,36 @@ const send = (m: unknown) => process.stdout.write(JSON.stringify(m) + "\n");
 const note = (method: string, params: unknown) => send({ method, params });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const uuid = () => crypto.randomUUID();
+/// A UUIDv7 (time first), the kind of id Codex gives its threads.
+const uuid7 = () => {
+  const hex = Date.now().toString(16).padStart(12, "0") + uuid().replace(/-/g, "").slice(12);
+  const h = hex.slice(0, 12) + "7" + hex.slice(13, 16) + ((parseInt(hex[16], 16) & 3) | 8).toString(16) + hex.slice(17, 32);
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+};
+const rollouts = new Map<string, string>();
+const codexHome = () => process.env.CODEX_HOME || (process.env.HOME ? join(process.env.HOME, ".codex") : "");
+/// A thread's rollout file written earlier (by another app-server: a run, a copy), if any.
+const findRollout = (id: string): string | undefined => {
+  const sessions = join(codexHome(), "sessions");
+  if (!codexHome() || !existsSync(sessions)) return undefined;
+  const name = (readdirSync(sessions, { recursive: true }) as string[]).find((n) => n.endsWith(`-${id}.jsonl`));
+  return name ? join(sessions, name) : undefined;
+};
+/// Appends events to the thread's rollout file (made at thread/start in its day's folder).
+const record = (id: string, ...events: unknown[]) => {
+  const home = codexHome();
+  if (!home) return;
+  let file = rollouts.get(id) ?? findRollout(id);
+  if (!file) {
+    const now = new Date();
+    const dir = join(home, "sessions", String(now.getUTCFullYear()), String(now.getUTCMonth() + 1).padStart(2, "0"), String(now.getUTCDate()).padStart(2, "0"));
+    mkdirSync(dir, { recursive: true });
+    file = join(dir, `rollout-${now.toISOString().slice(0, 19).replace(/:/g, "-")}-${id}.jsonl`);
+    rollouts.set(id, file);
+  }
+  for (const e of events) appendFileSync(file, JSON.stringify({ timestamp: new Date().toISOString(), ...(e as object) }) + "\n");
+};
+const said = (type: string, text: string, turnId: string) => ({ type: "event_msg", payload: { type: "item_completed", turn_id: turnId, item: { type, id: uuid(), content: [{ type: "text", text }] } } });
 /// The plan windows as Codex reports them; the 5 hour one `used` % full, resetting at `reset` (epoch seconds).
 const windows = (used: number, reset: number) => ({
   limitId: "codex",
@@ -122,7 +158,8 @@ async function runTurn(text: string) {
   const fin = item("agentMessage", { text: words, phase: "final_answer" });
   note("item/started", { item: { ...fin, text: "" } });
   note("item/completed", { item: fin });
-  note("thread/tokenUsage/updated", { tokenUsage: { last: { totalTokens: 10 } } });
+  note("thread/tokenUsage/updated", { threadId, turnId: t.id, tokenUsage: { total: { totalTokens: 20000 }, last: { totalTokens: 12345 }, modelContextWindow: 258400 } });
+  record(threadId, said("UserMessage", text, t.id), said("AgentMessage", words, t.id));
   note("turn/completed", { threadId, turn: { id: t.id, status: "completed", items: [fin], durationMs: 5 } });
   turn = null;
 }
@@ -170,7 +207,8 @@ rl.on("line", (line) => {
         nextCursor: null,
       });
     case "thread/start":
-      reply(threadReply(uuid(), m.params));
+      reply(threadReply(uuid7(), m.params));
+      record(threadId, { type: "session_meta", payload: { id: threadId, cwd: m.params?.cwd ?? process.cwd(), originator: "ckanban" } });
       return note("thread/started", { thread: { id: threadId } });
     case "thread/resume":
       if (!/^[0-9a-f-]{36}$/.test(m.params.threadId) || m.params.threadId.startsWith("00000000")) return fail(`no rollout found for thread id ${m.params.threadId}`);
@@ -206,6 +244,34 @@ rl.on("line", (line) => {
     }
     case "thread/compact/start":
       return reply({});
+    case "thread/fork": {
+      // A copy of the thread (Branch, Fork from here, Rewind); a turn id starting "missing" is one it doesn't have.
+      const before = m.params.beforeTurnId ? String(m.params.beforeTurnId) : null;
+      if (before?.startsWith("missing")) return fail(`turn ${before} not found`);
+      const src = findRollout(m.params.threadId);
+      let base: { thread_id: string; end_byte_offset: number } | null = null;
+      if (src) {
+        const raw = readFileSync(src, "utf8");
+        let end = Buffer.byteLength(raw);
+        if (before) {
+          let at = 0;
+          end = -1;
+          for (const line of raw.split("\n")) {
+            if (line.includes(`"turn_id":"${before}"`)) {
+              end = at;
+              break;
+            }
+            at += Buffer.byteLength(line) + 1;
+          }
+          if (end < 0) return fail(`turn ${before} not found`);
+        }
+        base = { thread_id: m.params.threadId, end_byte_offset: end };
+      }
+      const id = uuid7();
+      reply(threadReply(id, m.params));
+      if (!state.forkNoFile) record(id, { type: "session_meta", payload: { id, cwd: m.params.cwd ?? process.cwd(), originator: "ckanban", forked_from_id: m.params.threadId, ...(base ? { history_base: base } : {}) } });
+      return;
+    }
     default:
       return fail(`unknown method ${m.method}`);
   }

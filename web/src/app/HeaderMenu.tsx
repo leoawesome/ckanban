@@ -16,6 +16,9 @@ export interface MenuItem {
   separator?: boolean;
   /** Destructive (red), e.g. Stop agents in the huddle's phone sheet. */
   danger?: boolean;
+  /** Why it can't be picked (e.g. the ticket's AI has no / menu): phone sheets (MoreSheet) show the row greyed with this
+   *  line under its label, and a tap does nothing. */
+  off?: string;
 }
 
 /** "⋯" overflow menu at the end of the top bar for things you need now and then. ↑↓ move, Esc closes. */

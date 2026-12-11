@@ -14,6 +14,7 @@ pub mod gemini;
 pub mod grok;
 pub mod history;
 pub mod run;
+pub mod terminal;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -133,6 +134,13 @@ impl Providers {
         }
     }
 
+    /// Someone looks at the usage (`Provider::want_usage`).
+    pub fn want_usage(&self) {
+        for p in &self.list {
+            p.want_usage();
+        }
+    }
+
     /// Claude Code (always there).
     pub fn claude(&self) -> std::sync::Arc<dyn Provider> {
         self.get(CLAUDE).unwrap_or_else(|| self.list[0].clone())
@@ -225,12 +233,15 @@ pub struct Identity {
     pub frontdesk: Option<String>,
     /// `<board>/<chat>` of a quick chat (`CKANBAN_QUICK_CHAT`): the board's tools know they run in one.
     pub quick_chat: Option<String>,
+    /// An ask_ticket answer's pass (`CKANBAN_ASK=<board>/<target>/<secret>`, `runloop/ask.rs`): its board tools may
+    /// only read that one ticket's chat and details.
+    pub ask: Option<String>,
 }
 
 impl Identity {
     /// The identity as environment variables (`RUN_IDENTITY_ENV`), only those set.
     pub fn vars(&self) -> Vec<(&'static str, String)> {
-        [("CKANBAN_OUTPUT_DIR", &self.output_dir), ("CKANBAN_TICKET", &self.ticket), ("CKANBAN_HUDDLE_AGENT", &self.huddle_agent), ("CKANBAN_FRONTDESK", &self.frontdesk), ("CKANBAN_QUICK_CHAT", &self.quick_chat)]
+        [("CKANBAN_OUTPUT_DIR", &self.output_dir), ("CKANBAN_TICKET", &self.ticket), ("CKANBAN_HUDDLE_AGENT", &self.huddle_agent), ("CKANBAN_FRONTDESK", &self.frontdesk), ("CKANBAN_QUICK_CHAT", &self.quick_chat), ("CKANBAN_ASK", &self.ask)]
             .into_iter()
             .filter_map(|(k, v)| v.clone().map(|v| (k, v)))
             .collect()
@@ -322,9 +333,13 @@ pub struct Narrow {
 pub struct Capabilities {
     /// The Context panel: the provider's own `/context` on a copy of the conversation.
     pub context_panel: bool,
-    /// Rewind, fork from a message and Branch: cutting and copying the stored conversation into another folder.
+    /// Rewind and Fork from here: the conversation cut back to before one of the user's messages (Claude: its session
+    /// file; Codex: a copy of its thread made before that turn). The folder's files come back from the board's own
+    /// snapshots for every AI.
     pub rewind: bool,
-    /// Open a conversation in a terminal (`claude --resume`).
+    /// Branch: the whole conversation copied into a new ticket (`Provider::copy_conversation`).
+    pub branch: bool,
+    /// Open a conversation in a terminal (`claude --resume`, `codex resume`, `agy --conversation`, `grok --resume`).
     pub terminal: bool,
     /// The provider's own tool servers and account connectors: the Agents and Connections settings, their sign-ins.
     pub connections: bool,
@@ -334,9 +349,25 @@ pub struct Capabilities {
     pub artifacts: bool,
     /// The chat's `/` menu of the provider's own skills and commands.
     pub slash_commands: bool,
+    /// The provider reports the tokens a conversation uses and its window size, so the board can show "X of N
+    /// tokens" without the Context panel's breakdown.
+    pub context_total: bool,
+    /// Its own browser or computer use that runs can use (Claude in Chrome), apart from the board's browser servers.
+    pub browser: bool,
     /// A message sent while it works reaches the AI at its next step (Claude's input, Codex's `turn/steer`); without
     /// it the message waits for the end of the whole turn, and Send now ends the turn early (`RunHandle::interrupt`).
     pub steer: bool,
+}
+
+/// Where a copied conversation's earlier messages show (`Provider::copy_chat`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CopyChat {
+    /// In the copy's own stored chat (Codex: its fork file points back at the original's).
+    Own,
+    /// Only once the copy has been used (Grok writes the copied messages with its first answer).
+    AfterUse,
+    /// Never (Gemini: the copy remembers them but stores only its new messages); the board shows the original's.
+    Never,
 }
 
 /// The callbacks of a run; they run on the run's task, in order, and must not block.
@@ -418,9 +449,30 @@ pub trait Provider: Send + Sync {
     fn fork(&self, from: &str, cwd: &Path) -> Result<String, String>;
     /// Deletes a fork made by `fork` once it is no longer needed. Blocking.
     fn discard(&self, id: &str);
+    /// Branch, Fork from here and Codex's Rewind: a copy of conversation `from` (kept in `from_cwd`) that works in
+    /// `to_cwd`, the whole of it, or (`before`: a turn id the history reader gave a user message as `turnId`) only
+    /// what came before that turn. Answers the copy's id. Claude's copies are the board's own (`runloop/branch.rs`), so
+    /// it answers an error here, as does any AI without `Capabilities::branch`.
+    fn copy_conversation(&self, _from: &str, _from_cwd: &Path, _to_cwd: &Path, _before: Option<&str>) -> BoxFuture<'static, Result<String, String>> {
+        let name = provider_name(self.id());
+        Box::pin(async move { Err(format!("{name} conversations can't be copied")) })
+    }
+    /// Whether a copy made by `copy_conversation` shows the earlier messages in its own stored chat.
+    fn copy_chat(&self) -> CopyChat {
+        CopyChat::Own
+    }
     /// The conversation is open somewhere else (a terminal), so an unattended run must not take it over. workdir: the
     /// folder the user opened it from, if the ticket has one.
     fn open_elsewhere(&self, id: &str, workdir: Option<&str>) -> BoxFuture<'static, bool>;
+    /// The terminal command that reopens conversation `id` in folder `dir` (`resumeCommand`), None when the provider
+    /// can't open one in a terminal (`Capabilities::terminal`).
+    fn resume_command(&self, dir: &str, id: &str) -> Option<String> {
+        self.capabilities().terminal.then(|| terminal::resume_command(self.id(), dir, id))
+    }
+    /// A process command line (`ps`) is this provider's program with conversation `id` open in it.
+    fn is_open_command(&self, line: &str, id: &str) -> bool {
+        terminal::is_open_command(self.id(), line, id)
+    }
 
     // 3. Run events (the board's run-log format, see the README).
     /// The run's final text: the last turn's result, else its last reply.
@@ -462,4 +514,7 @@ pub trait Provider: Send + Sync {
     }
     /// Starts keeping `usage` fresh in the background (once, at board start, on a tokio runtime).
     fn watch_usage(&self) {}
+    /// Someone looks at the usage (the usage popover, Settings): a meter that polls only while wanted (Gemini's,
+    /// Grok's) goes on polling for a while, and polls now when what it kept is old.
+    fn want_usage(&self) {}
 }

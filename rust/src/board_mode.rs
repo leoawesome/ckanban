@@ -82,6 +82,8 @@ const CHAT_BODY_LIMIT: usize = 8 << 20;
 
 /// The Telegram front desk's header: its requests go through Bun's gate (as in routes.rs).
 const FRONT_DESK_HEADER: &str = "x-ckanban-frontdesk";
+const QUICK_CHAT_HEADER: &str = "x-ckanban-quick-chat";
+use ckanban_board::runloop::ask::ASK_HEADER;
 /// How long board mode waits for the data lock (an owner that is stopping lets go in a moment).
 const LOCK_WAIT: Duration = Duration::from_secs(5);
 /// The largest request body the board's own routes read (a squad with every field full is well under 1 MB).
@@ -854,6 +856,7 @@ impl BoardMode {
             // Every line of the header, as Bun's `headers.get` reads it.
             run: request::header_text(h, RUN_HEADER),
             huddle: request::has(h, HUDDLE_HEADER),
+            ask: request::header_text(h, ASK_HEADER),
         };
         let reply = self.sessions.answer(r).await?;
         let status = StatusCode::from_u16(reply.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
@@ -1418,6 +1421,15 @@ impl BoardMode {
         if via == Listener::Remote {
             self.note_visit();
         }
+        // 2a. An ask_ticket answer's pass: only reads of its one ticket, and nothing else it might claim to be.
+        if req.headers().contains_key(ASK_HEADER) {
+            let h = req.headers();
+            let other = [RUN_HEADER, HUDDLE_HEADER, QUICK_CHAT_HEADER, FRONT_DESK_HEADER].iter().any(|n| h.contains_key(*n)) || h.get_all(ASK_HEADER).iter().count() > 1 || wants_upgrade(h);
+            let pass = request::header_text(h, ASK_HEADER).unwrap_or_default();
+            if let Err(why) = ckanban_board::runloop::ask::ask_gate(req.method().as_str(), req.uri().path(), &pass, other) {
+                return self.error(StatusCode::FORBIDDEN, &why);
+            }
+        }
         // 2b. The Telegram front desk (P1c): its gate before any route, as in Bun's `api()`.
         if let Some(desk) = request::header_text(req.headers(), FRONT_DESK_HEADER) {
             return self.desk_request(desk, req, via).await;
@@ -1779,6 +1791,11 @@ impl BoardMode {
             Own::Providers | Own::ProvidersRefresh => {
                 let plan = self.plan_kept.get().cloned();
                 let usage = |id: &str| if id == ckanban_board::provider::CLAUDE { plan.as_ref().map(|f| f()).unwrap_or(Value::Null) } else { Value::Null };
+                // Check again (Settings) or `?usage=1` (the usage popover, Settings opened): Gemini's and Grok's meters
+                // poll only while someone wants them.
+                if matches!(own, Own::ProvidersRefresh) || query_value(query, "usage").as_deref() == Some("1") {
+                    self.catalog.want_usage();
+                }
                 let v = if matches!(own, Own::ProvidersRefresh) { self.catalog.refresh(usage).await } else { self.catalog.list(usage).await };
                 self.json_at(StatusCode::OK, &v)
             }

@@ -104,6 +104,28 @@ pub fn earlier_sessions(t: &Obj) -> Vec<(String, Value)> {
         .unwrap_or_default()
 }
 
+/// A copied chat shown above a Branch's own (`runloop/branch.rs`, an AI whose copy doesn't show what came before):
+/// its entries up to `upTo`, or none when the copy shows them itself by now (`carried` and the copy, the chat right
+/// after it, has `copy_len` entries). None: an ordinary earlier session ("Send in a fresh chat").
+pub fn copied_part(s: &Value, copy_len: usize) -> Option<Option<usize>> {
+    if s.get("copied") != Some(&Value::Bool(true)) {
+        return None;
+    }
+    if s.get("carried") == Some(&Value::Bool(true)) && copy_len > 0 {
+        return Some(Some(0));
+    }
+    Some(s.get("upTo").and_then(Value::as_u64).map(|n| n as usize))
+}
+
+/// The note under a copied chat. `still`: the copy is still the ticket's chat (no "Send in a fresh chat" since), so
+/// the AI remembers the messages.
+pub fn copied_note(t: &Obj, still: bool) -> String {
+    if !still {
+        return "Copied from the earlier chat.".to_string();
+    }
+    format!("Copied from the earlier chat: {} still remembers the messages above.", crate::provider::ticket_ai_name(&Value::Object(t.clone())))
+}
+
 /// The ticket's current session id.
 pub fn session_id(t: &Obj) -> Option<String> {
     t.get("sessionId").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)
@@ -112,6 +134,7 @@ pub fn session_id(t: &Obj) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn reads_ticket_files() {
@@ -131,5 +154,16 @@ mod tests {
         assert_eq!(src.tickets("b").len(), 1);
         assert!(src.ticket("b", "../b").is_none());
         assert!(earlier_sessions(&t).is_empty());
+    }
+
+    #[test]
+    fn a_copied_chat_is_remembered_only_while_its_copy_is_the_chat() {
+        let Value::Object(t) = json!({ "provider": "gemini", "conversationProvider": "gemini" }) else { unreachable!() };
+        assert_eq!(copied_note(&t, true), "Copied from the earlier chat: Gemini still remembers the messages above.");
+        assert_eq!(copied_note(&t, false), "Copied from the earlier chat.");
+        let carried = json!({ "sessionId": "a", "copied": true, "carried": true, "upTo": 4 });
+        assert_eq!(copied_part(&carried, 0), Some(Some(4)));
+        assert_eq!(copied_part(&carried, 6), Some(Some(0)));
+        assert_eq!(copied_part(&json!({ "sessionId": "a" }), 6), None);
     }
 }

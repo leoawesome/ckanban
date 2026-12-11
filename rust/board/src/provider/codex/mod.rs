@@ -77,6 +77,19 @@ const LIMIT_KINDS: [&str; 4] = ["usageLimitExceeded", "rateLimitExceeded", "apiK
 /// The error kinds worth one more try.
 const TRANSIENT_KINDS: [&str; 5] = ["serverOverloaded", "internalServerError", "responseStreamDisconnected", "responseStreamConnectionFailed", "httpConnectionFailed"];
 
+/// How long one copy of a thread may take (a short app-server: start, handshake, `thread/fork`).
+const COPY_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// `thread/fork`'s params: the thread, the folder the copy works in, and the turn it stops before (that turn and every
+/// later one left out).
+pub fn fork_params(from: &str, cwd: &Path, before: Option<&str>) -> Value {
+    let mut p = serde_json::json!({ "threadId": from, "cwd": cwd.to_string_lossy() });
+    if let Some(t) = before {
+        p["beforeTurnId"] = Value::String(t.to_string());
+    }
+    p
+}
+
 /// When the limit resets (ms), from the run's last `rate_limits` event (`usage::limit_reset`).
 fn reset_of(events: &[Value]) -> Option<f64> {
     let rl = events.iter().rev().find(|e| ty(e) == Some("system") && e.get("subtype").and_then(Value::as_str) == Some("rate_limits"))?.get("rate_limits")?;
@@ -90,7 +103,11 @@ impl Provider for CodexProvider {
 
     fn capabilities(&self) -> Capabilities {
         // A message sent mid-turn steers it (`turn/steer`).
-        Capabilities { steer: true, ..Default::default() }
+        // `browser` stays off: no own browser worked in a board run on this Mac (provider README, "browser").
+        // Rewind and Fork from here copy the thread before a turn (`thread/fork` with `beforeTurnId`); Branch copies
+        // all of it. Its plan windows (`usage.rs`) show in the header and its runs' plan share in the ticket's Usage tab;
+        // it reports the tokens a conversation uses and its window (`system`/`context_usage` events, `translate.rs`).
+        Capabilities { rewind: true, branch: true, terminal: true, usage_meter: true, context_total: true, steer: true, ..Capabilities::default() }
     }
 
     fn setup(&self) -> BoxFuture<'static, Setup> {
@@ -120,9 +137,27 @@ impl Provider for CodexProvider {
 
     fn discard(&self, _id: &str) {}
 
-    fn open_elsewhere(&self, _id: &str, _workdir: Option<&str>) -> BoxFuture<'static, bool> {
-        // The board opens no Codex thread in a terminal.
-        async { false }.boxed()
+    fn copy_conversation(&self, from: &str, _from_cwd: &Path, to_cwd: &Path, before: Option<&str>) -> BoxFuture<'static, Result<String, String>> {
+        let program = self.program();
+        let params = fork_params(from, to_cwd, before);
+        async move {
+            let program = program.ok_or_else(|| "Codex isn't installed on this Mac".to_string())?;
+            let path = path_for_runs(&std::env::var("PATH").unwrap_or_default());
+            let asked = tokio::time::timeout(COPY_WAIT, setup::ask_calls(Path::new(&program), &path, &[("thread/fork", params)])).await;
+            let answer = match asked {
+                Ok(Some(mut a)) if !a.is_empty() => a.remove(0),
+                _ => return Err("Codex didn't answer, so the conversation wasn't copied".into()),
+            };
+            let r = answer.map_err(|e| format!("Codex couldn't copy the conversation: {e}"))?;
+            r.pointer("/thread/id").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string).ok_or_else(|| "Codex copied the conversation but gave no id".to_string())
+        }
+        .boxed()
+    }
+
+    fn open_elsewhere(&self, id: &str, _workdir: Option<&str>) -> BoxFuture<'static, bool> {
+        // `codex resume <thread id>` in a terminal (`provider::terminal`).
+        let id = id.to_string();
+        async move { crate::provider::terminal::is_open(super::CODEX, &id).await }.boxed()
     }
 
     fn final_text(&self, events: &[Value]) -> String {
@@ -240,7 +275,14 @@ mod tests {
         assert!(p.transient_error(&[auth], "").is_none());
         assert!(p.conversation_missing("no rollout found for thread id 01a2", &[]));
         assert_eq!(p.conversation_id(&[json!({ "type": "system", "subtype": "init", "session_id": "th" })]).as_deref(), Some("th"));
-        assert_eq!(p.capabilities(), Capabilities { steer: true, ..Default::default() });
+        assert_eq!(p.capabilities(), Capabilities { rewind: true, branch: true, terminal: true, usage_meter: true, context_total: true, steer: true, ..Capabilities::default() });
+    }
+
+    #[test]
+    fn a_copy_names_the_turn_it_stops_before() {
+        let p = fork_params("th", Path::new("/w"), Some("turn2"));
+        assert_eq!(p, json!({ "threadId": "th", "cwd": "/w", "beforeTurnId": "turn2" }));
+        assert!(fork_params("th", Path::new("/w"), None).get("beforeTurnId").is_none());
     }
 
     #[test]

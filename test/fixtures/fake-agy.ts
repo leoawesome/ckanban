@@ -11,12 +11,14 @@
 // update_status call through `call_mcp_tool`), SHELL (a `run_command`; without --dangerously-skip-permissions it asks
 // first, and runs only when allowed), EDIT (asks to write /etc/fake-agy.txt when it may not skip asking), SLEEP (a
 // `sleep 300` that waits to be cancelled), LIMIT (the prompt fails with agy's quota words, resetting in 2 hours),
-// RESULT-DONE (the answer ends with a done result line). The answer is "Done: <message>".
+// RESULT-DONE (the answer ends with a done result line), THINK (a thought in two chunks first), TOOLS-WAIT (as Grok: its
+// tool servers start first, `_x.ai/mcp/init_progress` 0 then 1 of 2, then `_x.ai/mcp_initialized`). The answer is "Done: <message>".
 // Started as Grok (`grok --no-auto-update agent [--always-approve] stdio`, `grok --no-auto-update whoami|models`) it
 // speaks Grok's dialect as grok 2.0.15 does: `authenticate` (cached_token) before session/new, tool names in
 // `_meta."x.ai/tool"` (read_file, run_terminal_command, write, use_tool "<server>__<tool>"), asks only before an edit
 // (allow_always offered first) unless --always-approve, usage in the answer's `_meta.usage`, `_x.ai/*` notifications,
-// "Path not found." for a lost session, and the monthly limit words for LIMIT.
+// "Path not found." for a lost session, and the monthly limit words for LIMIT. `usage --json` prints each program's
+// plan usage.
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
@@ -37,6 +39,16 @@ if (grok && argv[1] === "whoami") {
 if (grok && argv[1] === "models") {
   if (state.signedOut) console.log("Available models:\n  * default");
   else console.log(`You are logged in.\n\nDefault model: grok-fake\n\nAvailable models:\n${MODELS.map((m, i) => `  ${i ? "-" : "*"} ${m}${i ? "" : " (default)"}`).join("\n")}`);
+  process.exit(0);
+}
+
+// `agy usage --json` / `grok --no-auto-update usage --json`: a plan usage answer in each program's own shape (agy: 25%
+// of its weekly bucket left; Grok: 12.5% of its monthly window used), or the sign-in words when signed out.
+if ((grok ? argv[1] : argv[0]) === "usage") {
+  const reset = new Date(Date.now() + 3 * 86_400_000).toISOString();
+  if (state.signedOut) console.log(grok ? "Not logged in. Run `grok login` to sign in." : "Error: Please sign in to view your usage.");
+  else if (grok) console.log(JSON.stringify({ status: "ok", plan: "Team", period: "monthly", usedPercent: 12.5, resetsAt: reset, payAsYouGo: { mode: "noPersonalLimit", usedCents: 0 }, partialFailure: null }, null, 2));
+  else console.log(JSON.stringify({ status: "SUCCESS", command: { name: "usage", data: { groups: [{ name: "Gemini Models", buckets: [{ id: "gemini-weekly", name: "Weekly Limit Remaining", window: "weekly", remaining_fraction: 0.25, reset_time: reset }] }] } } }));
   process.exit(0);
 }
 
@@ -63,7 +75,8 @@ const ask = (method: string, params: unknown) =>
   });
 let cancel: (() => void) | null = null;
 
-const models = () => ({ availableModels: MODELS.map((m) => ({ modelId: m, name: m })), currentModelId: model });
+// Grok lists each model's window (`_meta.totalContextTokens`); agy gives it in `usage_update` instead.
+const models = () => ({ availableModels: MODELS.map((m) => ({ modelId: m, name: m, ...(grok ? { _meta: { totalContextTokens: 256000 } } : {}) })), currentModelId: model });
 
 async function prompt(id: unknown, sessionId: string, text: string) {
   let cancelled = false;
@@ -78,6 +91,17 @@ async function prompt(id: unknown, sessionId: string, text: string) {
     return;
   }
   if (grok) send({ method: "_x.ai/queue/changed", params: { sessionId, entries: [], runningKind: "prompt" } });
+  if (grok && text.includes("TOOLS-WAIT")) {
+    // Grok waits for its tool servers before the first model call, saying how many are up.
+    const pause = () => new Promise((r) => setTimeout(r, 150));
+    send({ method: "_x.ai/mcp/init_progress", params: { sessionId, total: 2, connected: 0 } });
+    await pause();
+    send({ method: "_x.ai/mcp/init_progress", params: { sessionId, total: 2, connected: 1 } });
+    send({ method: "_x.ai/mcp/init_progress", params: { sessionId, total: 2, connected: 1 } });
+    await pause();
+    send({ method: "_x.ai/mcp_initialized", params: { sessionId } });
+  }
+  if (text.includes("THINK")) for (const t of ["Thinking ", "it over"]) update(sessionId, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: t } });
   update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Working on it" }, messageId: "step-1" });
   let step = 2;
   const tool = async (name: string, args: Record<string, unknown>, kind: string, title: string, output: string, locations?: unknown[]) => {
@@ -123,7 +147,7 @@ async function prompt(id: unknown, sessionId: string, text: string) {
     await Promise.race([stop, new Promise((r) => setTimeout(r, 300_000))]);
     update(sessionId, { sessionUpdate: "tool_call_update", ...base, status: "failed" });
   }
-  const answer = (stopReason: string, usage: Record<string, number>) => (grok ? { stopReason, _meta: { totalTokens: 9, usage } } : { stopReason, usage });
+  const answer = (stopReason: string, usage: Record<string, number>) => (grok ? { stopReason, _meta: { totalTokens: 22444, usage } } : { stopReason, usage });
   if (cancelled) {
     send({ id, result: answer("cancelled", { inputTokens: 1, outputTokens: 0, totalTokens: 1 }) });
     return;
@@ -133,7 +157,8 @@ async function prompt(id: unknown, sessionId: string, text: string) {
   if (text.includes("RESULT-DONE")) words += '\nCKANBAN_RESULT: {"status":"done","prUrl":null,"summary":"fake agy done"}';
   update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: words.slice(0, 5) }, messageId: `step-${step}` });
   update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: words.slice(5) }, messageId: `step-${step}` });
-  update(sessionId, { sessionUpdate: "usage_update", used: 1000, size: 1048576 });
+  // agy says how full the session is; Grok has no usage_update (its answer's `_meta.totalTokens` says it).
+  if (!grok) update(sessionId, { sessionUpdate: "usage_update", used: 1000, size: 1048576 });
   cancel = null;
   if (grok) send({ method: "_x.ai/session_notification", params: { sessionId, update: { sessionUpdate: "turn_completed", stop_reason: "end_turn", usage: { inputTokens: 100 } } } });
   send({ id, result: answer("end_turn", { inputTokens: 100, outputTokens: 10, cachedReadTokens: 5, thoughtTokens: 2, totalTokens: 117 }) });
@@ -143,7 +168,7 @@ const rl = createInterface({ input: process.stdin });
 rl.on("line", (line) => {
   if (!line.trim()) return;
   const m = JSON.parse(line);
-  if (m.method) log({ method: m.method, params: m.params, argv, mcpImports });
+  if (m.method) log({ method: m.method, params: m.params, argv, mcpWait: process.env.GROK_MCP_STARTUP_TIMEOUT_SECS ?? null, mcpImports });
   if (!m.method && m.id != null && waiting.has(String(m.id))) {
     waiting.get(String(m.id))!(m.result);
     waiting.delete(String(m.id));
@@ -199,6 +224,17 @@ rl.on("line", (line) => {
       break;
     case "session/cancel":
       cancel?.();
+      break;
+    case "session/fork":
+      // agy's copy of a whole conversation (Grok answers "Method not found", as the real one does).
+      if (grok) send({ id: m.id, error: { code: -32601, message: "Method not found" } });
+      else if (!p.cwd) send({ id: m.id, error: { code: -32602, message: "Invalid params: cwd" } });
+      else send({ id: m.id, result: { sessionId: crypto.randomUUID(), models: models() } });
+      break;
+    case "_x.ai/session/fork":
+      if (!grok || !authed) send({ id: m.id, error: { code: -32601, message: "Method not found" } });
+      else if (!p.sourceSessionId || !p.sourceCwd || !p.newCwd) send({ id: m.id, error: { code: -32602, message: "Invalid params" } });
+      else send({ id: m.id, result: { newSessionId: crypto.randomUUID(), chatMessagesCopied: 2, updatesCopied: 2, parentSessionId: p.sourceSessionId, newCwd: p.newCwd } });
       break;
     default:
       if (m.id != null) send({ id: m.id, error: { code: -32601, message: `Method not found: ${m.method}` } });

@@ -200,3 +200,67 @@ fn recent_threads_of_a_folder() {
     assert!(files.recent("/elsewhere", 10).is_empty());
     assert_eq!(files.find(PROBE_ID), Some(day.join(format!("rollout-2026-12-10T23-15-10-{PROBE_ID}.jsonl"))));
 }
+
+fn turn_line(turn: &str, item: Value) -> String {
+    format!("{}\n", json!({ "timestamp": "2026-12-10T15:15:20.000Z", "type": "event_msg", "payload": { "type": "item_completed", "turn_id": turn, "item": item } }))
+}
+
+fn said(id: &str, text: &str) -> Value {
+    json!({ "type": "UserMessage", "id": id, "content": [{ "type": "text", "text": text }] })
+}
+
+fn answered(id: &str, text: &str) -> Value {
+    json!({ "type": "AgentMessage", "id": id, "content": [{ "type": "Text", "text": text }] })
+}
+
+#[test]
+fn the_message_that_starts_a_turn_can_be_rewound_to() {
+    let raw = [
+        turn_line("t1", said("u1", "first")),
+        turn_line("t1", answered("a1", "one")),
+        // Sent while turn t1 ran: part of it, so no rewind of its own.
+        turn_line("t1", said("u2", "steer")),
+        turn_line("t2", said("u3", "second")),
+        turn_line("t3", said("u4", "<ckanban-context note=\"Board started work\">\nrules\n</ckanban-context>")),
+    ]
+    .concat();
+    let p = parse_rollout(&raw);
+    let e = &p.entries;
+    assert_eq!((e[0]["rewind"].clone(), e[0]["turnId"].clone()), (json!(true), json!("t1")));
+    assert_eq!(e[2].get("rewind"), None);
+    assert_eq!((e[3]["rewind"].clone(), e[3]["turnId"].clone()), (json!(true), json!("t2")));
+    // The board's own prompt is never a rewind point.
+    assert_eq!(e[4].get("rewind"), None);
+}
+
+#[test]
+fn a_copy_shows_the_original_up_to_where_it_was_made() {
+    let t = tempfile::tempdir().unwrap();
+    let sessions = t.path().join("sessions");
+    let day = sessions.join("2026/12/10");
+    std::fs::create_dir_all(&day).unwrap();
+    let head = turn_line("t1", said("u1", "first")) + &turn_line("t1", answered("a1", "one"));
+    let original = head.clone() + &turn_line("t2", said("u2", "second")) + &turn_line("t2", answered("a2", "two"));
+    std::fs::write(day.join(format!("rollout-2026-12-10T23-15-10-{PROBE_ID}.jsonl")), &original).unwrap();
+    let meta = json!({ "timestamp": "2026-12-11T03:46:41.755Z", "type": "session_meta", "payload": {
+        "id": "01a26335-d3d5-7df1-9e01-3f5ed112b2b9", "forked_from_id": PROBE_ID,
+        "history_base": { "thread_id": PROBE_ID, "end_ordinal_exclusive": 2, "end_byte_offset": head.len() } } });
+    let copy = format!("{meta}\n") + &turn_line("t9", said("u9", "after the copy"));
+    let files = CodexFiles::new(sessions.clone());
+    let mut r = files.reader();
+    r.feed(copy.as_bytes());
+    let p = r.result();
+    let texts: Vec<&str> = p.entries.iter().map(|e| e["text"].as_str().unwrap_or("")).collect();
+    assert_eq!(texts, vec!["first", "one", "after the copy"]);
+    // The original's turns stay rewind points in the copy (the copy has them too).
+    assert_eq!(p.entries[0]["turnId"], json!("t1"));
+    assert_eq!(p.entries[2]["turnId"], json!("t9"));
+    // Each names the thread whose turn it is when that isn't the copy's own.
+    assert_eq!(p.entries[0]["turnThread"], json!(PROBE_ID));
+    assert!(p.entries[2].get("turnThread").is_none());
+    // An original that can't be found: the copy shows from its own start.
+    let gone = CodexFiles::new(t.path().join("elsewhere"));
+    let mut r = gone.reader();
+    r.feed(copy.as_bytes());
+    assert_eq!(r.result().entries.len(), 1);
+}

@@ -59,7 +59,9 @@ fn fake() -> Option<Fake> {
     let bin = dir.path().join("codex");
     // Its state file is the folder's own unless the run names one (a poll names none).
     let state = dir.path().join("state.json");
-    std::fs::write(&bin, format!("#!/bin/sh\nexport FAKE_CODEX_STATE=\"${{FAKE_CODEX_STATE:-{}}}\"\nexec \"{}\" \"{}\" \"$@\"\n", state.display(), bun.display(), script.display())).unwrap();
+    // Its chat files go to the temp folder, never the Mac's real ~/.codex.
+    let home = dir.path().join("codex-home");
+    std::fs::write(&bin, format!("#!/bin/sh\nexport FAKE_CODEX_STATE=\"${{FAKE_CODEX_STATE:-{}}}\"\nexport CODEX_HOME=\"{}\"\nexec \"{}\" \"{}\" \"$@\"\n", state.display(), home.display(), bun.display(), script.display())).unwrap();
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
     let provider = CodexProvider::new(bin.to_string_lossy().into_owned());
@@ -447,4 +449,27 @@ async fn the_usage_meter_keeps_what_runs_and_polls_report_and_a_limit_resets_wit
     std::fs::write(&state, r#"{"signedOut":true}"#).unwrap();
     assert_eq!(poll(&f.provider.bin).await, Poll::SignedOut);
     assert_eq!(poll("/nowhere/codex").await, Poll::NotFound);
+}
+
+/// Branch, Fork from here and Rewind: `thread/fork` names the thread, the copy's folder and the turn it stops before.
+#[tokio::test]
+async fn a_thread_is_copied_whole_or_up_to_a_turn() {
+    let Some(f) = fake() else { return };
+    // A wrapper that logs what the copy's short app-server is asked (a copy names no run's environment).
+    let log = f.dir.path().join("copy.jsonl");
+    let bin = f.dir.path().join("codex-copy");
+    std::fs::write(&bin, format!("#!/bin/sh\nexport FAKE_CODEX_LOG=\"{}\"\nexec \"{}\" \"$@\"\n", log.display(), f.provider.bin)).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let p = CodexProvider::new(bin.to_string_lossy().into_owned());
+    let from = "01a26336-3b40-7ca3-ac3e-85715100d388";
+    let whole = p.copy_conversation(from, Path::new("/src"), Path::new("/dest"), None).await.unwrap();
+    let cut = p.copy_conversation(from, Path::new("/src"), Path::new("/dest"), Some("turn-2")).await.unwrap();
+    assert!(whole.len() == 36 && cut.len() == 36 && whole != cut && whole != from);
+    let asked: Vec<Value> = std::fs::read_to_string(&log).unwrap().lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|l| l["method"] == "thread/fork").map(|l| l["params"].clone()).collect();
+    assert_eq!(asked, vec![json!({ "threadId": from, "cwd": "/dest" }), json!({ "threadId": from, "cwd": "/dest", "beforeTurnId": "turn-2" })]);
+    // A turn Codex doesn't know: its words, no copy.
+    let e = p.copy_conversation(from, Path::new("/src"), Path::new("/dest"), Some("missing-turn")).await.unwrap_err();
+    assert!(e.contains("couldn't copy") && e.contains("missing-turn"), "{e}");
+    assert!(CodexProvider::new("/nowhere/codex").copy_conversation(from, Path::new("/s"), Path::new("/d"), None).await.unwrap_err().contains("isn't installed"));
 }

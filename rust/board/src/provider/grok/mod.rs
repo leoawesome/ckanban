@@ -15,21 +15,26 @@
 //!   then `use_tool {tool_name: "<server>__<tool>", tool_input}`; the name is in `_meta."x.ai/tool".name` (the first
 //!   `tool_call`'s `title` is the same raw name).
 //! - Extra notifications (`_x.ai/session_notification` with `turn_completed`, `retry_state`, hooks...; `_x.ai/*`) are
-//!   not `session/update` and are left out by the runner. Usage is in the prompt answer's `_meta.usage`.
+//!   not `session/update` and are left out by the runner, except `_x.ai/mcp/init_progress` and `_x.ai/mcp_initialized`
+//!   (`tools_starting`): before its first model call Grok waits for every tool server it knows, its own finds too,
+//!   so the card says so ("Waiting for Grok's tools to start (1 of 2 ready)"). `GROK_MCP_STARTUP_TIMEOUT_SECS` caps
+//!   that wait at 20 s (`env`). Usage is in the prompt answer's `_meta.usage`.
 //! - A missing conversation: "Path not found." (`FS_NOT_FOUND`).
 //! - History: `history.rs`.
+//! - Plan meter: `grok --no-auto-update usage --json` (`read_usage`: one window, `usedPercent` already a percent).
 
 pub mod history;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 
-use super::acp::dialect::{Dialect, ID_EFFORTS, find_program, probe_output, reset_in, split_effort};
-use super::{ChatHistory, LimitHit, ModelChoice, Setup};
+use super::acp::dialect::{Dialect, ID_EFFORTS, ToolsStart, find_program, probe_output, reset_in, split_effort};
+use super::acp::usage::{self, Poll as UsagePoll};
+use super::{ChatHistory, CopyChat, LimitHit, ModelChoice, Setup};
 
 /// Grok's reasoning levels, lowest first.
 pub const EFFORTS: [&str; 4] = ID_EFFORTS;
@@ -48,6 +53,13 @@ const NO_UPDATE: &str = "--no-auto-update";
 /// on every run. Grok's inner agent host still reads `~/.cursor/mcp.json` itself (as `user-<name>`); no switch turns
 /// that off short of another HOME, which would lose the user's own git and tools.
 pub const RUN_ENV: [(&str, &str); 2] = [("GROK_CURSOR_MCPS_ENABLED", "false"), ("GROK_CLAUDE_MCPS_ENABLED", "false")];
+
+/// Grok's own limit on how long it waits for its tool servers before the first model call (its default is 60 s, and it
+/// also starts servers it finds itself, such as `~/.cursor/mcp.json`'s: one that never answers held every run for a
+/// minute). 20 s leaves the board's own servers (an `npx` browser server on a busy Mac) room. A value already set in
+/// the daemon's environment wins.
+const MCP_WAIT_ENV: &str = "GROK_MCP_STARTUP_TIMEOUT_SECS";
+const MCP_WAIT_SECS: &str = "20";
 
 /// Grok's agent, started as `bin` (`CKANBAN_GROK_BIN`, else `grok`).
 pub struct GrokDialect {
@@ -133,6 +145,27 @@ pub fn read_whoami(text: &str) -> Option<bool> {
     None
 }
 
+/// `grok usage --json`'s answer as the meter's window: `{status:"ok", plan:"Team", period:"monthly", usedPercent
+/// (already a percent: 0.264 is 0.26%), resetsAt (ISO)}`.
+pub fn read_usage(text: &str) -> UsagePoll {
+    let v = usage::json_in(text);
+    let used = v.as_ref().filter(|v| v.get("status").and_then(Value::as_str) == Some("ok")).and_then(|v| v.get("usedPercent").and_then(Value::as_f64).map(|u| (v, u)));
+    let Some((v, used)) = used else {
+        return if usage::signed_out_words(text) { UsagePoll::SignedOut } else { UsagePoll::NoAnswer };
+    };
+    let period = v.get("period").and_then(Value::as_str).unwrap_or("monthly");
+    UsagePoll::Plan {
+        plan: v.get("plan").and_then(Value::as_str).map(str::to_string),
+        windows: vec![usage::Window {
+            id: period.to_string(),
+            label: period.to_string(),
+            window_minutes: usage::period_minutes(period),
+            used_percent: usage::round2(used),
+            resets_at_ms: v.get("resetsAt").and_then(Value::as_str).and_then(ckanban_core::time::parse_date),
+        }],
+    }
+}
+
 /// Finds grok and asks `grok whoami` (signed in) and `grok models` (its models), side by side.
 pub async fn probe(bin: &str) -> Setup {
     let extra = extra_dirs();
@@ -171,6 +204,25 @@ impl Dialect for GrokDialect {
 
     fn program(&self) -> Option<PathBuf> {
         find(&self.bin)
+    }
+
+    fn env(&self) -> Vec<(String, String)> {
+        if std::env::var_os(MCP_WAIT_ENV).is_some() {
+            return Vec::new();
+        }
+        vec![(MCP_WAIT_ENV.into(), MCP_WAIT_SECS.into())]
+    }
+
+    /// `_x.ai/mcp/init_progress {total, connected}`, then `_x.ai/mcp_initialized` once Grok stops waiting.
+    fn tools_starting(&self, method: &str, params: &Value) -> Option<ToolsStart> {
+        match method {
+            "_x.ai/mcp/init_progress" => {
+                let n = |k: &str| params.get(k).and_then(Value::as_u64).unwrap_or(0);
+                (n("total") > 0).then(|| ToolsStart::Progress { connected: n("connected"), total: n("total") })
+            }
+            "_x.ai/mcp_initialized" => Some(ToolsStart::Ready),
+            _ => None,
+        }
     }
 
     fn args(&self, full_access: bool) -> Vec<String> {
@@ -313,8 +365,30 @@ impl Dialect for GrokDialect {
         error.contains("Path not found") || error.contains("FS_NOT_FOUND")
     }
 
+    fn usage_args(&self) -> Option<Vec<&'static str>> {
+        Some(vec![NO_UPDATE, "usage", "--json"])
+    }
+
+    fn read_usage(&self, text: &str) -> UsagePoll {
+        read_usage(text)
+    }
+
     fn history(&self) -> &'static dyn ChatHistory {
         &history::GrokHistory
+    }
+
+    /// Grok's own copy request (the standard `session/fork` is "Method not found").
+    fn fork_call(&self, from: &str, from_cwd: &Path, to_cwd: &Path) -> (String, Value) {
+        ("_x.ai/session/fork".into(), json!({ "sourceSessionId": from, "sourceCwd": from_cwd.to_string_lossy(), "newCwd": to_cwd.to_string_lossy() }))
+    }
+
+    fn forked_id(&self, answer: &Value) -> Option<String> {
+        answer.get("newSessionId").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)
+    }
+
+    /// The copy's transcript, with the copied messages, is written at its first answer.
+    fn copy_chat(&self) -> CopyChat {
+        CopyChat::AfterUse
     }
 }
 

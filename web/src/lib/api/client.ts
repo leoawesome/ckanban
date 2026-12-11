@@ -64,6 +64,9 @@ export const api = {
   claudeDefaults: () => req<{ model: string | null; effort?: string | null; versions?: Record<string, string>; versionsSince?: Record<string, string> }>("GET", "/api/claude/defaults"),
   /** Every AI tickets can run on: installed, signed in, models, capabilities (kept by the server, refreshed in the background). */
   providers: () => req<ProviderInfo[]>("GET", "/api/providers"),
+  /** The same list, from a screen that shows plan usage (the usage popover, Settings): the server keeps Gemini's and
+   *  Grok's meters polling while someone looks, and polls now when what it kept is old. */
+  providersForUsage: () => req<ProviderInfo[]>("GET", "/api/providers?usage=1"),
   /** "Check again": probes every AI now and answers with the new list. */
   refreshProviders: () => req<ProviderInfo[]>("POST", "/api/providers/refresh", {}),
   pickFolder: () => req<{ path: string | null }>("POST", "/api/pick-folder"),

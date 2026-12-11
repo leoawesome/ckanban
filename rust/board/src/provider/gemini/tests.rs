@@ -55,6 +55,12 @@ fn a_real_prompt_reads_like_a_claude_run() {
     let texts: Vec<&Value> = events.iter().filter(|e| e["type"] == "assistant" && e["message"]["content"][0]["type"] == "text").collect();
     assert_eq!(texts.len(), 2, "the answer, then the second prompt's");
     assert_eq!(events.last().unwrap()["result"], "4242");
+    // agy's `usage_update`s are the context use (the opening `used: 0` left out), quiet on the card.
+    let ctx: Vec<&Value> = events.iter().filter(|e| e["subtype"] == "context_usage").collect();
+    assert!(!ctx.is_empty());
+    assert!(ctx.iter().all(|e| e["used"].as_u64().unwrap() > 0 && e["window"] == 1048576 && e["provider"] == "gemini" && e["session_id"] == "e1fac750"));
+    assert_eq!(ctx[0]["used"], 11621);
+    assert_eq!(summarize_event(ctx[0], false), None);
     // The run's final text is the last message.
     let p = crate::provider::acp::AcpProvider::new(GeminiDialect::new("agy"));
     use crate::provider::Provider;
@@ -181,6 +187,31 @@ fn transcripts_are_found_by_id_and_changes_mapped_back() {
     assert_eq!(detail["output"], "PONG-abc");
     // 5 calls; the fixture joins two sessions, whose first steps share their ids.
     assert_eq!(files.tool_outputs(&logs.join("transcript_full.jsonl")).unwrap().len(), 4);
+}
+
+#[test]
+fn agy_usage_becomes_the_share_used_of_each_weekly_bucket() {
+    use crate::provider::acp::usage::Poll;
+    // What agy 1.5.28 printed on this Mac (descriptions shortened).
+    let real = r#"{"conversation_id":"","status":"SUCCESS","response":"Gemini Models\tWeekly Limit Remaining\t79%\t2026-12-17T20:03:27Z\n","command":{"name":"usage","data":{"description":"d","groups":[{"name":"Gemini Models","description":"d","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","description":"d","window":"weekly","remaining_fraction":0.7892760038375854,"reset_time":"2026-12-17T20:03:27Z"}]}]}}}"#;
+    let Poll::Plan { plan, windows } = read_usage(real) else { panic!("no plan") };
+    assert_eq!(plan, None);
+    assert_eq!(windows.len(), 1);
+    assert_eq!(windows[0].id, "gemini-weekly");
+    assert_eq!(windows[0].label, "weekly");
+    assert_eq!(windows[0].window_minutes, Some(10080));
+    assert_eq!(windows[0].used_percent, 21.07);
+    assert_eq!(windows[0].resets_at_ms.map(ckanban_core::time::iso).as_deref(), Some("2026-12-17T20:03:27.000Z"));
+    // Two model groups: each label names its group.
+    let two = r#"{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"a","window":"weekly","remaining_fraction":0}]},{"name":"Other","buckets":[{"id":"b","window":"weekly","remaining_fraction":1}]}]}}}"#;
+    let Poll::Plan { windows, .. } = read_usage(two) else { panic!("no plan") };
+    assert_eq!((windows[0].label.as_str(), windows[0].used_percent), ("Gemini Models weekly", 100.0));
+    assert_eq!((windows[1].label.as_str(), windows[1].used_percent), ("Other weekly", 0.0));
+    assert_eq!(read_usage("Error: Please sign in to view your usage."), Poll::SignedOut);
+    assert_eq!(read_usage("connection refused"), Poll::NoAnswer);
+    let d = GeminiDialect::new("agy");
+    assert_eq!(d.usage_args(), Some(vec!["usage", "--json"]));
+    assert!(crate::provider::Provider::capabilities(&crate::provider::acp::AcpProvider::new(d)).usage_meter);
 }
 
 /// The card's last message: agy stamps a step when it starts, so the answer that ends the transcript takes the file's

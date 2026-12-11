@@ -78,6 +78,15 @@ pub fn prompt_ticket(t: &Tk) -> pt::Ticket {
     serde_json::from_value(Value::Object(t.json.clone())).unwrap_or_default()
 }
 
+/// Another AI than Claude: its name and whether it has a browser of its own, so the prompt leaves out Claude-only
+/// tools (Claude in Chrome, claude.ai artifacts). Claude: nothing changes.
+pub fn set_prompt_ai(pt: &mut pt::Ticket, root: &std::path::Path, provider: &dyn crate::provider::Provider) {
+    if provider.id() != crate::provider::CLAUDE {
+        pt.ai_name = Some(crate::tickets::files::bot_name(root, provider.id()));
+        pt.ai_browser = provider.capabilities().browser;
+    }
+}
+
 pub fn comment(v: &Value) -> Comment {
     serde_json::from_value(v.clone()).unwrap_or_default()
 }
@@ -275,7 +284,8 @@ impl RunLoop {
     }
 
     /// `freshPrompt`: the first prompt of a fresh session.
-    pub(super) fn fresh_prompt(&self, slug: &str, t: &Tk, repo: &str, in_place: bool, output_dir: &str, recall: &str) -> String {
+    /// `ai`: the run's prompt ticket, for its AI's name and browser (`set_prompt_ai`).
+    pub(super) fn fresh_prompt(&self, slug: &str, t: &Tk, ai: &pt::Ticket, repo: &str, in_place: bool, output_dir: &str, recall: &str) -> String {
         let (last, recent) = self.last_and_recent(slug, &t.id);
         let profile = self.profile(slug);
         let p = profile.as_ref();
@@ -297,7 +307,10 @@ impl RunLoop {
             artifacts: Some(artifacts),
             recall: Some(recall.into()),
         };
-        crate::prompts::chat::fresh_session_prompt(&prompt_ticket(t), &ctx)
+        let mut pticket = prompt_ticket(t);
+        pticket.ai_name = ai.ai_name.clone();
+        pticket.ai_browser = ai.ai_browser;
+        crate::prompts::chat::fresh_session_prompt(&pticket, &ctx)
     }
 
     /// `freshChatContext`.
@@ -601,15 +614,20 @@ impl RunLoop {
         } else {
             crate::prompts::rules::other_ai_chrome_choice_note(choice.as_ref(), &board)
         };
-        RunBrowsers { servers, note, no_chrome: !board.is_empty() && choice.is_none() }
+        // Another AI has no Claude in Chrome: always off for its runs (it still hears which Chrome a step would need).
+        RunBrowsers { servers, note, no_chrome: !claude || (!board.is_empty() && choice.is_none()) }
     }
 
     /// `contextSession` (R7b, the Context panel): the session `context_spec` would check, without building the chat's
     /// command; None when the ticket has no saved Claude session or its folder is gone. Blocking (looks for the file).
     pub fn context_session(&self, slug: &str, id: &str) -> Option<String> {
         let t = self.get(slug, id)?;
-        let profile = self.profile(slug)?;
         let sid = ts(&t, "sessionId")?.to_string();
+        if !self.context_caps(slug, id).0.context_panel {
+            // Another AI: its conversation, once one started (its numbers come from the run log, not its files).
+            return crate::provider::conversation_provider(&t.json).is_some().then_some(sid);
+        }
+        let profile = self.profile(slug)?;
         if !self.session_exists(&sid) {
             return None;
         }
@@ -621,6 +639,17 @@ impl RunLoop {
     /// and environment; the per-run system prompt and cap left out). Blocking.
     pub fn context_spec(&self, slug: &str, id: &str) -> Option<crate::chat::context::ContextSpec> {
         let sid = self.context_session(slug, id)?;
+        let (caps, name) = self.context_caps(slug, id);
+        if !caps.context_panel {
+            // Never Claude's command for another AI: its own last report (`context_total`), else nothing to check.
+            if !caps.context_total {
+                return None;
+            }
+            let log = self.tickets.ticket_dir(slug, id).join("activity.jsonl");
+            let reported = crate::chat::context::reported_from_log(&log, &sid)
+                .ok_or_else(|| format!("{name} hasn't reported how full this chat is yet. It does after its next reply."));
+            return Some(crate::chat::context::ContextSpec { session_id: sid, cwd: String::new(), args: Vec::new(), env: Default::default(), reported: Some(reported) });
+        }
         let t = self.get(slug, id)?;
         let profile = self.profile(slug)?;
         let cwd = ts(&t, "workdir").or_else(|| ts(&t, "worktree")).or_else(|| profile.get("path").and_then(Value::as_str)).unwrap_or("").to_string();
@@ -629,7 +658,16 @@ impl RunLoop {
         let setup = self.run_setup(slug, &t, &profile, refine, &sid, true, None, None, None, &out.to_string_lossy());
         // Claude-only: the Context panel runs Claude's own `/context` with the chat's command line (`Capabilities::context_panel`).
         let (args, env) = (crate::provider::claude::run_args(&setup), crate::provider::claude::run_env(&setup));
-        Some(crate::chat::context::ContextSpec { session_id: sid, cwd, args, env })
+        Some(crate::chat::context::ContextSpec { session_id: sid, cwd, args, env, reported: None })
+    }
+
+    /// The ticket's AI's capabilities and name, for the Context panel (`context_panel`: Claude's `/context`;
+    /// `context_total`: only the total the AI reports). An AI the board doesn't have: neither. Blocking.
+    pub fn context_caps(&self, slug: &str, id: &str) -> (crate::provider::Capabilities, &'static str) {
+        match self.run_provider(slug, id) {
+            Ok(p) => (p.capabilities(), crate::provider::provider_name(p.id())),
+            Err(_) => (crate::provider::Capabilities::default(), "This AI"),
+        }
     }
 }
 
