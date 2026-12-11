@@ -132,6 +132,23 @@ pub fn without_chrome_rule(prompt: &str) -> String {
     prompt.replace(CHROME_RULE, BOARD_ONLY_RULE)
 }
 
+/// The browser section of another AI's run (Claude in Chrome is Claude's only): with `own` (its `browser`
+/// capability) it may use its own built-in browser or computer use.
+const OTHER_AI_BROWSER_RULE: &str = "# Browser
+You have no browser of your own in this run. If the board lists browsers under \"Which browsers\", use those through their tools; otherwise, if a step needs a browser, say so plainly in your result.";
+
+const OTHER_AI_OWN_BROWSER_RULE: &str = "# Browser
+You may use your own built-in browser or computer use. Before you use a shared Chrome (one listed under \"Shared devices\"), take it with the ckanban `take_devices` tool, and let go with `release_devices` when you are done. Browsers listed under \"Which browsers\", if any, work through their own tools.";
+
+/// The browser section of the ticket's run: Claude's `CHROME_RULE`, or another AI's (`ai_name` set).
+pub fn browser_rule(t: &Ticket) -> &'static str {
+    match (&t.ai_name, t.ai_browser) {
+        (None, _) => CHROME_RULE,
+        (Some(_), true) => OTHER_AI_OWN_BROWSER_RULE,
+        (Some(_), false) => OTHER_AI_BROWSER_RULE,
+    }
+}
+
 fn note_of(note: &Option<String>) -> String {
     match some_text(note) {
         Some(n) => {
@@ -154,7 +171,8 @@ fn note_of(note: &Option<String>) -> String {
     }
 }
 
-fn board_browsers_note(list: &[BoardBrowserChoice], with_chrome: bool) -> String {
+/// `claude`: the run is Claude's (it may mention Claude in Chrome); another AI's note doesn't name it.
+fn board_browsers_note(list: &[BoardBrowserChoice], with_chrome: bool, claude: bool) -> String {
     let lines: Vec<String> = list
         .iter()
         .map(|b| {
@@ -185,7 +203,7 @@ fn board_browsers_note(list: &[BoardBrowserChoice], with_chrome: bool) -> String
         "\n- Use only ",
         if with_chrome { "these and the Chrome named above" } else { "these browsers" },
         ", each for what its note says. Never use one browser's tools for another browser's sites",
-        if with_chrome { "" } else { ", and don't use Claude in Chrome" },
+        if with_chrome || !claude { "" } else { ", and don't use Claude in Chrome" },
         r#".
 - Work in a new tab of your own (`browser_tabs` with action "new", or `browser_navigate` opens one) and never close a tab you didn't open. One exception: a site that allows only one open copy (like WhatsApp Web) that is already open in a tab: select that tab (`browser_tabs` list, then select) and work there, without closing it or opening a second copy.
 - Wait for a page to be ready with `browser_wait_for` (a text or element you expect), not a fixed delay. Right after a browser starts, sites like WhatsApp Web can take up to a minute.
@@ -201,11 +219,16 @@ pub fn chrome_choice_note(choice: Option<&ChromeChoice>, board: &[BoardBrowserCh
     if board.is_empty() {
         return chrome;
     }
-    let own = board_browsers_note(board, chrome.is_some());
+    let own = board_browsers_note(board, chrome.is_some(), true);
     Some(match chrome {
         Some(c) => format!("{c}\n\n{own}"),
         None => own,
     })
+}
+
+/// Another AI's run (no Claude in Chrome): only the board browsers' note; None without any.
+pub fn other_ai_browsers_note(board: &[BoardBrowserChoice]) -> Option<String> {
+    (!board.is_empty()).then(|| board_browsers_note(board, false, false))
 }
 
 fn chrome_only_note(choice: Option<&ChromeChoice>) -> Option<String> {
@@ -622,6 +645,27 @@ pub fn artifact_rule(on: bool) -> String {
         cmd,
         " artifact read <url> --out <file.html>`\nInclude the printed URL in your summary.",
     )
+}
+
+/// Another AI's run (`ai_name` set) has no claude.ai artifact tools: it says so when asked, and doesn't try another way.
+const OTHER_AI_ARTIFACT_RULE: &str = "# claude.ai artifacts
+You can't publish or update claude.ai pages (artifacts) in this run: only Claude tickets can. If you are asked to, say so plainly in your result and suggest doing that step in a Claude ticket; don't try another way.";
+
+/// `artifact_rule` for the ticket's AI: Claude's as it was; another AI always hears it can't publish claude.ai pages.
+pub fn artifact_rule_for(t: &Ticket, on: bool) -> String {
+    match t.ai_name {
+        None => artifact_rule(on),
+        Some(_) => format!("\n\n{OTHER_AI_ARTIFACT_RULE}"),
+    }
+}
+
+/// The Planning chat's artifacts block (ends with a blank line): Claude's when on, another AI's always.
+pub fn planning_artifact_rule(t: &Ticket, on: bool) -> String {
+    match t.ai_name {
+        None if on => format!("{PLANNING_ARTIFACT_RULE}\n\n"),
+        None => String::new(),
+        Some(_) => format!("{OTHER_AI_ARTIFACT_RULE}\n\n"),
+    }
 }
 
 pub const PLANNING_ARTIFACT_RULE: &str = "# claude.ai artifacts
