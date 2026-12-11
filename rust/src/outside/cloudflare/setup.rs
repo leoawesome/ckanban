@@ -6,7 +6,8 @@
 //! stops: the key (saved in its own 0600 file, verified), the domain the address is on, the Zero Trust plan (its team
 //! address), cloudflared, a remotely managed tunnel whose only route is the address -> the gate port, the address's
 //! proxied CNAME (never over a record the board didn't make), the login rule (an Access app with an allow policy for
-//! the chosen emails, its AUD tag saved), then the connector: the settings are marked on and done, so the daemon's gate
+//! the chosen emails, its AUD tag saved; then a second app on `<host>/mcp` only with a bypass policy, so agents reach
+//! the MCP endpoint with their own key: its failure never stops the setup, `ensure_mcp_bypass` retries it), then the connector: the settings are marked on and done, so the daemon's gate
 //! port opens and its `Connector` runs cloudflared.
 //!
 //! Turning off removes exactly what the board made (the ids it saved), from any stage, and keeps the key.
@@ -230,7 +231,7 @@ impl CfSetup {
         let host = clean_host(host)?;
         let emails = clean_emails(emails)?;
         let s = self.settings();
-        let made = !(s.tunnel_id.is_empty() && s.dns_record_id.is_empty() && s.app_id.is_empty() && s.policy_id.is_empty());
+        let made = !(s.tunnel_id.is_empty() && s.dns_record_id.is_empty() && s.app_id.is_empty() && s.policy_id.is_empty() && s.mcp_app_id.is_empty() && s.mcp_policy_id.is_empty());
         if made && !s.hostname.is_empty() && s.hostname != host {
             return Err(err(409, format!("Phone access through Cloudflare is set up for {}. Turn it off first to use another address.", s.hostname)));
         }
@@ -440,9 +441,94 @@ impl CfSetup {
                 if s.aud.is_empty() {
                     return Err(failed("Cloudflare made the login rule but sent no audience tag (AUD); try again"));
                 }
+                // The `/mcp` rule for agents never stops the setup: the board works without it, the error shows.
+                match self.mcp_bypass(&cf, s).await {
+                    Ok(()) => s.mcp_error.clear(),
+                    Err(m) => {
+                        (self.log)(&format!("phone access through Cloudflare: {m}"));
+                        s.mcp_error = m;
+                    }
+                }
                 Ok(())
             }
             _ => Ok(()),
+        }
+    }
+
+    /// Makes (or checks) the second Access app, on `<host>/mcp` only, with its bypass policy, after the login app:
+    /// agents reach the MCP endpoint there with their own key, every other path keeps the email login. Ids are saved
+    /// as soon as Cloudflare gives them, so turning off removes them even if a later call fails. Err: a plain message.
+    async fn mcp_bypass(&self, cf: &Cloudflare, s: &mut CfSettings) -> Result<(), String> {
+        let api = |what: &str, e: ApiError| {
+            if e.status == 401 || e.status == 403 {
+                format!("Cloudflare refused the key while {what} ({}); agents can't reach /mcp until it works. Make a new key on the board's key page.", e.message)
+            } else {
+                format!("Cloudflare failed while {what}: {}; agents can't reach /mcp until it works", e.message)
+            }
+        };
+        if !s.mcp_policy_id.is_empty() && cf.refresh_mcp_policy(&s.account_id, &s.mcp_policy_id, &s.hostname).await.map_err(|e| api("checking the /mcp rule for agents", e))?.is_none() {
+            s.mcp_policy_id.clear();
+        }
+        if s.mcp_policy_id.is_empty() {
+            s.mcp_policy_id = cf.create_mcp_policy(&s.account_id, &s.hostname).await.map_err(|e| api("making the /mcp rule for agents", e))?;
+            if s.mcp_policy_id.is_empty() {
+                return Err("Cloudflare made the /mcp rule for agents but sent no id; agents can't reach /mcp until it works".into());
+            }
+            let _ = self.save(s).await;
+        }
+        if !s.mcp_app_id.is_empty() && cf.refresh_mcp_app(&s.account_id, &s.mcp_app_id, &s.hostname, &s.mcp_policy_id).await.map_err(|e| api("checking the /mcp rule for agents", e))?.is_none() {
+            s.mcp_app_id.clear();
+        }
+        if s.mcp_app_id.is_empty() {
+            s.mcp_app_id = cf.create_mcp_app(&s.account_id, &s.hostname, &s.mcp_policy_id).await.map_err(|e| {
+                let mut m = api("making the /mcp rule for agents", e);
+                m.push_str(&format!(". If another Access application already covers {}/mcp in Cloudflare, remove it.", s.hostname));
+                m
+            })?;
+            let _ = self.save(s).await;
+        }
+        Ok(())
+    }
+
+    /// A board set up before the `/mcp` rule existed (or whose last try failed) gets it now, without redoing the
+    /// setup. Nothing to do (Cloudflare off, not set up, or the rule already made): Ok, no Cloudflare call. Err: try
+    /// again later (the error is saved as `mcpError` and shows in the status).
+    pub async fn ensure_mcp_bypass(self: &Arc<Self>) -> Result<(), String> {
+        let s = self.settings();
+        if !s.enabled || s.stage != STAGE_DONE || s.account_id.is_empty() || !valid_host(&s.hostname) {
+            return Ok(());
+        }
+        if !s.mcp_app_id.is_empty() && !s.mcp_policy_id.is_empty() && s.mcp_error.is_empty() {
+            return Ok(());
+        }
+        let Ok(_w) = self.begin() else { return Err("the Cloudflare setup is busy".into()) };
+        // Read again under the flag: a setup or turn-off may have just finished.
+        let mut s = self.settings();
+        if !s.enabled || s.stage != STAGE_DONE || s.account_id.is_empty() {
+            return Ok(());
+        }
+        let r = match self.cloudflare() {
+            None => Err("No Cloudflare key is saved, so the /mcp rule for agents can't be made. Save the key again.".to_string()),
+            Some(cf) => self.mcp_bypass(&cf, &mut s).await,
+        };
+        s.mcp_error = r.as_ref().err().cloned().unwrap_or_default();
+        self.save(&s).await.map_err(|e| e.message)?;
+        match &r {
+            Ok(()) => (self.log)(&format!("phone access through Cloudflare: agents can reach https://{}/mcp with their key", s.hostname)),
+            Err(m) => (self.log)(&format!("phone access through Cloudflare: {m}")),
+        }
+        r
+    }
+
+    /// The daemon's start: `ensure_mcp_bypass` now, then again after 1, 5 and 15 minutes and every hour while it
+    /// fails (a few small Cloudflare calls each time); stops once it is made or nothing needs doing.
+    pub async fn keep_mcp_bypass(self: Arc<Self>) {
+        let waits = [60u64, 300, 900];
+        let mut tries = 0usize;
+        while self.ensure_mcp_bypass().await.is_err() {
+            let wait = waits.get(tries).copied().unwrap_or(3600);
+            tries += 1;
+            tokio::time::sleep(Duration::from_secs(wait)).await;
         }
     }
 
@@ -483,7 +569,7 @@ impl CfSetup {
         }
         let root = self.root.clone();
         let _ = tokio::task::spawn_blocking(move || connector::remove_token(&root)).await;
-        let made = !(s.app_id.is_empty() && s.policy_id.is_empty() && s.dns_record_id.is_empty() && s.tunnel_id.is_empty());
+        let made = !(s.app_id.is_empty() && s.policy_id.is_empty() && s.dns_record_id.is_empty() && s.tunnel_id.is_empty() && s.mcp_app_id.is_empty() && s.mcp_policy_id.is_empty());
         let mut warnings: Vec<String> = Vec::new();
         if made {
             match self.cloudflare() {
@@ -500,6 +586,13 @@ impl CfSetup {
                             false
                         }
                     };
+                    // The `/mcp` rule first (app, then its policy), so the bypass never outlives the email login.
+                    if !s.mcp_app_id.is_empty() && note("/mcp rule for agents", cf.delete_app(&acc, &s.mcp_app_id).await) {
+                        s.mcp_app_id.clear();
+                    }
+                    if !s.mcp_policy_id.is_empty() && s.mcp_app_id.is_empty() && note("/mcp bypass policy", cf.delete_policy(&acc, &s.mcp_policy_id).await) {
+                        s.mcp_policy_id.clear();
+                    }
                     if !s.app_id.is_empty() && note("email login", cf.delete_app(&acc, &s.app_id).await) {
                         s.app_id.clear();
                         s.aud.clear();
@@ -524,6 +617,7 @@ impl CfSetup {
                 s.error_stage.clear();
                 s.needs_you = false;
                 s.aud.clear();
+                s.mcp_error.clear();
             }
             Some(w) => {
                 s.error = w.clone();
@@ -618,6 +712,9 @@ impl CfSetup {
             "keySaved": key,
             "keyUrl": key_page_url(),
             "error": Some(s.error.clone()).filter(|e| !e.is_empty()),
+            // The `/mcp` rule for agents (their own key instead of the email login): made, and why not when it failed.
+            "mcpBypass": s.enabled && done && !s.mcp_app_id.is_empty(),
+            "mcpError": Some(s.mcp_error.clone()).filter(|e| !e.is_empty()),
             "lastVisit": if s.enabled { settings::last_visit(&self.root) } else { None },
             "gate": self.daemon.as_ref().map(|d| (d.gate_running)()),
             "gatePort": self.gate_port,
@@ -732,6 +829,8 @@ mod tests {
         apps: HashMap<String, (Value, String)>,
         /// "METHOD /path-start" -> (status, message): that call fails (once when `once`).
         fail: Vec<(String, u16, String, bool)>,
+        /// Making an Access app on a `/mcp` path fails with this status (a key without the permission, say).
+        fail_mcp_app: Option<u16>,
         calls: Vec<String>,
         next: u32,
     }
@@ -837,6 +936,9 @@ mod tests {
                 },
                 ("DELETE", ["accounts", _, "access", "policies", id]) => self.policies.remove(*id).map(|_| json!({})).ok_or_else(|| e(404, "not found")),
                 ("POST", ["accounts", _, "access", "apps"]) => {
+                    if let Some(st) = self.fail_mcp_app.filter(|_| b["domain"].as_str().is_some_and(|d| d.ends_with("/mcp"))) {
+                        return Err(e(st, "Authentication error"));
+                    }
                     let id = self.id("app");
                     let aud = format!("aud-{id}");
                     self.apps.insert(id.clone(), (b, aud.clone()));
@@ -945,12 +1047,19 @@ mod tests {
         let (app, aud) = &w.apps[&s.app_id];
         assert_eq!((app["domain"].clone(), app["type"].clone(), app["policies"][0]["id"].clone()), (json!("leo.ckanban.dev"), json!("self_hosted"), json!(s.policy_id)));
         assert_eq!(&s.aud, aud);
+        // The `/mcp` rule: its own app on the two /mcp paths only, with a bypass policy for everyone.
+        let (mcp, _) = &w.apps[&s.mcp_app_id];
+        assert_eq!(mcp["destinations"], json!([{"type": "public", "uri": "leo.ckanban.dev/mcp"}, {"type": "public", "uri": "leo.ckanban.dev/mcp/*"}]));
+        assert_eq!((mcp["domain"].clone(), mcp["policies"][0]["id"].clone()), (json!("leo.ckanban.dev/mcp"), json!(s.mcp_policy_id)));
+        assert_eq!((w.policies[&s.mcp_policy_id]["decision"].clone(), w.policies[&s.mcp_policy_id]["include"].clone()), (json!("bypass"), json!([{"everyone": {}}])));
+        assert_eq!(w.apps.len(), 2);
         drop(w);
         assert_eq!(connector::read_token(&t.root).unwrap(), format!("tunnel-token-of-{}", s.tunnel_id));
         let st = t.setup.status().await;
         assert!(t.stage_states(&st).iter().all(|x| x.ends_with(":done")), "{st}");
         assert_eq!((st["enabled"].clone(), st["keySaved"].clone(), st["connected"].clone(), st["tunnel"].clone()), (json!(true), json!(true), json!(true), json!("healthy")));
         assert_eq!(st["url"], json!("https://leo.ckanban.dev"));
+        assert_eq!((st["mcpBypass"].clone(), st["mcpError"].clone()), (json!(true), Value::Null));
         assert!(st["qrSvg"].as_str().unwrap().starts_with("<svg"), "{st}");
         t.no_secrets().await;
         // Already on: a second setup for the same address is refused (emails are changed on their own).
@@ -1005,7 +1114,7 @@ mod tests {
         let s = t.run("leo.ckanban.dev", &["a@b.cd"]).await.unwrap();
         assert!(s.ready());
         let w = t.w.lock();
-        assert_eq!((w.tunnels.len(), w.records.len(), w.policies.len(), w.apps.len()), (1, 1, 1, 1));
+        assert_eq!((w.tunnels.len(), w.records.len(), w.policies.len(), w.apps.len()), (1, 1, 2, 2));
         assert_eq!(*t.installs.lock(), 1);
     }
 
@@ -1072,6 +1181,80 @@ mod tests {
         assert!(t.setup.key_saved());
         t.setup.forget_key().await.unwrap();
         assert!(!t.setup.key_saved());
+    }
+
+    #[tokio::test]
+    async fn the_mcp_rule_failing_keeps_cloudflare_working_and_is_made_later() {
+        let mut w = world();
+        w.fail_mcp_app = Some(403);
+        let t = t("mcpfail", w);
+        t.setup.save_key(KEY).await.unwrap();
+        let s = t.run("leo.ckanban.dev", &["a@b.cd"]).await.unwrap();
+        assert!(s.ready() && s.error.is_empty(), "{s:?}");
+        assert!(s.mcp_error.contains("refused the key while making the /mcp rule for agents"), "{}", s.mcp_error);
+        // The policy made before the failure is saved, so it is reused (and turn-off would remove it).
+        assert!(!s.mcp_policy_id.is_empty() && s.mcp_app_id.is_empty());
+        let st = t.setup.status().await;
+        assert_eq!((st["enabled"].clone(), st["mcpBypass"].clone()), (json!(true), json!(false)));
+        assert_eq!(st["mcpError"], json!(s.mcp_error));
+        // Still failing: Err, the error stays.
+        assert!(t.setup.ensure_mcp_bypass().await.is_err());
+        t.w.lock().fail_mcp_app = None;
+        t.setup.ensure_mcp_bypass().await.unwrap();
+        let s2 = t.setup.settings();
+        assert_eq!((s2.mcp_policy_id.as_str(), s2.mcp_error.as_str()), (s.mcp_policy_id.as_str(), ""));
+        assert!(!s2.mcp_app_id.is_empty());
+        let w = t.w.lock();
+        assert_eq!((w.policies.len(), w.apps.len()), (2, 2));
+        drop(w);
+        assert_eq!(t.setup.status().await["mcpBypass"], json!(true));
+        t.no_secrets().await;
+    }
+
+    #[tokio::test]
+    async fn a_board_set_up_before_the_mcp_rule_gets_it_once_and_off_removes_it() {
+        let t = t("mcplater", world());
+        t.setup.save_key(KEY).await.unwrap();
+        let s = t.run("leo.ckanban.dev", &["a@b.cd"]).await.unwrap();
+        // As leo.ckanban.dev was before: set up, no /mcp rule saved and none in Cloudflare.
+        {
+            let mut w = t.w.lock();
+            w.apps.remove(&s.mcp_app_id);
+            w.policies.remove(&s.mcp_policy_id);
+        }
+        let mut old = s.clone();
+        old.mcp_app_id.clear();
+        old.mcp_policy_id.clear();
+        settings::write(&t.root, &old).unwrap();
+        t.setup.clone().keep_mcp_bypass().await;
+        let s = t.setup.settings();
+        assert!(s.ready() && !s.mcp_app_id.is_empty() && !s.mcp_policy_id.is_empty() && s.mcp_error.is_empty(), "{s:?}");
+        // The email login app and its policy are left as they were.
+        assert_eq!((s.app_id.as_str(), s.policy_id.as_str(), s.aud.as_str()), (old.app_id.as_str(), old.policy_id.as_str(), old.aud.as_str()));
+        assert_eq!(t.w.lock().apps[&s.mcp_app_id].0["domain"], json!("leo.ckanban.dev/mcp"));
+        // Made: later starts call Cloudflare no more.
+        let calls = t.w.lock().calls.len();
+        t.setup.ensure_mcp_bypass().await.unwrap();
+        assert_eq!(t.w.lock().calls.len(), calls);
+        // Off removes the /mcp app, then its policy; a failure keeps the id and turning off again retries.
+        t.w.lock().fail.push((format!("DELETE /accounts/acc1/access/apps/{}", s.mcp_app_id), 500, "busy".into(), true));
+        let warning = t.setup.off().await.unwrap().unwrap();
+        assert!(warning.contains("Couldn't remove the /mcp rule for agents from Cloudflare: busy"), "{warning}");
+        let half = t.setup.settings();
+        assert_eq!((half.mcp_app_id.as_str(), half.mcp_policy_id.as_str()), (s.mcp_app_id.as_str(), s.mcp_policy_id.as_str()));
+        // Off: nothing to make.
+        let calls = t.w.lock().calls.len();
+        t.setup.ensure_mcp_bypass().await.unwrap();
+        assert_eq!(t.w.lock().calls.len(), calls);
+        assert_eq!(t.setup.off().await.unwrap(), None);
+        let w = t.w.lock();
+        assert!(w.apps.is_empty() && w.policies.is_empty(), "{:?} {:?}", w.apps.keys().collect::<Vec<_>>(), w.policies.keys().collect::<Vec<_>>());
+        let app_del = w.calls.iter().rposition(|c| c == &format!("DELETE /accounts/acc1/access/apps/{}", s.mcp_app_id)).unwrap();
+        let pol_del = w.calls.iter().rposition(|c| c == &format!("DELETE /accounts/acc1/access/policies/{}", s.mcp_policy_id)).unwrap();
+        assert!(app_del < pol_del);
+        drop(w);
+        let s = t.setup.settings();
+        assert_eq!((s.mcp_app_id.as_str(), s.mcp_policy_id.as_str(), s.mcp_error.as_str()), ("", "", ""));
     }
 
     #[tokio::test]

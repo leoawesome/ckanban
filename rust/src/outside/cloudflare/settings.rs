@@ -51,6 +51,12 @@ pub struct CfSettings {
     pub dns_record_id: String,
     pub app_id: String,
     pub policy_id: String,
+    /// The second Access app, on `<host>/mcp` only, and its bypass policy: agents reach the MCP endpoint there with
+    /// their own key instead of the email login. Made by the board too, so turning off removes them.
+    pub mcp_app_id: String,
+    pub mcp_policy_id: String,
+    /// Why the `/mcp` rule couldn't be made or checked ("" when fine). The rest of Cloudflare works without it.
+    pub mcp_error: String,
     /// The last setup step that stopped, its plain message, and whether the user must do something in Cloudflare.
     pub error: String,
     pub error_stage: String,

@@ -1571,7 +1571,10 @@ impl BoardMode {
                 c2.sync();
             }),
         };
-        setup::CfSetup::new(self.root.clone(), gate_port, self.cf.clone(), api::real_connect(), connector::real_install(), Some(daemon), log)
+        let setup = setup::CfSetup::new(self.root.clone(), gate_port, self.cf.clone(), api::real_connect(), connector::real_install(), Some(daemon), log);
+        // A board set up before the `/mcp` rule for agents existed gets it now, without redoing the setup.
+        tokio::spawn(setup.clone().keep_mcp_bypass());
+        setup
     }
 
     /// Claude's sign-in: its status check on a timer, a check soon after a run shows a sign-in error (one event at a
