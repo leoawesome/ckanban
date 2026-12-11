@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { type Daemon, startDaemon, until } from "./daemon";
 import { parseTicketFile, readJsonl } from "./files";
 import { schemaProblems } from "./schema";
+import { phone, writeRemoteJson } from "./phone";
 
 let d: Daemon;
 const SLUG = "ai";
@@ -202,7 +203,9 @@ describe("a ticket's provider", () => {
     }, 15_000, "the Codex ticket's context view");
     expect(ctx).toMatchObject({ state: "idle", error: null, result: { report: { used: 12345, window: 258400, percent: 4.8, categories: [], provider: "codex" } } });
     expect(existsSync(join(d.home, "profiles", SLUG, "tickets", t.id, "context.json"))).toBe(true);
-    const checked = await d.api("POST", `${T(t.id)}/context`);
+    // The user's check now answers the same numbers again (nothing is started for Codex).
+    writeRemoteJson(d.home, true);
+    const checked = await phone(d, "POST", `${T(t.id)}/context`, {});
     expect(checked.status).toBe(200);
     expect(checked.data.result.report.used).toBe(12345);
 
