@@ -465,6 +465,7 @@ impl Learner {
             prompt,
             model: Some(LEARN_MODEL.into()),
             timeout_ms: Some(180_000),
+            board: Some(slug.to_string()),
             ..Default::default()
         })
         .await;
@@ -597,6 +598,7 @@ impl Learner {
                 prompt: learn::repeat_prompt(&text, &already),
                 model: Some(LEARN_MODEL.into()),
                 timeout_ms: Some(120_000),
+                board: Some(slug.to_string()),
                 ..Default::default()
             })
             .await;
@@ -662,6 +664,7 @@ impl Learner {
             prompt: learn::huddle_learn_prompt(role, &pairs, &short),
             model: Some(LEARN_MODEL.into()),
             timeout_ms: Some(120_000),
+            board: Some(slug.to_string()),
             ..Default::default()
         })
         .await;
@@ -884,6 +887,7 @@ impl Learner {
                 prompt: learn::sort_prompt(&open),
                 model: Some(SORT_MODEL.into()),
                 timeout_ms: Some(120_000),
+                board: Some(slug.to_string()),
                 ..Default::default()
             })
             .await;
@@ -1075,6 +1079,7 @@ impl Learner {
             prompt,
             model: Some(TIDY_MODEL.into()),
             timeout_ms: Some(240_000),
+            board: Some(slug.to_string()),
             ..Default::default()
         })
         .await;

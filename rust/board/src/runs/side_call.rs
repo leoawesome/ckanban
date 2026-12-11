@@ -27,6 +27,11 @@ pub struct SideCallInput {
     pub cwd: Option<PathBuf>,
     /// Structured output: the answer must match this JSON schema; the text is then that JSON.
     pub json_schema: Option<Value>,
+    /// The board the call is for (its slug), when it has one: its "Short helper answers use" setting
+    /// (`helperProvider`) picks the AI (`extras::side_caller`). None: Claude.
+    pub board: Option<String>,
+    /// The effort level for an AI other than Claude (filled in from the board's setting for that AI).
+    pub effort: Option<String>,
 }
 
 /// A failed call may still have cost money: `cost_usd` then.

@@ -15,6 +15,7 @@ import { type Daemon, startDaemon, until } from "./daemon";
 import { parseTicketFile, readJsonl } from "./files";
 import { schemaProblems } from "./schema";
 import { phone, writeRemoteJson } from "./phone";
+import { asUser } from "./user-browser";
 
 let d: Daemon;
 const SLUG = "ai";
@@ -126,6 +127,26 @@ describe("the board's AI settings", () => {
     expect(gem.data).toMatchObject({ geminiModel: "gemini-fake", geminiEffort: "low" });
     expect((await d.api("PATCH", P, { provider: null })).data.provider).toBeNull();
     expect(schemaProblems("profile.schema.json", JSON.parse(readFileSync(join(d.home, "profiles", SLUG, "profile.json"), "utf8")), SLUG)).toEqual([]);
+  });
+
+  test("the helpers' AI picks are checked and saved; Claude saves as null; the front desk is user only and refuses Grok", async () => {
+    const user = (body: unknown) => asUser(d.url, "PATCH", P, body);
+    expect((await d.api("PATCH", P, { huddleProvider: "gpt" })).data.error).toContain("huddleProvider: \"gpt\" is not an AI");
+    // A script or run can't pick the front desk's AI.
+    expect((await d.api("PATCH", P, { frontDeskProvider: "codex" })).status).toBe(403);
+    const grok = await user({ frontDeskProvider: "grok" });
+    expect(grok.status).toBe(400);
+    expect(grok.data.error).toContain("Grok can't run the Telegram front desk");
+    expect((await user({ frontDeskProvider: "codex" })).data.error).toContain("Codex can't run the Telegram front desk");
+    expect((await user({ helperProvider: "codex" })).data.error).toContain("Codex can't run short helper answers");
+    const ok = await user({ huddleProvider: "grok", frontDeskProvider: "gemini", helperProvider: "gemini" });
+    expect(ok.status).toBe(200);
+    expect(ok.data).toMatchObject({ huddleProvider: "grok", frontDeskProvider: "gemini", helperProvider: "gemini" });
+    // Sending the saved front desk AI again (every Save does) is fine from a script; changing it isn't.
+    expect((await d.api("PATCH", P, { frontDeskProvider: "gemini", name: "AI" })).status).toBe(200);
+    expect(schemaProblems("profile.schema.json", JSON.parse(readFileSync(join(d.home, "profiles", SLUG, "profile.json"), "utf8")), SLUG)).toEqual([]);
+    const back = await user({ huddleProvider: "claude", frontDeskProvider: null, helperProvider: "" });
+    expect(back.data).toMatchObject({ huddleProvider: null, frontDeskProvider: null, helperProvider: null });
   });
 
   test("a Task models row may pick an AI, with that AI's names", async () => {

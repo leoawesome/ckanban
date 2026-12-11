@@ -355,7 +355,7 @@ impl Helper {
     }
 
     /// `ask`: a new answer, saved as a card; `cwd`: the ticket's folder (read-only), when it still exists.
-    pub async fn ask(self: &Arc<Self>, file: PathBuf, spend: PathBuf, kind: &'static str, prompt: String, cwd: Option<PathBuf>) -> Result<Value, Fail> {
+    pub async fn ask(self: &Arc<Self>, board: &str, file: PathBuf, spend: PathBuf, kind: &'static str, prompt: String, cwd: Option<PathBuf>) -> Result<Value, Fail> {
         let key = format!("{}|{kind}", file.display());
         let p = {
             let mut running = self.running.lock();
@@ -363,7 +363,7 @@ impl Helper {
                 Some(p) => p.clone(),
                 None => {
                     let me = self.clone();
-                    let k2 = key.clone();
+                    let (k2, board) = (key.clone(), board.to_string());
                     let work = tokio::spawn(async move {
                         let folder = cwd.filter(|c| c.exists());
                         let system = if kind == "recap" { recap_system() } else { changes_system() };
@@ -375,6 +375,8 @@ impl Helper {
                             tools: if folder.is_some() { READ_TOOLS.iter().map(|s| s.to_string()).collect() } else { Vec::new() },
                             cwd: folder,
                             json_schema: None,
+                            board: Some(board),
+                            effort: None,
                         };
                         let out = match (me.side)(input).await {
                             SideCallResult::Err { error, .. } => Err((502, error)),

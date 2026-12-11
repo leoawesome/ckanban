@@ -724,7 +724,7 @@ for an unknown board.
 | GET | `/api/profiles` | | 200 `(Profile & {pathExists, running})[]` | |
 | POST | `/api/profiles` | `{name, path, baseBranch?, model?, effort?, ultracode?, provider?, codexModel?, codexEffort?, geminiModel?, geminiEffort?, grokModel?, grokEffort?, folderTurns?, workspace?: "worktree"\|"folder"}`; `~` expands | 201 `Profile` | 400 name, 400 not a directory, 400 effort, 400 provider/codexModel/codexEffort, 400 folder used by another board, 400 workspace |
 | GET | `/api/profiles/:slug` | | 200 `Profile` | 404 |
-| PATCH | `/api/profiles/:slug` | any of `name, path, baseBranch, model, mainModel, taskModels, provider, codexModel, codexEffort, geminiModel, geminiEffort, grokModel, grokEffort, freshChatTokens, chrome, browsers, checkinOfferDismissed, effort, ultracode, copyFiles, setupCommand, cleanupCommand, doneCheck, autoHuddles, keepAwake, folderTurns, lessUsed, runCapUsd, artifacts, workspace, claudeAiConnectors, stallMinutes, setupDetected` | 200 `Profile` | 400 validation; 403 `chrome`/`browsers` from a run or huddle, `browsers` user only; 403 `runCapUsd` or `doneCheck` from a run |
+| PATCH | `/api/profiles/:slug` | any of `name, path, baseBranch, model, mainModel, taskModels, provider, huddleProvider, frontDeskProvider, helperProvider, codexModel, codexEffort, geminiModel, geminiEffort, grokModel, grokEffort, freshChatTokens, chrome, browsers, checkinOfferDismissed, effort, ultracode, copyFiles, setupCommand, cleanupCommand, doneCheck, autoHuddles, keepAwake, folderTurns, lessUsed, runCapUsd, artifacts, workspace, claudeAiConnectors, stallMinutes, setupDetected` | 200 `Profile` | 400 validation; 403 `chrome`/`browsers` from a run or huddle, `browsers` user only; 403 `runCapUsd` or `doneCheck` from a run; a changed `frontDeskProvider` user only (403); 400 `frontDeskProvider` or `helperProvider` `"codex"`/`"grok"` |
 | DELETE | `/api/profiles/:slug` | | 204 | 409 board has running tickets |
 | POST | `/api/profiles/:slug/detect-setup` | body ignored | 200 `SetupDetection` | |
 | POST | `/api/profiles/:slug/detect-check` | body ignored | 200 `{command, from}`: the done check the board suggests for the folder (`npm test`/`bun run test`/`pnpm test`/`yarn test` for a `test` script in package.json, `cargo test`, `go test ./...`, `pytest` or `uv run pytest`/`poetry run pytest`), `{command: "", from: null}` when none | |
@@ -1100,6 +1100,19 @@ for an AI other than Claude; a note `Handed off from Claude to Codex (Claude's u
 - `usedConnections: true` is written the first time a run calls a claude.ai connector tool (`mcp__claude_ai_*`).
 - The old chat in the conversation view: see `GET /conversation` (one `handoff` entry, `?earlier=<n>`). Chat
   search, tool and subagent details still read it.
+
+**The board's helpers.** The board settings `huddleProvider`, `frontDeskProvider` and `helperProvider` pick the AI
+of its huddle helpers, its Telegram front desk and its short helper answers (side calls); each is an AI id or
+null/`""` (Claude, saved as null; anything else 400 as above). A huddle helper saves its AI as the participant's
+`provider` when its run starts and keeps it once its conversation started. A front desk chat on another AI than its
+saved one (chat field `provider`, missing for Claude) carries on in a new conversation; on Gemini it runs read only
+(no file changes, no commands, no web fetch, no secret files) with only the board's tools and never
+`test_automation_script`. Changing `frontDeskProvider` is user only (403 from a run, a huddle or a script, in create
+and PATCH; sending the saved value again is fine). `frontDeskProvider` and `helperProvider` refuse `"codex"` and
+`"grok"` (400: both take outside text, and Codex runs shell commands with the network on even read only, Grok runs
+commands without asking); a saved one reads as Claude. A side call on Gemini is one short read-only run with no tools,
+on the board's model and effort for it, costing nothing on the board's dollar ledgers. A huddle helper on another AI
+shows `stepsNote` in its session view instead of steps, and the board's model for that AI.
 
 **PATCH body.** Any of: `status`, `title`, `body`, `expectedBody`, `mode`, `order`, `notice: null`, `dependsOn`,
 `needs`, `tags`, `suggestedTags`, `parentId: null` (only clearing; lets a task go from its plan: also clears `planKey` and `dependsOn`; unless it still has a `partOf`, it becomes its own work as an unlink does: `tool` and `showOnBoard` null, and `main: true` when it has tasks of its own), `partOf` (id or null), `parentSuggestion: null`,

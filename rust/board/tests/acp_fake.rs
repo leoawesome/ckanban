@@ -363,3 +363,15 @@ async fn a_thought_says_thinking_at_its_first_chunk_and_gemini_has_no_tools_line
     assert_eq!(live_lines(&out.events), vec!["Gemini is thinking…"]);
     assert!(f.sent("session/new")[0]["mcpWait"].is_null());
 }
+
+#[tokio::test]
+async fn a_side_call_is_one_short_read_only_run() {
+    use ckanban_board::runs::side_call::{SideCallInput, SideCallResult};
+    for f in [fake(), fake_grok()].into_iter().flatten() {
+        let input = SideCallInput { prompt: "Name this ticket".into(), system: "Answer with a short name".into(), cwd: Some(f.dir.path().to_path_buf()), ..Default::default() };
+        let r = tokio::time::timeout(Duration::from_secs(20), f.provider.side_call(input)).await.expect("answered in time");
+        let SideCallResult::Ok { text, cost_usd, .. } = r else { panic!("{r:?}") };
+        assert!(text.starts_with("Done: Name this ticket"), "{text}");
+        assert_eq!(cost_usd, 0.0);
+    }
+}

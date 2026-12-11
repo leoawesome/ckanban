@@ -25,10 +25,32 @@ use crate::runs::side_call::{SideCallInput, SideCallResult};
 /// A side call (`Provider::side_call`), replaceable in tests.
 pub type SideFn = Arc<dyn Fn(SideCallInput) -> BoxFuture<'static, SideCallResult> + Send + Sync>;
 
-/// The real side caller: the provider's.
+/// The real side caller: Claude's, or the AI the call's board picks for short helper answers (`helperProvider`) with
+/// the board's model and effort for it. A call without a board stays Claude.
 pub fn side_caller() -> SideFn {
-    let provider = crate::provider::from_env();
-    Arc::new(move |i| provider.side_call(i))
+    let claude_bin = std::env::var("CKANBAN_CLAUDE_BIN").ok().filter(|b| !b.is_empty()).unwrap_or_else(|| "claude".into());
+    let providers = crate::provider::Providers::new(claude_bin);
+    Arc::new(move |mut i: SideCallInput| {
+        // A small file per call (the board's settings), never a walk.
+        let profile = i.board.as_deref().and_then(board_profile);
+        let ai = crate::provider::board_pick(profile.as_ref(), crate::provider::HELPER_AI);
+        let provider = providers.get(ai).unwrap_or_else(|| providers.claude());
+        if ai != crate::provider::CLAUDE {
+            let (model, effort) = crate::provider::board_model(profile.as_ref(), ai);
+            i.model = model;
+            i.effort = effort;
+        }
+        provider.side_call(i)
+    })
+}
+
+/// A board's `profile.json`, if it reads as an object.
+fn board_profile(slug: &str) -> Option<serde_json::Map<String, serde_json::Value>> {
+    let file = ckanban_core::DataDir::from_env().profile_dir(slug).join("profile.json");
+    match serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()? {
+        serde_json::Value::Object(m) => Some(m),
+        _ => None,
+    }
 }
 
 pub struct Extras {

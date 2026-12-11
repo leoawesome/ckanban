@@ -664,6 +664,7 @@ impl Schedules {
                     system: DECISION_SYSTEM.into(),
                     prompt: decision_prompt(&ask_prompt, &service, item),
                     timeout_ms: Some(120_000),
+                    board: Some(slug.to_string()),
                     ..Default::default()
                 });
                 let d = match r {

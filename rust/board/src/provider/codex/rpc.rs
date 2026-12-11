@@ -30,6 +30,9 @@ pub const BOARD_TOOLS_APPROVAL: &str = "approve";
 /// How long one board tool call may take (`take_devices` waits in line): Codex's default is 60 seconds.
 pub const BOARD_TOOL_TIMEOUT_SEC: u64 = 3600;
 
+/// The board tool a read-only run never gets: it runs a script.
+pub const READ_ONLY_DISABLED: &str = "test_automation_script";
+
 /// What a run may change.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Rights {
@@ -148,7 +151,16 @@ pub fn thread_params(s: &RunSetup, r: &Rights, resume: Option<&str>, daemon: &Ma
     // No tool servers at all (a read-only answer): only the user's own from config.toml, which a board run doesn't
     // add to; with tools, the board's plus the user's own (as Claude runs keep theirs).
     if let Some(tools) = &s.tools {
-        config.insert("mcp_servers".into(), Value::Object(mcp_servers(tools, &s.identity, s.planning, daemon)));
+        let mut servers = mcp_servers(tools, &s.identity, s.planning, daemon);
+        // A read-only run with the board's tools (the Telegram front desk) can't run a check script through them.
+        if s.no_commands
+            && let Some(own) = servers.get_mut(BOARD_SERVER)
+        {
+            let mut off = own.get("disabled_tools").and_then(Value::as_array).cloned().unwrap_or_default();
+            off.push(READ_ONLY_DISABLED.into());
+            own["disabled_tools"] = Value::Array(off);
+        }
+        config.insert("mcp_servers".into(), Value::Object(servers));
     }
     // The board's saved keys reach the run's shell commands as in Claude runs (Codex drops *KEY*/*TOKEN* names by
     // default).
@@ -337,6 +349,9 @@ mod tests {
         let mut s = setup();
         s.planning = true;
         assert_eq!(thread_params(&s, &rights(&s, false), None, &Map::new())["config"]["mcp_servers"]["ckanban"]["disabled_tools"], json!(["start_huddle"]));
+        // A read-only run with the board's tools (the Telegram front desk on Codex): no script runner either.
+        let ro = RunSetup { no_commands: true, ..s.clone() };
+        assert_eq!(thread_params(&ro, &rights(&ro, false), None, &Map::new())["config"]["mcp_servers"]["ckanban"]["disabled_tools"], json!(["start_huddle", "test_automation_script"]));
         // No outputs folder: nothing writable.
         s.identity.output_dir = None;
         assert_eq!(rights(&s, true), Rights::ReadOnly);

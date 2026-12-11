@@ -201,7 +201,7 @@ impl ChatExtras {
                 let e = b.get("uuid").and_then(Value::as_str).and_then(|u| entries.iter().find(|x| x.get("uuid").and_then(Value::as_str) == Some(u)));
                 let Some(e) = e else { return Err((404, "no such message in this ticket's conversation".into())) };
                 let title = tk.title.clone();
-                let v = block(self.simplifier.simplify_in(self.ticket_file(slug, id, "simplified.json"), self.ticket_file(slug, id, "side-spend.jsonl"), &title, e))?;
+                let v = block(self.simplifier.simplify_in(slug, self.ticket_file(slug, id, "simplified.json"), self.ticket_file(slug, id, "side-spend.jsonl"), &title, e))?;
                 Ok(Reply::Json(200, v))
             }
             ["help"] if m == "GET" => {
@@ -244,7 +244,7 @@ impl ChatExtras {
                     .or_else(|| str_of("workdir"))
                     .or_else(|| js::truthy(t.get("baseSha")).then(|| profile.get("path").and_then(Value::as_str).unwrap_or("").to_string()))
                     .map(PathBuf::from);
-                let v = block(self.helper.ask(self.ticket_file(slug, id, "help.json"), self.ticket_file(slug, id, "side-spend.jsonl"), kind, prompt, cwd))?;
+                let v = block(self.helper.ask(slug, self.ticket_file(slug, id, "help.json"), self.ticket_file(slug, id, "side-spend.jsonl"), kind, prompt, cwd))?;
                 Ok(Reply::Json(200, v))
             }
             _ => Err((404, "not found".into())),

@@ -2,7 +2,7 @@ import { AI_NAMES, EFFORTS, KIND_DEFAULTS, MODELS, modelOptions, PROVIDERS, setL
 import type { TicketKind } from "../family/family";
 import { aiEfforts, aiModelLabel, aiModelOptions, boardAiEffort, boardAiModel, defaultAiModel } from "../../lib/aiModels";
 import { providerInfo, useProviders } from "../../hooks/useProviders";
-import { AiSection, aiUsable, OTHER_AIS, orList, type AiDefaults, type OtherAi } from "./AiSection";
+import { AiSection, aiUsable, HELPER_PICKS, NO_OUTSIDE_TEXT, OTHER_AIS, orList, type AiDefaults, type HelperAis, type HelperKey, type OtherAi } from "./AiSection";
 import { useEffect, useId, useMemo, useState } from "react";
 import { api, type ClaudeProject, type Profile, type RepoKind, type SetupDetection, type Workspace } from "../../lib/api";
 import { capInputText, parseCap } from "../usage/capText";
@@ -68,6 +68,15 @@ export function ProfileDialog({ profile, onClose, onSaved, onDeleted, onOpenTeam
   const [boardAi, setBoardAi] = useState<ProviderId>(profile?.provider ?? "claude");
   const [aiDefaults, setAiDefaults] = useState<AiDefaults>(() => Object.fromEntries(OTHER_AIS.map((id) =>
     [id, { model: boardAiModel(profile, id) ?? "", effort: boardAiEffort(profile, id) ?? "" }])) as AiDefaults);
+  // A saved pick the server no longer allows (Codex or Grok for the front desk or short answers) runs as Claude: show
+  // Claude, so the screen says what runs and Save clears it.
+  const [helperAis, setHelperAis] = useState<HelperAis>(() => {
+    const pick = (key: HelperKey): ProviderId => {
+      const v = profile?.[key] ?? "claude";
+      return key !== "huddleProvider" && NO_OUTSIDE_TEXT.includes(v) ? "claude" : v;
+    };
+    return { huddleProvider: pick("huddleProvider"), frontDeskProvider: pick("frontDeskProvider"), helperProvider: pick("helperProvider") };
+  });
   const providers = useProviders();
   // What a task row on another AI left on "Board's" really uses: that AI's model and effort above, else its own
   // defaults. Named in the row (closed picker) as the mockup does, so the row says what runs.
@@ -200,6 +209,7 @@ export function ProfileDialog({ profile, onClose, onSaved, onDeleted, onOpenTeam
           name, path, model: model || null, effort: effort || null, ultracode, autoHuddles, keepAwake, folderTurns, runCapUsd: cap || null, artifacts, stallMinutes, workspace,
           mainModel: mainModel || null, taskModels: taskModelsOf(taskPicks),
           provider: boardAi === "claude" ? null : boardAi,
+          ...Object.fromEntries(HELPER_PICKS.map(({ key }) => [key, helperAis[key] === "claude" ? null : helperAis[key]])),
           ...Object.fromEntries(OTHER_AIS.flatMap((id) => [[`${id}Model`, aiDefaults[id].model || null], [`${id}Effort`, aiDefaults[id].effort || null]])),
           freshChatTokens: freshK === null ? null : Math.round(freshK * 1000),
           claudeAiConnectors: connectorMode === "some" ? keepConnectors : connectorMode,
@@ -394,7 +404,7 @@ export function ProfileDialog({ profile, onClose, onSaved, onDeleted, onOpenTeam
           </label>
         </div>}
         </>}
-        {profile && <AiSection provider={boardAi} onProvider={setBoardAi} defaults={aiDefaults} onDefaults={setAiDefaults} />}
+        {profile && <AiSection provider={boardAi} onProvider={setBoardAi} defaults={aiDefaults} onDefaults={setAiDefaults} helpers={helperAis} onHelpers={setHelperAis} />}
 
         {profile && advanced && (
           <>

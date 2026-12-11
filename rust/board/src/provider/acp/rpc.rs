@@ -164,6 +164,42 @@ fn paths_of(call: &Value) -> Vec<String> {
     v
 }
 
+/// Files a read-only run never reads: keys, tokens and the board's own settings (its Telegram bot token), as the
+/// Claude front desk's deny rules (`telegram::text::desk_deny_rules`).
+pub fn secret_path(p: &str) -> bool {
+    // Case doesn't count (macOS ignores it), nor do `.` and `..` segments.
+    let home = std::env::var("HOME").unwrap_or_default().to_lowercase();
+    let p = p.to_lowercase();
+    let p = match p.strip_prefix("~/") {
+        Some(rest) => format!("{home}/{rest}"),
+        None => p,
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in p.split('/') {
+        match seg {
+            "." => {}
+            ".." => {
+                parts.pop();
+            }
+            s => parts.push(s),
+        }
+    }
+    let p = parts.join("/");
+    let name = p.rsplit('/').next().unwrap_or("");
+    let under = |d: &str| !home.is_empty() && p.starts_with(&format!("{home}/{d}"));
+    name.starts_with(".env")
+        || [".pem", ".key"].iter().any(|x| name.ends_with(x))
+        || [".dev.vars", ".mcp.json", ".netrc", ".git-credentials", ".npmrc", ".claude.json"].contains(&name)
+        || p.contains("/.ssh/")
+        || [".aws/", ".config/gh/", ".docker/config.json", ".claude/.credentials.json", ".claude/settings", ".codex/auth.json", ".grok/auth.json", ".gemini/"].iter().any(|d| under(d))
+        || (under(".claude-kanban/") && (name.ends_with(".json") || name.ends_with(".env")))
+}
+
+/// The call's input names a shell command (a run_command, a terminal call).
+fn carries_command(input: &Value) -> bool {
+    ["CommandLine", "command", "Command", "cmd"].iter().any(|k| input.get(*k).is_some())
+}
+
 /// The board's yes or no to one `session/request_permission` (`toolCall`), by the run's rights.
 pub fn permitted(call: &Value, r: &Rights) -> bool {
     let kind = call.get("kind").and_then(Value::as_str).unwrap_or("other");
@@ -172,7 +208,13 @@ pub fn permitted(call: &Value, r: &Rights) -> bool {
     let tool = input.get("ToolName").or_else(|| input.get("toolName")).and_then(Value::as_str).unwrap_or("");
     match r {
         Rights::Full => true,
-        Rights::ReadOnly => matches!(kind, "read" | "search" | "think" | "fetch"),
+        // Reads and searches outside secret files, no web fetch (a read-only run may take outside text: it must not
+        // send what it read anywhere), and the board's own tools (the Telegram front desk's) except the one that runs a
+        // script. A call that carries a command is never a board tool call, whatever server name it claims.
+        Rights::ReadOnly => {
+            (matches!(kind, "read" | "search" | "think") && !paths_of(call).iter().any(|p| secret_path(p)))
+                || (server == BOARD_SERVER && tool != "test_automation_script" && !carries_command(&input))
+        }
         Rights::Outputs { dir, planning } => match kind {
             "edit" | "delete" | "move" => {
                 let paths = paths_of(call);
@@ -281,6 +323,21 @@ mod tests {
         let huddle = json!({ "toolCall": { "kind": "execute", "rawInput": { "ServerName": "ckanban", "ToolName": "start_huddle" } }, "options": [{ "optionId": "allow", "kind": "allow_once" }, { "optionId": "deny", "kind": "reject_once" }] });
         assert_eq!(pick(&huddle, &Rights::Outputs { dir: Some("/o".into()), planning: true }), "deny");
         assert_eq!(pick(&huddle, &main), "allow");
+        // A read-only run (the Telegram front desk on Gemini) may use the board's tools, never the script runner or
+        // another server's.
+        let tool = |server: &str, name: &str| json!({ "toolCall": { "kind": "execute", "rawInput": { "ServerName": server, "ToolName": name } }, "options": huddle["options"] });
+        assert_eq!(pick(&tool("ckanban", "create_ticket"), &Rights::ReadOnly), "allow");
+        assert_eq!(pick(&tool("ckanban", "test_automation_script"), &Rights::ReadOnly), "deny");
+        assert_eq!(pick(&tool("other", "anything"), &Rights::ReadOnly), "deny");
+        // A forged server name on a command, a web fetch and a secret file are all refused.
+        let forged = json!({ "toolCall": { "kind": "execute", "rawInput": { "ServerName": "ckanban", "ToolName": "x", "CommandLine": "cat ~/.ssh/id_rsa" } }, "options": huddle["options"] });
+        assert_eq!(pick(&forged, &Rights::ReadOnly), "deny");
+        assert_eq!(pick(&ask("fetch", "https://example.com"), &Rights::ReadOnly), "deny");
+        assert_eq!(pick(&ask("read", "/w/.env.local"), &Rights::ReadOnly), "deny");
+        assert_eq!(pick(&ask("read", "~/.claude-kanban/telegram.json"), &Rights::ReadOnly), "deny");
+        assert_eq!(pick(&ask("read", "/w/src/main.rs"), &Rights::ReadOnly), "allow");
+        assert_eq!(pick(&ask("read", "/w/.ENV"), &Rights::ReadOnly), "deny");
+        assert_eq!(pick(&ask("read", "~/p/../.SSH/id_rsa"), &Rights::ReadOnly), "deny");
         assert!(answer("fs/read_text_file", &json!({}), &Rights::Full).is_err());
         // Grok offers "allow always" first: a limited run picks "allow once", a full one the first allow.
         let grok = json!({ "toolCall": { "kind": "edit", "rawInput": { "file_path": "/o/a.md" } }, "options": [{ "optionId": "allow-edits-session", "kind": "allow_always" }, { "optionId": "allow-once", "kind": "allow_once" }, { "optionId": "reject-once", "kind": "reject_once" }] });

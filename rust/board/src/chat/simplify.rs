@@ -112,7 +112,7 @@ impl Simplifier {
     }
 
     /// `simplifyIn`: the plain-words version of one reply, saved in `file`, its cost logged in `spend`.
-    pub async fn simplify_in(self: &Arc<Self>, file: PathBuf, spend: PathBuf, title: &str, entry: &Value) -> Result<Value, Fail> {
+    pub async fn simplify_in(self: &Arc<Self>, board: &str, file: PathBuf, spend: PathBuf, title: &str, entry: &Value) -> Result<Value, Fail> {
         if !simplifiable(entry) {
             return Err((400, "this message is too short to simplify".into()));
         }
@@ -131,9 +131,9 @@ impl Simplifier {
                 Some(p) => p.clone(),
                 None => {
                     let me = self.clone();
-                    let (k2, prompt) = (key.clone(), simplify_prompt(title, &original));
+                    let (k2, prompt, board) = (key.clone(), simplify_prompt(title, &original), board.to_string());
                     let work = tokio::spawn(async move {
-                        let r = (me.side)(SideCallInput { system: SIMPLIFY_SYSTEM.into(), prompt, ..Default::default() }).await;
+                        let r = (me.side)(SideCallInput { system: SIMPLIFY_SYSTEM.into(), prompt, board: Some(board), ..Default::default() }).await;
                         let out = match r {
                             SideCallResult::Err { error, .. } => Err((502, error)),
                             SideCallResult::Ok { text, cost_usd, model } => tokio::task::spawn_blocking(move || {

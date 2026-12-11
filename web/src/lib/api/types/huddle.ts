@@ -181,6 +181,8 @@ export interface ParticipantSession {
   live: boolean;
   costUsd: number;
   sessionId: string | null;
+  /** Set for a helper on another AI than Claude, whose steps aren't read yet: say so instead of "No steps". */
+  stepsNote?: string | null;
   snapshot: { branch: string | null; sha: string } | null;
   ticketId: string | null;
   file: string | null;

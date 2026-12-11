@@ -401,7 +401,7 @@ impl QuickChats {
                     None => "undefined".to_string(),
                     Some(v) => rjs::to_string(v),
                 };
-                match x.simplifier.simplify_in(self.simplified_path(&slug, &cid), self.side_spend_path(&slug, &cid), &title, &e).await {
+                match x.simplifier.simplify_in(&slug, self.simplified_path(&slug, &cid), self.side_spend_path(&slug, &cid), &title, &e).await {
                     Ok(v) => reply(200, v),
                     Err((status, msg)) => err(status, msg),
                 }

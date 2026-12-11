@@ -197,6 +197,7 @@ impl Linker {
             prompt: suggest_prompt(&t, &list),
             model: Some(SUGGEST_MODEL.into()),
             timeout_ms: Some(90_000),
+            board: Some(slug.to_string()),
             ..Default::default()
         })
         .await;
@@ -247,6 +248,7 @@ impl Linker {
             prompt: find_prompt(&list),
             model: Some(FIND_MODEL.into()),
             timeout_ms: Some(240_000),
+            board: Some(slug.to_string()),
             ..Default::default()
         })
         .await;

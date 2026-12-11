@@ -204,7 +204,7 @@ impl Provider for AcpProvider {
     }
 
     fn side_call(&self, input: SideCallInput) -> BoxFuture<'static, SideCallResult> {
-        // Side calls stay Claude's (naming, linker, helper...).
-        super::from_env().side_call(input)
+        // A short read-only run (`side_run`): used when a board picks this AI for short helper answers.
+        super::side_run::side_run(self, input)
     }
 }

@@ -184,7 +184,7 @@ export function SessionPanel({ slug, huddle: h, participant: p, onClose, onStep,
         }}>
           {hasMore && <button className="btn ghost small load-earlier" onClick={earlier} disabled={loadingEarlier}>{loadingEarlier ? "Loading…" : "Load earlier steps"}</button>}
           {!s && !error && <div className="hd-session-note"><span className="spinner" /> Loading the steps…</div>}
-          {s && !steps.length && <div className="hd-session-note">{view.sessionId ? "No steps recorded yet." : "No steps yet: they start when the helper first runs."}</div>}
+          {s && !steps.length && <div className="hd-session-note">{s?.stepsNote || (view.sessionId ? "No steps recorded yet." : "No steps yet: they start when the helper first runs.")}</div>}
           {steps.map((x) => <Step key={x.i} step={x} current={live && x.i === view.current}
             tool={(item) => <ToolRow slug={slug} ticketId={toolKey} live={live} load={loadTool} item={item} />} />)}
           {live && view.current === null && (

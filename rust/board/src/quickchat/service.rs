@@ -196,6 +196,8 @@ pub struct QuickChats {
     bus: Arc<Bus>,
     /// The AI its chats run on (Claude Code as `opts.claude_bin`).
     provider: Arc<dyn Provider>,
+    /// Every AI, for a front desk chat on the AI its board picks (`frontDeskProvider`).
+    providers: crate::provider::Providers,
     opts: QuickChatOptions,
     rt: tokio::runtime::Handle,
     runs: Mutex<HashMap<String, Arc<ActiveChat>>>,
@@ -223,6 +225,11 @@ pub struct QuickChats {
     pub(crate) save_keys: std::sync::OnceLock<crate::tickets::routes::SaveKeys>,
     /// Key and Connect boxes being answered right now (`slug/id/box`).
     pub(crate) answering: Mutex<HashSet<String>>,
+}
+
+/// The AI a chat's runs use: a front desk chat's board pick (`frontDeskProvider`), else Claude.
+fn chat_ai(profile: &Map<String, Value>, c: &Map<String, Value>) -> &'static str {
+    if js::truthy(c.get("frontDesk")) { crate::provider::board_pick(Some(profile), crate::provider::FRONT_DESK_AI) } else { crate::provider::CLAUDE }
 }
 
 fn key(slug: &str, id: &str) -> String {
@@ -264,6 +271,7 @@ impl QuickChats {
                 dir,
                 bus,
                 provider: crate::provider::for_bin(opts.claude_bin.clone()),
+                providers: crate::provider::Providers::new(opts.claude_bin.clone()),
                 opts,
                 rt: tokio::runtime::Handle::current(),
                 runs: Mutex::new(HashMap::new()),
@@ -575,11 +583,25 @@ impl QuickChats {
     fn execute(self: Arc<Self>, run: Arc<ActiveChat>, profile: Map<String, Value>, c: Chat, healed: bool) -> futures_util::future::BoxFuture<'static, Result<(), String>> {
         Box::pin(async move {
             let (slug, id) = (run.slug.clone(), run.id.clone());
+            // A front desk chat runs on the AI its board picks; every other chat on Claude. A chat whose conversation is
+            // on another AI than that (the setting changed) carries on in a new conversation.
+            let ai = chat_ai(&profile, &c);
+            let mut c = c;
+            if c.get("provider").and_then(Value::as_str).unwrap_or(crate::provider::CLAUDE) != ai {
+                let me = self.clone();
+                let (sl, cid) = (slug.clone(), id.clone());
+                let fresh = obj(json!({ "sessionId": text::random_uuid(), "started": false, "provider": if ai == crate::provider::CLAUDE { Value::Null } else { ai.into() } }));
+                if let Ok(Some(next)) = tokio::task::spawn_blocking(move || me.patch(&sl, &cid, fresh)).await {
+                    c = next;
+                }
+            }
+            let provider = self.providers.get(ai).unwrap_or_else(|| self.provider.clone());
             let sid = s(&c, "sessionId").unwrap_or("").to_string();
             let me = self.clone();
             let sid2 = sid.clone();
             let started_flag = js::truthy(c.get("started"));
-            let resume = started_flag || tokio::task::spawn_blocking(move || me.session_exists(&sid2)).await.unwrap_or(false);
+            let resume = started_flag
+                || tokio::task::spawn_blocking(move || if ai == crate::provider::CLAUDE { me.session_exists(&sid2) } else { crate::provider::transcript(ai, &sid2).is_some() }).await.unwrap_or(false);
             // STAND-IN (R9): the board's browsers (`board.runBrowsers`); runs get none until R9.
             {
                 let st = run.state.lock();
@@ -588,15 +610,34 @@ impl QuickChats {
                 }
             }
             let mut setup = self.run_setup(&slug, &profile, &c, resume)?;
+            if ai != crate::provider::CLAUDE {
+                // Another AI can't take the front desk's narrow tool list and deny rules (Claude's own settings): it runs
+                // read only (no file changes, no commands) with only the board's tools, on the board's model for it.
+                setup.no_edit = true;
+                setup.no_commands = true;
+                (setup.model, setup.effort) = crate::provider::board_model(Some(&profile), ai);
+            }
             setup.cwd = PathBuf::from(profile.get("path").and_then(Value::as_str).unwrap_or("."));
             setup.prompt = Some(text::localize_attachments(&run.prompt, &self.attachments_dir()));
             run.state.lock().unbilled = Unbilled::default();
             let me = self.clone();
             let r = run.clone();
-            let on_event: OnEvent = Box::new(move |ev: &Value| me.on_event(&r, ev));
+            let (ev_provider, mut ev_session) = (provider.clone(), (ai != crate::provider::CLAUDE).then(|| sid.clone()));
+            let on_event: OnEvent = Box::new(move |ev: &Value| {
+                // An AI that picks its own conversation ids reports it at the start: the chat's next reply resumes it.
+                if let Some(old) = ev_session.take_if(|_| ev.get("type").and_then(Value::as_str) == Some("system")) {
+                    match ev_provider.conversation_id(std::slice::from_ref(ev)).filter(|id| *id != old) {
+                        Some(new) => {
+                            let _ = me.patch(&r.slug, &r.id, obj(json!({ "sessionId": new })));
+                        }
+                        None => ev_session = Some(old),
+                    }
+                }
+                me.on_event(&r, ev)
+            });
             let handle = {
                 let mut st = run.state.lock();
-                let h = self.provider.start(setup, RunWatch { on_event, on_waiting: None, stall_ms: 0, on_stall: None });
+                let h = provider.start(setup, RunWatch { on_event, on_waiting: None, stall_ms: 0, on_stall: None });
                 st.handle = Some(h.clone());
                 h
             };

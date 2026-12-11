@@ -446,10 +446,18 @@ impl Agents {
         let host_id = s(&h, "hostTicket").to_string();
         let host = hs.ticket(slug, &host_id).ok_or_else(|| format!("host ticket {host_id} not found"))?;
         let profile = self.board.profile(slug).ok_or_else(|| format!("board {slug} not found"))?;
+        // The AI: the one the helper's conversation is on, else the board's pick for huddle helpers (Settings).
+        // A helper that started before this field existed is on Claude.
+        let saved_ai = opt_s(&p, "provider").filter(|x| crate::provider::known_provider(x)).or_else(|| b(&p, "sessionStarted").then_some(crate::provider::CLAUDE));
+        let ai = match saved_ai {
+            Some(x) if b(&p, "sessionStarted") => x.to_string(),
+            _ => crate::provider::board_pick(Some(&profile), crate::provider::HUDDLE_AI).to_string(),
+        };
+        let provider = self.board.providers.get(&ai).unwrap_or_else(|| self.board.provider.clone());
         let session_id = opt_s(&p, "sessionId").map(str::to_string).unwrap_or_else(crate::git::landing::random_uuid);
-        let resume = b(&p, "sessionStarted") && self.board.session_exists(&session_id);
-        if opt_s(&p, "sessionId").is_none() {
-            self.update_p(slug, hid, handle, obj([("sessionId", session_id.clone().into())])).await;
+        let resume = b(&p, "sessionStarted") && provider.history().transcript(&session_id).is_some();
+        if opt_s(&p, "sessionId").is_none() || saved_ai != Some(ai.as_str()) {
+            self.update_p(slug, hid, handle, obj([("sessionId", session_id.clone().into()), ("provider", ai.clone().into())])).await;
         }
         let outputs = hs.files.outputs_path(slug, &host_id);
         let output_dir = outputs.join(handle);
@@ -484,7 +492,12 @@ impl Agents {
         if let Some(b) = &browsers {
             servers.extend(b.servers.clone());
         }
-        let model = opt_s(&p, "model").or_else(|| profile.get("model").and_then(Value::as_str)).filter(|m| !m.is_empty()).map(str::to_string);
+        // Claude: the helper's own model, else the board's. Another AI: the board's model and effort for that AI.
+        let (model, effort) = if ai == crate::provider::CLAUDE {
+            (opt_s(&p, "model").or_else(|| profile.get("model").and_then(Value::as_str)).filter(|m| !m.is_empty()).map(str::to_string), None)
+        } else {
+            crate::provider::board_model(Some(&profile), &ai)
+        };
         let keep_open = s(&p, "mode") == "monitor";
         let setup = RunSetup {
             cwd: dir,
@@ -492,6 +505,7 @@ impl Agents {
             prompt: Some(input),
             instructions: Some(system),
             model: model.clone(),
+            effort,
             no_edit: !b(&p, "canEdit"),
             tools: Some(self.board.tool_set(servers)),
             identity: Identity {
@@ -526,6 +540,7 @@ impl Agents {
             let (me, run, started, wtx) = (self.clone(), run.clone(), started.clone(), wtx.clone());
             let (slug, hid, handle, hs) = (slug.to_string(), hid.to_string(), handle.to_string(), hs.clone());
             let default_model = model.clone().unwrap_or_default();
+            let (ev_provider, ev_session) = (provider.clone(), session_id.clone());
             Box::new(move |ev: &Value| {
                 work.work.event(ev);
                 let ty = ev.get("type").and_then(Value::as_str).unwrap_or("");
@@ -567,8 +582,14 @@ impl Agents {
                 if init && !*started.lock() {
                     *started.lock() = true;
                     let (sl, hi, ha) = (sl.clone(), hi.clone(), ha.clone());
+                    // An AI that picks its own conversation ids (Codex, Gemini, Grok) reports it here: the next run
+                    // resumes that one.
+                    let mut patch = obj([("sessionStarted", true.into())]);
+                    if let Some(id) = ev_provider.conversation_id(std::slice::from_ref(ev)).filter(|id| *id != ev_session) {
+                        patch.insert("sessionId".into(), id.into());
+                    }
                     let _ = wtx.send(Box::new(move |h: &Huddles| {
-                        let _ = h.update_p(&sl, &hi, &ha, obj([("sessionStarted", true.into())]));
+                        let _ = h.update_p(&sl, &hi, &ha, patch);
                     }));
                 }
                 let woke = {
@@ -621,7 +642,7 @@ impl Agents {
                 }
             })
         };
-        let handle_ = self.board.provider.start(setup, RunWatch { on_event, on_waiting: None, stall_ms: 0, on_stall: None });
+        let handle_ = provider.start(setup, RunWatch { on_event, on_waiting: None, stall_ms: 0, on_stall: None });
         // A Stop that came while the run was starting found no process to stop.
         let stop_now = {
             let mut st = run.st.lock();

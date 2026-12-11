@@ -93,7 +93,14 @@ pub fn participant_session(a: &Agents, hs: &Huddles, slug: &str, hid: &str, hand
     };
     let live = agent && b(&p, "running") && s(&p, "status") == "working";
     let current = if live { all.iter().rev().find(|s| s.contains_key("pending")).and_then(|s| s.get("i").cloned()) } else { None };
-    let model = if agent {
+    // A helper on another AI than Claude: its model is the board's for that AI, and its steps aren't read yet (their
+    // history readers give no helper steps).
+    let ai = opt_s(&p, "provider").filter(|x| crate::provider::known_provider(x) && *x != crate::provider::CLAUDE);
+    let steps_note = ai.filter(|_| agent).map(|x| format!("Steps of a helper on {} aren't shown here yet. Its messages are in the huddle.", crate::provider::provider_name(x)));
+    let model = if let Some(x) = ai.filter(|_| agent) {
+        let profile = a.board.profile(slug);
+        Value::String(crate::provider::board_model(profile.as_ref(), x).0.unwrap_or_else(|| crate::provider::provider_name(x).to_string()))
+    } else if agent {
         p.get("model").filter(|m| !m.is_null()).cloned().or_else(|| a_profile_model(a, slug)).unwrap_or(Value::Null)
     } else {
         p.get("model").cloned().unwrap_or(Value::Null)
@@ -116,6 +123,7 @@ pub fn participant_session(a: &Agents, hs: &Huddles, slug: &str, hid: &str, hand
         "total": all.len(),
         "hasMore": first > 0,
         "current": current,
+        "stepsNote": steps_note,
     }))
 }
 

@@ -15,6 +15,7 @@ pub mod grok;
 pub mod history;
 pub mod run;
 pub mod terminal;
+pub mod side_run;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -89,6 +90,51 @@ pub fn conversation_provider(t: &Map<String, Value>) -> Option<&str> {
     let started = ["sessionStarted", "refineStarted"].iter().any(|k| t.get(*k) == Some(&Value::Bool(true)))
         || t.get("earlierSessions").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
     saved.or_else(|| started.then_some(CLAUDE))
+}
+
+/// The board settings that pick the AI of the board's own helpers (Settings, AI): huddle helpers, the Telegram front
+/// desk and short helper answers (side calls: naming, linker, learner, Say it simpler, Help me understand...). Missing,
+/// null or unknown: Claude.
+pub const HUDDLE_AI: &str = "huddleProvider";
+pub const FRONT_DESK_AI: &str = "frontDeskProvider";
+pub const HELPER_AI: &str = "helperProvider";
+pub const HELPER_AI_KEYS: [&str; 3] = [HUDDLE_AI, FRONT_DESK_AI, HELPER_AI];
+
+/// AIs the front desk and short helper answers can't run on: both take outside text (Telegram messages, emails,
+/// issues, chat replies), so they must not run shell commands. Codex runs read-only shell commands with the network on
+/// even in its read-only sandbox (it could read a secret file and send it out), and Grok runs commands without asking.
+pub const NO_OUTSIDE_TEXT: [&str; 2] = [CODEX, GROK];
+
+/// Why `id` can't be picked for the board setting `key`, if it can't.
+pub fn pick_refusal(key: &str, id: &str) -> Option<String> {
+    if !NO_OUTSIDE_TEXT.contains(&id) {
+        return None;
+    }
+    let what = match key {
+        FRONT_DESK_AI => "the Telegram front desk",
+        HELPER_AI => "short helper answers",
+        _ => return None,
+    };
+    let why = if id == GROK { "it runs commands without asking" } else { "it runs shell commands with the network on even when read only" };
+    Some(format!("{} can't run {what}: {why}, and {what} read text from outside. Pick Claude or Gemini.", provider_name(id)))
+}
+
+/// The AI a board's setting `key` (`HELPER_AI_KEYS`) picks: its id, else Claude (also for an AI it can't use).
+pub fn board_pick(profile: Option<&Map<String, Value>>, key: &str) -> &'static str {
+    let id = profile.and_then(|p| p.get(key)).and_then(Value::as_str).unwrap_or("");
+    let id = PROVIDER_IDS.iter().copied().find(|p| *p == id).unwrap_or(CLAUDE);
+    if pick_refusal(key, id).is_some() { CLAUDE } else { id }
+}
+
+/// The board's model and effort for an AI other than Claude (`codexModel`/`codexEffort`...), each None for the AI's own
+/// default. Claude: None, None (its callers keep their own names).
+pub fn board_model(profile: Option<&Map<String, Value>>, ai: &str) -> (Option<String>, Option<String>) {
+    if ai == CLAUDE {
+        return (None, None);
+    }
+    let (mk, ek) = crate::tickets::norm::provider_setting_keys(ai);
+    let get = |k: &str| profile.and_then(|p| p.get(k)).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
+    (get(mk), get(ek))
 }
 
 /// The provider runs use: Claude Code as `bin` (`CKANBAN_CLAUDE_BIN`, else `claude`). Board parts that stay Claude
