@@ -116,3 +116,34 @@ export interface BugReportResult {
   /** Local /api/attachments/ URLs of screenshots that were not uploaded. */
   screenshots: string[];
 }
+
+/** An AI agent on another computer (like Grok) that may use the board through the web address with its own key. */
+export interface RemoteAgent {
+  id: string;
+  name: string;
+  addedAt: string;
+  /** null: never used. */
+  lastUsedAt: string | null;
+  /** How many tools it has called. */
+  actions: number;
+}
+/** Phone access → Your web address → Remote agents (`GET /api/remote-agents`); `enabled` is whether Cloudflare is on. */
+export interface RemoteAgentsState {
+  enabled: boolean;
+  /** The agent address, `https://<host>/mcp`; null while Cloudflare is off. */
+  address: string | null;
+  agents: RemoteAgent[];
+}
+/** One thing an agent did: the tool, when, and the ticket it touched (if any). */
+export interface RemoteAgentLogEntry {
+  at: string;
+  tool: string;
+  ticket: string | null;
+  /** The board the ticket is on. */
+  profile: string | null;
+}
+/** A page of the log, newest first; `next` is the `before` value for the older page, null at the end. */
+export interface RemoteAgentLog {
+  entries: RemoteAgentLogEntry[];
+  next: string | number | null;
+}

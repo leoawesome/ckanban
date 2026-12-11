@@ -1212,7 +1212,14 @@ export function App() {
       )}
       {moreOpen && <MoreSheet items={phoneMain} rare={phoneRare} footer={menuFooter} onClose={() => setMoreOpen(false)}
         top={<UsageBox state={usage} />} bottom={<ThemePicker />} />}
-      {phoneAccess && <PhoneAccessDialog onClose={() => setPhoneAccess(false)} />}
+      {phoneAccess && (
+        <PhoneAccessDialog onClose={() => setPhoneAccess(false)}
+          onOpenTicket={(board, id) => {
+            setPhoneAccess(false);
+            if (board !== slug) switchBoard(board);
+            openTicket(id, board);
+          }} />
+      )}
       {browsersOpen && (
         <BrowsersDialog onClose={() => setBrowsersOpen(false)}
           onOpenTicket={(board, id) => {

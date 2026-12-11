@@ -360,12 +360,18 @@ found"}`, also for `/info`.
 | POST | `/api/remote/cloudflare/emails` | `{emails: string[]}` | 200 `CfStatus`, plus `warning` when Cloudflare's rule couldn't be changed (the settings are saved first) | 400, 409 as above |
 | POST | `/api/remote/cloudflare/off` | `{}` | 200 `CfStatus`, plus `warning` when something the board made couldn't be removed (its id stays; off again retries) | 409 a setup is running |
 
+- The `login` step makes the `/mcp` app after the email login app (its failure only sets `mcpError`); a daemon
+  start makes it for a board already on without it (or with `mcpError`), retrying after 1, 5 and 15 minutes, then
+  hourly; turning off removes it (app, then policy) before the email login.
 - `GET` is open like `GET /api/remote` (it holds no secret). Every change is user only and refused in this order:
   403 `phone access can only be changed on this Mac` on the phone access listener and the Cloudflare gate port, 403
   `board runs can't change phone access` with `x-ckanban-run`, 403 `userOnly`; all before any Cloudflare call or file
   write. The key and the tunnel token are never in an answer or a log line.
 - `CfStatus`: `{enabled, ready, stage, working, hostname, url, qrSvg, allowedEmails, teamDomain, keySaved, keyUrl, error,
-  lastVisit, gate, gatePort, connector, tunnel, connected, stages}`. `enabled`: on and every step done; `ready`: the gate
+  mcpBypass, mcpError, lastVisit, gate, gatePort, connector, tunnel, connected, stages}`. `mcpBypass`: on and the board's
+  second Access app (on `<host>/mcp` and `<host>/mcp/*` only, a `bypass` policy for everyone, so agents reach `/mcp`
+  with their own key instead of the email login) is made; `mcpError`: why that app couldn't be made (null when fine;
+  the rest of Cloudflare works without it). `enabled`: on and every step done; `ready`: the gate
   port lets logins in; `stage`: as in `cloudflare.json` (null when not started); `gate`: the gate port listens;
   `connector`: `running` or `stopped` (cloudflared); `tunnel`: Cloudflare's state of the tunnel (`healthy`, `degraded`,
   `down`, `inactive`, `missing`; asked at most every 15 s, for 3 s, only while on and with a key), `connected`: `healthy`

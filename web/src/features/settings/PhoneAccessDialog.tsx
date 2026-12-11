@@ -6,6 +6,7 @@ import { toast } from "../../components/toast";
 import { useNow } from "../../hooks/useNow";
 import { tabKeys } from "../../lib/tabKeys";
 import { CloudflareAccess } from "./CloudflareAccess";
+import { RemoteAgents } from "./RemoteAgents";
 import { machine } from "../../lib/host";
 
 const TABS = ["tailscale", "cloudflare"] as const;
@@ -15,7 +16,7 @@ type Tab = (typeof TABS)[number];
  * Header menu → Phone access, two tabs: Tailscale (the tailnet link, its QR code and the on/off switch, same as
  * `ckanban remote`) and Your web address (Cloudflare with an email login, same as `ckanban remote cloudflare`).
  */
-export function PhoneAccessDialog({ onClose }: { onClose: () => void }) {
+export function PhoneAccessDialog({ onClose, onOpenTicket }: { onClose: () => void; onOpenTicket?: (board: string, id: string) => void }) {
   const [state, setState] = useState<RemoteState | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -85,6 +86,7 @@ export function PhoneAccessDialog({ onClose }: { onClose: () => void }) {
           {!cf && !cfError && <div className="muted small"><span className="spinner" /> Checking…</div>}
           {cfError && !cf && <div className="form-error" role="alert">{cfError}</div>}
           <CloudflareAccess state={cf} setState={setCf} local={state?.local !== false} />
+          {cf && <RemoteAgents cfOn={cf.enabled} onOpenTicket={onOpenTicket} />}
         </div>
       ) : (
       <div className="phone-access" role="tabpanel" id={`${ids}-panel`} aria-labelledby={`${ids}-tab-tailscale`}>
