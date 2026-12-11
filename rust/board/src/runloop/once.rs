@@ -1152,8 +1152,9 @@ impl RunLoop {
             self.cap_reached(slug, id, base, cap, with_wf);
             return Next::Done;
         }
-        // The account hit its usage limit: not a failure of the work.
-        let limited = if quiet || result.is_some() { None } else { provider.limit(&out.events, if out.code != 0 { &out.stderr } else { "" }) };
+        // The account hit its usage limit: not a failure of the work. Quiet turns too (a reply to another ticket, a
+        // main ticket's status nudge): ending one "failed" marked a main ticket's plan stuck on a limit.
+        let limited = if result.is_some() { None } else { provider.limit(&out.events, if out.code != 0 { &out.stderr } else { "" }) };
         if let Some(m) = limited {
             // The provider's reset time (Codex: its plan window), else the one in its words (Claude).
             let reset = m.resets_at_ms.unwrap_or_else(|| super::limit::parse_reset(&m.message, self.now()));
@@ -1164,6 +1165,7 @@ impl RunLoop {
             {
                 return Next::Again(text);
             }
+            run.st.lock().limit_hit = true;
             self.limit_hit(slug, id, base, &m.message, m.resets_at_ms, provider.id());
             return Next::Done;
         }

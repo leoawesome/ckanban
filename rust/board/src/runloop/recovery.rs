@@ -617,7 +617,7 @@ impl RunLoop {
     fn nudge_turn(&self, run: &Arc<ActiveRun>, started_at: &str) -> bool {
         {
             let st = run.st.lock();
-            if st.nudged || !st.status_eligible || st.stop_requested {
+            if st.nudged || !st.status_eligible || st.stop_requested || st.limit_hit {
                 return false;
             }
         }
