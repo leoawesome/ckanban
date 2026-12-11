@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ClaudeAccountsState } from "../../lib/api/types/claudeAccounts";
-import { accountSwapText, autoSwitchLine, cardAccountLine, chromeLimitLabel, chromeWaitText, outOfUsage, several, switchedText, topPercent, usageLine } from "./accountsText";
+import { accountSwapText, autoSwitchLine, cardAccountLine, chromeLimitLabel, chromeWaitText, chromeWhyText, otherAccount, runOnOtherHint, outOfUsage, several, switchedText, topPercent, usageLine } from "./accountsText";
 
 const u = (five: number, week: number, resetsAt: string | null = null) => ({
   fetchedAt: "2026-12-10T10:00:00Z",
@@ -48,14 +48,33 @@ describe("several Claude accounts", () => {
     expect(cardAccountLine({ claudeAccount: { name: "B", chrome: false } })).toBe("Runs on B");
     expect(cardAccountLine({ claudeAccount: { name: "A", chrome: true } })).toBe("Uses Chrome · runs on A");
     const at = new Date(2026, 11, 10, 14, 0).toISOString();
-    expect(chromeWaitText({ claudeAccount: { name: "A", chrome: true }, limit: { resetAt: at } }, new Date(2026, 11, 10, 12, 0).getTime()))
-      .toBe("Uses Chrome, so it waits for A. Starts at 14:00.");
+    expect(chromeWaitText({ claudeAccount: { name: "A", chrome: true }, limit: { resetAt: at } })).toBe("Waiting for A: it uses Chrome");
+    expect(chromeWaitText({ claudeAccount: { name: "A", chrome: true }, limit: { resetAt: at, chrome: false } })).toBeNull();
+    expect(chromeWaitText({ claudeAccount: null, limit: { resetAt: at, chrome: true } })).toBeNull();
     expect(chromeWaitText({ claudeAccount: { name: "B", chrome: false } })).toBeNull();
     expect(accountSwapText({ accountSwap: { from: "A", to: "B", at: new Date(2026, 11, 10, 17, 42).toISOString() } }, new Date(2026, 11, 10, 17, 50).getTime()))
       .toBe("A ran out at 17:42. Carrying on with B.");
     expect(autoSwitchLine(two)).toBe("When one runs out, use the next. Back to A when it resets.");
     expect(chromeLimitLabel({ claudeAccount: { name: "A", chrome: true }, limit: { resetAt: at } }, new Date(2026, 11, 10, 12, 0).getTime()))
-      .toBe("Chrome's account A is out · starts 14:00");
+      .toBe("Waiting for A · starts 14:00");
     expect(chromeLimitLabel({ claudeAccount: null })).toBeNull();
+  });
+});
+
+describe("Run on B now", () => {
+  const acc = (id: string, name: string, extra: object = {}) => ({ id, name, email: null, signedIn: true, usage: null, ...extra });
+  const base = { active: "default", chrome: "default", home: "default", auto: true };
+  test("picks the account new runs use unless it is Chrome's, else the first with usage left", () => {
+    expect(otherAccount({ ...base, accounts: [acc("default", "A"), acc("b", "B")] })?.name).toBe("B");
+    expect(otherAccount({ ...base, active: "c", accounts: [acc("default", "A"), acc("b", "B"), acc("c", "C")] })?.name).toBe("C");
+    expect(otherAccount({ ...base, accounts: [acc("default", "A"), acc("b", "B", { usage: u(100, 10) }), acc("c", "C")] })?.name).toBe("C");
+    expect(otherAccount({ ...base, accounts: [acc("default", "A"), acc("b", "B", { signedIn: false })] })).toBeNull();
+    expect(otherAccount({ ...base, accounts: [acc("default", "A")] })).toBeNull();
+    expect(otherAccount(null)).toBeNull();
+  });
+  test("words", () => {
+    expect(runOnOtherHint("B")).toBe("On B it runs without Claude in Chrome.");
+    expect(chromeWhyText("used")).toBe("An earlier run of it used Claude in Chrome.");
+    expect(chromeWhyText(undefined)).toBeNull();
   });
 });

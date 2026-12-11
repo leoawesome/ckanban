@@ -17,7 +17,8 @@ import { CapActions } from "../../components/CapActions";
 import { capLabel, capWait } from "../usage/capText";
 import { LimitActions } from "../../components/LimitActions";
 import { StallActions, stallWait } from "../../components/StallActions";
-import { limitHint, limitLabel, limitWait } from "../usage/limitText";
+import { clockTime, limitHint, limitLabel, limitWait } from "../usage/limitText";
+import { chromeWaitText, chromeWhyText } from "../claudeAccounts/accountsText";
 import { branchTicket } from "../../lib/branch";
 import { BugReportDialog } from "../settings/BugReportDialog";
 import { Changes } from "../files/Changes";
@@ -555,7 +556,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   // The column's help line: only while the ticket waits or is stuck, not while Claude works or once it is finished.
   const colHelp = !!col && !working && !familyBusy && ticket.status !== "done" && !finished;
   // What the ticket waits on, for the status pill's tooltip (the pill itself only says "Your turn").
-  const attLabel = att ? (att.kind === "limit" ? limitLabel(ticket) : att.label) : "";
+  const attLabel = att ? (att.kind === "limit" ? (chromeWaitText(ticket) ?? limitLabel(ticket)) : att.label) : "";
   const shortStatus = att ? "Your turn" : ps.label;
   const tagEditor = (
     <TagEditor tags={ticket.tags ?? []} suggested={ticket.suggestedTags ?? []} known={boardTags(tickets)}
@@ -974,8 +975,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
             )}
             <FixChecksBanner slug={slug} ticket={ticket} onError={onError} />
             {limitWait(ticket) && (
-              <WaitBanner line={limitLabel(ticket)}
-                details={<>{limitHint(ticket)}{ticket.limit?.message && <span className="muted small">{ticket.limit.message}</span>}</>}
+              <WaitBanner line={chromeLimitLine(ticket) ?? limitLabel(ticket)}
+                details={<>{chromeWhyText(ticket.limit?.chromeWhy) && <span>{chromeWhyText(ticket.limit?.chromeWhy)}</span>}{limitHint(ticket)}{ticket.limit?.message && <span className="muted small">{ticket.limit.message}</span>}</>}
                 actions={(open) => <LimitActions slug={slug} ticket={ticket} onError={onError} small secondary={open} />} />
             )}
             {capWait(ticket) && (
@@ -1080,4 +1081,10 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     </FileLinksProvider>
     </ChatBot.Provider>
   );
+}
+
+/** The banner line for a wait on Chrome's account: "Waiting for A: it uses Chrome · starts 22:00" (null otherwise). */
+function chromeLimitLine(t: Ticket): string | null {
+  const w = chromeWaitText(t);
+  return w && t.limit?.resetAt ? `${w} · starts ${clockTime(t.limit.resetAt)}` : w;
 }

@@ -3963,6 +3963,8 @@ button.hd-mode:disabled { cursor: default; }
 /* Usage limit hit: amber badge, and "Continue now" / auto-continue on the card and in the drawer banner. */
 .badge.limit { background: var(--warn-soft); color: var(--warn); }
 .limit-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2h); margin-top: var(--sp-3); }
+/* "On B it runs without Claude in Chrome." under "Run on B now". */
+.limit-hint { flex-basis: 100%; font-size: var(--fs-xs); color: var(--muted); }
 /* The drawer's banner: one line + its main button; Details opens the explanation and the other choices below. */
 .limit-banner { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2h) var(--sp-4); justify-content: space-between; }
 .banner > span.limit-line { flex: 1 1 200px; min-width: 0; display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3h); }
@@ -3970,7 +3972,7 @@ button.hd-mode:disabled { cursor: default; }
 .limit-banner .limit-actions { margin-top: 0; flex: none; }
 .limit-more { flex-basis: 100%; display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--fs-sm); }
 @media (max-width: 720px) {
-  .limit-banner .limit-actions .btn { min-height: var(--tap); }
+  .limit-actions .btn { min-height: var(--tap); }
   .limit-details { min-height: var(--tap); display: inline-flex; align-items: center; }
 }
 

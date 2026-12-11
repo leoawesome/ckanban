@@ -183,8 +183,9 @@ export function outcomeBadge(t: Ticket, face = true) {
     case "stopped": return <span className="badge stopped">Stopped</span>;
     case "limit": {
       // A ticket that needs Chrome waits for Chrome's account, whichever account new runs use.
-      const chrome = chromeLimitLabel(t);
-      return <span className="badge limit" title={chromeWaitText(t) ?? t.limit?.message ?? t.error ?? limitLabel(t)}>{twoLabels(chrome ?? limitLabel(t), "Limit hit")}</span>;
+      // "Waiting for A: it uses Chrome", with "Waiting for A · starts 4:00" as its tooltip.
+      const chrome = chromeWaitText(t);
+      return <span className="badge limit" title={chromeLimitLabel(t) ?? t.limit?.message ?? t.error ?? limitLabel(t)}>{twoLabels(chrome ?? limitLabel(t), chrome ? `Waiting for ${t.claudeAccount!.name}` : "Limit hit")}</span>;
     }
     case "done": return t.status === "review" ? <span className="badge ok" title="Ready for review">{twoLabels("Ready for review", "Review")}</span> : null;
     default: return null;
