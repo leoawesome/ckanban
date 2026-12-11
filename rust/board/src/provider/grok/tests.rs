@@ -189,3 +189,29 @@ fn user_words_and_times() {
     assert_eq!(timestamp("<timestamp>Monday, Jan 5, 2026, 11:05 PM (UTC)</timestamp>").as_deref(), Some("2026-01-05T23:05:00Z"));
     assert_eq!(timestamp("no time"), None);
 }
+
+#[test]
+fn grok_usage_is_one_monthly_window_already_in_percent() {
+    use crate::provider::acp::usage::Poll;
+    // What grok 2.0.15 printed on this Mac.
+    let real = r#"{
+  "status": "ok",
+  "plan": "Team",
+  "period": "monthly",
+  "usedPercent": 0.8200000000000001,
+  "resetsAt": "2027-01-08T03:17:51Z",
+  "payAsYouGo": { "mode": "noPersonalLimit", "usedCents": 0 },
+  "partialFailure": null
+}"#;
+    let Poll::Plan { plan, windows } = read_usage(real) else { panic!("no plan") };
+    assert_eq!(plan.as_deref(), Some("Team"));
+    assert_eq!(windows.len(), 1);
+    assert_eq!((windows[0].id.as_str(), windows[0].label.as_str()), ("monthly", "monthly"));
+    assert_eq!(windows[0].window_minutes, None);
+    assert_eq!(windows[0].used_percent, 0.82);
+    assert_eq!(windows[0].resets_at_ms.map(ckanban_core::time::iso).as_deref(), Some("2027-01-08T03:17:51.000Z"));
+    assert_eq!(read_usage("Not logged in. Run `grok login` to sign in."), Poll::SignedOut);
+    assert_eq!(read_usage(r#"{"status":"error","message":"service down"}"#), Poll::NoAnswer);
+    assert_eq!(d().usage_args(), Some(vec!["--no-auto-update", "usage", "--json"]));
+    assert!(crate::provider::acp::AcpProvider::new(d()).capabilities().usage_meter);
+}
