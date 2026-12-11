@@ -542,7 +542,8 @@ impl RunLoop {
     /// the run may claim them (`grant`, under `lease`), and its tools hold a browser only from their first browser
     /// call (`claim`) until the run ends or makes no browser call for a while. A removed browser (or no Chrome on the
     /// Mac) is left out and the run told so. Nothing chosen: nothing changes.
-    pub(crate) async fn run_browsers(&self, slug: &str, id: &str, lease: &str, out_dir: &std::path::Path) -> RunBrowsers {
+    /// `claude`: the run is Claude's; another AI has no Claude in Chrome, so it hears the pick in its own words.
+    pub(crate) async fn run_browsers(&self, slug: &str, id: &str, lease: &str, out_dir: &std::path::Path, claude: bool) -> RunBrowsers {
         let Some(b) = self.browsers.clone() else { return RunBrowsers::default() };
         let picks = self.devices.browser_picks(slug, Some(id));
         let list: Vec<Value> = picks.as_ref().and_then(Value::as_array).cloned().unwrap_or_default();
@@ -586,7 +587,11 @@ impl RunLoop {
             }
         }
         let choice: Option<pt::ChromeChoice> = chrome.and_then(|c| serde_json::from_value(c.to_json()).ok());
-        let note = crate::prompts::rules::chrome_choice_note(choice.as_ref(), &board);
+        let note = if claude {
+            crate::prompts::rules::chrome_choice_note(choice.as_ref(), &board)
+        } else {
+            crate::prompts::rules::other_ai_chrome_choice_note(choice.as_ref(), &board)
+        };
         RunBrowsers { servers, note, no_chrome: !board.is_empty() && choice.is_none() }
     }
 

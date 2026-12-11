@@ -3,6 +3,7 @@ import type { Status } from "../../../features/board/columns";
 import type { JobState } from "../../../features/schedules/jobText";
 import type { Outcome, TicketMode } from "./ticket";
 import type { PlanUsed } from "./usage";
+import type { BrowserPick } from "./browsers";
 
 /** What the user did with a teammate card. */
 export interface ScheduleDeleteCardState {
@@ -48,6 +49,8 @@ export interface Schedule {
   partOf?: string | null;
   /** That ticket's title (null: it no longer exists). */
   partOfTitle?: string | null;
+  /** The browsers every ticket it creates gets as its own pick (a ticket's `browsers`); null: the board's choice. */
+  browsers?: BrowserPick[] | null;
   /** What it spent over the last 7 days, in USD (list only). */
   spend7dUsd?: number;
   /** The same as plan % at the recent rate (an estimate); null: no window history. */
@@ -95,7 +98,7 @@ export interface Job {
   result: JobResult | null;
 }
 
-export type ScheduleInput = Pick<Schedule, "name" | "title" | "body" | "mode" | "cron" | "skipIfRunning" | "tags" | "quiet" | "model" | "partOf">;
+export type ScheduleInput = Pick<Schedule, "name" | "title" | "body" | "mode" | "cron" | "skipIfRunning" | "tags" | "quiet" | "model" | "partOf" | "browsers">;
 
 export type ScheduleTrigger = "schedule" | "missed" | "manual";
 

@@ -1,7 +1,7 @@
 // Outside-in contract: schedules (create, list, pause, resume, run history, delete) over HTTP, and the files under
 // profiles/<slug>/schedules/. See contracts/api.md and contracts/data-files.md.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Daemon, startDaemon } from "./daemon";
 import { readJsonl } from "./files";
@@ -10,8 +10,16 @@ let d: Daemon;
 const SLUG = "sched";
 const base = `/api/profiles/${SLUG}/schedules`;
 
+// A Chrome a run listed earlier (browsers.json), so a schedule can pick it.
+const SEEN = "2026-11-01T10:00:00.000Z";
+const CHROMES = {
+  browsers: [{ deviceId: "dev-work-1", name: "Work", label: "Browser 1", osPlatform: "mac", firstSeenAt: SEEN, lastSeenAt: SEEN, hint: null }],
+  listedAt: SEEN,
+  connected: ["dev-work-1"],
+};
+
 beforeAll(async () => {
-  d = await startDaemon();
+  d = await startDaemon({ before: ({ home }) => writeFileSync(join(home, "browsers.json"), JSON.stringify(CHROMES, null, 2)) });
   expect((await d.api("POST", "/api/profiles", { name: "Sched", path: d.project })).status).toBe(201);
 }, 60_000);
 
@@ -27,7 +35,7 @@ test("create, list, pause, resume and delete a schedule", async () => {
   const s = created.data;
   expect(s).toMatchObject({
     name: "Nightly", title: "Nightly check {date}", body: "Check things.", cron: "0 3 * * *",
-    mode: "auto", enabled: true, skipIfRunning: true, quiet: false, model: null, tags: [], partOf: null,
+    mode: "auto", enabled: true, skipIfRunning: true, quiet: false, model: null, tags: [], partOf: null, browsers: null,
     lastFiredAt: null, lastError: null,
   });
   expect(typeof s.id).toBe("string");
@@ -77,4 +85,46 @@ test("validation errors", async () => {
   expect(badCron.status).toBe(400);
   expect(badCron.data.error).toStartWith("invalid cron expression");
   expect((await d.api("GET", "/api/profiles/nope/schedules")).status).toBe(404);
+});
+
+test("a schedule's Chrome pick is copied onto every ticket it creates", async () => {
+  const pick = [{ kind: "chrome", id: "dev-work-1", note: "posting" }];
+  const created = await d.api("POST", base, { name: "Post", title: "Post {date}", body: "Post it.", cron: "0 3 * * *", browsers: pick });
+  expect(created.status).toBe(201);
+  expect(created.data.browsers).toEqual(pick);
+  const id = created.data.id;
+  const file = join(dir(), `${id}.json`);
+  expect(JSON.parse(readFileSync(file, "utf8")).browsers).toEqual(pick);
+
+  // A Chrome the board doesn't know, or a bad shape, is refused; nothing changes.
+  const unknown = await d.api("PATCH", `${base}/${id}`, { browsers: [{ kind: "chrome", id: "dev-nope" }] });
+  expect(unknown.status).toBe(400);
+  expect(unknown.data.error).toStartWith("browsers: ");
+  expect((await d.api("PATCH", `${base}/${id}`, { browsers: "dev-work-1" })).status).toBe(400);
+  expect(JSON.parse(readFileSync(file, "utf8")).browsers).toEqual(pick);
+
+  // A run may set a Chrome pick (the edit is credited to it); board browsers are the user's to pick.
+  const t = (await d.api("POST", `/api/profiles/${SLUG}/tickets`, { title: "Main", status: "backlog" })).data;
+  const run = { "x-ckanban-run": `${SLUG}/${t.id}` };
+  const byRun = await d.api("PATCH", `${base}/${id}`, { browsers: [{ kind: "chrome", id: "dev-work-1" }] }, run);
+  expect(byRun.status).toBe(200);
+  expect(byRun.data.browsers).toEqual([{ kind: "chrome", id: "dev-work-1" }]);
+  const hist = readJsonl(join(dir(), `${id}.history.jsonl`));
+  expect(hist.at(-1)).toMatchObject({ kind: "edited", action: "updated", fields: ["browsers"], by: { ticketId: t.id } });
+  const board = await d.api("PATCH", `${base}/${id}`, { browsers: [{ kind: "board", id: "biz" }] }, run);
+  expect(board.status).toBe(403);
+  expect(board.data.error).toContain("board browsers");
+  expect((await d.api("PATCH", `${base}/${id}`, { browsers: pick })).status).toBe(200);
+
+  // Run now: the new ticket has the pick as its own (and the old single field in step).
+  const fired = await d.api("POST", `${base}/${id}/run`, {});
+  expect(fired.status).toBe(200);
+  const tid = fired.data.entry.ticketId;
+  const ticket = (await d.api("GET", `/api/profiles/${SLUG}/tickets/${tid}`)).data;
+  expect(ticket).toMatchObject({ scheduleId: id, browsers: pick, chrome: "dev-work-1" });
+
+  // null clears it: later tickets follow the board's choice again.
+  const cleared = await d.api("PATCH", `${base}/${id}`, { browsers: null });
+  expect(cleared.data.browsers).toBeNull();
+  expect((await d.api("PATCH", `${base}/${id}`, { browsers: [] })).data.browsers).toBeNull();
 });
