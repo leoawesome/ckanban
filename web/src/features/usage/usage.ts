@@ -116,7 +116,7 @@ export interface TicketUsage {
   /** costUsd: dollars at pay-as-you-go prices (the fold); plans: the run's plan % (5-hour, week). */
   runs: { run: number; kind: RunKind; startedAt: string; model: string | null; tokens: number; costUsd: number; pct5h: number | null; plans?: PlanUsed }[];
   /** Plan % per plan and window kind (missing from an older server). */
-  plans?: { claude: Record<PlanWindowKind, PlanShareDetail> };
+  plans?: { claude: Record<PlanWindowKind, PlanShareDetail>; codex?: Record<PlanWindowKind, { total: number | null }> };
   /** A main ticket's feature total (itself and every ticket below it); null for other tickets. */
   family?: PlanUsed | null;
   /** costUsd includes the huddle teammates and side calls; tokens and % are the ticket's runs only. */

@@ -5,6 +5,15 @@ import { dollars, planOf, planPct, usdToPlanPct } from "../../lib/plan";
 import type { PlanShareDetail, PlanWindowKind } from "../../lib/api/types/usage";
 import { modelName, RUN_KIND_LABEL, tokenText, type TeammateUsage, type TicketUsage } from "./usage";
 import { machine } from "../../lib/host";
+import { AI_NAMES, type ProviderId } from "../../lib/models";
+
+/** Whose plan numbers a ticket's usage spots show: Claude's, Codex's own plan reports, or none (Gemini and Grok don't
+ *  report plan usage to the board yet). */
+export type UsagePlan = "claude" | "codex" | null;
+export const usagePlanOf = (ai: ProviderId): UsagePlan => (ai === "claude" ? "claude" : ai === "codex" ? "codex" : null);
+
+/** The reason an AI's tickets show no plan usage, in plain words. */
+export const noPlanText = (ai: ProviderId): string => `${AI_NAMES[ai]} doesn't report plan usage to the board yet.`;
 
 /** A ticket's usage, reloaded when one of its runs reports a result. */
 export function useTicketUsage(slug: string, ticketId: string) {
@@ -38,11 +47,19 @@ export function useTicketUsage(slug: string, ticketId: string) {
   return { usage, error, reload: load };
 }
 
-/** The ticket's share of one plan window kind (its 5-hour or weekly detail); null from an older server. */
-const detail = (u: TicketUsage, kind: PlanWindowKind): PlanShareDetail | null => u.plans?.claude[kind] ?? null;
+/** The ticket's share of one plan window kind (its 5-hour or weekly detail); null from an older server, or for Codex
+ *  when no run reported its plan. Codex has only the total (its own reports know nothing of "now" or helpers). */
+const detail = (u: TicketUsage, kind: PlanWindowKind, plan: "claude" | "codex" = "claude"): PlanShareDetail | null => {
+  if (plan === "claude") return u.plans?.claude[kind] ?? null;
+  const c = u.plans?.codex?.[kind];
+  return c ? { now: null, total: c.total, helpers: 0, window: null, pctPerUsd: null } : null;
+};
 
 /** Its share of the plan, all its windows added up (helpers included); null while unknown. */
-export const ticketPlan = (u: TicketUsage, kind: PlanWindowKind): number | null => detail(u, kind)?.total ?? null;
+export const ticketPlan = (u: TicketUsage, kind: PlanWindowKind, plan: "claude" | "codex" = "claude"): number | null => detail(u, kind, plan)?.total ?? null;
+
+/** Why a Codex % is missing. */
+const CODEX_MISSING = "Codex hasn't reported its plan during this ticket's runs yet.";
 
 /** Why a % is missing, for tooltips. */
 export function missingPctReason(u: TicketUsage): string {
@@ -51,18 +68,27 @@ export function missingPctReason(u: TicketUsage): string {
     : "No plan numbers for when this ticket ran yet. The board checks your plan every few minutes while tickets work.";
 }
 
-/** The ticket header chip and the phone sheet's row: "6% of 5-hour · 1.2% of week"; null while both are unknown. */
-export function usageChipText(u: TicketUsage): string | null {
-  const five = ticketPlan(u, "fiveHour");
-  const week = ticketPlan(u, "week");
+/** The ticket header chip and the phone sheet's row: "6% of 5-hour · 1.2% of week" (Codex: "2% of Codex 5-hour ·
+ *  0% of week"); "Not reported by Gemini" for an AI with no plan numbers; null while both are unknown. */
+export function usageChipText(u: TicketUsage, ai: ProviderId = "claude"): string | null {
+  const plan = usagePlanOf(ai);
+  if (!plan) return `Not reported by ${AI_NAMES[ai]}`;
+  const five = ticketPlan(u, "fiveHour", plan);
+  const week = ticketPlan(u, "week", plan);
   if (five === null && week === null) return null;
-  return `${planPct(five)} of 5-hour · ${planPct(week)} of week`;
+  return `${planPct(five)} of ${plan === "codex" ? "Codex " : ""}5-hour · ${planPct(week)} of week`;
 }
 
 /** The chip's hover: the same in plain words. */
-export function usageChipTitle(u: TicketUsage): string {
-  const five = ticketPlan(u, "fiveHour");
-  const week = ticketPlan(u, "week");
+export function usageChipTitle(u: TicketUsage, ai: ProviderId = "claude"): string {
+  const plan = usagePlanOf(ai);
+  if (!plan) return `${noPlanText(ai)} Open the Usage tab for its runs.`;
+  const five = ticketPlan(u, "fiveHour", plan);
+  const week = ticketPlan(u, "week", plan);
+  if (plan === "codex") {
+    if (five === null && week === null) return CODEX_MISSING;
+    return `This ticket used about ${planPct(five)} of your Codex 5-hour window and ${planPct(week)} of its weekly window, from Codex's own plan reports. Open the Usage tab for each run.`;
+  }
   if (five === null && week === null) return missingPctReason(u);
   return `This ticket used ${planPct(five)} of your 5-hour plan window and ${planPct(week)} of your weekly plan, huddle helpers included. Estimated from this ${machine()}'s Claude activity. Open the Usage tab for each run.`;
 }
@@ -112,13 +138,54 @@ function PlanBox({ d, label, missing }: { d: PlanShareDetail | null; label: stri
 
 interface Row { key: string; label: string; title?: string; at: string | null; five: number | null; week: number | null; usd: number; usdTitle?: string }
 
-export function UsagePanel({ usage, error }: { usage: TicketUsage | null; error: string | null }) {
+/** A Codex ticket's Usage tab: its share of Codex's own plan windows, per run, from the plan reports Codex sends. */
+function CodexUsage({ usage }: { usage: TicketUsage }) {
+  const rows = usage.runs.slice().reverse().map((r, i) => ({
+    key: `${r.startedAt}-${i}`, label: RUN_KIND_LABEL[r.kind] ?? r.kind, at: r.startedAt,
+    five: planOf(r.plans, "fiveHour", "codex"), week: planOf(r.plans, "week", "codex"),
+  }));
+  return (
+    <div className="ticket-usage">
+      <div className="usage-stats usage-plans">
+        <PlanBox d={detail(usage, "fiveHour", "codex")} label="of your Codex 5-hour window" missing={CODEX_MISSING} />
+        <PlanBox d={detail(usage, "week", "codex")} label="of your Codex weekly window" missing={CODEX_MISSING} />
+      </div>
+      <div className="usage-table-wrap">
+      <table className="usage-table">
+        <thead>
+          <tr><th>Run</th><th>When</th><th className="n" title="Share of your Codex 5-hour window">5-hour</th><th className="n" title="Share of your Codex weekly window">Week</th></tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.key}>
+              <td>{r.label}</td>
+              <td title={r.at ? fullTime(r.at) : undefined}>{r.at ? when(r.at) : "–"}</td>
+              <td className="n" title={r.five === null ? CODEX_MISSING : undefined}>{planPct(r.five)}</td>
+              <td className="n" title={r.week === null ? CODEX_MISSING : undefined}>{planPct(r.week)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      </div>
+      <p className="usage-note">
+        From Codex's own plan reports. Codex counts everything on your Codex account during a run and reports whole
+        percents, so a short run can show 0% and a busy time can come out high.
+      </p>
+    </div>
+  );
+}
+
+/** The Usage tab. `ai`: the ticket's AI; Codex shows its own plan share, Gemini and Grok the plain reason. */
+export function UsagePanel({ usage, error, ai = "claude" }: { usage: TicketUsage | null; error: string | null; ai?: ProviderId }) {
   const [showUsd, setShowUsd] = useState(false);
+  const plan = usagePlanOf(ai);
+  if (!plan) return <p className="usage-off">{noPlanText(ai)} When it does, this ticket's share shows here.</p>;
   if (error && !usage) return <p className="usage-error">{error}</p>;
   if (!usage) return <p className="muted small">Loading…</p>;
   if (!usage.runs.length && !usage.teammates && !usage.sideCostUsd) {
-    return <p className="muted small">No finished runs yet. Plan usage shows up here once Claude has worked on this ticket.</p>;
+    return <p className="muted small">No finished runs yet. Plan usage shows up here once {AI_NAMES[ai]} has worked on this ticket.</p>;
   }
+  if (plan === "codex") return <CodexUsage usage={usage} />;
   const missing = missingPctReason(usage);
   const five = detail(usage, "fiveHour");
   const week = detail(usage, "week");
