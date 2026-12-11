@@ -17,3 +17,15 @@ export function scopeChip(x: { source: string; base: string | null; builtin: boo
 
 /** Where Reset goes back to. */
 export const resetTitle = (x: { base: string | null }) => `Back to the ${x.base === "builtin" ? "built-in" : "all-boards"} version`;
+
+/** Whether Codex gets a row in the Teammates list: installed on this Mac, or the user already saved a look or a name for it
+ * (the avatar editor lists it on the same rule). */
+export const codexListed = (installed: boolean, saved: Record<string, unknown>): boolean =>
+  installed || Object.prototype.hasOwnProperty.call(saved, "codex");
+
+/** Whether a bot's row (Claude, Codex) matches the list's filter `q` (already trimmed and lower case). */
+export const botMatches = (q: string, id: string, name: string, role: string): boolean =>
+  !q || id.includes(q) || name.toLowerCase().includes(q) || role.toLowerCase().includes(q);
+
+/** The heading over the bot rows: "AI" over both, else the one bot's own name. */
+export const botGroupTitle = (claude: boolean, codex: boolean): string => (claude && codex ? "AI" : codex ? "Codex" : "Claude");
