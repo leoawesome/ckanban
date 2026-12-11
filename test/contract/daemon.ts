@@ -102,6 +102,8 @@ function stubBin(extra: Record<string, string> = {}): string {
   scripts.codex = `#!/bin/sh\nexec "${process.execPath}" "${FAKE_CODEX}" "$@"\n`;
   // And Gemini's `agy acp`: never the Mac's real agy (HOME is a temp folder, so ~/.gemini/bin/agy isn't there either).
   scripts.agy = `#!/bin/sh\nexec "${process.execPath}" "${FAKE_AGY}" "$@"\n`;
+  // And `grok agent stdio`: the same fake in Grok's dialect, never the Mac's real grok (~/.local/bin may be on PATH).
+  scripts.grok = `#!/bin/sh\nexec "${process.execPath}" "${FAKE_AGY}" "$@"\n`;
   for (const [name, text] of Object.entries({ ...scripts, ...extra })) {
     const f = join(dir, name);
     writeFileSync(f, text);
@@ -155,6 +157,9 @@ export async function startDaemon(opts: StartOptions = {}): Promise<Daemon> {
     // The fake agy's log and state ({signedOut}), as the fake Codex's.
     FAKE_AGY_LOG: join(root, "agy-log.jsonl"),
     FAKE_AGY_STATE: join(root, "agy-state.json"),
+    // The fake grok's, apart from agy's.
+    FAKE_GROK_LOG: join(root, "grok-log.jsonl"),
+    FAKE_GROK_STATE: join(root, "grok-state.json"),
     // Never the user's real Chrome (the daemon falls back to /Applications/Google Chrome.app without it).
     CKANBAN_CHROME_BIN: join(bin, "google-chrome"),
     // Never the Mac's real Tailscale (the daemon prefers /Applications/Tailscale.app over PATH): turning phone access off

@@ -1,9 +1,13 @@
 //! What one ACP agent does its own way (`Dialect`): its program and command line, its setup, how the board's model and
 //! effort become its model id, its own tool names, its limit and passing-error words, a missing conversation's words
 //! and where its chat history is. Everything else (the JSON-RPC client, the run, the event translation) is shared in
-//! `acp/`. Gemini's agent (`agy acp`) is `provider/gemini/`; Grok's (`grok agent stdio`) is the next one.
+//! `acp/`. Gemini's agent (`agy acp`) is `provider/gemini/`; Grok's (`grok agent stdio`) is `provider/grok/`. The
+//! helpers below (finding a program, model ids that carry the effort, "resets in" words, a short probe command) are
+//! shared by the dialects.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use serde_json::Value;
@@ -24,6 +28,20 @@ pub trait Dialect: Send + Sync + 'static {
     fn args(&self, full_access: bool) -> Vec<String>;
     /// Folders to add to a run's PATH after its own (where the agent and the usual tools live).
     fn extra_path(&self) -> Vec<String>;
+    /// The `authenticate` method to call after `initialize` (its answer, `init`); None: the agent needs none (Gemini).
+    fn auth_method(&self, _init: &Value) -> Option<String> {
+        None
+    }
+    /// A tool call's own name in a `tool_call` / `tool_call_update` (`u`): its `name` (agy); a dialect may keep it
+    /// elsewhere.
+    fn call_name(&self, u: &Value) -> String {
+        u.get("name").and_then(Value::as_str).unwrap_or("").to_string()
+    }
+    /// A `session/request_permission`'s `toolCall` in the shape the board's rules read (`rpc::permitted`: `kind`,
+    /// `locations` or a path in `rawInput`, `rawInput.ServerName` / `ToolName` for a tool server's tool).
+    fn permission_call(&self, call: &Value) -> Value {
+        call.clone()
+    }
     /// Finds the agent and what it knows about its account and models. Starts a process: never on a request path.
     fn setup(&self) -> BoxFuture<'static, Setup>;
     /// Plain words for a run that failed because the agent is missing or signed out; None for any other failure.
@@ -42,6 +60,52 @@ pub trait Dialect: Send + Sync + 'static {
     fn conversation_missing(&self, error: &str) -> bool;
     /// Its stored conversations.
     fn history(&self) -> &'static dyn ChatHistory;
+}
+
+/// `bin` as a path when it is one, else found on PATH, then in `dirs` (launchd's PATH is short).
+pub fn find_program(bin: &str, dirs: &[String]) -> Option<PathBuf> {
+    if bin.contains('/') {
+        return Path::new(bin).is_file().then(|| PathBuf::from(bin));
+    }
+    let mut path = std::env::var("PATH").unwrap_or_default();
+    for d in dirs {
+        path.push(':');
+        path.push_str(d);
+    }
+    crate::provider::claude::install::which(bin, &path)
+}
+
+/// The thinking levels a model id can end with (agy's `gemini-4-hydrogen-low`, Grok's `grok-4.7-low`), lowest first.
+pub const ID_EFFORTS: [&str; 4] = ["low", "medium", "high", "xhigh"];
+
+/// A model id without its effort: `gemini-4-hydrogen-low` → (`gemini-4-hydrogen`, Some("low")).
+pub fn split_effort(id: &str) -> (&str, Option<&'static str>) {
+    // Longest first: "-xhigh" before "-high".
+    for e in ["xhigh", "medium", "high", "low"] {
+        if let Some(base) = id.strip_suffix(e).and_then(|b| b.strip_suffix('-')).filter(|b| !b.is_empty()) {
+            return (base, ID_EFFORTS.iter().copied().find(|x| *x == e));
+        }
+    }
+    (id, None)
+}
+
+/// When a limit resets, from "Resets in 2h30m0s" (None: the board reads its own way or waits for the next hour).
+pub fn reset_in(text: &str, now_ms: f64) -> Option<f64> {
+    let lower = text.to_lowercase();
+    let i = lower.find("resets in ")?;
+    let rest = &text[i + "resets in ".len()..];
+    let word: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '.').collect();
+    go_duration_ms(word.trim_end_matches('.')).map(|ms| now_ms + ms)
+}
+
+/// What `program args` printed (stdout, then stderr) within `wait`, with `path` as its PATH and no run's identity;
+/// None when it didn't start or took too long. For setup probes (`agy models`, `grok whoami`).
+pub async fn probe_output(program: &Path, args: &[&str], path: &str, wait: Duration) -> Option<String> {
+    let run = tokio::process::Command::new(program).args(args).env("PATH", path).env_remove("CKANBAN_TICKET").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true).output();
+    match tokio::time::timeout(wait, run).await {
+        Ok(Ok(out)) => Some(format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))),
+        _ => None,
+    }
 }
 
 /// A Go-style duration ("2h30m0s", "45m", "1.5h", "90s", "300ms") in milliseconds; None when it isn't one.
@@ -81,6 +145,16 @@ pub fn go_duration_ms(text: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_ids_carry_their_effort() {
+        assert_eq!(split_effort("gemini-4-hydrogen-xhigh"), ("gemini-4-hydrogen", Some("xhigh")));
+        assert_eq!(split_effort("grok-4.7-low"), ("grok-4.7", Some("low")));
+        assert_eq!(split_effort("grok-4.7"), ("grok-4.7", None));
+        assert_eq!(split_effort("high"), ("high", None));
+        assert_eq!(reset_in("Resets in 45m.", 1000.0), Some(1000.0 + 2_700_000.0));
+        assert_eq!(reset_in("soon", 1.0), None);
+    }
 
     #[test]
     fn reads_go_durations() {

@@ -1,7 +1,7 @@
 //! One ACP run: the agent's process of its own (own process group), driven over JSON-RPC, behind the board's usual
 //! `RunHandle` (`run::spawn_run`).
 //!
-//! Order: `initialize` → `session/new` (or `session/resume` for `Conversation::Resume`: no replay of the history) →
+//! Order: `initialize` → `authenticate` when the dialect names a method (Grok's cached sign-in) → `session/new` (or `session/resume` for `Conversation::Resume`: no replay of the history) →
 //! `session/set_model` when the ticket's model and effort pick one (`Dialect::model_id`; an agent may forget its model
 //! on resume, so it is set on every run) → `session/prompt` with the first message (the board's instructions after it,
 //! `rpc::prompt_text`). A prompt is one turn: its answer ends it. ACP has no way to add to a running prompt, so a
@@ -52,6 +52,7 @@ pub fn start(dialect: Arc<dyn Dialect>, program: String, setup: RunSetup, watch:
 #[derive(Debug)]
 enum Ask {
     Init,
+    Auth,
     /// `session/new` or `session/resume`; `load`: `session/load`, tried once when a resume fails (its history replay is
     /// left out).
     Session { load: bool },
@@ -282,7 +283,10 @@ impl Run {
         let id = msg.get("id").cloned().filter(|i| !i.is_null());
         match (method, id) {
             (Some(m), Some(id)) => {
-                let params = msg.get("params").cloned().unwrap_or(Value::Null);
+                let mut params = msg.get("params").cloned().unwrap_or(Value::Null);
+                if let Some(call) = params.get("toolCall") {
+                    params["toolCall"] = self.d.permission_call(call);
+                }
                 let answer = rpc::answer(&m, &params, &self.rights);
                 self.send(rpc::reply(&id, answer));
             }
@@ -310,12 +314,16 @@ impl Run {
                 if let Some(e) = err {
                     return self.fail_now(format!("{} didn't start: {e}", self.d.name()));
                 }
-                let resume = match &self.s.conversation {
-                    Some(Conversation::Resume(id)) => Some(id.clone()),
-                    _ => None,
-                };
-                let p = rpc::session_params(&self.s, resume.as_deref(), &self.daemon);
-                self.ask(if resume.is_some() { "session/resume" } else { "session/new" }, p, Ask::Session { load: false }, Some(START_WAIT));
+                match self.d.auth_method(result) {
+                    Some(m) => self.ask("authenticate", json!({ "methodId": m }), Ask::Auth, Some(START_WAIT)),
+                    None => self.open_session(),
+                }
+            }
+            Ask::Auth => {
+                if let Some(e) = err {
+                    return self.fail_now(format!("{} isn't signed in: {e}", self.d.name()));
+                }
+                self.open_session();
             }
             Ask::Session { load } => {
                 if let Some(e) = err {
@@ -386,6 +394,16 @@ impl Run {
                 self.next_turn();
             }
         }
+    }
+
+    /// `session/new`, or `session/resume` for a conversation that goes on.
+    fn open_session(&mut self) {
+        let resume = match &self.s.conversation {
+            Some(Conversation::Resume(id)) => Some(id.clone()),
+            _ => None,
+        };
+        let p = rpc::session_params(&self.s, resume.as_deref(), &self.daemon);
+        self.ask(if resume.is_some() { "session/resume" } else { "session/new" }, p, Ask::Session { load: false }, Some(START_WAIT));
     }
 
     fn ready_now(&mut self) {

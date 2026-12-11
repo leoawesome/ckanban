@@ -8,19 +8,19 @@
 
 pub mod history;
 
-use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 
-use super::acp::dialect::{Dialect, go_duration_ms};
+use super::acp::dialect::{Dialect, find_program, probe_output};
+pub use super::acp::dialect::{reset_in as reset_of, split_effort};
 use super::{ChatHistory, LimitHit, ModelChoice, Setup};
 
 /// agy's thinking levels, lowest first (its model ids end with one of them).
-pub const EFFORTS: [&str; 4] = ["low", "medium", "high", "xhigh"];
+pub const EFFORTS: [&str; 4] = super::acp::dialect::ID_EFFORTS;
 /// The effort agy picks itself (a new session's model is `<model>-high`).
 pub const DEFAULT_EFFORT: &str = "high";
 /// How long `agy models` may take.
@@ -51,27 +51,9 @@ fn own_dir() -> String {
 
 /// `bin` as a path when it is one, else found on PATH, in `~/.gemini/bin`, `~/.local/bin` or the usual folders.
 pub fn find(bin: &str) -> Option<PathBuf> {
-    if bin.contains('/') {
-        return Path::new(bin).is_file().then(|| PathBuf::from(bin));
-    }
     let home = ckanban_core::home::home_dir();
-    let mut path = std::env::var("PATH").unwrap_or_default();
-    for d in [own_dir(), home.join(".local/bin").to_string_lossy().into_owned()].into_iter().chain(EXTRA_DIRS.iter().map(|d| d.to_string())) {
-        path.push(':');
-        path.push_str(&d);
-    }
-    crate::provider::claude::install::which(bin, &path)
-}
-
-/// A model id without its effort: `gemini-4-hydrogen-low` → (`gemini-4-hydrogen`, Some("low")).
-pub fn split_effort(id: &str) -> (&str, Option<&'static str>) {
-    // Longest first: "-xhigh" before "-high".
-    for e in ["xhigh", "medium", "high", "low"] {
-        if let Some(base) = id.strip_suffix(e).and_then(|b| b.strip_suffix('-')).filter(|b| !b.is_empty()) {
-            return (base, EFFORTS.iter().copied().find(|x| *x == e));
-        }
-    }
-    (id, None)
+    let dirs: Vec<String> = [own_dir(), home.join(".local/bin").to_string_lossy().into_owned()].into_iter().chain(EXTRA_DIRS.iter().map(|d| d.to_string())).collect();
+    find_program(bin, &dirs)
 }
 
 /// `agy models`' lines (`<id>\t<label>`) as the board's choices: one model per base id with the efforts its ids carry;
@@ -131,9 +113,7 @@ pub async fn probe(bin: &str) -> Setup {
     let path = super::acp::runner::path_for_runs(&std::env::var("PATH").unwrap_or_default(), &extra);
     let Some(program) = find(bin) else { return Setup { found: false, path, ..Default::default() } };
     let mut setup = Setup { found: true, path: path.clone(), ..Default::default() };
-    let run = tokio::process::Command::new(&program).arg("models").env("PATH", &path).env_remove("CKANBAN_TICKET").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true).output();
-    if let Ok(Ok(out)) = tokio::time::timeout(PROBE_WAIT, run).await {
-        let text = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    if let Some(text) = probe_output(&program, &["models"], &path, PROBE_WAIT).await {
         let (signed_in, models) = read_models(&text);
         setup.signed_in = signed_in;
         setup.models = models.iter().map(|m| m.id.clone()).collect();
@@ -151,15 +131,6 @@ fn extra_dirs() -> Vec<String> {
 const LIMIT_WORDS: [&str; 5] = ["quota limit", "exhausted your quota", "usage limit reached", "resource_exhausted", "weekly limit"];
 /// The words of a passing error.
 const TRANSIENT_WORDS: [&str; 4] = ["high traffic", "try again in a minute", "unavailable", "deadline exceeded"];
-
-/// When a quota resets, from "Resets in 2h30m0s" (None: the board reads its own way or waits for the next hour).
-pub fn reset_of(text: &str, now_ms: f64) -> Option<f64> {
-    let lower = text.to_lowercase();
-    let i = lower.find("resets in ")?;
-    let rest = &text[i + "resets in ".len()..];
-    let word: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '.').collect();
-    go_duration_ms(word.trim_end_matches('.')).map(|ms| now_ms + ms)
-}
 
 impl Dialect for GeminiDialect {
     fn id(&self) -> &'static str {

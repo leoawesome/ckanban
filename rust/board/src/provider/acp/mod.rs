@@ -1,6 +1,6 @@
 //! The shared ACP (Agent Client Protocol) provider: any agent that speaks ACP over stdio, with what it does its own
-//! way in a `Dialect` (`dialect.rs`). Gemini's agent (`agy acp`, `provider/gemini/`) is the first; Grok's
-//! (`grok agent stdio`) is the next. Conversations are ACP sessions (the session id is the board's conversation id:
+//! way in a `Dialect` (`dialect.rs`). Gemini's agent (`agy acp`, `provider/gemini/`) and Grok's
+//! (`grok agent stdio`, `provider/grok/`) are its dialects. Conversations are ACP sessions (the session id is the board's conversation id:
 //! the agent picks it, the run reports it in its `init` event and the board saves it as the ticket's `sessionId`).
 //! Spend is not reported in dollars or plan shares, so the board's dollar cap doesn't apply.
 //!

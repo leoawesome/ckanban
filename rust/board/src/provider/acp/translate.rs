@@ -54,7 +54,8 @@ fn first_path(u: &Value) -> String {
 /// How the board shows a tool call: (Claude's tool name, input). The dialect's own names first, then ACP's `kind`.
 pub fn tool_of(d: &dyn Dialect, u: &Value) -> (String, Value) {
     let input = input_of(u);
-    let name = s(u, "name");
+    let own = d.call_name(u);
+    let name = own.as_str();
     if let Some(t) = d.tool(name, &input) {
         return t;
     }
@@ -93,7 +94,10 @@ pub fn tool_output(u: &Value) -> String {
         match u.get("rawOutput") {
             Some(Value::String(t)) => parts.push(t.clone()),
             Some(Value::Object(o)) => {
-                if let Some(t) = o.get("output").and_then(Value::as_str) {
+                // Grok's tool-server answer: `output` is `{"OkayOutput": text}` or `{"Error": text}`; its tool search
+                // has the text in `content`.
+                let inner = o.get("output").and_then(Value::as_object).filter(|m| m.len() == 1).and_then(|m| m.values().next()).and_then(Value::as_str);
+                if let Some(t) = o.get("output").and_then(Value::as_str).or(inner).or_else(|| o.get("content").and_then(Value::as_str)) {
                     parts.push(t.to_string());
                 } else if !o.is_empty() {
                     parts.push(Value::Object(o.clone()).to_string());
@@ -222,7 +226,7 @@ impl Translator {
             return Vec::new();
         }
         let mut out = self.flush();
-        if !self.shown.contains(&id) && (s(u, "sessionUpdate") == "tool_call" || u.get("kind").is_some() || u.get("name").is_some()) {
+        if !self.shown.contains(&id) && (s(u, "sessionUpdate") == "tool_call" || u.get("kind").is_some() || !d.call_name(u).is_empty()) {
             let (name, input) = tool_of(d, u);
             self.shown.insert(id.clone());
             out.push(assistant(&id, &self.model, json!({ "type": "tool_use", "id": id, "name": name, "input": input })));
@@ -257,9 +261,10 @@ impl Translator {
         r.insert("session_id".into(), self.session_id.clone().into());
         r.insert("num_turns".into(), 1.into());
         r.insert("stop_reason".into(), stop.into());
-        if let Some(u) = answer.get("usage").filter(|u| u.is_object()) {
+        // agy gives `usage`; Grok puts it in `_meta.usage`.
+        if let Some(u) = answer.get("usage").or_else(|| answer.pointer("/_meta/usage")).filter(|u| u.is_object()) {
             let n = |k: &str| u.get(k).and_then(Value::as_u64).unwrap_or(0);
-            r.insert("usage".into(), json!({ "input_tokens": n("inputTokens"), "output_tokens": n("outputTokens") + n("thoughtTokens"), "cache_read_input_tokens": n("cachedReadTokens"), "cache_creation_input_tokens": n("cachedWriteTokens") }));
+            r.insert("usage".into(), json!({ "input_tokens": n("inputTokens"), "output_tokens": n("outputTokens") + n("thoughtTokens"), "cache_read_input_tokens": n("cachedReadTokens"), "cache_creation_input_tokens": n("cachedWriteTokens") + n("cacheCreationTokens") }));
         }
         out.push(Value::Object(r));
         self.shown.clear();

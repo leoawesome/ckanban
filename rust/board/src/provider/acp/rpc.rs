@@ -192,9 +192,11 @@ pub fn answer(method: &str, params: &Value, r: &Rights) -> Result<Value, (i64, S
             let yes = permitted(&call, r);
             let options = params.get("options").and_then(Value::as_array).cloned().unwrap_or_default();
             let kind_of = |o: &Value| o.get("kind").and_then(Value::as_str).unwrap_or("").to_string();
-            let pick = options
-                .iter()
-                .find(|o| if yes { kind_of(o).starts_with("allow") } else { kind_of(o).starts_with("reject") })
+            // A run the board limits picks "allow once" first: an "allow always" (Grok's "allow edits for this
+            // session") would let later asks through without the board seeing them.
+            let once = (yes && *r != Rights::Full).then(|| options.iter().find(|o| kind_of(o) == "allow_once")).flatten();
+            let pick = once
+                .or_else(|| options.iter().find(|o| if yes { kind_of(o).starts_with("allow") } else { kind_of(o).starts_with("reject") }))
                 .and_then(|o| o.get("optionId").cloned());
             Ok(match pick {
                 Some(id) => json!({ "outcome": { "outcome": "selected", "optionId": id } }),
@@ -280,6 +282,12 @@ mod tests {
         assert_eq!(pick(&huddle, &Rights::Outputs { dir: Some("/o".into()), planning: true }), "deny");
         assert_eq!(pick(&huddle, &main), "allow");
         assert!(answer("fs/read_text_file", &json!({}), &Rights::Full).is_err());
+        // Grok offers "allow always" first: a limited run picks "allow once", a full one the first allow.
+        let grok = json!({ "toolCall": { "kind": "edit", "rawInput": { "file_path": "/o/a.md" } }, "options": [{ "optionId": "allow-edits-session", "kind": "allow_always" }, { "optionId": "allow-once", "kind": "allow_once" }, { "optionId": "reject-once", "kind": "reject_once" }] });
+        assert_eq!(pick(&grok, &main), "allow-once");
+        assert_eq!(pick(&grok, &Rights::Full), "allow-edits-session");
+        let outside = json!({ "toolCall": { "kind": "edit", "rawInput": { "file_path": "/w/a.md" } }, "options": grok["options"] });
+        assert_eq!(pick(&outside, &main), "reject-once");
         assert_eq!(rights(&RunSetup { planning: true, ..setup() }), Rights::Outputs { dir: Some("/o".into()), planning: true });
         assert_eq!(rights(&setup()), Rights::Full);
     }

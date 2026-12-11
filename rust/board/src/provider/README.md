@@ -1,9 +1,8 @@
 # provider
 
 The layer between the board and the AI that works its tickets: Claude Code (`claude/`), Codex (`codex/`, runs and
-setup; its plan usage meter is `codex/usage.rs`) and Gemini (`gemini/`, a dialect of the shared ACP provider `acp/`).
-The board knows four ids, `claude`, `codex`, `gemini` and `grok` (`PROVIDER_IDS`; `grok` is reserved: listed as not
-installed, its runs end `failed` with `not_available` until its dialect lands). Ticket runs pick theirs from `Providers`
+setup; its plan usage meter is `codex/usage.rs`), Gemini (`gemini/`) and Grok (`grok/`), the last two dialects of the
+shared ACP provider `acp/`. The board knows four ids, `claude`, `codex`, `gemini` and `grok` (`PROVIDER_IDS`). Ticket runs pick theirs from `Providers`
 (`RunLoop::providers`, the registry) by the ticket's resolved id (`RunLoop::run_provider`); everything that stays
 Claude uses `RunLoop::provider` (`Arc<dyn Provider>`). Users see no difference: the Claude provider gives
 exactly the command line, environment and events the board used before (pinned by `test/contract/launch-golden.test.ts`
@@ -78,7 +77,7 @@ saved as the ticket's `sessionId` at the first event that names it, when it diff
 
 `history(id)`, `transcript(id, conversation)` and `chat_files(id, folder)` pick chat history per AI. The board's
 session cache and change feed read every AI's folder at once (`all_chat_files`: `history::Combined` of Claude's
-projects folder and Codex's `~/.codex/sessions`), so a ticket's chat, card and search come from whichever folder holds
+projects folder, Codex's `~/.codex/sessions`, Gemini's brain folder and Grok's projects folder), so a ticket's chat, card and search come from whichever folder holds
 its conversation id. Codex's reader is `codex/history/` (rollout files, found by thread id from the day folder the
 UUIDv7 id names; never a walk of the whole sessions tree).
 
@@ -130,7 +129,8 @@ contract daemons get the fake as `CKANBAN_CODEX_BIN`, never the Mac's real Codex
 ACP agents (`acp/`, see its `mod.rs` for the files): one shared provider, `AcpProvider`, for any agent that speaks the
 Agent Client Protocol over stdio, with what each does its own way in a `Dialect` (program and command line, setup,
 model ids, tool names as Claude's, limit and passing-error words, a lost session's words, history). One agent process
-per run (own process group, `run::spawn_run`): `initialize` → `session/new` (the agent picks the session id; the `init`
+per run (own process group, `run::spawn_run`): `initialize` → `authenticate` when the dialect names a method
+(`Dialect::auth_method`: Grok's cached sign-in) → `session/new` (the agent picks the session id; the `init`
 event reports it and the board saves it) or `session/resume` (falling back to `session/load` once, its replay left
 out) → `session/set_model` every run (agy forgets the model on resume) → `session/prompt`, the board's instructions
 after the first message inside a `<ckanban-context>` block (an ACP agent takes no system prompt). A prompt is a turn;
@@ -138,7 +138,8 @@ ACP can't add to a running one, so a message sent mid-run waits and is the next 
 prompt answers `cancelled`), then input closed and the group killed after 5 s, with Codex's sweep of leftover commands
 (`RUN_TAG_ENV`). Rights: a work run or chat passes the agent's skip-permissions switch and any ask is allowed; a
 Planning chat or main ticket runs without it and each `session/request_permission` is answered by `rpc::permitted`
-(reads, commands and tool calls yes, a file change only inside the outputs folder, no huddle from Planning); a
+(reads, commands and tool calls yes, a file change only inside the outputs folder, no huddle from Planning; the ask is
+first put in that shape by `Dialect::permission_call`, and such a run picks "allow once" over "allow always"); a
 read-only run gets reads only. Board tools: `mcpServers` with the board's own `ckanban` (the run's identity in its
 `env` list) and its other servers (the daemon's `CKANBAN_*` only). Spend: none reported (no dollar cap, no plan meter).
 
@@ -151,3 +152,17 @@ your quota on this model.") are a `LimitHit` with the reset; "high traffic" is a
 found by id (never a walk of the brain folder; `scan` is empty), fed incrementally like Codex's rollouts. Tests:
 `gemini/tests.rs` (the probe's real capture in `gemini/fixtures/`), `tests/acp_fake.rs` with `test/fixtures/fake-agy.ts`;
 contract daemons get the fake as `agy` on PATH, never the Mac's real agy.
+
+Grok (`grok/`): `grok --no-auto-update agent [--always-approve] stdio` (the update flag is top-level and goes before
+`agent`), `grok` found on PATH, else `~/.grok/bin` or `~/.local/bin`, `CKANBAN_GROK_BIN` overrides; HOME stays the
+user's (the sign-in is `~/.grok/auth.json`). After `initialize` the run calls `authenticate` with `cached_token`
+(`xai.api_key` when `XAI_API_KEY` is set). Without `--always-approve` Grok asks only before edits (it offers "allow
+edits for this session" first, which a limited run never picks). `setup()` runs `grok whoami` and `grok models` (only
+Grok's own `grok-*` models; the account also lists other companies'). The effort rides on the id (`grok-4.7-low`, low
+to xhigh). Tool names live in `_meta."x.ai/tool".name` (`Dialect::call_name`); tool servers go through `search_tool`
+then `use_tool {tool_name: "<server>__<tool>"}`; usage is in the prompt answer's `_meta.usage`; Grok's own
+`_x.ai/*` notifications (`turn_completed`, `retry_state`, hooks) are left out. A lost session is "Path not found.".
+History (`grok/history.rs`): `~/.grok/agent-host/projects/<folder slug>/agent-transcripts/<id>/<id>.jsonl`, found by id
+from `sessions/<id>/meta.json` (never a walk; `scan` is empty); it keeps no tool outputs. Tests: `grok/tests.rs` (real
+capture in `grok/fixtures/`), `tests/acp_fake.rs` with the same fake started as `grok`; contract daemons get it as
+`grok` on PATH.

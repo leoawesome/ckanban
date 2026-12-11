@@ -5,7 +5,8 @@
 // (test/fixtures/fake-codex.ts): its thread saved as the conversation, its steps in the run log, the board's tools
 // with the run's identity, and plain words when Codex isn't signed in. A Gemini ticket's run on the fake `agy acp`
 // (test/fixtures/fake-agy.ts): its session saved, its steps logged, a main ticket's asks answered by its rights, Stop,
-// signed out and its quota. The fake Claude's "call" mode makes the main ticket's create calls (see board-families.test.ts).
+// signed out and its quota. A Grok ticket's run on the same fake as `grok agent stdio`: signed in with the cached
+// sign-in, Grok's tool shapes, a message mid-run, Stop, signed out and its monthly limit. The fake Claude's "call" mode makes the main ticket's create calls (see board-families.test.ts).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -63,12 +64,18 @@ describe("GET /api/providers", () => {
       { id: "gemini-mini", label: "Gemini low", efforts: ["low"], default: false, defaultEffort: null },
     ]);
     expect(Object.values(gemini.capabilities).every((v) => v === false)).toBe(true);
-    // Grok is reserved: known, not installed as far as the board can use it.
-    expect(grok).toMatchObject({ id: "grok", name: "Grok", installed: false, signedIn: null, models: [] });
+    // The fake grok: signed in (`grok whoami`), Grok's own models only (`grok models` also lists another company's),
+    // each with Grok's four efforts, high by default.
+    expect(grok).toMatchObject({ id: "grok", name: "Grok", installed: true, signedIn: true, plan: null, account: null, usage: null });
+    expect(grok.models).toEqual([
+      { id: "grok-fake", label: "Grok Fake", efforts: ["low", "medium", "high", "xhigh"], default: true, defaultEffort: "high" },
+      { id: "grok-mini", label: "Grok Mini", efforts: ["low", "medium", "high", "xhigh"], default: false, defaultEffort: "high" },
+    ]);
+    expect(Object.values(grok.capabilities).every((v) => v === false)).toBe(true);
     // The account's email never leaves the probe.
     expect(r.text).not.toMatch(/@/);
     // Kept: a second answer is the same.
-    expect((await d.api("GET", "/api/providers")).data.map((p: any) => p.installed)).toEqual([true, true, true, false]);
+    expect((await d.api("GET", "/api/providers")).data.map((p: any) => p.installed)).toEqual([true, true, true, true]);
   });
 
   test("Check again probes once more and answers with the new state", async () => {
@@ -341,6 +348,73 @@ describe("a Gemini ticket runs on Gemini's agent (agy over ACP)", () => {
       return x.outcome === "limit" && !x.running ? x : null;
     }, 30_000, "the Gemini run to hit its limit");
     expect(waiting.limit).toMatchObject({ provider: "gemini", message: "You've reached your quota limit. Resets in 2h0m0s." });
+    expect(Math.abs(Date.parse(waiting.limit.resetAt) - (Date.now() + 7_200_000))).toBeLessThan(60_000);
+  }, 70_000);
+});
+
+describe("a Grok ticket runs on Grok (grok agent stdio over ACP)", () => {
+  const log = () => (existsSync(d.env.FAKE_GROK_LOG) ? readJsonl(d.env.FAKE_GROK_LOG) : []) as any[];
+
+  test("it signs in, its session is saved, its steps logged, its tools know the run, and a chat resumes it", async () => {
+    const t = (await create({ title: "Run on Grok CALL-TOOL SHELL EDIT RESULT-DONE", provider: "grok", model: "grok-fake", effort: "low", status: "ready", mode: "auto" })).data;
+    expect(t).toMatchObject({ provider: "grok", model: "grok-fake", effort: "low" });
+    const done = await until(async () => {
+      const x = await ticket(t.id);
+      return x.outcome && !x.running ? x : null;
+    }, 30_000, "the Grok run to end");
+    expect(done.error ?? null).toBeNull();
+    expect(done.outcome).toBe("done");
+    expect(done.conversationProvider).toBe("grok");
+    expect(log().slice(0, 3).map((l) => l.method)).toEqual(["initialize", "authenticate", "session/new"]);
+    const started = log().find((l) => l.method === "session/new")!;
+    expect(started.params.mcpServers.find((s: any) => s.name === "ckanban").env.some((e: any) => e.name === "CKANBAN_TICKET" && e.value === `${SLUG}/${t.id}`)).toBe(true);
+    // A main ticket: no --always-approve; Grok asks only before the edit, and the board refuses it outside outputs.
+    expect(done.main).toBe(true);
+    expect(started.argv).toEqual(["--no-auto-update", "agent", "stdio"]);
+    const answers = log().filter((l) => l.answer === "session/request_permission").map((l) => [l.tool, l.result.outcome.optionId]);
+    expect(answers).toEqual([["write", "deny"]]);
+    expect(log().find((l) => l.method === "session/set_model")!.params.modelId).toBe("grok-fake-low");
+    const prompt = log().find((l) => l.method === "session/prompt")!;
+    expect(done.sessionId).toBe(prompt.params.sessionId);
+    const events = readJsonl(join(d.home, "profiles", SLUG, "tickets", t.id, "activity.jsonl")).map((l: any) => l.event);
+    expect(events.find((e: any) => e.type === "system" && e.subtype === "init")).toMatchObject({ provider: "grok", session_id: done.sessionId, model: "grok-fake-low" });
+    const tools = events.flatMap((e: any) => (e.type === "assistant" ? e.message.content : [])).filter((b: any) => b.type === "tool_use").map((b: any) => b.name);
+    expect(tools).toEqual(["mcp__ckanban__update_status", "Bash", "Write"]);
+    expect(events.at(-1)).toMatchObject({ type: "result", subtype: "success", usage: { input_tokens: 100 } });
+
+    // A chat message carries on in the same session.
+    expect((await d.api("POST", `${T(t.id)}/chat`, { text: "And again RESULT-DONE" })).status).toBe(202);
+    await until(() => log().some((l) => l.method === "session/resume" && l.params.sessionId === done.sessionId), 30_000, "the chat to resume the session");
+    await until(async () => !(await ticket(t.id)).running, 30_000, "the chat run to end");
+    expect((await ticket(t.id)).sessionId).toBe(done.sessionId);
+  }, 70_000);
+
+  test("Stop during a long command cancels the prompt", async () => {
+    const t = (await create({ title: "Long Grok command SLEEP", provider: "grok", status: "ready", mode: "auto" })).data;
+    await until(async () => (await ticket(t.id)).lastActivity === "Running sleep", 30_000, "the card to show the running command");
+    expect((await d.api("POST", `${T(t.id)}/stop`, {})).status).toBeLessThan(300);
+    await until(async () => !(await ticket(t.id)).running, 30_000, "the run to stop");
+    expect(log().some((l) => l.method === "session/cancel")).toBe(true);
+  }, 70_000);
+
+  test("signed out, it ends with what to do; at its monthly limit it waits for the reset", async () => {
+    writeFileSync(d.env.FAKE_GROK_STATE, JSON.stringify({ signedOut: true }));
+    try {
+      const t = (await create({ title: "Grok signed out", provider: "grok", status: "ready", mode: "auto" })).data;
+      const done = await until(async () => {
+        const x = await ticket(t.id);
+        return x.outcome === "failed" && !x.running ? x : null;
+      }, 30_000, "the Grok run to end");
+      expect(done.error).toBe("Grok isn't signed in. Run `grok login` in a terminal and sign in, then press Check again in Settings.");
+    } finally {
+      rmSync(d.env.FAKE_GROK_STATE, { force: true });
+    }
+    const t = (await create({ title: "Grok limit", body: "Work until the limit: LIMIT", provider: "grok", status: "ready", mode: "auto" })).data;
+    const waiting = await until(async () => {
+      const x = await ticket(t.id);
+      return x.outcome === "limit" && !x.running ? x : null;
+    }, 30_000, "the Grok run to hit its limit");
+    expect(waiting.limit).toMatchObject({ provider: "grok", message: "You've hit your monthly limit. Resets in 2h0m0s." });
     expect(Math.abs(Date.parse(waiting.limit.resetAt) - (Date.now() + 7_200_000))).toBeLessThan(60_000);
   }, 70_000);
 });

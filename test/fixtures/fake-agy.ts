@@ -11,13 +11,32 @@
 // first, and runs only when allowed), EDIT (asks to write /etc/fake-agy.txt when it may not skip asking), SLEEP (a
 // `sleep 300` that waits to be cancelled), LIMIT (the prompt fails with agy's quota words, resetting in 2 hours),
 // RESULT-DONE (the answer ends with a done result line). The answer is "Done: <message>".
+// Started as Grok (`grok --no-auto-update agent [--always-approve] stdio`, `grok --no-auto-update whoami|models`) it
+// speaks Grok's dialect as grok 2.0.15 does: `authenticate` (cached_token) before session/new, tool names in
+// `_meta."x.ai/tool"` (read_file, run_terminal_command, write, use_tool "<server>__<tool>"), asks only before an edit
+// (allow_always offered first) unless --always-approve, usage in the answer's `_meta.usage`, `_x.ai/*` notifications,
+// "Path not found." for a lost session, and the monthly limit words for LIMIT.
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const argv = process.argv.slice(2);
-const log = (x: unknown) => process.env.FAKE_AGY_LOG && appendFileSync(process.env.FAKE_AGY_LOG, JSON.stringify(x) + "\n");
-const state = process.env.FAKE_AGY_STATE && existsSync(process.env.FAKE_AGY_STATE) ? JSON.parse(readFileSync(process.env.FAKE_AGY_STATE, "utf8")) : {};
-const MODELS = ["gemini-fake-high", "gemini-fake-low", "gemini-fake-medium", "gemini-fake-xhigh", "gemini-mini-low"];
+const grok = argv[0] === "--no-auto-update";
+// As Grok, FAKE_GROK_LOG / FAKE_GROK_STATE when set (the contract daemon keeps the two fakes apart).
+const logFile = (grok && process.env.FAKE_GROK_LOG) || process.env.FAKE_AGY_LOG;
+const stateFile = (grok && process.env.FAKE_GROK_STATE) || process.env.FAKE_AGY_STATE;
+const log = (x: unknown) => logFile && appendFileSync(logFile, JSON.stringify(x) + "\n");
+const state = stateFile && existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, "utf8")) : {};
+const MODELS = grok ? ["grok-fake", "grok-mini", "claude-fake"] : ["gemini-fake-high", "gemini-fake-low", "gemini-fake-medium", "gemini-fake-xhigh", "gemini-mini-low"];
+
+if (grok && argv[1] === "whoami") {
+  console.log(state.signedOut ? "Not logged in. Run `grok login` to sign in." : "✓ Logged in as fake user\nTeam: Fake");
+  process.exit(0);
+}
+if (grok && argv[1] === "models") {
+  if (state.signedOut) console.log("Available models:\n  * default");
+  else console.log(`You are logged in.\n\nDefault model: grok-fake\n\nAvailable models:\n${MODELS.map((m, i) => `  ${i ? "-" : "*"} ${m}${i ? "" : " (default)"}`).join("\n")}`);
+  process.exit(0);
+}
 
 if (argv[0] === "models") {
   console.log("Fetching available models...");
@@ -26,10 +45,12 @@ if (argv[0] === "models") {
   process.exit(0);
 }
 
-const skip = argv.includes("--dangerously-skip-permissions");
+const skip = argv.includes(grok ? "--always-approve" : "--dangerously-skip-permissions");
+let authed = !grok;
+let effort = "high";
 const send = (m: unknown) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...(m as object) }) + "\n");
 const update = (sessionId: string, u: Record<string, unknown>) => send({ method: "session/update", params: { sessionId, update: u } });
-let model = "gemini-fake-high";
+let model = grok ? "grok-fake" : "gemini-fake-high";
 let myId = 0;
 const waiting = new Map<string, (r: any) => void>();
 const ask = (method: string, params: unknown) =>
@@ -51,37 +72,58 @@ async function prompt(id: unknown, sessionId: string, text: string) {
     };
   });
   if (text.includes("LIMIT")) {
-    send({ id, error: { code: -32603, message: "You've reached your quota limit. Resets in 2h0m0s." } });
+    send({ id, error: { code: -32603, message: grok ? "You've hit your monthly limit. Resets in 2h0m0s." : "You've reached your quota limit. Resets in 2h0m0s." } });
     return;
   }
+  if (grok) send({ method: "_x.ai/queue/changed", params: { sessionId, entries: [], runningKind: "prompt" } });
   update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Working on it" }, messageId: "step-1" });
   let step = 2;
   const tool = async (name: string, args: Record<string, unknown>, kind: string, title: string, output: string, locations?: unknown[]) => {
-    const toolCallId = `call_${step++}`;
-    const base = { toolCallId, name, args, kind, title, rawInput: args, ...(locations ? { locations } : {}) };
-    if (!skip) {
-      const answer = await ask("session/request_permission", { sessionId, toolCall: { sessionUpdate: "tool_call", ...base, status: "pending" }, options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "deny", name: "Deny", kind: "reject_once" }] });
+    const toolCallId = grok ? `call-${step++}\nfc_${step}` : `call_${step++}`;
+    const base = grok
+      ? { toolCallId, kind, title, rawInput: args, _meta: { "x.ai/tool": { name, kind: kind === "edit" ? "write" : kind } } }
+      : { toolCallId, name, args, kind, title, rawInput: args, ...(locations ? { locations } : {}) };
+    // Grok asks only before an edit.
+    if (!skip && (!grok || kind === "edit")) {
+      const options = grok
+        ? [{ optionId: "allow-edits-session", name: "Yes, allow edits for this session", kind: "allow_always" }, { optionId: "allow", name: "Yes", kind: "allow_once" }, { optionId: "deny", name: "No", kind: "reject_once" }]
+        : [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "deny", name: "Deny", kind: "reject_once" }];
+      const answer = await ask("session/request_permission", { sessionId, toolCall: { sessionUpdate: "tool_call", ...base, status: "pending" }, options });
       log({ answer: "session/request_permission", tool: name, result: answer });
       if (answer?.outcome?.optionId !== "allow") {
         update(sessionId, { sessionUpdate: "tool_call_update", ...base, status: "failed", rawOutput: "Permission denied" });
         return;
       }
     }
-    update(sessionId, { sessionUpdate: "tool_call", ...base, status: "in_progress" });
+    if (grok) {
+      // Grok's first tool_call has its raw name as the title and no kind.
+      const { kind: _k, ...first } = base as Record<string, unknown>;
+      update(sessionId, { sessionUpdate: "tool_call", ...first, title: name });
+      update(sessionId, { sessionUpdate: "tool_call_update", ...base, status: "in_progress" });
+    } else update(sessionId, { sessionUpdate: "tool_call", ...base, status: "in_progress" });
     update(sessionId, { sessionUpdate: "tool_call_update", ...base, status: "completed", rawOutput: output, content: [{ type: "content", content: { type: "text", text: output } }] });
   };
+  if (grok) {
+    if (text.includes("CALL-TOOL")) await tool("use_tool", { tool_name: "ckanban__update_status", tool_input: { next: "fake" } }, "other", "ckanban__update_status", "ok");
+    if (text.includes("SHELL")) await tool("run_terminal_command", { command: "echo fake-shell", description: "Run echo" }, "execute", "Execute `echo fake-shell`", "fake-shell\n");
+    if (text.includes("EDIT")) await tool("write", { file_path: "/etc/fake-agy.txt", content: "x" }, "edit", "Write `/etc/fake-agy.txt`", "Created file.");
+  } else {
   if (text.includes("CALL-TOOL")) await tool("call_mcp_tool", { ServerName: "ckanban", ToolName: "update_status", Arguments: { next: "fake" } }, "execute", "MCP Tool update_status", "ok");
   if (text.includes("SHELL")) await tool("run_command", { CommandLine: "echo fake-shell", WaitMsBeforeAsync: 5000 }, "execute", "echo fake-shell", "Command exited with code 0.\n\nCommand output:\nfake-shell\n");
   if (text.includes("EDIT")) await tool("write_file", { Path: "/etc/fake-agy.txt", Content: "x" }, "edit", "File fake-agy.txt", "Created file.", [{ path: "/etc/fake-agy.txt" }]);
+  }
   if (text.includes("SLEEP")) {
     const toolCallId = `call_${step++}`;
-    const base = { toolCallId, name: "run_command", args: { CommandLine: "sleep 300" }, kind: "execute", title: "sleep 300" };
+    const base = grok
+      ? { toolCallId, kind: "execute", title: "Execute `sleep 300`", rawInput: { command: "sleep 300" }, _meta: { "x.ai/tool": { name: "run_terminal_command", kind: "execute" } } }
+      : { toolCallId, name: "run_command", args: { CommandLine: "sleep 300" }, kind: "execute", title: "sleep 300" };
     update(sessionId, { sessionUpdate: "tool_call", ...base, status: "in_progress" });
     await Promise.race([stop, new Promise((r) => setTimeout(r, 300_000))]);
     update(sessionId, { sessionUpdate: "tool_call_update", ...base, status: "failed" });
   }
+  const answer = (stopReason: string, usage: Record<string, number>) => (grok ? { stopReason, _meta: { totalTokens: 9, usage } } : { stopReason, usage });
   if (cancelled) {
-    send({ id, result: { stopReason: "cancelled", usage: { inputTokens: 1, outputTokens: 0, totalTokens: 1 } } });
+    send({ id, result: answer("cancelled", { inputTokens: 1, outputTokens: 0, totalTokens: 1 }) });
     return;
   }
   const typed = text.split("\n\n<ckanban-context")[0].split("\n")[0];
@@ -91,7 +133,8 @@ async function prompt(id: unknown, sessionId: string, text: string) {
   update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: words.slice(5) }, messageId: `step-${step}` });
   update(sessionId, { sessionUpdate: "usage_update", used: 1000, size: 1048576 });
   cancel = null;
-  send({ id, result: { stopReason: "end_turn", usage: { inputTokens: 100, outputTokens: 10, cachedReadTokens: 5, thoughtTokens: 2, totalTokens: 117 } } });
+  if (grok) send({ method: "_x.ai/session_notification", params: { sessionId, update: { sessionUpdate: "turn_completed", stop_reason: "end_turn", usage: { inputTokens: 100 } } } });
+  send({ id, result: answer("end_turn", { inputTokens: 100, outputTokens: 10, cachedReadTokens: 5, thoughtTokens: 2, totalTokens: 117 }) });
 }
 
 const rl = createInterface({ input: process.stdin });
@@ -107,22 +150,43 @@ rl.on("line", (line) => {
   const p = m.params ?? {};
   switch (m.method) {
     case "initialize":
-      send({ id: m.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } }, agentInfo: { name: "Fake Antigravity ACP Server", version: "0" }, authMethods: [] } });
+      if (grok) send({ method: "_x.ai/settings/update", params: {} });
+      send({ id: m.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } }, agentInfo: { name: grok ? "Fake Grok" : "Fake Antigravity ACP Server", version: "0" }, authMethods: grok ? [{ id: "cached_token", name: "cached_token" }, { id: "grok.com", name: "Cursor" }] : [], ...(grok ? { _meta: { defaultAuthMethodId: "cached_token" } } : {}) } });
+      break;
+    case "authenticate":
+      if (state.signedOut || p.methodId !== "cached_token") send({ id: m.id, error: { code: -32000, message: "Not logged in. Run `grok login` to sign in." } });
+      else {
+        authed = true;
+        send({ id: m.id, result: { _meta: { auth_mode: "Oidc" } } });
+      }
       break;
     case "session/new":
-      if (state.signedOut) send({ id: m.id, error: { code: -32000, message: "Authentication required" } });
+      if (state.signedOut || !authed) send({ id: m.id, error: { code: -32000, message: "Authentication required" } });
       else send({ id: m.id, result: { sessionId: crypto.randomUUID(), models: models() } });
       break;
     case "session/resume":
-      model = "gemini-fake-high";
-      if (String(p.sessionId).startsWith("00000000")) send({ id: m.id, error: { code: -32603, message: `Failed to read session ${p.sessionId}; retry, or load it with session/load` } });
+      model = grok ? model : "gemini-fake-high";
+      if (grok && String(p.sessionId).startsWith("00000000")) send({ id: m.id, error: { code: -32603, message: "Path not found.", data: { detail: "No such file or directory (os error 2)", code: "FS_NOT_FOUND" } } });
+      else if (String(p.sessionId).startsWith("00000000")) send({ id: m.id, error: { code: -32603, message: `Failed to read session ${p.sessionId}; retry, or load it with session/load` } });
       else send({ id: m.id, result: { models: models() } });
       break;
     case "session/load":
-      send({ id: m.id, error: { code: -32002, message: `Session not found: ${p.sessionId}` } });
+      if (grok) send({ id: m.id, error: { code: -32603, message: "Path not found.", data: { detail: "No such file or directory (os error 2)", code: "FS_NOT_FOUND" } } });
+      else send({ id: m.id, error: { code: -32002, message: `Session not found: ${p.sessionId}` } });
       break;
     case "session/set_model":
-      if (!MODELS.includes(p.modelId)) send({ id: m.id, error: { code: -32602, message: `Unknown model ID: ${p.modelId}` } });
+      if (grok) {
+        // grok-<x>-<effort> sets the model and its effort.
+        const e = ["xhigh", "medium", "high", "low"].find((x) => String(p.modelId).endsWith(`-${x}`));
+        const base = e ? String(p.modelId).slice(0, -(e.length + 1)) : String(p.modelId);
+        if (!MODELS.includes(base)) send({ id: m.id, error: { code: -32602, message: "Invalid params", data: `Cannot use this model: ${p.modelId}` } });
+        else {
+          model = base;
+          if (e) effort = e;
+          send({ method: "_x.ai/session_notification", params: { sessionId: p.sessionId, update: { sessionUpdate: "model_changed", model_id: model, reasoning_effort: effort } } });
+          send({ id: m.id, result: {} });
+        }
+      } else if (!MODELS.includes(p.modelId)) send({ id: m.id, error: { code: -32602, message: `Unknown model ID: ${p.modelId}` } });
       else {
         model = p.modelId;
         send({ id: m.id, result: {} });
