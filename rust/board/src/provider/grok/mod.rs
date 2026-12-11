@@ -20,7 +20,7 @@
 
 pub mod history;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use futures_util::FutureExt;
@@ -28,7 +28,7 @@ use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 
 use super::acp::dialect::{Dialect, ID_EFFORTS, find_program, probe_output, reset_in, split_effort};
-use super::{ChatHistory, LimitHit, ModelChoice, Setup};
+use super::{ChatHistory, CopyChat, LimitHit, ModelChoice, Setup};
 
 /// Grok's reasoning levels, lowest first.
 pub const EFFORTS: [&str; 4] = ID_EFFORTS;
@@ -305,6 +305,20 @@ impl Dialect for GrokDialect {
 
     fn history(&self) -> &'static dyn ChatHistory {
         &history::GrokHistory
+    }
+
+    /// Grok's own copy request (the standard `session/fork` is "Method not found").
+    fn fork_call(&self, from: &str, from_cwd: &Path, to_cwd: &Path) -> (String, Value) {
+        ("_x.ai/session/fork".into(), json!({ "sourceSessionId": from, "sourceCwd": from_cwd.to_string_lossy(), "newCwd": to_cwd.to_string_lossy() }))
+    }
+
+    fn forked_id(&self, answer: &Value) -> Option<String> {
+        answer.get("newSessionId").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)
+    }
+
+    /// The copy's transcript, with the copied messages, is written at its first answer.
+    fn copy_chat(&self) -> CopyChat {
+        CopyChat::AfterUse
     }
 }
 

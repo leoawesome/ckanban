@@ -106,7 +106,7 @@ impl QuickChats {
         let (s2, i2) = (slug.to_string(), id.to_string());
         let still = move || me.rewind_blocked(&s2, &i2, true);
         let cid = s(&c, "id").unwrap_or(id).to_string();
-        let r = block(rewind::apply_rewind(None, &cid, uuid, &text, at, &file, false, &sid, &still)).map_err(|e| refused(e, 400))?;
+        let r = block(rewind::apply_rewind(None, &cid, uuid, &text, at, rewind::ChatCut::File(&file), false, &sid, &still)).map_err(|e| refused(e, 400))?;
         let new_sid = r.cut.empty.then(crate::quickchat::text::random_uuid);
         let mut undo = r.undo;
         undo.insert("messages".into(), json!(messages));
@@ -132,7 +132,7 @@ impl QuickChats {
         let u_sid = u.and_then(|u| u.get("sessionId")).and_then(Value::as_str);
         let started = sid != u_sid && (js::truthy(c.get("started")) || sid.is_some_and(|x| self.session_exists(x)));
         let file = u.and(u_sid).and_then(session_file);
-        block(rewind::undo_blocked(u, file.as_deref(), (sid, started), false))
+        block(rewind::undo_blocked(u, rewind::UndoChat::File(file.as_deref()), (sid, started), false))
     }
 
     /// `undoRewind`: the chat as it was just before the last rewind.
@@ -149,7 +149,7 @@ impl QuickChats {
         let (s2, i2) = (slug.to_string(), id.to_string());
         let still = move || me.rewind_blocked(&s2, &i2, true);
         let cid = s(&c, "id").unwrap_or(id).to_string();
-        let mut r = block(rewind::apply_undo(&u, &file, &cid, false, &still)).map_err(|e| refused(e, 500))?;
+        let mut r = block(rewind::apply_undo(&u, rewind::UndoChat::File(Some(&file)), &cid, false, &still)).map_err(|e| refused(e, 500))?;
         let mut p = obj(json!({ "rewindUndo": null }));
         if u.get("newSessionId").and_then(Value::as_str).is_some_and(|x| !x.is_empty()) {
             p.insert("sessionId".into(), json!(u_sid));

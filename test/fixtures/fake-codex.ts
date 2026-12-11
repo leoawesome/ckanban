@@ -206,6 +206,10 @@ rl.on("line", (line) => {
     }
     case "thread/compact/start":
       return reply({});
+    case "thread/fork":
+      // A copy of the thread (Branch, Fork from here, Rewind); a turn id starting "missing" is one it doesn't have.
+      if (String(m.params.beforeTurnId ?? "").startsWith("missing")) return fail(`turn ${m.params.beforeTurnId} not found`);
+      return reply(threadReply(uuid(), m.params));
     default:
       return fail(`unknown method ${m.method}`);
   }

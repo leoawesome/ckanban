@@ -198,6 +198,17 @@ rl.on("line", (line) => {
     case "session/cancel":
       cancel?.();
       break;
+    case "session/fork":
+      // agy's copy of a whole conversation (Grok answers "Method not found", as the real one does).
+      if (grok) send({ id: m.id, error: { code: -32601, message: "Method not found" } });
+      else if (!p.cwd) send({ id: m.id, error: { code: -32602, message: "Invalid params: cwd" } });
+      else send({ id: m.id, result: { sessionId: crypto.randomUUID(), models: models() } });
+      break;
+    case "_x.ai/session/fork":
+      if (!grok || !authed) send({ id: m.id, error: { code: -32601, message: "Method not found" } });
+      else if (!p.sourceSessionId || !p.sourceCwd || !p.newCwd) send({ id: m.id, error: { code: -32602, message: "Invalid params" } });
+      else send({ id: m.id, result: { newSessionId: crypto.randomUUID(), chatMessagesCopied: 2, updatesCopied: 2, parentSessionId: p.sourceSessionId, newCwd: p.newCwd } });
+      break;
     default:
       if (m.id != null) send({ id: m.id, error: { code: -32601, message: `Method not found: ${m.method}` } });
   }

@@ -12,6 +12,7 @@
 //! | `runner.rs` | one run: the child, the handshake, prompts, queued messages, stop and the sweep of leftover processes |
 //! | this file | `AcpProvider`: the `Provider` methods that read run events |
 
+pub mod copy;
 pub mod dialect;
 pub mod rpc;
 pub mod runner;
@@ -26,7 +27,7 @@ use serde_json::Value;
 
 pub use dialect::Dialect;
 
-use super::{Capabilities, ChatHistory, LimitHit, MessageSpend, Provider, RunHandle, RunSetup, RunWatch, Setup};
+use super::{Capabilities, ChatHistory, CopyChat, LimitHit, MessageSpend, Provider, RunHandle, RunSetup, RunWatch, Setup};
 use crate::runs::side_call::{SideCallInput, SideCallResult};
 
 /// An ACP agent as a provider.
@@ -60,7 +61,8 @@ impl Provider for AcpProvider {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities::default()
+        // Branch copies the whole conversation; neither agent can cut one, so no Rewind.
+        Capabilities { branch: true, ..Capabilities::default() }
     }
 
     fn setup(&self) -> BoxFuture<'static, Setup> {
@@ -81,6 +83,23 @@ impl Provider for AcpProvider {
     }
 
     fn discard(&self, _id: &str) {}
+
+    fn copy_conversation(&self, from: &str, from_cwd: &Path, to_cwd: &Path, before: Option<&str>) -> BoxFuture<'static, Result<String, String>> {
+        let d = self.dialect.clone();
+        let (from, from_cwd, to_cwd) = (from.to_string(), from_cwd.to_path_buf(), to_cwd.to_path_buf());
+        let whole = before.is_none();
+        async move {
+            if !whole {
+                return Err(format!("{} can only copy a whole conversation", d.name()));
+            }
+            copy::copy(d.as_ref(), &from, &from_cwd, &to_cwd).await
+        }
+        .boxed()
+    }
+
+    fn copy_chat(&self) -> CopyChat {
+        self.dialect.copy_chat()
+    }
 
     fn open_elsewhere(&self, _id: &str, _workdir: Option<&str>) -> BoxFuture<'static, bool> {
         async { false }.boxed()

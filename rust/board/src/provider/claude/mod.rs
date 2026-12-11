@@ -164,6 +164,7 @@ impl Provider for ClaudeProvider {
         Capabilities {
             context_panel: true,
             rewind: true,
+            branch: true,
             terminal: true,
             connections: true,
             usage_meter: true,

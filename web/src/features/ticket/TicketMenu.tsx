@@ -11,7 +11,7 @@ import { usePlanRate } from "../../hooks/usePlanTotals";
  * "⋯" menu in the ticket panel header: the session (resume command, branch, ID, linked session),
  * then Report a bug and Delete. ↑↓ move, Esc closes only the menu.
  */
-export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, boardCap, onCap, onBranch, onMoveToBoard, onPickSession, onUnlink, onCheckPr, onReportBug, onDelete, onHuddle, onContext, onPin, doneCheck, shapeCheck, otherAi }: {
+export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, boardCap, onCap, onBranch, onMoveToBoard, onPickSession, onUnlink, onCheckPr, onReportBug, onDelete, onHuddle, onContext, onPin, doneCheck, shapeCheck, otherAi, canBranch = true }: {
   /** "Model and effort" with the current choice under it; picking it opens the dropdowns. */
   runSettings?: { value: string; onOpen: () => void };
   /** Open the chat's Context panel (how much Claude is holding in mind). */
@@ -46,6 +46,8 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
   /** The ticket runs on another AI (its name, "Codex"): the Claude Code items (resume in a terminal, copy this ticket,
    *  linking a Claude Code chat) are left out, not greyed. */
   otherAi?: string | null;
+  /** The ticket's AI can copy its conversation into a new ticket (its `branch` capability); default yes. */
+  canBranch?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
@@ -139,13 +141,13 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
               <span className="menu-label">{copied === "id" ? "Copied ✓" : "Copy ticket ID"}</span>
               <span className="menu-value">{ticket.id}</span>
             </button>
-            {!otherAi && ticket.session && (
+            {canBranch && ticket.session && (
               <button role="menuitem" className="menu-item" disabled={working}
-                title={working ? "Wait until Claude is done" : "New ticket in Planning with a copy of this conversation and the work this one has saved"}
+                title={working ? `Wait until ${otherAi ?? "Claude"} is done` : "New ticket in Planning with a copy of this conversation and the work this one has saved"}
                 onClick={pick(onBranch)}>
                 <span className="menu-icon" aria-hidden><BranchIcon size={14} /></span>
                 <span className="menu-label">Try another direction (copy this ticket)…</span>
-                <span className="menu-hint">{working ? "Wait until Claude is done" : "copy chat + work"}</span>
+                <span className="menu-hint">{working ? `Wait until ${otherAi ?? "Claude"} is done` : "copy chat + work"}</span>
               </button>
             )}
             {!otherAi && hasSession && !working && (

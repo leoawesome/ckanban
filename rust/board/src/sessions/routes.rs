@@ -154,9 +154,15 @@ impl Sessions {
             return (current, n);
         }
         let mut all = Vec::new();
-        for (sid, ended) in earlier {
+        let raw = t.get("earlierSessions").and_then(Value::as_array).cloned().unwrap_or_default();
+        for (i, (sid, ended)) in earlier.into_iter().enumerate() {
+            let copied = raw.get(i).and_then(|s| crate::sessions::ticket_files::copied_part(s, current.len()));
+            if copied == Some(Some(0)) {
+                continue;
+            }
             if let Some(p) = self.cache.get(&sid) {
-                for e in p.entries.iter() {
+                let upto = copied.flatten().unwrap_or(usize::MAX);
+                for e in p.entries.iter().take(upto) {
                     let mut e = e.clone();
                     if let Some(o) = e.as_object_mut() {
                         o.shift_remove("rewind");
@@ -164,10 +170,8 @@ impl Sessions {
                     all.push(e);
                 }
             }
-            all.push(json!({
-                "uuid": format!("fresh-chat-{sid}"), "at": ended, "role": "assistant", "kind": "board",
-                "text": "Fresh chat from here: Claude no longer reads the messages above, but can look them up.",
-            }));
+            let text = if copied.is_some() { crate::sessions::ticket_files::copied_note(t) } else { "Fresh chat from here: Claude no longer reads the messages above, but can look them up.".to_string() };
+            all.push(json!({ "uuid": format!("fresh-chat-{sid}"), "at": ended, "role": "assistant", "kind": "board", "text": text }));
         }
         let n = current.len();
         all.extend(current);

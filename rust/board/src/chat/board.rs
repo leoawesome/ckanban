@@ -2,7 +2,9 @@
 //! of `board.ts`, `forkTicket` of `board-tickets.ts`) and the Planning chat's terminal command (`planningCommand`).
 //! Blocking: called from the routes' blocking threads.
 //!
-//! Claude-only: Rewind, Fork and the terminal command use Claude Code's session files and command line (`Capabilities::rewind`, `Capabilities::terminal`).
+//! Rewind, Undo and Fork go by the ticket's AI (`Capabilities::rewind`): Claude's session file is cut in place; Codex
+//! switches the ticket to a copy of its thread made before the message, and Undo switches back (`switch` in the undo
+//! record). Claude-only: the terminal command uses Claude Code's command line (`Capabilities::terminal`).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -102,17 +104,19 @@ impl RunLoop {
         Ok(RewindGuard { runs: self.clone(), key })
     }
 
-    /// `rewound`: the conversation was cut; with nothing left of it, the next message starts a new session.
-    pub fn rewound(&self, slug: &str, id: &str, emptied: bool, undo: Option<Map<String, Value>>) -> Result<Arc<Tk>, RunError> {
+    /// `rewound`: the conversation was cut; with nothing left of it, the next message starts a new session. `copy`:
+    /// the AI made a copy that ends before the message (Codex), which the ticket goes on in.
+    pub fn rewound(&self, slug: &str, id: &str, emptied: bool, copy: Option<String>, undo: Option<Map<String, Value>>) -> Result<Arc<Tk>, RunError> {
         self.recoverable(slug, id)?;
-        let sid = emptied.then(uuid);
+        let sid = if emptied { Some(uuid()) } else { copy.clone() };
         let undo = undo.map(|mut u| {
             u.insert("newSessionId".into(), sid.clone().map(Value::String).unwrap_or(Value::Null));
             Value::Object(u)
         });
-        let mut p = match &sid {
-            Some(s) => obj(json!({ "sessionId": s, "sessionStarted": false, "freshSession": true, "lastActivity": null })),
-            None => obj(json!({ "lastActivity": null })),
+        let mut p = match (&sid, emptied) {
+            (Some(s), true) => obj(json!({ "sessionId": s, "sessionStarted": false, "freshSession": true, "lastActivity": null })),
+            (Some(s), false) => obj(json!({ "sessionId": s, "sessionStarted": true, "freshSession": false, "lastActivity": null })),
+            (None, _) => obj(json!({ "lastActivity": null })),
         };
         p.insert("rewindUndo".into(), undo.unwrap_or(Value::Null));
         p.insert("lastActivityAt".into(), Value::Null);
@@ -129,8 +133,17 @@ impl RunLoop {
         let sid = ts(&t, "sessionId");
         let u_sid = u.and_then(|u| u.get("sessionId")).and_then(Value::as_str);
         let started = sid.is_some() && sid != u_sid && (t.is("sessionStarted") || sid.is_some_and(|s| self.session_exists(s)));
-        let file = u.and(u_sid).and_then(session_file);
-        block(rewind::undo_blocked(u, file.as_deref(), (sid, started), files))
+        match u.and_then(switch_of) {
+            Some(ai) => {
+                let original = u_sid.and_then(|s| session_file_of(ai, s)).is_some();
+                let copy = u.and_then(|u| u.get("newSessionId")).and_then(Value::as_str).and_then(|s| session_file_of(ai, s));
+                block(rewind::undo_blocked(u, rewind::UndoChat::Switch { copy: copy.as_deref(), original }, (sid, started), files))
+            }
+            None => {
+                let file = u.and(u_sid).and_then(session_file);
+                block(rewind::undo_blocked(u, rewind::UndoChat::File(file.as_deref()), (sid, started), files))
+            }
+        }
     }
 
     /// `undoRewind`: the last rewind undone (files unless `files` is false); the `UndoResult`.
@@ -142,14 +155,25 @@ impl RunLoop {
         let t = self.get(slug, id).ok_or_else(|| RunError::other(format!("ticket {id} not found")))?;
         let u = t.get("rewindUndo").and_then(Value::as_object).cloned().unwrap_or_default();
         let u_sid = u.get("sessionId").and_then(Value::as_str).unwrap_or("").to_string();
-        let file = session_file(&u_sid).ok_or_else(|| RunError::other("The chat from before the rewind is gone, so it can't come back."))?;
+        let switch = switch_of(&u);
+        let gone = || RunError::other("The chat from before the rewind is gone, so it can't come back.");
         let me = self.clone();
         let (s, i) = (slug.to_string(), id.to_string());
         let still = move || me.rewind_blocked(&s, &i, true);
-        let r = block(rewind::apply_undo(&u, &file, id, files, &still)).map_err(conflict_or)?;
+        let r = match switch {
+            Some(ai) => {
+                session_file_of(ai, &u_sid).ok_or_else(gone)?;
+                let copy = u.get("newSessionId").and_then(Value::as_str).and_then(|s| session_file_of(ai, s));
+                block(rewind::apply_undo(&u, rewind::UndoChat::Switch { copy: copy.as_deref(), original: true }, id, files, &still)).map_err(conflict_or)?
+            }
+            None => {
+                let file = session_file(&u_sid).ok_or_else(gone)?;
+                block(rewind::apply_undo(&u, rewind::UndoChat::File(Some(&file)), id, files, &still)).map_err(conflict_or)?
+            }
+        };
         self.recoverable(slug, id)?;
         let mut p = obj(json!({ "rewindUndo": null, "lastActivity": null }));
-        if u.get("newSessionId").and_then(Value::as_str).is_some_and(|s| !s.is_empty()) {
+        if switch.is_some() || u.get("newSessionId").and_then(Value::as_str).is_some_and(|s| !s.is_empty()) {
             p.extend(obj(json!({ "sessionId": u_sid, "sessionStarted": true, "freshSession": false })));
         }
         p.insert("lastActivityAt".into(), Value::Null);
@@ -212,12 +236,22 @@ impl RunLoop {
     }
 }
 
-/// `claudeSessionFile`: the transcript of a conversation, wherever its provider keeps it.
+/// `claudeSessionFile`: the transcript of a Claude conversation.
 pub fn session_file(sid: &str) -> Option<PathBuf> {
+    session_file_of(crate::provider::CLAUDE, sid)
+}
+
+/// The transcript of conversation `sid` of AI `ai`, wherever it keeps it. Blocking.
+pub fn session_file_of(ai: &str, sid: &str) -> Option<PathBuf> {
     if sid.is_empty() {
         return None;
     }
-    crate::provider::transcript(crate::provider::CLAUDE, sid)
+    crate::provider::transcript(ai, sid)
+}
+
+/// A rewind that switched the ticket to a copy of its conversation (Codex): the AI it was, from the undo record.
+pub fn switch_of(u: &Map<String, Value>) -> Option<&str> {
+    u.get("switch").and_then(Value::as_str).filter(|s| crate::provider::known_provider(s))
 }
 
 /// The folder as text.

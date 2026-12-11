@@ -3,7 +3,9 @@
 //! the user's own history), the session file cut with a `.before-rewind` copy beside it. Async (git runs as child
 //! processes); callers on a blocking thread use `tickets::writer::block`.
 //!
-//! Claude-only: cuts Claude Code's session file (`Capabilities::rewind`).
+//! The chat goes back one of two ways (`ChatCut`): Claude's session file is cut in place; Codex has already made a
+//! copy of its thread that ends before the message (`Provider::copy_conversation`), which the ticket switches to, and
+//! Undo switches back. The files part is the same for every AI.
 
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -430,6 +432,24 @@ impl RewindError {
     }
 }
 
+/// How the chat goes back before the message.
+pub enum ChatCut<'a> {
+    /// Claude: its session file, cut in place (the original kept beside it as `.before-rewind`).
+    File(&'a Path),
+    /// The AI made a copy of the conversation that ends before the message (Codex); the original stays as it was.
+    /// `file`: the copy's transcript, for Undo's "moved on" check (None: nothing was left, the chat starts over).
+    Copied { file: Option<PathBuf>, empty: bool },
+}
+
+/// How Undo brings the chat back.
+pub enum UndoChat<'a> {
+    /// Claude: the session file from its `.before-rewind` copy (None: the file is gone).
+    File(Option<&'a Path>),
+    /// The ticket switches back to the original conversation (the caller does it); `copy` is the transcript of the
+    /// one it switched to at the rewind (None when the chat started over), `original`: the original's still there.
+    Switch { copy: Option<&'a Path>, original: bool },
+}
+
 /// What a rewind did: files changed back, the cut, and what Undo needs (`RewindUndo`, Bun's key order; `messages`
 /// and `newSessionId` are the caller's to fill in).
 pub struct Applied {
@@ -442,12 +462,14 @@ pub struct Applied {
 /// change, the folder is saved so Undo can put it back. `still` is asked right before the cut: a reason stops it.
 #[allow(clippy::too_many_arguments)]
 pub async fn apply_rewind(
-    dir: Option<&Path>, ticket_id: &str, uuid: &str, text: &str, at: &str, session_file: &Path, files: bool, session_id: &str,
+    dir: Option<&Path>, ticket_id: &str, uuid: &str, text: &str, at: &str, chat: ChatCut<'_>, files: bool, session_id: &str,
     still: &(dyn Fn() -> Option<String> + Send + Sync),
 ) -> Result<Applied, RewindError> {
-    let raw = std::fs::read_to_string(session_file).map_err(|e| RewindError::Failed(e.to_string()))?;
-    if cut_session(&raw, uuid).is_none() {
-        return Err(RewindError::Failed("This message can't be rewound to.".into()));
+    if let ChatCut::File(session_file) = &chat {
+        let raw = std::fs::read_to_string(session_file).map_err(|e| RewindError::Failed(e.to_string()))?;
+        if cut_session(&raw, uuid).is_none() {
+            return Err(RewindError::Failed("This message can't be rewound to.".into()));
+        }
     }
     let dir = dir.filter(|_| valid_id(ticket_id));
     let snap = match dir {
@@ -488,9 +510,10 @@ pub async fn apply_rewind(
             before = None;
         }
     }
-    let cut = match still() {
-        Some(stop) => Err(RewindError::Refused(stop)),
-        None => rewind_session_file(session_file, uuid).map_err(RewindError::Failed),
+    let cut = match (still(), &chat) {
+        (Some(stop), _) => Err(RewindError::Refused(stop)),
+        (None, ChatCut::File(session_file)) => rewind_session_file(session_file, uuid).map_err(RewindError::Failed),
+        (None, ChatCut::Copied { empty, .. }) => Ok(Cut { kept: 0, empty: *empty }),
     };
     let cut = match cut {
         Ok(c) => c,
@@ -514,7 +537,10 @@ pub async fn apply_rewind(
             }
         }
     }
-    let hash = hash_text(&std::fs::read_to_string(session_file).unwrap_or_default());
+    let hash = match &chat {
+        ChatCut::File(f) => hash_text(&std::fs::read_to_string(f).unwrap_or_default()),
+        ChatCut::Copied { file, .. } => file.as_ref().map(|f| hash_text(&std::fs::read_to_string(f).unwrap_or_default())).unwrap_or_default(),
+    };
     let undo = json!({
         "at": crate::tickets::writer::now(), "sessionId": session_id, "hash": hash, "newSessionId": null,
         "messages": 0, "dir": dir.map(|d| d.to_string_lossy().into_owned()), "files": restored, "before": before, "after": after, "kept": kept,
@@ -527,26 +553,41 @@ fn us<'a>(u: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
     u.get(k).and_then(Value::as_str)
 }
 
-/// `undoBlocked`: why the rewind can't be undone now, or None. `session_file` is the file of u.sessionId; `current` the
-/// chat's session id now and whether that session has started.
-pub async fn undo_blocked(u: Option<&Map<String, Value>>, session_file: Option<&Path>, current: (Option<&str>, bool), files: bool) -> Option<String> {
+/// `undoBlocked`: why the rewind can't be undone now, or None. `chat`: how the chat comes back (Claude: the file of
+/// u.sessionId); `current` the chat's session id now and whether that session has started.
+pub async fn undo_blocked(u: Option<&Map<String, Value>>, chat: UndoChat<'_>, current: (Option<&str>, bool), files: bool) -> Option<String> {
     let Some(u) = u else { return Some("There is no rewind to undo.".into()) };
-    let ok = session_file.is_some_and(|f| f.exists() && before_rewind(f).exists());
-    if !ok {
-        return Some("The chat from before the rewind is gone, so it can't come back.".into());
-    }
-    let file = session_file.unwrap();
+    let gone = "The chat from before the rewind is gone, so it can't come back.".to_string();
     let moved = "The chat has moved on since the rewind (a message was sent), so it can't be undone without losing that.".to_string();
     let new_sid = us(u, "newSessionId").filter(|s| !s.is_empty());
-    let off = match new_sid {
-        Some(n) => current.0 != Some(n) || current.1,
-        None => current.0 != us(u, "sessionId"),
-    };
-    if off {
-        return Some(moved);
-    }
-    if Some(hash_text(&std::fs::read_to_string(file).unwrap_or_default())) != us(u, "hash").map(str::to_string) {
-        return Some(moved);
+    match chat {
+        UndoChat::File(file) => {
+            let Some(file) = file.filter(|f| f.exists() && before_rewind(f).exists()) else { return Some(gone) };
+            let off = match new_sid {
+                Some(n) => current.0 != Some(n) || current.1,
+                None => current.0 != us(u, "sessionId"),
+            };
+            if off || Some(hash_text(&std::fs::read_to_string(file).unwrap_or_default())) != us(u, "hash").map(str::to_string) {
+                return Some(moved);
+            }
+        }
+        UndoChat::Switch { copy, original } => {
+            if !original {
+                return Some(gone);
+            }
+            if current.0.is_none() || current.0 != new_sid {
+                return Some(moved);
+            }
+            let changed = match copy {
+                // The copy was used since (its transcript grew).
+                Some(f) => hash_text(&std::fs::read_to_string(f).unwrap_or_default()) != us(u, "hash").unwrap_or(""),
+                // The chat started over: a message since has started it.
+                None => current.1,
+            };
+            if changed {
+                return Some(moved);
+            }
+        }
     }
     if files && let (Some(d), Some(b), Some(a)) = (us(u, "dir").filter(|s| !s.is_empty()), us(u, "before").filter(|s| !s.is_empty()), us(u, "after").filter(|s| !s.is_empty())) {
         let d = Path::new(d);
@@ -568,10 +609,14 @@ pub async fn undo_blocked(u: Option<&Map<String, Value>>, session_file: Option<&
 
 static KEPT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"/kept/(\d+-[0-9a-f]{12})$").unwrap());
 
-/// `applyUndo`: files first, then the chat comes back from its `.before-rewind` copy. The `UndoResult` JSON.
-pub async fn apply_undo(u: &Map<String, Value>, session_file: &Path, ticket_id: &str, files: bool, still: &(dyn Fn() -> Option<String> + Send + Sync)) -> Result<Value, RewindError> {
-    let backup = before_rewind(session_file);
-    let saved = std::fs::read_to_string(&backup).map_err(|e| RewindError::Failed(e.to_string()))?;
+/// `applyUndo`: files first, then the chat comes back from its `.before-rewind` copy (Claude), or is left for the
+/// caller to switch back (`UndoChat::Switch`). The `UndoResult` JSON.
+pub async fn apply_undo(u: &Map<String, Value>, chat: UndoChat<'_>, ticket_id: &str, files: bool, still: &(dyn Fn() -> Option<String> + Send + Sync)) -> Result<Value, RewindError> {
+    let saved = match &chat {
+        UndoChat::File(Some(f)) => Some(std::fs::read_to_string(before_rewind(f)).map_err(|e| RewindError::Failed(e.to_string()))?),
+        UndoChat::File(None) => return Err(RewindError::Failed("The chat from before the rewind is gone, so it can't come back.".into())),
+        UndoChat::Switch { .. } => None,
+    };
     let dir = us(u, "dir").filter(|s| !s.is_empty()).map(Path::new);
     let (b, a) = (us(u, "before").filter(|s| !s.is_empty()), us(u, "after").filter(|s| !s.is_empty()));
     let with_files = files && dir.is_some() && b.is_some() && a.is_some();
@@ -579,17 +624,21 @@ pub async fn apply_undo(u: &Map<String, Value>, session_file: &Path, ticket_id: 
     if with_files {
         back = restore_snapshot(dir.unwrap(), b.unwrap()).await.map_err(RewindError::Failed)?.len();
     }
-    let stop = still().or_else(|| {
-        (hash_text(&std::fs::read_to_string(session_file).unwrap_or_default()).as_str() != us(u, "hash").unwrap_or("")).then(|| "The chat has moved on since the rewind.".to_string())
-    });
+    let now = match &chat {
+        UndoChat::File(Some(f)) | UndoChat::Switch { copy: Some(f), .. } => Some(hash_text(&std::fs::read_to_string(f).unwrap_or_default())),
+        UndoChat::File(None) | UndoChat::Switch { copy: None, .. } => None,
+    };
+    let stop = still().or_else(|| now.filter(|h| h.as_str() != us(u, "hash").unwrap_or("")).map(|_| "The chat has moved on since the rewind.".to_string()));
     if let Some(stop) = stop {
         if with_files {
             let _ = restore_snapshot(dir.unwrap(), a.unwrap()).await;
         }
         return Err(RewindError::Refused(stop));
     }
-    ckanban_core::atomic::atomic_write(session_file, &saved).map_err(|e| RewindError::Failed(e.to_string()))?;
-    let _ = std::fs::remove_file(&backup);
+    if let (UndoChat::File(Some(f)), Some(saved)) = (&chat, &saved) {
+        ckanban_core::atomic::atomic_write(f, saved).map_err(|e| RewindError::Failed(e.to_string()))?;
+        let _ = std::fs::remove_file(before_rewind(f));
+    }
     if let Some(d) = dir
         && valid_id(ticket_id)
         && d.exists()

@@ -128,6 +128,14 @@ async fn ask(program: &Path, path: &str) -> Option<(Value, Value, Value)> {
 /// the process killed if it hasn't. None when it doesn't start or the first method gets no answer; a later method
 /// that fails or gets an error answers null.
 pub async fn ask_each(program: &Path, path: &str, methods: &[&str]) -> Option<Vec<Value>> {
+    let calls: Vec<(&str, Value)> = methods.iter().map(|m| (*m, json!({}))).collect();
+    let out = ask_calls(program, path, &calls).await?;
+    Some(out.into_iter().map(|r| r.unwrap_or(Value::Null)).collect())
+}
+
+/// One short app-server asked `calls` (method, params) in turn after the handshake; each answer is its result or its
+/// error's words. None when it doesn't start or the first call gets no answer at all.
+pub async fn ask_calls(program: &Path, path: &str, calls: &[(&str, Value)]) -> Option<Vec<Result<Value, String>>> {
     let mut child = tokio::process::Command::new(program)
         .arg("app-server")
         .env("PATH", path)
@@ -144,16 +152,16 @@ pub async fn ask_each(program: &Path, path: &str, methods: &[&str]) -> Option<Ve
     reply(1, &mut lines).await?;
     stdin.write_all(rpc::notify("initialized").as_bytes()).await.ok()?;
     let mut out = Vec::new();
-    for (i, m) in methods.iter().enumerate() {
+    for (i, (m, params)) in calls.iter().enumerate() {
         let id = i as u64 + 2;
-        let got = match stdin.write_all(rpc::request(id, m, json!({})).as_bytes()).await {
+        let got = match stdin.write_all(rpc::request(id, m, params.clone()).as_bytes()).await {
             Ok(()) => reply(id, &mut lines).await,
             Err(_) => None,
         };
         if i == 0 && got.is_none() {
             return None;
         }
-        out.push(got.unwrap_or(Value::Null));
+        out.push(got.unwrap_or_else(|| Err("Codex ended before it answered".into())));
     }
     drop(stdin);
     if tokio::time::timeout(Duration::from_secs(3), child.wait()).await.is_err() {
@@ -162,12 +170,16 @@ pub async fn ask_each(program: &Path, path: &str, methods: &[&str]) -> Option<Ve
     Some(out)
 }
 
-/// The result of request `id` (notifications and other answers skipped); None when Codex ends first.
-async fn reply(id: u64, lines: &mut tokio::io::Lines<BufReader<tokio::process::ChildStdout>>) -> Option<Value> {
+/// The answer to request `id` (notifications and other answers skipped): its result, or its error's words; None when
+/// Codex ends first.
+async fn reply(id: u64, lines: &mut tokio::io::Lines<BufReader<tokio::process::ChildStdout>>) -> Option<Result<Value, String>> {
     while let Ok(Some(l)) = lines.next_line().await {
         let Ok(v) = serde_json::from_str::<Value>(&l) else { continue };
         if v.get("id").and_then(Value::as_u64) == Some(id) && v.get("method").is_none() {
-            return Some(v.get("result").cloned().unwrap_or(Value::Null));
+            if let Some(e) = v.get("error").filter(|e| !e.is_null()) {
+                return Some(Err(e.get("message").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| e.to_string())));
+            }
+            return Some(Ok(v.get("result").cloned().unwrap_or(Value::Null)));
         }
     }
     None

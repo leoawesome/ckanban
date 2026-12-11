@@ -319,8 +319,12 @@ pub struct Narrow {
 pub struct Capabilities {
     /// The Context panel: the provider's own `/context` on a copy of the conversation.
     pub context_panel: bool,
-    /// Rewind, fork from a message and Branch: cutting and copying the stored conversation into another folder.
+    /// Rewind and Fork from here: the conversation cut back to before one of the user's messages (Claude: its session
+    /// file; Codex: a copy of its thread made before that turn). The folder's files come back from the board's own
+    /// snapshots for every AI.
     pub rewind: bool,
+    /// Branch: the whole conversation copied into a new ticket (`Provider::copy_conversation`).
+    pub branch: bool,
     /// Open a conversation in a terminal (`claude --resume`).
     pub terminal: bool,
     /// The provider's own tool servers and account connectors: the Agents and Connections settings, their sign-ins.
@@ -336,6 +340,17 @@ pub struct Capabilities {
     pub context_total: bool,
     /// Its own browser or computer use that runs can use (Claude in Chrome), apart from the board's browser servers.
     pub browser: bool,
+}
+
+/// Where a copied conversation's earlier messages show (`Provider::copy_chat`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CopyChat {
+    /// In the copy's own stored chat (Codex: its fork file points back at the original's).
+    Own,
+    /// Only once the copy has been used (Grok writes the copied messages with its first answer).
+    AfterUse,
+    /// Never (Gemini: the copy remembers them but stores only its new messages); the board shows the original's.
+    Never,
 }
 
 /// The callbacks of a run; they run on the run's task, in order, and must not block.
@@ -417,6 +432,18 @@ pub trait Provider: Send + Sync {
     fn fork(&self, from: &str, cwd: &Path) -> Result<String, String>;
     /// Deletes a fork made by `fork` once it is no longer needed. Blocking.
     fn discard(&self, id: &str);
+    /// Branch, Fork from here and Codex's Rewind: a copy of conversation `from` (kept in `from_cwd`) that works in
+    /// `to_cwd`, the whole of it, or (`before`: a turn id the history reader gave a user message as `turnId`) only
+    /// what came before that turn. Answers the copy's id. Claude's copies are the board's own (`runloop/branch.rs`), so
+    /// it answers an error here, as does any AI without `Capabilities::branch`.
+    fn copy_conversation(&self, _from: &str, _from_cwd: &Path, _to_cwd: &Path, _before: Option<&str>) -> BoxFuture<'static, Result<String, String>> {
+        let name = provider_name(self.id());
+        Box::pin(async move { Err(format!("{name} conversations can't be copied")) })
+    }
+    /// Whether a copy made by `copy_conversation` shows the earlier messages in its own stored chat.
+    fn copy_chat(&self) -> CopyChat {
+        CopyChat::Own
+    }
     /// The conversation is open somewhere else (a terminal), so an unattended run must not take it over. workdir: the
     /// folder the user opened it from, if the ticket has one.
     fn open_elsewhere(&self, id: &str, workdir: Option<&str>) -> BoxFuture<'static, bool>;

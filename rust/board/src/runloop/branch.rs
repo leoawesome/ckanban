@@ -3,7 +3,11 @@
 //! over R6's `landing::Git::branch_folder` and `git::pr`. Fork from a message (a cut point, R7b) goes through the same
 //! `copy_ticket_before`.
 //!
-//! Claude-only: Branch and Fork from here copy Claude Code's session file into the new ticket's folder (`Capabilities::rewind`).
+//! Claude's conversation is copied by the board (its session file rewritten into the new ticket's folder); every other
+//! AI copies its own (`Provider::copy_conversation`: Codex's `thread/fork`, Gemini's `session/fork`, Grok's
+//! `_x.ai/session/fork`), gated by `Capabilities::branch` (Branch) and `Capabilities::rewind` (Fork from here). An AI
+//! whose copy doesn't show the earlier messages in its own chat (`CopyChat`) gets the original as a `copied` earlier
+//! session, so the new ticket's chat shows them.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -70,6 +74,20 @@ pub fn fork_session_text(src: &Path, mut raw: String, from: &str, to: &str, from
     Ok(dest)
 }
 
+/// What a Branch or Fork copies.
+enum Copy<'a> {
+    /// Claude's session file (the board rewrites it), all of it or up to the message `before`.
+    Claude { file: &'a Path, before: Option<&'a str> },
+    /// Another AI's conversation, copied by the AI: all of it, or up to a turn (`cut`: the turn, and whether nothing
+    /// comes before it). `upto`: how many chat entries the source had when the entries were read (0: not read).
+    Ai { ai: Arc<dyn crate::provider::Provider>, cut: Option<(String, bool)>, upto: usize },
+}
+
+/// How many entries the source's chat has now (`known` when it was already read), so the copy shows only those.
+fn upto_now(runs: &RunLoop, sid: &str, known: usize) -> usize {
+    if known > 0 { known } else { runs.sessions.entries(sid).len() }
+}
+
 fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
     for e in std::fs::read_dir(from)?.flatten() {
@@ -103,6 +121,10 @@ impl RunLoop {
         if corrupt(&src) {
             return Err(RunError::other("ticket file is corrupt"));
         }
+        let ai = self.run_provider(slug, id).map_err(RunError::other)?;
+        if ai.id() != crate::provider::CLAUDE {
+            return self.copy_other(slug, id, title, before, ai).await;
+        }
         let sid = ts(&src, "sessionId").map(str::to_string);
         let src_file = sid.as_deref().and_then(|s| crate::provider::claude::history::files::find_session_file(&crate::provider::claude::history::files::projects_dir(None), s));
         let what = if before.is_some() { "fork" } else { "branch" };
@@ -118,6 +140,13 @@ impl RunLoop {
         {
             return Err(RunError::other("The chat can't be forked from this message."));
         }
+        let new_id = self.create_copy(slug, &src, title).await?;
+        let out = self.fill_copy(slug, &src, &profile, &new_id, title, &sid, Copy::Claude { file: &src_file, before }).await;
+        self.copy_made(slug, &profile, new_id, out).await
+    }
+
+    /// The new ticket of a Branch or Fork, in Planning (its folder and chat come after).
+    async fn create_copy(self: &Arc<Self>, slug: &str, src: &Tk, title: &str) -> Result<String, RunError> {
         let me = self.clone();
         let (s, t2, body, mode) = (slug.to_string(), title.to_string(), src.body.clone(), src.get("mode").cloned());
         let created = tokio::task::spawn_blocking(move || {
@@ -129,8 +158,11 @@ impl RunLoop {
         })
         .await
         .map_err(|e| RunError::other(e.to_string()))??;
-        let new_id = created.id.clone();
-        let out = self.fill_copy(slug, &src, &profile, &new_id, title, &sid, &src_file, before).await;
+        Ok(created.id.clone())
+    }
+
+    /// The copy made, or undone when filling it failed (its folder and the ticket removed).
+    async fn copy_made(self: &Arc<Self>, slug: &str, profile: &Map<String, Value>, new_id: String, out: Result<(Arc<Tk>, Option<String>), (Option<PathBuf>, RunError)>) -> Result<(Arc<Tk>, Option<String>), RunError> {
         match out {
             Ok(r) => Ok(r),
             Err((worktree, e)) => {
@@ -146,8 +178,46 @@ impl RunLoop {
         }
     }
 
+    /// Branch or Fork on an AI other than Claude: the AI copies its own conversation into the new ticket's folder.
+    async fn copy_other(self: &Arc<Self>, slug: &str, id: &str, title: &str, before: Option<&str>, ai: Arc<dyn crate::provider::Provider>) -> Result<(Arc<Tk>, Option<String>), RunError> {
+        let (profile, src) = (self.profile(slug), self.get(slug, id));
+        let (Some(profile), Some(src)) = (profile, src) else { return Err(RunError::other(format!("ticket {id} not found"))) };
+        let name = crate::provider::provider_name(ai.id());
+        let caps = ai.capabilities();
+        if !(if before.is_some() { caps.rewind } else { caps.branch }) {
+            let what = if before.is_some() { "Fork from here" } else { "Branch" };
+            return Err(RunError::other(format!("{what} isn't available on {name} tickets")));
+        }
+        let what = if before.is_some() { "fork" } else { "branch" };
+        let sid = ts(&src, "sessionId").filter(|s| !s.is_empty()).map(str::to_string);
+        let ai_id = ai.id().to_string();
+        let has = match sid.clone() {
+            Some(s) => tokio::task::spawn_blocking(move || crate::chat::board::session_file_of(&ai_id, &s).is_some()).await.unwrap_or(false),
+            None => false,
+        };
+        let Some(sid) = sid.filter(|_| has) else { return Err(RunError::other(format!("this ticket has no {name} conversation to {what} yet"))) };
+        if let Some(w) = ts(&src, "workdir")
+            && !Path::new(w).exists()
+        {
+            return Err(RunError::other(format!("linked session folder no longer exists: {w}")));
+        }
+        // Fork from here: the turn the message started, checked before anything is made.
+        let entries = if before.is_some() { self.sessions.entries(&sid) } else { Vec::new() };
+        let at = |u: &str| entries.iter().position(|e| e.get("uuid").and_then(Value::as_str) == Some(u) && js::truthy(e.get("rewind")));
+        let cut = match before {
+            None => None,
+            Some(b) => match at(b).and_then(|i| entries[i].get("turnId").and_then(Value::as_str).map(|t| (i, t.to_string()))) {
+                Some((i, turn)) => Some((turn, i == 0)),
+                None => return Err(RunError::other("The chat can't be forked from this message.")),
+            },
+        };
+        let new_id = self.create_copy(slug, &src, title).await?;
+        let out = self.fill_copy(slug, &src, &profile, &new_id, title, &sid, Copy::Ai { ai, cut, upto: entries.len() }).await;
+        self.copy_made(slug, &profile, new_id, out).await
+    }
+
     #[allow(clippy::too_many_arguments)]
-    async fn fill_copy(self: &Arc<Self>, slug: &str, src: &Tk, profile: &Map<String, Value>, new_id: &str, title: &str, sid: &str, src_file: &Path, before: Option<&str>) -> Result<(Arc<Tk>, Option<String>), (Option<PathBuf>, RunError)> {
+    async fn fill_copy(self: &Arc<Self>, slug: &str, src: &Tk, profile: &Map<String, Value>, new_id: &str, title: &str, sid: &str, how: Copy<'_>) -> Result<(Arc<Tk>, Option<String>), (Option<PathBuf>, RunError)> {
         let folder = self.git.branch_folder(slug, &Value::Object(src.json.clone()), new_id, title).await.map_err(|e| (None, RunError::other(e)))?;
         let wt = folder.worktree.clone();
         let fail = |e: String| (wt.clone(), RunError::other(e));
@@ -171,8 +241,12 @@ impl RunLoop {
             .map(str::to_string)
             .or_else(|| wt.as_ref().map(|w| w.to_string_lossy().into_owned()))
             .unwrap_or_else(|| path.clone());
-        // The branch gets its own copies of pasted images, so deleting either ticket can't break the other.
-        let raw = std::fs::read_to_string(src_file).map_err(|e| fail(e.to_string()))?;
+        // The branch gets its own copies of pasted images, so deleting either ticket can't break the other (another AI's
+        // stored chat can't be rewritten: only the description's).
+        let raw = match &how {
+            Copy::Claude { file, .. } => std::fs::read_to_string(file).map_err(|e| fail(e.to_string()))?,
+            Copy::Ai { .. } => String::new(),
+        };
         let names = crate::tickets::files::referenced_attachments(&[src.body.clone(), raw.clone()]);
         let dir = crate::tickets::files::attachments_dir(&self.root);
         let mut rename: Vec<(String, String)> = Vec::new();
@@ -194,11 +268,11 @@ impl RunLoop {
             patch.insert("body".into(), Value::String(body));
         }
         let to = patch.get("sessionId").and_then(Value::as_str).unwrap_or("").to_string();
-        match before {
-            None => {
+        match how {
+            Copy::Claude { file: src_file, before: None } => {
                 fork_session(src_file, sid, &to, &from_cwd, &to_cwd, &rename).map_err(fail)?;
             }
-            Some(b) => match crate::chat::rewind::cut_session(&raw, b) {
+            Copy::Claude { file: src_file, before: Some(b) } => match crate::chat::rewind::cut_session(&raw, b) {
                 None => return Err(fail("The chat can't be forked from this message.".into())),
                 // Forked from the first message: nothing to copy, the first message starts a new session.
                 Some((_, cut)) if cut.empty => {
@@ -209,6 +283,29 @@ impl RunLoop {
                     fork_session_text(src_file, text, sid, &to, &from_cwd, &to_cwd, &rename).map_err(fail)?;
                 }
             },
+            Copy::Ai { ai, cut, upto } => {
+                // The copy keeps the source's AI.
+                patch.insert("provider".into(), json!(ai.id()));
+                patch.insert("conversationProvider".into(), json!(ai.id()));
+                match cut {
+                    // Forked from the first message: nothing to copy, the first message starts a new conversation.
+                    Some((_, true)) => {
+                        patch.insert("sessionStarted".into(), Value::Bool(false));
+                        patch.insert("freshSession".into(), Value::Bool(true));
+                    }
+                    cut => {
+                        let turn = cut.as_ref().map(|(t, _)| t.as_str());
+                        let copy = ai.copy_conversation(sid, Path::new(&from_cwd), Path::new(&to_cwd), turn).await.map_err(fail)?;
+                        patch.insert("sessionId".into(), json!(copy));
+                        if ai.copy_chat() != crate::provider::CopyChat::Own {
+                            // The copy's own chat doesn't show what came before: the original's does, up to now.
+                            let carried = ai.copy_chat() == crate::provider::CopyChat::AfterUse;
+                            let upto = upto_now(self, sid, upto);
+                            patch.insert("earlierSessions".into(), json!([{ "sessionId": sid, "endedAt": now_iso(), "copied": true, "carried": carried, "upTo": upto }]));
+                        }
+                    }
+                }
+            }
         }
         let outs = self.tickets.ticket_dir(slug, &src.id).join("outputs");
         if outs.is_dir() {

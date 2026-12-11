@@ -102,7 +102,7 @@ impl HistoryFiles for CodexFiles {
     }
 
     fn reader(&self) -> Box<dyn HistoryReader> {
-        Box::new(RolloutParser::new())
+        Box::new(RolloutParser::in_folder(self.sessions.clone()))
     }
 
     fn code(&self) -> &'static [&'static str] {

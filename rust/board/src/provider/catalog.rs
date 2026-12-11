@@ -139,6 +139,7 @@ pub fn capabilities_json(c: Capabilities) -> Value {
     json!({
         "contextPanel": c.context_panel,
         "rewind": c.rewind,
+        "branch": c.branch,
         "terminal": c.terminal,
         "connections": c.connections,
         "usageMeter": c.usage_meter,

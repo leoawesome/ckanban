@@ -15,7 +15,10 @@ export interface ProviderModel {
 /** Board features only some AIs have (the server's `Capabilities`): hide the ones an AI lacks. */
 export interface ProviderCapabilities {
   contextPanel: boolean;
+  /** Rewind and Fork from here: go back to before one of the user's messages. */
   rewind: boolean;
+  /** Branch: copy the whole conversation into a new ticket. */
+  branch: boolean;
   terminal: boolean;
   connections: boolean;
   usageMeter: boolean;

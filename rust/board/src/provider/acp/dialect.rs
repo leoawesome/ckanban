@@ -12,7 +12,7 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use serde_json::Value;
 
-use crate::provider::{ChatHistory, LimitHit, Setup};
+use crate::provider::{ChatHistory, CopyChat, LimitHit, Setup};
 
 /// One ACP agent's own ways. Blocking methods say so.
 pub trait Dialect: Send + Sync + 'static {
@@ -60,6 +60,19 @@ pub trait Dialect: Send + Sync + 'static {
     fn conversation_missing(&self, error: &str) -> bool;
     /// Its stored conversations.
     fn history(&self) -> &'static dyn ChatHistory;
+    /// The request that copies conversation `from` (kept in `from_cwd`) into one working in `to_cwd`: ACP's
+    /// `session/fork` (agy); a dialect may name its own.
+    fn fork_call(&self, from: &str, _from_cwd: &Path, to_cwd: &Path) -> (String, Value) {
+        ("session/fork".into(), serde_json::json!({ "sessionId": from, "cwd": to_cwd.to_string_lossy(), "mcpServers": [] }))
+    }
+    /// The copy's id in `fork_call`'s answer.
+    fn forked_id(&self, answer: &Value) -> Option<String> {
+        answer.get("sessionId").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)
+    }
+    /// Whether a copy shows the earlier messages in its own stored chat.
+    fn copy_chat(&self) -> CopyChat {
+        CopyChat::Never
+    }
 }
 
 /// `bin` as a path when it is one, else found on PATH, then in `dirs` (launchd's PATH is short).

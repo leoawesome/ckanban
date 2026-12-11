@@ -922,7 +922,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
               onCap={(usd) => api.updateTicket(slug, ticket.id, { runCapUsd: usd })}
               doneCheck={profile.doneCheck?.trim() ? () => act(() => api.updateTicket(slug, ticket.id, { skipDoneCheck: !ticket.skipDoneCheck })) : undefined}
               shapeCheck={shapeAllowed(ticket) && ticket.status !== "done" ? () => act(() => api.updateTicket(slug, ticket.id, { shapeCheck: !ticket.shapeCheck })) : undefined}
-              onBranch={() => setConfirmBranch(true)} otherAi={otherAi}
+              onBranch={() => setConfirmBranch(true)} otherAi={otherAi} canBranch={ai.capabilities.branch}
               onMoveToBoard={moveTo?.boards.length ? () => setMoveBoard(moveTo.boards[0].slug) : undefined}
               onPickSession={() => setPicking(true)}
               onUnlink={() => act(() => api.linkSession(slug, ticket.id, null))}

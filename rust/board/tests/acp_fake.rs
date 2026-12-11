@@ -305,3 +305,26 @@ async fn grok_signed_out_a_lost_session_a_limit_and_setup() {
     let wait = hit.resets_at_ms.unwrap() - ckanban_core::time::now_ms();
     assert!((wait - 7_200_000.0).abs() < 60_000.0);
 }
+
+/// Branch: Gemini copies a whole conversation with `session/fork`, Grok with its own `_x.ai/session/fork` (after its
+/// sign-in); neither can stop before a turn.
+#[tokio::test]
+async fn gemini_and_grok_copy_whole_conversations() {
+    use ckanban_board::provider::CopyChat;
+    for (f, shows) in [(fake(), CopyChat::Never), (fake_grok(), CopyChat::AfterUse)] {
+        let Some(f) = f else { return };
+        let from = "11111111-2222-4333-8444-555555555555";
+        let copy = f.provider.copy_conversation(from, f.dir.path(), Path::new("/dest"), None).await.unwrap();
+        assert!(copy.len() == 36 && copy != from, "{copy}");
+        assert_eq!(f.provider.copy_chat(), shows);
+        let caps = f.provider.capabilities();
+        assert!(caps.branch && !caps.rewind);
+        let e = f.provider.copy_conversation(from, f.dir.path(), Path::new("/dest"), Some("t1")).await.unwrap_err();
+        assert!(e.contains("whole conversation"), "{e}");
+    }
+    // Grok signed out: its words, no copy.
+    let Some(f) = fake_grok() else { return };
+    std::fs::write(f.dir.path().join("state.json"), r#"{"signedOut":true}"#).unwrap();
+    let e = f.provider.copy_conversation("11111111-2222-4333-8444-555555555555", f.dir.path(), Path::new("/d"), None).await.unwrap_err();
+    assert!(e.contains("isn't signed in"), "{e}");
+}

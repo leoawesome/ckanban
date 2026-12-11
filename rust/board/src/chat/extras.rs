@@ -110,8 +110,13 @@ impl ChatExtras {
         let mut all = Vec::new();
         for s in &earlier {
             let sid = s.get("sessionId").and_then(Value::as_str).unwrap_or("");
+            let copied = crate::sessions::ticket_files::copied_part(s, current.len());
+            if copied == Some(Some(0)) {
+                continue;
+            }
             if let Some(p) = cache.get(sid) {
-                for e in p.entries.iter() {
+                let upto = copied.flatten().unwrap_or(usize::MAX);
+                for e in p.entries.iter().take(upto) {
                     let mut e = e.clone();
                     if let Some(o) = e.as_object_mut() {
                         o.shift_remove("rewind");
@@ -119,10 +124,8 @@ impl ChatExtras {
                     all.push(e);
                 }
             }
-            all.push(json!({
-                "uuid": format!("fresh-chat-{sid}"), "at": s.get("endedAt").cloned().unwrap_or(Value::Null), "role": "assistant", "kind": "board",
-                "text": "Fresh chat from here: Claude no longer reads the messages above, but can look them up.",
-            }));
+            let text = if copied.is_some() { crate::sessions::ticket_files::copied_note(t) } else { "Fresh chat from here: Claude no longer reads the messages above, but can look them up.".to_string() };
+            all.push(json!({ "uuid": format!("fresh-chat-{sid}"), "at": s.get("endedAt").cloned().unwrap_or(Value::Null), "role": "assistant", "kind": "board", "text": text }));
         }
         all.extend(current);
         all

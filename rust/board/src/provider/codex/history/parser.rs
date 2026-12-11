@@ -11,6 +11,7 @@
 //! icons, plain-words lines and diff view work unchanged; a tool server's tool is `mcp__<server>__<tool>`, which makes
 //! the board's own tools (server `ckanban`) show their cards as for Claude.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
@@ -191,7 +192,14 @@ pub fn calls(item: &Value) -> Vec<Call> {
     }
 }
 
+/// How many copies deep a copy's history is followed (a copy of a copy...); deeper ones show from their own start.
+const MAX_BASES: u8 = 16;
+
 /// Codex's rollout file as it grows into a `Parsed`.
+///
+/// A copy of a thread (`thread/fork`: Branch, Fork from here, a Codex Rewind) keeps none of the copied messages: its
+/// first line's `history_base` names the original thread and how many bytes of the original's rollout come first.
+/// Those are read from the original's file (found by id in `sessions`) and parsed before the copy's own lines.
 #[derive(Default)]
 pub struct RolloutParser {
     title: Option<String>,
@@ -200,6 +208,12 @@ pub struct RolloutParser {
     artifacts: Vec<Value>,
     tail: Vec<u8>,
     snapshot: Option<Arc<Parsed>>,
+    /// Where an original's rollout is looked for (None: Codex's own sessions folder).
+    sessions: Option<PathBuf>,
+    /// How many originals were followed to reach this file.
+    depth: u8,
+    /// The turn of the last user message that can be rewound to: a turn's later messages (sent while it ran) can't.
+    rewind_turn: Option<String>,
 }
 
 fn base(uuid: &str, at: &str, role: &str, kind: &str, text: &str) -> Obj {
@@ -226,6 +240,36 @@ impl RolloutParser {
         Self::default()
     }
 
+    /// A parser that finds a copy's original in `sessions`.
+    pub fn in_folder(sessions: PathBuf) -> Self {
+        RolloutParser { sessions: Some(sessions), ..Self::default() }
+    }
+
+    /// A copy's first line: the original's history up to where the copy was made, parsed first. Blocking (reads that
+    /// part of the original's file).
+    fn base(&mut self, payload: &Value) {
+        let Some(b) = payload.get("history_base") else { return };
+        let (Some(thread), Some(end)) = (str_at(b, "thread_id"), b.get("end_byte_offset").and_then(Value::as_u64)) else { return };
+        if self.depth >= MAX_BASES || !self.entries.is_empty() {
+            return;
+        }
+        let sessions = self.sessions.clone().unwrap_or_else(super::files::sessions_dir);
+        let Some(file) = super::files::find_rollout(&sessions, thread) else { return };
+        let Ok(f) = std::fs::File::open(&file) else { return };
+        let mut bytes = Vec::new();
+        use std::io::Read;
+        if f.take(end).read_to_end(&mut bytes).is_err() {
+            return;
+        }
+        let mut p = RolloutParser { sessions: Some(sessions), depth: self.depth + 1, ..Self::default() };
+        p.lines(&String::from_utf8_lossy(&bytes));
+        self.entries = p.entries;
+        self.artifacts = p.artifacts;
+        self.title = self.title.take().or(p.title);
+        self.rewind_turn = p.rewind_turn;
+        self.snapshot = None;
+    }
+
     /// New bytes of the file, cut anywhere (even inside a line or a character); a half-written last line waits.
     pub fn feed(&mut self, chunk: &[u8]) {
         let mut buf = std::mem::take(&mut self.tail);
@@ -250,7 +294,7 @@ impl RolloutParser {
     pub fn lines(&mut self, text: &str) {
         for line in text.split('\n') {
             // Cheap skip: the chat reads only completed items and a few markers.
-            if line.is_empty() || !(line.contains("\"event_msg\"") || line.contains("\"compacted\"")) {
+            if line.is_empty() || !(line.contains("\"event_msg\"") || line.contains("\"compacted\"") || line.contains("\"history_base\"")) {
                 continue;
             }
             if let Ok(ev @ Value::Object(_)) = serde_json::from_str::<Value>(line) {
@@ -272,10 +316,11 @@ impl RolloutParser {
                 let uuid = format!("compacted:{}", self.entries.len());
                 self.push(base(&uuid, &at, "user", "board", "Conversation compacted"));
             }
+            Some("session_meta") => self.base(payload),
             Some("event_msg") => match str_at(payload, "type") {
                 Some("item_completed") => {
                     self.snapshot = None;
-                    self.item(payload.get("item").unwrap_or(&Value::Null), &at);
+                    self.item(payload.get("item").unwrap_or(&Value::Null), &at, str_at(payload, "turn_id"));
                 }
                 Some("thread_name_updated") => {
                     if let Some(n) = str_at(payload, "thread_name").map(js::trim).filter(|n| !n.is_empty()) {
@@ -302,13 +347,22 @@ impl RolloutParser {
         }
     }
 
-    fn item(&mut self, item: &Value, at: &str) {
+    fn item(&mut self, item: &Value, at: &str, turn: Option<&str>) {
         let id = str_at(item, "id").map(str::to_string).unwrap_or_else(|| self.entries.len().to_string());
         match str_at(item, "type").unwrap_or("") {
             "UserMessage" => {
                 let content = item.get("content").cloned().unwrap_or(Value::Null);
                 if let Some(u) = markers::user_text(&content) {
-                    let e = SessionParser::peer_entry(&u, &id, at);
+                    let mut e = SessionParser::peer_entry(&u, &id, at);
+                    // Rewind goes back to before a turn (a copy of the thread made before it), so only the message
+                    // that started a turn can be rewound to, and only the user's own (as in Claude's chat).
+                    if let Some(t) = turn.filter(|t| !t.is_empty() && self.rewind_turn.as_deref() != Some(*t)) {
+                        self.rewind_turn = Some(t.to_string());
+                        if u.kind == "text" && !e.contains_key("peer") && !e.contains_key("setup") {
+                            e.insert("rewind".into(), Value::Bool(true));
+                            e.insert("turnId".into(), json!(t));
+                        }
+                    }
                     self.push(e);
                 }
             }

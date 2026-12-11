@@ -104,6 +104,24 @@ pub fn earlier_sessions(t: &Obj) -> Vec<(String, Value)> {
         .unwrap_or_default()
 }
 
+/// A copied chat shown above a Branch's own (`runloop/branch.rs`, an AI whose copy doesn't show what came before):
+/// its entries up to `upTo`, or none when the copy shows them itself by now (`carried` and the copy has entries).
+/// None: an ordinary earlier session ("Send in a fresh chat").
+pub fn copied_part(s: &Value, current_len: usize) -> Option<Option<usize>> {
+    if s.get("copied") != Some(&Value::Bool(true)) {
+        return None;
+    }
+    if s.get("carried") == Some(&Value::Bool(true)) && current_len > 0 {
+        return Some(Some(0));
+    }
+    Some(s.get("upTo").and_then(Value::as_u64).map(|n| n as usize))
+}
+
+/// The note under a copied chat.
+pub fn copied_note(t: &Obj) -> String {
+    format!("Copied from the earlier chat: {} still remembers the messages above.", crate::provider::ticket_ai_name(&Value::Object(t.clone())))
+}
+
 /// The ticket's current session id.
 pub fn session_id(t: &Obj) -> Option<String> {
     t.get("sessionId").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)

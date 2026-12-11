@@ -89,8 +89,7 @@ efforts, default}], capabilities, usage}`, probed with `setup()` at start and ke
 
 Some board features read or drive Claude Code's own files and commands and stay outside the interface; each is marked
 `// Claude-only:` in the code and has a flag in `Provider::capabilities()`, so a provider without it can have it
-hidden: the Context panel (`chat/context.rs`), Rewind, Fork from here and Branch (`chat/rewind.rs`, `chat/board.rs`,
-`chat/quick.rs`, `runloop/branch.rs`), open in a terminal (`browsers/terminals.rs`, the terminal command lines), the
+hidden: the Context panel (`chat/context.rs`), Rewind and Fork from here of quick chats (`chat/quick.rs`), open in a terminal (`browsers/terminals.rs`, the terminal command lines), the
 Connections and Agents settings and Claude's sign-in (`src/outside/mcp`, `src/outside/agents_admin.rs`,
 `src/outside/claude_signin.rs`), the plan meter (`extras/plan.rs`, `extras/usage.rs`, core's usage check), the
 artifact helper (`src/artifact.rs`) and the `/` menu (`chat/commands.rs`). These reach Claude's files through
@@ -101,6 +100,17 @@ Two flags describe what a provider reports or brings rather than Claude-only cod
 tokens a conversation uses and its window size, so the board can show "X of N tokens" without the Context panel's
 breakdown) and `browser` (it has its own browser or computer use that runs can use, such as Claude in Chrome; the
 board's own browser tool servers reach every AI either way). Claude has both; Codex and the ACP providers don't yet.
+
+Rewind, Fork from here and Branch of tickets go by the ticket's AI. `rewind` (Rewind and Fork from here) and `branch`
+(Branch) say what it can. Claude's session file is cut and copied by the board (`chat/rewind.rs`, `runloop/branch.rs`),
+as before. Another AI copies its own conversation (`Provider::copy_conversation`): Codex with `thread/fork` (with
+`beforeTurnId` to stop before a turn: Rewind switches the ticket to that copy and Undo switches back, since its
+original stays as it was; the history reader marks the message that started each turn with `rewind` and `turnId`, and
+reads a copy's `history_base` from its original's rollout), Gemini with `session/fork` and Grok with
+`_x.ai/session/fork` (whole conversations only, so `branch` but no `rewind`). Where a copy doesn't show the earlier
+messages in its own chat (`Provider::copy_chat`: Gemini never, Grok only after its first answer), the new ticket keeps
+the original as a `copied` earlier session that the chat shows above its own. The folder's files come back from the
+board's own snapshots for every AI.
 
 The old paths `runs::runner`, `runs::claude` and `runs::side_call::SideCaller` still lead to the Claude code, for the
 launch tests that name them; board code doesn't use them.
