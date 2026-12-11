@@ -203,6 +203,8 @@ impl Run {
         self.idle_timer = None;
         self.emit(sent);
         self.ask("session/prompt", p, Ask::Prompt, None);
+        let evs = self.tr.prompt_started();
+        self.emit_all(evs);
     }
 
     fn next_turn(&mut self) {
@@ -295,6 +297,9 @@ impl Run {
                     let u = msg.pointer("/params/update").cloned().unwrap_or(Value::Null);
                     let d = self.d.clone();
                     let evs = self.tr.update(d.as_ref(), &u);
+                    self.emit_all(evs);
+                } else if let Some(n) = self.d.tools_starting(&m, msg.get("params").unwrap_or(&Value::Null)) {
+                    let evs = self.tr.tools_starting(n);
                     self.emit_all(evs);
                 }
             }
@@ -499,7 +504,7 @@ async fn run(d: Arc<dyn Dialect>, program: String, mut s: RunSetup, w: RunWatch,
     let path_now = std::env::var("PATH").unwrap_or_default();
     let env = inherited_env(std::env::vars().map(|(k, v)| if k == "PATH" { (k, path_for_runs(&v, &extra)) } else { (k, v) }));
     let rights = rpc::rights(&s);
-    cmd.args(d.args(rights == rpc::Rights::Full)).current_dir(&s.cwd).env_clear().envs(env).envs(&s.env);
+    cmd.args(d.args(rights == rpc::Rights::Full)).current_dir(&s.cwd).env_clear().envs(env).envs(d.env()).envs(&s.env);
     if !s.env.contains_key("PATH") && path_now.is_empty() {
         cmd.env("PATH", path_for_runs("", &extra));
     }

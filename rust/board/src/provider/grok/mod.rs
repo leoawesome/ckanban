@@ -14,7 +14,10 @@
 //!   then `use_tool {tool_name: "<server>__<tool>", tool_input}`; the name is in `_meta."x.ai/tool".name` (the first
 //!   `tool_call`'s `title` is the same raw name).
 //! - Extra notifications (`_x.ai/session_notification` with `turn_completed`, `retry_state`, hooks...; `_x.ai/*`) are
-//!   not `session/update` and are left out by the runner. Usage is in the prompt answer's `_meta.usage`.
+//!   not `session/update` and are left out by the runner, except `_x.ai/mcp/init_progress` and `_x.ai/mcp_initialized`
+//!   (`tools_starting`): before its first model call Grok waits for every tool server it knows, its own finds too,
+//!   so the card says so ("Waiting for Grok's tools to start (1 of 2 ready)"). `GROK_MCP_STARTUP_TIMEOUT_SECS` caps
+//!   that wait at 20 s (`env`). Usage is in the prompt answer's `_meta.usage`.
 //! - A missing conversation: "Path not found." (`FS_NOT_FOUND`).
 //! - History: `history.rs`.
 
@@ -27,7 +30,7 @@ use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 
-use super::acp::dialect::{Dialect, ID_EFFORTS, find_program, probe_output, reset_in, split_effort};
+use super::acp::dialect::{Dialect, ID_EFFORTS, ToolsStart, find_program, probe_output, reset_in, split_effort};
 use super::{ChatHistory, LimitHit, ModelChoice, Setup};
 
 /// Grok's reasoning levels, lowest first.
@@ -42,6 +45,13 @@ const PROBE_WAIT: Duration = Duration::from_secs(20);
 const EXTRA_DIRS: [&str; 2] = ["/opt/homebrew/bin", "/usr/local/bin"];
 /// The top-level flag that keeps a run from updating Grok under it.
 const NO_UPDATE: &str = "--no-auto-update";
+
+/// Grok's own limit on how long it waits for its tool servers before the first model call (its default is 60 s, and it
+/// also starts servers it finds itself, such as `~/.cursor/mcp.json`'s: one that never answers held every run for a
+/// minute). 20 s leaves the board's own servers (an `npx` browser server on a busy Mac) room. A value already set in
+/// the daemon's environment wins.
+const MCP_WAIT_ENV: &str = "GROK_MCP_STARTUP_TIMEOUT_SECS";
+const MCP_WAIT_SECS: &str = "20";
 
 /// Grok's agent, started as `bin` (`CKANBAN_GROK_BIN`, else `grok`).
 pub struct GrokDialect {
@@ -165,6 +175,25 @@ impl Dialect for GrokDialect {
 
     fn program(&self) -> Option<PathBuf> {
         find(&self.bin)
+    }
+
+    fn env(&self) -> Vec<(String, String)> {
+        if std::env::var_os(MCP_WAIT_ENV).is_some() {
+            return Vec::new();
+        }
+        vec![(MCP_WAIT_ENV.into(), MCP_WAIT_SECS.into())]
+    }
+
+    /// `_x.ai/mcp/init_progress {total, connected}`, then `_x.ai/mcp_initialized` once Grok stops waiting.
+    fn tools_starting(&self, method: &str, params: &Value) -> Option<ToolsStart> {
+        match method {
+            "_x.ai/mcp/init_progress" => {
+                let n = |k: &str| params.get(k).and_then(Value::as_u64).unwrap_or(0);
+                (n("total") > 0).then(|| ToolsStart::Progress { connected: n("connected"), total: n("total") })
+            }
+            "_x.ai/mcp_initialized" => Some(ToolsStart::Ready),
+            _ => None,
+        }
     }
 
     fn args(&self, full_access: bool) -> Vec<String> {

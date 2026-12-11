@@ -201,6 +201,11 @@ pub fn summarize_event(ev: &Value, raw: bool) -> Option<String> {
         };
         return Some(format!("Can't reach Claude's API, retrying ({}/{max})…", js::to_string(&ev["attempt"])));
     }
+    // A line an AI's translator writes only for the live line (`provider::acp::translate::live_line`): its tools
+    // starting, or a thought begun.
+    if ty(ev) == Some("system") && ev.get("subtype").and_then(Value::as_str) == Some("live_line") {
+        return ev.get("text").and_then(Value::as_str).filter(|t| !js::trim(t).is_empty()).map(|t| js::head16(t, 80).to_string());
+    }
     if ty(ev) != Some("assistant") {
         return None;
     }
@@ -249,5 +254,8 @@ mod tests {
         assert_eq!(describe_tool("Bash", &json!({"command": "sed -n 1,20p 'src/app.ts'"})), "Reading app.ts");
         assert_eq!(describe_tool("WebFetch", &json!({"url": "https://Example.com:8080/x"})), "Reading example.com:8080");
         assert_eq!(describe_tool("mcp__ckanban__move_ticket", &json!({})), "ckanban: move ticket");
+        let live = json!({"type": "system", "subtype": "live_line", "text": "Waiting for Grok's tools to start (1 of 2 ready)"});
+        assert_eq!(summarize_event(&live, false).as_deref(), Some("Waiting for Grok's tools to start (1 of 2 ready)"));
+        assert_eq!(summarize_event(&json!({"type": "system", "subtype": "live_line", "text": " "}), false), None);
     }
 }
