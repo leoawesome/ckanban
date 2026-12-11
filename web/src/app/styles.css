@@ -2798,6 +2798,10 @@ textarea.drop-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--
 .sched-at { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .sched-ticket { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); }
 .sched-presets { flex-wrap: wrap; }
+.sched-browsers { display: flex; flex-direction: column; gap: var(--sp-3h); }
+/* The ticket's browser rows inside a schedule form: a radio or checkbox beside its words, not a form field's stack. */
+.mcp-add .sched-browsers label.browser-opt { flex-direction: row; align-items: flex-start; gap: var(--sp-3h); font-weight: 500; }
+.mcp-add .sched-browsers .browser-opt-main > label { display: block; font-weight: 500; }
 /* one-time scheduled jobs (Schedules → Upcoming, the ticket's chip) */
 .sched-group { display: flex; flex-direction: column; gap: var(--sp-2h); }
 .sched-heading { margin: var(--sp-2) 0 0; }

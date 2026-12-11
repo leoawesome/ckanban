@@ -701,8 +701,17 @@ fixed variables win) and their names in the run note; the Telegram front desk's 
 
 Prefix `/api/profiles/:slug/schedules`. A request with `x-ckanban-run` whose ticket id matches `t_...` is credited to
 that ticket (`ScheduleEditor`), else to the user. Input fields (`ScheduleInput`): `name, title, body, mode, cron,
-enabled, skipIfRunning, tags, quiet, model, partOf`. The view is `Schedule` plus `summary` (cron in words), `active`,
+enabled, skipIfRunning, tags, quiet, model, partOf, browsers`. The view is `Schedule` plus `summary` (cron in words), `active`,
 `partOfTitle?`.
+
+`browsers` is the browser pick every ticket it creates gets as its own, in a ticket's shape (`[{kind: "chrome"|"board"|"ask",
+id?, note?}]`, checked as a ticket's: a Chrome or board browser More, Browsers doesn't know is 400 `browsers: ...`);
+`null` or `[]` clears it (runs follow the board's choice, or the feature's). A run (`x-ckanban-run`) may set Chrome and
+`ask` picks; a list with a `board` pick is the user's only (403 from a run or huddle agent, else the user-only check).
+A fired ticket gets the list as `browsers` and its first Chrome pick as `chrome` (the old single field), so its runs are
+told to use that Chrome (Claude: "Which Chrome"; Codex, Gemini and Grok: which Chrome it is, that they can't drive it,
+and to say so in their result) and run on the Claude account paired with Chrome. A board's own default Chrome only
+says which Chrome a run uses if it needs one: it doesn't make a ticket need Chrome.
 
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|

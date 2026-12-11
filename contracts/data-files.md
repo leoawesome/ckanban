@@ -405,7 +405,7 @@ removes the whole folder (`Store.deleteTicket`).
   prUrl: null, outcome: null, lastActivity: null, lastRunAt: null, runCount: 0, error: null, createdAt, updatedAt`,
   then only the optional fields that were given (`scheduleId, jobId, source, parentId, planKey, proposedAs, madeFrom,
   dependsOn, needs, tags, important, partOf, partOfVia, model, raisedBy, kind, effort, main, waitsForStart, tool,
-  startFrom, dontTouch`).
+  startFrom, dontTouch, chrome, browsers`; `chrome` and `browsers` only from a schedule's pick).
 - **Don't touch:** `dontTouch: string[]` (null when cleared) is the user's list; `dontTouchCheck: {at, crossed: [{file,
   line}], moreCrossed, changed, from}` (or null) is written at the end of each of the ticket's runs (see api.md,
   Tickets). `body` is not in the front matter.
@@ -614,8 +614,8 @@ chat.
 - **Format:** JSON object, pretty +nl. **Type:** `Schedule` (`types.ts`). Schema: `schemas/schedule.schema.json`.
 - **Writer:** `Store.saveSchedule` (atomic), from `Scheduler.create/update/...` (`scheduler.ts`).
 - **Created** with, in this order: `id, name, title, cron, mode, body, enabled, skipIfRunning, tags, quiet, model,
-  partOf, createdAt, updatedAt, lastFiredAt: null, lastError: null, nextRunAt` (null when disabled). Older files may
-  lack `tags`, `quiet`, `model`, `partOf`. `cron` has its whitespace collapsed to single spaces.
+  partOf, browsers, createdAt, updatedAt, lastFiredAt: null, lastError: null, nextRunAt` (null when disabled). Older files may
+  lack `tags`, `quiet`, `model`, `partOf`, `browsers` (the browser pick its tickets get, a ticket's `browsers` list, or null). `cron` has its whitespace collapsed to single spaces.
 - **Reader:** `JsonDir` (`json-dir.ts`): files matching `^[a-z0-9]+\.json$`, parsed once and kept by mtime/size; the
   folder's mtime is checked on every list, and every file is re-stat'ed every 5 min (`JSON_DIR_RECHECK_MS`) in the
   background. `getSchedule` reads the file every call. An unparseable file is left out of the list.
@@ -636,6 +636,7 @@ chat.
   "quiet": false,
   "model": null,
   "partOf": null,
+  "browsers": [{ "kind": "chrome", "id": "dev-work-1", "note": "posting" }],
   "createdAt": "2026-11-15T08:00:00.000Z",
   "updatedAt": "2026-11-15T08:00:00.000Z",
   "lastFiredAt": null,

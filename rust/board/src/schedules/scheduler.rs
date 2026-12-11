@@ -20,7 +20,7 @@ const MISSED_AFTER_MS: f64 = 90_000.0;
 const HISTORY_LIMIT: usize = 100;
 /// Old prompt, title or cron kept in an "updated" history entry, cut to this many characters.
 const PREVIOUS_MAX: usize = 2000;
-const EDITABLE: [&str; 11] = ["name", "title", "body", "mode", "cron", "enabled", "skipIfRunning", "tags", "quiet", "model", "partOf"];
+const EDITABLE: [&str; 12] = ["name", "title", "body", "mode", "cron", "enabled", "skipIfRunning", "tags", "quiet", "model", "partOf", "browsers"];
 
 static MODEL_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._\-\[\]]{0,79}$").unwrap());
 pub(crate) static ID_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_-]{1,80}$").unwrap());
@@ -157,6 +157,15 @@ impl Schedules {
             }
             part_of = if p.is_empty() { Value::Null } else { p.into() };
         }
+        // The browsers its tickets get (a ticket's `browsers` list, checked the same way); null or [] is none.
+        let mut browsers = base_or("browsers", Value::Null);
+        if let Some(v) = input.get("browsers") {
+            browsers = match v {
+                Value::Null => Value::Null,
+                Value::Array(a) if a.is_empty() => Value::Null,
+                v => self.d.tickets.hooks().browsers(Some(v), None).map_err(|(st, m)| fail(st, format!("browsers: {m}")))?.1,
+            };
+        }
         let flag = |k: &str, d: bool| match input.get(k) {
             None => base_or(k, d.into()),
             Some(v) => Value::Bool(*v == Value::Bool(true)),
@@ -177,6 +186,7 @@ impl Schedules {
         out.insert("quiet".into(), flag("quiet", false));
         out.insert("model".into(), model);
         out.insert("partOf".into(), part_of);
+        out.insert("browsers".into(), browsers);
         Ok(out)
     }
 
@@ -255,7 +265,7 @@ impl Schedules {
                     j(&next) != j(&current)
                 }
                 "quiet" => js::truthy(next.get("quiet")) != js::truthy(current.get("quiet")),
-                "model" | "partOf" => nul(&next, k) != nul(&current, k),
+                "model" | "partOf" | "browsers" => nul(&next, k) != nul(&current, k),
                 k => match (next.get(k), current.get(k)) {
                     (Some(a), Some(b)) => !js::strict_eq(a, b),
                     (None, None) => false,
@@ -405,6 +415,15 @@ impl Schedules {
         }));
         if js::truthy(s.get("model")) {
             input.insert("model".into(), s.get("model").cloned().unwrap_or(Value::Null));
+        }
+        // The schedule's browser pick is the ticket's own (checked when the schedule was saved), so its runs use that
+        // Chrome and the run's Claude account follows it.
+        if let Some(list) = s.get("browsers").and_then(Value::as_array).filter(|l| !l.is_empty()) {
+            let picks: Vec<_> = list.iter().filter_map(crate::browsers::chromes::BrowserPick::from_json).collect();
+            if let Some(c) = crate::browsers::chromes::legacy_chrome(Some(&picks)) {
+                input.insert("chrome".into(), c.into());
+            }
+            input.insert("browsers".into(), Value::Array(list.clone()));
         }
         let t = match place {
             Some(Ok(p)) => self.create_feature_task(slug, &p, input, "schedule", st(s, "name"))?,

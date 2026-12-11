@@ -251,6 +251,43 @@ fn chrome_only_note(choice: Option<&ChromeChoice>) -> Option<String> {
     })
 }
 
+/// Which browsers another AI's run (Codex, Gemini, Grok) uses: the same pick in its own words. Claude in Chrome is
+/// Claude's only, so a Chrome picked for the ticket (or the board's, which only says which Chrome if a step needs one)
+/// can't be driven here: the run is told which Chrome it is, not to use another in its place, and to say so in its
+/// result. Board browsers work through their own tools, as for Claude. None: nothing to say.
+pub fn other_ai_chrome_choice_note(choice: Option<&ChromeChoice>, board: &[BoardBrowserChoice]) -> Option<String> {
+    const CANT: &str = " Those Chromes are reached through Claude in Chrome, which only Claude's runs have, so you can't drive them in this run. Don't use another Chrome on this Mac in their place, even if a browser tool of yours could. Do every part you can without them; if a step needs one, say so plainly in your result (which step, and which Chrome by name), so the user can run that step with Claude.";
+    let chrome = choice.map(|c| match c {
+        ChromeChoice::Device { device_id: id, name, note } => cat!(
+            "# Which Chrome\nIf a step needs the user's own Chrome, the one set for this task is \"",
+            name,
+            "\" (deviceId `",
+            id,
+            "`)",
+            note_of(note),
+            ". It is reached through Claude in Chrome, which only Claude's runs have, so you can't drive it in this run. Don't use another Chrome on this Mac in its place, even if a browser tool of yours could. Do every part you can without it; if a step needs it, say so plainly in your result (which step, and that it needs the Chrome named \"",
+            name,
+            "\"), so the user can run that step with Claude.",
+        ),
+        ChromeChoice::Devices { list } => {
+            let list = list.iter().map(|b| format!("- \"{}\" (deviceId `{}`){}", b.name, b.device_id, note_of(&b.note))).collect::<Vec<_>>().join("\n");
+            cat!("# Which Chrome\nIf a step needs the user's own Chrome, these are the ones set for this task, each for what its note says:\n", list, "\n", CANT.trim_start())
+        }
+        ChromeChoice::Ask { named } => {
+            let names = named.iter().map(|b| format!("\"{}\"", b.name)).collect::<Vec<_>>().join(", ");
+            cat!("# Which Chrome\nIf a step needs the user's own Chrome, the user wants to be asked which one (named ones: ", names, ").", CANT)
+        }
+    });
+    if board.is_empty() {
+        return chrome;
+    }
+    let own = board_browsers_note(board, false);
+    Some(match chrome {
+        Some(c) => format!("{c}\n\n{own}"),
+        None => own,
+    })
+}
+
 /// The Chrome note again, in the message of a turn that resumes a session.
 pub fn chrome_turn_note(note: &str) -> String {
     context(
@@ -750,4 +787,34 @@ pub fn dont_touch_section(t: &Ticket) -> String {
     }
     out.push_str("If the work can't be done inside these limits, leave those files as they are and say so in your reply.\n");
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::prompts::types::ChromeDevice;
+
+    #[test]
+    fn another_ai_hears_the_chrome_pick_in_its_own_words() {
+        let one = ChromeChoice::Device { device_id: "dev-1".into(), name: "Personal".into(), note: Some("posting".into()) };
+        let n = other_ai_chrome_choice_note(Some(&one), &[]).unwrap();
+        assert!(n.starts_with("# Which Chrome\nIf a step needs the user's own Chrome, the one set for this task is \"Personal\" (deviceId `dev-1`) (posting)."), "{n}");
+        assert!(n.contains("you can't drive it in this run") && n.contains("needs the Chrome named \"Personal\""), "{n}");
+        // Claude's tool names are Claude's: another AI isn't told to call them.
+        assert!(!n.contains("select_browser") && !n.contains("list_connected_browsers"), "{n}");
+        let claude = chrome_choice_note(Some(&one), &[]).unwrap();
+        assert!(claude.contains("`select_browser` with deviceId `dev-1`"), "{claude}");
+
+        let two = ChromeChoice::Devices { list: vec![ChromeDevice { device_id: "a".into(), name: "A".into(), note: None }, ChromeDevice { device_id: "b".into(), name: "B".into(), note: Some("mail".into()) }] };
+        let n = other_ai_chrome_choice_note(Some(&two), &[]).unwrap();
+        assert!(n.contains("- \"A\" (deviceId `a`)\n- \"B\" (deviceId `b`) (mail)\nThose Chromes are reached"), "{n}");
+        let ask = ChromeChoice::Ask { named: vec![ChromeDevice { device_id: "a".into(), name: "A".into(), note: None }] };
+        assert!(other_ai_chrome_choice_note(Some(&ask), &[]).unwrap().contains("wants to be asked which one (named ones: \"A\"). Those Chromes"));
+
+        let board = [BoardBrowserChoice { id: "w".into(), name: "WhatsApp".into(), server: "browser_w".into(), available: true, ..Default::default() }];
+        let n = other_ai_chrome_choice_note(Some(&one), &board).unwrap();
+        assert!(n.contains("\n\n# Which browsers\n") && n.contains("mcp__browser_w__"), "{n}");
+        assert!(other_ai_chrome_choice_note(None, &board).unwrap().starts_with("# Which browsers"));
+        assert!(other_ai_chrome_choice_note(None, &[]).is_none());
+    }
 }

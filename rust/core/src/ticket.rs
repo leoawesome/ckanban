@@ -173,6 +173,10 @@ pub struct NewTicket {
     pub start_from: Option<String>,
     /// The "Don't touch" list, one line each (written when not empty).
     pub dont_touch: Vec<String>,
+    /// The old single Chrome setting kept in step with `browsers` (a schedule's pick copied onto its ticket).
+    pub chrome: Option<String>,
+    /// The ticket's own browser list (`[{kind, id, note}]`), written when not empty: a schedule's pick.
+    pub browsers: Option<Value>,
 }
 
 /// `createTicket`'s ticket (not written): `id`, `order` (the column's entry order) and `at` (now) come from the caller.
@@ -231,6 +235,8 @@ pub fn new_ticket(input: NewTicket, id: &str, order: f64, at: &str) -> Ticket {
         ("tool", input.tool.then_some(Value::Bool(true))),
         ("startFrom", some(&input.start_from)),
         ("dontTouch", list(&input.dont_touch)),
+        ("chrome", some(&input.chrome)),
+        ("browsers", input.browsers.clone().filter(|b| b.as_array().is_some_and(|a| !a.is_empty()))),
     ];
     for (k, v) in fields {
         if let Some(v) = v {

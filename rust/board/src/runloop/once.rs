@@ -165,7 +165,7 @@ impl RunLoop {
                 _ => return,
             };
             let lease = RunLoop::key(&slug, &id);
-            let browsers: Option<RunBrowsers> = if self.browsers.is_some() { Some(self.run_browsers(&slug, &id, &lease, &prep.output_dir).await) } else { None };
+            let browsers: Option<RunBrowsers> = if self.browsers.is_some() { Some(self.run_browsers(&slug, &id, &lease, &prep.output_dir, prep.provider.id() == crate::provider::CLAUDE).await) } else { None };
             if run.st.lock().stop_requested || self.shutting_down() {
                 if !self.shutting_down() {
                     self.blocking_end(&run, "Run stopped by user.".into(), obj(json!({ "outcome": "stopped", "lastActivity": null }))).await;
