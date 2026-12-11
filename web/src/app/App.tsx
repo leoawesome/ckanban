@@ -34,7 +34,7 @@ import { useAppBadge } from "../features/helper/appBadge";
 import { useBoardSounds } from "../features/helper/useBoardSounds";
 import { QuickChatPane } from "../features/quickchat/QuickChat";
 import { usePhone } from "../hooks/usePhone";
-import { StatusPill, UsageBox } from "../features/usage/UsagePill";
+import { StatusPill, UsageBox, type UsageRequest } from "../features/usage/UsagePill";
 import { useUsageAlert } from "../features/usage/PlanUsage";
 import { LowDiskBanner } from "../features/disk/LowDiskBanner";
 import { UpdateBanner } from "../features/update/UpdateBanner";
@@ -181,7 +181,7 @@ export function App() {
   // ⌘K command bar; the inbox and usage popovers open from it too (n makes repeats count).
   const [commandBar, setCommandBar] = useState(false);
   const [inboxRequest, setInboxRequest] = useState(0);
-  const [usageRequest, setUsageRequest] = useState(0);
+  const [usageRequest, setUsageRequest] = useState<UsageRequest | null>(null);
   // Plan usage and the plan's totals: the header pill, and the More sheet on phones.
   const usage = useUsage();
   // The More dot also lights when the Claude account in use, Chrome's, or another AI is full (phone only shows it).
@@ -253,6 +253,11 @@ export function App() {
   useBackEntry(phone && phoneTab !== "board", () => setPhoneTab("board"), { keep: true });
   const [phoneTeamRequest, setPhoneTeamRequest] = useState<(TeamRequest & { n: number }) | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
+  // Board settings' "Manage accounts" on a phone: the More sheet opens on the Claude accounts view.
+  const [moreAccounts, setMoreAccounts] = useState(false);
+  useEffect(() => {
+    if (!moreOpen) setMoreAccounts(false);
+  }, [moreOpen]);
   // An added Claude account's sign-in sheet opened from the More sheet's usage box: the More sheet steps aside.
   const accountSignIn = useSignInRequest();
   useEffect(() => {
@@ -933,7 +938,7 @@ export function App() {
     { id: "browsers", label: "Browsers", icon: <GlobeIcon size={14} />, hint: "board browsers, sign in, pick each board's", run: () => setBrowsersOpen(true) },
     ...(profile ? [{ id: "snippets", label: "Snippets", icon: <AtIcon size={14} />, run: () => setSnippetsOpen(true) }] : []),
     ...(profile ? [{ id: "find-links", label: "Find links", icon: <LinkIcon size={14} />, hint: "tickets that belong together", run: () => setFindLinksOpen(true) }] : []),
-    { id: "usage", label: "Usage", run: () => setUsageRequest(Date.now()) },
+    { id: "usage", label: "Usage", run: () => setUsageRequest({ at: Date.now() }) },
     ...(profile ? [{ id: "settings", label: "Board settings", icon: <SlidersIcon size={14} />, run: () => setProfileDialog("edit") }] : []),
     { id: "new-board", label: "New board", icon: <PlusIcon size={14} />, run: () => setProfileDialog("new") },
     { id: "messages", label: alerts ? `Alerts (${alerts} waiting)` : "Alerts", icon: <InboxIcon size={14} />, hint: "urgent things that wait on you", run: () => { location.hash = MESSAGES_HASH; } },
@@ -1215,7 +1220,7 @@ export function App() {
           moreSays={[teamNews ? teamButtonText(liveHuddles, learnedNew).label : null, usageAlert].filter(Boolean).join("; ") || undefined} />
       )}
       {moreOpen && <MoreSheet items={phoneMain} rare={phoneRare} footer={menuFooter} onClose={() => setMoreOpen(false)}
-        top={<UsageBox state={usage} board={!profile ? undefined : !ticketsLoaded ? null : { ...running, queued, awake }} />} bottom={<ThemePicker />} />}
+        top={<UsageBox start={moreAccounts ? "accounts" : "list"} state={usage} board={!profile ? undefined : !ticketsLoaded ? null : { ...running, queued, awake }} />} bottom={<ThemePicker />} />}
       {phoneAccess && (
         <PhoneAccessDialog onClose={() => setPhoneAccess(false)}
           onOpenTicket={(board, id) => {
@@ -1356,8 +1361,8 @@ export function App() {
           onManageAccounts={() => {
             setProfileDialog(null);
             // Claude accounts are switched in the header usage panel (the More sheet's usage box on a phone).
-            if (phone) setMoreOpen(true);
-            else setUsageRequest((n) => n + 1);
+            if (phone) { setMoreAccounts(true); setMoreOpen(true); }
+            else setUsageRequest({ at: Date.now(), view: "accounts" });
           }}
           onDeleted={() => {
             if (sampleFor === profile?.slug) setSampleFor(null);

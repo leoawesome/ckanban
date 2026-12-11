@@ -9,17 +9,22 @@ import { PlanHead, PlanList, UsageMeters, usePlanRows, type BoardRuns } from "./
 
 export type { BoardRuns } from "./PlanUsage";
 
-/** The popup's two views: the list, or the Claude accounts settings. Focus moves into the view that opens. */
-function useViews() {
-  const [view, setView] = useState<"list" | "accounts">("list");
+type UsageView = "list" | "accounts";
+
+/** A request to open the usage panel: `at` changes on every request; `view` "accounts" opens it on Claude accounts. */
+export type UsageRequest = { at: number; view?: UsageView };
+
+/** The popup's two views: the list, or the Claude accounts settings. Focus moves into the view that opens (also when it starts on accounts). */
+function useViews(start: UsageView = "list") {
+  const [view, setView] = useState<UsageView>(start);
   const back = useRef<HTMLButtonElement>(null);
   const link = useRef<HTMLButtonElement>(null);
-  const moved = useRef(false);
+  const moved = useRef(start !== "list");
   useEffect(() => {
     if (!moved.current) return;
     (view === "accounts" ? back : link).current?.focus();
   }, [view]);
-  const go = (v: "list" | "accounts") => { moved.current = true; setView(v); };
+  const go = (v: UsageView) => { moved.current = true; setView(v); };
   return { view, back, link, toAccounts: () => go("accounts"), toList: () => go("list"), reset: () => { moved.current = false; setView("list"); } };
 }
 
@@ -29,7 +34,7 @@ function useViews() {
  * 5-hour and longer window, a note when an account is full, the board's runs, and "Claude accounts ›".
  * `board`: undefined without a board, null while its tickets load (no count is shown then).
  */
-export function StatusPill({ state, board, openRequest }: { state: UsageState; board?: BoardRuns | null; openRequest?: number }) {
+export function StatusPill({ state, board, openRequest }: { state: UsageState; board?: BoardRuns | null; openRequest?: UsageRequest | null }) {
   const { rows, accounts } = usePlanRows(state);
   const [open, setOpen] = useState(false);
   const views = useViews();
@@ -45,9 +50,12 @@ export function StatusPill({ state, board, openRequest }: { state: UsageState; b
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signIn]);
 
-  // ⌘K "Usage" opens the popup.
+  // ⌘K "Usage" opens the popup on its list; Board settings' "Manage accounts" opens it on Claude accounts.
   useEffect(() => {
-    if (openRequest) setOpen(true);
+    if (!openRequest) return;
+    setOpen(true);
+    if (openRequest.view === "accounts") views.toAccounts();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openRequest]);
 
   useLayer(() => {
@@ -104,9 +112,9 @@ function PopList({ state, rows, accounts, board, views }: {
 }
 
 /** Phone More sheet: the same list as the popup (rows stack), and "Claude accounts ›" opens that view in the sheet. */
-export function UsageBox({ state, board }: { state: UsageState; board?: BoardRuns | null }) {
+export function UsageBox({ state, board, start }: { state: UsageState; board?: BoardRuns | null; start?: UsageView }) {
   const { rows, accounts } = usePlanRows(state);
-  const views = useViews();
+  const views = useViews(start);
   useWantUsage();
   return (
     <div className="usage-box">
