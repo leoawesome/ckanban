@@ -135,10 +135,10 @@ pub fn without_chrome_rule(prompt: &str) -> String {
 /// The browser section of another AI's run (Claude in Chrome is Claude's only): with `own` (its `browser`
 /// capability) it may use its own built-in browser or computer use.
 const OTHER_AI_BROWSER_RULE: &str = "# Browser
-You have no browser of your own in this run. If the board lists browsers under \"Which browsers\", use those through their tools; otherwise, if a step needs a browser, say so plainly in your result.";
+You can't drive a browser of your own in this run (no clicks, tabs or screenshots). You may still read a page or search the web with your own fetch or search tools, if you have them. If the board lists browsers under \"Which browsers\", use those through their tools; otherwise, if a step needs a real browser, say so plainly in your result.";
 
 const OTHER_AI_OWN_BROWSER_RULE: &str = "# Browser
-You may use your own built-in browser or computer use. Before you use a shared Chrome (one listed under \"Shared devices\"), take it with the ckanban `take_devices` tool, and let go with `release_devices` when you are done. Browsers listed under \"Which browsers\", if any, work through their own tools.";
+You may use your own built-in browser or computer use. Before it drives the user's own Chrome or a Chrome listed under \"Shared devices\", take that device with the ckanban `take_devices` tool (the user's own Chrome is the one named \"chrome\" when the list has it), and let go with `release_devices` when you are done; a browser window of your own that leaves the user's Chrome alone needs no take. Browsers listed under \"Which browsers\", if any, work through their own tools.";
 
 /// The browser section of the ticket's run: Claude's `CHROME_RULE`, or another AI's (`ai_name` set).
 pub fn browser_rule(t: &Ticket) -> &'static str {
