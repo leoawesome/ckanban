@@ -7,7 +7,7 @@ import { Select } from "../../components/Select";
 import { timeAgo } from "../../lib/time";
 import { VersionHistoryOffer } from "../board/VersionHistoryOffer";
 import { hostKind } from "../../lib/host";
-import { useBoardForm } from "./useBoardForm";
+import { PICK_FOLDER_ERROR, useBoardForm } from "./useBoardForm";
 
 /**
  * The New board window: a folder (recent Claude Code folders, Browse… or a typed path) and a name, the rest under
@@ -38,7 +38,7 @@ export function ProfileDialog({ onClose, onSaved }: {
     return showAll ? found : found.slice(0, 4);
   }, [recent, filter, showAll]);
   // A folder from Browse (or typed) that isn't one of the rows shows in the path box, so the user sees what was picked.
-  const pathShown = typing || (!!path && !shown.some((p) => p.path === path));
+  const pathShown = typing || f.pickErr || (!!path && !shown.some((p) => p.path === path));
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -102,6 +102,7 @@ export function ProfileDialog({ onClose, onSaved }: {
                 aria-label="Folder path" autoFocus={typing && !path} />
             </div>
           )}
+          {f.pickErr && <div className="field-error" role="alert">{PICK_FOLDER_ERROR}</div>}
         </div>
 
         <label>

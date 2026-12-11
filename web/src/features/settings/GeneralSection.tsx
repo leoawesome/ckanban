@@ -4,7 +4,7 @@ import { useId } from "react";
 import { hostKind, machine } from "../../lib/host";
 import { VersionHistoryOffer } from "../board/VersionHistoryOffer";
 import { Group, Row, SwitchRow } from "./settingsParts";
-import type { BoardForm } from "./useBoardForm";
+import { PICK_FOLDER_ERROR, type BoardForm } from "./useBoardForm";
 
 export function GeneralSection({ f, ticketCount, onDelete }: { f: BoardForm; ticketCount: number | null; onDelete: () => void }) {
   const id = useId();
@@ -24,6 +24,7 @@ export function GeneralSection({ f, ticketCount, onDelete }: { f: BoardForm; tic
               placeholder={hostKind() === "mac" ? "/Users/you/dev/my-app" : "/home/you/dev/my-app"} autoCapitalize="off" autoCorrect="off" />
             {hostKind() === "mac" && <button type="button" className="btn" onClick={f.browse} disabled={f.picking}>{f.picking ? "Choosing…" : "Browse…"}</button>}
           </div>
+          {f.pickErr && <div className="field-error" role="alert">{PICK_FOLDER_ERROR}</div>}
           <VersionHistoryOffer path={f.path} onRepo={f.setRepo} />
         </Row>
       </Group>

@@ -12,6 +12,9 @@ import { OTHER_AIS, type AiDefaults } from "./AiSection";
 import { changes, type FieldMap, type FieldProblem, type SectionId } from "./boardSettingsText";
 
 /** The table's picks as the board's setting: every kind of each row (the server keeps only the ones off their default). */
+/** Under the folder field when Browse… couldn't open the Mac's folder chooser. */
+export const PICK_FOLDER_ERROR = "Couldn't open the folder picker. Type the folder's path instead.";
+
 export function taskModelsOf(picks: ModelPick[]): TaskModels {
   const out: TaskModels = {};
   TASK_ROWS.forEach((r, i) => r.kinds.forEach((k) => { out[k] = picks[i]; }));
@@ -91,6 +94,8 @@ export function useBoardForm(profile: Profile | null) {
   /** The Claude model Claude Code uses by itself (~/.claude/settings.json), for "Claude default (opus)". */
   const [claudeModel, setClaudeModel] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
+  // Set when the Mac's folder chooser couldn't open (not on Cancel): the page asks for a typed path instead.
+  const [pickErr, setPickErr] = useState(false);
   // Worktree setup (existing boards; new ones are detected when created).
   const [copyFiles, setCopyFiles] = useState<string[]>(profile?.copyFiles ?? []);
   const [newFile, setNewFile] = useState("");
@@ -115,15 +120,18 @@ export function useBoardForm(profile: Profile | null) {
   const choose = (p: string) => {
     setPath(p);
     setErr(null);
+    setPickErr(false);
     if (!nameTouched) setName(folderName(p));
   };
   const typeName = (v: string) => { setName(v); setNameTouched(true); };
 
   const browse = async () => {
     setPicking(true);
+    setPickErr(false);
     try {
       const r = await api.pickFolder();
       if (r.path) choose(r.path);
+      else if (r.error) setPickErr(true);
     } catch (e: any) {
       setErr(e.message);
     } finally {
@@ -200,7 +208,7 @@ export function useBoardForm(profile: Profile | null) {
   const dirty = !saving && changed.count > 0;
 
   return {
-    isNew, name, typeName, nameTouched, path, choose, browse, picking, saving, setSaving, err, setErr,
+    isNew, name, typeName, nameTouched, path, choose, browse, picking, pickErr, saving, setSaving, err, setErr,
     model, setModel, effort, setEffort, ultracode, setUltracode, claudeModel, mainModel, setMainModel,
     taskPicks, taskPicksDefault, setTaskAi, setTaskPick, resetTaskPicks,
     boardAi, setBoardAi, aiDefaults, setAiDefaults,

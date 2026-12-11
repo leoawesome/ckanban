@@ -69,7 +69,7 @@ export const api = {
   providersForUsage: () => req<ProviderInfo[]>("GET", "/api/providers?usage=1"),
   /** "Check again": probes every AI now and answers with the new list. */
   refreshProviders: () => req<ProviderInfo[]>("POST", "/api/providers/refresh", {}),
-  pickFolder: () => req<{ path: string | null }>("POST", "/api/pick-folder"),
+  pickFolder: () => req<{ path: string | null; error?: string }>("POST", "/api/pick-folder"),
   versionHistory: (path: string) => req<VersionHistory>("GET", `/api/version-history?path=${encodeURIComponent(path)}`),
   /** Turned on now, or `{pending: true}` while tickets change files in the folder: the board turns it on once they finish. */
   enableVersionHistory: (path: string) => req<{ changed: boolean; sha: string | null; ignored: string[]; repo: RepoKind } | { pending: true }>("POST", "/api/version-history", { path }),

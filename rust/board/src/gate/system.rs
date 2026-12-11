@@ -81,9 +81,12 @@ pub fn claude_defaults(versions: &ModelVersions) -> Value {
     json!({ "model": model, "effort": effort, "versions": Value::Object(versions.learned()), "versionsSince": Value::Object(versions.since()) })
 }
 
-/// `POST /api/pick-folder`: the Mac's folder chooser.
+/// `POST /api/pick-folder`: the Mac's folder chooser. `path` is null when cancelled; `error` says why it couldn't open.
 pub async fn pick_folder() -> Value {
-    json!({ "path": claude::pick_folder().await })
+    match claude::pick_folder().await {
+        Ok(path) => json!({ "path": path }),
+        Err(error) => json!({ "path": null, "error": error }),
+    }
 }
 
 static PROFILING: AtomicBool = AtomicBool::new(false);
