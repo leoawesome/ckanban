@@ -226,12 +226,15 @@ pub struct Identity {
     pub frontdesk: Option<String>,
     /// `<board>/<chat>` of a quick chat (`CKANBAN_QUICK_CHAT`): the board's tools know they run in one.
     pub quick_chat: Option<String>,
+    /// An ask_ticket answer's pass (`CKANBAN_ASK=<board>/<target>/<secret>`, `runloop/ask.rs`): its board tools may
+    /// only read that one ticket's chat and details.
+    pub ask: Option<String>,
 }
 
 impl Identity {
     /// The identity as environment variables (`RUN_IDENTITY_ENV`), only those set.
     pub fn vars(&self) -> Vec<(&'static str, String)> {
-        [("CKANBAN_OUTPUT_DIR", &self.output_dir), ("CKANBAN_TICKET", &self.ticket), ("CKANBAN_HUDDLE_AGENT", &self.huddle_agent), ("CKANBAN_FRONTDESK", &self.frontdesk), ("CKANBAN_QUICK_CHAT", &self.quick_chat)]
+        [("CKANBAN_OUTPUT_DIR", &self.output_dir), ("CKANBAN_TICKET", &self.ticket), ("CKANBAN_HUDDLE_AGENT", &self.huddle_agent), ("CKANBAN_FRONTDESK", &self.frontdesk), ("CKANBAN_QUICK_CHAT", &self.quick_chat), ("CKANBAN_ASK", &self.ask)]
             .into_iter()
             .filter_map(|(k, v)| v.clone().map(|v| (k, v)))
             .collect()

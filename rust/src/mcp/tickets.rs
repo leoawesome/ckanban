@@ -114,7 +114,8 @@ async fn get_family(a: &Value, cx: &Ctx) -> R<String> {
 
 async fn search_chat(a: &Value, cx: &Ctx) -> R<String> {
     let slug = cx.slug(a).await?;
-    let ticket = opt_str(a, "ticket");
+    // An ask_ticket answer searches its one ticket.
+    let ticket = opt_str(a, "ticket").or(cx.ask().map(|(_, t)| t));
     if ticket.is_none() && cx.run_ticket().is_none() {
         return err("outside a board run, say which ticket's chat to search (ticket)");
     }

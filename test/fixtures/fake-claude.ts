@@ -385,14 +385,15 @@ if (process.env.FAKE_ASK_CONNECTION) {
 planTools();
 
 // Calls the board's API the way a run's shell could: no run header, at CKANBAN_PORT as the run got it. FAKE_CALLS_FILE
-// holds [{method, path, headers?, body?}]; each answer {method, path, status, text} is appended to FAKE_CALL_OUT (JSON lines).
+// holds [{method, path, headers?, body?}] (a header value "$CKANBAN_ASK" is this run's ask_ticket pass); each answer {method, path, status, text} is appended to FAKE_CALL_OUT (JSON lines).
 if (mode === "call" && process.env.FAKE_CALLS_FILE && process.env.FAKE_CALL_OUT) {
   const { readFileSync } = await import("node:fs");
   const calls: { method: string; path: string; headers?: Record<string, string>; body?: unknown }[] = JSON.parse(readFileSync(process.env.FAKE_CALLS_FILE, "utf8"));
   for (const c of calls) {
     const res = await fetch(`http://127.0.0.1:${process.env.CKANBAN_PORT}${c.path}`, {
       method: c.method,
-      headers: { ...(c.body === undefined ? {} : { "content-type": "application/json" }), ...c.headers },
+      // A header value "$CKANBAN_ASK" stands for this run's ask_ticket pass.
+      headers: { ...(c.body === undefined ? {} : { "content-type": "application/json" }), ...Object.fromEntries(Object.entries(c.headers ?? {}).map(([k, v]) => [k, v === "$CKANBAN_ASK" ? process.env.CKANBAN_ASK ?? "" : v])) },
       body: c.body === undefined ? undefined : JSON.stringify(c.body),
     }).catch((e) => new Response(String(e), { status: 599 }));
     appendFileSync(process.env.FAKE_CALL_OUT, JSON.stringify({ method: c.method, path: c.path, status: res.status, text: await res.text() }) + "\n");

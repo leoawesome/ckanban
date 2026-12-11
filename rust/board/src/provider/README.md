@@ -53,16 +53,19 @@ and `rust/board/tests/launch_args.rs`).
 Every run the board starts: ticket runs (work runs, chats and Planning chats, main tickets, tool ticket steps,
 done-check and stall resumes, retries, Stop, messages sent mid-run, stopping one background task, Keep waiting, the
 take-over check), quick chats and the Telegram front desk (`quickchat/`), huddle helpers (`huddles/agents.rs`),
-ask_ticket (`runloop/ask.rs`: `fork`, `start`, then `discard` of the copy), and every side call (naming, linker,
+ask_ticket (`runloop/ask.rs`: a Claude target with `fork`, `start`, then `discard` of the copy; a Codex, Gemini or
+Grok target with a fresh Claude run that reads its chat through the board's tools, see `Identity::ask`), and every side call (naming, linker,
 learner, helper, Say it simpler, Help me understand, Ask Claude first: `extras::side_caller()`). The health check uses
 `setup()`. Board code finds a conversation's transcript with `history().transcript(id)`, and the chat view, cards,
 search and huddle viewer read conversations through `chat_files()`. `for_bin`/`from_env` and `chat_files` in `mod.rs`
 are the places that pick the provider.
 
 `RunSetup` covers what those runs differ in: `planning`, `no_edit`, `no_commands` (ask_ticket: read only),
-`tools: None` (ask_ticket: no tool servers), `narrow` (the front desk: only some built-in tools, only the board's
-servers, more denied tools, provider settings), `keep_open_ms` (a huddle helper in monitor mode), and
-`Identity::quick_chat`.
+`tools: None` (ask_ticket's fork: no tool servers), `narrow` (the front desk and ask_ticket's chat reader: only some
+built-in tools, only the board's servers, more denied tools, provider settings), `keep_open_ms` (a huddle helper in
+monitor mode), `Identity::quick_chat`, and `Identity::ask` (`CKANBAN_ASK=<board>/<target>/<secret>`: ask_ticket's
+reader of a non-Claude chat; its board tools list only search_chat, read_chat, get_ticket and get_family, and the
+daemon's gate, `runloop::ask::ask_gate`, lets a request with the pass only read that one ticket, while its run lives).
 
 ## Which AI works a ticket
 

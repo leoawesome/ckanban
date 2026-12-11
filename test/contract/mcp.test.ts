@@ -124,6 +124,29 @@ describe("tools/list", () => {
   });
 });
 
+describe("an ask_ticket answer (CKANBAN_ASK)", () => {
+  test("lists only the four reading tools, keeps to its ticket, and a pass with no live answer reads nothing", async () => {
+    const target = await newTicket("Asked about");
+    const ask = await startMcp(d, { env: { MCP_TOOL_TIMEOUT: "6000", CKANBAN_ASK: `${SLUG}/${target}/not-a-live-pass` } });
+    try {
+      const tools = (await ask.request("tools/list")).result.tools.map((t: any) => t.name);
+      expect(tools).toEqual(["get_ticket", "get_family", "search_chat", "read_chat"]);
+      const other = await ask.call("create_ticket", { title: "x" });
+      expect(other.isError).toBe(true);
+      expect(other.text).toContain("doesn't work in an ask_ticket answer");
+      const elsewhere = await ask.call("get_ticket", { id: host });
+      expect(elsewhere.text).toBe(`this ask_ticket answer may only read ticket ${target}, not ${host}`);
+      expect((await ask.call("get_ticket", { id: target, profile: "another" })).text).toBe(`this ask_ticket answer may only read board ${SLUG}`);
+      // The daemon refuses a pass no live answer holds, even for its own ticket.
+      const own = await ask.call("get_ticket", { id: target });
+      expect(own.isError).toBe(true);
+      expect(own.text).toContain("has ended");
+    } finally {
+      await ask.close();
+    }
+  });
+});
+
 describe("tickets group", () => {
   test("list_profiles, list_tickets, get_ticket, get_family", async () => {
     const profiles = await user.call("list_profiles");
