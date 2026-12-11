@@ -31,7 +31,10 @@ and, for user-only checks, counts as the user only when the caller's end of the 
 daemon runs (looked up with lsof; anything else, or a lookup that fails, is not the user); the token header and cookie are removed before any route sees it. Open
 connections (WebSockets, the event stream) end when the port turns off or its team, `aud`, hostname or emails change,
 and a WebSocket or event stream also ends when the token that opened it expires. `CKANBAN_CF_CERTS_URL` (tests only,
-`http://127.0.0.1:` addresses only) replaces the certs address.
+`http://127.0.0.1:` addresses only) replaces the certs address. One exception to the login: exactly `/mcp` and paths
+under `/mcp/` (after the request target is normalised, so `/mcp/../api/x` is `/api/x` and needs the login) skip the
+token check and go to the remote agents' MCP endpoint, which needs an agent key instead ("Remote agents" below) and
+never reaches any other route. On this Mac's listener and the phone access listener `/mcp` is a plain 404.
 
 **Format.** JSON in, JSON out (`content-type: application/json`). Exceptions are named per route (raw uploads, file
 bytes, images, the event stream, an HTML OAuth page, the WebSocket).
@@ -394,6 +397,54 @@ found"}`, also for `/info`.
   "Another program is using the board's web address port ...").
 - `off`: saves `enabled: false` first (the gate port closes, the connector stops), removes the tunnel token, then
   deletes the Access app, the policy, the DNS record and the tunnel the board made (404 counts as gone); the key stays.
+
+## Remote agents
+
+AI agents elsewhere (first Grok, through xAI's remote MCP tool) use the board's MCP tools at
+`https://<Cloudflare hostname>/mcp` with a key of their own. Keys are profile-wide (`remote-agents.json`, data-files.md).
+
+| Method | Path | Request | Success | Errors |
+|---|---|---|---|---|
+| GET | `/api/remote-agents` | | 200 `{enabled, address, agents: RemoteAgent[]}` | |
+| POST | `/api/remote-agents` | `{name: string}` | 201 `{agent: RemoteAgent, key: string}` | 400 no name, over 60 characters or control characters; 409 the name (any case) is taken, or 50 agents already; 415 not JSON |
+| DELETE | `/api/remote-agents/:id` | | 200 `{ok: true}` | 404 no such agent |
+| GET | `/api/remote-agents/:id/log` | query `before?` (an entry's `at`) | 200 `{entries: {at, tool, ticket, profile}[], next}` | 404 no such agent |
+
+- Every route is user only and refused in this order: 403 `board runs can't see or change remote agents` with
+  `x-ckanban-run`, `x-ckanban-huddle-agent`, `x-ckanban-quick-chat` or an ask_ticket pass; then 403 `userOnly` (on this
+  Mac the user's own browser, on the phone access listener the owner's phone through Tailscale, on the Cloudflare gate
+  port the board's own connector with a valid login). A key never opens these routes.
+- `RemoteAgent`: `{id, name, addedAt, lastUsedAt, actions}`; `id` is `ra_` and 12 hex digits, `lastUsedAt` null until
+  its first tool call, `actions` its tool calls so far. `enabled`: the Cloudflare address is ready (`cloudflare.json`);
+  `address`: `https://<hostname>/mcp`, null when not enabled.
+- `key` is `ckb_` and 43 base64url characters (32 random bytes); it is in the POST answer only and stored only as its
+  SHA-256. DELETE revokes it at once: its open sessions end and any of its requests in progress answer 401; its log is
+  removed.
+- The log is newest first, 50 entries a page; `next` is the `at` to pass as `before` for the next page, null at the end.
+  `ticket` is the ticket the call named (`id`, `ticket` or `ticketId`), else the first ticket id in its answer (a new
+  ticket's), else null; `profile` the board it worked on, else null.
+
+**The `/mcp` endpoint** (Cloudflare gate port only; MCP Streamable HTTP):
+
+- Every request needs `Authorization: Bearer <key>` (one header) of an agent that exists now; else 401 `unauthorized`
+  (`text/plain`, `WWW-Authenticate: Bearer`), the same for every method and path under `/mcp`. Ten failed attempts
+  within 10 minutes from one client address (`Cf-Connecting-IP`, else the peer) give 429 (`Retry-After: 600`) to every
+  request from it, keys or not, until they age out. Then: a path other than exactly `/mcp` is 404.
+- `POST /mcp` (`content-type: application/json`, at most 1 MB): one JSON-RPC message or a batch, answered by the same
+  code as `ckanban-rs mcp` (`initialize` echoes a supported `protocolVersion`: 2025-06-18, 2025-03-26, 2024-11-05).
+  The answer is `application/json`, or one `event: message` Server-Sent Event when `Accept` takes `text/event-stream`
+  but not JSON; 202 with no body when there is nothing to answer (notifications). `initialize` without a session opens
+  one: `Mcp-Session-Id` (32 hex) on the answer. A request with `Mcp-Session-Id` that isn't this agent's open session
+  is 404; one without it is served.
+- `GET /mcp` 405 (`Allow: POST, DELETE`); `DELETE /mcp` with `Mcp-Session-Id` ends the session (204, else 404).
+- `tools/list` is every tool of `ckanban-rs mcp` except `backup_file`, `send_file`, `read_artifact`,
+  `publish_artifact`, `test_automation_script` and `report_bug` (they act on this Mac's files or programs directly);
+  calling one of those is an error result. Without `profile` a tool uses the only board, else asks for one.
+- The tools call the board's own API from the daemon with `x-ckanban-agent: <the agent's name, percent-encoded>` and no
+  header of the caller. The board treats them like any program that isn't the user (user-only actions refused); a
+  ticket made this way gets the note `Created by the remote agent "<name>" ...` and `remoteAgent: <name>`, a comment
+  starts `From the remote agent "<name>": `, and a chat message shows the agent's name as its sender.
+- Each tool call is appended to the agent's log and counted (`lastUsedAt`, `actions`), off the request path.
 
 ## Browsers and devices
 

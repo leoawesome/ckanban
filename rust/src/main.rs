@@ -15,6 +15,7 @@ mod mcp;
 mod outside;
 mod passes;
 mod phone;
+mod remote_agents;
 mod routes;
 mod self_update;
 mod settings;

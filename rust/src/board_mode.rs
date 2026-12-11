@@ -133,6 +133,8 @@ pub struct BoardMode {
     remote_port: u16,
     root: PathBuf,
     remote: RemoteFile,
+    /// Remote agents' keys and logs (`crate::remote_agents`), shared with the Cloudflare gate port's `/mcp`.
+    pub remote_agents: Arc<crate::remote_agents::Store>,
     /// `cloudflare.json`, shared with the Cloudflare gate port (`cf_gate`).
     pub cf: Arc<crate::outside::cloudflare::settings::SettingsFile>,
     /// The Cloudflare gate port (set by `dev()`); the setup calls `sync()` on it after it saves `cloudflare.json`.
@@ -592,6 +594,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         remote_port,
         root: root.to_path_buf(),
         remote: RemoteFile::new(root),
+        remote_agents: crate::remote_agents::Store::load(root),
         cf: Arc::new(crate::outside::cloudflare::settings::SettingsFile::new(root)),
         cf_gate: OnceLock::new(),
         updates: UpdateChecker::new(),
@@ -1313,6 +1316,8 @@ impl BoardMode {
         let content_type = header("content-type").map(|t| t.split(';').next().unwrap_or("").trim().to_lowercase()).unwrap_or_default();
         let file_name = header("x-file-name").and_then(|n| ckanban_board::tickets::files::decode_uri_component(&n));
         let (run, huddle, source) = (header(RUN_HEADER), header(HUDDLE_HEADER).is_some(), header(write_routes::SOURCE_HEADER));
+        // A remote agent's name (only the daemon's own /mcp endpoint sets it; it names, it grants nothing).
+        let agent = header(write_routes::AGENT_HEADER).map(|n| percent_encoding::percent_decode_str(&n).decode_utf8_lossy().into_owned()).filter(|n| !n.trim().is_empty());
         let headers = h.clone();
         let method = req.method().as_str().to_string();
         let query = req.uri().query().unwrap_or("").to_string();
@@ -1331,7 +1336,7 @@ impl BoardMode {
             Listener::Cloudflare => Arc::new(move || ckanban_board::tickets::writer::block(crate::guard::cloudflare_user(&headers, port))),
             Listener::Local => Arc::new(move || ckanban_board::tickets::writer::block(crate::guard::user_only(&headers, port))),
         };
-        let r = write_routes::Req { method, path, query, run, huddle, source, content_type, file_name, body, user };
+        let r = write_routes::Req { method, path, query, run, huddle, source, agent, content_type, file_name, body, user };
         let writes = self.writes.clone();
         let reply = match tokio::task::spawn_blocking(move || writes.answer(&r)).await {
             Ok(Some(reply)) => reply,
@@ -1384,6 +1389,40 @@ impl BoardMode {
 
     fn error(&self, status: StatusCode, msg: &str) -> Response<Body> {
         self.json_at(status, &json!({ "error": msg }))
+    }
+
+    /// The board's own port (this Mac's listener), which remote agents' tool calls go to.
+    pub fn board_port(&self) -> u16 {
+        self.public_port
+    }
+
+    /// The remote agents' key routes (`crate::remote_agents::api`), user only.
+    async fn answer_remote_agents(&self, req: Request<Incoming>, peer: SocketAddr, via: Listener) -> Response<Body> {
+        let (head, body) = req.into_parts();
+        let h = &head.headers;
+        let bytes = match Limited::new(body, 64 * 1024).collect().await {
+            Ok(b) => b.to_bytes(),
+            Err(_) => return self.error(StatusCode::PAYLOAD_TOO_LARGE, "request body too large"),
+        };
+        let from_run = request::has(h, RUN_HEADER) || request::has(h, HUDDLE_HEADER) || request::has(h, QUICK_CHAT_HEADER) || request::has(h, ASK_HEADER);
+        let call = crate::remote_agents::api::Call {
+            method: head.method.as_str(),
+            path: head.uri.path(),
+            query: head.uri.query().unwrap_or(""),
+            body: &bytes,
+            from_run,
+            json: crate::routes::json_type(h),
+            host: self.cf.ready().ok().map(|s| s.hostname).filter(|h| !h.is_empty()),
+        };
+        let user = async {
+            match via {
+                Listener::Remote => crate::guard::phone_user(h, peer.port(), self.remote_port).await,
+                Listener::Local => crate::guard::user_only(h, peer.port()).await,
+                Listener::Cloudflare => crate::guard::cloudflare_user(h, peer.port()).await,
+            }
+        };
+        let (status, v) = crate::remote_agents::api::answer(&self.remote_agents, &call, user).await;
+        self.json_at(StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR), &v)
     }
 
     /// Every request in board mode, from this Mac's listener (`via` Local) or the phone access listener (Remote).
@@ -1442,6 +1481,13 @@ impl BoardMode {
             && !rest.split('/').all(js_decodable)
         {
             return self.error(StatusCode::BAD_REQUEST, "malformed URL");
+        }
+        // `/mcp` is served only on the Cloudflare gate port, with a remote agent's key (`cf_gate`); never here.
+        if crate::remote_agents::endpoint::claims(req.uri().path()) {
+            return plain(StatusCode::NOT_FOUND, "not found");
+        }
+        if crate::remote_agents::api::claims(req.uri().path()) && !wants_upgrade(req.headers()) {
+            return self.answer_remote_agents(req, peer, via).await;
         }
         // 3. Own routes.
         if !wants_upgrade(req.headers())
@@ -1888,6 +1934,7 @@ impl BoardMode {
                 run: None,
                 huddle: false,
                 source: None,
+                agent: None,
                 content_type: "application/json".into(),
                 file_name: None,
                 body,

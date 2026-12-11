@@ -353,21 +353,26 @@ fn chat(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str) -> Res
     let waited = !runs.is_running(slug, id) && crate::index::attention::user_wait_reason(&target, target.s("sessionId").filter(|s| !s.is_empty()).and_then(|s| runs.sessions.summary(s)).as_ref()).is_some();
     // A Claude session outside the board (the MCP server with no run, quick chat, front desk or huddle agent): sent
     // to Claude exactly like the user's message; only the chat page labels it, from a mark kept beside it.
-    let outside = if sender.is_none() && req.run.is_none() && !req.huddle { req.source.as_deref().and_then(outside_host) } else { None };
+    // A remote agent's message (its key, through the board's web address) is labelled with its own name.
+    let outside: Option<String> = if sender.is_none() && req.run.is_none() && !req.huddle {
+        req.agent.clone().or_else(|| req.source.as_deref().and_then(outside_host).map(str::to_string))
+    } else {
+        None
+    };
     // qid: the id its queued message gets, named here so the mark points at exactly that message (dropped with it
     // on Discard, skipped by the chat page while it waits or is left unsent).
-    let qid = outside.map(|_| super::board::uuid());
+    let qid = outside.as_ref().map(|_| super::board::uuid());
     let (body, opts) = match &sender {
         Some(x) => (
             format!("Message from ticket {} (\"{}\"): {text}", x.id, x.title),
             ChatOptions { from_planner: true, from: Some(json!({ "ticketId": x.id, "title": x.title })), fresh, keep, ..Default::default() },
         ),
-        None => (text.clone(), ChatOptions { fresh, keep, outside: outside.map(|h| json!({ "host": h })), msg_id: qid.clone(), ..Default::default() }),
+        None => (text.clone(), ChatOptions { fresh, keep, outside: outside.as_ref().map(|h| json!({ "host": h })), msg_id: qid.clone(), ..Default::default() }),
     };
     // Before the message is written, so the message in the conversation is never older than its mark.
     let at = super::board::now_iso();
     let t = runs.chat(slug, id, &body, opts).map_err(err)?;
-    if let Some(host) = outside {
+    if let Some(host) = outside.clone() {
         // Read and written under the board's lock (two chat_ticket calls at once keep both marks). The message is
         // already sent, so a failed write is only logged.
         let txt = crate::runs::js::head16(&text, 2000).to_string();

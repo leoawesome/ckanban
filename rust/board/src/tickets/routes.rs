@@ -35,6 +35,9 @@ type HuddleCloses = (Vec<String>, Option<&'static str>);
 pub const RUN_HEADER: &str = "x-ckanban-run";
 pub const HUDDLE_HEADER: &str = "x-ckanban-huddle-agent";
 pub const SOURCE_HEADER: &str = "x-ckanban-source";
+/// A remote agent's name, percent-encoded: set by the daemon's own `/mcp` endpoint on the board calls its tools make
+/// (the key holder never sends headers to the board itself). It only names who did something; it grants nothing.
+pub const AGENT_HEADER: &str = "x-ckanban-agent";
 
 /// `SNOOZE_MS` and `SNOOZE_FOREVER` in `src/helper/attention.ts`.
 const SNOOZE_HOURS: f64 = 24.0;
@@ -50,6 +53,8 @@ pub struct Req {
     /// `x-ckanban-huddle-agent` sent (not empty).
     pub huddle: bool,
     pub source: Option<String>,
+    /// A remote agent's name (`AGENT_HEADER`, decoded) when one of its tool calls sent this request.
+    pub agent: Option<String>,
     /// The content type before any `;`, trimmed, lowercase.
     pub content_type: String,
     pub file_name: Option<String>,
@@ -563,6 +568,7 @@ impl Writes {
             input.insert("tool".into(), true.into());
         }
         put_opt(&mut input, "startFrom", start_from);
+        put_opt(&mut input, "remoteAgent", req.agent.clone().filter(|_| from_run.is_none()));
         let t = self.tickets.create(slug, input).map_err(|(s, e)| (if s == 500 { 500 } else { 400 }, e))?;
         let tid = t.id.clone();
         if let Some(pl) = &planner {
@@ -582,6 +588,9 @@ impl Writes {
         }
         if let Some(g) = &rights.guest {
             self.tickets.note(slug, &tid, &format!("Created {}.", who.by_guest(g)));
+        }
+        if let (Some(name), None, None, None) = (&req.agent, &rights.requester, &runner, &rights.guest) {
+            self.tickets.note(slug, &tid, &format!("Created by the remote agent \"{name}\" (its key, through the board's web address)."));
         }
         if let (Some(via), Some(po)) = (part_of_via, &part_of)
             && via == "chat"
@@ -1183,6 +1192,8 @@ impl Writes {
             format!("From the Planning chat of {} (user request): ", q.id)
         } else if let Some(g) = &r.guest {
             format!("From the chat of {} on {} (user request): ", g.ticket.id, who.board_name(&g.slug))
+        } else if let Some(name) = &req.agent {
+            format!("From the remote agent \"{name}\": ")
         } else {
             String::new()
         };
@@ -1904,6 +1915,7 @@ mod connect_card_tests {
             run: None,
             huddle: false,
             source: Some("ui".into()),
+            agent: None,
             content_type: "application/json".into(),
             file_name: None,
             body: body.to_string().into_bytes(),
@@ -2043,6 +2055,7 @@ mod huddle_gate_route_tests {
             run: run.map(str::to_string),
             huddle: false,
             source: source.map(str::to_string),
+            agent: None,
             content_type: "application/json".into(),
             file_name: None,
             body: body.to_string().into_bytes(),

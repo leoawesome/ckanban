@@ -22,6 +22,9 @@ pub const HUDDLE_HEADER: &str = "x-ckanban-huddle-agent";
 pub const SOURCE_HEADER: &str = "x-ckanban-source";
 pub const FRONT_DESK_ENV: &str = "CKANBAN_FRONTDESK";
 pub const FRONT_DESK_HEADER: &str = "x-ckanban-frontdesk";
+/// A remote agent's name (percent-encoded), on every request its tool calls make (`crate::remote_agents`): the board
+/// shows what it made or said as that agent's.
+pub const AGENT_HEADER: &str = ckanban_board::tickets::routes::AGENT_HEADER;
 /// An ask_ticket answer's pass (`ckanban_board::runloop::ask`): its tools read one ticket and nothing else.
 pub const ASK_ENV: &str = ckanban_board::runloop::ask::ASK_ENV;
 pub const ASK_HEADER: &str = ckanban_board::runloop::ask::ASK_HEADER;
@@ -71,6 +74,8 @@ pub struct Client {
     quick_chat: Option<String>,
     /// CKANBAN_ASK, sent on every request: the daemon then lets it read only its one ticket.
     ask: Option<String>,
+    /// A remote agent's name, percent-encoded (`AGENT_HEADER`).
+    agent: Option<String>,
 }
 
 type Headers = Vec<(&'static str, String)>;
@@ -86,7 +91,15 @@ impl Client {
             front_desk: env.get(FRONT_DESK_ENV).map(str::to_string),
             quick_chat: env.get(QUICK_CHAT_ENV).map(str::to_string),
             ask: env.get(ASK_ENV).map(str::to_string),
+            agent: None,
         }
+    }
+
+    /// The client of a remote agent's tool calls: nothing from an environment, its name on every request.
+    pub fn for_agent(port: u16, name: &str) -> Self {
+        let mut c = Self::new(port, &super::Env(Default::default()));
+        c.agent = Some(enc(name));
+        c
     }
 
     async fn req(&self, method: &str, path: &str, body: Option<&Value>, extra: Headers) -> R<Value> {
@@ -102,6 +115,9 @@ impl Client {
         }
         if let Some(a) = &self.ask {
             b = b.header(ASK_HEADER, a);
+        }
+        if let Some(a) = &self.agent {
+            b = b.header(AGENT_HEADER, a);
         }
         for (k, v) in extra {
             b = b.header(k, v);
