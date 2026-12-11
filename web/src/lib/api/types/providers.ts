@@ -21,6 +21,8 @@ export interface ProviderCapabilities {
   usageMeter: boolean;
   artifacts: boolean;
   slashCommands: boolean;
+  /** A message sent while it works reaches it at its next step; off: only after the whole turn (Send now ends it). */
+  steer: boolean;
 }
 
 /** One AI from GET /api/providers. Setup is probed in the background and kept; never an email. */

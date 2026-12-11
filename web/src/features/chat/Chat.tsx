@@ -1058,6 +1058,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     if (list?.open) list.open = false;
     toBottom();
   };
+  // An AI that reads messages only between turns (Gemini, Grok): Send now ends its turn early.
+  const waitsForTurn = (q: QueuedMessage) => running && !caps.steer && q.state !== "unsent" && !q.slash && !editable(q);
   const userBubble = (q: QueuedMessage) => {
     tail = "user";
     return (
@@ -1085,6 +1087,12 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         ) : (
           <>
             <UserText text={q.text} commands={commands} />
+            {waitsForTurn(q) && (
+              <div className="queued-actions">
+                <button className="btn small" disabled={stopping} title={`Ends ${claude}'s current turn now, so it reads this next`}
+                  onClick={() => api.sendQueued(slug, ticket.id, q.id).catch((e) => onError(e.message))}>Send now</button>
+              </div>
+            )}
             {editable(q) && (
               <div className="queued-actions">
                 <button className="btn small" onClick={() => setEditing({ id: q.id, text: q.text })}>Edit</button>
@@ -1101,7 +1109,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       <div className="me-meta">{q.state === "unsent" ? `Not sent · ${claude} was stopped before reading it` : (
         <>
           <ClockIcon size={12} aria-hidden />
-          {running ? (q.slash ? `Queued · runs after ${claude}'s current turn` : `Queued · ${claude} reads it at its next step`)
+          {running ? (q.slash || !caps.steer ? `Queued · runs after ${claude}'s current turn` : `Queued · ${claude} reads it at its next step`)
             : ticket.slotWait ? "Queued · starts when the other ticket is done with the folder" : "Queued · the board restarts soon; your message is sent right after (at most 2 minutes)"}
         </>
       )}</div>
@@ -1279,7 +1287,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           tail = "peer";
           return (
           <HuddleDigest key={q.id} text={q.text.split("<ckanban-context")[0].trim()} pending onOpen={onOpenHuddle}
-            meta={<span className="muted small">{q.state === "queued" ? `queued · ${claude} reads this at its next step` : `not sent · ${claude} was stopped before reading it`}</span>}>
+            meta={<span className="muted small">{q.state === "queued" ? `queued · ${claude} reads this ${caps.steer ? "at its next step" : "after its current turn"}` : `not sent · ${claude} was stopped before reading it`}</span>}>
             {q.state === "unsent" && (
               <div className="queued-actions">
                 <button className="btn primary small" disabled={stopping}
@@ -1295,7 +1303,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           || (q.automation && !inSession({ ...q, text: fromAutomation(q.text)?.text ?? q.text }, entries))
           || (q.outside && !inSession(q, entries))).map((q) => {
           const body = q.from ? fromTicket(q.text)?.text ?? q.text : q.automation ? fromAutomation(q.text)?.text ?? q.text : q.text.split("<ckanban-context")[0].trim();
-          const state = q.state === "queued" ? q.automation ? `queued · ${claude} reads this once its current reply ends` : `queued · ${claude} reads this at its next step` : `not sent · ${claude} was stopped before reading it`;
+          const state = q.state === "queued" ? q.automation ? `queued · ${claude} reads this once its current reply ends` : `queued · ${claude} reads this ${caps.steer ? "at its next step" : "after its current turn"}` : `not sent · ${claude} was stopped before reading it`;
           tail = "peer";
           return (
             <Turn key={q.id} start className={`pending peer-turn${q.outside ? " outside-turn" : ""}`}
@@ -1401,10 +1409,10 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       {phone && !quickShown.length && <SnippetButtons slug={slug} onTap={(t) => send(t, { draft: false })} onEdit={editQuick} />}
       <div className="composer">
         <textarea ref={composer} rows={phone ? 1 : 2} value={draft} disabled={stopping} className={images.dragOver ? "drop-target" : undefined} {...images.handlers}
-          aria-label={running ? `Steer ${claude}` : `Message ${claude}`} aria-describedby={images.error ? "chat-attach-error" : undefined}
+          aria-label={running && caps.steer ? `Steer ${claude}` : `Message ${claude}`} aria-describedby={images.error ? "chat-attach-error" : undefined}
           placeholder={formWaiting && !running ? (phone ? "Or reply here…" : `Or reply to ${claude} here instead…`) : phone
-            ? running ? `Steer ${claude}…` : refine ? "Describe your idea…" : `Ask ${claude}…`
-            : running ? `Steer ${claude}: it reads this at its next step, no restart…` : refine ? `Describe your idea or answer ${claude}…` : `Ask ${claude} to change or continue something…`}
+            ? running ? (caps.steer ? `Steer ${claude}…` : `Message ${claude}…`) : refine ? "Describe your idea…" : `Ask ${claude}…`
+            : running ? (caps.steer ? `Steer ${claude}: it reads this at its next step, no restart…` : `Message ${claude}: it reads this after its current turn…`) : refine ? `Describe your idea or answer ${claude}…` : `Ask ${claude} to change or continue something…`}
           onChange={(e) => setDraft(e.target.value)}
           {...(slash.aria ?? snippets.aria ?? {})}
           onSelect={() => { snippets.handlers.onSelect(); slash.handlers.onSelect(); }}

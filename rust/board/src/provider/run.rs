@@ -62,6 +62,8 @@ pub(crate) enum Cmd {
     StopTask { task_id: String, reply: ControlReply },
     EndWhenIdle,
     KeepWaiting,
+    /// Send now: end the current turn early so the messages waiting for it go next (AIs that can't steer).
+    Interrupt,
     Stop,
 }
 
@@ -172,6 +174,15 @@ impl RunHandle {
     /// A stalled run: the user chose Keep waiting, so the watchdog starts counting again.
     pub fn keep_waiting(&self) {
         self.ctl.push(Cmd::KeepWaiting);
+    }
+
+    /// Send now, for an AI that reads messages only between turns (`Capabilities::steer` off): ends the current turn
+    /// early so the messages waiting for it start the next one; the run and its conversation go on. Nothing to do for
+    /// an AI that steers, or when no message waits.
+    pub fn interrupt(&self) {
+        if !self.stopped() && !self.finished() {
+            self.ctl.push(Cmd::Interrupt);
+        }
     }
 
     pub fn stopped(&self) -> bool {

@@ -128,10 +128,20 @@ impl RunLoop {
         Ok(m)
     }
 
-    /// `sendQueued`: a message left unsent by Stop, sent as if the user typed it now.
+    /// `sendQueued`: a message left unsent by Stop, sent as if the user typed it now. A message waiting for the end
+    /// of the turn of an AI that can't steer (Gemini, Grok): Send now ends that turn early, so it goes next.
     pub fn send_queued(&self, slug: &str, id: &str, msg: &str) -> Result<Arc<Tk>, RunError> {
         let t = self.get(slug, id).ok_or_else(|| RunError::other("message not found"))?;
         let m = queued_of(&t).into_iter().find(|m| msg_id(m) == msg).ok_or_else(|| RunError::other("message not found"))?;
+        if msg_state(&m) == "queued" && let Some(run) = self.run_of(slug, id) {
+            let steers = self.run_provider(slug, id).map(|p| p.capabilities().steer).unwrap_or(true);
+            let handle = run.st.lock().handle.clone();
+            if let (false, Some(h)) = (steers, handle) {
+                h.interrupt();
+                self.note(slug, id, "Send now: ended the current turn early so your message goes next.");
+                return self.get(slug, id).ok_or_else(|| RunError::other(format!("ticket {id} not found")));
+            }
+        }
         if msg_state(&m) != "unsent" {
             return Err(RunError::conflict("message is already on its way to Claude"));
         }

@@ -431,6 +431,8 @@ impl Run {
                     self.arm_stall();
                 }
             }
+            // Messages steer the turn already.
+            Cmd::Interrupt => {}
             Cmd::Stop => {
                 self.close_input(true);
                 if !self.exited {

@@ -296,6 +296,8 @@ impl Run {
                     self.arm_stall();
                 }
             }
+            // Messages steer the turn already.
+            Cmd::Interrupt => {}
             Cmd::Stop => {
                 self.stopping = true;
                 self.ctl.shared.lock().open = false;

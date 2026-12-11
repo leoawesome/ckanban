@@ -259,6 +259,14 @@ impl Run {
                     self.arm_stall();
                 }
             }
+            Cmd::Interrupt => {
+                // Send now: the turn answers `cancelled` and `next_turn` starts the waiting message. No
+                // `cancel_until`: unlike Stop, an AI that ignores the cancel keeps its run, and the message waits on.
+                if self.turn && !self.queued.is_empty() && self.cancel_until.is_none() {
+                    let p = json!({ "sessionId": self.tr.session_id });
+                    self.send(rpc::notify("session/cancel", p));
+                }
+            }
             Cmd::Stop => {
                 self.stopping = true;
                 self.ctl.shared.lock().open = false;

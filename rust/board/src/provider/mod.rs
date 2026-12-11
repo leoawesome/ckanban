@@ -331,6 +331,9 @@ pub struct Capabilities {
     pub artifacts: bool,
     /// The chat's `/` menu of the provider's own skills and commands.
     pub slash_commands: bool,
+    /// A message sent while it works reaches the AI at its next step (Claude's input, Codex's `turn/steer`); without
+    /// it the message waits for the end of the whole turn, and Send now ends the turn early (`RunHandle::interrupt`).
+    pub steer: bool,
 }
 
 /// The callbacks of a run; they run on the run's task, in order, and must not block.

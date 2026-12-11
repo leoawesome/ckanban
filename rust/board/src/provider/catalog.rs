@@ -144,6 +144,7 @@ pub fn capabilities_json(c: Capabilities) -> Value {
         "usageMeter": c.usage_meter,
         "artifacts": c.artifacts,
         "slashCommands": c.slash_commands,
+        "steer": c.steer,
     })
 }
 

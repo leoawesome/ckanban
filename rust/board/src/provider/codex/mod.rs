@@ -89,7 +89,8 @@ impl Provider for CodexProvider {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities::default()
+        // A message sent mid-turn steers it (`turn/steer`).
+        Capabilities { steer: true, ..Default::default() }
     }
 
     fn setup(&self) -> BoxFuture<'static, Setup> {
@@ -239,7 +240,7 @@ mod tests {
         assert!(p.transient_error(&[auth], "").is_none());
         assert!(p.conversation_missing("no rollout found for thread id 01a2", &[]));
         assert_eq!(p.conversation_id(&[json!({ "type": "system", "subtype": "init", "session_id": "th" })]).as_deref(), Some("th"));
-        assert_eq!(p.capabilities(), Capabilities::default());
+        assert_eq!(p.capabilities(), Capabilities { steer: true, ..Default::default() });
     }
 
     #[test]

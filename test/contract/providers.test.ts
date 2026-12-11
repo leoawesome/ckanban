@@ -48,7 +48,7 @@ describe("GET /api/providers", () => {
     expect(claude).toMatchObject({ id: "claude", name: "Claude", installed: true, account: null });
     expect(claude.models.map((m: any) => m.id)).toEqual(["opus", "fable", "sonnet", "haiku"]);
     expect(claude.models[0].efforts).toEqual(["low", "medium", "high", "xhigh", "max"]);
-    expect(claude.capabilities).toEqual({ contextPanel: true, rewind: true, terminal: true, connections: true, usageMeter: true, artifacts: true, slashCommands: true });
+    expect(claude.capabilities).toEqual({ contextPanel: true, rewind: true, terminal: true, connections: true, usageMeter: true, artifacts: true, slashCommands: true, steer: true });
     expect("usage" in claude).toBe(true);
     // The fake Codex: signed in on a plan, its listed models with their efforts (never "ultra"), no Claude-only feature.
     expect(codex).toMatchObject({ id: "codex", name: "Codex", installed: true, signedIn: true, plan: "plus", account: null, usage: null });
@@ -56,7 +56,7 @@ describe("GET /api/providers", () => {
       { id: "gpt-fake-1", label: "GPT Fake 1", efforts: ["low", "medium", "high"], default: true, defaultEffort: "medium" },
       { id: "gpt-fake-mini", label: "GPT Fake Mini", efforts: ["low"], default: false, defaultEffort: "low" },
     ]);
-    expect(Object.values(codex.capabilities).every((v) => v === false)).toBe(true);
+    expect(codex.capabilities).toEqual({ contextPanel: false, rewind: false, terminal: false, connections: false, usageMeter: false, artifacts: false, slashCommands: false, steer: true });
     // The fake agy: signed in, one model per base id with the efforts its ids carry (agy's own default effort: high).
     expect(gemini).toMatchObject({ id: "gemini", name: "Gemini", installed: true, signedIn: true, plan: null, account: null, usage: null });
     expect(gemini.models).toEqual([

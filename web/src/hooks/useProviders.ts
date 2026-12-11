@@ -8,7 +8,7 @@ import type { ProviderId } from "../lib/models";
 
 /** Every board feature on: Claude's, and the fallback while the list loads or when it can't be read. */
 export const ALL_CAPABILITIES: ProviderCapabilities = {
-  contextPanel: true, rewind: true, terminal: true, connections: true, usageMeter: true, artifacts: true, slashCommands: true,
+  contextPanel: true, rewind: true, terminal: true, connections: true, usageMeter: true, artifacts: true, slashCommands: true, steer: true,
 };
 
 let kept: ProviderInfo[] | null = null;
@@ -73,5 +73,5 @@ export function useProvider(
 
 /** A non-Claude AI before its entry is known: no Claude-only feature shows. */
 const NO_CAPABILITIES: ProviderCapabilities = {
-  contextPanel: false, rewind: false, terminal: false, connections: false, usageMeter: false, artifacts: false, slashCommands: false,
+  contextPanel: false, rewind: false, terminal: false, connections: false, usageMeter: false, artifacts: false, slashCommands: false, steer: false,
 };

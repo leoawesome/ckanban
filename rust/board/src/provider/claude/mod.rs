@@ -161,7 +161,7 @@ impl Provider for ClaudeProvider {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { context_panel: true, rewind: true, terminal: true, connections: true, usage_meter: true, artifacts: true, slash_commands: true }
+        Capabilities { context_panel: true, rewind: true, terminal: true, connections: true, usage_meter: true, artifacts: true, slash_commands: true, steer: true }
     }
 
     fn setup(&self) -> BoxFuture<'static, Setup> {
