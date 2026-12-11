@@ -4,7 +4,7 @@ import { aiState, aiWindows, otherWindowsLine, planName, usageLine, usageWarning
 
 const now = Date.parse("2026-12-11T15:00:00");
 const inHours = (h: number) => new Date(now + h * 3600_000).toISOString();
-const caps = { contextPanel: false, rewind: false, terminal: false, connections: false, usageMeter: false, artifacts: false, slashCommands: false };
+const caps = { contextPanel: false, rewind: false, terminal: false, connections: false, usageMeter: false, artifacts: false, slashCommands: false, contextTotal: false, browser: false };
 const codex = (over: Partial<ProviderInfo> = {}): ProviderInfo => ({
   id: "codex", name: "Codex", installed: true, signedIn: true, account: null, plan: "plus", models: [], capabilities: caps,
   usage: {

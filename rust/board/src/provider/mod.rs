@@ -331,6 +331,11 @@ pub struct Capabilities {
     pub artifacts: bool,
     /// The chat's `/` menu of the provider's own skills and commands.
     pub slash_commands: bool,
+    /// The provider reports the tokens a conversation uses and its window size, so the board can show "X of N
+    /// tokens" without the Context panel's breakdown.
+    pub context_total: bool,
+    /// Its own browser or computer use that runs can use (Claude in Chrome), apart from the board's browser servers.
+    pub browser: bool,
 }
 
 /// The callbacks of a run; they run on the run's task, in order, and must not block.
