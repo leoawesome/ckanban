@@ -33,7 +33,7 @@ export interface ForkSpec {
  * seen: Claude has taken the message: "✓ Seen by Claude" first in the row under the bubble (always shown, also on a
  * phone, where it shares the line with the ⋯).
  */
-export function UserMessage({ at, text, sending, seen, className, bubbleClass, off, fork, rewind, onError, entry, children }: {
+export function UserMessage({ at, text, sending, seen, className, bubbleClass, off, fork, rewind, unavailable, onError, entry, children }: {
   at?: string;
   /** What Copy copies (pasted images become "[image]"). */
   text: string;
@@ -48,6 +48,8 @@ export function UserMessage({ at, text, sending, seen, className, bubbleClass, o
   off: string | null;
   fork?: ForkSpec;
   rewind?: RewindSpec;
+  /** The ticket's AI can't rewind or fork (aiGaps.ts): Fork and Rewind show greyed, with this reason under them. */
+  unavailable?: string;
   onError: (m: string) => void;
   children: ReactNode;
 }) {
@@ -73,6 +75,7 @@ export function UserMessage({ at, text, sending, seen, className, bubbleClass, o
   const time = at ? sentTime(at) : null;
   const phone = usePhone();
   const [shown, toggle] = useShownMessage(useId());
+  const gapId = useId();
   // Phones: a tap on the bubble shows or hides the row. Not a tap on a link, image or button in it, nor the end of a
   // text selection.
   const tap = (e: MouseEvent) => {
@@ -102,6 +105,17 @@ export function UserMessage({ at, text, sending, seen, className, bubbleClass, o
                 title={off ?? "Go back to before this message"} onClick={() => setPanel((p) => (p === "rewind" ? null : "rewind"))}>
                 ⟲ Rewind
               </button>
+            )}
+            {/* Another AI without rewind: the same two buttons, greyed (aria-disabled keeps them focusable, so the reason is
+                read out), and the reason as a line under them; a computer shows it with the buttons, on hover or focus. */}
+            {unavailable && !fork && !rewind && (
+              <>
+                <button type="button" className="act-btn act-gap" aria-disabled="true" aria-label="Fork from here" aria-describedby={gapId}
+                  title={unavailable} onClick={(ev) => ev.preventDefault()}>Fork<span className="msg-long"> from here</span></button>
+                <button type="button" className="act-btn act-gap" aria-disabled="true" aria-label="Rewind to before this message" aria-describedby={gapId}
+                  title={unavailable} onClick={(ev) => ev.preventDefault()}>⟲ Rewind</button>
+                <span id={gapId} className="me-off me-gap">{unavailable}</span>
+              </>
             )}
             {/* Phones: titles never show, so say why Fork and Rewind are off. */}
             {phone && off && (fork || rewind) && <span className="me-off">{off}</span>}

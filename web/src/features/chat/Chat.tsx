@@ -22,7 +22,8 @@ import { HelperRuleCard } from "../helper/HelperRuleCard";
 import { AgentRows } from "./AgentRow";
 import { useBotName } from "../avatar/AvatarFace";
 import { useProvider } from "../../hooks/useProviders";
-import { aiNoteText, type AiNoteCaps } from "./aiNote";
+import { aiGaps, aiNoteText, gapReason } from "../../lib/aiGaps";
+import type { ProviderCapabilities } from "../../lib/api/types/providers";
 import type { ProviderId } from "../../lib/models";
 import { avatarColor } from "../avatar/avatar";
 import { WorkflowBlocks } from "./WorkflowBlock";
@@ -147,8 +148,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
    */
   turnBar?: { forForm: boolean; render: (openForm: (() => void) | null) => ReactNode } | null;
 }) {
-  // The ticket's AI: Claude-only parts (rewind, fork, the / menu, Context, the terminal line, Claude version warnings)
-  // are left out for an AI without them, driven by its capabilities.
+  // The ticket's AI, driven by its capabilities: rewind, fork and the / menu show greyed with a plain reason
+  // (lib/aiGaps.ts) for an AI without them; parts with no meaning there (the old-chat line, Claude version warnings) are left out.
   const ai = useProvider(ticket, { provider: boardAi });
   const caps = ai.capabilities;
   const claude = useBotName(ai.id);
@@ -686,6 +687,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
             return (
               <UserMessage key={e.uuid} entry={e.uuid} at={e.at} text={e.text} className={old ? "inherited" : undefined} off={actionsOff} onError={latestError}
                 seen={b === seenBlock ? claude : undefined}
+                unavailable={!caps.rewind && !old ? gapReason("rewind", claude) : undefined}
                 fork={canGo ? { title: ticket.title, run: () => latest.current.forkFrom(e.uuid) } : undefined}
                 rewind={canGo ? {
                   later: counts.textAfter[b.index],
@@ -1124,6 +1126,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const plusExtras: MenuItem[] = [
     { label: "Snippet", icon: <kbd className="sheet-kbd">@</kbd>, title: "Insert a saved snippet", onSelect: () => typeTrigger("@") },
     ...(caps.slashCommands && commands?.length ? [{ label: "Skill", icon: <kbd className="sheet-kbd">/</kbd>, title: "Pick a skill or command", onSelect: () => typeTrigger("/") }] : []),
+    // Another AI has no / menu: the row stays, greyed, with the reason under it.
+    ...(!caps.slashCommands ? [{ label: "Skill", icon: <kbd className="sheet-kbd">/</kbd>, off: gapReason("slashCommands", claude), onSelect: () => {} }] : []),
     ...(caps.contextPanel && old && old.tokens > OLD_LINE_MIN_TOKENS
       ? [{ label: old.phoneLine, icon: <ClockIcon />, title: `${old.title} Tap to see what fills Claude's memory.`, onSelect: () => setContextLocal(Date.now()) }]
       : []),
@@ -1131,8 +1135,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   return (
     <ChatBot.Provider value={ai.id}>
     <div className="chat">
-      {/* Another AI than Claude: one line on what this ticket can't do (the buttons themselves are left out). */}
-      {ai.id !== "claude" && <AiNote name={claude} caps={caps} phone={phone} />}
+      {/* Another AI than Claude: one line on what this ticket can't do; a tap opens the reason for each. */}
+      {ai.id !== "claude" && <AiNote name={claude} caps={caps} />}
       {/* A log for screen readers, but quiet: replies are announced once by ReplyAnnouncer, not chunk by chunk. */}
       <div className="chat-log" ref={scroller} role="log" aria-live="off" aria-label="Conversation"
         onScroll={(e) => {
@@ -1473,6 +1477,13 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   );
 }
 
-function AiNote({ name, caps, phone }: { name: string; caps: AiNoteCaps; phone: boolean }) {
-  return <div className="ai-note" role="note">{aiNoteText(name, caps, phone)}</div>;
+function AiNote({ name, caps }: { name: string; caps: ProviderCapabilities }) {
+  const gaps = aiGaps(caps);
+  if (!gaps.length) return <div className="ai-note" role="note">{aiNoteText(name, caps)}</div>;
+  return (
+    <details className="ai-note" role="note">
+      <summary>{aiNoteText(name, caps)}</summary>
+      <ul>{gaps.map((g) => <li key={g}>{gapReason(g, name)}</li>)}</ul>
+    </details>
+  );
 }
