@@ -359,6 +359,11 @@ impl Writes {
             return Err(bad("dontTouch must be a list of lines, a text or null"));
         }
         let who = self.who();
+        // A remote agent makes tickets like a board run's work run: never a main ticket (that needs the user's own
+        // message in a chat).
+        if want_main && req.agent.is_some() && from_run.is_none() {
+            return Err((403, "main: true needs a message the user typed in a ticket's chat: a remote agent can't create main tickets (leave out main)".into()));
+        }
         if want_main {
             if truthy(b.get("parentId")) {
                 return Err(bad("a main ticket isn't part of a plan: leave out parentId (use partOf to make it a sub-feature)"));
@@ -383,7 +388,7 @@ impl Writes {
             let text = |v: Option<&Value>| v.and_then(Value::as_str).map(js_trim).filter(|s| !s.is_empty()).map(str::to_string);
             gather = Some(items.iter().filter_map(|x| text(x.get("id")).map(|id| (id, text(x.get("group"))))).collect());
         }
-        let rights = who.rights(req.run.as_deref(), req.huddle, slug, None)?;
+        let rights = who.rights(req.run.as_deref(), req.agent.as_deref(), req.huddle, slug, None)?;
         let mut part_of = b.get("partOf").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
         if let Some(po) = &part_of
             && self.tickets.get(slug, po).is_none()
@@ -522,13 +527,14 @@ impl Writes {
             r.get("scheduleId").and_then(Value::as_str).filter(|s| !s.is_empty()).map(|s| json!({ "scheduleId": s, "ticketId": r.id }))
         });
         let starts = starts_run(Some(&status));
-        let started_by = match (&runner, &rights.guest) {
-            (Some(r), _) if starts => Some(who.run_start(slug, r, None)?),
-            (None, Some(g)) if starts => Some(who.guest_start(g, None)?),
+        let started_by = match (&runner, &rights.guest, &rights.agent) {
+            (Some(r), _, _) if starts => Some(who.run_start(slug, r, None)?),
+            (None, Some(g), _) if starts => Some(who.guest_start(g, None)?),
+            (None, None, Some(a)) if starts => Some(Who::agent_start(a)),
             _ => None,
         };
         let session = b.get("sessionId").filter(|v| truthy(Some(v))).cloned();
-        let main = want_main || (from_run.is_none() && parent_id.is_none() && part_of.is_none() && session.is_none());
+        let main = want_main || (from_run.is_none() && rights.agent.is_none() && parent_id.is_none() && part_of.is_none() && session.is_none());
         let main_ticket = planner.as_ref().and_then(|pl| self.tickets.main_of(slug, pl));
         let start_from = if tool {
             main_ticket.as_ref().filter(|m| truthy(m.get("worktree"))).and_then(|m| m.get("branch").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string))
@@ -597,8 +603,8 @@ impl Writes {
         if let Some(g) = &rights.guest {
             self.tickets.note(slug, &tid, &format!("Created {}.", who.by_guest(g)));
         }
-        if let (Some(name), None, None, None) = (&req.agent, &rights.requester, &runner, &rights.guest) {
-            self.tickets.note(slug, &tid, &format!("Created by the remote agent \"{name}\" (its key, through the board's web address)."));
+        if let (Some(name), None, None, None) = (&rights.agent, &rights.requester, &runner, &rights.guest) {
+            self.tickets.note(slug, &tid, &format!("Created {}.", Who::by_agent(name)));
         }
         if let (Some(via), Some(po)) = (part_of_via, &part_of)
             && via == "chat"
@@ -756,7 +762,7 @@ impl Writes {
             return Ok(Reply::Json(200, Value::Object(v)));
         }
         let who = self.who();
-        let rights = if own && only_own { Rights::default() } else { who.rights(req.run.as_deref(), req.huddle, slug, Some(&target))? };
+        let rights = if own && only_own { Rights::default() } else { who.rights(req.run.as_deref(), req.agent.as_deref(), req.huddle, slug, Some(&target))? };
         let mut patch = Map::new();
         for k in ["dependsOn", "needs", "tags", "suggestedTags"] {
             if let Some(v) = strings(b.get(k)) {
@@ -920,7 +926,8 @@ impl Writes {
             patch.shift_remove("order");
             patch.shift_remove("notice");
         }
-        let run_or_guest = rights.runner.is_some() || rights.guest.is_some();
+        // A remote agent gets a working run's checks too: it never closes a running ticket or one with unsaved changes.
+        let run_or_guest = rights.runner.is_some() || rights.guest.is_some() || rights.agent.is_some();
         if run_or_guest && new_status.as_deref() == Some("done") && target.status != "done" {
             if self.tickets.runs.is_running(slug, id) {
                 return Err((409, format!("{id} is working right now: stop it first with stop_ticket, or leave closing it to the user")));
@@ -943,6 +950,8 @@ impl Writes {
                 started_by = Some(Some(who.run_start(slug, r, Some(id))?));
             } else if let Some(g) = &rights.guest {
                 started_by = Some(Some(who.guest_start(g, Some(id))?));
+            } else if let Some(a) = &rights.agent {
+                started_by = Some(Some(Who::agent_start(a)));
             } else if rights.planner.is_none() {
                 started_by = Some(None);
             }
@@ -984,11 +993,21 @@ impl Writes {
         if let Some(by) = &started_by {
             self.tickets.mark_started_by(slug, id, by.clone());
         }
+        // The title or description now holds a remote agent's words: the ticket's runs are told so (`remoteAgentEdit`,
+        // read by `prompts::rules::remote_agent_note`).
+        if let Some(name) = &rights.agent
+            && !link_only
+            && (patch.contains_key("title") || patch.contains_key("body"))
+        {
+            let mut p = Map::new();
+            p.insert("remoteAgentEdit".into(), name.clone().into());
+            t = self.tickets.patch(slug, id, p)?;
+        }
         let important = |x: &Tk| truthy(x.get("important"));
         if own && only_own && important(&target) != important(&t) {
             self.tickets.note(slug, id, if important(&t) { "Claude marked this ticket ⭐ Important." } else { "Claude cleared ⭐ Important." });
         }
-        let changer = rights.planner.is_some() || rights.requester.is_some() || rights.runner.is_some() || rights.guest.is_some();
+        let changer = rights.any();
         if changer {
             let what: Vec<String> = patch
                 .iter()
@@ -1008,6 +1027,8 @@ impl Writes {
                 Who::by_request(r)
             } else if let Some(r) = &rights.runner {
                 Who::by_run(r)
+            } else if let Some(a) = &rights.agent {
+                Who::by_agent(a)
             } else {
                 rights.guest.as_ref().map(|g| who.by_guest(g)).unwrap_or_default()
             };
@@ -1105,7 +1126,7 @@ impl Writes {
         }
         if req.not_user() {
             // A main ticket may delete its own tool tickets; every other delete stays the user's.
-            let rights = if doomed.tool { self.who().rights(req.run.as_deref(), req.huddle, slug, Some(&doomed))? } else { Rights::default() };
+            let rights = if doomed.tool { self.who().rights(req.run.as_deref(), req.agent.as_deref(), req.huddle, slug, Some(&doomed))? } else { Rights::default() };
             if !rights.planner.as_ref().is_some_and(|p| is_manager(p)) {
                 return Err((403, "deleting tickets is disabled inside a board run".into()));
             }
@@ -1192,7 +1213,7 @@ impl Writes {
         }
         let target = self.tickets.get(slug, id).ok_or_else(|| (404, format!("ticket {id} not found")))?;
         let who = self.who();
-        let r = who.rights(req.run.as_deref(), req.huddle, slug, Some(&target))?;
+        let r = who.rights(req.run.as_deref(), req.agent.as_deref(), req.huddle, slug, Some(&target))?;
         if let Some(runner) = &r.runner {
             let c = self.tickets.add_comment(slug, id, &format!("Note from ticket {} (\"{}\"): {text}", runner.id, runner.title), Some(&runner.id))?;
             return Ok(Reply::Json(201, c));

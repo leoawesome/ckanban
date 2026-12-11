@@ -178,7 +178,7 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
         ["stop"] => {
             let target = runs.tickets.get(slug, id).ok_or_else(|| (404, format!("ticket {id} not found")))?;
             let who = Who { tickets: &runs.tickets, hooks: runs.tickets.hooks() };
-            let r = who.rights(req.run.as_deref(), req.huddle, slug, Some(&target))?;
+            let r = who.rights(req.run.as_deref(), req.agent.as_deref(), req.huddle, slug, Some(&target))?;
             if target.main && !req.not_user() {
                 let (stopped, tools) = runs.stop_family(slug, id);
                 return Ok(Reply::Json(200, json!({ "stopped": stopped, "tools": tools })));
@@ -196,6 +196,9 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
                 }
                 if let Some(g) = &r.guest {
                     runs.note(slug, id, &format!("Run stopped {}.", who.by_guest(g)));
+                }
+                if let Some(a) = &r.agent {
+                    runs.note(slug, id, &format!("Run stopped {}.", Who::by_agent(a)));
                 }
             }
             Ok(Reply::Json(200, json!({ "stopped": stopped })))
@@ -333,7 +336,7 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
 fn chat(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str) -> Result<Reply, Refusal> {
     let target = runs.tickets.get(slug, id).ok_or_else(|| (404, format!("ticket {id} not found")))?;
     let who = Who { tickets: &runs.tickets, hooks: runs.tickets.hooks() };
-    let r = who.rights(req.run.as_deref(), req.huddle, slug, Some(&target))?;
+    let r = who.rights(req.run.as_deref(), req.agent.as_deref(), req.huddle, slug, Some(&target))?;
     let b = body_obj(req)?;
     let text = crate::runs::js::trim(&s(b.get("text"))).to_string();
     if text.is_empty() {
@@ -344,6 +347,8 @@ fn chat(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str) -> Res
         Some(Some(who.run_start(slug, x, Some(id))?))
     } else if let Some(g) = &r.guest {
         Some(Some(who.guest_start(g, Some(id))?))
+    } else if let Some(a) = &r.agent {
+        Some(Some(Who::agent_start(a)))
     } else if r.planner.is_none() && r.requester.is_none() && !runs.is_running(slug, id) {
         Some(None)
     } else {
@@ -421,6 +426,9 @@ fn chat(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str) -> Res
     }
     if let Some(g) = &r.guest {
         runs.note(slug, id, &format!("Message sent {}.", who.by_guest(g)));
+    }
+    if let Some(a) = &r.agent {
+        runs.note(slug, id, &format!("Message sent {}.", Who::by_agent(a)));
     }
     // The user's own message while a Connect box waits: the box closes, and a sign-in finishing later tells Claude nothing.
     if sender.is_none() && !req.not_user() && !req.huddle && outside.is_none() {

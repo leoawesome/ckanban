@@ -465,8 +465,27 @@ async fn list_jobs(a: &Value, cx: &Ctx) -> R<String> {
         });
     }
     let by = tid.map(|t| format!(" scheduled by {t}")).unwrap_or_default();
-    Ok(format!("Jobs on board {slug}{by}:\n{}", jobs.iter().map(job_text).collect::<Vec<_>>().join("\n")))
+    let remote = cx.remote.is_some();
+    let lines: Vec<String> = jobs.iter().map(|j| if remote { job_text(&for_remote(j)) } else { job_text(j) }).collect();
+    Ok(format!("Jobs on board {slug}{by}:\n{}", lines.join("\n")))
 }
+
+/// A job as a remote agent sees it: a command job keeps its name, time, state and exit code, but its command text and
+/// its output (either may hold a token or a password) are left out.
+fn for_remote(j: &Value) -> Value {
+    let mut j = j.clone();
+    if get(&j, "action").and_then(|a| s(a, "kind")) == Some("command") {
+        j["action"] = json!({ "kind": "command", "command": HIDDEN_COMMAND });
+        if let Some(r) = j.get_mut("result").and_then(Value::as_object_mut) {
+            r.remove("output");
+            r.remove("message");
+        }
+    }
+    j
+}
+
+/// What a remote agent sees in place of a command job's command.
+const HIDDEN_COMMAND: &str = "(hidden from remote agents)";
 
 async fn update_job(a: &Value, cx: &Ctx) -> R<String> {
     let slug = cx.slug(a).await?;
@@ -520,6 +539,10 @@ mod tests {
         let j = json!({"id": "j_1", "state": "done", "name": "N", "when": "Tue", "action": {"kind": "command", "command": "echo  hi"}, "result": {"exitCode": 0, "durationMs": 1234, "output": "x"}});
         assert_eq!(job_line(&j), "j_1  [done]  N: Tue, command `echo hi`; exit 0; 1.2 s");
         assert_eq!(job_text(&j), "j_1  [done]  N: Tue, command `echo hi`; exit 0; 1.2 s\nLast output:\nx");
+        let mut j2 = j.clone();
+        j2["result"]["message"] = json!("token=abc");
+        j2["action"]["env"] = json!({ "TOKEN": "abc" });
+        assert_eq!(job_text(&for_remote(&j2)), "j_1  [done]  N: Tue, command `(hidden from remote agents)`; exit 0; 1.2 s");
     }
 
     #[test]

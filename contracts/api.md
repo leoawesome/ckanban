@@ -460,10 +460,20 @@ AI agents elsewhere (first Grok, through xAI's remote MCP tool) use the board's 
   tickets, a ticket, its family and comments, chat search and read, schedules, a schedule's history, jobs; POST a
   ticket; PATCH a ticket; POST a ticket's stop, comments, chat, note and status). The board treats the agent like a
   board run for every "the user's call, not a run's" check (it can't delete tickets, change caps, models or browsers,
-  set follow-ups, or act in huddles); a ticket made this way gets the note `Created by the remote agent "<name>" ...`
-  and `remoteAgent: <name>`, a comment starts `From the remote agent "<name>": `, and a chat message reaches the
+  set follow-ups, or act in huddles). On tickets it has a working board run's rights (`Rights::agent`): it may
+  create, change, move, start, stop and chat with any ticket, with a run's refusals: moving a working ticket to done
+  is 409 `<id> is working right now: stop it first ...`, and one with unsaved changes in its copy of the folder is 409
+  `... only the user can close it (on the board)`; `main: true` on create is 403 and its tickets aren't main tickets.
+  Every change leaves a note on the ticket ending `by the remote agent "<name>" (its key, through the board's web
+  address).`: `Created ...`, `Moved it to <status>, changed <field> ...`, `Run stopped ...`, `Message sent ...`.
+  A run it starts (create in ready, a move to ready or in progress, a chat) has `startedBy: {remoteAgent: <name>}`.
+  A ticket made this way also has `remoteAgent: <name>`, and changing a title or description sets
+  `remoteAgentEdit: <name>`; with either, the run's first prompt (and a fresh session's, a tool ticket's, a Planning
+  chat's) says near the top that the ticket's text came from that remote agent, not the user, and is outside input.
+  A comment starts `From the remote agent "<name>": `, and a chat message reaches the
   ticket's Claude as `Message from the remote agent "<name>" (not the user): <text>`, shows the agent's name as its
-  sender, and never counts as the user's reply.
+  sender, and never counts as the user's reply. `list_jobs` shows an agent a command job's name, time, state and exit
+  code, but `(hidden from remote agents)` for its command and no output.
 - Each tool call is appended to the agent's log and counted (`lastUsedAt`, `actions`), off the request path.
 
 ## Browsers and devices
