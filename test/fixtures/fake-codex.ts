@@ -14,7 +14,9 @@
 // `server &` does, and a shared `sccache` ({sharedPid}), then waits to be interrupted), RESULT-DONE (the answer ends with a done result line), SLOW (waits 1.5 s before answering, for steering), SLOW-START (answers turn/start after 3 s), FAIL-MODEL / LIMIT (the turn fails
 // with modelNotFound / usageLimitExceeded; LIMIT first reports the 5 hour window full, resetting in 2 hours from now,
 // LIMIT-QUIET sends no plan report at all). The final answer is "Done: <message>" plus "+ <steer>" per steer.
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, symlinkSync } from "node:fs";
+// Thread ids are UUIDv7, as Codex's, and each thread keeps a small rollout file (its messages) under
+// <CODEX_HOME or HOME/.codex>/sessions/YYYY/MM/DD, so the board can find and read its chat.
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
@@ -26,6 +28,28 @@ const send = (m: unknown) => process.stdout.write(JSON.stringify(m) + "\n");
 const note = (method: string, params: unknown) => send({ method, params });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const uuid = () => crypto.randomUUID();
+/// A UUIDv7 (time first), the kind of id Codex gives its threads.
+const uuid7 = () => {
+  const hex = Date.now().toString(16).padStart(12, "0") + uuid().replace(/-/g, "").slice(12);
+  const h = hex.slice(0, 12) + "7" + hex.slice(13, 16) + ((parseInt(hex[16], 16) & 3) | 8).toString(16) + hex.slice(17, 32);
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+};
+const rollouts = new Map<string, string>();
+/// Appends events to the thread's rollout file (made at thread/start in its day's folder).
+const record = (id: string, ...events: unknown[]) => {
+  const home = process.env.CODEX_HOME || (process.env.HOME ? join(process.env.HOME, ".codex") : "");
+  if (!home) return;
+  let file = rollouts.get(id);
+  if (!file) {
+    const now = new Date();
+    const dir = join(home, "sessions", String(now.getUTCFullYear()), String(now.getUTCMonth() + 1).padStart(2, "0"), String(now.getUTCDate()).padStart(2, "0"));
+    mkdirSync(dir, { recursive: true });
+    file = join(dir, `rollout-${now.toISOString().slice(0, 19).replace(/:/g, "-")}-${id}.jsonl`);
+    rollouts.set(id, file);
+  }
+  for (const e of events) appendFileSync(file, JSON.stringify({ timestamp: new Date().toISOString(), ...(e as object) }) + "\n");
+};
+const said = (type: string, text: string) => ({ type: "event_msg", payload: { type: "item_completed", item: { type, id: uuid(), content: [{ type: "text", text }] } } });
 /// The plan windows as Codex reports them; the 5 hour one `used` % full, resetting at `reset` (epoch seconds).
 const windows = (used: number, reset: number) => ({
   limitId: "codex",
@@ -123,6 +147,7 @@ async function runTurn(text: string) {
   note("item/started", { item: { ...fin, text: "" } });
   note("item/completed", { item: fin });
   note("thread/tokenUsage/updated", { threadId, turnId: t.id, tokenUsage: { total: { totalTokens: 20000 }, last: { totalTokens: 12345 }, modelContextWindow: 258400 } });
+  record(threadId, said("UserMessage", text), said("AgentMessage", words));
   note("turn/completed", { threadId, turn: { id: t.id, status: "completed", items: [fin], durationMs: 5 } });
   turn = null;
 }
@@ -170,7 +195,8 @@ rl.on("line", (line) => {
         nextCursor: null,
       });
     case "thread/start":
-      reply(threadReply(uuid(), m.params));
+      reply(threadReply(uuid7(), m.params));
+      record(threadId, { type: "session_meta", payload: { id: threadId, cwd: m.params?.cwd ?? process.cwd(), originator: "ckanban" } });
       return note("thread/started", { thread: { id: threadId } });
     case "thread/resume":
       if (!/^[0-9a-f-]{36}$/.test(m.params.threadId) || m.params.threadId.startsWith("00000000")) return fail(`no rollout found for thread id ${m.params.threadId}`);
