@@ -2798,6 +2798,10 @@ textarea.drop-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--
 .sched-at { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .sched-ticket { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); }
 .sched-presets { flex-wrap: wrap; }
+.sched-browsers { display: flex; flex-direction: column; gap: var(--sp-3h); }
+/* The ticket's browser rows inside a schedule form: a radio or checkbox beside its words, not a form field's stack. */
+.mcp-add .sched-browsers label.browser-opt { flex-direction: row; align-items: flex-start; gap: var(--sp-3h); font-weight: 500; }
+.mcp-add .sched-browsers .browser-opt-main > label { display: block; font-weight: 500; }
 /* one-time scheduled jobs (Schedules → Upcoming, the ticket's chip) */
 .sched-group { display: flex; flex-direction: column; gap: var(--sp-2h); }
 .sched-heading { margin: var(--sp-2) 0 0; }
@@ -3959,6 +3963,8 @@ button.hd-mode:disabled { cursor: default; }
 /* Usage limit hit: amber badge, and "Continue now" / auto-continue on the card and in the drawer banner. */
 .badge.limit { background: var(--warn-soft); color: var(--warn); }
 .limit-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2h); margin-top: var(--sp-3); }
+/* "On B it runs without Claude in Chrome." under "Run on B now". */
+.limit-hint { flex-basis: 100%; font-size: var(--fs-xs); color: var(--muted); }
 /* The drawer's banner: one line + its main button; Details opens the explanation and the other choices below. */
 .limit-banner { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2h) var(--sp-4); justify-content: space-between; }
 .banner > span.limit-line { flex: 1 1 200px; min-width: 0; display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3h); }
@@ -3966,7 +3972,7 @@ button.hd-mode:disabled { cursor: default; }
 .limit-banner .limit-actions { margin-top: 0; flex: none; }
 .limit-more { flex-basis: 100%; display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--fs-sm); }
 @media (max-width: 720px) {
-  .limit-banner .limit-actions .btn { min-height: var(--tap); }
+  .limit-actions .btn { min-height: var(--tap); }
   .limit-details { min-height: var(--tap); display: inline-flex; align-items: center; }
 }
 

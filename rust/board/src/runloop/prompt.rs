@@ -29,6 +29,12 @@ pub const BOARD_NOTES: [&str; 8] = [
     "This ticket's Claude session is still open",
 ];
 
+/// "Run on B now" on a ticket waiting for Chrome's account (`noChromeRun: {account}`, set by the limit route, cleared
+/// when that run starts): the account id its next run uses, without Claude in Chrome.
+pub fn no_chrome_run(t: &Tk) -> Option<String> {
+    t.get("noChromeRun").and_then(|o| o.get("account")).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)
+}
+
 pub fn board_note(text: &str) -> bool {
     BOARD_NOTES.iter().any(|n| text.starts_with(n))
 }
@@ -520,6 +526,8 @@ impl RunLoop {
             ultracode = false;
         }
         let conversation = if resume { Conversation::Resume(session_id.into()) } else { Conversation::New(session_id.into()) };
+        // "Run on B now" (`noChromeRun`, one run): on the account it names, without Claude in Chrome.
+        let once = no_chrome_run(t);
         crate::provider::RunSetup {
             conversation: Some(conversation),
             instructions: system_prompt,
@@ -531,9 +539,10 @@ impl RunLoop {
             identity: Identity { ticket: Some(format!("{slug}/{}", t.id)), output_dir: Some(output_dir.into()), ..Default::default() },
             env: (self.opts.key_env)(slug),
             board: profile.clone(),
-            features: Features { chrome: !browsers.is_some_and(|b| b.no_chrome), ultracode, ..Default::default() },
+            features: Features { chrome: once.is_none() && !browsers.is_some_and(|b| b.no_chrome), ultracode, ..Default::default() },
             cap_usd: cap,
-            needs_chrome: ckanban_core::claude_accounts::needs_chrome(&t.json),
+            needs_chrome: once.is_none() && ckanban_core::claude_accounts::needs_chrome(&t.json),
+            account: once,
             ..Default::default()
         }
     }
@@ -542,7 +551,8 @@ impl RunLoop {
     /// the run may claim them (`grant`, under `lease`), and its tools hold a browser only from their first browser
     /// call (`claim`) until the run ends or makes no browser call for a while. A removed browser (or no Chrome on the
     /// Mac) is left out and the run told so. Nothing chosen: nothing changes.
-    pub(crate) async fn run_browsers(&self, slug: &str, id: &str, lease: &str, out_dir: &std::path::Path) -> RunBrowsers {
+    /// `claude`: the run is Claude's; another AI has no Claude in Chrome, so it hears the pick in its own words.
+    pub(crate) async fn run_browsers(&self, slug: &str, id: &str, lease: &str, out_dir: &std::path::Path, claude: bool) -> RunBrowsers {
         let Some(b) = self.browsers.clone() else { return RunBrowsers::default() };
         let picks = self.devices.browser_picks(slug, Some(id));
         let list: Vec<Value> = picks.as_ref().and_then(Value::as_array).cloned().unwrap_or_default();
@@ -586,7 +596,11 @@ impl RunLoop {
             }
         }
         let choice: Option<pt::ChromeChoice> = chrome.and_then(|c| serde_json::from_value(c.to_json()).ok());
-        let note = crate::prompts::rules::chrome_choice_note(choice.as_ref(), &board);
+        let note = if claude {
+            crate::prompts::rules::chrome_choice_note(choice.as_ref(), &board)
+        } else {
+            crate::prompts::rules::other_ai_chrome_choice_note(choice.as_ref(), &board)
+        };
         RunBrowsers { servers, note, no_chrome: !board.is_empty() && choice.is_none() }
     }
 

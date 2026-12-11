@@ -49,6 +49,17 @@ fn schedule_line(sc: &Value) -> String {
     if t(sc, "model") {
         bits.push(format!("model {}", sh(sc, "model")));
     }
+    if js::len(sc, "browsers") > 0 {
+        let picks: Vec<String> = arr(sc, "browsers")
+            .iter()
+            .map(|p| match s(p, "kind") {
+                Some("ask") => "ask which Chrome".to_string(),
+                Some("board") => format!("board browser {}", sh(p, "id")),
+                _ => format!("Chrome {}", sh(p, "id")),
+            })
+            .collect();
+        bits.push(format!("its tickets use {}", picks.join(", ")));
+    }
     if t(sc, "partOf") {
         let title = if t(sc, "partOfTitle") { format!(" \"{}\"", sh(sc, "partOfTitle")) } else { " (ticket not found: runs get their own card)".into() };
         bits.push(format!("each run is a task of {}{title}", sh(sc, "partOf")));
@@ -152,6 +163,27 @@ fn schedule_input(a: &Value, partial: bool) -> R<Map<String, Value>> {
         let p = js::trim(p.as_str().unwrap_or(""));
         out.insert("partOf".into(), if p.is_empty() { Value::Null } else { json!(p) });
     }
+    // `chrome` is the short way to pick one of the user's Chromes; `browsers` the whole list, as on a ticket.
+    match (get(a, "chrome"), get(a, "browsers")) {
+        (Some(_), Some(_)) => return err("pass chrome or browsers, not both"),
+        (Some(c), None) => {
+            let Some(c) = c.as_str() else { return err("chrome must be a Chrome's deviceId, \"ask\", or \"\" to clear it") };
+            let c = js::trim(c);
+            let picks = match c {
+                "" => Value::Null,
+                "ask" => json!([{ "kind": "ask" }]),
+                id => json!([{ "kind": "chrome", "id": id }]),
+            };
+            out.insert("browsers".into(), picks);
+        }
+        (None, Some(b)) => {
+            if !b.is_null() && !b.is_array() {
+                return err("browsers must be a list of {kind, id, note}, or [] to clear it");
+            }
+            out.insert("browsers".into(), b.clone());
+        }
+        (None, None) => {}
+    }
     for k in ["enabled", "skipIfRunning", "quiet"] {
         let Some(v) = get(a, k) else { continue };
         let Some(b) = v.as_bool() else { return err(format!("{k} must be true or false")) };
@@ -195,7 +227,7 @@ async fn update_schedule(a: &Value, cx: &Ctx) -> R<String> {
     let slug = cx.slug(a).await?;
     let patch = schedule_input(a, true)?;
     if patch.is_empty() {
-        return err("nothing to change: pass name, title, body, cron, mode, enabled, skipIfRunning, tags, quiet, model or partOf");
+        return err("nothing to change: pass name, title, body, cron, mode, enabled, skipIfRunning, tags, quiet, model, partOf, chrome or browsers");
     }
     let sc = cx.client.update_schedule(&slug, req_str(a, "id")?, &Value::Object(patch), cx.run_env()).await?;
     Ok(format!("Updated: {}", schedule_line(&sc)))

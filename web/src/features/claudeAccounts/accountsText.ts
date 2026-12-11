@@ -54,13 +54,43 @@ export function cardAccountLine(t: { claudeAccount?: { name: string; chrome: boo
   return a.chrome ? `Uses Chrome · runs on ${a.name}` : `Runs on ${a.name}`;
 }
 
-/** A Chrome ticket waiting on the usage limit: "Uses Chrome, so it waits for A. Starts at 22:00." */
-export function chromeWaitText(t: { claudeAccount?: { name: string; chrome: boolean } | null; limit?: { resetAt: string } | null }, now = Date.now()): string | null {
-  const a = t.claudeAccount;
-  if (!a?.chrome) return null;
-  const at = t.limit?.resetAt ? ` Starts at ${clockTime(t.limit.resetAt, now)}.` : "";
-  return `Uses Chrome, so it waits for ${a.name}.${at}`;
+type ChromeWaitTicket = { claudeAccount?: { name: string; chrome: boolean } | null; limit?: { resetAt: string; chrome?: boolean } | null };
+
+/** Waits for Chrome's account because it uses Chrome (the limit says so; older waits only have claudeAccount). */
+const waitsForChrome = (t: ChromeWaitTicket): boolean => !!t.claudeAccount && (t.limit?.chrome ?? t.claudeAccount.chrome);
+
+/** A Chrome ticket waiting on the usage limit: "Waiting for A: it uses Chrome". */
+export function chromeWaitText(t: ChromeWaitTicket): string | null {
+  return waitsForChrome(t) ? `Waiting for ${t.claudeAccount!.name}: it uses Chrome` : null;
 }
+
+/** Why the board thinks it needs Chrome (`limit.chromeWhy`), for the ticket view's details. */
+export function chromeWhyText(why: string | null | undefined): string | null {
+  switch (why) {
+    case "used": return "An earlier run of it used Claude in Chrome.";
+    case "browser": return "It was set to use a Chrome.";
+    case "needs": return "It needs a Chrome device.";
+    case "tag": return "It is tagged chrome or browser.";
+    case "text": return "Its text asks for Claude in Chrome.";
+    default: return null;
+  }
+}
+
+/**
+ * The account "Run on B now" would use: the one new runs use when it isn't Chrome's, is signed in and has usage left,
+ * else the first such one in list order (the server picks the same way and answers 409 when there is none).
+ * aUsage: A's usage (/api/usage); unknown usage counts as usable, the server has the last word.
+ */
+export function otherAccount(s: ClaudeAccountsState | null, aUsage: UsageResult | null = null): ClaudeAccount | null {
+  if (!several(s)) return null;
+  const ok = (a: ClaudeAccount) => a.id !== s.chrome && a.signedIn !== false && !outOfUsage(usageOf(a, aUsage));
+  const active = accountById(s, s.active);
+  if (active && ok(active)) return active;
+  return s.accounts.find(ok) ?? null;
+}
+
+/** The hint under "Run on B now". */
+export const runOnOtherHint = (name: string): string => `On ${name} it runs without Claude in Chrome.`;
 
 /** A run whose account ran out and carried on with another: "A ran out at 17:42. Carrying on with B." */
 export function accountSwapText(t: { accountSwap?: { from: string; to: string; at: string } | null }, now = Date.now()): string | null {
@@ -73,9 +103,9 @@ export function autoSwitchLine(s: ClaudeAccountsState): string {
   return `When one runs out, use the next. Back to ${accountById(s, s.home)?.name ?? "A"} when it resets.`;
 }
 
-/** The card badge for that wait: "Chrome's account A is out · starts 4:00" (null for other tickets). */
-export function chromeLimitLabel(t: { claudeAccount?: { name: string; chrome: boolean } | null; limit?: { resetAt: string } | null }, now = Date.now()): string | null {
-  const a = t.claudeAccount;
-  if (!a?.chrome) return null;
-  return t.limit?.resetAt ? `Chrome's account ${a.name} is out · starts ${clockTime(t.limit.resetAt, now)}` : `Chrome's account ${a.name} is out`;
+/** The card badge for that wait: "Waiting for A · starts 4:00" (null for other tickets). */
+export function chromeLimitLabel(t: ChromeWaitTicket, now = Date.now()): string | null {
+  if (!waitsForChrome(t)) return null;
+  const name = t.claudeAccount!.name;
+  return t.limit?.resetAt ? `Waiting for ${name} · starts ${clockTime(t.limit.resetAt, now)}` : `Waiting for ${name}`;
 }

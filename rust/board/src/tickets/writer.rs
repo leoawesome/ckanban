@@ -425,6 +425,9 @@ impl Tickets {
             tool: truthy(input.get("tool")),
             start_from: s("startFrom"),
             dont_touch: super::dont_touch::normalize(input.get("dontTouch")),
+            // Only a caller that checked them sets these (a schedule's saved pick): the user's own route checks its own.
+            chrome: s("chrome"),
+            browsers: input.get("browsers").filter(|b| b.is_array()).cloned(),
         };
         let parent_id = nt.parent_id.clone();
         let t = {

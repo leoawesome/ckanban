@@ -108,6 +108,10 @@ impl RunLoop {
         if let Some(a) = t.get("claudeAccount").filter(|a| a.get("id").is_some() && provider == crate::provider::CLAUDE) {
             limit.insert("account".into(), a.get("id").cloned().unwrap_or(Value::Null));
             limit.insert("chrome".into(), a.get("chrome").cloned().unwrap_or(Value::Bool(false)));
+            // Why it waits for Chrome's account ("used", "browser", "needs", "tag", "text"): the card says so.
+            if let Some(why) = a.get("chromeWhy").filter(|w| w.is_string()) {
+                limit.insert("chromeWhy".into(), why.clone());
+            }
         }
         if capped && !off {
             limit.insert("capped".into(), Value::Bool(true));

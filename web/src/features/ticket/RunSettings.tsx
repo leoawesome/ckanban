@@ -6,7 +6,7 @@ import { PROVIDERS, type ProviderId } from "../../lib/models";
 import { providerInfo, ticketProvider, useProviders } from "../../hooks/useProviders";
 import { useBotName } from "../avatar/AvatarFace";
 import { Select } from "../../components/Select";
-import { ASK_CHROME, BrowserPicker, picksText, useBrowsers } from "../browsers/BrowsersDialog";
+import { BrowsersChoice, cleanPicks, ownPicks, picksText, useBrowsers } from "../browsers/BrowsersDialog";
 import { Modal } from "../../components/Modal";
 import { UsedVersion } from "./ModelWarning";
 
@@ -181,13 +181,6 @@ function RunChip({ label, value, board, options, onChange, hint, short, rows, wo
   );
 }
 
-/** A board's or ticket's list, or its old single Chrome read as a list of one (server: chromes.ts ownPicks). */
-function ownPicks(x: { browsers?: BrowserPick[] | null; chrome?: string | null }): BrowserPick[] | null {
-  if (x.browsers?.length) return x.browsers;
-  if (!x.chrome) return null;
-  return x.chrome === ASK_CHROME ? [{ kind: "ask" }] : [{ kind: "chrome", id: x.chrome }];
-}
-
 /**
  * "Browsers: Fatt Interior WhatsApp" for this ticket's runs: opens a window to tick one or more browsers with notes, or
  * to follow the main ticket's (a tool step) or the board's choice. Shown once there is a browser to pick, or the ticket
@@ -227,8 +220,7 @@ function TaskBrowsers({ state, own, defaultLabel, onSave, onClose }: {
   const [draft, setDraft] = useState<BrowserPick[]>(own ?? []);
   const [busy, setBusy] = useState(false);
   const done = async () => {
-    const clean = draft.map((d) => (d.note?.trim() ? { ...d, note: d.note.trim() } : { kind: d.kind, ...(d.id ? { id: d.id } : {}) }));
-    const next = mine && clean.length ? clean : null;
+    const next = mine ? cleanPicks(draft) : null;
     if (JSON.stringify(next) === JSON.stringify(own)) return onClose();
     setBusy(true);
     await onSave(next);
@@ -240,15 +232,8 @@ function TaskBrowsers({ state, own, defaultLabel, onSave, onClose }: {
       action={<button className="btn primary run-sheet-done" disabled={busy} onClick={() => void done()}>{busy ? "Saving…" : "Done"}</button>}>
       <div className="browsers">
         <p className="muted small browsers-intro">From this task's next run. Add or sign in to browsers in More, Browsers.</p>
-        <label className="browser-opt">
-          <input type="radio" name="task-browsers" checked={!mine} onChange={() => setMine(false)} />
-          <span className="browser-opt-main">{defaultLabel}</span>
-        </label>
-        <label className="browser-opt">
-          <input type="radio" name="task-browsers" checked={mine} onChange={() => setMine(true)} />
-          <span className="browser-opt-main">Pick for this task</span>
-        </label>
-        {mine && <BrowserPicker state={state} value={draft} onChange={setDraft} />}
+        <BrowsersChoice state={state} name="task-browsers" defaultLabel={defaultLabel} ownLabel="Pick for this task"
+          mine={mine} onMine={setMine} value={draft} onChange={setDraft} />
       </div>
     </Modal>
   );

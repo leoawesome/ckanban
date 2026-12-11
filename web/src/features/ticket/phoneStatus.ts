@@ -28,7 +28,13 @@ interface StatusTicket {
   main?: boolean;
   familyWorking?: number;
   stepsRunning?: number;
+  claudeAccount?: { name: string; chrome: boolean } | null;
+  limit?: { chrome?: boolean } | null;
 }
+
+/** "Waiting for A" for a wait on Chrome's account (several Claude accounts), else "Limit hit". */
+const limitWord = (t: StatusTicket): string =>
+  t.claudeAccount && (t.limit?.chrome ?? t.claudeAccount.chrome) ? `Waiting for ${t.claudeAccount.name}` : "Limit hit";
 
 const columnLabel = (s: Status) => COLUMNS.find((c) => c.id === (s === "ready" ? "in_progress" : s))?.label ?? s;
 
@@ -43,7 +49,7 @@ export function phoneStatus(t: StatusTicket, finish: FinishMark | null, att: { k
   if (finish) return { label: finish.label, tone: finish.tone === "failed" ? "err" : finish.tone, icon: finish.icon };
   // A main ticket whose tasks still run sits in In Progress on the board: say so, not "Ready for review" (questions still lead).
   if ((!att || att.kind === "review") && familyBusy({ id: "", order: 0, ...t })) return { label: "Working on tasks", tone: "info", busy: true };
-  if (att) return { label: att.kind === "limit" ? "Limit hit" : att.label, tone: attTone(att.kind) };
+  if (att) return { label: att.kind === "limit" ? limitWord(t) : att.label, tone: attTone(att.kind) };
   const column = { label: columnLabel(t.status), tone: "neutral" as const };
   if (t.huddleBusy) return { label: HUDDLE_WORKING, tone: "info", busy: true };
   if (t.autoHuddle && !t.running) return t.autoHuddle.state === "waiting" ? { label: "Waiting for huddle", tone: "warn" } : { label: "Auto huddle", tone: "info", busy: true };
@@ -59,7 +65,7 @@ export function phoneStatus(t: StatusTicket, finish: FinishMark | null, att: { k
     case "needs_input": return { label: "Needs your input", tone: "warn" };
     case "failed": return { label: "Failed", tone: "err" };
     case "stopped": return { label: "Stopped", tone: "neutral" };
-    case "limit": return { label: "Limit hit", tone: "warn" };
+    case "limit": return { label: limitWord(t), tone: "warn" };
     case "done": return t.status === "review" ? { label: "Ready for review", tone: "ok" } : column;
     default: return column;
   }

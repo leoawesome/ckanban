@@ -94,6 +94,49 @@ export function BrowserPicker({ state, value, onChange }: {
   );
 }
 
+/** A board's or ticket's list, or its old single Chrome read as a list of one (server: chromes.rs own_picks). */
+export function ownPicks(x: { browsers?: BrowserPick[] | null; chrome?: string | null }): BrowserPick[] | null {
+  if (x.browsers?.length) return x.browsers;
+  if (!x.chrome) return null;
+  return x.chrome === ASK_CHROME ? [{ kind: "ask" }] : [{ kind: "chrome", id: x.chrome }];
+}
+
+/** A picked list as it is saved: notes trimmed, an empty note left out; null when nothing is picked. */
+export function cleanPicks(draft: BrowserPick[]): BrowserPick[] | null {
+  const clean = draft.map((d) => (d.note?.trim() ? { ...d, note: d.note.trim() } : { kind: d.kind, ...(d.id ? { id: d.id } : {}) }));
+  return clean.length ? clean : null;
+}
+
+/**
+ * Follow the choice above (the board's or main ticket's) or pick these runs' own browsers: a ticket's Browsers window
+ * and a schedule's form.
+ */
+export function BrowsersChoice({ state, name, defaultLabel, ownLabel, mine, onMine, value, onChange }: {
+  state: BrowsersState;
+  /** The radio group's name (unique on the page). */
+  name: string;
+  defaultLabel: string;
+  ownLabel: string;
+  mine: boolean;
+  onMine: (mine: boolean) => void;
+  value: BrowserPick[];
+  onChange: (next: BrowserPick[]) => void;
+}) {
+  return (
+    <>
+      <label className="browser-opt">
+        <input type="radio" name={name} checked={!mine} onChange={() => onMine(false)} />
+        <span className="browser-opt-main">{defaultLabel}</span>
+      </label>
+      <label className="browser-opt">
+        <input type="radio" name={name} checked={mine} onChange={() => onMine(true)} />
+        <span className="browser-opt-main">{ownLabel}</span>
+      </label>
+      {mine && <BrowserPicker state={state} value={value} onChange={onChange} />}
+    </>
+  );
+}
+
 /**
  * More → Browsers, one page: the board's own browsers (board-browsers.ts: Chromes the board starts, each with its own
  * logins) as cards, Add, the user's own Chromes through the Claude extension (chromes.ts) folded, then the browsers

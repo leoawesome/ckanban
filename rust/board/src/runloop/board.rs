@@ -104,6 +104,9 @@ pub struct RunSt {
     pub draft: String,
     pub status_eligible: bool,
     pub nudged: bool,
+    /// A turn of this run hit the usage limit and waits for its reset: no queued message or status nudge follows it
+    /// on the same out-of-usage account (each would hit the limit again).
+    pub limit_hit: bool,
     /// Its end put its board in `State::ending` (taken out again once the end is over, even if the end panicked).
     pub ending: bool,
     /// The done check running now: notified to stop it (Stop on the ticket, shutdown).
@@ -112,6 +115,10 @@ pub struct RunSt {
     pub check_changed: bool,
     /// The files a shape check lists (worked out before `finish`, only when the run ends with one: `shape.rs`).
     pub shape_files: Option<Vec<Value>>,
+    /// This attempt could call Claude in Chrome (it has the tools, on Chrome's account or with one account).
+    pub chrome_possible: bool,
+    /// This attempt called a Claude in Chrome tool.
+    pub called_chrome: bool,
 }
 
 pub struct ActiveRun {
@@ -1081,6 +1088,10 @@ impl RunLoop {
             let st = run.st.lock();
             (st.stop_requested, st.prompt_msg_id.clone(), st.chat.clone())
         };
+        // The last turn hit the usage limit: the messages stay queued and go out after the limit's continue.
+        if run.st.lock().limit_hit {
+            return false;
+        }
         // Stopped, or the last reply could not even start: keep them for the user to send or discard.
         if stopped || prompt_id.as_deref() == Some(msg_id(&next)) {
             let _ = self.tickets.update_with(&run.slug, &run.id, |meta| {

@@ -15,6 +15,9 @@ test("the reason Claude needs you wins over the outcome", () => {
   expect(phoneStatus(t({ outcome: "needs_input" }), null, { kind: "questions", label: "Answer 2 questions" })).toEqual({ label: "Answer 2 questions", tone: "warn" });
   expect(phoneStatus(t({ outcome: "blocked" }), null, { kind: "blocked", label: "Blocked" }).tone).toBe("err");
   expect(phoneStatus(t({ outcome: "limit" }), null, { kind: "limit", label: "Limit hit · resets 14:00" }).label).toBe("Limit hit");
+  // Several Claude accounts: a wait on Chrome's account names it.
+  expect(phoneStatus(t({ outcome: "limit", claudeAccount: { name: "A", chrome: true }, limit: { chrome: true } }), null, { kind: "limit", label: "" }).label).toBe("Waiting for A");
+  expect(phoneStatus(t({ outcome: "limit", claudeAccount: { name: "B", chrome: false }, limit: { chrome: false } }), null, null).label).toBe("Limit hit");
 });
 
 test("outcomes and runs", () => {

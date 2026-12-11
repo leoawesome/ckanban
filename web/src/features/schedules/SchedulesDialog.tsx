@@ -24,6 +24,8 @@ import { usePhone } from "../../hooks/usePhone";
 import { planOf, planPct } from "../../lib/plan";
 import { modelLabel, modelWarning, usedVersion } from "../../lib/models";
 import { ModelWarningBanner, ModelWarningChip } from "../ticket/ModelWarning";
+import { BrowsersChoice, cleanPicks, ownPicks, picksText, useBrowsers } from "../browsers/BrowsersDialog";
+import type { BrowserPick, BrowsersState } from "../../lib/api";
 
 export const CRON_PRESETS: { label: string; cron: string }[] = [
   { label: "Hourly", cron: "0 * * * *" },
@@ -34,7 +36,7 @@ export const CRON_PRESETS: { label: string; cron: string }[] = [
 
 const FIELD_LABEL: Record<string, string> = {
   name: "name", title: "ticket title", body: "prompt", mode: "mode", cron: "timing", enabled: "on/off", skipIfRunning: "skip setting", tags: "tags",
-  quiet: "quiet setting", model: "model", partOf: "where runs go",
+  quiet: "quiet setting", model: "model", partOf: "where runs go", browsers: "browsers",
 };
 
 /** Models a schedule can pick; "" is the board's own. */
@@ -105,6 +107,7 @@ export function SchedulesDialog({ profile, schedules, jobs, jobFilter, onJobFilt
   const [confirmAll, setConfirmAll] = useState<Schedule[] | null>(null);
   const [showAllFinished, setShowAllFinished] = useState(false);
   const phone = usePhone();
+  const browserState = useBrowsers();
   useNow();
   /** The open form has unsaved edits: closing it or the window asks first. */
   const [formDirty, setFormDirty] = useState(false);
@@ -165,6 +168,8 @@ export function SchedulesDialog({ profile, schedules, jobs, jobFilter, onJobFilt
       if (s.model) parts.push(modelLabel(s.model));
       parts.push(s.mode === "auto" ? "Just do it" : "Interview first");
       if (s.partOf) parts.push(s.partOfTitle ? `in ${s.partOfTitle}` : "feature gone, so each run gets its own card");
+      const picked = browserState && picksText(s.browsers, browserState);
+      if (picked) parts.push(`uses ${picked}`);
       if (s.lastFiredAt) parts.push(`last ${s.quiet ? "check" : "ticket"} ${timeAgo(s.lastFiredAt)}`);
       // The version the newest run really used, marked in the first days after Claude switched to it.
       const used = usedVersion(s.lastModel);
@@ -246,6 +251,7 @@ export function SchedulesDialog({ profile, schedules, jobs, jobFilter, onJobFilt
         {phone && <PhoneBar title={formTitle} onBack={closeForm} />}
         <div className={phone ? "auto-scroll sched-form-scroll" : undefined}>
           <ScheduleForm key={editingSchedule?.id ?? "new"} slug={profile.slug} initial={editingSchedule ?? undefined} knownTags={boardTags(tickets)} tickets={tickets}
+            browserState={browserState} boardPicks={ownPicks(profile)}
             onDirty={setFormDirty} onCancel={closeForm} onDone={() => { setFormDirty(false); setEditing(null); }} />
         </div>
         {ask.dialog}
@@ -457,8 +463,10 @@ function History({ slug, schedule, tickets, onOpenTicket }: {
   );
 }
 
-function ScheduleForm({ slug, initial, knownTags, tickets, onDone, onCancel, onDirty }: {
+function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPicks, onDone, onCancel, onDirty }: {
   slug: string; initial?: Schedule; knownTags: { name: string; count: number }[]; tickets: Ticket[]; onDone: () => void;
+  /** The Chromes and board browsers to pick from (null: still loading); `boardPicks`: the board's own choice. */
+  browserState: BrowsersState | null; boardPicks: BrowserPick[] | null;
   /** Cancel (asks first when there are unsaved edits). */
   onCancel: () => void;
   onDirty: (dirty: boolean) => void;
@@ -476,12 +484,15 @@ function ScheduleForm({ slug, initial, knownTags, tickets, onDone, onCancel, onD
   const [quiet, setQuiet] = useState(initial?.quiet ?? false);
   const [model, setModel] = useState(initial?.model ?? "");
   const [partOf, setPartOf] = useState(initial?.partOf ?? "");
+  /** Its own browser pick (copied onto every ticket it creates), or the board's choice. */
+  const [ownBrowsers, setOwnBrowsers] = useState(!!initial?.browsers?.length);
+  const [browsers, setBrowsers] = useState<BrowserPick[]>(initial?.browsers ?? []);
   const [preview, setPreview] = useState<CronPreview | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   /** The timing field was left once: only then does its error show (not while typing). */
   const [cronTouched, setCronTouched] = useState(false);
-  const formNow = JSON.stringify([name, title, body, mode, cron, skipIfRunning, tags, quiet, model, partOf]);
+  const formNow = JSON.stringify([name, title, body, mode, cron, skipIfRunning, tags, quiet, model, partOf, ownBrowsers, browsers]);
   const [formOpened] = useState(formNow);
   useEffect(() => { onDirty(formNow !== formOpened); }, [formNow]);
 
@@ -509,7 +520,8 @@ function ScheduleForm({ slug, initial, knownTags, tickets, onDone, onCancel, onD
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (blocker) { setCronTouched(true); return; }
-    const input: ScheduleInput = { name: name.trim(), title: title.trim(), body, mode, cron: cron.trim(), skipIfRunning, tags, quiet, model: model || null, partOf: partOf || null };
+    const input: ScheduleInput = { name: name.trim(), title: title.trim(), body, mode, cron: cron.trim(), skipIfRunning, tags, quiet, model: model || null, partOf: partOf || null,
+      browsers: ownBrowsers ? cleanPicks(browsers) : null };
     setBusy(true);
     setErr(null);
     try {
@@ -593,6 +605,20 @@ function ScheduleForm({ slug, initial, knownTags, tickets, onDone, onCancel, onD
           Each run shows in that feature's Tasks tab instead of on the board. It tells the feature's main chat only when it needs you, is blocked, failed or hit the usage limit. If the main ticket is in Done, each run moves it back to Review so you see that something ran.
         </span>
       )}
+      {browserState && (ownBrowsers || browserState.boardBrowsers.length > 0 || browserState.browsers.some((b) => b.name)) && (() => {
+        const board = picksText(boardPicks, browserState);
+        const follow = partOf ? "The feature's choice, else the board's" : "Board's choice";
+        return (
+          <div className="field">
+            <div className="field-label" id={`${ids}-browsers`}>Browsers</div>
+            <div className="sched-browsers" role="radiogroup" aria-labelledby={`${ids}-browsers`}>
+              <BrowsersChoice state={browserState} name={`${ids}-browsers-choice`} defaultLabel={`${follow}${board ? ` (${board})` : ""}`}
+                ownLabel="Pick for these runs" mine={ownBrowsers} onMine={setOwnBrowsers} value={browsers} onChange={setBrowsers} />
+            </div>
+            <span className="muted small">Every ticket this schedule creates gets this pick as its own, so its runs use that Chrome.</span>
+          </div>
+        );
+      })()}
       <label className="check-row">
         <input type="checkbox" checked={skipIfRunning} onChange={(e) => setSkipIfRunning(e.target.checked)} />
         Skip a run while the previous one is still queued or running

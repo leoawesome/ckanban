@@ -165,7 +165,7 @@ impl RunLoop {
                 _ => return,
             };
             let lease = RunLoop::key(&slug, &id);
-            let browsers: Option<RunBrowsers> = if self.browsers.is_some() { Some(self.run_browsers(&slug, &id, &lease, &prep.output_dir).await) } else { None };
+            let browsers: Option<RunBrowsers> = if self.browsers.is_some() { Some(self.run_browsers(&slug, &id, &lease, &prep.output_dir, prep.provider.id() == crate::provider::CLAUDE).await) } else { None };
             if run.st.lock().stop_requested || self.shutting_down() {
                 if !self.shutting_down() {
                     self.blocking_end(&run, "Run stopped by user.".into(), obj(json!({ "outcome": "stopped", "lastActivity": null }))).await;
@@ -741,12 +741,40 @@ impl RunLoop {
         }
         let mut setup = self.run_setup(&slug, &t, &prep.profile, prep.refine, &session.session_id, session.existed, prep.system_prompt.clone(), cap, browsers.as_ref(), &prep.output_dir.to_string_lossy());
         // Which Claude account the card names ("Runs on B"); null with one account. Only written when it changed.
-        let account = ckanban_core::claude_accounts::for_run(&self.root, setup.needs_chrome)
-            .map(|a| json!({ "id": a.id, "name": a.name, "chrome": setup.needs_chrome && a.chrome }))
+        // `chromeWhy`: why it runs on Chrome's account (`claude_accounts::chrome_why`), copied into a limit wait.
+        let pick = match &setup.account {
+            Some(a) => ckanban_core::claude_accounts::Accounts::load(&self.root).run_on(&self.root, a),
+            None => ckanban_core::claude_accounts::for_run(&self.root, setup.needs_chrome),
+        };
+        // This run could call Claude in Chrome: only then does a whole run without it say the ticket doesn't need it.
+        // Evidence is kept only with several accounts (one-account boards write nothing new).
+        let several = pick.is_some();
+        let chrome_possible = setup.features.chrome && pick.as_ref().is_some_and(|a| a.chrome);
+        let why = if setup.needs_chrome { ckanban_core::claude_accounts::chrome_why(&t.json) } else { None };
+        let account = pick
+            .map(|a| {
+                let mut v = json!({ "id": a.id, "name": a.name, "chrome": setup.needs_chrome && a.chrome });
+                if let Some(w) = why.filter(|_| a.chrome) {
+                    v["chromeWhy"] = json!(w);
+                }
+                v
+            })
             .unwrap_or(Value::Null);
         if t.get("claudeAccount").unwrap_or(&Value::Null) != &account {
             self.patch_quiet(&slug, &id, obj(json!({ "claudeAccount": account })));
         }
+        // "Run on B now" is for this one run.
+        if t.get("noChromeRun").is_some_and(|v| !v.is_null()) {
+            self.patch_quiet(&slug, &id, obj(json!({ "noChromeRun": null })));
+        }
+        {
+            let mut st = run.st.lock();
+            st.chrome_possible = chrome_possible;
+            st.called_chrome = false;
+        }
+        // The first Claude in Chrome call of a ticket is saved as it happens (`usedChrome`): its later runs then
+        // keep Chrome's account. Only the tool's name is looked at, once per tool call block.
+        let mut saw_chrome = !several || t.get("usedChrome").is_some_and(|v| !v.is_null() && v != &Value::Bool(false));
         let me = self.clone();
         let r = run.clone();
         let lv = live.clone();
@@ -764,10 +792,14 @@ impl RunLoop {
             work.work.event(ev);
             me.on_event(&r, &lv, &sp, run_no, refine, ev);
             crate::chat::commands::remember_init(&init_cwd, ev, &init_projects);
-            if ev.get("type").and_then(Value::as_str) != Some("stream_event")
-                && let Some(w) = chrome_watch.as_mut()
-            {
-                w.feed(ev);
+            if ev.get("type").and_then(Value::as_str) != Some("stream_event") {
+                if let Some(w) = chrome_watch.as_mut() {
+                    w.feed(ev);
+                }
+                if !saw_chrome && super::accounts::calls_chrome(ev) {
+                    saw_chrome = true;
+                    me.used_chrome(&r);
+                }
             }
         });
         setup.cwd = session.dir.clone();
@@ -1119,6 +1151,12 @@ impl RunLoop {
         if !refine && !quiet {
             base.insert("lastRunAt".into(), Value::String(started_at.to_string()));
             base.insert("runCount".into(), ckanban_core::jsnum::num(prep.run_no));
+            // A whole work run went by without Claude in Chrome: evidence its later runs don't need it.
+            if result.is_some()
+                && let Some((k, v)) = self.ran_without_chrome(run)
+            {
+                base.insert(k, v);
+            }
         }
         let last = pending.map(Value::String).unwrap_or_else(|| self.get(slug, id).and_then(|t| t.get("lastActivity").cloned()).unwrap_or(Value::Null));
         base.insert("lastActivity".into(), last);
@@ -1152,8 +1190,9 @@ impl RunLoop {
             self.cap_reached(slug, id, base, cap, with_wf);
             return Next::Done;
         }
-        // The account hit its usage limit: not a failure of the work.
-        let limited = if quiet || result.is_some() { None } else { provider.limit(&out.events, if out.code != 0 { &out.stderr } else { "" }) };
+        // The account hit its usage limit: not a failure of the work. Quiet turns too (a reply to another ticket, a
+        // main ticket's status nudge): ending one "failed" marked a main ticket's plan stuck on a limit.
+        let limited = if result.is_some() { None } else { provider.limit(&out.events, if out.code != 0 { &out.stderr } else { "" }) };
         if let Some(m) = limited {
             // The provider's reset time (Codex: its plan window), else the one in its words (Claude).
             let reset = m.resets_at_ms.unwrap_or_else(|| super::limit::parse_reset(&m.message, self.now()));
@@ -1164,6 +1203,7 @@ impl RunLoop {
             {
                 return Next::Again(text);
             }
+            run.st.lock().limit_hit = true;
             self.limit_hit(slug, id, base, &m.message, m.resets_at_ms, provider.id());
             return Next::Done;
         }

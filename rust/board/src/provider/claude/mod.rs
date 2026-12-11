@@ -113,7 +113,10 @@ pub fn run_account(s: &mut RunSetup) -> Option<PathBuf> {
         return None;
     }
     let root = ckanban_core::DataDir::from_env().root;
-    let pick = ckanban_core::claude_accounts::for_run(&root, s.needs_chrome)?;
+    let pick = match &s.account {
+        Some(id) => ckanban_core::claude_accounts::Accounts::load(&root).run_on(&root, id)?,
+        None => ckanban_core::claude_accounts::for_run(&root, s.needs_chrome)?,
+    };
     if !pick.chrome {
         s.features.chrome = false;
     }

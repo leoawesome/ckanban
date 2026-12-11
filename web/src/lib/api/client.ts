@@ -575,6 +575,9 @@ export const api = {
   capContinue: (slug: string, id: string, addUsd: number) => req<Ticket>("POST", `${t(slug, id)}/cap-continue`, { addUsd }),
   limitContinue: (slug: string, id: string) => req<Ticket>("POST", `${t(slug, id)}/limit`, { action: "continue" }),
   /** Usage limit: turn the automatic continue at the reset on or off for this ticket. */
+  /** Claude accounts: run a ticket waiting for Chrome's account now on another account, without Claude in Chrome. */
+  limitRunWithoutChrome: (slug: string, id: string) =>
+    req<{ account: string; ticket: Ticket }>("POST", `${t(slug, id)}/limit`, { action: "run-without-chrome" }),
   limitAuto: (slug: string, id: string, auto: boolean) => req<Ticket>("POST", `${t(slug, id)}/limit`, { auto }),
   planningCommand: (slug: string, id: string) => req<{ command: string }>("POST", `${t(slug, id)}/planning-command`),
   /** Raw image bytes; the server saves them and returns the URL to put in markdown. */

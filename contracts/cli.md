@@ -853,8 +853,8 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `read_artifact` | `url`* string | yes |
 | `publish_artifact` | `html`* string, `url` string, `title` string | yes |
 | `list_schedules` | `profile` string | yes |
-| `create_schedule` | `profile` string, `name`* string, `title`* string, `body`* string, `cron`* string, `mode` string (auto\|interview), `enabled` boolean, `skipIfRunning` boolean, `tags` string[], `quiet` boolean, `partOf` string, `model` string |  |
-| `update_schedule` | `profile` string, `id`* string, `name` string, `title` string, `body` string, `cron` string, `mode` string (auto\|interview), `enabled` boolean, `skipIfRunning` boolean, `tags` string[], `quiet` boolean, `partOf` string, `model` string |  |
+| `create_schedule` | `profile` string, `name`* string, `title`* string, `body`* string, `cron`* string, `mode` string (auto\|interview), `enabled` boolean, `skipIfRunning` boolean, `tags` string[], `quiet` boolean, `partOf` string, `model` string, `chrome` string, `browsers` object[] |  |
+| `update_schedule` | `profile` string, `id`* string, `name` string, `title` string, `body` string, `cron` string, `mode` string (auto\|interview), `enabled` boolean, `skipIfRunning` boolean, `tags` string[], `quiet` boolean, `partOf` string, `model` string, `chrome` string, `browsers` object[] |  |
 | `delete_schedule` | `profile` string, `id`* string, `reason` string |  |
 | `propose_helper_rule` | `text`* string, `reason` string | yes |
 | `run_schedule` | `profile` string, `id`* string |  |
