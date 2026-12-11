@@ -82,7 +82,9 @@ impl RunLoop {
     pub(super) fn carry_due(t: &crate::index::ticket::Tk, to: &Accounts) -> bool {
         let l = t.get("limit");
         let waits_on = l.and_then(|l| l.get("account")).and_then(Value::as_str);
-        let chrome = l.and_then(|l| l.get("chrome")).and_then(Value::as_bool).unwrap_or(true);
+        // Waits for Chrome's account only if it still needs Chrome by today's rule (an older, wider rule marked
+        // tickets that only mention Chrome).
+        let chrome = l.and_then(|l| l.get("chrome")).and_then(Value::as_bool).unwrap_or(true) && accounts::needs_chrome(&t.json);
         t.s("outcome") == Some("limit")
             && t.status != "done"
             && !chrome

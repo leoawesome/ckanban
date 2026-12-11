@@ -79,7 +79,7 @@ test("add B, make it active: plain runs use B's folder, Chrome runs stay on A", 
   await until(async () => (await view(d, SLUG, plain.id)).claudeAccount?.name === "B" || null);
   expect((await view(d, SLUG, plain.id)).claudeAccount).toEqual({ id: "b", name: "B", chrome: false });
 
-  const chrome = await runTicket("X replies", "Use Chrome to post the replies.");
+  const chrome = await runTicket("X replies", "Post the replies in Chrome: select_browser with its deviceId.");
   expect(chrome.call.env.CLAUDE_CONFIG_DIR).toBe(d.env.CLAUDE_CONFIG_DIR);
   await until(async () => (await view(d, SLUG, chrome.id)).claudeAccount?.name === "A" || null);
   expect((await view(d, SLUG, chrome.id)).claudeAccount).toEqual({ id: "default", name: "A", chrome: true });

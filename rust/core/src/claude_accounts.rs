@@ -327,21 +327,33 @@ pub fn for_run(root: &Path, needs_chrome: bool) -> Option<RunAccount> {
     Accounts::load(root).for_run(root, needs_chrome)
 }
 
-/// Whether a ticket's runs need Claude in Chrome: the ticket picked a Chrome itself (`browsers`), or its title, text
-/// or tags name Chrome or the browser (a posting schedule's tickets say which Chrome to use). A board's default
-/// Chrome doesn't count: most boards have one, and code tickets on them don't need it. A wrong yes only keeps a run
-/// on Chrome's account, as before accounts existed.
+/// Whether a ticket's runs need Claude in Chrome: the ticket picked a Chrome itself (`browsers`, or the old `chrome`),
+/// needs a Chrome device (`needs: ["chrome-..."]`), is tagged chrome or browser, or its title or text tells the run how
+/// to reach Chrome (a posting schedule's tickets name the deviceId or `select_browser`). Only mentioning Chrome or the
+/// browser doesn't count: a ticket about the Chrome extension or a browser bug is code work and can run on any
+/// account. A board's default Chrome doesn't count either: most boards have one, and code tickets on them don't need
+/// it. A wrong yes only keeps a run on Chrome's account, as before accounts existed.
 pub fn needs_chrome(ticket: &Map<String, Value>) -> bool {
     let picks = ticket.get("browsers").and_then(Value::as_array);
     if picks.into_iter().flatten().any(|p| p.get("kind").and_then(Value::as_str) == Some("chrome")) {
         return true;
     }
-    let mentions = |s: &str| {
+    if ticket.get("chrome").and_then(Value::as_str).is_some_and(|c| !c.is_empty()) {
+        return true;
+    }
+    let list = |k: &str| ticket.get(k).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_lowercase).collect::<Vec<_>>();
+    if list("needs").iter().any(|n| n.starts_with("chrome")) {
+        return true;
+    }
+    if list("tags").iter().any(|t| t.contains("chrome") || t.contains("browser")) {
+        return true;
+    }
+    // How a run is told to use Claude in Chrome; words a run can't act on without the browser.
+    const HOW: [&str; 4] = ["deviceid", "select_browser", "list_connected_browsers", "claude-in-chrome__"];
+    ["title", "body"].iter().filter_map(|k| ticket.get(*k).and_then(Value::as_str)).any(|s| {
         let s = s.to_lowercase();
-        s.contains("chrome") || s.contains("browser")
-    };
-    ["title", "body"].iter().any(|k| ticket.get(*k).and_then(Value::as_str).is_some_and(mentions))
-        || ticket.get("tags").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).any(mentions)
+        HOW.iter().any(|h| s.contains(h))
+    })
 }
 
 /// Claude Code's Keychain item for a config folder (Claude 2.1+, as Orca's `claudeKeychainService`).
@@ -545,10 +557,15 @@ mod tests {
     fn which_tickets_need_chrome() {
         let t = |v: Value| v.as_object().unwrap().clone();
         assert!(needs_chrome(&t(json!({ "title": "X replies", "body": "Use Chrome deviceId 8e2..." }))));
-        assert!(needs_chrome(&t(json!({ "title": "Check the site in the browser" }))));
+        assert!(needs_chrome(&t(json!({ "title": "Inbox", "body": "list_connected_browsers, then select_browser" }))));
         assert!(needs_chrome(&t(json!({ "title": "x", "browsers": [{ "kind": "chrome", "id": "d" }] }))));
+        assert!(needs_chrome(&t(json!({ "title": "x", "chrome": "8e2" }))));
+        assert!(needs_chrome(&t(json!({ "title": "x", "needs": ["chrome-personal"] }))));
         assert!(needs_chrome(&t(json!({ "title": "x", "tags": ["chrome"] }))));
         assert!(!needs_chrome(&t(json!({ "title": "Fix login bug", "body": "in rust/", "browsers": [{ "kind": "board", "id": "w" }] }))));
+        // Talking about Chrome or the browser is not using it.
+        assert!(!needs_chrome(&t(json!({ "title": "Several Claude accounts", "body": "the Claude in Chrome extension only pairs with its own account" }))));
+        assert!(!needs_chrome(&t(json!({ "title": "Fix the browser pane crash", "needs": ["iphone-15"] }))));
     }
 
     #[test]
