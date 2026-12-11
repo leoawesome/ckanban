@@ -25,8 +25,9 @@ pub const SLOW_EVERY: Duration = Duration::from_secs(30 * 60);
 const FIRST_POLL: Duration = Duration::from_secs(30);
 /// From this share used, a window warns (as Codex's).
 pub const WARN_AT: f64 = super::super::codex::usage::WARN_AT;
-/// How long one usage command may take (`grok usage --json` takes 7 to 13 seconds on a Mac).
-const POLL_WAIT: Duration = Duration::from_secs(40);
+/// How long one usage command may take: `grok usage --json` takes 7 to 13 seconds, and over 30 on a busy Mac when it
+/// first starts Grok's background service. It runs in the background, so a long wait costs nothing.
+const POLL_WAIT: Duration = Duration::from_secs(90);
 /// A limit asks for a poll at most this often (several runs can stop at the same limit).
 pub const REFRESH_GAP: Duration = Duration::from_secs(60);
 
