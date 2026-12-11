@@ -56,7 +56,8 @@ describe("GET /api/providers", () => {
       { id: "gpt-fake-1", label: "GPT Fake 1", efforts: ["low", "medium", "high"], default: true, defaultEffort: "medium" },
       { id: "gpt-fake-mini", label: "GPT Fake Mini", efforts: ["low"], default: false, defaultEffort: "low" },
     ]);
-    expect(Object.values(codex.capabilities).every((v) => v === false)).toBe(true);
+    // Codex's plan meter shows in the header and its tickets' Usage tab; every other board feature stays off.
+    expect(Object.entries(codex.capabilities).filter(([, v]) => v).map(([k]) => k)).toEqual(["usageMeter"]);
     // The fake agy: signed in, one model per base id with the efforts its ids carry (agy's own default effort: high).
     expect(gemini).toMatchObject({ id: "gemini", name: "Gemini", installed: true, signedIn: true, plan: null, account: null, usage: null });
     expect(gemini.models).toEqual([
