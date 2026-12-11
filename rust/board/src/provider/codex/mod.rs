@@ -89,6 +89,7 @@ impl Provider for CodexProvider {
     }
 
     fn capabilities(&self) -> Capabilities {
+        // `browser` stays off: no own browser worked in a board run on this Mac (provider README, "browser").
         // Its plan windows (`usage.rs`) show in the header and its runs' plan share in the ticket's Usage tab; it reports
         // the tokens a conversation uses and its window (`system`/`context_usage` events, `translate.rs`).
         Capabilities { usage_meter: true, context_total: true, ..Capabilities::default() }

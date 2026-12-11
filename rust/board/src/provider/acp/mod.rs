@@ -63,6 +63,7 @@ impl Provider for AcpProvider {
     }
 
     fn capabilities(&self) -> Capabilities {
+        // `browser` stays off: no own browser worked in a board run on this Mac (provider README, "browser").
         // Its plan meter (`usage_args`) and the tokens a conversation uses with its window (`system`/`context_usage`).
         Capabilities { usage_meter: self.dialect.usage_args().is_some(), context_total: true, ..Capabilities::default() }
     }
