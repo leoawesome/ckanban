@@ -111,6 +111,22 @@ fn tools_list() -> &'static str {
     T.get_or_init(|| TOOLS_JSON.lines().filter(|l| l.starts_with('{')).map(|l| l.trim_end_matches(',')).collect::<Vec<_>>().join(","))
 }
 
+/// The tools/list array of an ask_ticket answer (`CKANBAN_ASK`): only the reading tools in `ASK_TOOLS`.
+fn ask_tools_list() -> &'static str {
+    static T: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    T.get_or_init(|| {
+        TOOLS_JSON
+            .lines()
+            .filter(|l| l.starts_with('{'))
+            .map(|l| l.trim_end_matches(','))
+            .filter(|l| serde_json::from_str::<Value>(l).ok().and_then(|v| v.get("name").and_then(Value::as_str).map(|n| ASK_TOOLS.contains(&n))).unwrap_or(false))
+            .collect::<Vec<_>>()
+            .join(",")
+    })
+}
+
+use ckanban_board::runloop::ask::ASK_TOOLS;
+
 /// `ckanban-rs mcp`: serves stdin/stdout until stdin ends, then waits for the calls still running.
 pub fn main() -> std::process::ExitCode {
     let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
@@ -219,7 +235,7 @@ async fn handle_message(msg: &Value, ctx: &Ctx) -> Option<String> {
             ))
         }
         Some("ping") => reply("{}".into()),
-        Some("tools/list") => reply(format!(r#"{{"tools":[{}]}}"#, tools_list())),
+        Some("tools/list") => reply(format!(r#"{{"tools":[{}]}}"#, if ctx.ask().is_some() { ask_tools_list() } else { tools_list() })),
         Some("tools/call") => {
             let name = match js::get(&params, "name") {
                 None | Some(Value::Null) => String::new(),
@@ -260,6 +276,9 @@ async fn call_tool(name: &str, args: Option<&Value>, ctx: &Ctx) -> String {
         Some(a) => a,
     };
     let out = async {
+        if let Some((_, target)) = ctx.ask() {
+            ask_check(name, args, target)?;
+        }
         if f.changes && !f.allow_in_run && !f.planner_scope {
             assert_can_change(&ctx.env)?;
         }
@@ -308,6 +327,20 @@ async fn run_tool(name: &str, a: &Value, cx: &Ctx) -> R<String> {
     err(format!("unknown tool {name}"))
 }
 
+/// An ask_ticket answer (`CKANBAN_ASK`) reads its one ticket: only the `ASK_TOOLS`, and only about `target` (the
+/// daemon checks the same on every request).
+fn ask_check(name: &str, args: &Value, target: &str) -> R<()> {
+    if !ASK_TOOLS.contains(&name) {
+        return err(format!("{name} doesn't work in an ask_ticket answer: only search_chat, read_chat, get_ticket and get_family, about ticket {target}"));
+    }
+    for key in ["id", "ticket"] {
+        if let Some(other) = opt_str(args, key).filter(|v| *v != target) {
+            return err(format!("this ask_ticket answer may only read ticket {target}, not {other}"));
+        }
+    }
+    Ok(())
+}
+
 // ---- What every group uses (src/mcp/shared.ts and the profile lookup of src/cli/client.ts) ----
 
 /// Board runs may read the board but not change it (assertCanChange).
@@ -340,7 +373,7 @@ impl Ctx {
     /// (`CKANBAN_OUTPUT_DIR` alone, `board/src/runloop/ask.rs`) started this process.
     /// Its `x-ckanban-source` for a chat message: `outside:<client name>` (`outside` when the client gave none).
     pub fn outside_source(&self) -> Option<String> {
-        let board = [RUN_ENV, client::QUICK_CHAT_ENV, client::FRONT_DESK_ENV, client::HUDDLE_AGENT_ENV, OUTPUT_DIR_ENV].iter().any(|k| self.env.get(k).is_some());
+        let board = [RUN_ENV, client::QUICK_CHAT_ENV, client::FRONT_DESK_ENV, client::HUDDLE_AGENT_ENV, OUTPUT_DIR_ENV, client::ASK_ENV].iter().any(|k| self.env.get(k).is_some());
         if board {
             return None;
         }
@@ -355,6 +388,13 @@ impl Ctx {
         let (board, id) = self.env.get(client::QUICK_CHAT_ENV)?.split_once('/')?;
         (!board.is_empty() && !id.is_empty()).then_some((board, id))
     }
+    /// An ask_ticket answer this process serves (`CKANBAN_ASK` = "<board>/<ticket>/<secret>"): the board and the one
+    /// ticket it may read.
+    pub fn ask(&self) -> Option<(&str, &str)> {
+        let mut it = self.env.get(client::ASK_ENV)?.splitn(3, '/');
+        let (board, id) = (it.next()?, it.next()?);
+        (!board.is_empty() && !id.is_empty()).then_some((board, id))
+    }
     /// The Telegram front desk's run (`CKANBAN_FRONTDESK`).
     pub fn front_desk(&self) -> bool {
         self.env.get(client::FRONT_DESK_ENV).is_some()
@@ -365,6 +405,13 @@ impl Ctx {
 
     /// slugFor: `profile`, else the run's board, else the board whose folder holds the working folder.
     pub async fn slug(&self, args: &Value) -> R<String> {
+        // An ask_ticket answer stays on its ticket's board.
+        if let Some((board, _)) = self.ask() {
+            return match js::s(args, "profile").filter(|p| !js::trim(p).is_empty()) {
+                Some(p) if p != board => err(format!("this ask_ticket answer may only read board {board}")),
+                _ => Ok(board.to_string()),
+            };
+        }
         let explicit = js::s(args, "profile").filter(|p| !js::trim(p).is_empty()).map(str::to_string).or_else(|| self.run_profile().map(str::to_string));
         let profiles = self.client.list_profiles().await?;
         let list = profiles.as_array().cloned().unwrap_or_default();

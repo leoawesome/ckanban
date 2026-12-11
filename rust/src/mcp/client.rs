@@ -22,6 +22,9 @@ pub const HUDDLE_HEADER: &str = "x-ckanban-huddle-agent";
 pub const SOURCE_HEADER: &str = "x-ckanban-source";
 pub const FRONT_DESK_ENV: &str = "CKANBAN_FRONTDESK";
 pub const FRONT_DESK_HEADER: &str = "x-ckanban-frontdesk";
+/// An ask_ticket answer's pass (`ckanban_board::runloop::ask`): its tools read one ticket and nothing else.
+pub const ASK_ENV: &str = ckanban_board::runloop::ask::ASK_ENV;
+pub const ASK_HEADER: &str = ckanban_board::runloop::ask::ASK_HEADER;
 /// The daemon held a Telegram front desk request for the user's Confirm tap (src/helper/frontdesk-id.ts).
 const CONFIRM_STATUS: u16 = 202;
 /// Comments get_ticket prints at a time (COMMENTS_PAGE).
@@ -66,6 +69,8 @@ pub struct Client {
     /// CKANBAN_FRONTDESK and CKANBAN_QUICK_CHAT of this process, sent on every request.
     front_desk: Option<String>,
     quick_chat: Option<String>,
+    /// CKANBAN_ASK, sent on every request: the daemon then lets it read only its one ticket.
+    ask: Option<String>,
 }
 
 type Headers = Vec<(&'static str, String)>;
@@ -80,6 +85,7 @@ impl Client {
             base: format!("http://127.0.0.1:{port}"),
             front_desk: env.get(FRONT_DESK_ENV).map(str::to_string),
             quick_chat: env.get(QUICK_CHAT_ENV).map(str::to_string),
+            ask: env.get(ASK_ENV).map(str::to_string),
         }
     }
 
@@ -93,6 +99,9 @@ impl Client {
         }
         if let Some(qc) = &self.quick_chat {
             b = b.header(QUICK_CHAT_HEADER, qc);
+        }
+        if let Some(a) = &self.ask {
+            b = b.header(ASK_HEADER, a);
         }
         for (k, v) in extra {
             b = b.header(k, v);
