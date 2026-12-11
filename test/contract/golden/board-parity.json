@@ -189,7 +189,7 @@
   "value": {
    "what": "schedule",
    "status": 201,
-   "data": "{\n \"active\": false,\n \"body\": \"Look at it.\",\n \"createdAt\": \"<time>\",\n \"cron\": \"0 9 * * *\",\n \"enabled\": true,\n \"id\": \"<id11>\",\n \"lastError\": null,\n \"lastFiredAt\": null,\n \"mode\": \"auto\",\n \"model\": null,\n \"name\": \"Daily check\",\n \"nextRunAt\": \"<time>\",\n \"partOf\": null,\n \"quiet\": false,\n \"skipIfRunning\": true,\n \"summary\": \"Every day at 09:00\",\n \"tags\": [],\n \"title\": \"Check the build\",\n \"updatedAt\": \"<time>\"\n}"
+   "data": "{\n \"active\": false,\n \"body\": \"Look at it.\",\n \"browsers\": null,\n \"createdAt\": \"<time>\",\n \"cron\": \"0 9 * * *\",\n \"enabled\": true,\n \"id\": \"<id11>\",\n \"lastError\": null,\n \"lastFiredAt\": null,\n \"mode\": \"auto\",\n \"model\": null,\n \"name\": \"Daily check\",\n \"nextRunAt\": \"<time>\",\n \"partOf\": null,\n \"quiet\": false,\n \"skipIfRunning\": true,\n \"summary\": \"Every day at 09:00\",\n \"tags\": [],\n \"title\": \"Check the build\",\n \"updatedAt\": \"<time>\"\n}"
   }
  },
  {
@@ -197,7 +197,7 @@
   "value": {
    "what": "schedule pause",
    "status": 200,
-   "data": "{\n \"active\": false,\n \"body\": \"Look at it.\",\n \"createdAt\": \"<time>\",\n \"cron\": \"0 9 * * *\",\n \"enabled\": false,\n \"id\": \"<id11>\",\n \"lastError\": null,\n \"lastFiredAt\": null,\n \"mode\": \"auto\",\n \"model\": null,\n \"name\": \"Daily check\",\n \"nextRunAt\": null,\n \"partOf\": null,\n \"quiet\": false,\n \"skipIfRunning\": true,\n \"summary\": \"Every day at 09:00\",\n \"tags\": [],\n \"title\": \"Check the build\",\n \"updatedAt\": \"<time>\"\n}"
+   "data": "{\n \"active\": false,\n \"body\": \"Look at it.\",\n \"browsers\": null,\n \"createdAt\": \"<time>\",\n \"cron\": \"0 9 * * *\",\n \"enabled\": false,\n \"id\": \"<id11>\",\n \"lastError\": null,\n \"lastFiredAt\": null,\n \"mode\": \"auto\",\n \"model\": null,\n \"name\": \"Daily check\",\n \"nextRunAt\": null,\n \"partOf\": null,\n \"quiet\": false,\n \"skipIfRunning\": true,\n \"summary\": \"Every day at 09:00\",\n \"tags\": [],\n \"title\": \"Check the build\",\n \"updatedAt\": \"<time>\"\n}"
   }
  },
  {
@@ -205,7 +205,7 @@
   "value": {
    "what": "schedules",
    "status": 200,
-   "data": "[\n {\n  \"active\": false,\n  \"body\": \"Look at it.\",\n  \"createdAt\": \"<time>\",\n  \"cron\": \"0 9 * * *\",\n  \"enabled\": false,\n  \"id\": \"<id11>\",\n  \"lastError\": null,\n  \"lastFiredAt\": null,\n  \"mode\": \"auto\",\n  \"model\": null,\n  \"name\": \"Daily check\",\n  \"nextRunAt\": null,\n  \"partOf\": null,\n  \"pausedAt\": \"<time>\",\n  \"pausedBy\": \"user\",\n  \"quiet\": false,\n  \"quietPerDay\": [],\n  \"skipIfRunning\": true,\n  \"spend7dPlan\": null,\n  \"spend7dUsd\": 0,\n  \"summary\": \"Every day at 09:00\",\n  \"tags\": [],\n  \"title\": \"Check the build\",\n  \"updatedAt\": \"<time>\"\n }\n]"
+   "data": "[\n {\n  \"active\": false,\n  \"body\": \"Look at it.\",\n  \"browsers\": null,\n  \"createdAt\": \"<time>\",\n  \"cron\": \"0 9 * * *\",\n  \"enabled\": false,\n  \"id\": \"<id11>\",\n  \"lastError\": null,\n  \"lastFiredAt\": null,\n  \"mode\": \"auto\",\n  \"model\": null,\n  \"name\": \"Daily check\",\n  \"nextRunAt\": null,\n  \"partOf\": null,\n  \"pausedAt\": \"<time>\",\n  \"pausedBy\": \"user\",\n  \"quiet\": false,\n  \"quietPerDay\": [],\n  \"skipIfRunning\": true,\n  \"spend7dPlan\": null,\n  \"spend7dUsd\": 0,\n  \"summary\": \"Every day at 09:00\",\n  \"tags\": [],\n  \"title\": \"Check the build\",\n  \"updatedAt\": \"<time>\"\n }\n]"
   }
  },
  {
@@ -509,7 +509,7 @@
  },
  {
   "label": "file profiles/parity/schedules/<id11>.json",
-  "value": "{\n  \"id\": \"<id11>\",\n  \"name\": \"Daily check\",\n  \"title\": \"Check the build\",\n  \"cron\": \"0 9 * * *\",\n  \"mode\": \"auto\",\n  \"body\": \"Look at it.\",\n  \"enabled\": false,\n  \"skipIfRunning\": true,\n  \"tags\": [],\n  \"quiet\": false,\n  \"model\": null,\n  \"partOf\": null,\n  \"createdAt\": \"<time>\",\n  \"updatedAt\": \"<time>\",\n  \"lastFiredAt\": null,\n  \"lastError\": null,\n  \"nextRunAt\": null\n}\n"
+  "value": "{\n  \"id\": \"<id11>\",\n  \"name\": \"Daily check\",\n  \"title\": \"Check the build\",\n  \"cron\": \"0 9 * * *\",\n  \"mode\": \"auto\",\n  \"body\": \"Look at it.\",\n  \"enabled\": false,\n  \"skipIfRunning\": true,\n  \"tags\": [],\n  \"quiet\": false,\n  \"model\": null,\n  \"partOf\": null,\n  \"browsers\": null,\n  \"createdAt\": \"<time>\",\n  \"updatedAt\": \"<time>\",\n  \"lastFiredAt\": null,\n  \"lastError\": null,\n  \"nextRunAt\": null\n}\n"
  },
  {
   "label": "file profiles/parity/tickets/<ticket0>/activity.jsonl",
