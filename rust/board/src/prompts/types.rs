@@ -35,6 +35,10 @@ pub struct Ticket {
     /// the run, not read from the ticket. None: Claude, whose words stay as they were.
     #[serde(skip)]
     pub ai_name: Option<String>,
+    /// That other AI has a browser of its own (its `browser` capability: a built-in browser or computer use); set by
+    /// the run. Read only when `ai_name` is set.
+    #[serde(skip)]
+    pub ai_browser: bool,
 }
 
 impl Ticket {

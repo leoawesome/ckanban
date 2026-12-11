@@ -128,7 +128,11 @@ impl RunLoop {
             let log = log_follow_up(&Self::log_of(&t), json!({ "at": iso(now), "kind": "missed", "dueAt": due }));
             return self.patch(slug, id, obj(json!({ "followUp": missed, "followUpLog": log })));
         }
-        let text = crate::prompts::chat::follow_up_wake_prompt(&super::prompt::prompt_ticket(&t), now, manual);
+        let mut pticket = super::prompt::prompt_ticket(&t);
+        if let Ok(p) = self.run_provider(slug, id) {
+            super::prompt::set_prompt_ai(&mut pticket, &self.root, p.as_ref());
+        }
+        let text = crate::prompts::chat::follow_up_wake_prompt(&pticket, now, manual);
         let log = log_follow_up(&Self::log_of(&t), json!({ "at": iso(now), "kind": "woke", "dueAt": due, "note": f.get("note").cloned().unwrap_or(Value::Null) }));
         self.patch(slug, id, obj(json!({ "followUp": null, "followUpLog": log })))?;
         match self.chat(slug, id, &text, ChatOptions { follow_up: true, ..Default::default() }) {
