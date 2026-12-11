@@ -35,6 +35,7 @@ import { useBoardSounds } from "../features/helper/useBoardSounds";
 import { QuickChatPane } from "../features/quickchat/QuickChat";
 import { usePhone } from "../hooks/usePhone";
 import { StatusPill, UsageBox } from "../features/usage/UsagePill";
+import { useUsageAlert } from "../features/usage/PlanUsage";
 import { LowDiskBanner } from "../features/disk/LowDiskBanner";
 import { UpdateBanner } from "../features/update/UpdateBanner";
 import { BoardDownStrip, useBoardDown } from "../features/offline/BoardDownStrip";
@@ -182,6 +183,8 @@ export function App() {
   const [usageRequest, setUsageRequest] = useState(0);
   // Plan usage and the plan's totals: the header pill, and the More sheet on phones.
   const usage = useUsage();
+  // The More dot also lights when the Claude account in use, Chrome's, or another AI is full (phone only shows it).
+  const usageAlert = useUsageAlert(usage);
   const [boardSwitcher, setBoardSwitcher] = useState(false);
   // Command to type into the Terminal panel (e.g. "claude mcp login x"); n makes repeats count.
   const [panelCommand, setPanelCommand] = useState<{ text: string; n: number } | null>(null);
@@ -1207,11 +1210,11 @@ export function App() {
       )}
       {phone && profile && (
         <PhoneNav tab={msgRoute ? null : phoneTab} alerts={alerts} inbox={inbox.length} onTab={showPhoneTab}
-          onMore={() => setMoreOpen(true)} moreAlert={teamNews || mcpAttention > 0 || scheduleFails > 0}
-          moreSays={teamNews ? teamButtonText(liveHuddles, learnedNew).label : undefined} />
+          onMore={() => setMoreOpen(true)} moreAlert={teamNews || mcpAttention > 0 || scheduleFails > 0 || !!usageAlert}
+          moreSays={[teamNews ? teamButtonText(liveHuddles, learnedNew).label : null, usageAlert].filter(Boolean).join("; ") || undefined} />
       )}
       {moreOpen && <MoreSheet items={phoneMain} rare={phoneRare} footer={menuFooter} onClose={() => setMoreOpen(false)}
-        top={<UsageBox state={usage} />} bottom={<ThemePicker />} />}
+        top={<UsageBox state={usage} board={!profile ? undefined : !ticketsLoaded ? null : { ...running, queued, awake }} />} bottom={<ThemePicker />} />}
       {phoneAccess && (
         <PhoneAccessDialog onClose={() => setPhoneAccess(false)}
           onOpenTicket={(board, id) => {

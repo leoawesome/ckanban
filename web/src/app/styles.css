@@ -182,6 +182,9 @@
   /* Reading widths: the ticket chat and plan column, and the quick-chat and huddle threads. */
   --read-max: 1100px;
   --thread-max: 760px;
+  /* The header plan usage popup and its two window columns. */
+  --usage-pop-w: 452px;
+  --usage-cell-w: 112px;
   /* Phone touch target (MASTER §10). */
   --tap: 44px;
   /* Motion: hover and exits, menus and chips, dialogs and sheets. Arrivals ease out, exits ease in. */
@@ -3068,71 +3071,113 @@ input[aria-invalid="true"] { border-color: var(--err); }
 .badge.queued { background: var(--warn-soft); color: var(--warn); }
 .pill.warn { background: var(--warn-soft); color: var(--warn); font-weight: 600; white-space: nowrap; }
 
-/* header usage pill + popover (Claude plan limits) */
-.usage { position: relative; }
+/* Header plan usage (features/usage/UsagePill.tsx, PlanUsage.tsx): the run count, one meter per AI, the popup. */
+.usage { position: relative; display: flex; align-items: center; gap: var(--sp-2h); }
 button.pill { border: 0; cursor: pointer; font-family: inherit; }
 button.pill:hover { color: var(--text); }
 .pill.err { background: var(--err-soft); color: var(--err); font-weight: 600; white-space: nowrap; }
 .usage-pill { white-space: nowrap; }
+/* The meters: one pill track, a face and the fullest window's % (or "Full") each, the account in use outlined. */
+.plan-meters { display: flex; align-items: center; gap: var(--sp-1); padding: var(--sp-1); border-radius: var(--r-pill); background: var(--surface-2); }
+.plan-meter-wrap { position: relative; display: flex; }
+.plan-meter {
+  display: inline-flex; align-items: center; gap: var(--sp-2h); min-height: 24px; padding: var(--sp-1) var(--sp-3) var(--sp-1) var(--sp-1);
+  border: 0; border-radius: var(--r-pill); background: transparent; color: var(--text); cursor: pointer;
+  font-family: inherit; font-size: var(--fs-xs); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.plan-meter:hover { background: var(--surface); }
+.plan-meter.on { background: var(--surface); box-shadow: inset 0 0 0 1px var(--accent); }
+.plan-meter.warn { color: var(--warn); }
+.plan-meter.err { color: var(--err); }
+/* The meter's details on hover or focus (the button names them with aria-describedby). */
+.plan-tip {
+  display: none; position: absolute; left: 0; top: calc(100% + var(--sp-3)); z-index: var(--z-tip); width: max-content; max-width: 280px;
+  padding: var(--sp-3) var(--sp-3h); border-radius: var(--r-sm); background: var(--text); color: var(--surface);
+  box-shadow: var(--shadow-pop); font-size: var(--fs-xs); line-height: 1.5; white-space: normal; pointer-events: none;
+}
+.plan-tip b { display: block; font-size: var(--fs-sm); }
+.plan-tip span { display: block; font-variant-numeric: tabular-nums; }
+.plan-meter-wrap:hover .plan-tip, .plan-meter-wrap:focus-within .plan-tip { display: block; }
+/* A face with the account letter in its corner. */
+.plan-face { position: relative; flex: none; display: inline-flex; }
+/* Dark mode: a soft light circle behind every AI face (header meters, popup and phone rows, Claude accounts), so the
+   black tiles of Codex's owl and Grok's cat stand out from the dark header and sheet. Light mode has none. */
+[data-theme="dark"] .plan-face { isolation: isolate; }
+[data-theme="dark"] .plan-face::before {
+  content: ""; position: absolute; inset: calc(-1 * var(--sp-1)); z-index: -1; border-radius: var(--r-pill); background: var(--muted);
+}
+.plan-letter {
+  position: absolute; right: calc(-1 * var(--sp-2)); bottom: calc(-1 * var(--sp-1)); min-width: 13px; height: 13px; padding: 0 var(--sp-1);
+  display: grid; place-items: center; border-radius: var(--r-pill); border: 1px solid var(--border-strong); background: var(--surface);
+  color: var(--text); font-family: inherit; font-size: var(--fs-2xs); font-weight: 700; line-height: 1;
+}
 .usage-pop {
-  position: absolute; left: 0; top: calc(100% + 6px); z-index: var(--z-menu); width: 300px; padding: var(--sp-5);
-  /* Several Claude accounts make it taller: it scrolls instead of running off a short window. */
-  max-height: calc(100dvh - var(--sp-7) * 2); overflow-y: auto;
+  position: absolute; left: 0; top: calc(100% + 6px); z-index: var(--z-menu); width: var(--usage-pop-w); max-width: calc(100vw - var(--sp-7));
+  padding: var(--sp-4); max-height: calc(100dvh - var(--sp-7) * 2); overflow-y: auto;
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); box-shadow: var(--shadow-pop);
 }
-.usage-pop h4 { margin: 0 0 var(--sp-3h); font-size: var(--fs-sm); }
-.usage-runs { margin-bottom: var(--sp-4); padding-bottom: var(--sp-3h); border-bottom: 1px solid var(--border); }
-.usage-runs .usage-sub + .usage-sub { margin-top: var(--sp-2); }
-.usage-error { margin: 0 0 var(--sp-4); font-size: var(--fs-sm); color: var(--err); }
+.plan-head { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-3); }
+.plan-head h4 { margin: 0; font-size: var(--fs-md); }
+.plan-updated { flex: 1; font-size: var(--fs-xs); color: var(--muted); }
+.plan-refresh, .plan-back { width: 28px; height: 28px; }
+.plan-refresh:disabled { opacity: 0.5; cursor: default; }
+.plan-note { margin: 0 0 var(--sp-3); padding: var(--sp-3) var(--sp-4); border-radius: var(--r-md); background: var(--warn-soft); color: var(--warn); font-size: var(--fs-sm); }
+.usage-error { margin: 0 0 var(--sp-3); font-size: var(--fs-sm); color: var(--err); }
 /* Kept numbers after a failed check: a quiet note, not the red error. */
-.usage-stale { margin: 0 0 var(--sp-4); font-size: var(--fs-xs); color: var(--warn); }
-.usage-row { margin: 0 0 var(--sp-4); }
-.usage-top { display: flex; justify-content: space-between; font-size: var(--fs-sm); }
+.usage-stale { margin: 0 0 var(--sp-3); font-size: var(--fs-xs); color: var(--warn); }
 .usage-bar { height: 6px; border-radius: var(--r-pill); background: var(--surface-2); margin: var(--sp-2) 0 var(--sp-1); overflow: hidden; }
 .usage-bar i { display: block; height: 100%; border-radius: var(--r-pill); background: var(--ok); }
 .usage-bar i.warn { background: var(--warn); }
 .usage-bar i.err { background: var(--err); }
 .usage-bar i.info { background: var(--info); }
-.usage-sub { font-size: var(--fs-xs); color: var(--muted); }
-/* Another AI's plan usage (Codex) under Claude's, with a line between. */
-.usage-ai { margin-top: var(--sp-4); padding-top: var(--sp-3h); border-top: 1px solid var(--border); }
-.usage-ai-plan { font-weight: 500; color: var(--muted); }
-/* Several Claude accounts (claudeAccounts/AccountList.tsx): "New runs use", one row per account, Chrome's account. */
-.acct-list { margin-bottom: var(--sp-4); padding-bottom: var(--sp-3h); border-bottom: 1px solid var(--border); }
-.acct-list h4 { margin: 0 0 var(--sp-3); font-size: var(--fs-sm); }
-.acct-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
-.acct-row { border: 1px solid transparent; border-radius: var(--r-md); }
-.acct-row.on { background: var(--accent-soft); border-color: var(--accent); }
-.acct-pick {
-  display: flex; align-items: center; gap: var(--sp-3h); width: 100%; min-height: var(--tap); padding: var(--sp-3) var(--sp-3h);
-  background: none; border: 0; border-radius: var(--r-md); color: var(--text); text-align: left; cursor: pointer;
+/* The rows: face, name, plan and chips, then the 5-hour and the longer window in two aligned columns. */
+.plan-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-1); }
+.plan-row-body {
+  display: grid; grid-template-columns: minmax(0, 1fr) var(--usage-cell-w) var(--usage-cell-w); column-gap: var(--sp-4); align-items: center;
+  width: 100%; padding: var(--sp-2h) var(--sp-3); border: 1px solid transparent; border-radius: var(--r-md); background: none;
+  color: var(--text); text-align: left; font: inherit;
 }
-.acct-pick:hover:not(:disabled), .acct-pick:active:not(:disabled) { background: var(--surface-2); }
-.acct-pick:disabled:not([aria-pressed="true"]) { opacity: 0.6; }
-.acct-row.on .acct-pick:hover { background: none; cursor: default; }
-.acct-pick:disabled { cursor: default; }
-.acct-pick:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.acct-av {
-  flex: none; width: 28px; height: 28px; border-radius: var(--r-pill); display: grid; place-items: center;
-  font-size: var(--fs-sm); font-weight: 700; background: var(--surface-2); color: var(--text);
+.plan-cells { display: contents; }
+button.plan-row-body { cursor: pointer; }
+.plan-row.pick button.plan-row-body:hover:not(:disabled), .plan-row.pick button.plan-row-body:active:not(:disabled) { background: var(--surface-2); }
+.plan-row.on .plan-row-body { background: var(--accent-soft); border-color: var(--accent); cursor: default; }
+button.plan-row-body:disabled { cursor: default; }
+button.plan-row-body:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.plan-who { display: flex; align-items: center; gap: var(--sp-3h); min-width: 0; }
+.plan-id { display: flex; flex-direction: column; min-width: 0; }
+.plan-name { font-size: var(--fs-sm); font-weight: 600; }
+.plan-plan { font-size: var(--fs-xs); color: var(--muted); }
+.plan-chips { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-1); }
+.plan-chip { padding: 0 var(--sp-2h); border-radius: var(--r-pill); background: var(--surface-2); color: var(--muted); font-size: var(--fs-2xs); font-weight: 600; white-space: nowrap; }
+.plan-chip.use { background: var(--accent-strong); color: var(--on-accent); }
+.plan-chip.chrome { background: var(--info-soft); color: var(--info); }
+.plan-chip.full { background: var(--err-soft); color: var(--err); }
+.plan-chip.warn { background: var(--warn-soft); color: var(--warn); }
+.plan-cell { display: block; min-width: 0; }
+.plan-cell-top { display: flex; justify-content: space-between; gap: var(--sp-2); font-size: var(--fs-xs); color: var(--muted); }
+.plan-cell-top b { color: var(--text); font-variant-numeric: tabular-nums; }
+.plan-cell-top b.muted { color: var(--muted); }
+.plan-cell .usage-bar { display: block; margin: var(--sp-1) 0; }
+.plan-cell-reset { display: block; font-size: var(--fs-2xs); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.plan-cell.full .plan-cell-top b, .plan-cell.full .plan-cell-reset { color: var(--err); }
+.plan-sep { height: 1px; margin: var(--sp-2h) var(--sp-3); background: var(--border); }
+.plan-foot { display: flex; align-items: center; gap: var(--sp-3); margin-top: var(--sp-3); padding-top: var(--sp-3h); border-top: 1px solid var(--border); font-size: var(--fs-xs); color: var(--muted); }
+.plan-runs { flex: 1; min-width: 0; }
+.plan-link {
+  display: inline-flex; align-items: center; gap: var(--sp-1); min-height: 28px; padding: var(--sp-2) var(--sp-2h); border: 0; border-radius: var(--r-sm);
+  background: none; color: var(--accent-text); font: inherit; font-size: var(--fs-sm); font-weight: 600; cursor: pointer; white-space: nowrap;
 }
-.acct-row.on .acct-av { background: var(--accent-strong); color: var(--on-accent); }
-.acct-who { flex: 1; min-width: 0; display: grid; }
-.acct-name { font-size: var(--fs-sm); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.acct-email { font-weight: 400; color: var(--muted); }
-.acct-sub { font-size: var(--fs-xs); color: var(--muted); }
-.acct-bar.usage-bar { margin: var(--sp-2) 0 0; height: 4px; }
-.acct-chrome { flex: none; font-size: var(--fs-2xs); font-weight: 600; padding: var(--sp-1) var(--sp-3); border-radius: var(--r-pill); background: var(--info-soft); color: var(--info); }
-.acct-fix { display: flex; gap: var(--sp-3); padding: 0 var(--sp-3h) var(--sp-3); }
-.acct-add.link-btn { display: block; min-height: 32px; margin-top: var(--sp-2); padding: var(--sp-2) var(--sp-3h); }
-.acct-note { margin-top: var(--sp-3); font-size: var(--fs-xs); color: var(--muted); }
-.acct-auto { display: flex; align-items: center; gap: var(--sp-3); min-height: var(--tap); margin-top: var(--sp-2); padding: var(--sp-2) var(--sp-3h) 0; border-top: 1px solid var(--border); cursor: pointer; }
-.acct-auto .acct-who { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.acct-auto-mark { margin-left: var(--sp-2); padding: 0 var(--sp-2); border-radius: var(--r-pill); background: var(--ok-soft); color: var(--ok); font-size: var(--fs-2xs); font-weight: 600; }
-.acct-note p { margin: var(--sp-3) 0 0; }
-.acct-chrome-pick { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
-.acct-dot { display: inline-block; width: 8px; height: 8px; margin-right: var(--sp-2h); border-radius: var(--r-pill); background: var(--warn); vertical-align: 1px; }
-.usage-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); font-size: var(--fs-xs); color: var(--muted); border-top: 1px solid var(--border); padding-top: var(--sp-3h); }
+.plan-link:hover:not(:disabled) { background: var(--surface-2); }
+.plan-link:disabled { opacity: 0.6; cursor: default; }
+/* The Claude accounts view (claudeAccounts/ClaudeAccountsView.tsx), in place of the list. */
+.acct-srow { display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-3h) var(--sp-2); border-bottom: 1px solid var(--border); }
+label.acct-srow { cursor: pointer; }
+.acct-tx { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: var(--fs-xs); color: var(--muted); }
+.acct-tx b { font-size: var(--fs-sm); font-weight: 600; color: var(--text); }
+.acct-accs { list-style: none; margin: var(--sp-2) 0 0; padding: 0; }
+.acct-acc { display: flex; align-items: center; gap: var(--sp-3h); padding: var(--sp-3) var(--sp-2); }
+.acct-fix { display: flex; gap: var(--sp-3); }
+.acct-one { margin: 0; font-size: var(--fs-sm); color: var(--muted); }
 
 /* branched tickets: the copied conversation is dimmed, a divider marks the branch point */
 .inherited { opacity: 0.55; }
@@ -4294,25 +4339,21 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .menu-sheet .menu-value { max-width: 50vw; }
   .menu-sheet .select-item { align-items: center; white-space: normal; padding: var(--sp-3) var(--sp-4) var(--sp-3) var(--sp-3); }
   .menu-sheet .term-block { width: 100%; margin: var(--sp-1) 0 var(--sp-2h); }
-  /* More sheet: Claude plan usage box above the items */
+  /* More sheet: the plan usage list above the items; rows stack (face, name and chips, then the two cells). */
   .usage-box { border: 1px solid var(--border); border-radius: var(--r-md); margin: 0 var(--sp-2) var(--sp-2h); padding: var(--sp-2) var(--sp-4) var(--sp-3h); }
-  .usage-box-head { display: flex; align-items: center; gap: var(--sp-3); font-size: var(--fs-sm); font-weight: 600; }
-  .usage-box-head > span:first-child { flex: 1; }
-  .usage-box-updated { font-size: var(--fs-xs); font-weight: 500; color: var(--muted); }
-  .usage-box-head .btn { min-height: var(--tap); }
-  .usage-box .usage-error, .usage-box > p { margin: 0 0 var(--sp-2); }
-  .usage-box > .usage-stale { margin: var(--sp-2h) 0 0; }
-  .usage-box-row { display: grid; grid-template-columns: minmax(42px, auto) 1fr 40px; align-items: center; column-gap: var(--sp-3); row-gap: var(--sp-1); min-height: 22px; margin-top: var(--sp-2h); font-size: var(--fs-sm); }
-  .usage-box-reset { grid-column: 2 / 4; font-size: var(--fs-xs); color: var(--muted); }
-  .usage-box-label { color: var(--muted); }
-  .usage-box-ai { margin-top: var(--sp-3h); padding-top: var(--sp-2h); border-top: 1px solid var(--border); }
-  .usage-box-ai-head { font-size: var(--fs-sm); font-weight: 600; }
-  .usage-box-row .usage-bar { margin: 0; }
-  .usage-box .acct-list { margin: var(--sp-4) 0 0; padding: var(--sp-3h) 0 0; border-bottom: 0; border-top: 1px solid var(--border); }
-  .usage-box .acct-add.link-btn { min-height: var(--tap); font-size: var(--fs-md); }
-  .usage-box .acct-chrome-pick .chip { min-height: var(--tap); min-width: var(--tap); }
+  .usage-box .plan-head { margin-bottom: var(--sp-2); }
+  .usage-box .plan-refresh, .usage-box .plan-back { width: var(--tap); height: var(--tap); }
+  .usage-box .plan-rows { gap: var(--sp-3); }
+  .usage-box .plan-row-body { grid-template-columns: 1fr 1fr; column-gap: var(--sp-5); row-gap: var(--sp-3); padding: var(--sp-3h) var(--sp-4); border-color: var(--border); }
+  .usage-box .plan-who { grid-column: 1 / -1; }
+  .usage-box .plan-sep { display: none; }
+  .usage-box .plan-cell-top { font-size: var(--fs-sm); }
+  .usage-box .plan-cell-reset { font-size: var(--fs-xs); }
+  .usage-box .plan-foot { flex-direction: column-reverse; align-items: stretch; border-top: 0; padding-top: 0; }
+  .usage-box .plan-link { justify-content: space-between; min-height: var(--tap); padding: 0 var(--sp-4); border-radius: var(--r-md); background: var(--surface-2); color: var(--text); font-size: var(--fs-md); }
+  .usage-box .acct-srow { flex-wrap: wrap; }
+  .usage-box .acct-seg button { min-height: var(--tap); min-width: var(--tap); }
   .usage-box .acct-fix .btn { min-height: var(--tap); }
-  .usage-box-row b { text-align: right; font-variant-numeric: tabular-nums; }
 
   /* More sheet: a title row with Close, one icon column, rarely used items folded under "More tools". */
   .sheet-grip { width: 40px; height: 5px; background: color-mix(in srgb, var(--muted) 45%, transparent); }

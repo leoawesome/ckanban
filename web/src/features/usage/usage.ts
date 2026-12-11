@@ -1,6 +1,6 @@
-// Pure helpers for the header usage pill (kept out of the component so tests can import them).
+// Pure helpers for plan usage (the reset words and rows are in planRows.ts) (kept out of the component so tests can import them).
 import { aliasLabel } from "../../lib/models";
-import type { PlanShareDetail, PlanTotals, PlanUsed, PlanWindowKind } from "../../lib/api/types/usage";
+import type { PlanShareDetail, PlanUsed, PlanWindowKind } from "../../lib/api/types/usage";
 import { dollars } from "../../lib/plan";
 
 export interface UsageWindow {
@@ -42,64 +42,6 @@ export function usageTone(percent: number): UsageTone {
   if (percent >= 95) return "err";
   if (percent >= 80) return "warn";
   return "ok";
-}
-
-/** The pill takes the colour of the fullest window. */
-export function worstTone(windows: UsageWindow[]): UsageTone {
-  return usageTone(Math.max(0, ...windows.map((w) => w.percent)));
-}
-
-/** The plan's own 5-hour and weekly % (GET /api/plan), falling back to GET /api/usage's windows; null when unknown. */
-export function planNow(plan: PlanTotals | null, windows: UsageWindow[]): { fiveHour: number | null; week: number | null } {
-  const of = (kind: PlanWindowKind, key: string) => plan?.plans.claude[kind]?.utilization ?? windows.find((w) => w.key === key)?.percent ?? null;
-  return { fiveHour: of("fiveHour", "five_hour"), week: of("week", "seven_day") };
-}
-
-/**
- * The header pill: "2 working · 5-hour 42% · week 18%". `runs` is the board's own run line ("2 working", "Idle"), null
- * while the board loads or without one. Phones hide the pill (no room in their header): the More sheet shows the bars.
- */
-export function pillText(runs: string | null, now: { fiveHour: number | null; week: number | null }): string {
-  const r = (n: number) => `${Math.round(n)}%`;
-  return [runs, now.fiveHour === null ? null : `5-hour ${r(now.fiveHour)}`, now.week === null ? null : `week ${r(now.week)}`].filter(Boolean).join(" · ");
-}
-
-/** "5h", "Week", or the window's own label for the others (phone usage box rows). */
-export function shortLabel(w: UsageWindow): string {
-  return ({ five_hour: "5h", seven_day: "Week" } as Record<string, string>)[w.key] ?? w.label;
-}
-
-function inWords(ms: number): string {
-  const m = Math.max(1, Math.round(ms / 60_000));
-  if (m < 60) return `${m}m`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return m % 60 ? `${h}h ${m % 60}m` : `${h}h`;
-  const d = Math.floor(h / 24);
-  return h % 24 ? `${d}d ${h % 24}h` : `${d}d`;
-}
-
-/** "Resets 4:10 PM (in 2h 15m)" within a day, "Resets Thu 9:00 AM" further out. */
-export function resetText(iso: string | null, now = Date.now()): string | null {
-  if (!iso) return null;
-  const at = new Date(iso);
-  const ms = at.getTime() - now;
-  if (Number.isNaN(ms)) return null;
-  if (ms <= 0) return "Resets now";
-  const time = at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-  if (ms < 24 * 3600_000) return `Resets ${time} (in ${inWords(ms)})`;
-  return `Resets ${at.toLocaleDateString(undefined, { weekday: "short" })} ${time}`;
-}
-
-/** "Resets at 23:10, in 2h 13m" within a day, "Resets Sat 09:00, in 2d 12h" further out (phone usage box). */
-export function resetLine(iso: string | null, now = Date.now()): string | null {
-  if (!iso) return null;
-  const at = new Date(iso);
-  const ms = at.getTime() - now;
-  if (Number.isNaN(ms)) return null;
-  if (ms <= 0) return "Resets now";
-  const time = at.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-  if (ms < 24 * 3600_000) return `Resets at ${time}, in ${inWords(ms)}`;
-  return `Resets ${at.toLocaleDateString(undefined, { weekday: "short" })} ${time}, in ${inWords(ms)}`;
 }
 
 // ---------- per-ticket usage (Usage tab) ----------

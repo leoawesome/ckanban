@@ -22,6 +22,7 @@ const TEXT_PROPS = new Set(["label", "hint", "title"]);
 const ALLOWED: [string, string, string][] = [
   ["app/App.tsx", "git", "names the missing program to install"],
   ["features/board/Card.tsx", "of 5h", "the card wording the user chose (\"6% of 5h\"); its hover spells out the 5-hour plan window"],
+  ["features/usage/PlanUsage.tsx", "5h", "the plan usage column label the user chose in the mockup; the meter's hover spells out the 5-hour window"],
   ["features/settings/CloudflareAccess.tsx", "Create Token", "names the button on Cloudflare's own key page"],
   ["features/files/ShareMenu.tsx", "Copy markdown", "names the copy format"],
   ["features/ticket/TicketMenu.tsx", "Copy branch", "only shown when the folder has version history"],
