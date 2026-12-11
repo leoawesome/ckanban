@@ -64,6 +64,7 @@ impl Provider for AcpProvider {
     }
 
     fn capabilities(&self) -> Capabilities {
+        // `browser` stays off: no own browser worked in a board run on this Mac (provider README, "browser").
         // Branch copies the whole conversation; neither agent can cut one, so no Rewind.
         Capabilities { branch: true, usage_meter: self.dialect.usage_args().is_some(), ..Capabilities::default() }
     }

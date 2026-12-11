@@ -102,6 +102,13 @@ Two flags describe what a provider reports or brings rather than Claude-only cod
 tokens a conversation uses and its window size, so the board can show "X of N tokens" without the Context panel's
 breakdown) and `browser` (it has its own browser or computer use that runs can use, such as Claude in Chrome; the
 board's own browser tool servers reach every AI either way). Claude has both; Codex and the ACP providers don't yet.
+`browser` stays off for the other AIs after a live check on 11 Dec 2026 (codex-cli 0.174, agy 1.5.28, grok 2.0.15),
+each asked in a board-style run to open example.com: Codex's browser plugin (`cua_repl`) answered "The browser access
+host is unavailable" for both backends (`chrome` needs the ChatGPT extension in the user's Chrome, `iab` the Codex
+desktop app); `agy acp` and `agy -p` offer no browser tools at all (agy's browser lives in the Antigravity app);
+Grok has only `web_fetch`/`web_search` (it read the page). If Codex's `chrome` backend is turned on later, it drives
+the user's own Chrome, the one Claude in Chrome uses: its runs take the device named `chrome` first (the prompt's
+own-browser line says so).
 
 Rewind, Fork from here and Branch of tickets go by the ticket's AI. `rewind` (Rewind and Fork from here) and `branch`
 (Branch) say what it can. Claude's session file is cut and copied by the board (`chat/rewind.rs`, `runloop/branch.rs`),

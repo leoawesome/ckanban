@@ -102,6 +102,7 @@ impl Provider for CodexProvider {
     }
 
     fn capabilities(&self) -> Capabilities {
+        // `browser` stays off: no own browser worked in a board run on this Mac (provider README, "browser").
         // Rewind and Fork from here copy the thread before a turn (`thread/fork` with `beforeTurnId`); Branch copies
         // all of it. Its plan windows (`usage.rs`) show in the header and its runs' plan share in the ticket's Usage tab.
         Capabilities { rewind: true, branch: true, usage_meter: true, ..Capabilities::default() }
