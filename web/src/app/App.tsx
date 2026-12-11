@@ -58,6 +58,7 @@ import { DeleteTicketDialog } from "../features/ticket/DeleteTicketDialog";
 import { parkNeedsConfirm, parkText, parkTitle } from "../features/family/familyActions";
 import { NewTicketDialog } from "../features/board/NewTicketDialog";
 import { ProfileDialog } from "../features/settings/ProfileDialog";
+import { BoardSettingsDialog } from "../features/settings/BoardSettingsDialog";
 import { SchedulesDialog } from "../features/schedules/SchedulesDialog";
 import { SnippetsDialog } from "../features/board/SnippetsDialog";
 import { OPEN_SNIPPETS_EVENT } from "../features/board/snippets";
@@ -1334,16 +1335,29 @@ export function App() {
         tabRequest={huddleTab?.id === open.id ? { tab: "huddle", n: huddleTab.n, huddleId: huddleTab.huddleId } : null}
         huddleSeed={huddleSeed?.id === open.id ? { seed: huddleSeed.seed, n: huddleSeed.n } : null}
         onOpenTeam={(r) => openPanel("team", r)} onPin={(on) => pin(open.id, on)} />}
-      {profileDialog && (
+      {profileDialog === "new" && (
         <ProfileDialog
-          profile={profileDialog === "edit" ? profile : null}
           onClose={() => setProfileDialog(null)}
-          onOpenTeam={() => { setProfileDialog(null); openPanel("team"); }}
           onSaved={(p) => {
             // The first board gets the sample ticket offer.
-            if (profileDialog === "new" && profiles?.length === 0) { setSampleFor(p.slug); setPhoneTab("board"); }
+            if (profiles?.length === 0) { setSampleFor(p.slug); setPhoneTab("board"); }
             setProfileDialog(null);
             loadProfiles().then(() => setSlug(p.slug));
+          }}
+        />
+      )}
+      {profileDialog === "edit" && profile && (
+        <BoardSettingsDialog
+          key={profile.slug}
+          profile={profile}
+          onClose={() => setProfileDialog(null)}
+          // The window stays open and says "Saved"; the board list picks up the new name and settings.
+          onSaved={() => { loadProfiles(); }}
+          onManageAccounts={() => {
+            setProfileDialog(null);
+            // Claude accounts are switched in the header usage panel (the More sheet's usage box on a phone).
+            if (phone) setMoreOpen(true);
+            else setUsageRequest((n) => n + 1);
           }}
           onDeleted={() => {
             if (sampleFor === profile?.slug) setSampleFor(null);

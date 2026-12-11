@@ -103,13 +103,6 @@ export function usageLine(info: ProviderInfo | null, now = Date.now()): string |
   return [plan, `${main.percent}% of the ${main.label} limit${reset}`].filter(Boolean).join(" · ");
 }
 
-/** The other windows in one short line ("Weekly: 18%"), or null. */
-export function otherWindowsLine(info: ProviderInfo | null, now = Date.now()): string | null {
-  const rest = aiWindows(info, now).slice(1);
-  if (!rest.length) return null;
-  return rest.map((w) => `${w.label[0].toUpperCase()}${w.label.slice(1)}: ${w.percent}%`).join(" · ");
-}
-
 /** The warning when any window is at or above WARN_AT ("Almost at the weekly limit"), else null. */
 export function usageWarning(info: ProviderInfo | null, now = Date.now()): string | null {
   const w = aiWindows(info, now).filter((x) => x.warn).sort((a, b) => b.percent - a.percent)[0];

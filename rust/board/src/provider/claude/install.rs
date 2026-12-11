@@ -129,19 +129,61 @@ pub fn claude_defaults(d: &Dirs) -> (Option<String>, Option<String>) {
     (text("model"), text("effortLevel"))
 }
 
-/// `pickFolder`: the Mac's folder chooser; None when cancelled or not a Mac.
-pub async fn pick_folder() -> Option<String> {
+/// The folder chooser asked of System Events, which may show dialogs: telling the front app instead failed with
+/// -1713 "No user interaction allowed" when that app was Google Chrome. `activate` puts the chooser above every app.
+const PICK_VIA_SYSTEM_EVENTS: &str = r#"tell application "System Events"
+activate
+POSIX path of (choose folder with prompt "Choose a folder for this board")
+end tell"#;
+/// The fallback when System Events refuses (for example the Mac's Automation permission is off): osascript shows
+/// the chooser itself.
+const PICK_VIA_OSASCRIPT: &str = r#"activate
+POSIX path of (choose folder with prompt "Choose a folder for this board")"#;
+
+/// What the folder chooser gave: `Ok(None)` when cancelled, nothing was chosen or not a Mac; `Err` when it couldn't open.
+pub type Picked = Result<Option<String>, String>;
+
+/// `pickFolder`: the Mac's folder chooser.
+pub async fn pick_folder() -> Picked {
     if !cfg!(target_os = "macos") {
-        return None;
+        return Ok(None);
     }
-    let script = r#"tell application (path to frontmost application as text) to POSIX path of (choose folder with prompt "Choose a folder for this board")"#;
-    let out = tokio::process::Command::new("osascript").arg("-e").arg(script).current_dir(home()).output().await.ok()?;
+    match run_picker(PICK_VIA_SYSTEM_EVENTS).await {
+        Err(_) => run_picker(PICK_VIA_OSASCRIPT).await,
+        picked => picked,
+    }
+}
+
+async fn run_picker(script: &str) -> Picked {
+    let out = tokio::process::Command::new("osascript").arg("-e").arg(script).current_dir(home()).output().await;
+    let out = out.map_err(|e| e.to_string())?;
     if !out.status.success() {
-        return None;
+        return picker_failure(&String::from_utf8_lossy(&out.stderr));
     }
     let text = String::from_utf8_lossy(&out.stdout);
     let path = js::trim(&text).trim_end_matches('/').to_string();
-    (!path.is_empty() && Path::new(&path).exists()).then_some(path)
+    Ok((!path.is_empty() && Path::new(&path).exists()).then_some(path))
+}
+
+/// osascript's error text: -128 is the user's Cancel, anything else means the chooser couldn't open.
+fn picker_failure(stderr: &str) -> Picked {
+    if stderr.contains("(-128)") {
+        Ok(None)
+    } else {
+        Err(js::trim(stderr).to_string())
+    }
+}
+
+#[cfg(test)]
+mod pick_tests {
+    use super::*;
+
+    #[test]
+    fn cancel_is_no_path_and_other_failures_are_errors() {
+        assert_eq!(picker_failure("10:90: execution error: User canceled. (-128)\n"), Ok(None));
+        let e = "75:107: execution error: Google Chrome got an error: No user interaction allowed. (-1713)\n";
+        assert_eq!(picker_failure(e), Err(e.trim().to_string()));
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

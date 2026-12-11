@@ -32,8 +32,10 @@ export function useFormDirty(dirty: boolean) {
  * On a phone it is a bottom sheet (sheet.ts): grab handle, swipe down to close, sized to what the keyboard leaves,
  * and it doesn't open the keyboard by itself unless it has a single field. The phone's Back gesture closes it (backEntry.ts).
  */
-export function Modal({ title, onClose, children, wide, guard, guardKind = "draft", focusDialog, onKeys, className, bare, action }: {
+export function Modal({ title, subtitle, onClose, children, wide, guard, guardKind = "draft", focusDialog, onKeys, className, bare, action }: {
   title: string;
+  /** A muted line under the title (e.g. Board settings: the board's name and folder). */
+  subtitle?: ReactNode;
   /** Shown at the title bar's right instead of the × (e.g. a Done button that closes it). */
   action?: ReactNode;
   /** Extra class on the dialog box. */
@@ -84,7 +86,7 @@ export function Modal({ title, onClose, children, wide, guard, guardKind = "draf
         {!bare && <div className="modal-grip" aria-hidden {...swipe} />}
         {!bare && (
           <header className="modal-head" {...swipe}>
-            <h3 id={id}>{title}</h3>
+            {subtitle ? <div className="modal-title"><h3 id={id}>{title}</h3><div className="modal-sub">{subtitle}</div></div> : <h3 id={id}>{title}</h3>}
             {action ?? <button className="icon-btn" onClick={tryClose} aria-label="Close" title="Close (Esc)"><CloseIcon /><KeyHint keys="Esc" /></button>}
           </header>
         )}
