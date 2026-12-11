@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { noPlanText, ticketPlan, usageChipText, usageChipTitle, usagePlanOf } from "./UsagePanel";
+import { noPlanText, ticketPlan, usageChipText, usageChipTitle, usagePlanOf } from "./usagePlan";
 import type { TicketUsage } from "./usage";
 
 const usage = (plans: TicketUsage["plans"]): TicketUsage => ({
