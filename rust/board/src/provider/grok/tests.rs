@@ -20,7 +20,8 @@ fn d() -> GrokDialect {
 fn a_real_prompt_reads_like_a_claude_run() {
     let d = d();
     let mut t = Translator::new("grok");
-    let init = t.init("ed8f58a1", &json!({ "models": { "currentModelId": "grok-4.7" } }), "/w");
+    let models = json!({ "currentModelId": "grok-4.7", "availableModels": [{ "modelId": "grok-4.7", "_meta": { "totalContextTokens": 256000 } }, { "modelId": "grok-mini", "_meta": { "totalContextTokens": 128000 } }] });
+    let init = t.init("ed8f58a1", &json!({ "models": models }), "/w");
     assert_eq!(init["provider"], "grok");
     let mut events = Vec::new();
     for l in UPDATES.lines() {
@@ -57,6 +58,24 @@ fn a_real_prompt_reads_like_a_claude_run() {
     assert_eq!(last["usage"]["input_tokens"], 65888);
     assert_eq!(last["usage"]["output_tokens"], 581);
     assert_eq!(last["usage"]["cache_read_input_tokens"], 44928);
+    // No `usage_update`: the answer's `_meta.totalTokens` against the model's window, just before the result.
+    let ctx: Vec<&Value> = events.iter().filter(|e| e["subtype"] == "context_usage").collect();
+    assert_eq!(ctx.len(), 1);
+    assert_eq!(ctx[0]["used"], 22363, "the conversation's size after the call, not the usage sum");
+    assert_eq!(ctx[0]["window"], 256000);
+    assert_eq!(ctx[0]["session_id"], "ed8f58a1");
+    let at = events.iter().position(|e| e["subtype"] == "context_usage").unwrap();
+    assert_eq!(events[at + 1]["type"], "result");
+    // The effort in the run's model id ("grok-4.7-low") still finds the listed model's window.
+    let mut t3 = Translator::new("grok");
+    t3.init("s3", &json!({ "models": models }), "/w");
+    t3.model = "grok-mini-low".into();
+    let ev = t3.result(&json!({ "stopReason": "end_turn", "_meta": { "totalTokens": 7 } }));
+    assert_eq!(ev[0]["window"], 128000);
+    // A model the list didn't give a window for: nothing (no share to show).
+    let mut t2 = Translator::new("grok");
+    t2.init("s2", &json!({ "models": { "currentModelId": "grok-x" } }), "/w");
+    assert!(t2.result(&json!({ "stopReason": "end_turn", "_meta": { "totalTokens": 5 } })).iter().all(|e| e["subtype"] != "context_usage"));
     let p = crate::provider::acp::AcpProvider::new(d);
     assert_eq!(p.conversation_id(std::slice::from_ref(&init)).as_deref(), Some("ed8f58a1"));
 }

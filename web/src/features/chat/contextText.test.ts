@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { checkedText, chipText, contextRows, phoneRows, shortPath, tokenText, type ContextCategory, type ContextReport } from "./contextText";
+import { checkedText, chipText, contextRows, noBreakdownText, phoneRows, shortPath, tokenText, totalOnly, type ContextCategory, type ContextReport } from "./contextText";
 
 // The server is the Rust binary now, so these are the parsed reports of test/fixtures/context/long-chat.md and
 // unknown-row.md as the old Bun parser returned them (the lists the UI's rows are built from).
@@ -54,4 +54,13 @@ test("chip, token and time words", () => {
   expect(checkedText("2026-11-11T09:58:00Z", now)).toBe("Checked 2 min ago");
   expect(checkedText("2026-11-11T09:59:30Z", now)).toBe("Checked just now");
   expect(shortPath("/Users/me/.claude/CLAUDE.md")).toBe("~/.claude/CLAUDE.md");
+});
+
+test("another AI's report is the total only, with one line on why", () => {
+  const codex: ContextReport = { model: "gpt-x", used: 17_549, window: 258_400, percent: 6.8, categories: [], mcpServers: [], builtinTools: [], memoryFiles: [], skills: [], provider: "codex" };
+  expect(totalOnly(codex)).toBe(true);
+  expect(totalOnly(REPORTS["long-chat.md"])).toBe(false);
+  expect(chipText({ state: "idle", result: { report: codex, checkedAt: "2026-12-11T01:00:00.000Z" }, error: null })).toBe("7%");
+  expect(`${tokenText(codex.used)} / ${tokenText(codex.window)}`).toBe("17.5k / 258k");
+  expect(noBreakdownText("Codex")).toBe("Codex doesn't report a breakdown, only the total.");
 });

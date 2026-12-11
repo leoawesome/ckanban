@@ -14,6 +14,7 @@ pub mod gemini;
 pub mod grok;
 pub mod history;
 pub mod run;
+pub mod terminal;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -328,7 +329,7 @@ pub struct Capabilities {
     pub rewind: bool,
     /// Branch: the whole conversation copied into a new ticket (`Provider::copy_conversation`).
     pub branch: bool,
-    /// Open a conversation in a terminal (`claude --resume`).
+    /// Open a conversation in a terminal (`claude --resume`, `codex resume`, `agy --conversation`, `grok --resume`).
     pub terminal: bool,
     /// The provider's own tool servers and account connectors: the Agents and Connections settings, their sign-ins.
     pub connections: bool,
@@ -450,6 +451,15 @@ pub trait Provider: Send + Sync {
     /// The conversation is open somewhere else (a terminal), so an unattended run must not take it over. workdir: the
     /// folder the user opened it from, if the ticket has one.
     fn open_elsewhere(&self, id: &str, workdir: Option<&str>) -> BoxFuture<'static, bool>;
+    /// The terminal command that reopens conversation `id` in folder `dir` (`resumeCommand`), None when the provider
+    /// can't open one in a terminal (`Capabilities::terminal`).
+    fn resume_command(&self, dir: &str, id: &str) -> Option<String> {
+        self.capabilities().terminal.then(|| terminal::resume_command(self.id(), dir, id))
+    }
+    /// A process command line (`ps`) is this provider's program with conversation `id` open in it.
+    fn is_open_command(&self, line: &str, id: &str) -> bool {
+        terminal::is_open_command(self.id(), line, id)
+    }
 
     // 3. Run events (the board's run-log format, see the README).
     /// The run's final text: the last turn's result, else its last reply.

@@ -227,6 +227,12 @@ impl RunLoop {
     /// `planningCommand`: the terminal command that opens this ticket's Planning chat in Claude Code.
     // Claude-only: the "open in a terminal" command line (`Capabilities::terminal`).
     pub fn planning_command(&self, slug: &str, id: &str) -> Result<String, String> {
+        let t = self.get(slug, id).ok_or_else(|| format!("ticket {id} not found"))?;
+        // Codex, agy and grok take no first prompt with a new conversation id on their command line.
+        let ai = self.tickets.provider_of(slug, &t, self.profile(slug).as_ref());
+        if ai != crate::provider::CLAUDE {
+            return Err(format!("Opening the Planning chat in a terminal works only for Claude tickets; this ticket uses {}.", crate::provider::provider_name(&ai)));
+        }
         let s = block(self.git.ensure_session(slug, id))?;
         let t = self.get(slug, id).ok_or_else(|| format!("ticket {id} not found"))?;
         let file = self.tickets.ticket_dir(slug, id).join("ticket.md");

@@ -151,11 +151,10 @@ impl ChatExtras {
                 return Err(user_only_refusal("Checking a chat's context"));
             }
             let s = spec().map_err(|e| (409, e))?;
-            let sid = s.as_ref().map(|s| s.session_id.clone());
-            if let Some(s) = s {
-                block(self.contexts.refresh(key, s));
-            }
-            return Ok(self.contexts.view(key, sid.as_deref()));
+            let Some(s) = s else { return Ok(self.contexts.view(key, session().as_deref())) };
+            let sid = s.session_id.clone();
+            block(self.contexts.refresh(key, s));
+            return Ok(self.contexts.view(key, Some(&sid)));
         }
         Ok(self.contexts.view(key, session().as_deref()))
     }
@@ -167,6 +166,12 @@ impl ChatExtras {
         let m = req.method.as_str();
         match rest {
             ["context"] => {
+                if let Some(r) = self.runs.get() {
+                    let (caps, name) = r.context_caps(slug, id);
+                    if !caps.context_panel && !caps.context_total {
+                        return Err((409, format!("{name} doesn't report how full its chat is, so this ticket has no Context view.")));
+                    }
+                }
                 let user = || req.run.is_none() && !req.huddle && (req.user)();
                 let runs = self.runs.get().cloned();
                 let r2 = runs.clone();

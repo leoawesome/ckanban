@@ -1442,7 +1442,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
             lays the row's parts around the text; on a phone + also holds snippet, skill and the old-chat line). */}
         <div className="composer-foot one-row">
           <ImagePickButton images={images} target={composer} disabled={stopping} merged extra={phone ? plusExtras : undefined} />
-          {caps.contextPanel && <ContextChip slug={slug} kind="ticket" id={ticket.id} openRequest={Math.max(contextRequest, contextLocal)} quietBelow={phone ? 80 : undefined} />}
+          {/* Claude: the full panel; another AI that reports its tokens: the total only (the old-chat line stays Claude's). */}
+          {(caps.contextPanel || caps.contextTotal) && <ContextChip slug={slug} kind="ticket" id={ticket.id} ai={claude} openRequest={Math.max(contextRequest, contextLocal)} quietBelow={phone ? 80 : undefined} />}
           {/* The old-chat line only for a big re-read (over 100k tokens); Send still asks for any old chat. */}
           <span className="composer-meta">
             {phone ? null : caps.contextPanel && old && old.tokens > OLD_LINE_MIN_TOKENS ? (

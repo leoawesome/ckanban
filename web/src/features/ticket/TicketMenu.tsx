@@ -11,7 +11,7 @@ import { usePlanRate } from "../../hooks/usePlanTotals";
  * "⋯" menu in the ticket panel header: the session (resume command, branch, ID, linked session),
  * then Report a bug and Delete. ↑↓ move, Esc closes only the menu.
  */
-export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, boardCap, onCap, onBranch, onMoveToBoard, onPickSession, onUnlink, onCheckPr, onReportBug, onDelete, onHuddle, onContext, onPin, doneCheck, shapeCheck, otherAi, canBranch = true }: {
+export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, boardCap, onCap, onBranch, onMoveToBoard, onPickSession, onUnlink, onCheckPr, onReportBug, onDelete, onHuddle, onContext, onPin, doneCheck, shapeCheck, otherAi, terminal = true, resumeNote, canBranch = true }: {
   /** "Model and effort" with the current choice under it; picking it opens the dropdowns. */
   runSettings?: { value: string; onOpen: () => void };
   /** Open the chat's Context panel (how much Claude is holding in mind). */
@@ -43,11 +43,15 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
   doneCheck?: () => void;
   /** Turn the shape check on or off (missing: the ticket can't have one, a main ticket or a task). */
   shapeCheck?: () => void;
-  /** The ticket runs on another AI (its name, "Codex"): the Claude Code items (resume in a terminal, copy this ticket,
-   *  linking a Claude Code chat) are left out, not greyed. */
+  /** The ticket runs on another AI (its name, "Codex"): the Claude Code items (copy this ticket, linking a Claude Code
+   *  chat) are left out, not greyed. */
   otherAi?: string | null;
   /** The ticket's AI can copy its conversation into a new ticket (its `branch` capability); default yes. */
   canBranch?: boolean;
+  /** The ticket's AI can reopen its chat in a terminal (`capabilities.terminal`): the resume command row shows. */
+  terminal?: boolean;
+  /** A short line under the resume command (Gemini: agy may first ask for a colour scheme). */
+  resumeNote?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
@@ -116,17 +120,18 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
             )}
             <div className="menu-heading">
               {otherAi ?? "Claude Code"}
-              {!otherAi && live && <span className="badge ok live-badge"><span className="live-dot" /> open in terminal</span>}
+              {terminal && live && <span className="badge ok live-badge"><span className="live-dot" /> open in terminal</span>}
             </div>
-            {!otherAi && ticket.resumeCommand && (
+            {terminal && ticket.resumeCommand && (
               <button role="menuitem" className="term-block" disabled={working}
-                title={working ? "Wait until Claude is done" : ticket.resumeCommand}
+                title={working ? `Wait until ${otherAi ?? "Claude"} is done` : ticket.resumeCommand}
                 onClick={() => copyItem("resume", ticket.resumeCommand!)}>
                 <span className="term-bar">
                   <span>Resume in your terminal</span>
-                  <span className="term-copy">{working ? "Wait until Claude is done" : copied === "resume" ? "Copied ✓" : "Click to copy"}</span>
+                  <span className="term-copy">{working ? `Wait until ${otherAi ?? "Claude"} is done` : copied === "resume" ? "Copied ✓" : "Click to copy"}</span>
                 </span>
                 <span className="term-line">{ticket.resumeCommand}</span>
+                {resumeNote && <span className="term-note">{resumeNote}</span>}
               </button>
             )}
             {ticket.branch && (
@@ -179,7 +184,7 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
               <button role="menuitem" className="menu-item" onClick={pick(onContext)}>
                 <span className="menu-icon" aria-hidden><InfoIcon size={14} /></span>
                 <span className="menu-label">Context</span>
-                <span className="menu-hint">how much Claude is holding in mind</span>
+                <span className="menu-hint">how much {otherAi ?? "Claude"} is holding in mind</span>
               </button>
             )}
             {onHuddle && (

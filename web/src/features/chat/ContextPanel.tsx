@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, subscribe } from "../../lib/api";
 import {
-  checkedText, chipText, contextRows, percentText, phoneRows, shortPath, tokenText, type ContextReport, type ContextRow, type ContextView,
+  checkedText, chipText, contextRows, noBreakdownText, percentText, phoneRows, shortPath, tokenText, totalOnly, type ContextReport, type ContextRow, type ContextView,
 } from "./contextText";
 import { CloseIcon } from "../../components/icons";
 import { useLayer } from "../../lib/layers";
@@ -16,9 +16,10 @@ import { usePhone } from "../../hooks/usePhone";
  * without one, or on Refresh; the daemon refreshes it after each run of a chat that was checked. Whatever happens
  * here, the chat keeps working: every failure stays inside the panel.
  * openRequest: a Date.now() stamp; a new one opens the panel from elsewhere (the ticket ⋯ menu, the old-chat line).
+ * ai: the AI's name in the words ("Claude"); another AI (Codex, Gemini, Grok) reports only its total, shown on one line.
  */
-export function ContextChip({ slug, kind, id, openRequest = 0, quietBelow }: {
-  slug: string; kind: "ticket" | "chat"; id: string; openRequest?: number;
+export function ContextChip({ slug, kind, id, openRequest = 0, quietBelow, ai = "Claude" }: {
+  slug: string; kind: "ticket" | "chat"; id: string; openRequest?: number; ai?: string;
   /** Hide the chip until this share is used (the panel still opens on a request): the phone message box shows it only from 80%. */
   quietBelow?: number;
 }) {
@@ -108,20 +109,20 @@ export function ContextChip({ slug, kind, id, openRequest = 0, quietBelow }: {
     <div className={`ctx${quietBelow !== undefined && pct < quietBelow ? " ctx-quiet" : ""}`} ref={root}>
       {/* A small ring filled to the share used, then "34%" ("Context" before the first check); accent when nearly full. */}
       <button ref={chip} className={`ctx-chip${pct >= 80 ? " warn" : ""}`} aria-haspopup="dialog" aria-expanded={open}
-        aria-label={report ? `Context: ${chipText(view)} used. Show what fills it` : "Context: show how much Claude is holding in mind"}
-        title={report ? `Claude is holding ${tokenText(report.used)} of ${tokenText(report.window)} in mind for this chat` : "How much Claude is holding in mind for this chat"}
+        aria-label={report ? `Context: ${chipText(view)} used. ${totalOnly(report) ? "Show how full it is" : "Show what fills it"}` : `Context: show how much ${ai} is holding in mind`}
+        title={report ? `${ai} is holding ${tokenText(report.used)} of ${tokenText(report.window)} in mind for this chat` : `How much ${ai} is holding in mind for this chat`}
         onClick={() => setOpen((v) => !v)}>
         <span className="ctx-ring" aria-hidden style={{ "--p": pct } as React.CSSProperties} />
         {chipText(view)}
       </button>
       {open && (
         <MenuSheet onClose={() => setOpen(false)}>
-          <div className="ctx-pop" role="dialog" aria-label="How much Claude is holding in mind">
+          <div className="ctx-pop" role="dialog" aria-label={`How much ${ai} is holding in mind`}>
             <h3>
-              <span>How much Claude is holding in mind</span>
+              <span>How much {ai} is holding in mind</span>
               {!phone && <button className="icon-btn ctx-close" aria-label="Close" onClick={() => setOpen(false)}><CloseIcon size={14} /></button>}
             </h3>
-            <ContextBody view={view} running={running} netError={netError} phone={phone} onCheck={check} />
+            <ContextBody view={view} running={running} netError={netError} phone={phone} onCheck={check} ai={ai} />
           </div>
         </MenuSheet>
       )}
@@ -129,10 +130,10 @@ export function ContextChip({ slug, kind, id, openRequest = 0, quietBelow }: {
   );
 }
 
-function ContextBody({ view, running, netError, phone, onCheck }: { view: ContextView | null; running: boolean; netError: string | null; phone: boolean; onCheck: () => void }) {
+function ContextBody({ view, running, netError, phone, onCheck, ai }: { view: ContextView | null; running: boolean; netError: string | null; phone: boolean; onCheck: () => void; ai: string }) {
   const now = useNow();
   if (!view && !netError) return <p className="muted small">Loading…</p>;
-  if (view?.state === "none") return <p className="muted small">No chat yet. Once Claude has replied here, this shows how much of its memory the chat fills.</p>;
+  if (view?.state === "none") return <p className="muted small">No chat yet. Once {ai} has replied here, this shows how much of its memory the chat fills.</p>;
   const error = netError ?? view?.error ?? null;
   const result = view?.result ?? null;
   return (
@@ -144,13 +145,27 @@ function ContextBody({ view, running, netError, phone, onCheck }: { view: Contex
         </div>
       )}
       {!result && running && <p className="muted small ctx-loading"><span className="spinner" /> Checking… this takes a few seconds.</p>}
-      {result && <ContextNumbers report={result.report} phone={phone} />}
+      {result && (totalOnly(result.report) ? <ContextTotal report={result.report} ai={ai} /> : <ContextNumbers report={result.report} phone={phone} />)}
       {result && (
         <div className="ctx-when">
           <span title={new Date(result.checkedAt).toLocaleString()}>{checkedText(result.checkedAt, now)}</span>
           <button className="link-btn" onClick={onCheck} disabled={running}>{running ? "Checking…" : "Refresh"}</button>
         </div>
       )}
+    </>
+  );
+}
+
+/** Another AI's view: the share used, the tokens, one bar and why there are no rows. */
+function ContextTotal({ report, ai }: { report: ContextReport; ai: string }) {
+  const pct = Math.min(100, Math.max(0, report.percent));
+  return (
+    <>
+      <div className="ctx-top"><b>{Math.round(report.percent)}% used</b><span className="ctx-n">{tokenText(report.used)} / {tokenText(report.window)}</span></div>
+      <div className="ctx-bar" role="progressbar" aria-label="Share of the memory used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
+        <i style={{ width: `${pct}%`, background: "var(--info)" }} />
+      </div>
+      <p className="muted small ctx-note">{noBreakdownText(ai)}</p>
     </>
   );
 }

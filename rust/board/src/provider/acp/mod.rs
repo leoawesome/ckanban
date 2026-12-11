@@ -65,8 +65,9 @@ impl Provider for AcpProvider {
 
     fn capabilities(&self) -> Capabilities {
         // `browser` stays off: no own browser worked in a board run on this Mac (provider README, "browser").
-        // Branch copies the whole conversation; neither agent can cut one, so no Rewind.
-        Capabilities { branch: true, usage_meter: self.dialect.usage_args().is_some(), ..Capabilities::default() }
+        // Branch copies the whole conversation; neither agent can cut one, so no Rewind. Its plan meter (`usage_args`)
+        // and the tokens a conversation uses with its window (`system`/`context_usage`).
+        Capabilities { branch: true, terminal: true, usage_meter: self.dialect.usage_args().is_some(), context_total: true, ..Capabilities::default() }
     }
 
     fn setup(&self) -> BoxFuture<'static, Setup> {
@@ -105,8 +106,10 @@ impl Provider for AcpProvider {
         self.dialect.copy_chat()
     }
 
-    fn open_elsewhere(&self, _id: &str, _workdir: Option<&str>) -> BoxFuture<'static, bool> {
-        async { false }.boxed()
+    fn open_elsewhere(&self, id: &str, _workdir: Option<&str>) -> BoxFuture<'static, bool> {
+        // `agy --conversation <id>` or `grok --resume <id>` in a terminal (`provider::terminal`).
+        let (ai, id) = (self.dialect.id(), id.to_string());
+        async move { crate::provider::terminal::is_open(ai, &id).await }.boxed()
     }
 
     fn final_text(&self, events: &[Value]) -> String {

@@ -140,10 +140,6 @@ pub struct Viewer {
     pub comments: Arc<Comments>,
 }
 
-fn shell_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
-}
-
 /// `t.workdir ?? t.worktree ?? p.path` as text.
 fn coalesce(vals: &[Option<&Value>]) -> String {
     for v in vals {
@@ -326,8 +322,9 @@ impl Viewer {
         let links = collect_links(session.as_ref().and_then(|s| s.get("artifacts")), &live.teammate_artifacts(slug, id), &results, t.get("shareLinks"));
         let resume = match sid {
             Some(s) if truthy(t.get("sessionId")) => {
-                // Claude-only: the "open in a terminal" command line (`Capabilities::terminal`).
-                Value::String(format!("cd {} && claude --resume {s}", shell_quote(&coalesce(&[t.get("workdir"), t.get("worktree"), profile.get("path")]))))
+                // The command of the AI whose conversation this is (`provider::terminal`).
+                let dir = coalesce(&[t.get("workdir"), t.get("worktree"), profile.get("path")]);
+                Value::String(crate::provider::terminal::resume_command(crate::provider::terminal::session_ai(&t.json), &dir, s))
             }
             _ => Value::Null,
         };

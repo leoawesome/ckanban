@@ -104,7 +104,11 @@ helpers' transcripts next to the session) reads `claude::history::workflows` and
 Two flags describe what a provider reports or brings rather than Claude-only code: `context_total` (it reports the
 tokens a conversation uses and its window size, so the board can show "X of N tokens" without the Context panel's
 breakdown) and `browser` (it has its own browser or computer use that runs can use, such as Claude in Chrome; the
-board's own browser tool servers reach every AI either way). Claude has both; Codex and the ACP providers don't yet.
+board's own browser tool servers reach every AI either way). Claude has both. Codex and the ACP providers have
+`context_total`: their translators write a `system`/`context_usage` event (`used`, `window`, `session_id`) into the run
+log (Codex `thread/tokenUsage/updated`, agy `usage_update`, Grok the prompt answer's `_meta.totalTokens` against the
+model's `_meta.totalContextTokens` from `session/new`), and `chat/context.rs` (`reported_from_log`) serves the latest as
+a Context result with no categories.
 `browser` stays off for the other AIs after a live check on 11 Dec 2026 (codex-cli 0.174, agy 1.5.28, grok 2.0.15),
 each asked in a board-style run to open example.com: Codex's browser plugin (`cua_repl`) answered "The browser access
 host is unavailable" for both backends (`chrome` needs the ChatGPT extension in the user's Chrome, `iab` the Codex

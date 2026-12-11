@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { type Daemon, startDaemon, until } from "./daemon";
 import { parseTicketFile, readJsonl } from "./files";
 import { schemaProblems } from "./schema";
+import { phone, writeRemoteJson } from "./phone";
 
 let d: Daemon;
 const SLUG = "ai";
@@ -56,17 +57,17 @@ describe("GET /api/providers", () => {
       { id: "gpt-fake-1", label: "GPT Fake 1", efforts: ["low", "medium", "high"], default: true, defaultEffort: "medium" },
       { id: "gpt-fake-mini", label: "GPT Fake Mini", efforts: ["low"], default: false, defaultEffort: "low" },
     ]);
-    // Codex: Rewind and Fork from here (a copy of its thread before a turn), Branch, and its plan meter in the header
-    // and its tickets' Usage tab; every other board feature stays off.
-    expect(Object.entries(codex.capabilities).filter(([, v]) => v).map(([k]) => k).sort()).toEqual(["branch", "rewind", "usageMeter"]);
+    // Codex: Rewind and Fork from here (a copy of its thread before a turn), Branch, its plan meter (header, Usage tab),
+    // its terminal and its total context use; every other board feature stays off.
+    expect(Object.entries(codex.capabilities).filter(([, v]) => v).map(([k]) => k).sort()).toEqual(["branch", "contextTotal", "rewind", "terminal", "usageMeter"]);
     // The fake agy: signed in, one model per base id with the efforts its ids carry (agy's own default effort: high).
     expect(gemini).toMatchObject({ id: "gemini", name: "Gemini", installed: true, signedIn: true, plan: null, account: null, usage: null });
     expect(gemini.models).toEqual([
       { id: "gemini-fake", label: "Gemini high", efforts: ["low", "medium", "high", "xhigh"], default: true, defaultEffort: "high" },
       { id: "gemini-mini", label: "Gemini low", efforts: ["low"], default: false, defaultEffort: null },
     ]);
-    // Branch, and the plan meter (`agy usage --json`), which is polled in the background, so not asked yet at start.
-    expect(Object.entries(gemini.capabilities).filter(([, v]) => v).map(([k]) => k)).toEqual(["branch", "usageMeter"]);
+    // Branch, opens in a terminal; the plan meter (`agy usage --json`, polled in the background, so not asked yet at start) and the total context use.
+    expect(Object.entries(gemini.capabilities).filter(([, v]) => v).map(([k]) => k).sort()).toEqual(["branch", "contextTotal", "terminal", "usageMeter"]);
     // The fake grok: signed in (`grok whoami`), Grok's own models only (`grok models` also lists another company's),
     // each with Grok's four efforts, high by default.
     expect(grok).toMatchObject({ id: "grok", name: "Grok", installed: true, signedIn: true, plan: null, account: null, usage: null });
@@ -74,7 +75,7 @@ describe("GET /api/providers", () => {
       { id: "grok-fake", label: "Grok Fake", efforts: ["low", "medium", "high", "xhigh"], default: true, defaultEffort: "high" },
       { id: "grok-mini", label: "Grok Mini", efforts: ["low", "medium", "high", "xhigh"], default: false, defaultEffort: "high" },
     ]);
-    expect(Object.entries(grok.capabilities).filter(([, v]) => v).map(([k]) => k)).toEqual(["branch", "usageMeter"]);
+    expect(Object.entries(grok.capabilities).filter(([, v]) => v).map(([k]) => k).sort()).toEqual(["branch", "contextTotal", "terminal", "usageMeter"]);
     // The account's email never leaves the probe.
     expect(r.text).not.toMatch(/@/);
     // Kept: a second answer is the same.
@@ -172,6 +173,10 @@ describe("a ticket's provider", () => {
     expect(done.error ?? null).toBeNull();
     expect(done.outcome).toBe("done");
     expect(done.conversationProvider).toBe("codex");
+    // Its chat opens in a terminal with Codex's own command; Planning's first-prompt launch stays Claude only.
+    expect(done.resumeCommand).toMatch(/^cd '.+' && \S*codex\S* resume /);
+    expect(done.resumeCommand.endsWith(` resume ${done.sessionId}`)).toBe(true);
+    expect((await d.api("POST", `${T(t.id)}/planning-command`, {})).status).toBe(400);
     const start = log().find((l) => l.method === "thread/start" && l.params.config?.mcp_servers?.ckanban?.env?.CKANBAN_TICKET === `${SLUG}/${t.id}`)!;
     // The user's new ticket is a main ticket, which never edits the project: Codex works in its outputs folder, the
     // only folder it may write (notes, reports), and is told where the project is.
@@ -194,6 +199,19 @@ describe("a ticket's provider", () => {
     const tools = events.flatMap((e: any) => (e.type === "assistant" ? e.message.content : [])).filter((b: any) => b.type === "tool_use").map((b: any) => b.name);
     expect(tools).toEqual(["mcp__ckanban__update_status", "Bash"]);
     expect(events.at(-1)).toMatchObject({ type: "result", subtype: "success" });
+    // Codex's token count reaches the Context view: the total only, no breakdown, nothing started for it.
+    expect(events.find((e: any) => e.subtype === "context_usage")).toMatchObject({ provider: "codex", session_id: done.sessionId, used: 12345, window: 258400 });
+    const ctx = await until(async () => {
+      const v = (await d.api("GET", `${T(t.id)}/context`)).data;
+      return v.result ? v : null;
+    }, 15_000, "the Codex ticket's context view");
+    expect(ctx).toMatchObject({ state: "idle", error: null, result: { report: { used: 12345, window: 258400, percent: 4.8, categories: [], provider: "codex" } } });
+    expect(existsSync(join(d.home, "profiles", SLUG, "tickets", t.id, "context.json"))).toBe(true);
+    // The user's check now answers the same numbers again (nothing is started for Codex).
+    writeRemoteJson(d.home, true);
+    const checked = await phone(d, "POST", `${T(t.id)}/context`, {});
+    expect(checked.status).toBe(200);
+    expect(checked.data.result.report.used).toBe(12345);
 
     // A chat message carries on in the same thread.
     expect((await d.api("POST", `${T(t.id)}/chat`, { text: "And again RESULT-DONE" })).status).toBe(202);
@@ -295,6 +313,8 @@ describe("a Gemini ticket runs on Gemini's agent (agy over ACP)", () => {
     expect(done.error ?? null).toBeNull();
     expect(done.outcome).toBe("done");
     expect(done.conversationProvider).toBe("gemini");
+    expect(done.resumeCommand).toMatch(/^cd '.+' && \S*agy\S* --conversation /);
+    expect(done.resumeCommand.endsWith(` --conversation ${done.sessionId}`)).toBe(true);
     const started = log().find((l) => l.method === "session/new" && l.params.mcpServers.some((s: any) => s.name === "ckanban" && s.env.some((e: any) => e.name === "CKANBAN_TICKET" && e.value === `${SLUG}/${t.id}`)))!;
     expect(started).toBeTruthy();
     const own = started.params.mcpServers.find((s: any) => s.name === "ckanban");
@@ -317,6 +337,12 @@ describe("a Gemini ticket runs on Gemini's agent (agy over ACP)", () => {
     const tools = events.flatMap((e: any) => (e.type === "assistant" ? e.message.content : [])).filter((b: any) => b.type === "tool_use").map((b: any) => b.name);
     expect(tools).toEqual(["mcp__ckanban__update_status", "Bash", "Write"]);
     expect(events.at(-1)).toMatchObject({ type: "result", subtype: "success" });
+    // agy's usage_update is the Context view's total.
+    const ctx = await until(async () => {
+      const v = (await d.api("GET", `${T(t.id)}/context`)).data;
+      return v.result ? v : null;
+    }, 15_000, "the Gemini ticket's context view");
+    expect(ctx.result.report).toMatchObject({ used: 1000, window: 1048576, percent: 0.1, categories: [], provider: "gemini" });
 
     // A chat message carries on in the same session.
     expect((await d.api("POST", `${T(t.id)}/chat`, { text: "And again RESULT-DONE" })).status).toBe(202);
@@ -372,6 +398,8 @@ describe("a Grok ticket runs on Grok (grok agent stdio over ACP)", () => {
     expect(done.error ?? null).toBeNull();
     expect(done.outcome).toBe("done");
     expect(done.conversationProvider).toBe("grok");
+    expect(done.resumeCommand).toMatch(/^cd '.+' && \S*grok\S* --resume /);
+    expect(done.resumeCommand.endsWith(` --resume ${done.sessionId}`)).toBe(true);
     expect(log().slice(0, 3).map((l) => l.method)).toEqual(["initialize", "authenticate", "session/new"]);
     const started = log().find((l) => l.method === "session/new")!;
     expect(started.params.mcpServers.find((s: any) => s.name === "ckanban").env.some((e: any) => e.name === "CKANBAN_TICKET" && e.value === `${SLUG}/${t.id}`)).toBe(true);
@@ -388,6 +416,12 @@ describe("a Grok ticket runs on Grok (grok agent stdio over ACP)", () => {
     const tools = events.flatMap((e: any) => (e.type === "assistant" ? e.message.content : [])).filter((b: any) => b.type === "tool_use").map((b: any) => b.name);
     expect(tools).toEqual(["mcp__ckanban__update_status", "Bash", "Write"]);
     expect(events.at(-1)).toMatchObject({ type: "result", subtype: "success", usage: { input_tokens: 100 } });
+    // No usage_update: the answer's total tokens against the model's window from session/new.
+    const ctx = await until(async () => {
+      const v = (await d.api("GET", `${T(t.id)}/context`)).data;
+      return v.result ? v : null;
+    }, 15_000, "the Grok ticket's context view");
+    expect(ctx.result.report).toMatchObject({ used: 22444, window: 256000, percent: 8.8, categories: [], provider: "grok" });
 
     // A chat message carries on in the same session.
     expect((await d.api("POST", `${T(t.id)}/chat`, { text: "And again RESULT-DONE" })).status).toBe(202);
