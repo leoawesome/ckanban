@@ -5,6 +5,10 @@
 //! as Host, its page as Origin of a change, and the login counts as the user for user-only actions). Anything else is
 //! a plain 403 page, never the board: settings missing, half done or off, no token, a bad one, or no team keys.
 //!
+//! One path skips the login: exactly `/mcp` and `/mcp/...` go to the remote agents' MCP endpoint
+//! (`crate::remote_agents::endpoint`), which needs its own key on every request and never reaches another route
+//! (Cloudflare lets that path through with an Access bypass app the setup makes). Every other path keeps the login.
+//!
 //! The port only listens while the settings are ready (`sync`, also run every `SYNC_EVERY`): the setup calls
 //! `CfGate::sync` after it saves them, and turning it off closes the open connections too (event streams, sockets).
 
@@ -234,6 +238,16 @@ impl CfGate {
     }
 
     async fn handle(&self, mut req: hyper::Request<hyper::body::Incoming>, peer: SocketAddr, deadline: &Deadline) -> Response<Body> {
+        // Remote agents: `/mcp` only (the path as `normalize_target` left it, so `/mcp/../api` is `/api` and needs the
+        // login below), with an agent key instead of the login, and never the board's routes.
+        if crate::remote_agents::endpoint::claims(req.uri().path()) {
+            let mut res = match self.parts.get() {
+                Some((_, _, board)) => crate::remote_agents::endpoint::handle(&board.remote_agents, board.board_port(), req, peer).await,
+                None => self.refuse("the board isn't up yet"),
+            };
+            res.headers_mut().insert(ckanban_board::gate::request::LISTENER_HEADER, hyper::header::HeaderValue::from_static(LISTENER_VALUE));
+            return res;
+        }
         let mut res = match self.check(req.headers()).await {
             Ok(exp) => match self.parts.get() {
                 Some((web, native, board)) => {

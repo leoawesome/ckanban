@@ -85,6 +85,22 @@ pub fn only_connector(pids: &[u32], connector: u32, own_pid: u32) -> bool {
     !callers.is_empty() && callers.iter().all(|p| *p == connector)
 }
 
+/// `userOnly` for a read (GET) of a user-only route, such as the Remote agents list and log: the same caller check as
+/// `user_on`, without the Origin a change needs. A browser sends no Origin on a same-origin GET, and the Origin of a
+/// read protects nothing (another site can't read the answer, and the Host check stops a rebound name). A board run or
+/// huddle helper (their headers) and a remote agent's board calls (`AGENT_HEADER`) are still refused.
+pub async fn user_reads(via: ckanban_board::gate::request::Listener, headers: &HeaderMap, peer_port: u16, remote_port: u16) -> bool {
+    use ckanban_board::gate::request::Listener;
+    if has(headers, RUN_HEADER) || has(headers, HUDDLE_HEADER) || headers.contains_key(ckanban_board::tickets::routes::AGENT_HEADER) {
+        return false;
+    }
+    match via {
+        Listener::Local => from_user_browser(peer_port, std::process::id()).await,
+        Listener::Remote => from_phone(headers, peer_port, remote_port).await,
+        Listener::Cloudflare => from_connector(peer_port, crate::outside::cloudflare::connector::running_pid(), std::process::id()).await,
+    }
+}
+
 /// `userOnly` for the listener the request came in on.
 pub async fn user_on(via: ckanban_board::gate::request::Listener, headers: &HeaderMap, peer_port: u16, remote_port: u16) -> bool {
     use ckanban_board::gate::request::Listener;

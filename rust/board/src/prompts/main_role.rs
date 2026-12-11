@@ -6,7 +6,7 @@ use super::planning::open_questions_rule;
 use super::rules::{
     CHAT_PLAIN_WORDS, JOB_RULE, MAIN_QUESTIONS_RULE, REPLY_RULE, RESULT_RULE, SCHEDULES_RULE,
     SELF_MOVE_RULE, artifact_rule_for, auto_section, browser_rule, bug_report_rule, can_commit, context, dont_touch_section, notes_section, recall_section,
-    review_file_rule, wake_summary, where_rule,
+    remote_agent_note, review_file_rule, wake_summary, where_rule,
 };
 use super::types::{Comment, MainRole, Question, Ticket, ToolRole};
 use crate::cat;
@@ -169,7 +169,9 @@ pub fn tool_first_prompt(t: &Ticket, r: &ToolRole, ctx: &ToolContext) -> String 
             },
             "\n\n",
             tool_header(r),
-            "\n\n# Ticket: ",
+            "\n\n",
+            remote_agent_note(t),
+            "# Ticket: ",
             t.title,
             "\n\n",
             if body.is_empty() { "(no description)" } else { body },

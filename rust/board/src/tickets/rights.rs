@@ -33,11 +33,15 @@ pub struct Rights {
     pub requester: Option<Arc<Tk>>,
     pub runner: Option<Arc<Tk>>,
     pub guest: Option<Guest>,
+    /// A remote agent (its name): its key's tool calls through the board's `/mcp` address. It has a working board
+    /// run's rights on tickets (any ticket, with the same done, working and unsaved-changes checks), never the user's,
+    /// and every change it makes is noted on the ticket (`Who::by_agent`).
+    pub agent: Option<String>,
 }
 
 impl Rights {
     pub fn any(&self) -> bool {
-        self.planner.is_some() || self.requester.is_some() || self.runner.is_some() || self.guest.is_some()
+        self.planner.is_some() || self.requester.is_some() || self.runner.is_some() || self.guest.is_some() || self.agent.is_some()
     }
 }
 
@@ -103,9 +107,15 @@ impl Who<'_> {
         rows.iter().enumerate().any(|(i, r)| i > at && list.at(r.idx).id == target && rows[at + 1..=i].iter().all(|x| x.depth > rows[at].depth))
     }
 
-    /// `runRights(req, slug, target)`.
-    pub fn rights(&self, run: Option<&str>, huddle: bool, slug: &str, target: Option<&Tk>) -> Result<Rights, Refusal> {
-        let Some(h) = run.filter(|h| !h.is_empty()) else { return Ok(Rights::default()) };
+    /// `runRights(req, slug, target)`. `agent`: a remote agent's name (`Req::agent`); with no run it gets a board run's
+    /// rights (`Rights::agent`), not the user's.
+    pub fn rights(&self, run: Option<&str>, agent: Option<&str>, huddle: bool, slug: &str, target: Option<&Tk>) -> Result<Rights, Refusal> {
+        let Some(h) = run.filter(|h| !h.is_empty()) else {
+            return Ok(match agent {
+                Some(name) => Rights { agent: Some(name.to_string()), ..Default::default() },
+                None => Rights::default(),
+            });
+        };
         let (run_slug, run_id) = split_run(h);
         if run_slug != slug && !run_id.is_empty() {
             let ticket = if !huddle && self.user_asked_run(&run_slug, &run_id) { self.tickets.get(&run_slug, &run_id) } else { None };
@@ -208,6 +218,13 @@ impl Who<'_> {
     }
     pub fn by_run(r: &Tk) -> String {
         format!("by the run of {} (\"{}\")", r.id, r.title)
+    }
+    pub fn by_agent(name: &str) -> String {
+        format!("by the remote agent \"{name}\" (its key, through the board's web address)")
+    }
+    /// `startedBy` for a run a remote agent started (no run chain: an agent isn't a run on this board).
+    pub fn agent_start(name: &str) -> Value {
+        json!({ "remoteAgent": name })
     }
     pub fn by_guest(&self, g: &Guest) -> String {
         format!("by the chat of {} on {} (user request)", g.ticket.id, self.board_name(&g.slug))

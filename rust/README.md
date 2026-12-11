@@ -29,6 +29,10 @@ and runs the tests. The last commit with Bun's server is fca356b2 (see "Way back
 - `src/cf_gate.rs`: the Cloudflare gate port (CKANBAN_CF_PORT, else the board's port + 2), the only port `cloudflared`
   may point at; it listens only while `cloudflare.json` is ready and lets a request reach the board only with a valid
   Cloudflare Access login (`src/outside/cloudflare/`: the settings file and the RS256 token check).
+- `src/remote_agents/`: remote agents (first Grok): per-agent keys (`remote-agents.json`, only SHA-256 hashes) and
+  their tool-call logs, the user-only key routes (`/api/remote-agents`) and the `/mcp` endpoint the Cloudflare gate
+  port serves before its login check (MCP Streamable HTTP on `src/mcp/`'s shared dispatcher, `Ctx::for_remote`)
+  ([README](src/remote_agents/README.md)).
 - `core/`: `ckanban-core`, usage, spend and the data folder (files read and written byte for byte as Bun did,
   [README](core/README.md)). `board/`: the board ([README](board/README.md)). One workspace: one `Cargo.lock`, one
   toolchain pin, one `target/`.

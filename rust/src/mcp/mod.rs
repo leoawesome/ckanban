@@ -79,6 +79,47 @@ pub struct Ctx {
     pub env: Env,
     /// `clientInfo.name` the MCP client sent (initialize, or a request's `_meta`): "claude-code" for Claude Code.
     pub client_name: std::sync::OnceLock<String>,
+    /// A remote agent calling through the board's `/mcp` address with its key (`crate::remote_agents`): no folder, no
+    /// environment, and only the tools in `REMOTE_ALLOWED`.
+    pub remote: Option<crate::remote_agents::Caller>,
+    /// The board the last tool call worked on (`slug`), for a remote agent's log.
+    pub resolved: std::sync::Mutex<Option<String>>,
+}
+
+/// The only tools a remote agent gets (an allowlist: a tool added to the board later stays hidden from remote agents
+/// until it is added here): reading and listing tickets, families, comments and chats, making tickets, commenting,
+/// chatting with a ticket (as the agent), changing, moving and stopping tickets as a run may, and listing schedules
+/// and one-time jobs. Their board routes treat the agent like a board run
+/// (`Req::not_user`), and the board refuses any other route from it (`crate::remote_agents::board_gate`). Left out
+/// on purpose: huddles (they would act as the user), schedules and one-time jobs that run (a job can be a shell
+/// command), deleting, files on this Mac by path, artifacts, cards and pushes in the user's name, a feature's status
+/// (`update_status`: a run may only write its own feature's, and its pull request links feed the PR checker) and the
+/// card note (`set_note` is only for runs).
+pub const REMOTE_ALLOWED: [&str; 15] = [
+    "list_profiles",
+    "list_tickets",
+    "get_ticket",
+    "get_family",
+    "search_chat",
+    "read_chat",
+    "create_ticket",
+    "update_ticket",
+    "move_ticket",
+    "stop_ticket",
+    "comment_ticket",
+    "chat_ticket",
+    "list_schedules",
+    "schedule_history",
+    "list_jobs",
+];
+
+impl Ctx {
+    /// A remote agent's context for one request: its own HTTP client to the board (with the agent's name on every
+    /// request, and none of the run, chat or front desk headers, since its environment is empty).
+    pub fn for_remote(port: u16, caller: crate::remote_agents::Caller) -> Ctx {
+        let env = Env(HashMap::new());
+        Ctx { client: Client::for_agent(port, &caller.name), cwd: PathBuf::new(), env, client_name: Default::default(), remote: Some(caller), resolved: Default::default() }
+    }
 }
 
 #[derive(serde::Deserialize, Clone, Copy)]
@@ -109,6 +150,20 @@ fn flags() -> &'static HashMap<String, Flags> {
 fn tools_list() -> &'static str {
     static T: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     T.get_or_init(|| TOOLS_JSON.lines().filter(|l| l.starts_with('{')).map(|l| l.trim_end_matches(',')).collect::<Vec<_>>().join(","))
+}
+
+/// The tools/list array a remote agent gets: only `REMOTE_ALLOWED`.
+fn remote_tools_list() -> &'static str {
+    static T: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    T.get_or_init(|| {
+        TOOLS_JSON
+            .lines()
+            .filter(|l| l.starts_with('{'))
+            .map(|l| l.trim_end_matches(','))
+            .filter(|l| serde_json::from_str::<Value>(l).ok().and_then(|v| v.get("name").and_then(Value::as_str).map(|n| REMOTE_ALLOWED.contains(&n))).unwrap_or(false))
+            .collect::<Vec<_>>()
+            .join(",")
+    })
 }
 
 /// The tools/list array of an ask_ticket answer (`CKANBAN_ASK`): only the reading tools in `ASK_TOOLS`.
@@ -146,7 +201,7 @@ async fn serve() {
     let config = std::fs::read_to_string(root.join("config.json")).ok();
     let port = crate::settings::board_port(env.get("CKANBAN_PORT"), config.as_deref());
     let cwd = std::env::current_dir().unwrap_or_default();
-    let ctx = Arc::new(Ctx { client: Client::new(port, &env), cwd, env, client_name: Default::default() });
+    let ctx = Arc::new(Ctx { client: Client::new(port, &env), cwd, env, client_name: Default::default(), remote: None, resolved: Default::default() });
     let out = Arc::new(Mutex::new(tokio::io::stdout()));
     let mut stdin = tokio::io::stdin();
     let mut buf: Vec<u8> = vec![];
@@ -208,8 +263,9 @@ fn q(s: &str) -> String {
     Value::String(s.to_string()).to_string()
 }
 
-/// One JSON-RPC message: the reply line, or None for notifications (handleMessage).
-async fn handle_message(msg: &Value, ctx: &Ctx) -> Option<String> {
+/// One JSON-RPC message: the reply line, or None for notifications (handleMessage). Shared by the stdio server and
+/// the remote agents' HTTP endpoint (`crate::remote_agents::endpoint`).
+pub async fn handle_message(msg: &Value, ctx: &Ctx) -> Option<String> {
     // A batch entry that isn't an object makes Bun's handler throw before it can answer: no reply.
     msg.as_object()?;
     let id = match js::get(msg, "id") {
@@ -235,7 +291,16 @@ async fn handle_message(msg: &Value, ctx: &Ctx) -> Option<String> {
             ))
         }
         Some("ping") => reply("{}".into()),
-        Some("tools/list") => reply(format!(r#"{{"tools":[{}]}}"#, if ctx.ask().is_some() { ask_tools_list() } else { tools_list() })),
+        Some("tools/list") => reply(format!(
+            r#"{{"tools":[{}]}}"#,
+            if ctx.ask().is_some() {
+                ask_tools_list()
+            } else if ctx.remote.is_some() {
+                remote_tools_list()
+            } else {
+                tools_list()
+            }
+        )),
         Some("tools/call") => {
             let name = match js::get(&params, "name") {
                 None | Some(Value::Null) => String::new(),
@@ -270,6 +335,9 @@ async fn call_tool(name: &str, args: Option<&Value>, ctx: &Ctx) -> String {
     let Some(f) = flags().get(name).copied() else {
         return result_text(&format!("unknown tool {name}"), true);
     };
+    if ctx.remote.is_some() && !REMOTE_ALLOWED.contains(&name) {
+        return result_text(&format!("{name} isn't available to remote agents. Ask the user to do it on the board."), true);
+    }
     let empty = Value::Object(Default::default());
     let args = match args {
         None | Some(Value::Null) => &empty,
@@ -374,7 +442,8 @@ impl Ctx {
     /// Its `x-ckanban-source` for a chat message: `outside:<client name>` (`outside` when the client gave none).
     pub fn outside_source(&self) -> Option<String> {
         let board = [RUN_ENV, client::QUICK_CHAT_ENV, client::FRONT_DESK_ENV, client::HUDDLE_AGENT_ENV, OUTPUT_DIR_ENV, client::ASK_ENV].iter().any(|k| self.env.get(k).is_some());
-        if board {
+        // A remote agent's chat messages carry its own name (`client::AGENT_HEADER`).
+        if board || self.remote.is_some() {
             return None;
         }
         Some(self.client_name.get().map_or_else(|| "outside".to_string(), |n| format!("outside:{n}")))
@@ -415,7 +484,15 @@ impl Ctx {
         let explicit = js::s(args, "profile").filter(|p| !js::trim(p).is_empty()).map(str::to_string).or_else(|| self.run_profile().map(str::to_string));
         let profiles = self.client.list_profiles().await?;
         let list = profiles.as_array().cloned().unwrap_or_default();
-        resolve_profile(&list, explicit.as_deref(), &self.cwd).await
+        let slug = if self.remote.is_some() {
+            remote_profile(&list, explicit.as_deref()).await?
+        } else {
+            resolve_profile(&list, explicit.as_deref(), &self.cwd).await?
+        };
+        if let Ok(mut r) = self.resolved.lock() {
+            *r = Some(slug.clone());
+        }
+        Ok(slug)
     }
 }
 
@@ -513,6 +590,17 @@ async fn resolve_profile(profiles: &[Value], explicit: Option<&str>, cwd: &Path)
     err(format!("no profile matches {cwd}; pass a profile. {}", text::profile_list(profiles)))
 }
 
+/// A remote agent's board: the one it names, else the only board; it has no folder to match.
+async fn remote_profile(profiles: &[Value], explicit: Option<&str>) -> R<String> {
+    if explicit.is_some_and(|w| !js::trim(w).is_empty()) {
+        return resolve_profile(profiles, explicit, Path::new("/")).await;
+    }
+    match profiles {
+        [only] => Ok(js::sh(only, "slug")),
+        _ => err(format!("pass a profile. {}", text::profile_list(profiles))),
+    }
+}
+
 /// depList: dependsOn as trimmed ids.
 pub fn dep_list(args: &Value) -> R<Option<Vec<String>>> {
     let Some(v) = js::get(args, "dependsOn") else { return Ok(None) };
@@ -592,7 +680,7 @@ mod tests {
 
     fn ctx(env: &[(&str, &str)]) -> Ctx {
         let env = Env(env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect());
-        Ctx { client: Client::new(1, &env), cwd: PathBuf::new(), env, client_name: Default::default() }
+        Ctx { client: Client::new(1, &env), cwd: PathBuf::new(), env, client_name: Default::default(), remote: None, resolved: Default::default() }
     }
 
     #[test]
@@ -642,6 +730,19 @@ mod tests {
         assert_eq!(flags().len(), 72);
         for t in &list {
             assert!(flags().contains_key(t["name"].as_str().unwrap()));
+        }
+    }
+
+    #[test]
+    fn remote_agents_get_only_the_allowlist() {
+        let list: Vec<Value> = serde_json::from_str(&format!("[{}]", remote_tools_list())).unwrap();
+        let names: Vec<&str> = list.iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(names.len(), REMOTE_ALLOWED.len());
+        for n in REMOTE_ALLOWED {
+            assert!(flags().contains_key(n), "{n} is a tool");
+        }
+        for n in names {
+            assert!(!n.starts_with("huddle_") && !n.contains("huddle") && !n.contains("job_") && n != "delete_ticket" && n != "update_job", "{n}");
         }
     }
 

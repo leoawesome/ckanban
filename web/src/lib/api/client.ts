@@ -27,7 +27,7 @@ import type { RecapAnswer } from "./types/recap";
 import type { DroppedPushDevice, InboxItem, NotifyPatch, NotifyState, PushDevice } from "./types/helper";
 import type { GenericSquadResult, HandIn, Huddle, HuddleFinding, HuddleLearning, HuddleMessage, HuddleMode, HuddleNote, HuddleNotes, HuddleParticipant, HuddlePreset, HuddleTemplate, LayerInfo, Level, ParticipantSession, RosterEntry, SquadCardRef, SquadCardState, SquadDraft, TeammateCardState } from "./types/huddle";
 import type { CronPreview, Job, Schedule, ScheduleHistoryItem, ScheduleInput } from "./types/schedules";
-import type { BugBlock, BugBlockId, BugReportResult, LearnCandidate, LearnChange, LearnedView, RemoteState, CfState } from "./types/settings";
+import type { BugBlock, BugBlockId, BugReportResult, LearnCandidate, LearnChange, LearnedView, RemoteState, CfState, RemoteAgentsState, RemoteAgent, RemoteAgentLog } from "./types/settings";
 import type { RunStepsEntry } from "../../features/board/runSteps";
 import type { ActivityEntry, Comment, FamilyViewRow, FeatureStatus, Proposal, RewindResult, RewindUndoState, RunUndo, RunUndoResult, SentComment, Ticket, TicketMode, UndoRewindResult, Workspace } from "./types/ticket";
 import type { PlanTotals, TeamUsage, TodaySpend } from "./types/usage";
@@ -92,6 +92,14 @@ export const api = {
   cfSetup: (hostname: string, emails: string[]) => req<CfState>("POST", "/api/remote/cloudflare/setup", { hostname, emails }),
   cfEmails: (emails: string[]) => req<CfState>("POST", "/api/remote/cloudflare/emails", { emails }),
   cfOff: () => req<CfState>("POST", "/api/remote/cloudflare/off", {}),
+  /** AI agents on other computers that use the board through the web address with their own key (user only). */
+  remoteAgents: () => req<RemoteAgentsState>("GET", "/api/remote-agents"),
+  /** The key comes back once and is never shown again. */
+  addRemoteAgent: (name: string) => req<{ agent: RemoteAgent; key: string }>("POST", "/api/remote-agents", { name }),
+  revokeRemoteAgent: (id: string) => req<unknown>("DELETE", `/api/remote-agents/${encodeURIComponent(id)}`),
+  /** A page of the agent's log, newest first; pass the last page's `next` as `before` for older ones. */
+  remoteAgentLog: (id: string, before?: string | number | null) =>
+    req<RemoteAgentLog>("GET", `/api/remote-agents/${encodeURIComponent(id)}/log${before != null ? `?before=${encodeURIComponent(String(before))}` : ""}`),
   browsers: () => req<BrowsersState>("GET", "/api/browsers"),
   renameBrowser: (deviceId: string, name: string) => req<BrowsersState>("PATCH", `/api/browsers/${encodeURIComponent(deviceId)}`, { name }),
   removeBrowser: (deviceId: string) => req<BrowsersState>("DELETE", `/api/browsers/${encodeURIComponent(deviceId)}`),

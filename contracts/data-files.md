@@ -109,6 +109,7 @@ it listed).
   cloudflare.json  cloudflare-key.json  cloudflare-visit.json                                     CORE (the key is a secret)
   cloudflare-tunnel.json  cloudflare-tunnel.token                                                 CORE (secret: the tunnel token)
   cloudflared.pid  cloudflared.log  bin/cloudflared                                               STATE (the connector)
+  remote-agents.json  remote-agents/<id>.jsonl  remote-agents/<id>.1.jsonl                        CORE (key hashes, agents' logs)
   automation-passes.json.lock                                                                     STATE (empty lock file)
   board.lock  rust-board  rust-board-status.json                                                  STATE (who owns the board)
   devices.json  browsers.json  board-browsers.json  browsers/<id>/                                CORE
@@ -183,6 +184,9 @@ cloudflare-tunnel.token
 cloudflared.pid
 cloudflared.log
 bin/cloudflared
+remote-agents.json
+remote-agents/<id>.jsonl
+remote-agents/<id>.1.jsonl
 automation-passes.json
 automation-passes.json.lock
 board.lock                        # empty; locked by the daemon that owns the board
@@ -271,7 +275,7 @@ usage), then checks every one against its schema and its write style (pretty or 
 Checked without a JSON Schema: the attachment's bytes and name, the automation's `.sh` script, and both
 `huddle-notes/_all.md` files (exact Markdown layout).
 
-Saved files with no schema or check yet, and why: `run-undo.json` (checked by `run-undo.test.ts`), `run-steps.json` (checked by `run-steps.test.ts`), `activity.jsonl.gz` (only for tickets Done for 30 days),
+Saved files with no schema or check yet, and why: `remote-agents.json` and `remote-agents/` (checked by `remote-agents.test.ts`), `run-undo.json` (checked by `run-undo.test.ts`), `run-steps.json` (checked by `run-steps.test.ts`), `activity.jsonl.gz` (only for tickets Done for 30 days),
 `learned/changes.json` and `profiles/<slug>/learned-rules.md` (need the learner to find a lesson in a real run),
 `.key-backups/` (raw file copies written by the `ckanban mcp` process's `backup_file` tool, not by the daemon), `outputs/` files other than `status.json` (made by runs or the
 board on events the test doesn't cause), `browsers.json`, `board-browsers.json` and `browsers/` (start Chrome),
@@ -747,8 +751,10 @@ All CORE.
 | `notify.json` | JSON object, pretty +nl, `NotifySettings` (`notify.ts`) incl. `telegram: TelegramSettings` | `writeNotifySettings`, fixed-tmp, `0600` + chmod | every read | yes (bot token, webhook URL) |
 | `push.json` | JSON object, pretty +nl, `PushFile` `{ vapid: { publicKey, privateKey }, devices, dropped? }` (`push.ts`); VAPID keys made on first read | `PushService.write`, fixed-tmp, `0600` on create | every read | yes |
 | `remote.json` | JSON object, pretty +nl, `RemoteConfig` `{ enabled, host, allowedLogin, updatedAt }` (`remote.ts`); turning phone access off writes `enabled: false` and keeps the file (it is removed only when it can't be read). Schema: `schemas/remote.schema.json` | `RemoteAccess.write` (daemon and CLI), fixed-tmp | mtime | no |
-| `cloudflare.json` | JSON object, pretty +nl, mode 0600, `CfSettings` (`rust/src/outside/cloudflare/settings.rs`): `{ enabled, stage, teamDomain, aud, allowedEmails, hostname, tunnelId, tunnelName, accountId, zoneId, zoneName, dnsRecordId, appId, policyId, error, errorStage, needsYou, updatedAt }`; every field optional (a setup stopped half way reads); `stage`: "" not started, the id of the step the setup is at (`key`, `domain`, `zeroTrust`, `cloudflared`, `tunnel`, `address`, `login`, `connector`), `"done"` when it finished. `tunnelId`, `dnsRecordId`, `appId`, `policyId` are only ever things the board made (turning off removes exactly these). `error`/`errorStage`/`needsYou`: why the setup stopped (`errorStage: "off"`: turning off left something in Cloudflare). No secrets | the Cloudflare setup only (the gate never writes it), `.json.tmp` then rename | mtime + size | no |
+| `cloudflare.json` | JSON object, pretty +nl, mode 0600, `CfSettings` (`rust/src/outside/cloudflare/settings.rs`): `{ enabled, stage, teamDomain, aud, allowedEmails, hostname, tunnelId, tunnelName, accountId, zoneId, zoneName, dnsRecordId, appId, policyId, mcpAppId, mcpPolicyId, mcpError, error, errorStage, needsYou, updatedAt }`; every field optional (a setup stopped half way reads); `stage`: "" not started, the id of the step the setup is at (`key`, `domain`, `zeroTrust`, `cloudflared`, `tunnel`, `address`, `login`, `connector`), `"done"` when it finished. `tunnelId`, `dnsRecordId`, `appId`, `policyId`, `mcpAppId`, `mcpPolicyId` are only ever things the board made (turning off removes exactly these; `mcpAppId`/`mcpPolicyId`: the Access app on `<host>/mcp` and its bypass policy, `mcpError` why they couldn't be made). `error`/`errorStage`/`needsYou`: why the setup stopped (`errorStage: "off"`: turning off left something in Cloudflare). No secrets | the Cloudflare setup only (the gate never writes it), `.json.tmp` then rename | mtime + size | no |
 | `cloudflare-visit.json` | `{ lastVisitAt }`, mode 0600: the last request that passed the Cloudflare gate | the gate port, at most every 5 minutes, `.json.tmp` then rename | read when shown | no |
+| `remote-agents.json` | JSON object, pretty +nl, mode 0600: `{ agents: [{ id, name, keyHash, addedAt, lastUsedAt, actions, revokedAt? }] }`; `keyHash` is the SHA-256 (lowercase hex) of the agent's key, never the key; `revokedAt` marks a revoked agent (its key never works again; kept for its log); at most 50 agents that aren't revoked and 50 revoked ones | the daemon (key routes, and after each tool call of a remote agent), `.json.tmp` then rename | read once at start | no |
+| `remote-agents/<id>.jsonl` | one compact line per tool call of that agent: `{ at, tool, ticket, profile, cutOff? }` (`ticket`, `profile` may be null; `cutOff: true` when a revoke cut the call off), mode 0600; past 4 MB it moves to `<id>.1.jsonl` (the one before is dropped); both stay when the agent is revoked and go only when it drops out of the 50 revoked agents kept | the daemon, appended | read from the end, a page at a time | no |
 | `cloudflare-key.json` | `{ key }`: the Cloudflare API key the setup uses, mode 0600, never logged or sent back by the API | the Cloudflare setup (`/api/remote/cloudflare/key`, `ckanban remote cloudflare key`); removed by forget | read when used | yes |
 | `cloudflare-tunnel.json` | `{ token }`: the tunnel's run token, mode 0600 | the setup's tunnel step; removed when turned off | read when the connector starts | yes |
 | `cloudflare-tunnel.token` | the bare tunnel token for cloudflared's `TUNNEL_TOKEN_FILE`, mode 0600 | the daemon, before each connector start; removed when turned off | by cloudflared | yes |

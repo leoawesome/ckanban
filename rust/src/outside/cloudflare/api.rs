@@ -280,6 +280,68 @@ impl Cloudflare {
     pub async fn delete_app(&self, account: &str, id: &str) -> Result<(), ApiError> {
         gone_ok(self.call("DELETE", &format!("/accounts/{account}/access/apps/{id}"), None).await)
     }
+
+    /// The paths agents use with their own key (`crate::cf_gate` checks the key there): the MCP endpoint itself
+    /// (Streamable HTTP posts to it) and anything under it. Cloudflare patterns have no implicit wildcard, so both.
+    pub fn mcp_paths(host: &str) -> [String; 2] {
+        [format!("{host}/mcp"), format!("{host}/mcp/*")]
+    }
+
+    fn mcp_policy(host: &str) -> Value {
+        json!({ "name": format!("ckanban {host}: agents with a key (/mcp)"), "decision": "bypass", "include": [{ "everyone": {} }] })
+    }
+
+    /// A reusable bypass policy for the `/mcp` app: Cloudflare lets those requests through without the email login,
+    /// and the board's own gate asks for the agent's key instead.
+    pub async fn create_mcp_policy(&self, account: &str, host: &str) -> Result<String, ApiError> {
+        let r = self.call("POST", &format!("/accounts/{account}/access/policies"), Some(Self::mcp_policy(host))).await?;
+        Ok(text(&r, "id"))
+    }
+
+    /// Puts the bypass policy back as the board made it; None when it is gone.
+    pub async fn refresh_mcp_policy(&self, account: &str, id: &str, host: &str) -> Result<Option<()>, ApiError> {
+        match self.call("PUT", &format!("/accounts/{account}/access/policies/{id}"), Some(Self::mcp_policy(host))).await {
+            Ok(_) => Ok(Some(())),
+            Err(e) if e.not_found() => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The second Access app, on `<host>/mcp` and `<host>/mcp/*` only (a more specific path wins over the board's
+    /// app on the whole host). `domain` and `destinations` say the same: the live API (checked 11 Dec 2026 with a
+    /// read) mirrors one into the other.
+    fn mcp_app(host: &str, policy_id: &str) -> Value {
+        let paths = Self::mcp_paths(host);
+        let destinations: Vec<Value> = paths.iter().map(|u| json!({ "type": "public", "uri": u })).collect();
+        json!({
+            "name": format!("ckanban agents ({host}/mcp)"),
+            "domain": paths[0],
+            "destinations": destinations,
+            "type": "self_hosted",
+            "session_duration": "24h",
+            "app_launcher_visible": false,
+            "policies": [{ "id": policy_id, "precedence": 1 }]
+        })
+    }
+
+    /// The `/mcp` bypass app: its id.
+    pub async fn create_mcp_app(&self, account: &str, host: &str, policy_id: &str) -> Result<String, ApiError> {
+        let r = self.call("POST", &format!("/accounts/{account}/access/apps"), Some(Self::mcp_app(host, policy_id))).await?;
+        let id = text(&r, "id");
+        if id.is_empty() {
+            return Err(ApiError { status: 502, message: "Cloudflare made the /mcp rule but sent no id".into() });
+        }
+        Ok(id)
+    }
+
+    /// Puts the board's paths and bypass policy back on the `/mcp` app; None when it is gone.
+    pub async fn refresh_mcp_app(&self, account: &str, id: &str, host: &str, policy_id: &str) -> Result<Option<()>, ApiError> {
+        match self.call("PUT", &format!("/accounts/{account}/access/apps/{id}"), Some(Self::mcp_app(host, policy_id))).await {
+            Ok(_) => Ok(Some(())),
+            Err(e) if e.not_found() => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
 }
 
 fn gone_ok(r: Result<Value, ApiError>) -> Result<(), ApiError> {
@@ -329,5 +391,16 @@ mod tests {
         let u = key_page_url();
         assert!(u.starts_with("https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22access%22%2C%22type%22%3A%22edit%22%7D"), "{u}");
         assert!(u.contains("argotunnel") && u.ends_with("&accountId=*&zoneId=all&name=ckanban-phone-access"));
+    }
+
+    #[test]
+    fn mcp_bypass_covers_only_the_mcp_paths() {
+        let p = Cloudflare::mcp_policy("leo.ckanban.dev");
+        assert_eq!((p["decision"].clone(), p["include"].clone()), (json!("bypass"), json!([{"everyone": {}}])));
+        let a = Cloudflare::mcp_app("leo.ckanban.dev", "pol9");
+        assert_eq!(a["domain"], json!("leo.ckanban.dev/mcp"));
+        assert_eq!(a["destinations"], json!([{"type": "public", "uri": "leo.ckanban.dev/mcp"}, {"type": "public", "uri": "leo.ckanban.dev/mcp/*"}]));
+        assert_eq!((a["type"].clone(), a["app_launcher_visible"].clone()), (json!("self_hosted"), json!(false)));
+        assert_eq!(a["policies"], json!([{"id": "pol9", "precedence": 1}]));
     }
 }

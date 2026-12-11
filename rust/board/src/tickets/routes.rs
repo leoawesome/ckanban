@@ -35,6 +35,9 @@ type HuddleCloses = (Vec<String>, Option<&'static str>);
 pub const RUN_HEADER: &str = "x-ckanban-run";
 pub const HUDDLE_HEADER: &str = "x-ckanban-huddle-agent";
 pub const SOURCE_HEADER: &str = "x-ckanban-source";
+/// A remote agent's name, percent-encoded: set by the daemon's own `/mcp` endpoint on the board calls its tools make
+/// (the key holder never sends headers to the board itself). It only names who did something; it grants nothing.
+pub const AGENT_HEADER: &str = "x-ckanban-agent";
 
 /// `SNOOZE_MS` and `SNOOZE_FOREVER` in `src/helper/attention.ts`.
 const SNOOZE_HOURS: f64 = 24.0;
@@ -50,12 +53,22 @@ pub struct Req {
     /// `x-ckanban-huddle-agent` sent (not empty).
     pub huddle: bool,
     pub source: Option<String>,
+    /// A remote agent's name (`AGENT_HEADER`, decoded) when one of its tool calls sent this request.
+    pub agent: Option<String>,
     /// The content type before any `;`, trimmed, lowercase.
     pub content_type: String,
     pub file_name: Option<String>,
     pub body: Vec<u8>,
     /// `userOnly`'s check of the caller (blocking): the user's own browser, not a run or another program.
     pub user: Arc<dyn Fn() -> bool + Send + Sync>,
+}
+
+impl Req {
+    /// Not the user: a board run, or a remote agent (`agent`: its tool calls through the board's `/mcp` address).
+    /// Every "the user's call, not a run's" check tests this, so a remote agent's key never has rights a run lacks.
+    pub fn not_user(&self) -> bool {
+        self.run.is_some() || self.agent.is_some()
+    }
 }
 
 /// An answer.
@@ -185,7 +198,7 @@ impl Writes {
     /// `closeHuddle: true` (the user only) closes every live huddle, unless a hand-in waits; `confirmParallel: true`
     /// starts anyway.
     fn huddle_gate(&self, req: &Req, slug: &str, id: &str, b: &Map<String, Value>) -> Result<Result<HuddleCloses, Reply>, Refusal> {
-        let by_claude = req.run.is_some() || req.huddle;
+        let by_claude = req.not_user() || req.huddle;
         let close_all = match b.get("closeHuddle") {
             None | Some(Value::Null | Value::Bool(false)) => false,
             Some(Value::Bool(true)) => true,
@@ -252,7 +265,7 @@ impl Writes {
     }
 
     fn user_only(&self, req: &Req, what: &str) -> Result<(), Refusal> {
-        if req.run.is_some() || req.huddle || !(req.user)() { Err(user_only_refusal(what)) } else { Ok(()) }
+        if req.not_user() || req.huddle || !(req.user)() { Err(user_only_refusal(what)) } else { Ok(()) }
     }
 
     /// The answer; None when this isn't one of these routes (it goes on to Bun).
@@ -346,6 +359,11 @@ impl Writes {
             return Err(bad("dontTouch must be a list of lines, a text or null"));
         }
         let who = self.who();
+        // A remote agent makes tickets like a board run's work run: never a main ticket (that needs the user's own
+        // message in a chat).
+        if want_main && req.agent.is_some() && from_run.is_none() {
+            return Err((403, "main: true needs a message the user typed in a ticket's chat: a remote agent can't create main tickets (leave out main)".into()));
+        }
         if want_main {
             if truthy(b.get("parentId")) {
                 return Err(bad("a main ticket isn't part of a plan: leave out parentId (use partOf to make it a sub-feature)"));
@@ -370,7 +388,7 @@ impl Writes {
             let text = |v: Option<&Value>| v.and_then(Value::as_str).map(js_trim).filter(|s| !s.is_empty()).map(str::to_string);
             gather = Some(items.iter().filter_map(|x| text(x.get("id")).map(|id| (id, text(x.get("group"))))).collect());
         }
-        let rights = who.rights(req.run.as_deref(), req.huddle, slug, None)?;
+        let rights = who.rights(req.run.as_deref(), req.agent.as_deref(), req.huddle, slug, None)?;
         let mut part_of = b.get("partOf").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
         if let Some(po) = &part_of
             && self.tickets.get(slug, po).is_none()
@@ -387,7 +405,8 @@ impl Writes {
         };
         // Where a run's ticket went instead of the partOf it asked for, and why: told to the run in the reply.
         let mut placed: Vec<String> = Vec::new();
-        if let (Some(asked), Some(_), false) = (part_of.clone(), &from_run, want_main) {
+        // A remote agent (a key through /mcp) is held to the same places as a run, with no own feature of its own.
+        if let (Some(asked), true, false) = (part_of.clone(), from_run.is_some() || rights.agent.is_some(), want_main) {
             use crate::families::rules::{MAX_LEVEL, fit_parent, groups_of, is_feature};
             use crate::index::family::feature_root;
             let all = self.tickets.list(slug);
@@ -401,7 +420,8 @@ impl Writes {
                     None => (None, None),
                 };
                 let to = own_run.as_ref().map(|o| format!("under this run's own ticket {}", o.id)).unwrap_or_else(|| "to the top level".into());
-                placed.push(format!("partOf {asked} isn't in this run's own feature or an open feature's top ticket or group, so the ticket went {to} instead."));
+                let whose = if from_run.is_some() { "this run's own feature or " } else { "" };
+                placed.push(format!("partOf {asked} isn't in {whose}an open feature's top ticket or group, so the ticket went {to} instead."));
             }
             if let Some(po) = part_of.clone() {
                 let fit = fit_parent(&all, &po);
@@ -509,13 +529,14 @@ impl Writes {
             r.get("scheduleId").and_then(Value::as_str).filter(|s| !s.is_empty()).map(|s| json!({ "scheduleId": s, "ticketId": r.id }))
         });
         let starts = starts_run(Some(&status));
-        let started_by = match (&runner, &rights.guest) {
-            (Some(r), _) if starts => Some(who.run_start(slug, r, None)?),
-            (None, Some(g)) if starts => Some(who.guest_start(g, None)?),
+        let started_by = match (&runner, &rights.guest, &rights.agent) {
+            (Some(r), _, _) if starts => Some(who.run_start(slug, r, None)?),
+            (None, Some(g), _) if starts => Some(who.guest_start(g, None)?),
+            (None, None, Some(a)) if starts => Some(Who::agent_start(a)),
             _ => None,
         };
         let session = b.get("sessionId").filter(|v| truthy(Some(v))).cloned();
-        let main = want_main || (from_run.is_none() && parent_id.is_none() && part_of.is_none() && session.is_none());
+        let main = want_main || (from_run.is_none() && rights.agent.is_none() && parent_id.is_none() && part_of.is_none() && session.is_none());
         let main_ticket = planner.as_ref().and_then(|pl| self.tickets.main_of(slug, pl));
         let start_from = if tool {
             main_ticket.as_ref().filter(|m| truthy(m.get("worktree"))).and_then(|m| m.get("branch").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string))
@@ -563,6 +584,7 @@ impl Writes {
             input.insert("tool".into(), true.into());
         }
         put_opt(&mut input, "startFrom", start_from);
+        put_opt(&mut input, "remoteAgent", req.agent.clone().filter(|_| from_run.is_none()));
         let t = self.tickets.create(slug, input).map_err(|(s, e)| (if s == 500 { 500 } else { 400 }, e))?;
         let tid = t.id.clone();
         if let Some(pl) = &planner {
@@ -582,6 +604,9 @@ impl Writes {
         }
         if let Some(g) = &rights.guest {
             self.tickets.note(slug, &tid, &format!("Created {}.", who.by_guest(g)));
+        }
+        if let (Some(name), None, None, None) = (&rights.agent, &rights.requester, &runner, &rights.guest) {
+            self.tickets.note(slug, &tid, &format!("Created {}.", Who::by_agent(name)));
         }
         if let (Some(via), Some(po)) = (part_of_via, &part_of)
             && via == "chat"
@@ -646,7 +671,7 @@ impl Writes {
         }
         let mut unknown = Vec::new();
         let t = if let Some(list) = b.get("review") {
-            if req.run.is_some() || req.huddle {
+            if req.not_user() || req.huddle {
                 return Err((403, "only the user changes the sent line comments; a run answers them with reviewAnswers".into()));
             }
             let list = super::review::clean_review(list).map_err(bad)?;
@@ -654,7 +679,7 @@ impl Writes {
             p.insert("review".into(), list);
             self.tickets.patch(slug, id, p)?
         } else {
-            if !own && (req.run.is_some() || req.huddle) {
+            if !own && (req.not_user() || req.huddle) {
                 return Err((403, "only the ticket's own run or the user can answer its line comments".into()));
             }
             let answers = super::review::parse_answers(&b["reviewAnswers"]).map_err(bad)?;
@@ -709,7 +734,7 @@ impl Writes {
             v.insert("oneSession".into(), "requested".into());
             return Ok(Reply::Json(200, Value::Object(v)));
         }
-        if one_session && (req.run.is_some() || req.huddle) {
+        if one_session && (req.not_user() || req.huddle) {
             return Err((403, "only the ticket's own run or the user can make it run as one session".into()));
         }
         if one_session && status_in != Some("ready") {
@@ -739,7 +764,7 @@ impl Writes {
             return Ok(Reply::Json(200, Value::Object(v)));
         }
         let who = self.who();
-        let rights = if own && only_own { Rights::default() } else { who.rights(req.run.as_deref(), req.huddle, slug, Some(&target))? };
+        let rights = if own && only_own { Rights::default() } else { who.rights(req.run.as_deref(), req.agent.as_deref(), req.huddle, slug, Some(&target))? };
         let mut patch = Map::new();
         for k in ["dependsOn", "needs", "tags", "suggestedTags"] {
             if let Some(v) = strings(b.get(k)) {
@@ -820,7 +845,7 @@ impl Writes {
             patch.insert("freshChat".into(), v.clone());
         }
         if let Some(v) = b.get("skipDoneCheck") {
-            if req.run.is_some() || req.huddle {
+            if req.not_user() || req.huddle {
                 return Err((403, "only the user can skip a ticket's done check".into()));
             }
             if !v.is_boolean() {
@@ -829,7 +854,7 @@ impl Writes {
             patch.insert("skipDoneCheck".into(), v.clone());
         }
         if let Some(v) = b.get("shapeCheck") {
-            if req.run.is_some() || req.huddle {
+            if req.not_user() || req.huddle {
                 return Err((403, "only the user can switch a ticket's shape check".into()));
             }
             if !v.is_boolean() {
@@ -838,19 +863,19 @@ impl Writes {
             patch.insert("shapeCheck".into(), v.clone());
         }
         if let Some(cap) = b.get("runCapUsd") {
-            if req.run.is_some() {
+            if req.not_user() {
                 return Err((403, "only the user can change a ticket's spending cap".into()));
             }
             patch.insert("runCapUsd".into(), cap_value(cap, true)?);
         }
-        if (b.contains_key("model") || b.contains_key("effort") || b.contains_key("ultracode")) && req.run.is_some() {
+        if (b.contains_key("model") || b.contains_key("effort") || b.contains_key("ultracode")) && req.not_user() {
             return Err((403, "only the user can change a ticket's model or effort".into()));
         }
         // The AI: fixed once the ticket has a conversation (a Planning chat counts), since one AI can't carry on
         // another's chat.
         let mut ai = None;
         if b.contains_key("provider") {
-            if req.run.is_some() || req.huddle {
+            if req.not_user() || req.huddle {
                 return Err((403, "only the user can change which AI works a ticket".into()));
             }
             let asked = provider_param(&b)?;
@@ -865,7 +890,7 @@ impl Writes {
             ai = Some(next);
         }
         if b.contains_key("chrome") || b.contains_key("browsers") {
-            if req.run.is_some() || req.huddle {
+            if req.not_user() || req.huddle {
                 return Err((403, "only the user picks a ticket's browsers".into()));
             }
             if b.contains_key("browsers") {
@@ -903,7 +928,8 @@ impl Writes {
             patch.shift_remove("order");
             patch.shift_remove("notice");
         }
-        let run_or_guest = rights.runner.is_some() || rights.guest.is_some();
+        // A remote agent gets a working run's checks too: it never closes a running ticket or one with unsaved changes.
+        let run_or_guest = rights.runner.is_some() || rights.guest.is_some() || rights.agent.is_some();
         if run_or_guest && new_status.as_deref() == Some("done") && target.status != "done" {
             if self.tickets.runs.is_running(slug, id) {
                 return Err((409, format!("{id} is working right now: stop it first with stop_ticket, or leave closing it to the user")));
@@ -926,6 +952,8 @@ impl Writes {
                 started_by = Some(Some(who.run_start(slug, r, Some(id))?));
             } else if let Some(g) = &rights.guest {
                 started_by = Some(Some(who.guest_start(g, Some(id))?));
+            } else if let Some(a) = &rights.agent {
+                started_by = Some(Some(Who::agent_start(a)));
             } else if rights.planner.is_none() {
                 started_by = Some(None);
             }
@@ -962,16 +990,26 @@ impl Writes {
             t = self.set_show_on_board(slug, id, *on)?;
         }
         if !link_only {
-            t = self.tickets.update(slug, id, &patch, req.run.is_none()).map_err(|(s, e)| (if s == 409 { 409 } else { 400 }, e))?;
+            t = self.tickets.update(slug, id, &patch, !req.not_user()).map_err(|(s, e)| (if s == 409 { 409 } else { 400 }, e))?;
         }
         if let Some(by) = &started_by {
             self.tickets.mark_started_by(slug, id, by.clone());
+        }
+        // The title or description now holds a remote agent's words: the ticket's runs are told so (`remoteAgentEdit`,
+        // read by `prompts::rules::remote_agent_note`).
+        if let Some(name) = &rights.agent
+            && !link_only
+            && (patch.contains_key("title") || patch.contains_key("body"))
+        {
+            let mut p = Map::new();
+            p.insert("remoteAgentEdit".into(), name.clone().into());
+            t = self.tickets.patch(slug, id, p)?;
         }
         let important = |x: &Tk| truthy(x.get("important"));
         if own && only_own && important(&target) != important(&t) {
             self.tickets.note(slug, id, if important(&t) { "Claude marked this ticket ⭐ Important." } else { "Claude cleared ⭐ Important." });
         }
-        let changer = rights.planner.is_some() || rights.requester.is_some() || rights.runner.is_some() || rights.guest.is_some();
+        let changer = rights.any();
         if changer {
             let what: Vec<String> = patch
                 .iter()
@@ -991,6 +1029,8 @@ impl Writes {
                 Who::by_request(r)
             } else if let Some(r) = &rights.runner {
                 Who::by_run(r)
+            } else if let Some(a) = &rights.agent {
+                Who::by_agent(a)
             } else {
                 rights.guest.as_ref().map(|g| who.by_guest(g)).unwrap_or_default()
             };
@@ -1083,9 +1123,12 @@ impl Writes {
     /// `DELETE /api/profiles/:p/tickets/:id`.
     fn delete(&self, req: &Req, slug: &str, id: &str) -> Result<Reply, Refusal> {
         let doomed = self.tickets.get(slug, id).ok_or_else(|| (404, format!("ticket {id} not found")))?;
-        if req.run.is_some() {
+        if req.agent.is_some() {
+            return Err((403, "a remote agent can't delete tickets; ask the user to delete it on the board".into()));
+        }
+        if req.not_user() {
             // A main ticket may delete its own tool tickets; every other delete stays the user's.
-            let rights = if doomed.tool { self.who().rights(req.run.as_deref(), req.huddle, slug, Some(&doomed))? } else { Rights::default() };
+            let rights = if doomed.tool { self.who().rights(req.run.as_deref(), req.agent.as_deref(), req.huddle, slug, Some(&doomed))? } else { Rights::default() };
             if !rights.planner.as_ref().is_some_and(|p| is_manager(p)) {
                 return Err((403, "deleting tickets is disabled inside a board run".into()));
             }
@@ -1130,7 +1173,7 @@ impl Writes {
 
     /// `POST .../move`: a Backlog ticket to another board.
     fn move_to(&self, req: &Req, slug: &str, id: &str) -> Result<Reply, Refusal> {
-        if req.run.is_some() {
+        if req.not_user() {
             return Err((403, "moving tickets is the user's call, not a run's".into()));
         }
         let b = body_obj(req)?;
@@ -1172,7 +1215,7 @@ impl Writes {
         }
         let target = self.tickets.get(slug, id).ok_or_else(|| (404, format!("ticket {id} not found")))?;
         let who = self.who();
-        let r = who.rights(req.run.as_deref(), req.huddle, slug, Some(&target))?;
+        let r = who.rights(req.run.as_deref(), req.agent.as_deref(), req.huddle, slug, Some(&target))?;
         if let Some(runner) = &r.runner {
             let c = self.tickets.add_comment(slug, id, &format!("Note from ticket {} (\"{}\"): {text}", runner.id, runner.title), Some(&runner.id))?;
             return Ok(Reply::Json(201, c));
@@ -1183,6 +1226,8 @@ impl Writes {
             format!("From the Planning chat of {} (user request): ", q.id)
         } else if let Some(g) = &r.guest {
             format!("From the chat of {} on {} (user request): ", g.ticket.id, who.board_name(&g.slug))
+        } else if let Some(name) = &req.agent {
+            format!("From the remote agent \"{name}\": ")
         } else {
             String::new()
         };
@@ -1192,7 +1237,7 @@ impl Writes {
 
     /// `POST`/`DELETE .../snooze`: the Inbox's snooze.
     fn snooze(&self, req: &Req, slug: &str, id: &str) -> Result<Reply, Refusal> {
-        if req.run.is_some() {
+        if req.not_user() {
             return Err((403, "snoozing is the user's, not a board run's".into()));
         }
         let one = |v: Value| {
@@ -1236,7 +1281,7 @@ impl Writes {
     /// `POST .../seen`: the user opened the ticket (`markSeen`, at most every 5 minutes). Opening it stops its
     /// helper reminders (`notifier.opened`); a pending reminder skips the 5-minute throttle.
     fn seen(&self, req: &Req, slug: &str, id: &str) -> Result<Reply, Refusal> {
-        if req.run.is_some() {
+        if req.not_user() {
             return Err((403, "only the user's board marks a ticket seen".into()));
         }
         let reminded = self.opened.get().is_some_and(|f| f(slug, id));
@@ -1277,7 +1322,7 @@ impl Writes {
                 put(current()?.as_ref(), "automationCards", json!({ "loopId": loop_id, "at": now() }))
             }
             "squad-cards" | "teammate-cards" => {
-                if req.run.is_some() || req.huddle {
+                if req.not_user() || req.huddle {
                     let what = if card == "squad-cards" { "squad" } else { "teammate" };
                     return Err((403, format!("only the user answers {what} cards")));
                 }
@@ -1651,7 +1696,7 @@ impl Writes {
         if req.method == "GET" {
             return Reply::Json(200, Value::Object(files::list_avatars(&root)));
         }
-        if req.run.is_some() || req.huddle {
+        if req.not_user() || req.huddle {
             return err((403, "a board or huddle run can't change avatars; ask the user".into()));
         }
         let r = (|| {
@@ -1904,6 +1949,7 @@ mod connect_card_tests {
             run: None,
             huddle: false,
             source: Some("ui".into()),
+            agent: None,
             content_type: "application/json".into(),
             file_name: None,
             body: body.to_string().into_bytes(),
@@ -2043,6 +2089,7 @@ mod huddle_gate_route_tests {
             run: run.map(str::to_string),
             huddle: false,
             source: source.map(str::to_string),
+            agent: None,
             content_type: "application/json".into(),
             file_name: None,
             body: body.to_string().into_bytes(),

@@ -276,10 +276,10 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
         set(&mut next, "freshChatTokens", v.as_f64().map(|n| num((n + 0.5).floor())).unwrap_or(Value::Null));
     }
     if b.contains_key("chrome") || b.contains_key("browsers") {
-        if req.run.is_some() || req.huddle {
+        if req.not_user() || req.huddle {
             return Err((403, "only the user picks the board's browsers".into()));
         }
-        if b.contains_key("browsers") && (req.run.is_some() || req.huddle || !(req.user)()) {
+        if b.contains_key("browsers") && (req.not_user() || req.huddle || !(req.user)()) {
             return Err(user_only_refusal("Choosing the board's browsers"));
         }
         let (chrome, browsers) = w.tickets.hooks().browsers(b.get("browsers"), b.get("chrome"))?;
@@ -326,7 +326,7 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
     }
     if let Some(v) = b.get("doneCheck") {
         // A run must not switch off or weaken the check it is judged by.
-        if req.run.is_some() {
+        if req.not_user() {
             return Err((403, "only the user can change the board's done check".into()));
         }
         if !v.is_string() && !v.is_null() {
@@ -340,7 +340,7 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
         }
     }
     if let Some(v) = b.get("runCapUsd") {
-        if req.run.is_some() {
+        if req.not_user() {
             return Err((403, "only the user can change the board's spending cap".into()));
         }
         let cap = cap_value(v, true)?;
@@ -366,7 +366,7 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
     }
     if let Some(v) = b.get("reviewLimit") {
         // A run must not raise or switch off the warning about its own size.
-        if req.run.is_some() {
+        if req.not_user() {
             return Err((403, "only the user can change the board's review size limit".into()));
         }
         let max = crate::git::review_size::MAX_LIMIT as f64;

@@ -31,6 +31,10 @@ pub struct Ticket {
     pub dont_touch: Option<Vec<String>>,
     /// The shape check is on: show a rough version before the details (`rules::shape_rule`).
     pub shape_check: Option<bool>,
+    /// The remote agent that created the ticket (its name), when one did through the board's `/mcp` address.
+    pub remote_agent: Option<String>,
+    /// The remote agent that last changed the ticket's title or description (its name).
+    pub remote_agent_edit: Option<String>,
     /// The name the board shows for the ticket's AI when it isn't Claude ("Codex", or the user's name for it); set by
     /// the run, not read from the ticket. None: Claude, whose words stay as they were.
     #[serde(skip)]

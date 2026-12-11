@@ -83,7 +83,7 @@ pub fn answer(f: &Arc<Families>, req: &Req, slug: &str, id: &str, rest: &[&str])
         }
         ("POST", ["status"]) => update_status(f, req, slug, id),
         ("POST", ["status", "notes"]) => {
-            if req.run.is_some() || req.huddle {
+            if req.not_user() || req.huddle {
                 return Err((403, "only the user adds notes to the status (Add a note)".into()));
             }
             let b = body_obj(req)?;
@@ -285,6 +285,11 @@ fn update_status(f: &Families, req: &Req, slug: &str, id: &str) -> Result<Reply,
     if req.huddle {
         return Err((403, "huddle helpers can't change the feature's status; tell @main what to put there".into()));
     }
+    if req.agent.is_some() {
+        // A remote agent (a key through /mcp) has no run, so the run check below wouldn't stop it; it may not write a
+        // feature's status or its pull request links (they feed the PR checker).
+        return Err((403, "remote agents can't change a feature's status".into()));
+    }
     let mut by = None;
     if let Some(from) = run_board(req) {
         let caller = own_run(req, slug);
@@ -401,7 +406,7 @@ fn plan(f: &Families, req: &Req, slug: &str, id: &str) -> Result<Reply, Refusal>
     if starts && !is_manager(&t) {
         return Err(bad("only a main ticket runs tickets of its own: turn this ticket into a main ticket first"));
     }
-    let by_planner = req.run.is_some();
+    let by_planner = req.not_user();
     if by_planner {
         if run_ticket(req, slug)?.as_deref() != Some(id) || !starts {
             return Err((403, "a board run may only start or resume its own ticket's plan; pausing and finishing are the user's".into()));
