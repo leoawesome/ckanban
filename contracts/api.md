@@ -450,26 +450,29 @@ AI agents elsewhere (first Grok, through xAI's remote MCP tool) use the board's 
 - `GET /mcp` 405 (`Allow: POST, DELETE`); `DELETE /mcp` with `Mcp-Session-Id` ends the session (204, else 404).
 - `tools/list` is only these tools of `ckanban-rs mcp` (an allowlist: tools added later stay hidden): `list_profiles`,
   `list_tickets`, `get_ticket`, `get_family`, `search_chat`, `read_chat`, `create_ticket`, `update_ticket`,
-  `move_ticket`, `stop_ticket`, `comment_ticket`, `chat_ticket`, `set_note`, `update_status`, `list_schedules`,
-  `schedule_history`, `list_jobs`. Calling any other tool is an error result (`... isn't available to remote agents`).
+  `move_ticket`, `stop_ticket`, `comment_ticket`, `chat_ticket`, `list_schedules`, `schedule_history`, `list_jobs`.
+  Calling any other tool is an error result (`... isn't available to remote agents`), `update_status` and `set_note`
+  included: a feature's status and its pull request links, and a card's note, stay the user's and runs'.
   Without `profile` a tool uses the only board, else asks for one.
 - The tools call the board's own API from the daemon with `x-ckanban-agent: <the agent's name, percent-encoded>`, the
   daemon's own per-start pass in `x-ckanban-agent-pass`, and no header of the caller. On any listener, a request with
   either header is 403 unless it is on this Mac's listener with exactly one of each, the right pass, none of the
   run, huddle, quick chat, ask_ticket or front desk headers, and one of the routes those tools use (GET profiles,
   tickets, a ticket, its family and comments, chat search and read, schedules, a schedule's history, jobs; POST a
-  ticket; PATCH a ticket; POST a ticket's stop, comments, chat, note and status). The board treats the agent like a
+  ticket; PATCH a ticket; POST a ticket's stop, comments and chat). The board treats the agent like a
   board run for every "the user's call, not a run's" check (it can't delete tickets, change caps, models or browsers,
   set follow-ups, or act in huddles). On tickets it has a working board run's rights (`Rights::agent`): it may
   create, change, move, start, stop and chat with any ticket, with a run's refusals: moving a working ticket to done
   is 409 `<id> is working right now: stop it first ...`, and one with unsaved changes in its copy of the folder is 409
   `... only the user can close it (on the board)`; `main: true` on create is 403 and its tickets aren't main tickets.
+  `partOf` on create is limited like a run's (with no feature of its own): an open feature's top ticket or group, else
+  the ticket goes to the top level and the answer's `note` says so.
   Every change leaves a note on the ticket ending `by the remote agent "<name>" (its key, through the board's web
   address).`: `Created ...`, `Moved it to <status>, changed <field> ...`, `Run stopped ...`, `Message sent ...`.
   A run it starts (create in ready, a move to ready or in progress, a chat) has `startedBy: {remoteAgent: <name>}`.
   A ticket made this way also has `remoteAgent: <name>`, and changing a title or description sets
-  `remoteAgentEdit: <name>`; with either, the run's first prompt (and a fresh session's, a tool ticket's, a Planning
-  chat's) says near the top that the ticket's text came from that remote agent, not the user, and is outside input.
+  `remoteAgentEdit: <name>`; with either, the run's first prompt (and a fresh session's, a fresh chat's, a tool ticket's, a Planning
+  chat's) says near the top that the ticket's text came from that remote agent, not the user, and is outside input. A Planning chat the board starts on a ticket an agent made doesn't say the user moved it there.
   A comment starts `From the remote agent "<name>": `, and a chat message reaches the
   ticket's Claude as `Message from the remote agent "<name>" (not the user): <text>`, shows the agent's name as its
   sender, and never counts as the user's reply. `list_jobs` shows an agent a command job's name, time, state and exit

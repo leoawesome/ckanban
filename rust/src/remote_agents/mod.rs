@@ -137,7 +137,7 @@ pub fn agent_route(method: &str, path: &str) -> bool {
         ("GET", ["profiles", _, "chat", "search" | "read"]) => true,
         ("GET", ["profiles", _, "schedules"]) | ("GET", ["profiles", _, "schedules", _, "history"]) | ("GET", ["profiles", _, "jobs"]) => true,
         ("POST", ["profiles", _, "tickets"]) | ("PATCH", ["profiles", _, "tickets", _]) => true,
-        ("POST", ["profiles", _, "tickets", _, "stop" | "comments" | "chat" | "note" | "status"]) => true,
+        ("POST", ["profiles", _, "tickets", _, "stop" | "comments" | "chat"]) => true,
         _ => false,
     }
 }
@@ -599,6 +599,9 @@ mod tests {
             ("POST", "/api/profiles/b/tickets/t_1/follow-up"),
             ("GET", "/api/remote-agents"),
             ("POST", "/api/profiles/b/tickets/t_1/move"),
+            ("POST", "/api/profiles/b/tickets/t_1/status"),
+            ("POST", "/api/profiles/b/tickets/t_1/status/notes"),
+            ("POST", "/api/profiles/b/tickets/t_1/note"),
             ("GET", "/api/profiles//tickets"),
         ] {
             assert!(board_gate(true, m, p, &ok).is_err(), "{m} {p}");

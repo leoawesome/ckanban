@@ -88,12 +88,14 @@ pub struct Ctx {
 
 /// The only tools a remote agent gets (an allowlist: a tool added to the board later stays hidden from remote agents
 /// until it is added here): reading and listing tickets, families, comments and chats, making tickets, commenting,
-/// chatting with a ticket (as the agent), changing, moving and stopping tickets as a run may, a feature's status, the
-/// card note, and listing schedules and one-time jobs. Their board routes treat the agent like a board run
+/// chatting with a ticket (as the agent), changing, moving and stopping tickets as a run may, and listing schedules
+/// and one-time jobs. Their board routes treat the agent like a board run
 /// (`Req::not_user`), and the board refuses any other route from it (`crate::remote_agents::board_gate`). Left out
 /// on purpose: huddles (they would act as the user), schedules and one-time jobs that run (a job can be a shell
-/// command), deleting, files on this Mac by path, artifacts, cards and pushes in the user's name.
-pub const REMOTE_ALLOWED: [&str; 17] = [
+/// command), deleting, files on this Mac by path, artifacts, cards and pushes in the user's name, a feature's status
+/// (`update_status`: a run may only write its own feature's, and its pull request links feed the PR checker) and the
+/// card note (`set_note` is only for runs).
+pub const REMOTE_ALLOWED: [&str; 15] = [
     "list_profiles",
     "list_tickets",
     "get_ticket",
@@ -106,8 +108,6 @@ pub const REMOTE_ALLOWED: [&str; 17] = [
     "stop_ticket",
     "comment_ticket",
     "chat_ticket",
-    "set_note",
-    "update_status",
     "list_schedules",
     "schedule_history",
     "list_jobs",

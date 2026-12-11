@@ -405,7 +405,8 @@ impl Writes {
         };
         // Where a run's ticket went instead of the partOf it asked for, and why: told to the run in the reply.
         let mut placed: Vec<String> = Vec::new();
-        if let (Some(asked), Some(_), false) = (part_of.clone(), &from_run, want_main) {
+        // A remote agent (a key through /mcp) is held to the same places as a run, with no own feature of its own.
+        if let (Some(asked), true, false) = (part_of.clone(), from_run.is_some() || rights.agent.is_some(), want_main) {
             use crate::families::rules::{MAX_LEVEL, fit_parent, groups_of, is_feature};
             use crate::index::family::feature_root;
             let all = self.tickets.list(slug);
@@ -419,7 +420,8 @@ impl Writes {
                     None => (None, None),
                 };
                 let to = own_run.as_ref().map(|o| format!("under this run's own ticket {}", o.id)).unwrap_or_else(|| "to the top level".into());
-                placed.push(format!("partOf {asked} isn't in this run's own feature or an open feature's top ticket or group, so the ticket went {to} instead."));
+                let whose = if from_run.is_some() { "this run's own feature or " } else { "" };
+                placed.push(format!("partOf {asked} isn't in {whose}an open feature's top ticket or group, so the ticket went {to} instead."));
             }
             if let Some(po) = part_of.clone() {
                 let fit = fit_parent(&all, &po);
