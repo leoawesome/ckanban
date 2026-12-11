@@ -66,6 +66,8 @@ fn command_line_sign_in_and_models() {
     let d = d();
     assert_eq!(d.args(true), vec!["--no-auto-update", "agent", "--always-approve", "stdio"]);
     assert_eq!(d.args(false), vec!["--no-auto-update", "agent", "stdio"]);
+    // Only the board's tool servers: none of the user's Cursor or Claude ones (each would start its own sign-in).
+    assert_eq!(d.run_env(), vec![("GROK_CURSOR_MCPS_ENABLED", "false"), ("GROK_CLAUDE_MCPS_ENABLED", "false")]);
     let init = json!({ "authMethods": [{ "id": "cached_token" }, { "id": "grok.com" }], "_meta": { "defaultAuthMethodId": "cached_token" } });
     assert_eq!(d.auth_method(&init).as_deref(), Some("cached_token"));
     assert_eq!(d.auth_method(&json!({ "authMethods": [{ "id": "grok.com" }], "_meta": { "defaultAuthMethodId": "grok.com" } })), None);

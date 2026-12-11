@@ -371,6 +371,8 @@ describe("a Grok ticket runs on Grok (grok agent stdio over ACP)", () => {
     // A main ticket: no --always-approve; Grok asks only before the edit, and the board refuses it outside outputs.
     expect(done.main).toBe(true);
     expect(started.argv).toEqual(["--no-auto-update", "agent", "stdio"]);
+    // Only the board's tool servers: Grok's own imports of the user's Cursor and Claude servers are off.
+    expect(started.mcpImports).toEqual({ cursor: "false", claude: "false" });
     const answers = log().filter((l) => l.answer === "session/request_permission").map((l) => [l.tool, l.result.outcome.optionId]);
     expect(answers).toEqual([["write", "deny"]]);
     expect(log().find((l) => l.method === "session/set_model")!.params.modelId).toBe("grok-fake-low");

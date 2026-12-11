@@ -28,6 +28,11 @@ pub trait Dialect: Send + Sync + 'static {
     fn args(&self, full_access: bool) -> Vec<String>;
     /// Folders to add to a run's PATH after its own (where the agent and the usual tools live).
     fn extra_path(&self) -> Vec<String>;
+    /// Variables every run of this agent gets, over the daemon's and the run's own (Grok: load only the board's tool
+    /// servers, not the user's Cursor or Claude ones).
+    fn run_env(&self) -> Vec<(&'static str, &'static str)> {
+        Vec::new()
+    }
     /// The `authenticate` method to call after `initialize` (its answer, `init`); None: the agent needs none (Gemini).
     fn auth_method(&self, _init: &Value) -> Option<String> {
         None

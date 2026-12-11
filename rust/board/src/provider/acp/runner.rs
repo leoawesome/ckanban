@@ -499,7 +499,7 @@ async fn run(d: Arc<dyn Dialect>, program: String, mut s: RunSetup, w: RunWatch,
     let path_now = std::env::var("PATH").unwrap_or_default();
     let env = inherited_env(std::env::vars().map(|(k, v)| if k == "PATH" { (k, path_for_runs(&v, &extra)) } else { (k, v) }));
     let rights = rpc::rights(&s);
-    cmd.args(d.args(rights == rpc::Rights::Full)).current_dir(&s.cwd).env_clear().envs(env).envs(&s.env);
+    cmd.args(d.args(rights == rpc::Rights::Full)).current_dir(&s.cwd).env_clear().envs(env).envs(&s.env).envs(d.run_env());
     if !s.env.contains_key("PATH") && path_now.is_empty() {
         cmd.env("PATH", path_for_runs("", &extra));
     }

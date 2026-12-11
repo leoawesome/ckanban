@@ -2,7 +2,8 @@
 // Fake `agy acp` (Gemini's Antigravity agent over ACP) for tests (Rust `rust/board/tests/acp_fake.rs` and the contract
 // daemon's `agy` stub): JSON-RPC 2.0 over stdio, one JSON object per line, as agy 1.5.28 speaks it (see the probe's
 // acp-agy.md and `rust/board/src/provider/acp/`). Never reaches Google.
-// FAKE_AGY_LOG=<file>: appends one JSON line per request or notification the board sends ({method, params, argv}) and
+// FAKE_AGY_LOG=<file>: appends one JSON line per request or notification the board sends ({method, params, argv, mcpImports:
+// the GROK_*_MCPS_ENABLED switches it was started with}) and
 // per answer the board gives to the fake's own requests ({answer, result}).
 // FAKE_AGY_STATE=<file> (JSON, read at start): {signedOut: true} → session/new fails "Authentication required" and
 // `agy models` asks to sign in.
@@ -21,6 +22,7 @@ import { createInterface } from "node:readline";
 
 const argv = process.argv.slice(2);
 const grok = argv[0] === "--no-auto-update";
+const mcpImports = { cursor: process.env.GROK_CURSOR_MCPS_ENABLED ?? null, claude: process.env.GROK_CLAUDE_MCPS_ENABLED ?? null };
 // As Grok, FAKE_GROK_LOG / FAKE_GROK_STATE when set (the contract daemon keeps the two fakes apart).
 const logFile = (grok && process.env.FAKE_GROK_LOG) || process.env.FAKE_AGY_LOG;
 const stateFile = (grok && process.env.FAKE_GROK_STATE) || process.env.FAKE_AGY_STATE;
@@ -141,7 +143,7 @@ const rl = createInterface({ input: process.stdin });
 rl.on("line", (line) => {
   if (!line.trim()) return;
   const m = JSON.parse(line);
-  if (m.method) log({ method: m.method, params: m.params, argv });
+  if (m.method) log({ method: m.method, params: m.params, argv, mcpImports });
   if (!m.method && m.id != null && waiting.has(String(m.id))) {
     waiting.get(String(m.id))!(m.result);
     waiting.delete(String(m.id));

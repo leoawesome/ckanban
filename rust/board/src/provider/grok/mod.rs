@@ -5,6 +5,7 @@
 //! - Command line: `--no-auto-update agent [--always-approve] stdio` (`--no-auto-update` is a top-level flag and must
 //!   come before `agent`). `--always-approve` for a run that may change anything; without it Grok asks before an edit
 //!   (`session/request_permission`, kind `edit`, the path in `rawInput.file_path`) and the board answers by its rules.
+//! - Tool servers: only the board's (`RUN_ENV` turns off Grok's Cursor and Claude imports).
 //! - Sign-in: `initialize` lists `authMethods`; the run calls `authenticate` with the cached sign-in (`cached_token`,
 //!   `~/.grok/auth.json`, or `xai.api_key` when `XAI_API_KEY` is set). HOME stays the user's: the sign-in lives there.
 //! - Models: Grok's own (`grok-*`) only, from `grok models` (the list also offers other companies' models through the
@@ -42,6 +43,11 @@ const PROBE_WAIT: Duration = Duration::from_secs(20);
 const EXTRA_DIRS: [&str; 2] = ["/opt/homebrew/bin", "/usr/local/bin"];
 /// The top-level flag that keeps a run from updating Grok under it.
 const NO_UPDATE: &str = "--no-auto-update";
+/// A run loads only the tool servers the board passes in `session/new`: Grok otherwise also loads the user's Cursor
+/// (`~/.cursor/mcp.json`) and Claude (`~/.claude.json`) servers, and each one that needs a sign-in opens a browser tab
+/// on every run. Grok's inner agent host still reads `~/.cursor/mcp.json` itself (as `user-<name>`); no switch turns
+/// that off short of another HOME, which would lose the user's own git and tools.
+pub const RUN_ENV: [(&str, &str); 2] = [("GROK_CURSOR_MCPS_ENABLED", "false"), ("GROK_CLAUDE_MCPS_ENABLED", "false")];
 
 /// Grok's agent, started as `bin` (`CKANBAN_GROK_BIN`, else `grok`).
 pub struct GrokDialect {
@@ -178,6 +184,10 @@ impl Dialect for GrokDialect {
 
     fn extra_path(&self) -> Vec<String> {
         extra_dirs()
+    }
+
+    fn run_env(&self) -> Vec<(&'static str, &'static str)> {
+        RUN_ENV.to_vec()
     }
 
     fn auth_method(&self, init: &Value) -> Option<String> {
