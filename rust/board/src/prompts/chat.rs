@@ -140,11 +140,11 @@ pub fn first_run_prompt(t: &Ticket, ctx: &PromptContext) -> String {
             *PLAIN_WORDS,
             auto_section(t, ctx.auto_huddles.unwrap_or(false), &ctx.repo),
             "\n\n",
-            CHROME_RULE,
+            browser_rule(t),
             "\n\n",
             target_design_rule(&ctx.output_dir),
             deliverable_rule(&ctx.output_dir),
-            artifact_rule(ctx.artifacts.unwrap_or(false)),
+            artifact_rule_for(t, ctx.artifacts.unwrap_or(false)),
             "\n\n",
             RESULT_RULE,
         ),
@@ -212,8 +212,8 @@ pub fn resume_prompt(
             auto_section(t, auto_huddles, repo),
             "\n\n",
             target_design_rule(output_dir),
-            CHROME_RULE,
-            artifact_rule(artifacts),
+            browser_rule(t),
+            artifact_rule_for(t, artifacts),
             "\n\n",
             RESULT_RULE,
         ),
@@ -390,11 +390,11 @@ pub fn fresh_session_prompt(t: &Ticket, ctx: &FreshContext) -> String {
             *PLAIN_WORDS,
             auto_section(t, ctx.auto_huddles.unwrap_or(false), &ctx.repo),
             "\n\n",
-            CHROME_RULE,
+            browser_rule(t),
             "\n\n",
             target_design_rule(&ctx.output_dir),
             deliverable_rule(&ctx.output_dir),
-            artifact_rule(ctx.artifacts.unwrap_or(false)),
+            artifact_rule_for(t, ctx.artifacts.unwrap_or(false)),
             "\n\n",
             RESULT_RULE,
         ),
@@ -533,8 +533,8 @@ pub fn chat_prompt(
             "\n\n",
             mockups_rule(output_dir),
             "\n\n",
-            if artifacts { format!("{PLANNING_ARTIFACT_RULE}\n\n") } else { String::new() },
-            CHROME_RULE,
+            planning_artifact_rule(t, artifacts),
+            browser_rule(t),
             "\n\n",
             *QUESTIONS_FORMAT,
             "\n\n",
@@ -633,7 +633,7 @@ pub fn chat_prompt(
                 "\n\n",
                 target_design_rule(output_dir),
                 *QUESTIONS_FORMAT,
-                artifact_rule(artifacts),
+                artifact_rule_for(t, artifacts),
                 "\n\n",
                 RESULT_RULE,
                 "\n\n",
@@ -758,7 +758,7 @@ pub fn follow_up_wake_prompt(t: &Ticket, now_ms: f64, manual: bool) -> String {
             " Look at the facts above first: if they opened the card or wrote since, they have seen it.\n",
             *PLAIN_WORDS,
             "\n\n",
-            CHROME_RULE,
+            browser_rule(t),
             "\n\n",
             RESULT_RULE,
         ),
@@ -791,6 +791,48 @@ mod tests {
         assert!(ask(&t).contains("<ckanban-context note=\"Board asked Claude to help refine this ticket\">"));
         t.ai_name = Some("Hoot".into());
         assert!(ask(&t).contains("<ckanban-context note=\"Board asked Hoot to help refine this ticket\">"));
+    }
+
+    #[test]
+    fn other_ai_prompts_leave_out_claude_only_tools() {
+        use crate::prompts::types::{BoardBrowserChoice, PromptContext, Ticket};
+        let claude = Ticket { id: "t1".into(), title: "T".into(), status: "todo".into(), ..Default::default() };
+        let ctx = PromptContext { output_dir: "/o".into(), artifacts: Some(true), ..Default::default() };
+        let all = |t: &Ticket, artifacts: bool| {
+            [
+                super::first_run_prompt(t, &PromptContext { artifacts: Some(artifacts), ..ctx.clone() }),
+                super::resume_prompt(t, &[], "/o", false, artifacts, "none", false, None, None),
+                super::chat_prompt(t, "hi", "do", "/o", artifacts, "none", false, "", None, None),
+                super::chat_prompt(t, "hi", "refine", "/o", artifacts, "none", false, "", None, None),
+                super::follow_up_wake_prompt(t, 0.0, true),
+            ]
+        };
+        // Which prompts have a browser and an artifacts section for Claude: another AI's get its own in the same ones.
+        let claude_all = all(&claude, true);
+        let browser: Vec<bool> = claude_all.iter().map(|p| p.contains(super::CHROME_RULE)).collect();
+        let published: Vec<bool> = claude_all.iter().map(|p| p.contains("# claude.ai artifacts")).collect();
+        assert_eq!(browser, [true, true, false, true, true]);
+        assert_eq!(published, [true, true, true, true, false]);
+        assert!(claude_all[0].contains("mcp__claude-artifacts__"));
+        assert!(!all(&claude, false)[0].contains("# claude.ai artifacts"));
+        for own in [false, true] {
+            let codex = Ticket { ai_name: Some("Codex".into()), ai_browser: own, ..claude.clone() };
+            for artifacts in [false, true] {
+                for (i, p) in all(&codex, artifacts).iter().enumerate() {
+                    assert!(!p.contains("Claude in Chrome") && !p.contains("mcp__claude-"), "{p}");
+                    assert!(!p.contains("artifact publish") && !p.contains("publish_artifact"), "{p}");
+                    assert_eq!(p.contains("built-in browser or computer use"), own && browser[i], "{p}");
+                    assert_eq!(p.contains("You have no browser of your own"), !own && browser[i], "{p}");
+                    assert_eq!(p.contains("You can't publish or update claude.ai pages"), published[i], "{p}");
+                }
+            }
+        }
+        let board = [BoardBrowserChoice { id: "b".into(), name: "Work".into(), server: "browser_b".into(), available: true, ..Default::default() }];
+        let note = crate::prompts::rules::other_ai_browsers_note(&board).unwrap();
+        assert!(note.contains("# Which browsers") && note.contains("mcp__browser_b__") && !note.contains("Claude in Chrome"));
+        assert!(crate::prompts::rules::other_ai_browsers_note(&[]).is_none());
+        let claude_note = crate::prompts::rules::chrome_choice_note(None, &board).unwrap();
+        assert!(claude_note.contains("don't use Claude in Chrome"));
     }
 
     #[test]
