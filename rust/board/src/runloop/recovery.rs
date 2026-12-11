@@ -78,6 +78,19 @@ impl RunLoop {
         true
     }
 
+    /// A Ready ticket still waiting for a slot goes back to Backlog when `still` holds for it. Checked and moved under
+    /// the start lock (`decide`, which dispatch also holds), so it can't start in between. Whether it moved.
+    pub fn unqueue(&self, slug: &str, id: &str, still: impl Fn(&Tk) -> bool) -> bool {
+        let _g = self.decide.lock();
+        if self.is_running(slug, id) {
+            return false;
+        }
+        match self.get(slug, id) {
+            Some(t) if t.status == "ready" && still(&t) => self.patch_quiet(slug, id, obj(json!({ "status": "backlog" }))).is_some(),
+            _ => false,
+        }
+    }
+
     /// `toolTickets`: a main ticket's own tool tickets.
     fn tool_tickets(&self, slug: &str, main: &str) -> Vec<Arc<Tk>> {
         self.tickets.tool_tickets(slug, main)

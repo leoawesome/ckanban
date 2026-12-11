@@ -1416,6 +1416,7 @@ impl BoardMode {
             || request::has(h, ASK_HEADER)
             || h.contains_key(write_routes::AGENT_HEADER)
             || h.contains_key(FRONT_DESK_HEADER);
+        let cf = self.cf.ready().ok();
         let call = crate::remote_agents::api::Call {
             method: head.method.as_str(),
             path: head.uri.path(),
@@ -1423,7 +1424,9 @@ impl BoardMode {
             body: &bytes,
             from_run,
             json: crate::routes::json_type(h),
-            host: self.cf.ready().ok().map(|s| s.hostname).filter(|h| !h.is_empty()),
+            host: cf.as_ref().map(|s| s.hostname.clone()).filter(|h| !h.is_empty()),
+            mcp_made: cf.as_ref().is_some_and(|s| !s.mcp_app_id.is_empty()),
+            mcp_error: cf.map(|s| s.mcp_error).unwrap_or_default(),
         };
         // The list and a log are reads the board's page makes with a plain GET, which carries no Origin in a browser:
         // only the caller is checked for them. Making and revoking keys also need the board's Origin.
@@ -1438,7 +1441,18 @@ impl BoardMode {
                 Listener::Cloudflare => crate::guard::cloudflare_user(h, peer.port()).await,
             }
         };
-        let (status, v) = crate::remote_agents::api::answer(&self.remote_agents, &call, user).await;
+        let (runs, root) = (self.runs.clone(), self.root.clone());
+        let stop: crate::remote_agents::api::Stopper = Box::new(move |name, tickets| crate::remote_agents::stop::stop_runs(&runs, &root, name, tickets));
+        let (status, v) = crate::remote_agents::api::answer(&self.remote_agents, &call, user, stop).await;
+        // An agent added or revoked: Cloudflare's `/mcp` rule follows (made for the first active agent, removed after
+        // the last). The answer waits for it, in its own task so a closed request can't cut it off half way; its
+        // failure keeps the agent and shows in the list (`addressError`), and the next start or add tries again.
+        if (head.method == Method::POST && status == 201) || (head.method == Method::DELETE && status == 200) {
+            if let Some(o) = self.outside.get() {
+                let setup = o.cloudflare.clone();
+                let _ = tokio::spawn(async move { setup.sync_mcp_bypass().await }).await;
+            }
+        }
         self.json_at(StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR), &v)
     }
 
@@ -1642,7 +1656,10 @@ impl BoardMode {
             }),
         };
         let setup = setup::CfSetup::new(self.root.clone(), gate_port, self.cf.clone(), api::real_connect(), connector::real_install(), Some(daemon), log);
-        // A board set up before the `/mcp` rule for agents existed gets it now, without redoing the setup.
+        let agents = self.remote_agents.clone();
+        setup.set_agents(Arc::new(move || agents.any_active()));
+        // The `/mcp` rule for agents follows the agents now: made when one is active and it is missing, removed when
+        // none is (a board whose last start made it with no agent yet).
         tokio::spawn(setup.clone().keep_mcp_bypass());
         setup
     }

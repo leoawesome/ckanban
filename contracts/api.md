@@ -360,9 +360,13 @@ found"}`, also for `/info`.
 | POST | `/api/remote/cloudflare/emails` | `{emails: string[]}` | 200 `CfStatus`, plus `warning` when Cloudflare's rule couldn't be changed (the settings are saved first) | 400, 409 as above |
 | POST | `/api/remote/cloudflare/off` | `{}` | 200 `CfStatus`, plus `warning` when something the board made couldn't be removed (its id stays; off again retries) | 409 a setup is running |
 
-- The `login` step makes the `/mcp` app after the email login app (its failure only sets `mcpError`); a daemon
-  start makes it for a board already on without it (or with `mcpError`), retrying after 1, 5 and 15 minutes, then
-  hourly; turning off removes it (app, then policy) before the email login.
+- The `/mcp` app exists only while at least one remote agent is active (not revoked; revoked agents kept for their
+  log don't count), so a board with none keeps `/mcp` behind the email login. The `login` step makes it after the
+  email login app when an agent is active, or removes it when none is (its failure only sets `mcpError`). Adding the
+  first active agent (`POST /api/remote-agents`) makes it and revoking the last (`DELETE /api/remote-agents/:id`)
+  removes it (app, then policy), the answer waiting for Cloudflare. A daemon start brings it in step the same way
+  (makes it when an agent is active and it is missing or has `mcpError`, removes it when none is and it exists),
+  retrying after 1, 5 and 15 minutes, then hourly; turning off removes it (app, then policy) before the email login.
 - `GET` is open like `GET /api/remote` (it holds no secret). Every change is user only and refused in this order:
   403 `phone access can only be changed on this Mac` on the phone access listener and the Cloudflare gate port, 403
   `board runs can't change phone access` with `x-ckanban-run`, 403 `userOnly`; all before any Cloudflare call or file
@@ -370,7 +374,7 @@ found"}`, also for `/info`.
 - `CfStatus`: `{enabled, ready, stage, working, hostname, url, qrSvg, allowedEmails, teamDomain, keySaved, keyUrl, error,
   mcpBypass, mcpError, lastVisit, gate, gatePort, connector, tunnel, connected, stages}`. `mcpBypass`: on and the board's
   second Access app (on `<host>/mcp` and `<host>/mcp/*` only, a `bypass` policy for everyone, so agents reach `/mcp`
-  with their own key instead of the email login) is made; `mcpError`: why that app couldn't be made (null when fine;
+  with their own key instead of the email login) is made; `mcpError`: why that app couldn't be made or removed (null when fine;
   the rest of Cloudflare works without it). `enabled`: on and every step done; `ready`: the gate
   port lets logins in; `stage`: as in `cloudflare.json` (null when not started); `gate`: the gate port listens;
   `connector`: `running` or `stopped` (cloudflared); `tunnel`: Cloudflare's state of the tunnel (`healthy`, `degraded`,
@@ -411,9 +415,9 @@ AI agents elsewhere (first Grok, through xAI's remote MCP tool) use the board's 
 
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
-| GET | `/api/remote-agents` | | 200 `{enabled, address, agents: RemoteAgent[]}` | |
+| GET | `/api/remote-agents` | | 200 `{enabled, address, addressReady, addressError, agents: RemoteAgent[]}` | |
 | POST | `/api/remote-agents` | `{name: string}` | 201 `{agent: RemoteAgent, key: string}` | 400 no name, over 60 characters or control characters; 409 the name (any case) is taken by an agent that isn't revoked, or 50 such agents already; 415 not JSON |
-| DELETE | `/api/remote-agents/:id` | | 200 `{ok: true}` | 404 no such agent, or already revoked |
+| DELETE | `/api/remote-agents/:id` | | 200 `{ok: true, stopped, queued}` | 404 no such agent, or already revoked |
 | GET | `/api/remote-agents/:id/log` | query `before?` (an entry's `at`) | 200 `{entries: {at, tool, ticket, profile}[], next}` | 404 no such agent |
 
 - Every route is user only and refused in this order: 403 `board runs can't see or change remote agents` with
@@ -422,6 +426,11 @@ AI agents elsewhere (first Grok, through xAI's remote MCP tool) use the board's 
   the Cloudflare gate port the board's own connector with a valid login). POST and DELETE also need the board's Origin;
   the two GETs don't (a browser sends no Origin on a same-origin GET), only the caller check. A key never opens these
   routes.
+- `addressReady`: Cloudflare lets agents reach `address` (the `/mcp` app is made and its last try worked; false while
+  Cloudflare is off or no agent is active, since the app exists only while one is). `addressError`: a plain reason
+  when an active agent waits for Cloudflare to open the address (the last try failed: the agent is still made and its
+  key works once the address opens; the next daemon start or agent add tries again), else null. POST and DELETE wait
+  for that Cloudflare call (a few seconds) before answering.
 - `RemoteAgent`: `{id, name, addedAt, lastUsedAt, actions, revokedAt?}`; `id` is `ra_` and 12 hex digits, `lastUsedAt`
   null until its first tool call, `actions` its tool calls so far, `revokedAt` only on a revoked agent. `enabled`: the
   Cloudflare address is ready (`cloudflare.json`); `address`: `https://<hostname>/mcp`, null when not enabled.
@@ -429,6 +438,18 @@ AI agents elsewhere (first Grok, through xAI's remote MCP tool) use the board's 
   SHA-256. DELETE revokes it at once: its open sessions end and any of its requests in progress answer 401. The agent
   stays in the list with `revokedAt`, and its log stays readable; at most 50 revoked agents are kept (past that the
   oldest revoked one goes, with its log).
+- DELETE also stops every run the agent started that is still working, as the user's Stop does, and answers how many
+  in `stopped` (also on the 500 whose list couldn't be saved). A run is the agent's when its ticket's `startedBy` is
+  still `{remoteAgent: <its name>}` (a run the user or a board run started since is left alone). Only the tickets the
+  agent's `create_ticket`, `update_ticket`, `move_ticket` and `chat_ticket` calls named are looked at (the newest 200,
+  kept in `remote-agents.json` as `tickets: {ticket, profile?}[]`, never in the API's answers). Each stopped ticket
+  stays where Stop leaves it and gets the note `Run stopped because the remote agent "<name>" was revoked.`
+- DELETE also moves back to Backlog every ticket on that list that is in Ready waiting for a free slot (not running
+  yet) and that the agent queued, so it never starts, and answers how many in `queued` (also on the 500). The agent
+  queued it when its `startedBy` is still `{remoteAgent: <its name>}` (written when the agent moves it to Ready or
+  makes it there; the user moving it to Ready again clears it, a board run's start replaces it). The check and the
+  move happen under the board's start lock, so the ticket can't start in between. Each moved ticket gets the note
+  `Moved back to Backlog because the remote agent "<name>" was revoked.`
 - The log is newest first, 50 entries a page; `next` is the `at` to pass as `before` for the next page, null at the end.
   `ticket` is the ticket the call named (`id`, `ticket` or `ticketId`), else the first ticket id in its answer (a new
   ticket's), else null; `profile` the board it worked on, else null. `cutOff: true` marks a call the key's revoke cut

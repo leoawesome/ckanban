@@ -6,8 +6,9 @@
 //! stops: the key (saved in its own 0600 file, verified), the domain the address is on, the Zero Trust plan (its team
 //! address), cloudflared, a remotely managed tunnel whose only route is the address -> the gate port, the address's
 //! proxied CNAME (never over a record the board didn't make), the login rule (an Access app with an allow policy for
-//! the chosen emails, its AUD tag saved; then a second app on `<host>/mcp` only with a bypass policy, so agents reach
-//! the MCP endpoint with their own key: its failure never stops the setup, `ensure_mcp_bypass` retries it), then the connector: the settings are marked on and done, so the daemon's gate
+//! the chosen emails, its AUD tag saved; then, only while a remote agent is active, a second app on `<host>/mcp` only
+//! with a bypass policy, so agents reach the MCP endpoint with their own key: its failure never stops the setup,
+//! `sync_mcp_bypass` retries it and removes it once no agent is active), then the connector: the settings are marked on and done, so the daemon's gate
 //! port opens and its `Connector` runs cloudflared.
 //!
 //! Turning off removes exactly what the board made (the ids it saved), from any stage, and keeps the key.
@@ -138,6 +139,9 @@ pub struct CfSetup {
     /// The tunnel's state as Cloudflare last said: (when, tunnel id, state).
     tunnel_seen: Mutex<Option<(Instant, String, Option<String>)>>,
     log: Arc<dyn Fn(&str) + Send + Sync>,
+    /// Whether at least one remote agent is active (not revoked): the `/mcp` rule exists only then. The daemon sets
+    /// it to its in-memory list (`set_agents`); otherwise (the CLI) `remote-agents.json` is read.
+    agents: Mutex<Arc<dyn Fn() -> bool + Send + Sync>>,
 }
 
 /// Releases the one-setup-at-a-time flag when a step run ends (or its task is dropped).
@@ -151,7 +155,30 @@ impl Drop for Working {
 
 impl CfSetup {
     pub fn new(root: PathBuf, gate_port: u16, file: Arc<SettingsFile>, connect: Connect, install: Install, daemon: Option<Daemon>, log: Arc<dyn Fn(&str) + Send + Sync>) -> Arc<CfSetup> {
-        Arc::new(CfSetup { root, gate_port, file, connect, install, daemon, working: AtomicBool::new(false), tunnel_seen: Mutex::new(None), log })
+        let r2 = root.clone();
+        let agents: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(move || crate::remote_agents::any_active_on_disk(&r2));
+        Arc::new(CfSetup { root, gate_port, file, connect, install, daemon, working: AtomicBool::new(false), tunnel_seen: Mutex::new(None), log, agents: Mutex::new(agents) })
+    }
+
+    /// Where the `/mcp` rule asks whether any remote agent is active (the daemon's own list).
+    pub fn set_agents(&self, active: Arc<dyn Fn() -> bool + Send + Sync>) {
+        *self.agents.lock() = active;
+    }
+
+    fn wants_mcp(&self) -> bool {
+        let f = self.agents.lock().clone();
+        f()
+    }
+
+    /// `begin`, waiting up to a minute while a setup, turn-off or another `/mcp` sync holds it.
+    async fn begin_wait(self: &Arc<Self>) -> Result<Working, String> {
+        for _ in 0..240 {
+            if let Ok(w) = self.begin() {
+                return Ok(w);
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        Err("the board's Cloudflare setup is busy".into())
     }
 
     fn settings(&self) -> CfSettings {
@@ -441,8 +468,10 @@ impl CfSetup {
                 if s.aud.is_empty() {
                     return Err(failed("Cloudflare made the login rule but sent no audience tag (AUD); try again"));
                 }
-                // The `/mcp` rule for agents never stops the setup: the board works without it, the error shows.
-                match self.mcp_bypass(&cf, s).await {
+                // The `/mcp` rule for agents never stops the setup: the board works without it, the error shows. It
+                // exists only while a remote agent is active, so a board with none keeps `/mcp` behind the email login.
+                let r = if self.wants_mcp() { self.mcp_bypass(&cf, s).await } else { self.remove_mcp(&cf, s).await };
+                match r {
                     Ok(()) => s.mcp_error.clear(),
                     Err(m) => {
                         (self.log)(&format!("phone access through Cloudflare: {m}"));
@@ -490,42 +519,70 @@ impl CfSetup {
         Ok(())
     }
 
-    /// A board set up before the `/mcp` rule existed (or whose last try failed) gets it now, without redoing the
-    /// setup. Nothing to do (Cloudflare off, not set up, or the rule already made): Ok, no Cloudflare call. Err: try
-    /// again later (the error is saved as `mcpError` and shows in the status).
-    pub async fn ensure_mcp_bypass(self: &Arc<Self>) -> Result<(), String> {
+    /// Removes the `/mcp` rule (its app, then its policy) once no remote agent is active. Ids are cleared as each part
+    /// goes, so a failure retries only what is left. Err: a plain message.
+    async fn remove_mcp(&self, cf: &Cloudflare, s: &mut CfSettings) -> Result<(), String> {
+        let fail = |e: ApiError| format!("Cloudflare failed while removing the /mcp rule for agents: {}", e.message);
+        if !s.mcp_app_id.is_empty() {
+            cf.delete_app(&s.account_id, &s.mcp_app_id).await.map_err(fail)?;
+            s.mcp_app_id.clear();
+            let _ = self.save(s).await;
+        }
+        if !s.mcp_policy_id.is_empty() {
+            cf.delete_policy(&s.account_id, &s.mcp_policy_id).await.map_err(fail)?;
+            s.mcp_policy_id.clear();
+            let _ = self.save(s).await;
+        }
+        Ok(())
+    }
+
+    /// Whether the saved `/mcp` rule matches the agents: made (and its last try worked) while one is active, absent
+    /// (and no error left) while none is.
+    fn mcp_in_step(&self, s: &CfSettings) -> bool {
+        let made = !s.mcp_app_id.is_empty() && !s.mcp_policy_id.is_empty();
+        let none = s.mcp_app_id.is_empty() && s.mcp_policy_id.is_empty();
+        s.mcp_error.is_empty() && if self.wants_mcp() { made } else { none }
+    }
+
+    /// Brings the `/mcp` rule in step with the agents: made when one is active and it is missing, removed when none
+    /// is and it exists. Called at the daemon's start (`keep_mcp_bypass`), after an agent is added or revoked, and by
+    /// the setup's login stage. Nothing to do (Cloudflare off, not set up, or already in step): Ok, no Cloudflare
+    /// call. Waits for a setup or another sync to finish; never holds a lock across a Cloudflare call (the `working`
+    /// flag only keeps two of them from running at once). Err: the error, also saved as `mcpError`.
+    pub async fn sync_mcp_bypass(self: &Arc<Self>) -> Result<(), String> {
         let s = self.settings();
-        if !s.enabled || s.stage != STAGE_DONE || s.account_id.is_empty() || !valid_host(&s.hostname) {
+        if !s.enabled || s.stage != STAGE_DONE || s.account_id.is_empty() || !valid_host(&s.hostname) || self.mcp_in_step(&s) {
             return Ok(());
         }
-        if !s.mcp_app_id.is_empty() && !s.mcp_policy_id.is_empty() && s.mcp_error.is_empty() {
-            return Ok(());
-        }
-        let Ok(_w) = self.begin() else { return Err("the Cloudflare setup is busy".into()) };
-        // Read again under the flag: a setup or turn-off may have just finished.
+        let _w = self.begin_wait().await?;
+        // Read again under the flag: a setup, turn-off or other sync may have just finished.
         let mut s = self.settings();
-        if !s.enabled || s.stage != STAGE_DONE || s.account_id.is_empty() {
+        if !s.enabled || s.stage != STAGE_DONE || s.account_id.is_empty() || self.mcp_in_step(&s) {
             return Ok(());
         }
+        let want = self.wants_mcp();
         let r = match self.cloudflare() {
-            None => Err("No Cloudflare key is saved, so the /mcp rule for agents can't be made. Save the key again.".to_string()),
-            Some(cf) => self.mcp_bypass(&cf, &mut s).await,
+            None if want => Err("No Cloudflare key is saved, so the /mcp rule for agents can't be made. Save the key again.".to_string()),
+            None => Err("No Cloudflare key is saved, so the /mcp rule for agents can't be removed. Save the key again.".to_string()),
+            Some(cf) if want => self.mcp_bypass(&cf, &mut s).await,
+            Some(cf) => self.remove_mcp(&cf, &mut s).await,
         };
         s.mcp_error = r.as_ref().err().cloned().unwrap_or_default();
         self.save(&s).await.map_err(|e| e.message)?;
         match &r {
-            Ok(()) => (self.log)(&format!("phone access through Cloudflare: agents can reach https://{}/mcp with their key", s.hostname)),
+            Ok(()) if want => (self.log)(&format!("phone access through Cloudflare: agents can reach https://{}/mcp with their key", s.hostname)),
+            Ok(()) => (self.log)(&format!("phone access through Cloudflare: no remote agent is active, so https://{}/mcp keeps the email login", s.hostname)),
             Err(m) => (self.log)(&format!("phone access through Cloudflare: {m}")),
         }
         r
     }
 
-    /// The daemon's start: `ensure_mcp_bypass` now, then again after 1, 5 and 15 minutes and every hour while it
-    /// fails (a few small Cloudflare calls each time); stops once it is made or nothing needs doing.
+    /// The daemon's start: `sync_mcp_bypass` now, then again after 1, 5 and 15 minutes and every hour while it
+    /// fails (a few small Cloudflare calls each time); stops once it is in step or nothing needs doing.
     pub async fn keep_mcp_bypass(self: Arc<Self>) {
         let waits = [60u64, 300, 900];
         let mut tries = 0usize;
-        while self.ensure_mcp_bypass().await.is_err() {
+        while self.sync_mcp_bypass().await.is_err() {
             let wait = waits.get(tries).copied().unwrap_or(3600);
             tries += 1;
             tokio::time::sleep(Duration::from_secs(wait)).await;
@@ -970,6 +1027,8 @@ mod tests {
         setup: Arc<CfSetup>,
         logs: Arc<Mutex<Vec<String>>>,
         installs: Arc<Mutex<u32>>,
+        /// Whether a remote agent is active (true unless a test says otherwise).
+        agents: Arc<AtomicBool>,
     }
 
     impl Drop for T {
@@ -999,7 +1058,10 @@ mod tests {
         let l2 = logs.clone();
         let file = Arc::new(SettingsFile::new(&root));
         let setup = CfSetup::new(root.clone(), 7779, file, connect, install, None, Arc::new(move |s: &str| l2.lock().push(s.to_string())));
-        T { root, w, setup, logs, installs }
+        let agents = Arc::new(AtomicBool::new(true));
+        let a2 = agents.clone();
+        setup.set_agents(Arc::new(move || a2.load(Ordering::SeqCst)));
+        T { root, w, setup, logs, installs, agents }
     }
 
     impl T {
@@ -1198,9 +1260,9 @@ mod tests {
         assert_eq!((st["enabled"].clone(), st["mcpBypass"].clone()), (json!(true), json!(false)));
         assert_eq!(st["mcpError"], json!(s.mcp_error));
         // Still failing: Err, the error stays.
-        assert!(t.setup.ensure_mcp_bypass().await.is_err());
+        assert!(t.setup.sync_mcp_bypass().await.is_err());
         t.w.lock().fail_mcp_app = None;
-        t.setup.ensure_mcp_bypass().await.unwrap();
+        t.setup.sync_mcp_bypass().await.unwrap();
         let s2 = t.setup.settings();
         assert_eq!((s2.mcp_policy_id.as_str(), s2.mcp_error.as_str()), (s.mcp_policy_id.as_str(), ""));
         assert!(!s2.mcp_app_id.is_empty());
@@ -1234,7 +1296,7 @@ mod tests {
         assert_eq!(t.w.lock().apps[&s.mcp_app_id].0["domain"], json!("leo.ckanban.dev/mcp"));
         // Made: later starts call Cloudflare no more.
         let calls = t.w.lock().calls.len();
-        t.setup.ensure_mcp_bypass().await.unwrap();
+        t.setup.sync_mcp_bypass().await.unwrap();
         assert_eq!(t.w.lock().calls.len(), calls);
         // Off removes the /mcp app, then its policy; a failure keeps the id and turning off again retries.
         t.w.lock().fail.push((format!("DELETE /accounts/acc1/access/apps/{}", s.mcp_app_id), 500, "busy".into(), true));
@@ -1244,7 +1306,7 @@ mod tests {
         assert_eq!((half.mcp_app_id.as_str(), half.mcp_policy_id.as_str()), (s.mcp_app_id.as_str(), s.mcp_policy_id.as_str()));
         // Off: nothing to make.
         let calls = t.w.lock().calls.len();
-        t.setup.ensure_mcp_bypass().await.unwrap();
+        t.setup.sync_mcp_bypass().await.unwrap();
         assert_eq!(t.w.lock().calls.len(), calls);
         assert_eq!(t.setup.off().await.unwrap(), None);
         let w = t.w.lock();
@@ -1255,6 +1317,118 @@ mod tests {
         drop(w);
         let s = t.setup.settings();
         assert_eq!((s.mcp_app_id.as_str(), s.mcp_policy_id.as_str(), s.mcp_error.as_str()), ("", "", ""));
+    }
+
+    #[tokio::test]
+    async fn the_mcp_rule_exists_only_while_an_agent_is_active() {
+        let t = t("mcpagents", world());
+        t.agents.store(false, Ordering::SeqCst);
+        t.setup.save_key(KEY).await.unwrap();
+        // No agent: the setup makes the email login only, and /mcp stays behind it.
+        let s = t.run("leo.ckanban.dev", &["a@b.cd"]).await.unwrap();
+        assert!(s.ready() && s.mcp_app_id.is_empty() && s.mcp_policy_id.is_empty() && s.mcp_error.is_empty(), "{s:?}");
+        {
+            let w = t.w.lock();
+            assert_eq!((w.apps.len(), w.policies.len()), (1, 1));
+        }
+        assert_eq!(t.setup.status().await["mcpBypass"], json!(false));
+        // Nothing to do: no Cloudflare call.
+        let calls = t.w.lock().calls.len();
+        t.setup.sync_mcp_bypass().await.unwrap();
+        assert_eq!(t.w.lock().calls.len(), calls);
+        // The first agent: the rule is made.
+        t.agents.store(true, Ordering::SeqCst);
+        t.setup.sync_mcp_bypass().await.unwrap();
+        let s = t.setup.settings();
+        assert!(!s.mcp_app_id.is_empty() && !s.mcp_policy_id.is_empty() && s.mcp_error.is_empty(), "{s:?}");
+        assert_eq!(t.w.lock().apps[&s.mcp_app_id].0["domain"], json!("leo.ckanban.dev/mcp"));
+        assert_eq!(crate::remote_agents::api::address_fields(true, true, &s.mcp_error, true), (true, None));
+        // A second agent: already made, no call.
+        let calls = t.w.lock().calls.len();
+        t.setup.sync_mcp_bypass().await.unwrap();
+        assert_eq!(t.w.lock().calls.len(), calls);
+        // The last one revoked: the app goes, then its policy; the email login stays.
+        t.agents.store(false, Ordering::SeqCst);
+        t.setup.sync_mcp_bypass().await.unwrap();
+        let s2 = t.setup.settings();
+        assert_eq!((s2.mcp_app_id.as_str(), s2.mcp_policy_id.as_str(), s2.mcp_error.as_str()), ("", "", ""));
+        let w = t.w.lock();
+        assert_eq!((w.apps.len(), w.policies.len()), (1, 1));
+        assert!(w.apps.contains_key(&s2.app_id) && w.policies.contains_key(&s2.policy_id));
+        let app_del = w.calls.iter().position(|c| c == &format!("DELETE /accounts/acc1/access/apps/{}", s.mcp_app_id)).unwrap();
+        let pol_del = w.calls.iter().position(|c| c == &format!("DELETE /accounts/acc1/access/policies/{}", s.mcp_policy_id)).unwrap();
+        assert!(app_del < pol_del);
+        drop(w);
+        assert_eq!(t.setup.status().await["mcpBypass"], json!(false));
+    }
+
+    #[tokio::test]
+    async fn the_start_removes_a_rule_left_with_no_agent_and_retries_a_failed_removal() {
+        // As the live board after its last start: the rule made, no agent yet.
+        let t = t("mcpstart", world());
+        t.setup.save_key(KEY).await.unwrap();
+        let s = t.run("leo.ckanban.dev", &["a@b.cd"]).await.unwrap();
+        assert!(!s.mcp_app_id.is_empty());
+        t.agents.store(false, Ordering::SeqCst);
+        // Removing fails once: the ids stay, the error is saved, and the next try finishes.
+        t.w.lock().fail.push((format!("DELETE /accounts/acc1/access/apps/{}", s.mcp_app_id), 500, "busy".into(), true));
+        let e = t.setup.sync_mcp_bypass().await.unwrap_err();
+        assert!(e.contains("removing the /mcp rule for agents: busy"), "{e}");
+        let half = t.setup.settings();
+        assert_eq!((half.mcp_app_id.as_str(), half.mcp_error.as_str()), (s.mcp_app_id.as_str(), e.as_str()));
+        // A removal failure isn't shown as "not opened yet": no agent waits for the address.
+        assert_eq!(crate::remote_agents::api::address_fields(true, true, &half.mcp_error, false), (false, None));
+        t.setup.clone().keep_mcp_bypass().await;
+        let s2 = t.setup.settings();
+        assert_eq!((s2.mcp_app_id.as_str(), s2.mcp_policy_id.as_str(), s2.mcp_error.as_str()), ("", "", ""));
+        {
+            let w = t.w.lock();
+            assert_eq!((w.apps.len(), w.policies.len()), (1, 1));
+        }
+        // And an agent made while Cloudflare was off is opened at the next start.
+        t.agents.store(true, Ordering::SeqCst);
+        t.setup.clone().keep_mcp_bypass().await;
+        assert!(!t.setup.settings().mcp_app_id.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_failed_open_keeps_the_error_for_the_list_and_the_next_add_retries() {
+        let t = t("mcpaddfail", world());
+        t.agents.store(false, Ordering::SeqCst);
+        t.setup.save_key(KEY).await.unwrap();
+        t.run("leo.ckanban.dev", &["a@b.cd"]).await.unwrap();
+        // The first agent is added while Cloudflare refuses: Err, saved as the error the list shows.
+        t.agents.store(true, Ordering::SeqCst);
+        t.w.lock().fail_mcp_app = Some(500);
+        let e = t.setup.sync_mcp_bypass().await.unwrap_err();
+        let s = t.setup.settings();
+        assert_eq!(s.mcp_error, e);
+        assert!(s.mcp_app_id.is_empty());
+        let (ready, error) = crate::remote_agents::api::address_fields(true, !s.mcp_app_id.is_empty(), &s.mcp_error, true);
+        assert_eq!((ready, error.as_deref()), (false, Some(e.as_str())));
+        // The next add (or start) tries again and clears it.
+        t.w.lock().fail_mcp_app = None;
+        t.setup.sync_mcp_bypass().await.unwrap();
+        let s = t.setup.settings();
+        assert!(!s.mcp_app_id.is_empty() && s.mcp_error.is_empty());
+        assert_eq!(crate::remote_agents::api::address_fields(true, true, "", true), (true, None));
+    }
+
+    #[tokio::test]
+    async fn a_sync_waits_for_a_running_setup() {
+        let t = t("mcpwait", world());
+        t.setup.save_key(KEY).await.unwrap();
+        t.agents.store(false, Ordering::SeqCst);
+        t.run("leo.ckanban.dev", &["a@b.cd"]).await.unwrap();
+        t.agents.store(true, Ordering::SeqCst);
+        let held = t.setup.begin().unwrap();
+        let setup = t.setup.clone();
+        let sync = tokio::spawn(async move { setup.sync_mcp_bypass().await });
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert!(!sync.is_finished());
+        drop(held);
+        sync.await.unwrap().unwrap();
+        assert!(!t.setup.settings().mcp_app_id.is_empty());
     }
 
     #[tokio::test]

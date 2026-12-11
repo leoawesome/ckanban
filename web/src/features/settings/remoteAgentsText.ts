@@ -50,3 +50,22 @@ export function logTime(iso: string, now = new Date()): string {
   const day = dayText(iso, now);
   return day === "today" ? hm : `${day === "yesterday" ? "Yesterday" : day} ${hm}`;
 }
+
+/** The line shown while Cloudflare hasn't opened the agent address for an active agent; null when there's nothing to say. */
+export function addressText(s: { enabled: boolean; addressError: string | null }): string | null {
+  if (!s.enabled || !s.addressError) return null;
+  // The server's reason also says agents can't reach /mcp; this line already says so.
+  const why = s.addressError.replace(/;\s*agents can't reach \/mcp until it works/, "").replace(/[.\s]+$/, "");
+  return `Cloudflare hasn't opened the agent address yet: ${why}. It will try again.`;
+}
+
+/**
+ * After a revoke: "Stopped 2 runs it started.", "Stopped 2 runs and moved 1 waiting ticket back to Backlog.",
+ * "Moved 1 waiting ticket back to Backlog.", or "" when it did neither.
+ */
+export function stoppedText(n: number, queued = 0): string {
+  const runs = `${n} ${n === 1 ? "run" : "runs"}`;
+  const moved = `moved ${queued} waiting ${queued === 1 ? "ticket" : "tickets"} back to Backlog`;
+  if (!(queued > 0)) return n > 0 ? `Stopped ${runs} it started.` : "";
+  return n > 0 ? `Stopped ${runs} and ${moved}.` : `${moved[0].toUpperCase()}${moved.slice(1)}.`;
+}

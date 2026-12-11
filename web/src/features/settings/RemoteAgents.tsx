@@ -5,7 +5,7 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { fullTime } from "../../lib/time";
 import { useNow } from "../../hooks/useNow";
 import { machine } from "../../lib/host";
-import { agentMeta, logTime, revokedText, toolText, usedText } from "./remoteAgentsText";
+import { addressText, agentMeta, logTime, revokedText, stoppedText, toolText, usedText } from "./remoteAgentsText";
 
 type Added = { name: string; key: string; address: string };
 type LogView = { id: string; entries: RemoteAgentLog["entries"]; next: RemoteAgentLog["next"]; loading: boolean; error: string | null };
@@ -46,6 +46,8 @@ export function RemoteAgents({ cfOn, onOpenTicket }: { cfOn: boolean; onOpenTick
     try {
       const { agent, key } = await api.addRemoteAgent(n);
       setState((s) => s && { ...s, agents: [...s.agents.filter((a) => a.id !== agent.id), agent] });
+      // Adding the first agent opens the address on Cloudflare: read whether it worked.
+      api.remoteAgents().then(setState).catch(() => {});
       setAdded({ name: agent.name, key, address: state?.address ?? "" });
       setAdding(false);
       setName("");
@@ -57,11 +59,15 @@ export function RemoteAgents({ cfOn, onOpenTicket }: { cfOn: boolean; onOpenTick
   };
 
   const revoke = async (a: RemoteAgent) => {
-    await api.revokeRemoteAgent(a.id);
+    const { stopped, queued } = await api.revokeRemoteAgent(a.id);
     const at = new Date().toISOString();
     setState((s) => s && { ...s, agents: s.agents.map((x) => (x.id === a.id ? { ...x, revokedAt: at } : x)) });
     setRevoking(null);
-    toast(`${a.name} can't use the board any more`, { tone: "ok" });
+    api.remoteAgents().then(setState).catch(() => {});
+    toast(`${a.name} can't use the board any more.`, { tone: "ok" });
+    // Its own toast: a phone shows two lines of a toast, and the two sentences together run past them.
+    const ended = stoppedText(stopped, queued);
+    if (ended) toast(ended, { tone: "ok" });
   };
 
   const loadLog = async (id: string, before?: RemoteAgentLog["next"]) => {
@@ -89,6 +95,7 @@ export function RemoteAgents({ cfOn, onOpenTicket }: { cfOn: boolean; onOpenTick
       {state?.enabled && (
         <>
           <p className="muted small">Let AI agents on other computers (like Grok) use your board through {host ?? "your web address"}.</p>
+          {addressText(state) && <p className="form-error" role="status">{addressText(state)}</p>}
           <div className="ra-warn">
             An agent with a key can start tickets that run Claude on this {machine()} with full permissions. Revoke a key if you stop using it.
           </div>
@@ -198,7 +205,7 @@ export function RemoteAgents({ cfOn, onOpenTicket }: { cfOn: boolean; onOpenTick
       {revoking && (
         <ConfirmDialog title={`Revoke ${revoking.name}'s key?`} confirmLabel="Revoke" busyLabel="Revoking…"
           onConfirm={() => revoke(revoking)} onCancel={() => setRevoking(null)}>
-          <p>{revoking.name} can't use the board any more, from this moment. Its log stays here. To let it back in, add it again and give it the new key.</p>
+          <p>{revoking.name} can't use the board any more, from this moment. Revoking also stops any work it started. Its log stays here. To let it back in, add it again and give it the new key.</p>
         </ConfirmDialog>
       )}
     </section>

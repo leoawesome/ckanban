@@ -21,6 +21,7 @@
 
 pub mod api;
 pub mod endpoint;
+pub mod stop;
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -49,6 +50,10 @@ pub const MAX_REVOKED: usize = 50;
 pub const NAME_MAX: usize = 60;
 /// A log moves aside past this size.
 const LOG_MAX_BYTES: u64 = 4 * 1024 * 1024;
+/// Tickets kept per agent in `Agent::tickets` (the newest; a run older than these is not found on revoke).
+pub const TICKETS_KEEP: usize = 200;
+/// The tools that can start a run on the ticket they name (or make): their tickets are kept for a revoke.
+pub const STARTS_RUNS: [&str; 4] = ["create_ticket", "update_ticket", "move_ticket", "chat_ticket"];
 /// Log entries one page answers.
 pub const LOG_PAGE: usize = 50;
 /// Failed key attempts one client address may make in `FAIL_WINDOW` before it gets 429.
@@ -75,6 +80,19 @@ pub struct Agent {
     /// When the key was revoked: it never works again; the entry stays for its log.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revoked_at: Option<String>,
+    /// The tickets its calls that can start a run named, newest last (at most `TICKETS_KEEP`): a revoke stops the
+    /// runs among them it started, without reading every ticket. Never shown by the API.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tickets: Vec<Touched>,
+}
+
+/// A ticket an agent's call could have started a run on. `profile`: its board (None when unknown, as for a call cut
+/// off by the revoke: then every board is looked at).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Touched {
+    pub ticket: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
 }
 
 impl Agent {
@@ -140,6 +158,12 @@ pub fn agent_route(method: &str, path: &str) -> bool {
         ("POST", ["profiles", _, "tickets", _, "stop" | "comments" | "chat"]) => true,
         _ => false,
     }
+}
+
+/// `Store::any_active` from `remote-agents.json`, for a program without the daemon's list (the CLI's Cloudflare
+/// setup). A small file (at most `MAX_AGENTS` active entries); missing or broken is none.
+pub fn any_active_on_disk(root: &Path) -> bool {
+    std::fs::read_to_string(root.join(FILE)).ok().and_then(|t| serde_json::from_str::<FileShape>(&t).ok()).is_some_and(|f| f.agents.iter().any(Agent::active))
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -237,11 +261,16 @@ impl Store {
         self.agents.lock().clone()
     }
 
+    /// Whether any agent is active (not revoked): Cloudflare's `/mcp` rule exists only then.
+    pub fn any_active(&self) -> bool {
+        self.agents.lock().iter().any(Agent::active)
+    }
+
     /// Makes an agent; the key is returned this once and never kept. Blocking (writes the file).
     pub fn create(&self, raw_name: &str) -> Result<(Agent, String), (u16, String)> {
         let name = clean_name(raw_name).map_err(|e| (400, e.to_string()))?;
         let key = new_key();
-        let agent = Agent { id: new_id(), name: name.clone(), key_hash: sha_hex(key.as_bytes()), added_at: ckanban_core::time::iso(ckanban_core::time::now_ms()), last_used_at: None, actions: 0, revoked_at: None };
+        let agent = Agent { id: new_id(), name: name.clone(), key_hash: sha_hex(key.as_bytes()), added_at: ckanban_core::time::iso(ckanban_core::time::now_ms()), last_used_at: None, actions: 0, revoked_at: None, tickets: vec![] };
         {
             let mut list = self.agents.lock();
             if list.iter().filter(|a| a.active()).count() >= MAX_AGENTS {
@@ -283,6 +312,11 @@ impl Store {
             let _ = std::fs::remove_file(dir.join(format!("{old}.1.jsonl")));
         }
         self.save_locked().map(|()| true).map_err(|e| e.to_string())
+    }
+
+    /// An agent's name and the tickets its calls could have started runs on (`Agent::tickets`).
+    pub fn started(&self, id: &str) -> Option<(String, Vec<Touched>)> {
+        self.agents.lock().iter().find(|a| a.id == id).map(|a| (a.name.clone(), a.tickets.clone()))
     }
 
     /// Whether this agent is kept (active or revoked): its log can be read.
@@ -406,6 +440,13 @@ impl Store {
             let Some(a) = list.iter_mut().find(|a| a.id == agent) else { return };
             a.last_used_at = Some(at.clone());
             a.actions += 1;
+            if let Some(t) = ticket.as_ref().filter(|_| STARTS_RUNS.contains(&tool)) {
+                let touched = Touched { ticket: t.clone(), profile: profile.clone() };
+                a.tickets.retain(|x| *x != touched);
+                a.tickets.push(touched);
+                let extra = a.tickets.len().saturating_sub(TICKETS_KEEP);
+                a.tickets.drain(..extra);
+            }
         }
         let me = self.clone();
         let mut line = json!({ "at": at, "tool": tool, "ticket": ticket, "profile": profile });
@@ -552,6 +593,29 @@ mod tests {
         assert_eq!(s.log_page(&a.id, None).0.len(), 1);
         // Its name is free again for a new key.
         assert!(s.create("Grok Bot").is_ok());
+    }
+
+    #[tokio::test]
+    async fn tickets_that_could_start_runs_are_kept_for_a_revoke() {
+        let dir = tempfile_dir();
+        let s = Store::load(&dir);
+        let a = s.create("Grok").unwrap().0;
+        let p = || Some("kanban".to_string());
+        s.record(&a.id, "get_ticket", Some("t_20261211_aaa".into()), p(), false);
+        s.record(&a.id, "create_ticket", Some("t_20261211_bbb".into()), p(), false);
+        s.record(&a.id, "move_ticket", Some("t_20261211_ccc".into()), None, true);
+        s.record(&a.id, "chat_ticket", Some("t_20261211_bbb".into()), p(), false);
+        let (name, tickets) = s.started(&a.id).unwrap();
+        assert_eq!(name, "Grok");
+        let ids: Vec<&str> = tickets.iter().map(|t| t.ticket.as_str()).collect();
+        assert_eq!(ids, ["t_20261211_ccc", "t_20261211_bbb"]);
+        assert_eq!(tickets[0].profile, None);
+        for i in 0..TICKETS_KEEP + 5 {
+            s.record(&a.id, "update_ticket", Some(format!("t_20261211_{i:03}")), p(), false);
+        }
+        assert_eq!(s.started(&a.id).unwrap().1.len(), TICKETS_KEEP);
+        // Never shown by the API.
+        assert!(s.list()[0].view().get("tickets").is_none());
     }
 
     #[test]

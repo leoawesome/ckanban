@@ -96,7 +96,8 @@ export const api = {
   remoteAgents: () => req<RemoteAgentsState>("GET", "/api/remote-agents"),
   /** The key comes back once and is never shown again. */
   addRemoteAgent: (name: string) => req<{ agent: RemoteAgent; key: string }>("POST", "/api/remote-agents", { name }),
-  revokeRemoteAgent: (id: string) => req<unknown>("DELETE", `/api/remote-agents/${encodeURIComponent(id)}`),
+  /** Revokes the key; `stopped`: the runs it started that the revoke stopped; `queued`: its waiting Ready tickets moved back to Backlog. */
+  revokeRemoteAgent: (id: string) => req<{ ok: true; stopped: number; queued: number }>("DELETE", `/api/remote-agents/${encodeURIComponent(id)}`),
   /** A page of the agent's log, newest first; pass the last page's `next` as `before` for older ones. */
   remoteAgentLog: (id: string, before?: string | number | null) =>
     req<RemoteAgentLog>("GET", `/api/remote-agents/${encodeURIComponent(id)}/log${before != null ? `?before=${encodeURIComponent(String(before))}` : ""}`),

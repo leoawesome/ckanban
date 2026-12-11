@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { agentMeta, dayText, logTime, revokedText, toolText, usedText } from "./remoteAgentsText";
+import { addressText, agentMeta, dayText, logTime, revokedText, stoppedText, toolText, usedText } from "./remoteAgentsText";
 
 const now = new Date(2026, 11, 11, 15, 0, 0);
 const at = (y: number, m: number, d: number, h = 12, min = 0) => new Date(y, m, d, h, min).toISOString();
@@ -32,5 +32,27 @@ describe("remote agents text", () => {
     expect(logTime(at(2026, 11, 11, 9, 5), now)).toBe("09:05");
     expect(logTime(at(2026, 11, 10, 9, 5), now)).toBe("Yesterday 09:05");
     expect(logTime(at(2026, 11, 3, 9, 5), now)).toBe("3 Dec 09:05");
+  });
+  test("runs a revoke stopped", () => {
+    expect(stoppedText(0)).toBe("");
+    expect(stoppedText(1)).toBe("Stopped 1 run it started.");
+    expect(stoppedText(3)).toBe("Stopped 3 runs it started.");
+    expect(stoppedText(2, 0)).toBe("Stopped 2 runs it started.");
+    expect(stoppedText(2, 1)).toBe("Stopped 2 runs and moved 1 waiting ticket back to Backlog.");
+    expect(stoppedText(1, 3)).toBe("Stopped 1 run and moved 3 waiting tickets back to Backlog.");
+    expect(stoppedText(0, 2)).toBe("Moved 2 waiting tickets back to Backlog.");
+  });
+});
+
+describe("addressText", () => {
+  test("one plain line only while an active agent waits for Cloudflare", () => {
+    expect(addressText({ enabled: true, addressError: "Cloudflare failed while making the /mcp rule for agents: busy." })).toBe(
+      "Cloudflare hasn't opened the agent address yet: Cloudflare failed while making the /mcp rule for agents: busy. It will try again.",
+    );
+    expect(addressText({ enabled: true, addressError: "Cloudflare failed while making the /mcp rule for agents: busy; agents can't reach /mcp until it works" })).toBe(
+      "Cloudflare hasn't opened the agent address yet: Cloudflare failed while making the /mcp rule for agents: busy. It will try again.",
+    );
+    expect(addressText({ enabled: true, addressError: null })).toBeNull();
+    expect(addressText({ enabled: false, addressError: "x" })).toBeNull();
   });
 });

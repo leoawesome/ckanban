@@ -134,6 +134,10 @@ export interface RemoteAgentsState {
   enabled: boolean;
   /** The agent address, `https://<host>/mcp`; null while Cloudflare is off. */
   address: string | null;
+  /** Cloudflare lets agents reach the address (it is opened only while an agent is active). */
+  addressReady: boolean;
+  /** Why Cloudflare hasn't opened the address for an active agent yet (the next start or add tries again); else null. */
+  addressError: string | null;
   agents: RemoteAgent[];
 }
 /** One thing an agent did: the tool, when, and the ticket it touched (if any). */

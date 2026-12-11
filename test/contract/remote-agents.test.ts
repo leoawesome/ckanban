@@ -120,7 +120,9 @@ describe("the key routes", () => {
     expect(JSON.stringify(list.data)).not.toContain(made.data.key);
     expect((await asUser(d.url, "POST", "/api/remote-agents", { name: "lister" })).status).toBe(409);
     expect((await asUser(d.url, "POST", "/api/remote-agents", { name: "" })).status).toBe(400);
-    expect((await asUser(d.url, "DELETE", `/api/remote-agents/${made.data.agent.id}`)).status).toBe(200);
+    const revoked = await asUser(d.url, "DELETE", `/api/remote-agents/${made.data.agent.id}`);
+    expect(revoked.status).toBe(200);
+    expect(revoked.data).toEqual({ ok: true, stopped: 0, queued: 0 });
     expect((await asUser(d.url, "DELETE", `/api/remote-agents/${made.data.agent.id}`)).status).toBe(404);
     // Revoked: still listed (for its log), marked with when.
     const gone = (await asUser(d.url, "GET", "/api/remote-agents")).data.agents.find((a: any) => a.id === made.data.agent.id);
@@ -129,6 +131,35 @@ describe("the key routes", () => {
     expect((await asUser(d.url, "POST", "/api/remote-agents", { name: "Lister" })).status).toBe(201);
     // The key never shows up in the daemon's log.
     expect(d.log()).not.toContain(made.data.key);
+  });
+
+  test("addressReady and addressError: an agent is still made when Cloudflare can't open the address", async () => {
+    const write = (extra: Record<string, unknown>) =>
+      writeFileSync(join(d.home, "cloudflare.json"), JSON.stringify({ ...settings(), ...extra }, null, 2) + "\n", { mode: 0o600 });
+    const list = async () => (await asUser(d.url, "GET", "/api/remote-agents")).data;
+    try {
+      // Set up with an account but no Cloudflare key saved: opening the address fails without calling Cloudflare.
+      write({ accountId: "acc1" });
+      const made = await asUser(d.url, "POST", "/api/remote-agents", { name: "Waiting" });
+      expect(made.status).toBe(201);
+      expect(made.data.key).toMatch(/^ckb_/);
+      const l = await list();
+      expect(l.agents.some((a: any) => a.id === made.data.agent.id && !a.revokedAt)).toBe(true);
+      expect(l.addressReady).toBe(false);
+      expect(l.addressError).toContain("No Cloudflare key is saved");
+      expect(JSON.parse(readFileSync(join(d.home, "cloudflare.json"), "utf8")).mcpError).toBe(l.addressError);
+      // The rule made: ready, no error.
+      write({ accountId: "acc1", mcpAppId: "app1", mcpPolicyId: "pol1" });
+      expect(await list()).toMatchObject({ addressReady: true, addressError: null });
+      // A removal error with no agent waiting isn't shown as "not opened yet".
+      const all = (await list()).agents.filter((a: any) => !a.revokedAt);
+      write({});
+      for (const a of all) expect((await asUser(d.url, "DELETE", `/api/remote-agents/${a.id}`)).status).toBe(200);
+      write({ accountId: "acc1", mcpError: "Cloudflare failed while removing the /mcp rule for agents: busy" });
+      expect(await list()).toMatchObject({ addressReady: false, addressError: null });
+    } finally {
+      write({});
+    }
   });
 });
 
@@ -452,6 +483,98 @@ describe("a key has a board run's rights on tickets, and everything it does is v
     gate.release();
     await settle(id);
   }, 60_000);
+
+  test("revoking a key stops the runs it started, and only those; the tickets stay with a note", async () => {
+    const { id: agent, key } = await newKey("Leaker");
+    const gate = s.gate("revoke");
+    const wait = [{ waitFile: gate.file }];
+    // The agent's own run.
+    const r = await call(key, "create_ticket", { title: "Agent run", body: `x ${s.set("revoke-agent", wait)}`, status: "ready", mode: "auto" });
+    expect(r.data.result.isError).toBeUndefined();
+    const mine = idOf(r);
+    // The user's run, and a run a board run started: the agent changes both, so both are on its list.
+    const u = await d.api("POST", `/api/profiles/${slug}/tickets`, { title: "User run", body: `x ${s.set("revoke-user", wait)}`, status: "ready", mode: "auto" });
+    const parent = await d.api("POST", `/api/profiles/${slug}/tickets`, {
+      title: "Board run",
+      body: `x ${s.set("revoke-parent", [{ calls: [{ method: "POST", path: `/api/profiles/${slug}/tickets`, body: { title: "Started by a run", body: `x ${s.set("revoke-child", wait)}`, status: "ready", mode: "auto" } }], waitFile: gate.file }])}`,
+      status: "ready",
+      mode: "auto",
+    });
+    await until(async () => s.out("revoke-parent").length > 0, 30_000, "the board run starts a ticket");
+    const child = s.out("revoke-parent")[0].data.id;
+    expect(child).toMatch(/^t_/);
+    for (const id of [mine, u.data.id, parent.data.id, child]) await running(d, slug, id);
+    expect(meta(child).parentId).toBe(parent.data.id);
+    for (const id of [u.data.id, child]) expect((await call(key, "update_ticket", { id, title: `${id} (seen by the agent)` })).data.result.isError).toBeUndefined();
+    expect(meta(mine).startedBy).toEqual({ remoteAgent: "Leaker" });
+    // The list keeps no tickets in the API's answer.
+    expect((await asUser(d.url, "GET", "/api/remote-agents")).data.agents.find((a: any) => a.id === agent).tickets).toBeUndefined();
+
+    const rev = await asUser(d.url, "DELETE", `/api/remote-agents/${agent}`);
+    expect(rev.status).toBe(200);
+    expect(rev.data).toEqual({ ok: true, stopped: 1, queued: 0 });
+    await until(async () => !(await d.api("GET", `/api/profiles/${slug}/tickets/${mine}`)).data.running, 10_000, "the agent's run stops");
+    const t = (await d.api("GET", `/api/profiles/${slug}/tickets/${mine}`)).data;
+    expect(t.id).toBe(mine);
+    expect(notes(mine)).toContain('Run stopped because the remote agent "Leaker" was revoked.');
+    for (const id of [u.data.id, parent.data.id, child]) {
+      expect([id, (await d.api("GET", `/api/profiles/${slug}/tickets/${id}`)).data.running]).toEqual([id, true]);
+      expect(notes(id).some((n) => n.includes("was revoked"))).toBe(false);
+    }
+    gate.release();
+    for (const id of [u.data.id, parent.data.id, child]) await settle(id);
+  }, 90_000);
+
+  test("revoking a key moves the Ready tickets it queued that still wait back to Backlog, and only those", async () => {
+    const { id: agent, key } = await newKey("Queuer");
+    // A board working in its folder one ticket at a time: while the user's run holds the folder, Ready tickets wait.
+    const folder = join(root, "turns");
+    mkdirSync(folder, { recursive: true });
+    const p = await d.api("POST", "/api/profiles", { name: "Turns", path: folder, workspace: "folder" });
+    expect(p.status).toBe(201);
+    const tslug = p.data.slug;
+    expect((await d.api("PATCH", `/api/profiles/${tslug}`, { folderTurns: true })).status).toBe(200);
+    const T = (id = "") => `/api/profiles/${tslug}/tickets${id ? `/${id}` : ""}`;
+    const get = async (id: string) => (await d.api("GET", T(id))).data;
+    const gate = s.gate("turns-hold");
+    const tcall = (k: string, name: string, args: Record<string, unknown>) => mcp(rpc("tools/call", { name, arguments: { profile: tslug, ...args } }), { key: k });
+    // Another agent's run holds the folder (the user's own new tickets are main tickets, which never wait for it).
+    const other = await newKey("Holder");
+    const hold = idOf(await tcall(other.key, "create_ticket", { title: "Holds the folder", body: `x ${s.set("turns-hold", [{ waitFile: gate.file }])}`, status: "ready", mode: "auto" }));
+    await running(d, tslug, hold);
+    // Made in Ready by the agent; made in Backlog then moved to Ready by it; one the user moved to Ready again after it.
+    const made = idOf(await tcall(key, "create_ticket", { title: "Agent made", body: `x ${s.set("turns-made", [{ summary: "ok" }])}`, status: "ready", mode: "auto" }));
+    const moved = idOf(await tcall(key, "create_ticket", { title: "Agent moved", body: `x ${s.set("turns-moved", [{ summary: "ok" }])}`, mode: "auto" }));
+    const kept = idOf(await tcall(key, "create_ticket", { title: "User moved after", body: `x ${s.set("turns-kept", [{ summary: "ok" }])}`, mode: "auto" }));
+    for (const id of [moved, kept]) expect((await tcall(key, "move_ticket", { id, status: "ready" })).data.result.isError).toBeUndefined();
+    expect((await d.api("PATCH", T(kept), { status: "backlog" })).status).toBe(200);
+    expect((await d.api("PATCH", T(kept), { status: "ready" })).status).toBe(200);
+    for (const id of [made, moved, kept]) {
+      const t = await get(id);
+      expect([id, t.status, !!t.running]).toEqual([id, "ready", false]);
+    }
+
+    const rev = await asUser(d.url, "DELETE", `/api/remote-agents/${agent}`);
+    expect(rev.status).toBe(200);
+    expect(rev.data).toEqual({ ok: true, stopped: 0, queued: 2 });
+    const tnotes = (id: string): string[] => {
+      const f = join(d.home, "profiles", tslug, "tickets", id, "comments.jsonl");
+      return (existsSync(f) ? readJsonl(f) : []).map((c: any) => c.text);
+    };
+    for (const id of [made, moved]) {
+      expect([id, (await get(id)).status]).toEqual([id, "backlog"]);
+      expect(tnotes(id)).toContain('Moved back to Backlog because the remote agent "Queuer" was revoked.');
+    }
+    expect((await get(kept)).status).toBe("ready");
+    expect(tnotes(kept).some((n) => n.includes("was revoked"))).toBe(false);
+    expect((await get(hold)).running).toBe(true);
+    gate.release();
+    // The user's own Ready ticket starts once the folder is free; the moved ones never do.
+    await until(async () => s.runs("turns-kept").length > 0, 30_000, "the user's ticket starts");
+    await until(async () => !(await get(kept)).running && !(await get(hold)).running, 30_000, "the runs end");
+    expect(s.runs("turns-made").length + s.runs("turns-moved").length).toBe(0);
+    for (const id of [made, moved]) expect((await get(id)).status).toBe("backlog");
+  }, 90_000);
 
   test("it can't rewrite a feature's status or add its pull request links, nor set a card note", async () => {
     const { key } = await newKey("Status writer");
