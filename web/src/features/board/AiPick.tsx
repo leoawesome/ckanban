@@ -1,10 +1,12 @@
-// "Who works on it" in the New ticket form: one avatar per AI (Claude's fox, Codex's owl, or the looks the user gave
-// them), its name and the model it would run on under it, the picked one with the accent ring. An AI that is installed
+// "Who works on it" in the New ticket form: one avatar per AI (Claude's fox, Codex's owl, Gemini's panda, Grok's cat, or
+// the looks the user gave them), in GET /api/providers' order, its name and the model it would run on under it, the picked one with the accent ring. An AI that is installed
 // but not signed in shows faded and can't be picked, with a plain line on how to sign in; one that isn't installed
 // isn't listed (useProviders).
 import { useRef, type KeyboardEvent } from "react";
 import type { ProviderInfo } from "../../lib/api/types/providers";
-import type { ProviderId } from "../../lib/models";
+import { isProviderId, type ProviderId } from "../../lib/models";
+import { signInStep } from "../../lib/aiModels";
+import { hostKind } from "../../lib/host";
 import { AvatarFace, useAvatar, useBotName } from "../avatar/AvatarFace";
 
 export interface AiChoice {
@@ -19,7 +21,8 @@ export interface AiChoice {
 export function aiChoices(list: ProviderInfo[] | null, modelOf: (id: ProviderId) => string): AiChoice[] {
   const out: AiChoice[] = [{ id: "claude", model: modelOf("claude"), off: false }];
   for (const p of list ?? []) {
-    if (p.id === "claude" || !p.installed) continue;
+    // An id this page doesn't know yet (a newer server) has no bot to draw: left out until the page updates.
+    if (p.id === "claude" || !p.installed || !isProviderId(p.id)) continue;
     out.push({ id: p.id, model: modelOf(p.id), off: p.signedIn === false });
   }
   return out;
@@ -44,17 +47,22 @@ export function AiPick({ choices, value, onChange, disabled }: {
     onChange(next.id);
     group.current?.querySelector<HTMLElement>(`[data-ai="${next.id}"]`)?.focus();
   };
-  const off = choices.find((c) => c.off);
+  const offList = choices.filter((c) => c.off);
+  const mac = hostKind() === "mac";
   return (
     <>
-      <div className="ai-pick" role="radiogroup" aria-labelledby="ai-pick-label" ref={group} onKeyDown={onKey}>
+      {/* Four or more share the row evenly on a phone (styles.css .ai-pick.many), so every AI stays in one row. */}
+      <div className={`ai-pick${choices.length > 3 ? " many" : ""}`} role="radiogroup" aria-labelledby="ai-pick-label" ref={group} onKeyDown={onKey}>
         {choices.map((c) => <AiOption key={c.id} choice={c} on={c.id === value} disabled={disabled} onPick={() => onChange(c.id)} />)}
       </div>
-      {off && (
-        <p className="ai-pick-hint" id="ai-pick-hint">
-          <AiName id={off.id} /> isn't signed in. Open Terminal, run <code>{off.id} login</code>, then come back.
-        </p>
-      )}
+      {offList.map((off) => {
+        const step = signInStep(off.id, mac);
+        return (
+          <p key={off.id} className="ai-pick-hint" id={`ai-pick-hint-${off.id}`}>
+            <AiName id={off.id} /> isn't signed in. {step.text}{step.command && <>, run <code>{step.command}</code></>}, then come back.
+          </p>
+        );
+      })}
     </>
   );
 }
@@ -68,7 +76,7 @@ function AiOption({ choice, on, disabled, onPick }: { choice: AiChoice; on: bool
   const name = useBotName(choice.id);
   return (
     <button type="button" role="radio" aria-checked={on} data-ai={choice.id} data-tile={look.tile} className="ai-pick-opt" tabIndex={on ? 0 : -1}
-      aria-disabled={choice.off || undefined} aria-describedby={choice.off ? "ai-pick-hint" : undefined} disabled={disabled}
+      aria-disabled={choice.off || undefined} aria-describedby={choice.off ? `ai-pick-hint-${choice.id}` : undefined} disabled={disabled}
       onClick={() => { if (!choice.off) onPick(); }}>
       <AvatarFace look={look} size={52} />
       <span className="ai-pick-name">{name}</span>

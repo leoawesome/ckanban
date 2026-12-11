@@ -39,6 +39,7 @@ export const DAEMON_CMD = commandFromEnv("CKANBAN_CONTRACT_DAEMON", [SERVER_BIN,
 export const CLI_CMD = commandFromEnv("CKANBAN_CONTRACT_CLI", [SERVER_BIN]);
 export const FAKE_CLAUDE = join(REPO, "test", "fixtures", "fake-claude.ts");
 export const FAKE_CODEX = join(REPO, "test", "fixtures", "fake-codex.ts");
+export const FAKE_AGY = join(REPO, "test", "fixtures", "fake-agy.ts");
 
 export interface Daemon {
   /** The started server's process id. */
@@ -99,6 +100,8 @@ function stubBin(extra: Record<string, string> = {}): string {
   scripts.claude = `#!/bin/sh\nexec "${process.execPath}" "${FAKE_CLAUDE}" "$@"\n`;
   // And `codex app-server`: never the Mac's real Codex (the board finds this one first on PATH).
   scripts.codex = `#!/bin/sh\nexec "${process.execPath}" "${FAKE_CODEX}" "$@"\n`;
+  // And Gemini's `agy acp`: never the Mac's real agy (HOME is a temp folder, so ~/.gemini/bin/agy isn't there either).
+  scripts.agy = `#!/bin/sh\nexec "${process.execPath}" "${FAKE_AGY}" "$@"\n`;
   for (const [name, text] of Object.entries({ ...scripts, ...extra })) {
     const f = join(dir, name);
     writeFileSync(f, text);
@@ -149,6 +152,9 @@ export async function startDaemon(opts: StartOptions = {}): Promise<Daemon> {
     // recorded launch's environment): its log of what the board sent it of what the board sent it, and its state ({signedOut}).
     FAKE_CODEX_LOG: join(root, "codex-log.jsonl"),
     FAKE_CODEX_STATE: join(root, "codex-state.json"),
+    // The fake agy's log and state ({signedOut}), as the fake Codex's.
+    FAKE_AGY_LOG: join(root, "agy-log.jsonl"),
+    FAKE_AGY_STATE: join(root, "agy-state.json"),
     // Never the user's real Chrome (the daemon falls back to /Applications/Google Chrome.app without it).
     CKANBAN_CHROME_BIN: join(bin, "google-chrome"),
     // Never the Mac's real Tailscale (the daemon prefers /Applications/Tailscale.app over PATH): turning phone access off

@@ -1,0 +1,198 @@
+//! The shared ACP provider with Gemini's dialect against the fake `agy acp` (`test/fixtures/fake-agy.ts`, run by Bun):
+//! a whole run with the board's tools and the model picked, a message sent mid-run (the next prompt), Stop during a
+//! long command, a main ticket's asks answered by its rights, signed out, a lost session and setup. Never the real agy.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use ckanban_board::provider::acp::AcpProvider;
+use ckanban_board::provider::gemini::GeminiDialect;
+use ckanban_board::provider::{BoardTools, Conversation, Identity, Provider, RunSetup, RunWatch};
+use parking_lot::Mutex;
+use serde_json::Value;
+
+fn bun() -> Option<PathBuf> {
+    let path = std::env::var("PATH").unwrap_or_default();
+    let home_bun = std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".bun/bin"));
+    path.split(':').map(PathBuf::from).chain([PathBuf::from("/opt/homebrew/bin"), PathBuf::from("/usr/local/bin")]).chain(home_bun).map(|d| d.join("bun")).find(|b| b.is_file())
+}
+
+struct Fake {
+    dir: tempfile::TempDir,
+    provider: AcpProvider,
+}
+
+impl Fake {
+    fn log(&self) -> Vec<Value> {
+        std::fs::read_to_string(self.dir.path().join("log.jsonl")).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+    }
+    fn sent(&self, method: &str) -> Vec<Value> {
+        self.log().into_iter().filter(|l| l["method"] == method).collect()
+    }
+    fn setup(&self, prompt: &str) -> RunSetup {
+        let mut env = std::collections::BTreeMap::new();
+        env.insert("FAKE_AGY_LOG".to_string(), self.dir.path().join("log.jsonl").to_string_lossy().into_owned());
+        env.insert("FAKE_AGY_STATE".to_string(), self.dir.path().join("state.json").to_string_lossy().into_owned());
+        RunSetup {
+            cwd: self.dir.path().to_path_buf(),
+            conversation: Some(Conversation::New("board-id".into())),
+            prompt: Some(prompt.into()),
+            instructions: Some("Board rules".into()),
+            model: Some("gemini-fake".into()),
+            effort: Some("low".into()),
+            tools: Some(BoardTools { servers: Default::default(), ckanban: vec!["/bin/ck".into(), "mcp".into()] }),
+            identity: Identity { ticket: Some("b/t_1".into()), output_dir: Some("/o".into()), ..Default::default() },
+            env,
+            ..Default::default()
+        }
+    }
+}
+
+fn fake() -> Option<Fake> {
+    let Some(bun) = bun() else {
+        eprintln!("skipped: bun not found");
+        return None;
+    };
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test/fixtures/fake-agy.ts").canonicalize().expect("fake agy");
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("agy");
+    let state = dir.path().join("state.json");
+    std::fs::write(&bin, format!("#!/bin/sh\nexport FAKE_AGY_STATE=\"${{FAKE_AGY_STATE:-{}}}\"\nexec \"{}\" \"{}\" \"$@\"\n", state.display(), bun.display(), script.display())).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let provider = AcpProvider::new(GeminiDialect::new(bin.to_string_lossy().into_owned()));
+    Some(Fake { dir, provider })
+}
+
+type Seen = Arc<Mutex<Vec<Value>>>;
+
+fn watch() -> (RunWatch, Seen) {
+    let seen: Seen = Default::default();
+    let s = seen.clone();
+    (RunWatch { on_event: Box::new(move |e: &Value| s.lock().push(e.clone())), on_waiting: None, stall_ms: 0, on_stall: None }, seen)
+}
+
+async fn until(what: &str, mut f: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while !f() {
+        assert!(Instant::now() < end, "timed out waiting for {what}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+fn tool_names(events: &[Value]) -> Vec<String> {
+    events.iter().flat_map(|e| if e["type"] == "assistant" { e["message"]["content"].as_array().cloned().unwrap_or_default() } else { Vec::new() }).filter(|b| b["type"] == "tool_use").map(|b| b["name"].as_str().unwrap_or("").to_string()).collect()
+}
+
+#[tokio::test]
+async fn a_whole_run_with_tools_model_and_a_message_mid_run() {
+    let Some(f) = fake() else { return };
+    let (w, _seen) = watch();
+    let h = f.provider.start(f.setup("Start CALL-TOOL SHELL SLEEP RESULT-DONE"), w);
+    until("the first prompt", || !f.sent("session/prompt").is_empty()).await;
+    // Sent while the prompt runs: the next prompt once this one ends.
+    assert!(h.send("And then RESULT-DONE", false));
+    // The prompt sleeps until cancelled, so the message keeps waiting; Stop cancels the prompt and drops it.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(f.sent("session/prompt").len(), 1, "the message waits for the prompt to end");
+    h.stop();
+    let out = tokio::time::timeout(Duration::from_secs(20), h.wait()).await.expect("stopped in time");
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(f.sent("session/cancel").len(), 1);
+    assert_eq!(f.sent("session/prompt").len(), 1, "a stop drops the waiting message");
+
+    // The new session: the board's tools with the run's identity, the model with its effort, full access.
+    let new = &f.sent("session/new")[0];
+    assert!(new["argv"].as_array().unwrap().iter().any(|a| a == "--dangerously-skip-permissions"));
+    let own = new["params"]["mcpServers"].as_array().unwrap().iter().find(|s| s["name"] == "ckanban").unwrap().clone();
+    assert_eq!(own["command"], "/bin/ck");
+    assert!(own["env"].as_array().unwrap().iter().any(|e| e["name"] == "CKANBAN_TICKET" && e["value"] == "b/t_1"));
+    assert_eq!(f.sent("session/set_model")[0]["params"]["modelId"], "gemini-fake-low");
+    let prompt = f.sent("session/prompt")[0]["params"]["prompt"][0]["text"].as_str().unwrap().to_string();
+    assert!(prompt.starts_with("Start CALL-TOOL") && prompt.contains("Board rules"));
+    let events = &out.events;
+    let init = events.iter().find(|e| e["subtype"] == "init").unwrap();
+    assert_eq!(init["provider"], "gemini");
+    assert_eq!(init["model"], "gemini-fake-low");
+    assert_eq!(tool_names(events), vec!["mcp__ckanban__update_status", "Bash", "Bash"]);
+    assert_eq!(f.provider.conversation_id(events), init["session_id"].as_str().map(str::to_string));
+    assert!(f.provider.conversation_started(events));
+}
+
+#[tokio::test]
+async fn messages_wait_for_the_prompt_then_run_and_the_session_resumes() {
+    let Some(f) = fake() else { return };
+    let (w, _seen) = watch();
+    let mut s = f.setup("First");
+    s.keep_open_ms = 1500;
+    let h = f.provider.start(s, w);
+    until("the first prompt", || !f.sent("session/prompt").is_empty()).await;
+    assert!(h.send("Second RESULT-DONE", false));
+    let out = tokio::time::timeout(Duration::from_secs(20), h.wait()).await.expect("ended");
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let prompts = f.sent("session/prompt");
+    assert_eq!(prompts.len(), 2);
+    // Instructions only with the run's first message.
+    assert!(!prompts[1]["params"]["prompt"][0]["text"].as_str().unwrap().contains("Board rules"));
+    let texts = f.provider.turn_texts(&out.events);
+    assert_eq!(texts.len(), 2);
+    assert!(f.provider.final_text(&out.events).contains("CKANBAN_RESULT"));
+    // Messages read: the board's echo of each.
+    assert_eq!(out.events.iter().filter(|e| e["isReplay"] == true).count(), 2);
+
+    // The next run resumes the session and sets the model again.
+    let id = f.provider.conversation_id(&out.events).unwrap();
+    let (w, _) = watch();
+    let mut s = f.setup("Again");
+    s.conversation = Some(Conversation::Resume(id.clone()));
+    let out = f.provider.start(s, w).wait().await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(f.sent("session/resume")[0]["params"]["sessionId"], id.as_str());
+    assert_eq!(f.sent("session/set_model").len(), 2);
+}
+
+#[tokio::test]
+async fn a_main_ticket_runs_without_skipping_asks_and_answers_them_by_its_rights() {
+    let Some(f) = fake() else { return };
+    let (w, _) = watch();
+    let mut s = f.setup("Plan SHELL EDIT");
+    s.no_edit = true;
+    let out = f.provider.start(s, w).wait().await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(!f.sent("session/new")[0]["argv"].as_array().unwrap().iter().any(|a| a == "--dangerously-skip-permissions"));
+    let answers: Vec<(String, String)> = f.log().into_iter().filter(|l| l["answer"] == "session/request_permission").map(|l| (l["tool"].as_str().unwrap().to_string(), l["result"]["outcome"]["optionId"].as_str().unwrap_or("").to_string())).collect();
+    assert_eq!(answers, vec![("run_command".to_string(), "allow".to_string()), ("write_file".to_string(), "deny".to_string())]);
+}
+
+#[tokio::test]
+async fn signed_out_a_lost_session_a_limit_and_setup() {
+    let Some(f) = fake() else { return };
+    std::fs::write(f.dir.path().join("state.json"), r#"{"signedOut":true}"#).unwrap();
+    let (w, _) = watch();
+    let out = f.provider.start(f.setup("Hi"), w).wait().await;
+    assert_eq!(out.code, 1);
+    assert!(f.provider.setup_hint(&out.stderr).unwrap().contains("isn't signed in"), "{}", out.stderr);
+    let setup = f.provider.setup().await;
+    assert!(setup.found);
+    assert_eq!(setup.signed_in, Some(false));
+    std::fs::remove_file(f.dir.path().join("state.json")).unwrap();
+    let setup = f.provider.setup().await;
+    assert_eq!(setup.signed_in, Some(true));
+    assert_eq!(setup.model_choices.iter().map(|m| (m.id.as_str(), m.efforts.len())).collect::<Vec<_>>(), vec![("gemini-fake", 4), ("gemini-mini", 1)]);
+
+    let (w, _) = watch();
+    let mut s = f.setup("Hi");
+    s.conversation = Some(Conversation::Resume("00000000-0000-4000-8000-000000000000".into()));
+    let out = f.provider.start(s, w).wait().await;
+    assert_eq!(out.code, 1);
+    assert!(f.provider.conversation_missing(&out.stderr, &out.events), "{}", out.stderr);
+    assert_eq!(f.sent("session/load").len(), 1);
+
+    let (w, _) = watch();
+    let out = f.provider.start(f.setup("LIMIT"), w).wait().await;
+    let hit = f.provider.limit(&out.events, &out.stderr).expect("a limit");
+    assert!(hit.message.contains("quota limit"));
+    let wait = hit.resets_at_ms.unwrap() - ckanban_core::time::now_ms();
+    assert!((wait - 7_200_000.0).abs() < 60_000.0);
+}

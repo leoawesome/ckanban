@@ -2,7 +2,7 @@
 // running with no tool in progress is thinking, running a tool is working, waiting on the user's answer is waiting,
 // finished is done, failed (or stopped with an error) is failed, anything else idle. Where a screen can't tell thinking
 // from working, it says working.
-import type { AvatarMood } from "./avatarLook";
+import { BOT_NAMES, type AvatarMood } from "./avatarLook";
 import type { FamilyState } from "../family/family";
 import type { FinishMark } from "../board/cardState";
 
@@ -10,7 +10,7 @@ import type { FinishMark } from "../board/cardState";
  * AI's names it, `thinking_line`), and the one tickets saved before it ("Claude is replying…"). All are a fixed marker:
  * liveLine shows them with the name the user gave the ticket's AI. */
 export const THINKING_LINE = "Claude is thinking…";
-const THINKING_LINES = new Set([THINKING_LINE, "Codex is thinking…", "Claude is replying…"]);
+const THINKING_LINES = new Set([...Object.values(BOT_NAMES).map((n) => `${n} is thinking…`), "Claude is replying…"]);
 
 /** The run has no step yet: it is thinking about its reply (the marker line, old or new). */
 export const isThinkingLine = (activity: string | null | undefined): boolean => !!activity && THINKING_LINES.has(activity);

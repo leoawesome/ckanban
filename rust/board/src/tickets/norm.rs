@@ -100,33 +100,55 @@ pub fn kind_pick(provider: &str, kind: Option<&str>, profile: Option<&serde_json
     (text(row, "model").or_else(|| text(board.as_ref(), bm)), text(row, "effort").or_else(|| text(board.as_ref(), be)))
 }
 
-/// The board settings that hold an AI's model and effort: Claude's `model`/`effort`, Codex's `codexModel`/`codexEffort`.
+/// The board settings that hold an AI's model and effort: Claude's `model`/`effort`, Codex's `codexModel`/`codexEffort`,
+/// Gemini's `geminiModel`/`geminiEffort`, Grok's `grokModel`/`grokEffort`.
 pub fn provider_setting_keys(provider: &str) -> (&'static str, &'static str) {
     match provider {
         crate::provider::CODEX => ("codexModel", "codexEffort"),
+        crate::provider::GEMINI => ("geminiModel", "geminiEffort"),
+        crate::provider::GROK => ("grokModel", "grokEffort"),
         _ => ("model", "effort"),
     }
 }
 
+/// Every other AI than Claude, with its board settings for model and effort (`provider_setting_keys`).
+pub const OTHER_AIS: [&str; 3] = [crate::provider::CODEX, crate::provider::GEMINI, crate::provider::GROK];
+
 /// Codex's reasoning levels (its `model/list` gives each model's own; these are every name it uses).
 pub const CODEX_EFFORTS: [&str; 8] = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
 
-/// A Codex model id ("gpt-6.2-sol"): Codex lists its models at run time, so any plain id passes except a Claude name.
+/// Gemini's thinking levels (agy's model ids end with one of them).
+pub const GEMINI_EFFORTS: [&str; 4] = crate::provider::gemini::EFFORTS;
+/// Grok's reasoning levels (its `--effort`; checked again once its dialect lands).
+pub const GROK_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+/// Another AI's model id ("gpt-6.2-sol", "gemini-4-hydrogen"): the AI lists its models at run time, so any plain id
+/// passes except a Claude name.
 static CODEX_MODEL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$").unwrap());
 
 /// `valid_model` for a ticket of `provider`.
 pub fn valid_model_for(provider: &str, name: &str) -> bool {
     match provider {
-        crate::provider::CODEX => CODEX_MODEL.is_match(name) && !valid_model(name) && name.to_lowercase() != "default",
+        crate::provider::CODEX | crate::provider::GEMINI | crate::provider::GROK => CODEX_MODEL.is_match(name) && !valid_model(name) && name.to_lowercase() != "default",
         _ => valid_model(name),
+    }
+}
+
+/// The effort levels of an AI other than Claude.
+fn other_efforts(provider: &str) -> Option<&'static [&'static str]> {
+    match provider {
+        crate::provider::CODEX => Some(&CODEX_EFFORTS),
+        crate::provider::GEMINI => Some(&GEMINI_EFFORTS),
+        crate::provider::GROK => Some(&GROK_EFFORTS),
+        _ => None,
     }
 }
 
 /// `valid_effort` for a ticket of `provider`.
 pub fn valid_effort_for(provider: &str, name: &str) -> bool {
-    match provider {
-        crate::provider::CODEX => CODEX_EFFORTS.contains(&name),
-        _ => valid_effort(name),
+    match other_efforts(provider) {
+        Some(e) => e.contains(&name),
+        None => valid_effort(name),
     }
 }
 
@@ -134,15 +156,17 @@ pub fn valid_effort_for(provider: &str, name: &str) -> bool {
 pub fn model_help_for(provider: &str) -> String {
     match provider {
         crate::provider::CODEX => "a Codex model id (such as gpt-6.2-sol: see GET /api/providers), or default".into(),
+        crate::provider::GEMINI => "a Gemini model id (such as gemini-4-hydrogen: see GET /api/providers), or default".into(),
+        crate::provider::GROK => "a Grok model id (see GET /api/providers), or default".into(),
         _ => model_help(),
     }
 }
 
 /// `effort_help` for a ticket of `provider`.
 pub fn effort_help_for(provider: &str) -> String {
-    match provider {
-        crate::provider::CODEX => format!("{}, or default", CODEX_EFFORTS.join(", ")),
-        _ => effort_help(),
+    match other_efforts(provider) {
+        Some(e) => format!("{}, or default", e.join(", ")),
+        None => effort_help(),
     }
 }
 
@@ -351,5 +375,9 @@ mod tests {
         assert!(valid_model_for("codex", "gpt-6.2-sol") && !valid_model_for("codex", "opus") && !valid_model_for("codex", "claude-opus-5-5"));
         assert!(!valid_model_for("claude", "gpt-6.2-sol"));
         assert!(valid_effort_for("codex", "ultra") && !valid_effort_for("claude", "ultra"));
+        assert!(valid_model_for("gemini", "gemini-4-hydrogen") && !valid_model_for("gemini", "opus"));
+        assert!(valid_effort_for("gemini", "xhigh") && !valid_effort_for("gemini", "max"));
+        assert_eq!(provider_setting_keys("gemini"), ("geminiModel", "geminiEffort"));
+        assert_eq!(kind_pick("gemini", Some("build"), Some(&json!({ "geminiModel": "gemini-4-hydrogen", "geminiEffort": "low" }).as_object().unwrap().clone())), (Some("gemini-4-hydrogen".into()), Some("low".into())));
     }
 }

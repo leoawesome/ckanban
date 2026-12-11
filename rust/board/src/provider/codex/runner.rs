@@ -508,7 +508,7 @@ impl Run {
 }
 
 /// Sends `sig` to the process group `pid` leads (else to the process alone).
-fn kill_group(pid: u32, sig: i32) {
+pub(crate) fn kill_group(pid: u32, sig: i32) {
     let pid = pid as i32;
     if pid <= 0 {
         return;
@@ -667,7 +667,7 @@ async fn signal_tagged(pids: Vec<u32>, tag: &str, sig: i32) -> Vec<u32> {
 }
 
 /// After a stop: kills what is left of Codex's tree (`sweep`) and every process tagged with this run's `tag`.
-async fn sweep_run(tree: &HashSet<u32>, tag: &str) {
+pub(crate) async fn sweep_run(tree: &HashSet<u32>, tag: &str) {
     sweep(tree).await;
     let t = tag.to_string();
     let left = tokio::task::spawn_blocking(move || tagged(&t)).await.unwrap_or_default();
@@ -680,7 +680,7 @@ async fn sweep_run(tree: &HashSet<u32>, tag: &str) {
 }
 
 /// A tag no other run of this daemon (or another daemon) has.
-fn new_tag() -> String {
+pub(crate) fn new_tag() -> String {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = N.fetch_add(1, Ordering::SeqCst);
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);

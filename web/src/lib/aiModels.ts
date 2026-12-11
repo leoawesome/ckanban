@@ -1,10 +1,30 @@
 // The models and effort levels each AI's pickers offer (New ticket, a ticket's run settings) and how its model names read.
 // Claude's come from models.ts; another AI's from its GET /api/providers entry. Plain helpers, no React.
 import type { ProviderInfo } from "./api/types/providers";
-import { EFFORTS, modelOptions, type ProviderId } from "./models";
+import { AI_NAMES, EFFORTS, modelOptions, type ProviderId } from "./models";
 
-/** The AI as people say it, before the user renames its bot ("Claude", "Codex"). */
-export const AI_NAMES: Record<ProviderId, string> = { claude: "Claude", codex: "Codex" };
+export { AI_NAMES };
+
+/** The board's own fields for each non-Claude AI's model and effort (Profile codexModel, geminiEffort...). */
+type BoardAiFields = { [K in `${Exclude<ProviderId, "claude">}${"Model" | "Effort"}`]?: string | null };
+
+/** The model the board gives tickets on AI `id` that don't pick their own (its codexModel, geminiModel...); null: the
+ *  AI's own default. Claude's isn't here (its model has more rules, see models.ts). */
+export function boardAiModel(profile: BoardAiFields | null | undefined, id: Exclude<ProviderId, "claude">): string | null {
+  return profile?.[`${id}Model`] || null;
+}
+
+/** The effort the board gives tickets on AI `id` that don't pick their own; null: the AI's own default. */
+export function boardAiEffort(profile: BoardAiFields | null | undefined, id: Exclude<ProviderId, "claude">): string | null {
+  return profile?.[`${id}Effort`] || null;
+}
+
+/** How to sign in to an AI, as the step before "then come back" or "then tap Check again". `mac`: say "Terminal". */
+export function signInStep(id: ProviderId, mac = true): { text: string; command?: string } {
+  if (id === "gemini") return { text: "Open Antigravity and sign in" };
+  const terminal = mac ? "Open Terminal" : "Open a terminal";
+  return { text: terminal, command: id === "claude" ? "claude" : `${id} login` };
+}
 
 /** Effort levels when the AI's model list doesn't say: Codex's usual ones (the server takes a few more, see `CODEX_EFFORTS`). */
 const CODEX_EFFORTS = ["minimal", "low", "medium", "high", "xhigh"];

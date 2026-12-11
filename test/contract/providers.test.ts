@@ -3,9 +3,11 @@
 // AI a main ticket's tool tickets get written on them, `conversationProvider` saved by the first run, the refusal to
 // change the AI once a conversation exists, and a Codex ticket's run on the fake `codex app-server`
 // (test/fixtures/fake-codex.ts): its thread saved as the conversation, its steps in the run log, the board's tools
-// with the run's identity, and plain words when Codex isn't signed in. The fake Claude's "call" mode makes the main ticket's create calls (see board-families.test.ts).
+// with the run's identity, and plain words when Codex isn't signed in. A Gemini ticket's run on the fake `agy acp`
+// (test/fixtures/fake-agy.ts): its session saved, its steps logged, a main ticket's asks answered by its rights, Stop,
+// signed out and its quota. The fake Claude's "call" mode makes the main ticket's create calls (see board-families.test.ts).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Daemon, startDaemon, until } from "./daemon";
@@ -37,11 +39,11 @@ const ticket = async (id: string) => (await d.api("GET", T(id))).data;
 const create = async (body: Record<string, unknown>) => d.api("POST", `${P}/tickets`, body);
 
 describe("GET /api/providers", () => {
-  test("lists Claude and Codex, with setup, models and capabilities, never an email", async () => {
+  test("lists Claude, Codex, Gemini and Grok, with setup, models and capabilities, never an email", async () => {
     const r = await d.api("GET", "/api/providers");
     expect(r.status).toBe(200);
-    expect(r.data.map((p: any) => p.id)).toEqual(["claude", "codex"]);
-    const [claude, codex] = r.data;
+    expect(r.data.map((p: any) => p.id)).toEqual(["claude", "codex", "gemini", "grok"]);
+    const [claude, codex, gemini, grok] = r.data;
     expect(claude).toMatchObject({ id: "claude", name: "Claude", installed: true, account: null });
     expect(claude.models.map((m: any) => m.id)).toEqual(["opus", "fable", "sonnet", "haiku"]);
     expect(claude.models[0].efforts).toEqual(["low", "medium", "high", "xhigh", "max"]);
@@ -54,10 +56,19 @@ describe("GET /api/providers", () => {
       { id: "gpt-fake-mini", label: "GPT Fake Mini", efforts: ["low"], default: false, defaultEffort: "low" },
     ]);
     expect(Object.values(codex.capabilities).every((v) => v === false)).toBe(true);
+    // The fake agy: signed in, one model per base id with the efforts its ids carry (agy's own default effort: high).
+    expect(gemini).toMatchObject({ id: "gemini", name: "Gemini", installed: true, signedIn: true, plan: null, account: null, usage: null });
+    expect(gemini.models).toEqual([
+      { id: "gemini-fake", label: "Gemini high", efforts: ["low", "medium", "high", "xhigh"], default: true, defaultEffort: "high" },
+      { id: "gemini-mini", label: "Gemini low", efforts: ["low"], default: false, defaultEffort: null },
+    ]);
+    expect(Object.values(gemini.capabilities).every((v) => v === false)).toBe(true);
+    // Grok is reserved: known, not installed as far as the board can use it.
+    expect(grok).toMatchObject({ id: "grok", name: "Grok", installed: false, signedIn: null, models: [] });
     // The account's email never leaves the probe.
     expect(r.text).not.toMatch(/@/);
     // Kept: a second answer is the same.
-    expect((await d.api("GET", "/api/providers")).data.map((p: any) => p.installed)).toEqual([true, true]);
+    expect((await d.api("GET", "/api/providers")).data.map((p: any) => p.installed)).toEqual([true, true, true, false]);
   });
 
   test("Check again probes once more and answers with the new state", async () => {
@@ -98,6 +109,10 @@ describe("the board's AI settings", () => {
     const ok = await d.api("PATCH", P, { provider: "claude", codexModel: "gpt-6-luna", codexEffort: "low" });
     expect(ok.status).toBe(200);
     expect(ok.data).toMatchObject({ provider: "claude", codexModel: "gpt-6-luna", codexEffort: "low" });
+    expect((await d.api("PATCH", P, { geminiModel: "opus" })).status).toBe(400);
+    expect((await d.api("PATCH", P, { geminiEffort: "max" })).data.error).toContain("is not a Gemini effort level");
+    const gem = await d.api("PATCH", P, { geminiModel: "gemini-fake", geminiEffort: "low" });
+    expect(gem.data).toMatchObject({ geminiModel: "gemini-fake", geminiEffort: "low" });
     expect((await d.api("PATCH", P, { provider: null })).data.provider).toBeNull();
     expect(schemaProblems("profile.schema.json", JSON.parse(readFileSync(join(d.home, "profiles", SLUG, "profile.json"), "utf8")), SLUG)).toEqual([]);
   });
@@ -117,7 +132,7 @@ describe("a ticket's provider", () => {
   test("is checked, saved, and decides which model names it takes", async () => {
     const bad = await create({ title: "Bad AI", provider: "gpt" });
     expect(bad.status).toBe(400);
-    expect(bad.data.error).toBe('"gpt" is not an AI. Use "claude" or "codex".');
+    expect(bad.data.error).toBe('"gpt" is not an AI. Use "claude", "codex", "gemini" or "grok".');
     expect((await create({ title: "Mixed", provider: "codex", model: "opus" })).status).toBe(400);
     expect((await create({ title: "Mixed 2", model: "gpt-6.2-sol" })).status).toBe(400);
     expect((await create({ title: "Codex effort", provider: "codex", model: "gpt-6.2-sol", effort: "ultra" })).status).toBe(201);
@@ -255,6 +270,79 @@ describe("a ticket's provider", () => {
     expect((await d.api("PATCH", T(t.id), { provider: "claude" })).status).toBe(200);
     expect((await ticket(t.id)).provider).toBe("claude");
   }, 40_000);
+});
+
+describe("a Gemini ticket runs on Gemini's agent (agy over ACP)", () => {
+  const log = () => (existsSync(d.env.FAKE_AGY_LOG) ? readJsonl(d.env.FAKE_AGY_LOG) : []) as any[];
+
+  test("its session is saved, its steps logged, its tools know the run, and a chat resumes it", async () => {
+    const t = (await create({ title: "Run on Gemini CALL-TOOL SHELL EDIT RESULT-DONE", provider: "gemini", model: "gemini-fake", effort: "low", status: "ready", mode: "auto" })).data;
+    expect(t).toMatchObject({ provider: "gemini", model: "gemini-fake", effort: "low" });
+    const done = await until(async () => {
+      const x = await ticket(t.id);
+      return x.outcome && !x.running ? x : null;
+    }, 30_000, "the Gemini run to end");
+    expect(done.error ?? null).toBeNull();
+    expect(done.outcome).toBe("done");
+    expect(done.conversationProvider).toBe("gemini");
+    const started = log().find((l) => l.method === "session/new" && l.params.mcpServers.some((s: any) => s.name === "ckanban" && s.env.some((e: any) => e.name === "CKANBAN_TICKET" && e.value === `${SLUG}/${t.id}`)))!;
+    expect(started).toBeTruthy();
+    const own = started.params.mcpServers.find((s: any) => s.name === "ckanban");
+    expect(own.env.find((e: any) => e.name === "CKANBAN_HOME").value).toBe(d.home);
+    for (const s of started.params.mcpServers) if (s.name !== "ckanban") expect((s.env ?? []).some((e: any) => e.name === "CKANBAN_TICKET")).toBe(false);
+    // The user's new ticket is a main ticket, which never edits the project: agy asks, and the board allows the
+    // command but not a change outside the ticket's outputs folder.
+    expect(done.main).toBe(true);
+    expect(started.argv).toEqual(["acp"]);
+    const answers = log().filter((l) => l.answer === "session/request_permission").map((l) => [l.tool, l.result.outcome.optionId]);
+    expect(answers).toEqual([["call_mcp_tool", "allow"], ["run_command", "allow"], ["write_file", "deny"]]);
+    // The model with its effort, then the prompt with the board's instructions after the message.
+    expect(log().find((l) => l.method === "session/set_model")!.params.modelId).toBe("gemini-fake-low");
+    const prompt = log().find((l) => l.method === "session/prompt")!;
+    expect(prompt.params.prompt[0].text).toContain("<ckanban-context");
+    // The session id agy picked is the ticket's conversation now.
+    expect(done.sessionId).toBe(prompt.params.sessionId);
+    const events = readJsonl(join(d.home, "profiles", SLUG, "tickets", t.id, "activity.jsonl")).map((l: any) => l.event);
+    expect(events.find((e: any) => e.type === "system" && e.subtype === "init")).toMatchObject({ provider: "gemini", session_id: done.sessionId, model: "gemini-fake-low" });
+    const tools = events.flatMap((e: any) => (e.type === "assistant" ? e.message.content : [])).filter((b: any) => b.type === "tool_use").map((b: any) => b.name);
+    expect(tools).toEqual(["mcp__ckanban__update_status", "Bash", "Write"]);
+    expect(events.at(-1)).toMatchObject({ type: "result", subtype: "success" });
+
+    // A chat message carries on in the same session.
+    expect((await d.api("POST", `${T(t.id)}/chat`, { text: "And again RESULT-DONE" })).status).toBe(202);
+    await until(() => log().some((l) => l.method === "session/resume" && l.params.sessionId === done.sessionId), 30_000, "the chat to resume the session");
+    await until(async () => !(await ticket(t.id)).running, 30_000, "the chat run to end");
+    expect((await ticket(t.id)).sessionId).toBe(done.sessionId);
+  }, 70_000);
+
+  test("Stop during a long command cancels the prompt", async () => {
+    const t = (await create({ title: "Long Gemini command SLEEP", provider: "gemini", status: "ready", mode: "auto" })).data;
+    await until(async () => (await ticket(t.id)).lastActivity === "Running sleep", 30_000, "the card to show the running command");
+    expect((await d.api("POST", `${T(t.id)}/stop`, {})).status).toBeLessThan(300);
+    await until(async () => !(await ticket(t.id)).running, 30_000, "the run to stop");
+    expect(log().some((l) => l.method === "session/cancel")).toBe(true);
+  }, 70_000);
+
+  test("signed out, it ends with what to do; at its quota it waits for the reset", async () => {
+    writeFileSync(d.env.FAKE_AGY_STATE, JSON.stringify({ signedOut: true }));
+    try {
+      const t = (await create({ title: "Gemini signed out", provider: "gemini", status: "ready", mode: "auto" })).data;
+      const done = await until(async () => {
+        const x = await ticket(t.id);
+        return x.outcome === "failed" && !x.running ? x : null;
+      }, 30_000, "the Gemini run to end");
+      expect(done.error).toBe("Gemini isn't signed in. Run `agy` in a terminal and sign in with Google, then press Check again in Settings.");
+    } finally {
+      rmSync(d.env.FAKE_AGY_STATE, { force: true });
+    }
+    const t = (await create({ title: "Gemini quota", body: "Work until the quota runs out: LIMIT", provider: "gemini", status: "ready", mode: "auto" })).data;
+    const waiting = await until(async () => {
+      const x = await ticket(t.id);
+      return x.outcome === "limit" && !x.running ? x : null;
+    }, 30_000, "the Gemini run to hit its limit");
+    expect(waiting.limit).toMatchObject({ provider: "gemini", message: "You've reached your quota limit. Resets in 2h0m0s." });
+    expect(Math.abs(Date.parse(waiting.limit.resetAt) - (Date.now() + 7_200_000))).toBeLessThan(60_000);
+  }, 70_000);
 });
 
 describe("a Codex ticket's Planning chat runs on Codex", () => {

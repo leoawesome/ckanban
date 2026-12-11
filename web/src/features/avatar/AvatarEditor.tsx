@@ -11,6 +11,7 @@ import { api } from "../../lib/api";
 import { ANIMALS, tileLabel } from "./animals";
 import { AvatarFace, resetAvatar, saveAvatar, saveBotName, useSavedAvatars } from "./AvatarFace";
 import { providerInfo, useProviders } from "../../hooks/useProviders";
+import { PROVIDERS } from "../../lib/models";
 import { editorPeople, lookLine, pickAnimal, sameLook, type AvatarPerson } from "./avatarEditorText";
 import {
   AVATAR_ANIMALS, AVATAR_MOODS, AVATAR_TILES, avatarFor, avatarKey, BOT_NAMES, botName, cleanBotName, defaultAvatar, isNamedBot, MAX_CLAUDE_NAME,
@@ -53,9 +54,10 @@ export function AvatarEditor({ slug, initial, extra, onClose }: { slug: string |
   const phone = usePhone();
   const saved = useSavedAvatars();
   const savedName = botName(saved, "claude");
-  // Codex is listed once it is installed here, or once the user gave it a look or a name.
+  // Each other AI (Codex, Gemini, Grok) is listed once it is installed here, or once the user gave it a look or a name.
   const providers = useProviders();
-  const codexShown = !!providerInfo(providers, "codex")?.installed || Object.prototype.hasOwnProperty.call(saved, "codex");
+  const bots = PROVIDERS.filter((id) => id !== "claude" && (!!providerInfo(providers, id)?.installed || Object.prototype.hasOwnProperty.call(saved, id)))
+    .map((id) => ({ who: id, label: botName(saved, id) }));
   const [teammates, setTeammates] = useState<{ name: string; role?: string }[] | null>(null);
   useEffect(() => {
     if (!slug) return;
@@ -63,7 +65,7 @@ export function AvatarEditor({ slug, initial, extra, onClose }: { slug: string |
     api.huddlePresets(slug).then((list) => { if (live) setTeammates(list); }, () => {});
     return () => { live = false; };
   }, [slug]);
-  const people = editorPeople(savedName, teammates, extra, codexShown ? botName(saved, "codex") : null);
+  const people = editorPeople(savedName, teammates, extra, bots);
   const [cur, setCur] = useState(() => avatarKey(initial) || "claude");
   // On a phone the editor opens on the bot that was tapped; "‹ All bots" goes to the list.
   const [view, setView] = useState<"list" | "detail">("detail");

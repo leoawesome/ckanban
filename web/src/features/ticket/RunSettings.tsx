@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { api, type BrowserPick, type BrowsersState, type Profile, type Ticket } from "../../lib/api";
-import { aiEfforts, aiFixed, aiModelLabel, aiModelOptions, AI_NAMES, defaultAiModel } from "../../lib/aiModels";
-import type { ProviderId } from "../../lib/models";
+import { aiEfforts, aiFixed, aiModelLabel, aiModelOptions, AI_NAMES, boardAiEffort, boardAiModel, defaultAiModel, signInStep } from "../../lib/aiModels";
+import { PROVIDERS, type ProviderId } from "../../lib/models";
 import { providerInfo, ticketProvider, useProviders } from "../../hooks/useProviders";
 import { useBotName } from "../avatar/AvatarFace";
 import { Select } from "../../components/Select";
@@ -20,8 +20,9 @@ const NEXT_RUN = "applies from the next run";
 /** "Opus · medium" (the ticket's own or the board's), under "Model and effort" in the ticket's ⋯ menu. */
 export function runSettingsText(profile: Profile, ticket: Ticket): string {
   const level = (e: string | null | undefined) => (e === "ultracode" ? "xhigh" : e ?? "");
-  if (ticketProvider(ticket, profile) !== "claude") {
-    return `Codex · ${ticket.model || profile.codexModel || "Default model"} · ${ticket.effort || profile.codexEffort || "default effort"}`;
+  const ai = ticketProvider(ticket, profile);
+  if (ai !== "claude") {
+    return `${AI_NAMES[ai]} · ${ticket.model || boardAiModel(profile, ai) || "Default model"} · ${ticket.effort || boardAiEffort(profile, ai) || "default effort"}`;
   }
   const model = ticket.model || profile.model || "Default model";
   const effort = level(ticket.effort) || level(profile.effort) || "default effort";
@@ -61,8 +62,8 @@ export function RunSettings({ profile, ticket, onError, startOpen = false, rows 
   const ai = ticketProvider(ticket, profile);
   const info = providerInfo(providers, ai);
   const claude = ai === "claude";
-  const boardModel = claude ? profile.model ?? null : profile.codexModel || defaultAiModel(info);
-  const boardAiEffort = claude ? boardEffort : profile.codexEffort || null;
+  const boardModel = ai === "claude" ? profile.model ?? null : boardAiModel(profile, ai) || defaultAiModel(info);
+  const aiBoardEffort = ai === "claude" ? boardEffort : boardAiEffort(profile, ai);
   const word = (m: string) => aiModelLabel(ai, m, info);
   const [open, setOpen] = useState(startOpen);
   const differs = (v: string, board: string | null | undefined) => !!v && v !== (board ?? "");
@@ -70,14 +71,14 @@ export function RunSettings({ profile, ticket, onError, startOpen = false, rows 
   const otherAi = !claude || !!providers?.some((p) => p.id !== "claude" && p.installed);
   const showAi = otherAi && (open || !!ticket.provider || !claude);
   const showModel = open || differs(model, profile.model);
-  const showEffort = open || differs(effort, boardAiEffort);
+  const showEffort = open || differs(effort, aiBoardEffort);
   const showUltra = claude && (open || (ultra !== null && ultra !== boardUltra));
   return (
     <span className={rows ? "run-rows" : "run-settings"}>
       {showAi && <AiChip rows={rows} profile={profile} ticket={ticket} ai={ai} onChange={(v) => save({ provider: v || null, model: null, effort: null })} />}
       {showModel && <RunChip rows={rows} label="Model" value={model} board={boardModel} word={word} onChange={(v) => save({ model: v || null })}
         options={aiModelOptions(ai, info, model).map((o) => o.value)} />}
-      {showEffort && <RunChip rows={rows} label="Effort" value={effort} board={boardAiEffort} onChange={(v) => save({ effort: v || null })}
+      {showEffort && <RunChip rows={rows} label="Effort" value={effort} board={aiBoardEffort} onChange={(v) => save({ effort: v || null })}
         options={aiEfforts(ai, info, model || boardModel)} />}
       {showUltra && <RunChip rows={rows} label="Ultracode" short="Helper agents for big tasks" value={ultraValue} board={boardUltra ? "on" : "off"}
         onChange={(v) => save({ ultracode: v === "" ? null : v === "on" })} options={["on", "off"]}
@@ -105,7 +106,7 @@ function RunRowOrChip({ rows, label, short, title, children }: { rows?: boolean;
 }
 
 /**
- * Which AI works the ticket. Before its first conversation: "Board default (Claude)", Claude or Codex (an AI that
+ * Which AI works the ticket. Before its first conversation: "Board default (Claude)", then each AI on this Mac (an AI that
  * isn't installed or signed in can't be picked). After it: the AI, fixed, with the reason on a plain line (the server
  * refuses the change: one AI can't carry on another's chat).
  */
@@ -128,9 +129,13 @@ function AiChip({ rows, profile, ticket, ai, onChange }: { rows?: boolean; profi
   const off = (id: ProviderId) => {
     if (id === "claude") return null;
     const p = providerInfo(providers, id);
-    return !p?.installed ? "Not installed" : p.signedIn === false ? `Not signed in: run ${id} login in Terminal` : null;
+    if (!p?.installed) return "Not installed";
+    if (p.signedIn !== false) return null;
+    const step = signInStep(id);
+    return step.command ? `Not signed in: run ${step.command} in Terminal` : `Not signed in: ${step.text[0].toLowerCase()}${step.text.slice(1)}`;
   };
-  const ids: ProviderId[] = ["claude", "codex"];
+  // Every AI the page knows, in the server's order; one not on this Mac shows only when this ticket already picked it.
+  const ids: ProviderId[] = PROVIDERS;
   const boardLabel = `Board default (${boardName})`;
   return (
     <RunRowOrChip rows={rows} label="AI" short="Fixed once its first chat starts" title={`${own ? "AI set for this ticket" : "AI: board default"}, ${NEXT_RUN}. Fixed once its first chat starts`}>

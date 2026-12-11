@@ -2,6 +2,8 @@
 // Plain helpers, no React, so tests can import them.
 import type { ProviderInfo } from "../../lib/api/types/providers";
 import { clockTime } from "../usage/limitText";
+import { signInStep } from "../../lib/aiModels";
+import { isProviderId } from "../../lib/models";
 
 /** The badge beside an AI's name. `ok`: ready to run tickets; `warn`: needs the user; `off`: not on this computer. */
 export interface AiState {
@@ -71,13 +73,14 @@ export function planName(info: ProviderInfo | null): string | null {
 
 /** Sign-in state and what to do. `mac`: say "Terminal"; elsewhere "a terminal". */
 export function aiState(info: ProviderInfo | null, name: string, mac: boolean): AiState {
-  const terminal = mac ? "Open Terminal" : "Open a terminal";
-  const cmd = name === "Codex" ? "codex login" : "claude";
+  // The AI by its entry's id, else by its name ("Codex" → codex); each says how to sign in (signInStep).
+  const id = info?.id ?? name.toLowerCase();
+  const step = isProviderId(id) ? signInStep(id, mac) : { text: mac ? "Open Terminal" : "Open a terminal", command: `${id} login` };
   if (!info || !info.installed) {
     return { tone: "off", label: "Not installed", hint: `Install ${name} on this ${mac ? "Mac" : "computer"}, then tap Check again.` };
   }
   if (info.signedIn === false) {
-    return { tone: "warn", label: "Not signed in", hint: `${terminal}, run ${cmd}, then tap Check again.` };
+    return { tone: "warn", label: "Not signed in", hint: `${step.text}${step.command ? `, run ${step.command}` : ""}, then tap Check again.` };
   }
   // Claude can't tell before a run (signedIn null): its usage numbers come from its account, so they mean signed in.
   if (info.signedIn === null && !claudeWindows(info).length) return { tone: "ok", label: "Installed", hint: null };

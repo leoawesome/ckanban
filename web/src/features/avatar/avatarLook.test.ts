@@ -143,3 +143,21 @@ test("Codex: an owl on black by default, its own name kept like Claude's", async
   expect(cleanBotName("Claude", "codex")).toBe("Claude");
   expect(avatarFor("codex", { codex: { tile: "sky" } })).toEqual({ animal: "owl", tile: "sky" });
 });
+
+test("Gemini and Grok: their own looks (panda on sky, cat on black) and names, never a teammate's or a hashed look", async () => {
+  const { AI_LOOKS, botName, BOT_NAMES } = await import("./avatarLook");
+  const { PROVIDERS } = await import("../../lib/models");
+  expect(defaultAvatar("gemini")).toEqual({ animal: "panda", tile: "sky" });
+  expect(defaultAvatar("grok")).toEqual({ animal: "cat", tile: "black" });
+  // Every AI the page knows has a bot name and look, and no two AIs share a look.
+  for (const id of PROVIDERS) expect(BOT_NAMES[id]).toBeTruthy();
+  const looks = PROVIDERS.map((id) => `${AI_LOOKS[id].animal}/${AI_LOOKS[id].tile}`);
+  expect(new Set(looks).size).toBe(looks.length);
+  for (const l of [AI_LOOKS.gemini, AI_LOOKS.grok]) {
+    for (const t of Object.values(TEAMMATE_LOOKS)) expect(t).not.toEqual(l);
+    for (let i = 0; i < 2000; i++) expect(hashedLook(`helper${i}`)).not.toEqual(l);
+  }
+  expect(botName({}, "gemini")).toBe("Gemini");
+  expect(botName({ grok: { name: "Kit" } }, "grok")).toBe("Kit");
+  expect(avatarFor("grok", { grok: { tile: "navy" } })).toEqual({ animal: "cat", tile: "navy" });
+});

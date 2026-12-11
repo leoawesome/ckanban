@@ -1,7 +1,7 @@
 // Words and small helpers for the avatar editor (AvatarEditor.tsx): who is in its list and under what name, the
 // "Fox · Navy" line, and what a pick changes.
 import { ANIMALS, tileLabel } from "./animals";
-import { avatarKey, type AvatarAnimal, type AvatarLook } from "./avatarLook";
+import { avatarKey, BOT_NAMES, type AvatarAnimal, type AvatarLook } from "./avatarLook";
 
 /** Someone whose avatar can be changed: "claude", "you" or a teammate's name, and the name to show. */
 export interface AvatarPerson {
@@ -18,12 +18,13 @@ export const BUILTIN_TEAMMATES: AvatarPerson[] = [
   { who: "facilitator", label: "Facilitator" },
 ];
 
-/** The editor's list: Claude, Codex (codexLabel, when Codex is on this Mac), You, then every teammate (the board's own list when loaded, else the built-ins), then
- * anyone else the caller passed. Each once, by the name its choice is saved under. */
-export function editorPeople(claudeLabel: string, teammates: { name: string; role?: string }[] | null, extra: AvatarPerson[] = [], codexLabel: string | null = null): AvatarPerson[] {
-  const out: AvatarPerson[] = [{ who: "claude", label: claudeLabel }, ...(codexLabel ? [{ who: "codex", label: codexLabel }] : []), { who: "you", label: "You" }];
-  // "codex" is kept out of the teammate list even when Codex isn't shown: it is the AI's name.
-  const seen = new Set(["claude", "codex", "you"]);
+/** The editor's list: Claude, the other AIs the caller shows (`bots`: Codex, Gemini, Grok when on this Mac), You, then
+ * every teammate (the board's own list when loaded, else the built-ins), then anyone else the caller passed. Each once,
+ * by the name its choice is saved under. */
+export function editorPeople(claudeLabel: string, teammates: { name: string; role?: string }[] | null, extra: AvatarPerson[] = [], bots: AvatarPerson[] = []): AvatarPerson[] {
+  const out: AvatarPerson[] = [{ who: "claude", label: claudeLabel }, ...bots.filter((b) => b.who !== "claude"), { who: "you", label: "You" }];
+  // Every AI's id is kept out of the teammate list even when it isn't shown: it is the AI's name.
+  const seen = new Set<string>([...Object.keys(BOT_NAMES), "you"]);
   const add = (p: AvatarPerson) => {
     const k = avatarKey(p.who);
     if (!k || seen.has(k)) return;

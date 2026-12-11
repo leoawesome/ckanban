@@ -6,9 +6,11 @@
 //! is an opaque string the provider understands (Claude's session id, Codex's thread id), and spend is dollars or a
 //! share of a plan's window.
 
+pub mod acp;
 pub mod catalog;
 pub mod claude;
 pub mod codex;
+pub mod gemini;
 pub mod history;
 pub mod run;
 
@@ -25,25 +27,35 @@ use crate::runs::side_call::{SideCallInput, SideCallResult};
 
 /// Claude Code's provider id (the ticket and board field `provider`).
 pub const CLAUDE: &str = "claude";
-/// Codex's provider id (`codex/`: runs and setup; its chat history is not read yet).
+/// Codex's provider id (`codex/`).
 pub const CODEX: &str = "codex";
+/// Gemini's provider id (`gemini/`: Google's Antigravity agent `agy` over ACP, `acp/`).
+pub const GEMINI: &str = "gemini";
+/// Grok's provider id: reserved (known to tickets and settings, listed as not installed); its ACP dialect comes next.
+pub const GROK: &str = "grok";
 /// Every provider id a ticket or board may name, in the order lists show them.
-pub const PROVIDER_IDS: [&str; 2] = [CLAUDE, CODEX];
+pub const PROVIDER_IDS: [&str; 4] = [CLAUDE, CODEX, GEMINI, GROK];
 
-/// A provider id the board knows ("claude", "codex").
+/// A provider id the board knows ("claude", "codex", "gemini", "grok").
 pub fn known_provider(id: &str) -> bool {
     PROVIDER_IDS.contains(&id)
 }
 
-/// `"claude" or "codex"`, for refusals.
+/// `"claude", "codex", "gemini" or "grok"`, for refusals.
 pub fn provider_help() -> String {
-    PROVIDER_IDS.iter().map(|p| format!("\"{p}\"")).collect::<Vec<_>>().join(" or ")
+    let all: Vec<String> = PROVIDER_IDS.iter().map(|p| format!("\"{p}\"")).collect();
+    match all.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+        _ => all.join(""),
+    }
 }
 
 /// A provider's name as people read it.
 pub fn provider_name(id: &str) -> &'static str {
     match id {
         CODEX => "Codex",
+        GEMINI => "Gemini",
+        GROK => "Grok",
         _ => "Claude",
     }
 }
@@ -91,9 +103,14 @@ pub struct Providers {
 }
 
 impl Providers {
-    /// Claude Code as `claude_bin`, and Codex (`CKANBAN_CODEX_BIN`, else `codex`).
+    /// Claude Code as `claude_bin`, Codex (`CKANBAN_CODEX_BIN`, else `codex`) and Gemini (`CKANBAN_GEMINI_BIN`, else
+    /// `agy`, over ACP).
     pub fn new(claude_bin: impl Into<String>) -> Self {
-        let list: Vec<std::sync::Arc<dyn Provider>> = vec![for_bin(claude_bin), std::sync::Arc::new(codex::CodexProvider::from_env())];
+        let list: Vec<std::sync::Arc<dyn Provider>> = vec![
+            for_bin(claude_bin),
+            std::sync::Arc::new(codex::CodexProvider::from_env()),
+            std::sync::Arc::new(acp::AcpProvider::new(gemini::GeminiDialect::from_env())),
+        ];
         Providers { list }
     }
 
@@ -130,6 +147,7 @@ pub fn history(provider: &str) -> Result<&'static dyn ChatHistory, String> {
     match provider {
         CLAUDE => Ok(&claude::history::ClaudeHistory),
         CODEX => Ok(&codex::history::CodexHistory),
+        GEMINI => Ok(&gemini::history::GeminiHistory),
         _ => Err(format!("{} chat history is not available yet", provider_name(provider))),
     }
 }
@@ -146,10 +164,10 @@ pub fn chat_files(provider: &str, folder: Option<&Path>) -> Result<std::sync::Ar
 }
 
 /// Every provider's own conversations folder as one (Claude's first: its folder is the main one the change feed needs;
-/// Codex's `~/.codex/sessions`, found by thread id). The board's session cache and change feed read through this, so
+/// Codex's `~/.codex/sessions`, found by thread id; Gemini's `~/.gemini/antigravity-cli/brain`, found by session id). The board's session cache and change feed read through this, so
 /// a ticket's chat, card and search come from whichever provider holds its conversation id.
 pub fn all_chat_files() -> std::sync::Arc<dyn HistoryFiles> {
-    std::sync::Arc::new(history::Combined::new(vec![claude_files(None), codex::history::CodexHistory.files(None)]))
+    std::sync::Arc::new(history::Combined::new(vec![claude_files(None), codex::history::CodexHistory.files(None), gemini::history::GeminiHistory.files(None)]))
 }
 
 /// Claude's conversations folder (`chat_files` of Claude, which is always there).
