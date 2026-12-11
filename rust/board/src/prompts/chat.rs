@@ -822,7 +822,7 @@ mod tests {
                     assert!(!p.contains("Claude in Chrome") && !p.contains("mcp__claude-"), "{p}");
                     assert!(!p.contains("artifact publish") && !p.contains("publish_artifact"), "{p}");
                     assert_eq!(p.contains("built-in browser or computer use"), own && browser[i], "{p}");
-                    assert_eq!(p.contains("You have no browser of your own"), !own && browser[i], "{p}");
+                    assert_eq!(p.contains("You can't drive a browser of your own"), !own && browser[i], "{p}");
                     assert_eq!(p.contains("You can't publish or update claude.ai pages"), published[i], "{p}");
                 }
             }

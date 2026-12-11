@@ -60,6 +60,7 @@ impl Provider for AcpProvider {
     }
 
     fn capabilities(&self) -> Capabilities {
+        // `browser` stays off: no own browser worked in a board run on this Mac (provider README, "browser").
         Capabilities::default()
     }
 
