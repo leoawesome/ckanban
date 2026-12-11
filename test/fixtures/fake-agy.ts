@@ -10,7 +10,8 @@
 // update_status call through `call_mcp_tool`), SHELL (a `run_command`; without --dangerously-skip-permissions it asks
 // first, and runs only when allowed), EDIT (asks to write /etc/fake-agy.txt when it may not skip asking), SLEEP (a
 // `sleep 300` that waits to be cancelled), LIMIT (the prompt fails with agy's quota words, resetting in 2 hours),
-// RESULT-DONE (the answer ends with a done result line). The answer is "Done: <message>".
+// RESULT-DONE (the answer ends with a done result line), THINK (a thought in two chunks first), TOOLS-WAIT (as Grok: its
+// tool servers start first, `_x.ai/mcp/init_progress` 0 then 1 of 2, then `_x.ai/mcp_initialized`). The answer is "Done: <message>".
 // Started as Grok (`grok --no-auto-update agent [--always-approve] stdio`, `grok --no-auto-update whoami|models`) it
 // speaks Grok's dialect as grok 2.0.15 does: `authenticate` (cached_token) before session/new, tool names in
 // `_meta."x.ai/tool"` (read_file, run_terminal_command, write, use_tool "<server>__<tool>"), asks only before an edit
@@ -87,6 +88,17 @@ async function prompt(id: unknown, sessionId: string, text: string) {
     return;
   }
   if (grok) send({ method: "_x.ai/queue/changed", params: { sessionId, entries: [], runningKind: "prompt" } });
+  if (grok && text.includes("TOOLS-WAIT")) {
+    // Grok waits for its tool servers before the first model call, saying how many are up.
+    const pause = () => new Promise((r) => setTimeout(r, 150));
+    send({ method: "_x.ai/mcp/init_progress", params: { sessionId, total: 2, connected: 0 } });
+    await pause();
+    send({ method: "_x.ai/mcp/init_progress", params: { sessionId, total: 2, connected: 1 } });
+    send({ method: "_x.ai/mcp/init_progress", params: { sessionId, total: 2, connected: 1 } });
+    await pause();
+    send({ method: "_x.ai/mcp_initialized", params: { sessionId } });
+  }
+  if (text.includes("THINK")) for (const t of ["Thinking ", "it over"]) update(sessionId, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: t } });
   update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Working on it" }, messageId: "step-1" });
   let step = 2;
   const tool = async (name: string, args: Record<string, unknown>, kind: string, title: string, output: string, locations?: unknown[]) => {
@@ -152,7 +164,7 @@ const rl = createInterface({ input: process.stdin });
 rl.on("line", (line) => {
   if (!line.trim()) return;
   const m = JSON.parse(line);
-  if (m.method) log({ method: m.method, params: m.params, argv });
+  if (m.method) log({ method: m.method, params: m.params, argv, mcpWait: process.env.GROK_MCP_STARTUP_TIMEOUT_SECS ?? null });
   if (!m.method && m.id != null && waiting.has(String(m.id))) {
     waiting.get(String(m.id))!(m.result);
     waiting.delete(String(m.id));
