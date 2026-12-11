@@ -9,7 +9,7 @@ import { boardAiEffort, boardAiModel } from "../../lib/aiModels";
 import { api, type Profile, type RepoKind, type SetupDetection, type Workspace } from "../../lib/api";
 import { capInputText, parseCap } from "../usage/capText";
 import { OTHER_AIS, type AiDefaults } from "./AiSection";
-import { changes, type FieldMap, type FieldProblem, type SectionId } from "./boardSettingsText";
+import { boardFields, changes, type FieldProblem } from "./boardSettingsText";
 
 /** The table's picks as the board's setting: every kind of each row (the server keeps only the ones off their default). */
 /** Under the folder field when Browse… couldn't open the Mac's folder chooser. */
@@ -188,23 +188,21 @@ export function useBoardForm(profile: Profile | null) {
     ...(!isNew && reviewError ? [{ section: "checks" as const, text: "Fix the big-change lines" }] : []),
   ];
 
-  // Every setting with its section, compared as opened (or last saved) and now for the unsaved-change count.
-  const at = (section: SectionId, value: unknown) => ({ section, value });
-  const fields: FieldMap = {
-    name: at("general", name), path: at("general", path), keepAwake: at("general", keepAwake),
-    provider: at("ai", boardAi), model: at("ai", model), effort: at("ai", effort), ultracode: at("ai", ultracode), mainModel: at("ai", mainModel),
-    ...Object.fromEntries(OTHER_AIS.flatMap((id) => [[`${id}Model`, at("ai", aiDefaults[id].model)], [`${id}Effort`, at("ai", aiDefaults[id].effort)]])),
-    ...Object.fromEntries(TASK_ROWS.map((r, i) => [`task:${r.kinds[0]}`, at("ai", taskPicks[i])])),
-    workspace: at("work", workspace), folderTurns: at("work", folderTurns), copyFiles: at("work", copyFilesNow),
-    setupCommand: at("work", setupCommand), cleanupCommand: at("work", cleanupCommand),
-    doneCheck: at("checks", doneCheck), autoHuddles: at("checks", autoHuddles), reviewLimit: at("checks", reviewText),
-    runCapUsd: at("checks", capText), stallMinutes: at("checks", stallText), freshChatTokens: at("checks", freshText),
-    artifacts: at("tools", artifacts), claudeAiConnectors: at("tools", connectorMode === "some" ? keepConnectors : connectorMode),
-  };
+  const fields = boardFields({
+    name, path, keepAwake, boardAi, model, effort, ultracode, mainModel, aiDefaults, taskPicks, workspace, folderTurns,
+    copyFiles: copyFilesNow, setupCommand, cleanupCommand, detected, doneCheck, autoHuddles, reviewText, capText, stallText,
+    freshText, artifacts, connectorMode, keepConnectors,
+  });
   const [opened, setOpened] = useState(fields);
   const changed = changes(opened, fields);
-  /** After a save: what is in the form now is what is saved. */
-  const markSaved = () => setOpened(fields);
+  /** After a save: what is in the form now is what is saved. A file typed but not added was saved (copyFilesNow), so
+   *  it moves into the list as a chip. */
+  const markSaved = () => {
+    setOpened(fields);
+    if (newFile.trim()) addFile();
+  };
+  /** Changes whenever any setting in the form changes (Board settings clears a save error then). */
+  const formKey = JSON.stringify(Object.values(fields).map((x) => x.value));
   const dirty = !saving && changed.count > 0;
 
   return {
@@ -218,6 +216,6 @@ export function useBoardForm(profile: Profile | null) {
     stallText, setStallText, stallError, reviewText, setReviewText, reviewError,
     copyFiles, setCopyFiles, newFile, setNewFile, addFile, setupCommand, setSetupCommand, cleanupCommand, setCleanupCommand,
     doneCheck, setDoneCheck, detected, detecting, detectAgain, filesAuto, setupAuto,
-    updateBody, createBody, problems, changed, dirty, markSaved,
+    updateBody, createBody, problems, changed, dirty, markSaved, formKey,
   };
 }

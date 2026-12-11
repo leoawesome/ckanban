@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { KIND_DEFAULTS, TASK_ROWS } from "../../lib/models";
 import type { ClaudeAccountsState } from "../../lib/api/types/claudeAccounts";
-import { accountsNote, accountWarning, aiSummary, changes, checksSummary, generalSummary, problemText, toolsSummary, unsavedText, workSummary, type FieldMap } from "./boardSettingsText";
+import { accountsNote, accountWarning, accountWindowsLine, aiSummary, boardFields, changes, checksSummary, generalSummary, problemText, toolsSummary, unsavedText, workSummary, type BoardValues, type FieldMap } from "./boardSettingsText";
 
 describe("unsaved changes", () => {
   const opened: FieldMap = {
@@ -55,8 +56,8 @@ describe("Claude accounts in the card", () => {
     expect(accountWarning(u(30, 50, null))).toBeNull();
     expect(accountWarning(null)).toBeNull();
     const at = new Date(2026, 11, 10, 14, 0).toISOString();
-    expect(accountWarning(u(30, 100, at), new Date(2026, 11, 10, 12, 0).getTime())).toBe("Used up. Resets 14:00.");
-    expect(accountWarning(u(100, 20, null))).toBe("Used up.");
+    expect(accountWarning(u(30, 100, at), new Date(2026, 11, 10, 12, 0).getTime())).toBe("Used up this week. Resets 14:00.");
+    expect(accountWarning(u(100, 20, null))).toBe("Used up this 5-hour window.");
   });
   test("note under the accounts", () => {
     const acc = (id: string, name: string) => ({ id, name, email: null, signedIn: true, usage: null });
@@ -64,5 +65,59 @@ describe("Claude accounts in the card", () => {
     expect(accountsNote(s)).toBe("New runs move to another account by themselves when one runs out. Accounts are shared by every board.");
     expect(accountsNote({ ...s, auto: false })).toBe("New runs stay on the account in use (switching by itself is off). Accounts are shared by every board.");
     expect(accountsNote({ ...s, accounts: [acc("default", "A")] })).toBe("Accounts are shared by every board.");
+  });
+});
+
+describe("account rows", () => {
+  const w = (key: string, label: string, percent: number, resetsAt: string | null = null) => ({ key, label, percent, resetsAt });
+  const u = (...windows: ReturnType<typeof w>[]) => ({ fetchedAt: "2026-12-10T10:00:00Z", windows });
+  test("each window once, no reset on the usage line", () => {
+    expect(accountWindowsLine(u(w("five_hour", "5-hour", 30.4), w("seven_day", "Week", 100, "2026-12-14T09:00:00Z")))).toBe("5-hour 30% · week 100%");
+    expect(accountWindowsLine(null)).toBeNull();
+  });
+  test("the used-up line names the window that ran out", () => {
+    const now = new Date(2026, 11, 10, 12, 0).getTime();
+    const at = new Date(2026, 11, 10, 14, 0).toISOString();
+    expect(accountWarning(u(w("five_hour", "5-hour", 30), w("seven_day", "Week", 100, at)), now)).toBe("Used up this week. Resets 14:00.");
+    expect(accountWarning(u(w("five_hour", "5-hour", 100, at), w("seven_day", "Week", 40)), now)).toBe("Used up this 5-hour window. Resets 14:00.");
+  });
+});
+// The form as a board with default task models opens it.
+const opened: BoardValues = {
+  name: "app", path: "/tmp/app", keepAwake: true,
+  boardAi: "claude", model: "", effort: "", ultracode: false, mainModel: "",
+  aiDefaults: { codex: { model: "", effort: "" }, gemini: { model: "", effort: "" }, grok: { model: "", effort: "" } },
+  taskPicks: TASK_ROWS.map((r) => ({ ...KIND_DEFAULTS[r.kinds[0]], provider: "" })),
+  workspace: "worktree", folderTurns: false, copyFiles: [".env", ".env.local"], setupCommand: "npm ci", cleanupCommand: "",
+  detected: { at: "2026-12-10T10:00:00Z", copyFiles: [".env"], setupCommand: "npm ci", setupFrom: ["package-lock.json"] },
+  doneCheck: "", autoHuddles: true, reviewText: "400", capText: "", stallText: "20", freshText: "",
+  artifacts: true, connectorMode: "some", keepConnectors: ["Gmail", "Slack"],
+};
+const count = (now: Partial<BoardValues>) => changes(boardFields(opened), boardFields({ ...opened, ...now }));
+
+describe("unsaved count", () => {
+  test("nothing changed", () => {
+    expect(count({})).toEqual({ count: 0, sections: [] });
+  });
+
+  test("Reset to defaults back to the stored defaults is no change (rows without a provider)", () => {
+    const reset = TASK_ROWS.map((r) => KIND_DEFAULTS[r.kinds[0]]);
+    expect(reset.some((p) => "provider" in p)).toBe(false);
+    expect(count({ taskPicks: reset }).count).toBe(0);
+  });
+
+  test("one task row changed is one change in AI and models", () => {
+    const picks = opened.taskPicks.map((p, i) => (i === 1 ? { ...p, effort: "high" } : p));
+    expect(count({ taskPicks: picks })).toEqual({ count: 1, sections: ["ai"] });
+  });
+
+  test("Detect again with a new result counts in Where tickets work, even with the same files and command", () => {
+    const again = { ...opened.detected!, at: "2026-12-12T09:00:00Z" };
+    expect(count({ detected: again })).toEqual({ count: 1, sections: ["work"] });
+  });
+
+  test("files and connectors ticked again in another order are no change", () => {
+    expect(count({ copyFiles: [".env.local", ".env"], keepConnectors: ["Slack", "Gmail"] }).count).toBe(0);
+    expect(count({ keepConnectors: ["Slack"] })).toEqual({ count: 1, sections: ["tools"] });
   });
 });

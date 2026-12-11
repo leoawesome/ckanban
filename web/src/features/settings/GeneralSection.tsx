@@ -15,17 +15,21 @@ export function GeneralSection({ f, ticketCount, onDelete }: { f: BoardForm; tic
       <Group title="Board">
         <Row label={<>Name<span className="req" aria-hidden>*</span></>} htmlFor={`${id}-name`}
           error={!f.name.trim() ? "Give the board a name." : null}>
-          <input id={`${id}-name`} className="bset-text" aria-required="true" value={f.name} onChange={(e) => f.typeName(e.target.value)} placeholder="My app" />
+          {(ids) => <input id={`${id}-name`} className="bset-text" aria-required="true" value={f.name} onChange={(e) => f.typeName(e.target.value)} placeholder="My app"
+            aria-invalid={!f.name.trim() || undefined} aria-describedby={!f.name.trim() ? ids.help : undefined} />}
         </Row>
         <Row stack label="Folder" htmlFor={`${id}-path`} error={!f.path.trim() ? "Add the folder." : null}
           help="Tickets work in this folder, or in their own copy of it (see Where tickets work).">
+          {(ids) => <>
           <div className="path-row bset-path">
             <input id={`${id}-path`} value={f.path} onChange={(e) => f.choose(e.target.value)} spellCheck={false}
+              aria-invalid={!f.path.trim() || undefined} aria-describedby={ids.help}
               placeholder={hostKind() === "mac" ? "/Users/you/dev/my-app" : "/home/you/dev/my-app"} autoCapitalize="off" autoCorrect="off" />
             {hostKind() === "mac" && <button type="button" className="btn" onClick={f.browse} disabled={f.picking}>{f.picking ? "Choosing…" : "Browse…"}</button>}
           </div>
           {f.pickErr && <div className="field-error" role="alert">{PICK_FOLDER_ERROR}</div>}
           <VersionHistoryOffer path={f.path} onRepo={f.setRepo} />
+          </>}
         </Row>
       </Group>
       <Group title={`This ${m}`}>

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ProviderInfo } from "../../lib/api/types/providers";
-import { aiState, aiWindows, otherWindowsLine, planName, usageLine, usageWarning } from "./aiSettingsText";
+import { aiState, aiWindows, planName, usageLine, usageWarning } from "./aiSettingsText";
 
 const now = Date.parse("2026-12-11T15:00:00");
 const inHours = (h: number) => new Date(now + h * 3600_000).toISOString();
@@ -22,7 +22,6 @@ const claude = (usage: unknown): ProviderInfo => ({
 test("Codex signed in on a plan: percent of the 5 hour window and its reset", () => {
   expect(aiState(codex(), "Codex", true)).toEqual({ tone: "ok", label: "Signed in", hint: null });
   expect(usageLine(codex(), now)).toBe("ChatGPT Plus · 42% of the 5 hour limit, resets 18:30");
-  expect(otherWindowsLine(codex(), now)).toBe("Weekly: 18%");
   expect(usageWarning(codex(), now)).toBeNull();
 });
 
@@ -44,7 +43,6 @@ test("signed out, not installed, API key and not asked yet", () => {
   expect(aiState(codex({ signedIn: false }), "Codex", true)).toEqual({ tone: "warn", label: "Not signed in", hint: "Open Terminal, run codex login, then tap Check again." });
   expect(usageLine(codex({ signedIn: false }), now)).toBeNull();
   expect(aiWindows(codex({ signedIn: false }), now)).toEqual([]);
-  expect(otherWindowsLine(codex({ signedIn: false }), now)).toBeNull();
   expect(aiState(codex({ installed: false }), "Codex", false).label).toBe("Not installed");
   expect(aiState(null, "Codex", true).hint).toBe("Install Codex on this Mac, then tap Check again.");
   expect(usageLine(codex({ usage: { kind: "apiKey", windows: [] } }), now)).toBe("Signed in with an API key: there is no plan limit to show.");

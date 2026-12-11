@@ -23,7 +23,7 @@ import { ChecksSection } from "./ChecksSection";
 import { ToolsSection } from "./ToolsSection";
 import { useBoardForm } from "./useBoardForm";
 import {
-  aiSummary, checksSummary, generalSummary, IDLE_NOTE, problemText, SAVED_NOTE, SECTIONS, toolsSummary, unsavedText, workSummary, type SectionId,
+  aiSummary, checksSummary, generalSummary, IDLE_NOTE, problemText, SAVED_NOTE, SAVED_SHOW_MS, SECTIONS, toolsSummary, unsavedText, workSummary, type SectionId,
 } from "./boardSettingsText";
 
 const ICONS: Record<SectionId, ReactNode> = {
@@ -54,6 +54,11 @@ export function BoardSettingsDialog({ profile, onClose, onSaved, onDeleted, onMa
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteName, setDeleteName] = useState("");
   const pane = useRef<HTMLDivElement>(null);
+  const side = useRef<HTMLElement>(null);
+  const main = useRef<HTMLDivElement>(null);
+  // The board as last saved: the "only when changed" fields (done check, big-change lines) compare against it. The
+  // profile prop only catches up once the board reloads its list, so a second save soon after would use stale values.
+  const savedProfile = useRef(profile);
   const ask = useDiscardAsk(f.dirty);
 
   useEffect(() => {
@@ -66,6 +71,18 @@ export function BoardSettingsDialog({ profile, onClose, onSaved, onDeleted, onMa
   };
   // Each section opens at its top (the pane is shared, and may have been hidden while it moved).
   useEffect(() => { if (pane.current) pane.current.scrollTop = 0; }, [active, phoneOpen]);
+  // Phone: focus follows the screen: the back arrow when a section opens, its row in the list when going back (the
+  // other screen is hidden, so focus left there would be lost).
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    const was = wasOpen.current;
+    wasOpen.current = phoneOpen;
+    if (!phone || was === phoneOpen) return;
+    const to = phoneOpen
+      ? main.current?.querySelector<HTMLElement>(".auto-phone-bar button")
+      : side.current?.querySelector<HTMLElement>(`[data-sec="${active}"]`);
+    to?.focus();
+  }, [phone, phoneOpen]);
   // Phone: Back from a section goes to the list first (the window's own entry closes it after that). Changes stay:
   // one Save covers every section.
   const back = () => setPhoneOpen(false);
@@ -77,6 +94,14 @@ export function BoardSettingsDialog({ profile, onClose, onSaved, onDeleted, onMa
   const problem = f.problems[0];
   const saved = justSaved && n === 0;
   useEffect(() => { if (n > 0) setJustSaved(false); }, [n]);
+  // A save error is about the values as sent: it goes once the form changes, so "Fix … in <section>" shows again.
+  useEffect(() => { f.setErr(null); }, [f.formKey]);
+  // Phone: the Save bar shows "Saved…" for a moment after a save, then hides (it shows only while something changed).
+  useEffect(() => {
+    if (!phone || !saved) return;
+    const t = setTimeout(() => setJustSaved(false), SAVED_SHOW_MS);
+    return () => clearTimeout(t);
+  }, [phone, saved]);
 
   const save = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -84,7 +109,8 @@ export function BoardSettingsDialog({ profile, onClose, onSaved, onDeleted, onMa
     f.setSaving(true);
     f.setErr(null);
     try {
-      const p = await api.updateProfile(profile.slug, f.updateBody(profile));
+      const p = await api.updateProfile(profile.slug, f.updateBody(savedProfile.current));
+      savedProfile.current = p;
       f.markSaved();
       setJustSaved(true);
       onSaved(p);
@@ -108,20 +134,20 @@ export function BoardSettingsDialog({ profile, onClose, onSaved, onDeleted, onMa
   const detail = phone && phoneOpen;
   const sec = SECTIONS.find((s) => s.id === active)!;
   // Phone: the Save bar only while something changed (or just saved, or failing to).
-  const footShown = !phone || n > 0 || f.saving || !!f.err;
+  const footShown = !phone || n > 0 || f.saving || !!f.err || saved;
 
   return (
     <Modal title={detail ? sec.name : "Board settings"} subtitle={<>{profile.name} · <span className="mono">{tildePath(profile.path)}</span></>}
       onClose={onClose} wide className="auto-modal bset-modal" bare={detail} focusDialog guard={f.dirty} guardKind="changes">
       <form className="bset-form" onSubmit={save}>
         <div className="bset-wrap">
-          <nav className="bset-side" aria-label="Settings sections" hidden={detail}>
+          <nav ref={side} className="bset-side" aria-label="Settings sections" hidden={detail}>
             <p className="bset-side-intro">These settings are for this board only. Changes apply from the next run.</p>
             <div className="bset-list">
               {SECTIONS.map((s) => {
                 const sel = !phone && active === s.id;
                 return (
-                  <button key={s.id} type="button" className={`bset-item${sel ? " sel" : ""}`} aria-current={sel ? "true" : undefined} onClick={() => open(s.id)}>
+                  <button key={s.id} type="button" data-sec={s.id} className={`bset-item${sel ? " sel" : ""}`} aria-current={sel ? "true" : undefined} onClick={() => open(s.id)}>
                     <span className="bset-item-ic">{ICONS[s.id]}</span>
                     <span className="bset-item-main">
                       <span className="bset-item-name">{s.name}</span>
@@ -136,7 +162,7 @@ export function BoardSettingsDialog({ profile, onClose, onSaved, onDeleted, onMa
               })}
             </div>
           </nav>
-          <div className="bset-main" hidden={phone && !phoneOpen}>
+          <div ref={main} className="bset-main" hidden={phone && !phoneOpen}>
             {phone && <PhoneBar title={sec.name} onBack={back} />}
             <div className="bset-pane" ref={pane}>
               {SECTIONS.map((s) => (

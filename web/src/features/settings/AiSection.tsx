@@ -16,7 +16,7 @@ import { aiState, aiWindows, planName, usageLine, usageWarning } from "./aiSetti
 import { useClaudeAccounts } from "../claudeAccounts/useClaudeAccounts";
 import { topPercent, usageLine as accountUsageLine, usageOf } from "../claudeAccounts/accountsText";
 import { usageTone, type UsageResult } from "../usage/usage";
-import { accountsNote, accountWarning } from "./boardSettingsText";
+import { accountsNote, accountWarning, accountWindowsLine } from "./boardSettingsText";
 import { Group, HeadAction, Row, SwitchRow } from "./settingsParts";
 import type { BoardForm } from "./useBoardForm";
 
@@ -107,7 +107,7 @@ function ClaudeAccounts({ aUsage, onManage }: { aUsage: UsageResult | null; onMa
                 </span>
                 <span className="bset-ai-use">
                   {pct !== null && <span className="usage-bar bset-bar" aria-hidden><i className={usageTone(pct)} style={{ width: `${Math.min(100, pct)}%` }} /></span>}
-                  {accountUsageLine(a, u, now)}
+                  {(a.signedIn !== false && accountWindowsLine(u)) || accountUsageLine(a, u, now)}
                 </span>
                 {warn && <span className="bset-acct-warn">{warn}</span>}
               </span>
