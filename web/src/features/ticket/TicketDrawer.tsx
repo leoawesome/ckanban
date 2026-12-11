@@ -53,7 +53,7 @@ import { useProvider } from "../../hooks/useProviders";
 import { aiModelLabel, boardAiModel, defaultAiModel } from "../../lib/aiModels";
 import { SessionPicker, sessionLabel } from "../../components/SessionPicker";
 import { TicketMenu } from "./TicketMenu";
-import { ticketPlan, UsagePanel, usageChipText, usageChipTitle } from "../usage/UsagePanel";
+import { ticketPlan, UsagePanel, usageChipText, usageChipTitle, usagePlanOf } from "../usage/UsagePanel";
 import { usePlanRate } from "../../hooks/usePlanTotals";
 import { limitText, planOf, planPct } from "../../lib/plan";
 import { Markdown } from "../chat/Transcript";
@@ -549,8 +549,10 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   };
   useEffect(() => provideTicketActions(() => actionsRef.current()), []);
 
-  // The plan used, for the header chip and the phone sheet: "6% of 5-hour · 1.2% of week" (null while unknown).
-  const planChip = usage && hasUsage ? usageChipText(usage) : null;
+  // The plan used, for the header chip and the phone sheet: "6% of 5-hour · 1.2% of week" (null while unknown). Codex:
+  // its own plan's share; Gemini and Grok: "Not reported by Gemini", greyed.
+  const usagePlan = usagePlanOf(ai.id);
+  const planChip = usage && hasUsage ? usageChipText(usage, ai.id) : null;
   // On a phone the run cost joins the column's help line when it is the only result chip.
   // The column's help line: only while the ticket waits or is stuck, not while Claude works or once it is finished.
   const colHelp = !!col && !working && !familyBusy && ticket.status !== "done" && !finished;
@@ -802,7 +804,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   };
   // The tab bar's buttons: every tab is in the bar, which scrolls sideways when they don't fit.
   const costChip = usage && planChip ? (
-    <button className="head-cost head-plan" onClick={() => openTab("usage")} title={usageChipTitle(usage)}>{planChip}</button>
+    <button className={`head-cost head-plan${usagePlan ? "" : " off"}`} onClick={() => openTab("usage")} title={usageChipTitle(usage, ai.id)}>{planChip}</button>
   ) : null;
   // A count over 99 shows as "99+" so the last tab still fits at phone width (the full number is in the title).
   const tabCount = (n: number) => (n > 99 ? "99+" : String(n));
@@ -824,8 +826,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     ),
     changes: <>Changes{!!diffState.diff?.files.length && <span className="tab-count" title={`${diffState.diff.files.length} files`}>{tabCount(diffState.diff.files.length)}</span>}</>,
     outputs: <>Outputs{outputCount + links.length > 0 && <span className="tab-count" title={`${outputCount + links.length} outputs`}>{tabCount(outputCount + links.length)}</span>}</>,
-    usage: <>Usage{usage && hasUsage && ticketPlan(usage, "fiveHour") !== null && (
-      <span className="tab-count" title="Share of your 5-hour plan window">{planPct(ticketPlan(usage, "fiveHour"))}</span>
+    usage: <>Usage{usage && hasUsage && usagePlan && ticketPlan(usage, "fiveHour", usagePlan) !== null && (
+      <span className="tab-count" title={`Share of your ${usagePlan === "codex" ? "Codex " : ""}5-hour plan window`}>{planPct(ticketPlan(usage, "fiveHour", usagePlan))}</span>
     )}</>,
   };
   return (
@@ -1000,7 +1002,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
             ) : tab === "changes" ? (
               <Changes slug={slug} ticket={ticket} state={diffState} focus={changesFocus} onSent={() => setTab("chat")} onError={onError} />
             ) : tab === "usage" ? (
-              <div className="panel-scroll panel-usage"><UsagePanel usage={usage} error={ticketUsage.error} /></div>
+              <div className="panel-scroll panel-usage"><UsagePanel usage={usage} error={ticketUsage.error} ai={ai.id} /></div>
             ) : tab === "outputs" ? (
               <div className="panel-scroll panel-outputs"><Outputs slug={slug} ticket={ticket} onCount={setOutputCount} focus={outputFocus} from={outputFrom} onBackToChat={backToChat} onOpenFile={(name) => setLinkFile({ id: ticket.id, name })} /></div>
             ) : (

@@ -255,6 +255,11 @@ agents and its side calls. Where it is served:
 - `GET .../tickets/:id/usage` adds `plans: {claude: {fiveHour, week}}`, each `{now, total, helpers, window:
   {utilization, resetsAt, seenAt}|null, pctPerUsd}`, `runs[].plans` (`PlanUsed`, the run's part of the ticket's own
   share) and `family` (`PlanUsed` for a main ticket, else null). `costUsd`, `pct5h`, `totals` stay.
+- Codex: a ticket whose runs logged Codex plan reports (`system`/`rate_limits` events) also gets `codex: {fiveHour,
+  week}` in `TicketView.planUsed`, in `runs[].plans` and as `plans.codex: {fiveHour: {total}, week: {total}}` in the
+  Usage answer: per window, what Codex's own used % grew between the run's reports (the whole new window's % after a
+  reset; the first report only sets the start). Codex counts everything on the account and reports whole percents,
+  so it is an estimate. Absent for every other ticket.
 - A huddle view adds `planUsed` (its helper agents), `planBudget` (`maxCostUsd` at the recent rate, null without
   history) and `participants[].planUsed` for agents.
 - A schedule row adds `spend7dPlan` (`spend7dUsd` at the recent rate; null without history).

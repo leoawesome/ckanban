@@ -668,6 +668,8 @@ fn stamp(p: &Path) -> Stamp {
 struct Card {
     key: (Stamp, Stamp, u64, u64),
     plan: [Option<f64>; 2],
+    /// Codex's share (`usage::codex_total`), None when no Codex run reported one.
+    codex: Option<[Option<f64>; 2]>,
     /// Its own and its helpers' sessions.
     sessions: Arc<Vec<String>>,
 }
@@ -761,12 +763,19 @@ impl PlanMeter {
         plans_of(|k| share(&h, k, &src, now).total)
     }
 
-    /// The card's `{ claude: { fiveHour, week } }` (all windows added up), null until worked out or when unknown.
+    /// The card's `{ claude: { fiveHour, week } }` (all windows added up), with `codex` beside it when a Codex run
+    /// reported its plan; null until worked out or when unknown.
     pub fn card(&self, slug: &str, id: &str) -> Value {
-        match self.cards.read().get(&(slug.to_string(), id.to_string())) {
-            Some(c) if c.plan.iter().any(Option::is_some) => plans_of(|k| c.plan[k as usize]),
-            _ => Value::Null,
+        let cards = self.cards.read();
+        let Some(c) = cards.get(&(slug.to_string(), id.to_string())) else { return Value::Null };
+        if c.plan.iter().all(Option::is_none) && c.codex.is_none() {
+            return Value::Null;
         }
+        let mut v = plans_of(|k| c.plan[k as usize]);
+        if let Some(x) = c.codex {
+            v["codex"] = super::usage::codex_json(x);
+        }
+        v
     }
 
     /// A main ticket's feature total (itself and every ticket below it).
@@ -877,7 +886,7 @@ impl Extras {
                     _ => {
                         let src = self.plan_sources(&slug, &id, &huddles);
                         let plan = [share(&h, Kind::FiveHour, &src, now).total, share(&h, Kind::Week, &src, now).total];
-                        Card { key, plan, sessions: Arc::new(src.own.iter().chain(&src.helpers).cloned().collect()) }
+                        Card { key, plan, codex: super::usage::codex_total(&src.runs), sessions: Arc::new(src.own.iter().chain(&src.helpers).cloned().collect()) }
                     }
                 };
                 cards.insert(k2, card);
@@ -1097,7 +1106,7 @@ mod tests {
     fn a_ticket_with_no_history_is_unknown_and_runs_split_by_cost() {
         let h = History::default();
         let at = |a: &str, c: f64| (a.to_string(), c);
-        let run = |parts: Vec<(String, f64)>| TicketRun { run: json!(1), kind: json!("work"), started_at: json!(T0), model: None, tokens: 0.0, cost_usd: 0.0, parts };
+        let run = |parts: Vec<(String, f64)>| TicketRun { run: json!(1), kind: json!("work"), started_at: json!(T0), model: None, tokens: 0.0, cost_usd: 0.0, parts, codex: [None; 2] };
         let src = Sources { own: ["t".to_string()].into(), runs: vec![run(vec![at("2026-12-01T10:10:00.000Z", 1.0)]), run(vec![at("2026-12-01T10:20:00.000Z", 3.0)])], ..Default::default() };
         let now = ms("2026-12-01T12:00:00.000Z");
         assert_eq!(share(&h, Kind::FiveHour, &src, now).total, None);
