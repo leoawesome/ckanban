@@ -292,6 +292,8 @@ pub struct RunLoop {
     /// P1b: a Mac-only notice (title, body, the link a click opens), set by board mode once the helper's channels
     /// exist (a plan done).
     pub(super) mac_only: std::sync::OnceLock<MacOnly>,
+    /// `/api/providers`' kept probe (each AI installed and signed in), for the hand-off (set by board mode).
+    pub(super) catalog: std::sync::OnceLock<Arc<crate::provider::catalog::Catalog>>,
 }
 
 /// A notice only on this Mac: (title, body, board, ticket a click opens).
@@ -389,6 +391,7 @@ impl RunLoop {
             recall: std::sync::OnceLock::new(),
             schedules: std::sync::OnceLock::new(),
             mac_only: std::sync::OnceLock::new(),
+            catalog: std::sync::OnceLock::new(),
         })
     }
 

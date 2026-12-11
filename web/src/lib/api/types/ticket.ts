@@ -168,6 +168,12 @@ export interface Ticket {
   conversationProvider?: ProviderId | null;
   /** Ultracode for this ticket (true/false), or null for the board's. */
   ultracode?: boolean | null;
+  /** Chats the ticket left behind (a fresh chat, a hand-off to another AI), oldest first. */
+  earlierSessions?: EarlierSession[];
+  /** Handed to another AI and its new chat hasn't started yet (the summary goes with its first prompt). */
+  handoffPending?: boolean | null;
+  /** A run called a claude.ai connector (Connections): another AI can't use them. */
+  usedConnections?: boolean | null;
   /** Chrome for its runs: a deviceId from More → Browsers, "ask", or null (the ticket above it, else the board). */
   chrome?: string | null;
   /** The Chrome a ticket above it picked (a tool step follows its main ticket's); null: the board's. */
@@ -546,4 +552,29 @@ export interface SentComment {
   text: string;
   state: "sent" | "fixed" | "open";
   note?: string;
+}
+
+/** One chat the ticket left behind. handoff: it was handed to another AI (POST /handoff or a PATCH of provider). */
+export interface EarlierSession {
+  sessionId: string;
+  endedAt?: string;
+  provider?: ProviderId;
+  handoff?: { from: ProviderId; to: ProviderId; at: string; reason: "limit" | "choice"; summaryFile: string } | null;
+}
+
+/** One AI in GET /handoff: ready = installed and signed in; atLimit with its resetAt (ISO or null); current = the ticket's. */
+export interface HandoffAi { id: ProviderId; name: string; ready: boolean; why: string | null; atLimit: boolean; resetAt: string | null; current: boolean }
+
+/** GET /handoff: who could carry on this ticket. uses.chrome: why it needs Claude in Chrome, or null. */
+export interface HandoffInfo {
+  provider: ProviderId; chat: ProviderId | null; running: boolean; paused: boolean;
+  uses: { chrome: string | null; connections: boolean };
+  ais: HandoffAi[];
+}
+
+/** What a hand-off did (POST /handoff, and the conversation's handoff entry). earlier: its index in earlierSessions. */
+export interface Handoff {
+  from: ProviderId; to: ProviderId; at: string; reason: "limit" | "choice"; summaryFile?: string; summary: string; earlier: number;
+  /** The old chat's entry count (conversation entry only); null when it can't be read. */
+  messages?: number | null;
 }

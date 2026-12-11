@@ -1,0 +1,71 @@
+// The drawer's banner for a ticket paused at its usage limit. When another AI is set up it offers "Continue on Codex"
+// (one button per AI, HandoffButtons) and "Wait for 16:40"; Details holds the explanation and the old choices
+// (Continue now, auto-continue, Run on B now). With no other AI set up it is the plain one-line WaitBanner.
+import { useState } from "react";
+import { api, type Ticket } from "../../lib/api";
+import { LimitActions } from "../../components/LimitActions";
+import { toast } from "../../components/toast";
+import { usePhone } from "../../hooks/usePhone";
+import { AI_NAMES } from "../../lib/models";
+import { HandoffButtons, useHandoffInfo } from "../usage/HandoffButtons";
+import { autoStaysLine, handoffChoices, handoffIntro, pausedTitle, waitLabel } from "../usage/handoffText";
+import { clockTime, limitAi, limitLabel } from "../usage/limitText";
+import { WaitBanner } from "./DrawerParts";
+
+export function LimitBanner({ slug, ticket, chromeLine, details, onError }: {
+  slug: string; ticket: Ticket;
+  /** The wait on Chrome's Claude account ("Waiting for A, Chrome's account · starts 16:40"), or null. */
+  chromeLine: string | null;
+  details: React.ReactNode;
+  onError: (msg: string) => void;
+}) {
+  const phone = usePhone();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const key = `${ticket.limit?.resetAt ?? ""}|${ticket.outcome}|${ticket.provider ?? ""}|${ticket.conversationProvider ?? ""}|${ticket.limit?.account ?? ""}`;
+  const info = useHandoffInfo(slug, ticket.id, true, key);
+  if (!handoffChoices(info).length) {
+    return <WaitBanner line={chromeLine ?? limitLabel(ticket)} details={details}
+      actions={(o) => <LimitActions slug={slug} ticket={ticket} onError={onError} small secondary={o} />} />;
+  }
+  const ai = limitAi(ticket);
+  const resetAt = ticket.limit?.resetAt ?? null;
+  const wait = async () => {
+    setBusy(true);
+    try {
+      if (!ticket.limit?.auto) await api.limitAuto(slug, ticket.id, true);
+      toast(`It carries on with ${AI_NAMES[ai]} at ${clockTime(resetAt!)}.`);
+    } catch (e) {
+      onError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  // A wait on Chrome's Claude account keeps its own words.
+  const title = chromeLine ?? pausedTitle(ai);
+  return (
+    <div className="banner warn inline handoff-banner" role="status">
+      <span className="limit-line">
+        <strong>{title}</strong>
+        <button className="link-btn limit-details" aria-expanded={open} onClick={() => setOpen((v) => !v)}>{open ? "Less" : "Details"}</button>
+      </span>
+      <p className="handoff-intro">{handoffIntro(ai, resetAt, phone)}</p>
+      <div className="handoff-actions" onKeyDown={(e) => e.stopPropagation()}>
+        <HandoffButtons slug={slug} ticketId={ticket.id} info={info} primary small={!phone} onError={onError} />
+        {resetAt && (
+          <button type="button" className={`btn${phone ? "" : " small"} handoff-btn`} disabled={busy} onClick={() => void wait()}
+            title={ticket.limit?.auto ? `Stay on ${AI_NAMES[ai]}: it carries on by itself after the reset` : `Turn on auto-continue: ${AI_NAMES[ai]} carries on after the reset`}>
+            {waitLabel(resetAt)}
+          </button>
+        )}
+      </div>
+      {!phone && resetAt && ticket.limit?.auto && <span className="handoff-more">{autoStaysLine(resetAt)}</span>}
+      {open && (
+        <div className="limit-more">
+          {details}
+          <LimitActions slug={slug} ticket={ticket} onError={onError} small={!phone} plain />
+        </div>
+      )}
+    </div>
+  );
+}

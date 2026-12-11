@@ -149,6 +149,13 @@ impl Sessions {
     /// `chatEntries`: chats left behind with "Send in a fresh chat" (no rewinding into them), each followed by a note,
     /// then the current chat. Also how many entries the current chat has.
     fn chat_entries(&self, t: &Obj) -> (Vec<Value>, usize) {
+        self.chat_entries_in(t, None)
+    }
+
+    /// `chat_entries`; with `fold` (the ticket's folder) a chat left behind by a hand-off to another AI isn't listed
+    /// message by message: one entry stands for it (`handoff`: from, to, at, reason, the summary sent, its index in
+    /// `earlierSessions` as `earlier`, how many entries it has as `messages`), and `?earlier=<index>` opens it.
+    fn chat_entries_in(&self, t: &Obj, fold: Option<&std::path::Path>) -> (Vec<Value>, usize) {
         let current = session_id(t).and_then(|s| self.cache.get(&s)).map(|p| (*p.entries).clone()).unwrap_or_default();
         let earlier = earlier_sessions(t);
         if earlier.is_empty() {
@@ -173,6 +180,16 @@ impl Sessions {
                 if i == last {
                     carried_upto = raw.get(i).and_then(|s| s.get("upTo")).and_then(Value::as_u64).map(|n| n as usize);
                 }
+                continue;
+            }
+            if let (Some(dir), Some(h)) = (fold, raw.get(i).and_then(|s| s.get("handoff")).and_then(Value::as_object)) {
+                let mut h = crate::runloop::handoff::handoff_view(dir, h);
+                h.insert("earlier".into(), json!(i));
+                h.insert("messages".into(), self.cache.get(&sid).map_or(Value::Null, |p| json!(p.entries.len())));
+                let (from, to) = (h.get("from").and_then(Value::as_str).unwrap_or(""), h.get("to").and_then(Value::as_str).unwrap_or(""));
+                let text = format!("Handed off from {} to {}: the chat with {} is folded above.", crate::provider::provider_name(from), crate::provider::provider_name(to), crate::provider::provider_name(from));
+                let at = h.get("at").cloned().unwrap_or(ended);
+                all.push(json!({ "uuid": format!("handoff-{sid}"), "at": at, "role": "assistant", "kind": "board", "text": text, "handoff": h }));
                 continue;
             }
             if let Some(p) = self.cache.get(&sid) {
@@ -213,7 +230,33 @@ impl Sessions {
     fn conversation(&self, slug: &str, id: &str, t: &Obj, q: Option<&str>) -> Option<Reply> {
         let sid = session_id(t);
         let parsed = sid.as_deref().and_then(|s| self.cache.get(s));
-        let (all, current) = self.chat_entries(t);
+        let dir = self.tickets.ticket_dir(slug, id);
+        // `?earlier=<index>`: one earlier chat of the ticket alone (a chat left behind by a hand-off or a fresh chat).
+        let (all, current) = match query_get(q, "earlier") {
+            Some(e) => {
+                let Some(sid) = e.parse::<usize>().ok().and_then(|i| earlier_sessions(t).get(i).map(|(s, _)| s.clone())) else {
+                    return err(404, "no such earlier chat on this ticket");
+                };
+                let entries: Vec<Value> = self
+                    .cache
+                    .get(&sid)
+                    .map(|p| {
+                        p.entries
+                            .iter()
+                            .map(|e| {
+                                let mut e = e.clone();
+                                if let Some(o) = e.as_object_mut() {
+                                    o.shift_remove("rewind");
+                                }
+                                e
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                (entries, 0)
+            }
+            None => self.chat_entries_in(t, dir.as_deref()),
+        };
         let len = all.len() as f64;
         // `Number(limit) || 100`: NaN counts as 0.
         let limit_raw = match query_get(q, "limit") {

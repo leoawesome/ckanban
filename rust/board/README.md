@@ -409,7 +409,9 @@ once the ticket writes, families and R6's `landing::Git` exist.
   (running, holds a slot, `dispatch`, the folder wait, stopping a workflow), `limits.rs` (stall actions, caps, usage
   limits and the automatic continue), `followups.rs`, `recovery.rs` (Stop, a main ticket's family Stop, shutdown, the
   restart gate, `recover`, fresh session, fresh chat, take over, link a session, the status nudge), `ask.rs`,
-  `branch.rs` (Branch and the PR box), `followwork.rs`, `routes.rs`.
+  `branch.rs` (Branch and the PR box), `followwork.rs`, `handoff.rs` (hand a ticket to another AI: a new chat whose
+  first prompt carries a capped summary built from the ticket, the old chat kept in `earlierSessions`; which AIs are
+  set up or at their limit), `routes.rs`.
 - `rules.rs`, `limit.rs`, `followup.rs`: the pure rules, checked against Bun by `tests/fixtures/runloop.json`
   (written by `test/rust-board-runloop-fixtures.test.ts`, `UPDATE_RUST_FIXTURES=1`; `tests/runloop_rules.rs`).
 - `wiring.rs`: `LateRuns` (the `RunControl` the services made before the loop ask), `PlanRuns` for R2b, `RunHooks`

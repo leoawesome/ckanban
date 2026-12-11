@@ -9,6 +9,8 @@ import { Select } from "../../components/Select";
 import { BrowsersChoice, cleanPicks, ownPicks, picksText, useBrowsers } from "../browsers/BrowsersDialog";
 import { Modal } from "../../components/Modal";
 import { UsedVersion } from "./ModelWarning";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { switchAsk } from "../usage/handoffText";
 
 const NEXT_RUN = "applies from the next run";
 
@@ -107,25 +109,15 @@ function RunRowOrChip({ rows, label, short, title, children }: { rows?: boolean;
 
 /**
  * Which AI works the ticket. Before its first conversation: "Board default (Claude)", then each AI on this Mac (an AI that
- * isn't installed or signed in can't be picked). After it: the AI, fixed, with the reason on a plain line (the server
- * refuses the change: one AI can't carry on another's chat).
+ * isn't installed or signed in can't be picked). After it: the chat's AI and the others; picking another first asks
+ * (one AI can't carry on another's chat), then the server hands the ticket over to a new chat with a summary.
  */
 function AiChip({ rows, profile, ticket, ai, onChange }: { rows?: boolean; profile: Profile; ticket: Ticket; ai: ProviderId; onChange: (v: ProviderId | "") => void }) {
   const providers = useProviders();
   const name = useBotName(ai);
   const boardAi: ProviderId = profile.provider || "claude";
   const boardName = useBotName(boardAi);
-  if (aiFixed(ticket)) {
-    const why = `Its chat is with ${name}, so it stays on ${name}. Make a new ticket to use another AI.`;
-    if (!rows) return <span className="run-chip run-ai-fixed" title={why}><span className="run-key">AI</span>{name}</span>;
-    return (
-      <div className="run-row">
-        <span className="run-row-label">AI<small>{why}</small></span>
-        <span className="run-ai-value">{name}</span>
-      </div>
-    );
-  }
-  const own = ticket.provider ?? "";
+  const [ask, setAsk] = useState<ProviderId | null>(null);
   const off = (id: ProviderId) => {
     if (id === "claude") return null;
     const p = providerInfo(providers, id);
@@ -134,6 +126,29 @@ function AiChip({ rows, profile, ticket, ai, onChange }: { rows?: boolean; profi
     const step = signInStep(id);
     return step.command ? `Not signed in: run ${step.command} in Terminal` : `Not signed in: ${step.text[0].toLowerCase()}${step.text.slice(1)}`;
   };
+  if (aiFixed(ticket)) {
+    const why = "Another AI starts a new chat with a summary; this chat stays";
+    const words = ask ? switchAsk(ai, ask) : null;
+    return (
+      <RunRowOrChip rows={rows} label="AI" short={why} title={`AI of this ticket's chat. ${why}.`}>
+        <Select ariaLabel="AI for this ticket" value={ai} onChange={(v) => v && v !== ai && setAsk(v)}
+          renderValue={() => rows ? name : <><span className="run-key">AI</span>{name}</>}
+          options={PROVIDERS.filter((id) => id === "claude" || id === ai || providerInfo(providers, id)?.installed).map((id) => ({
+            value: id, label: AI_NAMES[id], disabled: id !== ai && !!off(id), hint: id === ai ? "This chat" : off(id) ?? undefined,
+          }))} />
+        {ask && words && createPortal(
+          <ConfirmDialog title={words.title} confirmLabel={words.confirm} busyLabel="Handing off…" tone="primary"
+            onCancel={() => setAsk(null)}
+            onConfirm={async () => {
+              await api.updateTicket(profile.slug, ticket.id, { provider: ask });
+              setAsk(null);
+            }}>
+            <p>{words.body}</p>
+          </ConfirmDialog>, document.body)}
+      </RunRowOrChip>
+    );
+  }
+  const own = ticket.provider ?? "";
   // Every AI the page knows, in the server's order; one not on this Mac shows only when this ticket already picked it.
   const ids: ProviderId[] = PROVIDERS;
   const boardLabel = `Board default (${boardName})`;

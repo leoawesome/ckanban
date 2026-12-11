@@ -3985,6 +3985,56 @@ button.hd-mode:disabled { cursor: default; }
   .limit-details { min-height: var(--tap); display: inline-flex; align-items: center; }
 }
 
+/* Hand a ticket to another AI (HandoffButtons.tsx, LimitBanner.tsx): the limit banner with "Continue on Codex" and
+   "Wait for 16:40", the feature's Paused row buttons, and the chat's hand-off block (HandoffBlock.tsx). */
+.handoff-banner { display: flex; flex-direction: column; align-items: stretch; gap: var(--sp-2h); }
+.handoff-banner > span.limit-line { flex: none; }
+.handoff-intro { margin: 0; font-size: var(--fs-sm); color: var(--text); }
+.handoff-actions { display: flex; flex-wrap: wrap; gap: var(--sp-3); margin-top: var(--sp-1); }
+.handoff-btn[aria-disabled="true"] { color: var(--muted); }
+.handoff-more { font-size: var(--fs-xs); color: var(--muted); }
+.handoff-banner .limit-more { flex-basis: auto; }
+.handoff-banner .limit-more .limit-actions { margin-top: var(--sp-2); }
+.ws-step-btns { display: flex; flex-wrap: wrap; gap: var(--sp-2h); margin-top: var(--sp-2h); }
+.ws-step-btns .ws-step-btn { margin-top: 0; }
+.ws-step-btns .handoff-btn { min-height: 32px; }
+@media (max-width: 720px) {
+  .handoff-actions { flex-direction: column; }
+  .handoff-actions .btn { min-height: var(--tap); width: 100%; }
+  .ws-step-btns .handoff-btn { min-height: var(--tap); padding: 0 var(--sp-5); }
+}
+.handoff-block { align-self: stretch; display: flex; flex-direction: column; gap: var(--sp-3); margin: var(--sp-3) 0; }
+.handoff-old { display: flex; align-items: center; gap: var(--sp-3); min-height: var(--tap); padding: 0 var(--sp-4); border: 1px dashed var(--border-strong);
+  border-radius: var(--r-md); background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+.handoff-old > span:first-child { flex: 1; min-width: 0; }
+.handoff-old:hover { background: var(--surface-2); color: var(--text); }
+.handoff-old:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.handoff-div { display: flex; align-items: center; gap: var(--sp-3); color: var(--info); font-size: var(--fs-xs); font-weight: 600; }
+.handoff-div::before, .handoff-div::after { content: ""; flex: 1; height: 1px; background: var(--info-soft); }
+.handoff-sum { background: var(--info-soft); border-radius: var(--r-md); padding: var(--sp-3h) var(--sp-4); font-size: var(--fs-sm); }
+.handoff-sum > summary { cursor: pointer; font-weight: 600; list-style: none; min-height: 24px; display: flex; align-items: center; gap: var(--sp-2); }
+.handoff-sum > summary::-webkit-details-marker { display: none; }
+.handoff-sum > summary::after { content: "▸"; color: var(--muted); font-weight: 400; }
+.handoff-sum[open] > summary::after { content: "▾"; }
+.handoff-sum-body { margin-top: var(--sp-2h); max-height: 360px; overflow: auto; }
+.handoff-sum-body > :first-child { margin-top: 0; }
+.handoff-sum-body :is(h1, h2, h3, h4) { font-size: var(--fs-md); margin: var(--sp-3) 0 var(--sp-1); }
+@media (max-width: 720px) { .handoff-sum > summary { min-height: var(--tap); } }
+/* The old chat, read only. */
+.earlier-body { padding: var(--sp-2) var(--sp-5) var(--sp-5); }
+.earlier-chat .earlier-sub { margin: 0 0 var(--sp-4); font-size: var(--fs-sm); }
+.earlier-log { display: flex; flex-direction: column; gap: var(--sp-3); }
+.earlier-more { align-self: center; }
+.earlier-msg { display: flex; flex-direction: column; gap: var(--sp-1); max-width: 92%; }
+.earlier-msg.me { align-self: flex-end; }
+.earlier-who { font-size: var(--fs-xs); color: var(--muted); }
+.earlier-bubble { background: var(--surface-2); border-radius: var(--r-md); padding: var(--sp-3) var(--sp-3h); font-size: var(--fs-md); overflow-wrap: anywhere; }
+.earlier-bubble > :first-child { margin-top: 0; }
+.earlier-bubble > :last-child { margin-bottom: 0; }
+.earlier-step { font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.earlier-note { align-self: center; font-size: var(--fs-xs); color: var(--muted); background: var(--surface-2); padding: var(--sp-1) var(--sp-3h); border-radius: var(--r-pill); max-width: 100%; }
+
 /* phone access dialog (PhoneAccessDialog.tsx) */
 .phone-access { display: flex; flex-direction: column; gap: var(--sp-4); padding: var(--sp-2) var(--sp-5) var(--sp-5); }
 .phone-access p { margin: 0; }

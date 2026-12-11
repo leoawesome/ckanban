@@ -1072,10 +1072,34 @@ ticket's AI (a Codex ticket takes Codex model ids and the efforts none to ultra,
 Claude ticket refuses them). A run
 saves `conversationProvider` when it starts the ticket's first conversation (a Planning chat counts) and, for an AI
 that picks its own conversation ids, its id as `sessionId` at the first event that names it. A PATCH that changes the
-AI once a conversation exists (setting `provider`, or null when the inherited AI differs) is 409 `This ticket's chat
-is with Claude, so it can't switch to Codex: one AI can't carry on another's chat. Create a new ticket for Codex
-instead.`; setting the same AI again is fine. From a run or huddle `provider` is 403. A ticket whose AI the board has
+AI once a conversation exists (setting `provider`, or null when the inherited AI differs) hands the ticket off (see
+"Hand-off to another AI"): 409 `Claude is working on this ticket right now: stop it first, then hand it to Codex.`
+while it runs, 409 when the new AI isn't set up or is at its limit (the words of `POST /handoff`); a ticket paused at
+its usage limit carries on with the new AI at once, any other starts its new chat at its next run. Setting the same AI
+again is fine. From a run or huddle `provider` is 403 (a run never changes its own AI). A ticket whose AI the board has
 no code for yet ends its run at once as `failed` with `Codex is not available on this board yet. ...`.
+
+**Hand-off to another AI.** One AI can't carry on another's chat, so a ticket whose chat is with one AI goes on with
+another in a new chat, and the old chat stays on the ticket. `POST /handoff {provider}` (user only) or a PATCH of
+`provider` (above) does it in one write: `provider` and `conversationProvider` become the new AI; a new `sessionId`
+with `sessionStarted: false`, `refineStarted: false`, `freshSession: true`; the old session appended to
+`earlierSessions` as `{sessionId, endedAt, provider: <old AI>, handoff: {from, to, at, reason: "limit"|"choice",
+summaryFile: "handoff-<n>.md"}}` (`<n>` its index in `earlierSessions`); `handoffPending: true`; a limit pause cleared
+(`outcome`, `error`, `limit` null, so no automatic continue for the old AI; when the old AI's limit resets the ticket
+stays on the new one); a `model` or `effort` the new AI doesn't take set to null (its default), `ultracode` null
+for an AI other than Claude; a note `Handed off from Claude to Codex (Claude's usage limit): ...`. Its `reason` is
+`limit` when the ticket was paused at its usage limit, else `choice`.
+- The summary (`handoff-<n>.md` in the ticket's folder, at most 2,000 words and 16,000 characters, each part capped first; at most 64 KiB of `status.md` is read) is built from the
+  ticket only, never from a transcript: a hand-off line, title, goal (description, 400 words), last result (the
+  newest AI comment that isn't a board note, a limit note or a hand-off note, 350), `outputs/status.md` (500), what is left (the card's `runNote`,
+  open tasks of a main ticket, at most 15), what the old AI had that the new one lacks (Claude in Chrome when
+  `chrome_why` is set, the claude.ai connectors when `usedConnections`), and the changed files (the ticket's copy of
+  the folder against its base, names only; without a copy the files its runs edited; at most 60 listed).
+- The new chat's first prompt (any kind of run: a chat reply, a work run, a Planning turn) ends with the summary while
+  `handoffPending` is set; the run that starts the new chat clears it (null).
+- `usedConnections: true` is written the first time a run calls a claude.ai connector tool (`mcp__claude_ai_*`).
+- The old chat in the conversation view: see `GET /conversation` (one `handoff` entry, `?earlier=<n>`). Chat
+  search, tool and subagent details still read it.
 
 **PATCH body.** Any of: `status`, `title`, `body`, `expectedBody`, `mode`, `order`, `notice: null`, `dependsOn`,
 `needs`, `tags`, `suggestedTags`, `parentId: null` (only clearing; lets a task go from its plan: also clears `planKey` and `dependsOn`; unless it still has a `partOf`, it becomes its own work as an unlink does: `tool` and `showOnBoard` null, and `main: true` when it has tasks of its own), `partOf` (id or null), `parentSuggestion: null`,
@@ -1160,7 +1184,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 | GET | `/context` | | 200 cached context usage. Claude: its `/context` report with categories. Codex, Gemini, Grok (`contextTotal`): the run log's last `system`/`context_usage` event as `{report: {model, used, window, percent, categories: [], mcpServers: [], builtinTools: [], memoryFiles: [], skills: [], provider}, checkedAt}` | 409 an AI with neither `contextPanel` nor `contextTotal` |
 | POST | `/context` | user only | 200 fresh context usage (another AI: its last reported numbers again, nothing started; none yet: `error` says so) | 403, 409 |
 | GET | `/activity` | query `before` (byte offset) | 200 `{entries: ActivityEntry[], before}` | 400 bad offset |
-| GET | `/conversation` | query `limit` (1..500, default 100), `before` | 200 `{entries: SessionEntry[], start, total, title}` | |
+| GET | `/conversation` | query `limit` (1..500, default 100), `before`, `earlier` | 200 `{entries: SessionEntry[], start, total, title}`. Earlier sessions come first, each followed by a board note; a chat left behind by a hand-off is not listed message by message: one entry `{uuid: "handoff-<sessionId>", at, role: "assistant", kind: "board", text: "Handed off from Claude to Codex: ...", handoff: {from, to, at, reason, summaryFile, summary, earlier, messages}}` stands for it (`summary`: the text sent; `earlier`: its index in `earlierSessions`; `messages`: its entry count, null when it can't be read). `?earlier=<n>`: only earlier session `n`'s entries (no `rewind`), paged the same way | 404 no earlier session `n` |
 | GET | `/tool/:toolUseId` | | 200 tool call detail (current and earlier sessions) | 404 |
 | GET | `/agent/:toolUseId` | | 200 subagent detail | 404 |
 | GET | `/workflow/:toolUseId/script` | | 200 `{script}` | 404 |
@@ -1320,6 +1344,8 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 | POST | `/cap-continue` | `{addUsd}` | 202 `TicketView` | 403 run header, 400, 409 |
 | POST | `/stall` | `{action: "stop"\|"wait"\|"restart"}` | 200 `TicketView` | 403 run header, 400, 409 |
 | POST | `/limit` | `{action: "continue"}`, `{action: "run-without-chrome"}` (Claude accounts: run on B now) or `{auto: boolean}` | 202 `TicketView` for continue, 202 `{account, ticket}` for run-without-chrome, 200 for auto | 403 run header, 400, 409 |
+| GET | `/handoff` | | 200 `{provider, chat, running, paused, uses: {chrome, connections}, ais: [{id, name, ready, why, atLimit, resetAt, current}]}`: `provider` the ticket's AI, `chat` its chat's AI (null: no chat yet), `paused` waiting at its usage limit, `uses.chrome` why it needs Claude in Chrome (`used`, `browser`, `needs`, `tag`) or null, `uses.connections` it called a claude.ai connector; `ais` Codex first, then Claude, Gemini, Grok: `ready` installed and signed in (the kept `/api/providers` probe; true before the first probe), `why` plain words when not, `atLimit` and `resetAt` (ISO or null) from Codex's, Gemini's and Grok's plan meters, for Claude when every Claude account is out of usage (reset: the first one back), and for the AI whose limit pauses this ticket (`limit.resetAt`) | 404 |
+| POST | `/handoff` | `{provider}`; user only | 202 `{ticket: TicketView, handoff: {from, to, at, reason, summaryFile, summary, earlier}}`: the hand-off (see "Hand-off to another AI"), then the new AI starts at once with the chat message `Continue the work on this ticket. You take over from Claude: the hand-off summary below says where it stands.` (the usual chat path; the summary goes at the end of its prompt) | 403 run or huddle header; 400 no provider, an unknown AI, the same AI as the chat's, no chat yet (`This ticket has no chat yet: pick Codex in its settings instead.`); 409 running (`Claude is working on this ticket right now: stop it first, then hand it to Codex.`), the AI isn't set up (`Codex isn't installed on this Mac. Set it up in Settings, then hand the ticket over.` / `... isn't signed in. ...`), at its limit (`Codex is at its usage limit until 18:30: pick another AI.`) |
 | POST | `/check-pr` | | 200 `{state, ticket}` | |
 | POST | `/pr/refresh` | `{force?}` | 200 `{pr, ticket}` | `PrError`, 502 |
 | POST | `/pr/send-failures` | | 202 `TicketView` | 403 run header, `PrError`, 409, 502 |

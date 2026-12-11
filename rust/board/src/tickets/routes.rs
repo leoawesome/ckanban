@@ -871,9 +871,10 @@ impl Writes {
         if (b.contains_key("model") || b.contains_key("effort") || b.contains_key("ultracode")) && req.not_user() {
             return Err((403, "only the user can change a ticket's model or effort".into()));
         }
-        // The AI: fixed once the ticket has a conversation (a Planning chat counts), since one AI can't carry on
-        // another's chat.
+        // The AI. Once the ticket has a conversation (a Planning chat counts) one AI can't carry on another's chat, so
+        // a change hands the ticket off (`runloop/handoff.rs`): a new chat with a summary, the old one kept.
         let mut ai = None;
+        let mut hand_to: Option<String> = None;
         if b.contains_key("provider") {
             if req.not_user() || req.huddle {
                 return Err((403, "only the user can change which AI works a ticket".into()));
@@ -884,9 +885,15 @@ impl Writes {
             if let Some(had) = conversation_provider(&target.json)
                 && had != next
             {
-                return Err((409, provider_fixed(had, &next)));
+                if self.tickets.runs.is_running(slug, id) {
+                    return Err((409, format!("{} is working on this ticket right now: stop it first, then hand it to {}.", provider_name(had), provider_name(&next))));
+                }
+                hand_to = Some(next.clone());
             }
-            patch.insert("provider".into(), asked.map(Value::String).unwrap_or(Value::Null));
+            // A hand-off writes `provider` itself (with the new chat); writing it again after could undo a newer one.
+            if hand_to.is_none() {
+                patch.insert("provider".into(), asked.map(Value::String).unwrap_or(Value::Null));
+            }
             ai = Some(next);
         }
         if b.contains_key("chrome") || b.contains_key("browsers") {
@@ -964,6 +971,10 @@ impl Writes {
             && target.get("runCount").and_then(Value::as_f64).is_some_and(|n| n > 0.0)
         {
             self.count_retry(slug, &pl.id, id)?;
+        }
+        // The hand-off writes the new chat before the rest of the PATCH (a start in it then runs on the new AI).
+        if let Some(to) = &hand_to {
+            self.hooks().hand_off(slug, id, to)?;
         }
         // Every check passed: the huddles the start closes go now, before anything is written.
         self.close_for_start(slug, &huddle_closes)?;
@@ -1776,16 +1787,6 @@ fn provider_param(b: &Map<String, Value>) -> Result<Option<String>, Refusal> {
         Some(Value::String(p)) if known_provider(p) => Ok(Some(p.clone())),
         Some(v) => Err(bad(format!("\"{}\" is not an AI. Use {}.", js_string(Some(v), ""), provider_help()))),
     }
-}
-
-/// The refusal of a change of AI on a ticket whose conversation is with `had`.
-pub fn provider_fixed(had: &str, next: &str) -> String {
-    format!(
-        "This ticket's chat is with {}, so it can't switch to {}: one AI can't carry on another's chat. Create a new ticket for {} instead.",
-        provider_name(had),
-        provider_name(next),
-        provider_name(next)
-    )
 }
 
 /// `startsRun`: Ready (In progress queues there) and Planning start a Claude run.

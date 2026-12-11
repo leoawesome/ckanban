@@ -15,7 +15,7 @@ import { cardNote, featureBusy } from "../board/cardState";
 import { JobChip } from "../schedules/Jobs";
 import { CapActions } from "../../components/CapActions";
 import { capLabel, capWait } from "../usage/capText";
-import { LimitActions } from "../../components/LimitActions";
+import { LimitBanner } from "./LimitBanner";
 import { StallActions, stallWait } from "../../components/StallActions";
 import { clockTime, limitHint, limitLabel, limitWait } from "../usage/limitText";
 import { chromeWaitText, chromeWhyText } from "../claudeAccounts/accountsText";
@@ -978,9 +978,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
             )}
             <FixChecksBanner slug={slug} ticket={ticket} onError={onError} />
             {limitWait(ticket) && (
-              <WaitBanner line={chromeLimitLine(ticket) ?? limitLabel(ticket)}
-                details={<>{chromeWhyText(ticket.limit?.chromeWhy) && <span>{chromeWhyText(ticket.limit?.chromeWhy)}</span>}{limitHint(ticket)}{ticket.limit?.message && <span className="muted small">{ticket.limit.message}</span>}</>}
-                actions={(open) => <LimitActions slug={slug} ticket={ticket} onError={onError} small secondary={open} />} />
+              <LimitBanner slug={slug} ticket={ticket} chromeLine={chromeLimitLine(ticket)} onError={onError}
+                details={<>{chromeWhyText(ticket.limit?.chromeWhy) && <span>{chromeWhyText(ticket.limit?.chromeWhy)}</span>}{limitHint(ticket)}{ticket.limit?.message && <span className="muted small">{ticket.limit.message}</span>}</>} />
             )}
             {capWait(ticket) && (
               <WaitBanner line={ticket.capHit ? `Used its budget: ${limitText(ticket.capHit.capUsd, planRate)}` : capLabel(ticket, planRate)}

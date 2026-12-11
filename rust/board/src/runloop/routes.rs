@@ -30,6 +30,7 @@ pub fn wanted(method: &str, rest: &[&str]) -> bool {
             | ("POST", ["run-steps", "seen"])
             | ("POST", ["run-undo", _, "undo" | "redo"])
             | ("POST", ["done-check"])
+            | ("GET" | "POST", ["handoff"])
     )
 }
 
@@ -254,6 +255,20 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
             }
             let (t, external) = block(runs.take_over(slug, id)).map_err(or(400))?;
             Ok(Reply::Json(200, json!({ "ticket": w.view_pub(slug, &t), "external": external })))
+        }
+        ["handoff"] => {
+            if m == "GET" {
+                return Ok(Reply::Json(200, runs.handoff_options(slug, id).map_err(err)?));
+            }
+            if req.run.is_some() || req.huddle {
+                return Err((403, "only the user can hand a ticket to another AI".into()));
+            }
+            let b = body_obj(req)?;
+            let Some(to) = b.get("provider").and_then(Value::as_str) else {
+                return Err(bad(format!("provider is required: {}", crate::provider::provider_help())));
+            };
+            let (t, handoff) = runs.hand_off(slug, id, to, true).map_err(err)?;
+            Ok(Reply::Json(202, json!({ "ticket": w.view_pub(slug, &t), "handoff": handoff })))
         }
         ["fresh-chat"] => {
             if req.not_user() {

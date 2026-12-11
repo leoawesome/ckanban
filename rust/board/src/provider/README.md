@@ -75,7 +75,8 @@ Task models rows' optional `provider`. `Tickets::provider_of` (`tickets/writer.r
 (`conversation_provider`: the field, else Claude when a conversation started before it existed), else the ticket's
 own, else `inherited_provider`: the kind's Task models row (tool tickets), the main ticket's, the board's, Claude
 (`resolve_provider`). A tool ticket gets its resolved id written at creation (`tickets/routes.rs`, with its model and
-effort from `norm::kind_pick`). PATCH refuses a change once a conversation exists (409, `routes::provider_fixed`).
+effort from `norm::kind_pick`). A change once a conversation exists hands the ticket off (`runloop/handoff.rs`: a new chat whose first prompt
+carries a summary built from the ticket, the old chat kept in `earlierSessions`; `POST .../handoff` and PATCH).
 Models and efforts are checked per AI (`norm::valid_model_for`, `valid_effort_for`). A run of an id `Providers` lacks
 ends `failed` with `not_available`'s words. A new conversation's id as the provider reports it (`conversation_id`) is
 saved as the ticket's `sessionId` at the first event that names it, when it differs from the board's.

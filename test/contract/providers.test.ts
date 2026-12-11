@@ -1,7 +1,7 @@
 // Outside-in contract: which AI works a ticket (contracts/api.md "Which AI", GET /api/providers). The ticket and board
 // fields (`provider`, `codexModel`, `codexEffort`, Task models rows with `provider`), model names checked per AI, the
-// AI a main ticket's tool tickets get written on them, `conversationProvider` saved by the first run, the refusal to
-// change the AI once a conversation exists, and a Codex ticket's run on the fake `codex app-server`
+// AI a main ticket's tool tickets get written on them, `conversationProvider` saved by the first run, a change of AI
+// once a conversation exists (a hand-off), and a Codex ticket's run on the fake `codex app-server`
 // (test/fixtures/fake-codex.ts): its thread saved as the conversation, its steps in the run log, the board's tools
 // with the run's identity, and plain words when Codex isn't signed in. A Gemini ticket's run on the fake `agy acp`
 // (test/fixtures/fake-agy.ts): its session saved, its steps logged, a main ticket's asks answered by its rights, Stop,
@@ -281,7 +281,7 @@ describe("a ticket's provider", () => {
     expect(log().some((l) => l.method === "turn/start" && l.params.threadId === waiting.sessionId && l.params.input[0].text.startsWith("continue"))).toBe(true);
   }, 70_000);
 
-  test("the first run saves the conversation's AI, and the AI can't change after that", async () => {
+  test("the first run saves the conversation's AI, and a change after that hands the ticket off", async () => {
     const t = (await create({ title: "Talk first", body: "x" })).data;
     expect((await d.api("POST", `${T(t.id)}/chat`, { text: "hello" })).status).toBe(202);
     const ran = await until(async () => {
@@ -291,12 +291,16 @@ describe("a ticket's provider", () => {
     expect(ran.conversationProvider).toBe("claude");
     expect(meta(t.id).conversationProvider).toBe("claude");
     expect(schemaProblems("ticket.schema.json", { ...meta(t.id), body: "x" }, t.id)).toEqual([]);
-    const refused = await d.api("PATCH", T(t.id), { provider: "codex" });
-    expect(refused.status).toBe(409);
-    expect(refused.data.error).toBe("This ticket's chat is with Claude, so it can't switch to Codex: one AI can't carry on another's chat. Create a new ticket for Codex instead.");
     // The same AI again is fine.
     expect((await d.api("PATCH", T(t.id), { provider: "claude" })).status).toBe(200);
     expect((await ticket(t.id)).provider).toBe("claude");
+    // Another AI: a hand-off (contracts/api.md "Hand-off to another AI"; handoff.test.ts covers it): a new chat with
+    // Gemini, Claude's kept in earlierSessions. (Codex hit its plan limit in a test above, so it would be refused.)
+    const moved = await d.api("PATCH", T(t.id), { provider: "gemini" });
+    expect(moved.status).toBe(200);
+    expect(meta(t.id)).toMatchObject({ provider: "gemini", conversationProvider: "gemini", handoffPending: true, sessionStarted: false });
+    expect(meta(t.id).earlierSessions.at(-1)).toMatchObject({ sessionId: ran.sessionId, provider: "claude", handoff: { from: "claude", to: "gemini", reason: "choice" } });
+    expect(schemaProblems("ticket.schema.json", { ...meta(t.id), body: "x" }, t.id)).toEqual([]);
   }, 40_000);
 });
 

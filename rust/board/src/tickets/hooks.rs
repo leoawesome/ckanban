@@ -94,6 +94,12 @@ pub trait BoardHooks: Send + Sync {
     fn run_state(&self, _slug: &str, _id: &str) -> RunState {
         RunState::default()
     }
+    /// A PATCH changed the AI of a ticket that already has a chat: hand the ticket to `to` (`runloop/handoff.rs`): a
+    /// new chat with a summary, the old one kept. A ticket paused at its usage limit carries on with `to` at once;
+    /// any other starts its new chat at its next run. Err refuses the PATCH (running, `to` not set up or at its limit).
+    fn hand_off(&self, _slug: &str, _id: &str, _to: &str) -> Result<(), (u16, String)> {
+        Err((409, format!("handing a ticket to another AI is {NOT_YET}")))
+    }
     /// Asks the ticket's own run to move its card once the reply ends (`requestSelfMove`, R7a).
     fn request_self_move(&self, _slug: &str, _id: &str, _status: &str) -> SelfMove {
         SelfMove::Refused

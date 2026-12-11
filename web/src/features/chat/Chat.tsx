@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { HandoffBlock } from "./HandoffBlock";
 import { taskStart, TASK_START_HINT } from "../ticket/taskStart";
 import { finishJump, useChatJump } from "../chatsearch/chatJump";
 import {
@@ -643,6 +644,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
             );
           }
           const e = b.e;
+          if (e.kind === "board" && e.handoff) return <HandoffBlock key={e.uuid} slug={slug} ticketId={ticket.id} entry={e} old={old} />;
           if (e.kind === "board" && e.wake) return <WakeNote key={e.uuid} entry={e} old={old} />;
           if (e.kind === "board") {
             return <div key={e.uuid} className={`chat-note${old ? " inherited" : ""}`}>{e.text}{e.at && <span title={fullTime(e.at)}> · {timeAgo(e.at)}</span>}</div>;

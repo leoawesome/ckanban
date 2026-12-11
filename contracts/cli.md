@@ -474,7 +474,7 @@ Comments (the last 50; 3 earlier not shown: ckanban ticket show t_20261115_cot1 
 
 ### `ckanban ticket update <id> [--title <t>] [--body ...] [--status <s>] [--mode <m>] [--needs ...] [--tags ...] [--show-on-board true|false] [--provider claude|codex|gemini|grok|default]`
 
-- Builds a patch: `title` (only if non-blank, trimmed), `body` (if given, even empty), `status`, `mode`, `needs` (if given, even empty), `tags` (if given), `showOnBoard` (must be literally `true` or `false`, else error `--show-on-board must be true or false`), `provider` (`claude`, `codex`, `gemini` or `grok`; `default` sends null: the ticket inherits its AI again; anything else: error `--provider must be claude, codex, gemini, grok, or default`). The server refuses a change of AI once the ticket has a conversation (409, see api.md).
+- Builds a patch: `title` (only if non-blank, trimmed), `body` (if given, even empty), `status`, `mode`, `needs` (if given, even empty), `tags` (if given), `showOnBoard` (must be literally `true` or `false`, else error `--show-on-board must be true or false`), `provider` (`claude`, `codex`, `gemini` or `grok`; `default` sends null: the ticket inherits its AI again; anything else: error `--provider must be claude, codex, gemini, grok, or default`). Once the ticket has a conversation, a change of AI hands it off (a new chat with a summary, the old chat kept; no extra flag; 409 while it runs or when the new AI isn't set up or is at its limit; see api.md "Hand-off to another AI").
 - Empty patch: error `nothing to change: pass --title, --body, --status, --mode, --needs, --tags or --show-on-board`.
 - Missing id: error `usage: ckanban ticket update <id> [--title ...]`.
 - Route: `PATCH /api/profiles/<slug>/tickets/<id>` with the patch.

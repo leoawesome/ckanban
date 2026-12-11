@@ -7,7 +7,8 @@ import { chromeWaitText, otherAccount, runOnOtherHint } from "../features/claude
 /** "Continue now" and "Don't auto-continue" / "Auto-continue" for a ticket waiting on the usage limit. */
 /** secondary: also show the auto-continue switch (the drawer's one-line banner shows it only under Details). */
 /** A ticket waiting for Chrome's account (several Claude accounts) also gets "Run on B now", which runs it without Claude in Chrome. */
-export function LimitActions({ slug, ticket, onError, small, secondary = true }: { slug: string; ticket: Ticket; onError: (msg: string) => void; small?: boolean; secondary?: boolean }) {
+/** plain: "Continue now" isn't the filled button (the hand-off banner already has one). */
+export function LimitActions({ slug, ticket, onError, small, secondary = true, plain = false }: { slug: string; ticket: Ticket; onError: (msg: string) => void; small?: boolean; secondary?: boolean; plain?: boolean }) {
   const [busy, setBusy] = useState(false);
   const accounts = useClaudeAccounts();
   const run = (fn: () => Promise<unknown>) => async (e: React.MouseEvent) => {
@@ -28,7 +29,7 @@ export function LimitActions({ slug, ticket, onError, small, secondary = true }:
   const hintId = other ? `run-other-${ticket.id}` : undefined;
   return (
     <div className="limit-actions" onKeyDown={(e) => e.stopPropagation()}>
-      <button className={`btn primary${size}`} disabled={busy} onClick={run(() => api.limitContinue(slug, ticket.id))}
+      <button className={`btn${plain ? "" : " primary"}${size}`} disabled={busy} onClick={run(() => api.limitContinue(slug, ticket.id))}
         title="Send “continue” to Claude now">Continue now</button>
       {other && (
         <button className={`btn${size}`} disabled={busy} aria-describedby={hintId} title={runOnOtherHint(other.name)}

@@ -23,6 +23,10 @@ pub trait TicketSource: Send + Sync {
     fn ticket(&self, slug: &str, id: &str) -> Option<Arc<Obj>>;
     /// Every ticket of the board. Big boards have thousands: only for slow passes and rare requests.
     fn tickets(&self, slug: &str) -> Vec<Arc<Obj>>;
+    /// The ticket's folder (its hand-off summaries), None when the source has none.
+    fn ticket_dir(&self, _slug: &str, _id: &str) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// A parsed ticket file and the (size, mtime seconds, mtime nanoseconds) it had.
@@ -61,6 +65,10 @@ impl FileTickets {
 }
 
 impl TicketSource for FileTickets {
+    fn ticket_dir(&self, slug: &str, id: &str) -> Option<PathBuf> {
+        Some(self.dir.ticket_dir(slug, id))
+    }
+
     fn boards(&self) -> Vec<String> {
         let mut out: Vec<String> = std::fs::read_dir(self.dir.profiles_dir())
             .map(|d| d.flatten().filter(|e| e.path().is_dir()).filter_map(|e| e.file_name().into_string().ok()).collect())

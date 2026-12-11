@@ -43,6 +43,8 @@ struct Prep {
     artifacts: bool,
     /// The AI this run uses (`RunLoop::run_provider`).
     provider: Arc<dyn Provider>,
+    /// The prompt carries a hand-off summary (`handoff.rs`): `handoffPending` goes once the new chat starts.
+    handoff: bool,
 }
 
 /// The run's state while its process runs (Bun's closure variables).
@@ -99,8 +101,9 @@ impl RunLoop {
                         p.extend(obj(json!({ "outcome": if fetch { "blocked" } else { "failed" }, "error": msg, "lastActivity": null })));
                         if r.chat().is_some_and(|c| c.refine()) {
                             p.insert("refineStarted".into(), Value::Bool(false));
-                            // No conversation began: the AI saved when Planning started isn't fixed yet.
-                            if me.get(&r.slug, &r.id).is_some_and(|t| !t.is("sessionStarted")) {
+                            // No conversation began: the AI saved when Planning started isn't fixed yet (after a
+                            // hand-off it is: the earlier chats would otherwise read as Claude's).
+                            if me.get(&r.slug, &r.id).is_some_and(|t| !t.is("sessionStarted") && !t.get("earlierSessions").and_then(Value::as_array).is_some_and(|a| !a.is_empty())) {
                                 p.insert("conversationProvider".into(), Value::Null);
                             }
                         }
@@ -461,11 +464,15 @@ impl RunLoop {
             .collect();
         let output_dir = self.outputs_dir(slug, id);
         let out_s = output_dir.to_string_lossy().into_owned();
-        let fresh = t.is("freshSession") && chat.is_none();
-        let fresh_chat = t.is("freshSession") && chat.is_some() && !session.existed && (!chat.as_ref().is_some_and(|c| c.raw) || self.seeds_from_status(slug, &t));
+        // The new AI's first prompt after a hand-off: its summary (capped) and the usual rules, without the fresh-chat
+        // note or the fresh prompt's extras (the hand-off keeps `freshSession` so a linked folder's chat starts anew).
+        let handoff_summary = if resume.is_none() && !session.existed { self.pending_handoff(slug, &t) } else { None };
+        let handoff = handoff_summary.is_some();
+        let fresh = t.is("freshSession") && chat.is_none() && !handoff;
+        let fresh_chat = t.is("freshSession") && chat.is_some() && !session.existed && !handoff && (!chat.as_ref().is_some_and(|c| c.raw) || self.seeds_from_status(slug, &t));
         // The work's first run after a fresh start from Planning: a first run still gets the first-run prompt (its
         // rules, a main ticket's role), in the new session, with a line on where the planning chat is.
-        let planning_fresh = t.is("freshFromPlanning") && t.is("freshSession") && !session.existed && !refine;
+        let planning_fresh = t.is("freshFromPlanning") && t.is("freshSession") && !session.existed && !refine && !handoff;
         // The first work run after a main ticket switched to one session: the plain first-run prompt (where to work,
         // landing, checks), even in the session the main ticket already used.
         let one_session_mark = t.is("oneSessionStart") && !t.main && !refine && !quiet;
@@ -604,7 +611,12 @@ impl RunLoop {
                     Some(cmd) => format!("{body}\n\n{}", done_check::prompt_note(&cmd)),
                     None => body,
                 };
-                self.with_setup_note(slug, &t, &profile, &session.dir, refine, body)
+                let body = self.with_setup_note(slug, &t, &profile, &session.dir, refine, body);
+                // The first prompt of the new AI's chat after a hand-off: the summary of where the work stands.
+                match handoff_summary.as_deref() {
+                    Some(h) => format!("{body}\n\n{h}"),
+                    None => body,
+                }
             }
         };
         let mut system_prompt: Option<String> = None;
@@ -633,7 +645,7 @@ impl RunLoop {
         }
         let _ = run_no;
         let one_session_start = one_session_start || one_session_chat;
-        Some(Prep { prompt, system_prompt, fresh, fresh_chat, refine, quiet, run_no, one_session_start, output_dir, profile, ticket: t, artifacts, provider })
+        Some(Prep { prompt, system_prompt, fresh, fresh_chat, refine, quiet, run_no, one_session_start, output_dir, profile, ticket: t, artifacts, provider, handoff })
     }
 
     /// The notes on top of the prompt and the claude process (blocking): from the browsers to `startRun`.
@@ -773,6 +785,8 @@ impl RunLoop {
         // The first Claude in Chrome call of a ticket is saved as it happens (`usedChrome`): its later runs then
         // keep Chrome's account. Only the tool's name is looked at, once per tool call block.
         let mut saw_chrome = !several || t.get("usedChrome").is_some_and(|v| !v.is_null() && v != &Value::Bool(false));
+        // The first claude.ai connector call is saved too (`usedConnections`): a hand-off warns that another AI can't.
+        let mut saw_connection = t.is("usedConnections");
         let me = self.clone();
         let r = run.clone();
         let lv = live.clone();
@@ -797,6 +811,10 @@ impl RunLoop {
                 if !saw_chrome && super::accounts::calls_chrome(ev) {
                     saw_chrome = true;
                     me.used_chrome(&r);
+                }
+                if !saw_connection && super::handoff::calls_connection(ev) {
+                    saw_connection = true;
+                    me.patch_quiet(&r.slug, &r.id, obj(json!({ "usedConnections": true })));
                 }
             }
         });
@@ -1137,7 +1155,10 @@ impl RunLoop {
         if saw_init || gone.is_some() {
             base.insert("modelGone".into(), gone.map(Value::String).unwrap_or(Value::Null));
         }
-        if (prep.fresh || prep.fresh_chat) && started {
+        if prep.handoff && started {
+            base.insert("handoffPending".into(), Value::Null);
+        }
+        if (prep.fresh || prep.fresh_chat || prep.handoff) && started {
             base.insert("freshSession".into(), Value::Bool(false));
             base.insert("freshAuto".into(), Value::Null);
             base.insert("freshFromPlanning".into(), Value::Null);

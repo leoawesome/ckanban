@@ -3,7 +3,7 @@ import type { ChatCacheInfo } from "../../../features/chat/cacheNote";
 import type { SetupResult } from "./board";
 import type { ConnectAsk, KeysAsk } from "./connections";
 import type { RosterEntry, SquadProposal, TeammateProposal } from "./huddle";
-import type { Proposal, Question } from "./ticket";
+import type { Handoff, Proposal, Question } from "./ticket";
 
 /** "Help me understand" questions (src/chat/explain.ts). */
 export type HelpKind = "recap" | "changes";
@@ -155,6 +155,8 @@ export interface SessionEntry {
   command?: string;
   /** Output of a built-in command (/context), not a reply from Claude. */
   commandOutput?: boolean;
+  /** A chat left behind by a hand-off to another AI (kind "board"): one entry stands for the whole old chat. */
+  handoff?: Handoff;
   /** A message the board sent by itself (status refresh, tool ticket updates; kind "board"): its one-line summary. text is the full message. */
   wake?: string;
 }

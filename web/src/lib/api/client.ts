@@ -29,7 +29,7 @@ import type { GenericSquadResult, HandIn, Huddle, HuddleFinding, HuddleLearning,
 import type { CronPreview, Job, Schedule, ScheduleHistoryItem, ScheduleInput } from "./types/schedules";
 import type { BugBlock, BugBlockId, BugReportResult, LearnCandidate, LearnChange, LearnedView, RemoteState, CfState, RemoteAgentsState, RemoteAgent, RemoteAgentLog } from "./types/settings";
 import type { RunStepsEntry } from "../../features/board/runSteps";
-import type { ActivityEntry, Comment, FamilyViewRow, FeatureStatus, Proposal, RewindResult, RewindUndoState, RunUndo, RunUndoResult, SentComment, Ticket, TicketMode, UndoRewindResult, Workspace } from "./types/ticket";
+import type { ActivityEntry, Comment, FamilyViewRow, FeatureStatus, Handoff, HandoffInfo, Proposal, RewindResult, RewindUndoState, RunUndo, RunUndoResult, SentComment, Ticket, TicketMode, UndoRewindResult, Workspace } from "./types/ticket";
 import type { PlanTotals, TeamUsage, TodaySpend } from "./types/usage";
 
 const inTicket = (ticket?: string | null) => (ticket ? `&ticket=${encodeURIComponent(ticket)}` : "");
@@ -432,9 +432,14 @@ export const api = {
   discardQueued: (slug: string, id: string, msgId: string) => req<Ticket>("DELETE", `${t(slug, id)}/queued/${msgId}`),
   editQueued: (slug: string, id: string, msgId: string, text: string) => req<Ticket>("PATCH", `${t(slug, id)}/queued/${msgId}`, { text }),
   /** A page of the chat: the entries before `before` (default: the newest), `limit` of them (the server's default 100, at most 500). */
-  conversation: (slug: string, id: string, before?: number, limit?: number) =>
+  conversation: (slug: string, id: string, before?: number, limit?: number, earlier?: number) =>
     req<{ entries: SessionEntry[]; start: number; total: number; title: string | null }>(
-      "GET", `${t(slug, id)}/conversation${queryOf({ before, limit })}`),
+      "GET", `${t(slug, id)}/conversation${queryOf({ before, limit, earlier })}`),
+  /** Who could carry on this ticket in a new chat: each AI's readiness and limit, and what the ticket used (Chrome, Connections). */
+  handoffInfo: (slug: string, id: string) => req<HandoffInfo>("GET", `${t(slug, id)}/handoff`),
+  /** Hand the ticket to another AI: a new chat that starts with a summary; the new AI starts at once. */
+  handoff: (slug: string, id: string, provider: ProviderId) =>
+    req<{ ticket: Ticket; handoff: Handoff }>("POST", `${t(slug, id)}/handoff`, { provider }),
   /** Rewind: what going back to one of the user's messages would change (files null: they can't be changed back, filesReason says why). */
   rewindPreview: (slug: string, id: string, uuid: string) =>
     req<{ blocked: string | null; files: { path: string; status: "A" | "D" | "M" }[] | null; filesReason: "no-history" | "no-snapshot" | null }>(

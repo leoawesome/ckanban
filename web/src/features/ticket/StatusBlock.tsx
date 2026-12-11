@@ -9,6 +9,7 @@ import { api, NotStarted, type FeatureStatus, type Ticket } from "../../lib/api"
 import { familyOf, featureRows, isFeature, STATE_WORDS, shownState, workingInFamily, type FamilyState } from "../family/family";
 import { InfoIcon } from "../../components/icons";
 import { pausedLine } from "../usage/limitText";
+import { HandoffButtons, useHandoffInfo } from "../usage/HandoffButtons";
 import { namesText, taskProgress } from "./tasksText";
 import { ticketParts } from "../board/ticketLinks";
 import { toast } from "../../components/toast";
@@ -97,7 +98,11 @@ function Linked({ slug, text, titles, onOpen }: { slug: string; text: string; ti
 }
 
 /** One failed or paused task as its own block: its title, why (folded when long), then the button that moves it on. */
-function StepLine({ title, why, action, onOpen }: { title: string; why?: string; action?: { label: string; run: () => Promise<unknown> }; onOpen: () => void }) {
+function StepLine({ title, why, action, more, onOpen }: {
+  title: string; why?: string; action?: { label: string; run: () => Promise<unknown> };
+  /** More buttons after the action, in the same row (a paused task's "On Codex"). */
+  more?: React.ReactNode; onOpen: () => void;
+}) {
   const [busy, setBusy] = useState(false);
   const go = async () => {
     setBusy(true);
@@ -114,9 +119,21 @@ function StepLine({ title, why, action, onOpen }: { title: string; why?: string;
     <div className="ws-step">
       <button className="link-btn ws-link" onClick={onOpen}>{title}</button>
       {why && <Clamped lines={3} className="ws-why">{why}</Clamped>}
-      {action && <button className="btn small ws-step-btn" disabled={busy} onClick={() => void go()}>{action.label}</button>}
+      {action && !more && <button className="btn small ws-step-btn" disabled={busy} onClick={() => void go()}>{action.label}</button>}
+      {action && more && (
+        <div className="ws-step-btns">
+          <button className="btn small ws-step-btn" disabled={busy} onClick={() => void go()}>{action.label}</button>
+          {more}
+        </div>
+      )}
     </div>
   );
+}
+
+/** A paused task's "On Codex", "On Gemini": hand it to another AI (none when no other AI is set up). */
+function PausedHandoff({ slug, id, resumeAt, after }: { slug: string; id: string; resumeAt: string | null; after: () => void }) {
+  const info = useHandoffInfo(slug, id, true, resumeAt ?? "");
+  return <HandoffButtons slug={slug} ticketId={id} info={info} short small onError={(m) => toast(m, { tone: "error" })} onDone={after} />;
 }
 
 export function StatusBlock({ slug, ticket, tickets, status, onChanged, onOpenTicket }: {
@@ -205,7 +222,8 @@ export function StatusBlock({ slug, ticket, tickets, status, onChanged, onOpenTi
       label: "Paused", body: <div className="ws-lines">
         {paused.map((p) => (
           <StepLine key={p.id} title={p.title} why={pausedLine(p)} onOpen={() => onOpenTicket(p.id)}
-            action={{ label: "Resume", run: () => api.limitContinue(slug, p.id).then(after) }} />
+            action={{ label: "Resume", run: () => api.limitContinue(slug, p.id).then(after) }}
+            more={<PausedHandoff slug={slug} id={p.id} resumeAt={p.resumeAt} after={after} />} />
         ))}
       </div>,
     });

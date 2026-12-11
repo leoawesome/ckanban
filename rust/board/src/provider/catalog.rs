@@ -76,6 +76,22 @@ impl Catalog {
         self.list(usage).await
     }
 
+    /// The kept answer without usage; None before the first probe ends. A kept one older than `FRESH_FOR` is
+    /// refreshed in the background. Never waits (the hand-off asks it on a blocking thread).
+    pub fn kept(self: &Arc<Self>) -> Option<Arc<Vec<Value>>> {
+        let kept = self.kept.lock().clone();
+        let (at, list) = kept?;
+        if at.elapsed() > FRESH_FOR {
+            self.refresh_soon();
+        }
+        Some(list)
+    }
+
+    /// The first probe's answer, waiting for it (each AI's own timeout bounds it).
+    pub async fn probed(&self) -> Option<Arc<Vec<Value>>> {
+        Some(self.probe().await)
+    }
+
     fn refresh_soon(self: &Arc<Self>) {
         if self.probing.swap(true, Ordering::SeqCst) {
             return;
