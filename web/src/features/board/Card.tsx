@@ -450,7 +450,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
           {steps && <RunStepsChip slug={limit?.slug} ticket={ticket} onError={limit?.onError} disabled={dragging} />}
           {fence && <DontTouchChip ticket={ticket} />}
           {hasJobs && <JobChip jobs={jobs!} ticketId={ticket.id} onOpen={dragging ? undefined : onOpenJobs} />}
-          {ticket.workdir && ticket.terminalOpen && <span className="badge running" title="This ticket's Claude Code chat is open in a terminal"><span className="live-dot" /> In terminal</span>}
+          {ticket.workdir && ticket.terminalOpen && <span className="badge running" title="This ticket's chat is open in a terminal"><span className="live-dot" /> In terminal</span>}
           {folded.shown.map((x) => <Fragment key={x.key}>{x.node}</Fragment>)}
           {folded.more > 0 && <span className="badge more-chips" title={hiddenLabels.join("\n")} aria-label={`${folded.more} more: ${hiddenLabels.join(", ")}`}>+{folded.more}</span>}
           {facts.length > 0 && (

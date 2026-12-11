@@ -56,14 +56,14 @@ describe("GET /api/providers", () => {
       { id: "gpt-fake-1", label: "GPT Fake 1", efforts: ["low", "medium", "high"], default: true, defaultEffort: "medium" },
       { id: "gpt-fake-mini", label: "GPT Fake Mini", efforts: ["low"], default: false, defaultEffort: "low" },
     ]);
-    expect(Object.values(codex.capabilities).every((v) => v === false)).toBe(true);
+    expect(Object.entries(codex.capabilities).filter(([, v]) => v).map(([k]) => k)).toEqual(["terminal"]);
     // The fake agy: signed in, one model per base id with the efforts its ids carry (agy's own default effort: high).
     expect(gemini).toMatchObject({ id: "gemini", name: "Gemini", installed: true, signedIn: true, plan: null, account: null, usage: null });
     expect(gemini.models).toEqual([
       { id: "gemini-fake", label: "Gemini high", efforts: ["low", "medium", "high", "xhigh"], default: true, defaultEffort: "high" },
       { id: "gemini-mini", label: "Gemini low", efforts: ["low"], default: false, defaultEffort: null },
     ]);
-    expect(Object.values(gemini.capabilities).every((v) => v === false)).toBe(true);
+    expect(Object.entries(gemini.capabilities).filter(([, v]) => v).map(([k]) => k)).toEqual(["terminal"]);
     // The fake grok: signed in (`grok whoami`), Grok's own models only (`grok models` also lists another company's),
     // each with Grok's four efforts, high by default.
     expect(grok).toMatchObject({ id: "grok", name: "Grok", installed: true, signedIn: true, plan: null, account: null, usage: null });
@@ -71,7 +71,7 @@ describe("GET /api/providers", () => {
       { id: "grok-fake", label: "Grok Fake", efforts: ["low", "medium", "high", "xhigh"], default: true, defaultEffort: "high" },
       { id: "grok-mini", label: "Grok Mini", efforts: ["low", "medium", "high", "xhigh"], default: false, defaultEffort: "high" },
     ]);
-    expect(Object.values(grok.capabilities).every((v) => v === false)).toBe(true);
+    expect(Object.entries(grok.capabilities).filter(([, v]) => v).map(([k]) => k)).toEqual(["terminal"]);
     // The account's email never leaves the probe.
     expect(r.text).not.toMatch(/@/);
     // Kept: a second answer is the same.
@@ -169,6 +169,10 @@ describe("a ticket's provider", () => {
     expect(done.error ?? null).toBeNull();
     expect(done.outcome).toBe("done");
     expect(done.conversationProvider).toBe("codex");
+    // Its chat opens in a terminal with Codex's own command; Planning's first-prompt launch stays Claude only.
+    expect(done.resumeCommand).toMatch(/^cd '.+' && \S*codex\S* resume /);
+    expect(done.resumeCommand.endsWith(` resume ${done.sessionId}`)).toBe(true);
+    expect((await d.api("POST", `${T(t.id)}/planning-command`, {})).status).toBe(400);
     const start = log().find((l) => l.method === "thread/start" && l.params.config?.mcp_servers?.ckanban?.env?.CKANBAN_TICKET === `${SLUG}/${t.id}`)!;
     // The user's new ticket is a main ticket, which never edits the project: Codex works in its outputs folder, the
     // only folder it may write (notes, reports), and is told where the project is.
@@ -292,6 +296,8 @@ describe("a Gemini ticket runs on Gemini's agent (agy over ACP)", () => {
     expect(done.error ?? null).toBeNull();
     expect(done.outcome).toBe("done");
     expect(done.conversationProvider).toBe("gemini");
+    expect(done.resumeCommand).toMatch(/^cd '.+' && \S*agy\S* --conversation /);
+    expect(done.resumeCommand.endsWith(` --conversation ${done.sessionId}`)).toBe(true);
     const started = log().find((l) => l.method === "session/new" && l.params.mcpServers.some((s: any) => s.name === "ckanban" && s.env.some((e: any) => e.name === "CKANBAN_TICKET" && e.value === `${SLUG}/${t.id}`)))!;
     expect(started).toBeTruthy();
     const own = started.params.mcpServers.find((s: any) => s.name === "ckanban");
@@ -365,6 +371,8 @@ describe("a Grok ticket runs on Grok (grok agent stdio over ACP)", () => {
     expect(done.error ?? null).toBeNull();
     expect(done.outcome).toBe("done");
     expect(done.conversationProvider).toBe("grok");
+    expect(done.resumeCommand).toMatch(/^cd '.+' && \S*grok\S* --resume /);
+    expect(done.resumeCommand.endsWith(` --resume ${done.sessionId}`)).toBe(true);
     expect(log().slice(0, 3).map((l) => l.method)).toEqual(["initialize", "authenticate", "session/new"]);
     const started = log().find((l) => l.method === "session/new")!;
     expect(started.params.mcpServers.find((s: any) => s.name === "ckanban").env.some((e: any) => e.name === "CKANBAN_TICKET" && e.value === `${SLUG}/${t.id}`)).toBe(true);

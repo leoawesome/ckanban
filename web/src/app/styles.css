@@ -1852,6 +1852,7 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .term-copy { margin-left: auto; color: var(--term-text); font-weight: 600; }
 .term-line { font-family: var(--mono); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .term-line::before { content: "$ "; color: var(--term-prompt); }
+.term-note { font-size: var(--fs-2xs); color: var(--term-muted); white-space: normal; }
 .menu-value { margin-left: auto; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: var(--fs-2xs); color: var(--muted); }
 .menu-item .menu-label + .menu-value { flex: 0 1 auto; }
 .menu-item:disabled { cursor: default; opacity: 0.6; }

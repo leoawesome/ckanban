@@ -60,7 +60,7 @@ impl Provider for AcpProvider {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities::default()
+        Capabilities { terminal: true, ..Capabilities::default() }
     }
 
     fn setup(&self) -> BoxFuture<'static, Setup> {
@@ -82,8 +82,10 @@ impl Provider for AcpProvider {
 
     fn discard(&self, _id: &str) {}
 
-    fn open_elsewhere(&self, _id: &str, _workdir: Option<&str>) -> BoxFuture<'static, bool> {
-        async { false }.boxed()
+    fn open_elsewhere(&self, id: &str, _workdir: Option<&str>) -> BoxFuture<'static, bool> {
+        // `agy --conversation <id>` or `grok --resume <id>` in a terminal (`provider::terminal`).
+        let (ai, id) = (self.dialect.id(), id.to_string());
+        async move { crate::provider::terminal::is_open(ai, &id).await }.boxed()
     }
 
     fn final_text(&self, events: &[Value]) -> String {

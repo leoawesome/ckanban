@@ -89,7 +89,7 @@ impl Provider for CodexProvider {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities::default()
+        Capabilities { terminal: true, ..Capabilities::default() }
     }
 
     fn setup(&self) -> BoxFuture<'static, Setup> {
@@ -119,9 +119,10 @@ impl Provider for CodexProvider {
 
     fn discard(&self, _id: &str) {}
 
-    fn open_elsewhere(&self, _id: &str, _workdir: Option<&str>) -> BoxFuture<'static, bool> {
-        // The board opens no Codex thread in a terminal.
-        async { false }.boxed()
+    fn open_elsewhere(&self, id: &str, _workdir: Option<&str>) -> BoxFuture<'static, bool> {
+        // `codex resume <thread id>` in a terminal (`provider::terminal`).
+        let id = id.to_string();
+        async move { crate::provider::terminal::is_open(super::CODEX, &id).await }.boxed()
     }
 
     fn final_text(&self, events: &[Value]) -> String {
@@ -239,7 +240,7 @@ mod tests {
         assert!(p.transient_error(&[auth], "").is_none());
         assert!(p.conversation_missing("no rollout found for thread id 01a2", &[]));
         assert_eq!(p.conversation_id(&[json!({ "type": "system", "subtype": "init", "session_id": "th" })]).as_deref(), Some("th"));
-        assert_eq!(p.capabilities(), Capabilities::default());
+        assert_eq!(p.capabilities(), Capabilities { terminal: true, ..Capabilities::default() });
     }
 
     #[test]
