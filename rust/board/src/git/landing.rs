@@ -1447,7 +1447,9 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         // Ignores SIGTERM: only the SIGKILL after the grace period ends it.
         let (b, g) = setup_board(t.path(), "trap '' TERM; echo hi; sleep 600");
-        g.set_setup_silence(Duration::from_millis(400));
+        // The silence clock starts at spawn, and setups run through the user's login shell (`zsh -lc` on a Mac),
+        // whose start-up alone took 0.1-0.4s idle; 400ms failed under a busy full `cargo test`. 2s leaves room.
+        g.set_setup_silence(Duration::from_secs(2));
         assert_eq!(g.setup_status("p", "a")["needed"], true);
         let g2 = g.clone();
         let (r, status) = within(Duration::from_secs(30), move || {
@@ -1463,9 +1465,10 @@ mod tests {
         let r = r.unwrap()["result"].clone();
         assert_eq!((r["ok"].clone(), r["timedOut"].clone(), r["exitCode"].clone()), (json!(false), json!(true), Value::Null));
         let out = r["output"].as_str().unwrap();
-        assert!(out.contains("hi") && out.ends_with("(stopped: no output for 400ms)"), "{out}");
+        assert!(out.contains("hi") && out.ends_with("(stopped: no output for 2 seconds)"), "{out}");
         assert_eq!(b.get("p", "a")["setupPending"], true);
-        // The next setup for the ticket runs.
+        // The next setup for the ticket runs, with the real limit so a slow shell start can't stop it.
+        g.set_setup_silence(SETUP_SILENCE);
         b.profiles.lock()[0]["setupCommand"] = json!("echo again");
         let g2 = g.clone();
         let again = within(Duration::from_secs(30), move || Box::pin(async move { g2.run_setup("p", "a").await })).unwrap();
