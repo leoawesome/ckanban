@@ -42,6 +42,15 @@ pub trait Dialect: Send + Sync + 'static {
     fn permission_call(&self, call: &Value) -> Value {
         call.clone()
     }
+    /// Extra variables for the agent's process, set before the run's own (`RunSetup::env` wins). Default none.
+    fn env(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
+    /// A notification of the agent's own (not `session/update`: `method`, `params`) about its tool servers starting,
+    /// for the live line shown until the prompt's first real update. Default: the agent sends none.
+    fn tools_starting(&self, _method: &str, _params: &Value) -> Option<ToolsStart> {
+        None
+    }
     /// Finds the agent and what it knows about its account and models. Starts a process: never on a request path.
     fn setup(&self) -> BoxFuture<'static, Setup>;
     /// Plain words for a run that failed because the agent is missing or signed out; None for any other failure.
@@ -73,6 +82,23 @@ pub trait Dialect: Send + Sync + 'static {
     fn copy_chat(&self) -> CopyChat {
         CopyChat::Never
     }
+    /// The arguments that make the program print its plan usage as JSON (`usage --json`); None: no plan meter.
+    fn usage_args(&self) -> Option<Vec<&'static str>> {
+        None
+    }
+    /// That command's output (stdout, then stderr) read as the meter's windows (`acp/usage.rs`).
+    fn read_usage(&self, _text: &str) -> super::usage::Poll {
+        super::usage::Poll::NoAnswer
+    }
+}
+
+/// The agent's tool servers starting (`Dialect::tools_starting`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolsStart {
+    /// `connected` of `total` servers are up.
+    Progress { connected: u64, total: u64 },
+    /// All are up, or the agent stopped waiting for them.
+    Ready,
 }
 
 /// `bin` as a path when it is one, else found on PATH, then in `dirs` (launchd's PATH is short).

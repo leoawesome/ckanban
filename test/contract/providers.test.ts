@@ -5,8 +5,8 @@
 // (test/fixtures/fake-codex.ts): its thread saved as the conversation, its steps in the run log, the board's tools
 // with the run's identity, and plain words when Codex isn't signed in. A Gemini ticket's run on the fake `agy acp`
 // (test/fixtures/fake-agy.ts): its session saved, its steps logged, a main ticket's asks answered by its rights, Stop,
-// signed out and its quota. A Grok ticket's run on the same fake as `grok agent stdio`: signed in with the cached
-// sign-in, Grok's tool shapes, a message mid-run, Stop, signed out and its monthly limit. The fake Claude's "call" mode makes the main ticket's create calls (see board-families.test.ts).
+// signed out and its quota (which fills its plan meter from `agy usage --json`). A Grok ticket's run on the same fake as `grok agent stdio`: signed in with the cached
+// sign-in, Grok's tool shapes, a message mid-run, Stop, signed out and its monthly limit (and its meter). The fake Claude's "call" mode makes the main ticket's create calls (see board-families.test.ts).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -56,15 +56,17 @@ describe("GET /api/providers", () => {
       { id: "gpt-fake-1", label: "GPT Fake 1", efforts: ["low", "medium", "high"], default: true, defaultEffort: "medium" },
       { id: "gpt-fake-mini", label: "GPT Fake Mini", efforts: ["low"], default: false, defaultEffort: "low" },
     ]);
-    // Codex: Rewind and Fork from here (a copy of its thread before a turn) and Branch; nothing else yet.
-    expect(Object.entries(codex.capabilities).filter(([, v]) => v).map(([k]) => k).sort()).toEqual(["branch", "rewind"]);
+    // Codex: Rewind and Fork from here (a copy of its thread before a turn), Branch, and its plan meter in the header
+    // and its tickets' Usage tab; every other board feature stays off.
+    expect(Object.entries(codex.capabilities).filter(([, v]) => v).map(([k]) => k).sort()).toEqual(["branch", "rewind", "usageMeter"]);
     // The fake agy: signed in, one model per base id with the efforts its ids carry (agy's own default effort: high).
     expect(gemini).toMatchObject({ id: "gemini", name: "Gemini", installed: true, signedIn: true, plan: null, account: null, usage: null });
     expect(gemini.models).toEqual([
       { id: "gemini-fake", label: "Gemini high", efforts: ["low", "medium", "high", "xhigh"], default: true, defaultEffort: "high" },
       { id: "gemini-mini", label: "Gemini low", efforts: ["low"], default: false, defaultEffort: null },
     ]);
-    expect(Object.entries(gemini.capabilities).filter(([, v]) => v).map(([k]) => k)).toEqual(["branch"]);
+    // Branch, and the plan meter (`agy usage --json`), which is polled in the background, so not asked yet at start.
+    expect(Object.entries(gemini.capabilities).filter(([, v]) => v).map(([k]) => k)).toEqual(["branch", "usageMeter"]);
     // The fake grok: signed in (`grok whoami`), Grok's own models only (`grok models` also lists another company's),
     // each with Grok's four efforts, high by default.
     expect(grok).toMatchObject({ id: "grok", name: "Grok", installed: true, signedIn: true, plan: null, account: null, usage: null });
@@ -72,7 +74,7 @@ describe("GET /api/providers", () => {
       { id: "grok-fake", label: "Grok Fake", efforts: ["low", "medium", "high", "xhigh"], default: true, defaultEffort: "high" },
       { id: "grok-mini", label: "Grok Mini", efforts: ["low", "medium", "high", "xhigh"], default: false, defaultEffort: "high" },
     ]);
-    expect(Object.entries(grok.capabilities).filter(([, v]) => v).map(([k]) => k)).toEqual(["branch"]);
+    expect(Object.entries(grok.capabilities).filter(([, v]) => v).map(([k]) => k)).toEqual(["branch", "usageMeter"]);
     // The account's email never leaves the probe.
     expect(r.text).not.toMatch(/@/);
     // Kept: a second answer is the same.
@@ -350,6 +352,10 @@ describe("a Gemini ticket runs on Gemini's agent (agy over ACP)", () => {
     }, 30_000, "the Gemini run to hit its limit");
     expect(waiting.limit).toMatchObject({ provider: "gemini", message: "You've reached your quota limit. Resets in 2h0m0s." });
     expect(Math.abs(Date.parse(waiting.limit.resetAt) - (Date.now() + 7_200_000))).toBeLessThan(60_000);
+    // The limit asks `agy usage --json` at once: 25% of the weekly bucket left is 75% used.
+    const usage = await until(async () => (await d.api("GET", "/api/providers")).data.find((p: any) => p.id === "gemini").usage, 30_000, "Gemini's meter");
+    expect(usage).toMatchObject({ kind: "plan", plan: null, from: "poll", warn: false, limitReached: false, warnAt: 80 });
+    expect(usage.windows).toEqual([{ id: "gemini-weekly", label: "weekly", windowMinutes: 10080, usedPercent: 75, resetsAt: expect.any(String), warn: false, full: false }]);
   }, 70_000);
 });
 
@@ -417,6 +423,10 @@ describe("a Grok ticket runs on Grok (grok agent stdio over ACP)", () => {
     }, 30_000, "the Grok run to hit its limit");
     expect(waiting.limit).toMatchObject({ provider: "grok", message: "You've hit your monthly limit. Resets in 2h0m0s." });
     expect(Math.abs(Date.parse(waiting.limit.resetAt) - (Date.now() + 7_200_000))).toBeLessThan(60_000);
+    // The limit asks `grok usage --json` at once: its percent as given, the plan's name, a monthly window.
+    const usage = await until(async () => (await d.api("GET", "/api/providers")).data.find((p: any) => p.id === "grok").usage, 30_000, "Grok's meter");
+    expect(usage).toMatchObject({ kind: "plan", plan: "Team", from: "poll", warn: false, limitReached: false });
+    expect(usage.windows).toEqual([{ id: "monthly", label: "monthly", windowMinutes: null, usedPercent: 12.5, resetsAt: expect.any(String), warn: false, full: false }]);
   }, 70_000);
 });
 

@@ -43,8 +43,10 @@ and `rust/board/tests/launch_args.rs`).
    a process on a request); `watch_usage()` starts keeping it fresh (board start, `Providers::watch_usage`). Codex
    (`codex/usage.rs`): kept from its runs' `account/rateLimits/updated` reports, else polled with
    `account/rateLimits/read` every 5 minutes while signed in (every 30 while missing, signed out or on an API key);
-   its `limit()` takes the reset time from the full window. Claude's meter stays `/api/usage`; the dollar cap is
-   Claude's only (`runloop/once.rs`).
+   its `limit()` takes the reset time from the full window. Gemini and Grok (`acp/usage.rs`): a background poll of
+   the dialect's usage command (`agy usage --json`, `grok usage --json`, `Dialect::usage_args`/`read_usage`) every 5
+   minutes while it answers with a plan (every 30 when it fails, is signed out or missing), plus one poll at once when
+   a run hits the limit. Claude's meter stays `/api/usage`; the dollar cap is Claude's only (`runloop/once.rs`).
 
 ## What goes through it
 
@@ -156,7 +158,7 @@ Planning chat or main ticket runs without it and each `session/request_permissio
 (reads, commands and tool calls yes, a file change only inside the outputs folder, no huddle from Planning; the ask is
 first put in that shape by `Dialect::permission_call`, and such a run picks "allow once" over "allow always"); a
 read-only run gets reads only. Board tools: `mcpServers` with the board's own `ckanban` (the run's identity in its
-`env` list) and its other servers (the daemon's `CKANBAN_*` only). Spend: none reported (no dollar cap, no plan meter).
+`env` list) and its other servers (the daemon's `CKANBAN_*` only). Spend: none reported (no dollar cap); the plan meter is `acp/usage.rs` (a background poll of the agent's usage command).
 
 Gemini (`gemini/`): `agy acp [--dangerously-skip-permissions]`, `agy` found on PATH, else `~/.gemini/bin/agy` (launchd's
 PATH misses it), `CKANBAN_GEMINI_BIN` overrides. `setup()` runs `agy models` (signed out: "Please sign in"); agy's ids

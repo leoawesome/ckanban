@@ -29,6 +29,12 @@ function load(): void {
   });
 }
 
+/** Ask the server again now (the usage Refresh buttons); screens showing the list update when it answers. */
+export function reloadProviders(): void {
+  keptAt = 0;
+  load();
+}
+
 /** For tests and the screenshot setup: replace the kept list. */
 export function setProviders(list: ProviderInfo[] | null): void {
   kept = list;

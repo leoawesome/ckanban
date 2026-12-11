@@ -103,8 +103,8 @@ impl Provider for CodexProvider {
 
     fn capabilities(&self) -> Capabilities {
         // Rewind and Fork from here copy the thread before a turn (`thread/fork` with `beforeTurnId`); Branch copies
-        // all of it.
-        Capabilities { rewind: true, branch: true, ..Capabilities::default() }
+        // all of it. Its plan windows (`usage.rs`) show in the header and its runs' plan share in the ticket's Usage tab.
+        Capabilities { rewind: true, branch: true, usage_meter: true, ..Capabilities::default() }
     }
 
     fn setup(&self) -> BoxFuture<'static, Setup> {
@@ -271,7 +271,7 @@ mod tests {
         assert!(p.transient_error(&[auth], "").is_none());
         assert!(p.conversation_missing("no rollout found for thread id 01a2", &[]));
         assert_eq!(p.conversation_id(&[json!({ "type": "system", "subtype": "init", "session_id": "th" })]).as_deref(), Some("th"));
-        assert!(p.capabilities().rewind && p.capabilities().branch && !p.capabilities().terminal);
+        assert_eq!(p.capabilities(), Capabilities { rewind: true, branch: true, usage_meter: true, ..Capabilities::default() });
     }
 
     #[test]

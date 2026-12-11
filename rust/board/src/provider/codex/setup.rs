@@ -149,7 +149,7 @@ pub async fn ask_calls(program: &Path, path: &str, calls: &[(&str, Value)]) -> O
     let mut stdin = child.stdin.take()?;
     let mut lines = BufReader::new(child.stdout.take()?).lines();
     stdin.write_all(rpc::request(1, "initialize", rpc::initialize_params()).as_bytes()).await.ok()?;
-    reply(1, &mut lines).await?;
+    reply(1, &mut lines).await?.ok()?;
     stdin.write_all(rpc::notify("initialized").as_bytes()).await.ok()?;
     let mut out = Vec::new();
     for (i, (m, params)) in calls.iter().enumerate() {

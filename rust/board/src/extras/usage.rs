@@ -90,6 +90,9 @@ pub struct TicketRun {
     pub cost_usd: f64,
     /// (at, cost) per result event.
     pub parts: Vec<(String, f64)>,
+    /// Codex: the share of its plan's 5-hour and weekly windows the run used, from the plan reports in its log
+    /// (`codex_share`); None for a run with no report (every other AI).
+    pub codex: [Option<f64>; 2],
 }
 
 impl TicketRun {
@@ -108,6 +111,8 @@ pub fn ticket_runs(activity: &[Value]) -> Vec<TicketRun> {
         marked: bool,
         done: bool,
         models: Vec<(String, f64)>,
+        /// Codex: the last plan report's (used %, reset s) per window kind.
+        plan_seen: [Option<(f64, f64)>; 2],
     }
     let mut out: Vec<Cur> = Vec::new();
     let mut last_total: HashMap<String, f64> = HashMap::new();
@@ -132,15 +137,20 @@ pub fn ticket_runs(activity: &[Value]) -> Vec<TicketRun> {
                 Value::String("run".into())
             };
             out.push(Cur {
-                r: TicketRun { run, kind, started_at: e.get("at").cloned().unwrap_or(Value::Null), model: None, tokens: 0.0, cost_usd: 0.0, parts: Vec::new() },
+                r: TicketRun { run, kind, started_at: e.get("at").cloned().unwrap_or(Value::Null), model: None, tokens: 0.0, cost_usd: 0.0, parts: Vec::new(), codex: [None; 2] },
                 marked: marker,
                 done: false,
                 models: Vec::new(),
+                plan_seen: [None; 2],
             });
         }
         let cur = out.last_mut().expect("a run");
         if init && !cur.marked && cur.r.kind.as_str() == Some("run") && s(ev, "permissionMode") == "plan" {
             cur.r.kind = Value::String("planning".into());
+        }
+        if ty == "system" && s(ev, "subtype") == "rate_limits" {
+            codex_share(cur.plan_seen.as_mut(), &mut cur.r.codex, ev.get("rate_limits"));
+            continue;
         }
         if ty != "result" {
             continue;
@@ -187,6 +197,62 @@ pub fn ticket_runs(activity: &[Value]) -> Vec<TicketRun> {
         .collect()
 }
 
+/// Two plan reports whose reset times are this close (seconds) are the same window.
+const SAME_WINDOW_S: f64 = 15.0 * 60.0;
+
+/// Which window kind a Codex plan window is (0: 5-hour, 1: weekly), by its length, else by its place.
+fn codex_kind(id: &str, w: &Value) -> Option<usize> {
+    match w.get("windowDurationMins").and_then(Value::as_u64) {
+        Some(300) => Some(0),
+        Some(10080) => Some(1),
+        Some(_) => None,
+        None => match id {
+            "primary" => Some(0),
+            "secondary" => Some(1),
+            _ => None,
+        },
+    }
+}
+
+/// Adds one Codex plan report (`rateLimits`) to a run's share: per window, what the used % grew since the run's
+/// previous report in the same window, or the new window's whole used % after a reset. The first report only sets
+/// the start, so a run's share leaves out its first model call. Codex reports whole percents and counts everything
+/// on the account (other tickets, codex elsewhere), so this is an estimate.
+fn codex_share(seen: &mut [Option<(f64, f64)>], share: &mut [Option<f64>; 2], rl: Option<&Value>) {
+    let Some(rl) = rl.filter(|r| r.is_object()) else { return };
+    for id in ["primary", "secondary"] {
+        let Some(w) = rl.get(id).filter(|w| w.is_object()) else { continue };
+        let Some(k) = codex_kind(id, w) else { continue };
+        let Some(used) = w.get("usedPercent").and_then(Value::as_f64).filter(|u| u.is_finite()) else { continue };
+        let reset = w.get("resetsAt").and_then(Value::as_f64).unwrap_or(f64::NAN);
+        let grew = match seen[k] {
+            None => 0.0,
+            Some((was, at)) if (reset - at).abs() <= SAME_WINDOW_S => (used - was).max(0.0),
+            Some(_) => used.max(0.0),
+        };
+        *share[k].get_or_insert(0.0) += grew;
+        seen[k] = Some((used, reset));
+    }
+}
+
+/// A ticket's Codex share (`{ fiveHour, week }`), all its runs added up; None when no run reported one.
+pub fn codex_total(runs: &[TicketRun]) -> Option<[Option<f64>; 2]> {
+    let mut sum = [None::<f64>; 2];
+    for r in runs {
+        for k in 0..2 {
+            if let Some(v) = r.codex[k] {
+                *sum[k].get_or_insert(0.0) += v;
+            }
+        }
+    }
+    sum.iter().any(Option::is_some).then_some(sum)
+}
+
+/// `{ fiveHour, week }` of a Codex share.
+pub fn codex_json(v: [Option<f64>; 2]) -> Value {
+    json!({ "fiveHour": v[0].map(num), "week": v[1].map(num) })
+}
+
 /// `GET .../tickets/:id/usage`: the ticket's runs with dollars (the Usage tab's fold), and its plan %: per plan,
 /// per window kind, the share now, in all and from its huddle helpers, and per run (`plans`, `runs[].plans`).
 /// The older fields stay: `pct5h`, `totals.pctCurrentWindow` and `pctLifetime` are the 5-hour numbers.
@@ -199,9 +265,13 @@ pub fn ticket_usage(src: &super::plan::Sources, hist: &super::plan::History, now
         .iter()
         .enumerate()
         .map(|(i, r)| {
+            let mut plans = plans_of(|k| shares[k as usize].runs[i]);
+            if r.codex.iter().any(Option::is_some) {
+                plans["codex"] = codex_json(r.codex);
+            }
             json!({
                 "run": r.run, "kind": r.kind, "startedAt": r.started_at, "model": r.model, "tokens": num(r.tokens),
-                "costUsd": num(r.cost_usd), "pct5h": five.runs[i].map(num), "plans": plans_of(|k| shares[k as usize].runs[i]),
+                "costUsd": num(r.cost_usd), "pct5h": five.runs[i].map(num), "plans": plans,
             })
         })
         .collect();
@@ -213,6 +283,12 @@ pub fn ticket_usage(src: &super::plan::Sources, hist: &super::plan::History, now
             k.key().into(),
             json!({ "now": sh.now.map(num), "total": sh.total.map(num), "helpers": num(sh.helpers), "window": window, "pctPerUsd": hist.rate(k, now).map(num) }),
         );
+    }
+    let mut plans = Map::new();
+    plans.insert(PROVIDER.into(), Value::Object(plan));
+    // Codex: its share per window kind, from its own plan reports (no "now" or helpers: those are Claude's).
+    if let Some(c) = codex_total(&src.runs) {
+        plans.insert("codex".into(), json!({ "fiveHour": { "total": c[0].map(num) }, "week": { "total": c[1].map(num) } }));
     }
     let team_cost = teammates.get("costUsd").and_then(Value::as_f64).unwrap_or(0.0);
     let run_cost = src.runs.iter().fold(0.0, |a, r| a + r.cost_usd);
@@ -226,7 +302,7 @@ pub fn ticket_usage(src: &super::plan::Sources, hist: &super::plan::History, now
             "pctCurrentWindow": five.now.map(num),
             "pctLifetime": five.total.map(num),
         },
-        "plans": { PROVIDER: plan },
+        "plans": plans,
         "family": family,
         "teammates": if team_cost != 0.0 && !team_cost.is_nan() { teammates.clone() } else { Value::Null },
         "sideCostUsd": num(side),
@@ -237,7 +313,7 @@ pub fn ticket_usage(src: &super::plan::Sources, hist: &super::plan::History, now
 
 // ---------- run log ----------
 
-const RUN_FIELDS: [&str; 8] = ["type", "subtype", "kind", "permissionMode", "session_id", "total_cost_usd", "modelUsage", "usage"];
+const RUN_FIELDS: [&str; 9] = ["type", "subtype", "kind", "permissionMode", "session_id", "total_cost_usd", "modelUsage", "usage", "rate_limits"];
 
 static RUN_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^\{"run":(\d+),"at":"([^"]*)""#).expect("run line pattern"));
 
@@ -301,19 +377,26 @@ fn add_entry(entries: &mut Vec<Value>, last_run: &mut Option<f64>, line: &str) {
     if line.is_empty() {
         return;
     }
-    let wanted = line.contains("\"ckanban_run\"") || line.contains("\"subtype\":\"init\"") || line.contains("\"type\":\"result\"");
+    let plan_report = line.contains("\"subtype\":\"rate_limits\"");
+    let wanted = plan_report || line.contains("\"ckanban_run\"") || line.contains("\"subtype\":\"init\"") || line.contains("\"type\":\"result\"");
     if wanted {
         let Some(Value::Object(mut e)) = crate::runs::js::parse(line) else { return };
         let Some(ev) = e.get("event").filter(|v| v.is_object() || v.is_array()) else { return };
         let mut slim = Map::new();
         for k in RUN_FIELDS {
             if let Some(v) = ev.get(k) {
-                slim.insert(k.into(), v.clone());
+                slim.insert(k.into(), if k == "rate_limits" { slim_rate_limits(v) } else { v.clone() });
             }
         }
         e.insert("event".into(), Value::Object(slim));
         *last_run = Some(e.get("run").and_then(Value::as_f64).unwrap_or(f64::NAN));
-        entries.push(Value::Object(e));
+        // Codex reports its plan after every model call: of a stretch in the same windows, only the first and the
+        // latest are kept (what the share needs), so the kept entries stay few on long runs.
+        if plan_report && entries.len() >= 2 && same_report_stretch(&entries[entries.len() - 2], &entries[entries.len() - 1], &e) {
+            *entries.last_mut().expect("two entries") = Value::Object(e);
+        } else {
+            entries.push(Value::Object(e));
+        }
         return;
     }
     let Some(m) = RUN_LINE.captures(line) else { return };
@@ -323,6 +406,40 @@ fn add_entry(entries: &mut Vec<Value>, last_run: &mut Option<f64>, line: &str) {
     }
     *last_run = Some(run);
     entries.push(json!({ "run": num(run), "at": &m[2], "event": { "type": "other" } }));
+}
+
+/// A plan report's windows only (used %, length, reset), the rest dropped.
+fn slim_rate_limits(rl: &Value) -> Value {
+    let mut m = Map::new();
+    for id in ["primary", "secondary"] {
+        if let Some(w) = rl.get(id).filter(|w| w.is_object()) {
+            let mut o = Map::new();
+            for k in ["usedPercent", "windowDurationMins", "resetsAt"] {
+                if let Some(v) = w.get(k) {
+                    o.insert(k.into(), v.clone());
+                }
+            }
+            m.insert(id.into(), Value::Object(o));
+        }
+    }
+    Value::Object(m)
+}
+
+/// Whether `a`, `b` and the new `c` are plan reports of one run, all in the same windows (then `b` can go).
+fn same_report_stretch(a: &Value, b: &Value, c: &Map<String, Value>) -> bool {
+    let report = |e: &Value| e.pointer("/event/subtype").and_then(Value::as_str) == Some("rate_limits");
+    let resets = |e: &Value| -> Vec<Option<f64>> {
+        ["primary", "secondary"].iter().map(|id| e.pointer(&format!("/event/rate_limits/{id}/resetsAt")).and_then(Value::as_f64)).collect()
+    };
+    let c = Value::Object(c.clone());
+    let same = |x: &Value, y: &Value| {
+        resets(x).iter().zip(resets(y)).all(|(p, q)| match (p, q) {
+            (Some(p), Some(q)) => (p - q).abs() <= SAME_WINDOW_S,
+            (None, None) => true,
+            _ => false,
+        })
+    };
+    report(a) && report(b) && a.get("run") == b.get("run") && b.get("run") == c.get("run") && same(a, b) && same(b, &c)
 }
 
 // ---------- huddles: teammates' spend and team usage ----------
@@ -459,6 +576,48 @@ mod tests {
         assert_eq!(r[0].kind, json!("work"));
         assert_eq!(r[0].model.as_deref(), Some("opus"));
         assert_eq!(r[1].cost_usd, 0.25);
+    }
+
+    #[test]
+    fn codex_share_from_plan_reports() {
+        let rl = |five: f64, week: f64, reset: f64| json!({ "type": "system", "subtype": "rate_limits", "rate_limits": {
+            "primary": { "usedPercent": five, "windowDurationMins": 300, "resetsAt": reset },
+            "secondary": { "usedPercent": week, "windowDurationMins": 10080, "resetsAt": 9_000_000.0 } } });
+        let at = |run: u32, ev: Value| json!({ "run": run, "at": "2026-12-10T18:30:00.000Z", "event": ev });
+        let a = vec![
+            at(1, json!({ "type": "ckanban_run", "kind": "work" })),
+            at(1, rl(9.0, 2.0, 1000.0)),
+            at(1, rl(11.0, 2.0, 1000.0)),
+            at(1, json!({ "type": "result", "session_id": "th" })),
+            // Run 2 crosses a reset of the 5-hour window: the new window's whole % counts.
+            at(2, json!({ "type": "ckanban_run", "kind": "chat" })),
+            at(2, rl(98.0, 3.0, 1000.0)),
+            at(2, rl(99.0, 3.0, 1000.0)),
+            at(2, rl(4.0, 4.0, 19_000.0)),
+            at(2, json!({ "type": "result", "session_id": "th" })),
+            // A Claude run: no Codex share.
+            at(3, json!({ "type": "result", "session_id": "c", "total_cost_usd": 0.1 })),
+        ];
+        let r = ticket_runs(&a);
+        assert_eq!(r[0].codex, [Some(2.0), Some(0.0)]);
+        assert_eq!(r[1].codex, [Some(5.0), Some(1.0)]);
+        assert_eq!(r[2].codex, [None, None]);
+        assert_eq!(codex_total(&r), Some([Some(7.0), Some(1.0)]));
+        assert_eq!(codex_total(&r[2..]), None);
+    }
+
+    #[test]
+    fn run_log_keeps_first_and_latest_plan_report() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("activity.jsonl");
+        let line = |used: u32, reset: u32| format!("{{\"run\":1,\"at\":\"a\",\"event\":{{\"type\":\"system\",\"subtype\":\"rate_limits\",\"provider\":\"codex\",\"rate_limits\":{{\"limitId\":\"codex\",\"primary\":{{\"usedPercent\":{used},\"windowDurationMins\":300,\"resetsAt\":{reset}}},\"credits\":{{}}}}}}}}\n");
+        let text = [line(1, 1000), line(2, 1000), line(3, 1000), line(4, 1000), line(1, 20000), line(2, 20000)].concat();
+        std::fs::write(&f, text).unwrap();
+        let e = RunLogIndex::new().entries(&f);
+        let used: Vec<u64> = e.iter().map(|x| x.pointer("/event/rate_limits/primary/usedPercent").and_then(Value::as_u64).unwrap()).collect();
+        assert_eq!(used, vec![1, 4, 1, 2]);
+        assert!(e[0].pointer("/event/rate_limits/credits").is_none());
+        assert_eq!(ticket_runs(&[e, vec![json!({ "run": 1, "at": "b", "event": { "type": "result" } })]].concat())[0].codex[0], Some(5.0));
     }
 
     #[test]
