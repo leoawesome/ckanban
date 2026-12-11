@@ -47,6 +47,10 @@ beforeAll(async () => {
     // gh: `pr create` opens a fake pull request; `pr view` answers from GH_STATE (OPEN unless the file says otherwise);
     // `pr merge` marks it MERGED; everything else is "not logged in" (no GitHub is ever reached).
     stubs: {
+      // lsof: no process works in any copy. The real one goes over every process on the Mac and, when that is slow
+      // (a busy test run), the board counts the copy as in use and keeps it: the cleanup after a task's run below
+      // would then go either way.
+      lsof: "#!/bin/sh\nexit 0\n",
       gh: `#!${process.execPath}
 const fs = require("node:fs");
 const a = process.argv.slice(2);
@@ -185,6 +189,22 @@ describe("a main ticket's tool ticket merges into its copy, then the main ticket
     expect(existsSync(join(d.project, "feature.txt"))).toBe(false);
   }, 120_000);
 
+  test("a task's copy goes once its work is in the feature copy; its next run gets a fresh one", async () => {
+    // The board removes the copy on its own task after the run (git/feature_clone.rs, `remove_merged_clone`), a moment
+    // after the run is over. The tests below need the copy, so wait for it to go and give the ticket a fresh one,
+    // rather than racing that cleanup.
+    const old = (await view(d, SLUG, tool.id)).worktree;
+    await until(async () => (await view(d, SLUG, tool.id)).worktree === null, 60_000, "the merged copy removed");
+    expect(existsSync(old)).toBe(false);
+    s.set("tool", [{ files: { "again.txt": "second run\n" }, sh: ["git add again.txt", "git commit -q -m 'again'"] }]);
+    const runs = (await view(d, SLUG, tool.id)).runCount;
+    expect((await d.api("POST", `${T(SLUG)}/${tool.id}/chat`, { text: "again" })).status).toBe(202);
+    const t = await settled(d, SLUG, tool.id, (x) => x.runCount === runs + 1);
+    expect(t.worktree).toBe(old);
+    expect(readFileSync(join(t.worktree, "feature.txt"), "utf8")).toBe("from the tool ticket\n");
+    expect(readFileSync(join(t.worktree, "again.txt"), "utf8")).toBe("second run\n");
+  }, 120_000);
+
   test("merge-into-main refusals: another ticket's header 403, a main ticket 409, uncommitted changes 409, a moved main copy 409", async () => {
     const P = `${T(SLUG)}/${tool.id}/merge-into-main`;
     expect((await d.api("POST", P, {})).status).toBe(403);
@@ -228,7 +248,7 @@ describe("a main ticket's tool ticket merges into its copy, then the main ticket
     sh(["git", "merge", "-q", "--no-edit", m.branch], t.worktree);
     const ok = await d.api("POST", P, {}, { "x-ckanban-run": `${SLUG}/${tool.id}` });
     expect(ok.status).toBe(200);
-    expect(ok.data.message).toBe(`Merged 2 commits into the main ticket's copy (${m.branch}).`); // "more" and the merge commit
+    expect(ok.data.message).toBe(`Merged 3 commits into the main ticket's copy (${m.branch}).`); // "again", "more" and the merge commit
     expect(meta(SLUG, tool.id).mergeFails).toBe(0);
   }, 60_000);
 
