@@ -254,22 +254,43 @@ impl Browsers {
     }
 }
 
-/// The terminal watcher's linked tickets from the board index (R1): every board's tickets with a session and a
-/// working folder (Bun's `t.sessionId && t.workdir`). Called on a blocking thread every few seconds; the index keeps
-/// each board's listing in memory, so this walks memory, not files.
+/// The terminal watcher's conversations from the board index (R1): every board's tickets with a session (Bun only
+/// took those with a `workdir`, so a ticket's own "open in terminal" never showed). Called on a blocking thread every
+/// few seconds; each board's lookup is built again only when its listing changed (a new `BoardList`), so a quiet
+/// board costs a stat of its folder and nothing more.
 pub fn linked_from_index(index: Arc<crate::index::Index>, lookup: Arc<dyn BoardLookup>) -> Linked {
+    use parking_lot::Mutex;
+    use std::collections::HashMap;
+    type Cached = (Arc<crate::index::store::BoardList>, Arc<terminals::Convos>);
+    let cache: Mutex<HashMap<String, Cached>> = Mutex::new(HashMap::new());
     Arc::new(move || {
         let mut out = Vec::new();
+        let mut seen = Vec::new();
         for p in lookup.profiles() {
             let Some(slug) = p.get("slug").and_then(Value::as_str) else { continue };
-            for t in &index.list(slug).tickets {
-                let truthy = |k: &str| t.json.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
-                if let (Some(session), Some(_)) = (truthy("sessionId"), truthy("workdir")) {
-                    let ai = crate::provider::terminal::session_ai(&t.json);
-                    out.push((slug.to_string(), t.id.clone(), session.to_string(), ai.to_string()));
-                }
+            let list = index.list(slug);
+            seen.push(slug.to_string());
+            if let Some((l, c)) = cache.lock().get(slug)
+                && Arc::ptr_eq(l, &list)
+            {
+                out.push(c.clone());
+                continue;
             }
+            let rows = list
+                .tickets
+                .iter()
+                .filter_map(|t| {
+                    let truthy = |k: &str| t.json.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
+                    let session = truthy("sessionId")?;
+                    let ai = crate::provider::terminal::session_ai(&t.json);
+                    Some(terminals::Convo { slug: slug.to_string(), id: t.id.clone(), session: session.to_string(), ai: ai.to_string(), linked: truthy("workdir").is_some() })
+                })
+                .collect();
+            let convos = Arc::new(terminals::Convos::new(rows));
+            cache.lock().insert(slug.to_string(), (list, convos.clone()));
+            out.push(convos);
         }
+        cache.lock().retain(|k, _| seen.contains(k));
         out
     })
 }

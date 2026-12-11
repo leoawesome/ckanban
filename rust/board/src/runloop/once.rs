@@ -1236,6 +1236,9 @@ impl RunLoop {
             } else {
                 provider.setup_hint(&error).map(str::to_string).unwrap_or(error)
             };
+            if provider.held_elsewhere(&shown) {
+                run.st.lock().keep_queued = true;
+            }
             let lines: Vec<&str> = shown.split('\n').collect();
             let tail = lines[lines.len().saturating_sub(3)..].join("\n");
             self.note(slug, id, &format!("Run failed (exit {}): {tail}", out.code));

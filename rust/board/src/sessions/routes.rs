@@ -163,9 +163,16 @@ impl Sessions {
             Some((s, _)) => self.cache.get(s).map_or(0, |p| p.entries.len()),
             None => current.len(),
         };
+        // A copy whose own chat carries the copied messages (Grok's): its first `upTo` entries are the copy. Each of its
+        // entries says whether it is one (`copied`), as the times can't tell: Grok's have whole minutes, so a message
+        // sent in the minute of the branch would look older than it.
+        let mut carried_upto = None;
         for (i, (sid, ended)) in earlier.iter().cloned().enumerate() {
             let copied = raw.get(i).and_then(|s| crate::sessions::ticket_files::copied_part(s, next_len(i)));
             if copied == Some(Some(0)) {
+                if i == last {
+                    carried_upto = raw.get(i).and_then(|s| s.get("upTo")).and_then(Value::as_u64).map(|n| n as usize);
+                }
                 continue;
             }
             if let Some(p) = self.cache.get(&sid) {
@@ -182,7 +189,15 @@ impl Sessions {
             all.push(json!({ "uuid": format!("fresh-chat-{sid}"), "at": ended, "role": "assistant", "kind": "board", "text": text }));
         }
         let n = current.len();
-        all.extend(current);
+        match carried_upto {
+            Some(upto) => all.extend(current.into_iter().enumerate().map(|(j, mut e)| {
+                if let Some(o) = e.as_object_mut() {
+                    o.insert("copied".into(), Value::Bool(j < upto));
+                }
+                e
+            })),
+            None => all.extend(current),
+        }
         (all, n)
     }
 

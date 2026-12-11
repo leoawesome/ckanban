@@ -232,6 +232,10 @@ impl Provider for CodexProvider {
         format!("codex exited with code {code}")
     }
 
+    fn held_elsewhere(&self, error: &str) -> bool {
+        error.contains(runner::HELD_ELSEWHERE)
+    }
+
     fn missing_words(&self, id: &str) -> String {
         // The words Claude's runs give, so the card offers the same "Start fresh session" fix.
         format!("No conversation found with session ID: {id}")

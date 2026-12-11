@@ -5,17 +5,18 @@ import { api } from "../../lib/api";
  * "Say it simpler" under Claude's replies: a plain-words version from a side call, shown in place of the reply.
  * Saved versions load with the chat, so a reload or another device shows them at once without a new call.
  */
-export function useSimpler(slug: string, ticketId: string) {
-  return useSimplerFor(`${slug}/${ticketId}`, () => api.simplified(slug, ticketId), (uuid) => api.simplify(slug, ticketId, uuid));
+export function useSimpler(slug: string, ticketId: string, ai: string) {
+  return useSimplerFor(`${slug}/${ticketId}`, () => api.simplified(slug, ticketId), (uuid) => api.simplify(slug, ticketId, uuid), ai);
 }
 
 /** The same for a quick chat (Claude panel, phone Ask tab); no chat yet: nothing to load. */
 export function useChatSimpler(slug: string, chatId: string | null) {
-  return useSimplerFor(`${slug}/chat:${chatId}`, () => (chatId ? api.chatSimplified(slug, chatId) : Promise.resolve({})), (uuid) => api.chatSimplify(slug, chatId!, uuid));
+  return useSimplerFor(`${slug}/chat:${chatId}`, () => (chatId ? api.chatSimplified(slug, chatId) : Promise.resolve({})), (uuid) => api.chatSimplify(slug, chatId!, uuid), "Claude");
 }
 
-/** key: whose replies (reloads when it changes); load: the saved versions; rewrite: one reply's plain-words version. */
-function useSimplerFor(key: string, load: () => Promise<Record<string, string>>, rewrite: (uuid: string) => Promise<{ text: string }>) {
+/** key: whose replies (reloads when it changes); load: the saved versions; rewrite: one reply's plain-words version;
+ *  ai: the name of the AI whose replies they are (the button's tooltip says its memory stays as it is). */
+function useSimplerFor(key: string, load: () => Promise<Record<string, string>>, rewrite: (uuid: string) => Promise<{ text: string }>, ai: string) {
   const [saved, setSaved] = useState<Record<string, string>>({});
   // Replies showing their plain-words version, rewrites in progress, and ones whose last try failed.
   const [shown, setShown] = useState<Set<string>>(() => new Set());
@@ -64,15 +65,15 @@ function useSimplerFor(key: string, load: () => Promise<Record<string, string>>,
     /** Rewriting, failed, or showing the plain-words version: its actions row stays visible. */
     active: (uuid: string) => busy.has(uuid) || failed.has(uuid) || shown.has(uuid),
     link: (uuid: string) => (
-      <SimplerLink busy={busy.has(uuid)} failed={failed.has(uuid)} simple={shown.has(uuid) && !!saved[uuid]}
+      <SimplerLink ai={ai} busy={busy.has(uuid)} failed={failed.has(uuid)} simple={shown.has(uuid) && !!saved[uuid]}
         onSimplify={() => void simplify(uuid)} onOriginal={() => setShown((s) => toggle(s, uuid, false))} />
     ),
   };
 }
 
 /** Its part of the reply's actions row (see ReplyActions). */
-function SimplerLink({ busy, failed, simple, onSimplify, onOriginal }: {
-  busy: boolean; failed: boolean; simple: boolean; onSimplify: () => void; onOriginal: () => void;
+function SimplerLink({ ai, busy, failed, simple, onSimplify, onOriginal }: {
+  ai: string; busy: boolean; failed: boolean; simple: boolean; onSimplify: () => void; onOriginal: () => void;
 }) {
   if (busy) return <span className="act-note" role="status"><span className="spinner" /> Saying it simpler…</span>;
   if (simple) return <button type="button" className="act-btn" onClick={onOriginal}>Show original</button>;
@@ -84,7 +85,7 @@ function SimplerLink({ busy, failed, simple, onSimplify, onOriginal }: {
     );
   }
   return (
-    <button type="button" className="act-btn" onClick={onSimplify} title="Rewrite this reply in plain words. It doesn't change the chat or what Claude remembers.">
+    <button type="button" className="act-btn" onClick={onSimplify} title={`Rewrite this reply in plain words. It doesn't change the chat or what ${ai} remembers.`}>
       <span aria-hidden>✦</span> Say it simpler
     </button>
   );

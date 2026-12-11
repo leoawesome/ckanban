@@ -175,7 +175,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const images = useImagePaste(setDraft);
   const snippets = useSnippetPicker({ slug, ref: composer, setValue: setDraft });
   const commands = useSlashCommands(slug, ticket.id);
-  const simpler = useSimpler(slug, ticket.id);
+  const simpler = useSimpler(slug, ticket.id, claude);
   const slash = useSlashPicker({ commands: caps.slashCommands ? commands : [], ref: composer, setValue: setDraft });
   // The phone "+" sheet's Snippet and Skill type `@` / `/` at the caret and open their picker.
   const typeTrigger = useTypeTrigger(composer, setDraft, () => {

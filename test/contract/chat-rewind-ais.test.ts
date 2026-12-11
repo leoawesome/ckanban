@@ -168,8 +168,8 @@ describe("Codex: Rewind copies the thread up to the message, Undo switches back"
 });
 
 /** A done run on Gemini or Grok, with its session id. */
-async function ranOn(provider: "gemini" | "grok", title: string) {
-  const t = (await d.api("POST", `/api/profiles/${SLUG}/tickets`, { title: `${title} RESULT-DONE`, provider, status: "ready", mode: "auto" })).data;
+async function ranOn(provider: "gemini" | "grok", title: string, pick: { model?: string; effort?: string } = {}) {
+  const t = (await d.api("POST", `/api/profiles/${SLUG}/tickets`, { title: `${title} RESULT-DONE`, provider, status: "ready", mode: "auto", ...pick })).data;
   return until(async () => {
     const x = await ticket(t.id);
     return x.outcome && !x.running && x.sessionId ? x : null;
@@ -218,8 +218,9 @@ describe("Gemini and Grok: no Rewind or Fork from here, Branch copies the whole 
     expect(await note()).toEqual(["Copied from the earlier chat."]);
   }, 60_000);
 
-  test("Grok: Branch copies the session with _x.ai/session/fork", async () => {
-    const src = await ranOn("grok", "Branch on Grok");
+  test("Grok: Branch copies the session with _x.ai/session/fork, keeping the model and effort", async () => {
+    const src = await ranOn("grok", "Branch on Grok", { model: "grok-mini", effort: "low" });
+    expect(src).toMatchObject({ model: "grok-mini", effort: "low" });
     // Grok's transcript of the session, found through its meta.json (the fake grok keeps none).
     const host = join(userHome(), ".grok", "agent-host");
     mkdirSync(join(host, "sessions", src.sessionId), { recursive: true });
@@ -230,10 +231,25 @@ describe("Gemini and Grok: no Rewind or Fork from here, Branch copies the whole 
     const b = await d.api("POST", tp(src.id, "/branch"), {});
     expect(b.status).toBe(201);
     const nt = b.data.ticket;
-    expect(nt).toMatchObject({ provider: "grok", conversationProvider: "grok", branchedFrom: src.id });
+    expect(nt).toMatchObject({ provider: "grok", conversationProvider: "grok", branchedFrom: src.id, model: "grok-mini", effort: "low" });
     const fork = grokLog().filter((l) => l.method === "_x.ai/session/fork").at(-1)!;
     expect(fork.params.sourceSessionId).toBe(src.sessionId);
     expect(nt.sessionId).not.toBe(src.sessionId);
+    // Grok's copy carries the copied messages in its own chat, and its times have whole minutes: a message sent in
+    // the copy is told apart by the server's mark, not by its time.
+    const copiedBefore = (await conversation(src.id)).entries.length;
+    mkdirSync(join(host, "sessions", nt.sessionId), { recursive: true });
+    writeFileSync(join(host, "sessions", nt.sessionId, "meta.json"), JSON.stringify({ workspacePaths: ["/w"] }));
+    const copyDir = join(host, "projects", "w", "agent-transcripts", nt.sessionId);
+    mkdirSync(copyDir, { recursive: true });
+    const sent = { role: "user", message: { content: [{ type: "text", text: "<timestamp>Friday, Dec 11, 2026, 9:30 AM (UTC+8)</timestamp>\n<user_query>\nSent in the copy\n</user_query>" }] } };
+    writeFileSync(join(copyDir, `${nt.sessionId}.jsonl`), readFileSync(join(dir, `${src.sessionId}.jsonl`), "utf8").trimEnd() + "\n" + JSON.stringify(sent) + "\n");
+    const entries = await until(async () => {
+      const es = (await conversation(nt.id)).entries as any[];
+      return es.some((e) => e.text === "Sent in the copy") ? es : null;
+    }, 10_000, "the copy's chat");
+    expect(entries.filter((e) => e.copied === true).length).toBe(copiedBefore);
+    expect(entries.find((e) => e.text === "Sent in the copy")).toMatchObject({ role: "user", copied: false });
     // A ticket with no conversation yet can't be branched; the words name its AI.
     const none = (await d.api("POST", `/api/profiles/${SLUG}/tickets`, { title: "Nothing yet", body: "", provider: "grok" })).data;
     const refused = await d.api("POST", tp(none.id, "/branch"), {});

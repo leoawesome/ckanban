@@ -107,6 +107,9 @@ pub struct RunSt {
     /// A turn of this run hit the usage limit and waits for its reset: no queued message or status nudge follows it
     /// on the same out-of-usage account (each would hit the limit again).
     pub limit_hit: bool,
+    /// The run failed because its AI still held the conversation elsewhere (`Provider::held_elsewhere`): its queued
+    /// messages stay queued, so they go out with the next run.
+    pub keep_queued: bool,
     /// Its end put its board in `State::ending` (taken out again once the end is over, even if the end panicked).
     pub ending: bool,
     /// The done check running now: notified to stop it (Stop on the ticket, shutdown).
@@ -1089,7 +1092,11 @@ impl RunLoop {
             (st.stop_requested, st.prompt_msg_id.clone(), st.chat.clone())
         };
         // The last turn hit the usage limit: the messages stay queued and go out after the limit's continue.
-        if run.st.lock().limit_hit {
+        let held = {
+            let st = run.st.lock();
+            st.limit_hit || st.keep_queued
+        };
+        if held {
             return false;
         }
         // Stopped, or the last reply could not even start: keep them for the user to send or discard.

@@ -229,6 +229,12 @@ impl RunLoop {
         if !src.get("interviewed").is_some_and(|v| !v.is_null()) {
             patch.remove("interviewed");
         }
+        // The copy keeps the source's model and effort, so it goes on as the original would.
+        for k in ["model", "effort"] {
+            if let Some(v) = src.get(k).filter(|v| !v.is_null()) {
+                patch.insert(k.into(), v.clone());
+            }
+        }
         patch.extend(folder.patch.clone());
         let path = profile.get("path").and_then(Value::as_str).unwrap_or("").to_string();
         let from_cwd = ts(src, "workdir")

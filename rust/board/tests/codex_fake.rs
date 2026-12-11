@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ckanban_board::provider::codex::{CodexProvider, runner::{NOT_SIGNED_IN, RUN_TAG_ENV}};
+use ckanban_board::provider::codex::{CodexProvider, runner::{HELD_ELSEWHERE, HELD_LINE, NOT_SIGNED_IN, RUN_TAG_ENV}};
 use ckanban_board::provider::{BoardTools, Conversation, Identity, Provider, RunSetup, RunWatch};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -280,6 +280,38 @@ async fn signed_out_missing_thread_and_failed_turns_say_why() {
     assert_eq!(out.code, 1);
     assert!(out.stderr.contains("model is not supported"));
     assert!(f.provider.limit(&out.events, &out.stderr).is_none() && f.provider.transient_error(&out.events, &out.stderr).is_none());
+}
+
+#[tokio::test]
+async fn a_chat_a_terminal_still_holds_is_waited_for_then_given_up_in_plain_words() {
+    let Some(f) = fake() else { return };
+    // A thread of the fake's own, then held for 4 s more (as Codex's shared server does after `codex resume` quits).
+    let out = f.provider.start(f.setup("hi"), watch().0).wait().await;
+    let thread = f.provider.conversation_id(&out.events).expect("thread id");
+    let state = f.dir.path().join("state.json");
+    let held_for = |ms: u64| std::fs::write(&state, json!({ "heldUntil": ckanban_core::time::now_ms() + ms as f64 }).to_string()).unwrap();
+    held_for(4000);
+    let mut s = f.setup("after the terminal");
+    s.conversation = Some(Conversation::Resume(thread.clone()));
+    let (w, seen) = watch();
+    let t0 = Instant::now();
+    let out = f.provider.start(s, w).wait().await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(t0.elapsed() >= Duration::from_secs(3), "{:?}", t0.elapsed());
+    assert!(f.provider.final_text(&out.events).contains("after the terminal"));
+    assert!(seen.lock().iter().any(|e| e["subtype"] == "live_line" && e["text"] == HELD_LINE));
+    assert!(f.sent("thread/resume").len() >= 2);
+
+    // Still held when the wait is over: plain words, no Codex log or colour codes, and the board keeps the messages.
+    held_for(60_000);
+    let mut s = f.setup("again");
+    s.conversation = Some(Conversation::Resume(thread));
+    s.env.insert("CKANBAN_CODEX_HELD_WAIT_MS".into(), "1500".into());
+    let out = f.provider.start(s, watch().0).wait().await;
+    assert_eq!(out.code, 1);
+    assert_eq!(out.stderr, HELD_ELSEWHERE);
+    assert!(f.provider.held_elsewhere(&out.stderr));
+    assert!(!f.provider.held_elsewhere("thread x already has an active writer"));
 }
 
 #[tokio::test]

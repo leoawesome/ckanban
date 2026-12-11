@@ -14,6 +14,11 @@
 //! own tag in its environment (`RUN_TAG_ENV`), which its commands inherit, and after a stop the board also kills the
 //! user's processes that carry this run's tag (`tagged`). macOS hides the environment of its own system programs
 //! (`/bin/sleep`), so those are found only through the tree.
+//!
+//! A chat the user just had open in a terminal (`codex resume`) stays locked by Codex's shared background server for
+//! about a minute after the terminal closes (`thread/resume` answers "thread … already has an active writer"). The
+//! run then asks again every `HELD_RETRY` for up to `HELD_WAIT`, with a live line saying why, and ends with
+//! `HELD_ELSEWHERE` if Codex still holds it (the board keeps the messages for the next run).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::process::Stdio;
@@ -41,6 +46,29 @@ const INTERRUPT_WAIT: Duration = Duration::from_secs(5);
 /// After input is closed, how long Codex has to exit before its group is killed (TERM, then KILL after as long again).
 const EXIT_WAIT: Duration = Duration::from_secs(5);
 const STDERR_TAIL: usize = 2048;
+/// How long a run waits for Codex to let go of a chat another Codex (a terminal) was writing to.
+const HELD_WAIT: Duration = Duration::from_secs(120);
+/// How often it asks again meanwhile.
+const HELD_RETRY: Duration = Duration::from_secs(3);
+/// The live line while it waits.
+pub const HELD_LINE: &str = "Waiting for Codex to let go of this chat (it was open in a terminal)";
+/// Words for a run that gave up waiting (`CodexProvider::held_elsewhere` knows them).
+pub const HELD_ELSEWHERE: &str = "Codex still has this chat open from a terminal, so the board couldn't add to it. Close Codex there (or wait a minute): your messages are kept and go out with the next run.";
+
+/// Codex's answer when another Codex process is writing to the thread.
+fn held_by_another_writer(e: &str) -> bool {
+    e.contains("already has an active writer")
+}
+
+/// Codex's log lines carry terminal colour codes: the board shows plain text.
+fn strip_colours(s: &str) -> String {
+    static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]").expect("colour codes"));
+    RE.replace_all(s, "").into_owned()
+}
+
+fn live_line(text: &str) -> Value {
+    json!({ "type": "system", "subtype": "live_line", "text": text })
+}
 
 /// The variable that tags every process of one Codex run (`<daemon pid>-<run number>-<start time>`), so Stop can find
 /// a job whose shell is gone; another run's tag, or none, is never touched.
@@ -106,6 +134,11 @@ struct Run {
     /// The tool servers the board put in the thread's settings: only their tool calls are approved.
     board_servers: Vec<String>,
     daemon: Map<String, Value>,
+    /// `thread/resume`'s request, kept to ask again while another Codex holds the thread.
+    resume_params: Option<Value>,
+    /// Since when another Codex holds the thread, and when to ask again.
+    held_since: Option<Instant>,
+    held_retry_at: Option<Instant>,
 }
 
 impl Run {
@@ -180,6 +213,7 @@ impl Run {
             }
         }
         self.idle_timer = None;
+        self.held_retry_at = None;
         self.writer = None;
         self.exit_at = Some(Instant::now() + EXIT_WAIT);
     }
@@ -364,11 +398,21 @@ impl Run {
                 };
                 let p = rpc::thread_params(&self.s, &self.rights, resume.as_deref(), &self.daemon);
                 self.board_servers = p.pointer("/config/mcp_servers").and_then(Value::as_object).map(|m| m.keys().cloned().collect()).unwrap_or_default();
+                if resume.is_some() {
+                    self.resume_params = Some(p.clone());
+                }
                 self.ask(if resume.is_some() { "thread/resume" } else { "thread/start" }, p, Ask::Thread, START_WAIT);
             }
             Ask::Thread => {
                 if let Some(e) = err {
+                    if held_by_another_writer(&e) && self.resume_params.is_some() && !self.stopping {
+                        return self.held_elsewhere();
+                    }
                     return self.fail_now(e);
+                }
+                if self.held_since.take().is_some() {
+                    // The wait is over: the card's line goes back to the usual one.
+                    self.emit(live_line("Codex is thinking…"));
                 }
                 let cwd = self.s.cwd.to_string_lossy().into_owned();
                 let init = self.tr.init(result, &cwd);
@@ -439,12 +483,40 @@ impl Run {
         }
     }
 
+    /// `thread/resume` found the thread held by another Codex (a terminal's, just closed): ask again shortly, up to
+    /// `HELD_WAIT`, then give up with plain words.
+    fn held_elsewhere(&mut self) {
+        let now = Instant::now();
+        let since = match self.held_since {
+            Some(s) => s,
+            None => {
+                self.held_since = Some(now);
+                self.emit(live_line(HELD_LINE));
+                now
+            }
+        };
+        // Tests shorten the wait through the run's environment.
+        let wait = self.s.env.get("CKANBAN_CODEX_HELD_WAIT_MS").and_then(|v| v.parse().ok()).map(Duration::from_millis).unwrap_or(HELD_WAIT);
+        if now.duration_since(since) >= wait {
+            return self.fail_now(HELD_ELSEWHERE.into());
+        }
+        // Waiting on Codex is not a stall.
+        self.arm_stall();
+        self.held_retry_at = Some(now + HELD_RETRY);
+    }
+
     fn next_deadline(&self) -> Option<Instant> {
-        [self.stall_at, self.idle_timer, self.interrupt_until, self.exit_at, self.kill_at].into_iter().flatten().chain(self.asks.values().map(|(_, at)| *at)).min()
+        [self.stall_at, self.idle_timer, self.interrupt_until, self.exit_at, self.kill_at, self.held_retry_at].into_iter().flatten().chain(self.asks.values().map(|(_, at)| *at)).min()
     }
 
     async fn fire_timers(&mut self) {
         let now = Instant::now();
+        if self.held_retry_at.is_some_and(|t| t <= now) {
+            self.held_retry_at = None;
+            if let Some(p) = self.resume_params.clone().filter(|_| !self.stopping) {
+                self.ask("thread/resume", p, Ask::Thread, START_WAIT);
+            }
+        }
         if self.stall_at.is_some_and(|t| t <= now) {
             self.stall_at = None;
             if self.idle_timer.is_some() {
@@ -778,6 +850,9 @@ async fn run(bin: String, s: RunSetup, w: RunWatch, ctl: Arc<Ctl>) -> RunOutput 
         rights,
         board_servers: Vec::new(),
         daemon,
+        resume_params: None,
+        held_since: None,
+        held_retry_at: None,
     };
     r.arm_stall();
     r.ask("initialize", rpc::initialize_params(), Ask::Init, START_WAIT);
@@ -848,6 +923,8 @@ async fn run(bin: String, s: RunSetup, w: RunWatch, ctl: Arc<Ctl>) -> RunOutput 
         (None, None) if !r.events.iter().any(|e| e.get("type").and_then(Value::as_str) == Some("result")) && code != 0 && !r.stopping => (code, String::new()),
         _ => (0, String::new()),
     };
-    let stderr = if words.is_empty() { stderr } else if js::trim(&stderr).is_empty() { words } else { format!("{}\n{words}", js::trim(&stderr)) };
+    let stderr = strip_colours(&stderr);
+    // Codex's own log about the held thread says nothing the plain words don't.
+    let stderr = if words.is_empty() { stderr } else if js::trim(&stderr).is_empty() || words == HELD_ELSEWHERE { words } else { format!("{}\n{words}", js::trim(&stderr)) };
     RunOutput { code, stderr: js::tail16(&stderr, STDERR_TAIL).to_string(), events: std::mem::take(&mut r.events) }
 }

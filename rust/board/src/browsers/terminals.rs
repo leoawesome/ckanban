@@ -1,5 +1,12 @@
-//! Which linked tickets have their Claude session open in a terminal right now (port of `src/browser/terminals.ts`,
+//! Which tickets have their conversation open in a terminal right now (port of `src/browser/terminals.ts`,
 //! `terminalOpen` in a ticket's view). One `ps` per poll for all tickets; views read the last result.
+//!
+//! Every ticket with a conversation counts (Bun only watched tickets linked from an existing session, with a
+//! `workdir`; a ticket's own "open in terminal" command resumes the same way, so the card never showed it). Each
+//! board's tickets are turned into a lookup from conversation id to ticket once per change of its listing
+//! (`linked_from_index`); a poll looks up the words of the few AI command lines `ps` shows, so it never walks every
+//! ticket. Headless Claude lines (`claude -p`, the board's own runs and side calls) are not a terminal.
+//! Linked tickets also match a Claude line by the session's title (`claude --resume "<title>"`), as Bun did.
 //!
 //! Bun keeps a title cache refreshed in passes because reading a session summary there could mean a transcript read
 //! on its event loop; here titles come from `SessionInfo` (an in-memory cache), and the poll runs on a blocking
@@ -8,7 +15,7 @@
 //! Every AI: a Claude ticket matches `claude` lines by session id or title (as Bun did); Codex, Gemini and Grok
 //! tickets match their own program's lines with the conversation id in them (`provider::terminal::is_open_command`).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -18,9 +25,61 @@ use super::shell::is_claude_command;
 use crate::provider::terminal::{is_ai_command, is_open_command};
 use crate::api::SessionInfo;
 
-/// A ticket linked to a conversation that a terminal may have open: (board, ticket id, session id, AI id). Only
-/// tickets with a session and a working folder count (Bun's `t.sessionId && t.workdir`).
-pub type Linked = Arc<dyn Fn() -> Vec<(String, String, String, String)> + Send + Sync>;
+/// A ticket with a conversation a terminal may have open.
+#[derive(Clone, Debug)]
+pub struct Convo {
+    pub slug: String,
+    pub id: String,
+    /// The conversation (session) id.
+    pub session: String,
+    /// The AI whose conversation it is.
+    pub ai: String,
+    /// Linked from an existing session (has a `workdir`): also matched by its session's title.
+    pub linked: bool,
+}
+
+/// One board's tickets with a conversation, by conversation id: built once per change of the board's listing.
+#[derive(Default)]
+pub struct Convos {
+    rows: Vec<Convo>,
+    by_session: HashMap<String, Vec<usize>>,
+    linked: Vec<usize>,
+}
+
+impl Convos {
+    pub fn new(rows: Vec<Convo>) -> Convos {
+        let mut by_session: HashMap<String, Vec<usize>> = HashMap::with_capacity(rows.len());
+        let mut linked = Vec::new();
+        for (i, c) in rows.iter().enumerate() {
+            by_session.entry(c.session.clone()).or_default().push(i);
+            if c.linked {
+                linked.push(i);
+            }
+        }
+        Convos { rows, by_session, linked }
+    }
+
+    fn with_session(&self, word: &str) -> impl Iterator<Item = &Convo> {
+        self.by_session.get(word).into_iter().flatten().map(|i| &self.rows[*i])
+    }
+
+    fn linked(&self) -> impl Iterator<Item = &Convo> {
+        self.linked.iter().map(|i| &self.rows[*i])
+    }
+}
+
+/// Every board's conversations (`Convos`), from the board index.
+pub type Linked = Arc<dyn Fn() -> Vec<Arc<Convos>> + Send + Sync>;
+
+/// A Claude line the board (or a script) runs headless: `-p`/`--print` is never a terminal the user has open.
+fn headless(line: &str) -> bool {
+    line.split_whitespace().any(|w| w == "-p" || w == "--print")
+}
+
+/// The words of a command line a conversation id may be (`--resume=<id>` and quoted ids too).
+fn words(line: &str) -> impl Iterator<Item = &str> {
+    line.split(|c: char| c.is_whitespace() || c == '=').map(|w| w.trim_matches(|c| c == '\'' || c == '"')).filter(|w| w.len() >= 8)
+}
 
 /// Told for a ticket whose open state changed: (board, ticket id).
 pub type Changed = Arc<dyn Fn(&str, &str) + Send + Sync>;
@@ -53,7 +112,7 @@ impl TerminalWatcher {
         *self.linked.write() = Some(f);
     }
 
-    fn linked(&self) -> Vec<(String, String, String, String)> {
+    fn linked(&self) -> Vec<Arc<Convos>> {
         let f = self.linked.read().clone();
         f.map(|f| f()).unwrap_or_default()
     }
@@ -62,24 +121,37 @@ impl TerminalWatcher {
         self.open.lock().contains(&format!("{slug}/{id}"))
     }
 
-    /// Which linked tickets the AI command lines show: a Claude session's id, or its title, in any claude line; another
-    /// AI's conversation id in a line of its own program.
-    pub fn matches(&self, linked: Vec<(String, String, String, String)>, cmds: &[String]) -> HashSet<String> {
+    /// Which tickets the AI command lines show: a conversation id as a word of a line of its AI's program (a Claude
+    /// line that isn't headless); for linked Claude tickets also the session's id or title anywhere in such a line.
+    /// Work per poll: the words of the AI lines, looked up; plus the linked tickets (few).
+    pub fn matches(&self, boards: Vec<Arc<Convos>>, cmds: &[String]) -> HashSet<String> {
         let mut next = HashSet::new();
         if cmds.is_empty() {
             return next;
         }
-        let all = cmds.iter().filter(|l| is_claude_command(l)).cloned().collect::<Vec<_>>().join("\n");
-        for (slug, id, session, ai) in linked {
-            let hit = if ai != crate::provider::CLAUDE {
-                cmds.iter().any(|l| is_open_command(&ai, l, &session))
-            } else {
-                !all.is_empty()
-                    && (all.contains(&session)
-                        || self.sessions.summary(&session).and_then(|s| s.get("title").and_then(|t| t.as_str()).map(str::to_string)).is_some_and(|t| !t.is_empty() && all.contains(&t)))
-            };
-            if hit {
-                next.insert(format!("{slug}/{id}"));
+        let is_claude = |l: &str| is_claude_command(l) && !headless(l);
+        let opens = |c: &Convo, l: &str| if c.ai == crate::provider::CLAUDE { is_claude(l) } else { is_open_command(&c.ai, l, &c.session) };
+        for line in cmds {
+            for w in words(line) {
+                for b in &boards {
+                    for c in b.with_session(w).filter(|c| opens(c, line)) {
+                        next.insert(format!("{}/{}", c.slug, c.id));
+                    }
+                }
+            }
+        }
+        let all = cmds.iter().filter(|l| is_claude(l)).cloned().collect::<Vec<_>>().join("\n");
+        if all.is_empty() {
+            return next;
+        }
+        for c in boards.iter().flat_map(|b| b.linked()).filter(|c| c.ai == crate::provider::CLAUDE) {
+            let key = format!("{}/{}", c.slug, c.id);
+            if next.contains(&key) {
+                continue;
+            }
+            let title = || self.sessions.summary(&c.session).and_then(|s| s.get("title").and_then(|t| t.as_str()).map(str::to_string));
+            if all.contains(&c.session) || title().is_some_and(|t| !t.is_empty() && all.contains(&t)) {
+                next.insert(key);
             }
         }
         next
@@ -88,8 +160,8 @@ impl TerminalWatcher {
     pub async fn poll(self: &Arc<Self>) {
         let me = self.clone();
         let Ok(linked) = tokio::task::spawn_blocking(move || me.linked()).await else { return };
-        // No linked ticket: nothing to look for (and no `ps`).
-        let cmds = if linked.is_empty() { Vec::new() } else { ai_commands().await };
+        // No conversation on any board: nothing to look for (and no `ps`).
+        let cmds = if linked.iter().all(|b| b.rows.is_empty()) { Vec::new() } else { ai_commands().await };
         let me = self.clone();
         let Ok(next) = tokio::task::spawn_blocking(move || me.matches(linked, &cmds)).await else { return };
         let changed: Vec<String> = {
@@ -133,32 +205,70 @@ mod tests {
     use super::*;
     use crate::api::StandIn;
 
+    fn row(t: &str, s: &str, ai: &str, linked: bool) -> Convo {
+        Convo { slug: "b".into(), id: t.into(), session: s.into(), ai: ai.into(), linked }
+    }
+
+    fn board(rows: Vec<Convo>) -> Vec<Arc<Convos>> {
+        vec![Arc::new(Convos::new(rows))]
+    }
+
     #[test]
     fn a_session_id_in_a_claude_command_marks_the_ticket_open() {
         let w = TerminalWatcher::new(Arc::new(StandIn), Arc::new(|_: &str, _: &str| {}));
-        w.set_linked(Arc::new(|| vec![("b".into(), "t1".into(), "abc-123".into(), "claude".into()), ("b".into(), "t2".into(), "zzz".into(), "claude".into())]));
-        let open = w.matches(w.linked(), &["claude --resume abc-123".into()]);
+        w.set_linked(Arc::new(|| board(vec![row("t1", "abc-12345", "claude", false), row("t2", "zzzzzzzz", "claude", true)])));
+        let open = w.matches(w.linked(), &["claude --resume abc-12345".into()]);
         assert_eq!(open, HashSet::from(["b/t1".to_string()]));
         assert!(w.matches(w.linked(), &[]).is_empty());
+        // `--resume=<id>` and a quoted id count too.
+        assert_eq!(w.matches(w.linked(), &["/x/claude --resume='abc-12345'".into()]), HashSet::from(["b/t1".to_string()]));
+    }
+
+    #[test]
+    fn the_boards_own_headless_claude_runs_are_no_terminal() {
+        let w = TerminalWatcher::new(Arc::new(StandIn), Arc::new(|_: &str, _: &str| {}));
+        let rows = board(vec![row("t1", "abc-12345", "claude", false), row("t2", "def-12345", "claude", true)]);
+        let cmds: Vec<String> = vec![
+            "claude -p --input-format stream-json --output-format stream-json --verbose --resume abc-12345".into(),
+            "claude --print --resume def-12345".into(),
+        ];
+        assert!(w.matches(rows, &cmds).is_empty());
     }
 
     #[test]
     fn each_ai_matches_its_own_terminal_line() {
         let w = TerminalWatcher::new(Arc::new(StandIn), Arc::new(|_: &str, _: &str| {}));
-        let row = |t: &str, s: &str, ai: &str| ("b".to_string(), t.to_string(), s.to_string(), ai.to_string());
-        let linked = vec![row("c", "c-1", "claude"), row("x", "x-1", "codex"), row("g", "g-1", "gemini"), row("k", "k-1", "grok"), row("k2", "k-2", "grok")];
+        let rows = vec![
+            row("c", "c-1-claude", "claude", false),
+            row("x", "x-1-codex0", "codex", false),
+            row("g", "g-1-gemini", "gemini", false),
+            row("k", "k-1-grok00", "grok", false),
+            row("k2", "k-2-grok00", "grok", true),
+        ];
         let cmds: Vec<String> = vec![
-            "/opt/homebrew/bin/codex resume x-1".into(),
-            "/Users/u/.gemini/bin/agy --conversation g-1".into(),
-            "/Users/u/.grok/bin/grok --resume k-1".into(),
+            "/opt/homebrew/bin/codex resume x-1-codex0".into(),
+            "/Users/u/.gemini/bin/agy --conversation g-1-gemini".into(),
+            "/Users/u/.grok/bin/grok --resume k-1-grok00".into(),
             // A Grok id in a codex line, and the board's own Grok run: neither opens k-2.
-            "codex resume k-2".into(),
+            "codex resume k-2-grok00".into(),
             "/Users/u/.grok/bin/grok --no-auto-update agent stdio".into(),
         ];
-        let open = w.matches(linked.clone(), &cmds);
+        let open = w.matches(board(rows), &cmds);
         assert_eq!(open, HashSet::from(["b/x".to_string(), "b/g".to_string(), "b/k".to_string()]));
         // A Claude ticket still needs a claude line: another AI's line with its id doesn't count.
-        let open = w.matches(vec![row("c", "c-1", "claude")], &["codex resume c-1".into()]);
+        let open = w.matches(board(vec![row("c", "c-1-claude", "claude", true)]), &["codex resume c-1-claude".into()]);
         assert!(open.is_empty());
+    }
+
+    #[test]
+    fn a_big_board_is_looked_up_not_walked() {
+        let w = TerminalWatcher::new(Arc::new(StandIn), Arc::new(|_: &str, _: &str| {}));
+        let rows: Vec<Convo> = (0..20_000).map(|i| row(&format!("t{i}"), &format!("{i:08}-session"), if i % 2 == 0 { "claude" } else { "codex" }, false)).collect();
+        let boards = board(rows);
+        let cmds: Vec<String> = vec!["claude --resume 00000042-session".into(), "codex resume 00000043-session".into(), "claude -p --resume 00000044-session".into()];
+        let t = std::time::Instant::now();
+        let open = w.matches(boards, &cmds);
+        assert_eq!(open, HashSet::from(["b/t42".to_string(), "b/t43".to_string()]));
+        assert!(t.elapsed() < std::time::Duration::from_millis(50), "{:?}", t.elapsed());
     }
 }

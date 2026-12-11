@@ -71,11 +71,13 @@ export function phoneStatus(t: StatusTicket, finish: FinishMark | null, att: { k
   }
 }
 
-/** "Answer 2 questions" as the reason after "Your turn ·": lower case first, and Review in plain words. */
+/** "Answer 2 questions" as the reason after "Your turn ·": lower case first, and Review in plain words. A reply's
+ *  label starts with the AI's name ("Gemini replied"), which keeps its capital. */
 export function turnReason(att: { kind: string; label: string } | null, limitLabel = ""): string {
   if (!att) return "";
   if (att.kind === "review") return "review the result";
   const label = att.kind === "limit" ? limitLabel : att.label;
+  if (att.kind === "reply") return label;
   return label.charAt(0).toLowerCase() + label.slice(1);
 }
 

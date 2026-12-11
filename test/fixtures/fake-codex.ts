@@ -8,7 +8,9 @@
 // account/rateLimits/read fails as Codex's does); {apiKey: true} → signed in with an API key; {usedPercent: N} → the
 // 5 hour window account/rateLimits/read reports (default 42; at 100 it says the limit is reached); {configModel,
 // configEffort} → the model and effort config/read says Codex's config.toml sets (default none); {forkNoFile: true} →
-// thread/fork writes no rollout for the copy (as when Codex writes it only later).
+// thread/fork writes no rollout for the copy (as when Codex writes it only later); {heldUntil: <epoch ms>} →
+// thread/resume answers "thread … already has an active writer" until then (a terminal's Codex still holds it), with
+// a coloured log line on stderr as Codex writes.
 // What a turn does depends on words in its message: CALL-TOOL (a ckanban update_status call), SHELL (a command),
 // ASK (asks to change a file and to run a board tool, and reports the answers), SLEEP (starts a detached `sleep 300`
 // and waits to be interrupted), JOB (a shell in a session of its own starts a background `bun` job and exits, as
@@ -212,6 +214,10 @@ rl.on("line", (line) => {
       return note("thread/started", { thread: { id: threadId } });
     case "thread/resume":
       if (!/^[0-9a-f-]{36}$/.test(m.params.threadId) || m.params.threadId.startsWith("00000000")) return fail(`no rollout found for thread id ${m.params.threadId}`);
+      if (state.heldUntil && Date.now() < state.heldUntil) {
+        process.stderr.write(`\x1b[2m${new Date().toISOString()}\x1b[0m \x1b[31mERROR\x1b[0m Failed to create session: thread-store conflict: thread ${m.params.threadId} already has an active writer\n`);
+        return fail(`thread ${m.params.threadId} already has an active writer`);
+      }
       return reply(threadReply(m.params.threadId, m.params));
     case "turn/start": {
       if (turn) return fail("a turn is already running");

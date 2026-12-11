@@ -96,7 +96,8 @@ export const OLD_CHAT_OK_MAX = 200;
 /** The message box's footer names an old chat only above this size; smaller ones just get the ask at Send. */
 export const OLD_LINE_MIN_TOKENS = 100_000;
 
-export const before = (e: SessionEntry, at: string | undefined) => !!at && !!e.at && e.at < at;
+export { before } from "./branchPoint";
+import { before } from "./branchPoint";
 
 export const CARDS = ["questions", "proposal", "branch", "huddle", "deletion", "scheduleDeletion", "helperRule", "teammate", "squad", "automation", "keys", "connect"] as const;
 

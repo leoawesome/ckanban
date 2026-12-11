@@ -496,6 +496,11 @@ pub trait Provider: Send + Sync {
     fn exit_words(&self, code: i32) -> String;
     /// Words for "no conversation `id` to resume".
     fn missing_words(&self, id: &str) -> String;
+    /// The run failed only because the conversation is still held by the AI's own program elsewhere (a terminal the
+    /// user just closed): the user's messages stay queued for the next run instead of being marked unsent.
+    fn held_elsewhere(&self, _error: &str) -> bool {
+        false
+    }
 
     // 4. Board tools and identity are part of `RunSetup` (`tools`, `identity`); each provider passes them its own way.
 

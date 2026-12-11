@@ -108,6 +108,9 @@ export interface SessionEntry {
   error?: true;
   /** A plain message of the user's: the chat can rewind to it. */
   rewind?: true;
+  /** In a copy whose own chat carries the copied messages (Grok's Branch): whether this entry is one of them. Set only
+   *  there, where it decides what came before the branch instead of the times (Grok's have whole minutes). */
+  copied?: boolean;
   agent?: AgentInfo;
   /** A workflow Claude started (kind "workflow"): its phases and helper agents. */
   workflow?: WorkflowInfo;

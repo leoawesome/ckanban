@@ -141,7 +141,10 @@ Codex (`codex/`, see its `mod.rs` for the files): one `codex app-server` per run
 `run::spawn_run` so the board gets the usual `RunHandle`. `start` sends `initialize`, `account/read` (signed out: the
 run ends at once with `runner::NOT_SIGNED_IN`, which `setup_hint` turns into "Run `codex login`..."), `thread/start`
 (or `thread/resume` for `Conversation::Resume`; Codex picks a new thread's id and the synthetic `init` event reports
-it), then `turn/start` with the first message. `send` becomes `turn/steer` while a turn runs, else a new `turn/start`;
+it), then `turn/start` with the first message. A thread a terminal's `codex resume` just had open stays locked by
+Codex's shared background server for about a minute ("already has an active writer"): the run asks again every 3 s
+for up to 2 minutes with a live line saying why, then ends with `runner::HELD_ELSEWHERE`, and `held_elsewhere` makes
+the board keep the messages queued for the next run. `send` becomes `turn/steer` while a turn runs, else a new `turn/start`;
 `stop` is `turn/interrupt`, then input closed, then the group killed, and the shell commands Codex left (they live in
 groups of their own) are swept from its process tree listed at the stop, plus every process tagged with the run's
 `CKANBAN_CODEX_RUN` (a background job whose shell is gone; macOS hides system programs' environment, so those are

@@ -166,6 +166,11 @@ pub fn thread_params(s: &RunSetup, r: &Rights, resume: Option<&str>, daemon: &Ma
     if let Some(m) = s.model.as_deref().filter(|m| !m.is_empty()) {
         p["model"] = m.into();
     }
+    // The thread starts with the effort each turn asks for (`turn_params`), so Codex's answer (the run's init event)
+    // reports the effort the run really uses, not its model's default.
+    if let Some(e) = s.effort.as_deref().filter(|e| !e.is_empty()) {
+        p["config"]["model_reasoning_effort"] = e.into();
+    }
     let note = match r {
         Rights::Outputs { dir, .. } => Some(outputs_note(&s.cwd.to_string_lossy(), dir)),
         _ => None,
@@ -292,6 +297,15 @@ mod tests {
         assert_eq!(p["sandbox"], "danger-full-access");
         assert_eq!(p["ephemeral"], false);
         assert_eq!(p["model"], "gpt-6.2-sol");
+        assert!(p["config"].get("model_reasoning_effort").is_none());
+    }
+
+    #[test]
+    fn the_thread_starts_with_the_runs_effort() {
+        let s = RunSetup { effort: Some("low".into()), ..setup() };
+        for resume in [None, Some("th1")] {
+            assert_eq!(thread_params(&s, &rights(&s, true), resume, &Map::new())["config"]["model_reasoning_effort"], "low");
+        }
     }
 
     #[test]

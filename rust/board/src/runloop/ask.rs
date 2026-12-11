@@ -19,8 +19,6 @@ use super::board::{RunLoop, ts};
 use crate::provider::{BoardTools, CLAUDE, Conversation, Features, Identity, Narrow, RunSetup, RunWatch};
 use crate::runs::js;
 
-static SENTENCE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"[^.!?]+[.!?]+(\s|$)|[^.!?]+$").unwrap());
-
 /// `oneLine`.
 fn one_line(s: &str) -> String {
     js::trim(&js::squash_ws(s)).to_string()
@@ -31,12 +29,29 @@ fn clip(s: &str, n: usize) -> String {
     if js::len16(s) > n { format!("{}…", js::head16(s, n - 1)) } else { s.to_string() }
 }
 
-/// `sentences(text, 5)`.
+/// `sentences(text, 5)`: the first 5 sentences of `text` on one line, at most 1500 characters. A sentence ends only
+/// at `.`, `!` or `?` followed by a space or the end, so "apple.txt", "claude.ai" and "v1.2" stay inside their
+/// sentence; nothing before the cut is ever dropped, and text with no closing dot counts as one sentence.
 pub fn sentences(text: &str) -> String {
     let flat = one_line(text);
-    let parts: Vec<&str> = SENTENCE.find_iter(&flat).map(|m| m.as_str()).collect();
-    let joined = if parts.is_empty() { flat.clone() } else { parts.iter().take(5).copied().collect::<String>() };
-    clip(js::trim(&joined), 1500)
+    let mut ends = 0;
+    let mut cut = flat.len();
+    let mut chars = flat.char_indices().peekable();
+    while let Some((_, c)) = chars.next() {
+        if !matches!(c, '.' | '!' | '?') {
+            continue;
+        }
+        let next = chars.peek().copied();
+        if next.is_some_and(|(_, n)| !n.is_whitespace()) {
+            continue; // "apple.txt", "v1.2", or more of "?!" / "..." still to come
+        }
+        ends += 1;
+        if ends == 5 {
+            cut = next.map_or(flat.len(), |(i, _)| i);
+            break;
+        }
+    }
+    clip(js::trim(&flat[..cut]), 1500)
 }
 
 /// The Ask pass's variable (`Identity::ask`) and the header the board's tools send it in.
@@ -286,6 +301,26 @@ mod tests {
         drop_pass(&pass);
         assert_eq!(ask_target(&pass), None);
         assert!(ask_gate("GET", "/api/profiles/kb/tickets/t_1", &pass, false).is_err());
+    }
+
+    #[test]
+    fn sentences_keep_file_names_domains_and_versions() {
+        let a = "I wrote APPLE into apple.txt in the folder. Publishing needs claude.ai artifacts, so that step needs a Claude ticket.";
+        assert_eq!(sentences(a), a);
+        assert_eq!(sentences("Updated to v1.2.3 and node 20.1. Done"), "Updated to v1.2.3 and node 20.1. Done");
+        assert_eq!(sentences("  no final dot here,\n just words  "), "no final dot here, just words");
+        assert_eq!(sentences("apple.txt"), "apple.txt");
+        assert_eq!(sentences("Really?! Yes... see e.g.x"), "Really?! Yes... see e.g.x");
+        assert_eq!(sentences(""), "");
+    }
+
+    #[test]
+    fn sentences_stop_after_five() {
+        let t = "One a.txt. Two b.io! Three? Four 1.5. Five. Six. Seven";
+        assert_eq!(sentences(t), "One a.txt. Two b.io! Three? Four 1.5. Five.");
+        assert_eq!(sentences("A. B. C. D. E."), "A. B. C. D. E.");
+        let long = "x".repeat(2000);
+        assert_eq!(js::len16(&sentences(&long)), 1500);
     }
 
     #[test]
