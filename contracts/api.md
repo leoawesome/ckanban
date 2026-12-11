@@ -594,10 +594,22 @@ Each bot (`claude`, `you` or a teammate in handle form: lowercase letters, digit
   .../accounts/add` (the next letter, at most 6; `{added, state}`), `.../active {id}` (new runs use it, and it is `home`), `.../auto {on}` (switch by itself; off keeps the account in use as home; 400 without `on`), `.../chrome
   {id}` (the account Chrome is paired with), `.../remove {id}` (off the list only; A can't be removed; 404 unknown
   id). `POST /api/claude-signin/start {account}` signs an added account in, in its own folder (404 unknown).
-  Runs: a ticket run that needs Chrome (it picked a Chrome itself, needs a `chrome-...` device, is tagged chrome
-  or browser, or its title or text names a deviceId, `select_browser` or `list_connected_browsers`; only mentioning
-  Chrome doesn't count) uses the Chrome account, every other run and side call the active one; an account other than Chrome's
-  runs without `--chrome`. The ticket gets `claudeAccount` `{id, name, chrome}` (null with one account).
+  Runs: a ticket run that needs Chrome uses the Chrome account, every other run and side call the active one; an
+  account other than Chrome's runs without `--chrome`. The ticket gets `claudeAccount` `{id, name, chrome, chromeWhy?}`
+  (null with one account). Why a ticket needs Chrome (`chromeWhy`, strongest first): `"used"` one of its runs called
+  a Claude in Chrome tool (`mcp__claude-in-chrome__*`): the first call writes `usedChrome: true` and `usedChromeAt`
+  (and, mid-run, `claudeAccount.chrome: true`, `chromeWhy: "used"`); `"browser"` it picked a Chrome itself
+  (`browsers` kind chrome, or the old `chrome`); `"needs"` a `chrome-...` device; `"tag"` tagged chrome or browser;
+  `"text"` its title or text names a deviceId, `select_browser`, `list_connected_browsers` or `claude-in-chrome__`
+  (only mentioning Chrome doesn't count), unless a whole work run of it ended with its result line on Chrome's account
+  without a Chrome call: that writes `ranWithoutChrome` (the time) and the text no longer counts. Evidence is written
+  only with several accounts. A limit wait on Chrome's account copies it as `limit.chromeWhy`.
+  Run on B now: `POST /api/profiles/:slug/tickets/:id/limit {action: "run-without-chrome"}` (user only: 403 from a
+  run) for a ticket waiting for Chrome's account because it needs Chrome (`outcome: "limit"`, `limit.chrome`, and it
+  still needs Chrome): its next run starts now on the account new runs use when it has usage left and is signed in,
+  else the first such one in list order, without `--chrome`; 202 `{account: name, ticket}`. 409 when the ticket isn't
+  waiting for Chrome's account, is running, or no other account has usage left. The ticket holds `noChromeRun`
+  `{account, at}` until that run starts; later runs still need Chrome.
   Switch by itself (`auto`, default on): a run that hits its usage limit marks its account out (`out`); when it was
   the active one, the next account (list order) not out and whose saved usage isn't full becomes active and event
   `claude-accounts.switched` `{text}` goes out ("A ran out. New runs use B until A resets at 22:00."). A run that
@@ -1208,7 +1220,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 | POST | `/notify` | `{message, urgent?, why?}`; only this ticket's own run | 200 `Notifier.message()` result | 403, 400, `MessageError` |
 | POST | `/cap-continue` | `{addUsd}` | 202 `TicketView` | 403 run header, 400, 409 |
 | POST | `/stall` | `{action: "stop"\|"wait"\|"restart"}` | 200 `TicketView` | 403 run header, 400, 409 |
-| POST | `/limit` | `{action: "continue"}` or `{auto: boolean}` | 202 `TicketView` for continue, 200 for auto | 403 run header, 400, 409 |
+| POST | `/limit` | `{action: "continue"}`, `{action: "run-without-chrome"}` (Claude accounts: run on B now) or `{auto: boolean}` | 202 `TicketView` for continue, 202 `{account, ticket}` for run-without-chrome, 200 for auto | 403 run header, 400, 409 |
 | POST | `/check-pr` | | 200 `{state, ticket}` | |
 | POST | `/pr/refresh` | `{force?}` | 200 `{pr, ticket}` | `PrError`, 502 |
 | POST | `/pr/send-failures` | | 202 `TicketView` | 403 run header, `PrError`, 409, 502 |

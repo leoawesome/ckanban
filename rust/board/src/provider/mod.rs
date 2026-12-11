@@ -296,6 +296,9 @@ pub struct RunSetup {
     /// The run needs Claude in Chrome (`claude_accounts::needs_chrome`): with several Claude accounts it runs on the
     /// one Chrome is paired with; every other run uses the active account.
     pub needs_chrome: bool,
+    /// Run on this Claude account (its id), without Chrome: the one-off "Run on B now" of a ticket waiting for
+    /// Chrome's account. None: `needs_chrome` decides.
+    pub account: Option<String>,
 }
 
 /// A run with narrower rights than a chat's (the Telegram front desk). Tool names are the provider's own (Claude's

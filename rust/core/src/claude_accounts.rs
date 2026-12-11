@@ -272,6 +272,28 @@ impl Accounts {
         Some(Switch::Out { from: self.name(id), to: self.name(&next), until: reset })
     }
 
+    /// The account a one-off run without Chrome uses ("Run on B now" on a ticket waiting for Chrome's account): the
+    /// one new runs use when it has usage left and is signed in, else the first such one in list order. None with
+    /// one account, or when none has usage left.
+    pub fn with_usage_left(&self, root: &Path, now: f64) -> Option<&Account> {
+        if self.list.len() < 2 {
+            return None;
+        }
+        if self.usable(root, &self.active, now) {
+            return self.get(&self.active);
+        }
+        self.list.iter().find(|a| self.usable(root, &a.id, now))
+    }
+
+    /// What a run on account `id` uses (an override names it); None with one account or an unknown id.
+    pub fn run_on(&self, root: &Path, id: &str) -> Option<RunAccount> {
+        if self.list.len() < 2 {
+            return None;
+        }
+        let a = self.get(id)?;
+        Some(RunAccount { id: a.id.clone(), name: a.name.clone(), dir: config_dir(root, &a.id), chrome: a.id == self.chrome })
+    }
+
     /// Where a run cut off on `ran_out_id` carries on now: the account new runs use, when switching by itself is on,
     /// it is another one with usage left and signed in, and the run doesn't need Chrome (those stay on Chrome's account).
     pub fn carry_on_with(&self, root: &Path, ran_out_id: &str, needs_chrome: bool, now: f64) -> Option<&Account> {
@@ -327,33 +349,51 @@ pub fn for_run(root: &Path, needs_chrome: bool) -> Option<RunAccount> {
     Accounts::load(root).for_run(root, needs_chrome)
 }
 
-/// Whether a ticket's runs need Claude in Chrome: the ticket picked a Chrome itself (`browsers`, or the old `chrome`),
-/// needs a Chrome device (`needs: ["chrome-..."]`), is tagged chrome or browser, or its title or text tells the run how
-/// to reach Chrome (a posting schedule's tickets name the deviceId or `select_browser`). Only mentioning Chrome or the
-/// browser doesn't count: a ticket about the Chrome extension or a browser bug is code work and can run on any
-/// account. A board's default Chrome doesn't count either: most boards have one, and code tickets on them don't need
-/// it. A wrong yes only keeps a run on Chrome's account, as before accounts existed.
+/// Whether a ticket's runs need Claude in Chrome: `chrome_why` says so.
 pub fn needs_chrome(ticket: &Map<String, Value>) -> bool {
+    chrome_why(ticket).is_some()
+}
+
+/// Why a ticket's runs need Claude in Chrome, None when they don't. From strongest to weakest:
+/// - `"used"`: one of its runs called a Claude in Chrome tool (`usedChrome`, written as the run calls it);
+/// - `"browser"`: it picked a Chrome itself (`browsers`, or the old `chrome`);
+/// - `"needs"`: it needs a Chrome device (`needs: ["chrome-..."]`);
+/// - `"tag"`: it is tagged chrome or browser;
+/// - `"text"`: its title or text tells the run how to reach Chrome (a posting schedule's tickets name the deviceId or
+///   `select_browser`), unless a whole run of it already went by without Chrome (`ranWithoutChrome`): that evidence
+///   wins over the guess. Only mentioning Chrome or the browser doesn't count: a ticket about the Chrome extension or
+///   a browser bug is code work and can run on any account.
+///
+/// A board's default Chrome doesn't count: most boards have one, and code tickets on them don't need it. A wrong yes
+/// only keeps a run on Chrome's account, as before accounts existed.
+pub fn chrome_why(ticket: &Map<String, Value>) -> Option<&'static str> {
+    if ticket.get("usedChrome").is_some_and(|v| !v.is_null() && v != &Value::Bool(false)) {
+        return Some("used");
+    }
     let picks = ticket.get("browsers").and_then(Value::as_array);
     if picks.into_iter().flatten().any(|p| p.get("kind").and_then(Value::as_str) == Some("chrome")) {
-        return true;
+        return Some("browser");
     }
     if ticket.get("chrome").and_then(Value::as_str).is_some_and(|c| !c.is_empty()) {
-        return true;
+        return Some("browser");
     }
     let list = |k: &str| ticket.get(k).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_lowercase).collect::<Vec<_>>();
     if list("needs").iter().any(|n| n.starts_with("chrome")) {
-        return true;
+        return Some("needs");
     }
     if list("tags").iter().any(|t| t.contains("chrome") || t.contains("browser")) {
-        return true;
+        return Some("tag");
+    }
+    if ticket.get("ranWithoutChrome").is_some_and(|v| !v.is_null() && v != &Value::Bool(false)) {
+        return None;
     }
     // How a run is told to use Claude in Chrome; words a run can't act on without the browser.
     const HOW: [&str; 4] = ["deviceid", "select_browser", "list_connected_browsers", "claude-in-chrome__"];
-    ["title", "body"].iter().filter_map(|k| ticket.get(*k).and_then(Value::as_str)).any(|s| {
+    let guessed = ["title", "body"].iter().filter_map(|k| ticket.get(*k).and_then(Value::as_str)).any(|s| {
         let s = s.to_lowercase();
         HOW.iter().any(|h| s.contains(h))
-    })
+    });
+    guessed.then_some("text")
 }
 
 /// Claude Code's Keychain item for a config folder (Claude 2.1+, as Orca's `claudeKeychainService`).
@@ -566,6 +606,49 @@ mod tests {
         // Talking about Chrome or the browser is not using it.
         assert!(!needs_chrome(&t(json!({ "title": "Several Claude accounts", "body": "the Claude in Chrome extension only pairs with its own account" }))));
         assert!(!needs_chrome(&t(json!({ "title": "Fix the browser pane crash", "needs": ["iphone-15"] }))));
+    }
+
+    #[test]
+    fn evidence_from_runs_decides_over_the_text() {
+        let t = |v: Value| v.as_object().unwrap().clone();
+        let text = json!({ "title": "Posting", "body": "Use Chrome deviceId 8e2..." });
+        assert_eq!(chrome_why(&t(text.clone())), Some("text"));
+        // A whole run went by without Chrome: the guess from the text no longer counts.
+        let mut ran = text.clone();
+        ran["ranWithoutChrome"] = json!("2026-12-11T05:00:00.000Z");
+        assert_eq!(chrome_why(&t(ran.clone())), None);
+        // A run that called a Chrome tool wins over everything.
+        ran["usedChrome"] = json!(true);
+        assert_eq!(chrome_why(&t(ran)), Some("used"));
+        assert_eq!(chrome_why(&t(json!({ "title": "x", "usedChrome": true }))), Some("used"));
+        // A pick, a need or a tag still says Chrome after a run without it.
+        let r = json!("2026-12-11T05:00:00.000Z");
+        assert_eq!(chrome_why(&t(json!({ "title": "x", "ranWithoutChrome": r, "browsers": [{ "kind": "chrome", "id": "d" }] }))), Some("browser"));
+        assert_eq!(chrome_why(&t(json!({ "title": "x", "ranWithoutChrome": r, "chrome": "8e2" }))), Some("browser"));
+        assert_eq!(chrome_why(&t(json!({ "title": "x", "ranWithoutChrome": r, "needs": ["chrome-personal"] }))), Some("needs"));
+        assert_eq!(chrome_why(&t(json!({ "title": "x", "ranWithoutChrome": r, "tags": ["browser"] }))), Some("tag"));
+        assert_eq!(chrome_why(&t(json!({ "title": "x", "usedChrome": false }))), None);
+    }
+
+    #[test]
+    fn one_run_without_chrome_uses_an_account_with_usage_left() {
+        let root = tmp("left");
+        two(&root);
+        let mut a = Accounts::load(&root);
+        let now = 1_000.0;
+        // A (in use, Chrome's) is out: B, the first with usage left.
+        a.out.insert("default".into(), now + 60_000.0);
+        assert_eq!(a.with_usage_left(&root, now).map(|x| x.id.as_str()), Some("b"));
+        a.active = "b".into();
+        assert_eq!(a.with_usage_left(&root, now).map(|x| x.id.as_str()), Some("b"));
+        // Every account out: none.
+        a.out.insert("default".into(), now + 60_000.0);
+        a.out.insert("b".into(), now + 60_000.0);
+        assert!(a.with_usage_left(&root, now).is_none());
+        let r = a.run_on(&root, "b").unwrap();
+        assert_eq!((r.name.as_str(), r.chrome), ("B", false));
+        assert!(a.run_on(&root, "zz").is_none());
+        assert!(Accounts::default().run_on(&root, "default").is_none());
     }
 
     #[test]

@@ -112,6 +112,10 @@ pub struct RunSt {
     pub check_changed: bool,
     /// The files a shape check lists (worked out before `finish`, only when the run ends with one: `shape.rs`).
     pub shape_files: Option<Vec<Value>>,
+    /// This attempt could call Claude in Chrome (it has the tools, on Chrome's account or with one account).
+    pub chrome_possible: bool,
+    /// This attempt called a Claude in Chrome tool.
+    pub called_chrome: bool,
 }
 
 pub struct ActiveRun {

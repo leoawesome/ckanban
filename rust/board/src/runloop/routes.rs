@@ -230,8 +230,13 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
                 runs.continue_after_limit(slug, id, false).map_err(or(400))?;
                 return Ok(Reply::Json(202, view(id)));
             }
+            // "Run on B now": one run on the account with usage left, without Claude in Chrome.
+            if b.get("action").and_then(Value::as_str) == Some("run-without-chrome") {
+                let account = runs.run_without_chrome(slug, id).map_err(err)?;
+                return Ok(Reply::Json(202, json!({ "account": account, "ticket": view(id) })));
+            }
             let Some(auto) = b.get("auto").and_then(Value::as_bool) else {
-                return Err(bad("send {action: \"continue\"} or {auto: true|false}"));
+                return Err(bad("send {action: \"continue\"}, {action: \"run-without-chrome\"} or {auto: true|false}"));
             };
             runs.set_auto_continue(slug, id, auto).map_err(err)?;
             Ok(Reply::Json(200, view(id)))
