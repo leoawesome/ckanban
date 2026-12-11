@@ -929,7 +929,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
               onCheckPr={() => act(() => api.checkPr(slug, ticket.id))}
               onReportBug={() => setReportingBug(true)}
               onHuddle={tabs.includes("huddle") ? undefined : () => setTab("huddle")}
-              onContext={ai.capabilities.contextPanel ? () => { setTab("chat"); setContextRequest(Date.now()); } : undefined}
+              onContext={ai.capabilities.contextPanel || ai.capabilities.contextTotal ? () => { setTab("chat"); setContextRequest(Date.now()); } : undefined}
               onDelete={() => setConfirmDelete(true)} />
             {!phone && <button className="icon-btn" onClick={onClose} aria-label="Close" title="Close (Esc)"><CloseIcon /><KeyHint keys="Esc" /></button>}
           </div>
@@ -1020,7 +1020,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
             columns={statusOptions} current={boardColumnOf(ticket)} onMove={(s) => setStatus(menuPick(ticket, s as Status))}
             goal={att && goal && !working ? { label: goal.button, onGo: goTo } : null}
             cost={planChip} onCost={() => openTab("usage")}
-            onContext={ai.capabilities.contextPanel ? () => { setTab("chat"); setContextRequest(Date.now()); } : undefined}
+            onContext={ai.capabilities.contextPanel || ai.capabilities.contextTotal ? () => { setTab("chat"); setContextRequest(Date.now()); } : undefined}
             pin={canPin ? { on: pinned, toggle: togglePin } : null} star={{ on: !!ticket.important, toggle: toggleStar }}
             help={help} onHelp={(kind) => { setTab("chat"); void help.ask(kind); }} onRename={rename} />
         )}

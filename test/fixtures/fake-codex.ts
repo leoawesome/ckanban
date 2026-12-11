@@ -122,7 +122,7 @@ async function runTurn(text: string) {
   const fin = item("agentMessage", { text: words, phase: "final_answer" });
   note("item/started", { item: { ...fin, text: "" } });
   note("item/completed", { item: fin });
-  note("thread/tokenUsage/updated", { tokenUsage: { last: { totalTokens: 10 } } });
+  note("thread/tokenUsage/updated", { threadId, turnId: t.id, tokenUsage: { total: { totalTokens: 20000 }, last: { totalTokens: 12345 }, modelContextWindow: 258400 } });
   note("turn/completed", { threadId, turn: { id: t.id, status: "completed", items: [fin], durationMs: 5 } });
   turn = null;
 }

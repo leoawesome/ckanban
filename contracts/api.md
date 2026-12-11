@@ -1045,8 +1045,8 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 | PATCH | `/queued/:msgId` | `{text}` | 200 `TicketView` | 400, 404, 409 |
 | DELETE | `/queued/:msgId` | | 200 `TicketView` | 404, 409 |
 | POST | `/stop` | body ignored | 200 `{stopped}`; the user's Stop on a main ticket gives `{stopped, tools}` | 403 run rights |
-| GET | `/context` | | 200 cached context usage | |
-| POST | `/context` | user only | 200 fresh context usage | 403, 409 |
+| GET | `/context` | | 200 cached context usage. Claude: its `/context` report with categories. Codex, Gemini, Grok (`contextTotal`): the run log's last `system`/`context_usage` event as `{report: {model, used, window, percent, categories: [], mcpServers: [], builtinTools: [], memoryFiles: [], skills: [], provider}, checkedAt}` | 409 an AI with neither `contextPanel` nor `contextTotal` |
+| POST | `/context` | user only | 200 fresh context usage (another AI: its last reported numbers again, nothing started; none yet: `error` says so) | 403, 409 |
 | GET | `/activity` | query `before` (byte offset) | 200 `{entries: ActivityEntry[], before}` | 400 bad offset |
 | GET | `/conversation` | query `limit` (1..500, default 100), `before` | 200 `{entries: SessionEntry[], start, total, title}` | |
 | GET | `/tool/:toolUseId` | | 200 tool call detail (current and earlier sessions) | 404 |

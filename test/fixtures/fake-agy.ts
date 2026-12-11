@@ -61,7 +61,8 @@ const ask = (method: string, params: unknown) =>
   });
 let cancel: (() => void) | null = null;
 
-const models = () => ({ availableModels: MODELS.map((m) => ({ modelId: m, name: m })), currentModelId: model });
+// Grok lists each model's window (`_meta.totalContextTokens`); agy gives it in `usage_update` instead.
+const models = () => ({ availableModels: MODELS.map((m) => ({ modelId: m, name: m, ...(grok ? { _meta: { totalContextTokens: 256000 } } : {}) })), currentModelId: model });
 
 async function prompt(id: unknown, sessionId: string, text: string) {
   let cancelled = false;
@@ -121,7 +122,7 @@ async function prompt(id: unknown, sessionId: string, text: string) {
     await Promise.race([stop, new Promise((r) => setTimeout(r, 300_000))]);
     update(sessionId, { sessionUpdate: "tool_call_update", ...base, status: "failed" });
   }
-  const answer = (stopReason: string, usage: Record<string, number>) => (grok ? { stopReason, _meta: { totalTokens: 9, usage } } : { stopReason, usage });
+  const answer = (stopReason: string, usage: Record<string, number>) => (grok ? { stopReason, _meta: { totalTokens: 22444, usage } } : { stopReason, usage });
   if (cancelled) {
     send({ id, result: answer("cancelled", { inputTokens: 1, outputTokens: 0, totalTokens: 1 }) });
     return;
@@ -131,7 +132,8 @@ async function prompt(id: unknown, sessionId: string, text: string) {
   if (text.includes("RESULT-DONE")) words += '\nCKANBAN_RESULT: {"status":"done","prUrl":null,"summary":"fake agy done"}';
   update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: words.slice(0, 5) }, messageId: `step-${step}` });
   update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: words.slice(5) }, messageId: `step-${step}` });
-  update(sessionId, { sessionUpdate: "usage_update", used: 1000, size: 1048576 });
+  // agy says how full the session is; Grok has no usage_update (its answer's `_meta.totalTokens` says it).
+  if (!grok) update(sessionId, { sessionUpdate: "usage_update", used: 1000, size: 1048576 });
   cancel = null;
   if (grok) send({ method: "_x.ai/session_notification", params: { sessionId, update: { sessionUpdate: "turn_completed", stop_reason: "end_turn", usage: { inputTokens: 100 } } } });
   send({ id, result: answer("end_turn", { inputTokens: 100, outputTokens: 10, cachedReadTokens: 5, thoughtTokens: 2, totalTokens: 117 }) });

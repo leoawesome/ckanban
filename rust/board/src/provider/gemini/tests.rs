@@ -55,6 +55,12 @@ fn a_real_prompt_reads_like_a_claude_run() {
     let texts: Vec<&Value> = events.iter().filter(|e| e["type"] == "assistant" && e["message"]["content"][0]["type"] == "text").collect();
     assert_eq!(texts.len(), 2, "the answer, then the second prompt's");
     assert_eq!(events.last().unwrap()["result"], "4242");
+    // agy's `usage_update`s are the context use (the opening `used: 0` left out), quiet on the card.
+    let ctx: Vec<&Value> = events.iter().filter(|e| e["subtype"] == "context_usage").collect();
+    assert!(!ctx.is_empty());
+    assert!(ctx.iter().all(|e| e["used"].as_u64().unwrap() > 0 && e["window"] == 1048576 && e["provider"] == "gemini" && e["session_id"] == "e1fac750"));
+    assert_eq!(ctx[0]["used"], 11621);
+    assert_eq!(summarize_event(ctx[0], false), None);
     // The run's final text is the last message.
     let p = crate::provider::acp::AcpProvider::new(GeminiDialect::new("agy"));
     use crate::provider::Provider;

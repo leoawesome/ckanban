@@ -749,7 +749,7 @@ impl QuickChats {
         let mut env = crate::provider::claude::run_env(&setup);
         crate::provider::claude::runner::artifact_env(&mut env, setup.features.artifacts);
         let cwd = profile.get("path").and_then(Value::as_str).unwrap_or("").to_string();
-        Ok(Some(crate::chat::context::ContextSpec { session_id: sid, cwd, args, env }))
+        Ok(Some(crate::chat::context::ContextSpec { session_id: sid, cwd, args, env, reported: None }))
     }
 
     /// The run a message of the chat starts (`runSetup`), without its folder and message.

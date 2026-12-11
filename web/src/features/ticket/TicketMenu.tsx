@@ -177,7 +177,7 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
               <button role="menuitem" className="menu-item" onClick={pick(onContext)}>
                 <span className="menu-icon" aria-hidden><InfoIcon size={14} /></span>
                 <span className="menu-label">Context</span>
-                <span className="menu-hint">how much Claude is holding in mind</span>
+                <span className="menu-hint">how much {otherAi ?? "Claude"} is holding in mind</span>
               </button>
             )}
             {onHuddle && (

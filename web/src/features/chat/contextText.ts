@@ -15,6 +15,8 @@ export interface ContextReport {
   builtinTools: { name: string; tokens: number }[];
   memoryFiles: { type: string; path: string; tokens: number }[];
   skills: { name: string; source: string; tokens: number }[];
+  /** Another AI's own total (Codex, Gemini, Grok): "codex"; Claude's `/context` report has none. */
+  provider?: string | null;
 }
 export interface ContextView {
   state: "none" | "idle" | "running";
@@ -125,6 +127,12 @@ export const percentText = (p: number | null) => (p === null ? "—" : `${p.toFi
 export function chipText(v: ContextView | null): string {
   return v?.result ? `${Math.round(v.result.report.percent)}%` : "Context";
 }
+
+/** Another AI's report has only the total: no categories to list. */
+export const totalOnly = (r: ContextReport) => r.categories.length === 0;
+
+/** The one line under a total-only view: "Codex doesn't report a breakdown, only the total." */
+export const noBreakdownText = (name: string) => `${name} doesn't report a breakdown, only the total.`;
 
 /** "Checked just now", "Checked 2 min ago", "Checked 3 h ago". */
 export function checkedText(iso: string, now: number): string {

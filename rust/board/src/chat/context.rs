@@ -3,6 +3,10 @@
 //! to the session it resumes, so it runs on a throwaway copy of the session file (deleted afterwards).
 //!
 //! Claude-only: runs Claude Code's own `/context` on a copy of its session file (`Capabilities::context_panel`).
+//!
+//! Another AI that reports its tokens (`Capabilities::context_total`: Codex, Gemini, Grok) gets the total only: the
+//! run's latest `system`/`context_usage` event from the ticket's run log (`reported_from_log`), stored in the same
+//! shape with no categories, so nothing is started for it.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -225,6 +229,57 @@ pub struct ContextSpec {
     /// The chat's run flags (any --resume/--session-id in them is replaced).
     pub args: Vec<String>,
     pub env: BTreeMap<String, String>,
+    /// Another AI's own numbers (`reported_from_log`): the result as is (`{report, checkedAt}`), or why there is none
+    /// yet. None: run Claude's `/context`.
+    pub reported: Option<Result<Value, String>>,
+}
+
+/// How far back from the end of a run log `reported_from_log` looks. Each turn ends with a `context_usage` event (after
+/// its last model call), and tool output in the log is cut at 20 kB, so the last one is near the end.
+const REPORT_TAIL: u64 = 1 << 20;
+
+/// The latest `system`/`context_usage` event of conversation `session_id` in a ticket's run log (`activity.jsonl`; a
+/// log compressed in Done has none to give), as a Context result: `{report: {model, used, window, percent, categories:
+/// [], ...}, checkedAt}` with the event's time. Reads only the log's last MiB. Blocking.
+pub fn reported_from_log(log: &std::path::Path, session_id: &str) -> Option<Value> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(log).ok()?;
+    let len = f.metadata().ok()?.len();
+    let start = len.saturating_sub(REPORT_TAIL);
+    f.seek(SeekFrom::Start(start)).ok()?;
+    let mut buf = Vec::new();
+    f.read_to_end(&mut buf).ok()?;
+    let text = String::from_utf8_lossy(&buf);
+    // The first line of a cut tail may be partial: it doesn't parse and is skipped.
+    for line in text.rsplit('\n') {
+        if !line.contains("\"context_usage\"") {
+            continue;
+        }
+        let Some(l) = js::parse(line) else { continue };
+        let ev = l.get("event")?;
+        if ev.get("type").and_then(Value::as_str) != Some("system") || ev.get("subtype").and_then(Value::as_str) != Some("context_usage") {
+            continue;
+        }
+        let sid = ev.get("session_id").and_then(Value::as_str).unwrap_or("");
+        if !sid.is_empty() && sid != session_id {
+            // An earlier conversation's (before a fresh chat): older lines are older still.
+            return None;
+        }
+        let used = ev.get("used").and_then(Value::as_f64)?;
+        let window = ev.get("window").and_then(Value::as_f64).filter(|w| *w > 0.0)?;
+        let model = ev.get("model").and_then(Value::as_str).filter(|m| !m.is_empty());
+        let percent = (used / window * 1000.0).round() / 10.0;
+        let at = l.get("at").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| ckanban_core::time::iso(ckanban_core::time::now_ms()));
+        return Some(json!({
+            "report": {
+                "model": model, "used": num(used), "window": num(window), "percent": num(percent),
+                "categories": [], "mcpServers": [], "builtinTools": [], "memoryFiles": [], "skills": [],
+                "provider": ev.get("provider").cloned().unwrap_or(Value::Null),
+            },
+            "checkedAt": at,
+        }));
+    }
+    None
 }
 
 const DROP_WITH_VALUE: [&str; 7] = ["--input-format", "--output-format", "--resume", "--session-id", "--append-system-prompt", "--max-budget-usd", "--permission-prompt-tool"];
@@ -470,6 +525,9 @@ impl ContextUsage {
     }
 
     async fn run(&self, spec: &ContextSpec) -> Result<Value, String> {
+        if let Some(r) = &spec.reported {
+            return r.clone();
+        }
         let projects = crate::provider::claude::history::files::projects_dir(None);
         let sid = spec.session_id.clone();
         let p2 = projects.clone();
@@ -589,6 +647,29 @@ mod tests {
         assert_eq!(r["memoryFiles"][0]["tokens"], 1100);
         let keys: Vec<&String> = r.as_object().unwrap().keys().collect();
         assert_eq!(keys, ["model", "used", "window", "percent", "categories", "mcpServers", "builtinTools", "memoryFiles", "skills"]);
+    }
+
+    #[test]
+    fn another_ais_total_comes_from_its_run_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("activity.jsonl");
+        let line = |at: &str, ev: Value| js::stringify(&json!({ "run": 1, "at": at, "event": ev })) + "\n";
+        let ev = |sid: &str, used: u64| json!({ "type": "system", "subtype": "context_usage", "provider": "codex", "session_id": sid, "model": "gpt-x", "used": used, "window": 258400 });
+        let mut text = line("2026-12-11T01:00:00.000Z", ev("th1", 1000));
+        text += &line("2026-12-11T01:01:00.000Z", ev("th1", 17549));
+        text += &line("2026-12-11T01:02:00.000Z", json!({ "type": "result", "subtype": "success" }));
+        std::fs::write(&log, &text).unwrap();
+        let r = reported_from_log(&log, "th1").unwrap();
+        assert_eq!(r["checkedAt"], "2026-12-11T01:01:00.000Z");
+        assert_eq!(r["report"]["used"], 17549);
+        assert_eq!(r["report"]["window"], 258400);
+        assert_eq!(r["report"]["percent"], 6.8);
+        assert_eq!(r["report"]["model"], "gpt-x");
+        assert_eq!(r["report"]["provider"], "codex");
+        assert_eq!(r["report"]["categories"], json!([]));
+        // A fresh chat since: the old conversation's numbers aren't this one's.
+        assert!(reported_from_log(&log, "th2").is_none());
+        assert!(reported_from_log(&dir.path().join("missing.jsonl"), "th1").is_none());
     }
 
     #[test]

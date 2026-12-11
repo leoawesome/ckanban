@@ -14,7 +14,10 @@
 //! | `session/prompt` answer | `result`: `success` (`end_turn`), `error_during_execution` otherwise, with `usage` |
 //! | `session/prompt` error | `result` with `is_error`, the error's words and `error_kind` (`limit`, `transient`) |
 //!
-//! `usage_update`, `session_info_update`, `available_commands_update`, `config_option_update`, `plan` and the
+//! | `usage_update` (agy) | `system`/`context_usage` with `used` and `window` (its `size`) |
+//! | `session/prompt` answer's `_meta.totalTokens` (Grok, no `usage_update`) | `system`/`context_usage`, the window from `session/new`'s model list (`_meta.totalContextTokens`) |
+//!
+//! `session_info_update`, `available_commands_update`, `config_option_update`, `plan` and the
 //! replayed `user_message_chunk` are left out.
 
 use std::collections::HashSet;
@@ -125,6 +128,10 @@ pub struct Translator {
     /// Tool calls already finished (an update after the end is left out).
     finished: HashSet<String>,
     n: u64,
+    /// Each model's context window, from `session/new`'s `models.availableModels[]._meta.totalContextTokens` (Grok).
+    windows: std::collections::HashMap<String, u64>,
+    /// The agent sends `usage_update` itself (agy): the prompt answer's tokens aren't used then.
+    usage_updates: bool,
 }
 
 fn assistant(id: &str, model: &str, block: Value) -> Value {
@@ -137,7 +144,7 @@ fn stream(event: Value) -> Value {
 
 impl Translator {
     pub fn new(provider: &'static str) -> Self {
-        Translator { provider, session_id: String::new(), model: String::new(), msg: None, thought: String::new(), turn_text: String::new(), shown: HashSet::new(), finished: HashSet::new(), n: 0 }
+        Translator { provider, session_id: String::new(), model: String::new(), msg: None, thought: String::new(), turn_text: String::new(), shown: HashSet::new(), finished: HashSet::new(), n: 0, windows: Default::default(), usage_updates: false }
     }
 
     /// The run's first event, once the agent answered `session/new` or `session/resume` (`result`).
@@ -145,6 +152,11 @@ impl Translator {
         self.session_id = session_id.to_string();
         if let Some(m) = result.pointer("/models/currentModelId").and_then(Value::as_str) {
             self.model = m.to_string();
+        }
+        for m in result.pointer("/models/availableModels").and_then(Value::as_array).into_iter().flatten() {
+            if let (Some(id), Some(w)) = (m.get("modelId").and_then(Value::as_str), m.pointer("/_meta/totalContextTokens").and_then(Value::as_u64).filter(|w| *w > 0)) {
+                self.windows.insert(id.to_string(), w);
+            }
         }
         json!({
             "type": "system",
@@ -216,6 +228,16 @@ impl Translator {
                 Vec::new()
             }
             "tool_call" | "tool_call_update" => self.tool(d, u),
+            "usage_update" => {
+                self.usage_updates = true;
+                let used = u.get("used").and_then(Value::as_u64);
+                let size = u.get("size").and_then(Value::as_u64).filter(|w| *w > 0);
+                match (used, size) {
+                    // `used: 0` comes once at the start, before anything was said: not worth a line.
+                    (Some(used), Some(window)) if used > 0 => vec![self.context(used, window)],
+                    _ => Vec::new(),
+                }
+            }
             _ => Vec::new(),
         }
     }
@@ -245,6 +267,16 @@ impl Translator {
         out
     }
 
+    /// A model's window from the model list: its id, else its id without the effort ("grok-4.7-low" → "grok-4.7").
+    fn window_of(&self, model: &str) -> Option<u64> {
+        self.windows.get(model).or_else(|| self.windows.get(super::dialect::split_effort(model).0)).copied()
+    }
+
+    /// How full the conversation is (`system`/`context_usage`).
+    fn context(&self, used: u64, window: u64) -> Value {
+        json!({ "type": "system", "subtype": "context_usage", "provider": self.provider, "session_id": self.session_id, "model": self.model, "used": used, "window": window })
+    }
+
     /// The prompt's end: its answer (`stopReason`, `usage`) as a `result` event, after the last message.
     pub fn result(&mut self, answer: &Value) -> Vec<Value> {
         let mut out = self.flush();
@@ -265,6 +297,16 @@ impl Translator {
         if let Some(u) = answer.get("usage").or_else(|| answer.pointer("/_meta/usage")).filter(|u| u.is_object()) {
             let n = |k: &str| u.get(k).and_then(Value::as_u64).unwrap_or(0);
             r.insert("usage".into(), json!({ "input_tokens": n("inputTokens"), "output_tokens": n("outputTokens") + n("thoughtTokens"), "cache_read_input_tokens": n("cachedReadTokens"), "cache_creation_input_tokens": n("cachedWriteTokens") + n("cacheCreationTokens") }));
+        }
+        // Grok: no `usage_update`; `_meta.totalTokens` is the conversation's size after the call, against the model's
+        // window from `session/new`.
+        if !self.usage_updates
+            && let Some(used) = answer.pointer("/_meta/totalTokens").and_then(Value::as_u64)
+        {
+            let model = answer.pointer("/_meta/modelId").and_then(Value::as_str).unwrap_or(&self.model);
+            if let Some(w) = self.window_of(model).or_else(|| self.window_of(&self.model)) {
+                out.push(self.context(used, w));
+            }
         }
         out.push(Value::Object(r));
         self.shown.clear();

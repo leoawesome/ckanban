@@ -5822,6 +5822,8 @@ button.composer-old:hover { color: var(--text); }
 .ctx-when .link-btn { font-size: var(--fs-xs); }
 .ctx-error { display: flex; align-items: center; gap: var(--sp-3); justify-content: space-between; padding: var(--sp-3) var(--sp-3h); margin-bottom: var(--sp-3h); border-radius: var(--r-sm); background: var(--err-soft); color: var(--err); font-size: var(--fs-xs); }
 .ctx-loading { display: flex; align-items: center; gap: var(--sp-3); }
+/* Another AI's total-only view: the line saying it gives no breakdown. */
+.ctx-note { margin: 0; }
 @media (max-width: 720px) {
   .composer-meta { flex: 1 1 100%; }
   .composer-foot.one-row .composer-meta { flex: 1 1 auto; }

@@ -60,7 +60,8 @@ impl Provider for AcpProvider {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities::default()
+        // It reports the tokens a conversation uses and its window (`system`/`context_usage` events, `translate.rs`).
+        Capabilities { context_total: true, ..Capabilities::default() }
     }
 
     fn setup(&self) -> BoxFuture<'static, Setup> {
