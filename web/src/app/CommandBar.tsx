@@ -9,6 +9,7 @@ import { fullTime, timeAgo } from "../lib/time";
 import { usePhone } from "../hooks/usePhone";
 import { useFocusTrap, useLayer } from "../lib/layers";
 import { useBackdropClose } from "../lib/sheet";
+import { namesAction } from "./commandOrder";
 
 export interface CommandAction {
   id: string;
@@ -183,6 +184,8 @@ export function CommandBar({ profiles, current, tickets, needYou, actions, onOpe
     const boardItems: Item[] = matched(profiles, (p) => p.name)
       .map(({ x, i, at }) => ({ kind: "board", key: `b:${x.slug}`, profile: x, num: i < 9 ? i + 1 : null, at }));
     const chatItems: Item[] = chatQuery ? chats.hits.map((h) => ({ kind: "chat", key: `c:${h.board}/${h.ticketId}/${h.uuid}`, hit: h, at: wordHits(h.snippet, chatQuery) })) : [];
+    // Typing an action's name ("Board settings") lists the actions first, so Enter runs it rather than a ticket.
+    if (actionItems.some((a) => a.kind === "action" && namesAction(a.action.label, query))) return [...actionItems, ...ticketItems, ...chatItems, ...boardItems];
     return [...ticketItems, ...chatItems, ...actionItems, ...boardItems];
   }, [query, rows, current, actions, profiles, chats, chatQuery]);
 
