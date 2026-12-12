@@ -619,8 +619,12 @@ pub fn auto_huddle_rule(t: &Ticket, repo: &str) -> String {
     )
 }
 
-/// The auto huddle section when the board has auto huddles on or the ticket asks for one (else "").
+/// The auto huddle section when the board has auto huddles on or the ticket asks for one (else ""). A fix task that
+/// applies a review's findings gets none: that review already happened.
 pub fn auto_section(t: &Ticket, on: bool, repo: &str) -> String {
+    if t.after_review {
+        return String::new();
+    }
     if on || deps::review_huddle_request(&t.body).is_some() { format!("\n\n{}", auto_huddle_rule(t, repo)) } else { String::new() }
 }
 
@@ -838,6 +842,14 @@ pub fn wake_summary(kind: &str, events: usize, group: bool) -> String {
 mod tests {
     use super::*;
     use crate::prompts::types::ChromeDevice;
+
+    #[test]
+    fn a_fix_after_a_review_gets_no_huddle_section() {
+        let mut t = Ticket { body: "Fix it.\n## Review huddle\nCheck the data.".into(), ..Default::default() };
+        assert!(auto_section(&t, true, "remote").contains("Review huddle (the ticket asks for one)"));
+        t.after_review = true;
+        assert_eq!(auto_section(&t, true, "remote"), "");
+    }
 
     #[test]
     fn a_remote_agents_ticket_says_whose_text_it_is() {
