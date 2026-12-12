@@ -4,7 +4,7 @@
 // "In a run" calls set CKANBAN_TICKET the way the board does for a run's MCP server, to reach the run-only tools and
 // the refusals a run gets. The command is MCP_CMD in mcp.ts (CKANBAN_CONTRACT_MCP overrides it).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { type Daemon, startDaemon, until } from "./daemon";
 import { type Mcp, startMcp } from "./mcp";
@@ -448,6 +448,16 @@ describe("forms group", () => {
     expect((await d.api("GET", `/api/attachments/${name[2]}/info`)).data).toEqual({ size: bytes.length });
     // A board link to that copy needs no copy of its own.
     expect((await ask([`![x](http://127.0.0.1:1/api/attachments/${name[2]})`])).text).toBe(shown);
+    // Prompts show board links as files in the attachments folder: that path, also inside a full URL, names the
+    // stored photo itself and makes no new copy.
+    const stored = join(d.home, "attachments", name[2]);
+    const before = readdirSync(join(d.home, "attachments")).length;
+    const url = `http://localhost:7777${stored}`;
+    const again = await ask([stored, url]);
+    expect(again.text).toBe(`${shown}\nPhoto saved: ${stored} -> /api/attachments/${name[2]}\nPhoto saved: ${url} -> /api/attachments/${name[2]}`);
+    expect(readdirSync(join(d.home, "attachments")).length).toBe(before);
+    const gone = join(d.home, "attachments", `${"1".repeat(32)}.png`);
+    expect((await ask([`http://localhost:7777${gone}`])).text).toBe(`question 1, image 1: ${gone} doesn't exist (give the full path of an image file on this Mac). Fix it and call ask_questions again.`);
     const missing = `/api/attachments/${"0".repeat(32)}.png`;
     expect((await ask([png, missing])).text).toBe(`question 1, image 2: ${missing} is not on the board (no attachment named ${"0".repeat(32)}.png). Fix it and call ask_questions again.`);
     // With the board down, a link can't be checked: the answer says so instead of calling it missing.

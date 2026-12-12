@@ -144,3 +144,32 @@ test("closing the viewer keeps the form's picks, and its keys never reach the fo
   expect(option("Red").getAttribute("aria-checked")).toBe("false");
   expect(document.activeElement).toBe(thumb(1));
 });
+
+test("each question shows only its own photos: Next and Back after a question with Details", async () => {
+  const [a, b, c] = [pics(2), pics(6).slice(2), pics(8).slice(6)];
+  const questions = [
+    { question: "First?", context: "Some background.", images: a, multiSelect: true, options: [{ label: "A", recommended: true }, { label: "B" }] },
+    { question: "Second?", images: b, multiSelect: true, options: [{ label: "C", recommended: true }, { label: "D" }] },
+    { question: "Third?", context: "More background.", images: c, multiSelect: true, options: [{ label: "E", recommended: true }, { label: "F" }] },
+  ];
+  await act(async () => {
+    render(createElement(QuestionsForm, { questions, answered: false, disabled: false, onSubmit: () => {} }));
+    await new Promise((r) => setTimeout(r, 10));
+  });
+  const srcs = () => [...document.querySelectorAll<HTMLImageElement>(".qthumb img")].map((i) => i.getAttribute("src"));
+  const rows = () => document.querySelectorAll(".qphotos").length;
+  const button = (cls: string) => document.querySelector<HTMLButtonElement>(`.${cls}`)!;
+  expect(srcs()).toEqual(a);
+  click(button("qmain"));
+  expect(rows()).toBe(1);
+  expect(srcs()).toEqual(b);
+  click(button("qmain"));
+  expect(srcs()).toEqual(c);
+  click(button("qback"));
+  expect(srcs()).toEqual(b);
+  click(button("qback"));
+  expect(rows()).toBe(1);
+  expect(srcs()).toEqual(a);
+  click(button("qmain"));
+  expect(srcs()).toEqual(b);
+});

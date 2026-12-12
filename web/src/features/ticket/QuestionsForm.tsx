@@ -255,9 +255,9 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
         <div className="qbody">
           <div className="qhead">
             <div className="qquestion"><QuestionText as="span" text={q.question} />{q.multiSelect && <span className="muted small"> · pick any</span>}</div>
-            <QuestionPhotos key={step} photos={questionPhotos(q.images)} />
+            <QuestionPhotos key={`photos-${step}`} photos={questionPhotos(q.images)} />
             {q.context?.trim() && (
-              <details key={step} className="qcontext"><summary>Details</summary><QuestionText text={q.context} /></details>
+              <details key={`ctx-${step}`} className="qcontext"><summary>Details</summary><QuestionText text={q.context} /></details>
             )}
           </div>
           <div className="qopts" role={q.multiSelect ? "group" : "radiogroup"}>

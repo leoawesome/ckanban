@@ -223,14 +223,39 @@ static MD_IMAGE: LazyLock<Regex> =
 /// optional query or fragment.
 static BOARD_LINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:[hH][tT][tT][pP][sS]?://[^/\s?#]+)?/api/attachments/([^/?#\s]+)(?:[?#]\S*)?$").unwrap());
 
+/// An `images` entry without spaces round it and without its markdown `![..](..)`.
+pub fn unwrap_image(raw: &str) -> &str {
+    let t = raw.trim();
+    match MD_IMAGE.captures(t) {
+        Some(c) => c.get(1).or(c.get(2)).map_or("", |m| m.as_str()).trim(),
+        None => t,
+    }
+}
+
+/// A full URL round an absolute path (`http://localhost:7777/Users/...`): the scheme and address.
+static URL_HOST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[hH][tT][tT][pP][sS]?://[^/\s?#]+/").unwrap());
+
+/// The attachment an `images` entry names by its file in the board's attachments folder `dir` (prompts show board
+/// links as those paths, `localize_attachments`), also wrapped in a full URL: the name of a stored-photo file, or None.
+/// Only a file directly in `dir` (no `.` or `..` step) with a valid image attachment name counts.
+pub fn attachment_photo_at(raw: &str, dir: &Path) -> Option<String> {
+    let t = unwrap_image(raw);
+    let t = match URL_HOST.find(t) {
+        Some(m) => &t[m.end() - 1..],
+        None => t,
+    };
+    let path = Path::new(t);
+    if !t.starts_with('/') || t.split('/').any(|step| step == "." || step == "..") {
+        return None;
+    }
+    let name = path.file_name()?.to_str()?;
+    (path.parent() == Some(dir) && attachment_type(name).is_some_and(is_image_type)).then(|| name.to_string())
+}
+
 /// `images` entry → what it names. Markdown is unwrapped first. A board link must name an image attachment (png,
 /// jpg, gif, webp); anything that isn't a board link and doesn't start with `/` is `Bad`.
 pub fn image_ref(raw: &str) -> ImageRef {
-    let t = raw.trim();
-    let t = match MD_IMAGE.captures(t) {
-        Some(c) => c.get(1).or(c.get(2)).map_or("", |m| m.as_str()).trim(),
-        None => t,
-    };
+    let t = unwrap_image(raw);
     if let Some(c) = BOARD_LINK.captures(t) {
         let name = &c[1];
         return if attachment_type(name).is_some_and(is_image_type) { ImageRef::Board(name.to_string()) } else { ImageRef::Bad };
@@ -288,10 +313,16 @@ pub fn shown_images(raw: &Value, saved: &[(String, String)]) -> Option<Value> {
         .as_array()?
         .iter()
         .filter_map(Value::as_str)
-        .filter_map(|r| match image_ref(r) {
-            ImageRef::Board(n) => Some(n),
-            ImageRef::Local(p) => saved.iter().find(|(sp, _)| *sp == p).map(|(_, n)| n.clone()),
-            ImageRef::Bad => None,
+        .filter_map(|r| {
+            // A photo the tool named by its own line: a copied file, or one already in the attachments folder (also
+            // inside a full URL, which isn't a `Local` path).
+            if let Some((_, n)) = saved.iter().find(|(sp, _)| sp == unwrap_image(r)) {
+                return Some(n.clone());
+            }
+            match image_ref(r) {
+                ImageRef::Board(n) => Some(n),
+                ImageRef::Local(_) | ImageRef::Bad => None,
+            }
         })
         .take(MAX_QUESTION_IMAGES)
         .map(|n| Value::String(format!("/api/attachments/{n}")))
@@ -750,6 +781,26 @@ mod tests {
     }
 
     #[test]
+    fn photos_in_the_attachments_folder() {
+        let png = format!("{}.png", "a".repeat(32));
+        let dir = Path::new("/Users/me/.claude-kanban/attachments");
+        let at = |r: &str| attachment_photo_at(r, dir);
+        assert_eq!(at(&format!("/Users/me/.claude-kanban/attachments/{png}")), Some(png.clone()));
+        assert_eq!(at(&format!(" ![x](/Users/me/.claude-kanban/attachments/{png}) ")), Some(png.clone()));
+        assert_eq!(at(&format!("http://localhost:7777/Users/me/.claude-kanban/attachments/{png}")), Some(png.clone()));
+        assert_eq!(at(&format!("https://mac.tail1.ts.net/Users/me/.claude-kanban/attachments/{png}")), Some(png.clone()));
+        // Elsewhere, a `..` or `.` step, a sub-folder, a name that isn't an attachment's, or not an image.
+        assert_eq!(at(&format!("/Users/me/other/attachments/{png}")), None);
+        assert_eq!(at(&format!("/Users/me/.claude-kanban/attachments/../attachments/{png}")), None);
+        assert_eq!(at(&format!("/Users/me/.claude-kanban/attachments/./{png}")), None);
+        assert_eq!(at(&format!("/Users/me/.claude-kanban/attachments/x/{png}")), None);
+        assert_eq!(at("/Users/me/.claude-kanban/attachments/cat.png"), None);
+        assert_eq!(at(&format!("/Users/me/.claude-kanban/attachments/{}.pdf", "b".repeat(32))), None);
+        assert_eq!(at(&format!("Users/me/.claude-kanban/attachments/{png}")), None);
+        assert_eq!(at(&format!("/api/attachments/{png}")), None);
+    }
+
+    #[test]
     fn question_photos_shown_as_board_links_only() {
         let png = format!("{}.png", "a".repeat(32));
         let jpg = format!("{}.jpg", "c".repeat(32));
@@ -762,6 +813,11 @@ mod tests {
         assert_eq!(shown_images(&raw, &[]), Some(json!([format!("/api/attachments/{png}")])));
         assert_eq!(shown_images(&json!(["/Users/me/x.png"]), &[]), None);
         assert_eq!(shown_images(&json!("nope"), &[]), None);
+        // A photo the tool named by its attachments-folder path, also inside a full URL (`attachment_photo_at`).
+        let url = format!("http://localhost:7777/Users/me/.claude-kanban/attachments/{png}");
+        let saved = saved_photos(&photo_saved_line(&url, &png));
+        assert_eq!(shown_images(&json!([format!("![x]({url})")]), &saved), Some(json!([format!("/api/attachments/{png}")])));
+        assert_eq!(shown_images(&json!([url]), &[]), None);
         let many: Vec<String> = (0..10).map(|_| format!("/api/attachments/{png}")).collect();
         assert_eq!(shown_images(&json!(many), &[]).unwrap().as_array().unwrap().len(), MAX_QUESTION_IMAGES);
     }

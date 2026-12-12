@@ -3,10 +3,11 @@
 //! The other tools of those files run on Bun (`ON_BUN` in mod.rs).
 
 use std::collections::HashSet;
+use std::path::Path;
 
 use serde_json::Value;
 
-use ckanban_board::tickets::files::{ImageRef, MAX_ATTACHMENT_BYTES, MAX_QUESTION_IMAGES, image_ext, image_ref, image_type_of, looks_like_image, photo_saved_line};
+use ckanban_board::tickets::files::{ImageRef, MAX_ATTACHMENT_BYTES, attachment_photo_at, attachments_dir, unwrap_image, MAX_QUESTION_IMAGES, image_ext, image_ref, image_type_of, looks_like_image, photo_saved_line};
 
 use super::client::{R, err};
 use super::js::{self, arr, get, s, sh, t, trim, utf16_len};
@@ -46,8 +47,8 @@ fn title_error(title: Option<&Value>, wher: &str) -> Option<String> {
     (n >= MAX_TITLE).then(|| format!("{wher}title must be under {MAX_TITLE} characters (it has {n})"))
 }
 
-/// questionsError: what's wrong with ask_questions input, or None.
-fn questions_error(a: &Value) -> Option<String> {
+/// questionsError: what's wrong with ask_questions input, or None. `attachments`: the board's attachments folder.
+fn questions_error(a: &Value, attachments: &Path) -> Option<String> {
     if let Some(u) = urgency_error(a) {
         return Some(u.into());
     }
@@ -89,7 +90,7 @@ fn questions_error(a: &Value) -> Option<String> {
         if get(q, "multiSelect").is_some_and(|m| !m.is_boolean()) {
             return Some(format!("{at}multiSelect must be true or false"));
         }
-        if let Some(e) = images_error(i, get(q, "images")) {
+        if let Some(e) = images_error(i, get(q, "images"), attachments) {
             return Some(e);
         }
     }
@@ -102,8 +103,9 @@ fn image_at(q: usize, k: usize) -> String {
 }
 
 /// A question's `images`, checked without touching files or the board: a list of at most 8 strings, each a board
-/// image link or an absolute path whose name is an image.
-fn images_error(q: usize, images: Option<&Value>) -> Option<String> {
+/// image link, a photo in the board's attachments folder (also inside a full URL) or an absolute path whose name is an
+/// image.
+fn images_error(q: usize, images: Option<&Value>, attachments: &Path) -> Option<String> {
     let images = images?;
     let Some(list) = images.as_array().filter(|l| l.iter().all(Value::is_string)) else {
         return Some(format!("question {}: images must be a list of photo links or file paths", q + 1));
@@ -112,6 +114,9 @@ fn images_error(q: usize, images: Option<&Value>) -> Option<String> {
         return Some(format!("question {}: give at most {MAX_QUESTION_IMAGES} images (found {})", q + 1, list.len()));
     }
     for (k, raw) in list.iter().filter_map(Value::as_str).enumerate() {
+        if attachment_photo_at(raw, attachments).is_some() {
+            continue;
+        }
         match image_ref(raw) {
             ImageRef::Bad => {
                 return Some(format!(
@@ -198,11 +203,24 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Sen
 
 /// The questions' photos after `questions_error`: board links must name a stored attachment; local files are checked
 /// by their first bytes, then, once every photo passed, read and copied into the attachments one at a time (so at
-/// most one photo is in memory). Ok: the `Photo saved:` lines for the result.
-async fn save_photos(a: &Value, cx: &Ctx) -> Result<Vec<String>, String> {
+/// most one photo is in memory). A photo already in the attachments folder (prompts show board links as those paths)
+/// is checked the same way but not copied: its line names its own attachment. Ok: the `Photo saved:` lines for the
+/// result.
+async fn save_photos(a: &Value, cx: &Ctx, attachments: &Path) -> Result<Vec<String>, String> {
     let mut local: Vec<LocalPhoto> = Vec::new();
+    let mut lines: Vec<String> = Vec::new();
     for (q, question) in arr(a, "questions").iter().enumerate() {
         for (k, raw) in arr(question, "images").iter().filter_map(Value::as_str).enumerate() {
+            if let Some(name) = attachment_photo_at(raw, attachments) {
+                let line = photo_saved_line(unwrap_image(raw), &name);
+                if !lines.contains(&line) {
+                    let path = attachments.join(&name).to_string_lossy().into_owned();
+                    let at = image_at(q, k);
+                    blocking(move || open_photo(&path).map(drop)).await.map_err(|e| format!("{at}{e}"))?;
+                    lines.push(line);
+                }
+                continue;
+            }
             match image_ref(raw) {
                 ImageRef::Board(name) => match cx.client.attachment_exists(&name).await {
                     Ok(true) => {}
@@ -220,7 +238,6 @@ async fn save_photos(a: &Value, cx: &Ctx) -> Result<Vec<String>, String> {
             }
         }
     }
-    let mut lines: Vec<String> = Vec::new();
     // A later photo that fails leaves the earlier copies saved: the error lists them so they can be used as links.
     let failed = |lines: &[String], e: String| {
         if lines.is_empty() { e } else { format!("{e}. Already saved on the board (use these links instead of the paths):\n{}", lines.join("\n")) }
@@ -255,10 +272,11 @@ async fn ask_questions(a: &Value, cx: &Ctx) -> R<String> {
             }
         }
     }
-    if let Some(e) = questions_error(a) {
+    let attachments = attachments_dir(&crate::settings::data_root());
+    if let Some(e) = questions_error(a, &attachments) {
         return err(format!("{e}. Fix it and call ask_questions again."));
     }
-    let photos = match save_photos(a, cx).await {
+    let photos = match save_photos(a, cx, &attachments).await {
         Ok(lines) => lines,
         Err(e) => return err(format!("{e}. Fix it and call ask_questions again.")),
     };
@@ -494,16 +512,20 @@ mod photo_tests {
     #[test]
     fn refuses_photos_that_are_not_images() {
         let png = format!("/api/attachments/{}.png", "a".repeat(32));
-        assert_eq!(questions_error(&ask(json!([png, "/Users/me/a.jpeg", "![x](/Users/me/b.webp)"]))), None);
-        assert_eq!(questions_error(&ask(json!("/a.png"))).unwrap(), "question 1: images must be a list of photo links or file paths");
-        assert_eq!(questions_error(&ask(json!([1]))).unwrap(), "question 1: images must be a list of photo links or file paths");
-        assert_eq!(questions_error(&ask(json!(vec![png.clone(); 9]))).unwrap(), "question 1: give at most 8 images (found 9)");
-        assert_eq!(questions_error(&ask(json!([png, "/x/y.pdf"]))).unwrap(), "question 1, image 2: /x/y.pdf is not an image (use a png, jpg, gif or webp)");
-        let bad = questions_error(&ask(json!(["shots/a.png"]))).unwrap();
+        assert_eq!(questions_error(&ask(json!([png, "/Users/me/a.jpeg", "![x](/Users/me/b.webp)"])), Path::new("/nowhere")), None);
+        assert_eq!(questions_error(&ask(json!("/a.png")), Path::new("/nowhere")).unwrap(), "question 1: images must be a list of photo links or file paths");
+        assert_eq!(questions_error(&ask(json!([1])), Path::new("/nowhere")).unwrap(), "question 1: images must be a list of photo links or file paths");
+        assert_eq!(questions_error(&ask(json!(vec![png.clone(); 9])), Path::new("/nowhere")).unwrap(), "question 1: give at most 8 images (found 9)");
+        assert_eq!(questions_error(&ask(json!([png, "/x/y.pdf"])), Path::new("/nowhere")).unwrap(), "question 1, image 2: /x/y.pdf is not an image (use a png, jpg, gif or webp)");
+        let bad = questions_error(&ask(json!(["shots/a.png"])), Path::new("/nowhere")).unwrap();
         assert!(bad.starts_with("question 1, image 1: shots/a.png is not a photo:"), "{bad}");
         let pdf = format!("/api/attachments/{}.pdf", "b".repeat(32));
-        assert!(questions_error(&ask(json!([pdf]))).unwrap().contains("is not a photo"));
-        assert!(questions_error(&ask(json!(["https://example.com/a.png"]))).unwrap().contains("is not a photo"));
+        assert!(questions_error(&ask(json!([pdf])), Path::new("/nowhere")).unwrap().contains("is not a photo"));
+        assert!(questions_error(&ask(json!(["https://example.com/a.png"])), Path::new("/nowhere")).unwrap().contains("is not a photo"));
+        // A photo in the attachments folder wrapped in a full URL is the stored photo; elsewhere such a URL isn't one.
+        let wrapped = format!("http://localhost:7777/Users/me/.claude-kanban/attachments/{}.png", "a".repeat(32));
+        assert_eq!(questions_error(&ask(json!([wrapped])), Path::new("/Users/me/.claude-kanban/attachments")), None);
+        assert!(questions_error(&ask(json!([wrapped])), Path::new("/nowhere")).unwrap().contains("is not a photo"));
     }
 
     #[test]
