@@ -1,6 +1,6 @@
 // The phone ticket header's one status button (web/src/features/ticket/phoneStatus.ts): its label and colour.
 import { expect, test } from "bun:test";
-import { phoneStatus, turnStep } from "./phoneStatus";
+import { phoneStatus, tasksUnderWay, turnStep } from "./phoneStatus";
 
 const t = (o: Record<string, unknown> = {}) => ({ status: "backlog" as const, outcome: null, ...o }) as Parameters<typeof phoneStatus>[0];
 
@@ -68,4 +68,23 @@ test("turn bar: Mark done in Review and when the plan is finished", () => {
   expect(ts({ status: "review" })).toEqual({ kind: "done", text: "review the result", label: "Mark done", tone: "ok" });
   expect(ts({ status: "review", finished: true })?.label).toBe("Mark done");
   expect(ts({ status: "done" })).toBeNull();
+});
+
+test("turn bar: no Start work for a main ticket whose tasks already run", () => {
+  expect(ts({ status: "planning", tasksRun: true })).toBeNull();
+  expect(ts({ status: "backlog", tasksRun: true })).toBeNull();
+  expect(ts({ status: "planning", tasksRun: false })?.label).toBe("Start work");
+  // Your turn still shows its own button.
+  expect(ts({ status: "planning", tasksRun: true, att: { kind: "questions", label: "Answer 2 questions" }, goalLabel: "Answer", reason: "answer 2 questions" })?.kind).toBe("goal");
+});
+
+test("tasksUnderWay: a task running or queued, or a running plan with open tasks", () => {
+  const card = (running: string[], open = 0) => ({ running, open });
+  expect(tasksUnderWay({ main: true, familyCard: card(["t_1"]) })).toBe(true);
+  expect(tasksUnderWay({ main: true, plan: { state: "running" }, familyCard: card([], 3) })).toBe(true);
+  expect(tasksUnderWay({ main: true, plan: { state: "running" }, familyCard: card([], 0) })).toBe(false);
+  expect(tasksUnderWay({ main: true, plan: { state: "paused" }, familyCard: card([], 3) })).toBe(false);
+  expect(tasksUnderWay({ main: true, plan: null, familyCard: null })).toBe(false);
+  // Not a main ticket: never.
+  expect(tasksUnderWay({ main: false, familyCard: card(["t_1"]) })).toBe(false);
 });

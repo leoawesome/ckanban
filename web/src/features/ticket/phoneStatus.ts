@@ -81,13 +81,27 @@ export function turnReason(att: { kind: string; label: string } | null, limitLab
   return label.charAt(0).toLowerCase() + label.slice(1);
 }
 
+/**
+ * A main ticket whose plan is under way: a task runs or is queued now, or its plan is running with tasks still open (the
+ * plan starts them on its own). Start work isn't offered then, even while the ticket itself still sits in Planning.
+ */
+export function tasksUnderWay(t: {
+  main?: boolean; plan?: { state: string } | null;
+  familyCard?: { running: string[]; open?: number } | null;
+}): boolean {
+  if (!t.main) return false;
+  if ((t.familyCard?.running.length ?? 0) > 0) return true;
+  return t.plan?.state === "running" && (t.familyCard?.open ?? 0) > 0;
+}
+
 /** What the phone Chat tab's turn bar offers: the attention's own button, else the ticket's next step. */
 export type TurnStep = { kind: "goal" | "start" | "done"; text: string; label: string; tone: StatusTone | "accent" };
 
 /**
  * The phone Chat tab's one-line bar above the message box, so a phone never needs the Ticket tab for the next step.
  * "Your turn" (the attention, with its own button) wins; else Start work in Backlog/Planning (not while the chat's
- * newest proposal card waits to be written or shows its own Start work, nor for a task its main ticket starts), else Mark done in Review or
+ * newest proposal card waits to be written or shows its own Start work, nor for a task its main ticket starts, nor for a
+ * main ticket whose tasks already run), else Mark done in Review or
  * Mark done once every task of a main ticket's plan is done (the board moves it to Review then). Nothing while Claude works.
  */
 export function turnStep(o: {
@@ -95,13 +109,15 @@ export function turnStep(o: {
   reason: string; finished: boolean; isTask: boolean; taskWaits: boolean; proposalPending: boolean;
   /** The newest proposal card shows its own Start work ("Ticket updated" or "Proposed ticket", not started yet). */
   cardOffersStart?: boolean;
+  /** A main ticket whose tasks already run or wait in its plan (tasksUnderWay): no Start work. */
+  tasksRun?: boolean;
 }): TurnStep | null {
   if (o.working) return null;
   if (o.att && o.goalLabel) return { kind: "goal", text: o.reason, label: o.goalLabel, tone: attTone(o.att.kind) };
   if (o.status === "done") return null;
   if (o.finished) return { kind: "done", text: o.reason || "every task is done", label: "Mark done", tone: "ok" };
   if (o.status === "review") return { kind: "done", text: o.reason || "review the result", label: "Mark done", tone: o.att ? attTone(o.att.kind) : "ok" };
-  if ((o.status === "backlog" || o.status === "planning") && !o.taskWaits && !o.proposalPending && !o.cardOffersStart) {
+  if ((o.status === "backlog" || o.status === "planning") && !o.taskWaits && !o.proposalPending && !o.cardOffersStart && !o.tasksRun) {
     return { kind: "start", text: o.reason || "ready when you are", label: o.isTask ? "Start this task" : "Start work", tone: o.att ? attTone(o.att.kind) : "accent" };
   }
   return null;

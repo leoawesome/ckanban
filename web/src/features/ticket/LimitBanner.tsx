@@ -1,6 +1,7 @@
 // The drawer's banner for a ticket paused at its usage limit. When another AI is set up it offers "Continue on Codex"
 // (one button per AI, HandoffButtons) and "Wait for 16:40"; Details holds the explanation and the old choices
-// (Continue now, auto-continue, Run on B now). With no other AI set up it is the plain one-line WaitBanner.
+// (Continue now, auto-continue, Run on B now). With no other AI set up it is the plain one-line WaitBanner. Its ✕ hides it
+// for this limit hit (limitDismiss.ts), also after a reload; the next hit shows it again.
 import { useState } from "react";
 import { api, type Ticket } from "../../lib/api";
 import { LimitActions } from "../../components/LimitActions";
@@ -10,7 +11,19 @@ import { AI_NAMES } from "../../lib/models";
 import { HandoffButtons, useHandoffInfo } from "../usage/HandoffButtons";
 import { autoStaysLine, handoffChoices, handoffIntro, pausedTitle, waitLabel } from "../usage/handoffText";
 import { clockTime, limitAi, limitLabel } from "../usage/limitText";
-import { WaitBanner } from "./DrawerParts";
+import { DismissX, WaitBanner } from "./DrawerParts";
+import { dismissLimit, isLimitDismissed, limitDismissKey } from "./limitDismiss";
+
+/** Whether this ticket's limit banner was closed for its current limit hit, and the ✕'s handler. */
+function useLimitDismissed(slug: string, ticket: Ticket): [boolean, () => void] {
+  const key = limitDismissKey(slug, ticket);
+  const [closed, setClosed] = useState<string | null>(null);
+  const hidden = closed === key || isLimitDismissed(key);
+  return [hidden, () => {
+    dismissLimit(key);
+    setClosed(key);
+  }];
+}
 
 export function LimitBanner({ slug, ticket, chromeLine, details, onError }: {
   slug: string; ticket: Ticket;
@@ -24,8 +37,10 @@ export function LimitBanner({ slug, ticket, chromeLine, details, onError }: {
   const [busy, setBusy] = useState(false);
   const key = `${ticket.limit?.resetAt ?? ""}|${ticket.outcome}|${ticket.provider ?? ""}|${ticket.conversationProvider ?? ""}|${ticket.limit?.account ?? ""}`;
   const info = useHandoffInfo(slug, ticket.id, true, key);
+  const [hidden, dismiss] = useLimitDismissed(slug, ticket);
+  if (hidden) return null;
   if (!handoffChoices(info).length) {
-    return <WaitBanner line={chromeLine ?? limitLabel(ticket)} details={details}
+    return <WaitBanner line={chromeLine ?? limitLabel(ticket)} details={details} onDismiss={dismiss}
       actions={(o) => <LimitActions slug={slug} ticket={ticket} onError={onError} small secondary={o} />} />;
   }
   const ai = limitAi(ticket);
@@ -44,11 +59,12 @@ export function LimitBanner({ slug, ticket, chromeLine, details, onError }: {
   // A wait on Chrome's Claude account keeps its own words.
   const title = chromeLine ?? pausedTitle(ai);
   return (
-    <div className="banner warn inline handoff-banner" role="status">
+    <div className="banner warn inline handoff-banner closable" role="status">
       <span className="limit-line">
         <strong>{title}</strong>
         <button className="link-btn limit-details" aria-expanded={open} onClick={() => setOpen((v) => !v)}>{open ? "Less" : "Details"}</button>
       </span>
+      <DismissX onClick={dismiss} />
       <p className="handoff-intro">{handoffIntro(ai, resetAt, phone)}</p>
       <div className="handoff-actions" onKeyDown={(e) => e.stopPropagation()}>
         <HandoffButtons slug={slug} ticketId={ticket.id} info={info} primary small={!phone} onError={onError} />

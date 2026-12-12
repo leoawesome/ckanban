@@ -66,6 +66,18 @@ struct Live {
     new_conversation: Option<String>,
 }
 
+/// A planning turn, or a quiet one on a Backlog or Planning card, that ended normally: the AI works again, so a limit
+/// pause left from an earlier turn is over (the drawer's "Paused" banner goes). A quiet turn on a card whose work run
+/// was paused keeps it: that work still waits for its continue.
+pub(super) fn clears_stale_limit(outcome: Option<&str>, status: &str, refine: bool) -> bool {
+    outcome == Some("limit") && (refine || matches!(status, "backlog" | "planning"))
+}
+
+/// The outcome a chat reply that leaves the card where it was puts back: not a limit pause, as the reply itself worked.
+fn outcome_after_reply(before: &Value) -> Value {
+    if before.as_str() == Some("limit") { Value::Null } else { before.clone() }
+}
+
 fn s(v: &Value, k: &str) -> Option<String> {
     v.get(k).and_then(Value::as_str).map(str::to_string)
 }
@@ -1317,7 +1329,11 @@ impl RunLoop {
             return Next::Done;
         }
         if refine || quiet {
-            self.patch_quiet(slug, id, with(json!({ "lastActivity": null, "error": null })));
+            let mut p = with(json!({ "lastActivity": null, "error": null }));
+            if clears_stale_limit(current.s("outcome"), &current.status, refine) {
+                p.extend(obj(json!({ "outcome": null, "limit": null })));
+            }
+            self.patch_quiet(slug, id, p);
             return Next::Done;
         }
         let blocked = result.as_ref().is_some_and(|r| r.status == "blocked");
@@ -1348,7 +1364,7 @@ impl RunLoop {
             && super::text::stays(&final_text)
             && !self.huddle_open(slug, id)
         {
-            self.patch_quiet(slug, id, with(json!({ "status": st, "outcome": oc, "error": null, "lastActivity": null })));
+            self.patch_quiet(slug, id, with(json!({ "status": st, "outcome": outcome_after_reply(oc), "error": null, "lastActivity": null })));
             return Next::Done;
         }
         // A quiet schedule's run that found nothing: Done without a word to the user.
@@ -1610,6 +1626,41 @@ pub(super) struct CheckEnd {
 
 #[allow(dead_code)]
 fn _unused(_: HashMap<String, String>) {}
+
+#[cfg(test)]
+mod stale_limit_tests {
+    use super::*;
+
+    #[test]
+    fn a_planning_turn_that_worked_clears_a_limit_pause_in_any_column() {
+        for status in ["backlog", "planning", "review", "ready"] {
+            assert!(clears_stale_limit(Some("limit"), status, true), "{status}");
+        }
+    }
+
+    #[test]
+    fn a_quiet_turn_clears_it_only_on_a_card_with_no_paused_work() {
+        assert!(clears_stale_limit(Some("limit"), "planning", false));
+        assert!(clears_stale_limit(Some("limit"), "backlog", false));
+        // A work run paused at its limit still waits for its (automatic) continue.
+        assert!(!clears_stale_limit(Some("limit"), "review", false));
+        assert!(!clears_stale_limit(Some("limit"), "in_progress", false));
+    }
+
+    #[test]
+    fn other_outcomes_are_left_alone() {
+        for o in [None, Some("done"), Some("failed"), Some("needs_input"), Some("blocked")] {
+            assert!(!clears_stale_limit(o, "planning", true), "{o:?}");
+        }
+    }
+
+    #[test]
+    fn a_chat_reply_that_stays_puts_back_every_outcome_but_a_limit() {
+        assert_eq!(outcome_after_reply(&json!("limit")), Value::Null);
+        assert_eq!(outcome_after_reply(&json!("done")), json!("done"));
+        assert_eq!(outcome_after_reply(&Value::Null), Value::Null);
+    }
+}
 
 #[cfg(test)]
 mod one_session_prompt_tests {

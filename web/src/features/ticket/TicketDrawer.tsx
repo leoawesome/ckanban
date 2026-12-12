@@ -47,7 +47,7 @@ import { PrBox } from "./PrBox";
 import { FixChecksBanner } from "./FixChecks";
 import { PrList } from "./PrList";
 import { Select } from "../../components/Select";
-import { phoneStatus, turnReason, turnStep } from "./phoneStatus";
+import { phoneStatus, tasksUnderWay, turnReason, turnStep } from "./phoneStatus";
 import { useBotName } from "../avatar/AvatarFace";
 import { ChatBot } from "../chat/ConvTurn";
 import { useProvider } from "../../hooks/useProviders";
@@ -441,6 +441,9 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const goalOnScreen = useGoalOnScreen(panelRef, goal?.targets ?? null);
   // Every task of a main ticket's plan is done: no Start work; the board moves it to Review, where Mark done shows.
   const finished = runsTasks(ticket) && plan.finished;
+  // A main ticket whose tasks already run (or wait in its running plan): no Start work, even while it sits in Planning.
+  const tasksRun = tasksUnderWay(ticket);
+  const offersStart = !working && !finished && !tasksRun && taskWait !== "waits" && (ticket.status === "backlog" || ticket.status === "planning");
   // "/" (and ⌘K "Write a message"): the Chat tab, with the cursor in its message box.
   const focusComposer = () => {
     setTab("chat");
@@ -451,7 +454,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const nextStepRef = useRef(() => {});
   nextStepRef.current = () => {
     if (next === "apply" || next === "apply-start") applyProposalRef.current?.(next === "apply-start");
-    else if (next === "start" && taskWait !== "waits") startWork();
+    else if (next === "start" && offersStart) startWork();
     else if (next === "done") setStatus("done");
   };
   useEffect(() => {
@@ -537,7 +540,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     if (goal && !working) add("goal", "Go to what needs you", goTo, undefined, att?.label ?? "this ticket");
     add("message", "Write a message to Claude", focusComposer, ["/"]);
     if (ticket.status !== "done" && (finished || ticket.status === "review")) add("done", "Mark done", () => setStatus("done"), next === "done" ? [MOD, "Shift", "Enter"] : undefined);
-    if (!working && !finished && taskWait !== "waits" && (ticket.status === "backlog" || ticket.status === "planning")) add("start", isTask ? "Start this task" : "Start work", startWork, next === "start" ? [MOD, "Shift", "Enter"] : undefined);
+    if (offersStart) add("start", isTask ? "Start this task" : "Start work", startWork, next === "start" ? [MOD, "Shift", "Enter"] : undefined);
     if (!working && !editing && !isTask && ticket.status === "backlog") add("refine", `Refine with ${aiName}`, () => setStatus("planning"), ["R"]);
     add("star", ticket.important ? "Remove the star" : "Star as important", toggleStar, ["S"]);
     if (canPin) add("pin", pinned ? "Unpin" : "Pin to top", togglePin, ["P"]);
@@ -618,7 +621,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
           {working && !familyBusy && <button className="btn danger outline" disabled={stopping} onClick={stop} title={`Stop ${claude} (${MOD}.)`}>{stopping ? "Stopping…" : `Stop ${claude}`}<KeyHint keys="⌘." /></button>}
           {familyBusy && <button className="btn danger outline" disabled={stopping} onClick={() => setConfirmStop(true)} title={`Stop this ticket and its running tasks (${MOD}.)`}>{stopping ? "Stopping…" : "Stop"}<KeyHint keys="⌘." /></button>}
           {finished && <PlanFinished ticket={ticket} total={plan.total} onAddMore={addMoreTickets} />}
-          {!working && !finished && taskWait !== "waits" && (ticket.status === "backlog" || ticket.status === "planning") && (
+          {offersStart && (
             <button className={`btn ${goal ? "" : "primary"}`}
               onClick={startWork} title={`${isTask ? "Claude works on it now, like its main ticket's other tasks" : startTarget === "planning" ? "Claude interviews you first" : "Claude works on its own"} (${proposalPending ? `${MOD}⇧Enter starts with the proposed ticket` : `${MOD}⇧Enter`})`}>
               {isTask ? "Start this task" : "Start work"}{!proposalPending && <KeyHint keys="⌘⇧↵" />}
@@ -779,7 +782,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   // Phones, Chat tab: one slim line above the message box with the ticket's next step and its one button (the same
   // handlers as the title sheet's): what "Your turn" waits on, else Start work / Mark done (turnStep).
   const turn = turnStep({ status: ticket.status, working, att, goalLabel: goal?.button ?? null, reason, finished, isTask,
-    taskWaits: taskWait === "waits", proposalPending, cardOffersStart });
+    taskWaits: taskWait === "waits", proposalPending, cardOffersStart, tasksRun });
   const stepRun = turn?.kind === "goal" ? goTo : turn?.kind === "start" ? startWork : () => setStatus("done");
   // For questions, the chat hands in its own "show the open form" (the chip's), so the bar replaces the chip.
   const turnBar = phone && turn ? {

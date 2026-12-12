@@ -4011,6 +4011,12 @@ button.hd-mode:disabled { cursor: default; }
 .limit-details { font-size: var(--fs-xs); color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .limit-banner .limit-actions { margin-top: 0; flex: none; }
 .limit-more { flex-basis: 100%; display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--fs-sm); }
+/* The limit banner's ✕ (DismissX): top-right corner, a full tap area; the first line keeps clear of it. */
+.banner.closable { position: relative; }
+.limit-banner.closable { padding-right: var(--tap); }
+.handoff-banner.closable > :is(span.limit-line, .handoff-intro) { padding-right: var(--tap); }
+.banner .icon-btn.banner-x { position: absolute; top: 0; right: 0; width: var(--tap); height: var(--tap); color: var(--muted); border-radius: var(--r-md); }
+.banner .icon-btn.banner-x:hover { color: var(--text); }
 @media (max-width: 720px) {
   .limit-actions .btn { min-height: var(--tap); }
   .limit-details { min-height: var(--tap); display: inline-flex; align-items: center; }
