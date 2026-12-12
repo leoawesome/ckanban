@@ -427,6 +427,14 @@ removes the whole folder (`Store.deleteTicket`).
   { files: { <relative lockfile path>: { size, sha1 } } }`, the package lists (`package-lock.json`, `bun.lock`,
   `Cargo.lock`, `uv.lock`...) its folder had then; a task's copy whose package lists differ from it is setup pending.
   The board sets the main ticket's `setupPending: true` when a task's merge or copy back changes a package list.
+- **PR status and auto-fix** (`rust/board/src/git/pr.rs`): `pr` is the main PR's status from `gh` (`url, number,
+  state, checks, failing, pending, mergeable, conflicts, mergeStateStatus, base, reviewDecision, comments, head,
+  fetchedAt`); `head` is the PR's head commit (`headRefOid`, null in statuses written before it). `prAutoFix: { url,
+  tries, sentHead, sentAt }` records sends of failing checks to the ticket's Claude: the PR poller sends them by itself
+  when the PR is open, has failing checks and a known `head` other than `sentHead`, `tries` < 2 for that url (a record
+  of another url counts as none) and neither the ticket runs nor anything below it in its family runs or waits to
+  start; each such send adds 1 to `tries`. `POST .../pr/send-failures` ("Try again") sets `sentHead` and `sentAt`
+  without adding to `tries`.
 - **Outside edits:** **mtime/size**. `getTicket` stats the file on every call; board listings re-stat every ticket file
   in the background every 30 s (`TICKET_RECHECK_MS`) and re-read the folder when its mtime changes. Planning chats are
   given this file's path and may rewrite the body directly; that is expected.

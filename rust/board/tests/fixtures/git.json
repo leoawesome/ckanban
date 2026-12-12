@@ -353,6 +353,7 @@
         "base": "main",
         "reviewDecision": null,
         "comments": 2,
+        "head": null,
         "fetchedAt": "2026-11-17T08:00:00.000Z"
       },
       "mergeBlock": "1 check failing"
@@ -377,6 +378,7 @@
         "base": null,
         "reviewDecision": null,
         "comments": 0,
+        "head": null,
         "fetchedAt": "2026-11-17T08:00:00.000Z"
       },
       "mergeBlock": null
@@ -404,6 +406,7 @@
         "base": null,
         "reviewDecision": "CHANGES_REQUESTED",
         "comments": 3,
+        "head": null,
         "fetchedAt": "2026-11-17T08:00:00.000Z"
       },
       "mergeBlock": "PR is already merged"
@@ -429,6 +432,7 @@
         "base": "dev",
         "reviewDecision": null,
         "comments": 0,
+        "head": null,
         "fetchedAt": "2026-11-17T08:00:00.000Z"
       },
       "mergeBlock": "PR is closed"
@@ -454,6 +458,7 @@
         "base": null,
         "reviewDecision": null,
         "comments": 0,
+        "head": null,
         "fetchedAt": "2026-11-17T08:00:00.000Z"
       },
       "mergeBlock": "PR state unknown"
@@ -475,6 +480,7 @@
         "base": null,
         "reviewDecision": null,
         "comments": 0,
+        "head": null,
         "fetchedAt": "2026-11-17T08:00:00.000Z"
       },
       "mergeBlock": "PR state unknown"

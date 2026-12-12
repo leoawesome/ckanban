@@ -1392,7 +1392,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 | POST | `/handoff` | `{provider}`; user only | 202 `{ticket: TicketView, handoff: {from, to, at, reason, summaryFile, summary, earlier}}`: the hand-off (see "Hand-off to another AI"), then the new AI starts at once with the chat message `Continue the work on this ticket. You take over from Claude: the hand-off summary below says where it stands.` (the usual chat path; the summary goes at the end of its prompt) | 403 run or huddle header; 400 no provider, an unknown AI, the same AI as the chat's, no chat yet (`This ticket has no chat yet: pick Codex in its settings instead.`); 409 running (`Claude is working on this ticket right now: stop it first, then hand it to Codex.`), the AI isn't set up (`Codex isn't installed on this Mac. Set it up in Settings, then hand the ticket over.` / `... isn't signed in. ...`), at its limit (`Codex is at its usage limit until 18:30: pick another AI.`) |
 | POST | `/check-pr` | | 200 `{state, ticket}` | |
 | POST | `/pr/refresh` | `{force?}` | 200 `{pr, ticket}` | `PrError`, 502 |
-| POST | `/pr/send-failures` | | 202 `TicketView` | 403 run header, `PrError`, 409, 502 |
+| POST | `/pr/send-failures` | | 202 `TicketView`; records `prAutoFix.sentHead`/`sentAt` (not a try; see data-files.md, PR status and auto-fix) | 403 run header, `PrError`, 409, 502 |
 | POST | `/pr/resolve-conflicts` | | 202 `TicketView` | same |
 | POST | `/pr/merge` | | 200 `TicketView` | same |
 

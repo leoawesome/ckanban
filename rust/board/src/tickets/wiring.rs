@@ -405,6 +405,11 @@ impl crate::git::ops::BoardOps for TicketOps {
     fn is_running(&self, slug: &str, id: &str) -> bool {
         self.tickets.runs.is_running(slug, id)
     }
+    fn family_working(&self, slug: &str, id: &str) -> bool {
+        // The board index's shared listing; only this ticket's own family is walked.
+        let list = self.tickets.list(slug);
+        crate::index::card::family_working(&list, id, &|x| self.tickets.runs.is_running(slug, x)) > 0
+    }
     fn holds_review(&self, slug: &str, id: &str) -> bool {
         self.families.get().is_none_or(|f| f.holds_review(slug, id))
     }
@@ -554,5 +559,26 @@ mod merged_pr_tests {
             assert!(!b.fam.unpark_asking("b", x));
             assert_eq!(status(&b, x), "done");
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn pr_auto_fix_count_is_kept_in_the_ticket_file_and_family_work_is_seen() {
+        let b = board();
+        let id = ticket(&b, json!({ "status": "review", "prUrl": "u1", "main": true }));
+        let pr = json!({ "url": "u1", "state": "OPEN", "failing": 1, "head": "c1" });
+        assert!(crate::git::pr::auto_fix_due(&b.ops.ticket("b", &id).unwrap(), &pr));
+        crate::git::pr::note_sent(&b.ops, "b", &id, "u1", &pr, true, 0.0).unwrap();
+        crate::git::pr::note_sent(&b.ops, "b", &id, "u1", &json!({ "url": "u1", "head": "c2" }), true, 0.0).unwrap();
+        // A new board over the same folder (a daemon restart) reads the count back from the file.
+        let again = Core::new(b._d.path(), Services::stand_ins());
+        let t = Value::Object(again.tickets.get("b", &id).unwrap().json.clone());
+        assert_eq!(t["prAutoFix"]["tries"], 2);
+        assert!(!crate::git::pr::auto_fix_due(&t, &json!({ "url": "u1", "state": "OPEN", "failing": 1, "head": "c3" })));
+        // The main ticket's task waiting to start or running counts as its family working.
+        assert!(!b.ops.family_working("b", &id));
+        let task = ticket(&b, json!({ "status": "ready", "parentId": id, "tool": true }));
+        assert!(b.ops.family_working("b", &id));
+        b.core.tickets.patch("b", &task, json!({ "status": "done" }).as_object().unwrap().clone()).unwrap();
+        assert!(!b.ops.family_working("b", &id));
     }
 }
