@@ -35,6 +35,7 @@ Where something can't be told from the code, this file says so.
 
 - Port: `Number(process.env.CKANBAN_PORT) || config.port`, where `config` is `<root>/config.json` merged over the default `{ "port": 7777, "prPollMinutes": 5 }`. A missing or unparsable `config.json` gives the default. `CKANBAN_PORT=0` or a non-number falls through to the config.
 - Data root `<root>`: `process.env.CKANBAN_HOME ?? ~/.claude-kanban`.
+- `CKANBAN_PARENT_PID` (test copies only): when it holds a pid, the daemon checks that process every 5s and, once it is gone (or, if it was the daemon's own parent, once the daemon is handed to another parent), stops as on SIGTERM. The contract tests and the speed check set it to their own pid. Unset, nothing is watched.
 - Base URL for `BoardClient` (profiles, ticket, call, mcp tools): `http://127.0.0.1:<port>` (IPv4 literal, because the daemon only listens on 127.0.0.1 and checks the Host header).
 - `restart`, `update`, `open`, `install` output and `browser-mcp` use `http://localhost:<port>` instead.
 - The daemon accepts a local request only when `Host` is `localhost:<port>` or `127.0.0.1:<port>`, and, for non GET/HEAD requests, when `Origin` is absent or is `http://localhost:<port>` / `http://127.0.0.1:<port>`. The CLI never sends `Origin`.

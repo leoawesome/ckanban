@@ -212,7 +212,7 @@ try {
   const logFd = openSync(LOG, "a");
   daemon = Bun.spawn([SERVER, "dev"], {
     cwd: CODE,
-    env: { ...process.env, ...env, CKANBAN_PORT: String(port), CKANBAN_REMOTE_PORT: String(remotePort), CKANBAN_REPO: CODE },
+    env: { ...process.env, ...env, CKANBAN_PORT: String(port), CKANBAN_REMOTE_PORT: String(remotePort), CKANBAN_REPO: CODE, CKANBAN_PARENT_PID: String(process.pid) },
     stdout: logFd,
     stderr: logFd,
     stdin: "ignore",

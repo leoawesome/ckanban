@@ -13,6 +13,7 @@ mod js;
 mod mask;
 mod mcp;
 mod outside;
+mod parent_watch;
 mod passes;
 mod phone;
 mod remote_agents;
@@ -43,6 +44,8 @@ fn main() -> ExitCode {
     if let Some(code) = cli::run(&args) {
         return ExitCode::from(code);
     }
+    // Test copies only (CKANBAN_PARENT_PID, parent_watch.rs): read before any thread starts.
+    let parent = parent_watch::take_parent_pid();
     let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
         Ok(rt) => rt,
         Err(e) => {
@@ -52,7 +55,7 @@ fn main() -> ExitCode {
     };
     // Linux, a board started by hand: its own program now, to start again after a restart (an update may swap the file).
     let again = start_again_program();
-    let code = rt.block_on(dev());
+    let code = rt.block_on(dev(parent));
     // Open tunnels and in-flight requests end with the process.
     rt.shutdown_timeout(Duration::from_millis(200));
     if let Some(exe) = again.filter(|_| code == 0 && RESTARTING.load(std::sync::atomic::Ordering::SeqCst)) {
@@ -93,7 +96,8 @@ fn fail(msg: impl std::fmt::Display) -> u8 {
 /// The longest the shutdown may take before the process exits anyway (the runs' own limits add up to 16 s).
 const SHUTDOWN_LIMIT: Duration = Duration::from_secs(25);
 
-async fn dev() -> u8 {
+/// `parent`: a test copy's watched process (parent_watch.rs); the board stops once it is gone.
+async fn dev(parent: Option<i32>) -> u8 {
     let root = settings::data_root();
     let config = std::fs::read_to_string(root.join("config.json")).ok();
     let env_port = std::env::var("CKANBAN_PORT").ok();
@@ -176,9 +180,13 @@ async fn dev() -> u8 {
     // A restart the board asked for (`POST /api/restart`, once its work is done) ends this process like a SIGTERM;
     // launchd starts it again.
     let exit = board.exit.clone();
+    // Test copies only (CKANBAN_PARENT_PID, parent_watch.rs): the test run that started this copy is gone.
     tokio::select! {
         _ = sigterm.recv() => {}
         _ = sigint.recv() => {}
+        _ = parent_watch::gone(parent, parent_watch::EVERY) => {
+            eprintln!("ckanban-rs: process {} that started this copy is gone ({}); stopping", parent.unwrap_or(0), parent_watch::ENV);
+        }
         _ = exit.notified() => {
             eprintln!("ckanban-rs: restarting");
             RESTARTING.store(true, std::sync::atomic::Ordering::SeqCst);

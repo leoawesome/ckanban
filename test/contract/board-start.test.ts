@@ -67,3 +67,23 @@ test("an unclean end is counted; old ones drop out of the 10 minutes", async () 
     await d.stop();
   }
 }, 60_000);
+
+// A cut-off test run never reaches its afterAll: its copy of the daemon must not run on for days. The daemon watches the
+// process named in CKANBAN_PARENT_PID (daemon.ts passes this test process) and stops once it is gone; here a short-lived
+// stand-in parent is named, so this test process lives on to watch.
+test("a test copy stops by itself once the process in CKANBAN_PARENT_PID is gone", async () => {
+  const parent = Bun.spawn(["/bin/sleep", "600"]);
+  const d = await startDaemon({ env: { CKANBAN_PARENT_PID: String(parent.pid) } });
+  try {
+    await Bun.sleep(6_000);
+    expect(alive(d.pid)).toBe(true);
+    parent.kill("SIGKILL");
+    await parent.exited;
+    await until(() => !alive(d.pid), 15_000, "the daemon to stop after its parent is gone");
+    expect(d.log()).toContain("CKANBAN_PARENT_PID");
+    expect(status(d)).toMatchObject({ mode: "rust", running: false });
+  } finally {
+    parent.kill("SIGKILL");
+    await d.stop();
+  }
+}, 60_000);

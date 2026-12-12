@@ -181,6 +181,9 @@ export async function startDaemon(opts: StartOptions = {}): Promise<Daemon> {
     // Plan usage never reaches Anthropic or the Mac keychain: a closed local port unless a test starts its own fake.
     CKANBAN_USAGE_URL: "http://127.0.0.1:9/api/oauth/usage",
     CKANBAN_NO_KEYCHAIN: "1",
+    // This test process: the daemon stops by itself once it is gone (rust/src/parent_watch.rs), so a cut-off test run
+    // whose afterAll never ran leaves no copy running for days.
+    CKANBAN_PARENT_PID: String(process.pid),
     ...opts.env,
   };
   opts.before?.({ home, claudeDir, project });
