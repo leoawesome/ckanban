@@ -10,7 +10,8 @@
 //! written in Bun's exact format, and either side checks each Chrome again before using it.
 //!
 //! Hidden (headless) browsers close after `IDLE_MS` without a run, unless "keep running" is on; those start with the
-//! board and again if they die. The state sits behind one lock never held across an await; one start, close or
+//! board and again if they die. One started with a window (Sign in / Open window) goes back to hidden once it is
+//! signed in and its window has sat unused for `HIDE_AFTER_MS` (`hide_when_calm`). The state sits behind one lock never held across an await; one start, close or
 //! switch at a time per browser (`serial`).
 //!
 //! A run that picked a browser holds it only while it uses it: `grant` gives the run's tool server a secret, its first
@@ -46,6 +47,14 @@ pub const BROWSER_FILES_DIR: &str = "browser-files";
 pub const IDLE_MS: f64 = 10.0 * 60_000.0;
 /// A run lets go of a browser it hasn't called for this long (`LEASE_IDLE_MS`); its next call claims it again.
 pub const LEASE_IDLE_MS: f64 = 5.0 * 60_000.0;
+/// A browser running with a window goes back to hidden once it is signed in and its window has gone unused this long
+/// in a row (`HIDE_AFTER_MS`): a window left open for days gets slowed down by macOS and Chrome.
+pub const HIDE_AFTER_MS: f64 = 15.0 * 60_000.0;
+/// The read-only look that says whether someone is using a window's tab: the Chrome window is the one in front and
+/// this tab is the one showing in it.
+const FOCUS_PROBE: &str = "document.hasFocus()";
+/// Stop Chrome slowing down pages in a covered, minimised or background window (it froze WhatsApp Web for hours).
+const NO_SLOWDOWN: [&str; 3] = ["--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling"];
 pub const TICK_MS: u64 = 30_000;
 const START_TIMEOUT_MS: u64 = 30_000;
 const CLOSE_TIMEOUT_MS: u64 = 30_000;
@@ -398,6 +407,8 @@ pub fn chrome_args(bin: &str, dir: &str, mode: Mode, major: Option<&str>, url: O
         // Chrome (`own_chrome`) is signed for this Mac only, and the keychain would ask the user about it.
         "--use-mock-keychain".into(),
     ];
+    // Every mode: they matter most with a window, and cost nothing hidden.
+    a.extend(NO_SLOWDOWN.iter().map(|f| f.to_string()));
     if mode == Mode::Hidden {
         a.extend(["--headless=new".to_string(), format!("--user-agent={}", user_agent(major)), format!("--window-size={WINDOW}")]);
     }
@@ -521,6 +532,9 @@ struct State {
     grants: HashMap<String, Grant>,
     idle_since: HashMap<String, f64>,
     empty_ticks: HashMap<String, u32>,
+    /// Per browser with a window: its tabs and addresses (`tab_sig`) and since when it has been signed in with that
+    /// window unused (`calm_since`).
+    calm: HashMap<String, (String, f64)>,
     misses: HashMap<String, u32>,
     pending: HashSet<String>,
     errors: HashMap<String, String>,
@@ -1015,6 +1029,7 @@ impl BoardBrowsers {
         let prefix = format!("{id} ");
         s.out_ticks.retain(|k, _| !k.starts_with(&prefix));
         s.login_tab.retain(|k, _| !k.starts_with(&prefix));
+        s.calm.remove(id);
     }
 
     async fn close_now(self: &Arc<Self>, id: &str, why: &str) -> Result<bool, BrowserError> {
@@ -1112,6 +1127,8 @@ impl BoardBrowsers {
             }
             let now = (self.d.now)();
             let fresh = s.leases.entry(id.to_string()).or_default().insert(key.clone(), now).is_none();
+            // A run used its window's browser: the 15 minutes before hiding it start over, even between two ticks.
+            s.calm.remove(id);
             if fresh && let Some(b) = s.get_mut(id) {
                 b.last_used_at = Some(now_iso());
             }
@@ -1371,6 +1388,8 @@ impl BoardBrowsers {
             let start = page.clone().or(b.start_url.clone()).or(b.last_site.as_ref().map(|(s, _)| format!("https://{s}/")));
             if let Some(rt) = &rt {
                 if rt.mode == Mode::Visible {
+                    // The user is at the window again: the 15 minutes start over.
+                    self.state.lock().calm.remove(id);
                     self.show_window(rt, page.as_deref()).await;
                     return Ok((true, format!("The window is open on this {MACHINE}.")));
                 }
@@ -1391,7 +1410,7 @@ impl BoardBrowsers {
                 if signed {
                     format!("The window is open on this {MACHINE}.")
                 } else {
-                    format!("The window is open on this {MACHINE}. Sign in to the sites this browser is for, then close the window.")
+                    format!("The window is open on this {MACHINE}. Sign in to the sites this browser is for. The board hides the window again about {} minutes after you're signed in.", (HIDE_AFTER_MS / 60_000.0).round())
                 },
             ))
         })
@@ -1438,7 +1457,8 @@ impl BoardBrowsers {
     }
 
     /// Every `TICK_MS` (`tick`): notices Chromes that died or were quit, restarts keep-running ones, closes hidden ones
-    /// idle for `IDLE_MS`, puts away visible ones whose window was closed, notes the last site and checks sign-in.
+    /// idle for `IDLE_MS`, puts away visible ones whose window was closed or that sat signed in and unused for
+    /// `HIDE_AFTER_MS`, notes the last site and checks sign-in.
     pub async fn tick(self: &Arc<Self>) {
         if self.stopped.load(Ordering::SeqCst) || self.ticking.swap(true, Ordering::SeqCst) {
             return;
@@ -1508,7 +1528,9 @@ impl BoardBrowsers {
                     changed = true;
                 }
             if self.in_use(&id) > 0 {
-                self.state.lock().empty_ticks.remove(&id);
+                let mut s = self.state.lock();
+                s.empty_ticks.remove(&id);
+                s.calm.remove(&id);
                 continue;
             }
             if rt.mode == Mode::Hidden {
@@ -1564,11 +1586,80 @@ impl BoardBrowsers {
                 }
             } else {
                 self.state.lock().empty_ticks.remove(&id);
+                if let Some(p) = &pages {
+                    self.hide_when_calm(&id, &b, rt.port, p).await;
+                }
             }
         }
         if changed {
             self.save();
         }
+    }
+
+    /// A browser running with a window, its tabs open, no run holding it: once it has been signed in and its window
+    /// unused for `HIDE_AFTER_MS` in a row, it is closed cleanly and, with keep running on, started again hidden on the
+    /// same folder and address (the same login: no new linked device). "Unused" is: the same tabs on the same
+    /// addresses as the last look, and no tab with focus (`FOCUS_PROBE`). A tab that doesn't answer the look (frozen)
+    /// counts as unused. A logged-out site, a new tab or address, or a focused tab starts the time over.
+    async fn hide_when_calm(self: &Arc<Self>, id: &str, b: &BoardBrowser, port: u16, pages: &[PageTarget]) {
+        let sig = tab_sig(pages);
+        let signed = signed_in_for_hiding(&self.state.lock(), id);
+        let mut focused = false;
+        if signed {
+            for p in pages.iter().filter(|p| sign_in::site_of(&p.url).is_some()).take(PROBES_PER_TICK) {
+                if (self.d.probe)(port, p.id.clone(), FOCUS_PROBE).await == Some(Value::Bool(true)) {
+                    focused = true;
+                    break;
+                }
+            }
+        }
+        let now = (self.d.now)();
+        let since = {
+            let mut s = self.state.lock();
+            // Stopped, restarted or taken by a run while this looked.
+            if s.rt(id).is_none_or(|r| r.port != port || r.mode != Mode::Visible) || s.in_use(id) > 0 {
+                return;
+            }
+            match calm_since(s.calm.get(id), &sig, signed && !focused, now) {
+                Some(c) => {
+                    let since = c.1;
+                    s.calm.insert(id.to_string(), c);
+                    since
+                }
+                None => {
+                    s.calm.remove(id);
+                    return;
+                }
+            }
+        };
+        if now - since < HIDE_AFTER_MS {
+            return;
+        }
+        self.state.lock().calm.remove(id);
+        let mins = (HIDE_AFTER_MS / 60_000.0).round();
+        let why = format!("put back to hidden: signed in and window unused for {mins} min");
+        let me = self.clone();
+        let id = id.to_string();
+        let keep = b.keep_running;
+        let start = b.start_url.clone().or(b.last_site.as_ref().map(|(s, _)| format!("https://{s}/")));
+        tokio::spawn(async move {
+            let id2 = id.clone();
+            me.serial(&id, async {
+                // A run or the user may have taken it while this waited.
+                let visible = me.state.lock().rt(&id2).is_some_and(|r| r.mode == Mode::Visible);
+                if me.in_use(&id2) > 0 || !visible {
+                    return;
+                }
+                me.note(&id2, &why);
+                if !matches!(me.close_now(&id2, &why).await, Ok(true)) {
+                    return;
+                }
+                if keep {
+                    let _ = me.launch(&id2, Mode::Hidden, start, "keep running, put back to hidden").await;
+                }
+            })
+            .await;
+        });
     }
 
     /// The sign-in check of one running browser (`checkSignIn`): each tab's address and title, and for sites that keep
@@ -1846,6 +1937,40 @@ impl BoardBrowsers {
 }
 
 /// `Math.round`.
+/// The tabs of a window and their addresses, in order: a change means someone used it (`tab_sig`). Titles are left
+/// out (WhatsApp puts its unread count there).
+fn tab_sig(pages: &[PageTarget]) -> String {
+    pages.iter().map(|p| format!("{} {}", p.id, p.url)).collect::<Vec<_>>().join("\n")
+}
+
+/// Signed in enough to hide its window: some site signed in, none logged out, and no login page on its way to
+/// counting as logged out.
+fn signed_in_for_hiding(s: &State, id: &str) -> bool {
+    let prefix = format!("{id} ");
+    if s.out_ticks.keys().any(|k| k.starts_with(&prefix)) {
+        return false;
+    }
+    let Some(b) = s.get(id) else { return false };
+    match &b.sites {
+        Some(m) if !m.is_empty() => {
+            m.values().any(|v| v.as_str() == Some("in")) && !m.values().any(|v| v.as_str() == Some("out"))
+        }
+        _ => b.check.as_ref().is_some_and(|c| c.state == "in"),
+    }
+}
+
+/// The next (tabs, since) for a window (`calm_since`): None while it isn't calm (signed out or in use); the same
+/// start time while its tabs stay the same; a new start when they changed.
+fn calm_since(prev: Option<&(String, f64)>, sig: &str, calm: bool, now: f64) -> Option<(String, f64)> {
+    if !calm {
+        return None;
+    }
+    match prev {
+        Some((p, since)) if p == sig => Some((p.clone(), *since)),
+        _ => Some((sig.to_string(), now)),
+    }
+}
+
 fn js_round(x: f64) -> f64 {
     (x + 0.5).floor()
 }
@@ -2129,6 +2254,14 @@ mod tests {
         assert_eq!(a.last().unwrap(), "about:blank");
         assert!(a.contains(&"--headless=new".to_string()));
         assert!(a.contains(&"--use-mock-keychain".to_string()));
+        // No slowing down of covered or minimised windows, with a window and hidden alike.
+        for mode in [Mode::Visible, Mode::Hidden] {
+            let a = chrome_args("/c", "/d", mode, None, Some("https://web.whatsapp.com/"));
+            for f in NO_SLOWDOWN {
+                assert!(a.contains(&f.to_string()), "{mode:?} lacks {f}");
+            }
+            assert_eq!(a.contains(&"--headless=new".to_string()), mode == Mode::Hidden);
+        }
         assert_eq!(encode_uri_component("https://a.b/c?d=e f"), "https%3A%2F%2Fa.b%2Fc%3Fd%3De%20f");
     }
 
@@ -2267,5 +2400,171 @@ mod tests {
         assert_eq!(views[0]["signIn"], "Needs sign-in");
         // A port that changed meanwhile: nothing is kept.
         assert!(!bb.check_sign_in("biz-whatsapp", 10, &[page("https://web.whatsapp.com/")]).await);
+    }
+
+    /// What a test's Chrome with a window shows: its tab, the sign-in look's answer and whether the tab has focus.
+    struct Window {
+        url: Mutex<String>,
+        sign_in: Mutex<&'static str>,
+        focused: AtomicBool,
+    }
+
+    /// A board with "Biz WhatsApp" already running with a window (picked up after a restart), and a clock the test
+    /// moves. Closing it works; a new start is recorded (and fails, as no Chrome answers).
+    async fn window_board(d: &Path, clock: Arc<Mutex<f64>>, started: Arc<Mutex<Vec<Vec<String>>>>, keep: bool) -> (Arc<BoardBrowsers>, Arc<Window>) {
+        let dir = d.join("browsers/biz-whatsapp");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(PORT_FILE), "53111\n/devtools/browser/0b5e5a6c-1111-2222-3333-444455556666\n").unwrap();
+        std::fs::write(
+            d.join("board-browsers.json"),
+            format!(r#"{{"browsers":[{{"id":"biz-whatsapp","name":"Biz WhatsApp","createdAt":"2026-11-01T10:00:00.000Z","lastUsedAt":null,"lastSite":null,"keepRunning":{keep},"signedIn":true,"startUrl":"https://web.whatsapp.com/","check":null}}],"running":{{}}}}"#),
+        )
+        .unwrap();
+        let w = Arc::new(Window { url: Mutex::new("https://web.whatsapp.com/".into()), sign_in: Mutex::new("in"), focused: AtomicBool::new(false) });
+        let mut deps = fake(started);
+        let closed = Arc::new(AtomicBool::new(false));
+        let (c1, c2, c3) = (closed.clone(), closed.clone(), closed);
+        deps.matches = Arc::new(move |pf| {
+            let up = !c1.load(Ordering::SeqCst);
+            Box::pin(async move { up && pf.port == 53111 })
+        });
+        deps.close = Arc::new(move |_| {
+            c2.store(true, Ordering::SeqCst);
+            Box::pin(async { Ok(()) })
+        });
+        deps.owner = Arc::new(|_, _| Box::pin(async { Ok(PortOwner { pid: 777, headless: false, own_copy: true }) }));
+        deps.alive = Arc::new(move |pid| pid == 777 && !c3.load(Ordering::SeqCst));
+        let w1 = w.clone();
+        deps.pages = Arc::new(move |_| {
+            let url = w1.url.lock().clone();
+            Box::pin(async move { Some(vec![PageTarget { id: "T1".into(), title: "WhatsApp".into(), url }]) })
+        });
+        let w2 = w.clone();
+        deps.probe = Arc::new(move |_, _, expr| {
+            let v = if expr == FOCUS_PROBE { json!(w2.focused.load(Ordering::SeqCst)) } else { json!(*w2.sign_in.lock()) };
+            Box::pin(async move { Some(v) })
+        });
+        deps.now = Arc::new(move || *clock.lock());
+        let bb = BoardBrowsers::new(d, Arc::new(|| {}), deps);
+        bb.init().await;
+        assert_eq!(bb.view().0[0]["state"], "visible");
+        (bb, w)
+    }
+
+    /// Lets spawned closes and starts finish.
+    async fn settle(bb: &Arc<BoardBrowsers>) {
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        for _ in 0..300 {
+            if !bb.op_running("biz-whatsapp") {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                if !bb.op_running("biz-whatsapp") {
+                    return;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_signed_in_window_left_alone_goes_back_to_hidden() {
+        let d = tempfile::tempdir().unwrap();
+        let clock = Arc::new(Mutex::new(1_000_000.0));
+        let started = Arc::new(Mutex::new(Vec::new()));
+        let (bb, _w) = window_board(d.path(), clock.clone(), started.clone(), true).await;
+        bb.tick().await;
+        assert_eq!(bb.get("biz-whatsapp").unwrap().check.unwrap().state, "in");
+        // Just short of 15 minutes: still open.
+        *clock.lock() += HIDE_AFTER_MS - 1.0;
+        bb.tick().await;
+        settle(&bb).await;
+        assert_eq!(bb.view().0[0]["state"], "visible");
+        assert!(started.lock().is_empty());
+        // 15 minutes signed in and unused: closed cleanly, started again hidden on the same address and folder.
+        *clock.lock() += 1.0;
+        bb.tick().await;
+        settle(&bb).await;
+        let argv = started.lock().first().cloned().expect("started again hidden");
+        assert!(argv.contains(&"--headless=new".to_string()));
+        assert_eq!(argv.last().unwrap(), "https://web.whatsapp.com/");
+        assert!(argv.iter().any(|a| a.starts_with("--user-data-dir=") && a.ends_with("browsers/biz-whatsapp")));
+        assert_eq!(started.lock().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn without_keep_running_it_is_only_closed() {
+        let d = tempfile::tempdir().unwrap();
+        let clock = Arc::new(Mutex::new(1_000_000.0));
+        let started = Arc::new(Mutex::new(Vec::new()));
+        let (bb, _w) = window_board(d.path(), clock.clone(), started.clone(), false).await;
+        bb.tick().await;
+        *clock.lock() += HIDE_AFTER_MS;
+        bb.tick().await;
+        settle(&bb).await;
+        assert_eq!(bb.view().0[0]["state"], "stopped");
+        assert!(started.lock().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_window_in_use_logged_out_or_held_stays_open() {
+        let d = tempfile::tempdir().unwrap();
+        let clock = Arc::new(Mutex::new(1_000_000.0));
+        let started = Arc::new(Mutex::new(Vec::new()));
+        let (bb, w) = window_board(d.path(), clock.clone(), started.clone(), true).await;
+        let step = |n: f64| {
+            let c = clock.clone();
+            move || *c.lock() += n
+        };
+        let ten = step(10.0 * 60_000.0);
+        // Still signing in (logged out): never hidden, however long.
+        *w.sign_in.lock() = "out";
+        for _ in 0..3 {
+            bb.tick().await;
+            ten();
+        }
+        // Signed in, then the window has focus: the time starts over.
+        *w.sign_in.lock() = "in";
+        bb.tick().await;
+        ten();
+        w.focused.store(true, Ordering::SeqCst);
+        bb.tick().await;
+        w.focused.store(false, Ordering::SeqCst);
+        ten();
+        bb.tick().await;
+        // A new address in the tab (the user moved around): starts over again.
+        ten();
+        *w.url.lock() = "https://web.whatsapp.com/#chat".into();
+        bb.tick().await;
+        ten();
+        bb.tick().await;
+        // A run holds it: never hidden under the run, and its hold starts the time over.
+        let token = bb.grant("b/t1", &["biz-whatsapp".to_string()], holder("t1"));
+        // The run keeps calling it every few minutes, so its hold doesn't run out.
+        for _ in 0..4 {
+            bb.claim(&token, "biz-whatsapp").await.unwrap();
+            step(4.0 * 60_000.0)();
+            bb.tick().await;
+        }
+        settle(&bb).await;
+        assert_eq!(bb.view().0[0]["state"], "visible");
+        assert!(started.lock().is_empty());
+        bb.release("b/t1");
+        bb.tick().await;
+        ten();
+        bb.tick().await;
+        settle(&bb).await;
+        assert_eq!(bb.view().0[0]["state"], "visible");
+        // Then left alone for the full 15 minutes: hidden.
+        step(5.0 * 60_000.0)();
+        bb.tick().await;
+        settle(&bb).await;
+        assert!(started.lock().first().is_some_and(|a| a.contains(&"--headless=new".to_string())));
+    }
+
+    #[test]
+    fn calm_time_starts_over_on_change() {
+        assert_eq!(calm_since(None, "a", true, 5.0), Some(("a".into(), 5.0)));
+        assert_eq!(calm_since(Some(&("a".into(), 5.0)), "a", true, 9.0), Some(("a".into(), 5.0)));
+        assert_eq!(calm_since(Some(&("a".into(), 5.0)), "b", true, 9.0), Some(("b".into(), 9.0)));
+        assert_eq!(calm_since(Some(&("a".into(), 5.0)), "a", false, 9.0), None);
     }
 }
