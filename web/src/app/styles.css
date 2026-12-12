@@ -1828,7 +1828,10 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .ticket-menu-wrap { position: relative; flex: none; }
 .more-btn.on { background: var(--surface-2); color: var(--text); }
 .more-dot { position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 2px var(--surface); }
-.ticket-menu { width: 320px; max-height: 70vh; }
+/* Desktop: as tall as the window below the ⋯ button allows (the panel's header is always at the top), so the last
+   items (Report a bug, Delete) show without a scroll; a short window still scrolls. More specific than .inbox-menu's
+   60vh, which won before; its 360px width stays. Phones get MenuSheet's bottom sheet instead. */
+.inbox-menu.ticket-menu { max-height: calc(100dvh - 2 * var(--sp-7)); }
 .menu-heading { display: flex; align-items: center; gap: var(--sp-2h); padding: var(--sp-2h) var(--sp-3) var(--sp-2); }
 .live-badge { margin-left: auto; text-transform: none; letter-spacing: 0; display: inline-flex; align-items: center; gap: var(--sp-2); }
 .term-block {

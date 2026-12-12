@@ -8,6 +8,7 @@ function fakeEnv() {
   const entries: unknown[] = [null];
   let at = 0;
   let left = false;
+  let pending = 0;
   const subs: Record<string, ((e: unknown) => void)[]> = {};
   const fire = (type: string, e: unknown = {}) => (subs[type] ?? []).slice().forEach((f) => f(e));
   const h = {
@@ -15,7 +16,9 @@ function fakeEnv() {
     pushState(state: unknown) { entries.splice(at + 1); entries.push(structuredClone(state)); at++; },
     replaceState(state: unknown) { entries[at] = structuredClone(state); },
     go(n: number) {
+      pending++;
       setTimeout(() => {
+        pending--;
         if (at + n < 0) { left = true; return; }
         at = Math.min(entries.length - 1, at + n);
         fire("popstate");
@@ -27,10 +30,18 @@ function fakeEnv() {
     addEventListener: (t: string, f: (e: unknown) => void) => { (subs[t] ??= []).push(f); },
     removeEventListener: (t: string, f: (e: unknown) => void) => { subs[t] = (subs[t] ?? []).filter((x) => x !== f); },
   };
-  return { h, win, fire, entries, get at() { return at; }, get left() { return left; } };
+  return { h, win, fire, entries, get at() { return at; }, get left() { return left; }, get pending() { return pending; } };
 }
 
-const tick = () => new Promise((r) => setTimeout(r, 5));
+/**
+ * Waits a moment, then until every queued go() step has landed. A fixed wait alone was flaky on a busy machine: the
+ * wait's timer is set before the code under test queues its go() timer, and Bun can run both in the same late turn
+ * with the wait first (as in backEntry.test.ts).
+ */
+const tick = async () => {
+  do await new Promise((r) => setTimeout(r, 5));
+  while (env.pending > 0);
+};
 let env: ReturnType<typeof fakeEnv>;
 let clock = 1_000;
 let notes = 0;
