@@ -673,6 +673,7 @@ impl QuickChats {
             } else {
                 None
             };
+            let did_carry = carried.is_some();
             let prompt = match carried {
                 Some(t) => format!("{}\n\n{}", run.prompt, crate::prompts::chat::quick_lost_block(&t.text)),
                 None => run.prompt.clone(),
@@ -726,6 +727,12 @@ impl QuickChats {
                 let mut patch = obj(json!({ "started": started, "updatedAt": now() }));
                 if started && js::truthy(c2.get("carryChat")) {
                     patch.insert("carryChat".into(), Value::Null);
+                    // The divider after the lost conversation says its messages were sent as text.
+                    if did_carry
+                        && let Some(list) = me.get(&run2.slug, &run2.id).and_then(|c| crate::sessions::carry::mark_carried(c.get("earlierSessions")))
+                    {
+                        patch.insert("earlierSessions".into(), list);
+                    }
                 }
                 if out2.code != 0 && !handle2.stopped() {
                     let result = out2.events.iter().rev().find(|e| e.get("type").and_then(Value::as_str) == Some("result"));

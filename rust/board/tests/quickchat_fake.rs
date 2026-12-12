@@ -334,6 +334,7 @@ async fn a_conversation_whose_file_is_gone_carries_the_old_chat_as_text() {
     assert_eq!((c["started"].clone(), c.get("carryChat").cloned().unwrap_or(Value::Null)), (json!(true), Value::Null));
     assert_eq!(c["earlierSessions"][0]["sessionId"], sid.as_str());
     assert_eq!(c["earlierSessions"][0]["lost"], true);
+    assert_eq!(c["earlierSessions"][0]["carried"], true, "{c}");
     let (args, prompt) = prompts(&e).pop().unwrap();
     assert!(prompt.starts_with("What size was the counter?"), "{prompt}");
     assert!(prompt.contains("# Earlier conversation") && prompt.contains("The counter is 155 x 100 cm and costs RM5,300"), "{prompt}");
@@ -342,7 +343,7 @@ async fn a_conversation_whose_file_is_gone_carries_the_old_chat_as_text() {
     let conv = call(&e, "GET", &format!("{}/{id}/conversation", base()), None, false).await;
     let texts: Vec<String> = body(&conv)["entries"].as_array().unwrap().iter().map(|x| x["text"].as_str().unwrap_or("").to_string()).collect();
     let old = texts.iter().position(|t| t == "The counter is 155 x 100 cm and costs RM5,300").expect("old message");
-    let div = texts.iter().position(|t| t.starts_with("New session from here: the earlier one was gone")).expect("divider");
+    let div = texts.iter().position(|t| t == ckanban_board::sessions::carry::LOST_DIVIDER).expect("divider");
     let now = texts.iter().position(|t| t == "What size was the counter?").expect("new message");
     assert!(old < div && div < now, "{texts:?}");
     assert_eq!(call(&e, "GET", &format!("{}/{id}/tool/tu_ls", base()), None, false).await.status, 200);

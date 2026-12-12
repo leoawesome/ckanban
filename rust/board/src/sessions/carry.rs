@@ -77,12 +77,24 @@ pub fn chain(earlier: &[Value], lost: &str) -> Vec<String> {
 }
 
 /// The chat's divider after an earlier session that was lost (`earlierSessions` entry marked `lost`), in place of the
-/// fresh-chat one.
+/// fresh-chat one, once its messages were sent to the new session as text (the entry marked `carried`).
 pub const LOST_DIVIDER: &str = "New session from here: the earlier one was gone, so the AI got the messages above as text.";
+/// The same before anything was carried (no message sent yet, or the board's log had no messages of it).
+pub const LOST_DIVIDER_PLAIN: &str = "New session from here: the earlier one was gone.";
 
 /// The divider text after this `earlierSessions` entry when it was lost.
 pub fn lost_divider(entry: Option<&Value>) -> Option<String> {
-    entry.filter(|e| e.get("lost").and_then(Value::as_bool) == Some(true)).map(|_| LOST_DIVIDER.to_string())
+    let e = entry.filter(|e| e.get("lost").and_then(Value::as_bool) == Some(true))?;
+    Some(if e.get("carried").and_then(Value::as_bool) == Some(true) { LOST_DIVIDER } else { LOST_DIVIDER_PLAIN }.to_string())
+}
+
+/// `earlierSessions` with its last entry, the lost session just carried, marked `carried` (for the divider). None
+/// when the last entry isn't a lost session.
+pub fn mark_carried(earlier: Option<&Value>) -> Option<Value> {
+    let mut list = earlier.and_then(Value::as_array).cloned()?;
+    let last = list.last_mut().and_then(Value::as_object_mut).filter(|e| e.get("lost").and_then(Value::as_bool) == Some(true))?;
+    last.insert("carried".into(), Value::Bool(true));
+    Some(Value::Array(list))
 }
 
 fn text_of(e: &Value) -> &str {
@@ -301,6 +313,18 @@ mod tests {
     fn empty_chat_carries_nothing() {
         assert_eq!(carry_text(&[tool("Bash: ls")], CARRY_TOKENS, None), None);
         assert_eq!(carry_text(&[], CARRY_TOKENS, None), None);
+    }
+
+    /// The divider says the messages went to the AI as text only once they did (`carried`).
+    #[test]
+    fn divider_tells_only_what_happened() {
+        assert_eq!(lost_divider(Some(&json!({ "sessionId": "a" }))), None);
+        assert_eq!(lost_divider(Some(&json!({ "sessionId": "a", "lost": true }))).as_deref(), Some(LOST_DIVIDER_PLAIN));
+        assert_eq!(lost_divider(Some(&json!({ "sessionId": "a", "lost": true, "carried": true }))).as_deref(), Some(LOST_DIVIDER));
+        let list = json!([{ "sessionId": "a" }, { "sessionId": "b", "lost": true }]);
+        assert_eq!(mark_carried(Some(&list)), Some(json!([{ "sessionId": "a" }, { "sessionId": "b", "lost": true, "carried": true }])));
+        assert_eq!(mark_carried(Some(&json!([{ "sessionId": "a" }]))), None);
+        assert_eq!(mark_carried(None), None);
     }
 
     #[test]

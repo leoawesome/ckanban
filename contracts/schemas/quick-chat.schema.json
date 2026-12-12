@@ -15,7 +15,7 @@
     "updatedAt": { "type": "string", "format": "date-time", "description": "When the last message was sent or the last reply ended." },
     "started": { "type": "boolean", "description": "Claude saved the conversation (Make ticket needs it)." },
     "carryChat": { "type": ["boolean", "null"], "description": "The conversation the AI lost continues in a new one whose first prompt carries the old chat as text; cleared once it starts." },
-    "earlierSessions": { "type": "array", "items": { "type": "object", "additionalProperties": true }, "description": "Conversations the AI lost, oldest first: {sessionId, endedAt, lost: true}. The conversation shows them first, each followed by a board note." },
+    "earlierSessions": { "type": "array", "items": { "type": "object", "additionalProperties": true }, "description": "Conversations the AI lost, oldest first: {sessionId, endedAt, lost: true, carried?: true} (carried once its messages went to the new conversation as text). The conversation shows them first, each followed by a board note." },
     "ticketId": { "type": ["string", "null"], "description": "Make ticket turned this chat into this ticket: the chat continues there." },
     "error": { "type": ["string", "null"], "description": "Why the last reply failed (cleared by the next message)." },
     "pending": { "type": "array", "items": { "type": "string" }, "description": "Messages held while a restart was pending: the next start sends them." },

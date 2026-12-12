@@ -56,7 +56,8 @@ function expectCarried(id: string, title: string, oldSid: string, ask: string) {
   expect(m.sessionId).not.toBe(oldSid);
   expect(m.carryChat ?? null).toBeNull();
   expect(m.freshSession).toBe(false);
-  expect(m.earlierSessions.at(-1)).toMatchObject({ sessionId: oldSid, lost: true });
+  // The divider says the messages went as text only now that they did.
+  expect(m.earlierSessions.at(-1)).toMatchObject({ sessionId: oldSid, lost: true, carried: true });
 }
 
 test("a session file gone before the run: the next message carries the old chat and gets its reply", async () => {
@@ -75,7 +76,7 @@ test("a session file gone before the run: the next message carries the old chat 
   const conv = (await d.api("GET", `${T(id)}/conversation`)).data;
   const texts: string[] = conv.entries.map((e: any) => String(e.text ?? ""));
   const old = texts.findIndex((x) => x.includes("the counter is 155 x 100 cm"));
-  const div = texts.findIndex((x) => x.startsWith("New session from here: the earlier one was gone"));
+  const div = texts.findIndex((x) => x === "New session from here: the earlier one was gone, so the AI got the messages above as text.");
   const now = texts.findIndex((x) => x === ask);
   expect(old).toBeGreaterThanOrEqual(0);
   expect(div).toBeGreaterThan(old);

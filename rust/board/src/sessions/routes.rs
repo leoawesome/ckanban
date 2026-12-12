@@ -168,7 +168,7 @@ impl Sessions {
     fn chat_ids(&self, t: &Obj, log: &LazyLog) -> Vec<String> {
         let mut ids: Vec<String> = earlier_sessions(t).into_iter().map(|(s, _)| s).collect();
         ids.extend(session_id(t));
-        if ids.iter().any(|s| self.parse(log, s).is_some()) {
+        if ids.iter().any(|s| self.parse(log, s).is_some()) || !log_fallback(t) {
             return ids;
         }
         log.chat().map(|c| c.sessions.iter().map(|(s, _)| s.clone()).collect()).unwrap_or(ids)
@@ -181,7 +181,7 @@ impl Sessions {
         let current = session_id(t).and_then(|s| self.parse(log, &s)).map(|p| (*p.entries).clone()).unwrap_or_default();
         let earlier = earlier_sessions(t);
         // Nothing of the ticket's own sessions left anywhere: whatever sessions its run log holds, one after another.
-        if current.is_empty() && earlier.iter().all(|(s, _)| self.parse(log, s).is_none())
+        if current.is_empty() && log_fallback(t) && earlier.iter().all(|(s, _)| self.parse(log, s).is_none())
             && let Some(c) = log.chat().filter(|c| !c.sessions.is_empty())
         {
             let all: Vec<Value> = c.sessions.iter().flat_map(|(_, p)| p.entries.iter().cloned()).collect();
@@ -581,6 +581,13 @@ fn process_commands() -> Vec<String> {
     }
 }
 
+/// Whether a ticket none of whose listed sessions can be read shows every session of its run log instead (its session
+/// ids were lost too). Never while its current session hasn't started (a rewind that emptied the chat, a fresh chat
+/// or session): that chat is deliberately empty, and the log still holds the messages it left behind.
+fn log_fallback(t: &Obj) -> bool {
+    t.get("sessionStarted").and_then(Value::as_bool) != Some(false) && t.get("freshSession").and_then(Value::as_bool) != Some(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -652,6 +659,24 @@ mod tests {
             let found = get(&s, "/api/profiles/b/chat/search", &format!("ticket={id}&q=quartz"));
             assert_eq!(found.status, 200, "{id}: {}", found.body);
             assert!(found.body["text"].as_str().unwrap().contains("s-gone:"), "{}", found.body);
+        }
+        // A ticket none of whose listed sessions is anywhere: its log's sessions, unless its current chat is
+        // deliberately empty (a rewind to the first message, a fresh chat or session that hasn't started).
+        for (id, extra, want) in [
+            ("t3", "sessionId: s-other\nsessionStarted: true\n", 3),
+            ("t4", "sessionId: s-other\n", 3),
+            ("t5", "sessionId: s-new\nsessionStarted: false\nfreshSession: true\n", 0),
+            ("t6", "sessionId: s-new\nfreshSession: true\n", 0),
+        ] {
+            let dir = root.join("profiles/b/tickets").join(id);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("ticket.md"), format!("---\nid: {id}\ntitle: Kitchen\nstatus: review\n{extra}---\n")).unwrap();
+            std::fs::write(dir.join("activity.jsonl"), &log).unwrap();
+            let r = get(&s, &format!("/api/profiles/b/tickets/{id}/conversation"), "");
+            assert_eq!(r.status, 200, "{id}: {}", r.body);
+            assert_eq!(r.body["entries"].as_array().unwrap().len(), want, "{id}: {}", r.body);
+            let tool = get(&s, &format!("/api/profiles/b/tickets/{id}/tool/t1"), "");
+            assert_eq!(tool.status == 200, want > 0, "{id}: {}", tool.body);
         }
         // read_chat finds the first ticket with that session.
         let read = get(&s, "/api/profiles/b/chat/read", "ref=s-gone:1");

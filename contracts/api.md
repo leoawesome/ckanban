@@ -1169,9 +1169,14 @@ Notes:
   written, and `freshSession` and `carryChat` are set until the new session starts. Its first prompt carries the old
   chat (that session, and the sessions lost before it) as text from the run log: the last 3 turns in full with tool
   calls as one line, older turns cut to about 500 characters, linked photos and files as paths, at most about 15k
-  tokens (newest turns kept, the number left out said). The conversation's board note after a lost session reads "New
-  session from here: the earlier one was gone, so the AI got the messages above as text." "Start fresh chat" and auto
-  fresh never carry the chat. Quick chats do the same with their own `earlierSessions` and `carryChat` (no ticket note;
+  tokens (newest turns kept, the number left out said). A raw first message (a follow-up, a huddle's) carries it
+  too. When the new session starts after a prompt that carried text, the `earlierSessions` entry gets `carried: true`.
+  The conversation's board note after a lost session reads "New session from here: the earlier one was gone, so the AI
+  got the messages above as text." once `carried`, else "New session from here: the earlier one was gone." "Start
+  fresh chat" and auto fresh never carry the chat. A lost session's summary (built from the run log) has `cache: null`,
+  so no old-chat note and no auto fresh. A ticket's chat shows every session of its run log only when none of its
+  listed sessions can be read and its current session isn't a fresh, unstarted one (after a rewind to the first
+  message or a fresh chat it stays empty). Quick chats do the same with their own `earlierSessions` and `carryChat` (no ticket note;
   the conversation shows the earlier conversations first, each followed by that board note).
 - The ticket's own run (header equals `<slug>/<id>`, no huddle header) may set only `important` and `suggestedTags`,
   and may send `{status}` with `done`, `backlog` or `ready` when the user asked in the chat; that answers

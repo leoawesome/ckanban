@@ -45,6 +45,16 @@ struct Prep {
     provider: Arc<dyn Provider>,
     /// The prompt carries a hand-off summary (`handoff.rs`): `handoffPending` goes once the new chat starts.
     handoff: bool,
+    /// The prompt carries a lost session's old chat as text: once the new session starts, its `earlierSessions` entry
+    /// is marked `carried` (the chat's divider says so).
+    carried: bool,
+}
+
+/// Whether a chat message that starts a fresh session gets the fresh-chat context after it. A raw message (a
+/// follow-up, a huddle's or a restart's) is sent as written, except where the context is needed: a ticket seeded from
+/// its status, or one continuing a lost session (`carry`: its old chat goes with the first message, whatever it is).
+fn fresh_context_for(raw: bool, seeds_from_status: bool, carry: bool) -> bool {
+    !raw || seeds_from_status || carry
 }
 
 /// The run's state while its process runs (Bun's closure variables).
@@ -489,7 +499,7 @@ impl RunLoop {
         let handoff_summary = if resume.is_none() && !session.existed { self.pending_handoff(slug, &t) } else { None };
         let handoff = handoff_summary.is_some();
         let fresh = t.is("freshSession") && chat.is_none() && !handoff;
-        let fresh_chat = t.is("freshSession") && chat.is_some() && !session.existed && !handoff && (!chat.as_ref().is_some_and(|c| c.raw) || self.seeds_from_status(slug, &t));
+        let fresh_chat = t.is("freshSession") && chat.is_some() && !session.existed && !handoff && fresh_context_for(chat.as_ref().is_some_and(|c| c.raw), self.seeds_from_status(slug, &t), t.is("carryChat"));
         // The work's first run after a fresh start from Planning: a first run still gets the first-run prompt (its
         // rules, a main ticket's role), in the new session, with a line on where the planning chat is.
         let planning_fresh = t.is("freshFromPlanning") && t.is("freshSession") && !session.existed && !refine && !handoff;
@@ -534,6 +544,7 @@ impl RunLoop {
             folder: profile.get("path").and_then(Value::as_str).unwrap_or("").into(),
             base_branch: profile.get("baseBranch").and_then(Value::as_str).unwrap_or("").into(),
         };
+        let resume_none = resume.is_none();
         let mut prompt = match resume {
             Some(r) => r,
             None => {
@@ -670,7 +681,10 @@ impl RunLoop {
         }
         let _ = run_no;
         let one_session_start = one_session_start || one_session_chat;
-        Some(Prep { prompt, system_prompt, fresh, fresh_chat, refine, quiet, run_no, one_session_start, output_dir, profile, ticket: t, artifacts, provider, handoff })
+        // The prompt carries the lost session's old chat (`fresh_chat_context` / `fresh_prompt` add it when the log has
+        // messages of it).
+        let carried = t.is("carryChat") && resume_none && (fresh_chat || (chat.is_none() && fresh_prompt)) && self.carried_chat(slug, &t).is_some();
+        Some(Prep { prompt, system_prompt, fresh, fresh_chat, refine, quiet, run_no, one_session_start, output_dir, profile, ticket: t, artifacts, provider, handoff, carried })
     }
 
     /// The notes on top of the prompt and the claude process (blocking): from the browsers to `startRun`.
@@ -1192,6 +1206,11 @@ impl RunLoop {
             base.insert("freshAuto".into(), Value::Null);
             base.insert("freshFromPlanning".into(), Value::Null);
             base.insert("carryChat".into(), Value::Null);
+            if prep.carried
+                && let Some(list) = self.get(slug, id).and_then(|t| crate::sessions::carry::mark_carried(t.get("earlierSessions")))
+            {
+                base.insert("earlierSessions".into(), list);
+            }
         }
         // The session never started: the next run still needs the one-session prompt.
         if prep.one_session_start && !started {
@@ -1682,6 +1701,34 @@ mod one_session_prompt_tests {
         let pv = me.provider.clone();
         let p = tokio::task::spawn_blocking(move || me.prepare(&run, &session, None, pv)).await.unwrap().unwrap();
         (p.prompt, p.one_session_start)
+    }
+
+    /// The first message after a lost session is a raw one (a follow-up, a huddle's, a restart's): it still carries the
+    /// old chat, and the run is marked as having carried it (`carryChat` then goes, and the divider says so).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_raw_first_message_after_a_lost_session_carries_the_old_chat() {
+        let (_d, core, runs) = board();
+        let lost = json!({ "status": "review", "runCount": 2, "sessionStarted": false, "freshSession": true, "carryChat": true,
+            "earlierSessions": [{ "sessionId": "s-old", "endedAt": "2026-12-01T00:00:00.000Z", "lost": true }] });
+        let id = make(&core, lost);
+        let ev = |ty: &str, uuid: &str, text: &str| json!({ "run": 1, "at": "2026-10-23T03:53:18Z", "event": { "type": ty, "session_id": "s-old", "uuid": uuid,
+            "timestamp": "2026-10-23T03:53:18.000Z", "parent_tool_use_id": null, "message": { "role": ty, "content": [{ "type": "text", "text": text }] } } });
+        let log = [ev("user", "u1", "The counter is 155 x 100 cm"), ev("assistant", "a1", "Noted: RM5,300.")].iter().map(|l| format!("{l}\n")).collect::<String>();
+        let dir = core.tickets.ticket_dir("b", &id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("activity.jsonl"), log).unwrap();
+        let raw = Chat { text: "Follow-up: check the reply".into(), mode: "act".into(), raw: true, follow_up: true, ..Default::default() };
+        let st = RunSt { chat: Some(raw), ..Default::default() };
+        let run = Arc::new(ActiveRun { slug: "b".into(), id: id.clone(), no_edit: false, st: Mutex::new(st), done: watch::channel(false).0 });
+        let session = Session { dir: runs.board_path("b").map(PathBuf::from).unwrap(), session_id: "s-new".into(), existed: false, is_git: false, repo: RepoKind::Plain, in_place: true };
+        let (me, pv) = (runs.clone(), runs.provider.clone());
+        let p = tokio::task::spawn_blocking(move || me.prepare(&run, &session, None, pv)).await.unwrap().unwrap();
+        assert!(p.prompt.starts_with("Follow-up: check the reply"), "{}", p.prompt);
+        assert!(p.prompt.contains("The counter is 155 x 100 cm"), "{}", p.prompt);
+        assert!(p.fresh_chat && p.carried);
+        // Without a lost session a raw message is still sent as written.
+        assert!(!fresh_context_for(true, false, false));
+        assert!(fresh_context_for(true, false, true) && fresh_context_for(false, false, false) && fresh_context_for(true, true, false));
     }
 
     fn act(text: &str) -> Chat {
