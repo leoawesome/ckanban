@@ -187,6 +187,10 @@
   --usage-cell-w: 112px;
   /* Phone touch target (MASTER §10). */
   --tap: 44px;
+  /* A photo thumbnail under a question in the question form (QuestionPhotos.tsx). */
+  --photo-thumb: 72px;
+  /* The same in an answered form, so four fit in a row on a phone. */
+  --photo-thumb-sm: 56px;
   /* Motion: hover and exits, menus and chips, dialogs and sheets. Arrivals ease out, exits ease in. */
   --dur-fast: 120ms;
   --dur-base: 180ms;
@@ -2205,6 +2209,47 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .qcontext { font-size: var(--fs-sm); color: var(--muted); }
 .qcontext summary { cursor: pointer; width: fit-content; }
 .qcontext > .qmd { margin-top: var(--sp-2h); }
+/* A question's photos (QuestionPhotos.tsx): square thumbnails, "+N" on the 4th; a tap opens .photo-modal. */
+.qphotos { display: flex; flex-wrap: wrap; gap: var(--sp-3); margin: var(--sp-2) 0; }
+.qthumb { position: relative; width: var(--photo-thumb); height: var(--photo-thumb); padding: 0; overflow: hidden; flex: none;
+  border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-2); cursor: zoom-in;
+  transition: border-color var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out); }
+.qthumb:hover { border-color: var(--border-strong); }
+.qthumb:active { opacity: 0.85; }
+.qthumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.qthumb-broken { display: flex; width: 100%; height: 100%; align-items: center; justify-content: center; color: var(--muted); }
+.qthumb-more { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--shade) 50%, transparent); color: var(--on-color); font-size: var(--fs-lg); font-weight: 600; }
+.qanswered .qphotos { margin: var(--sp-2) 0 0; }
+.qanswered .qthumb { width: var(--photo-thumb-sm); height: var(--photo-thumb-sm); }
+/* The full-size viewer: the photo on an always-dark stage (as the PDF zoom bar), previous and next on its sides. */
+.modal.photo-modal { max-width: min(1200px, 100%); max-height: 88vh; display: flex; flex-direction: column; overflow: hidden; }
+.photo-stage { position: relative; flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center;
+  background: var(--term-bg); color: var(--term-text); padding: var(--sp-3) calc(var(--tap) + var(--sp-4)); overscroll-behavior: contain; touch-action: pan-y; }
+/* The photo fills the stage (inside its padding) and keeps its shape, whatever its own size. */
+.photo-stage img { position: absolute; inset: 0; width: 100%; height: 100%; padding: inherit; object-fit: contain; }
+.photo-broken { display: flex; flex-direction: column; align-items: center; gap: var(--sp-3); padding: var(--sp-7) var(--sp-5); color: var(--term-muted); font-size: var(--fs-md); text-align: center; }
+.photo-nav { position: absolute; top: 50%; transform: translateY(-50%); width: var(--tap); height: var(--tap); border-radius: 50%;
+  display: flex; align-items: center; justify-content: center; padding: 0; border: 0; cursor: pointer;
+  background: color-mix(in srgb, var(--term-bg) 72%, transparent); color: var(--term-text);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--term-text) 30%, transparent);
+  transition: background-color var(--dur-fast) var(--ease-out); }
+.photo-nav:hover { background: color-mix(in srgb, var(--term-bg) 88%, transparent); }
+.photo-nav:active { background: var(--term-bg); }
+.photo-nav.prev { left: var(--sp-3); }
+.photo-nav.next { right: var(--sp-3); }
+.photo-foot { display: flex; justify-content: center; padding: var(--sp-3) var(--sp-5); border-top: 1px solid var(--border); }
+.photo-foot .btn { display: inline-flex; align-items: center; gap: var(--sp-2h); color: var(--text); text-decoration: none; }
+@media (min-width: 721px) {
+  .overlay > .modal.photo-modal { margin: 6vh auto auto; }
+  .photo-stage { height: 70vh; }
+}
+@media (max-width: 720px) {
+  .modal-overlay > .modal.photo-modal { height: 100%; }
+  .photo-stage { padding: var(--sp-3); }
+  .photo-foot { padding-bottom: calc(var(--sp-3) + env(safe-area-inset-bottom)); }
+  .photo-foot .btn { min-height: var(--tap); width: 100%; justify-content: center; }
+}
 /* Question-form markdown (miniMarkdown.ts): bold, italic, code, links, lists. */
 .qmd p { margin: 0; }
 .qmd p + p, .qmd p + ul, .qmd p + ol, .qmd ul + p, .qmd ol + p { margin-top: 0.4em; }
