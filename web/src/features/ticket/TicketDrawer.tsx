@@ -73,7 +73,7 @@ import { FollowUpChip } from "./FollowUpChip";
 import { SameFilesChip } from "../board/SameFilesChip";
 import { BigChangeChip } from "../board/BigChangeChip";
 import { bigChangeOf } from "../board/bigChange";
-import { RunStepsChip } from "../board/RunStepsChip";
+import { RunStepsDialog } from "./RunStepsDialog";
 import { sameFilesOthers } from "../board/sameFiles";
 import { PartOfField } from "../family/FamilyPanel";
 import { taskStart, TASK_START_HINT } from "./taskStart";
@@ -331,6 +331,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const split = useDetailsSplit(detailsRef, pinnedRef, !phone && !briefFolded);
   // "Model and effort" from the ⋯ menu: its dropdowns open under the header's first row.
   const [runOpen, setRunOpen] = useState(false);
+  // "What the last run did…" from the ⋯ menu (only once a run left a summary); the list is fetched when it opens.
+  const [stepsOpen, setStepsOpen] = useState(false);
   // Phones: scrolling the chat down folds the status pill row under the title away (the tab row always stays);
   // scrolling up brings it back. A new tab or ticket starts with the row shown.
   const slim = useShrinkHeader(bodyRef, phone && tab === "chat", `${tab}:${ticket.id}`);
@@ -890,7 +892,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                   {aiTag && <span className="ai-tag" title={`This ticket runs on ${aiTag}`}>{aiTag}</span>}
                   <SameFilesChip ticket={ticket} onOpenTicket={onOpenTicket} />
                   {!phone && <BigChangeChip slug={slug} ticket={ticket} onError={onError} />}
-                  {!phone && <RunStepsChip slug={slug} ticket={ticket} onError={onError} always />}
                   {checkOn && <span className="head-check" title={`The board runs ${profile.doneCheck!.trim()} before this ticket can end as done. Skip it in the ⋯ menu.`}>Done check on</span>}
                 </div>
                 {noteLine}
@@ -922,21 +923,22 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
               onUnlink={() => act(() => api.linkSession(slug, ticket.id, null))}
               onCheckPr={() => act(() => api.checkPr(slug, ticket.id))}
               onReportBug={() => setReportingBug(true)}
+              onRunSteps={ticket.runSteps ? () => setStepsOpen(true) : undefined}
               onHuddle={tabs.includes("huddle") ? undefined : () => setTab("huddle")}
               onContext={ai.capabilities.contextPanel || ai.capabilities.contextTotal ? () => { setTab("chat"); setContextRequest(Date.now()); } : undefined}
               onDelete={() => setConfirmDelete(true)} />
             {!phone && <button className="icon-btn" onClick={onClose} aria-label="Close" title="Close (Esc)"><CloseIcon /><KeyHint keys="Esc" /></button>}
           </div>
           {/* Phones: the "Same files" warning gets its own slim line under the title (desktop: in the status line). */}
-          {phone && (sameFilesOthers(ticket).length > 0 || !!bigChangeOf(ticket) || !!ticket.runSteps) && (
+          {phone && (sameFilesOthers(ticket).length > 0 || !!bigChangeOf(ticket)) && (
             <div className="head-same-files">
               <SameFilesChip ticket={ticket} onOpenTicket={onOpenTicket} />
               <BigChangeChip slug={slug} ticket={ticket} onError={onError} />
-              <RunStepsChip slug={slug} ticket={ticket} onError={onError} always />
             </div>
           )}
           {phone && noteLine && <div className="head-note-row">{noteLine}</div>}
           {runOpen && <RunPopover profile={profile} ticket={ticket} onError={onError} onClose={() => setRunOpen(false)} />}
+          {stepsOpen && <RunStepsDialog slug={slug} ticketId={ticket.id} onClose={() => setStepsOpen(false)} />}
           {/* Row 2: the tabs as pills. Always shown, so a tab is one click away however far the chat is scrolled; when they
               don't fit, the strip scrolls sideways on its own. */}
           <div className="head-row2">

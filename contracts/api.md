@@ -1284,8 +1284,9 @@ Run facts the contract tests pin down (`test/contract/runs-*.test.ts`):
   ended with an error. `changed` and `read` are the files Claude's Edit/Write and Read tools named, `tried` the edits
   that were refused or failed, with the first line of why; paths are from the run's folder when inside it, else with
   `~`. The ticket keeps `runSteps: {run, at, risky, changed, read, tried, unseen}` (counts of the newest entry;
-  `unseen`: commands worth a look added since the user last pressed Seen), so cards stay small; the card shows
-  "N steps to check" while `unseen` > 0. A run can't change `runSteps` or mark them seen.
+  `unseen`: commands worth a look added since the user last pressed Seen), so cards stay small. The board shows no
+  chip for it: the ticket's ⋯ menu has "What the last run did…" while `runSteps` is set, which fetches the list when
+  opened (the UI no longer calls `/run-steps/seen`). A run can't change `runSteps` or mark them seen.
 - Undo a run (`test/contract/run-undo.test.ts`): a run that edits the board's folder in place when the folder has
   no commits (no version history, or a repository with none yet) and may change files (`run_changes_files`: a main
   ticket's own run counts here, a Planning chat doesn't unless it is a tool ticket's) gets a quick copy of the folder

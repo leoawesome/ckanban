@@ -453,8 +453,6 @@ export const api = {
   undoRewind: (slug: string, id: string, files = true) => req<UndoRewindResult>("POST", `${t(slug, id)}/rewind-undo`, { files }),
   /** What the ticket's last runs did (newest first): commands worth a look and the files they touched. */
   runSteps: (slug: string, id: string) => req<{ runs: RunStepsEntry[] }>("GET", `${t(slug, id)}/run-steps`),
-  /** The user looked at those commands: the card's chip goes until a run adds more. */
-  runStepsSeen: (slug: string, id: string) => req<Ticket>("POST", `${t(slug, id)}/run-steps/seen`, {}),
   /** Undo a run: the ticket's runs that edited a folder without version history in place, oldest first. */
   runUndoList: (slug: string, id: string) => req<{ runs: RunUndo[] }>("GET", `${t(slug, id)}/run-undo`),
   /** Undo (or redo, once after an undo) one of those runs; kept: files left as they are now, and why. */

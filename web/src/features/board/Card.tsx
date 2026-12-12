@@ -24,8 +24,6 @@ import { SameFilesChip } from "./SameFilesChip";
 import { BigChangeChip } from "./BigChangeChip";
 import { FixChecksRow } from "../ticket/FixChecks";
 import { bigChangeOf } from "./bigChange";
-import { RunStepsChip } from "./RunStepsChip";
-import { unseenSteps } from "./runSteps";
 import { sameFilesOthers } from "./sameFiles";
 import { IdeasChip } from "../ideas/IdeasChip";
 import { openIdeas } from "../ideas/ideasText";
@@ -357,8 +355,6 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   const sameFiles = sameFilesOthers(ticket).length > 0;
   // Its change is past the board's review limit (measured after each run).
   const bigChange = !!bigChangeOf(ticket);
-  // Commands worth a look in its runs (pushes, installs, deletes outside its folder) the user hasn't marked seen.
-  const steps = unseenSteps(ticket) > 0;
   const pill = signInChip || (finish ? finishBadge(finish) : badge) || (ticket.autoHuddle && ownWorking && autoHuddleChip(ticket.autoHuddle)) || shareChip || planPill || null;
   // Something on this card moves (a face, spinner, pulse, the running edge, the arrival ring): watched so its motion
   // pauses while it is off screen or under the open ticket (cardMotion.ts). Generous on purpose: a card left out
@@ -430,7 +426,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
           {tryIt.warn ? tryIt.text : <><span className="card-try-label">Try this:</span> {tryIt.text}</>}
         </div>
       )}
-      {(pill || facts.length > 0 || modelWarn || ticket.scheduleId || ticket.needs?.length || ticket.devices || ticket.followUp || shape || sameFiles || bigChange || ideas || steps || hasJobs || ticket.terminalOpen || extras.length > 0) && (
+      {(pill || facts.length > 0 || modelWarn || ticket.scheduleId || ticket.needs?.length || ticket.devices || ticket.followUp || shape || sameFiles || bigChange || ideas || hasJobs || ticket.terminalOpen || extras.length > 0) && (
         <div className="card-meta" id={a11yId && `${a11yId}-meta`}>
           {pill}
           {ticket.scheduleId && (
@@ -448,7 +444,6 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
           {sameFiles && <SameFilesChip ticket={ticket} onOpenTicket={onOpenTicket} disabled={dragging} />}
           {bigChange && <BigChangeChip slug={limit?.slug} ticket={ticket} onError={limit?.onError} disabled={dragging} />}
           {ideas && <IdeasChip slug={limit?.slug} ticket={ticket} onOpenTicket={onOpenTicket} onError={limit?.onError} disabled={dragging} />}
-          {steps && <RunStepsChip slug={limit?.slug} ticket={ticket} onError={limit?.onError} disabled={dragging} />}
           {hasJobs && <JobChip jobs={jobs!} ticketId={ticket.id} onOpen={dragging ? undefined : onOpenJobs} />}
           {ticket.terminalOpen && <span className="badge running" title="This ticket's chat is open in a terminal"><span className="live-dot" /> In terminal</span>}
           {folded.shown.map((x) => <Fragment key={x.key}>{x.node}</Fragment>)}

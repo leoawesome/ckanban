@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { copy, type Ticket } from "../../lib/api";
-import { BranchIcon, BugIcon, CheckIcon, CloseIcon, CopyIcon, HuddleIcon, InfoIcon, MoreIcon, MoveIcon, PinIcon, RefreshIcon, SparkIcon, TerminalIcon, TrashIcon } from "../../components/icons";
+import { BranchIcon, BugIcon, CheckIcon, CloseIcon, CopyIcon, HuddleIcon, InfoIcon, MoreIcon, MoveIcon, PinIcon, RefreshIcon, ShieldCheckIcon, SparkIcon, TerminalIcon, TrashIcon } from "../../components/icons";
 import { capInputText, parseCap } from "../usage/capText";
 import { useLayer } from "../../lib/layers";
 import { MenuSheet } from "../../components/MenuSheet";
@@ -11,7 +11,7 @@ import { usePlanRate } from "../../hooks/usePlanTotals";
  * "⋯" menu in the ticket panel header: the session (resume command, branch, ID, linked session),
  * then Report a bug and Delete. ↑↓ move, Esc closes only the menu.
  */
-export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, boardCap, onCap, onBranch, onMoveToBoard, onPickSession, onUnlink, onCheckPr, onReportBug, onDelete, onHuddle, onContext, onPin, doneCheck, shapeCheck, otherAi, terminal = true, resumeNote, canBranch = true }: {
+export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, boardCap, onCap, onBranch, onMoveToBoard, onPickSession, onUnlink, onCheckPr, onReportBug, onRunSteps, onDelete, onHuddle, onContext, onPin, doneCheck, shapeCheck, otherAi, terminal = true, resumeNote, canBranch = true }: {
   /** "Model and effort" with the current choice under it; picking it opens the dropdowns. */
   runSettings?: { value: string; onOpen: () => void };
   /** Open the chat's Context panel (how much Claude is holding in mind). */
@@ -34,6 +34,8 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
   onUnlink: () => void;
   onCheckPr: () => void;
   onReportBug: () => void;
+  /** Open "What the last run did" (missing: no run has left a summary yet, so the item is left out). */
+  onRunSteps?: () => void;
   /** Open the Huddle tab (hidden until the ticket has a huddle) to start one. */
   onHuddle?: () => void;
   onDelete: () => void;
@@ -178,6 +180,13 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
               <button role="menuitem" className="menu-item" onClick={pick(onCheckPr)}>
                 <span className="menu-icon" aria-hidden><RefreshIcon size={14} /></span>
                 <span className="menu-label">Check PR status now</span>
+              </button>
+            )}
+            {onRunSteps && (
+              <button role="menuitem" className="menu-item" onClick={pick(onRunSteps)}
+                title="Commands from the last run that reach outside this ticket's folder or are hard to take back, and the files it touched">
+                <span className="menu-icon" aria-hidden><ShieldCheckIcon size={14} /></span>
+                <span className="menu-label">What the last run did…</span>
               </button>
             )}
             {onContext && (
