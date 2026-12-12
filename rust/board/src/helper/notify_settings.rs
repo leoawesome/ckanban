@@ -200,9 +200,12 @@ pub fn enabled(s: &Value) -> Vec<String> {
     CHANNEL_NAMES.iter().filter(|c| channel_enabled(s, c)).map(|c| c.to_string()).collect()
 }
 
-/// `telegramTakes`: Telegram gets only urgent sends, the test and the night question.
+/// `telegramTakes`: Telegram is a backup. It gets the one backup message of an urgent alert (`telegramBackup`, see
+/// `HelperCore::telegram_backups`), the Settings test and the night question; never the alert itself, its reminders or
+/// a practice alert's first send.
 pub fn telegram_takes(m: &Map<String, Value>) -> bool {
-    crate::runs::js::truthy(m.get("urgent")) || m.get("level").and_then(Value::as_str) == Some("test") || crate::runs::js::truthy(m.get("nightAsk"))
+    let t = |k: &str| crate::runs::js::truthy(m.get(k));
+    t("telegramBackup") || (m.get("level").and_then(Value::as_str) == Some("test") && !t("practice")) || t("nightAsk")
 }
 
 #[cfg(test)]
@@ -216,5 +219,18 @@ mod tests {
         let patch = json!({ "token": "123456789:AAHfakeFAKEfakeFAKEfakeFAKEfake_1234", "chatId": 5, "takeMessages": false, "lockedAt": "l" });
         let next = merge_telegram(&cur, patch.as_object().unwrap()).unwrap();
         assert_eq!((next["telegram"]["token"].as_str(), next["telegram"]["chatId"].as_i64(), next["telegram"]["lockedAt"].as_str()), (Some(""), Some(5), Some("l")));
+    }
+
+    #[test]
+    fn telegram_takes_only_the_backup_the_test_and_the_night_question() {
+        let m = |v: Value| v.as_object().cloned().unwrap();
+        assert!(!telegram_takes(&m(json!({ "level": "urgent", "urgent": true }))));
+        assert!(!telegram_takes(&m(json!({ "level": "reminder", "urgent": true }))));
+        assert!(!telegram_takes(&m(json!({ "level": "test", "practice": true, "urgent": true }))));
+        assert!(telegram_takes(&m(json!({ "level": "urgent", "urgent": true, "telegramBackup": true }))));
+        assert!(telegram_takes(&m(json!({ "level": "test", "practice": true, "telegramBackup": true }))));
+        assert!(telegram_takes(&m(json!({ "level": "test" }))));
+        assert!(telegram_takes(&m(json!({ "level": "direct", "nightAsk": true }))));
+        assert!(!telegram_takes(&m(json!({ "level": "summary" }))));
     }
 }

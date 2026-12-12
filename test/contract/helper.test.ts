@@ -743,9 +743,13 @@ describe("Telegram (a local fake Bot API)", () => {
     const n = tgSent().length;
     const r = await d.api("POST", p(`/tickets/${t.id}/notify`), { message: "Approve the deploy?", urgent: true }, { [RUN]: `${SLUG}/${t.id}` });
     ok(r, 200, "urgent notify");
-    expect(r.data).toMatchObject({ delivered: true, telegram: true, webhook: true, error: null });
+    // Telegram is a backup: not in the first send. This test Mac has no phone with push on, so the one backup goes
+    // out on the board's next safety-net tick.
+    expect(r.data).toMatchObject({ delivered: true, webhook: true, error: null });
+    expect(r.data.telegram).toBeUndefined();
     const alert = await until(() => tgCalls.filter((c) => c.method === "sendMessage").slice(n).find((c) => String(c.body.text).includes("Approve the deploy?")), 15_000, "the alert in Telegram");
     expect(alert.body.chat_id).toBe(CHAT);
+    expect(String(alert.body.text)).toContain("Your phone didn't get this urgent alert, so it comes here.");
     alertId = msgIdOf(alert.body);
     // Got it / Not urgent buttons on an urgent alert, with the stored message's id.
     const gotIt = buttons(alert.body).find((x) => /^g:m_/.test(x))!;

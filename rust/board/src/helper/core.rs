@@ -16,12 +16,23 @@ use serde_json::{Map, Value, json};
 use super::board::HelperBoard;
 use super::channels::{Sender, send_all};
 use super::messages::{self, MessageStore, Msg, NewMessage};
-use super::notify_settings::{helper_on, read_notify};
+use super::notify_settings::{channel_enabled, helper_on, read_notify};
 use super::text::{clock_time, cut1, direct_label, usage_limit_line};
 use super::waits::{self, NewWait, Rec, WaitStore, WaitsStart, is_open, pending, rb, ro, rs};
 
 pub const URGENT_RECENT_MS: f64 = 24.0 * 3_600_000.0;
 pub const LIMIT_BATCH_MS: f64 = 60_000.0;
+/// Telegram is a backup for urgent alerts: one message this long after the alert when the user hasn't opened its
+/// ticket or tapped Got it / Not urgent by then (at once when phone push didn't reach a phone).
+pub const TELEGRAM_BACKUP_MS: f64 = 10.0 * 60_000.0;
+
+/// Phone push reached a phone with this send (or a channel before it reached the user and push was never tried):
+/// the Telegram backup can wait. Push off, push failing or nothing reaching the user: it goes at once.
+pub fn push_reached(results: &[Value], settings: &Value) -> bool {
+    let ok = |r: &Value| r.get("ok") == Some(&Value::Bool(true));
+    let push: Vec<&Value> = results.iter().filter(|r| r.get("channel").and_then(Value::as_str) == Some("push")).collect();
+    channel_enabled(settings, "push") && results.iter().any(ok) && push.iter().all(|r| ok(r))
+}
 
 /// Why the runner hears about a record.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -526,6 +537,142 @@ impl HelperCore {
         all
     }
 
+    /// Plans the one Telegram backup of an urgent alert on its wait records (`telegramBackup`, kept in waits.json so
+    /// a restart doesn't send it twice): due in 10 minutes, or at once when phone push didn't reach a phone. Nothing
+    /// when Telegram isn't on, or the record already had its backup.
+    pub fn plan_telegram_backup(&self, keys: &[String], message_id: &str, results: &[Value]) {
+        let settings = self.settings();
+        if keys.is_empty() || !channel_enabled(&settings, "telegram") {
+            return;
+        }
+        let reached = push_reached(results, &settings);
+        let due = iso(self.now() + if reached { TELEGRAM_BACKUP_MS } else { 0.0 });
+        let mut st = self.lock();
+        for k in keys {
+            if st.waits.get(k).is_none_or(|r| r.get("telegramBackup").is_some_and(Value::is_object)) {
+                continue;
+            }
+            let plan = json!({ "messageId": message_id, "dueAt": due, "why": if reached { "unopened" } else { "no-push" }, "sentAt": null });
+            st.waits.update(k, vec![("telegramBackup", plan)]);
+        }
+    }
+
+    /// Sends the Telegram backups that are due: one message per alert, only for wait records still open whose ticket
+    /// the user hasn't opened since the alert and whose alert (or a reminder of it) got no Got it / Not urgent tap.
+    /// Each record's backup is marked sent before the send, so it goes out once.
+    pub async fn telegram_backups(&self) {
+        let now = self.now();
+        let due: Vec<Rec> = {
+            let st = self.lock();
+            st.waits
+                .all()
+                .filter(|r| r.get("telegramBackup").is_some_and(|b| b.get("sentAt").is_some_and(Value::is_null) && b.get("dueAt").and_then(Value::as_str).and_then(parse_date).is_some_and(|d| d <= now)))
+                .cloned()
+                .collect()
+        };
+        if due.is_empty() {
+            return;
+        }
+        // At night only when urgent alerts may wake the user; otherwise it waits for the morning like reminders do.
+        if let Some(sink) = self.sink()
+            && sink.morning(now).is_some()
+            && !sink.night_allowed()
+        {
+            return;
+        }
+        let on = channel_enabled(&self.settings(), "telegram");
+        let at = iso(now);
+        let mut groups: Vec<(String, Vec<Rec>)> = Vec::new();
+        for r in due {
+            let id = r.get("telegramBackup").and_then(|b| b.get("messageId")).and_then(Value::as_str).unwrap_or("").to_string();
+            match groups.iter_mut().find(|(k, _)| *k == id) {
+                Some(g) => g.1.push(r),
+                None => groups.push((id, vec![r])),
+            }
+        }
+        for (id, recs) in groups {
+            let orig = self.message(&id);
+            let tapped = orig.as_ref().is_some_and(|m| crate::runs::js::truthy(m.get("tapped")));
+            let alert_at = orig.as_ref().map(|m| rs(m, "at").to_string()).unwrap_or_default();
+            let mut send: Vec<Rec> = Vec::new();
+            {
+                let mut st = self.lock();
+                for r in &recs {
+                    let key = rs(r, "key");
+                    let fresh = st.waits.get(key).cloned().unwrap_or_else(|| r.clone());
+                    let handled = !is_open(&fresh)
+                        || waits::opened_after(&fresh, &alert_at).is_some()
+                        || matches!(ro(&fresh, "remindersStopped"), Some("opened" | "got-it" | "not-urgent"));
+                    let skip = if orig.is_none() {
+                        Some("gone")
+                    } else if !on {
+                        Some("off")
+                    } else if tapped || handled {
+                        Some("handled")
+                    } else {
+                        None
+                    };
+                    let mut plan = fresh.get("telegramBackup").and_then(Value::as_object).cloned().unwrap_or_default();
+                    plan.insert("sentAt".into(), at.clone().into());
+                    if let Some(why) = skip {
+                        plan.insert("skipped".into(), why.into());
+                    }
+                    st.waits.update(key, vec![("telegramBackup", Value::Object(plan))]);
+                    if skip.is_none() {
+                        send.push(fresh);
+                    }
+                }
+            }
+            let Some(orig) = orig.filter(|_| !send.is_empty()) else { continue };
+            let why = send[0].get("telegramBackup").and_then(|b| b.get("why")).and_then(Value::as_str).unwrap_or("");
+            let ok = self.send_telegram_backup(&orig, &send, why).await;
+            let mut st = self.lock();
+            for r in &send {
+                let mut plan = st.waits.get(rs(r, "key")).and_then(|f| f.get("telegramBackup")).and_then(Value::as_object).cloned().unwrap_or_default();
+                if !ok {
+                    plan.insert("failed".into(), true.into());
+                    st.waits.update(rs(r, "key"), vec![("telegramBackup", Value::Object(plan))]);
+                }
+            }
+            if ok {
+                // The alert reached no other channel: the backup told the user, so the helper doesn't retry it.
+                let untold: Vec<String> = send.iter().filter_map(|r| st.waits.get(rs(r, "key"))).filter(|r| ro(r, "toldAt").is_none()).map(|r| rs(r, "key").to_string()).collect();
+                st.waits.mark_told(&untold, "helper", Some(&id));
+            }
+        }
+    }
+
+    /// The backup itself: the alert again on Telegram only, with a first line saying why and each ticket's link.
+    async fn send_telegram_backup(&self, orig: &Msg, recs: &[Rec], why: &str) -> bool {
+        let items: Vec<Value> = recs.iter().map(|r| self.item(r)).collect();
+        let first = if why == "no-push" {
+            "Your phone didn't get this urgent alert, so it comes here.".to_string()
+        } else {
+            format!("Not opened after {} minutes, so here it is once on Telegram.", (TELEGRAM_BACKUP_MS / 60_000.0) as u64)
+        };
+        let body = super::text::reminder_body(rs(orig, "text"));
+        let mut parts = vec![first, body.clone()];
+        for it in &items {
+            let link = self.link(super::text::s(it, "board"), Some(super::text::s(it, "ticketId")));
+            if !body.contains(&link) {
+                parts.push(format!("{}\n{link}", super::text::s(it, "title")));
+            }
+        }
+        let text = parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n");
+        let title = if items.len() == 1 { super::text::s(&items[0], "title").to_string() } else { "Urgent".into() };
+        let one_line = rs(orig, "oneLine").to_string();
+        let mut out = OutBody::new(rs(orig, "level"), &title, &one_line, &text, None).with("urgent", true).with("telegramBackup", true).with("tag", format!("urgent-{}", rs(orig, "id")));
+        if crate::runs::js::truthy(orig.get("practice")) {
+            out = out.with("practice", true);
+        }
+        let results = self.deliver(orig, &out, Some(&["telegram".to_string()]), None).await;
+        let ok = results.iter().any(|r| r.get("ok") == Some(&Value::Bool(true)));
+        if !ok {
+            eprintln!("helper: Telegram backup for {} didn't go out ({})", rs(orig, "id"), super::text::failures(&results));
+        }
+        ok
+    }
+
     /// The ticket counts as urgent at night.
     pub fn urgent_for_night(&self, st: &mut Stores, rec: &Rec) -> bool {
         if rb(rec, "urgent") {
@@ -613,8 +760,11 @@ impl HelperCore {
             m.why = rec.get("why").and_then(Value::as_str).map(str::to_string);
             m.items = vec![it];
             let out = OutBody::new(lvl, &title, &label, &text, Some(url)).with("notify", notify).with("urgent", urgent).with("everyDevice", urgent);
-            let (message, _) = self.send(m, out, None).await;
+            let (message, results) = self.send(m, out, None).await;
             self.lock().waits.update(key, vec![("messageId", message.get("id").cloned().unwrap_or(Value::Null))]);
+            if urgent {
+                self.plan_telegram_backup(std::slice::from_ref(key), rs(&message, "id"), &results);
+            }
         }
     }
 
@@ -678,6 +828,7 @@ impl HelperCore {
     /// Once a second: the merged usage-limit line, the 5-minute fallback and the 4-hour fallback digest.
     pub async fn tick(&self) {
         self.flush_limits().await;
+        self.telegram_backups().await;
         let now = self.now();
         let last = self.sink().and_then(|s| s.last_success_at());
         let open: Vec<Rec> = self.lock().waits.open().into_iter().filter(|r| ro(r, "toldAt").is_none()).collect();
@@ -750,10 +901,16 @@ impl HelperCore {
             m.night_ask = !self.sink().is_some_and(|s| s.night_allowed());
         }
         let out = OutBody::new(level, &ntitle, &nlabel, &text, Some(url)).with("tag", "ckanban-digest").with("notify", notify).with("urgent", urgent);
-        let (message, _) = self.send(m, out, None).await;
-        let mut st = self.lock();
-        for k in &keys {
-            st.waits.update(k, vec![("messageId", message.get("id").cloned().unwrap_or(Value::Null))]);
+        let (message, results) = self.send(m, out, None).await;
+        {
+            let mut st = self.lock();
+            for k in &keys {
+                st.waits.update(k, vec![("messageId", message.get("id").cloned().unwrap_or(Value::Null))]);
+            }
+        }
+        if urgent {
+            let urgent_keys: Vec<String> = fresh.iter().filter(|r| rb(r, "urgent")).map(|r| rs(r, "key").to_string()).collect();
+            self.plan_telegram_backup(&urgent_keys, rs(&message, "id"), &results);
         }
         Some(message)
     }

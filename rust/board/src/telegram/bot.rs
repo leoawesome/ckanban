@@ -8,7 +8,6 @@ use serde_json::{Map, Value, json};
 
 use super::api::{Reply, explain};
 use super::replies::Incoming;
-use super::stores::LinkItem;
 use super::text::{self, LOCKED, LOCKED_NOTE, NOT_TAKING, SEND_AGAIN, TEXT_ONLY, scrub, telegram_text};
 use super::{Out, Pairing, Rows, Say, Status, Telegram, b, chat_of, s};
 use crate::helper::notify_settings::TOKEN_RE;
@@ -812,15 +811,8 @@ impl Telegram {
         if r.ok {
             if let Some(tg) = r.message_id() {
                 let items = message_id.as_deref().map(|id| self.items_of(id)).unwrap_or_default();
+                // No question forms under it: the user answers on the board (a reply to this message still answers).
                 self.links.add(&text::bot_id(&token), tg, chat_id, message_id.as_deref(), &level, &items, self.now());
-                // Forms the tickets in the alert wait on are shown under it, in the background.
-                if let Some(id) = message_id.clone() {
-                    let me = self.arc();
-                    self.track(async move {
-                        let items: Vec<LinkItem> = me.items_of(&id);
-                        me.forms_show(&items, tg, chat_id).await;
-                    });
-                }
             }
             return json!({ "channel": "telegram", "ok": true, "devices": 1, "error": null });
         }

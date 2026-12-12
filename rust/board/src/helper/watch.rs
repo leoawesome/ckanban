@@ -504,6 +504,8 @@ impl Watcher {
         let (message, results) = self.core.send(m, out, None).await;
         if let Some(k) = &rec_key {
             self.core.lock().waits.update(k, vec![("messageId", message.get("id").cloned().unwrap_or(Value::Null))]);
+            // Telegram gets only its one backup of this alert, later (or at once when push didn't reach a phone).
+            self.core.plan_telegram_backup(std::slice::from_ref(k), rs(&message, "id"), &results);
         }
         let find = |c: &str| results.iter().find(|r| r.get("channel").and_then(Value::as_str) == Some(c));
         let ok = |r: Option<&Value>| r.is_some_and(|r| r.get("ok") == Some(&Value::Bool(true)));

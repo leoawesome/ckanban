@@ -409,7 +409,7 @@ pub fn to_fixed2(n: f64) -> String {
 pub fn briefing(paired: bool) -> String {
     [
         if paired { "Paired. Here's what I can do from Telegram:" } else { "New: here's what I can do from Telegram now:" },
-        "• Alerts: only urgent ones and their reminders come here, with sound. Reply to an alert to answer that ticket.",
+        "• Alerts: Telegram is a backup. If you haven't opened an urgent alert on your phone within 10 minutes, one message comes here, with sound. Reply to it to answer that ticket.",
         "• Ask me anything else right here: what's going on, send an answer, or start work on any board. Starting, stopping or moving work always asks you to Confirm first.",
         "• /waiting shows what waits on you. /lock stops me taking messages until you turn it back on from the Mac.",
         FOCUS_HINT_TELEGRAM,

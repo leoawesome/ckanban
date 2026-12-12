@@ -126,8 +126,9 @@ impl HelperBoard for FakeBoard {
     fn board_name(&self, _: &str) -> String {
         "Product".into()
     }
-    fn session(&self, _: &str) -> Option<Value> {
-        None
+    fn session(&self, sid: &str) -> Option<Value> {
+        // A ticket on this session has an open question form (asking "q", like `Rig::alert`'s wait).
+        (sid == "s-form").then(|| json!({ "openForm": [{ "question": "q", "header": "Q", "options": [{ "label": "Yes" }, { "label": "No" }], "multiSelect": false }] }))
     }
     fn running(&self, _: &str, id: &str) -> bool {
         self.running.lock().contains(id)
@@ -440,4 +441,16 @@ async fn front_desk_review_to_done_needs_no_confirm() {
     let r = rig.tg.desk_done_now(&held("r1", &done), &done).await.unwrap().unwrap();
     assert_eq!(r.0, 409);
     assert!(r.1["error"].as_str().unwrap().starts_with("It is working right now"));
+}
+
+#[tokio::test]
+async fn an_alert_brings_no_question_form_along() {
+    let rig = Rig::new(7101);
+    rig.ticket("t1", json!({ "sessionId": "s-form" }));
+    let n = sent(rig.chat).len();
+    rig.alert("t1", "questions").await;
+    // Forms used to follow in the background: give that time, then only the alert itself is in the chat.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let after = sent(rig.chat);
+    assert_eq!(after.len(), n + 1, "{:?}", &after[n..]);
 }
