@@ -544,7 +544,7 @@ impl RunLoop {
     /// `startFresh`: a new session, the copy kept, a work run queued that continues from the branch.
     pub fn start_fresh(&self, slug: &str, id: &str) -> Result<Arc<Tk>, RunError> {
         self.recoverable(slug, id)?;
-        self.patch(slug, id, obj(json!({ "sessionId": uuid(), "sessionStarted": false, "freshSession": true })))?;
+        self.patch(slug, id, obj(json!({ "sessionId": uuid(), "sessionStarted": false, "freshSession": true, "carryChat": null })))?;
         self.note(slug, id, "Started a fresh session: the previous conversation is gone, so Claude continues from the ticket, its last result and the branch as it is now.");
         self.requeue(slug, id)
     }

@@ -433,6 +433,29 @@ impl QuickChats {
         c
     }
 
+    /// The chat's conversation can't be resumed: the next reply starts a new one that carries the old chat as text
+    /// (`carryChat`), the old conversation listed in `earlierSessions` (marked `lost`) so the chat keeps showing it
+    /// from the run log. Blocking.
+    pub(crate) fn continue_lost(&self, slug: &str, id: &str, c: &Chat) -> Option<Chat> {
+        let mut list = c.get("earlierSessions").and_then(Value::as_array).cloned().unwrap_or_default();
+        if let Some(sid) = s(c, "sessionId").filter(|x| !x.is_empty()) {
+            list.push(json!({ "sessionId": sid, "endedAt": now(), "lost": true }));
+        }
+        eprintln!("[board] quick chat {slug}/{id}: conversation {} not found, continuing in a new one with the old chat as text", s(c, "sessionId").unwrap_or(""));
+        self.patch(slug, id, obj(json!({ "sessionId": text::random_uuid(), "started": false, "carryChat": true, "earlierSessions": list })))
+    }
+
+    /// The old chat of a chat continuing a lost conversation (and the ones lost before it), as text from the run log.
+    /// Blocking (reads the log).
+    pub(crate) fn carried_chat(&self, slug: &str, id: &str, c: &Chat) -> Option<crate::sessions::carry::Carried> {
+        use crate::sessions::carry;
+        let earlier: Vec<Value> = c.get("earlierSessions").and_then(Value::as_array).cloned().unwrap_or_default();
+        let last = earlier.last().filter(|e| e.get("lost").and_then(Value::as_bool) == Some(true))?;
+        let lost = last.get("sessionId").and_then(Value::as_str)?;
+        let entries = carry::log_entries(&self.activity_path(slug, id), &carry::chain(&earlier, lost));
+        carry::carry_text(&entries, carry::CARRY_TOKENS, None)
+    }
+
     /// Saves a change to a chat that still exists (a run ending after Delete must not bring it back).
     pub(crate) fn patch(&self, slug: &str, id: &str, patch: Map<String, Value>) -> Option<Chat> {
         let next = {
@@ -604,6 +627,22 @@ impl QuickChats {
                 }
             }
             let provider = self.providers.get(ai).unwrap_or_else(|| self.provider.clone());
+            // Claude's file for a conversation that already started is gone (Claude Code deletes old ones): carry on in a
+            // new conversation that gets the old chat as text, before trying a resume that can only fail.
+            if !healed && ai == crate::provider::CLAUDE && js::truthy(c.get("started")) {
+                let me = self.clone();
+                let (sl, cid, c0) = (slug.clone(), id.clone(), c.clone());
+                let next = tokio::task::spawn_blocking(move || {
+                    let sid = s(&c0, "sessionId").unwrap_or("");
+                    if sid.is_empty() || me.session_exists(sid) { None } else { me.continue_lost(&sl, &cid, &c0) }
+                })
+                .await
+                .ok()
+                .flatten();
+                if let Some(next) = next {
+                    c = next;
+                }
+            }
             let sid = s(&c, "sessionId").unwrap_or("").to_string();
             let me = self.clone();
             let sid2 = sid.clone();
@@ -626,7 +665,19 @@ impl QuickChats {
                 (setup.model, setup.effort) = crate::provider::board_model(Some(&profile), ai);
             }
             setup.cwd = PathBuf::from(profile.get("path").and_then(Value::as_str).unwrap_or("."));
-            setup.prompt = Some(text::localize_attachments(&run.prompt, &self.attachments_dir()));
+            // A conversation that continues a lost one: the old chat as text after the message.
+            let carried = if js::truthy(c.get("carryChat")) {
+                let me = self.clone();
+                let (sl, cid, c0) = (slug.clone(), id.clone(), c.clone());
+                tokio::task::spawn_blocking(move || me.carried_chat(&sl, &cid, &c0)).await.ok().flatten()
+            } else {
+                None
+            };
+            let prompt = match carried {
+                Some(t) => format!("{}\n\n{}", run.prompt, crate::prompts::chat::quick_lost_block(&t.text)),
+                None => run.prompt.clone(),
+            };
+            setup.prompt = Some(text::localize_attachments(&prompt, &self.attachments_dir()));
             run.state.lock().unbilled = Unbilled::default();
             let me = self.clone();
             let r = run.clone();
@@ -669,10 +720,13 @@ impl QuickChats {
                 return Ok(());
             }
             let me = self.clone();
-            let (run2, out2, handle2, c2) = (run.clone(), out.clone(), handle.clone(), c.clone());
+            let (run2, out2, handle2, c2, pv) = (run.clone(), out.clone(), handle.clone(), c.clone(), provider.clone());
             let next = tokio::task::spawn_blocking(move || {
                 let started = resume || run2.state.lock().started || me.session_exists(&sid);
                 let mut patch = obj(json!({ "started": started, "updatedAt": now() }));
+                if started && js::truthy(c2.get("carryChat")) {
+                    patch.insert("carryChat".into(), Value::Null);
+                }
                 if out2.code != 0 && !handle2.stopped() {
                     let result = out2.events.iter().rev().find(|e| e.get("type").and_then(Value::as_str) == Some("result"));
                     let from_result = result.and_then(|r| r.get("result")).and_then(Value::as_str).map(|t| js::trim(t).to_string()).unwrap_or_default();
@@ -684,9 +738,11 @@ impl QuickChats {
                     } else {
                         format!("claude exited with code {}", out2.code)
                     };
-                    // Claude lost the conversation (stopped before it was saved): carry on in a new one.
-                    if !healed && text::session_missing(&error, &out2.events) {
-                        let fresh = me.patch(&run2.slug, &run2.id, obj(json!({ "sessionId": text::random_uuid(), "started": false })));
+                    // The AI lost the conversation (its file is gone, or it stopped before saving it): carry on in a
+                    // new one that gets the old chat as text.
+                    if !healed && (text::session_missing(&error, &out2.events) || pv.conversation_missing(&error, &out2.events)) {
+                        let cur = me.get(&run2.slug, &run2.id).unwrap_or_else(|| c2.clone());
+                        let fresh = me.continue_lost(&run2.slug, &run2.id, &cur);
                         if let Some(f) = fresh {
                             run2.state.lock().started = false;
                             return Some(f);

@@ -140,6 +140,26 @@ impl RunLoop {
                 self.blocking_end(&run, msg.clone(), obj(json!({ "outcome": "failed", "error": msg, "lastActivity": null }))).await;
                 return;
             }
+            // The AI's file for a session that already started is gone (Claude Code deletes old ones): continue in a
+            // new session that carries the old chat as text, before trying a resume that can only fail.
+            let mut session = session;
+            if !session.existed {
+                let me = self.clone();
+                let (s2, i2, pid) = (slug.clone(), id.clone(), provider.id().to_string());
+                let lost = tokio::task::spawn_blocking(move || {
+                    let t = me.get(&s2, &i2)?;
+                    if !t.is("sessionStarted") || t.is("freshSession") || t.is("workdir") {
+                        return None;
+                    }
+                    me.continue_lost(&s2, &t, crate::provider::provider_name(&pid)).ok().and_then(|t| ts(&t, "sessionId").map(str::to_string))
+                })
+                .await
+                .ok()
+                .flatten();
+                if let Some(sid) = lost {
+                    session.session_id = sid;
+                }
+            }
             let (stop, chat) = {
                 let st = run.st.lock();
                 (st.stop_requested, st.chat.clone())
@@ -1171,6 +1191,7 @@ impl RunLoop {
             base.insert("freshSession".into(), Value::Bool(false));
             base.insert("freshAuto".into(), Value::Null);
             base.insert("freshFromPlanning".into(), Value::Null);
+            base.insert("carryChat".into(), Value::Null);
         }
         // The session never started: the next run still needs the one-session prompt.
         if prep.one_session_start && !started {
@@ -1246,8 +1267,11 @@ impl RunLoop {
             };
             let workdir = self.get(slug, id).is_some_and(|t| t.is("workdir"));
             if !healed && !workdir && provider.conversation_missing(&error, &out.events) {
-                eprintln!("[board] ticket {slug}/{id}: session {} not found, starting a new one", session.session_id);
-                self.patch_quiet(slug, id, obj(json!({ "sessionId": super::board::uuid(), "sessionStarted": false, "error": null })));
+                eprintln!("[board] ticket {slug}/{id}: session {} not found, continuing in a new one with the old chat as text", session.session_id);
+                let Some(t) = self.get(slug, id) else { return Next::Done };
+                if self.continue_lost(slug, &t, crate::provider::provider_name(provider.id())).is_err() {
+                    self.patch_quiet(slug, id, obj(json!({ "sessionId": super::board::uuid(), "sessionStarted": false, "error": null })));
+                }
                 return Next::Healed;
             }
             let retried = run.st.lock().retried;

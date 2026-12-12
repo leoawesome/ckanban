@@ -430,13 +430,19 @@ impl QuickChats {
             }
             (6, Some("tool"), "GET") => {
                 let sessions = sessions.clone();
-                let sid = chat.get("sessionId").and_then(Value::as_str).unwrap_or("").to_string();
+                // The current conversation first, then the lost ones before it, newest first.
+                let mut sids: Vec<String> = vec![chat.get("sessionId").and_then(Value::as_str).unwrap_or("").to_string()];
+                if let Some(list) = chat.get("earlierSessions").and_then(Value::as_array) {
+                    sids.extend(list.iter().rev().filter_map(|e| e.get("sessionId").and_then(Value::as_str)).map(str::to_string));
+                }
                 let tool = parts[5].clone();
                 let log = self.activity_path(&slug, &cid);
                 let find = move || {
-                    sessions.cache.tool_detail(&sid, &tool).or_else(|| {
-                        let raw = crate::sessions::log_chat::session_text(&log, &sid)?;
-                        crate::provider::claude::history::tooldetail::find_tool_detail(&raw, &tool)
+                    sids.iter().find_map(|sid| {
+                        sessions.cache.tool_detail(sid, &tool).or_else(|| {
+                            let raw = crate::sessions::log_chat::session_text(&log, sid)?;
+                            crate::provider::claude::history::tooldetail::find_tool_detail(&raw, &tool)
+                        })
                     })
                 };
                 match blocking(find).await.flatten() {
@@ -452,9 +458,34 @@ impl QuickChats {
     fn conversation(&self, sessions: &Arc<Sessions>, slug: &str, cid: &str, chat: &Map<String, Value>, q: Option<&str>) -> Reply {
         let sid = chat.get("sessionId").and_then(Value::as_str).unwrap_or("");
         // From Claude's own file while it exists, else from the chat's run log.
-        let parsed = sessions.cache.get(sid).or_else(|| crate::sessions::log_chat::read(&self.activity_path(slug, cid))?.get(sid));
+        let log = self.activity_path(slug, cid);
+        let parsed = sessions.cache.get(sid).or_else(|| crate::sessions::log_chat::read(&log)?.get(sid));
         let empty = Arc::new(Vec::new());
-        let all = parsed.as_ref().map_or(empty, |p| p.entries.clone());
+        let current = parsed.as_ref().map_or(empty, |p| p.entries.clone());
+        // Conversations the AI lost come first (from its file, else the run log), each followed by a note.
+        let earlier = chat.get("earlierSessions").and_then(Value::as_array).filter(|a| !a.is_empty());
+        let all = match earlier {
+            None => current,
+            Some(list) => {
+                let mut all = Vec::new();
+                for e in list {
+                    let esid = e.get("sessionId").and_then(Value::as_str).unwrap_or("");
+                    if let Some(p) = sessions.cache.get(esid).or_else(|| crate::sessions::log_chat::read(&log)?.get(esid)) {
+                        all.extend(p.entries.iter().map(|x| {
+                            let mut x = x.clone();
+                            if let Some(o) = x.as_object_mut() {
+                                o.shift_remove("rewind");
+                            }
+                            x
+                        }));
+                    }
+                    let text = crate::sessions::carry::lost_divider(Some(e)).unwrap_or_else(|| "Fresh chat from here.".to_string());
+                    all.push(json!({ "uuid": format!("fresh-chat-{esid}"), "at": e.get("endedAt").cloned().unwrap_or(Value::Null), "role": "assistant", "kind": "board", "text": text }));
+                }
+                all.extend(current.iter().cloned());
+                Arc::new(all)
+            }
+        };
         let len = all.len() as f64;
         let limit = query_get(q, "limit").map_or(f64::NAN, |v| rjs::number_of_str(&v));
         let limit = 500f64.min(1f64.max(if limit == 0.0 || limit.is_nan() { 100.0 } else { limit }));

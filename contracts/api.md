@@ -1163,6 +1163,16 @@ Notes:
   that. Fresh: the old session goes to `earlierSessions`, a "Started a fresh chat for the work…" note is written, and
   `freshSession` and `freshFromPlanning` are set until the first work run starts. A ticket whose chat never started is
   left as it is.
+- A session the AI can't resume (Claude's session file is gone before the run, or any AI's resume answers that the
+  conversation is missing) continues without asking: the old session goes to `earlierSessions` as `{sessionId, endedAt,
+  lost: true}`, a note "The earlier session was gone, so <AI> continued in a new one with this chat as context." is
+  written, and `freshSession` and `carryChat` are set until the new session starts. Its first prompt carries the old
+  chat (that session, and the sessions lost before it) as text from the run log: the last 3 turns in full with tool
+  calls as one line, older turns cut to about 500 characters, linked photos and files as paths, at most about 15k
+  tokens (newest turns kept, the number left out said). The conversation's board note after a lost session reads "New
+  session from here: the earlier one was gone, so the AI got the messages above as text." "Start fresh chat" and auto
+  fresh never carry the chat. Quick chats do the same with their own `earlierSessions` and `carryChat` (no ticket note;
+  the conversation shows the earlier conversations first, each followed by that board note).
 - The ticket's own run (header equals `<slug>/<id>`, no huddle header) may set only `important` and `suggestedTags`,
   and may send `{status}` with `done`, `backlog` or `ready` when the user asked in the chat; that answers
   `TicketView` plus `selfMove` and the move happens after the reply. Without the user's message, a work run that

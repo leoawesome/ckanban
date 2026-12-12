@@ -232,7 +232,11 @@ impl Sessions {
                     all.push(e);
                 }
             }
-            let text = if copied.is_some() { crate::sessions::ticket_files::copied_note(t, i == last) } else { "Fresh chat from here: Claude no longer reads the messages above, but can look them up.".to_string() };
+            let text = if copied.is_some() {
+                crate::sessions::ticket_files::copied_note(t, i == last)
+            } else {
+                crate::sessions::carry::lost_divider(raw.get(i)).unwrap_or_else(|| "Fresh chat from here: Claude no longer reads the messages above, but can look them up.".to_string())
+            };
             all.push(json!({ "uuid": format!("fresh-chat-{sid}"), "at": ended, "role": "assistant", "kind": "board", "text": text }));
         }
         let n = current.len();
