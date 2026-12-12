@@ -26,6 +26,15 @@ macro_rules! long_output_rule {
 }
 pub const LONG_OUTPUT_RULE: &str = long_output_rule!();
 
+/// Fast checks while editing, the slow suite once: runs rebuilt and re-ran the whole test suite after every edit
+/// (one task ran `cargo test` 14 times, each a multi-minute compile). Part of `RESULT_RULE`.
+macro_rules! check_rule {
+    () => {
+        "While you edit, check your work with the project's fast check (a type check or lint, for example `cargo check` in a Rust project or `tsc --noEmit` in TypeScript), not a full build or the test suite after every edit. Run the test suite and the other checks your instructions name once at the end, when the work is done. Run them again only when that run fails, and then, where you can, only the part that failed (one test file or one test name). Re-checks your instructions ask for at landing (for example after bringing in newer changes) still apply."
+    };
+}
+pub const CHECK_RULE: &str = check_rule!();
+
 /// Claude's own line on the card ("did X, next is Y"): part of `RESULT_RULE`, so every run kind that works a ticket gets it.
 macro_rules! card_note_rule {
     () => {
@@ -38,6 +47,8 @@ pub const RESULT_RULE: &str = concat!(
     wait_rule!(),
     " ",
     long_output_rule!(),
+    " ",
+    check_rule!(),
     "\n\n",
     card_note_rule!(),
     "\n\n",
