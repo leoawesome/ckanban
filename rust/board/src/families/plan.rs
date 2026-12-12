@@ -64,6 +64,24 @@ pub fn plan_problem(children: &[Arc<Tk>]) -> Option<String> {
     crate::tickets::writer::find_cycle(children).map(|c| format!("dependency cycle: {}", c.join(" → ")))
 }
 
+/// A fix task that applies a review task's findings, so its run skips the board's review huddle (the review already
+/// happened): a tool ticket of kind `fix`, not marked ⭐ Important, whose `dependsOn` names a sibling of kind `review`,
+/// or whose description names one by id (a fix the main ticket made after the review finished has no `dependsOn`
+/// and points at the review's report instead).
+pub fn follows_review(t: &Tk, list: &BoardList) -> bool {
+    let Some(parent) = t.parent_id.as_deref() else { return false };
+    if !t.tool || t.kind.as_deref() != Some("fix") || ckanban_core::jsnum::truthy(t.get("important")) {
+        return false;
+    }
+    let siblings = crate::tickets::writer::children_of(list, parent);
+    let reviews: Vec<&Arc<Tk>> = siblings.iter().copied().filter(|s| s.id != t.id && s.kind.as_deref() == Some("review")).collect();
+    if reviews.is_empty() {
+        return false;
+    }
+    let owned: Vec<Arc<Tk>> = siblings.iter().map(|s| Arc::clone(s)).collect();
+    resolve_deps(t, &owned).0.iter().any(|d| d.kind.as_deref() == Some("review")) || reviews.iter().any(|r| t.body.contains(r.id.as_str()))
+}
+
 /// The main ticket's field that says a task needing the user moved it from Done to Review (an ISO time). When the
 /// woken main ticket has nothing left for the user, it goes back to Done and the field is cleared; a move by hand
 /// clears it too.
@@ -401,5 +419,34 @@ mod tests {
         assert_eq!(family_sig(kids.iter().map(|k| &**k)), "a:review:failed::");
         let (_, n, stuck) = progress_step(&Map::new(), "x");
         assert_eq!((n, stuck), (0.0, false));
+    }
+
+    #[test]
+    fn a_fix_after_a_review_follows_it() {
+        let review = kid("t_r", json!({ "kind": "review", "planKey": "review", "status": "done" }));
+        let board = |fix: Arc<Tk>, extra: Vec<Arc<Tk>>| {
+            let mut tickets: Vec<Value> = vec![Value::Object(review.json.clone()), Value::Object(fix.json.clone())];
+            tickets.extend(extra.iter().map(|t| Value::Object(t.json.clone())));
+            crate::index::family::tests::board(tickets)
+        };
+        // dependsOn names the review (by key or id).
+        let fix = kid("t_f", json!({ "kind": "fix", "dependsOn": ["review"] }));
+        assert!(follows_review(&fix, &board(fix.clone(), vec![])));
+        // Made after the review finished: no dependsOn, the description points at the review's report.
+        let fix = kid("t_f", json!({ "kind": "fix", "body": "Fix the findings in tickets/t_r/outputs/report.md" }));
+        assert!(follows_review(&fix, &board(fix.clone(), vec![])));
+        // ⭐ Important keeps its review.
+        let fix = kid("t_f", json!({ "kind": "fix", "dependsOn": ["review"], "important": true }));
+        assert!(!follows_review(&fix, &board(fix.clone(), vec![])));
+        // A fix that follows a build, not a review.
+        let build = kid("t_b", json!({ "kind": "build", "planKey": "build" }));
+        let fix = kid("t_f", json!({ "kind": "fix", "dependsOn": ["build"], "body": "Fix t_b" }));
+        assert!(!follows_review(&fix, &board(fix.clone(), vec![build])));
+        // A build task that depends on the review isn't a fix.
+        let next = kid("t_f", json!({ "kind": "build", "dependsOn": ["review"] }));
+        assert!(!follows_review(&next, &board(next.clone(), vec![])));
+        // A review in another family doesn't count.
+        let other = kid("t_f", json!({ "kind": "fix", "parentId": "other", "body": "see t_r" }));
+        assert!(!follows_review(&other, &board(other.clone(), vec![])));
     }
 }
