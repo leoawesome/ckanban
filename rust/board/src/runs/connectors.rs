@@ -11,6 +11,23 @@ use super::js;
 /// Claude Code tools board runs never use. Workflow stays for ultracode runs (see `run_disallowed`).
 pub const UNUSED_TOOLS: [&str; 7] = ["Workflow", "ScheduleWakeup", "AskUserQuestion", "ShareOnboardingGuide", "CronCreate", "CronDelete", "CronList"];
 
+/// Skills no board run used in 30 days (count of 1,229 runs, Dec 2026): hidden from a run's skill list so it doesn't pay
+/// for them on every run. "user-invocable-only" keeps each one working when a message names it with a slash. Skills
+/// from plugins ignore these overrides, so their unused ones (ui-ux-pro-max's extras) stay listed.
+pub const HIDDEN_SKILLS: [&str; 16] = [
+    "code-review", "security-review", "simplify", "ponytail-review", "docs", "deep-research", "computer-use", "built-in-browser",
+    "claude-in-chrome", "artifact-emulator", "update-config", "claude-approvals", "schedule", "loop", "run", "workflow-authoring",
+];
+
+/// The run's --settings skillOverrides: the hidden skills, then any the run's own settings already set (those win).
+pub fn skill_overrides(own: Option<&Value>) -> Value {
+    let mut m: serde_json::Map<String, Value> = HIDDEN_SKILLS.iter().map(|s| (s.to_string(), Value::String("user-invocable-only".into()))).collect();
+    if let Some(Value::Object(o)) = own {
+        m.extend(o.clone());
+    }
+    Value::Object(m)
+}
+
 /// A run's --disallowedTools: its own list plus the unused tools, without repeats. Ultracode keeps Workflow.
 pub fn run_disallowed(own: &[String], ultracode: bool) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();

@@ -18,6 +18,29 @@
           "Edit,Write,NotebookEdit,Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
           "--session-id",
           "<session 1>",
+          "--settings",
+          {
+            "json": {
+              "skillOverrides": {
+                "code-review": "user-invocable-only",
+                "security-review": "user-invocable-only",
+                "simplify": "user-invocable-only",
+                "ponytail-review": "user-invocable-only",
+                "docs": "user-invocable-only",
+                "deep-research": "user-invocable-only",
+                "computer-use": "user-invocable-only",
+                "built-in-browser": "user-invocable-only",
+                "claude-in-chrome": "user-invocable-only",
+                "artifact-emulator": "user-invocable-only",
+                "update-config": "user-invocable-only",
+                "claude-approvals": "user-invocable-only",
+                "schedule": "user-invocable-only",
+                "loop": "user-invocable-only",
+                "run": "user-invocable-only",
+                "workflow-authoring": "user-invocable-only"
+              }
+            }
+          },
           "--mcp-config",
           {
             "json": {
@@ -82,6 +105,29 @@
           "Edit,Write,NotebookEdit,Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
           "--resume",
           "<session 1>",
+          "--settings",
+          {
+            "json": {
+              "skillOverrides": {
+                "code-review": "user-invocable-only",
+                "security-review": "user-invocable-only",
+                "simplify": "user-invocable-only",
+                "ponytail-review": "user-invocable-only",
+                "docs": "user-invocable-only",
+                "deep-research": "user-invocable-only",
+                "computer-use": "user-invocable-only",
+                "built-in-browser": "user-invocable-only",
+                "claude-in-chrome": "user-invocable-only",
+                "artifact-emulator": "user-invocable-only",
+                "update-config": "user-invocable-only",
+                "claude-approvals": "user-invocable-only",
+                "schedule": "user-invocable-only",
+                "loop": "user-invocable-only",
+                "run": "user-invocable-only",
+                "workflow-authoring": "user-invocable-only"
+              }
+            }
+          },
           "--mcp-config",
           {
             "json": {
@@ -146,6 +192,29 @@
           "Edit,Write,NotebookEdit,mcp__ckanban__start_huddle,Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
           "--session-id",
           "<session 2>",
+          "--settings",
+          {
+            "json": {
+              "skillOverrides": {
+                "code-review": "user-invocable-only",
+                "security-review": "user-invocable-only",
+                "simplify": "user-invocable-only",
+                "ponytail-review": "user-invocable-only",
+                "docs": "user-invocable-only",
+                "deep-research": "user-invocable-only",
+                "computer-use": "user-invocable-only",
+                "built-in-browser": "user-invocable-only",
+                "claude-in-chrome": "user-invocable-only",
+                "artifact-emulator": "user-invocable-only",
+                "update-config": "user-invocable-only",
+                "claude-approvals": "user-invocable-only",
+                "schedule": "user-invocable-only",
+                "loop": "user-invocable-only",
+                "run": "user-invocable-only",
+                "workflow-authoring": "user-invocable-only"
+              }
+            }
+          },
           "--mcp-config",
           {
             "json": {
@@ -210,6 +279,29 @@
           "Edit,Write,NotebookEdit,mcp__ckanban__start_huddle,Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
           "--resume",
           "<session 2>",
+          "--settings",
+          {
+            "json": {
+              "skillOverrides": {
+                "code-review": "user-invocable-only",
+                "security-review": "user-invocable-only",
+                "simplify": "user-invocable-only",
+                "ponytail-review": "user-invocable-only",
+                "docs": "user-invocable-only",
+                "deep-research": "user-invocable-only",
+                "computer-use": "user-invocable-only",
+                "built-in-browser": "user-invocable-only",
+                "claude-in-chrome": "user-invocable-only",
+                "artifact-emulator": "user-invocable-only",
+                "update-config": "user-invocable-only",
+                "claude-approvals": "user-invocable-only",
+                "schedule": "user-invocable-only",
+                "loop": "user-invocable-only",
+                "run": "user-invocable-only",
+                "workflow-authoring": "user-invocable-only"
+              }
+            }
+          },
           "--mcp-config",
           {
             "json": {
@@ -314,6 +406,29 @@
           "bypassPermissions",
           "--disallowedTools",
           "Edit,Write,NotebookEdit,mcp__ckanban__start_huddle,Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
+          "--settings",
+          {
+            "json": {
+              "skillOverrides": {
+                "code-review": "user-invocable-only",
+                "security-review": "user-invocable-only",
+                "simplify": "user-invocable-only",
+                "ponytail-review": "user-invocable-only",
+                "docs": "user-invocable-only",
+                "deep-research": "user-invocable-only",
+                "computer-use": "user-invocable-only",
+                "built-in-browser": "user-invocable-only",
+                "claude-in-chrome": "user-invocable-only",
+                "artifact-emulator": "user-invocable-only",
+                "update-config": "user-invocable-only",
+                "claude-approvals": "user-invocable-only",
+                "schedule": "user-invocable-only",
+                "loop": "user-invocable-only",
+                "run": "user-invocable-only",
+                "workflow-authoring": "user-invocable-only"
+              }
+            }
+          },
           "--mcp-config",
           {
             "json": {
@@ -373,6 +488,29 @@
           "Edit,Write,NotebookEdit,mcp__ckanban__start_huddle,Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
           "--session-id",
           "<session 4>",
+          "--settings",
+          {
+            "json": {
+              "skillOverrides": {
+                "code-review": "user-invocable-only",
+                "security-review": "user-invocable-only",
+                "simplify": "user-invocable-only",
+                "ponytail-review": "user-invocable-only",
+                "docs": "user-invocable-only",
+                "deep-research": "user-invocable-only",
+                "computer-use": "user-invocable-only",
+                "built-in-browser": "user-invocable-only",
+                "claude-in-chrome": "user-invocable-only",
+                "artifact-emulator": "user-invocable-only",
+                "update-config": "user-invocable-only",
+                "claude-approvals": "user-invocable-only",
+                "schedule": "user-invocable-only",
+                "loop": "user-invocable-only",
+                "run": "user-invocable-only",
+                "workflow-authoring": "user-invocable-only"
+              }
+            }
+          },
           "--mcp-config",
           {
             "json": {
@@ -437,6 +575,29 @@
           "Edit,Write,NotebookEdit,mcp__ckanban__start_huddle,Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
           "--resume",
           "<session 4>",
+          "--settings",
+          {
+            "json": {
+              "skillOverrides": {
+                "code-review": "user-invocable-only",
+                "security-review": "user-invocable-only",
+                "simplify": "user-invocable-only",
+                "ponytail-review": "user-invocable-only",
+                "docs": "user-invocable-only",
+                "deep-research": "user-invocable-only",
+                "computer-use": "user-invocable-only",
+                "built-in-browser": "user-invocable-only",
+                "claude-in-chrome": "user-invocable-only",
+                "artifact-emulator": "user-invocable-only",
+                "update-config": "user-invocable-only",
+                "claude-approvals": "user-invocable-only",
+                "schedule": "user-invocable-only",
+                "loop": "user-invocable-only",
+                "run": "user-invocable-only",
+                "workflow-authoring": "user-invocable-only"
+              }
+            }
+          },
           "--mcp-config",
           {
             "json": {
@@ -496,6 +657,29 @@
           "Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
           "--session-id",
           "<session 5>",
+          "--settings",
+          {
+            "json": {
+              "skillOverrides": {
+                "code-review": "user-invocable-only",
+                "security-review": "user-invocable-only",
+                "simplify": "user-invocable-only",
+                "ponytail-review": "user-invocable-only",
+                "docs": "user-invocable-only",
+                "deep-research": "user-invocable-only",
+                "computer-use": "user-invocable-only",
+                "built-in-browser": "user-invocable-only",
+                "claude-in-chrome": "user-invocable-only",
+                "artifact-emulator": "user-invocable-only",
+                "update-config": "user-invocable-only",
+                "claude-approvals": "user-invocable-only",
+                "schedule": "user-invocable-only",
+                "loop": "user-invocable-only",
+                "run": "user-invocable-only",
+                "workflow-authoring": "user-invocable-only"
+              }
+            }
+          },
           "--mcp-config",
           {
             "json": {
@@ -560,6 +744,29 @@
           "<session 6>",
           "--effort",
           "low",
+          "--settings",
+          {
+            "json": {
+              "skillOverrides": {
+                "code-review": "user-invocable-only",
+                "security-review": "user-invocable-only",
+                "simplify": "user-invocable-only",
+                "ponytail-review": "user-invocable-only",
+                "docs": "user-invocable-only",
+                "deep-research": "user-invocable-only",
+                "computer-use": "user-invocable-only",
+                "built-in-browser": "user-invocable-only",
+                "claude-in-chrome": "user-invocable-only",
+                "artifact-emulator": "user-invocable-only",
+                "update-config": "user-invocable-only",
+                "claude-approvals": "user-invocable-only",
+                "schedule": "user-invocable-only",
+                "loop": "user-invocable-only",
+                "run": "user-invocable-only",
+                "workflow-authoring": "user-invocable-only"
+              }
+            }
+          },
           "--chrome",
           "--permission-prompt-tool",
           "stdio"
@@ -608,6 +815,29 @@
           "Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
           "--session-id",
           "<session 7>",
+          "--settings",
+          {
+            "json": {
+              "skillOverrides": {
+                "code-review": "user-invocable-only",
+                "security-review": "user-invocable-only",
+                "simplify": "user-invocable-only",
+                "ponytail-review": "user-invocable-only",
+                "docs": "user-invocable-only",
+                "deep-research": "user-invocable-only",
+                "computer-use": "user-invocable-only",
+                "built-in-browser": "user-invocable-only",
+                "claude-in-chrome": "user-invocable-only",
+                "artifact-emulator": "user-invocable-only",
+                "update-config": "user-invocable-only",
+                "claude-approvals": "user-invocable-only",
+                "schedule": "user-invocable-only",
+                "loop": "user-invocable-only",
+                "run": "user-invocable-only",
+                "workflow-authoring": "user-invocable-only"
+              }
+            }
+          },
           "--mcp-config",
           {
             "json": {
@@ -671,6 +901,29 @@
           "Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
           "--resume",
           "<session 7>",
+          "--settings",
+          {
+            "json": {
+              "skillOverrides": {
+                "code-review": "user-invocable-only",
+                "security-review": "user-invocable-only",
+                "simplify": "user-invocable-only",
+                "ponytail-review": "user-invocable-only",
+                "docs": "user-invocable-only",
+                "deep-research": "user-invocable-only",
+                "computer-use": "user-invocable-only",
+                "built-in-browser": "user-invocable-only",
+                "claude-in-chrome": "user-invocable-only",
+                "artifact-emulator": "user-invocable-only",
+                "update-config": "user-invocable-only",
+                "claude-approvals": "user-invocable-only",
+                "schedule": "user-invocable-only",
+                "loop": "user-invocable-only",
+                "run": "user-invocable-only",
+                "workflow-authoring": "user-invocable-only"
+              }
+            }
+          },
           "--mcp-config",
           {
             "json": {
@@ -734,6 +987,29 @@
           "Edit,Write,NotebookEdit,Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
           "--session-id",
           "<session 8>",
+          "--settings",
+          {
+            "json": {
+              "skillOverrides": {
+                "code-review": "user-invocable-only",
+                "security-review": "user-invocable-only",
+                "simplify": "user-invocable-only",
+                "ponytail-review": "user-invocable-only",
+                "docs": "user-invocable-only",
+                "deep-research": "user-invocable-only",
+                "computer-use": "user-invocable-only",
+                "built-in-browser": "user-invocable-only",
+                "claude-in-chrome": "user-invocable-only",
+                "artifact-emulator": "user-invocable-only",
+                "update-config": "user-invocable-only",
+                "claude-approvals": "user-invocable-only",
+                "schedule": "user-invocable-only",
+                "loop": "user-invocable-only",
+                "run": "user-invocable-only",
+                "workflow-authoring": "user-invocable-only"
+              }
+            }
+          },
           "--mcp-config",
           {
             "json": {
@@ -793,6 +1069,29 @@
           "Edit,Write,NotebookEdit,Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
           "--resume",
           "<session 8>",
+          "--settings",
+          {
+            "json": {
+              "skillOverrides": {
+                "code-review": "user-invocable-only",
+                "security-review": "user-invocable-only",
+                "simplify": "user-invocable-only",
+                "ponytail-review": "user-invocable-only",
+                "docs": "user-invocable-only",
+                "deep-research": "user-invocable-only",
+                "computer-use": "user-invocable-only",
+                "built-in-browser": "user-invocable-only",
+                "claude-in-chrome": "user-invocable-only",
+                "artifact-emulator": "user-invocable-only",
+                "update-config": "user-invocable-only",
+                "claude-approvals": "user-invocable-only",
+                "schedule": "user-invocable-only",
+                "loop": "user-invocable-only",
+                "run": "user-invocable-only",
+                "workflow-authoring": "user-invocable-only"
+              }
+            }
+          },
           "--mcp-config",
           {
             "json": {
@@ -857,6 +1156,29 @@
           "Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
           "--session-id",
           "<session 9>",
+          "--settings",
+          {
+            "json": {
+              "skillOverrides": {
+                "code-review": "user-invocable-only",
+                "security-review": "user-invocable-only",
+                "simplify": "user-invocable-only",
+                "ponytail-review": "user-invocable-only",
+                "docs": "user-invocable-only",
+                "deep-research": "user-invocable-only",
+                "computer-use": "user-invocable-only",
+                "built-in-browser": "user-invocable-only",
+                "claude-in-chrome": "user-invocable-only",
+                "artifact-emulator": "user-invocable-only",
+                "update-config": "user-invocable-only",
+                "claude-approvals": "user-invocable-only",
+                "schedule": "user-invocable-only",
+                "loop": "user-invocable-only",
+                "run": "user-invocable-only",
+                "workflow-authoring": "user-invocable-only"
+              }
+            }
+          },
           "--mcp-config",
           {
             "json": {
@@ -919,6 +1241,29 @@
           "Edit,Write,NotebookEdit,Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
           "--session-id",
           "<session 10>",
+          "--settings",
+          {
+            "json": {
+              "skillOverrides": {
+                "code-review": "user-invocable-only",
+                "security-review": "user-invocable-only",
+                "simplify": "user-invocable-only",
+                "ponytail-review": "user-invocable-only",
+                "docs": "user-invocable-only",
+                "deep-research": "user-invocable-only",
+                "computer-use": "user-invocable-only",
+                "built-in-browser": "user-invocable-only",
+                "claude-in-chrome": "user-invocable-only",
+                "artifact-emulator": "user-invocable-only",
+                "update-config": "user-invocable-only",
+                "claude-approvals": "user-invocable-only",
+                "schedule": "user-invocable-only",
+                "loop": "user-invocable-only",
+                "run": "user-invocable-only",
+                "workflow-authoring": "user-invocable-only"
+              }
+            }
+          },
           "--mcp-config",
           {
             "json": {

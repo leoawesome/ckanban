@@ -89,8 +89,10 @@ pub fn build_args(o: &BuildArgs) -> Vec<String> {
     if let Some(e) = set(&o.effort) {
         a.extend(["--effort".into(), e.into()]);
     }
-    if o.ultracode || o.settings.is_some() {
+    {
         let mut s = o.settings.clone().unwrap_or_default();
+        let skills = connectors::skill_overrides(s.get("skillOverrides"));
+        s.insert("skillOverrides".into(), skills);
         if o.ultracode {
             s.insert("ultracode".into(), Value::Bool(true));
         }
