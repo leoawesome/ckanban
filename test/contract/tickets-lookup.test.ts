@@ -27,7 +27,7 @@ beforeAll(async () => {
     before: ({ home, project }) => {
       board(home, project, "first", "First board", "2026-10-01T00:00:00.000Z");
       board(home, project, "second", "Second board", "2026-10-02T00:00:00.000Z");
-      ticket(home, "first", "t_20261101_aaa1", "Fix the login page", "in_progress");
+      ticket(home, "first", "t_20261101_aaa1", "Fix the login page", "planning");
       ticket(home, "second", "t_20261101_bbb2", "Write the docs", "done");
       ticket(home, "first", "t_20261101_both", "On the first board", "backlog");
       ticket(home, "second", "t_20261101_both", "On the second board", "review");
@@ -46,7 +46,7 @@ test("finds ids on every board with board, board name, title and status", async 
   expect(r.status).toBe(200);
   expect(r.data).toEqual({
     tickets: {
-      t_20261101_aaa1: { board: "first", boardName: "First board", title: "Fix the login page", status: "in_progress" },
+      t_20261101_aaa1: { board: "first", boardName: "First board", title: "Fix the login page", status: "planning" },
       t_20261101_bbb2: { board: "second", boardName: "Second board", title: "Write the docs", status: "done" },
     },
   });
