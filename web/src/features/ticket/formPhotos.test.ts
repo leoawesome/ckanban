@@ -6,8 +6,11 @@ const pics = (n: number) => Array.from({ length: n }, (_, i) => `/api/attachment
 test("only board attachment links are kept", () => {
   expect(questionPhotos(undefined)).toEqual([]);
   expect(questionPhotos("x")).toEqual([]);
-  expect(questionPhotos(["/api/attachments/abc.png", "https://evil.test/a.png", "/Users/leo/a.png", 3, "/api/attachments/../x", "javascript:alert(1)"]))
-    .toEqual(["/api/attachments/abc.png"]);
+  const [png] = pics(1);
+  const jpeg = `/api/attachments/${"a".repeat(32)}.jpeg`;
+  expect(questionPhotos([png, jpeg, "/api/attachments/abc.png", "https://evil.test/a.png", "/Users/leo/a.png", 3, "/api/attachments/..", "/api/attachments/../x",
+    `/api/attachments/${"A".repeat(32)}.png`, `/api/attachments/${"a".repeat(32)}.pdf`, `/api/attachments/${"a".repeat(32)}.svg`, `${png}?x=1`, `${png}/info`, "javascript:alert(1)"]))
+    .toEqual([png, jpeg]);
 });
 
 test("up to 4 thumbnails, no badge", () => {

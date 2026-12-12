@@ -264,3 +264,24 @@ fn a_copy_shows_the_original_up_to_where_it_was_made() {
     r.feed(copy.as_bytes());
     assert_eq!(r.result().entries.len(), 1);
 }
+
+#[test]
+fn a_forms_local_photo_shows_as_the_copy_the_tool_saved() {
+    let saved = format!("{}.png", "c".repeat(32));
+    let board = format!("/api/attachments/{}.jpg", "d".repeat(32));
+    let answer = format!("Shown to the user as a form. End your turn and wait for their reply.\n{}", crate::tickets::files::photo_saved_line("/Users/me/shot one.png", &saved));
+    let ask = |id: &str, result: Value| {
+        line(json!({ "type": "McpToolCall", "id": id, "server": "ckanban", "tool": "ask_questions", "arguments": { "questions": [
+            { "question": "This one?", "options": ["Yes", "No"], "images": ["/Users/me/shot one.png", board, "/Users/me/never-saved.png"] },
+            { "question": "No photo?", "options": ["Yes", "No"] },
+        ] }, "status": "completed", "result": result }))
+    };
+    let raw = [ask("c1", json!({ "content": [{ "type": "text", "text": answer }] })), ask("c2", json!({ "content": [] }))].concat();
+    let p = parse_rollout(&raw);
+    // The path becomes the copy; a path with no copy is left out, so no path on this Mac reaches the page.
+    assert_eq!(p.entries[0]["questions"][0]["images"], json!([format!("/api/attachments/{saved}"), board]));
+    assert_eq!(p.entries[0]["questions"][1].get("images"), None);
+    assert!(!p.entries[0].to_string().contains("/Users/me"));
+    // Without the tool's answer only the board link shows.
+    assert_eq!(p.entries[1]["questions"][0]["images"], json!([board]));
+}
