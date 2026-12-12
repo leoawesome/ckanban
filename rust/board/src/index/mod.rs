@@ -11,6 +11,7 @@
 //! - `view`: `TicketView`, with live state through `Live` (board mode: the services' stand-ins until their tasks land).
 //! - `routes`: `GET /api/profiles`, `/api/profiles/:p`, `/api/profiles/:p/tickets`, `/api/profiles/:p/tickets/:id`,
 //!   `/api/tickets`, `/api/inbox`.
+//! - `lookup`: `POST /api/tickets/lookup` (ticket ids to board, title and status; one stat per id and board).
 //! - `shadow`: shadow mode (front mode, `CKANBAN_RUST_SHADOW=1`): the same answers worked out from the files next to
 //!   Bun's and the differences logged, never served.
 //!
@@ -21,6 +22,7 @@ pub mod card;
 pub mod cmdbar;
 pub mod family;
 pub mod links;
+pub mod lookup;
 pub mod recap;
 pub mod routes;
 pub mod scope;

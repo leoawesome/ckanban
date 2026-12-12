@@ -104,6 +104,7 @@ pub fn wanted(method: &str, path: &str) -> bool {
         ("POST", ["attachments"]) | ("GET", ["attachments", _]) | ("GET", ["attachments", _, "info"]) => true,
         ("GET", ["avatars"]) | ("PUT" | "DELETE", ["avatars", _]) | ("PUT", ["avatars", "claude" | "codex" | "gemini" | "grok", "name"]) => true,
         ("GET" | "POST", ["snippets"]) | ("PATCH" | "DELETE", ["snippets", _]) => true,
+        ("POST", ["tickets", "lookup"]) => true,
         ("POST", ["profiles"]) | ("PATCH" | "DELETE", ["profiles", _]) => true,
         ("POST", ["profiles", _, "tickets"]) | ("PATCH" | "DELETE", ["profiles", _, "tickets", _]) => true,
         ("POST", ["profiles", _, "tickets", _, "move" | "seen"]) => true,
@@ -280,6 +281,13 @@ impl Writes {
             "attachments" => self.attachments(req, &p),
             "avatars" => self.avatars(req, &p),
             "snippets" => self.snippets(req, &p),
+            "tickets" => match body(req) {
+                Ok(b) => {
+                    let (status, v) = crate::index::lookup::answer(&self.reads.index, &b);
+                    Reply::Json(status, v)
+                }
+                Err(e) => err(e),
+            },
             _ => {
                 if p.len() == 1 {
                     return Some(super::profiles::create(self, req).unwrap_or_else(err));
