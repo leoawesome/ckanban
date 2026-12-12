@@ -203,6 +203,21 @@ async fn a_chat_from_first_message_to_delete() {
     assert!(body(&tool).to_string().contains("ls src"));
     assert_eq!(call(&e, "GET", &format!("{}/{id}/tool/tu_nope", base()), None, false).await.status, 404);
 
+    // Claude Code deleted the transcript: the chat's run log still shows the same messages and tool rows.
+    let transcript = files::find_session_file(&e.projects, &sid).expect("the transcript");
+    let aside = transcript.with_extension("aside");
+    std::fs::rename(&transcript, &aside).unwrap();
+    let texts = |v: &Value| v["entries"].as_array().unwrap().iter().map(|x| (x["role"].clone(), x["kind"].clone(), x["text"].clone())).collect::<Vec<_>>();
+    let gone = call(&e, "GET", &format!("{}/{id}/conversation", base()), None, false).await;
+    // The fake prints one Edit call straight to its output (a line split in two) without writing it to its transcript.
+    let mut from_log = texts(body(&gone));
+    from_log.retain(|(_, _, t)| !t.as_str().is_some_and(|t| t.starts_with("Edit: ")));
+    assert_eq!(from_log, texts(&c), "{}", body(&gone));
+    let tool = call(&e, "GET", &format!("{}/{id}/tool/tu_ls", base()), None, false).await;
+    assert_eq!(tool.status, 200);
+    assert!(body(&tool).to_string().contains("ls src"));
+    std::fs::rename(&aside, &transcript).unwrap();
+
     // A reply continues the same session; rename.
     let r = call(&e, "POST", &format!("{}/{id}/messages", base()), Some(json!({ "text": "And the README?" })), true).await;
     assert_eq!((r.status, body(&r)["sessionId"].as_str()), (200, Some(sid.as_str())));

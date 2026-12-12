@@ -127,7 +127,10 @@ impl Watcher {
     /// `pollOne`: the ticket's session changed since it was last looked at: note the version and announce it.
     pub fn poll_one(&self, slug: &str, id: &str, sid: &str, emit: bool) {
         let key = format!("{slug}/{id}");
-        let Some(v) = self.cache.version(sid) else { return };
+        let Some(v) = self.cache.version(sid) else {
+            self.poll_log(slug, id, sid, emit, key, false);
+            return;
+        };
         let mark = format!("{sid}:{v}");
         if self.state.lock().get(&key) == Some(&mark) {
             return;
@@ -141,6 +144,31 @@ impl Watcher {
     }
 
     /// The first pass after a start: readies every ticket's summary and notes the versions.
+    /// A session whose own file is gone (Claude Code deletes old transcripts): its summary from the ticket's run log,
+    /// so the card, the questions and the old-chat note still know it. Only for tickets not Done: a board keeps
+    /// thousands of Done tickets whose transcripts are long gone, and reading each log here would slow every start;
+    /// a Done ticket's is read when its chat is opened (`any`).
+    pub fn poll_log(&self, slug: &str, id: &str, sid: &str, emit: bool, key: String, any: bool) {
+        let Some(t) = self.tickets.ticket(slug, id) else { return };
+        if !any && t.get("status").and_then(Value::as_str) == Some("done") {
+            return;
+        }
+        let Some(file) = self.tickets.ticket_dir(slug, id).map(|d| d.join("activity.jsonl")) else { return };
+        let Some(st) = crate::runs::run_log::log_stat(&file) else { return };
+        let v = format!("log:{}:{}", st.size, st.mtime_ms);
+        let mark = format!("{sid}:{v}");
+        if self.state.lock().get(&key) == Some(&mark) {
+            return;
+        }
+        self.state.lock().insert(key, mark);
+        let Some(p) = super::log_chat::read(&file).and_then(|c| c.get(sid)) else { return };
+        let summary = self.cache.summary_from(&p, &ckanban_core::time::iso(st.mtime_ms.trunc()));
+        self.known.lock().insert(sid.to_string(), (v, summary.clone()));
+        if emit {
+            (self.emit)(slug, id, summary);
+        }
+    }
+
     fn prime(self: &Arc<Self>) {
         let mut all: Vec<(String, String, String)> = Vec::new();
         for slug in self.tickets.boards() {

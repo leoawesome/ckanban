@@ -432,7 +432,14 @@ impl QuickChats {
                 let sessions = sessions.clone();
                 let sid = chat.get("sessionId").and_then(Value::as_str).unwrap_or("").to_string();
                 let tool = parts[5].clone();
-                match blocking(move || sessions.cache.tool_detail(&sid, &tool)).await.flatten() {
+                let log = self.activity_path(&slug, &cid);
+                let find = move || {
+                    sessions.cache.tool_detail(&sid, &tool).or_else(|| {
+                        let raw = crate::sessions::log_chat::session_text(&log, &sid)?;
+                        crate::provider::claude::history::tooldetail::find_tool_detail(&raw, &tool)
+                    })
+                };
+                match blocking(find).await.flatten() {
                     Some(d) => reply(200, d),
                     None => err(404, "tool call not found"),
                 }
@@ -444,7 +451,8 @@ impl QuickChats {
     /// The conversation, newest last, paged like a ticket's. Blocking (reads the transcript).
     fn conversation(&self, sessions: &Arc<Sessions>, slug: &str, cid: &str, chat: &Map<String, Value>, q: Option<&str>) -> Reply {
         let sid = chat.get("sessionId").and_then(Value::as_str).unwrap_or("");
-        let parsed = sessions.cache.get(sid);
+        // From Claude's own file while it exists, else from the chat's run log.
+        let parsed = sessions.cache.get(sid).or_else(|| crate::sessions::log_chat::read(&self.activity_path(slug, cid))?.get(sid));
         let empty = Arc::new(Vec::new());
         let all = parsed.as_ref().map_or(empty, |p| p.entries.clone());
         let len = all.len() as f64;

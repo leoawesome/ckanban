@@ -27,6 +27,8 @@ pub mod feed;
 pub mod ticket_files;
 pub mod cache;
 pub mod chat_index;
+// A chat read from the board's own run log when the AI's own file is gone.
+pub mod log_chat;
 pub mod routes;
 pub mod service;
 pub mod watcher;

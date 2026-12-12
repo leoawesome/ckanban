@@ -689,6 +689,14 @@ impl SessionCache {
         Some(Value::Object(out))
     }
 
+    /// The summary of a session read from somewhere else than its own file (the board's run log, `log_chat`), not
+    /// saved: `updated` is when that source last changed.
+    pub fn summary_from(&self, p: &Parsed, updated: &str) -> Value {
+        let mut o = self.summary_of(p);
+        o.insert("updatedAt".into(), Value::String(updated.to_string()));
+        Value::Object(o)
+    }
+
     fn summary_of(&self, p: &Parsed) -> Obj {
         let mut o = Obj::new();
         o.insert("title".into(), p.title.clone());

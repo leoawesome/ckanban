@@ -127,6 +127,14 @@ impl Sessions {
         }).collect()))
     }
 
+    /// The summary of a ticket's session whose own file is gone, from its run log (announced when it changed).
+    pub fn poll_log_now(&self, slug: &str, id: &str, sid: &str) {
+        let w = self.watcher.lock().clone();
+        if let Some(w) = w {
+            w.poll_log(slug, id, sid, true, format!("{slug}/{id}"), true);
+        }
+    }
+
     /// A search before the first pass (just after a start): that pass starts now on its own thread, not 15 s later.
     pub fn chat_index_kick(&self) {
         if !self.chat_index.indexing() || self.chat_index.busy() {

@@ -223,6 +223,8 @@ pub struct QuickChats {
     key_env: std::sync::OnceLock<crate::runloop::board::KeyEnv>,
     /// Saves a key box's keys for a board (board mode sets it; the same store as a ticket's key box).
     pub(crate) save_keys: std::sync::OnceLock<crate::tickets::routes::SaveKeys>,
+    /// Hides saved keys in a run log line (board mode sets it; the ticket run log's `mask_json`).
+    mask_json: std::sync::OnceLock<crate::tickets::writer::TextMask>,
     /// Key and Connect boxes being answered right now (`slug/id/box`).
     pub(crate) answering: Mutex<HashSet<String>>,
 }
@@ -288,6 +290,7 @@ impl QuickChats {
                 hooks: Mutex::new(None),
                 key_env: std::sync::OnceLock::new(),
                 save_keys: std::sync::OnceLock::new(),
+                mask_json: std::sync::OnceLock::new(),
                 answering: Mutex::new(HashSet::new()),
             }
         })
@@ -306,6 +309,11 @@ impl QuickChats {
     pub fn set_keys(&self, env: crate::runloop::board::KeyEnv, save: crate::tickets::routes::SaveKeys) {
         let _ = self.key_env.set(env);
         let _ = self.save_keys.set(save);
+    }
+
+    /// Board mode plugs in how saved keys are hidden in the chat's run log.
+    pub fn set_mask(&self, mask: crate::tickets::writer::TextMask) {
+        let _ = self.mask_json.set(mask);
     }
 
     fn hooks(&self) -> Option<Arc<dyn ChatHooks>> {
@@ -740,14 +748,19 @@ impl QuickChats {
         if (ty == "system" && ev.get("subtype").and_then(Value::as_str) == Some("init")) || ty == "assistant" {
             st.started = true;
         }
-        // Only result lines: they carry the cost today's spend adds up.
-        if ty == "result" {
-            let line = json!({ "run": 1, "at": now(), "event": ev });
-            let path = self.activity_path(slug, id);
-            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-                use std::io::Write;
-                let _ = f.write_all(format!("{}\n", rjs::stringify(&line)).as_bytes());
+        // Every event, like a ticket's run log: result lines carry the cost today's spend adds up, the rest is the chat
+        // as the board keeps it, shown when Claude's own file is gone (`sessions::log_chat`).
+        {
+            let line = rjs::stringify(&json!({ "run": 1, "at": now(), "event": ev }));
+            let line = match self.mask_json.get() {
+                Some(m) => m(&line),
+                None => line,
+            };
+            if let Err(e) = crate::runs::run_log::append_line(&self.activity_path(slug, id), &line) {
+                eprintln!("[board] run log of chat {slug}/{id}: {e}");
             }
+        }
+        if ty == "result" {
             if let Some(h) = self.hooks() {
                 drop(st);
                 if let Some(c) = self.get(slug, id) {
