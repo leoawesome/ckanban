@@ -73,6 +73,29 @@ pub(super) fn clears_stale_limit(outcome: Option<&str>, status: &str, refine: bo
     outcome == Some("limit") && (refine || matches!(status, "backlog" | "planning"))
 }
 
+/// A quiet turn that ended normally on a card whose work run waits at its usage limit with auto-continue on: the AI
+/// works again, so the wait's reset moves to now and the limit watcher's next pass sends "continue" (the usual path, with
+/// its daily count). None: no such wait, auto-continue off, or the reset already passed.
+pub(super) fn continue_now(t: &Map<String, Value>, now_ms: f64) -> Option<Value> {
+    if t.get("outcome").and_then(Value::as_str) != Some("limit") {
+        return None;
+    }
+    if matches!(t.get("status").and_then(Value::as_str), Some("backlog" | "planning" | "done")) {
+        return None;
+    }
+    let mut l = t.get("limit")?.as_object()?.clone();
+    if !js::truthy(l.get("auto")) {
+        return None;
+    }
+    let due = now_ms - super::limit::CONTINUE_DELAY_MS;
+    let reset = l.get("resetAt").and_then(Value::as_str).map(super::followup::iso_ms);
+    if reset.is_some_and(|r| r <= due) {
+        return None;
+    }
+    l.insert("resetAt".into(), Value::String(ckanban_core::time::iso(due)));
+    Some(Value::Object(l))
+}
+
 /// The outcome a chat reply that leaves the card where it was puts back: not a limit pause, as the reply itself worked.
 fn outcome_after_reply(before: &Value) -> Value {
     if before.as_str() == Some("limit") { Value::Null } else { before.clone() }
@@ -1313,7 +1336,11 @@ impl RunLoop {
             let text = if r.status == "questions" { body.clone() } else { r.summary.clone() };
             self.note(slug, id, if !text.is_empty() { &text } else if !body.is_empty() { &body } else { "(no output)" });
             let mut p = with(json!({ "lastActivity": null, "error": null }));
-            if !current.is("autoHuddle") {
+            // Its work run waits at the limit, and this reply worked: the work carries on now, not at the reset time.
+            let carry_on = if r.status == "questions" { None } else { continue_now(&current.json, self.now()) };
+            if let Some(l) = carry_on {
+                p.insert("limit".into(), l);
+            } else if !current.is("autoHuddle") {
                 p.insert("outcome".into(), Value::String(if r.status == "questions" { "needs_input".into() } else { r.status.clone() }));
                 if r.status == "questions" {
                     p.insert("interviewed".into(), Value::Bool(true));
@@ -1332,6 +1359,8 @@ impl RunLoop {
             let mut p = with(json!({ "lastActivity": null, "error": null }));
             if clears_stale_limit(current.s("outcome"), &current.status, refine) {
                 p.extend(obj(json!({ "outcome": null, "limit": null })));
+            } else if let Some(l) = continue_now(&current.json, self.now()) {
+                p.insert("limit".into(), l);
             }
             self.patch_quiet(slug, id, p);
             return Next::Done;
@@ -1652,6 +1681,34 @@ mod stale_limit_tests {
         for o in [None, Some("done"), Some("failed"), Some("needs_input"), Some("blocked")] {
             assert!(!clears_stale_limit(o, "planning", true), "{o:?}");
         }
+    }
+
+    fn waiting(status: &str, auto: bool, reset: &str) -> Map<String, Value> {
+        obj(json!({ "status": status, "outcome": "limit", "limit": { "resetAt": reset, "auto": auto, "at": "2026-12-12T06:49:00.000Z", "message": "limit" } }))
+    }
+
+    #[test]
+    fn a_quiet_reply_that_worked_makes_a_paused_work_run_continue_now() {
+        let now = super::super::followup::iso_ms("2026-12-12T08:00:00.000Z");
+        let l = continue_now(&waiting("review", true, "2026-12-12T11:00:00.000Z"), now).expect("due now");
+        // Due by the watcher's rule (reset + its delay <= now), the rest of the wait kept.
+        let reset = super::super::followup::iso_ms(l["resetAt"].as_str().unwrap());
+        assert!(reset + super::super::limit::CONTINUE_DELAY_MS <= now);
+        assert_eq!(l["auto"], json!(true));
+        assert_eq!(l["at"], json!("2026-12-12T06:49:00.000Z"));
+    }
+
+    #[test]
+    fn no_early_continue_with_auto_off_a_reset_already_due_or_no_work_waiting() {
+        let now = super::super::followup::iso_ms("2026-12-12T08:00:00.000Z");
+        assert!(continue_now(&waiting("review", false, "2026-12-12T11:00:00.000Z"), now).is_none());
+        assert!(continue_now(&waiting("review", true, "2026-12-12T07:00:00.000Z"), now).is_none());
+        for status in ["backlog", "planning", "done"] {
+            assert!(continue_now(&waiting(status, true, "2026-12-12T11:00:00.000Z"), now).is_none(), "{status}");
+        }
+        let mut other = waiting("review", true, "2026-12-12T11:00:00.000Z");
+        other.insert("outcome".into(), json!("failed"));
+        assert!(continue_now(&other, now).is_none());
     }
 
     #[test]
