@@ -169,8 +169,8 @@
     },
     "ideaCards": {
       "type": "object",
-      "description": "The user's answer to each idea, by its id (PUT .../idea-cards/:ideaId): state ticket (a Backlog ticket was made, ticketId) or dismissed.",
-      "additionalProperties": { "type": "object", "additionalProperties": true, "required": ["state", "at"], "properties": { "state": { "enum": ["ticket", "dismissed"] }, "at": { "type": "string" }, "ticketId": { "type": "string" } } }
+      "description": "The user's answer to each idea, by its id (PUT .../idea-cards/:ideaId): state ticket (a Backlog ticket was made, ticketId), dismissed, or doing (the user asked this ticket's Claude in a chat message to check it and do it here).",
+      "additionalProperties": { "type": "object", "additionalProperties": true, "required": ["state", "at"], "properties": { "state": { "enum": ["ticket", "dismissed", "doing"] }, "at": { "type": "string" }, "ticketId": { "type": "string" } } }
     },
     "shapeCheck": { "type": ["boolean", "null"], "description": "The user's per-ticket shape check (true; null or missing: off). Only standalone tickets (not main, not tool) use it: runs build a rough version first and stop with status questions and a shape in the result line." },
     "shape": {

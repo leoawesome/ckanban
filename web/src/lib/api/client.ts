@@ -418,7 +418,8 @@ export const api = {
   proposalCard: (slug: string, id: string, uuid: string, body: { action: "undo" | "restore" | "unwrite" } | { action: "write" | "auto"; proposal: Pick<Proposal, "title" | "description" | "important"> }) =>
     req<Ticket>("PUT", `${t(slug, id)}/proposal-cards/${encodeURIComponent(uuid)}`, body),
   /** An idea a run left alone: ticket makes it a new Backlog ticket, dismissed hides it. */
-  answerIdea: (slug: string, id: string, ideaId: string, state: "ticket" | "dismissed") =>
+  /** doing: "Check and do it here" (the page then sends the chat message); open: undo doing when that send failed. */
+  answerIdea: (slug: string, id: string, ideaId: string, state: "ticket" | "dismissed" | "doing" | "open") =>
     req<Ticket>("PUT", `${t(slug, id)}/idea-cards/${encodeURIComponent(ideaId)}`, { state }),
   /** The user dismissed a squad card (saving goes through saveSquad with the card). */
   answerSquadCard: (slug: string, id: string, uuid: string, card: Omit<SquadCardState, "at" | "teammates">) =>

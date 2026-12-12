@@ -1433,22 +1433,50 @@ impl Writes {
                 put(current()?.as_ref(), "helperRuleCards", c)
             }
             "idea-cards" => {
-                // "Ideas I didn't act on": Make a ticket (a new Backlog ticket from the idea) or Dismiss.
+                // "Ideas I didn't act on": Make a ticket (a new Backlog ticket from the idea), Dismiss, or Check and do
+                // it here (doing: the page then sends the ticket's Claude a chat message about it, the way the user's
+                // typed message goes). open: back to unanswered, only from doing (that message couldn't be sent).
                 self.user_only(req, "Answering an idea")?;
                 let b = body_obj(req)?;
                 let state = b.get("state").and_then(Value::as_str);
-                if !matches!(state, Some("ticket" | "dismissed")) {
-                    return Err(bad("state must be ticket or dismissed"));
+                if !matches!(state, Some("ticket" | "dismissed" | "doing" | "open")) {
+                    return Err(bad("state must be ticket, dismissed, doing or open"));
                 }
                 let t = current()?;
                 let Some(idea) = crate::runloop::ideas::find(&t.json, uuid).cloned() else {
                     return Err((404, "This idea isn't on this ticket any more.".into()));
                 };
-                if let Some(done) = t.get("ideaCards").and_then(|c| c.get(uuid)).filter(|v| truthy(Some(v))) {
-                    let msg = if done.get("state").and_then(Value::as_str) == Some("ticket") {
-                        "A ticket was already made from this idea."
-                    } else {
-                        "This idea was already dismissed."
+                let done = t.get("ideaCards").and_then(|c| c.get(uuid)).filter(|v| truthy(Some(v)));
+                if matches!(state, Some("doing" | "open")) {
+                    // Checked and written under the board's lock: of two taps at once only one marks it, so the page
+                    // sends its message once.
+                    let doing = state == Some("doing");
+                    let t = self.tickets.update_with(slug, id, |meta| {
+                        let mut map = meta.get("ideaCards").and_then(Value::as_object).cloned().unwrap_or_default();
+                        let was = map.get(uuid).filter(|v| truthy(Some(v))).map(|d| d.get("state").and_then(Value::as_str).unwrap_or(""));
+                        match (doing, was) {
+                            (true, Some("doing")) => return Err((409, "Claude is already checking this idea.".into())),
+                            (true, Some("ticket")) => return Err((409, "A ticket was already made from this idea.".into())),
+                            (true, Some(_)) => return Err((409, "This idea was already dismissed.".into())),
+                            (false, Some(w)) if w != "doing" => return Err((409, "This idea was already answered.".into())),
+                            _ => {}
+                        }
+                        if doing {
+                            map.insert(uuid.to_string(), json!({ "state": "doing", "at": now() }));
+                        } else {
+                            map.remove(uuid);
+                        }
+                        let mut p = Map::new();
+                        p.insert("ideaCards".into(), Value::Object(map));
+                        Ok(p)
+                    })?;
+                    return Ok(Reply::Json(200, self.view(slug, &t)));
+                }
+                if done.is_some() {
+                    let msg = match done.and_then(|d| d.get("state")).and_then(Value::as_str) {
+                        Some("ticket") => "A ticket was already made from this idea.",
+                        Some("doing") => "Claude is already checking this idea.",
+                        _ => "This idea was already dismissed.",
                     };
                     return Err((409, msg.into()));
                 }

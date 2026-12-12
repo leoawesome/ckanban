@@ -447,7 +447,8 @@ export interface Idea {
 }
 
 export interface IdeaCard {
-  state: "ticket" | "dismissed";
+  /** doing: the user asked this ticket's Claude to check it and do it here, in a chat message. */
+  state: "ticket" | "dismissed" | "doing";
   at: string;
   /** The Backlog ticket made from it. */
   ticketId?: string;

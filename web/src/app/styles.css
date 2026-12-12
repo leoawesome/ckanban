@@ -7134,7 +7134,7 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 .try-it-text { overflow-wrap: anywhere; }
 .try-it.warn { background: var(--warn-soft); }
 .try-it.warn .try-it-title { color: var(--warn); }
-/* "Ideas Claude didn't act on" (features/ideas): a run's chat box and the card chip's list; each idea has Make a ticket and Dismiss. */
+/* "Ideas Claude didn't act on" (features/ideas): a run's chat box and the card chip's list; each idea has Check and do it here, Make a ticket and Dismiss, and Check all sits above 2 or more open ones. */
 .ideas-box { display: flex; flex-direction: column; gap: var(--sp-2); border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-2h) var(--sp-3); margin: var(--sp-2) 0; background: var(--surface); max-width: var(--thread-max); font-size: var(--fs-sm); }
 .ideas-box-title { display: flex; align-items: center; gap: var(--sp-2); font-weight: 600; color: var(--accent-text); }
 .idea-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-3); }
@@ -7145,11 +7145,14 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 .idea-acts { display: flex; gap: var(--sp-2); flex-wrap: wrap; margin-top: var(--sp-1); }
 .idea-done { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-xs); color: var(--muted); margin-top: var(--sp-1); }
 .idea.dismissed .idea-title, .idea.dismissed .idea-why { color: var(--muted); font-weight: 400; }
+.idea-done.checking { color: var(--info); background: var(--info-soft); border-radius: var(--r-sm); padding: var(--sp-2) var(--sp-3); }
+.btn.idea-check-all { width: 100%; justify-content: center; }
+.same-files-menu .btn.idea-check-all { margin-bottom: var(--sp-2); }
 .badge.same-files.ideas { background: var(--accent-soft); color: var(--accent-text); }
 .badge.same-files.ideas:hover:not(:disabled) { border-color: var(--accent-text); }
 .badge.same-files.ideas:focus-visible { outline-color: var(--accent-text); }
 @media (max-width: 720px) {
-  .idea-acts .btn { min-height: var(--tap); flex: 1; }
+  .idea-acts .btn, .btn.idea-check-all { min-height: var(--tap); flex: 1; }
   .idea-done .btn { min-height: var(--tap); }
 }
 .check-suggest { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; background: var(--info-soft); border-radius: var(--r-md); padding: var(--sp-2) var(--sp-3); font-size: var(--fs-sm); }

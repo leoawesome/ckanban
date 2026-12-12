@@ -64,6 +64,35 @@ describe("ideas", () => {
     expect((await phone(d, "PUT", card(b.id), { state: "ticket" })).status).toBe(409);
   });
 
+  test("Check and do it here marks an idea doing once; open undoes only doing", async () => {
+    const steps = [{ summary: "Done.", tryIt: "x", ideas: ["Idea one", "Idea two", "Idea three"] }];
+    const r = await d.api("POST", T, { title: "Check ideas", body: `Do it. ${s.set("check-ideas", steps)}`, status: "ready", mode: "auto" });
+    const v = await settled(d, SLUG, r.data.id, (x) => x.runCount === 1);
+    const [a, b, c] = v.ideas;
+    const card = (id: string) => `${T}/${r.data.id}/idea-cards/${encodeURIComponent(id)}`;
+    expect((await d.api("PUT", card(a.id), { state: "doing" })).status).toBe(403);
+
+    // Two taps at once: exactly one marks it.
+    const both = await Promise.all([phone(d, "PUT", card(a.id), { state: "doing" }), phone(d, "PUT", card(a.id), { state: "doing" })]);
+    expect(both.map((x) => x.status).sort()).toEqual([200, 409]);
+    const now = (await d.api("GET", `${T}/${r.data.id}`)).data;
+    expect(now.ideaCards[a.id].state).toBe("doing");
+    expect((await phone(d, "PUT", card(a.id), { state: "ticket" })).status).toBe(409);
+    expect((await phone(d, "PUT", card(a.id), { state: "dismissed" })).status).toBe(409);
+
+    // open: the page's message couldn't be sent, so the idea is open again (and can be checked again).
+    const back = await phone(d, "PUT", card(a.id), { state: "open" });
+    expect(back.status).toBe(200);
+    expect(back.data.ideaCards?.[a.id]).toBeUndefined();
+    expect((await phone(d, "PUT", card(a.id), { state: "doing" })).status).toBe(200);
+
+    // open never reopens a made ticket or a dismissed idea.
+    expect((await phone(d, "PUT", card(b.id), { state: "dismissed" })).status).toBe(200);
+    expect((await phone(d, "PUT", card(b.id), { state: "open" })).status).toBe(409);
+    expect((await phone(d, "PUT", card(b.id), { state: "doing" })).status).toBe(409);
+    expect((await phone(d, "PUT", card(c.id), { state: "open" })).status).toBe(200);
+  });
+
   test("a run without ideas writes none", async () => {
     const r = await d.api("POST", T, { title: "Plain", body: `Do it. ${s.set("plain", [{ summary: "Done.", tryIt: "x" }])}`, status: "ready", mode: "auto" });
     const v = await settled(d, SLUG, r.data.id, (x) => x.runCount === 1);
