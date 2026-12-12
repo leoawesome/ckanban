@@ -15,6 +15,7 @@ import { opensNewTab } from "../../lib/links";
 import { ClaudeFace } from "./ConvTurn";
 import { useUsdAsPlan } from "../../hooks/usePlanTotals";
 import { sourceLabel, splitCommandMentions, type SlashCommand } from "./slashText";
+import { TicketText } from "../../components/TicketText";
 
 function textOf(content: unknown): string {
   if (typeof content === "string") return content;
@@ -467,7 +468,7 @@ function Event({ ev }: { ev: any }) {
             return (
               <details key={i} className="ev ev-tool">
                 <summary>{toolLabel(b)}</summary>
-                <pre>{JSON.stringify(b.input, null, 2)}</pre>
+                <pre><TicketText noTitle text={JSON.stringify(b.input, null, 2)} /></pre>
               </details>
             );
           }
@@ -493,7 +494,7 @@ function Event({ ev }: { ev: any }) {
           return (
             <details key={i} className={`ev ev-result ${b.is_error ? "is-error" : ""}`}>
               <summary>{b.is_error ? "Tool error" : "Result"} · {out.split("\n").length} lines</summary>
-              <pre>{out.length > 8000 ? out.slice(0, 8000) + "\n…(truncated)" : out}</pre>
+              <pre><TicketText noTitle text={out.length > 8000 ? out.slice(0, 8000) + "\n…(truncated)" : out} /></pre>
             </details>
           );
         })}

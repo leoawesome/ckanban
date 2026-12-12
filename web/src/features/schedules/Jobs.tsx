@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, type Job, type Ticket } from "../../lib/api";
 import { commandResult, jobChip, jobDate, jobDoes, jobsToShow, jobWhen, localInput, STATE_LABEL } from "./jobText";
+import { TicketText } from "../../components/TicketText";
 
 const STATE_TONE: Record<Job["state"], string> = {
   scheduled: "sched", running: "running", done: "ok", failed: "failed", cancelled: "stopped", skipped: "stopped",
@@ -70,7 +71,7 @@ function Result({ job, tickets, onOpenTicket }: { job: Job; tickets: Ticket[]; o
       {!!r.output && (
         <details className="mcp-details job-output">
           <summary>Output</summary>
-          <pre>{r.output}</pre>
+          <pre><TicketText noTitle text={r.output} /></pre>
         </details>
       )}
     </div>

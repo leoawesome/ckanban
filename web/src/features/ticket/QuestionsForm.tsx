@@ -273,7 +273,7 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
                       {o.label}
                       {o.recommended && <span className="qrec">Recommended</span>}
                     </span>
-                    {o.description && <QuestionText as="span" className="qdesc" text={o.description} title={plainMarkdown(o.description)} />}
+                    {o.description && <QuestionText as="span" className="qdesc" links={false} text={o.description} title={plainMarkdown(o.description)} />}
                   </span>
                   <kbd className="qkey">{i + 1}</kbd>
                 </button>
