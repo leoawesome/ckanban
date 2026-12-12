@@ -98,6 +98,7 @@ import { useAppKeys } from "./useAppKeys";
 import { useInbox } from "./useInbox";
 import { useBoardData } from "./useBoardData";
 import { hostKind, machine, setHost } from "../lib/host";
+import { TicketLinkContext, ticketFinder, type TicketLinks } from "../lib/ticketLinkContext";
 
 // Opened from a tap on an urgent alert about one ticket: mark that message read before the first parseHash.
 takeReadFromHash();
@@ -386,6 +387,10 @@ export function App() {
     location.hash = target;
     history.replaceState({ ckDepth, ckBoard: board, ...(kept.length ? { ckLayers: kept } : {}) }, "", target);
   }, [slug]);
+
+  // Ticket ids in any text on the page link to their ticket (Markdown, TicketText): one shared finder asks the board.
+  const ticketFind = useMemo(() => ticketFinder(async (ids) => (await api.lookupTickets(ids, slugRef.current)).tickets ?? {}), []);
+  const ticketLinks = useMemo<TicketLinks>(() => ({ ...ticketFind, open: openTicket, board: slug }), [ticketFind, openTicket, slug]);
 
   // The board's cards open their ticket (stable, so the memoised cards don't redraw on every render).
   const openCard = useCallback((id: string) => openTicket(id), [openTicket]);
@@ -965,7 +970,8 @@ export function App() {
   ];
 
   return (
-    // A phone's Messages pages draw their own header (‹ Board · Messages), so the board's top bar steps aside.
+    <TicketLinkContext.Provider value={ticketLinks}>
+    {/* A phone's Messages pages draw their own header (‹ Board · Messages), so the board's top bar steps aside. */}
     <div ref={appRef} className={`app${phone && msgRoute ? " msg-route" : ""}${phone && phoneTab === "ask" && !msgRoute ? " ask-route" : ""}`}>
       <HintLegend />
       <header className="topbar" ref={topbarRef}>
@@ -1393,5 +1399,6 @@ export function App() {
       <AvatarEditorHost slug={slug} />
       <Toaster />
     </div>
+    </TicketLinkContext.Provider>
   );
 }

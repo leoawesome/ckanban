@@ -13,6 +13,7 @@ import { pausedLine } from "../usage/limitText";
 import { HandoffButtons, useHandoffInfo } from "../usage/HandoffButtons";
 import { namesText, taskProgress } from "./tasksText";
 import { ticketParts } from "../board/ticketLinks";
+import { TicketText } from "../../components/TicketText";
 import { toast } from "../../components/toast";
 import { timeAgo } from "../../lib/time";
 import { hashFor } from "../../app/hash";
@@ -319,5 +320,5 @@ export function StatusBlock({ slug, ticket, tickets, status, onChanged, onOpenTi
 
 /** A note the user added, in the chat's timeline. */
 export function StatusNoteView({ text }: { text: string }) {
-  return <div className="status-note">You added a note: {text}</div>;
+  return <div className="status-note">You added a note: <TicketText text={text} /></div>;
 }

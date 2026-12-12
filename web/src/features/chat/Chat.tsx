@@ -80,6 +80,7 @@ import { draftKey, formKey } from "../../lib/drafts";
 import { fullTime, timeAgo } from "../../lib/time";
 import { useNow } from "../../hooks/useNow";
 import { Markdown } from "./Transcript";
+import { TicketText } from "../../components/TicketText";
 import { usePersistentState } from "../../hooks/usePersistentState";
 import { usePhone } from "../../hooks/usePhone";
 import { enterSends } from "../../lib/enterSends";
@@ -650,7 +651,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           }
           if (e.kind === "board" && e.wake) return <WakeNote key={e.uuid} entry={e} old={old} />;
           if (e.kind === "board") {
-            return <div key={e.uuid} className={`chat-note${old ? " inherited" : ""}`}>{e.text}{e.at && <span title={fullTime(e.at)}> · {timeAgo(e.at)}</span>}</div>;
+            return <div key={e.uuid} className={`chat-note${old ? " inherited" : ""}`}><TicketText text={e.text} />{e.at && <span title={fullTime(e.at)}> · {timeAgo(e.at)}</span>}</div>;
           }
           if (e.huddleId) {
             return (
