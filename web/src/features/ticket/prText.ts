@@ -21,7 +21,22 @@ export interface PrStatus {
   reviewDecision: string | null;
   comments: number;
   fetchedAt: string;
+  /** The PR's head commit (gh headRefOid); missing on statuses cached before the board read it. */
+  head?: string | null;
 }
+
+/** The board's automatic "send the failed checks to Claude" for the ticket's current PR (Ticket.prAutoFix). */
+export interface PrAutoFix {
+  url: string;
+  /** Automatic sends for this PR (a manual Try again doesn't count). */
+  tries: number;
+  /** Head commit of the last send, automatic or manual. */
+  sentHead: string | null;
+  sentAt: string | null;
+}
+
+/** How many times the board sends failed checks to Claude by itself before the card asks the user. */
+export const AUTO_FIX_TRIES = 2;
 
 
 /** One of a ticket's PRs (Ticket.prs), with its last known state and target branch. */
@@ -88,23 +103,72 @@ export function reviewText(decision: string | null): string {
   return decision ? REVIEW[decision] ?? decision.charAt(0) + decision.slice(1).toLowerCase().replace(/_/g, " ") : "No review required";
 }
 
-/** A Review ticket's open PR with failing checks: what "Fix it" on the card and the ticket's red bar say. */
+/** A Review ticket's open PR with failing checks: what the card's row and the ticket's red bar say. */
 export interface FailingChecks {
   number: number | null;
   names: string[];
 }
 
-/**
- * The failing checks "Fix it" sends to Claude, or null when there is nothing to fix: only a ticket in Review (the
- * board only watches those PRs) whose current PR is open and has at least one failed check. Tickets without a PR
- * (no git, no GitHub) never get one.
- */
-export function failingChecksOf(t: { status: string; pr?: PrStatus | null; prUrl: string | null; running?: boolean }): FailingChecks | null {
-  if (t.status !== "review" || t.running) return null;
+type ChecksTicket = {
+  status: string; pr?: PrStatus | null; prUrl: string | null; running?: boolean;
+  familyWorking?: number; prAutoFix?: PrAutoFix | null;
+};
+
+/** The open, current PR's failing checks, whatever the ticket is doing; null when there are none. */
+function openFailing(t: ChecksTicket): FailingChecks | null {
   const pr = currentPr(t);
   if (!pr || pr.state !== "OPEN" || !pr.failing) return null;
-  const names = pr.checks.filter((c) => c.state === "fail").map((c) => c.name);
-  return { number: pr.number, names };
+  return { number: pr.number, names: pr.checks.filter((c) => c.state === "fail").map((c) => c.name) };
+}
+
+/**
+ * The failing checks "Try again" sends to Claude, or null when there is nothing to send: only a ticket in Review (the
+ * board only watches those PRs), not running, whose current PR is open and has at least one failed check. Tickets
+ * without a PR (no git, no GitHub) never get one.
+ */
+export function failingChecksOf(t: ChecksTicket): FailingChecks | null {
+  if (t.status !== "review" || t.running) return null;
+  return openFailing(t);
+}
+
+/**
+ * What the card's row and the ticket's bar show for failed checks:
+ * - fixing: the board's own try is running ("Claude is fixing it (try 1 of 2)"), no button;
+ * - onIt: another run or a task of the feature is on it, or the board is about to send (it sends within minutes), no button;
+ * - retry: the board's tries ran out, or Claude finished without pushing a new commit: the red chip and Try again.
+ * Null when the checks pass, there is no open PR, or the ticket isn't in Review or working.
+ */
+export type ChecksState =
+  | { kind: "fixing"; f: FailingChecks; attempt: number }
+  | { kind: "onIt"; f: FailingChecks }
+  | { kind: "retry"; f: FailingChecks; triedOut: boolean };
+
+export function checksStateOf(t: ChecksTicket): ChecksState | null {
+  const working = !!t.running || (t.familyWorking ?? 0) > 0;
+  // A run on a Review ticket moves its card to In progress until it ends.
+  if (t.status !== "review" && !(working && t.status === "in_progress")) return null;
+  const f = openFailing(t);
+  if (!f) return null;
+  const pr = currentPr(t)!;
+  const fix = t.prAutoFix && t.prAutoFix.url === pr.url ? t.prAutoFix : null;
+  const tries = fix?.tries ?? 0;
+  // A status cached before the board read the head commit can't tell a new push from the old one.
+  const sentThisHead = !!fix?.sentHead && !!pr.head && fix.sentHead === pr.head;
+  if (t.running && sentThisHead && tries > 0) return { kind: "fixing", f, attempt: Math.min(tries, AUTO_FIX_TRIES) };
+  if (working) return { kind: "onIt", f };
+  if (tries < AUTO_FIX_TRIES && !sentThisHead) return { kind: "onIt", f };
+  return { kind: "retry", f, triedOut: tries >= AUTO_FIX_TRIES };
+}
+
+/** The quiet line: "1 check failed. Claude is fixing it (try 1 of 2)." or "2 checks failed. Claude is on it." */
+export function checksQuietLine(s: ChecksState): string {
+  const head = `${failingChipText(s.f)}.`;
+  return s.kind === "fixing" ? `${head} Claude is fixing it (try ${s.attempt} of ${AUTO_FIX_TRIES}).` : `${head} Claude is on it.`;
+}
+
+/** The note beside Try again once the board's tries ran out: "Claude tried twice and the check still fails." */
+export function triedOutNote(f: FailingChecks): string {
+  return Math.max(f.names.length, 1) === 1 ? "Claude tried twice and the check still fails." : "Claude tried twice and the checks still fail.";
 }
 
 /** The card's chip: "1 check failed", "3 checks failed". */
