@@ -450,6 +450,14 @@ describe("forms group", () => {
     expect((await ask([`![x](http://127.0.0.1:1/api/attachments/${name[2]})`])).text).toBe(shown);
     const missing = `/api/attachments/${"0".repeat(32)}.png`;
     expect((await ask([png, missing])).text).toBe(`question 1, image 2: ${missing} is not on the board (no attachment named ${"0".repeat(32)}.png). Fix it and call ask_questions again.`);
+    // With the board down, a link can't be checked: the answer says so instead of calling it missing.
+    const down = await startMcp(d, { env: { CKANBAN_PORT: "1", MCP_TOOL_TIMEOUT: "6000" } });
+    try {
+      const q = { questions: [{ question: "This one?", options: [{ label: "A", recommended: true }, { label: "B" }], images: [missing] }] };
+      expect((await down.call("ask_questions", q)).text).toBe(`question 1, image 1: ${missing} can't be checked: the board isn't answering. Fix it and call ask_questions again.`);
+    } finally {
+      await down.close();
+    }
     const fake = join(d.home, "fake.jpg");
     writeFileSync(fake, "not a jpeg");
     expect((await ask([fake])).text).toBe(`question 1, image 1: ${fake} is not a valid JPG image (use a png, jpg, gif or webp). Fix it and call ask_questions again.`);

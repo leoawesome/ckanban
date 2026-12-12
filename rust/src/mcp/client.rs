@@ -194,9 +194,13 @@ impl Client {
     pub async fn upload_image(&self, content_type: &str, bytes: Vec<u8>) -> R<Value> {
         self.send("POST", "/api/attachments", Some((content_type, Bytes::from(bytes))), vec![]).await
     }
-    /// Whether a stored attachment exists (`GET /api/attachments/<name>/info`).
-    pub async fn attachment_exists(&self, name: &str) -> bool {
-        self.get(&format!("/api/attachments/{}/info", enc(name)), vec![]).await.is_ok()
+    /// Whether a stored attachment exists (`GET /api/attachments/<name>/info`); Err when the board doesn't answer.
+    pub async fn attachment_exists(&self, name: &str) -> R<bool> {
+        match self.get(&format!("/api/attachments/{}/info", enc(name)), vec![]).await {
+            Ok(_) => Ok(true),
+            Err(e) if e.text() == DAEMON_DOWN => Err(e),
+            Err(_) => Ok(false),
+        }
     }
     pub async fn list_profiles(&self) -> R<Value> {
         self.get("/api/profiles", vec![]).await
