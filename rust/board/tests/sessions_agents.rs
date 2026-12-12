@@ -64,7 +64,7 @@ fn source(v: &Value) -> ChatSource {
         session_id: v["sessionId"].as_str().unwrap().to_string(),
         entries: Arc::new(v["entries"].as_array().cloned().unwrap_or_default()),
         tool_output: v.get("toolOutput").and_then(Value::as_object).map(|m| {
-            m.iter().map(|(k, x)| (k.clone(), x.as_str().unwrap_or("").to_string())).collect()
+            Arc::new(m.iter().map(|(k, x)| (k.clone(), x.as_str().unwrap_or("").to_string())).collect())
         }),
     }
 }

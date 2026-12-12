@@ -203,6 +203,21 @@ async fn a_chat_from_first_message_to_delete() {
     assert!(body(&tool).to_string().contains("ls src"));
     assert_eq!(call(&e, "GET", &format!("{}/{id}/tool/tu_nope", base()), None, false).await.status, 404);
 
+    // Claude Code deleted the transcript: the chat's run log still shows the same messages and tool rows.
+    let transcript = files::find_session_file(&e.projects, &sid).expect("the transcript");
+    let aside = transcript.with_extension("aside");
+    std::fs::rename(&transcript, &aside).unwrap();
+    let texts = |v: &Value| v["entries"].as_array().unwrap().iter().map(|x| (x["role"].clone(), x["kind"].clone(), x["text"].clone())).collect::<Vec<_>>();
+    let gone = call(&e, "GET", &format!("{}/{id}/conversation", base()), None, false).await;
+    // The fake prints one Edit call straight to its output (a line split in two) without writing it to its transcript.
+    let mut from_log = texts(body(&gone));
+    from_log.retain(|(_, _, t)| !t.as_str().is_some_and(|t| t.starts_with("Edit: ")));
+    assert_eq!(from_log, texts(&c), "{}", body(&gone));
+    let tool = call(&e, "GET", &format!("{}/{id}/tool/tu_ls", base()), None, false).await;
+    assert_eq!(tool.status, 200);
+    assert!(body(&tool).to_string().contains("ls src"));
+    std::fs::rename(&aside, &transcript).unwrap();
+
     // A reply continues the same session; rename.
     let r = call(&e, "POST", &format!("{}/{id}/messages", base()), Some(json!({ "text": "And the README?" })), true).await;
     assert_eq!((r.status, body(&r)["sessionId"].as_str()), (200, Some(sid.as_str())));
@@ -289,4 +304,76 @@ async fn a_lost_conversation_carries_on_in_a_new_one() {
     assert_eq!(c["error"], Value::Null, "{c}");
     assert_ne!(c["sessionId"], old);
     assert_eq!(c["started"], true);
+}
+
+/// The prompts the fake got, in order.
+fn prompts(e: &Env) -> Vec<(Vec<String>, String)> {
+    std::fs::read_to_string(&e.args_file)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|a| a["prompt"].is_string())
+        .map(|a| (a["args"].as_array().unwrap().iter().map(|x| x.as_str().unwrap_or("").to_string()).collect(), a["prompt"].as_str().unwrap().to_string()))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_conversation_whose_file_is_gone_carries_the_old_chat_as_text() {
+    let Some(e) = setup(&[("FAKE_TRANSCRIPT", "1"), ("FAKE_UUIDS", "1")]) else { return };
+    let v = e.chats.send(SLUG, None, "The counter is 155 x 100 cm and costs RM5,300").unwrap();
+    let id = v["id"].as_str().unwrap().to_string();
+    let sid = v["sessionId"].as_str().unwrap().to_string();
+    e.chats.idle().await;
+    // Claude Code deleted the file.
+    std::fs::remove_file(files::find_session_file(&e.projects, &sid).expect("the transcript")).unwrap();
+    e.chats.send(SLUG, Some(&id), "What size was the counter?").unwrap();
+    e.chats.idle().await;
+    let c = chat_file(&e, &id);
+    assert_eq!(c["error"], Value::Null, "{c}");
+    assert_ne!(c["sessionId"], sid.as_str());
+    assert_eq!((c["started"].clone(), c.get("carryChat").cloned().unwrap_or(Value::Null)), (json!(true), Value::Null));
+    assert_eq!(c["earlierSessions"][0]["sessionId"], sid.as_str());
+    assert_eq!(c["earlierSessions"][0]["lost"], true);
+    assert_eq!(c["earlierSessions"][0]["carried"], true, "{c}");
+    let (args, prompt) = prompts(&e).pop().unwrap();
+    assert!(prompt.starts_with("What size was the counter?"), "{prompt}");
+    assert!(prompt.contains("# Earlier conversation") && prompt.contains("The counter is 155 x 100 cm and costs RM5,300"), "{prompt}");
+    assert!(args.iter().any(|a| a == "--session-id") && !args.iter().any(|a| a == "--resume"), "{args:?}");
+    // The chat: the old messages from the run log, the divider, then the new ones; tool details of both.
+    let conv = call(&e, "GET", &format!("{}/{id}/conversation", base()), None, false).await;
+    let texts: Vec<String> = body(&conv)["entries"].as_array().unwrap().iter().map(|x| x["text"].as_str().unwrap_or("").to_string()).collect();
+    let old = texts.iter().position(|t| t == "The counter is 155 x 100 cm and costs RM5,300").expect("old message");
+    let div = texts.iter().position(|t| t == ckanban_board::sessions::carry::LOST_DIVIDER).expect("divider");
+    let now = texts.iter().position(|t| t == "What size was the counter?").expect("new message");
+    assert!(old < div && div < now, "{texts:?}");
+    assert_eq!(call(&e, "GET", &format!("{}/{id}/tool/tu_ls", base()), None, false).await.status, 200);
+    // The next reply resumes the new conversation, without the old chat again.
+    e.chats.send(SLUG, Some(&id), "Thanks").unwrap();
+    e.chats.idle().await;
+    let (args, prompt) = prompts(&e).pop().unwrap();
+    assert!(args.iter().any(|a| a == "--resume") && !prompt.contains("# Earlier conversation"), "{args:?} {prompt}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_resume_that_fails_carries_the_old_chat_in_the_retry() {
+    let Some(e) = setup(&[("FAKE_TRANSCRIPT", "1"), ("FAKE_UUIDS", "1")]) else { return };
+    let v = e.chats.send(SLUG, None, "Remember the code word: pelican").unwrap();
+    let id = v["id"].as_str().unwrap().to_string();
+    let sid = v["sessionId"].as_str().unwrap().to_string();
+    e.chats.idle().await;
+    // The board still finds a file, but Claude's resume (in the chat's folder) doesn't.
+    let file = files::find_session_file(&e.projects, &sid).expect("the transcript");
+    let other = e.projects.join("-elsewhere");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::rename(&file, other.join(format!("{sid}.jsonl"))).unwrap();
+    e.chats.send(SLUG, Some(&id), "What was the code word?").unwrap();
+    e.chats.idle().await;
+    let c = chat_file(&e, &id);
+    assert_eq!(c["error"], Value::Null, "{c}");
+    assert_eq!(c["earlierSessions"][0]["lost"], true);
+    let all = prompts(&e);
+    let tries: Vec<&(Vec<String>, String)> = all.iter().filter(|(_, p)| p.starts_with("What was the code word?")).collect();
+    assert_eq!(tries.len(), 2, "{tries:?}");
+    assert!(tries[0].0.iter().any(|a| a == "--resume"));
+    assert!(tries[1].0.iter().any(|a| a == "--session-id") && tries[1].1.contains("Remember the code word: pelican"), "{:?}", tries[1]);
 }

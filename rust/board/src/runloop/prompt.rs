@@ -310,12 +310,62 @@ impl RunLoop {
         let mut pticket = prompt_ticket(t);
         pticket.ai_name = ai.ai_name.clone();
         pticket.ai_browser = ai.ai_browser;
-        crate::prompts::chat::fresh_session_prompt(&pticket, &ctx)
+        let prompt = crate::prompts::chat::fresh_session_prompt(&pticket, &ctx);
+        // A session the AI lost: its old chat as text, from the board's log.
+        match t.is("carryChat").then(|| self.carried_chat(slug, t)).flatten() {
+            Some(c) => format!("{prompt}\n\n{}", crate::prompts::chat::lost_chat_block(&c.text)),
+            None => prompt,
+        }
+    }
+
+    /// The old chat of the lost session (and of the ones lost before it), as text from the board's run log; None when
+    /// the ticket isn't continuing a lost session or the log has no messages for it. Blocking (reads the log).
+    pub(super) fn carried_chat(&self, slug: &str, t: &Tk) -> Option<crate::sessions::carry::Carried> {
+        use crate::sessions::carry;
+        let earlier: Vec<Value> = t.get("earlierSessions").and_then(Value::as_array).cloned().unwrap_or_default();
+        let last = earlier.last().filter(|e| e.get("lost").and_then(Value::as_bool) == Some(true))?;
+        let lost = last.get("sessionId").and_then(Value::as_str)?;
+        let log = self.tickets.ticket_dir(slug, &t.id).join("activity.jsonl");
+        let entries = carry::log_entries(&log, &carry::chain(&earlier, lost));
+        carry::carry_text(&entries, carry::CARRY_TOKENS, Some("search_chat on this ticket (then read_chat on a result's ref) fetches them"))
+    }
+
+    /// The ticket's session can't be resumed (the AI's file is gone, or the resume said so): the next run starts a new
+    /// session that carries the old chat as text (`carryChat`). The old session goes to `earlierSessions` marked `lost`
+    /// (the chat keeps showing it from the board's log), and the chat says so. `ai`: the AI's name for the note.
+    pub(super) fn continue_lost(&self, slug: &str, t: &Tk, ai: &str) -> Result<Arc<Tk>, RunError> {
+        let mut list = t.get("earlierSessions").and_then(Value::as_array).cloned().unwrap_or_default();
+        if let Some(s) = ts(t, "sessionId") {
+            list.push(json!({ "sessionId": s, "endedAt": now_iso(), "lost": true }));
+        }
+        let p = obj(json!({
+            "sessionId": uuid(),
+            "sessionStarted": false,
+            "freshSession": true,
+            "carryChat": true,
+            "freshAuto": null,
+            "freshFromPlanning": null,
+            "chatRules": null,
+            "error": null,
+            "earlierSessions": list,
+        }));
+        let t = self.patch(slug, &t.id, p)?;
+        let text = if self.carried_chat(slug, &t).is_some() {
+            format!("The earlier session was gone, so {ai} continued in a new one with this chat as context.")
+        } else {
+            format!("The earlier session was gone, so {ai} continued in a new one; it gets the ticket, its last result and recent comments instead.")
+        };
+        self.note(slug, &t.id, &text);
+        Ok(t)
     }
 
     /// `freshChatContext`.
     pub(super) fn fresh_chat_context(&self, slug: &str, t: &Tk) -> String {
         let (last, recent) = self.last_and_recent(slug, &t.id);
+        if let Some(c) = t.is("carryChat").then(|| self.carried_chat(slug, t)).flatten() {
+            let f = self.seeds_from_status(slug, t).then(|| self.fresh_feature(slug, t));
+            return crate::prompts::chat::lost_chat_note(&prompt_ticket(t), last.as_deref(), &recent, f.as_ref(), &c.text);
+        }
         if !self.seeds_from_status(slug, t) {
             return crate::prompts::chat::fresh_chat_note(&prompt_ticket(t), last.as_deref(), &recent, None);
         }
@@ -424,7 +474,7 @@ impl RunLoop {
             earlier = Some(Value::Array(list));
         }
         self.note(slug, &t.id, text);
-        let mut p = obj(json!({ "sessionId": uuid(), "sessionStarted": false, "freshSession": true }));
+        let mut p = obj(json!({ "sessionId": uuid(), "sessionStarted": false, "freshSession": true, "carryChat": null }));
         p.extend(extra);
         if let Some(e) = earlier {
             p.insert("earlierSessions".into(), e);

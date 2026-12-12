@@ -6,7 +6,7 @@
 // the GROK_*_MCPS_ENABLED switches it was started with}) and
 // per answer the board gives to the fake's own requests ({answer, result}).
 // FAKE_AGY_STATE=<file> (JSON, read at start): {signedOut: true} → session/new fails "Authentication required" and
-// `agy models` asks to sign in.
+// `agy models` asks to sign in. {lost: [sessionId]} → those sessions are lost (as ids starting 00000000 always are).
 // `agy models` prints two model ids with their efforts. A prompt's words pick what it does: CALL-TOOL (a ckanban
 // update_status call through `call_mcp_tool`), SHELL (a `run_command`; without --dangerously-skip-permissions it asks
 // first, and runs only when allowed), EDIT (asks to write /etc/fake-agy.txt when it may not skip asking), SLEEP (a
@@ -30,6 +30,7 @@ const logFile = (grok && process.env.FAKE_GROK_LOG) || process.env.FAKE_AGY_LOG;
 const stateFile = (grok && process.env.FAKE_GROK_STATE) || process.env.FAKE_AGY_STATE;
 const log = (x: unknown) => logFile && appendFileSync(logFile, JSON.stringify(x) + "\n");
 const state = stateFile && existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, "utf8")) : {};
+const lost = (id: unknown) => String(id).startsWith("00000000") || (state.lost ?? []).includes(String(id));
 const MODELS = grok ? ["grok-fake", "grok-mini", "claude-fake"] : ["gemini-fake-high", "gemini-fake-low", "gemini-fake-medium", "gemini-fake-xhigh", "gemini-mini-low"];
 
 if (grok && argv[1] === "whoami") {
@@ -193,8 +194,8 @@ rl.on("line", (line) => {
       break;
     case "session/resume":
       model = grok ? model : "gemini-fake-high";
-      if (grok && String(p.sessionId).startsWith("00000000")) send({ id: m.id, error: { code: -32603, message: "Path not found.", data: { detail: "No such file or directory (os error 2)", code: "FS_NOT_FOUND" } } });
-      else if (String(p.sessionId).startsWith("00000000")) send({ id: m.id, error: { code: -32603, message: `Failed to read session ${p.sessionId}; retry, or load it with session/load` } });
+      if (grok && lost(p.sessionId)) send({ id: m.id, error: { code: -32603, message: "Path not found.", data: { detail: "No such file or directory (os error 2)", code: "FS_NOT_FOUND" } } });
+      else if (lost(p.sessionId)) send({ id: m.id, error: { code: -32603, message: `Failed to read session ${p.sessionId}; retry, or load it with session/load` } });
       else send({ id: m.id, result: { models: models() } });
       break;
     case "session/load":

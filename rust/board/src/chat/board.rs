@@ -125,6 +125,13 @@ impl RunLoop {
         self.patch(slug, id, p)
     }
 
+    /// A rewind of Claude's chat (or its undo) noted in the ticket's run log, so a chat read from the log once Claude's
+    /// file is gone leaves out what was rewound away (`sessions::log_chat`). In the ticket's last run.
+    pub fn log_rewind(&self, slug: &str, id: &str, ev: &Value) {
+        let run = self.get(slug, id).and_then(|t| t.get("runCount").and_then(Value::as_f64)).unwrap_or(1.0).max(1.0);
+        self.append_activity(slug, id, run, ev);
+    }
+
     /// `undoRewindBlocked`: why the last rewind can't be undone now, or None.
     pub fn undo_rewind_blocked(&self, slug: &str, id: &str, files: bool, held: bool) -> Option<String> {
         let Some(t) = self.get(slug, id) else { return Some("ticket not found".into()) };
@@ -170,7 +177,9 @@ impl RunLoop {
             }
             None => {
                 let file = session_file(&u_sid).ok_or_else(gone)?;
-                block(rewind::apply_undo(&u, rewind::UndoChat::File(Some(&file)), id, files, &still)).map_err(conflict_or)?
+                let r = block(rewind::apply_undo(&u, rewind::UndoChat::File(Some(&file)), id, files, &still)).map_err(conflict_or)?;
+                self.log_rewind(slug, id, &crate::sessions::log_chat::rewind_undo_event(&u_sid));
+                r
             }
         };
         self.recoverable(slug, id)?;

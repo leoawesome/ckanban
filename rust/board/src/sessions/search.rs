@@ -16,7 +16,7 @@ pub struct ChatSource {
     pub session_id: String,
     pub entries: Arc<Vec<Value>>,
     /// Tool output by tool_use id (only read when tools are searched).
-    pub tool_output: Option<HashMap<String, String>>,
+    pub tool_output: Option<std::sync::Arc<HashMap<String, String>>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -184,10 +184,10 @@ pub fn search_chat(sources: &[ChatSource], query: &str, include_tools: bool, lim
 
 static REF: LazyLock<Regex> = LazyLock::new(|| {
     let s = r"[\t\n\x0B\x0C\r \xA0\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}]";
-    Regex::new(&format!(r"^{s}*([A-Za-z0-9_-]+):([0-9]+){s}*$")).unwrap()
+    Regex::new(&format!(r"^{s}*([A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)?):([0-9]+){s}*$")).unwrap()
 });
 
-/// `<sessionId>:<index>`; the index is `Number(digits)` (a JS number, so a huge one is not exact).
+/// `<sessionId>:<index>` (`<ticketId>/<sessionId>:<index>` for a session only the ticket's run log lists); the index is `Number(digits)` (a JS number, so a huge one is not exact).
 pub fn parse_ref(r: &str) -> Option<(String, f64)> {
     let c = REF.captures(r)?;
     Some((c[1].to_string(), c[2].parse::<f64>().ok()?))

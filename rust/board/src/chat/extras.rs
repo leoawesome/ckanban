@@ -131,7 +131,11 @@ impl ChatExtras {
                     all.push(e);
                 }
             }
-            let text = if copied.is_some() { crate::sessions::ticket_files::copied_note(t, i + 1 == earlier.len()) } else { "Fresh chat from here: Claude no longer reads the messages above, but can look them up.".to_string() };
+            let text = if copied.is_some() {
+                crate::sessions::ticket_files::copied_note(t, i + 1 == earlier.len())
+            } else {
+                crate::sessions::carry::lost_divider(Some(s)).unwrap_or_else(|| "Fresh chat from here: Claude no longer reads the messages above, but can look them up.".to_string())
+            };
             all.push(json!({ "uuid": format!("fresh-chat-{sid}"), "at": s.get("endedAt").cloned().unwrap_or(Value::Null), "role": "assistant", "kind": "board", "text": text }));
         }
         all.extend(current);

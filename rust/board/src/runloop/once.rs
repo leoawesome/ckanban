@@ -45,6 +45,27 @@ struct Prep {
     provider: Arc<dyn Provider>,
     /// The prompt carries a hand-off summary (`handoff.rs`): `handoffPending` goes once the new chat starts.
     handoff: bool,
+    /// The prompt carries a lost session's old chat as text: once the new session starts, its `earlierSessions` entry
+    /// is marked `carried` (the chat's divider says so).
+    carried: bool,
+}
+
+/// Whether a ticket whose session file is missing had a session that started (so it was lost, and the next run
+/// carries its chat into a new one): `sessionStarted`, or for a ticket from before that field, a run that ran. Not
+/// a fresh chat or session (its file isn't made yet), nor a ticket on a linked folder.
+fn lost_candidate(t: &Tk) -> bool {
+    let started = match t.get("sessionStarted") {
+        None | Some(Value::Null) => t.get("runCount").and_then(Value::as_f64).is_some_and(|n| n > 0.0),
+        Some(_) => t.is("sessionStarted"),
+    };
+    started && !t.is("freshSession") && !t.is("workdir")
+}
+
+/// Whether a chat message that starts a fresh session gets the fresh-chat context after it. A raw message (a
+/// follow-up, a huddle's or a restart's) is sent as written, except where the context is needed: a ticket seeded from
+/// its status, or one continuing a lost session (`carry`: its old chat goes with the first message, whatever it is).
+fn fresh_context_for(raw: bool, seeds_from_status: bool, carry: bool) -> bool {
+    !raw || seeds_from_status || carry
 }
 
 /// The run's state while its process runs (Bun's closure variables).
@@ -174,6 +195,26 @@ impl RunLoop {
                 };
                 self.blocking_end(&run, msg.clone(), obj(json!({ "outcome": "failed", "error": msg, "lastActivity": null }))).await;
                 return;
+            }
+            // The AI's file for a session that already started is gone (Claude Code deletes old ones): continue in a
+            // new session that carries the old chat as text, before trying a resume that can only fail.
+            let mut session = session;
+            if !session.existed {
+                let me = self.clone();
+                let (s2, i2, pid) = (slug.clone(), id.clone(), provider.id().to_string());
+                let lost = tokio::task::spawn_blocking(move || {
+                    let t = me.get(&s2, &i2)?;
+                    if !lost_candidate(&t) {
+                        return None;
+                    }
+                    me.continue_lost(&s2, &t, crate::provider::provider_name(&pid)).ok().and_then(|t| ts(&t, "sessionId").map(str::to_string))
+                })
+                .await
+                .ok()
+                .flatten();
+                if let Some(sid) = lost {
+                    session.session_id = sid;
+                }
             }
             let (stop, chat) = {
                 let st = run.st.lock();
@@ -504,7 +545,7 @@ impl RunLoop {
         let handoff_summary = if resume.is_none() && !session.existed { self.pending_handoff(slug, &t) } else { None };
         let handoff = handoff_summary.is_some();
         let fresh = t.is("freshSession") && chat.is_none() && !handoff;
-        let fresh_chat = t.is("freshSession") && chat.is_some() && !session.existed && !handoff && (!chat.as_ref().is_some_and(|c| c.raw) || self.seeds_from_status(slug, &t));
+        let fresh_chat = t.is("freshSession") && chat.is_some() && !session.existed && !handoff && fresh_context_for(chat.as_ref().is_some_and(|c| c.raw), self.seeds_from_status(slug, &t), t.is("carryChat"));
         // The work's first run after a fresh start from Planning: a first run still gets the first-run prompt (its
         // rules, a main ticket's role), in the new session, with a line on where the planning chat is.
         let planning_fresh = t.is("freshFromPlanning") && t.is("freshSession") && !session.existed && !refine && !handoff;
@@ -549,6 +590,7 @@ impl RunLoop {
             folder: profile.get("path").and_then(Value::as_str).unwrap_or("").into(),
             base_branch: profile.get("baseBranch").and_then(Value::as_str).unwrap_or("").into(),
         };
+        let resume_none = resume.is_none();
         let mut prompt = match resume {
             Some(r) => r,
             None => {
@@ -685,7 +727,10 @@ impl RunLoop {
         }
         let _ = run_no;
         let one_session_start = one_session_start || one_session_chat;
-        Some(Prep { prompt, system_prompt, fresh, fresh_chat, refine, quiet, run_no, one_session_start, output_dir, profile, ticket: t, artifacts, provider, handoff })
+        // The prompt carries the lost session's old chat (`fresh_chat_context` / `fresh_prompt` add it when the log has
+        // messages of it).
+        let carried = t.is("carryChat") && resume_none && (fresh_chat || (chat.is_none() && fresh_prompt)) && self.carried_chat(slug, &t).is_some();
+        Some(Prep { prompt, system_prompt, fresh, fresh_chat, refine, quiet, run_no, one_session_start, output_dir, profile, ticket: t, artifacts, provider, handoff, carried })
     }
 
     /// The notes on top of the prompt and the claude process (blocking): from the browsers to `startRun`.
@@ -905,7 +950,7 @@ impl RunLoop {
     }
 
     /// `store.appendActivity`: one line of the run log, saved keys hidden.
-    pub(super) fn append_activity(&self, slug: &str, id: &str, run_no: f64, ev: &Value) {
+    pub(crate) fn append_activity(&self, slug: &str, id: &str, run_no: f64, ev: &Value) {
         let line = json!({ "run": ckanban_core::jsnum::num(run_no), "at": now_iso(), "event": ev });
         let text = (self.opts.mask_json)(&js::stringify(&line));
         let file = self.tickets.ticket_dir(slug, id).join("activity.jsonl");
@@ -1216,6 +1261,12 @@ impl RunLoop {
             base.insert("freshSession".into(), Value::Bool(false));
             base.insert("freshAuto".into(), Value::Null);
             base.insert("freshFromPlanning".into(), Value::Null);
+            base.insert("carryChat".into(), Value::Null);
+            if prep.carried
+                && let Some(list) = self.get(slug, id).and_then(|t| crate::sessions::carry::mark_carried(t.get("earlierSessions")))
+            {
+                base.insert("earlierSessions".into(), list);
+            }
         }
         // The session never started: the next run still needs the one-session prompt.
         if prep.one_session_start && !started {
@@ -1291,8 +1342,11 @@ impl RunLoop {
             };
             let workdir = self.get(slug, id).is_some_and(|t| t.is("workdir"));
             if !healed && !workdir && provider.conversation_missing(&error, &out.events) {
-                eprintln!("[board] ticket {slug}/{id}: session {} not found, starting a new one", session.session_id);
-                self.patch_quiet(slug, id, obj(json!({ "sessionId": super::board::uuid(), "sessionStarted": false, "error": null })));
+                eprintln!("[board] ticket {slug}/{id}: session {} not found, continuing in a new one with the old chat as text", session.session_id);
+                let Some(t) = self.get(slug, id) else { return Next::Done };
+                if self.continue_lost(slug, &t, crate::provider::provider_name(provider.id())).is_err() {
+                    self.patch_quiet(slug, id, obj(json!({ "sessionId": super::board::uuid(), "sessionStarted": false, "error": null })));
+                }
                 return Next::Healed;
             }
             let retried = run.st.lock().retried;
@@ -1776,6 +1830,48 @@ mod one_session_prompt_tests {
         let pv = me.provider.clone();
         let p = tokio::task::spawn_blocking(move || me.prepare(&run, &session, None, pv)).await.unwrap().unwrap();
         (p.prompt, p.one_session_start)
+    }
+
+    /// The first message after a lost session is a raw one (a follow-up, a huddle's, a restart's): it still carries the
+    /// old chat, and the run is marked as having carried it (`carryChat` then goes, and the divider says so).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_raw_first_message_after_a_lost_session_carries_the_old_chat() {
+        let (_d, core, runs) = board();
+        let lost = json!({ "status": "review", "runCount": 2, "sessionStarted": false, "freshSession": true, "carryChat": true,
+            "earlierSessions": [{ "sessionId": "s-old", "endedAt": "2026-12-01T00:00:00.000Z", "lost": true }] });
+        let id = make(&core, lost);
+        let ev = |ty: &str, uuid: &str, text: &str| json!({ "run": 1, "at": "2026-10-23T03:53:18Z", "event": { "type": ty, "session_id": "s-old", "uuid": uuid,
+            "timestamp": "2026-10-23T03:53:18.000Z", "parent_tool_use_id": null, "message": { "role": ty, "content": [{ "type": "text", "text": text }] } } });
+        let log = [ev("user", "u1", "The counter is 155 x 100 cm"), ev("assistant", "a1", "Noted: RM5,300.")].iter().map(|l| format!("{l}\n")).collect::<String>();
+        let dir = core.tickets.ticket_dir("b", &id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("activity.jsonl"), log).unwrap();
+        let raw = Chat { text: "Follow-up: check the reply".into(), mode: "act".into(), raw: true, follow_up: true, ..Default::default() };
+        let st = RunSt { chat: Some(raw), ..Default::default() };
+        let run = Arc::new(ActiveRun { slug: "b".into(), id: id.clone(), no_edit: false, st: Mutex::new(st), done: watch::channel(false).0 });
+        let session = Session { dir: runs.board_path("b").map(PathBuf::from).unwrap(), session_id: "s-new".into(), existed: false, is_git: false, repo: RepoKind::Plain, in_place: true };
+        let (me, pv) = (runs.clone(), runs.provider.clone());
+        let p = tokio::task::spawn_blocking(move || me.prepare(&run, &session, None, pv)).await.unwrap().unwrap();
+        assert!(p.prompt.starts_with("Follow-up: check the reply"), "{}", p.prompt);
+        assert!(p.prompt.contains("The counter is 155 x 100 cm"), "{}", p.prompt);
+        assert!(p.fresh_chat && p.carried);
+        // Without a lost session a raw message is still sent as written.
+        assert!(!fresh_context_for(true, false, false));
+        assert!(fresh_context_for(true, false, true) && fresh_context_for(false, false, false) && fresh_context_for(true, true, false));
+    }
+
+    /// A ticket from before `sessionStarted` whose file is gone is continued like any other once it has run; a new
+    /// ticket, a fresh chat or session and a linked folder aren't.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_lost_session_is_found_without_the_session_started_field() {
+        let (_d, core, _runs) = board();
+        let lost = |fields: Value| lost_candidate(&core.tickets.get("b", &make(&core, fields)).unwrap());
+        assert!(lost(json!({ "status": "done", "runCount": 3 })), "an old ticket that ran");
+        assert!(lost(json!({ "status": "review", "runCount": 1, "sessionStarted": true })));
+        assert!(!lost(json!({ "status": "ready" })), "a new ticket");
+        assert!(!lost(json!({ "status": "review", "runCount": 2, "sessionStarted": false })));
+        assert!(!lost(json!({ "status": "review", "runCount": 2, "sessionStarted": true, "freshSession": true })));
+        assert!(!lost(json!({ "status": "review", "runCount": 2, "workdir": "/tmp/x" })));
     }
 
     fn act(text: &str) -> Chat {

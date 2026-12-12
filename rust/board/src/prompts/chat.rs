@@ -328,6 +328,61 @@ pub fn fresh_chat_note(t: &Ticket, last_result: Option<&str>, comments: &[Commen
     )
 }
 
+/// What a new session that continues a lost one is told before the old chat it carries (`sessions::carry`).
+const LOST_CHAT_INTRO: &str = "This is a new session: the earlier session on this ticket can't be resumed (its saved conversation file is gone), so the board gives you that conversation below as text, from its own record of the chat. Carry on from it as if you remembered it: don't ask the user for something they already told you there. The newest turns are in full (tool calls as one line each); older turns are shortened. Photos and files are given as their paths: open them again with Read when you need them. When you need a detail that was shortened or left out, use the search_chat board tool (then read_chat on a result's ref).";
+
+/// The old chat a lost session carries, added to a work run's fresh-session prompt (which has the ticket already).
+pub fn lost_chat_block(carried: &str) -> String {
+    context("The earlier conversation, as text", &cat!(LOST_CHAT_INTRO, "\n\n# Earlier conversation\n", carried), &[])
+}
+
+/// The old chat a quick chat's lost conversation carries, after the user's message.
+pub fn quick_lost_block(carried: &str) -> String {
+    context(
+        "The earlier conversation, as text",
+        &cat!(
+            "This is a new conversation: the earlier one in this chat can't be resumed (its saved file is gone), so the board gives you that conversation below as text, from its own record of the chat. Carry on from it as if you remembered it: don't ask the user for something they already told you there. The newest turns are in full (tool calls as one line each); older turns are shortened. Photos and files are given as their paths: open them again with Read when you need them.",
+            "\n\n# Earlier conversation\n",
+            carried,
+        ),
+        &[],
+    )
+}
+
+/// A chat message's context in a new session that continues a lost one: the ticket, its last result, recent comments
+/// (a main ticket's or feature's status) and the old chat as text.
+pub fn lost_chat_note(t: &Ticket, last_result: Option<&str>, comments: &[Comment], feature: Option<&FreshFeature>, carried: &str) -> String {
+    let recent = comment_lines(comments);
+    let feature_parts = match feature {
+        Some(f) => {
+            let status = f.status.as_deref().map(js::trim).filter(|s| !s.is_empty()).unwrap_or("(no status written yet)");
+            format!("\n\n# Where we are (the feature's status.md)\n{status}\n\n# Family (tool tickets)\n{}", f.table)
+        }
+        None => String::new(),
+    };
+    let last = last_result.map(js::trim).filter(|s| !s.is_empty()).unwrap_or("(no result reported yet)");
+    context(
+        "The earlier session was gone; the board carries the old chat as text",
+        &cat!(
+            LOST_CHAT_INTRO,
+            "\n\n",
+            remote_agent_note(t),
+            "# Ticket: ",
+            t.title,
+            "\n\n",
+            body_or(t, "(no description)"),
+            "\n\n# Last result\n",
+            last,
+            "\n\n# Recent comments\n",
+            recent,
+            feature_parts,
+            "\n\n# Earlier conversation\n",
+            carried,
+        ),
+        &[],
+    )
+}
+
 /// Added to the first work prompt when the work starts in a fresh chat after a long planning chat: the planning chat is
 /// still there to search, but not to read up front. A main ticket or feature also gets where it stands.
 pub fn planning_fresh_note(feature: Option<&FreshFeature>) -> String {

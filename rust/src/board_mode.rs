@@ -408,6 +408,9 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     // Quick chats (not the front desk) get the board's saved keys like ticket runs, and their key boxes save there.
     let chat_key_root = root.to_path_buf();
     chats.set_keys(Arc::new(move |slug: &str| passes::board_key_env(&chat_key_root, slug)), save_keys.clone());
+    // Their run log keeps the whole chat now, saved keys hidden like a ticket's.
+    let chat_mask = masker(root);
+    chats.set_mask(Arc::new(move |t: &str| chat_mask(t)));
     let writes = Arc::new(Writes::new(core.tickets.clone(), core.reads.clone(), sessions.clone(), save_keys));
     writes.set_families(families);
     writes.set_runs(runs.clone());

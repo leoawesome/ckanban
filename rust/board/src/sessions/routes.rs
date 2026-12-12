@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
+use super::log_chat::LazyLog;
 use super::search::{self, ChatSource};
 use super::service::Sessions;
 use super::settle::{self, AGENT_STEP_TAIL};
@@ -139,7 +140,7 @@ impl Sessions {
         let Some(t) = self.tickets.ticket(&slug, &id) else { return err(404, format!("ticket {id} not found")) };
         match parts[4].as_str() {
             "conversation" => self.conversation(&slug, &id, &t, q),
-            "tool" => self.tool(&t, &parts[5]),
+            "tool" => self.tool(&slug, &id, &t, &parts[5]),
             "agent" => self.agent(&slug, &id, &t, &parts[5]),
             "workflow" => self.workflow(&slug, &id, &t, &parts[5], &parts[6..]),
             _ => None,
@@ -148,16 +149,45 @@ impl Sessions {
 
     /// `chatEntries`: chats left behind with "Send in a fresh chat" (no rewinding into them), each followed by a note,
     /// then the current chat. Also how many entries the current chat has.
-    fn chat_entries(&self, t: &Obj) -> (Vec<Value>, usize) {
-        self.chat_entries_in(t, None)
+    fn chat_entries(&self, t: &Obj, log: &LazyLog) -> (Vec<Value>, usize) {
+        self.chat_entries_in(t, None, log)
+    }
+
+    /// The ticket's run log, read only when one of its sessions' own files is gone.
+    pub(crate) fn ticket_log(&self, slug: &str, id: &str) -> LazyLog {
+        LazyLog::new(self.tickets.ticket_dir(slug, id).map(|d| d.join("activity.jsonl")))
+    }
+
+    /// A session's chat: from the AI's own file while it exists, else from the board's run log.
+    fn parse(&self, log: &LazyLog, sid: &str) -> Option<Arc<crate::provider::history::Parsed>> {
+        self.cache.get(sid).or_else(|| log.get(sid))
+    }
+
+    /// The sessions a ticket's chat is made of, oldest first (its earlier chats, then the current one). When none of
+    /// them can be read and the run log holds sessions, the log's (a ticket whose session ids were lost too).
+    fn chat_ids(&self, t: &Obj, log: &LazyLog) -> Vec<String> {
+        let mut ids: Vec<String> = earlier_sessions(t).into_iter().map(|(s, _)| s).collect();
+        ids.extend(session_id(t));
+        if ids.iter().any(|s| self.parse(log, s).is_some()) || !log_fallback(t) {
+            return ids;
+        }
+        log.chat().map(|c| c.sessions.iter().map(|(s, _)| s.clone()).collect()).unwrap_or(ids)
     }
 
     /// `chat_entries`; with `fold` (the ticket's folder) a chat left behind by a hand-off to another AI isn't listed
     /// message by message: one entry stands for it (`handoff`: from, to, at, reason, the summary sent, its index in
     /// `earlierSessions` as `earlier`, how many entries it has as `messages`), and `?earlier=<index>` opens it.
-    fn chat_entries_in(&self, t: &Obj, fold: Option<&std::path::Path>) -> (Vec<Value>, usize) {
-        let current = session_id(t).and_then(|s| self.cache.get(&s)).map(|p| (*p.entries).clone()).unwrap_or_default();
+    fn chat_entries_in(&self, t: &Obj, fold: Option<&std::path::Path>, log: &LazyLog) -> (Vec<Value>, usize) {
+        let current = session_id(t).and_then(|s| self.parse(log, &s)).map(|p| (*p.entries).clone()).unwrap_or_default();
         let earlier = earlier_sessions(t);
+        // Nothing of the ticket's own sessions left anywhere: whatever sessions its run log holds, one after another.
+        if current.is_empty() && log_fallback(t) && earlier.iter().all(|(s, _)| self.parse(log, s).is_none())
+            && let Some(c) = log.chat().filter(|c| !c.sessions.is_empty())
+        {
+            let all: Vec<Value> = c.sessions.iter().flat_map(|(_, p)| p.entries.iter().cloned()).collect();
+            let n = c.sessions.last().map_or(0, |(_, p)| p.entries.len());
+            return (all, n);
+        }
         if earlier.is_empty() {
             let n = current.len();
             return (current, n);
@@ -167,7 +197,7 @@ impl Sessions {
         let last = earlier.len() - 1;
         // How many entries the chat right after an earlier one has (the copy of a copied chat).
         let next_len = |i: usize| match earlier.get(i + 1) {
-            Some((s, _)) => self.cache.get(s).map_or(0, |p| p.entries.len()),
+            Some((s, _)) => self.parse(log, s).map_or(0, |p| p.entries.len()),
             None => current.len(),
         };
         // A copy whose own chat carries the copied messages (Grok's): its first `upTo` entries are the copy. Each of its
@@ -185,14 +215,14 @@ impl Sessions {
             if let (Some(dir), Some(h)) = (fold, raw.get(i).and_then(|s| s.get("handoff")).and_then(Value::as_object)) {
                 let mut h = crate::runloop::handoff::handoff_view(dir, h);
                 h.insert("earlier".into(), json!(i));
-                h.insert("messages".into(), self.cache.get(&sid).map_or(Value::Null, |p| json!(p.entries.len())));
+                h.insert("messages".into(), self.parse(log, &sid).map_or(Value::Null, |p| json!(p.entries.len())));
                 let (from, to) = (h.get("from").and_then(Value::as_str).unwrap_or(""), h.get("to").and_then(Value::as_str).unwrap_or(""));
                 let text = format!("Handed off from {} to {}: the chat with {} is folded above.", crate::provider::provider_name(from), crate::provider::provider_name(to), crate::provider::provider_name(from));
                 let at = h.get("at").cloned().unwrap_or(ended);
                 all.push(json!({ "uuid": format!("handoff-{sid}"), "at": at, "role": "assistant", "kind": "board", "text": text, "handoff": h }));
                 continue;
             }
-            if let Some(p) = self.cache.get(&sid) {
+            if let Some(p) = self.parse(log, &sid) {
                 let upto = copied.flatten().unwrap_or(usize::MAX);
                 for e in p.entries.iter().take(upto) {
                     let mut e = e.clone();
@@ -202,7 +232,11 @@ impl Sessions {
                     all.push(e);
                 }
             }
-            let text = if copied.is_some() { crate::sessions::ticket_files::copied_note(t, i == last) } else { "Fresh chat from here: Claude no longer reads the messages above, but can look them up.".to_string() };
+            let text = if copied.is_some() {
+                crate::sessions::ticket_files::copied_note(t, i == last)
+            } else {
+                crate::sessions::carry::lost_divider(raw.get(i)).unwrap_or_else(|| "Fresh chat from here: Claude no longer reads the messages above, but can look them up.".to_string())
+            };
             all.push(json!({ "uuid": format!("fresh-chat-{sid}"), "at": ended, "role": "assistant", "kind": "board", "text": text }));
         }
         let n = current.len();
@@ -229,7 +263,8 @@ impl Sessions {
 
     fn conversation(&self, slug: &str, id: &str, t: &Obj, q: Option<&str>) -> Option<Reply> {
         let sid = session_id(t);
-        let parsed = sid.as_deref().and_then(|s| self.cache.get(s));
+        let log = self.ticket_log(slug, id);
+        let parsed = sid.as_deref().and_then(|s| self.parse(&log, s));
         let dir = self.tickets.ticket_dir(slug, id);
         // `?earlier=<index>`: one earlier chat of the ticket alone (a chat left behind by a hand-off or a fresh chat).
         let (all, current) = match query_get(q, "earlier") {
@@ -238,8 +273,7 @@ impl Sessions {
                     return err(404, "no such earlier chat on this ticket");
                 };
                 let entries: Vec<Value> = self
-                    .cache
-                    .get(&sid)
+                    .parse(&log, &sid)
                     .map(|p| {
                         p.entries
                             .iter()
@@ -255,7 +289,7 @@ impl Sessions {
                     .unwrap_or_default();
                 (entries, 0)
             }
-            None => self.chat_entries_in(t, dir.as_deref()),
+            None => self.chat_entries_in(t, dir.as_deref(), &log),
         };
         let len = all.len() as f64;
         // `Number(limit) || 100`: NaN counts as 0.
@@ -296,15 +330,29 @@ impl Sessions {
                 Value::Object(o)
             })
             .collect();
+        // The current session only in the run log: its summary (the old-chat note, open questions) from there too.
+        if let Some(sid) = sid.as_deref().filter(|s| self.cache.file(s).is_none() && log.get(s).is_some()) {
+            self.poll_log_now(slug, id, sid);
+        }
         let title = parsed.map(|p| p.title.clone()).unwrap_or(Value::Null);
         ok(json!({ "entries": entries, "start": js::num(start), "total": all.len(), "title": title }))
     }
 
-    fn tool(&self, t: &Obj, tool_use_id: &str) -> Option<Reply> {
-        let mut ids: Vec<String> = session_id(t).into_iter().collect();
-        ids.extend(earlier_sessions(t).into_iter().rev().map(|(s, _)| s));
-        for sid in ids {
-            if let Some(d) = self.cache.tool_detail(&sid, tool_use_id) {
+    fn tool(&self, slug: &str, id: &str, t: &Obj, tool_use_id: &str) -> Option<Reply> {
+        let log = self.ticket_log(slug, id);
+        let mut ids = self.chat_ids(t, &log);
+        ids.reverse();
+        for sid in &ids {
+            if let Some(d) = self.cache.tool_detail(sid, tool_use_id) {
+                return ok(d);
+            }
+        }
+        // Sessions whose own file is gone: the call as the run log holds it.
+        for sid in &ids {
+            if self.cache.file(sid).is_some() {
+                continue;
+            }
+            if let Some(d) = log.text(sid).and_then(|raw| crate::provider::claude::history::tooldetail::find_tool_detail(&raw, tool_use_id)) {
                 return ok(d);
             }
         }
@@ -312,7 +360,7 @@ impl Sessions {
     }
 
     fn agent(&self, slug: &str, id: &str, t: &Obj, tool_use_id: &str) -> Option<Reply> {
-        let (all, _) = self.chat_entries(t);
+        let (all, _) = self.chat_entries(t, &self.ticket_log(slug, id));
         let found = all.iter().find_map(|e| e.get("agent").and_then(Value::as_object).filter(|a| a.get("toolUseId").and_then(Value::as_str) == Some(tool_use_id)));
         let Some(a) = found else { return err(404, "no such subagent in this ticket's conversation") };
         ok(Value::Object(settle::settle_agent(a, self.runs().is_running(slug, id), ckanban_core::time::now_ms())))
@@ -390,19 +438,26 @@ impl Sessions {
         )
     }
 
-    /// `chatSources`: a ticket's chat, oldest session first, with tool outputs when asked.
-    fn chat_sources(&self, t: &Obj, tools: bool) -> Vec<ChatSource> {
-        let mut ids: Vec<String> = earlier_sessions(t).into_iter().map(|(s, _)| s).collect();
-        ids.extend(session_id(t));
-        ids.into_iter()
+    /// `chatSources`: a ticket's chat, oldest session first, with tool outputs for the sessions `tools` names. A
+    /// session only the run log lists for the ticket (its own ids were lost too) is named `<ticket id>/<session id>`,
+    /// so the refs search_chat gives for it open in read_chat.
+    fn chat_sources(&self, slug: &str, t: &Obj, tools: &dyn Fn(&str) -> bool) -> Vec<ChatSource> {
+        let id = t.get("id").and_then(Value::as_str).unwrap_or("");
+        let log = self.ticket_log(slug, id);
+        let listed: Vec<String> = earlier_sessions(t).into_iter().map(|(s, _)| s).chain(session_id(t)).collect();
+        self.chat_ids(t, &log)
+            .into_iter()
             .filter_map(|sid| {
-                let p = self.cache.get(&sid)?;
-                let tool_output: Option<HashMap<String, String>> = if tools {
-                    self.cache.tool_outputs(&sid)
-                } else {
+                let p = self.parse(&log, &sid)?;
+                let name = if listed.contains(&sid) { sid.clone() } else { format!("{id}/{sid}") };
+                let tool_output: Option<Arc<HashMap<String, String>>> = if !tools(&name) {
                     None
+                } else if self.cache.file(&sid).is_some() {
+                    self.cache.tool_outputs(&sid).map(Arc::new)
+                } else {
+                    log.tool_outputs(&sid)
                 };
-                Some(ChatSource { session_id: sid, entries: p.entries.clone(), tool_output })
+                Some(ChatSource { session_id: name, entries: p.entries.clone(), tool_output })
             })
             .collect()
     }
@@ -424,7 +479,7 @@ impl Sessions {
         }
         let tools = query_get(q, "tools").as_deref() == Some("1");
         let query = query_get(q, "q").unwrap_or_default();
-        let sources = self.chat_sources(&t, tools);
+        let sources = self.chat_sources(slug, &t, &|_| tools);
         match search::search_chat(&sources, &query, tools, None) {
             Ok(r) => ok(json!({ "text": search::matches_text(&tid, &query, &r, tools) })),
             Err(e) => err(400, e),
@@ -449,16 +504,20 @@ impl Sessions {
         let Some((sid, index)) = search::parse_ref(&query_get(q, "ref").unwrap_or_default()) else {
             return err(400, "ref must look like <sessionId>:<message number>, as search_chat gives it");
         };
-        // Every ticket of the board is looked through (Bun's listTickets().find): the ticket store (R1) will index it.
-        let t = self.tickets.tickets(slug).into_iter().find(|t| {
-            session_id(t).as_deref() == Some(sid.as_str()) || earlier_sessions(t).iter().any(|(s, _)| *s == sid)
-        });
+        // `<ticket id>/<session id>`: a session only the ticket's run log lists (`chat_sources`).
+        let t = match sid.split_once('/') {
+            Some((tid, _)) => self.tickets.ticket(slug, tid),
+            // Every ticket of the board is looked through (Bun's listTickets().find): the ticket store (R1) will index it.
+            None => self.tickets.tickets(slug).into_iter().find(|t| {
+                session_id(t).as_deref() == Some(sid.as_str()) || earlier_sessions(t).iter().any(|(s, _)| *s == sid)
+            }),
+        };
         let Some(t) = t else { return err(404, format!("no ticket on this board has the chat {sid}")) };
         let tid = t.get("id").and_then(Value::as_str).unwrap_or("").to_string();
         if let Err(r) = self.reach(req, slug, &tid)? {
             return Some(r);
         }
-        let Some(src) = self.chat_sources(&t, true).into_iter().find(|s| s.session_id == sid) else {
+        let Some(src) = self.chat_sources(slug, &t, &|s| s == sid).into_iter().find(|s| s.session_id == sid) else {
             return err(404, format!("the chat {sid} can't be read any more (its transcript is gone)"));
         };
         let num = |k: &str| -> Option<Option<f64>> {
@@ -530,6 +589,13 @@ fn process_commands() -> Vec<String> {
     }
 }
 
+/// Whether a ticket none of whose listed sessions can be read shows every session of its run log instead (its session
+/// ids were lost too). Never while its current session hasn't started (a rewind that emptied the chat, a fresh chat
+/// or session): that chat is deliberately empty, and the log still holds the messages it left behind.
+fn log_fallback(t: &Obj) -> bool {
+    t.get("sessionStarted").and_then(Value::as_bool) != Some(false) && t.get("freshSession").and_then(Value::as_bool) != Some(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -551,5 +617,106 @@ mod tests {
         assert!(!is_claude_command("claudette"));
         assert!(live_session_match(&["claude --resume abc".into()], "abc", None));
         assert!(!live_session_match(&["vim abc".into()], "abc", None));
+    }
+
+    fn get(s: &Arc<Sessions>, path: &str, query: &str) -> Reply {
+        let req = Req { method: "GET".into(), path: path.into(), query: Some(query.into()), ..Req::default() };
+        s.answer_now(&req).expect("an answer")
+    }
+
+    /// Claude Code deleted the ticket's session file: the chat, search_chat and read_chat come from the board's run log,
+    /// plain or compressed.
+    #[test]
+    fn a_ticket_whose_session_file_is_gone_reads_its_chat_from_the_run_log() {
+        use std::io::Write;
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("data");
+        let projects = d.path().join("projects");
+        std::fs::create_dir_all(&projects).unwrap();
+        std::fs::create_dir_all(root.join("profiles/b")).unwrap();
+        std::fs::write(root.join("profiles/b/profile.json"), r#"{"slug":"b","name":"B","path":"/tmp/b"}"#).unwrap();
+        let s = Sessions::with(&root, &projects, Arc::new(|t: &str| t.to_string()));
+        let ev = |ty: &str, uuid: &str, content: Value| json!({ "type": ty, "session_id": "s-gone", "uuid": uuid, "timestamp": "2026-10-23T03:53:18.000Z", "parent_tool_use_id": null, "message": { "role": ty, "content": content } });
+        let lines = [
+            json!({ "run": 1, "at": "2026-10-23T03:53:12Z", "event": { "type": "ckanban_run", "kind": "planning" } }),
+            json!({ "run": 1, "at": "2026-10-23T03:53:18Z", "event": ev("user", "u1", json!([{ "type": "text", "text": "Quote for the kitchen counter please" }])) }),
+            json!({ "run": 1, "at": "2026-10-23T03:53:19Z", "event": ev("assistant", "a1", json!([{ "type": "tool_use", "id": "t1", "name": "Read", "input": { "file_path": "/tmp/b/price.txt" } }])) }),
+            json!({ "run": 1, "at": "2026-10-23T03:53:20Z", "event": ev("user", "u2", json!([{ "type": "tool_result", "tool_use_id": "t1", "content": "Quartz RM10,500" }])) }),
+            json!({ "run": 1, "at": "2026-10-23T03:53:21Z", "event": ev("assistant", "a2", json!([{ "type": "text", "text": "The quartz top comes to RM10,500." }])) }),
+        ];
+        let log: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        for (id, gz) in [("t1", false), ("t2", true)] {
+            let dir = root.join("profiles/b/tickets").join(id);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("ticket.md"), format!("---\nid: {id}\ntitle: Kitchen\nstatus: review\nsessionId: s-gone\n---\n")).unwrap();
+            if gz {
+                let mut z = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+                z.write_all(log.as_bytes()).unwrap();
+                std::fs::write(dir.join("activity.jsonl.gz"), z.finish().unwrap()).unwrap();
+            } else {
+                std::fs::write(dir.join("activity.jsonl"), &log).unwrap();
+            }
+            let r = get(&s, &format!("/api/profiles/b/tickets/{id}/conversation"), "");
+            assert_eq!(r.status, 200, "{id}: {}", r.body);
+            let texts: Vec<&str> = r.body["entries"].as_array().unwrap().iter().map(|e| e["text"].as_str().unwrap_or("")).collect();
+            assert_eq!(texts, ["Quote for the kitchen counter please", "Read: /tmp/b/price.txt", "The quartz top comes to RM10,500."], "{id}");
+            assert_eq!(r.body["total"], json!(3));
+            let tool = get(&s, &format!("/api/profiles/b/tickets/{id}/tool/t1"), "");
+            assert_eq!(tool.status, 200, "{id}: {}", tool.body);
+            assert_eq!(tool.body["output"], json!("Quartz RM10,500"));
+            let found = get(&s, "/api/profiles/b/chat/search", &format!("ticket={id}&q=quartz"));
+            assert_eq!(found.status, 200, "{id}: {}", found.body);
+            assert!(found.body["text"].as_str().unwrap().contains("s-gone:"), "{}", found.body);
+        }
+        // A ticket none of whose listed sessions is anywhere: its log's sessions, unless its current chat is
+        // deliberately empty (a rewind to the first message, a fresh chat or session that hasn't started).
+        for (id, extra, want) in [
+            ("t3", "sessionId: s-other\nsessionStarted: true\n", 3),
+            ("t4", "sessionId: s-other\n", 3),
+            ("t5", "sessionId: s-new\nsessionStarted: false\nfreshSession: true\n", 0),
+            ("t6", "sessionId: s-new\nfreshSession: true\n", 0),
+        ] {
+            let dir = root.join("profiles/b/tickets").join(id);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("ticket.md"), format!("---\nid: {id}\ntitle: Kitchen\nstatus: review\n{extra}---\n")).unwrap();
+            std::fs::write(dir.join("activity.jsonl"), &log).unwrap();
+            let r = get(&s, &format!("/api/profiles/b/tickets/{id}/conversation"), "");
+            assert_eq!(r.status, 200, "{id}: {}", r.body);
+            assert_eq!(r.body["entries"].as_array().unwrap().len(), want, "{id}: {}", r.body);
+            let tool = get(&s, &format!("/api/profiles/b/tickets/{id}/tool/t1"), "");
+            assert_eq!(tool.status == 200, want > 0, "{id}: {}", tool.body);
+        }
+        // A session only the run log lists for the ticket: search_chat names it with the ticket, so its refs open in
+        // read_chat (none of the board's tickets lists it).
+        let found = get(&s, "/api/profiles/b/chat/search", "ticket=t3&q=quartz&tools=1");
+        let text = found.body["text"].as_str().unwrap();
+        let r = text.split('[').nth(1).and_then(|x| x.split(']').next()).unwrap_or("");
+        assert!(r.starts_with("t3/s-gone:"), "{text}");
+        let read = get(&s, "/api/profiles/b/chat/read", &format!("ref={r}"));
+        assert_eq!(read.status, 200, "{}", read.body);
+        assert!(read.body["text"].as_str().unwrap().contains("RM10,500"), "{}", read.body);
+        assert_eq!(get(&s, "/api/profiles/b/chat/read", "ref=t5/s-gone:1").status, 404, "a ticket whose chat is deliberately empty");
+        // read_chat finds the first ticket with that session.
+        let read = get(&s, "/api/profiles/b/chat/read", "ref=s-gone:1");
+        assert_eq!(read.status, 200, "{}", read.body);
+        assert!(read.body["text"].as_str().unwrap().contains("Quote for the kitchen counter"), "{}", read.body);
+    }
+
+    /// read_chat on a real ticket copy, timed (read-only): CHAT_TIMING="<data root> <projects dir> <board> <ref>"
+    /// (`cargo test -p ckanban-board read_chat_timing -- --ignored --nocapture`).
+    #[test]
+    #[ignore]
+    fn read_chat_timing() {
+        let Ok(v) = std::env::var("CHAT_TIMING") else { return };
+        let a: Vec<&str> = v.split(' ').collect();
+        let s = Sessions::with(std::path::Path::new(a[0]), std::path::Path::new(a[1]), Arc::new(|t: &str| t.to_string()));
+        for i in 0..3 {
+            let t0 = std::time::Instant::now();
+            let r = get(&s, &format!("/api/profiles/{}/chat/read", a[2]), &format!("ref={}", a[3]));
+            println!("read_chat call {i}: {:?} status {} ({} chars)", t0.elapsed(), r.status, r.body.to_string().len());
+        }
+        let t0 = std::time::Instant::now();
+        let r = get(&s, &format!("/api/profiles/{}/chat/search", a[2]), &format!("ticket={}&q=the&tools=1", a[4]));
+        println!("search_chat with tools: {:?} status {}", t0.elapsed(), r.status);
     }
 }

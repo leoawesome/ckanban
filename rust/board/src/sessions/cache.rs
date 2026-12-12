@@ -689,6 +689,17 @@ impl SessionCache {
         Some(Value::Object(out))
     }
 
+    /// The summary of a session read from somewhere else than its own file (the board's run log, `log_chat`), not
+    /// saved: `updated` is when that source last changed.
+    /// No old-chat numbers (`cache`): a session whose file is gone is never resumed, its next message starts a new
+    /// session that carries the chat as a short text, so "Old chat: re-reads N tokens" and auto fresh don't apply.
+    pub fn summary_from(&self, p: &Parsed, updated: &str) -> Value {
+        let mut o = self.summary_of(p);
+        o.insert("cache".into(), Value::Null);
+        o.insert("updatedAt".into(), Value::String(updated.to_string()));
+        Value::Object(o)
+    }
+
     fn summary_of(&self, p: &Parsed) -> Obj {
         let mut o = Obj::new();
         o.insert("title".into(), p.title.clone());
@@ -752,6 +763,22 @@ mod tests {
         std::fs::create_dir_all(projects.join("-p")).unwrap();
         let cache = SessionCache::new(&projects, Some(t.path().join(SUMMARIES_FILE)), Arc::new(ckanban_core::time::now_ms), Arc::new(|s: &str| s.replace("sekrit", "***")));
         (t, projects, cache)
+    }
+
+    /// A summary made from the run log (the session's file is gone) has no old-chat numbers: the next message carries
+    /// the chat as text, so "Old chat: re-reads N tokens" and auto fresh must not see the old size.
+    #[test]
+    fn a_summary_from_the_log_has_no_old_chat_numbers() {
+        let (_t, projects, cache) = setup();
+        let big = line(json!({"type": "assistant", "uuid": "a1", "timestamp": "2026-01-01T00:00:01.000Z", "message": {"role": "assistant", "model": "claude-opus-5-5", "content": [{"type": "text", "text": "hi"}],
+            "usage": {"input_tokens": 10, "cache_creation_input_tokens": 146_000, "cache_read_input_tokens": 0, "output_tokens": 5}}}));
+        std::fs::write(projects.join("-p/s1.jsonl"), format!("{}{big}", user("u1", "hello"))).unwrap();
+        let p = cache.get("s1").unwrap();
+        assert!(p.cache.is_object(), "the parse itself has the numbers: {}", p.cache);
+        assert!(cache.summary("s1").unwrap()["cache"].is_object());
+        let s = cache.summary_from(&p, "2026-10-24T11:22:00.000Z");
+        assert_eq!(s["cache"], Value::Null);
+        assert_eq!(s["lastMessage"]["text"], json!("hi"));
     }
 
     #[test]

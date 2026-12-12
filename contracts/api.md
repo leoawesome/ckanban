@@ -770,7 +770,7 @@ for an unknown board.
 | POST | `/api/profiles/:slug/checkin-setup` | user only | 201 `TicketView` (`checkinSetup: true`) | 403 |
 | GET | `/api/chat-search` | query `q` (every word must start a word of the message, any order), `limit?` (default 8, at most 50); the page only | 200 `{hits: [{board, ticketId, title, status, uuid, at, who: "you"\|"claude", snippet}], total, indexing}`: user and Claude messages of every board's tickets, newest first, at most 2 a ticket | 403 from a run or huddle helper |
 | GET | `/api/profiles/:slug/chat/search` | query `ticket` (default: the caller's own run ticket), `q`, `tools=1` | 200 `{text}` | 400 no ticket or bad query, 404 ticket, 403 out of reach |
-| GET | `/api/profiles/:slug/chat/read` | query `ref` (`<sessionId>:<n>`), `before?`, `after?` | 200 `{text}` | 400 bad ref, 404 no such chat, 403 out of reach |
+| GET | `/api/profiles/:slug/chat/read` | query `ref` (`<sessionId>:<n>`, or `<ticketId>/<sessionId>:<n>` for a session only the ticket's run log lists, as search_chat gives it), `before?`, `after?` | 200 `{text}` | 400 bad ref, 404 no such chat, 403 out of reach |
 
 Reach for chat search/read: huddle agents are refused; the user (no run header) may read any; a run its own ticket, a
 main ticket its family, a chat answering the user's typed message any ticket on any board. Anything else is 403
@@ -1164,6 +1164,21 @@ Notes:
   that. Fresh: the old session goes to `earlierSessions`, a "Started a fresh chat for the work…" note is written, and
   `freshSession` and `freshFromPlanning` are set until the first work run starts. A ticket whose chat never started is
   left as it is.
+- A session the AI can't resume (Claude's session file is gone before the run, or any AI's resume answers that the
+  conversation is missing) continues without asking: the old session goes to `earlierSessions` as `{sessionId, endedAt,
+  lost: true}`, a note "The earlier session was gone, so <AI> continued in a new one with this chat as context." is
+  written, and `freshSession` and `carryChat` are set until the new session starts. Its first prompt carries the old
+  chat (that session, and the sessions lost before it) as text from the run log: the last 3 turns in full with tool
+  calls as one line, older turns cut to about 500 characters, linked photos and files as paths, at most about 15k
+  tokens (newest turns kept, the number left out said). A raw first message (a follow-up, a huddle's) carries it
+  too. When the new session starts after a prompt that carried text, the `earlierSessions` entry gets `carried: true`.
+  The conversation's board note after a lost session reads "New session from here: the earlier one was gone, so the AI
+  got the messages above as text." once `carried`, else "New session from here: the earlier one was gone." "Start
+  fresh chat" and auto fresh never carry the chat. A lost session's summary (built from the run log) has `cache: null`,
+  so no old-chat note and no auto fresh. A ticket's chat shows every session of its run log only when none of its
+  listed sessions can be read and its current session isn't a fresh, unstarted one (after a rewind to the first
+  message or a fresh chat it stays empty). Quick chats do the same with their own `earlierSessions` and `carryChat` (no ticket note;
+  the conversation shows the earlier conversations first, each followed by that board note).
 - The ticket's own run (header equals `<slug>/<id>`, no huddle header) may set only `important` and `suggestedTags`,
   and may send `{status}` with `done`, `backlog` or `ready` when the user asked in the chat; that answers
   `TicketView` plus `selfMove` and the move happens after the reply. Without the user's message, a work run that

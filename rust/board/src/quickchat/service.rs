@@ -223,6 +223,8 @@ pub struct QuickChats {
     key_env: std::sync::OnceLock<crate::runloop::board::KeyEnv>,
     /// Saves a key box's keys for a board (board mode sets it; the same store as a ticket's key box).
     pub(crate) save_keys: std::sync::OnceLock<crate::tickets::routes::SaveKeys>,
+    /// Hides saved keys in a run log line (board mode sets it; the ticket run log's `mask_json`).
+    mask_json: std::sync::OnceLock<crate::tickets::writer::TextMask>,
     /// Key and Connect boxes being answered right now (`slug/id/box`).
     pub(crate) answering: Mutex<HashSet<String>>,
 }
@@ -288,6 +290,7 @@ impl QuickChats {
                 hooks: Mutex::new(None),
                 key_env: std::sync::OnceLock::new(),
                 save_keys: std::sync::OnceLock::new(),
+                mask_json: std::sync::OnceLock::new(),
                 answering: Mutex::new(HashSet::new()),
             }
         })
@@ -308,6 +311,11 @@ impl QuickChats {
         let _ = self.save_keys.set(save);
     }
 
+    /// Board mode plugs in how saved keys are hidden in the chat's run log.
+    pub fn set_mask(&self, mask: crate::tickets::writer::TextMask) {
+        let _ = self.mask_json.set(mask);
+    }
+
     fn hooks(&self) -> Option<Arc<dyn ChatHooks>> {
         self.hooks.lock().clone()
     }
@@ -326,6 +334,18 @@ impl QuickChats {
     }
 
     /// Result lines of the chat's runs, for today's spend (same shape as a ticket's activity log).
+    /// One line of the chat's run log (`{run: 1, at, event}`), saved keys hidden.
+    pub fn append_log(&self, slug: &str, id: &str, ev: &Value) {
+        let line = rjs::stringify(&json!({ "run": 1, "at": now(), "event": ev }));
+        let line = match self.mask_json.get() {
+            Some(m) => m(&line),
+            None => line,
+        };
+        if let Err(e) = crate::runs::run_log::append_line(&self.activity_path(slug, id), &line) {
+            eprintln!("[board] run log of chat {slug}/{id}: {e}");
+        }
+    }
+
     pub fn activity_path(&self, slug: &str, id: &str) -> PathBuf {
         self.chats_dir(slug).join(format!("{id}.activity.jsonl"))
     }
@@ -423,6 +443,29 @@ impl QuickChats {
             eprintln!("[board] quick chat {slug}/{id}: can't save: {e}");
         }
         c
+    }
+
+    /// The chat's conversation can't be resumed: the next reply starts a new one that carries the old chat as text
+    /// (`carryChat`), the old conversation listed in `earlierSessions` (marked `lost`) so the chat keeps showing it
+    /// from the run log. Blocking.
+    pub(crate) fn continue_lost(&self, slug: &str, id: &str, c: &Chat) -> Option<Chat> {
+        let mut list = c.get("earlierSessions").and_then(Value::as_array).cloned().unwrap_or_default();
+        if let Some(sid) = s(c, "sessionId").filter(|x| !x.is_empty()) {
+            list.push(json!({ "sessionId": sid, "endedAt": now(), "lost": true }));
+        }
+        eprintln!("[board] quick chat {slug}/{id}: conversation {} not found, continuing in a new one with the old chat as text", s(c, "sessionId").unwrap_or(""));
+        self.patch(slug, id, obj(json!({ "sessionId": text::random_uuid(), "started": false, "carryChat": true, "earlierSessions": list })))
+    }
+
+    /// The old chat of a chat continuing a lost conversation (and the ones lost before it), as text from the run log.
+    /// Blocking (reads the log).
+    pub(crate) fn carried_chat(&self, slug: &str, id: &str, c: &Chat) -> Option<crate::sessions::carry::Carried> {
+        use crate::sessions::carry;
+        let earlier: Vec<Value> = c.get("earlierSessions").and_then(Value::as_array).cloned().unwrap_or_default();
+        let last = earlier.last().filter(|e| e.get("lost").and_then(Value::as_bool) == Some(true))?;
+        let lost = last.get("sessionId").and_then(Value::as_str)?;
+        let entries = carry::log_entries(&self.activity_path(slug, id), &carry::chain(&earlier, lost));
+        carry::carry_text(&entries, carry::CARRY_TOKENS, None)
     }
 
     /// Saves a change to a chat that still exists (a run ending after Delete must not bring it back).
@@ -596,6 +639,22 @@ impl QuickChats {
                 }
             }
             let provider = self.providers.get(ai).unwrap_or_else(|| self.provider.clone());
+            // Claude's file for a conversation that already started is gone (Claude Code deletes old ones): carry on in a
+            // new conversation that gets the old chat as text, before trying a resume that can only fail.
+            if !healed && ai == crate::provider::CLAUDE && js::truthy(c.get("started")) {
+                let me = self.clone();
+                let (sl, cid, c0) = (slug.clone(), id.clone(), c.clone());
+                let next = tokio::task::spawn_blocking(move || {
+                    let sid = s(&c0, "sessionId").unwrap_or("");
+                    if sid.is_empty() || me.session_exists(sid) { None } else { me.continue_lost(&sl, &cid, &c0) }
+                })
+                .await
+                .ok()
+                .flatten();
+                if let Some(next) = next {
+                    c = next;
+                }
+            }
             let sid = s(&c, "sessionId").unwrap_or("").to_string();
             let me = self.clone();
             let sid2 = sid.clone();
@@ -618,7 +677,20 @@ impl QuickChats {
                 (setup.model, setup.effort) = crate::provider::board_model(Some(&profile), ai);
             }
             setup.cwd = PathBuf::from(profile.get("path").and_then(Value::as_str).unwrap_or("."));
-            setup.prompt = Some(text::localize_attachments(&run.prompt, &self.attachments_dir()));
+            // A conversation that continues a lost one: the old chat as text after the message.
+            let carried = if js::truthy(c.get("carryChat")) {
+                let me = self.clone();
+                let (sl, cid, c0) = (slug.clone(), id.clone(), c.clone());
+                tokio::task::spawn_blocking(move || me.carried_chat(&sl, &cid, &c0)).await.ok().flatten()
+            } else {
+                None
+            };
+            let did_carry = carried.is_some();
+            let prompt = match carried {
+                Some(t) => format!("{}\n\n{}", run.prompt, crate::prompts::chat::quick_lost_block(&t.text)),
+                None => run.prompt.clone(),
+            };
+            setup.prompt = Some(text::localize_attachments(&prompt, &self.attachments_dir()));
             run.state.lock().unbilled = Unbilled::default();
             let me = self.clone();
             let r = run.clone();
@@ -661,10 +733,19 @@ impl QuickChats {
                 return Ok(());
             }
             let me = self.clone();
-            let (run2, out2, handle2, c2) = (run.clone(), out.clone(), handle.clone(), c.clone());
+            let (run2, out2, handle2, c2, pv) = (run.clone(), out.clone(), handle.clone(), c.clone(), provider.clone());
             let next = tokio::task::spawn_blocking(move || {
                 let started = resume || run2.state.lock().started || me.session_exists(&sid);
                 let mut patch = obj(json!({ "started": started, "updatedAt": now() }));
+                if started && js::truthy(c2.get("carryChat")) {
+                    patch.insert("carryChat".into(), Value::Null);
+                    // The divider after the lost conversation says its messages were sent as text.
+                    if did_carry
+                        && let Some(list) = me.get(&run2.slug, &run2.id).and_then(|c| crate::sessions::carry::mark_carried(c.get("earlierSessions")))
+                    {
+                        patch.insert("earlierSessions".into(), list);
+                    }
+                }
                 if out2.code != 0 && !handle2.stopped() {
                     let result = out2.events.iter().rev().find(|e| e.get("type").and_then(Value::as_str) == Some("result"));
                     let from_result = result.and_then(|r| r.get("result")).and_then(Value::as_str).map(|t| js::trim(t).to_string()).unwrap_or_default();
@@ -676,9 +757,11 @@ impl QuickChats {
                     } else {
                         format!("claude exited with code {}", out2.code)
                     };
-                    // Claude lost the conversation (stopped before it was saved): carry on in a new one.
-                    if !healed && text::session_missing(&error, &out2.events) {
-                        let fresh = me.patch(&run2.slug, &run2.id, obj(json!({ "sessionId": text::random_uuid(), "started": false })));
+                    // The AI lost the conversation (its file is gone, or it stopped before saving it): carry on in a
+                    // new one that gets the old chat as text.
+                    if !healed && (text::session_missing(&error, &out2.events) || pv.conversation_missing(&error, &out2.events)) {
+                        let cur = me.get(&run2.slug, &run2.id).unwrap_or_else(|| c2.clone());
+                        let fresh = me.continue_lost(&run2.slug, &run2.id, &cur);
                         if let Some(f) = fresh {
                             run2.state.lock().started = false;
                             return Some(f);
@@ -740,14 +823,10 @@ impl QuickChats {
         if (ty == "system" && ev.get("subtype").and_then(Value::as_str) == Some("init")) || ty == "assistant" {
             st.started = true;
         }
-        // Only result lines: they carry the cost today's spend adds up.
+        // Every event, like a ticket's run log: result lines carry the cost today's spend adds up, the rest is the chat
+        // as the board keeps it, shown when Claude's own file is gone (`sessions::log_chat`).
+        self.append_log(slug, id, ev);
         if ty == "result" {
-            let line = json!({ "run": 1, "at": now(), "event": ev });
-            let path = self.activity_path(slug, id);
-            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-                use std::io::Write;
-                let _ = f.write_all(format!("{}\n", rjs::stringify(&line)).as_bytes());
-            }
             if let Some(h) = self.hooks() {
                 drop(st);
                 if let Some(c) = self.get(slug, id) {

@@ -10,7 +10,8 @@
 // configEffort} → the model and effort config/read says Codex's config.toml sets (default none); {forkNoFile: true} →
 // thread/fork writes no rollout for the copy (as when Codex writes it only later); {heldUntil: <epoch ms>} →
 // thread/resume answers "thread … already has an active writer" until then (a terminal's Codex still holds it), with
-// a coloured log line on stderr as Codex writes.
+// a coloured log line on stderr as Codex writes; {lost: [threadId]} → thread/resume finds no rollout for those (as for
+// ids starting 00000000).
 // What a turn does depends on words in its message: CALL-TOOL (a ckanban update_status call), SHELL (a command),
 // ASK (asks to change a file and to run a board tool, and reports the answers), SLEEP (starts a detached `sleep 300`
 // and waits to be interrupted), JOB (a shell in a session of its own starts a background `bun` job and exits, as
@@ -213,7 +214,7 @@ rl.on("line", (line) => {
       record(threadId, { type: "session_meta", payload: { id: threadId, cwd: m.params?.cwd ?? process.cwd(), originator: "ckanban" } });
       return note("thread/started", { thread: { id: threadId } });
     case "thread/resume":
-      if (!/^[0-9a-f-]{36}$/.test(m.params.threadId) || m.params.threadId.startsWith("00000000")) return fail(`no rollout found for thread id ${m.params.threadId}`);
+      if (!/^[0-9a-f-]{36}$/.test(m.params.threadId) || m.params.threadId.startsWith("00000000") || (state.lost ?? []).includes(m.params.threadId)) return fail(`no rollout found for thread id ${m.params.threadId}`);
       if (state.heldUntil && Date.now() < state.heldUntil) {
         process.stderr.write(`\x1b[2m${new Date().toISOString()}\x1b[0m \x1b[31mERROR\x1b[0m Failed to create session: thread-store conflict: thread ${m.params.threadId} already has an active writer\n`);
         return fail(`thread ${m.params.threadId} already has an active writer`);
