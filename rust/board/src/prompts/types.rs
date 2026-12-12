@@ -41,6 +41,10 @@ pub struct Ticket {
     /// the run. Read only when `ai_name` is set.
     #[serde(skip)]
     pub ai_browser: bool,
+    /// A fix task that applies a review task's findings (`families::plan::follows_review`): its run gets no review
+    /// huddle section; set by the run.
+    #[serde(skip)]
+    pub after_review: bool,
 }
 
 impl Ticket {

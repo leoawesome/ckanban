@@ -584,6 +584,7 @@ impl RunLoop {
         }
         let mut pticket = prompt_ticket(&t);
         super::prompt::set_prompt_ai(&mut pticket, &self.root, provider.as_ref());
+        pticket.after_review = crate::families::plan::follows_review(&t, &self.tickets.list(slug));
         let comments: Vec<pt::Comment> = new_comments.iter().map(comment).collect();
         let attachments = self.root.join("attachments");
         let home = pt::Home {

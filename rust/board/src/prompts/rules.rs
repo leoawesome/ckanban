@@ -26,6 +26,15 @@ macro_rules! long_output_rule {
 }
 pub const LONG_OUTPUT_RULE: &str = long_output_rule!();
 
+/// Fast checks while editing, the slow suite once: runs rebuilt and re-ran the whole test suite after every edit
+/// (one task ran `cargo test` 14 times, each a multi-minute compile). Part of `RESULT_RULE`.
+macro_rules! check_rule {
+    () => {
+        "While you edit, check your work with the project's fast check (a type check or lint, for example `cargo check` in a Rust project or `tsc --noEmit` in TypeScript), not a full build or the test suite after every edit. Run the test suite and the other checks your instructions name once at the end, when the work is done. Run them again only when that run fails, and then, where you can, only the part that failed (one test file or one test name). Re-checks your instructions ask for at landing (for example after bringing in newer changes) still apply."
+    };
+}
+pub const CHECK_RULE: &str = check_rule!();
+
 /// Claude's own line on the card ("did X, next is Y"): part of `RESULT_RULE`, so every run kind that works a ticket gets it.
 macro_rules! card_note_rule {
     () => {
@@ -34,10 +43,14 @@ macro_rules! card_note_rule {
 }
 pub const CARD_NOTE_RULE: &str = card_note_rule!();
 
-pub const RESULT_RULE: &str = concat!(
+/// The result line and the rules every run that ends with one gets. `$check` is the check rule: the brief chat note
+/// (`BRIEF_RESULT_RULE`) leaves it out, since the full rules sent earlier in that conversation still apply.
+macro_rules! result_rule {
+    ($($check:expr)?) => { concat!(
     wait_rule!(),
     " ",
     long_output_rule!(),
+    $(" ", $check,)?
     "\n\n",
     card_note_rule!(),
     "\n\n",
@@ -50,7 +63,11 @@ CKANBAN_RESULT: {"status":"done"|"blocked"|"questions","prUrl":<string or null>,
 - "tryIt": add it when this run changed files: one thing the user can try in a minute that behaves differently now than before (a click, something to type, a command), in plain words, for example "tryIt":"Open Settings and switch on Dark mode: the board turns dark at once". If you can't name one, write "tryIt":"" and say why in the summary; the board shows that as a warning, since it may mean the task isn't done.
 - "ideas": when this run changes files, keep to what the ticket asked. Make the changes the task needs to work; leave everything else alone, even small things (cleanups, renames, refactors, other bugs or improvements you noticed), and don't make them "while you're there". List them here instead, at most 5, each as {"title":"<short, like a ticket title>","why":"<one or two plain sentences: what to change and why>"}; the card offers each as a new Backlog ticket with one tap. Leave "ideas" out when there are none.
 - A test ticket (one that checks whether something works) adds "verdict":"passed" or "verdict":"problem" (it found something wrong)."#
-);
+    ) };
+}
+pub const RESULT_RULE: &str = result_rule!(check_rule!());
+/// `RESULT_RULE` without the check rule, for the brief chat note that follows the full rules in one conversation.
+pub(crate) const BRIEF_RESULT_RULE: &str = result_rule!();
 
 /// Keeps fallback blocks readable: the board parses the JSON right after the opening tag.
 const BLOCK_RULE: &str = "End the block with its own closing tag exactly as shown, and never write a board tag (like the closing tag) inside the JSON text.";
@@ -602,8 +619,12 @@ pub fn auto_huddle_rule(t: &Ticket, repo: &str) -> String {
     )
 }
 
-/// The auto huddle section when the board has auto huddles on or the ticket asks for one (else "").
+/// The auto huddle section when the board has auto huddles on or the ticket asks for one (else ""). A fix task that
+/// applies a review's findings gets none: that review already happened.
 pub fn auto_section(t: &Ticket, on: bool, repo: &str) -> String {
+    if t.after_review {
+        return String::new();
+    }
     if on || deps::review_huddle_request(&t.body).is_some() { format!("\n\n{}", auto_huddle_rule(t, repo)) } else { String::new() }
 }
 
@@ -821,6 +842,14 @@ pub fn wake_summary(kind: &str, events: usize, group: bool) -> String {
 mod tests {
     use super::*;
     use crate::prompts::types::ChromeDevice;
+
+    #[test]
+    fn a_fix_after_a_review_gets_no_huddle_section() {
+        let mut t = Ticket { body: "Fix it.\n## Review huddle\nCheck the data.".into(), ..Default::default() };
+        assert!(auto_section(&t, true, "remote").contains("Review huddle (the ticket asks for one)"));
+        t.after_review = true;
+        assert_eq!(auto_section(&t, true, "remote"), "");
+    }
 
     #[test]
     fn a_remote_agents_ticket_says_whose_text_it_is() {

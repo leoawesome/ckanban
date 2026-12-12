@@ -124,6 +124,13 @@ impl Agents {
         if trigger == "asked" && requested.is_none() {
             return fail(400, format!("trigger \"asked\" is only for a ticket with a \"{REVIEW_HUDDLE_HEADING}\" section; this one has none"));
         }
+        // A fix task that applies a review's findings had its review: no second one (⭐ Important still gets one).
+        if trigger != "important"
+            && let Some(list) = h.tickets.read().as_ref().map(|t| t.list(slug))
+            && crate::families::plan::follows_review(&host, &list)
+        {
+            return fail(403, "this fix task applies a review task's findings, so it gets no second review huddle; finish and land the work as usual");
+        }
         if trigger == "important" && !crate::team::jsv::truthy(host.json.get("important")) {
             return fail(400, "trigger \"important\" is only for a ticket marked ⭐ Important; this one isn't");
         }
