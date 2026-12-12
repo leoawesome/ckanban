@@ -1,0 +1,24 @@
+[package]
+name = "ckanban-board-git"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Version history: copies of the folder, landing, pull requests, sweeps; part of ckanban-board (see rust/board/README.md)"
+
+[dependencies]
+ckanban-core.workspace = true
+ckanban-board-base.workspace = true
+tokio.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
+sha1.workspace = true
+percent-encoding.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+regex.workspace = true
+url.workspace = true
+libc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

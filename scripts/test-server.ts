@@ -171,11 +171,12 @@ function short(key: string): string {
 // crates (from sccache when they are still in its cache, a full compile when not) and their build scripts, before it
 // compiles our own crates. A copy whose build folder doesn't exist yet now starts from a copy-on-write clone (APFS
 // clonefile: no disk used until a file changes) of a shared one holding only those libraries, and cargo's own
-// freshness checks decide what to rebuild. Measured on a one-line rust/board change: 58 s without, 35 s with.
+// freshness checks decide what to rebuild. Measured on a one-line rust/board change (before the board was split into
+// crates): 58 s without, 35 s with.
 //
-// Never a stale server: the seed holds no unit of our own crates (ckanban-rs, ckanban-board, ckanban-core). Cargo
-// judges our own crates by file times, and a seed built after this copy's checkout would make another copy's build
-// look fresh, so they are removed when the seed is saved, checked again before it is used, and always compiled here
+// Never a stale server: the seed holds no unit of our own crates (ckanban-rs, ckanban-core and every ckanban-board
+// crate: `ownCrates` reads them from rust/Cargo.toml's workspace members). Cargo judges our own crates by file times,
+// and a seed built after this copy's checkout would make another copy's build look fresh, so they are removed when the seed is saved, checked again before it is used, and always compiled here
 // from this copy's sources. A library unit is identified by its name, version, features, profile and rustc, never by
 // file times, so a reused one is exactly the one cargo asked for (and anything else is rebuilt as usual).
 // Without APFS cloning (or with the seed on another volume) nothing is seeded: the build runs as before.

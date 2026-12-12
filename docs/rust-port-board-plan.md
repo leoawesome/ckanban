@@ -119,7 +119,7 @@ id instead of a ticket.
 
 ### 2.6 Interfaces that let tasks build in parallel
 
-The skeleton task (R0) defines these traits in `rust/board/src/api.rs` with stand-in implementations ("nothing
+The skeleton task (R0) defines these traits in `rust/board/crates/base/src/api.rs` with stand-in implementations ("nothing
 running", "no session", "no huddle", "no devices"), so a task can build and test its module before the module it calls
 exists; the real implementation replaces the stand-in when its task lands:
 
@@ -331,11 +331,11 @@ wave 1 landed, shadow mode running on the real board. The flip itself is likely 
 
 - **P1 helper to Rust:** `helper/` (8,600 lines) in two or three tasks (runner and decisions; notifications and push
   with the `web-push` crate; Telegram and the front desk), against C7. Removes most of the satellite. P1a (runner,
-  decisions, waits, messages, settings files, the Messages and helper routes) is in: `rust/board/src/helper/`. P1b
+  decisions, waits, messages, settings files, the Messages and helper routes) is in: `rust/board/crates/helper/src/helper/`. P1b
   (sending: the Mac banner, phone push on aws-lc-rs instead of the `web-push` crate, which needs OpenSSL; push.json;
   `/api/notify...` and `/api/push...`) is in. P1c
   (Telegram: the poller, pairing, alerts, replies, forms, a ticket's answer back; the front desk: its chats' rights
-  and cap, the request gate, Confirm cards and their replay, send_file) is in: `rust/board/src/telegram/`, wired in
+  and cap, the request gate, Confirm cards and their replay, send_file) is in: `rust/board/crates/helper/src/telegram/`, wired in
   `rust/src/board_mode/tg.rs`; the satellite keeps no Telegram.
 - **P2 integrations to Rust:** MCP servers and sign-ins, agents install, phone access on and off, pass sign-in and
   `tools`, bug reports, artifact publishing. Removes the satellite. Done 17 Nov (`rust/src/outside/`, see

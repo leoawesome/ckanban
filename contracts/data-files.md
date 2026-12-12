@@ -418,8 +418,8 @@ removes the whole folder (`Store.deleteTicket`).
   move) and the user writing in its chat set `wokeFromDone: null`, so it stays where it was put.
 - **Package trim:** the board writes `setupPending: true` and `depsTrimmedAt: <iso>` on a Done ticket after removing
   the installed packages (`node_modules`, `.venv`, `__pycache__`...) from its kept copy of the folder
-  (`rust/board/src/git/trim.rs`); a successful setup run sets `setupPending: false` and `depsTrimmedAt: null`.
-- **Feature copies** (`rust/board/src/git/feature_clone.rs`, `folder_copy.rs`): a task (tool ticket) of a feature
+  (`rust/board/crates/git/src/git/trim.rs`); a successful setup run sets `setupPending: false` and `depsTrimmedAt: null`.
+- **Feature copies** (`rust/board/crates/git/src/git/feature_clone.rs`, `folder_copy.rs`): a task (tool ticket) of a feature
   whose copy was made as an instant clone of its main ticket's folder gets `clonedFrom: <main ticket id>` (kept after
   the copy goes, so a resumed task is cloned again at the feature's latest commit). On a plain-folder board it also
   gets `folderClone: true` (its copy is a clone of the project folder whose work is copied back; cleared when the
@@ -427,7 +427,7 @@ removes the whole folder (`Store.deleteTicket`).
   { files: { <relative lockfile path>: { size, sha1 } } }`, the package lists (`package-lock.json`, `bun.lock`,
   `Cargo.lock`, `uv.lock`...) its folder had then; a task's copy whose package lists differ from it is setup pending.
   The board sets the main ticket's `setupPending: true` when a task's merge or copy back changes a package list.
-- **PR status and auto-fix** (`rust/board/src/git/pr.rs`): `pr` is the main PR's status from `gh` (`url, number,
+- **PR status and auto-fix** (`rust/board/crates/git/src/git/pr.rs`): `pr` is the main PR's status from `gh` (`url, number,
   state, checks, failing, pending, mergeable, conflicts, mergeStateStatus, base, reviewDecision, comments, head,
   fetchedAt`); `head` is the PR's head commit (`headRefOid`, null in statuses written before it). `prAutoFix: { url,
   tries, sentHead, sentAt }` records sends of failing checks to the ticket's Claude: the PR poller sends them by itself
@@ -750,9 +750,9 @@ chat.
 | `profiles/<slug>/learned-rules.md` | Markdown: `# Lessons learned on this board`, a `<!-- ... -->` line, a blank line, then `- <text> <!-- by you, 2026-11-10 -->` lines; a line's comment may end with `, for runs with you` or `, for all runs` (its tag, set when the lesson is learned or by the hourly sort pass). The date is when the lesson was saved or last confirmed (the latest correction that matched it), and the file is newest first by it: a confirmed lesson moves to the top, a merge keeps the newest merged lesson's place and date. Every run on the board gets the first 30 (`RULES_CAP`; a board with more is tidied back under it within the hour), except that an unattended tool ticket skips the `for runs with you` ones. Deleted when empty | `Learner.put` (atomic) | every read |
 | `learned/pile.json` | JSON object, pretty +nl: `Pile` `{ candidates, scanned, since?, tidyAt?, sortTriedAt?, trimTriedAt?, seen? }` (`learn.ts`); a helper's lessons (huddle status done) are added as `watching` candidates even when the side call that sorts them fails. A board lesson's candidate may also have `repeats` (why it was dropped instead of saved: it only repeats what every run reads anyway) and `sharpenedAt` (when a repeat correction from a later ticket last made its rule sharper); a correction that matches a saved rule is added to that rule's `saved` candidate, made for it when there is none | `Learner` (atomic) | every read |
 | `learned/changes.json` | JSON array, pretty +nl, of `LearnChange` (last 500); `kind` is `saved`, `merged`, `rewrote`, `removed` or `sharpened` (a saved rule made sharper after the same mistake came back); what Undo uses | `Learner` (atomic) | every read |
-| `avatars.json` | JSON object, pretty +nl: name -> `{animal?, tile?, name?}` (a known 3D animal and tile colour, exact lowercase values; `name` only on `claude`), cleaned on read and write (unknown fields and the old cartoon fields dropped, an entry with nothing valid dropped), at most 500. Never rewritten on startup. Schema: `schemas/avatars.schema.json` | `save_avatars` in `rust/board/src/tickets/files.rs` (atomic) | every read |
+| `avatars.json` | JSON object, pretty +nl: name -> `{animal?, tile?, name?}` (a known 3D animal and tile colour, exact lowercase values; `name` only on `claude`), cleaned on read and write (unknown fields and the old cartoon fields dropped, an entry with nothing valid dropped), at most 500. Never rewritten on startup. Schema: `schemas/avatars.schema.json` | `save_avatars` in `rust/board/crates/data/src/tickets/files.rs` (atomic) | every read |
 | `snippets.json` | JSON array, pretty +nl, of `Snippet` `{ id, name, text, scope: "global" \| <slug>, button?, createdAt, updatedAt }`; `button: true` shows it as a phone button above a ticket chat's reply box (missing = off) | `Snippets` (atomic) | every read |
-| `snippet-starters.json` | JSON object, pretty +nl: `{ addedAt }`, written once the starter snippets were added, so deleted ones stay deleted | `add_starter_snippets` in `rust/board/src/tickets/files.rs` (atomic) | every snippet list read (exists or not) |
+| `snippet-starters.json` | JSON object, pretty +nl: `{ addedAt }`, written once the starter snippets were added, so deleted ones stay deleted | `add_starter_snippets` in `rust/board/crates/data/src/tickets/files.rs` (atomic) | every snippet list read (exists or not) |
 | `attachments/<32 hex>.<ext>` | The pasted or uploaded file's bytes. Types: png, jpg, gif, webp, pdf, docx, xlsx, pptx and common text/code extensions; at most 25 MB; magic bytes checked. Shared by all boards; tickets link to them in Markdown | `saveAttachment` (`attachments.ts`, plain write) | n/a |
 
 All CORE.
@@ -816,11 +816,11 @@ Read once and held in memory; the daemon's next save overwrites outside edits.
 | `telegram-updates.json` | compact JSON +nl `{ bot, items, seen }` | same |
 | `telegram-offset.json` | compact JSON +nl `{ bot, offset }` | `helper/telegram.ts`, fixed-tmp |
 | `telegram-frontdesk.json` | compact JSON +nl `DeskState` without `token` | `helper/frontdesk.ts`, atomic |
-| `board.lock` | empty; an exclusive `flock` held for as long as a daemon owns the board (macOS `O_EXLOCK` in Bun) | `ckanban-rs dev` (`rust/board/src/lock.rs`) takes it before loading the board and exits without it (waiting up to 5 s); Bun's daemon took the same lock before P4 |
+| `board.lock` | empty; an exclusive `flock` held for as long as a daemon owns the board (macOS `O_EXLOCK` in Bun) | `ckanban-rs dev` (`rust/board/crates/base/src/lock.rs`) takes it before loading the board and exits without it (waiting up to 5 s); Bun's daemon took the same lock before P4 |
 | `rust-board` | `on` (whitespace around it ignored) turns the Rust board on when `CKANBAN_RUST_BOARD` is unset; anything else, or no file, is off | the Rust trial's switch; nothing reads it since P4 (the Rust board is the only board) |
 | `rust-shadow.log` | text, one line per difference: `<iso> GET <route> scope=<scope>: <ids, "missing in Rust", "extra in Rust", "order differs", or "<id> [<fields>]">`; never ticket text | the Rust trial's shadow mode (`CKANBAN_RUST_SHADOW=1`), removed in P4; nothing writes it now |
 | `rust-shadow.json` | JSON (indent 2) +nl `{ startedAt, checked, differed, skipped, lastAt }`: this start's shadow checks | the same, removed in P4 |
-| `rust-board-status.json` | JSON (indent 2) +nl `{ mode: "rust" \| "bun", reason: string \| null, at, pid, running, crashes: iso[] }`: what this start of `ckanban-rs dev` runs (`mode` is always `rust` since P4; `bun` only in files from before); `running` stays true until a start stops cleanly (a crash otherwise, counted at the next start, kept for 10 minutes) | `ckanban-rs dev` (`rust/board/src/mode.rs`), atomic, at every start and stop |
+| `rust-board-status.json` | JSON (indent 2) +nl `{ mode: "rust" \| "bun", reason: string \| null, at, pid, running, crashes: iso[] }`: what this start of `ckanban-rs dev` runs (`mode` is always `rust` since P4; `bun` only in files from before); `running` stays true until a start stops cleanly (a crash otherwise, counted at the next start, kept for 10 minutes) | `ckanban-rs dev` (`rust/board/crates/base/src/mode.rs`), atomic, at every start and stop |
 
 ## Caches (rebuildable)
 

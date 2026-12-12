@@ -35,15 +35,22 @@ const CONTRACT = "test/contract/";
  * Add an area only when its tests are clearly named for it; the feature's full run still covers anything missed.
  */
 export const RUST_AREAS: [area: string, tests: string[]][] = [
-  ["rust/board/src/quickchat/", ["quickchat"]],
-  ["rust/board/src/huddles/", ["huddle"]],
-  ["rust/board/src/team/", ["huddle", "board-extras"]],
-  ["rust/board/src/schedules/", ["schedule", "jobs", "automations"]],
-  ["rust/board/src/browsers/", ["browsers", "cli-remote-browser", "runs-control", "mcp"]],
-  ["rust/board/src/helper/", ["helper", "phone-caller"]],
-  ["rust/board/src/sessions/", ["sessions-read", "chat-session", "one-session", "chat"]],
-  ["rust/board/src/chat/", ["chat"]],
-  ["rust/board/src/index/lookup.rs", ["tickets-lookup"]],
+  // The board's crates (rust/board/crates/<crate>/src/<module>/, map in rust/board/README.md). A module split across
+  // crates (sessions, team, chat, huddles) is listed once per crate that holds part of it.
+  ["rust/board/crates/runloop/src/quickchat/", ["quickchat"]],
+  ["rust/board/crates/huddles/src/huddles/", ["huddle"]],
+  ["rust/board/crates/git/src/huddles/", ["huddle"]],
+  ["rust/board/crates/prompts/src/team/", ["huddle", "board-extras"]],
+  ["rust/board/crates/base/src/team/", ["huddle", "board-extras"]],
+  ["rust/board/crates/schedules/src/schedules/", ["schedule", "jobs", "automations"]],
+  ["rust/board/crates/browsers/src/browsers/", ["browsers", "cli-remote-browser", "runs-control", "mcp"]],
+  ["rust/board/crates/helper/src/helper/", ["helper", "phone-caller"]],
+  ["rust/board/crates/sessions/src/sessions/", ["sessions-read", "chat-session", "one-session", "chat"]],
+  ["rust/board/crates/base/src/sessions/", ["sessions-read", "chat-session", "one-session", "chat"]],
+  ["rust/board/crates/runloop/src/chat/", ["chat"]],
+  ["rust/board/crates/data/src/chat/", ["chat"]],
+  ["rust/board/crates/base/src/chat/", ["chat"]],
+  ["rust/board/crates/data/src/index/lookup.rs", ["tickets-lookup"]],
   ["rust/src/outside/cloudflare/", ["cloudflare", "remote"]],
   ["rust/src/outside/claude_signin.rs", ["claude-signin"]],
   ["rust/src/outside/signin/", ["claude-signin"]],
@@ -52,8 +59,9 @@ export const RUST_AREAS: [area: string, tests: string[]][] = [
 ];
 /**
  * Rust code every area shares (crate wiring, routing, the data folder code in rust/core, build files): a change runs
- * every contract test. The crates' top-level files (rust/board/src/lib.rs, api.rs, core.rs, rust/src/main.rs,
- * routes.rs...) aren't in RUST_AREAS, so they run everything too.
+ * every contract test. The crates' top-level files (each board crate's src/lib.rs, rust/board/src/lib.rs,
+ * rust/board/crates/base/src/api.rs, rust/board/crates/data/src/core.rs, rust/src/main.rs, routes.rs...) aren't in
+ * RUST_AREAS, so they run everything too.
  */
 const SHARED_RUST = [/(^|\/)Cargo\.(toml|lock)$/, /(^|\/)build\.rs$/, /^rust\/core\//];
 /**

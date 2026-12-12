@@ -1,0 +1,21 @@
+[package]
+name = "ckanban-board-huddles"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Huddles: helpers, sessions, findings, copies; part of ckanban-board (see rust/board/README.md)"
+
+[dependencies]
+ckanban-core.workspace = true
+ckanban-board-runloop.workspace = true
+tokio.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
+parking_lot.workspace = true
+serde_json.workspace = true
+regex.workspace = true
+url.workspace = true
+chrono.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

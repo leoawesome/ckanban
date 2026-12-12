@@ -31,7 +31,7 @@ Rust one side by side (`board-parity`, `board-reads`, `board-writes`, `board-fam
 the server against Bun's answers and files recorded before P4 (`test/contract/golden/`, `golden.ts`).
 
 Which of these a `bun run test --related` runs after a server change: `RUST_AREAS` in `scripts/test-plan.ts` maps a
-Rust folder to the tests named for it (`rust/board/src/quickchat/` runs `quickchat*.test.ts`), always with the smoke
+Rust folder to the tests named for it (`rust/board/crates/runloop/src/quickchat/` runs `quickchat*.test.ts`), always with the smoke
 set `board-start`, `system` and `board-reads` (the daemon starts, takes its lock, serves health, version and the board
 reads). A changed Rust file in no listed area (unmapped) runs every contract test, so a missing entry never skips one;
 so do shared server code (the crates' top-level files such as `lib.rs`, `api.rs`, `main.rs`, `routes.rs`, any

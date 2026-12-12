@@ -1,6 +1,6 @@
 /**
  * What a proposal card on a ticket shows (kept DOM-free for tests). In Backlog and Planning the server writes the
- * card's text into the ticket when it arrives (rust/board/src/tickets/proposal_write.rs) and keeps what it wrote in
+ * card's text into the ticket when it arrives (rust/board/crates/data/src/tickets/proposal_write.rs) and keeps what it wrote in
  * `cardWrite`; this reads that back for the card.
  */
 

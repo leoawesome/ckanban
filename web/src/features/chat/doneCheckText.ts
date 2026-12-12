@@ -1,7 +1,7 @@
 /** The parts of a done check (`DoneCheck` in lib/api) the text reads; kept local so this file stays free of the page's API client. */
 type DoneCheck = { state: "running" | "passed" | "failed" | "gaveUp" | "stopped" | "skipped" | "retry" | "overridden"; try?: number };
 
-/** Tries before the ticket comes back to the user (rust/board/src/runloop/done_check.rs TRIES). */
+/** Tries before the ticket comes back to the user (rust/board/crates/runloop/src/runloop/done_check.rs TRIES). */
 export const CHECK_TRIES = 2;
 
 /** The card's colour: ok (passed), err (failed), warn (running now), plain (notes: skipped, stopped, retry, override). */

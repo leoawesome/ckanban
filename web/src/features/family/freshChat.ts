@@ -1,7 +1,7 @@
 /**
  * Whether the proposal card's Start work begins in a fresh chat (kept DOM-free for tests). The card no longer asks; it
  * sends the same choice the server makes when a ticket moves from Planning to work without one (PLANNING_FRESH_TOKENS
- * in rust/board/src/runloop/prompt.rs): a planning chat over 50k starts the work fresh, a short or unknown one is kept.
+ * in rust/board/crates/runloop/src/runloop/prompt.rs): a planning chat over 50k starts the work fresh, a short or unknown one is kept.
  */
 
 /** The parts of a ticket and a proposal this needs (structural, so the test doesn't load the API client). */

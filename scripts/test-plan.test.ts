@@ -101,20 +101,20 @@ const CONTRACT_TESTS = (() => {
 })();
 
 test("a quickchat-only Rust change runs the quickchat contract tests plus the smoke set", () => {
-  const plan = relatedPlan(["rust/board/src/quickchat/text.rs"]);
+  const plan = relatedPlan(["rust/board/crates/runloop/src/quickchat/text.rs"]);
   expect(plan.full).toBe(false);
   if (plan.full) return;
   const quick = CONTRACT_TESTS.filter((t) => t.startsWith("test/contract/quickchat"));
   expect(quick.length).toBeGreaterThan(0);
   expect(plan.extra).toEqual([...new Set([...quick, ...CONTRACT_SMOKE])].sort());
   expect(plan.extra).not.toContain("test/contract/tickets.test.ts");
-  expect(plan.why).toEqual([expect.stringContaining("rust/board/src/quickchat/text.rs: rust/board/src/quickchat/ -> quickchat*")]);
+  expect(plan.why).toEqual([expect.stringContaining("rust/board/crates/runloop/src/quickchat/text.rs: rust/board/crates/runloop/src/quickchat/ -> quickchat*")]);
 });
 
 test("an unmapped or shared Rust file, or a contract helper, runs every contract test", () => {
-  for (const f of ["rust/board/src/lib.rs", "rust/board/src/runloop/mod.rs", "rust/src/main.rs", "rust/core/src/lib.rs", "rust/Cargo.lock", "rust/board/Cargo.toml", "rust/build.rs", "test/contract/daemon.ts"]) {
+  for (const f of ["rust/board/src/lib.rs", "rust/board/crates/runloop/src/lib.rs", "rust/board/crates/base/src/api.rs", "rust/board/crates/base/Cargo.toml", "rust/board/crates/runloop/src/runloop/mod.rs", "rust/src/main.rs", "rust/core/src/lib.rs", "rust/Cargo.lock", "rust/board/Cargo.toml", "rust/build.rs", "test/contract/daemon.ts"]) {
     // Paired with a mapped area, so the shared file is what widens the run.
-    const plan = relatedPlan(["rust/board/src/quickchat/text.rs", f]);
+    const plan = relatedPlan(["rust/board/crates/runloop/src/quickchat/text.rs", f]);
     expect(plan.full).toBe(false);
     if (plan.full) continue;
     expect(plan.extra).toEqual(CONTRACT_TESTS);
@@ -123,8 +123,8 @@ test("an unmapped or shared Rust file, or a contract helper, runs every contract
   }
   expect(CONTRACT_TESTS).toContain("test/contract/tickets.test.ts");
   expect(CONTRACT_TESTS.every((f) => f.startsWith("test/contract/") && f.endsWith(".test.ts"))).toBe(true);
-  const unmapped = relatedPlan(["rust/board/src/runloop/mod.rs"]);
-  expect(unmapped).toEqual({ full: false, extra: CONTRACT_TESTS, why: ["rust/board/src/runloop/mod.rs: unmapped, running all contract tests"] });
+  const unmapped = relatedPlan(["rust/board/crates/runloop/src/runloop/mod.rs"]);
+  expect(unmapped).toEqual({ full: false, extra: CONTRACT_TESTS, why: ["rust/board/crates/runloop/src/runloop/mod.rs: unmapped, running all contract tests"] });
 });
 
 test("every Rust area and the smoke set name contract tests that exist", () => {

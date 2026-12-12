@@ -1,6 +1,6 @@
 // `terminalOpen` in a TicketView: a ticket whose conversation a terminal has open (`claude --resume <id>`) shows as
 // open within a few seconds, and stops when that process ends; the board's own headless lines (`claude -p`) never
-// count. The daemon reads the process list itself (rust/board/src/browsers/procs.rs), so these are real processes
+// count. The daemon reads the process list itself (rust/board/crates/browsers/src/browsers/procs.rs), so these are real processes
 // on this machine, started through a script named `claude`.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";

@@ -1,0 +1,22 @@
+[package]
+name = "ckanban-board-prompts"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "The board's prompts and teammates; part of ckanban-board (see rust/board/README.md)"
+
+[dependencies]
+ckanban-core.workspace = true
+ckanban-board-base.workspace = true
+bytes.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+regex.workspace = true
+url.workspace = true
+chrono.workspace = true
+notify.workspace = true
+
+[dev-dependencies]
+sha1.workspace = true
+tempfile.workspace = true

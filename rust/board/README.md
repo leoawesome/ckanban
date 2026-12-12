@@ -4,6 +4,47 @@
 `main` without changing the running board. The plan, the order of tasks and the rules every task follows are in
 `docs/rust-port-board-plan.md` (sections 2, 3, 7, 8). The server (`rust/src/board_mode.rs`) calls into this crate.
 
+## Crates (where the code is)
+
+The board is split into crates by folder, so a change rebuilds only its own crate and the crates above it, and
+crates side by side build at the same time. Each crate keeps its modules under the same names (`crates/<crate>/src/
+<module>/`), and re-exports the modules of the crates below it from its `lib.rs`, so a `crate::tickets::...` or
+`crate::provider::...` path means the same thing in every crate. This top crate (`ckanban-board`, `src/`) re-exports
+every module at its old path for the server (`rust/src`) and the tests in `tests/`. Paths in the sections below such
+as `src/runloop/` are module folders: the table says which crate holds each.
+
+| crate (`crates/<name>`) | modules | lines | uses |
+|---|---|---|---|
+| `ckanban-board-base` (`base`) | api, bus, events, activity, lock, mode, dryrun, provider (all AIs), runs, gate; the parsing half of sessions (markers, text, cards, cache, chat_cache, settle, feed, js), `prompts::js` (`cat!`), `team::jsv`, `index::text`, `chat::sha256` | 24.6k | rust/core |
+| `ckanban-board-prompts` (`prompts`) | prompts, team | 6.1k | base |
+| `ckanban-board-git` (`git`) | git (minus routes, overlap, publish), `huddles::{copies, workspace}` | 12.5k | base |
+| `ckanban-board-data` (`data`) | core, index, tickets (minus wiring), families; `git::{routes, overlap, publish}` and the git start jobs, `chat::commands`, `runloop::{ideas, ask_pass, handoff_summary}` | 16.7k | base, prompts, git |
+| `ckanban-board-sessions` (`sessions`) | sessions (service, routes, search, watcher...), extras | 9.3k | data |
+| `ckanban-board-browsers` (`browsers`) | browsers | 6.5k | data |
+| `ckanban-board-runloop` (`runloop`) | runloop, chat, quickchat | 17.6k | sessions, browsers |
+| `ckanban-board-huddles` (`huddles`) | huddles | 6.2k | runloop |
+| `ckanban-board-schedules` (`schedules`) | schedules | 4.3k | runloop |
+| `ckanban-board-helper` (`helper`) | helper, telegram (with the front desk) | 14.3k | runloop, schedules |
+| `ckanban-board` (`src/`, top) | re-exports; `tickets/wiring.rs`; `provider/leak_tests.rs` | 0.8k | all |
+
+A module split across crates (sessions, prompts, team, index, chat, git, huddles, runloop) has its lower part in a
+lower crate and the rest re-exports it (`pub use ...::sessions::{markers, ...}`), so its paths don't change.
+
+Where new code goes:
+- In the crate of the module it belongs to. Code that changes often should sit in a crate few others use (runloop,
+  huddles, schedules, helper are near the top; base, prompts, git and data are rebuilt with everything above them).
+- A crate never uses a crate above it (cargo refuses the cycle). When lower code needs something from above, pass it
+  in: a trait in the lower crate filled in at start (`tickets/upper_routes.rs` `RunRoutes`, `index/view.rs`
+  `PlanShares`, `api.rs` `HuddleInfo::list`), or move a small pure helper or constant down and re-export it from its
+  old place (`runs::js::random_uuid`, `provider::history::clip`, `api::FROM_PROJECT`).
+- `pub(crate)` stops at the crate: an item another crate uses is `pub`.
+- `#[cfg(test)]` stops at the crate too: a test helper the crates above use is always compiled and `#[doc(hidden)]`
+  (`git::ops::mem`, `Git::hold_setups`). Not a cargo feature: `cargo test` and the quick `cargo build`
+  (scripts/test-server.ts) would then build every crate above it twice.
+- A new crate goes in `rust/Cargo.toml` (`members`, `default-members`, `[workspace.dependencies]`), gets the
+  re-exports in its `lib.rs`, and its folders get a `RUST_AREAS` entry in `scripts/test-plan.ts` when their contract
+  tests are clearly named.
+
 ## The board (board mode until P4)
 
 Since the Rust port's P4 this crate is the only board: `ckanban-rs dev` takes `<data>/board.lock` (another daemon
@@ -511,10 +552,16 @@ Checked: `schedules.test.ts`, `jobs.test.ts`, `automations.test.ts`, `schedule-f
 ## Tests
 
 ```sh
-cd rust && ~/.cargo/bin/cargo test -p ckanban-board   # this crate's unit tests
+cd rust && ~/.cargo/bin/cargo test -p ckanban-board-runloop   # one crate's unit and integration tests
+cd rust && ~/.cargo/bin/cargo test                           # every crate
 bun run test:contract:rust-board                       # the files in contract-files.txt, board mode on
 bun run test:contract:rust-board tickets.test.ts       # any contract file in board mode, listed or not
 ```
+
+The integration tests (each file one test binary) sit in the lowest crate that has what they use
+(`crates/<crate>/tests/`, e.g. `crates/prompts/tests/prompts.rs`), so a change relinks only the test binaries of its
+crate and the crates above it. Their fixture tables stay in `tests/fixtures/` (written by Bun's fixture tests), read
+as `../../tests/fixtures/` from a crate's folder.
 
 `contract-files.txt` lists the contract test files (or `file | test name pattern`) that pass in board mode; a listed
 one that fails, fails the run. Each task adds what it makes pass; the flip needs every file listed whole.

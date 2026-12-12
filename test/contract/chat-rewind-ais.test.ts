@@ -1,5 +1,5 @@
 // Outside-in contract: Rewind, Undo rewind, Fork from here and Branch on tickets of other AIs than Claude (the routes
-// of rust/board/src/chat/routes.rs and runloop/branch.rs). Codex rewinds by copying its thread up to the message
+// of rust/board/crates/runloop/src/chat/routes.rs and runloop/branch.rs). Codex rewinds by copying its thread up to the message
 // (`thread/fork` with `beforeTurnId`, test/fixtures/fake-codex.ts) and Undo switches back to the original; Gemini and
 // Grok can't go back to a message (a plain 400) but Branch copies their whole conversation (`session/fork`,
 // `_x.ai/session/fork`, test/fixtures/fake-agy.ts) and the new ticket shows the original's chat above its own.
@@ -198,7 +198,7 @@ describe("Gemini and Grok: no Rewind or Fork from here, Branch copies the whole 
     // agy's transcript of the session (the fake agy keeps none).
     const logs = join(userHome(), ".gemini", "antigravity-cli", "brain", src.sessionId, ".system_generated", "logs");
     mkdirSync(logs, { recursive: true });
-    copyFileSync(join(REPO, "rust", "board", "src", "provider", "gemini", "fixtures", "transcript_full.jsonl"), join(logs, "transcript_full.jsonl"));
+    copyFileSync(join(REPO, "rust", "board", "crates", "base", "src", "provider", "gemini", "fixtures", "transcript_full.jsonl"), join(logs, "transcript_full.jsonl"));
     const b = await d.api("POST", tp(src.id, "/branch"), {});
     expect(b.status).toBe(201);
     const nt = b.data.ticket;
@@ -227,7 +227,7 @@ describe("Gemini and Grok: no Rewind or Fork from here, Branch copies the whole 
     writeFileSync(join(host, "sessions", src.sessionId, "meta.json"), JSON.stringify({ workspacePaths: ["/w"] }));
     const dir = join(host, "projects", "w", "agent-transcripts", src.sessionId);
     mkdirSync(dir, { recursive: true });
-    copyFileSync(join(REPO, "rust", "board", "src", "provider", "grok", "fixtures", "transcript.jsonl"), join(dir, `${src.sessionId}.jsonl`));
+    copyFileSync(join(REPO, "rust", "board", "crates", "base", "src", "provider", "grok", "fixtures", "transcript.jsonl"), join(dir, `${src.sessionId}.jsonl`));
     const b = await d.api("POST", tp(src.id, "/branch"), {});
     expect(b.status).toBe(201);
     const nt = b.data.ticket;

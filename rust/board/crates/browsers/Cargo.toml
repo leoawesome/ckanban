@@ -1,0 +1,31 @@
+[package]
+name = "ckanban-board-browsers"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Board browsers, terminals and shared devices; part of ckanban-board (see rust/board/README.md)"
+
+[dependencies]
+ckanban-core.workspace = true
+ckanban-board-data.workspace = true
+tokio.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+http-body-util.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
+tokio-tungstenite.workspace = true
+base64.workspace = true
+sha1.workspace = true
+percent-encoding.workspace = true
+icu_normalizer.workspace = true
+parking_lot.workspace = true
+serde_json.workspace = true
+regex.workspace = true
+url.workspace = true
+getrandom.workspace = true
+libc.workspace = true
+portable-pty.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

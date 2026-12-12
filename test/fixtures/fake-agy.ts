@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
-// Fake `agy acp` (Gemini's Antigravity agent over ACP) for tests (Rust `rust/board/tests/acp_fake.rs` and the contract
+// Fake `agy acp` (Gemini's Antigravity agent over ACP) for tests (Rust `rust/board/crates/base/tests/acp_fake.rs` and the contract
 // daemon's `agy` stub): JSON-RPC 2.0 over stdio, one JSON object per line, as agy 1.5.28 speaks it (see the probe's
-// acp-agy.md and `rust/board/src/provider/acp/`). Never reaches Google.
+// acp-agy.md and `rust/board/crates/base/src/provider/acp/`). Never reaches Google.
 // FAKE_AGY_LOG=<file>: appends one JSON line per request or notification the board sends ({method, params, argv, mcpImports:
 // the GROK_*_MCPS_ENABLED switches it was started with}) and
 // per answer the board gives to the fake's own requests ({answer, result}).

@@ -1,0 +1,27 @@
+[package]
+name = "ckanban-board-runloop"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "The run loop, ticket chat and quick chats; part of ckanban-board (see rust/board/README.md)"
+
+[dependencies]
+ckanban-core.workspace = true
+ckanban-board-sessions.workspace = true
+ckanban-board-browsers.workspace = true
+tokio.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
+sha1.workspace = true
+percent-encoding.workspace = true
+parking_lot.workspace = true
+serde_json.workspace = true
+regex.workspace = true
+url.workspace = true
+chrono.workspace = true
+getrandom.workspace = true
+libc.workspace = true
+notify.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

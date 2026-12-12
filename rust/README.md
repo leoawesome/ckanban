@@ -34,8 +34,9 @@ and runs the tests. The last commit with Bun's server is fca356b2 (see "Way back
   port serves before its login check (MCP Streamable HTTP on `src/mcp/`'s shared dispatcher, `Ctx::for_remote`)
   ([README](src/remote_agents/README.md)).
 - `core/`: `ckanban-core`, usage, spend and the data folder (files read and written byte for byte as Bun did,
-  [README](core/README.md)). `board/`: the board ([README](board/README.md)). One workspace: one `Cargo.lock`, one
-  toolchain pin, one `target/`.
+  [README](core/README.md)). `board/`: the board, split into crates by folder under `board/crates/` so a change
+  rebuilds only its own crate and the ones above it (crate map and where new code goes: [README](board/README.md)).
+  One workspace: one `Cargo.lock`, one toolchain pin, one `target/`, dependency versions in `[workspace.dependencies]`.
 
 The web page is not in the binary: the server reads `web/dist` of its source folder, so `bun run build:web` and a
 restart show a new UI. Files are read on each request (a few, small, fixed-size).
@@ -124,6 +125,10 @@ cd rust
 ~/.cargo/bin/cargo test              # unit tests of the server and of core/ (fixtures shared with Bun)
 cd .. && bun run test:contract      # every test/contract test through ckanban-rs (bun run test runs them too)
 ```
+
+Dev and test builds compile our own crates incrementally (`[profile.dev]` in `Cargo.toml`, with the measured times): a
+one-line change rebuilds in about 15-25 s instead of 50-90 s, for about 1.7 GB more in `target/debug`. Release builds
+are unchanged.
 
 Published releases are built differently: `bun scripts/build-bin.ts vX.Y.Z [--arch arm64|x64]` builds the web page,
 then `cargo build --release --locked --features embed-web --target <chip>` with `CKANBAN_VERSION` set and no sccache

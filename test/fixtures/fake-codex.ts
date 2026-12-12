@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Fake `codex app-server` for tests (Rust `rust/board/tests/codex_fake.rs` and the contract daemon's `codex` stub):
+// Fake `codex app-server` for tests (Rust `rust/board/crates/base/tests/codex_fake.rs` and the contract daemon's `codex` stub):
 // JSON-RPC over stdio, one JSON object per line, no "jsonrpc" field, as codex-cli 0.174 speaks it (see the Codex
 // provider's README). Never reaches OpenAI.
 // FAKE_CODEX_LOG=<file>: appends one JSON line per request the board sends ({method, params}), per answer the board

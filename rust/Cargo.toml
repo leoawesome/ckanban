@@ -10,36 +10,36 @@ name = "ckanban-rs"
 path = "src/main.rs"
 
 [dependencies]
-ckanban-core = { path = "core" }
-ckanban-board = { path = "board" }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "process", "signal", "time", "io-util", "io-std", "sync", "fs"] }
-hyper = { version = "1", features = ["http1", "server", "client"] }
-hyper-util = { version = "0.1", features = ["tokio", "client-legacy", "http1"] }
-http-body-util = "0.1"
-bytes = "1"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-getrandom = "0.3"
-libc = "0.2"
-regex = "1"
+ckanban-core.workspace = true
+ckanban-board.workspace = true
+tokio.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+http-body-util.workspace = true
+bytes.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+getrandom.workspace = true
+libc.workspace = true
+regex.workspace = true
 # Board mode (R13): query strings of the routes it answers.
-url = "2"
+url.workspace = true
 # P2, the outside services (rust/src/outside): calls to online services and sign-ins, the sign-in terminal, state.
-reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
-portable-pty = "0.9"
-parking_lot = "0.12"
-base64 = "0.23"
-percent-encoding = "2"
-futures-util = "0.3"
+reqwest.workspace = true
+portable-pty.workspace = true
+parking_lot.workspace = true
+base64.workspace = true
+percent-encoding.workspace = true
+futures-util.workspace = true
 # P3, `ckanban artifact publish-output`: a Markdown output made into a page (GitHub-flavoured, as Bun.markdown).
-comrak = { version = "1", default-features = false }
+comrak.workspace = true
 # `ckanban update`: the downloaded release binary is checked against the release's SHA256SUMS before it is swapped in.
-sha2 = "0.10"
+sha2.workspace = true
 # `ckanban watchdog`: local times in its log lines and notices.
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+chrono.workspace = true
 # Phone access through Cloudflare: the RS256 check of Cloudflare Access login tokens (outside/cloudflare/token.rs).
 # Already in the build (the board's push notifications); same features, so nothing new is compiled.
-aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
+aws-lc-rs.workspace = true
 
 [features]
 # Release builds (scripts/build-bin.ts): the built web page (web/dist) goes into the binary (build.rs), as an installed
@@ -48,8 +48,94 @@ embed-web = []
 
 [workspace]
 # One Cargo.lock, one toolchain pin (rust-toolchain.toml) and one target/ for the server and its libraries.
-members = [".", "core", "board"]
-default-members = [".", "core", "board"]
+# The board is split into crates by folder (rust/board/README.md has the map): a change rebuilds only its own crate
+# and the crates above it, and crates side by side build at the same time. scripts/test-server.ts reads this list to
+# know our own crates, so every member is named here (no globs).
+members = [
+    ".",
+    "core",
+    "board",
+    "board/crates/base",
+    "board/crates/prompts",
+    "board/crates/git",
+    "board/crates/data",
+    "board/crates/sessions",
+    "board/crates/browsers",
+    "board/crates/runloop",
+    "board/crates/huddles",
+    "board/crates/schedules",
+    "board/crates/helper",
+]
+default-members = [
+    ".",
+    "core",
+    "board",
+    "board/crates/base",
+    "board/crates/prompts",
+    "board/crates/git",
+    "board/crates/data",
+    "board/crates/sessions",
+    "board/crates/browsers",
+    "board/crates/runloop",
+    "board/crates/huddles",
+    "board/crates/schedules",
+    "board/crates/helper",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+# Every dependency's version and features, in one place; each crate names the ones it uses (`x.workspace = true`).
+[workspace.dependencies]
+ckanban-core = { path = "core" }
+ckanban-board = { path = "board" }
+ckanban-board-base = { path = "board/crates/base" }
+ckanban-board-prompts = { path = "board/crates/prompts" }
+ckanban-board-git = { path = "board/crates/git" }
+ckanban-board-data = { path = "board/crates/data" }
+ckanban-board-sessions = { path = "board/crates/sessions" }
+ckanban-board-browsers = { path = "board/crates/browsers" }
+ckanban-board-runloop = { path = "board/crates/runloop" }
+ckanban-board-huddles = { path = "board/crates/huddles" }
+ckanban-board-schedules = { path = "board/crates/schedules" }
+ckanban-board-helper = { path = "board/crates/helper" }
+# Runtime, HTTP and the event stream.
+tokio = { version = "1", features = ["full"] }
+hyper = { version = "1", features = ["http1", "server", "client"] }
+hyper-util = { version = "0.1", features = ["tokio", "client-legacy", "http1"] }
+http-body-util = "0.1"
+bytes = "1"
+futures-util = "0.3"
+# The terminal's WebSocket (R9) and URL pieces in routes.
+tokio-tungstenite = "0.30"
+base64 = "0.23"
+sha1 = "0.10"
+sha2 = "0.10"
+percent-encoding = "2"
+# NFKD for board browser ids made from names (`slugFor`), as `String.normalize("NFKD")` (R9).
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
+# State: plain structs behind locks, listings swapped whole (plan 2.1).
+parking_lot = "0.12"
+arc-swap = "1"
+# Data and text.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = "1"
+# `new URL(...)` (WHATWG): "Reading example.com" (R3), board browsers' start pages and sites (R9).
+url = "2"
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+flate2 = "1"
+getrandom = "0.3"
+# Web Push (P1b): ECDH, ES256, AES-GCM and HMAC for VAPID and the aes128gcm payload; already built for rustls.
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
+libc = "0.2"
+# Claude's projects folder change feed on FSEvents (R5), the shell's pty (R9).
+notify = "8"
+portable-pty = "0.9"
+comrak = { version = "1", default-features = false }
+tempfile = "3"
 
 [profile.release]
 opt-level = 3
@@ -58,10 +144,18 @@ lto = "thin"
 # The quick build `bun run test` makes when rust/ changed (scripts/test-server.ts), shared with `cargo test` (the test
 # profile inherits dev), so a check compiles once. Line tables only: backtraces keep file and line, and the build
 # folder is far smaller than with full debug info (fewer files to write and for the Mac's scanners to check).
-# No incremental: a ticket copy builds our own crates once or twice, where incremental data only adds about 1 GB and
-# makes the build slower. It doesn't carry over between copies either (rustc's records name each copy's own paths):
-# a copy seeded with another copy's incremental data took 49 s for a one-line change, 35 s without it. What copies
-# share is the library crates, through a seeded build folder (scripts/test-server.ts) and sccache.
+# debug = 0 saved another 0.5 GB but no time (15-16 s a change either way), so line tables stay.
+# Incremental (cargo uses it only for our own crates; libraries still come from sccache, which can't cache an
+# incremental compile): a one-line change, `cargo test --no-run`, measured 2026-12-13 on a busy Mac (load 12-35),
+# before rust/board was split into crates:
+# rust/board/src/provider/ 48 s -> 15 s, rust/board/src/core.rs 61 s -> 26 s, rust/core/ 86 s -> 26 s, and a board
+# change while 2 other copies build 106 s -> 20 s. A first build from an empty folder is no slower (112 s vs 97 s,
+# both from a warm sccache). The cost is disk: target/debug grows from 1.8 GB to 2.9 GB (1.7 GB of incremental data).
+# Incremental data never moves between copies: rustc's records name each copy's own paths (a copy seeded with
+# another's took 49 s for a one-line change, 35 s without), so the shared seed (scripts/test-server.ts) leaves
+# target/debug/incremental out. On macOS the dev default split-debuginfo = "unpacked" is already in effect, and the
+# Apple linker stays: rust-lld (shipped with the toolchain) took the same 2-3 s per test binary and was slower on the
+# board's test binary.
 [profile.dev]
 debug = "line-tables-only"
-incremental = false
+incremental = true

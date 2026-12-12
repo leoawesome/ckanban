@@ -2,7 +2,7 @@
 
 /**
  * A question the daemon wants the user to answer before it goes on (e.g. a run and a huddle on the same ticket).
- * "huddle-open" carries the huddle's state (rust/board/src/tickets/huddle_gate.rs): working, quiet (nothing open, but
+ * "huddle-open" carries the huddle's state (rust/board/crates/data/src/tickets/huddle_gate.rs): working, quiet (nothing open, but
  * not closed), or closeRequested (asked to close; it reaches the UI only while a hand-in waits for a decision).
  */
 export interface ServerConfirm {

@@ -141,7 +141,7 @@ export function plainAction(label: string): string | null {
 }
 
 /**
- * The run's live line from the server (rust/board/src/runs/activity.rs describe_tool: "Reading Card.tsx", "Running gh",
+ * The run's live line from the server (rust/board/crates/base/src/runs/activity.rs describe_tool: "Reading Card.tsx", "Running gh",
  * "claude-in-chrome: computer") in the same plain words; null when it isn't a step (a sentence Claude wrote, the
  * thinking marker), so the caller says "thinking". Starting, stopping and retry lines pass through as they are.
  */

@@ -7,6 +7,6 @@ changed on every board meanwhile, in three groups (Needs you, Finished, Still wo
   the on/off setting (`ckanban.recap.on`, on by default), and the window's texts. Tests in `recap.test.ts`.
 - `useRecap.ts`: checks on opening the page, on showing it again and once a minute while it is shown (a Mac that slept
   with the page open), saves the time when the page is hidden, and loads `GET /api/tickets?scope=since` (the server
-  picks and groups the cards: `rust/board/src/index/recap.rs`, see `contracts/api.md`).
+  picks and groups the cards: `rust/board/crates/data/src/index/recap.rs`, see `contracts/api.md`).
 - `RecapDialog.tsx`: the window (`Modal.tsx`: centred on a computer, a bottom sheet on a phone).
 - `RecapSection.tsx`: the "When I come back" switch in Notifications.

@@ -113,7 +113,7 @@ export interface InboxItem {
 }
 
 /**
- * GET /api/messages/alerts (rust/board/src/helper/alerts.rs): the urgent alerts still waiting on the user, then the ones
+ * GET /api/messages/alerts (rust/board/crates/helper/src/helper/alerts.rs): the urgent alerts still waiting on the user, then the ones
  * handled in the last 7 days. Both lists are capped by the server (its message list keeps 30 days).
  */
 export interface AlertsView {
