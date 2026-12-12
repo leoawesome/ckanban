@@ -86,6 +86,14 @@ fn runs_program(line: &str, name: &str) -> bool {
     line.split_whitespace().any(|w| w.rsplit('/').next() == Some(name))
 }
 
+/// Words every AI command line contains (`is_ai_command` is never true without one): "claude" and the other AIs'
+/// program names. Lets the process list skip other processes before copying their arguments.
+pub fn ai_program_names() -> Vec<String> {
+    let mut names = vec!["claude".to_string()];
+    names.extend([CODEX, GEMINI, GROK].iter().map(|ai| command_name(ai)));
+    names
+}
+
 /// A command line of any AI's program (what the terminal watcher keeps from its one `ps`).
 pub fn is_ai_command(line: &str) -> bool {
     super::claude::install::is_claude_command(line) || [CODEX, GEMINI, GROK].iter().any(|ai| runs_program(line, &command_name(ai)))

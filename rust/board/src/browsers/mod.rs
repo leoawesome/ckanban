@@ -18,6 +18,7 @@ pub mod chromes;
 pub mod devices;
 pub mod js;
 pub mod own_chrome;
+pub mod procs;
 pub mod routes;
 pub mod shell;
 pub mod sign_in;

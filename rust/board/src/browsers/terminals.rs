@@ -1,5 +1,6 @@
 //! Which tickets have their conversation open in a terminal right now (port of `src/browser/terminals.ts`,
-//! `terminalOpen` in a ticket's view). One `ps` per poll for all tickets; views read the last result.
+//! `terminalOpen` in a ticket's view). One read of the process list per poll for all tickets (inside the daemon on
+//! macOS, `procs.rs`; `ps` elsewhere); views read the last result.
 //!
 //! Every ticket with a conversation counts (Bun only watched tickets linked from an existing session, with a
 //! `workdir`; a ticket's own "open in terminal" command resumes the same way, so the card never showed it). Each
@@ -22,7 +23,7 @@ use std::time::Duration;
 use parking_lot::Mutex;
 
 use super::shell::is_claude_command;
-use crate::provider::terminal::{is_ai_command, is_open_command};
+use crate::provider::terminal::{ai_program_names, is_ai_command, is_open_command};
 use crate::api::SessionInfo;
 
 /// A ticket with a conversation a terminal may have open.
@@ -101,8 +102,16 @@ pub struct TerminalWatcher {
     timer: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
-/// `ps -axo args=`, the lines of an AI's program only (claude, codex, agy, grok).
+/// The command lines of an AI's program only (claude, codex, agy, grok): read inside the daemon on the blocking pool
+/// (`procs::command_lines`, macOS), else one `ps -axo args=` as before.
 async fn ai_commands() -> Vec<String> {
+    if let Ok(Some(lines)) = tokio::task::spawn_blocking(|| {
+        let names = ai_program_names();
+        super::procs::command_lines(&names.iter().map(String::as_str).collect::<Vec<_>>(), is_ai_command)
+    })
+    .await {
+        return lines;
+    }
     let out = tokio::process::Command::new("ps").args(["-axo", "args="]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().await;
     match out {
         Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).split('\n').filter(|l| !l.is_empty() && is_ai_command(l)).map(str::to_string).collect(),
@@ -167,7 +176,7 @@ impl TerminalWatcher {
     pub async fn poll(self: &Arc<Self>) {
         let me = self.clone();
         let Ok(linked) = tokio::task::spawn_blocking(move || me.linked()).await else { return };
-        // No conversation on any board: nothing to look for (and no `ps`).
+        // No conversation on any board: nothing to look for (and no process list read).
         let cmds = if linked.iter().all(|b| b.rows.is_empty()) { Vec::new() } else { ai_commands().await };
         let me = self.clone();
         let Ok(next) = tokio::task::spawn_blocking(move || me.matches(linked, &cmds)).await else { return };
