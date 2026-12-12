@@ -658,6 +658,38 @@ pub fn chat_prompt(
     )
 }
 
+/// Which rules a chat message's full note gave this conversation: the session and a digest of the note without the
+/// typed text, so any change to the rules (mode, role, ticket state, settings, a newer board) sends them in full again.
+/// The board saves it on the ticket (`chatRules`) when it sends the full note; the same key next time means
+/// `chat_brief_prompt` is enough. `full` is `chat_prompt`'s answer, `text` the typed message.
+pub fn chat_rules_key(session_id: &str, full: &str, text: &str) -> String {
+    let typed = js::trim(text);
+    let rules = full.strip_prefix(typed).unwrap_or(full);
+    let digest = crate::chat::sha256::hex(rules.as_bytes());
+    format!("{session_id}|{}", &digest[..16])
+}
+
+/// A chat message in a conversation that already has the board's full chat rules (`chat_rules_key` matched): the
+/// typed text with a short note instead of the ~14,000 characters of rules again. The full note comes back when
+/// the session or the rules change, or after the conversation was summarized (`compact_boundary`).
+pub fn chat_brief_prompt(t: &Ticket, text: &str, mode: &str, output_dir: &str) -> String {
+    let typed = js::trim(text);
+    let refine = mode == "refine";
+    let body = cat!(
+        "(Sent from the kanban board's ticket chat for \"",
+        t.title,
+        "\". The user reads your reply there, not in a terminal.)\nThe board's rules for this chat, from its earlier messages in this conversation, still apply.",
+        if refine {
+            cat!(" You are still shaping this ticket before any work starts: don't change the project's files.\n\nCurrent ticket description:\n", body_or(t, "(empty)"))
+        } else {
+            cat!(" Save research/writing deliverables in ", output_dir, ".\n\n", RESULT_RULE)
+        },
+        "\n\n",
+        *REPLY_RULE,
+    );
+    cat!(typed, "\n\n", context("", &body, &[]))
+}
+
 /// A work run in a copy whose setup command hasn't run (`setupNote`).
 pub fn setup_note(slug: &str, id: &str) -> String {
     cat!(
@@ -798,6 +830,25 @@ pub fn form_closed_note(skipped_questions: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn chat_rules_key_follows_the_rules_not_the_message() {
+        use super::{chat_brief_prompt, chat_prompt, chat_rules_key};
+        let t = crate::prompts::types::Ticket { id: "t1".into(), title: "T".into(), body: "the plan".into(), status: "in_progress".into(), ..Default::default() };
+        let act = |text: &str| chat_prompt(&t, text, "act", "/o", false, "none", false, "", None, None);
+        let key = |text: &str| chat_rules_key("s1", &act(text), text);
+        assert_eq!(key("hi"), key("something else entirely"));
+        assert_ne!(key("hi"), chat_rules_key("s2", &act("hi"), "hi"));
+        let refine = chat_prompt(&t, "hi", "refine", "/o", false, "none", false, "", None, None);
+        assert_ne!(key("hi"), chat_rules_key("s1", &refine, "hi"));
+        // The brief note keeps the result line and the reply rules, at a small part of the full size.
+        let brief = chat_brief_prompt(&t, "hi", "act", "/o");
+        assert!(brief.starts_with("hi\n\n<ckanban-context"));
+        assert!(brief.contains("CKANBAN_RESULT") && brief.contains("# How to write your reply"));
+        assert!(brief.len() * 3 < act("hi").len(), "brief {} vs full {}", brief.len(), act("hi").len());
+        let brief = chat_brief_prompt(&t, "hi", "refine", "/o");
+        assert!(brief.contains("the plan") && brief.contains("don't change the project's files") && !brief.contains("CKANBAN_RESULT"));
+    }
+
     #[test]
     fn refine_context_names_the_ai() {
         let mut t = crate::prompts::types::Ticket { id: "t1".into(), title: "T".into(), status: "planning".into(), ..Default::default() };

@@ -527,7 +527,19 @@ impl RunLoop {
                 } else if let Some(c) = &chat {
                     let list = self.tickets.list(slug);
                     let place = if refine && role.is_none() { follow_up_place(&list, &t.id) } else { None };
-                    let mut x = crate::prompts::chat::chat_prompt(&pticket, &c.text, &c.mode, &out_s, artifacts, repo, session.in_place, &recall, role.as_ref(), place.as_ref());
+                    let full = crate::prompts::chat::chat_prompt(&pticket, &c.text, &c.mode, &out_s, artifacts, repo, session.in_place, &recall, role.as_ref(), place.as_ref());
+                    // The conversation already has these exact rules from an earlier message: send a short note
+                    // instead of them again (`chatRules`; cleared when Claude summarizes the conversation).
+                    let brief_ok = session.existed && c.slash.is_none() && !fresh_chat && !one_session_chat && !planning_fresh && !handoff && !matches!(&role, Some(RunRole::Tool(_)));
+                    let key = brief_ok.then(|| crate::prompts::chat::chat_rules_key(&session.session_id, &full, &c.text));
+                    let mut x = match &key {
+                        Some(k) if ts(&t, "chatRules") == Some(k.as_str()) => crate::prompts::chat::chat_brief_prompt(&pticket, &c.text, &c.mode, &out_s),
+                        Some(k) => {
+                            self.patch_quiet(slug, id, obj(json!({ "chatRules": k })));
+                            full
+                        }
+                        None => full,
+                    };
                     // Typed instead of answering the open form: tell Claude the form closed unanswered.
                     if c.user && c.slash.is_none() && !c.text.trim_start().starts_with(super::rules::ANSWER_PREFIX) {
                         x.push_str(&crate::prompts::chat::form_skipped_note(self.open_form(&t).len()));
@@ -919,6 +931,10 @@ impl RunLoop {
             }
         }
         self.watch_workflows(slug, id, ev, spend, provider.as_ref());
+        // Claude summarized the conversation: the chat rules it had may be gone, so the next message sends them again.
+        if ty == Some("system") && ev.get("subtype").and_then(Value::as_str) == Some("compact_boundary") {
+            self.patch_quiet(slug, id, obj(json!({ "chatRules": null })));
+        }
         if self.versions.learn(ev) {
             // Learned a newer model version: nothing else to do here (the file is saved).
         }
@@ -1695,6 +1711,30 @@ mod one_session_prompt_tests {
         let refine = Chat { text: "Hi".into(), mode: "refine".into(), user: true, ..Default::default() };
         let (prompt, marked) = prompt_of(&runs, &planning, Some(refine), true).await;
         assert!(!marked && !prompt.contains("This ticket now runs as one session"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_chat_message_sends_the_full_rules_once_per_conversation() {
+        let (_d, core, runs) = board();
+        let id = make(&core, json!({ "status": "review", "runCount": 1, "sessionStarted": true }));
+        let full_marker = "Act on the message as you would in an interactive session";
+        let (first, _) = prompt_of(&runs, &id, Some(act("Hi")), true).await;
+        assert!(first.contains(full_marker), "{first}");
+        // Same session and rules: a short note, which still asks for the result line.
+        let (second, _) = prompt_of(&runs, &id, Some(act("And now?")), true).await;
+        assert!(second.starts_with("And now?") && !second.contains(full_marker) && second.contains("CKANBAN_RESULT"), "{second}");
+        assert!(second.len() * 3 < first.len());
+        // Another mode means other rules: full again.
+        let refine = Chat { text: "Plan it".into(), mode: "refine".into(), user: true, ..Default::default() };
+        let (third, _) = prompt_of(&runs, &id, Some(refine), true).await;
+        assert!(third.contains("You are helping the user shape this ticket"), "{third}");
+        // Claude summarized the conversation (or it was rewound): the board forgets, and sends them in full.
+        core.tickets.patch("b", &id, json!({ "chatRules": null }).as_object().unwrap().clone()).unwrap();
+        let (fourth, _) = prompt_of(&runs, &id, Some(act("Hi")), true).await;
+        assert!(fourth.contains(full_marker));
+        // A conversation that doesn't exist yet always gets them.
+        let (fresh, _) = prompt_of(&runs, &id, Some(act("Hi")), false).await;
+        assert!(fresh.contains(full_marker));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

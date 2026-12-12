@@ -148,12 +148,14 @@ function masker(): (text: string) => string {
     // A ticket's review size came after Bun (review-size.test.ts checks it).
     .replace(/^changeSize:\n(?:  .*\n)*/gm, "")
     // What a run did came after Bun too (run-steps.test.ts checks it).
-    .replace(/^runSteps:\n(?:  .*\n)*/gm, "");
+    .replace(/^runSteps:\n(?:  .*\n)*/gm, "")
+    // Which chat rules a conversation already has came after Bun too (runloop tests check it).
+    .replace(/^chatRules: .*\n/gm, "");
 }
 
-/** Keys sorted (key order isn't part of the API), the linker's racy marks, the review size and what a run did (after Bun) dropped. */
+/** Keys sorted (key order isn't part of the API), the linker's racy marks, the review size, what a run did and the chat rules mark (after Bun) dropped. */
 const sorted = (v: unknown): unknown => Array.isArray(v) ? v.map(sorted)
-  : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== "parentChecked" && k !== "parentSuggestion" && k !== "changeSize" && k !== "runSteps").sort(([x], [y]) => x.localeCompare(y)).map(([k, x]) => [k, sorted(x)])) : v;
+  : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== "parentChecked" && k !== "parentSuggestion" && k !== "changeSize" && k !== "runSteps" && k !== "chatRules").sort(([x], [y]) => x.localeCompare(y)).map(([k, x]) => [k, sorted(x)])) : v;
 
 const roots: string[] = [];
 afterAll(() => {
