@@ -389,7 +389,8 @@ export function App() {
   }, [slug]);
 
   // Ticket ids in any text on the page link to their ticket (Markdown, TicketText): one shared finder asks the board.
-  const ticketFind = useMemo(() => ticketFinder(async (ids) => (await api.lookupTickets(ids, slugRef.current)).tickets ?? {}), []);
+  // One finder per board: the answer prefers the board shown, so an id on two boards is asked again after a switch.
+  const ticketFind = useMemo(() => ticketFinder(async (ids) => (await api.lookupTickets(ids, slug)).tickets ?? {}), [slug]);
   const ticketLinks = useMemo<TicketLinks>(() => ({ ...ticketFind, open: openTicket, board: slug }), [ticketFind, openTicket, slug]);
 
   // The board's cards open their ticket (stable, so the memoised cards don't redraw on every render).

@@ -1,4 +1,6 @@
 /** Ticket ids ("t_20261114_ekqu") in text: found where they stand as a word, so the view can link them (StatusBlock, Markdown). */
+import { MAX_LINKED_IDS } from "../../lib/ticketLinkContext";
+
 export type TextPart = { text: string } | { id: string; title: string };
 
 /**
@@ -13,9 +15,22 @@ export function ticketIdMatches(text: string): { id: string; at: number }[] {
   return [...text.matchAll(ID)].map((m) => ({ id: m[0], at: m.index! }));
 }
 
-/** The ticket ids in a text (each once, in order). */
+/** The ticket ids in a text (each once, in order), at most `MAX_LINKED_IDS`: the ones worth looking up. */
 export function ticketIdsIn(text: string): string[] {
-  return [...new Set(ticketIdMatches(text).map((m) => m.id))];
+  return [...new Set(ticketIdMatches(text).map((m) => m.id))].slice(0, MAX_LINKED_IDS);
+}
+
+/**
+ * Where the ids to link stand: those of the text's first `MAX_LINKED_IDS` distinct ids (the rest stay plain text).
+ * `keep`: the ids already kept, shared across the pieces of one message (a rendered message is many text nodes).
+ */
+export function linkableIdMatches(text: string, keep = new Set<string>()): { id: string; at: number }[] {
+  return ticketIdMatches(text).filter((m) => {
+    if (keep.has(m.id)) return true;
+    if (keep.size >= MAX_LINKED_IDS) return false;
+    keep.add(m.id);
+    return true;
+  });
 }
 
 /**

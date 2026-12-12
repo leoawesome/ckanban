@@ -1,6 +1,6 @@
 // The shared ticket-id finder: one request for everything drawn together, a memory, chunks of 100 (ticketLinkContext.ts).
 import { expect, test } from "bun:test";
-import { LOOKUP_CHUNK, ticketFinder, type TicketHit } from "./ticketLinkContext";
+import { LOOKUP_CHUNK, MAX_LINKED_IDS, ticketFinder, type TicketHit } from "./ticketLinkContext";
 
 const hit = (title: string): TicketHit => ({ board: "kanban", boardName: "Kanban", title });
 
@@ -54,7 +54,15 @@ test("a failed request leaves its ids to ask again at once", async () => {
 test("more than 100 ids go in requests of at most 100", async () => {
   const f = fake({});
   const { find } = ticketFinder(f.lookup);
-  const ids = Array.from({ length: 250 }, (_, i) => `t_20261212_${i.toString(36).padStart(4, "0")}`);
+  const ids = Array.from({ length: 150 }, (_, i) => `t_20261212_${i.toString(36).padStart(4, "0")}`);
   await find(ids);
-  expect(f.calls.map((c) => c.length)).toEqual([LOOKUP_CHUNK, LOOKUP_CHUNK, 50]);
+  expect(f.calls.map((c) => c.length)).toEqual([LOOKUP_CHUNK, 50]);
+});
+
+test("one call looks up at most MAX_LINKED_IDS ids, the first ones", async () => {
+  const f = fake({});
+  const { find } = ticketFinder(f.lookup);
+  const ids = Array.from({ length: 3000 }, (_, i) => `t_20261212_${i.toString(36).padStart(4, "0")}`);
+  await find(ids);
+  expect(f.calls.flat()).toEqual(ids.slice(0, MAX_LINKED_IDS));
 });

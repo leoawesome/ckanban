@@ -5,7 +5,7 @@
  * Claude wrote. Ids in links, buttons and diagrams are left alone.
  */
 import { hashFor } from "../../app/hash";
-import { ticketIdMatches, titleNearby } from "../board/ticketLinks";
+import { linkableIdMatches, titleNearby } from "../board/ticketLinks";
 import type { TicketHit } from "../../lib/ticketLinkContext";
 
 const SKIP = "a, button, svg, .diagram, code.language-mermaid, .cmd-chip, .tk-id";
@@ -39,9 +39,11 @@ export function ticketChips(doc: Document, found: ReadonlyMap<string, TicketHit>
     const n = walker.currentNode as Text;
     if (n.nodeValue?.includes("t_") && !n.parentElement?.closest(SKIP)) nodes.push(n);
   }
+  // Only the message's first MAX_LINKED_IDS (ticketLinkContext.ts) distinct ids are wrapped (and were looked up); later ones stay plain text.
+  const seen = new Set<string>();
   for (const node of nodes) {
     const text = node.nodeValue ?? "";
-    const hits = ticketIdMatches(text);
+    const hits = linkableIdMatches(text, seen);
     if (!hits.length) continue;
     const parent = node.parentElement;
     const noTitle = !!parent?.closest(NO_TITLE);

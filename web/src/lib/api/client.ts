@@ -342,10 +342,10 @@ export const api = {
     if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
     return r.text();
   },
-  /** Which of these file paths (as written in a chat message) exist in the ticket's folders. */
   /** Which of these ticket ids are tickets, on any board (`board`: the one the page shows, preferred when an id is on several). */
   lookupTickets: (ids: string[], board?: string | null) =>
     req<{ tickets: Record<string, TicketHit> }>("POST", "/api/tickets/lookup", { ids, ...(board ? { board } : {}) }),
+  /** Which of these file paths (as written in a chat message) exist in the ticket's folders. */
   findFiles: (slug: string, id: string, paths: string[]) =>
     req<{ found: Record<string, { root: FileRootName; rel: string }> }>("POST", `${t(slug, id)}/find-files`, { paths }),
   ticketFile: (slug: string, id: string, path: string) =>

@@ -23,10 +23,14 @@ pub fn is_ticket_id(s: &str) -> bool {
     b.len() > 9 && b[..8].iter().all(u8::is_ascii_digit) && b[8] == b'_' && b[9..].iter().all(|c| c.is_ascii_digit() || c.is_ascii_lowercase())
 }
 
-/// The ids to look up: the strings among `ids` that are ticket ids, without repeats, at most `MAX_IDS`.
+/// At most this many entries of the `ids` array are read (a body may hold millions); later ones are ignored.
+pub const MAX_ENTRIES: usize = 1_000;
+
+/// The ids to look up: the strings among the first `MAX_ENTRIES` of `ids` that are ticket ids, without repeats, at
+/// most `MAX_IDS`.
 pub fn wanted_ids(ids: &[Value]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for s in ids.iter().filter_map(Value::as_str).filter(|s| is_ticket_id(s)) {
+    for s in ids.iter().take(MAX_ENTRIES).filter_map(Value::as_str).filter(|s| is_ticket_id(s)) {
         if out.len() >= MAX_IDS {
             break;
         }
@@ -104,5 +108,13 @@ mod tests {
         assert_eq!(w.len(), MAX_IDS);
         assert_eq!(w[0], "t_20260101_a");
         assert_eq!(w[1], "t_20260101_n0");
+    }
+
+    #[test]
+    fn stops_reading_after_max_entries() {
+        let mut ids: Vec<Value> = vec![json!(1); MAX_ENTRIES - 1];
+        ids.push(json!("t_20260101_a"));
+        ids.push(json!("t_20260101_b"));
+        assert_eq!(wanted_ids(&ids), vec!["t_20260101_a".to_string()]);
     }
 }

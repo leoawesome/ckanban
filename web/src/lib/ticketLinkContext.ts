@@ -26,6 +26,12 @@ export const TicketLinkContext = createContext<TicketLinks | null>(null);
 const MISSING_TTL = 60_000;
 /** Most ids one lookup request carries (the daemon reads no more). */
 export const LOOKUP_CHUNK = 100;
+/**
+ * Most distinct ids one text links (the first ones; later ids stay plain text). A tool's output can list a whole
+ * tickets folder (thousands of ids, and it grows with the board): without a cap that would be dozens of lookups and
+ * thousands of links for one message.
+ */
+export const MAX_LINKED_IDS = 200;
 
 /**
  * `find` and `known` with a memory: found ids stay found, missing ones are rechecked after a while. Calls made together
@@ -62,7 +68,7 @@ export function ticketFinder(lookup: (ids: string[]) => Promise<Record<string, T
     return out;
   };
   const find = async (ids: string[]) => {
-    const unique = [...new Set(ids)];
+    const unique = [...new Set(ids)].slice(0, MAX_LINKED_IDS); // one text's ids, capped (MAX_LINKED_IDS)
     const ask = unique.filter((id) => !found.has(id) && !asking.has(id) && !(now() - (missing.get(id) ?? -Infinity) < MISSING_TTL));
     if (ask.length) {
       if (!batch) {

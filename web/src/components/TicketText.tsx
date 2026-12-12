@@ -1,6 +1,6 @@
 import { Fragment, useContext, useEffect, useMemo, useState, type MouseEvent } from "react";
 import { hashFor } from "../app/hash";
-import { ticketIdMatches, titleNearby } from "../features/board/ticketLinks";
+import { linkableIdMatches, titleNearby } from "../features/board/ticketLinks";
 import { ticketLinkLabel } from "../features/chat/ticketChips";
 import { TicketLinkContext, type TicketHit } from "../lib/ticketLinkContext";
 
@@ -26,7 +26,7 @@ export function useTicketHits(ids: string[]): ReadonlyMap<string, TicketHit> {
  */
 export function TicketText({ text, noTitle }: { text: string; noTitle?: boolean }) {
   const tickets = useContext(TicketLinkContext);
-  const matches = useMemo(() => (tickets ? ticketIdMatches(text) : []), [text, tickets]);
+  const matches = useMemo(() => (tickets ? linkableIdMatches(text) : []), [text, tickets]);
   const ids = useMemo(() => [...new Set(matches.map((m) => m.id))], [matches]);
   const found = useTicketHits(ids);
   if (!tickets || !matches.length) return <>{text}</>;
