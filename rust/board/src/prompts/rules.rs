@@ -17,6 +17,15 @@ macro_rules! wait_rule {
 }
 pub const WAIT_RULE: &str = wait_rule!();
 
+/// Long command output (test suites, builds, logs) goes to a file and only the failures or last lines come back, so
+/// passing-test noise doesn't fill the run's context. Part of `RESULT_RULE`; huddle helpers get it in their own rules.
+macro_rules! long_output_rule {
+    () => {
+        "Long command output fills your context and pushes out the task. When a command may print more than about 100 lines (a test suite, a build, a log), send its full output to a file in a `logs` folder inside your outputs folder (for example `mkdir -p <outputs folder>/logs && bun run test > <outputs folder>/logs/tests.log 2>&1`), then read back only what you need: the failures and errors (grep) or the last lines (tail). If the user may want the full output, give that log file's path in backticks: the board turns it into a link."
+    };
+}
+pub const LONG_OUTPUT_RULE: &str = long_output_rule!();
+
 /// Claude's own line on the card ("did X, next is Y"): part of `RESULT_RULE`, so every run kind that works a ticket gets it.
 macro_rules! card_note_rule {
     () => {
@@ -27,6 +36,8 @@ pub const CARD_NOTE_RULE: &str = card_note_rule!();
 
 pub const RESULT_RULE: &str = concat!(
     wait_rule!(),
+    " ",
+    long_output_rule!(),
     "\n\n",
     card_note_rule!(),
     "\n\n",

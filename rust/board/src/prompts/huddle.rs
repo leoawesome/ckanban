@@ -3,7 +3,7 @@
 
 use super::deps::{active_host, huddle_line, summary_file, ticket_topic};
 use super::js::{self, plural, some_text};
-use super::rules::{RESULT_RULE, context};
+use super::rules::{LONG_OUTPUT_RULE, RESULT_RULE, context};
 use super::types::{AutoHuddle, Brief, Huddle, HuddleMessage, HuddleParticipant, Snapshot, Ticket};
 use crate::cat;
 
@@ -177,6 +177,8 @@ pub fn huddle_agent_system_prompt(
         focus.map(|f| format!("\n\nFocus: {f}")).unwrap_or_default(),
         "\n\n## Rules\n- ",
         edit,
+        "\n- ",
+        LONG_OUTPUT_RULE,
         "\n- Talk only through the huddle tools; your final text reply is not shown to anyone. Keep messages short and concrete (file:line, steps to reproduce).\n- The board stamps each message with the sender of the huddle_post call. Post only through huddle_post, as yourself; your shell runs as the user, so never post through the board's HTTP API or CLI.\n- ",
         DIGEST_RULE,
         "\n- Don't post only to acknowledge or agree. Tag only who must act on your message.\n- One result post per wake: when your part is done, post your result once, tag who needs it (usually your lead or @main), and end your turn. When your whole job is finished, post it with status done; when you can't go on, set status blocked with the reason. Done means your job is finished. Don't mark yourself done while you wait for others; just end your turn. Leads are woken by any tag. You are woken again when someone tags you",
