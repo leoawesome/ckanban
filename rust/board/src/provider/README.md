@@ -144,6 +144,9 @@ desktop app); `agy acp` and `agy -p` offer no browser tools at all (agy's browse
 Grok has only `web_fetch`/`web_search` (it read the page). If Codex's `chrome` backend is turned on later, it drives
 the user's own Chrome, the one Claude in Chrome uses: its runs take the device named `chrome` first (the prompt's
 own-browser line says so).
+Board runs of Codex switch its own `browser`, `computer-use` and `unified-computer-use` plugins (`@openai-bundled`) off
+with `-c plugins.<id>.enabled=false` (`codex/runner.rs`, `plugins_off`), so they no longer fail or write
+`::browser-complete{...}` into the chat; the user's `~/.codex/config.toml` and the board's tool servers stay as they are.
 
 Rewind, Fork from here and Branch of tickets go by the ticket's AI. `rewind` (Rewind and Fork from here) and `branch`
 (Branch) say what it can. Claude's session file is cut and copied by the board (`chat/rewind.rs`, `runloop/branch.rs`),
