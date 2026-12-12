@@ -37,7 +37,7 @@ const TASKS_LISTED: usize = 15;
 
 /// The chat message a hand-off sends to start the new AI (its prompt then carries the summary).
 pub fn handoff_text(from: &str) -> String {
-    format!("Continue the work on this ticket. You take over from {}: the hand-off summary below says where it stands.", provider_name(from))
+    format!("Continue the work on this ticket. You take over from {}: the hand-off summary sent with this message says where it stands.", provider_name(from))
 }
 
 /// `text` cut to its first `n` words (whitespace kept as written), with "…" when it was longer.
@@ -336,7 +336,8 @@ impl RunLoop {
         if !status.is_empty() {
             s.push_str(&format!("\n## Where it stands (status.md)\n{}\n", cap(status, STATUS_WORDS)));
         }
-        let mut left = Vec::new();
+        let report = read_capped(&self.tickets.ticket_dir(slug, &t.id).join("outputs").join("report.md"));
+        let mut left = left_items(&LeftFrom { from: &f, outcome: t.s("outcome"), last_result: last, body, status, report: &report });
         if let Some(note) = t.s("runNote").map(crate::runs::js::trim).filter(|x| !x.is_empty()) {
             left.push(format!("- Last step noted on the card: {}", cap(note, LEFT_WORDS)));
         }
@@ -406,6 +407,92 @@ impl RunLoop {
     }
 }
 
+/// What the summary's "What is left" is built from: things the ticket already has (no transcript).
+pub struct LeftFrom<'a> {
+    /// The old AI's name.
+    pub from: &'a str,
+    /// The ticket's `outcome` (how its last run ended).
+    pub outcome: Option<&'a str>,
+    /// The last run's result summary.
+    pub last_result: Option<&'a str>,
+    /// The ticket's description (its unchecked items and "Acceptance criteria").
+    pub body: &'a str,
+    /// outputs/status.md ("Next step", "Waiting on you").
+    pub status: &'a str,
+    /// outputs/report.md (a section about what is left or next).
+    pub report: &'a str,
+}
+
+/// Unchecked items of the description listed in "What is left".
+const UNCHECKED_LISTED: usize = 15;
+
+/// "What is left", one "- " line each: how the last run ended, the status file's next step and what waits on the user,
+/// the description's unchecked items and acceptance criteria, and the last report's section on what is left. Each part
+/// is capped (`LEFT_WORDS`), so the whole stays bounded.
+pub fn left_items(x: &LeftFrom) -> Vec<String> {
+    let mut out = Vec::new();
+    let said = x.last_result.map(crate::runs::js::trim).filter(|l| !l.is_empty()).map(|l| format!(": {}", cap(l.lines().next().unwrap_or(l), 60))).unwrap_or_default();
+    match x.outcome {
+        Some("limit") => out.push(format!("- {}'s last run stopped at its usage limit, maybe mid-step: pick up where the files leave off.", x.from)),
+        Some("blocked") => out.push(format!("- The last run was blocked{said}")),
+        Some("questions") => out.push(format!("- The last run waited for the user's answers{said}")),
+        Some("error") => out.push(format!("- The last run ended with an error{said}")),
+        Some("done") => out.push("- The last run reported its work done: check the goal and acceptance criteria against the files and finish what is missing.".into()),
+        _ => {}
+    }
+    for (name, words) in [("Next step", "Next step (status.md)"), ("Waiting on you", "Waiting on the user (status.md)")] {
+        if let Some(sec) = md_section(x.status, |h| h.eq_ignore_ascii_case(name)) {
+            out.push(format!("- {words}: {}", cap(&one_line(&sec), LEFT_WORDS)));
+        }
+    }
+    let unchecked: Vec<&str> = x.body.lines().map(str::trim).filter(|l| l.starts_with("- [ ]") || l.starts_with("* [ ]")).collect();
+    for l in unchecked.iter().take(UNCHECKED_LISTED) {
+        out.push(format!("- Not ticked yet: {}", cap(l[5..].trim(), 40)));
+    }
+    if unchecked.len() > UNCHECKED_LISTED {
+        out.push(format!("- and {} more unticked items", unchecked.len() - UNCHECKED_LISTED));
+    }
+    if let Some(sec) = md_section(x.body, |h| h.to_ascii_lowercase().starts_with("acceptance")) {
+        out.push(format!("- Acceptance criteria to meet: {}", cap(&one_line(&sec), LEFT_WORDS)));
+    }
+    if let Some(sec) = md_section(x.report, |h| {
+        let h = h.to_ascii_lowercase();
+        h.contains("left") || h.contains("next") || h.contains("todo") || h.contains("to do")
+    }) {
+        out.push(format!("- The last report says: {}", cap(&one_line(&sec), LEFT_WORDS)));
+    }
+    out
+}
+
+/// The text under the first markdown heading whose title (without its #s) passes `want`, up to the next heading of the
+/// same or a higher level; None when there is none or it is empty.
+fn md_section(md: &str, want: impl Fn(&str) -> bool) -> Option<String> {
+    let level = |l: &str| {
+        let n = l.bytes().take_while(|&b| b == b'#').count();
+        (n > 0 && n <= 6 && l[n..].starts_with(' ')).then_some(n)
+    };
+    let mut lines = md.lines();
+    let mut at = None;
+    for l in lines.by_ref() {
+        if let Some(n) = level(l)
+            && want(l[n..].trim())
+        {
+            at = Some(n);
+            break;
+        }
+    }
+    let n = at?;
+    let body: Vec<&str> = lines.take_while(|l| level(l).is_none_or(|m| m > n)).collect();
+    let text = body.join("\n");
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+/// A section's lines joined into one ("a; b"), list marks dropped.
+fn one_line(text: &str) -> String {
+    text.lines().map(|l| l.trim().trim_start_matches(['-', '*']).trim()).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("; ")
+}
+
 /// The start of a regular file (not a link), at most `STATUS_BYTES`; "" when there is none.
 fn read_capped(path: &std::path::Path) -> String {
     use std::io::Read;
@@ -454,6 +541,31 @@ mod tests {
         assert!(calls_connection(&call("mcp__claude_ai_Slack__send")));
         assert!(!calls_connection(&call("mcp__ckanban__set_note")));
         assert!(!calls_connection(&json!({ "type": "user" })));
+    }
+
+    #[test]
+    fn what_is_left_comes_from_the_ticket() {
+        let body = "Make a list.\n\n- [x] apples\n- [ ] pears\n\n## Acceptance criteria\n- three fruits\n- one per line\n\n## Open questions\nnone";
+        let status = "# Where we are\n\n## Next step\n\nFix task: phone picker.\n\n## Waiting on you\n\n- answer the colour question\n";
+        let report = "## Changed and why\nstuff\n## What is left\n- add bananas\n## Files\nfruits.md";
+        let left = left_items(&LeftFrom { from: "Claude", outcome: Some("limit"), last_result: Some("half done"), body, status, report });
+        assert_eq!(left, vec![
+            "- Claude's last run stopped at its usage limit, maybe mid-step: pick up where the files leave off.",
+            "- Next step (status.md): Fix task: phone picker.",
+            "- Waiting on the user (status.md): answer the colour question",
+            "- Not ticked yet: pears",
+            "- Acceptance criteria to meet: three fruits; one per line",
+            "- The last report says: add bananas",
+        ]);
+        let left = left_items(&LeftFrom { from: "Codex", outcome: Some("blocked"), last_result: Some("Needs the API key.\nMore."), body: "", status: "", report: "" });
+        assert_eq!(left, vec!["- The last run was blocked: Needs the API key."]);
+        assert!(left_items(&LeftFrom { from: "Codex", outcome: None, last_result: None, body: "", status: "", report: "" }).is_empty());
+        // Bounded: a long section is capped, many unticked items are counted.
+        let many = "- [ ] x\n".repeat(40);
+        let left = left_items(&LeftFrom { from: "Codex", outcome: None, last_result: None, body: &many, status: &format!("## Next step\n{}", "w ".repeat(5000)), report: "" });
+        assert!(word_count(&left[0]) <= LEFT_WORDS + 4);
+        assert_eq!(left.len(), 1 + UNCHECKED_LISTED + 1);
+        assert_eq!(handoff_text("claude"), "Continue the work on this ticket. You take over from Claude: the hand-off summary sent with this message says where it stands.");
     }
 
     #[test]

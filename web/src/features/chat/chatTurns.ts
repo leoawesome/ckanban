@@ -245,6 +245,19 @@ export function placeByTime<T extends { at: string }>(items: readonly T[], block
   return out;
 }
 
+/**
+ * Cards placed by time (placeByTime) that belong to a chat handed off to another AI: the ones placed just before a
+ * hand-off block came from the folded chat (they are older than the hand-off and newer than the block before it), so
+ * they go inside that block (`folded`, keyed by the block's index) instead of loose in the main view (`main`).
+ * folds: the indexes of the hand-off blocks.
+ */
+export function splitFolded<T>(placed: ReadonlyMap<number, T[]>, folds: ReadonlySet<number>): { main: Map<number, T[]>; folded: Map<number, T[]> } {
+  const main = new Map<number, T[]>();
+  const folded = new Map<number, T[]>();
+  for (const [i, items] of placed) (folds.has(i) ? folded : main).set(i, items);
+  return { main, folded };
+}
+
 const flat = (s: string) => s.replace(/\s+/g, " ").trim();
 
 /**

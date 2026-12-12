@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import { api, NotStarted, type HandoffInfo } from "../../lib/api";
 import type { ProviderId } from "../../lib/models";
-import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { HandoffConfirm } from "./HandoffConfirm";
 import { toast } from "../../components/toast";
 import { handoffChoices, lostTools, toolsWarning, type HandoffChoice } from "./handoffText";
 
@@ -73,15 +73,13 @@ export function HandoffButtons({ slug, ticketId, info, short = false, primary = 
         </button>
       ))}
       {ask && warn && (
-        <ConfirmDialog title={warn.title} confirmLabel={warn.confirm} busyLabel="Handing off…" tone="primary"
+        <HandoffConfirm title={warn.title} body={warn.body} confirm={warn.confirm}
           onCancel={() => setAsk(null)}
           onConfirm={async () => {
             await handOff(slug, ticketId, ask.id, ask.name);
             setAsk(null);
             onDone?.();
-          }}>
-          <p>{warn.body}</p>
-        </ConfirmDialog>
+          }} />
       )}
     </>
   );

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { dividerLabel, heldSteps, labelOutside, layoutTurns, outsideKey, telegramMarks, mergeTurnSteps, placeByTime, plainActivity, plainAction, plainStep, shortStep, stepsSummary, wakeLabel } from "./chatTurns";
+import { dividerLabel, heldSteps, labelOutside, layoutTurns, outsideKey, telegramMarks, mergeTurnSteps, placeByTime, plainActivity, splitFolded, plainAction, plainStep, shortStep, stepsSummary, wakeLabel } from "./chatTurns";
 
 const at = (min: number) => new Date(Date.UTC(2026, 9, 25, 6, 0) + min * 60_000).toISOString();
 const NOW = Date.UTC(2026, 9, 25, 8, 0);
@@ -257,4 +257,14 @@ test("telegramMarks: an outside message with the same text doesn't take the user
   const e = (uuid: string, min: number, peer?: object) => ({ uuid, at: at(min), role: "user", kind: "text", text: "ok", peer });
   const marks = telegramMarks([e("out", 0, { dir: "in", ticketId: null, outside: "Claude" }), e("tg", 1)], [{ at: at(1), text: "ok" }]);
   expect([...marks.in]).toEqual(["tg"]);
+});
+
+test("a handed-off chat's own cards go inside its fold, not loose before it", () => {
+  // Blocks: 0 = Claude's chat folded, 1 = Codex's chat folded, 2 and 3 = Gemini's messages.
+  const blockAts = ["2026-12-11T01:00:00Z", "2026-12-11T02:00:00Z", "2026-12-11T02:01:00Z", "2026-12-11T02:05:00Z"];
+  const tries = [{ at: "2026-12-11T00:50:00Z", n: "claude" }, { at: "2026-12-11T01:50:00Z", n: "codex" }, { at: "2026-12-11T02:06:00Z", n: "gemini" }];
+  const { main, folded } = splitFolded(placeByTime(tries, blockAts, { start: 0 }, true), new Set([0, 1]));
+  expect(folded.get(0)?.map((t) => t.n)).toEqual(["claude"]);
+  expect(folded.get(1)?.map((t) => t.n)).toEqual(["codex"]);
+  expect([...main.entries()].map(([i, ts]) => [i, ts.map((t) => t.n)])).toEqual([[4, ["gemini"]]]);
 });

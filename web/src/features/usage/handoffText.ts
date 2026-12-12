@@ -65,16 +65,23 @@ export function toolsWarning(to: string, lost: string): { title: string; body: s
   };
 }
 
-/** The settings picker's ask before changing the AI of a ticket that already has a chat. */
-export function switchAsk(from: ProviderId, to: ProviderId): { title: string; body: string; confirm: string } {
+/**
+ * The settings picker's ask before changing the AI of a ticket that already has a chat. lost (lostTools): the ticket
+ * used Claude in Chrome or Connections, so the same ask also says the new AI can't use them (one confirm, not two).
+ */
+export function switchAsk(from: ProviderId, to: ProviderId, lost: string | null = null): { title: string; body: string; warn: string | null; confirm: string } {
   const f = AI_NAMES[from];
   const t = AI_NAMES[to];
   return {
     title: `Hand this ticket to ${t}?`,
     body: `${t} can't continue ${f}'s chat. Start a new one with a summary? The old chat stays.`,
+    warn: lost ? `This ticket used ${lost}. ${t} can't, so steps that need ${lost.includes(" or ") ? "them" : "it"} will wait for you or be skipped.` : null,
     confirm: `Start on ${t}`,
   };
 }
+
+/** A message of an earlier (handed-off) chat as the read-only view shows it: without the run's CKANBAN_RESULT line. */
+export const earlierText = (text: string): string => text.replace(/^.*CKANBAN_RESULT:.*$/gm, "").trim();
 
 /** The chat's folded old chat: "Earlier chat with Claude · 42 messages" (phone: "Earlier chat with Claude (42)"). */
 export function earlierLabel(from: ProviderId, messages: number | null | undefined, phone = false): string {

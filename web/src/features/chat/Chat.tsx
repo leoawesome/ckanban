@@ -62,7 +62,7 @@ import { IdeasCard } from "../ideas/IdeasCard";
 import { ideaGroups } from "../ideas/ideasText";
 import { ShapeCard } from "./ShapeCard";
 import { shapeWaiting } from "./shapeText";
-import { fromAutomation, fromTicket, heldSteps, labelOutside, layoutTurns, outsideKey, mergeTurnSteps, placeByTime, plainActivity, stepsSummary, telegramMarks, type TurnLayout } from "./chatTurns";
+import { fromAutomation, fromTicket, heldSteps, labelOutside, layoutTurns, outsideKey, mergeTurnSteps, placeByTime, plainActivity, splitFolded, stepsSummary, telegramMarks, type TurnLayout } from "./chatTurns";
 import { DockedLive, NeedsYouBar } from "./ComposerStrip";
 import { dockShown, needsYou } from "./stripRules";
 import { attentionGoal } from "../board/attentionGoal";
@@ -601,6 +601,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     if (b.kind !== "entry") return [...base, b.kind, ...b.items];
     const e = b.e;
     if (CARDS.some((k) => e[k]) || e.mockups || e.unreadable) return null;
+    if (e.kind === "board" && e.handoff) return [...base, e, ...(foldedTries.get(blocks.indexOf(b)) ?? []).map((t) => t.at)];
     if (e.kind === "board" || e.commandOutput || e.peer?.automation || e.peer?.outside) return [...base, e];
     if (e.huddleId) return [...base, e, !!onOpenHuddle];
     if (e.peer?.ticketId) return [...base, e, ticketById.get(e.peer.ticketId)?.title];
@@ -644,7 +645,9 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
             );
           }
           const e = b.e;
-          if (e.kind === "board" && e.handoff) return <HandoffBlock key={e.uuid} slug={slug} ticketId={ticket.id} entry={e} old={old} />;
+          if (e.kind === "board" && e.handoff) {
+            return <HandoffBlock key={e.uuid} slug={slug} ticketId={ticket.id} entry={e} old={old} tries={foldedTries.get(blocks.indexOf(b))} />;
+          }
           if (e.kind === "board" && e.wake) return <WakeNote key={e.uuid} entry={e} old={old} />;
           if (e.kind === "board") {
             return <div key={e.uuid} className={`chat-note${old ? " inherited" : ""}`}>{e.text}{e.at && <span title={fullTime(e.at)}> · {timeAgo(e.at)}</span>}</div>;
@@ -849,7 +852,9 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     <DoneCheckCard key={`check-${c.n}-${c.at}`} slug={slug} ticketId={ticket.id} check={c} last={c.n === checks.length - 1} running={running} onError={onError} />
   ));
   // Each run's "Try this" (or the warning that it named nothing), after that run's last reply.
-  const triesAt = placeByTime(ticket.tryIts ?? [], blockAts, page, ready);
+  // A handed-off chat's own "Try this" goes inside its fold (HandoffBlock), not loose before it.
+  const foldAt = new Set(blocks.flatMap((b, i) => (b.kind === "entry" && b.e.kind === "board" && b.e.handoff ? [i] : [])));
+  const { main: triesAt, folded: foldedTries } = splitFolded(placeByTime(ticket.tryIts ?? [], blockAts, page, ready), foldAt);
   const tryView = (i: number) => triesAt.get(i)?.map((t) => <TryItCard key={`try-${t.at}`} item={t} />);
   // Each run's "Ideas Claude didn't act on", after that run's last reply.
   const ideasAt = placeByTime(ideaGroups(ticket.ideas ?? []), blockAts, page, ready);

@@ -7,10 +7,13 @@ import { Modal } from "../../components/Modal";
 import { usePhone } from "../../hooks/usePhone";
 import { fullTime, timeAgo } from "../../lib/time";
 import { AI_NAMES } from "../../lib/models";
-import { earlierLabel, handedLine, summaryTitle } from "../usage/handoffText";
+import { earlierLabel, earlierText, handedLine, summaryTitle } from "../usage/handoffText";
 import { Markdown } from "./Transcript";
+import { TryItCard } from "./TryItCard";
+import type { TryIt } from "../../lib/api";
 
-export function HandoffBlock({ slug, ticketId, entry, old }: { slug: string; ticketId: string; entry: SessionEntry; old: boolean }) {
+/** tries: the folded chat's own "Try this" cards (they show at the end of the old chat, not loose in the main view). */
+export function HandoffBlock({ slug, ticketId, entry, old, tries }: { slug: string; ticketId: string; entry: SessionEntry; old: boolean; tries?: TryIt[] }) {
   const phone = usePhone();
   const [open, setOpen] = useState(false);
   const h = entry.handoff!;
@@ -29,14 +32,14 @@ export function HandoffBlock({ slug, ticketId, entry, old }: { slug: string; tic
           <div className="handoff-sum-body"><Markdown text={h.summary} /></div>
         </details>
       )}
-      {open && <EarlierChat slug={slug} ticketId={ticketId} earlier={h.earlier} title={earlierLabel(h.from, null)} ai={AI_NAMES[h.from]} onClose={() => setOpen(false)} />}
+      {open && <EarlierChat slug={slug} ticketId={ticketId} earlier={h.earlier} title={earlierLabel(h.from, null)} ai={AI_NAMES[h.from]} tries={tries} onClose={() => setOpen(false)} />}
     </div>
   );
 }
 
 /** The old chat, read-only, newest page first with "Show earlier messages" (GET /conversation?earlier=n). */
-function EarlierChat({ slug, ticketId, earlier, title, ai, onClose }: {
-  slug: string; ticketId: string; earlier: number; title: string; ai: string; onClose: () => void;
+function EarlierChat({ slug, ticketId, earlier, title, ai, tries, onClose }: {
+  slug: string; ticketId: string; earlier: number; title: string; ai: string; tries?: TryIt[]; onClose: () => void;
 }) {
   const [entries, setEntries] = useState<SessionEntry[] | null>(null);
   const [start, setStart] = useState(0);
@@ -69,6 +72,7 @@ function EarlierChat({ slug, ticketId, earlier, title, ai, onClose }: {
             )}
             {entries.length === 0 && <p className="muted">No messages.</p>}
             {entries.map((e) => <EarlierEntry key={e.uuid} e={e} ai={ai} />)}
+            {tries?.map((t) => <TryItCard key={`try-${t.at}`} item={t} />)}
           </div>
         )}
       </div>
@@ -88,10 +92,12 @@ function EarlierEntry({ e, ai }: { e: SessionEntry; ai: string }) {
       </div>
     );
   }
+  const text = earlierText(e.text);
+  if (!text) return null;
   return (
     <div className="earlier-msg">
       <div className="earlier-who">{ai} {when}</div>
-      <div className="earlier-bubble"><Markdown text={e.text} /></div>
+      <div className="earlier-bubble"><Markdown text={text} /></div>
     </div>
   );
 }

@@ -9,8 +9,8 @@ import { Select } from "../../components/Select";
 import { BrowsersChoice, cleanPicks, ownPicks, picksText, useBrowsers } from "../browsers/BrowsersDialog";
 import { Modal } from "../../components/Modal";
 import { UsedVersion } from "./ModelWarning";
-import { ConfirmDialog } from "../../components/ConfirmDialog";
-import { switchAsk } from "../usage/handoffText";
+import { lostTools, switchAsk } from "../usage/handoffText";
+import { HandoffConfirm } from "../usage/HandoffConfirm";
 
 const NEXT_RUN = "applies from the next run";
 
@@ -117,7 +117,11 @@ function AiChip({ rows, profile, ticket, ai, onChange }: { rows?: boolean; profi
   const name = useBotName(ai);
   const boardAi: ProviderId = profile.provider || "claude";
   const boardName = useBotName(boardAi);
-  const [ask, setAsk] = useState<ProviderId | null>(null);
+  // The AI picked, and what the ticket used that it can't (Chrome, Connections), once GET /handoff answered.
+  const [ask, setAsk] = useState<{ to: ProviderId; lost: string | null } | null>(null);
+  const pick = (to: ProviderId) => {
+    api.handoffInfo(profile.slug, ticket.id).then((i) => lostTools(i), () => null).then((lost) => setAsk({ to, lost }));
+  };
   const off = (id: ProviderId) => {
     if (id === "claude") return null;
     const p = providerInfo(providers, id);
@@ -128,23 +132,22 @@ function AiChip({ rows, profile, ticket, ai, onChange }: { rows?: boolean; profi
   };
   if (aiFixed(ticket)) {
     const why = "Another AI starts a new chat with a summary; this chat stays";
-    const words = ask ? switchAsk(ai, ask) : null;
+    const words = ask ? switchAsk(ai, ask.to, ask.lost) : null;
     return (
       <RunRowOrChip rows={rows} label="AI" short={why} title={`AI of this ticket's chat. ${why}.`}>
-        <Select ariaLabel="AI for this ticket" value={ai} onChange={(v) => v && v !== ai && setAsk(v)}
+        <Select ariaLabel="AI for this ticket" value={ai} onChange={(v) => v && v !== ai && pick(v)}
           renderValue={() => rows ? name : <><span className="run-key">AI</span>{name}</>}
           options={PROVIDERS.filter((id) => id === "claude" || id === ai || providerInfo(providers, id)?.installed).map((id) => ({
             value: id, label: AI_NAMES[id], disabled: id !== ai && !!off(id), hint: id === ai ? "This chat" : off(id) ?? undefined,
           }))} />
-        {ask && words && createPortal(
-          <ConfirmDialog title={words.title} confirmLabel={words.confirm} busyLabel="Handing off…" tone="primary"
+        {ask && words && (
+          <HandoffConfirm title={words.title} body={words.body} warn={words.warn} confirm={words.confirm}
             onCancel={() => setAsk(null)}
             onConfirm={async () => {
-              await api.updateTicket(profile.slug, ticket.id, { provider: ask });
+              await api.updateTicket(profile.slug, ticket.id, { provider: ask.to });
               setAsk(null);
-            }}>
-            <p>{words.body}</p>
-          </ConfirmDialog>, document.body)}
+            }} />
+        )}
       </RunRowOrChip>
     );
   }

@@ -4063,6 +4063,17 @@ button.hd-mode:disabled { cursor: default; }
 .handoff-sum-body > :first-child { margin-top: 0; }
 .handoff-sum-body :is(h1, h2, h3, h4) { font-size: var(--fs-md); margin: var(--sp-3) 0 var(--sp-1); }
 @media (max-width: 720px) { .handoff-sum > summary { min-height: var(--tap); } }
+/* The ask before a hand-off (HandoffConfirm): a Modal, so a phone gets the bottom sheet; there its buttons are full width
+   and 44px tall, the main one on top. */
+.modal.handoff-confirm { max-width: 440px; }
+.handoff-confirm-body { padding: var(--sp-2) var(--sp-5) var(--sp-5); }
+.handoff-confirm-body p { margin: 0 0 var(--sp-3); font-size: var(--fs-md); }
+.handoff-confirm-warn { padding: var(--sp-3) var(--sp-3h); border-radius: var(--r-md); background: var(--warn-soft); }
+@media (max-width: 720px) {
+  .handoff-confirm-body { padding-bottom: calc(var(--sp-5) + env(safe-area-inset-bottom)); }
+  .handoff-confirm-actions { flex-direction: column-reverse; align-items: stretch; }
+  .handoff-confirm-actions .btn { min-height: var(--tap); justify-content: center; font-size: var(--fs-md); }
+}
 /* The old chat, read only. */
 .earlier-body { padding: var(--sp-2) var(--sp-5) var(--sp-5); }
 .earlier-chat .earlier-sub { margin: 0 0 var(--sp-4); font-size: var(--fs-sm); }
@@ -4946,7 +4957,8 @@ details.ai-note > ul { margin: var(--sp-2) 0 var(--sp-1); padding-left: var(--sp
 .run-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); min-height: 56px; border-top: 1px solid var(--border); }
 .run-row-label { display: flex; flex-direction: column; min-width: 0; font-weight: 600; font-size: var(--fs-md); }
 .run-row-label small { font-weight: 400; font-size: var(--fs-xs); color: var(--muted); }
-.run-row .select { flex: 0 1 auto; min-width: 0; max-width: 66%; }
+/* The value keeps its own width (up to 66%); the label and its hint wrap in what is left, so a value never squeezes to "Cod / ex". */
+.run-row .select { flex: none; min-width: 0; max-width: 66%; }
 .run-row .select-trigger { min-height: 42px; font-size: var(--fs-lg); max-width: 100%; }
 .run-row .chip-set .select-trigger { border-color: var(--accent); color: var(--accent-text); }
 /* Never cut a value off: a long one wraps inside its field rather than ending in "…". */

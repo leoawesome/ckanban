@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { earlierLabel, handedLine, handoffChoices, handoffIntro, lostTools, switchAsk, toolsWarning, waitLabel } from "./handoffText";
+import { earlierLabel, earlierText, handedLine, handoffChoices, handoffIntro, lostTools, switchAsk, toolsWarning, waitLabel } from "./handoffText";
 
 const now = new Date(2026, 11, 11, 12, 0).getTime();
 const at = (h: number, m = 0) => new Date(2026, 11, 11, h, m).toISOString();
@@ -36,4 +36,17 @@ test("chat hand-off lines", () => {
   expect(handedLine(h, false, now)).toBe("Handed off to Codex at 14:05 (Claude's limit)");
   expect(handedLine({ ...h, reason: "choice" }, false, now)).toBe("Handed off to Codex at 14:05");
   expect(handedLine(h, true, now)).toBe("Handed off to Codex, 14:05");
+});
+
+test("the earlier chat hides the run's CKANBAN_RESULT line, as the normal chat does", () => {
+  expect(earlierText('All done.\n\nCKANBAN_RESULT: {"status":"done","prUrl":null,"summary":"x"}')).toBe("All done.");
+  expect(earlierText('CKANBAN_RESULT: {"status":"done"}')).toBe("");
+  expect(earlierText("No result line here.")).toBe("No result line here.");
+});
+
+test("the settings picker's ask carries the Chrome/Connections warning when the ticket used them", () => {
+  expect(switchAsk("claude", "codex").warn).toBeNull();
+  expect(switchAsk("claude", "codex", "Claude in Chrome or Connections").warn).toBe(
+    "This ticket used Claude in Chrome or Connections. Codex can't, so steps that need them will wait for you or be skipped.");
+  expect(switchAsk("claude", "grok", "Connections").warn).toContain("steps that need it");
 });
