@@ -36,7 +36,9 @@ impl RunLoop {
     pub(super) async fn record_run_steps(self: &Arc<Self>, slug: &str, id: &str, run_no: f64, root: &Path, events: &[Value]) {
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
         let tmp = std::env::var_os("TMPDIR").map(PathBuf::from);
-        let places = Places::new(root, &home, tmp.as_deref());
+        // One small call on the blocking pool: the folder's real path, as the run's own tools name it.
+        let real = tokio::fs::canonicalize(root).await.ok();
+        let places = Places::new(root, &home, tmp.as_deref()).with_real_root(real);
         let report = run_steps::report(events, &places);
         if report.is_null() {
             return;

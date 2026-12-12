@@ -192,8 +192,9 @@ describe("a main ticket's tool ticket merges into its copy, then the main ticket
   test("a task's copy goes once its work is in the feature copy; its next run gets a fresh one", async () => {
     // The board removes the copy on its own task after the run (git/feature_clone.rs, `remove_merged_clone`), a moment
     // after the run is over. The tests below need the copy, so wait for it to go and give the ticket a fresh one,
-    // rather than racing that cleanup.
-    const old = (await view(d, SLUG, tool.id)).worktree;
+    // rather than racing that cleanup. The copy's place is fixed (the test above checks it): read from the ticket, it may
+    // already be null when the cleanup ran first.
+    const old = join(dirname(d.project), ".ckanban-worktrees", SLUG, tool.id);
     await until(async () => (await view(d, SLUG, tool.id)).worktree === null, 60_000, "the merged copy removed");
     expect(existsSync(old)).toBe(false);
     s.set("tool", [{ files: { "again.txt": "second run\n" }, sh: ["git add again.txt", "git commit -q -m 'again'"] }]);

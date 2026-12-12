@@ -26,6 +26,9 @@ const READ_TOOLS: [&str; 2] = ["Read", "NotebookRead"];
 pub struct Places {
     /// The run's folder: its copy of the project, or the project folder for a run working in place.
     pub root: PathBuf,
+    /// The same folder with links followed (`/var/folders/...` is `/private/var/folders/...` on macOS): a tool's
+    /// absolute path may use either form, as the process's own working folder is always the real one.
+    pub real_root: Option<PathBuf>,
     pub home: PathBuf,
     /// Folders whose changes never count as outside (temp folders, `~/.claude-kanban`, `~/.claude`).
     pub own: Vec<PathBuf>,
@@ -39,12 +42,23 @@ impl Places {
         }
         own.push(home.join(".claude-kanban"));
         own.push(home.join(".claude"));
-        Places { root: normalize(root), home: home.to_path_buf(), own }
+        Places { root: normalize(root), real_root: None, home: home.to_path_buf(), own }
+    }
+
+    /// Also takes `real` (the run folder with links followed) as the run's folder, when it differs.
+    pub fn with_real_root(mut self, real: Option<PathBuf>) -> Places {
+        self.real_root = real.map(|r| normalize(&r)).filter(|r| *r != self.root);
+        self
+    }
+
+    /// The path inside the run's folder, by either name of that folder.
+    fn in_root<'a>(&self, p: &'a Path) -> Option<&'a Path> {
+        p.strip_prefix(&self.root).ok().or_else(|| self.real_root.as_ref().and_then(|r| p.strip_prefix(r).ok()))
     }
 
     /// The path as the user reads it: from the run's folder when inside it, else with `~` for the home folder.
     pub fn show(&self, p: &Path) -> String {
-        if let Ok(r) = p.strip_prefix(&self.root) {
+        if let Some(r) = self.in_root(p) {
             let s = r.to_string_lossy().into_owned();
             return if s.is_empty() { ".".into() } else { s };
         }
@@ -56,7 +70,7 @@ impl Places {
 
     /// Outside the run's folder and outside its own places.
     fn outside(&self, p: &Path) -> bool {
-        !p.starts_with(&self.root) && !self.own.iter().any(|o| p.starts_with(o))
+        self.in_root(p).is_none() && !self.own.iter().any(|o| p.starts_with(o))
     }
 
     /// A shell word as an absolute path from `cwd`; None when it can't be known (another variable, a subshell).
@@ -806,6 +820,16 @@ mod tests {
         assert_eq!(r["risky"][0]["command"], json!("~/.zshrc"));
         assert_eq!(r["risky"][1], json!({ "kind": "push", "label": "Pushed to the online copy", "command": "git push origin HEAD:main", "failed": true }));
         assert_eq!(report(&[json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": "hi" }] } })], &places()), Value::Null);
+    }
+
+    #[test]
+    fn a_folder_reached_through_a_link_counts_once() {
+        // macOS: the board knows the folder as /var/folders/..., the run's tools name it /private/var/folders/...
+        let p = Places::new(Path::new("/var/folders/x/T/p"), Path::new("/Users/me"), None).with_real_root(Some(PathBuf::from("/private/var/folders/x/T/p")));
+        let ev = vec![tool("1", "Edit", json!({ "file_path": "src/app.ts" })), tool("2", "Edit", json!({ "file_path": "/private/var/folders/x/T/p/src/app.ts" }))];
+        let r = report(&ev, &p);
+        assert_eq!(r["changed"], json!(["src/app.ts"]));
+        assert_eq!(r["riskyCount"], json!(0));
     }
 
     #[test]
