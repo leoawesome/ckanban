@@ -1707,6 +1707,7 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .where-we-are .section-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--sp-2); }
 .where-we-are h4 { margin: 0; }
 .wwa-line { margin: var(--sp-2) 0 0; font-size: var(--fs-sm); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow: hidden; }
+.wwa-paused .ws-lines { margin-top: var(--sp-2); }
 .details-desc.brief-folded { flex: none; }
 .details-desc.brief-folded .section-head { padding-bottom: var(--sp-3h); }
 .panel-details:has(.brief-folded) .details-pinned { max-height: none; flex: 0 1 auto; }

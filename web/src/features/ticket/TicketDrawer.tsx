@@ -578,7 +578,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
           </button></h3>
         )}
         {(!phone || statusShown) && <>
-        {whereShown && <WhereWeAre slug={slug} ticket={ticket} tickets={tickets} onOpen={() => openTab("family")} />}
+        {whereShown && <WhereWeAre slug={slug} ticket={ticket} tickets={tickets} onOpen={() => openTab("family")} onOpenTicket={onOpenTicket} />}
         {/* Phones: the tags live here (the header has room for the title only). */}
         {phone && (
           <div className="field-row phone-tags">

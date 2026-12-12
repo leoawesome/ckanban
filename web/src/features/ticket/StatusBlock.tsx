@@ -1,6 +1,7 @@
 // The feature's status at the top of its main ticket's Tasks tab (the family's top ticket), above the task list:
 // "N of M done" with a thin bar, then one line each for Waiting on you, Now (what runs), Next and Broken / Paused (each
-// failed or paused task says why, with one button to move it on: Try again, Resume). Goal, what is done, groups, pull
+// failed or paused task says why, with one button to move it on: Try again, Resume; the Paused tasks also show in the
+// drawer's "Where we are" panel, PausedSteps). Goal, what is done, groups, pull
 // requests and "Add a note" sit behind "More". Counts, test results and pull requests come from the board; goal, done,
 // broken, waiting on you and next step from Claude's update_status. The chat lists what waits on the user in its
 // "N waiting on you" button (TaskSheet.tsx).
@@ -136,6 +137,22 @@ function PausedHandoff({ slug, id, resumeAt, after }: { slug: string; id: string
   return <HandoffButtons slug={slug} ticketId={id} info={info} short small onError={(m) => toast(m, { tone: "error" })} onDone={after} />;
 }
 
+/** The feature's tasks paused at a limit, each with Resume and "On Codex", "On Gemini": in the Tasks tab's Paused row
+ *  and in the drawer's "Where we are" panel (DrawerParts.tsx). */
+export function PausedSteps({ slug, paused, onChanged, onOpenTicket }: {
+  slug: string; paused: NonNullable<FeatureStatus["facts"]["paused"]>; onChanged: () => void; onOpenTicket: (id: string) => void;
+}) {
+  return (
+    <div className="ws-lines">
+      {paused.map((p) => (
+        <StepLine key={p.id} title={p.title} why={pausedLine(p)} onOpen={() => onOpenTicket(p.id)}
+          action={{ label: "Resume", run: () => api.limitContinue(slug, p.id).then(onChanged) }}
+          more={<PausedHandoff slug={slug} id={p.id} resumeAt={p.resumeAt} after={onChanged} />} />
+      ))}
+    </div>
+  );
+}
+
 export function StatusBlock({ slug, ticket, tickets, status, onChanged, onOpenTicket }: {
   slug: string; ticket: Ticket; tickets: Ticket[]; status: FeatureStatus; onChanged: () => void; onOpenTicket: (id: string) => void;
 }) {
@@ -216,18 +233,7 @@ export function StatusBlock({ slug, ticket, tickets, status, onChanged, onOpenTi
       </div>,
     });
   }
-  const paused = f.paused ?? [];
-  if (paused.length) {
-    rows.push({
-      label: "Paused", body: <div className="ws-lines">
-        {paused.map((p) => (
-          <StepLine key={p.id} title={p.title} why={pausedLine(p)} onOpen={() => onOpenTicket(p.id)}
-            action={{ label: "Resume", run: () => api.limitContinue(slug, p.id).then(after) }}
-            more={<PausedHandoff slug={slug} id={p.id} resumeAt={p.resumeAt} after={after} />} />
-        ))}
-      </div>,
-    });
-  }
+  if (f.paused?.length) rows.push({ label: "Paused", body: <PausedSteps slug={slug} paused={f.paused} onChanged={onChanged} onOpenTicket={onOpenTicket} /> });
   if (saved?.goal) extra.push({ label: "Goal", body: linked(saved.goal) });
   if (doneGroups.length || looseDone || saved?.done) {
     extra.push({

@@ -5,7 +5,7 @@ import { useLayer } from "../../lib/layers";
 import { RunSettings, RunSheet } from "./RunSettings";
 import { UsedVersion } from "./ModelWarning";
 import { oldChat } from "../chat/cacheNote";
-import { useFeatureStatus } from "./StatusBlock";
+import { PausedSteps, useFeatureStatus } from "./StatusBlock";
 import { taskProgress } from "./tasksText";
 import { usePhone } from "../../hooks/usePhone";
 import { messageHash } from "../helper/helper";
@@ -111,9 +111,12 @@ export function useGoalOnScreen(panelRef: React.RefObject<HTMLElement | null>, t
   return onScreen;
 }
 
-/** The feature's "Where we are" at the top of a main ticket's sidebar: progress, what is done, what waits, what's next. */
-export function WhereWeAre({ slug, ticket, tickets, onOpen }: { slug: string; ticket: Ticket; tickets: Ticket[]; onOpen: () => void }) {
-  const { status } = useFeatureStatus(slug, ticket, tickets);
+/** The feature's "Where we are" at the top of a main ticket's sidebar: progress, what is done, what waits, what's next,
+ *  and the tasks paused at a limit with Resume and "On Codex" (the same block as the Tasks tab's Paused row). */
+export function WhereWeAre({ slug, ticket, tickets, onOpen, onOpenTicket }: {
+  slug: string; ticket: Ticket; tickets: Ticket[]; onOpen: () => void; onOpenTicket: (id: string) => void;
+}) {
+  const { status, reload } = useFeatureStatus(slug, ticket, tickets);
   if (!status) return null;
   const { done, total } = taskProgress(status.facts);
   const saved = status.saved;
@@ -128,6 +131,12 @@ export function WhereWeAre({ slug, ticket, tickets, onOpen }: { slug: string; ti
       {saved?.waiting && <p className="wwa-line"><b>Waiting on you:</b> {saved.waiting}</p>}
       {saved?.next && <p className="wwa-line"><b>Next:</b> {saved.next}</p>}
       {!saved && <p className="wwa-line muted small">No status written yet.</p>}
+      {!!status.facts.paused?.length && (
+        <div className="wwa-paused">
+          <p className="wwa-line"><b>Paused:</b></p>
+          <PausedSteps slug={slug} paused={status.facts.paused} onChanged={reload} onOpenTicket={onOpenTicket} />
+        </div>
+      )}
     </section>
   );
 }
