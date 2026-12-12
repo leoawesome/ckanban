@@ -6,6 +6,8 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
+use ckanban_board::tickets::files::{ImageRef, MAX_ATTACHMENT_BYTES, MAX_QUESTION_IMAGES, image_ext, image_ref, image_type_of, looks_like_image, photo_saved_line};
+
 use super::client::{R, err};
 use super::js::{self, arr, get, s, sh, t, trim, utf16_len};
 use super::workflow::urgency_error;
@@ -87,8 +89,106 @@ fn questions_error(a: &Value) -> Option<String> {
         if get(q, "multiSelect").is_some_and(|m| !m.is_boolean()) {
             return Some(format!("{at}multiSelect must be true or false"));
         }
+        if let Some(e) = images_error(i, get(q, "images")) {
+            return Some(e);
+        }
     }
     None
+}
+
+/// "question 2, image 1: ".
+fn image_at(q: usize, k: usize) -> String {
+    format!("question {}, image {}: ", q + 1, k + 1)
+}
+
+/// A question's `images`, checked without touching files or the board: a list of at most 8 strings, each a board
+/// image link or an absolute path whose name is an image.
+fn images_error(q: usize, images: Option<&Value>) -> Option<String> {
+    let images = images?;
+    let Some(list) = images.as_array().filter(|l| l.iter().all(Value::is_string)) else {
+        return Some(format!("question {}: images must be a list of photo links or file paths", q + 1));
+    };
+    if list.len() > MAX_QUESTION_IMAGES {
+        return Some(format!("question {}: give at most {MAX_QUESTION_IMAGES} images (found {})", q + 1, list.len()));
+    }
+    for (k, raw) in list.iter().filter_map(Value::as_str).enumerate() {
+        match image_ref(raw) {
+            ImageRef::Bad => {
+                return Some(format!(
+                    "{}{raw} is not a photo: give a board image link (/api/attachments/<name> of a png, jpg, gif or webp) or the absolute path of an image file on this Mac",
+                    image_at(q, k)
+                ));
+            }
+            ImageRef::Local(p) if image_ext(&p).is_none() => return Some(format!("{}{p} is not an image (use a png, jpg, gif or webp)", image_at(q, k))),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// A local photo to copy into the board's attachments: its path, image type and bytes.
+struct LocalPhoto {
+    path: String,
+    content_type: &'static str,
+    bytes: Vec<u8>,
+}
+
+/// Reads and checks one local photo: an existing regular file, not empty, at most 25 MB, whose first bytes are an
+/// image of its extension.
+async fn read_photo(path: &str) -> Result<LocalPhoto, String> {
+    let ext = image_ext(path).ok_or_else(|| format!("{path} is not an image (use a png, jpg, gif or webp)"))?;
+    let meta = tokio::fs::metadata(path).await.map_err(|_| format!("{path} doesn't exist (give the full path of an image file on this Mac)"))?;
+    if !meta.is_file() {
+        return Err(format!("{path} is not a file"));
+    }
+    if meta.len() == 0 {
+        return Err(format!("{path} is empty"));
+    }
+    if meta.len() > MAX_ATTACHMENT_BYTES as u64 {
+        return Err(format!("{path} is larger than 25 MB"));
+    }
+    let bytes = tokio::fs::read(path).await.map_err(|e| format!("{path} can't be read ({e})"))?;
+    if bytes.is_empty() || bytes.len() > MAX_ATTACHMENT_BYTES {
+        return Err(format!("{path} is empty or larger than 25 MB"));
+    }
+    if !looks_like_image(ext, &bytes) {
+        return Err(format!("{path} is not a valid {} image (use a png, jpg, gif or webp)", ext.to_uppercase()));
+    }
+    Ok(LocalPhoto { path: path.to_string(), content_type: image_type_of(ext).unwrap_or("image/png"), bytes })
+}
+
+/// The questions' photos after `questions_error`: board links must name a stored attachment; local files are checked
+/// and, once every photo passed, copied into the attachments. Ok: the `Photo saved:` lines for the result.
+async fn save_photos(a: &Value, cx: &Ctx) -> Result<Vec<String>, String> {
+    let mut local: Vec<LocalPhoto> = Vec::new();
+    for (q, question) in arr(a, "questions").iter().enumerate() {
+        for (k, raw) in arr(question, "images").iter().filter_map(Value::as_str).enumerate() {
+            match image_ref(raw) {
+                ImageRef::Board(name) => {
+                    if !cx.client.attachment_exists(&name).await {
+                        return Err(format!("{}{raw} is not on the board (no attachment named {name})", image_at(q, k)));
+                    }
+                }
+                ImageRef::Local(path) => {
+                    if local.iter().any(|p| p.path == path) {
+                        continue;
+                    }
+                    local.push(read_photo(&path).await.map_err(|e| format!("{}{e}", image_at(q, k)))?);
+                }
+                ImageRef::Bad => return Err(format!("{}{raw} is not a photo", image_at(q, k))),
+            }
+        }
+    }
+    let mut lines = Vec::new();
+    for p in local {
+        let saved = cx.client.upload_image(p.content_type, p.bytes).await.map_err(|e| format!("{} couldn't be saved on the board: {}", p.path, e.text()))?;
+        let name = s(&saved, "url").and_then(|u| u.strip_prefix("/api/attachments/")).unwrap_or("").to_string();
+        if name.is_empty() {
+            return Err(format!("{} couldn't be saved on the board", p.path));
+        }
+        lines.push(photo_saved_line(&p.path, &name));
+    }
+    Ok(lines)
 }
 
 async fn ask_questions(a: &Value, cx: &Ctx) -> R<String> {
@@ -105,7 +205,12 @@ async fn ask_questions(a: &Value, cx: &Ctx) -> R<String> {
     if let Some(e) = questions_error(a) {
         return err(format!("{e}. Fix it and call ask_questions again."));
     }
-    Ok(SHOWN.replacen("a card", "a form", 1))
+    let photos = match save_photos(a, cx).await {
+        Ok(lines) => lines,
+        Err(e) => return err(format!("{e}. Fix it and call ask_questions again.")),
+    };
+    let shown = SHOWN.replacen("a card", "a form", 1);
+    Ok(if photos.is_empty() { shown } else { format!("{shown}\n{}", photos.join("\n")) })
 }
 
 /// proposalError.
@@ -322,4 +427,46 @@ async fn test_automation_script(a: &Value, cx: &Ctx) -> R<String> {
         out.push_str(&format!("\nstderr (end):\n{}", tail.join("\n")));
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod photo_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn ask(images: Value) -> Value {
+        json!({ "questions": [{ "question": "Which?", "options": [{ "label": "A", "recommended": true }, { "label": "B" }], "images": images }] })
+    }
+
+    #[test]
+    fn refuses_photos_that_are_not_images() {
+        let png = format!("/api/attachments/{}.png", "a".repeat(32));
+        assert_eq!(questions_error(&ask(json!([png, "/Users/me/a.jpeg", "![x](/Users/me/b.webp)"]))), None);
+        assert_eq!(questions_error(&ask(json!("/a.png"))).unwrap(), "question 1: images must be a list of photo links or file paths");
+        assert_eq!(questions_error(&ask(json!([1]))).unwrap(), "question 1: images must be a list of photo links or file paths");
+        assert_eq!(questions_error(&ask(json!(vec![png.clone(); 9]))).unwrap(), "question 1: give at most 8 images (found 9)");
+        assert_eq!(questions_error(&ask(json!([png, "/x/y.pdf"]))).unwrap(), "question 1, image 2: /x/y.pdf is not an image (use a png, jpg, gif or webp)");
+        let bad = questions_error(&ask(json!(["shots/a.png"]))).unwrap();
+        assert!(bad.starts_with("question 1, image 1: shots/a.png is not a photo:"), "{bad}");
+        let pdf = format!("/api/attachments/{}.pdf", "b".repeat(32));
+        assert!(questions_error(&ask(json!([pdf]))).unwrap().contains("is not a photo"));
+        assert!(questions_error(&ask(json!(["https://example.com/a.png"]))).unwrap().contains("is not a photo"));
+    }
+
+    #[tokio::test]
+    async fn reads_only_real_image_files() {
+        let d = std::env::temp_dir().join(format!("ck-photo-test-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("dir.png")).unwrap();
+        let path = |n: &str| d.join(n).to_string_lossy().into_owned();
+        std::fs::write(d.join("ok.png"), [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]).unwrap();
+        std::fs::write(d.join("fake.png"), b"%PDF-1.4 not a png").unwrap();
+        std::fs::write(d.join("empty.jpg"), b"").unwrap();
+        let ok = read_photo(&path("ok.png")).await.ok().unwrap();
+        assert_eq!(ok.content_type, "image/png");
+        assert_eq!(read_photo(&path("fake.png")).await.err().unwrap(), format!("{} is not a valid PNG image (use a png, jpg, gif or webp)", path("fake.png")));
+        assert_eq!(read_photo(&path("empty.jpg")).await.err().unwrap(), format!("{} is empty", path("empty.jpg")));
+        assert_eq!(read_photo(&path("dir.png")).await.err().unwrap(), format!("{} is not a file", path("dir.png")));
+        assert!(read_photo(&path("missing.gif")).await.err().unwrap().contains("doesn't exist"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

@@ -58,6 +58,9 @@ pub struct SessionParser {
     /// Subagents and workflows by tool_use id: the index of their entry (updated in place as results arrive).
     agents: HashMap<String, usize>,
     workflows: HashMap<String, usize>,
+    /// ask_questions cards with photos by tool_use id: the entry's index and the call's input, so the tool result's
+    /// `Photo saved:` lines can turn local paths into the saved copies.
+    photo_forms: HashMap<String, (usize, Value)>,
     hide_output: bool,
     cache: ChatCacheTracker,
     tail: Vec<u8>,
@@ -386,6 +389,12 @@ impl SessionParser {
                         self.errored.insert(js::string_or_empty(b.get("tool_use_id")));
                     }
                     let text = || markers::result_text(b.get("content").unwrap_or(&Value::Null));
+                    if has_id && !is_error
+                        && let Some((i, input)) = self.photo_forms.remove(&id)
+                        && let Some(q) = self.entries.get_mut(i).and_then(|e| e.get_mut("questions"))
+                    {
+                        markers::with_saved_photos(q, &input, &text());
+                    }
                     if has_id && self.setups.contains(&id)
                         && let Some(setup) = parse_setup_block(&text())
                     {
@@ -455,6 +464,11 @@ impl SessionParser {
             } else if let Some(card) = card {
                 let bid = bid.unwrap_or_default();
                 self.cards.insert(bid.to_string());
+                let photos = card.contains_key("questions")
+                    && b.get("input").and_then(|x| x.get("questions")).and_then(Value::as_array).is_some_and(|qs| qs.iter().any(|q| q.get("images").is_some()));
+                if photos {
+                    self.photo_forms.insert(bid.to_string(), (self.entries.len(), b.get("input").cloned().unwrap_or(Value::Null)));
+                }
                 let mut e = Self::base(bid, &at, "assistant", "text", "");
                 for (k, v) in card {
                     e.insert(k, v);
@@ -731,6 +745,38 @@ mod tests {
         assert_eq!(p.artifacts.len(), 1, "{:?}", p.artifacts);
         assert_eq!(p.artifacts[0]["url"], json!(url));
         assert_eq!(p.artifacts[0]["label"], json!("ckanban artifact test"));
+    }
+
+    #[test]
+    fn question_photos_become_board_links_once_the_tool_saved_them() {
+        let png = format!("{}.png", "a".repeat(32));
+        let jpg = format!("{}.jpg", "c".repeat(32));
+        let input = json!({ "questions": [
+            { "question": "Which photo?", "options": [{ "label": "A", "recommended": true }, { "label": "B" }],
+              "images": [format!("![x](http://127.0.0.1:7777/api/attachments/{png})"), "/Users/me/shot.jpg", "/Users/me/never-saved.png"] },
+            { "question": "No photo?", "options": [{ "label": "A", "recommended": true }, { "label": "B" }] },
+        ] });
+        let call = json!({ "type": "assistant", "uuid": "a1", "timestamp": "2026-12-12T10:00:00Z", "message": { "role": "assistant", "content": [{ "type": "tool_use", "id": "q1", "name": "mcp__ckanban__ask_questions", "input": input }] } });
+        let answer = format!("Shown to the user as a form. End your turn and wait for their reply.\nPhoto saved: /Users/me/shot.jpg -> /api/attachments/{jpg}");
+        let result = json!({ "type": "user", "uuid": "u1", "timestamp": "2026-12-12T10:00:01Z", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "q1", "content": [{ "type": "text", "text": answer }] }] } });
+        let form = |p: &Parsed| p.entries.iter().find(|e| e.get("questions").is_some()).cloned().unwrap();
+
+        // Before the result: the board link only, never a local path.
+        let before = form(&parse_session(&format!("{call}\n")));
+        assert_eq!(before["questions"][0]["images"], json!([format!("/api/attachments/{png}")]));
+        assert!(before["questions"][1].get("images").is_none());
+
+        // Whole, and fed in pieces: the saved copy takes the path's place; the unsaved path is left out.
+        let whole = form(&parse_session(&format!("{call}\n{result}\n")));
+        let want = json!([format!("/api/attachments/{png}"), format!("/api/attachments/{jpg}")]);
+        assert_eq!(whole["questions"][0]["images"], want);
+        assert!(whole["questions"][1].get("images").is_none(), "a question with no photos has no images key");
+        let mut parser = SessionParser::new();
+        parser.feed(format!("{call}\n").as_bytes());
+        let _ = parser.result();
+        parser.feed(format!("{result}\n").as_bytes());
+        assert_eq!(form(&parser.result())["questions"][0]["images"], want);
+        assert!(!serde_json::to_string(&*parser.result().entries).unwrap().contains("/Users/me"));
     }
 
 }
