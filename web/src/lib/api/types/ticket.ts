@@ -5,7 +5,7 @@ import type { SameFilesOther } from "../../../features/board/sameFiles";
 import type { BigChange } from "../../../features/board/bigChange";
 import type { RunStepsSummary } from "../../../features/board/runSteps";
 import type { TicketKind } from "../../../features/family/family";
-import type { PrStatus, TicketPr } from "../../../features/ticket/prText";
+import type { PrAutoFix, PrStatus, TicketPr } from "../../../features/ticket/prText";
 import type { BrowserPick, TicketDevices } from "./browsers";
 import type { PlanUsed } from "./usage";
 import type { ConnectCard, QueuedMessage, SessionSummary } from "./chat";
@@ -14,7 +14,7 @@ import type { Attention, HelperRuleCardState } from "./helper";
 import type { SquadCardState, TeammateCardState } from "./huddle";
 import type { ScheduleDeleteCardState } from "./schedules";
 
-export type { PrCheck, PrStatus, TicketPr } from "../../../features/ticket/prText";
+export type { PrAutoFix, PrCheck, PrStatus, TicketPr } from "../../../features/ticket/prText";
 /** limit: the run hit the Claude usage/spend limit (see Ticket.limit). */
 export type Outcome = null | "done" | "blocked" | "failed" | "stopped" | "needs_input" | "limit";
 export type TicketMode = "interview" | "auto";
@@ -136,6 +136,8 @@ export interface Ticket {
   prs?: TicketPr[] | null;
   /** Last fetched PR status; stale when pr.url differs from prUrl. */
   pr?: PrStatus | null;
+  /** The board's automatic sends of the current PR's failed checks (at most 2 per PR); missing until the first. */
+  prAutoFix?: PrAutoFix | null;
   outcome: Outcome;
   lastActivity: string | null;
   /** When lastActivity last changed (the run's latest step). */

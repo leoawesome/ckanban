@@ -37,6 +37,9 @@ pub trait BoardOps: Send + Sync {
     fn busy(&self, slug: &str, id: &str) -> bool;
     /// `board.isRunning`.
     fn is_running(&self, slug: &str, id: &str) -> bool;
+    /// Any ticket below this one in its family (a main ticket's tasks and their tasks) runs or waits to start
+    /// (`familyWorking` > 0). The ticket itself is not counted: ask `is_running` for that.
+    fn family_working(&self, slug: &str, id: &str) -> bool;
     /// The card still needs the user (`waitsOnUser`, an open huddle, `holdsReview`): a merged PR keeps it in Review.
     fn holds_review(&self, slug: &str, id: &str) -> bool;
     /// `board.chat(slug, id, text)` from the board itself; the ticket after it.
@@ -187,6 +190,29 @@ pub(crate) mod mem {
         }
         fn is_running(&self, _: &str, id: &str) -> bool {
             self.running.lock().iter().any(|r| r == id)
+        }
+        fn family_working(&self, slug: &str, id: &str) -> bool {
+            // Every ticket whose parent chain reaches id (small test boards only).
+            let all = self.tickets(slug);
+            let below = |t: &Value| {
+                let mut cur = s(t, "parentId").map(str::to_string);
+                let mut hops = 0;
+                while let Some(p) = cur {
+                    if p == id {
+                        return true;
+                    }
+                    hops += 1;
+                    if hops > 50 {
+                        return false;
+                    }
+                    cur = all.iter().find(|x| s(x, "id") == Some(p.as_str())).and_then(|x| s(x, "parentId").map(str::to_string));
+                }
+                false
+            };
+            all.iter().filter(|t| below(t)).any(|t| {
+                let tid = s(t, "id").unwrap_or_default();
+                self.is_running(slug, tid) || matches!(s(t, "status"), Some("ready" | "in_progress"))
+            })
         }
         fn holds_review(&self, _: &str, id: &str) -> bool {
             self.holds.lock().iter().any(|r| r == id)

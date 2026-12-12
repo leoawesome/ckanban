@@ -73,6 +73,10 @@ impl BoardOps for FileOps {
     fn is_running(&self, slug: &str, id: &str) -> bool {
         self.runs.is_running(slug, id)
     }
+    fn family_working(&self, _: &str, _: &str) -> bool {
+        // No board index here; nothing in report-only mode asks.
+        false
+    }
     fn holds_review(&self, _: &str, _: &str) -> bool {
         true
     }

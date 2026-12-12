@@ -7171,6 +7171,14 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 .banner.fail { background: var(--err-soft); color: var(--err); }
 .banner.inline.fix-checks-banner { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2h) var(--sp-4); margin-top: var(--sp-4); }
 .fix-checks-banner > span.fix-checks-line { flex: 1 1 200px; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+/* While Claude works on them: one muted line with a pulsing dot, no button. */
+.checks-quiet { display: flex; align-items: center; gap: var(--sp-3); font-size: var(--fs-sm); color: var(--muted); }
+.banner.checks-quiet { background: var(--surface-2); color: var(--muted); flex-wrap: nowrap; }
+.checks-quiet > span:last-child { flex: 1 1 0; min-width: 0; }
+.checks-quiet > span.live-dot { flex: none; color: var(--accent); animation: hd-pulse 1.6s ease-in-out infinite; }
+.fix-checks-note { flex-basis: 100%; font-size: var(--fs-xs); font-weight: 400; color: var(--muted); }
+.fix-checks-banner .fix-checks-note { color: inherit; opacity: 0.85; }
+@media (prefers-reduced-motion: reduce) { .checks-quiet > span.live-dot { animation: none; } }
 @media (max-width: 720px) {
   .fix-checks-row .fix-it, .fix-checks-banner .fix-it { min-height: var(--tap); }
 }

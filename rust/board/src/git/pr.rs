@@ -98,7 +98,7 @@ pub fn update_prs(t: &Value, seen: &HashMap<String, Seen>) -> Map<String, Value>
 // ---- a PR's status (runs/prstatus.ts) ----
 
 /// Fields of `gh pr view --json` the board reads.
-pub const PR_FIELDS: &str = "number,state,baseRefName,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision,comments";
+pub const PR_FIELDS: &str = "number,state,baseRefName,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision,comments,headRefOid";
 
 const FAILED: [&str; 6] = ["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"];
 const SKIPPED: [&str; 3] = ["SKIPPED", "NEUTRAL", "STALE"];
@@ -202,6 +202,8 @@ pub fn parse_pr_status(url: &str, raw: &Value, now: &str) -> Value {
         "base": non_empty_str(raw.get("baseRefName")),
         "reviewDecision": non_empty_str(raw.get("reviewDecision")),
         "comments": ckanban_core::jsnum::num(comments),
+        // The PR's head commit: the poller sends failures to Claude once per pushed commit. Old statuses lack it.
+        "head": non_empty_str(raw.get("headRefOid")),
         "fetchedAt": now,
     })
 }
@@ -590,11 +592,78 @@ pub async fn merge_pr(ops: &dyn BoardOps, gh: &dyn Gh, slug: &str, id: &str) -> 
     ops.ticket(slug, id).ok_or_else(|| pr_err(404, format!("ticket {id} not found")))
 }
 
-/// `sendFailures`: the failing checks and the end of their logs, as a chat message to the ticket.
+/// `sendFailures` ("Try again"): the failing checks and the end of their logs, as a chat message to the ticket. It
+/// records the commit it was sent for (`prAutoFix.sentHead`), so the poller doesn't send it again, but it is not one
+/// of the poller's tries.
 pub async fn send_failures(ops: &dyn BoardOps, gh: &dyn Gh, slug: &str, id: &str) -> Result<Value, PrError> {
     let (_, url) = review_pr(ops, slug, id)?;
     let pr = read_pr(gh, &url).await?;
     let _ = ops.patch(slug, id, super::ops::patch1("pr", pr.clone()));
+    let t = send_failing(ops, gh, slug, id, &pr).await?;
+    Ok(note_sent(ops, slug, id, &url, &pr, false, ckanban_core::time::now_ms()).unwrap_or(t))
+}
+
+/// How many times the poller sends a PR's failing checks to Claude by itself; then the card asks the user.
+pub const AUTO_FIX_TRIES: u64 = 2;
+
+/// The ticket's `prAutoFix` for this PR url: (automatic tries, head commit of the last send). A record of another
+/// url counts as none.
+fn auto_fix_of(t: &Value, url: &str) -> (u64, Option<String>) {
+    match t.get("prAutoFix").filter(|a| s(a, "url") == Some(url)) {
+        Some(a) => (a.get("tries").and_then(Value::as_u64).unwrap_or(0), s(a, "sentHead").map(str::to_string)),
+        None => (0, None),
+    }
+}
+
+/// The poller's rule, on the ticket and its fresh PR status: an open PR with failing checks on a known head commit
+/// not sent yet, and tries left. Whether Claude works on the ticket or its family is asked separately.
+pub fn auto_fix_due(t: &Value, pr: &Value) -> bool {
+    let Some(url) = set(pr, "url") else { return false };
+    let Some(head) = set(pr, "head") else { return false };
+    if s(pr, "state") != Some("OPEN") || n(pr, "failing") == 0 || s(t, "prUrl") != Some(url) {
+        return false;
+    }
+    let (tries, sent) = auto_fix_of(t, url);
+    tries < AUTO_FIX_TRIES && sent.as_deref() != Some(head)
+}
+
+/// Records a send of `pr`'s failures on the ticket (`prAutoFix`), adding a try when the poller sent it.
+pub(crate) fn note_sent(ops: &dyn BoardOps, slug: &str, id: &str, url: &str, pr: &Value, auto: bool, now_ms: f64) -> Option<Value> {
+    let t = ops.ticket(slug, id)?;
+    let (tries, _) = auto_fix_of(&t, url);
+    let rec = json!({
+        "url": url,
+        "tries": tries + u64::from(auto),
+        "sentHead": set(pr, "head"),
+        "sentAt": ckanban_core::time::iso(now_ms),
+    });
+    ops.patch(slug, id, super::ops::patch1("prAutoFix", rec)).ok()
+}
+
+/// The poller's step after a refresh: sends the failing checks to the ticket's Claude when `auto_fix_due` and
+/// nothing in the ticket's family works now. At most once per head commit, `AUTO_FIX_TRIES` times per PR.
+pub async fn auto_fix(ops: &dyn BoardOps, gh: &dyn Gh, slug: &str, id: &str, pr: &Value, now_ms: f64) -> bool {
+    let Some(t) = ops.ticket(slug, id) else { return false };
+    if s(&t, "status") != Some("review") || !auto_fix_due(&t, pr) {
+        return false;
+    }
+    if ops.is_running(slug, id) || ops.family_working(slug, id) {
+        return false;
+    }
+    match send_failing(ops, gh, slug, id, pr).await {
+        Ok(_) => {
+            note_sent(ops, slug, id, s(pr, "url").unwrap_or_default(), pr, true, now_ms);
+            true
+        }
+        Err(e) => {
+            eprintln!("[pr] sending failed checks of {slug}/{id} to Claude: {}", e.message);
+            false
+        }
+    }
+}
+
+/// The failure message for this PR status, chatted to the ticket.
+async fn send_failing(ops: &dyn BoardOps, gh: &dyn Gh, slug: &str, id: &str, pr: &Value) -> Result<Value, PrError> {
     let failing: Vec<Value> = pr["checks"].as_array().cloned().unwrap_or_default().into_iter().filter(|c| c["state"] == "fail").collect();
     if failing.is_empty() {
         return Err(pr_err(409, "No checks are failing on this PR any more."));
@@ -603,7 +672,7 @@ pub async fn send_failures(ops: &dyn BoardOps, gh: &dyn Gh, slug: &str, id: &str
         CheckLog { name: s(c, "name").unwrap_or_default().to_string(), url: s(c, "url").map(str::to_string), log: gh.failed_log(c).await }
     }))
     .await;
-    ops.chat(slug, id, &failure_message(&pr, &logs)).await.map_err(|e| pr_err(502, e))
+    ops.chat(slug, id, &failure_message(pr, &logs)).await.map_err(|e| pr_err(502, e))
 }
 
 /// `resolveConflicts`: re-checks the PR, then asks the ticket's Claude to rebase onto the base branch and push.
@@ -626,6 +695,7 @@ pub async fn resolve_conflicts(ops: &dyn BoardOps, gh: &dyn Gh, slug: &str, id: 
 
 /// One tick of the poller (`startPoller`'s `tick`): every Review ticket with a PR, newest in Review first. Tickets whose
 /// PRs are all merged or closed get only the local step (a closed one is asked about again after `CLOSED_RECHECK`).
+/// After a refresh, failing checks go to the ticket's Claude by themselves (`auto_fix`).
 /// `closed_at`: when each ticket's closed PRs were last asked about, by "slug/id" (kept between ticks).
 pub async fn poll_once(ops: &dyn BoardOps, gh: Arc<dyn Gh>, closed_at: &mut HashMap<String, f64>, now_ms: f64) {
     let mut due: Vec<(String, Value)> = Vec::new();
@@ -660,7 +730,9 @@ pub async fn poll_once(ops: &dyn BoardOps, gh: Arc<dyn Gh>, closed_at: &mut Hash
         if fin {
             closed_at.insert(key, now_ms);
         }
-        let _ = refresh_pr(ops, gh.clone(), &slug, &id, None).await;
+        if let Ok(Some(pr)) = refresh_pr(ops, gh.clone(), &slug, &id, None).await {
+            auto_fix(ops, &*gh, &slug, &id, &pr, now_ms).await;
+        }
     }
     closed_at.retain(|k, _| keys.contains(k));
 }
@@ -726,11 +798,12 @@ mod tests {
                     { "name": "lint", "state": "skipped", "url": null, "at": "2026-01-01T00:00:00Z" }
                 ],
                 "failing": 1, "pending": 1, "mergeable": "MERGEABLE", "conflicts": false, "mergeStateStatus": "CLEAN",
-                "base": "main", "reviewDecision": null, "comments": 2, "fetchedAt": "NOW"
+                "base": "main", "reviewDecision": null, "comments": 2, "head": null, "fetchedAt": "NOW"
             })
         );
         assert_eq!(merge_block(Some(&pr)).as_deref(), Some("1 check failing"));
         assert_eq!(merge_block(None).as_deref(), Some("PR status not loaded yet"));
+        assert_eq!(parse_pr_status("u", &json!({ "headRefOid": "abc" }), "N")["head"], "abc");
         let ok = parse_pr_status("https://x/pull/9", &json!({ "state": "OPEN", "mergeable": "MERGEABLE" }), "N");
         assert_eq!(ok["number"], json!(9));
         assert_eq!(merge_block(Some(&ok)), None);
@@ -834,5 +907,93 @@ mod tests {
         assert!(chats[1].2.contains("has conflicts with main"));
         b.running.lock().push("t1".into());
         assert_eq!(resolve_conflicts(&b, &gh, "p", "t1").await.unwrap_err().message, "Claude is already working on this ticket.");
+    }
+
+    fn failing_at(url: &str, head: &str) -> Value {
+        parse_pr_status(
+            url,
+            &json!({ "number": 1, "state": "OPEN", "headRefOid": head, "statusCheckRollup": [{ "name": "t", "status": "COMPLETED", "conclusion": "FAILURE" }] }),
+            "N",
+        )
+    }
+
+    fn auto_board(head: &str) -> (MemBoard, Arc<FakeGh>) {
+        let b = MemBoard::default();
+        b.add_profile(json!({ "slug": "p", "baseBranch": "main" }));
+        b.add("p", json!({ "id": "t1", "status": "review", "prUrl": "u1" }));
+        let gh = Arc::new(FakeGh { status: Mutex::new(HashMap::from([("u1".to_string(), failing_at("u1", head))])), merged: Mutex::new(vec![]) });
+        (b, gh)
+    }
+
+    async fn tick(b: &MemBoard, gh: &Arc<FakeGh>) -> usize {
+        poll_once(b, gh.clone(), &mut HashMap::new(), 1_000.0).await;
+        b.chats.lock().len()
+    }
+
+    #[tokio::test]
+    async fn poller_sends_failing_checks_once_per_commit_and_twice_per_pr() {
+        let (b, gh) = auto_board("c1");
+        // A new failing commit: sent by itself, with the same message as "Fix it".
+        assert_eq!(tick(&b, &gh).await, 1);
+        assert!(b.chats.lock()[0].2.starts_with("CI failed on PR #1 (u1): t."));
+        assert_eq!(b.get("p", "t1")["prAutoFix"], json!({ "url": "u1", "tries": 1, "sentHead": "c1", "sentAt": ckanban_core::time::iso(1_000.0) }));
+        // Same commit on the next tick: nothing more.
+        assert_eq!(tick(&b, &gh).await, 1);
+        // Claude pushed c2, still failing: the second try.
+        gh.status.lock().insert("u1".into(), failing_at("u1", "c2"));
+        assert_eq!(tick(&b, &gh).await, 2);
+        assert_eq!(b.get("p", "t1")["prAutoFix"]["tries"], 2);
+        // c3 still fails: out of tries, the card asks the user.
+        gh.status.lock().insert("u1".into(), failing_at("u1", "c3"));
+        assert_eq!(tick(&b, &gh).await, 2);
+        assert!(!auto_fix_due(&b.get("p", "t1"), &failing_at("u1", "c3")));
+        // A new PR url starts over.
+        b.patch("p", "t1", super::super::ops::patch1("prUrl", json!("u2"))).unwrap();
+        gh.status.lock().insert("u2".into(), failing_at("u2", "c3"));
+        assert_eq!(tick(&b, &gh).await, 3);
+        assert_eq!(b.get("p", "t1")["prAutoFix"]["tries"], 1);
+        assert_eq!(b.get("p", "t1")["prAutoFix"]["url"], "u2");
+    }
+
+    #[tokio::test]
+    async fn poller_waits_while_the_ticket_or_its_family_works() {
+        let (b, gh) = auto_board("c1");
+        b.running.lock().push("t1".into());
+        assert_eq!(tick(&b, &gh).await, 0);
+        b.running.lock().clear();
+        // A task of the ticket (and a task's task) runs or waits to start.
+        b.add("p", json!({ "id": "k1", "status": "review", "parentId": "t1", "tool": true }));
+        b.add("p", json!({ "id": "k2", "status": "in_progress", "parentId": "k1", "tool": true }));
+        assert_eq!(tick(&b, &gh).await, 0);
+        b.patch("p", "k2", super::super::ops::patch1("status", json!("done"))).unwrap();
+        b.running.lock().push("k1".into());
+        assert_eq!(tick(&b, &gh).await, 0);
+        assert!(b.get("p", "t1").get("prAutoFix").is_none());
+        b.running.lock().clear();
+        assert_eq!(tick(&b, &gh).await, 1);
+        // Nothing sent without a known head commit (an old status), nor for passing checks.
+        let (b2, gh2) = auto_board("c1");
+        gh2.status.lock().insert("u1".into(), parse_pr_status("u1", &json!({ "state": "OPEN", "statusCheckRollup": [{ "name": "t", "status": "COMPLETED", "conclusion": "FAILURE" }] }), "N"));
+        assert_eq!(tick(&b2, &gh2).await, 0);
+        gh2.status.lock().insert("u1".into(), parse_pr_status("u1", &json!({ "state": "OPEN", "headRefOid": "c1" }), "N"));
+        assert_eq!(tick(&b2, &gh2).await, 0);
+    }
+
+    #[tokio::test]
+    async fn try_again_marks_the_commit_but_is_not_a_try() {
+        let (b, gh) = auto_board("c1");
+        send_failures(&b, &*gh, "p", "t1").await.unwrap();
+        let rec = b.get("p", "t1")["prAutoFix"].clone();
+        assert_eq!((rec["tries"].clone(), rec["sentHead"].clone()), (json!(0), json!("c1")));
+        // The poller doesn't send the same commit again.
+        assert_eq!(tick(&b, &gh).await, 1);
+        // After two automatic tries, "Try again" still works and keeps the count.
+        b.patch("p", "t1", super::super::ops::patch1("prAutoFix", json!({ "url": "u1", "tries": 2, "sentHead": "c1", "sentAt": null }))).unwrap();
+        gh.status.lock().insert("u1".into(), failing_at("u1", "c2"));
+        assert_eq!(tick(&b, &gh).await, 1);
+        send_failures(&b, &*gh, "p", "t1").await.unwrap();
+        assert_eq!(b.chats.lock().len(), 2);
+        let rec = b.get("p", "t1")["prAutoFix"].clone();
+        assert_eq!((rec["tries"].clone(), rec["sentHead"].clone()), (json!(2), json!("c2")));
     }
 }
