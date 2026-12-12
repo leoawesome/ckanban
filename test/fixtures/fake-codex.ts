@@ -4,6 +4,7 @@
 // provider's README). Never reaches OpenAI.
 // FAKE_CODEX_LOG=<file>: appends one JSON line per request the board sends ({method, params}), per answer the board
 // gives to the fake's own requests ({answer, result}) and per detached child it starts ({sleepPid}, {jobPid}).
+// FAKE_CODEX_ARGV=<file>: appends one JSON line per start with the arguments it was started with ({argv}).
 // FAKE_CODEX_STATE=<file> (JSON, read at start): {signedOut: true} → account/read says signed out (and
 // account/rateLimits/read fails as Codex's does); {apiKey: true} → signed in with an API key; {usedPercent: N} → the
 // 5 hour window account/rateLimits/read reports (default 42; at 100 it says the limit is reached); {configModel,
@@ -30,6 +31,7 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 
 const log = (x: unknown) => process.env.FAKE_CODEX_LOG && appendFileSync(process.env.FAKE_CODEX_LOG, JSON.stringify(x) + "\n");
+if (process.env.FAKE_CODEX_ARGV) appendFileSync(process.env.FAKE_CODEX_ARGV, JSON.stringify({ argv: process.argv.slice(2) }) + "\n");
 const state = process.env.FAKE_CODEX_STATE && existsSync(process.env.FAKE_CODEX_STATE) ? JSON.parse(readFileSync(process.env.FAKE_CODEX_STATE, "utf8")) : {};
 const send = (m: unknown) => process.stdout.write(JSON.stringify(m) + "\n");
 const note = (method: string, params: unknown) => send({ method, params });

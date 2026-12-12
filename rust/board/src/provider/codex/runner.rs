@@ -761,6 +761,18 @@ pub(crate) fn new_tag() -> String {
     format!("{}-{n}-{nanos}", std::process::id())
 }
 
+/// Codex's own browser and computer-use add-ons (plugins), switched off in every board run: they need the Codex desktop
+/// app, so in a board run they fail ("The browser access host is unavailable") and their instructions make the model
+/// write the app's `::browser-complete{...}` directive into the chat. `unified-computer-use` brings the `cua_repl` tool
+/// server those instructions come with. Only these plugins: the user's other plugins and tool servers stay as set.
+pub(crate) const PLUGINS_OFF: [&str; 3] = ["browser@openai-bundled", "computer-use@openai-bundled", "unified-computer-use@openai-bundled"];
+
+/// `-c plugins.<id>.enabled=false` for each of `PLUGINS_OFF` (a dotted path: plugin ids have no dots; quoting the id
+/// would make the quotes part of the key). This run's config only; the user's `~/.codex/config.toml` is not touched.
+pub(crate) fn plugins_off() -> Vec<String> {
+    PLUGINS_OFF.iter().flat_map(|id| ["-c".to_string(), format!("plugins.{id}.enabled=false")]).collect()
+}
+
 async fn run(bin: String, s: RunSetup, w: RunWatch, ctl: Arc<Ctl>) -> RunOutput {
     let path_now = std::env::var("PATH").unwrap_or_default();
     let mut cmd = tokio::process::Command::new(&bin);
@@ -769,7 +781,7 @@ async fn run(bin: String, s: RunSetup, w: RunWatch, ctl: Arc<Ctl>) -> RunOutput 
         _ => None,
     };
     let env = inherited_env(std::env::vars().map(|(k, v)| if k == "PATH" { (k, super::path_for_runs(&v)) } else { (k, v) }));
-    cmd.arg("app-server").current_dir(&s.cwd).env_clear().envs(env).envs(&s.env);
+    cmd.arg("app-server").args(plugins_off()).current_dir(&s.cwd).env_clear().envs(env).envs(&s.env);
     if !s.env.contains_key("PATH") && path_now.is_empty() {
         cmd.env("PATH", super::path_for_runs(""));
     }
