@@ -17,6 +17,8 @@ export interface PlanCell {
   word: string;
   percent: number;
   resetsAt: string | null;
+  /** Its reset time has passed and fresh numbers haven't come yet: counts as 0% ("Reset, updating"). */
+  reset?: boolean;
 }
 
 export interface PlanRow {
@@ -70,7 +72,8 @@ export function resetWords(iso: string | null, now = Date.now()): string | null 
   const at = new Date(iso);
   const ms = at.getTime() - now;
   if (Number.isNaN(ms)) return null;
-  if (ms <= 0) return "now";
+  // Passed: the caller shows "Reset, updating" (settleRows), never "now".
+  if (ms <= 0) return null;
   if (ms < DAY) return `${clock(at)} · in ${inWords(ms)}`;
   const days = calendarDays(at, now);
   const day = `${at.getDate()} ${MONTHS[at.getMonth()]}`;
@@ -84,11 +87,26 @@ export function resetWhen(iso: string | null, now = Date.now()): string | null {
   return resetWords(iso, now)?.split(" · ")[0] ?? null;
 }
 
-/** A cell's reset line: "Back Sun 02:59" when the window is full, else resetWords. */
+const RESET_LINE = "Reset, updating";
+
+/** The window's reset time has passed (its saved numbers are from before the reset). */
+const passed = (c: PlanCell, now: number) => c.reset === true || (!!c.resetsAt && Date.parse(c.resetsAt) <= now);
+
+/**
+ * Rows as of `now`: a window whose reset time has passed counts as reset (0%, `reset`) until fresh numbers arrive with
+ * a new reset time, so it is not full, has no chip, doesn't raise the meter, the note, Switch by itself or the More dot.
+ */
+export function settleRows(rows: PlanRow[], now = Date.now()): PlanRow[] {
+  const settle = (c: PlanCell | null): PlanCell | null => (c && passed(c, now) ? { ...c, percent: 0, reset: true } : c);
+  return rows.map((r) => ({ ...r, short: settle(r.short), long: settle(r.long), extra: r.extra.map((c) => settle(c)!) }));
+}
+
+/** A cell's reset line: "Back Sun 02:59" when the window is full, "Reset, updating" once its reset passed, else resetWords. */
 export function cellReset(c: PlanCell, now = Date.now()): string | null {
+  if (passed(c, now)) return RESET_LINE;
   const w = resetWords(c.resetsAt, now);
   if (!w) return null;
-  return c.percent >= 100 ? (w === "now" ? "Back now" : `Back ${w}`) : w;
+  return c.percent >= 100 ? `Back ${w}` : w;
 }
 
 /** Claude's window keys to a cell; null for the others (they go to `extra`). */
@@ -146,13 +164,14 @@ const BOTS: NamedBot[] = ["codex", "gemini", "grok"];
 
 /** The other AIs that report plan windows (signed in), in the server's order. */
 export function otherRows(list: ProviderInfo[] | null, now = Date.now()): PlanRow[] {
-  return (list ?? []).flatMap((info) => {
+  return settleRows((list ?? []).flatMap((info) => {
     if (info.id === "claude" || !BOTS.includes(info.id as NamedBot)) return [];
-    const ws = aiWindows(info, now);
+    // now=0: keep the saved reset times so settleRows marks a passed window "Reset, updating" (aiWindows drops them).
+    const ws = aiWindows(info, 0);
     if (!ws.length) return [];
     return [{ key: info.id, bot: info.id as NamedBot, name: info.name, letter: null, plan: planName(info), accountId: null,
       inUse: false, chrome: false, signedOut: false, ...columns(ws.map(aiCell)) }];
-  });
+  }), now);
 }
 
 /** Every window of a row. */
@@ -196,6 +215,7 @@ export function rowChips(r: PlanRow): { text: string; tone: "use" | "chrome" | "
 export function meterTip(r: PlanRow, now = Date.now()): { title: string; lines: string[] } {
   const role = [r.inUse ? "In use for new runs" : null, r.chrome ? "Chrome" : null].filter(Boolean).join(" · ");
   const lines = rowCells(r).map((c) => {
+    if (passed(c, now)) return `${c.word[0].toUpperCase()}${c.word.slice(1)}: 0%, reset, updating`;
     const w = resetWords(c.resetsAt, now);
     return `${c.word[0].toUpperCase()}${c.word.slice(1)}: ${Math.round(c.percent)}%${w ? `, ${c.percent >= 100 ? "back" : "resets"} ${w}` : ""}`;
   });

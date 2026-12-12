@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { claudeRows, foldMeters, meterPercent, meterSays, meterText, meterTip, moreUsageAlert, noteText, otherRows, resetWords, rowChips, runsLine, cellReset, type PlanRow } from "./planRows";
+import { claudeRows, foldMeters, meterPercent, meterSays, meterText, meterTip, moreUsageAlert, noteText, otherRows, resetWords, rowChips, runsLine, cellReset, settleRows, type PlanRow } from "./planRows";
 import type { ClaudeAccountsState } from "../../lib/api/types/claudeAccounts";
 import type { ProviderInfo } from "../../lib/api/types/providers";
 import type { UsageResult } from "./usage";
@@ -31,7 +31,7 @@ test("reset words: clock and countdown within a day, weekday within a week, a da
   expect(resetWords(at(19, 4, 3), NOW)).toBe("Sat 19 Dec 04:03");
   expect(resetWords(at(8, 11, 17, 0, 2027), NOW)).toBe("8 Jan 11:17");
   expect(resetWords(null, NOW)).toBeNull();
-  expect(resetWords(at(11, 22, 0), NOW)).toBe("now");
+  expect(resetWords(at(11, 22, 0), NOW)).toBeNull(); // passed: never "now"
   expect(cellReset({ label: "Week", word: "week", percent: 100, resetsAt: at(13, 2, 59) }, NOW)).toBe("Back Sun 02:59");
 });
 
@@ -159,4 +159,67 @@ test("More dot: the account in use or Chrome's is full, or another AI is; a full
   expect(moreUsageAlert(claudeRows(accounts({ chrome: "default" }), A, null))).toBe("Claude A is full");
   const codex = otherRows([provider("codex", "Codex", [{ label: "5 hour", usedPercent: 100, resetsAt: null }])], NOW);
   expect(moreUsageAlert(codex)).toBe("Codex is full");
+});
+
+// Fri 12 Dec 00:30: B's 5-hour window reset at 00:29, but the saved numbers still say 100%.
+const AFTER = new Date(2026, 11, 12, 0, 30).getTime();
+const bReset = () => {
+  const s = accounts();
+  return { ...s, accounts: [{ ...s.accounts[0], usage: usage(win("five_hour", 100, at(12, 0, 29)), win("seven_day", 37, at(13, 23, 0))) }, s.accounts[1]] };
+};
+
+test("a 100% window whose reset passed is not full and reads Reset, updating", () => {
+  const s = bReset();
+  const b = settleRows(claudeRows(s, A, null), AFTER)[1];
+  expect(b.short).toMatchObject({ percent: 0, reset: true });
+  expect(cellReset(b.short!, AFTER)).toBe("Reset, updating");
+  expect(cellReset({ label: "5h", word: "5-hour", percent: 100, resetsAt: at(12, 0, 29) }, AFTER)).toBe("Reset, updating");
+  expect(rowChips(b).map((c) => c.text)).toEqual(["In use", "Chrome"]);
+  expect(meterPercent(b)).toBe(37);
+  expect(meterText(b)).toBe("37%");
+  expect(meterSays(b)).toBe("Claude B 37%, in use, Chrome");
+  expect(meterTip(b, AFTER).lines).toContain("5-hour: 0%, reset, updating");
+  // Before the reset time it is still full.
+  expect(rowChips(settleRows(claudeRows(s, A, null), NOW)[1]).map((c) => c.text)).toContain("5-hour full");
+  // Another AI's passed window too.
+  const codex = otherRows([provider("codex", "Codex", [{ label: "5 hour", usedPercent: 100, resetsAt: at(12, 0, 29) }])], AFTER)[0];
+  expect(codex.short).toMatchObject({ percent: 0, reset: true });
+  expect(cellReset(codex.short!, AFTER)).toBe("Reset, updating");
+});
+
+test("note: no 'every account full' when one account's window has reset, and never 'now'", () => {
+  const s = bReset();
+  const allFull = { ...s, accounts: [s.accounts[0], { ...s.accounts[1] }] };
+  // A's week full, B's 5-hour "full" but reset: B has room, so the note is the home-full one.
+  const note = noteText(settleRows(claudeRows(allFull, A, null), AFTER), allFull, AFTER);
+  expect(note).toBe("A's week is used up. New runs use B until Sun 02:59, then go back to A.");
+  // Before the reset it read "every account full".
+  expect(noteText(claudeRows(allFull, A, null), allFull, NOW)).toBe("Every Claude account is full. Claude tickets wait until 00:29.");
+  // One account whose full window reset: no note at all, and no "now" wording anywhere.
+  const one = usage(win("five_hour", 100, at(12, 0, 29)), win("seven_day", 40, at(13, 2, 59)));
+  const rows = settleRows(claudeRows(null, one, null), AFTER);
+  expect(noteText(rows, null, AFTER)).toBeNull();
+  const words = [noteText(claudeRows(null, one, null), null, AFTER), ...rows.flatMap((r) => [...meterTip(r, AFTER).lines, ...[r.short, r.long].map((c) => c && cellReset(c, AFTER))])];
+  for (const w of words) expect(w ?? "").not.toMatch(/\bnow\b/);
+});
+
+test("More dot ignores a reset window", () => {
+  const s = bReset();
+  expect(moreUsageAlert(claudeRows(s, A, null))).toBe("Claude B is full");
+  expect(moreUsageAlert(settleRows(claudeRows(s, A, null), AFTER))).toBeNull();
+  const codex = [provider("codex", "Codex", [{ label: "5 hour", usedPercent: 100, resetsAt: at(12, 0, 29) }])];
+  expect(moreUsageAlert(otherRows(codex, NOW))).toBe("Codex is full");
+  expect(moreUsageAlert(otherRows(codex, AFTER))).toBeNull();
+});
+
+test("Switch by itself picks an account whose full window has reset", () => {
+  const full = usage(win("five_hour", 100, at(12, 3, 0)));
+  const wasFull = usage(win("five_hour", 100, at(12, 0, 29)));
+  const acct = (id: string, name: string, u: UsageResult | null, signedIn: boolean | null = true) => ({ id, name, email: null, signedIn, usage: u });
+  // C in use and full; D's 5-hour "full" but reset at 00:29; A (default) full.
+  const s: ClaudeAccountsState = {
+    accounts: [acct("default", "A", null, null), acct("b", "B", full), acct("c", "C", full), acct("d", "D", wasFull)],
+    active: "c", chrome: "c", home: "c", auto: true,
+  };
+  expect(noteText(settleRows(claudeRows(s, full, null), AFTER), s, AFTER)).toBe("C's 5-hour is used up. New runs move to D by themselves.");
 });

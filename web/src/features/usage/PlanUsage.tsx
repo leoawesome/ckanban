@@ -14,7 +14,7 @@ import { reloadProviders, useProviders } from "../../hooks/useProviders";
 import { AvatarFace, useAvatar } from "../avatar/AvatarFace";
 import { switchedText } from "../claudeAccounts/accountsText";
 import { reloadAccounts, setAccounts, useClaudeAccounts } from "../claudeAccounts/useClaudeAccounts";
-import { cellReset, claudeRows, foldMeters, meterPercent, meterSays, meterText, meterTip, moreUsageAlert, noteText, otherRows, rowChips, runsLine, type PlanCell, type PlanRow } from "./planRows";
+import { cellReset, claudeRows, foldMeters, meterPercent, meterSays, meterText, meterTip, moreUsageAlert, noteText, otherRows, rowChips, runsLine, settleRows, type PlanCell, type PlanRow } from "./planRows";
 import { staleNote, usageError, usageTone } from "./usage";
 
 /** What the board's runs line says; null while its tickets load. */
@@ -33,8 +33,9 @@ export interface BoardRuns {
 export function usePlanRows(state: UsageState): { rows: PlanRow[]; accounts: ClaudeAccountsState | null } {
   const accounts = useClaudeAccounts();
   const providers = useProviders();
-  const now = useNow("hourly");
-  return { rows: [...claudeRows(accounts, state.usage, state.plan), ...otherRows(providers, now)], accounts };
+  // Every 30s, so a window whose reset time passes flips to "Reset, updating" without a reload.
+  const now = useNow();
+  return { rows: settleRows([...claudeRows(accounts, state.usage, state.plan), ...otherRows(providers, now)], now), accounts };
 }
 
 /** The phone More dot's part: "Claude B is full" when the account in use, Chrome's or another AI is full. */
