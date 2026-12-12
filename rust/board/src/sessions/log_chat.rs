@@ -9,7 +9,8 @@
 //! transcript would.
 //!
 //! `read` is blocking and cached: a log is parsed once, then only the bytes it gained since are read (logs only grow;
-//! a compressed copy has the same bytes). The cache keeps the LOG_CACHE most recently read logs.
+//! a compressed copy has the same bytes), and only the sessions that changed are made again. The cache keeps the
+//! LOG_CACHE most recently read logs. A Claude rewind is a marker line (`REWIND`): what it cut is left out.
 //! Entries from the log carry no `rewind` mark: going back to a message needs the AI's own file.
 
 use std::collections::HashMap;
@@ -65,6 +66,38 @@ pub fn transcript_event(ev: &Value, at: &str, uuid: &str) -> Option<Value> {
     Some(Value::Object(o))
 }
 
+/// The board's line in a ticket's run log for a rewind of Claude's chat: Claude cuts its own file in place, keeping the
+/// session id, so without it the log would hold the dropped messages and the ones sent after the rewind as one chat.
+/// `uuid`: the user message the chat was cut before (it and everything after it in that session, up to this line, is
+/// gone). Codex's rewind goes on in a copy (a new session id), which needs none.
+pub const REWIND: &str = "ckanban_rewind";
+/// The line for Undo of the last rewind: that session's last cut is taken back.
+pub const REWIND_UNDO: &str = "ckanban_rewind_undo";
+
+pub fn rewind_event(sid: &str, uuid: &str) -> Value {
+    serde_json::json!({ "type": REWIND, "session_id": sid, "uuid": uuid })
+}
+
+pub fn rewind_undo_event(sid: &str) -> Value {
+    serde_json::json!({ "type": REWIND_UNDO, "session_id": sid })
+}
+
+/// A rewind as the log holds it: the session, and the log bytes from the cut message up to the marker.
+#[derive(Clone, PartialEq, Debug)]
+struct Cut {
+    sid: String,
+    from: u64,
+    to: u64,
+}
+
+/// Every tool's output of each session (`tooldetail::tool_outputs`), read on demand and then only from where it was
+/// read up to.
+#[derive(Default)]
+struct Tools {
+    at: u64,
+    by_sid: HashMap<String, Arc<HashMap<String, String>>>,
+}
+
 /// Where a log is read up to, and the parse so far.
 #[derive(Default)]
 struct Item {
@@ -77,27 +110,75 @@ struct Item {
     agents: HashMap<String, String>,
     /// The session each run is in (events without a session id, Codex's, belong to their run's).
     run_sid: HashMap<String, String>,
+    /// Where each user message of a session starts in the log, by uuid (where a rewind cuts).
+    user_at: HashMap<String, HashMap<String, u64>>,
+    /// The rewinds the log has said so far (an undo takes its session's last one back).
+    rewinds: Vec<Cut>,
+    /// The rewinds this parse dropped lines for: when the log says more (or fewer), it is parsed again with them.
+    cuts: Vec<Cut>,
+    /// Sessions whose lines changed since their chat was last made.
+    changed: std::collections::HashSet<String>,
+    /// Each session's chat as last made.
+    made: HashMap<String, Arc<Parsed>>,
+    /// Each sub-agent's steps as last parsed, with how long its lines were then.
+    agent_made: HashMap<String, (usize, Value)>,
+    tools: Option<Tools>,
     result: Option<Arc<LogChat>>,
+}
+
+/// The session of a log line (`run_sid` keeps each run's, for events without one); None when it has none yet.
+fn sid_of(run_sid: &mut HashMap<String, String>, l: &Map<String, Value>, ev: &Value) -> Option<String> {
+    let run = l.get("run").map(|r| r.to_string()).unwrap_or_default();
+    match ev.get("session_id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        Some(s) => {
+            run_sid.insert(run, s.to_string());
+            Some(s.to_string())
+        }
+        None => run_sid.get(&run).cloned(),
+    }
+}
+
+/// Whether a session's line at `at` was rewound away.
+fn cut_away(cuts: &[Cut], sid: &str, at: u64) -> bool {
+    cuts.iter().any(|c| c.sid == sid && c.from <= at && at < c.to)
 }
 
 impl Item {
     fn line(&mut self, line: &[u8], at_offset: u64) {
         let Ok(Value::Object(l)) = serde_json::from_slice::<Value>(line) else { return };
         let Some(ev) = l.get("event") else { return };
-        let run = l.get("run").map(|r| r.to_string()).unwrap_or_default();
-        let at = l.get("at").and_then(Value::as_str).unwrap_or("");
-        let sid = match ev.get("session_id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-            Some(s) => {
-                self.run_sid.insert(run.clone(), s.to_string());
-                s.to_string()
+        match ev.get("type").and_then(Value::as_str) {
+            Some(REWIND) => {
+                let (Some(sid), Some(uuid)) = (ev.get("session_id").and_then(Value::as_str), ev.get("uuid").and_then(Value::as_str)) else { return };
+                if let Some(&from) = self.user_at.get(sid).and_then(|u| u.get(uuid)) {
+                    self.rewinds.push(Cut { sid: sid.to_string(), from, to: at_offset });
+                }
+                return;
             }
-            None => match self.run_sid.get(&run) {
-                Some(s) => s.clone(),
-                None => return,
-            },
-        };
+            Some(REWIND_UNDO) => {
+                let Some(sid) = ev.get("session_id").and_then(Value::as_str) else { return };
+                if let Some(i) = self.rewinds.iter().rposition(|c| c.sid == sid) {
+                    self.rewinds.remove(i);
+                }
+                return;
+            }
+            _ => {}
+        }
+        let at = l.get("at").and_then(Value::as_str).unwrap_or("");
+        let Some(sid) = sid_of(&mut self.run_sid, &l, ev) else { return };
         let Some(t) = transcript_event(ev, at, &format!("log-{at_offset}")) else { return };
-        if let Some(parent) = ev.get("parent_tool_use_id").and_then(Value::as_str) {
+        let parent = ev.get("parent_tool_use_id").and_then(Value::as_str);
+        if parent.is_none()
+            && ev.get("type").and_then(Value::as_str) == Some("user")
+            && let Some(u) = ev.get("uuid").and_then(Value::as_str)
+        {
+            self.user_at.entry(sid.clone()).or_default().insert(u.to_string(), at_offset);
+        }
+        if cut_away(&self.cuts, &sid, at_offset) {
+            return;
+        }
+        self.changed.insert(sid.clone());
+        if let Some(parent) = parent {
             let raw = self.agents.entry(parent.to_string()).or_default();
             raw.push_str(&t.to_string());
             raw.push('\n');
@@ -126,17 +207,33 @@ impl Item {
             from = end + 1;
         }
         self.tail = buf[from..].to_vec();
-        self.result = None;
+        if !self.changed.is_empty() {
+            self.result = None;
+        }
     }
 
+    /// Where the whole lines read so far end.
+    fn lines_end(&self) -> u64 {
+        self.offset - self.tail.len() as u64
+    }
+
+    /// The chat of every session; only the sessions that gained lines since the last call are made again, and only
+    /// the sub-agents whose lines grew are parsed again.
     fn result(&mut self) -> Arc<LogChat> {
         if let Some(r) = &self.result {
             return r.clone();
         }
         let mut sessions = Vec::with_capacity(self.order.len());
         for sid in &self.order {
+            if !self.changed.contains(sid)
+                && let Some(p) = self.made.get(sid)
+            {
+                sessions.push((sid.clone(), p.clone()));
+                continue;
+            }
             let Some(p) = self.parsers.get_mut(sid) else { continue };
             let parsed = p.result();
+            let (agents, agent_made) = (&self.agents, &mut self.agent_made);
             let entries: Vec<Value> = parsed
                 .entries
                 .iter()
@@ -146,8 +243,12 @@ impl Item {
                     o.shift_remove("rewind");
                     let merged = o.get("agent").and_then(Value::as_object).and_then(|a| {
                         let id = a.get("toolUseId").and_then(Value::as_str)?;
-                        let raw = self.agents.get(id)?;
-                        Some(with_transcript(a, Some(&parse_agent_transcript(raw))))
+                        let raw = agents.get(id)?;
+                        let made = agent_made.entry(id.to_string()).or_insert((usize::MAX, Value::Null));
+                        if made.0 != raw.len() {
+                            *made = (raw.len(), parse_agent_transcript(raw));
+                        }
+                        Some(with_transcript(a, Some(&made.1)))
                     });
                     if let Some(m) = merged {
                         o.insert("agent".into(), Value::Object(m));
@@ -157,11 +258,72 @@ impl Item {
                 .collect();
             let mut out = (*parsed).clone();
             out.entries = Arc::new(entries);
-            sessions.push((sid.clone(), Arc::new(out)));
+            let out = Arc::new(out);
+            self.made.insert(sid.clone(), out.clone());
+            sessions.push((sid.clone(), out));
         }
+        self.changed.clear();
         let r = Arc::new(LogChat { sessions });
         self.result = Some(r.clone());
         r
+    }
+
+    /// The log's lines from `from` to `to` (whole lines), each with where it starts.
+    fn each_line(reader: &run_log::LogReader, from: u64, to: u64, mut f: impl FnMut(&[u8], u64)) {
+        let mut buf = vec![0u8; CHUNK];
+        let mut tail: Vec<u8> = Vec::new();
+        let mut at = from;
+        while at < to {
+            let want = ((to - at) as usize).min(CHUNK);
+            let n = match ckanban_core::jsonl::ReadAt::read_at(reader, &mut buf[..want], at) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => n,
+            };
+            let start = at - tail.len() as u64;
+            tail.extend_from_slice(&buf[..n]);
+            at += n as u64;
+            let mut p = 0;
+            while let Some(nl) = tail[p..].iter().position(|&b| b == b'\n') {
+                let end = p + nl;
+                if end > p {
+                    f(&tail[p..end], start + p as u64);
+                }
+                p = end + 1;
+            }
+            tail.drain(..p);
+        }
+    }
+
+    /// `tools` brought up to the lines read so far: only the lines since its last call are read.
+    fn tools(&mut self, reader: &run_log::LogReader) -> &Tools {
+        let end = self.lines_end();
+        let mut tools = self.tools.take().unwrap_or_default();
+        if tools.at < end {
+            // Each run's session as the parse found it (a run is in one session).
+            let mut run_sid = self.run_sid.clone();
+            let mut chunk: HashMap<String, String> = HashMap::new();
+            Item::each_line(reader, tools.at, end, |line, at| {
+                if !line.windows(11).any(|w| w == b"tool_result") {
+                    return;
+                }
+                let Ok(Value::Object(l)) = serde_json::from_slice::<Value>(line) else { return };
+                let Some(ev) = l.get("event") else { return };
+                let Some(sid) = sid_of(&mut run_sid, &l, ev) else { return };
+                if cut_away(&self.cuts, &sid, at) {
+                    return;
+                }
+                let Some(t) = transcript_event(ev, "", "") else { return };
+                let text = chunk.entry(sid).or_default();
+                text.push_str(&t.to_string());
+                text.push('\n');
+            });
+            for (sid, text) in chunk {
+                let outs = crate::provider::claude::history::tooldetail::tool_outputs(&text);
+                Arc::make_mut(tools.by_sid.entry(sid).or_default()).extend(outs);
+            }
+            tools.at = end;
+        }
+        self.tools.insert(tools)
     }
 }
 
@@ -190,27 +352,53 @@ fn item(file: &Path) -> Arc<Mutex<Item>> {
     it
 }
 
-/// The chat in the run log `file` (`activity.jsonl`, plain or compressed); None when there is no log. Blocking: reads
-/// what the log gained since the last call (all of it the first time) and parses it.
-pub fn read(file: &Path) -> Option<Arc<LogChat>> {
+/// The log's parse brought up to date: what it gained since the last call (all of it the first time). A rewind the
+/// log tells of since then means parsing it again from the start, without what was rewound away (rare: a rewind is
+/// a click of the user's).
+fn synced(file: &Path) -> Option<(run_log::LogReader, Arc<Mutex<Item>>)> {
     let reader = run_log::open_log(file)?;
     let size = reader.size();
     let it = item(file);
+    {
+        let mut it = it.lock();
+        // Rewritten from scratch (a ticket deleted and made again): start over.
+        if size < it.offset {
+            *it = Item::default();
+        }
+        let mut buf = vec![0u8; CHUNK];
+        for _ in 0..3 {
+            while it.offset < size {
+                let want = ((size - it.offset) as usize).min(CHUNK);
+                let n = match ckanban_core::jsonl::ReadAt::read_at(&reader, &mut buf[..want], it.offset) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => n,
+                };
+                it.feed(&buf[..n]);
+            }
+            if it.rewinds == it.cuts {
+                break;
+            }
+            let cuts = it.rewinds.clone();
+            *it = Item { cuts, ..Item::default() };
+        }
+    }
+    Some((reader, it))
+}
+
+/// The chat in the run log `file` (`activity.jsonl`, plain or compressed); None when there is no log. Blocking: reads
+/// what the log gained since the last call (all of it the first time) and parses it.
+pub fn read(file: &Path) -> Option<Arc<LogChat>> {
+    let (_, it) = synced(file)?;
+    let r = it.lock().result();
+    Some(r)
+}
+
+/// Every tool's output in the session as the log holds it (read_chat, search_chat with tool outputs). Blocking; the
+/// log is read for it once, then only what it gained.
+pub fn tool_outputs(file: &Path, sid: &str) -> Option<Arc<HashMap<String, String>>> {
+    let (reader, it) = synced(file)?;
     let mut it = it.lock();
-    // Rewritten from scratch (a ticket deleted and made again): start over.
-    if size < it.offset {
-        *it = Item::default();
-    }
-    let mut buf = vec![0u8; CHUNK];
-    while it.offset < size {
-        let want = ((size - it.offset) as usize).min(CHUNK);
-        let n = match ckanban_core::jsonl::ReadAt::read_at(&reader, &mut buf[..want], it.offset) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => n,
-        };
-        it.feed(&buf[..n]);
-    }
-    Some(it.result())
+    Some(it.tools(&reader).by_sid.get(sid).cloned().unwrap_or_default())
 }
 
 /// The session's lines (sub-agents' included) as transcript lines, for one tool call in full or every tool output.
@@ -274,6 +462,11 @@ impl LazyLog {
     /// One session's lines from the log (`session_text`).
     pub fn text(&self, sid: &str) -> Option<String> {
         session_text(self.file.as_deref()?, sid)
+    }
+
+    /// One session's tool outputs from the log (`tool_outputs`).
+    pub fn tool_outputs(&self, sid: &str) -> Option<Arc<HashMap<String, String>>> {
+        tool_outputs(self.file.as_deref()?, sid)
     }
 }
 
@@ -374,6 +567,71 @@ mod tests {
         let p = read(&f).unwrap().get("s1").unwrap();
         assert_eq!(texts(&p), [("user".into(), "Old question".into()), ("assistant".into(), "Old answer".into())]);
         assert!(read(&d.path().join("none.jsonl")).is_none());
+    }
+
+    fn tool_call(sid: &str, uuid: &str, id: &str) -> Value {
+        json!({ "type": "assistant", "session_id": sid, "uuid": uuid, "timestamp": "2026-10-23T03:53:20.000Z", "parent_tool_use_id": null,
+            "message": { "role": "assistant", "content": [{ "type": "tool_use", "id": id, "name": "Read", "input": { "file_path": "/a.txt" } }] } })
+    }
+
+    fn tool_done(sid: &str, uuid: &str, id: &str, out: &str) -> Value {
+        json!({ "type": "user", "session_id": sid, "uuid": uuid, "timestamp": "2026-10-23T03:53:21.000Z", "parent_tool_use_id": null,
+            "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": id, "content": out }] } })
+    }
+
+    /// Claude cuts its file in place on a rewind and keeps the session id, so the log holds both branches: the board's
+    /// marker line leaves out what was rewound away (chat and tool outputs), and an undo's marker brings it back.
+    #[test]
+    fn a_rewind_marker_leaves_out_what_was_rewound_away_and_undo_brings_it_back() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("activity.jsonl");
+        let mut log = line(1, "a", user("s1", "u1", "Price the counter")) + &line(1, "b", assistant("s1", "a1", "RM5,300."));
+        log += &line(2, "c", user("s1", "u2", "Make it oak"));
+        log += &line(2, "d", tool_call("s1", "a2", "t-old"));
+        log += &line(2, "e", tool_done("s1", "u3", "t-old", "oak RM9,000"));
+        log += &line(2, "f", assistant("s1", "a3", "Oak comes to RM9,000."));
+        std::fs::write(&f, &log).unwrap();
+        assert_eq!(read(&f).unwrap().get("s1").unwrap().entries.len(), 5);
+        assert!(tool_outputs(&f, "s1").unwrap().contains_key("t-old"));
+        // Rewind to "Make it oak", then a new branch in the same session.
+        log += &line(2, "g", rewind_event("s1", "u2"));
+        log += &line(3, "h", user("s1", "u4", "Make it marble"));
+        log += &line(3, "i", tool_call("s1", "a4", "t-new"));
+        log += &line(3, "j", tool_done("s1", "u5", "t-new", "marble RM12,000"));
+        std::fs::write(&f, &log).unwrap();
+        let p = read(&f).unwrap().get("s1").unwrap();
+        let said: Vec<String> = texts(&p).into_iter().map(|(_, t)| t).collect();
+        assert_eq!(said, ["Price the counter", "RM5,300.", "Make it marble", "Read: /a.txt"]);
+        let outs = tool_outputs(&f, "s1").unwrap();
+        assert!(!outs.contains_key("t-old") && outs.get("t-new").map(String::as_str) == Some("marble RM12,000"), "{outs:?}");
+        // The same from a cold read (a restart), and from a compressed copy.
+        reset();
+        assert_eq!(texts(&read(&f).unwrap().get("s1").unwrap()).len(), 4);
+        // A rewind to a message the log doesn't have cuts nothing; an undo takes the session's last cut back.
+        log += &line(3, "k", rewind_event("s1", "nowhere"));
+        log += &line(3, "l", rewind_undo_event("s1"));
+        std::fs::write(&f, &log).unwrap();
+        assert_eq!(read(&f).unwrap().get("s1").unwrap().entries.len(), 7);
+        assert!(tool_outputs(&f, "s1").unwrap().contains_key("t-old"));
+    }
+
+    /// A log that grows makes only its changed sessions again, and tool outputs are read only from where they were.
+    #[test]
+    fn a_growing_log_remakes_only_the_session_that_changed() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("activity.jsonl");
+        let mut log = line(1, "a", user("old", "u1", "Old question")) + &line(1, "b", tool_call("old", "a1", "t1")) + &line(1, "c", tool_done("old", "u2", "t1", "old out"));
+        log += &line(2, "d", user("new", "u3", "New question"));
+        std::fs::write(&f, &log).unwrap();
+        let before = read(&f).unwrap().get("old").unwrap();
+        assert_eq!(tool_outputs(&f, "old").unwrap().get("t1").map(String::as_str), Some("old out"));
+        log += &(line(2, "e", tool_call("new", "a2", "t2")) + &line(2, "f", tool_done("new", "u4", "t2", "new out")));
+        std::fs::write(&f, &log).unwrap();
+        let c = read(&f).unwrap();
+        assert!(Arc::ptr_eq(&before, &c.get("old").unwrap()), "the unchanged session is kept as made");
+        assert_eq!(c.get("new").unwrap().entries.len(), 2);
+        assert_eq!(tool_outputs(&f, "new").unwrap().get("t2").map(String::as_str), Some("new out"));
+        assert_eq!(tool_outputs(&f, "old").unwrap().len(), 1);
     }
 
     /// Old (the AI's own file) against new (the run log) on real tickets, read-only: LOG_CHAT_COMPARE="<ticket dir>

@@ -125,10 +125,11 @@ impl Watcher {
     }
 
     /// `pollOne`: the ticket's session changed since it was last looked at: note the version and announce it.
-    pub fn poll_one(&self, slug: &str, id: &str, sid: &str, emit: bool) {
+    /// `done`: whether the ticket is Done, when the caller has the ticket at hand (else read when needed).
+    pub fn poll_one(&self, slug: &str, id: &str, sid: &str, emit: bool, done: Option<bool>) {
         let key = format!("{slug}/{id}");
         let Some(v) = self.cache.version(sid) else {
-            self.poll_log(slug, id, sid, emit, key, false);
+            self.poll_log(slug, id, sid, emit, key, done.map(|d| !d));
             return;
         };
         let mark = format!("{sid}:{v}");
@@ -143,14 +144,14 @@ impl Watcher {
         }
     }
 
-    /// The first pass after a start: readies every ticket's summary and notes the versions.
     /// A session whose own file is gone (Claude Code deletes old transcripts): its summary from the ticket's run log,
     /// so the card, the questions and the old-chat note still know it. Only for tickets not Done: a board keeps
     /// thousands of Done tickets whose transcripts are long gone, and reading each log here would slow every start;
-    /// a Done ticket's is read when its chat is opened (`any`).
-    pub fn poll_log(&self, slug: &str, id: &str, sid: &str, emit: bool, key: String, any: bool) {
-        let Some(t) = self.tickets.ticket(slug, id) else { return };
-        if !any && t.get("status").and_then(Value::as_str) == Some("done") {
+    /// a Done ticket's is read when its chat is opened. `any`: Some(true) reads it whatever the ticket's status (its
+    /// chat is open, or the caller knows it isn't Done), None looks the status up.
+    pub fn poll_log(&self, slug: &str, id: &str, sid: &str, emit: bool, key: String, any: Option<bool>) {
+        let any = any.unwrap_or_else(|| self.tickets.ticket(slug, id).is_some_and(|t| t.get("status").and_then(Value::as_str) != Some("done")));
+        if !any {
             return;
         }
         let Some(file) = self.tickets.ticket_dir(slug, id).map(|d| d.join("activity.jsonl")) else { return };
@@ -169,28 +170,29 @@ impl Watcher {
         }
     }
 
+    /// The first pass after a start: readies every ticket's summary and notes the versions.
     fn prime(self: &Arc<Self>) {
-        let mut all: Vec<(String, String, String)> = Vec::new();
+        let mut all: Vec<(String, String, String, bool)> = Vec::new();
         for slug in self.tickets.boards() {
             for t in self.tickets.tickets(&slug) {
                 let (Some(id), Some(sid)) = (t.get("id").and_then(Value::as_str), session_id(&t)) else { continue };
                 self.own(&sid, &format!("{slug}/{id}"));
-                all.push((slug.clone(), id.to_string(), sid));
+                all.push((slug.clone(), id.to_string(), sid, t.get("status").and_then(Value::as_str) == Some("done")));
             }
         }
-        let ids: Vec<String> = all.iter().map(|(_, _, s)| s.clone()).collect();
+        let ids: Vec<String> = all.iter().map(|(_, _, s, _)| s.clone()).collect();
         let remade = Mutex::new(HashSet::new());
         self.cache.warm(&ids, || {}, |id| {
             remade.lock().insert(id.to_string());
         });
         let remade = remade.into_inner();
-        for (slug, id, sid) in &all {
+        for (slug, id, sid, done) in &all {
             if remade.contains(sid)
                 && let Some(s) = self.cache.summary(sid)
             {
                 (self.emit)(slug, id, s);
             }
-            self.poll_one(slug, id, sid, false);
+            self.poll_one(slug, id, sid, false, Some(*done));
         }
         let now = (self.now)();
         let mut p = self.passes.lock();
@@ -226,11 +228,12 @@ impl Watcher {
                     owners.entry(s.clone()).or_default().insert(key.clone());
                     live.insert(key.clone());
                 }
-                if skip_done && t.get("status").and_then(Value::as_str) == Some("done") {
+                let done = t.get("status").and_then(Value::as_str) == Some("done");
+                if skip_done && done {
                     continue;
                 }
                 if let Some(s) = sid {
-                    self.poll_one(&slug, id, &s, emit);
+                    self.poll_one(&slug, id, &s, emit, Some(done));
                 }
             }
         }
@@ -253,13 +256,14 @@ impl Watcher {
         };
         for key in keys {
             let Some((slug, id)) = key.split_once('/') else { continue };
-            let sid = self.tickets.ticket(slug, id).and_then(|t| session_id(&t));
-            let Some(sid) = sid else {
+            let t = self.tickets.ticket(slug, id);
+            let Some(sid) = t.as_ref().and_then(|t| session_id(t)) else {
                 self.state.lock().remove(&key);
                 continue;
             };
+            let done = t.as_ref().is_some_and(|t| t.get("status").and_then(Value::as_str) == Some("done"));
             self.own(&sid, &key);
-            self.poll_one(slug, id, &sid, true);
+            self.poll_one(slug, id, &sid, true, Some(done));
         }
     }
 }

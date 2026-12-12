@@ -334,6 +334,18 @@ impl QuickChats {
     }
 
     /// Result lines of the chat's runs, for today's spend (same shape as a ticket's activity log).
+    /// One line of the chat's run log (`{run: 1, at, event}`), saved keys hidden.
+    pub fn append_log(&self, slug: &str, id: &str, ev: &Value) {
+        let line = rjs::stringify(&json!({ "run": 1, "at": now(), "event": ev }));
+        let line = match self.mask_json.get() {
+            Some(m) => m(&line),
+            None => line,
+        };
+        if let Err(e) = crate::runs::run_log::append_line(&self.activity_path(slug, id), &line) {
+            eprintln!("[board] run log of chat {slug}/{id}: {e}");
+        }
+    }
+
     pub fn activity_path(&self, slug: &str, id: &str) -> PathBuf {
         self.chats_dir(slug).join(format!("{id}.activity.jsonl"))
     }
@@ -813,16 +825,7 @@ impl QuickChats {
         }
         // Every event, like a ticket's run log: result lines carry the cost today's spend adds up, the rest is the chat
         // as the board keeps it, shown when Claude's own file is gone (`sessions::log_chat`).
-        {
-            let line = rjs::stringify(&json!({ "run": 1, "at": now(), "event": ev }));
-            let line = match self.mask_json.get() {
-                Some(m) => m(&line),
-                None => line,
-            };
-            if let Err(e) = crate::runs::run_log::append_line(&self.activity_path(slug, id), &line) {
-                eprintln!("[board] run log of chat {slug}/{id}: {e}");
-            }
-        }
+        self.append_log(slug, id, ev);
         if ty == "result" {
             if let Some(h) = self.hooks() {
                 drop(st);

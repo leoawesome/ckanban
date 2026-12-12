@@ -14,7 +14,7 @@
       "additionalProperties": true,
       "required": ["type"],
       "properties": {
-        "type": { "type": "string", "description": "ckanban_run, or a Claude Code stream-json type: system, assistant, user, result, control_request, control_response, ..." },
+        "type": { "type": "string", "description": "ckanban_run, ckanban_rewind {session_id, uuid}, ckanban_rewind_undo {session_id}, or a Claude Code stream-json type: system, assistant, user, result, control_request, control_response, ..." },
         "kind": { "description": "Only on ckanban_run: what the run was.", "enum": ["work", "planning", "chat", "reply", "follow-up"] }
       }
     }

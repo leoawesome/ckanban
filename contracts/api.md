@@ -769,7 +769,7 @@ for an unknown board.
 | POST | `/api/profiles/:slug/checkin-setup` | user only | 201 `TicketView` (`checkinSetup: true`) | 403 |
 | GET | `/api/chat-search` | query `q` (every word must start a word of the message, any order), `limit?` (default 8, at most 50); the page only | 200 `{hits: [{board, ticketId, title, status, uuid, at, who: "you"\|"claude", snippet}], total, indexing}`: user and Claude messages of every board's tickets, newest first, at most 2 a ticket | 403 from a run or huddle helper |
 | GET | `/api/profiles/:slug/chat/search` | query `ticket` (default: the caller's own run ticket), `q`, `tools=1` | 200 `{text}` | 400 no ticket or bad query, 404 ticket, 403 out of reach |
-| GET | `/api/profiles/:slug/chat/read` | query `ref` (`<sessionId>:<n>`), `before?`, `after?` | 200 `{text}` | 400 bad ref, 404 no such chat, 403 out of reach |
+| GET | `/api/profiles/:slug/chat/read` | query `ref` (`<sessionId>:<n>`, or `<ticketId>/<sessionId>:<n>` for a session only the ticket's run log lists, as search_chat gives it), `before?`, `after?` | 200 `{text}` | 400 bad ref, 404 no such chat, 403 out of reach |
 
 Reach for chat search/read: huddle agents are refused; the user (no run header) may read any; a run its own ticket, a
 main ticket its family, a chat answering the user's typed message any ticket on any board. Anything else is 403

@@ -482,6 +482,12 @@ Fix it.
     "reply" | "follow-up" }`, written first for each run, or one event of `claude -p --output-format stream-json`
     exactly as Claude Code printed it (`system`, `assistant`, `user`, `result`, `control_*` and others). Partial
     `stream_event` deltas are not stored.
+  - Two more board markers, written in the ticket's last run when the user rewinds a Claude chat (Claude cuts its
+    own file in place and keeps the session id): `{ "type": "ckanban_rewind", "session_id", "uuid" }` (the chat was
+    cut before the user message `uuid`: that message and the rest of that session up to this line are gone) and
+    `{ "type": "ckanban_rewind_undo", "session_id" }` (Undo: the session's last cut is taken back). A chat read from
+    the log once Claude's file is gone leaves out what was cut. Rewinds from before these markers can't be told from
+    the log (its events carry no `parentUuid`), so their dropped messages still show there. Quick chats write them too.
 - **Writer:** `Store.appendActivity` (append). Saved keys are masked in the line (`maskSavedJson`). If a compressed
   copy exists, it is decompressed back first (see below).
 - **Reader:** paged from the end (`readJsonlPage`, about 512 KB per page); incomplete or bad lines are skipped. The

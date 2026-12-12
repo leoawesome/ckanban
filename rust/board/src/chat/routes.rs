@@ -114,6 +114,7 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
             let r = block(rewind::apply_rewind(dir.as_deref(), id, &uuid, &text, &at, rewind::ChatCut::File(&file), files, &sid, &still)).map_err(rewind_refusal)?;
             let mut undo = r.undo.clone();
             undo.insert("messages".into(), json!(messages));
+            runs.log_rewind(slug, id, &crate::sessions::log_chat::rewind_event(&sid, &uuid));
             runs.rewound(slug, id, r.cut.empty, None, Some(undo)).map_err(run_err)?;
             let saved = r.restored == 0 || r.undo.get("before").is_some_and(|v| !v.is_null());
             Ok(Reply::Json(200, json!({ "text": text, "restored": r.restored, "messages": messages, "files": r.restored, "undo": true, "filesSaved": saved })))

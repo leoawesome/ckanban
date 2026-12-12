@@ -438,22 +438,26 @@ impl Sessions {
         )
     }
 
-    /// `chatSources`: a ticket's chat, oldest session first, with tool outputs when asked.
-    fn chat_sources(&self, slug: &str, t: &Obj, tools: bool) -> Vec<ChatSource> {
+    /// `chatSources`: a ticket's chat, oldest session first, with tool outputs for the sessions `tools` names. A
+    /// session only the run log lists for the ticket (its own ids were lost too) is named `<ticket id>/<session id>`,
+    /// so the refs search_chat gives for it open in read_chat.
+    fn chat_sources(&self, slug: &str, t: &Obj, tools: &dyn Fn(&str) -> bool) -> Vec<ChatSource> {
         let id = t.get("id").and_then(Value::as_str).unwrap_or("");
         let log = self.ticket_log(slug, id);
+        let listed: Vec<String> = earlier_sessions(t).into_iter().map(|(s, _)| s).chain(session_id(t)).collect();
         self.chat_ids(t, &log)
             .into_iter()
             .filter_map(|sid| {
                 let p = self.parse(&log, &sid)?;
-                let tool_output: Option<HashMap<String, String>> = if !tools {
+                let name = if listed.contains(&sid) { sid.clone() } else { format!("{id}/{sid}") };
+                let tool_output: Option<Arc<HashMap<String, String>>> = if !tools(&name) {
                     None
                 } else if self.cache.file(&sid).is_some() {
-                    self.cache.tool_outputs(&sid)
+                    self.cache.tool_outputs(&sid).map(Arc::new)
                 } else {
-                    log.text(&sid).map(|raw| crate::provider::claude::history::tooldetail::tool_outputs(&raw))
+                    log.tool_outputs(&sid)
                 };
-                Some(ChatSource { session_id: sid, entries: p.entries.clone(), tool_output })
+                Some(ChatSource { session_id: name, entries: p.entries.clone(), tool_output })
             })
             .collect()
     }
@@ -475,7 +479,7 @@ impl Sessions {
         }
         let tools = query_get(q, "tools").as_deref() == Some("1");
         let query = query_get(q, "q").unwrap_or_default();
-        let sources = self.chat_sources(slug, &t, tools);
+        let sources = self.chat_sources(slug, &t, &|_| tools);
         match search::search_chat(&sources, &query, tools, None) {
             Ok(r) => ok(json!({ "text": search::matches_text(&tid, &query, &r, tools) })),
             Err(e) => err(400, e),
@@ -500,16 +504,20 @@ impl Sessions {
         let Some((sid, index)) = search::parse_ref(&query_get(q, "ref").unwrap_or_default()) else {
             return err(400, "ref must look like <sessionId>:<message number>, as search_chat gives it");
         };
-        // Every ticket of the board is looked through (Bun's listTickets().find): the ticket store (R1) will index it.
-        let t = self.tickets.tickets(slug).into_iter().find(|t| {
-            session_id(t).as_deref() == Some(sid.as_str()) || earlier_sessions(t).iter().any(|(s, _)| *s == sid)
-        });
+        // `<ticket id>/<session id>`: a session only the ticket's run log lists (`chat_sources`).
+        let t = match sid.split_once('/') {
+            Some((tid, _)) => self.tickets.ticket(slug, tid),
+            // Every ticket of the board is looked through (Bun's listTickets().find): the ticket store (R1) will index it.
+            None => self.tickets.tickets(slug).into_iter().find(|t| {
+                session_id(t).as_deref() == Some(sid.as_str()) || earlier_sessions(t).iter().any(|(s, _)| *s == sid)
+            }),
+        };
         let Some(t) = t else { return err(404, format!("no ticket on this board has the chat {sid}")) };
         let tid = t.get("id").and_then(Value::as_str).unwrap_or("").to_string();
         if let Err(r) = self.reach(req, slug, &tid)? {
             return Some(r);
         }
-        let Some(src) = self.chat_sources(slug, &t, true).into_iter().find(|s| s.session_id == sid) else {
+        let Some(src) = self.chat_sources(slug, &t, &|s| s == sid).into_iter().find(|s| s.session_id == sid) else {
             return err(404, format!("the chat {sid} can't be read any more (its transcript is gone)"));
         };
         let num = |k: &str| -> Option<Option<f64>> {
@@ -678,9 +686,37 @@ mod tests {
             let tool = get(&s, &format!("/api/profiles/b/tickets/{id}/tool/t1"), "");
             assert_eq!(tool.status == 200, want > 0, "{id}: {}", tool.body);
         }
+        // A session only the run log lists for the ticket: search_chat names it with the ticket, so its refs open in
+        // read_chat (none of the board's tickets lists it).
+        let found = get(&s, "/api/profiles/b/chat/search", "ticket=t3&q=quartz&tools=1");
+        let text = found.body["text"].as_str().unwrap();
+        let r = text.split('[').nth(1).and_then(|x| x.split(']').next()).unwrap_or("");
+        assert!(r.starts_with("t3/s-gone:"), "{text}");
+        let read = get(&s, "/api/profiles/b/chat/read", &format!("ref={r}"));
+        assert_eq!(read.status, 200, "{}", read.body);
+        assert!(read.body["text"].as_str().unwrap().contains("RM10,500"), "{}", read.body);
+        assert_eq!(get(&s, "/api/profiles/b/chat/read", "ref=t5/s-gone:1").status, 404, "a ticket whose chat is deliberately empty");
         // read_chat finds the first ticket with that session.
         let read = get(&s, "/api/profiles/b/chat/read", "ref=s-gone:1");
         assert_eq!(read.status, 200, "{}", read.body);
         assert!(read.body["text"].as_str().unwrap().contains("Quote for the kitchen counter"), "{}", read.body);
+    }
+
+    /// read_chat on a real ticket copy, timed (read-only): CHAT_TIMING="<data root> <projects dir> <board> <ref>"
+    /// (`cargo test -p ckanban-board read_chat_timing -- --ignored --nocapture`).
+    #[test]
+    #[ignore]
+    fn read_chat_timing() {
+        let Ok(v) = std::env::var("CHAT_TIMING") else { return };
+        let a: Vec<&str> = v.split(' ').collect();
+        let s = Sessions::with(std::path::Path::new(a[0]), std::path::Path::new(a[1]), Arc::new(|t: &str| t.to_string()));
+        for i in 0..3 {
+            let t0 = std::time::Instant::now();
+            let r = get(&s, &format!("/api/profiles/{}/chat/read", a[2]), &format!("ref={}", a[3]));
+            println!("read_chat call {i}: {:?} status {} ({} chars)", t0.elapsed(), r.status, r.body.to_string().len());
+        }
+        let t0 = std::time::Instant::now();
+        let r = get(&s, &format!("/api/profiles/{}/chat/search", a[2]), &format!("ticket={}&q=the&tools=1", a[4]));
+        println!("search_chat with tools: {:?} status {}", t0.elapsed(), r.status);
     }
 }

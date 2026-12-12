@@ -3,7 +3,7 @@
 // usage, the usage summary, rewind (preview, rewind, undo) and fork. FAKE_TRANSCRIPT makes the fake Claude save what
 // it says in its session transcript, as the real CLI does. See contracts/api.md "Ticket chat, runs and conversation".
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Daemon, startDaemon, until } from "./daemon";
@@ -45,6 +45,15 @@ const idle = (id: string) => until(async () => {
   const t = (await d.api("GET", tp(id))).data;
   return !t.running && t.runEndedAt && Date.parse(t.runEndedAt) >= (sentAt.get(id) ?? 0) && !(t.queued ?? []).length ? t : null;
 }, 20_000, `ticket ${id}'s run to end`);
+/** Where the fake Claude saved a session. */
+function transcriptOf(sid: string): string {
+  const root = join(d.env.CLAUDE_CONFIG_DIR, "projects");
+  for (const dir of readdirSync(root)) {
+    const f = join(root, dir, `${sid}.jsonl`);
+    if (existsSync(f)) return f;
+  }
+  throw new Error(`no transcript for ${sid}`);
+}
 const conversation = async (id: string, q = "") => (await d.api("GET", tp(id, `/conversation${q}`))).data;
 /** A ticket with two turns: the message, then the reply, each saved in the transcript. */
 async function twoTurns(title: string, first = "LONG one", second = "second") {
@@ -197,6 +206,19 @@ describe("rewind and fork", () => {
       return c.entries.some((e: any) => e.text === "second") ? null : c;
     }, 10_000, "the chat to be cut back");
     expect(cut.entries.length).toBe(5);
+    // The run log notes the cut, so once Claude's file is gone the chat from the log leaves the rewound part out too.
+    const log = () => readFileSync(join(d.home, "profiles", SLUG, "tickets", t.id, "activity.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l).event);
+    const sid = (await d.api("GET", tp(t.id))).data.sessionId;
+    expect(log().filter((e: any) => e.type === "ckanban_rewind")).toEqual([{ type: "ckanban_rewind", session_id: sid, uuid: second.uuid }]);
+    const file = transcriptOf(sid);
+    renameSync(file, `${file}.away`);
+    try {
+      const fromLog = await conversation(t.id);
+      expect(fromLog.entries.some((e: any) => e.text === "LONG one")).toBe(true);
+      expect(fromLog.entries.some((e: any) => e.text === "second")).toBe(false);
+    } finally {
+      renameSync(`${file}.away`, file);
+    }
     const undoable = (await d.api("GET", tp(t.id, "/rewind-undo"))).data;
     expect(undoable).toMatchObject({ available: true, blocked: null });
 
@@ -205,6 +227,7 @@ describe("rewind and fork", () => {
     const u = await phone(d, "POST", tp(t.id, "/rewind-undo"), {});
     expect(u.status).toBe(200);
     await until(async () => (await conversation(t.id)).entries.some((e: any) => e.text === "second"), 10_000, "the chat to come back");
+    expect(log().filter((e: any) => e.type === "ckanban_rewind_undo")).toEqual([{ type: "ckanban_rewind_undo", session_id: sid }]);
   }, 60_000);
 
   test("fork: a new ticket with the conversation up to a message; user only", async () => {

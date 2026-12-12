@@ -131,7 +131,7 @@ impl Sessions {
     pub fn poll_log_now(&self, slug: &str, id: &str, sid: &str) {
         let w = self.watcher.lock().clone();
         if let Some(w) = w {
-            w.poll_log(slug, id, sid, true, format!("{slug}/{id}"), true);
+            w.poll_log(slug, id, sid, true, format!("{slug}/{id}"), Some(true));
         }
     }
 
@@ -189,7 +189,7 @@ impl SessionInfo for Sessions {
         // Its own statement: the guard must not live through the transcript read below (every ticket write waits on it).
         let w = self.watcher.lock().clone();
         if let Some(w) = w {
-            w.poll_one(slug, id, session_id, true);
+            w.poll_one(slug, id, session_id, true, None);
         }
     }
 
