@@ -284,16 +284,20 @@ impl TranscriptParser {
                     let id = format!("line-{n}:{i}");
                     match s(b, "type") {
                         "text" => {
-                            let t = js::trim(s(b, "text"));
-                            if t.is_empty() {
-                                continue;
+                            // Grok's own commands would come out here (`provider::clean`; it has none).
+                            let cleaned = super::TEXT_RULES.clean(s(b, "text"));
+                            let t = js::trim(&cleaned.text);
+                            if !t.is_empty() {
+                                let mut e = base(&id, &at, "assistant", "text", "");
+                                e.remove("text");
+                                for (k, v) in markers::assistant_block(t) {
+                                    e.insert(k, v);
+                                }
+                                self.push(e);
                             }
-                            let mut e = base(&id, &at, "assistant", "text", "");
-                            e.remove("text");
-                            for (k, v) in markers::assistant_block(t) {
-                                e.insert(k, v);
+                            for (j, note) in cleaned.notes.iter().enumerate() {
+                                self.push(crate::provider::clean::note_row(&id, j, &at, note));
                             }
-                            self.push(e);
                         }
                         "tool_use" => {
                             let (name, input) = named(s(b, "name"), b.get("input").unwrap_or(&Value::Null));

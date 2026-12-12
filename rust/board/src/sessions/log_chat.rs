@@ -189,7 +189,14 @@ impl Item {
         }
         let mut text = t.to_string();
         text.push('\n');
-        self.parsers.entry(sid).or_default().feed(text.as_bytes());
+        let parser = self.parsers.entry(sid).or_default();
+        // Another AI's words are cleaned with its rules (`provider::clean`), named by its run's `init`.
+        if ev.get("subtype").and_then(Value::as_str) == Some("init")
+            && let Some(rules) = ev.get("provider").and_then(Value::as_str).and_then(crate::provider::clean::rules_for)
+        {
+            parser.set_rules(rules);
+        }
+        parser.feed(text.as_bytes());
     }
 
     /// New bytes of the log from `self.offset`.

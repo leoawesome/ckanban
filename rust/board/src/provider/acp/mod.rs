@@ -122,12 +122,17 @@ impl Provider for AcpProvider {
         async move { crate::provider::terminal::is_open(ai, &id).await }.boxed()
     }
 
+    fn text_rules(&self) -> &'static super::clean::TextRules {
+        self.dialect.text_rules()
+    }
+
     fn final_text(&self, events: &[Value]) -> String {
-        crate::runs::activity::extract_final_text(events)
+        super::clean::final_text(self.dialect.text_rules(), events)
     }
 
     fn turn_texts(&self, events: &[Value]) -> Vec<String> {
-        results(events).filter_map(|e| e.get("result").and_then(Value::as_str)).map(str::to_string).collect()
+        let rules = self.dialect.text_rules();
+        results(events).filter_map(|e| e.get("result").and_then(Value::as_str)).map(|t| super::clean::clean_answer(rules, t)).collect()
     }
 
     fn conversation_started(&self, events: &[Value]) -> bool {

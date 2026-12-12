@@ -251,8 +251,9 @@ impl TranscriptParser {
             }
             "PLANNER_RESPONSE" => {
                 self.snapshot = None;
-                let text = s(step, "content");
-                let t = js::trim(text);
+                // Gemini's own commands would come out here (`provider::clean`; it has none).
+                let cleaned = super::TEXT_RULES.clean(s(step, "content"));
+                let t = js::trim(&cleaned.text);
                 if !t.is_empty() {
                     let mut e = base(&format!("step-{n}"), &at, "assistant", "text", "");
                     e.remove("text");
@@ -260,6 +261,9 @@ impl TranscriptParser {
                         e.insert(k, v);
                     }
                     self.push(e);
+                }
+                for (i, note) in cleaned.notes.iter().enumerate() {
+                    self.push(crate::provider::clean::note_row(&format!("step-{n}"), i, &at, note));
                 }
                 for (i, c) in step.get("tool_calls").and_then(Value::as_array).into_iter().flatten().enumerate() {
                     let (name, input) = named(s(c, "name"), &args_of(c));

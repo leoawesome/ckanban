@@ -34,6 +34,7 @@ impl Fake {
         let mut env = std::collections::BTreeMap::new();
         env.insert("FAKE_CODEX_LOG".to_string(), self.dir.path().join("log.jsonl").to_string_lossy().into_owned());
         env.insert("FAKE_CODEX_STATE".to_string(), self.dir.path().join("state.json").to_string_lossy().into_owned());
+        env.insert("FAKE_CODEX_ARGV".to_string(), self.dir.path().join("argv.jsonl").to_string_lossy().into_owned());
         RunSetup {
             cwd: self.dir.path().to_path_buf(),
             conversation: Some(Conversation::New("board-id".into())),
@@ -113,6 +114,20 @@ async fn a_run_shows_steps_calls_board_tools_and_ends() {
     assert_eq!(f.sent("turn/start")[0]["sandboxPolicy"], json!({ "type": "dangerFullAccess" }));
     assert_eq!(start["config"]["mcp_servers"]["ckanban"]["default_tools_approval_mode"], "approve");
     assert!(f.provider.message_spend(out.events.iter().find(|e| e["subtype"] == "rate_limits").unwrap()).is_some());
+    // Codex's own browser and computer-use add-ons are switched off for the run, by the run's own config.
+    let argv: Value = serde_json::from_str(std::fs::read_to_string(f.dir.path().join("argv.jsonl")).unwrap().lines().next().unwrap()).unwrap();
+    assert_eq!(
+        argv["argv"],
+        json!([
+            "app-server",
+            "-c",
+            "plugins.browser@openai-bundled.enabled=false",
+            "-c",
+            "plugins.computer-use@openai-bundled.enabled=false",
+            "-c",
+            "plugins.unified-computer-use@openai-bundled.enabled=false"
+        ])
+    );
 }
 
 #[tokio::test]
