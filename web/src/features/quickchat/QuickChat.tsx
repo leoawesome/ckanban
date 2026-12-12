@@ -36,6 +36,7 @@ import { keepSame, laterCounts, MemoBlock } from "../chat/chatMemo";
 import { useChatSimpler } from "../ticket/Simpler";
 import { replyText, simplifiable } from "../ticket/simplifyText";
 import { Markdown } from "../chat/Transcript";
+import { TicketText } from "../../components/TicketText";
 import { useNow } from "../../hooks/useNow";
 import { usePersistentState } from "../../hooks/usePersistentState";
 
@@ -786,7 +787,7 @@ function ChatThread({ slug, chat, phone, makeBar, onCreated, onForked, onOpenTic
               );
             }
             const e = b.e;
-            if (e.kind === "board") return <Fragment key={e.uuid}>{divider}<div className="chat-note">{e.text}</div></Fragment>;
+            if (e.kind === "board") return <Fragment key={e.uuid}>{divider}<div className="chat-note"><TicketText text={e.text} /></div></Fragment>;
             if (e.role === "user") {
               const canGo = !!id && !!e.rewind && !closed;
               return (

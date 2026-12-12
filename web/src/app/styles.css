@@ -4855,6 +4855,19 @@ body:has(.overlay) .push-prompt { display: none; }
 .md a.path-chip:hover { text-decoration-style: solid; }
 .md a.path-chip code { background: none; padding: 0; color: inherit; font-size: var(--fs-sm); overflow-wrap: break-word; }
 .md a.path-chip:not(:has(code)) { font-family: var(--mono); font-size: var(--fs-sm); }
+/* Ticket ids in any text (ticketChips.ts, TicketText.tsx): the id in mono before and after the board answers, so
+   nothing jumps; a found one is an accent link with a dotted underline, then its title (and other board's name) muted. */
+.tk-id { font-family: var(--mono); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+code .tk-id, pre .tk-id { font: inherit; }
+a.tk-link {
+  color: var(--accent-text); text-decoration: underline dotted; text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: pointer;
+}
+a.tk-link:hover { text-decoration-style: solid; }
+.tk-meta { color: var(--muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.tk-board {
+  font-size: var(--fs-2xs); border: 1px solid var(--border); border-radius: var(--r-pill); padding: 0 var(--sp-2h);
+  color: var(--muted); white-space: nowrap;
+}
 .file-viewer .output-back { padding: 0 var(--sp-3h); }
 .file-viewer-where {
   flex: none; padding: var(--sp-3) var(--sp-5) calc(var(--sp-3) + env(safe-area-inset-bottom)); border-top: 1px solid var(--border);
@@ -6619,6 +6632,8 @@ ul.family-tab-tree { list-style: none; margin: 0; }
   .file-btn { width: var(--tap); height: var(--tap); }
   /* B18: file paths in chat get a taller tap area without moving the text (inline padding doesn't change the line). */
   .md a.path-chip { padding: var(--sp-4) 0; }
+  /* Ticket links get the same taller tap area. */
+  a.tk-link { padding: var(--sp-4) 0; }
   /* B10: the Tasks row's actions are finger-sized and further apart. */
   .ft-actions { gap: 0 var(--sp-5); }
   .ft-actions > * { min-height: var(--tap); }
@@ -6831,7 +6846,8 @@ ul.family-tab-tree { list-style: none; margin: 0; }
   background: var(--me-bubble); color: var(--on-me-bubble); border: 0;
   border-radius: var(--r-bubble) var(--r-bubble) var(--r-sm) var(--r-bubble); padding: var(--sp-3) var(--sp-4);
 }
-.chat-log .conv-msg.user :is(a, .md a, code, .cmd-chip, .cmd-note, .cmd-args) { color: inherit; }
+.chat-log .conv-msg.user :is(a, .md a, code, .cmd-chip, .cmd-note, .cmd-args, .tk-meta, .tk-board) { color: inherit; }
+.chat-log .conv-msg.user .tk-board { border-color: currentColor; }
 .chat-log .conv-msg.user :is(code, .cmd-chip) { background: color-mix(in srgb, var(--on-me-bubble) 16%, transparent); border-color: transparent; }
 /* A code block the user pasted keeps the chat's own code card (page colour, normal text) inside the orange bubble, so
    it reads the same as in Claude's replies (white on a light card, or dark on dark, would vanish). */

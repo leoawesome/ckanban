@@ -7,6 +7,7 @@ import type { SlashCommand } from "../../features/chat/slashText";
 import type { TicketUsage, UsageResult } from "../../features/usage/usage";
 import { isImageFile } from "../attachText";
 import { req } from "./request";
+import type { TicketHit } from "../ticketLinkContext";
 
 /** `?a=1&b=2` of the values given (none: ""). */
 const queryOf = (q: Record<string, number | undefined>): string => {
@@ -342,6 +343,9 @@ export const api = {
     return r.text();
   },
   /** Which of these file paths (as written in a chat message) exist in the ticket's folders. */
+  /** Which of these ticket ids are tickets, on any board (`board`: the one the page shows, preferred when an id is on several). */
+  lookupTickets: (ids: string[], board?: string | null) =>
+    req<{ tickets: Record<string, TicketHit> }>("POST", "/api/tickets/lookup", { ids, ...(board ? { board } : {}) }),
   findFiles: (slug: string, id: string, paths: string[]) =>
     req<{ found: Record<string, { root: FileRootName; rel: string }> }>("POST", `${t(slug, id)}/find-files`, { paths }),
   ticketFile: (slug: string, id: string, path: string) =>

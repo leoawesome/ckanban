@@ -1,6 +1,6 @@
 // Ticket ids in the Tasks tab's saved status text turn into the ticket's title (web/src/features/board/ticketLinks.ts).
 import { expect, test } from "bun:test";
-import { ticketParts } from "./ticketLinks";
+import { ticketIdMatches, ticketIdsIn, ticketParts, titleNearby } from "./ticketLinks";
 
 const titles = new Map([["t_20261114_ekqu", "Bookshelf size enquiry"], ["t_20261101_ab12", ""]]);
 
@@ -25,4 +25,26 @@ test("unknown ids stay plain text; several ids each link", () => {
 
 test("an id inside a longer word is not a link", () => {
   expect(ticketParts("xt_20261114_ekqu", titles)).toEqual([{ text: "xt_20261114_ekqu" }]);
+});
+
+test("ids in paths, URLs, query strings and longer words are not ids", () => {
+  const no = [
+    "outputs/t_20261212_n3un/notes.md", "https://x/t_20261212_n3un", "xt_20261212_n3un", "t_20261212_n3un/notes.md",
+    "t_20261212_n3un.md", "?id=t_20261212_n3un", "t_20261212_n3un_x", "t_20261212_n3un-old", "C:\\t_20261212_n3un", "#t_20261212_n3un",
+  ];
+  for (const s of no) expect(ticketIdsIn(s)).toEqual([]);
+});
+
+test("ids in prose, brackets, backticks and at a sentence end are found", () => {
+  expect(ticketIdsIn("See t_20261212_n3un.")).toEqual(["t_20261212_n3un"]);
+  expect(ticketIdsIn("(t_20261212_n3un), `t_20261023_s514`")).toEqual(["t_20261212_n3un", "t_20261023_s514"]);
+  expect(ticketIdsIn("ckanban ticket t_20261212_n3un; t_20261212_n3un again")).toEqual(["t_20261212_n3un"]);
+  expect(ticketIdsIn("**t_20261212_n3un**: done")).toEqual(["t_20261212_n3un"]);
+  expect(ticketIdMatches("a t_20261212_n3un")).toEqual([{ id: "t_20261212_n3un", at: 2 }]);
+});
+
+test("a title already written next to the id isn't repeated", () => {
+  expect(titleNearby("Fix login (", ")", "Fix login")).toBe(true);
+  expect(titleNearby("", " “fix LOGIN” is done", "Fix login")).toBe(true);
+  expect(titleNearby("See ", " for details", "Fix login")).toBe(false);
 });
