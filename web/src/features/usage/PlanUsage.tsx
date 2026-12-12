@@ -14,7 +14,7 @@ import { reloadProviders, useProviders } from "../../hooks/useProviders";
 import { AvatarFace, useAvatar } from "../avatar/AvatarFace";
 import { switchedText } from "../claudeAccounts/accountsText";
 import { reloadAccounts, setAccounts, useClaudeAccounts } from "../claudeAccounts/useClaudeAccounts";
-import { cellReset, claudeRows, foldMeters, meterPercent, meterSays, meterText, meterTip, moreUsageAlert, noteText, otherRows, rowChips, runsLine, settleRows, type PlanCell, type PlanRow } from "./planRows";
+import { cellReset, claudeRows, foldMeters, meterPercent, meterSays, meterText, meterTip, moreUsageAlert, noteText, otherRows, rowChips, runsLine, settleRows, switchWarning, type PlanCell, type PlanRow } from "./planRows";
 import { staleNote, usageError, usageTone } from "./usage";
 
 /** What the board's runs line says; null while its tickets load. */
@@ -179,7 +179,7 @@ export function PlanList({ state, rows, accounts, board, onAccounts, accountsRef
     const id = r.accountId;
     setBusy(true);
     api.claudeAccountUse(id)
-      .then((next) => { setAccounts(next); toast(switchedText(next, id)); })
+      .then((next) => { setAccounts(next); toast(switchedText(next, id, switchWarning(rows, next, id))); })
       .catch(failed)
       .finally(() => setBusy(false));
   };

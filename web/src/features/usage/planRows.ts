@@ -292,6 +292,27 @@ export function noteText(rows: PlanRow[], accounts: ClaudeAccountsState | null, 
   return null;
 }
 
+/**
+ * The words the switch toast adds when the account just picked (`to`) is full as of `now` (a window at 100% whose
+ * reset hasn't passed): what new runs do next, as the server does it. A run on a full account hits its limit at once;
+ * with Switch by itself on, `Accounts::ran_out` then moves new runs to the next account with room and the run carries
+ * on there, but Chrome tickets stay on Chrome's account. With it off, or no account with room, they wait for the reset.
+ * `accounts` is the state after the switch. null when the account isn't full (or has no numbers).
+ */
+export function switchWarning(rows: PlanRow[], accounts: ClaudeAccountsState, to: string, now = Date.now()): string | null {
+  const claude = settleRows(rows, now).filter((r) => r.bot === "claude" && !r.signedOut && rowCells(r).length > 0);
+  const picked = claude.find((r) => r.accountId === to);
+  if (!picked || !isFull(picked)) return null;
+  const full = fullCell(picked)!;
+  const when = resetWhen(full.resetsAt, now);
+  const until = when ? ` until ${when}` : "";
+  const head = `${who(picked)}'s ${full.word} is full, so`;
+  const next = accounts.auto ? nextWithRoom(claude, accounts, picked) : null;
+  if (!next) return `${head} Claude tickets wait${until}.`;
+  const chrome = accounts.chrome === to ? ` Chrome tickets wait${until}.` : "";
+  return `${head} new runs move to ${who(next)} by themselves.${chrome}`;
+}
+
 /** What the board's runs line says: "5 tickets working · 6 runs · 2 waiting for the folder · Mac kept awake". */
 export function runsLine(b: { runs: number; slots: number; queued: number; agents: number; awake: boolean }, machine = "Mac"): string {
   const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;

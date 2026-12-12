@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { claudeRows, foldMeters, meterPercent, meterSays, meterText, meterTip, moreUsageAlert, noteText, otherRows, resetWords, rowChips, runsLine, cellReset, settleRows, type PlanRow } from "./planRows";
+import { claudeRows, foldMeters, meterPercent, meterSays, meterText, meterTip, moreUsageAlert, noteText, otherRows, resetWords, rowChips, runsLine, cellReset, settleRows, switchWarning, type PlanRow } from "./planRows";
+import { switchedText } from "../claudeAccounts/accountsText";
 import type { ClaudeAccountsState } from "../../lib/api/types/claudeAccounts";
 import type { ProviderInfo } from "../../lib/api/types/providers";
 import type { UsageResult } from "./usage";
@@ -222,4 +223,30 @@ test("Switch by itself picks an account whose full window has reset", () => {
     active: "c", chrome: "c", home: "c", auto: true,
   };
   expect(noteText(settleRows(claudeRows(s, full, null), AFTER), s, AFTER)).toBe("C's 5-hour is used up. New runs move to D by themselves.");
+});
+
+test("switch toast: picking a full account says what new runs do next", () => {
+  // After the pick: A is in use and home. A's week is full until Sun 02:59, B has room, Chrome is on B.
+  const toast = (s: ClaudeAccountsState, aUsage: UsageResult, now = NOW) =>
+    switchedText(s, "default", switchWarning(claudeRows(s, aUsage, null), s, "default", now));
+  const off = accounts({ active: "default", home: "default", auto: false });
+  expect(toast(off, A)).toBe("New runs use A. A's week is full, so Claude tickets wait until Sun 02:59. Chrome tickets stay on B.");
+  // Switch by itself on: the first run on A hits the limit and the board moves new runs to B (Accounts::ran_out).
+  const on = accounts({ active: "default", home: "default", auto: true });
+  expect(toast(on, A)).toBe("New runs use A. A's week is full, so new runs move to B by themselves. Chrome tickets stay on B.");
+  // A is Chrome's account too: Chrome tickets can't move, they wait.
+  const onChromeA = accounts({ active: "default", home: "default", chrome: "default", auto: true });
+  expect(toast(onChromeA, A)).toBe("New runs use A. A's week is full, so new runs move to B by themselves. Chrome tickets wait until Sun 02:59.");
+  // On, but B is full too: nowhere to move, so they wait.
+  const bFull = accounts({ active: "default", home: "default", auto: true });
+  bFull.accounts[0] = { ...bFull.accounts[0], usage: usage(win("five_hour", 100, at(12, 1, 40)), win("seven_day", 37, at(13, 23, 0))) };
+  expect(toast(bFull, A)).toBe("New runs use A. A's week is full, so Claude tickets wait until Sun 02:59. Chrome tickets stay on B.");
+  // A with room: no warning.
+  const fine = usage(win("five_hour", 30, at(12, 0, 29)), win("seven_day", 60, at(13, 2, 59)));
+  expect(toast(off, fine)).toBe("New runs use A. Chrome tickets stay on B.");
+  // A's full week has passed its reset time ("Reset, updating"): not full, no warning.
+  expect(toast(off, A, new Date(2026, 11, 13, 3, 0).getTime())).toBe("New runs use A. Chrome tickets stay on B.");
+  // Picking B (room left) on the same board: unchanged.
+  const toB = accounts({ active: "b", home: "b" });
+  expect(switchedText(toB, "b", switchWarning(claudeRows(toB, A, null), toB, "b", NOW))).toBe("New runs use B.");
 });

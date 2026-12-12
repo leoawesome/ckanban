@@ -40,11 +40,12 @@ export function usageLine(a: ClaudeAccount, u: UsageResult | null, now = Date.no
 /** The pill's first words: "Account B". */
 export const accountLabel = (name: string): string => `Account ${name}`;
 
-/** The toast after a switch. */
-export function switchedText(s: ClaudeAccountsState, to: string): string {
+/** The toast after a switch; `full`: what happens next when the account is full (`switchWarning` in usage/planRows.ts). */
+export function switchedText(s: ClaudeAccountsState, to: string, full: string | null = null): string {
   const a = accountById(s, to)?.name ?? "?";
   const c = accountById(s, s.chrome)?.name ?? "A";
-  return to === s.chrome ? `New runs use ${a}.` : `New runs use ${a}. Chrome tickets stay on ${c}.`;
+  const parts = [`New runs use ${a}.`, full, to === s.chrome ? null : `Chrome tickets stay on ${c}.`];
+  return parts.filter(Boolean).join(" ");
 }
 
 /** The card's line about its run's account: "Runs on B", "Uses Chrome · runs on A". */

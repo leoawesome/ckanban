@@ -90,7 +90,7 @@ export function StatusPill({ state, board, openRequest }: { state: UsageState; b
       )}
       {open && (
         <div className="usage-pop" role="dialog" aria-label={views.view === "list" ? "Plan usage" : "Claude accounts"}>
-          {views.view === "list" ? <PopList state={state} rows={rows} accounts={accounts} board={board} views={views} /> : <ClaudeAccountsView onBack={views.toList} backRef={views.back} />}
+          {views.view === "list" ? <PopList state={state} rows={rows} accounts={accounts} board={board} views={views} /> : <ClaudeAccountsView onBack={views.toList} backRef={views.back} rows={rows} />}
         </div>
       )}
     </div>
@@ -123,7 +123,7 @@ export function UsageBox({ state, board, start }: { state: UsageState; board?: B
           <PlanHead state={state} />
           <PlanList state={state} rows={rows} accounts={accounts} board={board} onAccounts={views.toAccounts} accountsRef={views.link} />
         </>
-      ) : <ClaudeAccountsView onBack={views.toList} backRef={views.back} />}
+      ) : <ClaudeAccountsView onBack={views.toList} backRef={views.back} rows={rows} />}
     </div>
   );
 }

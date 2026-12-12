@@ -6,6 +6,7 @@ import { machine } from "../../lib/host";
 import type { ClaudeAccount } from "../../lib/api/types/claudeAccounts";
 import { AvatarFace, useAvatar } from "../avatar/AvatarFace";
 import { DEFAULT_ACCOUNT, accountById, autoSwitchLine, several, switchedText } from "./accountsText";
+import { switchWarning, type PlanRow } from "../usage/planRows";
 import { requestSignIn, setAccounts, useClaudeAccounts } from "./useClaudeAccounts";
 
 const failed = (e: unknown) => toast((e as Error)?.message || "The board didn't answer. Try again.", { tone: "error" });
@@ -30,7 +31,7 @@ function Letters({ label, accounts, value, onPick, disabled }: {
  * opens from the sign-in strip, so the popup steps aside). Sign in and Remove show only for a signed-out account. With
  * one account it is "+ Add account" and what a second one is for.
  */
-export function ClaudeAccountsView({ onBack, backRef }: { onBack: () => void; backRef?: Ref<HTMLButtonElement> }) {
+export function ClaudeAccountsView({ onBack, backRef, rows = [] }: { onBack: () => void; backRef?: Ref<HTMLButtonElement>; rows?: PlanRow[] }) {
   const s = useClaudeAccounts();
   const look = useAvatar("claude");
   const [busy, setBusy] = useState(false);
@@ -42,7 +43,7 @@ export function ClaudeAccountsView({ onBack, backRef }: { onBack: () => void; ba
     if (!s || busy) return;
     setBusy(true);
     api.claudeAccountUse(a.id)
-      .then((next) => { setAccounts(next); toast(switchedText(next, a.id)); })
+      .then((next) => { setAccounts(next); toast(switchedText(next, a.id, switchWarning(rows, next, a.id))); })
       .catch(failed)
       .finally(() => setBusy(false));
   };
