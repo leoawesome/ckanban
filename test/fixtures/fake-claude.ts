@@ -138,10 +138,11 @@ async function nextMessage(): Promise<string | null> {
   return inbox.shift() ?? null;
 }
 const heard: string[] = [];
-function take(text: string) {
+/** `uuid`: the message's id in the transcript, which the real CLI's replay of it carries too. */
+function take(text: string, uuid?: string) {
   heard.push(text);
   if (process.env.FAKE_HEARD_FILE) appendFileSync(process.env.FAKE_HEARD_FILE, JSON.stringify({ session: sessionId, text, env: process.env.CKANBAN_HUDDLE_AGENT ?? null }) + "\n");
-  if (replay) emit({ type: "user", message: { role: "user", content: [{ type: "text", text }] }, isReplay: true });
+  if (replay) emit({ type: "user", ...(uuid ? { uuid } : {}), message: { role: "user", content: [{ type: "text", text }] }, isReplay: true });
 }
 /** Pick up messages sent while "working", as the real CLI does between steps. */
 function drain() {
@@ -248,6 +249,7 @@ if (args.includes("--resume") && (mode === "nosession" || (process.env.CLAUDE_CO
 if (process.env.FAKE_START_MS) await Bun.sleep(Number(process.env.FAKE_START_MS));
 emit({ type: "system", subtype: "init", session_id: sessionId, cwd: process.cwd(), ...initSkills });
 // Like the real CLI, save the transcript where --resume looks for it (only under a test's own CLAUDE_CONFIG_DIR).
+let firstUuid: string | undefined;
 if (process.env.CLAUDE_CONFIG_DIR && sessionId !== "none" && !process.env.FAKE_NO_SAVE) {
   const { mkdirSync } = await import("node:fs");
   const dir = `${process.env.CLAUDE_CONFIG_DIR}/projects/${process.cwd().replace(/[^a-zA-Z0-9]/g, "-")}`;
@@ -258,9 +260,11 @@ if (process.env.CLAUDE_CONFIG_DIR && sessionId !== "none" && !process.env.FAKE_N
     const prev = readFileSync(`${dir}/${sessionId}.jsonl`, "utf8").split("\n").filter(Boolean).at(-1);
     lastUuid = prev ? JSON.parse(prev).uuid ?? null : null;
   }
-  appendFileSync(`${dir}/${sessionId}.jsonl`, JSON.stringify({ type: "user", ...lineIds(), sessionId, cwd: process.cwd(), message: { role: "user", content: first ?? "" } }) + "\n");
+  const ids = lineIds();
+  firstUuid = ids.uuid;
+  appendFileSync(`${dir}/${sessionId}.jsonl`, JSON.stringify({ type: "user", ...ids, sessionId, cwd: process.cwd(), message: { role: "user", content: first ?? "" } }) + "\n");
 }
-if (first !== null) take(first);
+if (first !== null) take(first, firstUuid);
 
 // The step's work (FAKE_SCRIPT_DIR): files, shell commands, outputs, board calls, then an optional wait.
 if (step) {
