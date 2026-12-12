@@ -837,7 +837,17 @@ impl RunLoop {
         });
         let watch = RunWatch { on_event, on_waiting: Some(on_waiting), stall_ms: self.stall_ms(&prep.profile), on_stall: Some(on_stall) };
         let handle = Arc::new(prep.provider.start(setup, watch));
-        run.st.lock().handle = Some(handle.clone());
+        // A Stop that came while the run got ready (after the last stop check, before there was a handle) only set
+        // `stop_requested`: act on it now. Set and read under one lock, so `stop_run` either sees the handle or this
+        // sees its request (a second stop does nothing).
+        let stop_now = {
+            let mut st = run.st.lock();
+            st.handle = Some(handle.clone());
+            st.stop_requested
+        };
+        if stop_now {
+            handle.stop();
+        }
         // The one-session line is in this run's prompt: a restart during the run resumes with the normal resume prompt.
         if prep.one_session_start && !resumed {
             self.patch_quiet(&slug, &id, obj(json!({ "oneSessionStart": null })));
