@@ -1138,7 +1138,7 @@ mod tests {
         assert_eq!(repeat_prompt("Lead  with it", "A"), "LESSON:\nLead with it\n\nALREADY:\nA");
     }
 
-    const KEYS_PART: &str = "Never print, echo, cat or log a value";
+    const KEYS_PART: &str = "never print, echo, cat or log a value";
 
     #[test]
     fn only_boards_over_the_limit_are_trimmed_and_a_failed_try_waits_a_day() {
