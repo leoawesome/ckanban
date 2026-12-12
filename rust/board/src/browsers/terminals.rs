@@ -60,11 +60,18 @@ impl Convos {
     }
 
     fn with_session(&self, word: &str) -> impl Iterator<Item = &Convo> {
-        self.by_session.get(word).into_iter().flatten().map(|i| &self.rows[*i])
+        self.by_session.get(word).into_iter().flatten().map(|i| self.row(*i))
     }
 
     fn linked(&self) -> impl Iterator<Item = &Convo> {
-        self.linked.iter().map(|i| &self.rows[*i])
+        self.linked.iter().map(|i| self.row(*i))
+    }
+
+    /// A poll reads rows only through here, so a test can count how many it looked at.
+    fn row(&self, i: usize) -> &Convo {
+        #[cfg(test)]
+        tests::ROWS_READ.with(|n| n.set(n.get() + 1));
+        &self.rows[i]
     }
 }
 
@@ -205,6 +212,11 @@ mod tests {
     use super::*;
     use crate::api::StandIn;
 
+    thread_local! {
+        /// Rows `Convos::row` handed out on this thread (each test runs on its own thread).
+        pub(super) static ROWS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
     fn row(t: &str, s: &str, ai: &str, linked: bool) -> Convo {
         Convo { slug: "b".into(), id: t.into(), session: s.into(), ai: ai.into(), linked }
     }
@@ -266,9 +278,11 @@ mod tests {
         let rows: Vec<Convo> = (0..20_000).map(|i| row(&format!("t{i}"), &format!("{i:08}-session"), if i % 2 == 0 { "claude" } else { "codex" }, false)).collect();
         let boards = board(rows);
         let cmds: Vec<String> = vec!["claude --resume 00000042-session".into(), "codex resume 00000043-session".into(), "claude -p --resume 00000044-session".into()];
-        let t = std::time::Instant::now();
+        // Counts the rows looked at, not milliseconds: a timing limit failed now and then on a busy Mac.
+        ROWS_READ.with(|n| n.set(0));
         let open = w.matches(boards, &cmds);
         assert_eq!(open, HashSet::from(["b/t42".to_string(), "b/t43".to_string()]));
-        assert!(t.elapsed() < std::time::Duration::from_millis(50), "{:?}", t.elapsed());
+        // Only the three rows whose conversation id is a word of a line, not the 20,000 on the board.
+        assert_eq!(ROWS_READ.with(|n| n.get()), 3);
     }
 }

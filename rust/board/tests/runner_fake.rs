@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use ckanban_board::runs::runner::{self, BuildArgs, RunHandle, RunOptions};
 use ckanban_board::runs::{activity, result, retry, side_call};
@@ -233,19 +233,23 @@ async fn input_still_ends_if_claude_starts_no_turn_after_its_last_background_tas
 
 #[tokio::test]
 async fn tasks_left_after_the_result_line_are_stopped_after_a_grace_period() {
-    let Some(e) = env(&[("FAKE_MODE", "background"), ("FAKE_BG_MS", "30000")]) else { return };
+    // A task that never ends on its own: a fixed length (wall clock in the fake) could run out while the Mac sleeps,
+    // when the runner's timers (Instant) stand still, and the task would end "completed" before its grace ran out.
+    let Some(e) = env(&[("FAKE_MODE", "background"), ("FAKE_BG_MS", "never")]) else { return };
     let waits: Arc<Mutex<Vec<bool>>> = Arc::default();
     let w = waits.clone();
     let seen: Arc<Mutex<Vec<Value>>> = Arc::default();
     let s = seen.clone();
-    let t0 = Instant::now();
     let mut o = opts(&e, stream_args(), Box::new(move |ev| s.lock().push(ev.clone())));
     o.input = Some("scan".into());
     o.result_grace_ms = Some(500);
     o.on_waiting = Some(Box::new(move |t| w.lock().push(t.is_some())));
-    let r = runner::start_run(o).wait().await;
+    let h = runner::start_run(o);
+    let Ok(r) = tokio::time::timeout(Duration::from_secs(15), h.wait()).await else {
+        h.stop();
+        panic!("the run didn't end within 15s of its result");
+    };
     assert_eq!(r.code, 0);
-    assert!(t0.elapsed() < Duration::from_secs(15));
     // It waited first, the fake got the stop_task request, and the stop is logged on the run.
     assert_eq!(*waits.lock(), vec![true, false]);
     assert_eq!(r.events.iter().find(|e| e["subtype"] == "task_notification").unwrap()["status"], "stopped");
@@ -258,7 +262,8 @@ async fn tasks_left_after_the_result_line_are_stopped_after_a_grace_period() {
 #[tokio::test]
 async fn without_a_result_line_tasks_keep_the_run_waiting() {
     let Some(e) = env(&[("FAKE_MODE", "noresult"), ("FAKE_BG", "1"), ("FAKE_BG_MS", "1500")]) else { return };
-    let t0 = Instant::now();
+    // Wall clock, as the fake times its task: Instant stands still while the Mac sleeps and the fake's clock doesn't.
+    let t0 = SystemTime::now();
     let mut o = opts(&e, stream_args(), Box::new(|_| {}));
     o.input = Some("scan".into());
     o.result_grace_ms = Some(100);
@@ -266,7 +271,7 @@ async fn without_a_result_line_tasks_keep_the_run_waiting() {
     let r = runner::start_run(o).wait().await;
     assert_eq!(r.code, 0);
     // The task ran to its end; nothing was stopped.
-    assert!(t0.elapsed() >= Duration::from_millis(1500));
+    assert!(t0.elapsed().expect("the clock went back") >= Duration::from_millis(1500));
     assert_eq!(r.events.iter().find(|e| e["subtype"] == "task_notification").unwrap()["status"], "completed");
     assert!(!r.events.iter().any(|e| e["subtype"] == "ckanban_tasks_stopped"));
 }

@@ -485,7 +485,10 @@ if (process.env.FAKE_OUTPUT && process.env.CKANBAN_OUTPUT_DIR) {
 }
 
 // Leaves a task running in the background past its result, like a long Bash call Claude backgrounded.
-const bgMs = Number(process.env.FAKE_BG_MS ?? 300);
+// FAKE_BG_MS is wall-clock time (Date.now), which keeps counting while the Mac sleeps, unlike the runner's timers
+// (Rust's Instant pauses): a test that needs the task to outlast the runner's timers uses "never", a task that ends
+// only when stopped or when input ends.
+const bgMs = process.env.FAKE_BG_MS === "never" ? Infinity : Number(process.env.FAKE_BG_MS ?? 300);
 // FAKE_BG=1 leaves one in any mode (e.g. noresult). A stop_task for it ends it as "stopped", with no new turn.
 const background = mode === "background" || mode === "bgsilent" || process.env.FAKE_BG === "1";
 if (background) emit({ type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "bg1", task_type: "local_bash", description: "Count timeouts" }] });
