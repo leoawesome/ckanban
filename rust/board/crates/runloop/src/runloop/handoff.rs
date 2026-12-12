@@ -1,0 +1,590 @@
+//! Hand-off: a ticket whose chat is with one AI goes on with another (`POST .../handoff`, or a PATCH that changes
+//! `provider` once a chat exists). One AI can't carry on another's chat, so the new AI starts a new chat whose first
+//! message carries a short summary built from the ticket (never from the old transcript), and the old chat stays on the
+//! ticket in `earlierSessions` (marked with `provider` and `handoff`) where the chat route still opens it.
+//!
+//! What the ticket gets (one patch): `provider` and `conversationProvider` set to the new AI, a new `sessionId` with
+//! `sessionStarted: false` and `freshSession: true`, the old session appended to `earlierSessions` as
+//! `{sessionId, endedAt, provider, handoff: {from, to, at, reason, summaryFile}}`, `handoffPending: true` (the next run's
+//! prompt carries the summary; cleared once that run starts the new chat), a limit pause cleared (`outcome`, `error`,
+//! `limit`: no automatic continue for the old AI any more), and a model or effort the new AI doesn't know reset.
+//! The summary itself is a file in the ticket's folder (`handoff-<n>.md`), so ticket views stay small.
+//!
+//! Which AIs a ticket can go to (`GET .../handoff`): each AI set up (installed and signed in, from the kept
+//! `/api/providers` probe) and at its limit or not (Codex, Gemini and Grok from their kept plan meters; Claude when every
+//! Claude account is out of usage). Nothing here starts a process or reads a transcript.
+
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+
+use super::board::{RunError, RunLoop, now_iso, obj, ts, uuid};
+use super::types::ChatOptions;
+use crate::index::ticket::Tk;
+use crate::provider::{CLAUDE, CODEX, PROVIDER_IDS, conversation_provider, known_provider, provider_name};
+
+/// The most words a hand-off summary has (the whole text, its sections capped first).
+pub const SUMMARY_WORDS: usize = 2000;
+/// Per section: the goal (the ticket's description), the last result, the status, what is left.
+const GOAL_WORDS: usize = 400;
+const RESULT_WORDS: usize = 350;
+const STATUS_WORDS: usize = 500;
+const LEFT_WORDS: usize = 200;
+/// Changed files listed (the count says how many there are in all).
+const FILES_LISTED: usize = 60;
+/// Open tasks of a main ticket listed.
+const TASKS_LISTED: usize = 15;
+
+/// The chat message a hand-off sends to start the new AI (its prompt then carries the summary).
+pub fn handoff_text(from: &str) -> String {
+    format!("Continue the work on this ticket. You take over from {}: the hand-off summary sent with this message says where it stands.", provider_name(from))
+}
+
+/// `text` cut to its first `n` words (whitespace kept as written), with "…" when it was longer.
+pub fn cap_words(text: &str, n: usize) -> String {
+    let mut words = 0;
+    let mut in_word = false;
+    for (i, c) in text.char_indices() {
+        if c.is_whitespace() {
+            in_word = false;
+        } else if !in_word {
+            in_word = true;
+            words += 1;
+            if words > n {
+                return format!("{}…", text[..i].trim_end());
+            }
+        }
+    }
+    text.to_string()
+}
+
+/// `text` cut to at most `n` characters (on a character boundary), with "…" when it was longer: the word cap
+/// misses text without spaces.
+pub fn cap_chars(text: &str, n: usize) -> String {
+    match text.char_indices().nth(n) {
+        Some((i, _)) => format!("{}…", &text[..i]),
+        None => text.to_string(),
+    }
+}
+
+/// Both caps: `n` words and `n * 8` characters.
+fn cap(text: &str, n: usize) -> String {
+    cap_chars(&cap_words(text, n), n * 8)
+}
+
+/// Board notes written as the AI's comments that aren't a result (the limit pause, its continue, a hand-off).
+const NOT_RESULTS: [&str; 4] = ["Usage limit hit", "The usage limit has reset", "Handed off from", "Carrying on with"];
+
+/// At most this much of `status.md` is read.
+const STATUS_BYTES: u64 = 64 * 1024;
+
+/// How many words `text` has.
+pub fn word_count(text: &str) -> usize {
+    text.split_whitespace().count()
+}
+
+/// One AI's state for the hand-off buttons.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AiState {
+    pub id: &'static str,
+    /// Installed and signed in (as the last `/api/providers` probe saw it).
+    pub ready: bool,
+    /// Plain words when it isn't ready.
+    pub why: Option<String>,
+    pub at_limit: bool,
+    /// When its limit resets (ISO), when known.
+    pub reset_at: Option<String>,
+}
+
+impl AiState {
+    pub fn to_json(&self) -> Value {
+        json!({ "id": self.id, "name": provider_name(self.id), "ready": self.ready, "why": self.why, "atLimit": self.at_limit, "resetAt": self.reset_at })
+    }
+}
+
+/// The AIs in the order hand-off buttons show them: Codex first, then the others in the board's usual order.
+pub fn handoff_order() -> Vec<&'static str> {
+    std::iter::once(CODEX).chain(PROVIDER_IDS.iter().copied().filter(|p| *p != CODEX)).collect()
+}
+
+/// Whether a plan usage (`/api/providers` `usage`, Codex's or the ACP meters' shape) says its limit is reached, and
+/// when it resets: the latest reset of a full window, else (a limit reported without a full window) the latest of any.
+pub fn usage_limit(usage: &Value) -> (bool, Option<String>) {
+    if usage.get("limitReached") != Some(&Value::Bool(true)) {
+        return (false, None);
+    }
+    let windows = usage.get("windows").and_then(Value::as_array).cloned().unwrap_or_default();
+    let reset = |full: bool| windows.iter().filter(|w| !full || w.get("full") == Some(&Value::Bool(true))).filter_map(|w| w.get("resetsAt").and_then(Value::as_str)).max().map(str::to_string);
+    (true, reset(true).or_else(|| reset(false)))
+}
+
+/// An AI's setup entry from `/api/providers` (None: not probed yet): (ready, why not).
+pub fn setup_state(id: &str, entry: Option<&Value>) -> (bool, Option<String>) {
+    let name = provider_name(id);
+    let Some(e) = entry else { return (true, None) };
+    if e.get("installed") != Some(&Value::Bool(true)) {
+        return (false, Some(format!("{name} isn't installed on this Mac.")));
+    }
+    if e.get("signedIn") == Some(&Value::Bool(false)) {
+        return (false, Some(format!("{name} isn't signed in.")));
+    }
+    (true, None)
+}
+
+impl RunLoop {
+    /// `/api/providers`' kept probe, for the hand-off (set by board mode).
+    pub fn set_catalog(&self, c: Arc<crate::provider::catalog::Catalog>) {
+        let _ = self.catalog.set(c);
+    }
+
+    /// Every AI's state for a hand-off, Codex first. Blocking (waits for the first probe if none is kept yet).
+    pub fn ai_states(&self) -> Vec<AiState> {
+        let setups: Option<Arc<Vec<Value>>> = self.catalog.get().and_then(|c| c.kept().or_else(|| self.rt.block_on(c.probed())));
+        let now = self.now();
+        handoff_order()
+            .into_iter()
+            .map(|id| {
+                let entry = setups.as_ref().and_then(|l| l.iter().find(|e| e.get("id").and_then(Value::as_str) == Some(id)));
+                let (ready, why) = setup_state(id, entry);
+                let (at_limit, reset_at) = if id == CLAUDE {
+                    self.claude_limit(now)
+                } else {
+                    usage_limit(&self.providers.get(id).map(|p| p.usage()).unwrap_or(Value::Null))
+                };
+                AiState { id, ready, why, at_limit, reset_at }
+            })
+            .collect()
+    }
+
+    /// Claude is at its limit when every Claude account is out of usage; it resets when the first one does. Reads the
+    /// accounts list and each account's saved usage (small files).
+    fn claude_limit(&self, now: f64) -> (bool, Option<String>) {
+        let root = &self.root;
+        let a = ckanban_core::claude_accounts::Accounts::load(root);
+        if a.list.is_empty() || !a.list.iter().all(|x| a.is_out(root, &x.id, now)) {
+            return (false, None);
+        }
+        let reset = a
+            .list
+            .iter()
+            .filter_map(|x| {
+                let out = a.out.get(&x.id).copied().filter(|r| *r > now);
+                let full = ckanban_core::claude_accounts::full_until(root, &x.id, now);
+                [out, full].into_iter().flatten().reduce(f64::max)
+            })
+            .reduce(f64::min);
+        (true, reset.map(ckanban_core::time::iso))
+    }
+
+    /// Why the ticket can't go to `to` now (status, words), None when it can. `from`: its chat's AI.
+    pub fn handoff_refusal(&self, slug: &str, id: &str, from: &str, to: &str) -> Option<(u16, String)> {
+        if !known_provider(to) {
+            return Some((400, format!("\"{to}\" is not an AI. Use {}.", crate::provider::provider_help())));
+        }
+        if from == to {
+            return Some((400, format!("This ticket's chat is already with {}.", provider_name(to))));
+        }
+        if self.is_running(slug, id) {
+            return Some((409, format!("{} is working on this ticket right now: stop it first, then hand it to {}.", provider_name(from), provider_name(to))));
+        }
+        let state = self.ai_states().into_iter().find(|s| s.id == to)?;
+        if !state.ready {
+            return Some((409, format!("{} Set it up in Settings, then hand the ticket over.", state.why.unwrap_or_default())));
+        }
+        if state.at_limit {
+            let when = state.reset_at.as_deref().and_then(ckanban_core::time::parse_date).map(|r| format!(" until {}", super::limit::clock_time(r, self.now()))).unwrap_or_default();
+            return Some((409, format!("{} is at its usage limit{when}: pick another AI.", provider_name(to))));
+        }
+        None
+    }
+
+    /// `GET .../handoff`: the ticket's chat AI, whether it runs, what it used that only Claude has, and every AI's state.
+    pub fn handoff_options(&self, slug: &str, id: &str) -> Result<Value, RunError> {
+        let t = self.get(slug, id).ok_or_else(|| RunError { status: 404, message: format!("ticket {id} not found") })?;
+        let profile = self.profile(slug);
+        let current = self.tickets.provider_of(slug, &t, profile.as_ref());
+        let chat = conversation_provider(&t.json).map(str::to_string);
+        // The AI whose limit pauses this ticket is at its limit, whatever its meter last said (one Claude account has
+        // no saved "out" mark).
+        let paused_on = (t.s("outcome") == Some("limit")).then(|| {
+            let l = t.get("limit");
+            let ai = l.and_then(|l| l.get("provider")).and_then(Value::as_str).unwrap_or(CLAUDE).to_string();
+            let reset = l.and_then(|l| l.get("resetAt")).and_then(Value::as_str).map(str::to_string);
+            (ai, reset)
+        });
+        let ais: Vec<Value> = self
+            .ai_states()
+            .into_iter()
+            .map(|mut s| {
+                if let Some((ai, reset)) = &paused_on
+                    && ai == s.id
+                    && !s.at_limit
+                {
+                    s.at_limit = true;
+                    s.reset_at = reset.clone();
+                }
+                let mut v = s.to_json();
+                v["current"] = Value::Bool(s.id == current);
+                v
+            })
+            .collect();
+        Ok(json!({
+            "provider": current,
+            "chat": chat,
+            "running": self.is_running(slug, id),
+            "paused": t.s("outcome") == Some("limit"),
+            "uses": {
+                "chrome": ckanban_core::claude_accounts::chrome_why(&t.json),
+                "connections": t.is("usedConnections"),
+            },
+            "ais": ais,
+        }))
+    }
+
+    /// The hand-off: the ticket's chat moves from its AI to `to` (see the module). `start`: the new AI starts right
+    /// away (a chat message through the usual chat path). Errors: no chat yet (400), `handoff_refusal`. Blocking.
+    pub fn hand_off(&self, slug: &str, id: &str, to: &str, start: bool) -> Result<(Arc<Tk>, Value), RunError> {
+        // The slow parts first, outside the board's decision lock: the AIs' state (may wait for the first probe) and
+        // the summary (the copy's changed files ask git).
+        let t0 = self.get(slug, id).ok_or_else(|| RunError { status: 404, message: format!("ticket {id} not found") })?;
+        let Some(from) = conversation_provider(&t0.json).map(str::to_string) else {
+            return Err(RunError { status: 400, message: format!("This ticket has no chat yet: pick {} in its settings instead.", provider_name(to)) });
+        };
+        if let Some((status, msg)) = self.handoff_refusal(slug, id, &from, to) {
+            return Err(RunError { status, message: msg });
+        }
+        let reason = if t0.s("outcome") == Some("limit") { "limit" } else { "choice" };
+        let summary = self.handoff_summary(slug, &t0, &from, to, reason);
+        // Then one decision: no run may start, and the ticket must still have the chat the summary is about.
+        let _g = self.decide.lock();
+        let t = self.get(slug, id).ok_or_else(|| RunError { status: 404, message: format!("ticket {id} not found") })?;
+        if self.is_running(slug, id) {
+            return Err(RunError::conflict(format!("{} is working on this ticket right now: stop it first, then hand it to {}.", provider_name(&from), provider_name(to))));
+        }
+        if t.s("sessionId") != t0.s("sessionId") || conversation_provider(&t.json) != Some(from.as_str()) {
+            return Err(RunError::conflict("The ticket's chat changed meanwhile: try the hand-off again."));
+        }
+        let at = now_iso();
+        let mut earlier: Vec<Value> = t.get("earlierSessions").and_then(Value::as_array).cloned().unwrap_or_default();
+        let index = earlier.len();
+        let file = format!("handoff-{index}.md");
+        std::fs::write(self.tickets.ticket_dir(slug, id).join(&file), &summary).map_err(|e| RunError::other(format!("could not save the hand-off summary: {e}")))?;
+        let handoff = json!({ "from": from, "to": to, "at": at, "reason": reason, "summaryFile": file });
+        if let Some(sid) = ts(&t, "sessionId") {
+            earlier.push(json!({ "sessionId": sid, "endedAt": at, "provider": from, "handoff": handoff }));
+        }
+        let mut p = obj(json!({
+            "provider": to,
+            "conversationProvider": to,
+            "sessionId": uuid(),
+            "sessionStarted": false,
+            "refineStarted": false,
+            "freshSession": true,
+            "freshAuto": null,
+            "freshFromPlanning": null,
+            "earlierSessions": earlier,
+            "handoffPending": true,
+        }));
+        if t.s("outcome") == Some("limit") {
+            p.extend(obj(json!({ "outcome": null, "error": null, "limit": null })));
+        }
+        // Model names belong to one AI ("opus" means nothing to Codex): one the new AI doesn't know goes back to its default.
+        if t.s("model").is_some_and(|m| !crate::tickets::norm::valid_model_for(to, m)) {
+            p.insert("model".into(), Value::Null);
+        }
+        if t.s("effort").is_some_and(|e| !crate::tickets::norm::valid_effort_for(to, e)) {
+            p.insert("effort".into(), Value::Null);
+        }
+        if to != CLAUDE && t.get("ultracode").is_some_and(|u| !u.is_null()) {
+            p.insert("ultracode".into(), Value::Null);
+        }
+        let why = if reason == "limit" { format!(" ({}'s usage limit)", provider_name(&from)) } else { String::new() };
+        self.note(slug, id, &format!("Handed off from {} to {}{why}: {} starts a new chat with a summary of the work. The chat with {} stays on the ticket.", provider_name(&from), provider_name(to), provider_name(to), provider_name(&from)));
+        let mut out = self.patch(slug, id, p)?;
+        // The ticket is handed off: the chat start below takes its own decisions and a git snapshot (no lock across git).
+        drop(_g);
+        if start {
+            out = self.chat(slug, id, &handoff_text(&from), ChatOptions::default())?;
+        }
+        let mut h = handoff;
+        h["summary"] = Value::String(summary);
+        h["earlier"] = json!(index);
+        Ok((out, h))
+    }
+
+    /// The summary a hand-off sends (see `SUMMARY_WORDS`): the ticket's title and goal, its last result, its status file,
+    /// what is left (the card's note, open tasks), what only the old AI had, and the changed files. Blocking; no
+    /// transcript is read.
+    pub fn handoff_summary(&self, slug: &str, t: &Tk, from: &str, to: &str, reason: &str) -> String {
+        let (f, n) = (provider_name(from), provider_name(to));
+        let mut s = format!(
+            "# Hand-off from {f}\nThis ticket was worked by {f} until now, when {}. You ({n}) take over in a new chat: {f}'s chat isn't available to you, so this summary says where it stands. Look at the files before you change anything and continue from their current state; don't redo work that is already done.\n\n## Ticket\n{}\n",
+            if reason == "limit" { format!("{f} reached its usage limit") } else { "the user handed it to you".to_string() },
+            cap(&t.title, 60)
+        );
+        let body = crate::runs::js::trim(&t.body);
+        if !body.is_empty() {
+            s.push_str(&format!("\n## Goal\n{}\n", cap(body, GOAL_WORDS)));
+        }
+        let comments = self.comments(slug, &t.id);
+        let last = comments.iter().rev().filter(|c| c.get("author").and_then(Value::as_str) == Some("ai")).filter_map(|c| c.get("text").and_then(Value::as_str)).find(|x| !super::prompt::board_note(x) && !NOT_RESULTS.iter().any(|n| crate::runs::js::trim(x).starts_with(n)) && !x.contains(" ran out of usage at "));
+        if let Some(l) = last.map(crate::runs::js::trim).filter(|l| !l.is_empty()) {
+            s.push_str(&format!("\n## Last result\n{}\n", cap(l, RESULT_WORDS)));
+        }
+        let status = read_capped(&self.tickets.ticket_dir(slug, &t.id).join("outputs").join("status.md"));
+        let status = crate::runs::js::trim(&status);
+        if !status.is_empty() {
+            s.push_str(&format!("\n## Where it stands (status.md)\n{}\n", cap(status, STATUS_WORDS)));
+        }
+        let report = read_capped(&self.tickets.ticket_dir(slug, &t.id).join("outputs").join("report.md"));
+        let mut left = left_items(&LeftFrom { from: &f, outcome: t.s("outcome"), last_result: last, body, status, report: &report });
+        if let Some(note) = t.s("runNote").map(crate::runs::js::trim).filter(|x| !x.is_empty()) {
+            left.push(format!("- Last step noted on the card: {}", cap(note, LEFT_WORDS)));
+        }
+        let list = self.tickets.list(slug);
+        let open: Vec<String> = list.tickets.iter().filter(|c| (c.parent_id.as_deref() == Some(&t.id) || c.part_of.as_deref() == Some(&t.id)) && c.status != "done").map(|c| format!("- Task {}: {} ({})", c.id, c.title, c.status)).collect();
+        let more = open.len().saturating_sub(TASKS_LISTED);
+        left.extend(open.into_iter().take(TASKS_LISTED));
+        if more > 0 {
+            left.push(format!("- and {more} more open tasks"));
+        }
+        s.push_str("\n## What is left\n");
+        s.push_str(&if left.is_empty() { "(not written down: work it out from the goal, the last result and the files)".to_string() } else { left.join("\n") });
+        s.push('\n');
+        let caps = self.providers.get(to).map(|p| p.capabilities()).unwrap_or_default();
+        let mut only = Vec::new();
+        if ckanban_core::claude_accounts::chrome_why(&t.json).is_some() && !caps.browser {
+            only.push(format!("{f} used Claude in Chrome on this ticket; you can't. Do what you can without it and say in your result what still needs the browser."));
+        }
+        if t.is("usedConnections") && !caps.connections {
+            only.push(format!("{f} used the board's Connections (claude.ai connectors) on this ticket; you can't. Say in your result what still needs them."));
+        }
+        if !only.is_empty() {
+            s.push_str(&format!("\n## What {f} had that you don't\n{}\n", only.join("\n")));
+        }
+        let files = self.changed_files(slug, t);
+        if !files.is_empty() {
+            s.push_str(&format!("\n## Changed files ({})\n", files.len()));
+            for p in files.iter().take(FILES_LISTED) {
+                s.push_str(&format!("- {p}\n"));
+            }
+            if files.len() > FILES_LISTED {
+                s.push_str(&format!("- and {} more\n", files.len() - FILES_LISTED));
+            }
+        }
+        cap_chars(&cap_words(s.trim_end(), SUMMARY_WORDS), SUMMARY_WORDS * 8)
+    }
+
+    /// The files the ticket's work changed: its copy of the folder against where it started (names only), else the
+    /// files its runs edited (the activity log's digest, read only past what it already read).
+    fn changed_files(&self, slug: &str, t: &Tk) -> Vec<String> {
+        if !t.is("workdir")
+            && let Some(wt) = ts(t, "worktree")
+        {
+            let base = self.profile(slug).and_then(|p| p.get("baseBranch").and_then(Value::as_str).map(str::to_string)).filter(|b| !b.is_empty()).unwrap_or_else(|| "main".into());
+            let dir = std::path::PathBuf::from(wt);
+            let pr_base = t.get("pr").and_then(|p| p.get("base")).and_then(Value::as_str).map(str::to_string);
+            let got = self.rt.block_on(async { tokio::time::timeout(std::time::Duration::from_secs(10), crate::git::diff::changed_files(&dir, &base, pr_base.as_deref())).await.ok().flatten() });
+            if let Some(f) = got {
+                return f;
+            }
+        }
+        let file = self.tickets.ticket_dir(slug, &t.id).join("activity.jsonl");
+        if !file.exists() {
+            return Vec::new();
+        }
+        self.digests.get_now(&file).edited.clone()
+    }
+
+    /// The summary the next run's first prompt carries after a hand-off, while `handoffPending` is set.
+    pub(super) fn pending_handoff(&self, slug: &str, t: &Tk) -> Option<String> {
+        if !t.is("handoffPending") {
+            return None;
+        }
+        let h = t.get("earlierSessions")?.as_array()?.iter().rev().find_map(|e| e.get("handoff"))?;
+        let file = h.get("summaryFile").and_then(Value::as_str).filter(|f| !f.contains('/') && !f.contains(".."))?;
+        std::fs::read_to_string(self.tickets.ticket_dir(slug, &t.id).join(file)).ok()
+    }
+}
+
+/// What the summary's "What is left" is built from: things the ticket already has (no transcript).
+pub struct LeftFrom<'a> {
+    /// The old AI's name.
+    pub from: &'a str,
+    /// The ticket's `outcome` (how its last run ended).
+    pub outcome: Option<&'a str>,
+    /// The last run's result summary.
+    pub last_result: Option<&'a str>,
+    /// The ticket's description (its unchecked items and "Acceptance criteria").
+    pub body: &'a str,
+    /// outputs/status.md ("Next step", "Waiting on you").
+    pub status: &'a str,
+    /// outputs/report.md (a section about what is left or next).
+    pub report: &'a str,
+}
+
+/// Unchecked items of the description listed in "What is left".
+const UNCHECKED_LISTED: usize = 15;
+
+/// "What is left", one "- " line each: how the last run ended, the status file's next step and what waits on the user,
+/// the description's unchecked items and acceptance criteria, and the last report's section on what is left. Each part
+/// is capped (`LEFT_WORDS`), so the whole stays bounded.
+pub fn left_items(x: &LeftFrom) -> Vec<String> {
+    let mut out = Vec::new();
+    let said = x.last_result.map(crate::runs::js::trim).filter(|l| !l.is_empty()).map(|l| format!(": {}", cap(l.lines().next().unwrap_or(l), 60))).unwrap_or_default();
+    match x.outcome {
+        Some("limit") => out.push(format!("- {}'s last run stopped at its usage limit, maybe mid-step: pick up where the files leave off.", x.from)),
+        Some("blocked") => out.push(format!("- The last run was blocked{said}")),
+        Some("questions") => out.push(format!("- The last run waited for the user's answers{said}")),
+        Some("error") => out.push(format!("- The last run ended with an error{said}")),
+        Some("done") => out.push("- The last run reported its work done: check the goal and acceptance criteria against the files and finish what is missing.".into()),
+        _ => {}
+    }
+    for (name, words) in [("Next step", "Next step (status.md)"), ("Waiting on you", "Waiting on the user (status.md)")] {
+        if let Some(sec) = md_section(x.status, |h| h.eq_ignore_ascii_case(name)) {
+            out.push(format!("- {words}: {}", cap(&one_line(&sec), LEFT_WORDS)));
+        }
+    }
+    let unchecked: Vec<&str> = x.body.lines().map(str::trim).filter(|l| l.starts_with("- [ ]") || l.starts_with("* [ ]")).collect();
+    for l in unchecked.iter().take(UNCHECKED_LISTED) {
+        out.push(format!("- Not ticked yet: {}", cap(l[5..].trim(), 40)));
+    }
+    if unchecked.len() > UNCHECKED_LISTED {
+        out.push(format!("- and {} more unticked items", unchecked.len() - UNCHECKED_LISTED));
+    }
+    if let Some(sec) = md_section(x.body, |h| h.to_ascii_lowercase().starts_with("acceptance")) {
+        out.push(format!("- Acceptance criteria to meet: {}", cap(&one_line(&sec), LEFT_WORDS)));
+    }
+    if let Some(sec) = md_section(x.report, |h| {
+        let h = h.to_ascii_lowercase();
+        h.contains("left") || h.contains("next") || h.contains("todo") || h.contains("to do")
+    }) {
+        out.push(format!("- The last report says: {}", cap(&one_line(&sec), LEFT_WORDS)));
+    }
+    out
+}
+
+/// The text under the first markdown heading whose title (without its #s) passes `want`, up to the next heading of the
+/// same or a higher level; None when there is none or it is empty.
+fn md_section(md: &str, want: impl Fn(&str) -> bool) -> Option<String> {
+    let level = |l: &str| {
+        let n = l.bytes().take_while(|&b| b == b'#').count();
+        (n > 0 && n <= 6 && l[n..].starts_with(' ')).then_some(n)
+    };
+    let mut lines = md.lines();
+    let mut at = None;
+    for l in lines.by_ref() {
+        if let Some(n) = level(l)
+            && want(l[n..].trim())
+        {
+            at = Some(n);
+            break;
+        }
+    }
+    let n = at?;
+    let body: Vec<&str> = lines.take_while(|l| level(l).is_none_or(|m| m > n)).collect();
+    let text = body.join("\n");
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+/// A section's lines joined into one ("a; b"), list marks dropped.
+fn one_line(text: &str) -> String {
+    text.lines().map(|l| l.trim().trim_start_matches(['-', '*']).trim()).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("; ")
+}
+
+/// The start of a regular file (not a link), at most `STATUS_BYTES`; "" when there is none.
+fn read_capped(path: &std::path::Path) -> String {
+    use std::io::Read;
+    if !std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
+        return String::new();
+    }
+    let mut buf = Vec::new();
+    let _ = std::fs::File::open(path).map(|f| f.take(STATUS_BYTES).read_to_end(&mut buf));
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
+/// A run event calls one of the account's claude.ai connectors (the board's Connections): only Claude has them.
+pub fn calls_connection(ev: &Value) -> bool {
+    if ev.get("type").and_then(Value::as_str) != Some("assistant") {
+        return false;
+    }
+    let Some(Value::Array(content)) = ev.get("message").and_then(|m| m.get("content")) else { return false };
+    content.iter().any(|b| b.get("type").and_then(Value::as_str) == Some("tool_use") && b.get("name").and_then(Value::as_str).is_some_and(|n| n.starts_with("mcp__claude_ai_")))
+}
+
+pub use super::handoff_summary::handoff_view;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn caps_words() {
+        assert_eq!(cap_words("one two  three", 5), "one two  three");
+        assert_eq!(cap_words("one two\nthree four", 2), "one two…");
+        assert_eq!(word_count(&cap_words(&"w ".repeat(5000), SUMMARY_WORDS)), SUMMARY_WORDS);
+        assert_eq!(cap_chars("héllo", 2), "hé…");
+        assert_eq!(cap(&"x".repeat(100_000), 10).chars().count(), 81);
+    }
+
+    #[test]
+    fn sees_a_connector_call() {
+        let call = |name: &str| json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "name": name }] } });
+        assert!(calls_connection(&call("mcp__claude_ai_Slack__send")));
+        assert!(!calls_connection(&call("mcp__ckanban__set_note")));
+        assert!(!calls_connection(&json!({ "type": "user" })));
+    }
+
+    #[test]
+    fn what_is_left_comes_from_the_ticket() {
+        let body = "Make a list.\n\n- [x] apples\n- [ ] pears\n\n## Acceptance criteria\n- three fruits\n- one per line\n\n## Open questions\nnone";
+        let status = "# Where we are\n\n## Next step\n\nFix task: phone picker.\n\n## Waiting on you\n\n- answer the colour question\n";
+        let report = "## Changed and why\nstuff\n## What is left\n- add bananas\n## Files\nfruits.md";
+        let left = left_items(&LeftFrom { from: "Claude", outcome: Some("limit"), last_result: Some("half done"), body, status, report });
+        assert_eq!(left, vec![
+            "- Claude's last run stopped at its usage limit, maybe mid-step: pick up where the files leave off.",
+            "- Next step (status.md): Fix task: phone picker.",
+            "- Waiting on the user (status.md): answer the colour question",
+            "- Not ticked yet: pears",
+            "- Acceptance criteria to meet: three fruits; one per line",
+            "- The last report says: add bananas",
+        ]);
+        let left = left_items(&LeftFrom { from: "Codex", outcome: Some("blocked"), last_result: Some("Needs the API key.\nMore."), body: "", status: "", report: "" });
+        assert_eq!(left, vec!["- The last run was blocked: Needs the API key."]);
+        assert!(left_items(&LeftFrom { from: "Codex", outcome: None, last_result: None, body: "", status: "", report: "" }).is_empty());
+        // Bounded: a long section is capped, many unticked items are counted.
+        let many = "- [ ] x\n".repeat(40);
+        let left = left_items(&LeftFrom { from: "Codex", outcome: None, last_result: None, body: &many, status: &format!("## Next step\n{}", "w ".repeat(5000)), report: "" });
+        assert!(word_count(&left[0]) <= LEFT_WORDS + 4);
+        assert_eq!(left.len(), 1 + UNCHECKED_LISTED + 1);
+        assert_eq!(handoff_text("claude"), "Continue the work on this ticket. You take over from Claude: the hand-off summary sent with this message says where it stands.");
+    }
+
+    #[test]
+    fn codex_comes_first() {
+        assert_eq!(handoff_order(), vec!["codex", "claude", "gemini", "grok"]);
+    }
+
+    #[test]
+    fn reads_a_limit_from_usage() {
+        assert_eq!(usage_limit(&Value::Null), (false, None));
+        let u = json!({ "limitReached": true, "windows": [
+            { "full": true, "resetsAt": "2026-12-11T10:00:00.000Z" },
+            { "full": false, "resetsAt": "2026-12-15T10:00:00.000Z" }
+        ] });
+        assert_eq!(usage_limit(&u), (true, Some("2026-12-11T10:00:00.000Z".into())));
+        let u = json!({ "limitReached": true, "windows": [{ "full": false, "resetsAt": "2026-12-12T10:00:00.000Z" }] });
+        assert_eq!(usage_limit(&u), (true, Some("2026-12-12T10:00:00.000Z".into())));
+        assert_eq!(usage_limit(&json!({ "limitReached": false, "windows": [] })), (false, None));
+    }
+
+    #[test]
+    fn setup_words() {
+        assert_eq!(setup_state("codex", None), (true, None));
+        assert_eq!(setup_state("codex", Some(&json!({ "installed": false }))).0, false);
+        let (ok, why) = setup_state("grok", Some(&json!({ "installed": true, "signedIn": false })));
+        assert_eq!((ok, why.as_deref()), (false, Some("Grok isn't signed in.")));
+        assert_eq!(setup_state("claude", Some(&json!({ "installed": true, "signedIn": null }))), (true, None));
+    }
+}

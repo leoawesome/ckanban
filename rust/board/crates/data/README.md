@@ -1,0 +1,6 @@
+# ckanban-board-data
+
+The board's data: the core and its services (`core.rs`), the board index (`index/`), tickets, their writes and routes (`tickets/`), families and plans (`families/`). Also the parts of other modules that these need: `git/` (routes, overlap, publish, the start jobs), `chat/commands.rs`, `runloop/` (ideas, the Ask passes, the hand-off view). The ticket routes of the run loop and chat are reached through `tickets/upper_routes.rs` (traits the run loop fills in at start).
+
+Uses: base, prompts, git. Its `src/lib.rs` re-exports the lower crates' modules, so `crate::<module>::...` paths work as in every
+board crate. The crate map and the rule for where new code goes are in [rust/board/README.md](../../README.md).

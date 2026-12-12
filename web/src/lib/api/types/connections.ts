@@ -65,7 +65,7 @@ export interface McpConfig extends McpAddInput {
   commandLine: string | null;
 }
 
-/** ask_connection's input as the chat shows it (rust/board/src/sessions/cards.rs parse_connect_ask): the tool's name
+/** ask_connection's input as the chat shows it (rust/board/crates/base/src/sessions/cards.rs parse_connect_ask): the tool's name
  * as Connections lists it and Claude's one-line reason. */
 export interface ConnectAsk {
   service: string;

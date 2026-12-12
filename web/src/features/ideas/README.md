@@ -12,5 +12,5 @@ run lists them in its result line's `ideas` (at most 5); the board keeps them on
 - `IdeasChip.tsx`: the card's "N ideas" chip and its popover (bottom sheet on phone).
 - `IdeasCard.tsx`: one run's ideas in the ticket's chat, after that run's reply.
 
-Server side: `rust/board/src/runloop/ideas.rs` (writes them as a run ends) and the `idea-cards` route in
-`rust/board/src/tickets/routes.rs`.
+Server side: `rust/board/crates/data/src/runloop/ideas.rs` (writes them as a run ends) and the `idea-cards` route in
+`rust/board/crates/data/src/tickets/routes.rs`.

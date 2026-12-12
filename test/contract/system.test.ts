@@ -96,7 +96,7 @@ test("GET /api/claude/defaults and /api/claude/projects", async () => {
   expect(def.status).toBe(200);
   expect(def.data).toEqual({ model: "opus", effort: "high", versions: {}, versionsSince: {} });
   // Folders under the temp folder are left out (scratch sessions), and every test folder is one: only the answer's
-  // form is checked here (the list itself is checked against Bun's fixtures in rust/board/tests/runs.rs).
+  // form is checked here (the list itself is checked against Bun's fixtures in rust/board/crates/base/tests/runs.rs).
   const p = await d.api("GET", "/api/claude/projects");
   expect(p.status).toBe(200);
   expect(Array.isArray(p.data)).toBe(true);

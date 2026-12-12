@@ -389,7 +389,7 @@ export interface Ticket {
   connectCards?: Record<string, ConnectCard>;
   /** Question forms closed without an answer, by entry uuid (questionForms.ts ClosedForms). */
   closedForms?: Record<string, { at: string; by?: "user" | "task"; taskId?: string }>;
-  /** The last proposal card write (rust/board/src/tickets/proposal_write.rs): uuid is the card that wrote it (Undo puts
+  /** The last proposal card write (rust/board/crates/data/src/tickets/proposal_write.rs): uuid is the card that wrote it (Undo puts
    *  `before` back), skipped the newest card that didn't write because the description was edited since. */
   cardWrite?: {
     uuid?: string; at: string; text: string; title?: string; important?: boolean; before?: { title: string; body: string; important: boolean };

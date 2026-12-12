@@ -1,5 +1,5 @@
 // Words of a ⌘K query found in a chat snippet, for the highlight: the daemon matches where a word of the message
-// starts with a word of the query, any case (rust/board/src/sessions/chat_index.rs); this marks the same places.
+// starts with a word of the query, any case (rust/board/crates/sessions/src/sessions/chat_index.rs); this marks the same places.
 
 /** The query's words, lower case, no repeats (at most 8, as the daemon uses). */
 export function queryWords(q: string): string[] {

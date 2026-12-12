@@ -1,39 +1,34 @@
 //! `ckanban-board`: the board, runs and chat of ckanban in Rust, behind board mode (`docs/rust-port-board-plan.md`).
 //! Nothing here runs unless board mode is on (`mode.rs`); the server (`rust/src/board_mode.rs`) calls into it.
 //!
-//! R0 (this skeleton): the interfaces between modules with stand-ins (`api`), `Core` and its start and stop order
-//! (`core`), the bus (`bus`) and `/api/events` (`events`), board mode and its fallbacks (`mode`), the data folder lock
-//! (`lock`), and the Bun satellite's edge (`satellite`). One folder per later task, empty until it lands.
+//! The code is split into crates by folder (`crates/`, map in README.md), so a change rebuilds only its own crate and
+//! the ones above it. This top crate re-exports every module at its old path (`ckanban_board::runloop`, ...) for the
+//! server and the tests, and holds the wiring that needs all of them (`tickets/wiring.rs`).
 
-pub mod activity;
-pub mod api;
-pub mod bus;
-pub mod core;
-pub mod dryrun;
-pub mod events;
-pub mod lock;
-pub mod mode;
+pub use ckanban_board_base::{activity, api, bus, dryrun, events, gate, lock, mode, runs};
+pub use ckanban_board_browsers::browsers;
+pub use ckanban_board_data::{core, families, git, index};
+pub use ckanban_board_helper::{helper, telegram};
+pub use ckanban_board_huddles::huddles;
+pub use ckanban_board_prompts::{prompts, team};
+pub use ckanban_board_runloop::{chat, quickchat, runloop};
+pub use ckanban_board_schedules::schedules;
+pub use ckanban_board_sessions::{extras, sessions};
 
-// One folder per task of the plan (section 7); each starts empty.
-pub mod browsers; // R9
-pub mod chat; // R7b
-pub mod extras; // R12
-pub mod families; // R2b
-pub mod gate; // R13
-pub mod git; // R6
-pub mod huddles; // R11a
-pub mod index; // R1
-pub mod prompts; // R4
-pub mod provider; // the AI provider layer (Claude today)
-pub mod quickchat; // R8
-pub mod runloop; // R7a
-pub mod runs; // R3
-pub mod schedules; // R10
-pub mod sessions; // R5
-pub mod team; // R11b
-pub mod helper; // P1a
-pub mod telegram; // P1c
-pub mod tickets; // R2a
+pub use ckanban_board_base::cat;
+
+/// The AI providers (`ckanban-board-base`), plus the test that runs every AI's text through every chat reader.
+pub mod provider {
+    pub use ckanban_board_base::provider::*;
+    #[cfg(test)]
+    mod leak_tests;
+}
+
+/// Tickets (`ckanban-board-data`), plus the wiring of the board's services into the ticket writer (`wiring.rs`).
+pub mod tickets {
+    pub use ckanban_board_data::tickets::*;
+    pub mod wiring;
+}
 
 // Dependencies of later tasks, added once by R0 so parallel tasks don't each change Cargo.toml and Cargo.lock:
 // referenced here so the build doesn't warn until a task uses them (then remove its line).

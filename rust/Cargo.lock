@@ -196,8 +196,29 @@ name = "ckanban-board"
 version = "0.1.0"
 dependencies = [
  "arc-swap",
- "aws-lc-rs",
- "base64",
+ "ckanban-board-base",
+ "ckanban-board-browsers",
+ "ckanban-board-data",
+ "ckanban-board-git",
+ "ckanban-board-helper",
+ "ckanban-board-huddles",
+ "ckanban-board-prompts",
+ "ckanban-board-runloop",
+ "ckanban-board-schedules",
+ "ckanban-board-sessions",
+ "ckanban-core",
+ "futures-util",
+ "regex",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "ckanban-board-base"
+version = "0.1.0"
+dependencies = [
  "bytes",
  "chrono",
  "ckanban-core",
@@ -206,22 +227,211 @@ dependencies = [
  "getrandom 0.3.4",
  "http-body-util",
  "hyper",
+ "libc",
+ "notify",
+ "parking_lot",
+ "regex",
+ "reqwest",
+ "serde_json",
+ "sha1 0.10.7",
+ "tempfile",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "ckanban-board-browsers"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "bytes",
+ "ckanban-board-data",
+ "ckanban-core",
+ "futures-util",
+ "getrandom 0.3.4",
+ "http-body-util",
+ "hyper",
  "hyper-util",
  "icu_normalizer",
  "libc",
- "notify",
  "parking_lot",
  "percent-encoding",
  "portable-pty",
  "regex",
- "reqwest",
- "serde",
  "serde_json",
  "sha1 0.10.7",
  "tempfile",
  "tokio",
  "tokio-tungstenite",
  "url",
+]
+
+[[package]]
+name = "ckanban-board-data"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "bytes",
+ "chrono",
+ "ckanban-board-base",
+ "ckanban-board-git",
+ "ckanban-board-prompts",
+ "ckanban-core",
+ "futures-util",
+ "getrandom 0.3.4",
+ "http-body-util",
+ "hyper",
+ "libc",
+ "notify",
+ "parking_lot",
+ "percent-encoding",
+ "regex",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "ckanban-board-git"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "ckanban-board-base",
+ "ckanban-core",
+ "futures-util",
+ "libc",
+ "parking_lot",
+ "percent-encoding",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha1 0.10.7",
+ "tempfile",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "ckanban-board-helper"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "base64",
+ "bytes",
+ "chrono",
+ "ckanban-board-runloop",
+ "ckanban-board-schedules",
+ "ckanban-core",
+ "futures-util",
+ "getrandom 0.3.4",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "notify",
+ "parking_lot",
+ "percent-encoding",
+ "regex",
+ "reqwest",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "ckanban-board-huddles"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chrono",
+ "ckanban-board-runloop",
+ "ckanban-core",
+ "futures-util",
+ "parking_lot",
+ "regex",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "ckanban-board-prompts"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chrono",
+ "ckanban-board-base",
+ "ckanban-core",
+ "notify",
+ "parking_lot",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha1 0.10.7",
+ "tempfile",
+ "url",
+]
+
+[[package]]
+name = "ckanban-board-runloop"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chrono",
+ "ckanban-board-browsers",
+ "ckanban-board-sessions",
+ "ckanban-core",
+ "futures-util",
+ "getrandom 0.3.4",
+ "libc",
+ "notify",
+ "parking_lot",
+ "percent-encoding",
+ "regex",
+ "serde_json",
+ "sha1 0.10.7",
+ "tempfile",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "ckanban-board-schedules"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "bytes",
+ "ckanban-board-runloop",
+ "ckanban-core",
+ "futures-util",
+ "getrandom 0.3.4",
+ "libc",
+ "parking_lot",
+ "regex",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "ckanban-board-sessions"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "ckanban-board-data",
+ "ckanban-core",
+ "flate2",
+ "futures-util",
+ "parking_lot",
+ "percent-encoding",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

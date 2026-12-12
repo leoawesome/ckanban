@@ -7,4 +7,4 @@ Search every ticket's chat from ⌘K (the "In chats" group in `app/CommandBar.ts
 - `chatHits.ts`: which letters of a snippet to highlight (the same matching as the daemon's).
 
 The search itself is the daemon's: `GET /api/chat-search` (contracts/api.md), answered from a background index of
-user and Claude messages (`rust/board/src/sessions/chat_index.rs`).
+user and Claude messages (`rust/board/crates/sessions/src/sessions/chat_index.rs`).

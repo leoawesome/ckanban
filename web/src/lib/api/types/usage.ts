@@ -23,7 +23,7 @@ export interface TeamUsage {
   recent: UsageHuddle[];
 }
 
-// ---------- plan % (rust/board/src/extras/plan.rs) ----------
+// ---------- plan % (rust/board/crates/sessions/src/extras/plan.rs) ----------
 
 /** The plan's two windows: the 5-hour one and the weekly one. */
 export type PlanWindowKind = "fiveHour" | "week";

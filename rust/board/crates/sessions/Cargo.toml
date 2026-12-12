@@ -1,0 +1,22 @@
+[package]
+name = "ckanban-board-sessions"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Sessions and transcripts (the service, routes, search, watcher) and the extras (plan meter, lessons, mockups, usage); part of ckanban-board (see rust/board/README.md)"
+
+[dependencies]
+ckanban-core.workspace = true
+ckanban-board-data.workspace = true
+tokio.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
+percent-encoding.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+regex.workspace = true
+flate2.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

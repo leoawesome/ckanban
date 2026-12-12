@@ -1,0 +1,23 @@
+//! R2a: ticket writes (plan 2.2, 7 row "R2a"). Create, update, delete, move; comments; run rights; saved keys masked
+//! in comments as they are written (answers are masked by the server); attachments, avatars, snippets; the card
+//! routes; profiles POST, PATCH, DELETE and detect-setup. The only code that writes `ticket.md` in board mode.
+//!
+//! - `writer`: `Tickets`, the board's write API (store writes, the index kept current, events).
+//! - `huddle_gate`: starting work on a ticket that hosts a live huddle (close a finished one, else ask or refuse).
+//! - `hooks`: what later steps (R2b, R6, R7a, R9, R10, R11a, R13) plug in; stand-ins until then.
+//! - `rights`: who may change which ticket (`runRights`).
+//! - `routes`: the HTTP routes; `profiles`: the board routes; `files`: attachments, avatars, snippets; `norm`: tags,
+//!   titles, slugs, models.
+//! - `review`: the Changes tab's sent line comments (`review`) and the answers that mark them fixed or open.
+
+pub mod files;
+pub mod hooks;
+pub mod huddle_gate;
+pub mod norm;
+pub mod profiles;
+pub mod proposal_write;
+pub mod review;
+pub mod rights;
+pub mod routes;
+pub mod upper_routes;
+pub mod writer;

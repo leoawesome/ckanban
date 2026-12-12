@@ -6,7 +6,7 @@ import { BOT_NAMES, type AvatarMood } from "./avatarLook";
 import type { FamilyState } from "../family/family";
 import type { FinishMark } from "../board/cardState";
 
-/** The server's live line right after a message is sent (THINKING_LINE in rust/board/src/runloop/rules.rs; another
+/** The server's live line right after a message is sent (THINKING_LINE in rust/board/crates/runloop/src/runloop/rules.rs; another
  * AI's names it, `thinking_line`), and the one tickets saved before it ("Claude is replying…"). All are a fixed marker:
  * liveLine shows them with the name the user gave the ticket's AI. */
 export const THINKING_LINE = "Claude is thinking…";

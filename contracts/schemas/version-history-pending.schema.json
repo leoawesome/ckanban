@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://ckanban.dev/contracts/schemas/version-history-pending.schema.json",
   "title": "Version history requests",
-  "description": "version-history-pending.json (data folder root): folders where the user clicked \"Turn on version history\" on a card while tickets were changing files there. The board turns it on once the last of those runs ends (or at start, after recovery, when the folder is free), then drops the entry. Keyed by the folder's absolute path. Written by rust/board/src/git/pending.rs (pretty JSON, final newline, atomic); removed when the last request is cleared; read once per daemon and held in memory.",
+  "description": "version-history-pending.json (data folder root): folders where the user clicked \"Turn on version history\" on a card while tickets were changing files there. The board turns it on once the last of those runs ends (or at start, after recovery, when the folder is free), then drops the entry. Keyed by the folder's absolute path. Written by rust/board/crates/git/src/git/pending.rs (pretty JSON, final newline, atomic); removed when the last request is cleared; read once per daemon and held in memory.",
   "type": "object",
   "additionalProperties": { "$ref": "#/$defs/Request" },
   "$defs": {

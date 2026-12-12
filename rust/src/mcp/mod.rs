@@ -438,7 +438,7 @@ impl Ctx {
         self.run_env().and_then(|v| v.split('/').next()).filter(|s| !s.is_empty())
     }
     /// A Claude session outside the board: no board run, quick chat, front desk, huddle agent or ask_ticket fork
-    /// (`CKANBAN_OUTPUT_DIR` alone, `board/src/runloop/ask.rs`) started this process.
+    /// (`CKANBAN_OUTPUT_DIR` alone, `board/crates/runloop/src/runloop/ask.rs`) started this process.
     /// Its `x-ckanban-source` for a chat message: `outside:<client name>` (`outside` when the client gave none).
     pub fn outside_source(&self) -> Option<String> {
         let board = [RUN_ENV, client::QUICK_CHAT_ENV, client::FRONT_DESK_ENV, client::HUDDLE_AGENT_ENV, OUTPUT_DIR_ENV, client::ASK_ENV].iter().any(|k| self.env.get(k).is_some());
