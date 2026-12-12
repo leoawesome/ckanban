@@ -125,6 +125,10 @@ cd rust
 cd .. && bun run test:contract      # every test/contract test through ckanban-rs (bun run test runs them too)
 ```
 
+Dev and test builds compile our own crates incrementally (`[profile.dev]` in `Cargo.toml`, with the measured times): a
+one-line change rebuilds in about 15-25 s instead of 50-90 s, for about 1.7 GB more in `target/debug`. Release builds
+are unchanged.
+
 Published releases are built differently: `bun scripts/build-bin.ts vX.Y.Z [--arch arm64|x64]` builds the web page,
 then `cargo build --release --locked --features embed-web --target <chip>` with `CKANBAN_VERSION` set and no sccache
 (it doesn't count that variable), and copies the binaries to `dist/ckanban-darwin-<arch>` (release.yml signs them).
