@@ -193,6 +193,9 @@ const LIMIT_WORDS: [&str; 8] = ["usage limit", "monthly limit", "spending limit"
 /// The words of a passing error.
 const TRANSIENT_WORDS: [&str; 7] = ["rate limit", "overloaded", "temporarily unavailable", "service unavailable", "try again", "timed out", "connection reset"];
 
+/// Grok's own commands (`provider::clean`): none; Grok writes no commands of its own into its messages (checked in its transcripts, Dec 2026).
+pub static TEXT_RULES: crate::provider::clean::TextRules = crate::provider::clean::TextRules::none(super::GROK);
+
 impl Dialect for GrokDialect {
     fn id(&self) -> &'static str {
         super::GROK
@@ -200,6 +203,10 @@ impl Dialect for GrokDialect {
 
     fn name(&self) -> &'static str {
         "Grok"
+    }
+
+    fn text_rules(&self) -> &'static crate::provider::clean::TextRules {
+        &TEXT_RULES
     }
 
     fn program(&self) -> Option<PathBuf> {

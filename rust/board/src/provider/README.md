@@ -41,7 +41,20 @@ and `rust/board/tests/launch_args.rs`).
 6. **Side calls**: `side_call(SideCallInput)`: one short answer outside any conversation. Claude's is `claude -p`
    (`claude/side_call.rs`); Codex, Gemini and Grok make one short read-only run with no tools in a new conversation
    (`side_run.rs`: a `json_schema` call is asked for the JSON in words and the answer cut down to it; nothing priced).
-7. **Plan usage** (optional, default none): `usage()` is the kept plan usage `GET /api/providers` serves (never starts
+7. **Text cleaning** (`clean.rs`): `text_rules()` (`TextRules`: a list of `Rule`s) takes the AI's own commands out of
+   its words, such as Codex's `::browser-complete{title="X"}` (its browser plugin's command for the Codex desktop app),
+   which becomes the note "Browser step ended: X"; another `::name{...}` line of Codex's is hidden. Every AI declares
+   its rules on purpose (Claude, Gemini and Grok: none; an ACP agent through `Dialect::text_rules`), and
+   `clean::rules_for(id)` gives them to code that knows only the id. Cleaning happens where text is read, per message
+   and only when it holds `::`, so old chat files and run logs look right without being rewritten: the translators
+   (`codex/translate.rs`, `acp/translate.rs`: the message's `assistant` event without the command, a `system`/`ai_note`
+   event per note, which the card's live line shows; Codex also holds back a streamed line that may be a command, so
+   the draft never shows it), every chat reader (`claude/history/parser.rs` with its empty rules or the run log's AI,
+   `codex/history/parser.rs`, `gemini/history.rs`, `grok/history.rs`: a note is a `board` row, the chat's small
+   centred note), the run-log chat (`sessions/log_chat.rs` picks the rules from the run's `init`) and the answers
+   (`final_text`, `turn_texts`, the `result`): a message of nothing but commands is never a run's answer. The shared
+   test `leak_tests.rs` checks every id in `PROVIDER_IDS`.
+8. **Plan usage** (optional, default none): `usage()` is the kept plan usage `GET /api/providers` serves (never starts
    a process on a request); `watch_usage()` starts keeping it fresh (board start, `Providers::watch_usage`). Codex
    (`codex/usage.rs`): kept from its runs' `account/rateLimits/updated` reports, else polled with
    `account/rateLimits/read` every 5 minutes while signed in (every 30 while missing, signed out or on an API key);
@@ -151,6 +164,18 @@ launch tests that name them; board code doesn't use them.
 Make a folder next to `claude/` with a type that implements `Provider`, and push it onto the list in
 `Providers::new` (`mod.rs`): runs of tickets whose resolved `provider` is its id then use it, and `/api/providers`
 lists its `setup()`. Keep the shared types free of the new provider's own terms; a feature it lacks is ignored (`Features`).
+
+What every new AI must implement:
+1. Its id in `PROVIDER_IDS` and `provider_name`, and its type pushed onto `Providers::new`.
+2. `Provider` in full: setup, runs (`start` with the board's tools and identity), its run events in the board's
+   run-log shapes (a translator, like `codex/translate.rs` or an ACP `Dialect`), the answer readers (`final_text`,
+   `turn_texts`, `limit`, `transient_error`, ...), chat history (`history()`, a `HistoryFiles` and its reader, added to
+   `all_chat_files`) and `side_call`.
+3. Its text cleaning entry: `text_rules()` (or `Dialect::text_rules`) and a line in `clean::rules_for`, even when it
+   writes no commands of its own (`TextRules::none`); its translator and history reader run each message through it.
+4. Its samples in the shared test `leak_tests.rs` (`samples`): its live events through its translator and one stored
+   conversation, holding each command its rules name. Without the entry or the samples the test fails.
+5. Its `Capabilities` flags and its own fake for tests (`test/fixtures/`), never the Mac's real program.
 
 Codex (`codex/`, see its `mod.rs` for the files): one `codex app-server` per run (own process group), started with
 `run::spawn_run` so the board gets the usual `RunHandle`. `start` sends `initialize`, `account/read` (signed out: the

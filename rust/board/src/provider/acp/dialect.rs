@@ -20,6 +20,8 @@ pub trait Dialect: Send + Sync + 'static {
     fn id(&self) -> &'static str;
     /// Its name as people read it ("Gemini").
     fn name(&self) -> &'static str;
+    /// Its own commands taken out of its words (`provider::clean`); declared by every dialect, empty or not.
+    fn text_rules(&self) -> &'static crate::provider::clean::TextRules;
     /// The program to start: found on PATH or where it installs (launchd's PATH is short). None: not installed.
     /// Blocking (a few stats).
     fn program(&self) -> Option<PathBuf>;

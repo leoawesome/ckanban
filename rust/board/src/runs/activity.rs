@@ -202,8 +202,8 @@ pub fn summarize_event(ev: &Value, raw: bool) -> Option<String> {
         return Some(format!("Can't reach Claude's API, retrying ({}/{max})…", js::to_string(&ev["attempt"])));
     }
     // A line an AI's translator writes only for the live line (`provider::acp::translate::live_line`): its tools
-    // starting, or a thought begun.
-    if ty(ev) == Some("system") && ev.get("subtype").and_then(Value::as_str) == Some("live_line") {
+    // starting, or a thought begun; or an AI's note in place of one of its own commands (`provider::clean`).
+    if ty(ev) == Some("system") && matches!(ev.get("subtype").and_then(Value::as_str), Some("live_line" | "ai_note")) {
         return ev.get("text").and_then(Value::as_str).filter(|t| !js::trim(t).is_empty()).map(|t| js::head16(t, 80).to_string());
     }
     if ty(ev) != Some("assistant") {

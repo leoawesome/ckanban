@@ -14,6 +14,7 @@ use crate::sessions::markers::{self, UserText};
 use super::subagents::{is_agent_tool, notified_status, parse_task_notification, tool_label};
 use crate::sessions::text::{command_text, local_command_output, parse_setup_block};
 use super::workflows::{self, is_workflow_tool, workflow_from_call};
+use crate::provider::clean::{TextRules, note_row};
 use crate::provider::history::Parsed;
 use crate::sessions::Obj;
 
@@ -62,6 +63,9 @@ pub struct SessionParser {
     cache: ChatCacheTracker,
     tail: Vec<u8>,
     snapshot: Option<Arc<Parsed>>,
+    /// The AI's own commands taken out of its words (`provider::clean`); None: Claude's (none). The run-log chat
+    /// (`sessions::log_chat`) sets another AI's.
+    rules: Option<&'static TextRules>,
 }
 
 fn s(v: &str) -> Value {
@@ -141,6 +145,11 @@ fn joined_text(content: &[Value]) -> String {
 }
 
 impl SessionParser {
+    /// Reads the text of the AI with these rules (`provider::clean`).
+    pub fn set_rules(&mut self, rules: &'static TextRules) {
+        self.rules = Some(rules);
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -319,6 +328,12 @@ impl SessionParser {
                     if str_at(ev, "subtype") == Some("compact_boundary") {
                         self.push(Self::base(&uuid, &at, "user", "board", "Conversation compacted"));
                     }
+                    // An AI's note in place of one of its own commands, from the board's run log (`provider::clean`).
+                    if str_at(ev, "subtype") == Some("ai_note")
+                        && let Some(t) = str_at(ev, "text").filter(|t| !t.trim().is_empty())
+                    {
+                        self.push(note_row(&uuid, 0, &at, t));
+                    }
                 }
             }
             return;
@@ -446,12 +461,18 @@ impl SessionParser {
             let name = js::string_or_empty(b.get("name"));
             let text = if str_at(b, "type") == Some("text") { b.get("text").and_then(Value::as_str).map(js::trim).filter(|t| !t.is_empty()) } else { None };
             if let Some(t) = text {
-                let mut e = Self::base(&id, &at, "assistant", "text", "");
-                e.remove("text");
-                for (k, v) in markers::assistant_block(t) {
-                    e.insert(k, v);
+                let cleaned = self.rules.unwrap_or(&crate::provider::claude::TEXT_RULES).clean(t);
+                if cleaned.has_text() {
+                    let mut e = Self::base(&id, &at, "assistant", "text", "");
+                    e.remove("text");
+                    for (k, v) in markers::assistant_block(js::trim(&cleaned.text)) {
+                        e.insert(k, v);
+                    }
+                    self.push(e);
                 }
-                self.push(e);
+                for (n, note) in cleaned.notes.iter().enumerate() {
+                    self.push(note_row(&id, n, &at, note));
+                }
             } else if let Some(card) = card {
                 let bid = bid.unwrap_or_default();
                 self.cards.insert(bid.to_string());

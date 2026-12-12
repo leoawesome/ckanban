@@ -22,6 +22,9 @@ use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 
+/// Claude Code's own commands (`provider::clean`): none; its messages are its words.
+pub static TEXT_RULES: super::clean::TextRules = super::clean::TextRules::none(super::CLAUDE);
+
 use history::ClaudeHistory;
 use super::{BoardTools, Capabilities, ChatHistory, Conversation, LimitHit, MessageSpend, Provider, RunHandle, RunSetup, RunWatch, Setup, Spend};
 use crate::runs::side_call::{SideCallInput, SideCallResult};
@@ -245,6 +248,10 @@ impl Provider for ClaudeProvider {
             install::is_session_live(&id, title.as_deref()).await
         }
         .boxed()
+    }
+
+    fn text_rules(&self) -> &'static super::clean::TextRules {
+        &TEXT_RULES
     }
 
     fn final_text(&self, events: &[Value]) -> String {

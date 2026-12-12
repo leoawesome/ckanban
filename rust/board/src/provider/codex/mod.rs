@@ -28,6 +28,18 @@ use serde_json::Value;
 
 use super::{Capabilities, ChatHistory, LimitHit, MessageSpend, Provider, RunHandle, RunSetup, RunWatch, Setup, Spend};
 use crate::runs::side_call::{SideCallInput, SideCallResult};
+use super::clean::{Rule, TextRules};
+
+/// Codex's own commands (`clean.rs`): its browser plugin (`cua`) tells the model to end browser work with a message
+/// holding only `::browser-complete{title="..."}`, a command for the Codex desktop app; any other `::name{...}` line is
+/// one of the app's too and is hidden.
+pub static TEXT_RULES: TextRules = TextRules { ai: super::CODEX, rules: &[Rule { name: "browser-complete", note: Some(browser_note) }, Rule { name: "*", note: None }] };
+
+/// `::browser-complete{title="X"}` in plain words.
+fn browser_note(title: &str) -> String {
+    let t = title.trim();
+    if t.is_empty() { "Browser step ended".into() } else { format!("Browser step ended: {t}") }
+}
 
 /// Codex, started as `bin` (`CKANBAN_CODEX_BIN`, else `codex` found on PATH or where it installs).
 pub struct CodexProvider {
@@ -160,12 +172,16 @@ impl Provider for CodexProvider {
         async move { crate::provider::terminal::is_open(super::CODEX, &id).await }.boxed()
     }
 
+    fn text_rules(&self) -> &'static TextRules {
+        &TEXT_RULES
+    }
+
     fn final_text(&self, events: &[Value]) -> String {
-        crate::runs::activity::extract_final_text(events)
+        super::clean::final_text(&TEXT_RULES, events)
     }
 
     fn turn_texts(&self, events: &[Value]) -> Vec<String> {
-        results(events).filter_map(|e| e.get("result").and_then(Value::as_str)).map(str::to_string).collect()
+        results(events).filter_map(|e| e.get("result").and_then(Value::as_str)).map(|t| super::clean::clean_answer(&TEXT_RULES, t)).collect()
     }
 
     fn conversation_started(&self, events: &[Value]) -> bool {

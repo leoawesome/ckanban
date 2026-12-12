@@ -166,6 +166,9 @@ const LIMIT_WORDS: [&str; 5] = ["quota limit", "exhausted your quota", "usage li
 /// The words of a passing error.
 const TRANSIENT_WORDS: [&str; 4] = ["high traffic", "try again in a minute", "unavailable", "deadline exceeded"];
 
+/// Gemini's own commands (`provider::clean`): none; agy writes no commands of its own into its messages (checked in its transcripts, Dec 2026).
+pub static TEXT_RULES: crate::provider::clean::TextRules = crate::provider::clean::TextRules::none(super::GEMINI);
+
 impl Dialect for GeminiDialect {
     fn id(&self) -> &'static str {
         super::GEMINI
@@ -173,6 +176,10 @@ impl Dialect for GeminiDialect {
 
     fn name(&self) -> &'static str {
         "Gemini"
+    }
+
+    fn text_rules(&self) -> &'static crate::provider::clean::TextRules {
+        &TEXT_RULES
     }
 
     fn program(&self) -> Option<PathBuf> {

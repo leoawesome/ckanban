@@ -5,8 +5,8 @@
 //! | --- | --- |
 //! | `thread/start` / `thread/resume` reply | `system`/`init` with `session_id` = thread id, `model`, `cwd` |
 //! | `item/started` agentMessage | `stream_event` `message_start` + `content_block_start` (the draft starts) |
-//! | `item/agentMessage/delta` | `stream_event` `content_block_delta` `text_delta` |
-//! | `item/completed` agentMessage | `assistant` with one `text` block (message id = item id) |
+//! | `item/agentMessage/delta` | `stream_event` `content_block_delta` `text_delta` (a line that may be one of Codex's own commands waits for its end and is dropped if it is one) |
+//! | `item/completed` agentMessage | `assistant` with one `text` block (message id = item id), Codex's own commands taken out (`TEXT_RULES`); a `system`/`ai_note` per command with a note |
 //! | `item/completed` reasoning | `assistant` with one `thinking` block (only when it has text) |
 //! | `item/started` commandExecution | `assistant` `tool_use` `Bash` {command} (the shell wrapper taken off) |
 //! | `item/started` fileChange | `assistant` `tool_use` `Write` (add) or `Edit` {file_path, files} |
@@ -153,6 +153,16 @@ pub struct Translator {
     pub last_error: Option<Value>,
     /// The last rate limits Codex sent.
     pub rate_limits: Option<Value>,
+    /// The streamed message's text not sent yet: a line starting with `:` waits for its end, since it may be one of
+    /// Codex's own commands (`::browser-complete{...}`), which the draft must not show.
+    held: String,
+    /// Whether `held` starts at the start of a line.
+    mid_line: bool,
+}
+
+/// Whether the start of a line may still turn into a command (`:` or `::name...`).
+fn may_be_command(start: &str) -> bool {
+    start == ":" || start.starts_with("::")
 }
 
 fn assistant(id: &str, model: &str, block: Value) -> Value {
@@ -196,11 +206,15 @@ impl Translator {
         let item = p.get("item").cloned().unwrap_or(Value::Null);
         match method {
             "item/started" => match s(&item, "type") {
-                "agentMessage" => vec![stream(json!({ "type": "message_start" })), stream(json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "text", "text": "" } }))],
+                "agentMessage" => {
+                    self.held.clear();
+                    self.mid_line = false;
+                    vec![stream(json!({ "type": "message_start" })), stream(json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "text", "text": "" } }))]
+                }
                 _ => self.tool_use(&item).into_iter().collect(),
             },
             "item/agentMessage/delta" => {
-                let d = s(p, "delta");
+                let d = self.release(s(p, "delta"));
                 if d.is_empty() {
                     return Vec::new();
                 }
@@ -228,6 +242,43 @@ impl Translator {
         }
     }
 
+    /// A delta's text with what came before it, less what must wait: whole lines that aren't commands, and the start
+    /// of a line that can't be one any more.
+    fn release(&mut self, delta: &str) -> String {
+        self.held.push_str(delta);
+        let mut out = String::new();
+        while !self.held.is_empty() {
+            let nl = self.held.find('\n');
+            if !self.mid_line && self.held.starts_with(':') {
+                match nl {
+                    Some(i) => {
+                        let line: String = self.held.drain(..=i).collect();
+                        if !super::TEXT_RULES.is_command(&line) {
+                            out.push_str(&line);
+                        }
+                    }
+                    None if may_be_command(&self.held) => break,
+                    None => {
+                        out.push_str(&std::mem::take(&mut self.held));
+                        self.mid_line = true;
+                    }
+                }
+                continue;
+            }
+            match nl {
+                Some(i) => {
+                    out.extend(self.held.drain(..=i));
+                    self.mid_line = false;
+                }
+                None => {
+                    out.push_str(&std::mem::take(&mut self.held));
+                    self.mid_line = true;
+                }
+            }
+        }
+        out
+    }
+
     fn tool_use(&mut self, item: &Value) -> Option<Value> {
         let (name, input) = tool_of(item)?;
         let id = s(item, "id").to_string();
@@ -239,13 +290,21 @@ impl Translator {
         let id = s(item, "id").to_string();
         match s(item, "type") {
             "agentMessage" => {
-                let text = s(item, "text").to_string();
+                self.held.clear();
+                // Codex's own commands come out; a message of nothing but commands is no answer (its notes only).
+                let cleaned = super::TEXT_RULES.clean(s(item, "text"));
+                let text = cleaned.text.to_string();
                 let final_answer = s(item, "phase") == "final_answer";
                 if !text.trim().is_empty() && (final_answer || !self.final_answer) {
                     self.turn_text = text.clone();
                     self.final_answer = final_answer;
                 }
-                vec![assistant(&id, &self.model, json!({ "type": "text", "text": text }))]
+                let mut out = Vec::new();
+                if cleaned.has_text() || cleaned.notes.is_empty() {
+                    out.push(assistant(&id, &self.model, json!({ "type": "text", "text": text })));
+                }
+                out.extend(cleaned.notes.iter().map(|n| super::super::clean::note_event(n)));
+                out
             }
             "reasoning" => {
                 let parts = |k: &str| -> Vec<String> { item.get(k).and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default() };

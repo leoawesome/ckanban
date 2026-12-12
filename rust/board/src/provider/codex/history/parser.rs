@@ -378,16 +378,20 @@ impl RolloutParser {
             }
             "AgentMessage" => {
                 let text = content_text(item.get("content"));
-                let t = js::trim(&text);
-                if t.is_empty() {
-                    return;
+                // Codex's own commands come out (`provider::clean`): `::browser-complete{...}` is a note.
+                let cleaned = crate::provider::codex::TEXT_RULES.clean(&text);
+                let t = js::trim(&cleaned.text);
+                if !t.is_empty() {
+                    let mut e = base(&id, at, "assistant", "text", "");
+                    e.remove("text");
+                    for (k, v) in markers::assistant_block(t) {
+                        e.insert(k, v);
+                    }
+                    self.push(e);
                 }
-                let mut e = base(&id, at, "assistant", "text", "");
-                e.remove("text");
-                for (k, v) in markers::assistant_block(t) {
-                    e.insert(k, v);
+                for (n, note) in cleaned.notes.iter().enumerate() {
+                    self.push(crate::provider::clean::note_row(&id, n, at, note));
                 }
-                self.push(e);
             }
             "Reasoning" => {}
             t if t.contains("Compact") => self.push(base(&id, at, "user", "board", "Conversation compacted")),

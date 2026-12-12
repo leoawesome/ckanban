@@ -1,5 +1,5 @@
-//! The AI provider layer: what the board needs from the AI that works its tickets, in six pieces (setup, runs, run
-//! events, board tools and identity, chat history, side calls, and optionally plan usage). Claude Code (`claude/`) and Codex (`codex/`).
+//! The AI provider layer: what the board needs from the AI that works its tickets, in a few pieces (setup, runs, run
+//! events, board tools and identity, chat history, side calls, text cleaning, and optionally plan usage). Claude Code (`claude/`) and Codex (`codex/`).
 //! See `README.md` for the pieces and how a second provider (Codex) fits in.
 //!
 //! Shared types say nothing about how a provider runs: a run is a `RunHandle` (not a child process), a conversation id
@@ -8,11 +8,14 @@
 
 pub mod acp;
 pub mod catalog;
+pub mod clean;
 pub mod claude;
 pub mod codex;
 pub mod gemini;
 pub mod grok;
 pub mod history;
+#[cfg(test)]
+mod leak_tests;
 pub mod run;
 pub mod terminal;
 pub mod side_run;
@@ -522,6 +525,8 @@ pub trait Provider: Send + Sync {
 
     // 3. Run events (the board's run-log format, see the README).
     /// The run's final text: the last turn's result, else its last reply.
+    /// Its own commands taken out of its words (`clean.rs`): every provider declares its rules, empty or not.
+    fn text_rules(&self) -> &'static clean::TextRules;
     fn final_text(&self, events: &[Value]) -> String;
     /// The text of every turn's end, oldest first.
     fn turn_texts(&self, events: &[Value]) -> Vec<String>;

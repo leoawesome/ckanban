@@ -142,6 +142,9 @@ pub struct Translator {
 }
 
 /// A line for the card's and the chat's live line only (`runs::activity::summarize_event`); the transcript skips it.
+/// The rules of an id the board doesn't know (a test's): none.
+static NO_RULES: crate::provider::clean::TextRules = crate::provider::clean::TextRules::none("");
+
 pub fn live_line(text: &str) -> Value {
     json!({ "type": "system", "subtype": "live_line", "text": text })
 }
@@ -241,8 +244,15 @@ impl Translator {
         if let Some((id, text)) = self.msg.take()
             && !text.trim().is_empty()
         {
-            self.turn_text = text.clone();
-            out.push(assistant(&id, &self.model, json!({ "type": "text", "text": text })));
+            // The AI's own commands come out (`provider::clean`; Gemini and Grok have none): a message of nothing but
+            // commands is no answer, only its notes.
+            let rules = crate::provider::clean::rules_for(self.provider).unwrap_or(&NO_RULES);
+            let cleaned = rules.clean(&text);
+            if cleaned.has_text() {
+                self.turn_text = cleaned.text.to_string();
+                out.push(assistant(&id, &self.model, json!({ "type": "text", "text": cleaned.text })));
+            }
+            out.extend(cleaned.notes.iter().map(|n| crate::provider::clean::note_event(n)));
         }
         out
     }
