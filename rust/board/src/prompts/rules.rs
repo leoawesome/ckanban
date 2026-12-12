@@ -43,12 +43,14 @@ macro_rules! card_note_rule {
 }
 pub const CARD_NOTE_RULE: &str = card_note_rule!();
 
-pub const RESULT_RULE: &str = concat!(
+/// The result line and the rules every run that ends with one gets. `$check` is the check rule: the brief chat note
+/// (`BRIEF_RESULT_RULE`) leaves it out, since the full rules sent earlier in that conversation still apply.
+macro_rules! result_rule {
+    ($($check:expr)?) => { concat!(
     wait_rule!(),
     " ",
     long_output_rule!(),
-    " ",
-    check_rule!(),
+    $(" ", $check,)?
     "\n\n",
     card_note_rule!(),
     "\n\n",
@@ -61,7 +63,11 @@ CKANBAN_RESULT: {"status":"done"|"blocked"|"questions","prUrl":<string or null>,
 - "tryIt": add it when this run changed files: one thing the user can try in a minute that behaves differently now than before (a click, something to type, a command), in plain words, for example "tryIt":"Open Settings and switch on Dark mode: the board turns dark at once". If you can't name one, write "tryIt":"" and say why in the summary; the board shows that as a warning, since it may mean the task isn't done.
 - "ideas": when this run changes files, keep to what the ticket asked. Make the changes the task needs to work; leave everything else alone, even small things (cleanups, renames, refactors, other bugs or improvements you noticed), and don't make them "while you're there". List them here instead, at most 5, each as {"title":"<short, like a ticket title>","why":"<one or two plain sentences: what to change and why>"}; the card offers each as a new Backlog ticket with one tap. Leave "ideas" out when there are none.
 - A test ticket (one that checks whether something works) adds "verdict":"passed" or "verdict":"problem" (it found something wrong)."#
-);
+    ) };
+}
+pub const RESULT_RULE: &str = result_rule!(check_rule!());
+/// `RESULT_RULE` without the check rule, for the brief chat note that follows the full rules in one conversation.
+pub(crate) const BRIEF_RESULT_RULE: &str = result_rule!();
 
 /// Keeps fallback blocks readable: the board parses the JSON right after the opening tag.
 const BLOCK_RULE: &str = "End the block with its own closing tag exactly as shown, and never write a board tag (like the closing tag) inside the JSON text.";

@@ -737,7 +737,7 @@ pub fn chat_brief_prompt(t: &Ticket, text: &str, mode: &str, output_dir: &str) -
         if refine {
             cat!(" You are still shaping this ticket before any work starts: don't change the project's files.\n\nCurrent ticket description:\n", body_or(t, "(empty)"))
         } else {
-            cat!(" Save research/writing deliverables in ", output_dir, ".\n\n", RESULT_RULE)
+            cat!(" Save research/writing deliverables in ", output_dir, ".\n\n", BRIEF_RESULT_RULE)
         },
         "\n\n",
         *REPLY_RULE,
