@@ -433,7 +433,12 @@ impl Schedules {
     }
 
     /// `test`: a trial run of a script that isn't saved; makes no tickets.
-    pub fn test_script(&self, slug: &str, input: &Obj) -> Result<Value, Fail> {
+    ///
+    /// `by_user`: whether the caller is the user (the editor's Test), asked only when a pass would hand the script a
+    /// key. Anyone else (the setup chat, any run) can test with sign-in and program connections, which the script
+    /// reaches only through `ckanban call`, but not with a pasted key: the script would get its value and could print
+    /// it changed (reversed, say), which no masking catches.
+    pub fn test_script(&self, slug: &str, input: &Obj, by_user: &dyn Fn() -> bool) -> Result<Value, Fail> {
         let Some(profile) = self.files.board(slug) else { return Err(fail(404, format!("board {slug} not found"))) };
         let script = input.get("script").map(js_str).unwrap_or_default();
         if js::trim(&script).is_empty() {
@@ -446,6 +451,16 @@ impl Schedules {
             None => Vec::new(),
             Some(v) => self.pass_ids(v, slug)?,
         };
+        let keyed: Vec<String> = self.d.passes.env_for(&passes, slug).into_iter().map(|(name, _)| name).collect();
+        if !keyed.is_empty() && !by_user() {
+            return Err(fail(
+                403,
+                format!(
+                    "Testing a script with a saved key ({}) is for the user only: a board run or another program can't. Test it without that connection, then propose the automation; the user can press Test in Automations once it is saved.",
+                    keyed.join(", ")
+                ),
+            ));
+        }
         let dir = self.d.root.join("automation-tests");
         let _ = std::fs::create_dir_all(&dir);
         let file = dir.join(format!("{}.sh", ckanban_core::atomic::new_id()));

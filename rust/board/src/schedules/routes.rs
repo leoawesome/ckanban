@@ -209,7 +209,9 @@ fn route(s: &Arc<Schedules>, r: &Req) -> Result<Answer, Fail> {
                 return ok(Value::Array(s.list_loops(slug)));
             }
             if n == 4 && p(3) == "test" && m == "POST" {
-                return ok(s.test_script(slug, &body(r)?)?);
+                // A test with a saved key is for the user only (test_script): the caller check runs only then.
+                let by_user = || (r.user)("Testing a check script with a saved key").is_ok();
+                return ok(s.test_script(slug, &body(r)?, &by_user)?);
             }
             (r.user)("Saving or changing an automation")?;
             if n == 3 && m == "POST" {

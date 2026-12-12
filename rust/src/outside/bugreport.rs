@@ -47,6 +47,13 @@ static FILE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"\S*?att
 pub fn scrub(text: &str, data_root: Option<&str>, home: &str) -> String {
     let mut out = text.to_string();
     if let Some(r) = data_root.filter(|r| !r.is_empty()) {
+        // Every key or token saved on this Mac first (the values every answer hides): the issue, its title and the
+        // fallback link all leave the Mac. Longest first, so a value that holds another one goes whole.
+        for s in crate::passes::current_secrets(std::path::Path::new(r)) {
+            if out.contains(s.as_str()) {
+                out = out.replace(s.as_str(), "***");
+            }
+        }
         out = out.replace(r, "<ckanban data>");
     }
     if !home.is_empty() && home != "/" {

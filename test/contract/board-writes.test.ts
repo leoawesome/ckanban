@@ -65,7 +65,7 @@ async function script(d: Daemon, check: boolean): Promise<Step[]> {
   // Tickets.
   const a = await call("create A", "POST", `${P}/tickets`, { title: "⭐ First ticket", body: `Uses ${SECRET} somewhere`, tags: ["UI", "#ui", "Big Thing"], needs: [" Phone ", "phone"] });
   expectStatus(a, 201, "create A");
-  if (check) expect(a.data).toMatchObject({ title: "First ticket", important: true, tags: ["ui", "big-thing"], needs: ["phone"], status: "backlog", mode: "interview", main: true, body: "Uses *** somewhere" });
+  if (check) expect(a.data).toMatchObject({ title: "First ticket", important: true, tags: ["ui", "big-thing"], needs: ["phone"], status: "backlog", mode: "interview", main: true, body: "Uses ${SENTRY_TOKEN} somewhere" });
   const A = `${P}/tickets/${a.data.id}`;
   const b = await call("create B", "POST", `${P}/tickets`, { title: "Second", status: "review", mode: "auto", important: true });
   const B = `${P}/tickets/${b.data.id}`;
@@ -219,7 +219,7 @@ afterAll(async () => {
 describe("board writes without a run", () => {
   test("the script's answers, files and masking", async () => {
     steps = await script(d, true);
-    // Saved keys never reach a ticket's files: the body and the comments hold *** instead.
+    // Saved keys never reach a ticket's files: the body holds the key's variable name (${NAME}), the comments ***.
     const dir = join(d.home, "profiles", SLUG, "tickets");
     for (const id of readdirSync(dir)) {
       for (const f of readdirSync(join(dir, id))) expect(readFileSync(join(dir, id, f), "utf8")).not.toContain(SECRET);

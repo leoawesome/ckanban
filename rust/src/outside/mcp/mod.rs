@@ -8,7 +8,8 @@
 //! `claude-ai-connectors.json` (the account's claude.ai connectors, for runs right after a restart) and each board's
 //! `board-tools.json` (owner-only: it can hold secrets).
 //!
-//! The routes have no user-only check, as in Bun (`connections.test.ts` keeps that quirk).
+//! Every non-GET route and `GET /api/mcp/:name/config` is for the user only: `outside::routes::user_gate` checks it
+//! before a route is matched.
 //!
 //! Claude-only: the servers, their sign-ins and probes go through `claude mcp ...` and Claude Code's settings (`Capabilities::connections`).
 

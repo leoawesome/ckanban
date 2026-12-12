@@ -40,6 +40,9 @@ pub fn bad(msg: impl Into<String>) -> Refusal {
 /// `maskSaved`: the saved keys of this Mac hidden in a text about to be written.
 pub type TextMask = Arc<dyn Fn(&str) -> String + Send + Sync>;
 
+/// `maskTicketText(slug, text)`: a ticket's title or body about to be written, with saved keys left out.
+pub type BoardTextMask = Arc<dyn Fn(&str, &str) -> String + Send + Sync>;
+
 type Written = Arc<dyn Fn(&str, &str) + Send + Sync>;
 
 pub struct Tickets {
@@ -49,6 +52,7 @@ pub struct Tickets {
     pub runs: Arc<dyn RunControl>,
     hooks: RwLock<Arc<dyn BoardHooks>>,
     mask: RwLock<TextMask>,
+    ticket_mask: RwLock<Option<BoardTextMask>>,
     locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     written: RwLock<Vec<Written>>,
 }
@@ -83,6 +87,7 @@ impl Tickets {
             runs,
             hooks: RwLock::new(Arc::new(NoHooks)),
             mask: RwLock::new(mask),
+            ticket_mask: RwLock::new(None),
             locks: Mutex::new(HashMap::new()),
             written: RwLock::new(Vec::new()),
         })
@@ -91,6 +96,18 @@ impl Tickets {
     /// `maskSaved` for comments (the server's pass store; no masking until set).
     pub fn set_mask(&self, mask: TextMask) {
         *self.mask.write() = mask;
+    }
+
+    /// `maskTicketText` for the title and body a ticket keeps in `ticket.md` (no masking until set).
+    pub fn set_ticket_mask(&self, mask: BoardTextMask) {
+        *self.ticket_mask.write() = Some(mask);
+    }
+
+    fn mask_ticket_text(&self, slug: &str, text: &str) -> String {
+        match (text.is_empty(), self.ticket_mask.read().clone()) {
+            (false, Some(m)) => m(slug, text),
+            _ => text.to_string(),
+        }
     }
 
     /// The later board steps' hooks (R2b, R6, R7a...); stand-ins until set.
@@ -190,7 +207,10 @@ impl Tickets {
     }
 
     /// `Store.createTicket` (the board's lock held).
-    fn store_create(&self, slug: &str, input: NewTicket) -> Result<Arc<Tk>, Refusal> {
+    fn store_create(&self, slug: &str, mut input: NewTicket) -> Result<Arc<Tk>, Refusal> {
+        // A key pasted into a ticket is never written to ticket.md: runs get it from their environment.
+        input.title = self.mask_ticket_text(slug, &input.title);
+        input.body = self.mask_ticket_text(slug, &input.body);
         let at = iso(created_ms());
         let id = new_ticket_id(now_ms());
         let order = self.entry_order(slug, &input.status);
@@ -234,7 +254,16 @@ impl Tickets {
             Ok(None) => return Err((404, format!("ticket {id} not found"))),
             Err(e) => return Err((500, e.to_string())),
         };
-        let patch = make(&current)?;
+        let mut patch = make(&current)?;
+        // New text only, as in store_create; text already on disk is left as it is.
+        for k in ["title", "body"] {
+            if let Some(Value::String(t)) = patch.get(k) {
+                let masked = self.mask_ticket_text(slug, t);
+                if masked != *t {
+                    patch.insert(k.into(), Value::String(masked));
+                }
+            }
+        }
         let next = tfile::apply_patch(&current, &patch, &now(), keep_updated_at, |st| self.entry_order(slug, st));
         tfile::write(&file, &next).map_err(|e| (500, e.to_string()))?;
         let last = current.meta.keys().next_back().cloned();
@@ -467,7 +496,8 @@ impl Tickets {
     pub fn update(&self, slug: &str, id: &str, patch: &Map<String, Value>, by_user: bool) -> Result<Arc<Tk>, Refusal> {
         let mut current = self.get(slug, id).ok_or_else(|| bad(format!("ticket {id} not found")))?;
         if let (Some(Value::String(_)), Some(Value::String(expected))) = (patch.get("body"), patch.get("expectedBody")) {
-            if *expected != current.body {
+            // The file keeps the text with saved keys left out: an editor that still holds the pasted key matches too.
+            if *expected != current.body && self.mask_ticket_text(slug, expected) != current.body {
                 return Err((409, "description changed since you started editing (Claude may have updated it); reload and retry".into()));
             }
         }

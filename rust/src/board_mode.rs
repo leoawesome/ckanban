@@ -253,6 +253,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     git::overlap::start(&core);
     // R2a: ticket writes, with comments masked as they are saved and the steps already in Rust plugged in.
     core.tickets.set_mask(text_masker(root));
+    core.tickets.set_ticket_mask(ticket_masker(root));
     let s = sessions.clone();
     core.tickets.on_written(move |slug, id| s.ticket_changed(slug, id));
     let _ = sessions.board.set(core.tickets.clone());
@@ -697,6 +698,42 @@ fn text_masker(root: &Path) -> Arc<dyn Fn(&str) -> String + Send + Sync> {
         }
         out
     })
+}
+
+/// `maskTicketText`: for the title and body a ticket keeps in `ticket.md`. A key saved for this board becomes
+/// `${NAME}`, the variable every run on the board gets it under (`boardKeyEnv`), so a run that reads the ticket still
+/// uses the real key from its environment; any other saved secret (another board's key, an automation key, a sign-in
+/// token) becomes `***`. One pass, longest value first, so a value that holds another one is replaced whole; `${NAME}`
+/// so the text right after it can't change which variable it names.
+fn ticket_masker(root: &Path) -> ckanban_board::tickets::writer::BoardTextMask {
+    let secrets = secrets_of(root);
+    let root = root.to_path_buf();
+    Arc::new(move |slug: &str, text: &str| {
+        let secrets = secrets();
+        if !secrets.iter().any(|s| text.contains(s.as_str())) {
+            return text.to_string();
+        }
+        // The board's keys are read only when the text holds a saved value (rare).
+        let mut own: Vec<(String, String)> = Vec::new();
+        for (name, secret) in passes::board_key_env(&root, slug) {
+            if !own.iter().any(|(s, _)| *s == secret) {
+                own.push((secret, name));
+            }
+        }
+        mask_ticket_text(&secrets, &own, text)
+    })
+}
+
+/// The masking of `ticket_masker`: `secrets` longest first, `own` (value, variable name) the board's keys.
+fn mask_ticket_text(secrets: &[String], own: &[(String, String)], text: &str) -> String {
+    let mut out = text.to_string();
+    for s in secrets {
+        if out.contains(s.as_str()) {
+            let with = own.iter().find(|(v, _)| v == s).map_or_else(|| "***".to_string(), |(_, n)| format!("${{{n}}}"));
+            out = out.replace(s.as_str(), &with);
+        }
+    }
+    out
 }
 
 /// `maskSavedJson` with the pass store's secrets, read again only when the passes file changes.
@@ -1780,7 +1817,9 @@ impl BoardMode {
         }
         // `userOnly`: the phone that passed its gate and came through Tailscale from another device; on this Mac, the
         // user's own browser. Asked only where a route may need it (the check runs lsof or netstat).
-        let is_user = if routes::may_ask_user(&method, &parts) {
+        let is_user = if let Some((_, true)) = routes::user_gate(&method, &parts) {
+            crate::guard::user_reads(via, h, peer.port(), self.remote_port).await
+        } else if routes::may_ask_user(&method, &parts) || routes::user_gate(&method, &parts).is_some() {
             match via {
                 Listener::Remote => crate::guard::phone_user(h, peer.port(), self.remote_port).await,
                 Listener::Local => crate::guard::user_only(h, peer.port()).await,
@@ -2171,6 +2210,16 @@ fn decode_component(s: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ticket_text_keeps_no_saved_value() {
+        let secrets = vec!["zzboard-key-1234zz".to_string(), "board-key-1234".to_string(), "other-secret-99".to_string()];
+        let own = vec![("board-key-1234".to_string(), "SENTRY_AUTH_TOKEN".to_string())];
+        assert_eq!(mask_ticket_text(&secrets, &own, "a board-key-1234x b other-secret-99"), "a ${SENTRY_AUTH_TOKEN}x b ***");
+        // Another value that holds the board's key is replaced whole.
+        assert_eq!(mask_ticket_text(&secrets, &own, "w zzboard-key-1234zz"), "w ***");
+        assert_eq!(mask_ticket_text(&secrets, &own, "plain"), "plain");
+    }
 
     #[test]
     fn path_parts_decode_like_bun() {

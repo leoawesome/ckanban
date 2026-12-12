@@ -45,8 +45,27 @@ pub fn may_ask_user(method: &str, parts: &[String]) -> bool {
     (cloudflare || matches!(parts.first().map(String::as_str), Some("passes") | Some("claude-signin"))) && method != "GET"
 }
 
+/// The user-only check of the Connections routes, made before the route is matched (a run gets 403 even for a path
+/// that doesn't exist): adding or changing a tool decides what later runs start (a stdio command), a tool's settings
+/// hold its keys (env values, headers), and registering the board with an agent changes that agent's settings. All
+/// are for the user only, never a board run. `GET /api/mcp` (no settings) and `GET /api/agents` stay open: the MCP
+/// tools read them. `Some((what, read))`; `read`: a GET, which needs no Origin (`guard::user_reads`).
+pub fn user_gate(method: &str, parts: &[String]) -> Option<(&'static str, bool)> {
+    match parts.first().map(String::as_str) {
+        Some("mcp") if method != "GET" => Some(("Changing Claude's tools (Connections)", false)),
+        Some("mcp") if parts.len() == 3 && parts[2] == "config" => Some(("Reading a tool's settings", true)),
+        Some("agents") if method != "GET" => Some(("Connecting the board to Claude Code or Codex", false)),
+        _ => None,
+    }
+}
+
 impl Outside {
     pub async fn answer(&self, c: &Call<'_>) -> Option<Answer> {
+        if let Some((what, _)) = user_gate(c.method, c.parts)
+            && let Err(refused) = (c.user)(what)
+        {
+            return Some(refused);
+        }
         match c.parts.first().map(String::as_str) {
             Some("mcp") => self.mcp.answer(c).await,
             Some("agents") => {
@@ -95,6 +114,13 @@ mod tests {
         assert!(may_ask_user("POST", &p("passes")));
         assert!(!may_ask_user("GET", &p("passes/x/tools")));
         assert!(!may_ask_user("POST", &p("mcp")));
+        assert_eq!(user_gate("POST", &p("mcp")), Some(("Changing Claude's tools (Connections)", false)));
+        assert_eq!(user_gate("DELETE", &p("mcp/x")), Some(("Changing Claude's tools (Connections)", false)));
+        assert_eq!(user_gate("GET", &p("mcp/x/config")), Some(("Reading a tool's settings", true)));
+        assert_eq!(user_gate("GET", &p("mcp")), None);
+        assert_eq!(user_gate("GET", &p("agents")), None);
+        assert!(user_gate("POST", &p("agents/codex/install")).is_some());
+        assert_eq!(user_gate("POST", &p("passes")), None);
         assert!(claims("GET", &p("claude-signin"), true));
         assert!(may_ask_user("POST", &p("claude-signin/start")));
         assert!(!may_ask_user("GET", &p("claude-signin")));
