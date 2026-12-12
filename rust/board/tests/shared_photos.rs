@@ -52,8 +52,12 @@ fn exists(root: &Path, name: &str) -> bool {
 #[test]
 fn deleting_a_ticket_keeps_the_photos_other_tickets_still_use() {
     let config = tempfile::tempdir().unwrap();
-    // SAFETY: the only test in this binary, set before anything reads it.
-    unsafe { std::env::set_var("CLAUDE_CONFIG_DIR", config.path()) };
+    // SAFETY: the only test in this binary, set before anything reads them.
+    let codex = tempfile::tempdir().unwrap();
+    unsafe {
+        std::env::set_var("CLAUDE_CONFIG_DIR", config.path());
+        std::env::set_var("CODEX_HOME", codex.path());
+    }
     let projects = config.path().join("projects");
     std::fs::create_dir_all(projects.join("-work")).unwrap();
     let d = tempfile::tempdir().unwrap();
@@ -137,6 +141,25 @@ fn deleting_a_ticket_keeps_the_photos_other_tickets_still_use() {
     t.delete("b", &both).unwrap();
     assert!(settle(Duration::from_secs(10)));
     assert!(exists(root, &waiting) && exists(root, &elsewhere));
+
+    // A Codex ticket that started a fresh chat: its earlier chat (no AI noted, as a fresh chat leaves it) is Codex's,
+    // and a form there keeps the photo.
+    let codex_photo = photo(root);
+    let thread = "00000000-0000-7000-8000-000000000001";
+    let day = codex.path().join("sessions/1970/01/01");
+    std::fs::create_dir_all(&day).unwrap();
+    let call = json!({ "type": "McpToolCall", "server": "ckanban", "tool": "ask_questions", "arguments": { "questions": [{ "question": "This?", "images": [format!("/api/attachments/{codex_photo}")] }] } });
+    std::fs::write(day.join(format!("rollout-1970-01-01T00-00-00-{thread}.jsonl")), format!("{call}\n")).unwrap();
+    let x = ticket(&t, "X", "");
+    let mut p = Map::new();
+    p.insert("conversationProvider".into(), "codex".into());
+    p.insert("sessionId".into(), "00000000-0000-7000-8000-000000000002".into());
+    p.insert("earlierSessions".into(), json!([{ "sessionId": thread, "endedAt": "2026-12-01T00:00:00.000Z" }]));
+    t.patch("b", &x, p).unwrap();
+    let y = ticket(&t, "Y", &format!("![x](/api/attachments/{codex_photo})"));
+    t.delete("b", &y).unwrap();
+    assert!(settle(Duration::from_secs(10)));
+    assert!(exists(root, &codex_photo), "X's earlier Codex chat still shows it");
 
     // A chat whose file time is older than the photo (data copied without its times) is still read.
     let copied = photo(root);

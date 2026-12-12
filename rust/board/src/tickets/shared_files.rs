@@ -23,7 +23,9 @@ use serde_json::Value;
 
 use super::files::{attachments_dir, delete_attachments, is_attachment_name};
 use crate::index::store::Index;
-use crate::provider::CLAUDE;
+use crate::provider::{CLAUDE, CODEX, GEMINI, GROK};
+
+const OTHER_AIS: [&str; 3] = [CODEX, GEMINI, GROK];
 
 /// How long a delete waits for the background check before it answers (the check goes on after).
 const WAIT: Duration = Duration::from_millis(250);
@@ -61,7 +63,9 @@ fn drop_in_memory(index: &Index, slug: &str, gone: &str, left: &mut Vec<String>)
 struct Other {
     comments: PathBuf,
     log: Option<PathBuf>,
-    chats: Vec<(String, String)>,
+    /// (its AI when known, session id): an `earlierSessions` entry without `provider` (a fresh chat, a lost one, a
+    /// Branch copy) may be any AI's, as the chat view finds it by id across all of them.
+    chats: Vec<(Option<String>, String)>,
 }
 
 fn others(index: &Index, slug: &str, gone: &str) -> Vec<Other> {
@@ -72,20 +76,20 @@ fn others(index: &Index, slug: &str, gone: &str) -> Vec<Other> {
                 continue;
             }
             let dir = index.ticket_dir(&b, &t.id);
-            let mut chats: Vec<(String, String)> = Vec::new();
+            let mut chats: Vec<(Option<String>, String)> = Vec::new();
             let mut lost = false;
             if let Some(Value::Array(earlier)) = t.get("earlierSessions") {
                 for e in earlier {
                     if let Some(sid) = e.get("sessionId").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-                        let ai = e.get("provider").and_then(Value::as_str).filter(|p| crate::provider::known_provider(p)).unwrap_or(CLAUDE);
-                        chats.push((ai.to_string(), sid.to_string()));
+                        let ai = e.get("provider").and_then(Value::as_str).filter(|p| crate::provider::known_provider(p));
+                        chats.push((ai.map(str::to_string), sid.to_string()));
                     }
                     lost |= e.get("lost").and_then(Value::as_bool) == Some(true);
                 }
             }
             if let Some(sid) = t.get("sessionId").and_then(Value::as_str).filter(|s| !s.is_empty()) {
                 let ai = crate::provider::conversation_provider(&t.json).unwrap_or(CLAUDE);
-                chats.push((ai.to_string(), sid.to_string()));
+                chats.push((Some(ai.to_string()), sid.to_string()));
             }
             out.push(Other { comments: dir.join("comments.jsonl"), log: lost.then(|| dir.join("activity.jsonl")), chats });
         }
@@ -110,13 +114,18 @@ fn check_files(index: &Index, slug: &str, gone: &str, mut left: Vec<String>, pro
             read(&mut left, log);
         }
     }
-    if !left.is_empty() && others.iter().any(|o| o.chats.iter().any(|(ai, _)| ai == CLAUDE)) {
+    if !left.is_empty() && others.iter().any(|o| !o.chats.is_empty()) {
         let claude = crate::provider::claude::history::files::scan_session_files(projects);
         for (ai, sid) in others.iter().flat_map(|o| o.chats.iter()) {
             if left.is_empty() {
                 break;
             }
-            let file = if ai == CLAUDE { claude.get(sid).cloned() } else { crate::provider::transcript(ai, sid) };
+            let file = match ai.as_deref() {
+                Some(CLAUDE) => claude.get(sid).cloned(),
+                Some(ai) => crate::provider::transcript(ai, sid),
+                // Unknown AI: Claude's first, then each other AI's.
+                None => claude.get(sid).cloned().or_else(|| OTHER_AIS.iter().find_map(|ai| crate::provider::transcript(ai, sid))),
+            };
             if let Some(f) = file {
                 read(&mut left, &f);
             }
