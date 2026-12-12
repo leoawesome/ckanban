@@ -66,3 +66,18 @@ test("the cap is shared across the pieces of one message", () => {
   expect(linkableIdMatches(ids.slice(0, MAX_LINKED_IDS).join(" "), seen).length).toBe(MAX_LINKED_IDS);
   expect(linkableIdMatches(`${ids[MAX_LINKED_IDS]} ${ids[3]}`, seen).map((m) => m.id)).toEqual([ids[3]]);
 });
+
+test("ids next to a JSON-escaped line break (tool input shown as JSON) are found", () => {
+  // As the run log shows a tool's input: JSON.stringify turns each line break into the two characters \n.
+  const input = JSON.stringify({ description: "Main t_20261212_n3un\nOther board: t_20261029_pvof\nt_20200101_zzzz\tend", title: "see \"t_20261212_gv65\"" });
+  expect(ticketIdsIn(input)).toEqual(["t_20261212_n3un", "t_20261029_pvof", "t_20200101_zzzz", "t_20261212_gv65"]);
+  expect(ticketIdsIn("a\\nt_20261212_n3un\\r\\n")).toEqual(["t_20261212_n3un"]);
+});
+
+test("escaped backslashes still read as a path, so ids inside JSON-escaped paths stay plain", () => {
+  const no = [
+    JSON.stringify("C:\\notes\\t_20261212_n3un\\x"), JSON.stringify("C:\\nt_20261212_n3un"), JSON.stringify("t_20261212_n3un\\notes.md"),
+    "outputs/t_20261212_n3un\\nx", "https://x/t_20261212_n3un\\n", "x\\nt_20261212_n3un/notes.md",
+  ];
+  for (const s of no) expect(ticketIdsIn(s)).toEqual([]);
+});

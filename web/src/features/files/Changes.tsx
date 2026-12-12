@@ -7,6 +7,7 @@ import { useMedia, usePhone } from "../../hooks/usePhone";
 import { useLayer } from "../../lib/layers";
 import { MenuSheet } from "../../components/MenuSheet";
 import { TapTip } from "../../components/TapTip";
+import { TicketText } from "../../components/TicketText";
 import { CheckIcon, ChevronLeftIcon, MoreIcon, RefreshIcon } from "../../components/icons";
 import { comparedWith, fileCount, showTree } from "./changesText";
 import { stepIndex } from "../../app/keynav";
@@ -340,7 +341,7 @@ function FileDiff({ file, narrow = false, comments, setComments, sent, running, 
   const shown = (c: ReviewComment) => editing?.id === c.id ? <Fragment key={c.id}>{editor}</Fragment> : (
     <div key={c.id} className="cbox">
       <div className="cbox-who">Your comment · line {c.line}</div>
-      <div className="cbox-text">{c.text}</div>
+      <div className="cbox-text"><TicketText text={c.text} /></div>
       <div className="cbox-acts">
         <button className="btn small ghost" onClick={() => setEditing({ line: c.line, code: c.code, id: c.id, text: c.text })}>Edit</button>
         <button className="btn small ghost danger" onClick={() => remove(c.id)}>Delete</button>
@@ -354,7 +355,7 @@ function FileDiff({ file, narrow = false, comments, setComments, sent, running, 
     return (
       <div key={c.id} className={`cbox sent st-${st}`}>
         <div className="cbox-who"><span className={`badge ${STATE_BADGE[st]}`}>{STATE_LABEL[st]}</span> Sent to Claude · line {at ?? c.line}</div>
-        <div className="cbox-text">{c.text}</div>
+        <div className="cbox-text"><TicketText text={c.text} /></div>
         {c.note && <div className="cbox-note"><span className="cbox-note-who">Claude:</span> {c.note}</div>}
         <div className="cbox-acts">
           {st !== "waiting" && (

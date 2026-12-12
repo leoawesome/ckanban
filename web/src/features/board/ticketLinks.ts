@@ -6,8 +6,11 @@ export type TextPart = { text: string } | { id: string; title: string };
 /**
  * A ticket id standing on its own. Not part of a longer word (`xt_…`, `t_…x_y`), a file path or URL (`outputs/t_…/notes.md`,
  * `https://x/t_…`, `?id=t_…`, `t_….md`). A full stop after it ends the sentence ("see t_….") and still counts.
+ * A JSON-escaped line break or tab (`\n`, `\r`, `\t`: backslash + letter, as in a tool's input shown as JSON) counts as
+ * a space on either side, and so does an escaped quote (`\"`) after it; an escaped backslash (`\\n`) does not, so
+ * `C:\\notes\\t_…` stays a path.
  */
-const ID = /(?<![\w/\\.:=@#~-])t_\d{8}_[a-z0-9]+(?![\w/\\-]|\.\w)/g;
+const ID = /(?:(?<=(?:^|[^\\])(?:\\\\)*\\[nrt])|(?<![\w/\\.:=@#~-]))t_\d{8}_[a-z0-9]+(?!(?!\\[nrt"])[\w/\\-]|\.\w)/g;
 
 /** Where ticket ids stand in a piece of text, in order. */
 export function ticketIdMatches(text: string): { id: string; at: number }[] {
