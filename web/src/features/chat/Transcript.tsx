@@ -4,6 +4,9 @@ import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { api, copy, type ActivityEntry } from "../../lib/api";
 import { ATTACHMENT_SRC, fileHref, fileKind, formatSize, opensInline } from "../../lib/attachText";
 import { FileLinkContext } from "../../lib/fileLinkContext";
+import { TicketLinkContext, type TicketHit } from "../../lib/ticketLinkContext";
+import { ticketIdsIn } from "../board/ticketLinks";
+import { ticketChips } from "./ticketChips";
 import { diagramBlocks, drawDiagrams, endsInOpenFence, redrawOnTheme, toggleSource } from "./diagrams";
 import { DiagramZoom } from "./DiagramZoom";
 import { draftText } from "./draftText";
@@ -12,6 +15,7 @@ import { opensNewTab } from "../../lib/links";
 import { ClaudeFace } from "./ConvTurn";
 import { useUsdAsPlan } from "../../hooks/usePlanTotals";
 import { sourceLabel, splitCommandMentions, type SlashCommand } from "./slashText";
+import { TicketText } from "../../components/TicketText";
 
 function textOf(content: unknown): string {
   if (typeof content === "string") return content;
@@ -34,7 +38,10 @@ const PURIFY = {
 
 const IMAGE_NAME = /\.(?:png|jpg|gif|webp)$/;
 
-function thumbnails(html: string, commands?: SlashCommand[] | null, handles?: string[], files?: Set<string>, drafts?: boolean, writing?: boolean): string {
+/** Ticket ids to link (found ones) and the board the page shows; absent outside the app (no TicketLinkContext). */
+type TicketsShown = { found: ReadonlyMap<string, TicketHit>; board: string | null };
+
+function thumbnails(html: string, commands?: SlashCommand[] | null, handles?: string[], files?: Set<string>, drafts?: boolean, writing?: boolean, tickets?: TicketsShown): string {
   const doc = new DOMParser().parseFromString(html, "text/html");
   if (commands?.length) mentionChips(doc, commands);
   if (handles?.length) handleChips(doc, handles);
@@ -53,6 +60,7 @@ function thumbnails(html: string, commands?: SlashCommand[] | null, handles?: st
   });
   fileCards(doc);
   if (files?.size) fileChips(doc, files);
+  if (tickets) ticketChips(doc, tickets.found, tickets.board);
   foldPaths(doc);
   diagramBlocks(doc, writing);
   copyBars(doc);
@@ -336,6 +344,10 @@ function handleChips(doc: Document, handles: string[]) {
   }
 }
 
+const NO_TICKETS: ReadonlyMap<string, TicketHit> = new Map();
+const sameHits = (a: ReadonlyMap<string, TicketHit>, b: ReadonlyMap<string, TicketHit>) =>
+  a.size === b.size && [...b].every(([id, h]) => a.get(id) === h);
+
 /**
  * `commands`: `/name` mentions of these render as chips (ticket descriptions). `handles`: `@handle` mentions (huddles).
  * `drafts`: Claude's replies, where a quote becomes a Draft card with its own Copy button.
@@ -352,8 +364,22 @@ export function Markdown({ text, commands, handles, drafts }: { text: string; co
     void links.find(wanted).then((s) => { if (live) setFiles(s.size ? s : undefined); });
     return () => { live = false; };
   }, [links, wanted.join("\n")]);
+  // Ticket ids become links with their title once the board says which are tickets (one request for the whole page).
+  const tickets = useContext(TicketLinkContext);
+  const ids = useMemo(() => (tickets ? ticketIdsIn(clean) : []), [clean, tickets]);
+  const [found, setFound] = useState<ReadonlyMap<string, TicketHit>>(() => tickets?.known(ids) ?? NO_TICKETS);
+  useEffect(() => {
+    if (!tickets || !ids.length) return setFound(NO_TICKETS);
+    let live = true;
+    const take = (m: ReadonlyMap<string, TicketHit>) => setFound((old) => (sameHits(old, m) ? old : m));
+    take(tickets.known(ids));
+    void tickets.find(ids).then((m) => { if (live) take(m); });
+    return () => { live = false; };
+  }, [tickets, ids.join(" ")]);
+  const board = tickets?.board ?? null;
+  const shown = useMemo(() => (tickets && ids.length ? { found, board } : undefined), [tickets, ids.length > 0, found, board]);
   const writing = useMemo(() => endsInOpenFence(text), [text]);
-  const html = useMemo(() => thumbnails(clean, commands, handles, files, drafts, writing), [clean, commands, handles?.join(" "), files, drafts, writing]);
+  const html = useMemo(() => thumbnails(clean, commands, handles, files, drafts, writing, shown), [clean, commands, handles?.join(" "), files, drafts, writing, shown]);
   const [zoomed, setZoomed] = useState<HTMLElement | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => fillSizes(ref.current), [html]);
@@ -364,7 +390,7 @@ export function Markdown({ text, commands, handles, drafts }: { text: string; co
   return (
     <>
     <div ref={ref} className="md" dangerouslySetInnerHTML={{ __html: html }}
-      onDoubleClick={(e) => { if ((e.target as HTMLElement).closest(".code-copy, .draft-copy, .path-chip, .path-fold-btn, .diagram")) e.stopPropagation(); }}
+      onDoubleClick={(e) => { if ((e.target as HTMLElement).closest(".code-copy, .draft-copy, .path-chip, .tk-link, .path-fold-btn, .diagram")) e.stopPropagation(); }}
       onClick={(e) => {
         const srcBtn = (e.target as HTMLElement).closest(".diagram-src-btn");
         if (srcBtn) {
@@ -402,6 +428,15 @@ export function Markdown({ text, commands, handles, drafts }: { text: string; co
           fold.parentElement?.classList.toggle("open", open);
           return;
         }
+        const tk = (e.target as HTMLElement).closest<HTMLAnchorElement>("a.tk-link");
+        if (tk) {
+          e.stopPropagation(); // e.g. a click on the ticket description opens its editor
+          // Cmd/Ctrl/Shift-click keeps the browser's own way (a new tab or window at the ticket's address).
+          if (!tickets || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+          e.preventDefault();
+          tickets.open(tk.dataset.ticket!, tk.dataset.board!);
+          return;
+        }
         const chip = (e.target as HTMLElement).closest<HTMLElement>(".path-chip");
         if (chip && links) {
           e.preventDefault();
@@ -433,7 +468,7 @@ function Event({ ev }: { ev: any }) {
             return (
               <details key={i} className="ev ev-tool">
                 <summary>{toolLabel(b)}</summary>
-                <pre>{JSON.stringify(b.input, null, 2)}</pre>
+                <pre><TicketText noTitle text={JSON.stringify(b.input, null, 2)} /></pre>
               </details>
             );
           }
@@ -459,7 +494,7 @@ function Event({ ev }: { ev: any }) {
           return (
             <details key={i} className={`ev ev-result ${b.is_error ? "is-error" : ""}`}>
               <summary>{b.is_error ? "Tool error" : "Result"} · {out.split("\n").length} lines</summary>
-              <pre>{out.length > 8000 ? out.slice(0, 8000) + "\n…(truncated)" : out}</pre>
+              <pre><TicketText noTitle text={out.length > 8000 ? out.slice(0, 8000) + "\n…(truncated)" : out} /></pre>
             </details>
           );
         })}

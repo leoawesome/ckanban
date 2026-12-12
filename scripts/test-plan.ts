@@ -43,6 +43,7 @@ export const RUST_AREAS: [area: string, tests: string[]][] = [
   ["rust/board/src/helper/", ["helper", "phone-caller"]],
   ["rust/board/src/sessions/", ["sessions-read", "chat-session", "one-session", "chat"]],
   ["rust/board/src/chat/", ["chat"]],
+  ["rust/board/src/index/lookup.rs", ["tickets-lookup"]],
   ["rust/src/outside/cloudflare/", ["cloudflare", "remote"]],
   ["rust/src/outside/claude_signin.rs", ["claude-signin"]],
   ["rust/src/outside/signin/", ["claude-signin"]],

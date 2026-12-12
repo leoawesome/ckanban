@@ -26,6 +26,7 @@ import { modelLabel, modelWarning, usedVersion } from "../../lib/models";
 import { ModelWarningBanner, ModelWarningChip } from "../ticket/ModelWarning";
 import { BrowsersChoice, cleanPicks, ownPicks, picksText, useBrowsers } from "../browsers/BrowsersDialog";
 import type { BrowserPick, BrowsersState } from "../../lib/api";
+import { TicketText } from "../../components/TicketText";
 
 export const CRON_PRESETS: { label: string; cron: string }[] = [
   { label: "Hourly", cron: "0 * * * *" },
@@ -441,7 +442,7 @@ function History({ slug, schedule, tickets, onOpenTicket }: {
                   <details className="sched-prev">
                     <summary className="link-btn small">Previous</summary>
                     {Object.entries(e.previous).map(([k, v]) => (
-                      <div key={k}><span className="muted small">{FIELD_LABEL[k] ?? k}</span><pre>{v}</pre></div>
+                      <div key={k}><span className="muted small">{FIELD_LABEL[k] ?? k}</span><pre><TicketText noTitle text={v} /></pre></div>
                     ))}
                   </details>
                 )}

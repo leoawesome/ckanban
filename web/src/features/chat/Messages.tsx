@@ -10,6 +10,7 @@ import { useSwipeBack } from "../../lib/sheet";
 import { useNow } from "../../hooks/useNow";
 import { toast } from "../../components/toast";
 import { machine } from "../../lib/host";
+import { TicketText } from "../../components/TicketText";
 
 /**
  * The helper's status line: "Helper on, checked 2:41, nothing waits on you", red when it is paused or failing, and
@@ -182,16 +183,16 @@ export function MessagePage({ id, onBack, onOpenTicket }: { id: string; onBack: 
         {m.heldOvernight && (
           <div className="msg-card msg-why">
             <div className="msg-label">While you slept</div>
-            <div>{m.heldOvernight}</div>
+            <div><TicketText text={m.heldOvernight} /></div>
           </div>
         )}
         <h1 className="msg-big">{m.oneLine}</h1>
         {opened && <div className="msg-opened" role="status"><CheckIcon size={16} />{opened}</div>}
-        {view ? <SummaryBody view={view} states={m.itemState} onOpen={open} /> : body && <div className="msg-text">{body}</div>}
+        {view ? <SummaryBody view={view} states={m.itemState} onOpen={open} /> : body && <div className="msg-text"><TicketText text={body} /></div>}
         {m.why && !view && m.level !== "summary" && (
           <div className="msg-card msg-why">
             <div className="msg-label">{alert ? "Why I'm interrupting" : "Why"}</div>
-            <div>{m.why}</div>
+            <div><TicketText text={m.why} /></div>
           </div>
         )}
         {!view && m.items.length > 0 && (
@@ -205,7 +206,7 @@ export function MessagePage({ id, onBack, onOpenTicket }: { id: string; onBack: 
                 <div key={`${i.board}/${i.ticketId}/${i.key ?? ""}`} className="msg-ticket">
                   <div className="grow">
                     <div className="msg-ttl">{i.title}</div>
-                    {i.question && <div className="small msg-question">{i.question}</div>}
+                    {i.question && <div className="small msg-question"><TicketText text={i.question} /></div>}
                     <div className="muted small">{i.boardName}{line ? ` · ${line}` : ""}</div>
                     {state && <div className={`small msg-item-state s-${st!.state}`}>{state}</div>}
                   </div>

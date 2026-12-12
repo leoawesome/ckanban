@@ -4,6 +4,7 @@ import { editDiff, mainInput } from "./toolView";
 import { capMap } from "./chatMemo";
 import { splitFileName, splitPathLabel } from "./filePaths";
 import { toast } from "../../components/toast";
+import { TicketText } from "../../components/TicketText";
 
 /** One tool call as a row: its short label, plus the id its full input and output load by. */
 /** out: a short look at the output, shown under the label (the session viewer). */
@@ -137,7 +138,7 @@ function ToolCard({ d, live }: { d: ToolDetail; live: boolean }) {
           setTimeout(() => setCopied(false), 1200);
         })}>{copied ? "Copied" : "Copy"}</button>
       </div>
-      <pre>{input}</pre>
+      <pre><TicketText noTitle text={input} /></pre>
       <div className="tool-lbl">{diff ? "Diff" : "Output"}</div>
       {diff ? (
         <pre className="tool-diff">
@@ -149,7 +150,7 @@ function ToolCard({ d, live }: { d: ToolDetail; live: boolean }) {
       ) : d.output === null ? (
         <pre className="tool-note">{live ? "Running…" : "Output not available."}</pre>
       ) : (
-        <pre className={d.isError ? "err" : undefined}>{(d.output || "(no output)") + (d.truncated ? "\n…(truncated)" : "")}</pre>
+        <pre className={d.isError ? "err" : undefined}><TicketText noTitle text={(d.output || "(no output)") + (d.truncated ? "\n…(truncated)" : "")} /></pre>
       )}
     </>
   );
