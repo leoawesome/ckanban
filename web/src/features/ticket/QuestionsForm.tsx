@@ -14,6 +14,8 @@ import { usePhone } from "../../hooks/usePhone";
 import { reducedMotion } from "../../lib/motion";
 import { AUTO_NEXT_MS, autoNext, backStep, nextLabel, nextStep, progressText, segments, sendsOnPick, stepped } from "./formSteps";
 import { openInTab, withFit } from "../files/Outputs";
+import { QuestionPhotos } from "./QuestionPhotos";
+import { questionPhotos } from "./formPhotos";
 
 /** Descriptions longer than this (characters) may be cut to 3 lines, so they get a "More" toggle. */
 const LONG_DESC = 140;
@@ -253,6 +255,7 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
         <div className="qbody">
           <div className="qhead">
             <div className="qquestion"><QuestionText as="span" text={q.question} />{q.multiSelect && <span className="muted small"> · pick any</span>}</div>
+            <QuestionPhotos key={step} photos={questionPhotos(q.images)} />
             {q.context?.trim() && (
               <details key={step} className="qcontext"><summary>Details</summary><QuestionText text={q.context} /></details>
             )}
@@ -394,6 +397,7 @@ function AnsweredCard({ questions, answer, replied }: { questions: Question[]; a
         {questions.map((q, i) => (
           <li key={i}>
             <div className="qa-q"><QuestionText as="span" text={q.question} /></div>
+            <QuestionPhotos photos={questionPhotos(q.images)} />
             {answers[i] && <div className="qa-a">{answers[i]}</div>}
             {q.context?.trim() && (
               <details className="qcontext"><summary>Details</summary><QuestionText text={q.context} /></details>
