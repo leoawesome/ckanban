@@ -96,6 +96,58 @@ fn deleting_a_ticket_keeps_the_photos_other_tickets_still_use() {
 
     assert!(exists(root, &a_photo), "the others are untouched");
 
+    // A form in an earlier chat of another ticket (it started a fresh chat since) keeps it.
+    let earlier = photo(root);
+    let k = ticket(&t, "K", "");
+    chat(&t, &projects, &k, &form(&format!("/api/attachments/{earlier}")));
+    let mut p = Map::new();
+    p.insert("earlierSessions".into(), json!([{ "sessionId": format!("s-{k}"), "endedAt": "2026-12-01T00:00:00.000Z" }]));
+    p.insert("sessionId".into(), "s-fresh".into());
+    t.patch("b", &k, p).unwrap();
+    let l = ticket(&t, "L", &format!("![x](/api/attachments/{earlier})"));
+    t.delete("b", &l).unwrap();
+    assert!(settle(Duration::from_secs(10)));
+    assert!(exists(root, &earlier), "K's earlier chat still shows it");
+
+    // A lost chat shows from the ticket's run log: a photo named there stays.
+    let lost = photo(root);
+    let m = ticket(&t, "M", "");
+    std::fs::write(t.ticket_dir("b", &m).join("activity.jsonl"), format!("{{\"text\":\"/api/attachments/{lost}\"}}\n")).unwrap();
+    let mut p = Map::new();
+    p.insert("earlierSessions".into(), json!([{ "sessionId": "s-gone", "endedAt": "2026-12-01T00:00:00.000Z", "lost": true }]));
+    t.patch("b", &m, p).unwrap();
+    let n = ticket(&t, "N", &format!("![x](/api/attachments/{lost})"));
+    t.delete("b", &n).unwrap();
+    assert!(settle(Duration::from_secs(10)));
+    assert!(exists(root, &lost), "M's lost chat still shows it");
+
+    // A waiting message, and a ticket on another board, keep it as well.
+    let waiting = photo(root);
+    let w = ticket(&t, "W", "");
+    let mut p = Map::new();
+    p.insert("queued".into(), json!([{ "text": format!("look at /api/attachments/{waiting}") }]));
+    t.patch("b", &w, p).unwrap();
+    let elsewhere = photo(root);
+    std::fs::create_dir_all(root.join("profiles/other/tickets")).unwrap();
+    let mut o = Map::new();
+    o.insert("title".into(), "Elsewhere".into());
+    o.insert("body".into(), format!("![x](/api/attachments/{elsewhere})").into());
+    t.create("other", o).unwrap();
+    let both = ticket(&t, "Both", &format!("/api/attachments/{waiting} /api/attachments/{elsewhere}"));
+    t.delete("b", &both).unwrap();
+    assert!(settle(Duration::from_secs(10)));
+    assert!(exists(root, &waiting) && exists(root, &elsewhere));
+
+    // A chat whose file time is older than the photo (data copied without its times) is still read.
+    let copied = photo(root);
+    let old = ticket(&t, "Old", "");
+    let old_chat = chat(&t, &projects, &old, &form(&format!("/api/attachments/{copied}")));
+    std::fs::File::options().write(true).open(&old_chat).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(86_400)).unwrap();
+    let h = ticket(&t, "H", &format!("![x](/api/attachments/{copied})"));
+    t.delete("b", &h).unwrap();
+    assert!(settle(Duration::from_secs(10)));
+    assert!(exists(root, &copied), "Old's chat still shows it");
+
     // Deleting the ticket that pasted it, with nobody else using it, deletes it as before.
     t.delete("b", &a).unwrap();
     assert!(settle(Duration::from_secs(10)));
