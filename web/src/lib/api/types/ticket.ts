@@ -435,6 +435,8 @@ export interface Question {
   question: string;
   /** Background, folded under the question as "Details" (markdown). Older forms have none. */
   context?: string;
+  /** Photos the question is about, shown as thumbnails under it: board links `/api/attachments/<name>`. None: no photos. */
+  images?: string[];
   options: QuestionOption[];
   multiSelect: boolean;
 }

@@ -103,9 +103,15 @@ impl Client {
     }
 
     async fn req(&self, method: &str, path: &str, body: Option<&Value>, extra: Headers) -> R<Value> {
+        let raw = body.map(|v| ("application/json", Bytes::from(v.to_string())));
+        self.send(method, path, raw, extra).await
+    }
+
+    /// A request with any body: its content type and bytes.
+    async fn send(&self, method: &str, path: &str, body: Option<(&str, Bytes)>, extra: Headers) -> R<Value> {
         let mut b = Request::builder().method(method).uri(format!("{}{}", self.base, path));
-        if body.is_some() {
-            b = b.header("content-type", "application/json");
+        if let Some((ty, _)) = &body {
+            b = b.header("content-type", *ty);
         }
         if let Some(fd) = &self.front_desk {
             b = b.header(FRONT_DESK_HEADER, fd);
@@ -123,7 +129,7 @@ impl Client {
         for (k, v) in extra {
             b = b.header(k, v);
         }
-        let payload = body.map(|v| Bytes::from(v.to_string())).unwrap_or_default();
+        let payload = body.map(|(_, bytes)| bytes).unwrap_or_default();
         let req = b.body(Full::new(payload)).map_err(|_| Fail::msg(DAEMON_DOWN))?;
         let res = self.http.request(req).await.map_err(|_| Fail::msg(DAEMON_DOWN))?;
         let status = res.status().as_u16();
@@ -184,6 +190,18 @@ impl Client {
     }
 
     // Boards and tickets.
+    /// Saves an image into the board's attachments (`POST /api/attachments`): `{url, path}`.
+    pub async fn upload_image(&self, content_type: &str, bytes: Vec<u8>) -> R<Value> {
+        self.send("POST", "/api/attachments", Some((content_type, Bytes::from(bytes))), vec![]).await
+    }
+    /// Whether a stored attachment exists (`GET /api/attachments/<name>/info`); Err when the board doesn't answer.
+    pub async fn attachment_exists(&self, name: &str) -> R<bool> {
+        match self.get(&format!("/api/attachments/{}/info", enc(name)), vec![]).await {
+            Ok(_) => Ok(true),
+            Err(e) if e.text() == DAEMON_DOWN => Err(e),
+            Err(_) => Ok(false),
+        }
+    }
     pub async fn list_profiles(&self) -> R<Value> {
         self.get("/api/profiles", vec![]).await
     }

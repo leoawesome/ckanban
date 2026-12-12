@@ -313,6 +313,8 @@ impl TranscriptParser {
 
     fn call(&mut self, c: &Call, at: &str) {
         let block = json!({ "type": "tool_use", "id": c.id, "name": c.name, "input": c.input });
+        // A form's local photos can't show here: the transcript keeps no tool answer to name their copies
+        // (`markers::with_saved_photos`), so only board links show (ask_questions' `images` says so).
         if let Some(card) = markers::card_entry(&block) {
             let mut e = base(&c.id, at, "assistant", "text", "");
             for (k, v) in card {

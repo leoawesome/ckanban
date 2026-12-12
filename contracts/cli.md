@@ -753,7 +753,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `cancel_job` | POST `{p}/jobs/{id}/cancel` | cancel a job |
 | `run_job_now` | POST `{p}/jobs/{id}/run` | run a job now |
 | `propose_helper_rule` | GET `{t}/{own}` (in a run) | card: suggest a line for the helper's notes; refused outside a run |
-| `ask_questions` | GET `{t}/{own}` (in a run) | form: ask the user questions in the ticket chat |
+| `ask_questions` | GET `{t}/{own}` (in a run); GET `/api/attachments/{name}/info` per board photo link, POST `/api/attachments` per local photo | form: ask the user questions in the ticket chat; a question's `images` (at most 8: board image links, or absolute paths of png/jpg/gif/webp files, which are checked and copied into the attachments before the answer) add one `Photo saved: <path> -> /api/attachments/<name>` line each to the answer |
 | `ask_keys` | GET `{t}/{own}`, GET `/api/passes` | form: ask the user for keys (secrets) the work needs, in a ticket's chat (GET `{t}/{own}` there) or a normal quick chat; refused for the Telegram front desk |
 | `ask_connection` | GET `{t}/{own}`, GET `/api/mcp` | box: ask the user to connect one of Claude's tools, in a ticket's chat or a normal quick chat (not the front desk); no box when it is connected, unknown or has no sign-in |
 | `propose_ticket` | none | card: improved title and description for this ticket (`oneSession`: starting it runs the small job as one session) |

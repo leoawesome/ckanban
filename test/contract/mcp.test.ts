@@ -434,6 +434,36 @@ describe("forms group", () => {
     expect(keys.text).toStartWith("ask_keys works only in a board ticket's chat");
   });
 
+  test("ask_questions copies a question's local photo into the attachments and checks board links", async () => {
+    const png = join(d.home, "form photo.png");
+    const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+    writeFileSync(png, bytes);
+    const ask = (images: unknown) => run.call("ask_questions", { questions: [{ question: "This one?", options: [{ label: "A", recommended: true }, { label: "B" }], images }] });
+    const r = await ask([png]);
+    expect(r.isError).toBe(false);
+    const [shown, line] = r.text.split("\n");
+    expect(shown).toBe("Shown to the user as a form. End your turn and wait for their reply.");
+    const name = line.match(/^Photo saved: (.+) -> \/api\/attachments\/([0-9a-f]{32}\.png)$/)!;
+    expect(name[1]).toBe(png);
+    expect((await d.api("GET", `/api/attachments/${name[2]}/info`)).data).toEqual({ size: bytes.length });
+    // A board link to that copy needs no copy of its own.
+    expect((await ask([`![x](http://127.0.0.1:1/api/attachments/${name[2]})`])).text).toBe(shown);
+    const missing = `/api/attachments/${"0".repeat(32)}.png`;
+    expect((await ask([png, missing])).text).toBe(`question 1, image 2: ${missing} is not on the board (no attachment named ${"0".repeat(32)}.png). Fix it and call ask_questions again.`);
+    // With the board down, a link can't be checked: the answer says so instead of calling it missing.
+    const down = await startMcp(d, { env: { CKANBAN_PORT: "1", MCP_TOOL_TIMEOUT: "6000" } });
+    try {
+      const q = { questions: [{ question: "This one?", options: [{ label: "A", recommended: true }, { label: "B" }], images: [missing] }] };
+      expect((await down.call("ask_questions", q)).text).toBe(`question 1, image 1: ${missing} can't be checked: the board isn't answering. Fix it and call ask_questions again.`);
+    } finally {
+      await down.close();
+    }
+    const fake = join(d.home, "fake.jpg");
+    writeFileSync(fake, "not a jpeg");
+    expect((await ask([fake])).text).toBe(`question 1, image 1: ${fake} is not a valid JPG image (use a png, jpg, gif or webp). Fix it and call ask_questions again.`);
+    expect((await ask(["/x/y.pdf"])).text).toBe("question 1, image 1: /x/y.pdf is not an image (use a png, jpg, gif or webp). Fix it and call ask_questions again.");
+  });
+
   test("backup_file copies a file into the board's private folder", async () => {
     const r = await user.call("backup_file", { path: "README.md" });
     expect(r.isError).toBe(false);

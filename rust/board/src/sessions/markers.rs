@@ -189,9 +189,32 @@ pub fn parse_questions(v: &Value) -> Option<Value> {
             _ => Vec::new(),
         };
         o.insert("options".into(), options.into());
+        // Photos as board links only; a local path waits for the tool's `Photo saved:` line (`with_saved_photos`).
+        if let Some(images) = get(q, "images").and_then(|r| crate::tickets::files::shown_images(r, &[])) {
+            o.insert("images".into(), images);
+        }
         qs.push(Value::Object(o));
     }
     Some(Value::Array(qs))
+}
+
+/// A questions card once its tool result arrived: each question's photos again from the call's input, now with the
+/// copies the tool saved for local paths. A question left with no photo has no `images` key.
+pub fn with_saved_photos(questions: &mut Value, input: &Value, result: &str) {
+    let saved = crate::tickets::files::saved_photos(result);
+    if saved.is_empty() {
+        return;
+    }
+    let raw: Vec<&Value> = get(input, "questions").and_then(Value::as_array).map(|a| a.iter().collect()).unwrap_or_default();
+    let Some(shown) = questions.as_array_mut() else { return };
+    // parse_questions keeps every question in order (it gives up on the whole card otherwise), so index i matches.
+    for (q, r) in shown.iter_mut().zip(raw) {
+        let Some(o) = q.as_object_mut() else { continue };
+        match get(r, "images").and_then(|x| crate::tickets::files::shown_images(x, &saved)) {
+            Some(images) => o.insert("images".into(), images),
+            None => o.remove("images"),
+        };
+    }
 }
 
 /// A ticket proposal (title, description, ⭐ important, partOf), or None when it has neither title nor description.

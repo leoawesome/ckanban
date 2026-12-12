@@ -202,6 +202,103 @@ pub fn encode_uri_component(s: &str) -> String {
     percent_encoding::utf8_percent_encode(s, KEEP).to_string()
 }
 
+// ---- Photos in a question form (ask_questions `images`) ----
+
+/// The most photos one question may carry.
+pub const MAX_QUESTION_IMAGES: usize = 8;
+
+/// What one entry of a question's `images` names: a stored board photo (its attachment name), an absolute path on
+/// this Mac (the MCP tool copies it into the attachments), or something that is neither.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ImageRef {
+    Board(String),
+    Local(String),
+    Bad,
+}
+
+/// `![alt](url)`, `![alt](<url with spaces>)`, with an optional `"title"`.
+static MD_IMAGE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"^!\[[^\]]*\]\(\s*(?:<([^>]+)>|([^\s)]+))(?:\s+"[^"]*")?\s*\)$"#).unwrap());
+/// A board photo link: the path, or a full URL of any board address (localhost, a phone access address), with an
+/// optional query or fragment.
+static BOARD_LINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:[hH][tT][tT][pP][sS]?://[^/\s?#]+)?/api/attachments/([^/?#\s]+)(?:[?#]\S*)?$").unwrap());
+
+/// `images` entry → what it names. Markdown is unwrapped first. A board link must name an image attachment (png,
+/// jpg, gif, webp); anything that isn't a board link and doesn't start with `/` is `Bad`.
+pub fn image_ref(raw: &str) -> ImageRef {
+    let t = raw.trim();
+    let t = match MD_IMAGE.captures(t) {
+        Some(c) => c.get(1).or(c.get(2)).map_or("", |m| m.as_str()).trim(),
+        None => t,
+    };
+    if let Some(c) = BOARD_LINK.captures(t) {
+        let name = &c[1];
+        return if attachment_type(name).is_some_and(is_image_type) { ImageRef::Board(name.to_string()) } else { ImageRef::Bad };
+    }
+    // A board path that isn't a photo link (`/api/attachments/../x`) is never read as a file on this Mac.
+    if t.starts_with('/') && !t.starts_with("//") && !t.starts_with("/api/") { ImageRef::Local(t.to_string()) } else { ImageRef::Bad }
+}
+
+/// The attachment extension of a local photo's name (`jpeg` → `jpg`), or None when it isn't a png, jpg, gif or webp.
+pub fn image_ext(path: &str) -> Option<&'static str> {
+    let file = path.rsplit('/').next().unwrap_or("");
+    if !file.contains('.') {
+        return None;
+    }
+    let ext = ext_of(file);
+    let ext = if ext == "jpeg" { "jpg" } else { ext.as_str() };
+    IMAGE_TYPES.iter().map(|(_, e)| *e).find(|e| *e == ext)
+}
+
+/// The image type for an attachment extension (`png` → `image/png`).
+pub fn image_type_of(ext: &str) -> Option<&'static str> {
+    IMAGE_TYPES.iter().find(|(_, e)| *e == ext).map(|(t, _)| *t)
+}
+
+/// Whether the first bytes are those of an image of this extension (png, jpg, gif, webp).
+pub fn looks_like_image(ext: &str, bytes: &[u8]) -> bool {
+    image_type_of(ext).is_some() && looks_like(ext, bytes)
+}
+
+/// The line the ask_questions tool adds to its result for each photo it copied; the chat reads it back
+/// (`saved_photos`) to show the copy in place of the path.
+pub const PHOTO_SAVED: &str = "Photo saved: ";
+const PHOTO_ARROW: &str = " -> /api/attachments/";
+
+pub fn photo_saved_line(path: &str, name: &str) -> String {
+    format!("{PHOTO_SAVED}{path}{PHOTO_ARROW}{name}")
+}
+
+/// The `Photo saved:` lines of a tool result: (local path, attachment name), only valid image names.
+pub fn saved_photos(result: &str) -> Vec<(String, String)> {
+    result
+        .lines()
+        .filter_map(|l| {
+            let (path, name) = l.trim_end().strip_prefix(PHOTO_SAVED)?.rsplit_once(PHOTO_ARROW)?;
+            attachment_type(name).is_some_and(is_image_type).then(|| (path.to_string(), name.to_string()))
+        })
+        .collect()
+}
+
+/// A question's `images` as the chat shows them: every entry a `/api/attachments/<name>` link. Local paths become
+/// the copy the tool saved (from `saved`); anything else (a path with no copy, a link to no image) is left out, so
+/// the page never gets a path on this Mac. None when nothing is left.
+pub fn shown_images(raw: &Value, saved: &[(String, String)]) -> Option<Value> {
+    let list: Vec<Value> = raw
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .filter_map(|r| match image_ref(r) {
+            ImageRef::Board(n) => Some(n),
+            ImageRef::Local(p) => saved.iter().find(|(sp, _)| *sp == p).map(|(_, n)| n.clone()),
+            ImageRef::Bad => None,
+        })
+        .take(MAX_QUESTION_IMAGES)
+        .map(|n| Value::String(format!("/api/attachments/{n}")))
+        .collect();
+    (!list.is_empty()).then_some(Value::Array(list))
+}
+
 // ---- Avatars ----
 
 /// The 3D animals a bot can be, in the order the web picker shows them (keep in step with `web/src/features/avatar/`).
@@ -624,6 +721,65 @@ pub fn drop_snippet_scope(root: &Path, profile: &str, bus: &crate::bus::Bus) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn question_photo_refs() {
+        let png = format!("{}.png", "a".repeat(32));
+        let b = |n: &str| ImageRef::Board(n.to_string());
+        assert_eq!(image_ref(&format!("/api/attachments/{png}")), b(&png));
+        assert_eq!(image_ref(&format!(" http://127.0.0.1:7777/api/attachments/{png}?name=x.png ")), b(&png));
+        assert_eq!(image_ref(&format!("https://mac.tail1.ts.net/api/attachments/{png}#top")), b(&png));
+        assert_eq!(image_ref(&format!("![cat](/api/attachments/{png})")), b(&png));
+        assert_eq!(image_ref(&format!("![](<http://localhost:7777/api/attachments/{png}> \"t\")")), b(&png));
+        assert_eq!(image_ref("![x](/Users/me/My Photos/a.png)"), ImageRef::Bad);
+        assert_eq!(image_ref("![x](</Users/me/My Photos/a.png>)"), ImageRef::Local("/Users/me/My Photos/a.png".into()));
+        assert_eq!(image_ref("/Users/me/shot.JPEG"), ImageRef::Local("/Users/me/shot.JPEG".into()));
+        // Not an image attachment, not a board link, not absolute.
+        assert_eq!(image_ref(&format!("/api/attachments/{}.pdf", "b".repeat(32))), ImageRef::Bad);
+        assert_eq!(image_ref("/api/attachments/../../etc/passwd"), ImageRef::Bad);
+        assert_eq!(image_ref("https://example.com/cat.png"), ImageRef::Bad);
+        assert_eq!(image_ref("//example.com/cat.png"), ImageRef::Bad);
+        assert_eq!(image_ref("shots/a.png"), ImageRef::Bad);
+        assert_eq!(image_ext("/x/a.JPEG"), Some("jpg"));
+        assert_eq!(image_ext("/x/a.webp"), Some("webp"));
+        assert_eq!(image_ext("/x/a.pdf"), None);
+        assert_eq!(image_ext("/x.y/png"), None);
+        assert!(looks_like_image("png", &[0x89, 0x50, 0x4e, 0x47, 0]));
+        assert!(!looks_like_image("png", b"%PDF-1.4"));
+        assert!(!looks_like_image("pdf", b"%PDF-1.4"));
+    }
+
+    #[test]
+    fn question_photos_shown_as_board_links_only() {
+        let png = format!("{}.png", "a".repeat(32));
+        let jpg = format!("{}.jpg", "c".repeat(32));
+        let result = format!("Shown to the user as a form.\n{}\nPhoto saved: /x/evil.png -> /api/attachments/../secret.png", photo_saved_line("/Users/me/a b.jpg", &jpg));
+        let saved = saved_photos(&result);
+        assert_eq!(saved, vec![("/Users/me/a b.jpg".to_string(), jpg.clone())]);
+        let raw = json!(["/Users/me/a b.jpg", format!("![x](/api/attachments/{png})"), "/Users/me/not-copied.png", "https://example.com/x.png", 5]);
+        assert_eq!(shown_images(&raw, &saved), Some(json!([format!("/api/attachments/{jpg}"), format!("/api/attachments/{png}")])));
+        // Before the result arrives: only the board link; never a local path.
+        assert_eq!(shown_images(&raw, &[]), Some(json!([format!("/api/attachments/{png}")])));
+        assert_eq!(shown_images(&json!(["/Users/me/x.png"]), &[]), None);
+        assert_eq!(shown_images(&json!("nope"), &[]), None);
+        let many: Vec<String> = (0..10).map(|_| format!("/api/attachments/{png}")).collect();
+        assert_eq!(shown_images(&json!(many), &[]).unwrap().as_array().unwrap().len(), MAX_QUESTION_IMAGES);
+    }
+
+    /// The cleanup's `attachmentsOf` reads the raw transcript: a form's photo link in the ask_questions call or in its
+    /// `Photo saved:` result (JSON-encoded, as Claude Code writes it) counts as referenced, so it is never deleted
+    /// while the chat shows it.
+    #[test]
+    fn question_photos_in_a_transcript_count_as_referenced() {
+        let png = format!("{}.png", "a".repeat(32));
+        let jpg = format!("{}.jpg", "c".repeat(32));
+        let call = json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "q", "name": "mcp__ckanban__ask_questions",
+            "input": {"questions": [{"question": "Which?", "images": [format!("![x](http://127.0.0.1:7777/api/attachments/{png})"), "/Users/me/a.jpg"]}]}}]}});
+        let result = json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "q",
+            "content": [{"type": "text", "text": format!("Shown to the user as a form.\n{}", photo_saved_line("/Users/me/a.jpg", &jpg))}]}]}});
+        let transcript = format!("{call}\n{result}\n");
+        assert_eq!(referenced_attachments(&[transcript]), vec![png, jpg]);
+    }
 
     #[test]
     fn attachment_names_and_refs() {

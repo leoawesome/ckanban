@@ -412,6 +412,10 @@ impl RolloutParser {
                 for (k, v) in card {
                     e.insert(k, v);
                 }
+                // A form's local photos show as the copies its tool answer names, as in Claude's chat.
+                if let Some(q) = e.get_mut("questions") {
+                    markers::with_saved_photos(q, &c.input, &c.output);
+                }
                 self.push(e);
             }
             return;

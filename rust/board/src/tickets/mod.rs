@@ -7,7 +7,7 @@
 //! - `hooks`: what later steps (R2b, R6, R7a, R9, R10, R11a, R13) plug in; stand-ins until then.
 //! - `rights`: who may change which ticket (`runRights`).
 //! - `routes`: the HTTP routes; `profiles`: the board routes; `files`: attachments, avatars, snippets; `norm`: tags,
-//!   titles, slugs, models.
+//!   titles, slugs, models; `shared_files`: deleting a ticket keeps the pasted files another ticket still refers to.
 //! - `review`: the Changes tab's sent line comments (`review`) and the answers that mark them fixed or open.
 
 pub mod files;
@@ -19,5 +19,6 @@ pub mod proposal_write;
 pub mod review;
 pub mod rights;
 pub mod routes;
+pub mod shared_files;
 pub mod wiring;
 pub mod writer;
