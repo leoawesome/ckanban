@@ -72,13 +72,12 @@ impl RunLoop {
             self.drop_choice_of(&acct, "ran out of usage");
         }
         if chosen {
-            if let Some(why) = accounts::chrome_why(&t.json)
-                && let Some(Value::Object(a)) = t.get("claudeAccount")
-            {
-                let mut a = a.clone();
-                a.insert("chrome".into(), Value::Bool(true));
-                a.insert("chromeWhy".into(), json!(why));
-                self.patch_quiet(slug, id, obj(json!({ "claudeAccount": Value::Object(a) })));
+            // It needs Chrome: the ticket now waits on Chrome's account, as any Chrome ticket does today, so the
+            // banner, the card and the wait (`chrome_wait_reset`) name A, not the account that ran out.
+            if let Some(why) = accounts::chrome_why(&t.json) {
+                let a = Accounts::load(&self.root);
+                let c = a.get(&a.chrome).map(|c| (c.id.clone(), c.name.clone())).unwrap_or_else(|| (a.chrome.clone(), "A".into()));
+                self.patch_quiet(slug, id, obj(json!({ "claudeAccount": { "id": c.0, "name": c.1, "chrome": true, "chromeWhy": why } })));
                 chrome = true;
             }
         }
@@ -110,6 +109,22 @@ impl RunLoop {
             obj(json!({ "sessionStarted": started, "error": null, "accountSwap": { "from": from, "to": to, "at": ckanban_core::time::iso(now) }, "lastActivity": format!("Carrying on with {to}…") })),
         );
         Some(CONTINUE_TEXT.to_string())
+    }
+
+    /// When a ticket whose run on account `ran_on` just hit its limit waits instead for Chrome's account (its "Run on
+    /// B" choice ended and it needs Chrome, `account_ran_out`): when Chrome's account resets (its limit mark or saved
+    /// usage), or now when it has usage left (the next run goes back to it at once). None otherwise: the limit's own
+    /// reset applies.
+    pub(super) fn chrome_wait_reset(&self, slug: &str, id: &str, ran_on: Option<&str>) -> Option<f64> {
+        let t = self.get(slug, id)?;
+        let (now_on, chrome) = run_account(&t)?;
+        let a = Accounts::load(&self.root);
+        if !chrome || now_on != a.chrome || ran_on.is_none_or(|r| r == now_on) {
+            return None;
+        }
+        let now = self.now();
+        let marked = a.out.get(&now_on).copied().filter(|r| *r > now);
+        Some(marked.into_iter().chain(accounts::full_until(&self.root, &now_on, now)).reduce(f64::max).unwrap_or(now))
     }
 
     /// The account a waiting ticket can carry on with now: the one new runs use, when switching by itself is on and
@@ -444,11 +459,42 @@ mod tests {
         assert!(choice(&b, &id).is_none());
         assert!(choice(&b, &other).is_none());
         assert_eq!(choice(&b, &plain).as_deref(), Some("c"));
+        // The ticket now waits on Chrome's account A, as any Chrome ticket does (the banner and card name A).
         let t = b.core.tickets.get("b", &id).unwrap();
-        assert_eq!(t.get("claudeAccount").and_then(|a| a.get("chrome")), Some(&Value::Bool(true)));
-        b.runs.limit_hit("b", &id, Map::new(), "You've hit your limit", Some(reset), crate::provider::CLAUDE);
+        assert_eq!(t.get("claudeAccount"), Some(&json!({ "id": "default", "name": "A", "chrome": true, "chromeWhy": "used" })));
+        // A is out too: the wait lasts until A resets, not B.
+        let a_reset = b.runs.now() + 7_200_000.0;
+        ckanban_core::claude_accounts::update(b.d.path(), |a| {
+            a.out.insert("default".into(), a_reset);
+            (true, ())
+        })
+        .unwrap();
+        let resets = b.runs.chrome_wait_reset("b", &id, Some("b"));
+        assert_eq!(resets, Some(a_reset));
+        b.runs.limit_hit("b", &id, Map::new(), "You've hit your limit", resets, crate::provider::CLAUDE);
         let t = b.core.tickets.get("b", &id).unwrap();
         assert!(super::waits_for_chrome(&t));
+        let l = t.get("limit").unwrap();
+        assert_eq!(l.get("account").and_then(Value::as_str), Some("default"));
+        assert_eq!(l.get("resetAt").and_then(Value::as_str), Some(ckanban_core::time::iso(a_reset).as_str()));
+        // A run that hit A's own limit keeps its own reset time.
+        assert!(b.runs.chrome_wait_reset("b", &id, Some("default")).is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn b_running_out_with_a_already_reset_goes_back_to_a_at_once() {
+        let b = board();
+        let id = waits_for_a(&b, "Dashboard", json!({ "noChromeRun": { "account": "b", "at": "2026-12-14T00:00:00.000Z" }, "outcome": null, "claudeAccount": { "id": "b", "name": "B", "chrome": false } }));
+        // A reset already (the board's A starts out of usage).
+        ckanban_core::claude_accounts::update(b.d.path(), |a| {
+            a.out.remove("default");
+            (true, ())
+        })
+        .unwrap();
+        b.runs.account_ran_out("b", &id, b.runs.now() + 3_600_000.0, true);
+        let before = b.runs.now();
+        let resets = b.runs.chrome_wait_reset("b", &id, Some("b")).unwrap();
+        assert!(resets >= before && resets <= b.runs.now() + 1.0);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
