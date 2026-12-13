@@ -423,6 +423,9 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     // Quick chats (not the front desk) get the board's saved keys like ticket runs, and their key boxes save there.
     let chat_key_root = root.to_path_buf();
     chats.set_keys(Arc::new(move |slug: &str| passes::board_key_env(&chat_key_root, slug)), save_keys.clone());
+    // A board's quick chats get Claude in Chrome only when its browser list has one of the user's own Chromes.
+    let chat_browsers = browsers.clone();
+    chats.set_chrome_allowed(Arc::new(move |slug: &str| chat_browsers.allowed(slug).any_own_chrome()));
     // Their run log keeps the whole chat now, saved keys hidden like a ticket's.
     let chat_mask = masker(root);
     chats.set_mask(Arc::new(move |t: &str| chat_mask(t)));

@@ -931,10 +931,9 @@ impl Writes {
             if req.not_user() || req.huddle {
                 return Err((403, "only the user picks a ticket's browsers".into()));
             }
-            if b.contains_key("browsers") {
-                self.user_only(req, "Choosing a ticket's browsers")?;
-            }
-            let (chrome, browsers) = self.hooks().browsers(b.get("browsers"), b.get("chrome"))?;
+            // The old `chrome` field rewrites the ticket's list too: both need the user's own request.
+            self.user_only(req, "Choosing a ticket's browsers")?;
+            let (chrome, browsers) = self.hooks().browsers(slug, false, b.get("browsers"), b.get("chrome"))?;
             if b.contains_key("browsers") {
                 patch.insert("browsers".into(), browsers);
                 patch.insert("chrome".into(), chrome);

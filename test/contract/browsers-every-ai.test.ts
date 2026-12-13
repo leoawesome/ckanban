@@ -1,7 +1,8 @@
 // Outside-in contract: one board browser choice gives Claude and Codex the same board browsers (contracts/api.md
 // "Browsers and devices"). The board's saved choice here is an old one, from before board browsers had a default: a
-// board browser plus one of the user's Chromes. Both AIs get that board browser and the default (Everyday); Claude
-// also keeps Claude in Chrome while the own-Chrome opt-in is on. No real Chrome or AI starts: stubs and fakes.
+// board browser plus one of the user's Chromes. The board's list is a hard limit, so both AIs get that board browser
+// alone (never the default, Everyday, which isn't on the list); Claude also keeps Claude in Chrome while the own-Chrome
+// opt-in is on. No real Chrome or AI starts: stubs and fakes.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -40,7 +41,7 @@ test("same board choice: Claude and Codex get the same board browsers", async ()
   // The old kind of board choice: a board browser and one of the user's Chromes together.
   const picks = [{ kind: "board", id: shop, note: "Customers" }, { kind: "chrome", id: "dev-work-1" }];
   expect((await user("PATCH", `/api/profiles/${SLUG}`, { browsers: picks })).status).toBe(200);
-  const want = [`browser-${shop}`, "browser-everyday"].sort();
+  const want = [`browser-${shop}`];
 
   // A Claude task following the board's choice.
   const claude = (await d.api("POST", `/api/profiles/${SLUG}/tickets`, { title: "Claude task", body: "x" })).data.id as string;

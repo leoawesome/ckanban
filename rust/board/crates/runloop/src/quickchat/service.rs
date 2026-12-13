@@ -221,6 +221,8 @@ pub struct QuickChats {
     hooks: Mutex<Option<Arc<dyn ChatHooks>>>,
     /// The board's saved keys as a run's environment (board mode sets it; none by default).
     key_env: std::sync::OnceLock<crate::runloop::board::KeyEnv>,
+    /// Whether a board's list has one of the user's own Chromes (board mode sets it): Claude in Chrome only then.
+    chrome_on: std::sync::OnceLock<Arc<dyn Fn(&str) -> bool + Send + Sync>>,
     /// Saves a key box's keys for a board (board mode sets it; the same store as a ticket's key box).
     pub(crate) save_keys: std::sync::OnceLock<crate::tickets::routes::SaveKeys>,
     /// Hides saved keys in a run log line (board mode sets it; the ticket run log's `mask_json`).
@@ -289,6 +291,7 @@ impl QuickChats {
                 extras: std::sync::OnceLock::new(),
                 hooks: Mutex::new(None),
                 key_env: std::sync::OnceLock::new(),
+                chrome_on: std::sync::OnceLock::new(),
                 save_keys: std::sync::OnceLock::new(),
                 mask_json: std::sync::OnceLock::new(),
                 answering: Mutex::new(HashSet::new()),
@@ -309,6 +312,12 @@ impl QuickChats {
     pub fn set_keys(&self, env: crate::runloop::board::KeyEnv, save: crate::tickets::routes::SaveKeys) {
         let _ = self.key_env.set(env);
         let _ = self.save_keys.set(save);
+    }
+
+    /// Board mode plugs in the board's browser list: a chat gets Claude in Chrome only when the list has one of the
+    /// user's own Chromes (or "Ask each time").
+    pub fn set_chrome_allowed(&self, f: Arc<dyn Fn(&str) -> bool + Send + Sync>) {
+        let _ = self.chrome_on.set(f);
     }
 
     /// Board mode plugs in how saved keys are hidden in the chat's run log.
@@ -924,7 +933,7 @@ impl QuickChats {
             env,
             board: profile.clone(),
             // The Telegram front desk (limits) runs narrowed to its own tools: no artifact tools there.
-            features: Features { chrome: true, artifacts: limits.is_none() && crate::provider::artifacts_on(Some(profile)), ultracode: false },
+            features: Features { chrome: self.chrome_on.get().is_none_or(|f| f(slug)), artifacts: limits.is_none() && crate::provider::artifacts_on(Some(profile)), ultracode: false },
             cap_usd: limits.as_ref().and_then(|l| l.max_budget_usd),
             ..Default::default()
         })

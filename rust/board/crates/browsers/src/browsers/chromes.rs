@@ -313,6 +313,94 @@ pub fn resolve_chrome_setting(t: &Value, all: &[Value], board_default: Option<&s
         .or_else(|| board_default.filter(|s| !s.is_empty()).map(str::to_string))
 }
 
+/// The browsers one board may use at all (`allowed_browsers`): a hard limit for every run, pick and claim on it.
+/// `picks`: the board's list as saved, its removed board browsers left out; "any" is never in it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AllowedBrowsers {
+    pub picks: Vec<BrowserPick>,
+}
+
+impl AllowedBrowsers {
+    /// A board browser (by id) is on the list.
+    pub fn has_board(&self, id: &str) -> bool {
+        self.picks.iter().any(|p| p.kind == "board" && p.id.as_deref() == Some(id))
+    }
+
+    /// One of the user's own Chromes (by deviceId) is on the list.
+    pub fn has_chrome(&self, id: &str) -> bool {
+        self.picks.iter().any(|p| p.kind == "chrome" && p.id.as_deref() == Some(id))
+    }
+
+    /// "Ask each time" (any of the user's own Chromes, asked per run) is on the list.
+    pub fn has_ask(&self) -> bool {
+        self.picks.iter().any(|p| p.kind == "ask")
+    }
+
+    /// One pick of a ticket or schedule is inside the list ("any" always is: it means the board's list).
+    pub fn allows(&self, p: &BrowserPick) -> bool {
+        match p.kind.as_str() {
+            "any" => true,
+            "board" => p.id.as_deref().is_some_and(|i| self.has_board(i)),
+            "chrome" => p.id.as_deref().is_some_and(|i| self.has_chrome(i)),
+            "ask" => self.has_ask(),
+            _ => false,
+        }
+    }
+
+    /// The board allows Claude in Chrome at all (a Chrome of the user's or "Ask each time").
+    pub fn any_own_chrome(&self) -> bool {
+        self.picks.iter().any(|p| p.kind == "chrome" || p.kind == "ask")
+    }
+}
+
+/// The one place that says which browsers a board may use (`allowed_browsers`). `board`: the board's profile;
+/// `board_browsers`: every board browser as (id, is the default), in list order.
+/// - a board with a list: exactly that list (board browsers removed since are left out, never replaced);
+/// - a board with no list (or only an old "any board browser" pick): the default board browser alone; never the
+///   user's own Chromes.
+pub fn allowed_browsers(board: Option<&Value>, board_browsers: &[(String, bool)]) -> AllowedBrowsers {
+    let exists = |id: &str| board_browsers.iter().any(|(b, _)| b == id);
+    let own = own_picks(board).unwrap_or_default();
+    if own.iter().any(|p| p.kind != "any") {
+        let picks = own.into_iter().filter(|p| p.kind != "any" && (p.kind != "board" || p.id.as_deref().is_some_and(exists))).collect();
+        return AllowedBrowsers { picks };
+    }
+    let default = board_browsers.iter().find(|(_, d)| *d).or(board_browsers.first());
+    AllowedBrowsers { picks: default.map(|(id, _)| BrowserPick { kind: "board".into(), id: Some(id.clone()), note: None }).into_iter().collect() }
+}
+
+/// A run's picks held to its board's list (`limit_picks`): nothing picked anywhere, or "any", is the board's list;
+/// every other pick outside it is dropped (returned second, to tell the user).
+pub fn limit_picks(picks: Option<Vec<BrowserPick>>, allowed: &AllowedBrowsers) -> (Vec<BrowserPick>, Vec<BrowserPick>) {
+    let Some(picks) = picks.filter(|l| !l.is_empty()) else { return (allowed.picks.clone(), Vec::new()) };
+    let (mut kept, mut dropped): (Vec<BrowserPick>, Vec<BrowserPick>) = (Vec::new(), Vec::new());
+    for p in picks {
+        if p.kind == "any" {
+            for a in &allowed.picks {
+                if !kept.iter().any(|k| k.kind == a.kind && k.id == a.id) {
+                    kept.push(a.clone());
+                }
+            }
+        } else if allowed.allows(&p) {
+            kept.retain(|k| !(k.kind == p.kind && k.id == p.id));
+            kept.push(p);
+        } else {
+            dropped.push(p);
+        }
+    }
+    (kept, dropped)
+}
+
+/// The refusal for a browser outside a board's list, the same on every path: `"Fatt Interior" isn't on the kanban
+/// board's browser list (it can use: Everyday). Change the list in More, Browsers, Browsers each board uses.`
+pub fn not_on_list(picked: &str, board: &str, allowed: &[String]) -> String {
+    let can = if allowed.is_empty() { "no browsers".to_string() } else { allowed.join(", ") };
+    format!("\"{picked}\" isn't on the {board} board's browser list (it can use: {can}). Change the list in More, Browsers, Browsers each board uses.")
+}
+
+/// What "Ask each time" is called where the user reads it.
+pub const ASK_NAME: &str = "Ask each time";
+
 pub struct Chromes {
     file: PathBuf,
     state: Mutex<ChromesState>,
@@ -439,7 +527,7 @@ impl Chromes {
         self.state.lock().browsers.iter().filter(|b| !b.name.is_empty()).map(|b| (b.device_id.clone(), b.name.clone())).collect()
     }
 
-    fn shown_name(b: &ChromeBrowser) -> String {
+    pub fn shown_name(b: &ChromeBrowser) -> String {
         if !b.name.is_empty() {
             b.name.clone()
         } else if !b.label.is_empty() {
@@ -700,4 +788,31 @@ mod tests {
         assert_eq!(legacy_chrome(Some(&r)), Some("c1".into()));
         assert_eq!(resolve_chrome_setting(&json!({"id":"z"}), &all, Some("d")), Some("d".into()));
     }
+
+    #[test]
+    fn allowed_browsers_and_limited_picks() {
+        let bbs = vec![("wa".to_string(), false), ("everyday".to_string(), true)];
+        let pick = |k: &str, id: Option<&str>| BrowserPick { kind: k.into(), id: id.map(str::to_string), note: None };
+        // No list, or an old "any": the default board browser alone.
+        assert_eq!(allowed_browsers(None, &bbs).picks, vec![pick("board", Some("everyday"))]);
+        assert_eq!(allowed_browsers(Some(&json!({"browsers": [{"kind": "any"}]})), &bbs).picks, vec![pick("board", Some("everyday"))]);
+        // A list: exactly that, its removed browsers left out (a list of only removed ones allows nothing).
+        let board = json!({"browsers": [{"kind": "board", "id": "wa"}, {"kind": "board", "id": "gone"}, {"kind": "chrome", "id": "c1"}]});
+        let a = allowed_browsers(Some(&board), &bbs);
+        assert_eq!(a.picks, vec![pick("board", Some("wa")), pick("chrome", Some("c1"))]);
+        assert!(allowed_browsers(Some(&json!({"browsers": [{"kind": "board", "id": "gone"}]})), &bbs).picks.is_empty());
+        assert_eq!(allowed_browsers(Some(&json!({"chrome": "ask"})), &bbs).picks, vec![pick("ask", None)]);
+        // Picks held to it: "any" and nothing picked are the list; others outside it dropped.
+        assert_eq!(limit_picks(None, &a), (a.picks.clone(), vec![]));
+        assert_eq!(limit_picks(Some(vec![pick("any", None)]), &a).0, a.picks);
+        let (kept, dropped) = limit_picks(Some(vec![pick("board", Some("everyday")), pick("chrome", Some("c1")), pick("ask", None), pick("chrome", Some("c2"))]), &a);
+        assert_eq!(kept, vec![pick("chrome", Some("c1"))]);
+        assert_eq!(dropped, vec![pick("board", Some("everyday")), pick("ask", None), pick("chrome", Some("c2"))]);
+        assert_eq!(
+            not_on_list("Fatt Interior", "kanban", &["Everyday".into()]),
+            "\"Fatt Interior\" isn't on the kanban board's browser list (it can use: Everyday). Change the list in More, Browsers, Browsers each board uses."
+        );
+        assert!(not_on_list("x", "b", &[]).contains("(it can use: no browsers)"));
+    }
+
 }

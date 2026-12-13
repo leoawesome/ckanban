@@ -24,7 +24,7 @@ import { usePhone } from "../../hooks/usePhone";
 import { planOf, planPct } from "../../lib/plan";
 import { modelLabel, modelWarning, usedVersion } from "../../lib/models";
 import { ModelWarningBanner, ModelWarningChip } from "../ticket/ModelWarning";
-import { BrowserChoice, choiceDraft, choicePicks, choiceProblem, ownPicks, picksText, useBrowsers } from "../browsers/BrowserChoice";
+import { allowedText, boardAllowed, BrowserChoice, choiceDraft, choicePicks, choiceProblem, ownPicks, picksText, realPicks, useBrowsers } from "../browsers/BrowserChoice";
 import type { BrowserPick, BrowsersState } from "../../lib/api";
 import { TicketText } from "../../components/TicketText";
 
@@ -170,7 +170,7 @@ export function SchedulesDialog({ profile, schedules, jobs, jobFilter, onJobFilt
       if (s.model) parts.push(modelLabel(s.model));
       parts.push(s.mode === "auto" ? "Just do it" : "Interview first");
       if (s.partOf) parts.push(s.partOfTitle ? `in ${s.partOfTitle}` : "feature gone, so each run gets its own card");
-      const picked = browserState && picksText(s.browsers, browserState);
+      const picked = browserState && picksText(realPicks(s.browsers), browserState);
       if (picked) parts.push(`uses ${picked}`);
       if (s.lastFiredAt) parts.push(`last ${s.quiet ? "check" : "ticket"} ${timeAgo(s.lastFiredAt)}`);
       // The version the newest run really used, marked in the first days after Claude switched to it.
@@ -488,10 +488,8 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
   const [quiet, setQuiet] = useState(initial?.quiet ?? false);
   const [model, setModel] = useState(initial?.model ?? "");
   const [partOf, setPartOf] = useState(initial?.partOf ?? "");
-  /** Its own browser pick (copied onto every ticket it creates), or the board's (or feature's) choice. */
-  const boardNarrow = !!boardPicks?.length && !boardPicks.every((p) => p.kind === "any");
-  const follows = !!partOf || boardNarrow;
-  const [browsers, setBrowsers] = useState(() => choiceDraft(initial?.browsers, !!initial?.partOf || boardNarrow));
+  /** Its own browser pick (copied onto every ticket it creates, only from the board's browsers), or the board's (or feature's) choice. */
+  const [browsers, setBrowsers] = useState(() => choiceDraft(initial?.browsers, true));
   const [preview, setPreview] = useState<CronPreview | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -520,14 +518,15 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
   const preset = custom ? null : CRON_PRESETS.find((p) => p.cron === cron.trim()) ?? null;
   const cronBad = preview?.valid === false;
   const showCronError = cronBad && (cronTouched || !!preset);
+  const browserProblem = browserState ? choiceProblem(browsers, boardAllowed(browserState, boardPicks)) : null;
   const blocker = !name.trim() ? "Give it a name to save." : !title.trim() ? "Add the ticket title to save." : cronBad ? "Fix the timing to save."
-    : choiceProblem(browsers) ? `Browsers: ${choiceProblem(browsers)}` : null;
+    : browserProblem ? `Browsers: ${browserProblem}` : null;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (blocker) { setCronTouched(true); return; }
     const input: ScheduleInput = { name: name.trim(), title: title.trim(), body, mode, cron: cron.trim(), skipIfRunning, tags, quiet, model: model || null, partOf: partOf || null,
-      browsers: choicePicks(browsers, follows) };
+      browsers: choicePicks(browsers) };
     setBusy(true);
     setErr(null);
     try {
@@ -612,13 +611,13 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
         </span>
       )}
       {browserState && (browserState.boardBrowsers.length > 0 || !!initial?.browsers?.length) && (() => {
-        const board = boardNarrow ? picksText(boardPicks, browserState) : null;
-        const follow = partOf ? `The feature's choice, else the board's${board ? ` (${board})` : ""}` : board ? `Board's choice (${board})` : null;
+        const board = allowedText(browserState, boardPicks);
+        const follow = partOf ? `The feature's choice, else the board's (${board})` : `Board's choice (${board})`;
         return (
           <div className="field">
             <div className="field-label" id={`${ids}-browsers`}>Browsers</div>
             <div className="sched-browsers" aria-labelledby={`${ids}-browsers`} role="group">
-              <BrowserChoice state={browserState} draft={browsers} onChange={setBrowsers} follow={follow} />
+              <BrowserChoice state={browserState} draft={browsers} onChange={setBrowsers} follow={follow} allowed={boardAllowed(browserState, boardPicks)} />
             </div>
             <span className="muted small">Every ticket this schedule creates gets this choice as its own.</span>
           </div>

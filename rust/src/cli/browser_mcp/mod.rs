@@ -317,7 +317,9 @@ impl BrowserMcp {
     async fn ensure(&self) {
         let Ok(c) = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(45)).build() else { return };
         let id = super::http::enc(&self.id);
-        let _ = c.post(format!("http://localhost:{}/api/board-browsers/{id}/ensure", self.port)).send().await;
+        // With the run's secret: the board starts it again only for a run granted this browser.
+        let body = json!({ "token": self.claim.clone().unwrap_or_default() });
+        let _ = c.post(format!("http://localhost:{}/api/board-browsers/{id}/ensure", self.port)).header("content-type", "application/json").body(stringify(&body)).send().await;
     }
 
     async fn ready_port(&self) -> Option<PortFile> {

@@ -67,6 +67,9 @@ pub fn k_tokens(n: f64) -> String {
     format!("{}k", ((n / 1000.0).round() as i64).max(1))
 }
 
+/// How the ticket's notice starts when its run had no browser (cleared by a later run that has one).
+const NO_BROWSER_NOTICE: &str = "This run has no browser:";
+
 /// A run's board browsers (`RunBrowsers`): tool servers, the prompt note, whether to leave out Claude in Chrome.
 #[derive(Default)]
 pub struct RunBrowsers {
@@ -665,10 +668,25 @@ impl RunLoop {
     /// The browser plan of a ticket's runs (`browser_plan` on its picks and the board browsers as they are now).
     /// Blocking: reads the ticket, the tickets above it and the board (a few small files).
     pub fn run_browser_plan(&self, slug: &str, id: &str, claude: bool) -> Option<BrowserPlan> {
+        self.limited_browser_plan(slug, id, claude).map(|(plan, _, _)| plan)
+    }
+
+    /// The browser plan held to the board's list (`Browsers::run_picks`): the plan, the picks it came from, and the
+    /// refusal when every pick fell outside the list (then the plan is empty). A board browser the plan would add
+    /// in front (the default, for a pick of the user's own Chrome) stays out unless the board's list has it too.
+    /// Blocking: reads the ticket, the tickets above it and the board (a few small files).
+    pub fn limited_browser_plan(&self, slug: &str, id: &str, claude: bool) -> Option<(BrowserPlan, Vec<crate::browsers::chromes::BrowserPick>, Option<String>)> {
         let b = self.browsers.as_ref()?;
-        let picks = self.devices.browser_picks(slug, Some(id));
-        let all = b.board_browsers.list_defaults();
-        Some(browser_plan(picks.as_ref(), &all, b.board_browsers.own_chrome(), claude))
+        let rp = b.run_picks(slug, Some(id));
+        if rp.picks.is_empty() {
+            return Some((BrowserPlan::default(), Vec::new(), rp.refused));
+        }
+        let picks = crate::browsers::chromes::picks_json(&Some(rp.picks.clone()));
+        let mut plan = browser_plan(Some(&picks), &b.board_browsers.list_defaults(), b.board_browsers.own_chrome(), claude);
+        let allowed = b.allowed(slug);
+        plan.ids.retain(|i| allowed.has_board(i));
+        plan.any = false;
+        Some((plan, rp.picks, rp.refused))
     }
 
     /// The one-at-a-time board browsers a run of the ticket may use (their ids are their device names).
@@ -743,20 +761,37 @@ impl RunLoop {
     pub async fn run_browsers(&self, slug: &str, id: &str, lease: &str, out_dir: &std::path::Path, claude: bool) -> RunBrowsers {
         let Some(b) = self.browsers.clone() else { return RunBrowsers::default() };
         b.board_browsers.wait_ready(super::once::BROWSERS_READY_WAIT).await;
-        let picks = self.devices.browser_picks(slug, Some(id));
-        let plan = browser_plan(picks.as_ref(), &b.board_browsers.list_defaults(), b.board_browsers.own_chrome(), claude);
-        let installed = b.board_browsers.chrome_installed();
-        // "Any board browser" with no board browser that can start (none yet, or no Google Chrome on this Mac): as
-        // before board browsers, Claude keeps Claude in Chrome and nothing more is said.
-        if plan.any && !plan.keep_chrome && plan.missing.is_empty() && (plan.ids.is_empty() || !installed) {
-            return RunBrowsers { servers: Map::new(), note: None, no_chrome: !claude };
+        // The picks held to the board's list: a browser outside it never reaches the run (no tool server, no grant,
+        // no Chrome device). Every pick outside it: the run has no browser, and it and the card say why.
+        // A few small files (the ticket, the tickets above it, the board), read here as the picks were before.
+        let (plan, picks, refused) = self.limited_browser_plan(slug, id, claude).unwrap_or_default();
+        if let Some(why) = &refused {
+            if !lease.starts_with("huddle:") {
+                let mut p = Map::new();
+                p.insert("notice".into(), json!(format!("{NO_BROWSER_NOTICE} {why}")));
+                let _ = self.tickets.patch(slug, id, p);
+            }
+            return RunBrowsers { servers: Map::new(), note: Some(crate::prompts::rules::no_browser_on_list_note(why)), no_chrome: true };
         }
-        let chrome = if plan.keep_chrome {
-            let parsed: Vec<crate::browsers::chromes::BrowserPick> = picks.as_ref().and_then(Value::as_array).into_iter().flatten().filter_map(crate::browsers::chromes::BrowserPick::from_json).collect();
-            b.chromes.choice_of(Some(parsed.as_slice()))
-        } else {
-            None
-        };
+        // Nothing on the list this run can use (e.g. another AI on a board that lists only the user's own Chromes, or a
+        // list of removed browsers): no browser, and the run hears why.
+        if plan.ids.is_empty() && !plan.keep_chrome {
+            let why = b.nothing_usable(slug);
+            if !lease.starts_with("huddle:") {
+                let mut p = Map::new();
+                p.insert("notice".into(), json!(format!("{NO_BROWSER_NOTICE} {why}")));
+                let _ = self.tickets.patch(slug, id, p);
+            }
+            return RunBrowsers { servers: Map::new(), note: Some(crate::prompts::rules::no_browser_on_list_note(&why)), no_chrome: true };
+        }
+        // A later run that has its browsers again: the earlier run's "no browser" notice goes.
+        if !lease.starts_with("huddle:") && self.get(slug, id).is_some_and(|t| ts(&t, "notice").is_some_and(|n| n.starts_with(NO_BROWSER_NOTICE))) {
+            let mut p = Map::new();
+            p.insert("notice".into(), Value::Null);
+            let _ = self.tickets.patch(slug, id, p);
+        }
+        let installed = b.board_browsers.chrome_installed();
+        let chrome = if plan.keep_chrome { b.chromes.choice_of(Some(picks.as_slice())) } else { None };
         let mut board: Vec<BoardBrowserChoice> = plan
             .missing
             .iter()
@@ -835,7 +870,9 @@ impl RunLoop {
         // A huddle helper can't take_devices: its tools take the huddle task's turn when it is free.
         let note = if lease.starts_with("huddle:") { note.map(|n| crate::prompts::rules::for_huddle_helper(&n)) } else { note };
         // Claude in Chrome only for a Claude run that keeps the user's own Chrome (or has no board browser at all).
-        RunBrowsers { servers, note, no_chrome: !claude || (!board.is_empty() && choice.is_none()) }
+        // Never for a board whose list has none of the user's Chromes (`keep_chrome` only comes from a pick on it).
+        let ask = picks.iter().any(|p| p.kind == "ask");
+        RunBrowsers { servers, note, no_chrome: !claude || !plan.keep_chrome || (choice.is_none() && !ask) }
     }
 
     /// Where a ticket's runs save their last pages (`last_pages`): its own folder, then its schedule's when it came

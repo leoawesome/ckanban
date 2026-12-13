@@ -318,6 +318,14 @@ pub fn for_huddle_helper(note: &str) -> String {
     )
 }
 
+/// A run whose browser picks all fall outside its board's list: it gets no browser, and hears why (`why`: the same
+/// refusal the user sees, naming the browser, the board, what it can use and where to change it).
+pub fn no_browser_on_list_note(why: &str) -> String {
+    format!(
+        "# Which browsers\nThis run has no browser: {why}\nDon't use Claude in Chrome or any other browser in this run. If a step needs one, skip it and say in your result that the board's browser list needs the browser."
+    )
+}
+
 /// Which browsers a run uses (`chromeChoiceNote`); None: CHROME_RULE alone.
 /// `any`: "Any board browser" (start in the default, switch when another note fits better).
 pub fn chrome_choice_note(choice: Option<&ChromeChoice>, board: &[BoardBrowserChoice], any: bool) -> Option<String> {

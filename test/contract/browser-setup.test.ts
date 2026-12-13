@@ -7,6 +7,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Daemon, startDaemon, until } from "./daemon";
+import { asUser } from "./user-browser";
 
 const AT = "2026-11-01T10:00:00.000Z";
 const old = (id: string, name: string, keepRunning = false) => ({
@@ -71,9 +72,9 @@ describe("board browser setup", () => {
     expect(JSON.parse(readFileSync(join(d.home, "profiles", "posting", "profile.json"), "utf8"))).toMatchObject(profile);
     expect(readFileSync(join(d.home, "profiles", "posting", "tickets", "t_20261101_post", "ticket.md"), "utf8")).toBe(ticket);
     expect(readFileSync(join(d.home, "profiles", "posting", "schedules", "aaaaaaaa.json"), "utf8")).toBe(schedule);
-    expect(v.boards).toContainEqual({ slug: "posting", name: "posting", chrome: "dev-work-1", browsers: profile.browsers });
+    expect(v.boards).toContainEqual({ slug: "posting", name: "posting", chrome: "dev-work-1", browsers: profile.browsers, allowed: expect.any(Array), missing: expect.any(Array) });
     // Its Chrome picks can still be saved again.
-    expect((await d.api("PATCH", "/api/profiles/posting", { chrome: "ask" })).status).toBe(200);
+    expect((await asUser(d.url, "PATCH", "/api/profiles/posting", { chrome: "ask" })).status).toBe(200);
   }, 60_000);
 
   test("a browser that isn't WhatsApp becomes the default; board picks only: own Chrome stays off", async () => {

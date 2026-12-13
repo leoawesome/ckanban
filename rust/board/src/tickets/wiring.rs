@@ -282,18 +282,25 @@ impl BoardHooks for Wired {
         })
     }
 
-    fn browsers(&self, browsers: Option<&Value>, chrome: Option<&Value>) -> Result<(Value, Value), (u16, String)> {
+    fn browsers(&self, slug: &str, for_board: bool, browsers: Option<&Value>, chrome: Option<&Value>) -> Result<(Value, Value), (u16, String)> {
         let Some(b) = &self.browsers else { return Err((400, "choosing browsers is not in the Rust board yet".into())) };
         let known_chrome = |id: &str| b.chromes.get(id).is_some();
         let known_board = |id: &str| b.board_browsers.get(id).is_some();
         let own_chrome = b.board_browsers.own_chrome();
+        // A ticket's or schedule's pick stays inside its board's list (the board's own list is the user's to set).
+        let within = |picks: &Option<Vec<_>>| match (for_board, picks) {
+            (false, Some(p)) => b.check_picks(slug, p).map_err(|m| (400, m)),
+            _ => Ok(()),
+        };
         if let Some(list) = browsers {
             let picks = browser_picks(list, known_chrome, known_board, own_chrome).map_err(|e| (e.status, e.message))?;
+            within(&picks)?;
             let chrome = legacy_chrome(picks.as_deref());
             return Ok((chrome.map(Value::String).unwrap_or(Value::Null), picks_json(&picks)));
         }
         let chrome = chrome_setting(chrome.unwrap_or(&Value::Null), known_chrome, own_chrome).map_err(|e| (e.status, e.message))?;
         let picks = picks_from_legacy(chrome.as_deref());
+        within(&picks)?;
         Ok((chrome.map(Value::String).unwrap_or(Value::Null), picks_json(&picks)))
     }
 

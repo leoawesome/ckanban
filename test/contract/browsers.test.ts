@@ -67,7 +67,9 @@ function expectBrowsersView(v: any) {
   expect(typeof v.ownChrome).toBe("boolean");
   // Exactly one default whenever the list isn't empty.
   if (v.boardBrowsers.length) expect(v.boardBrowsers.filter((b: any) => b.default === true).length).toBe(1);
-  expect(v.boards).toContainEqual({ slug: SLUG, name: "Browsers", chrome: null, browsers: null });
+  // `allowed`: what the board may use (no list: the default board browser alone); `missing`: removed browsers its list names.
+  const def = v.boardBrowsers.find((b: any) => b.default === true);
+  expect(v.boards).toContainEqual({ slug: SLUG, name: "Browsers", chrome: null, browsers: null, allowed: def ? [{ kind: "board", id: def.id }] : [], missing: [] });
 }
 
 describe("browsers view", () => {
@@ -272,6 +274,13 @@ describe("board browsers (/api/board-browsers)", () => {
     const t = await ticket("Uses the browser");
     // Choosing a board browser for a ticket is the user's too.
     expect((await d.api("PATCH", `/api/profiles/${SLUG}/tickets/${t}`, { browsers: [{ kind: "board", id }] }, origin())).status).toBe(403);
+    // A browser that isn't on the board's list (none: the default board browser only) is refused, by name.
+    const off = await user("PATCH", `/api/profiles/${SLUG}/tickets/${t}`, { browsers: [{ kind: "board", id }] });
+    expect(off.status).toBe(400);
+    const name = (await d.api("GET", "/api/board-browsers")).data.boardBrowsers.find((x: any) => x.id === id).name;
+    expect(off.data.error).toBe(`"${name}" isn't on the Browsers board's browser list (it can use: Everyday). Change the list in More, Browsers, Browsers each board uses.`);
+    // The user puts it on the board's list (with the default); the ticket may then pick it.
+    expect((await user("PATCH", `/api/profiles/${SLUG}`, { browsers: [{ kind: "board", id: "everyday" }, { kind: "board", id }] })).status).toBe(200);
     const set = await user("PATCH", `/api/profiles/${SLUG}/tickets/${t}`, { browsers: [{ kind: "board", id, note: "for customers" }] });
     expect(set.status).toBe(200);
     expect(set.data.browsers).toEqual([{ kind: "board", id, note: "for customers" }]);
@@ -331,7 +340,7 @@ describe("board browsers (/api/board-browsers)", () => {
     expect((await user("DELETE", `/api/devices/${id}`)).status).toBe(200);
   }, 60_000);
 
-  test("nothing picked is any board browser: the run gets every board browser's tool server", async () => {
+  test("nothing picked is the board's list: the run gets each listed board browser's tool server", async () => {
     const t = await ticket("Any browser");
     const calls = () => readFileSync(d.env.FAKE_ARGS_FILE, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
     const sent = existsSync(d.env.FAKE_ARGS_FILE) ? calls().length : 0;
@@ -346,6 +355,8 @@ describe("board browsers (/api/board-browsers)", () => {
     expect(got["browser-everyday"].args).not.toContain("--single");
     expect(got[`browser-${id}`].args).toContain("--single");
     await stopRun(t);
+    // Back to no list (the default board browser only) for the tests below.
+    expect((await user("PATCH", `/api/profiles/${SLUG}`, { browsers: null })).status).toBe(200);
   }, 60_000);
 
   test("last pages: the run's tools save into the ticket's folder, and the next run hears where it was (cleaned)", async () => {
@@ -562,12 +573,16 @@ describe("board browser settings: note, sharing, default, own Chrome, picks", ()
     expect(on.status).toBe(200);
     expect(on.data.ownChrome).toBe(true);
     expect(readJson("board-browsers.json").ownChrome).toBe(true);
+    // On, a ticket may pick the user's Chrome once the board's list has it.
+    expect((await user("PATCH", path, { browsers: [{ kind: "chrome", id: "dev-work-1" }] })).status).toBe(400);
+    expect((await user("PATCH", `/api/profiles/${SLUG}`, { browsers: [{ kind: "chrome", id: "dev-work-1" }] })).status).toBe(200);
     const chrome = await user("PATCH", path, { browsers: [{ kind: "chrome", id: "dev-work-1" }] });
     expect(chrome.status).toBe(200);
     expect(chrome.data).toMatchObject({ browsers: [{ kind: "chrome", id: "dev-work-1" }], chrome: "dev-work-1" });
     // Off again: the saved pick stays as it is.
     expect((await user("PATCH", "/api/board-browsers", { ownChrome: false })).data.ownChrome).toBe(false);
     expect((await getTicket(t)).browsers).toEqual([{ kind: "chrome", id: "dev-work-1" }]);
+    expect((await user("PATCH", `/api/profiles/${SLUG}`, { browsers: null })).status).toBe(200);
   }, MANY_USER_REQUESTS_MS);
 });
 

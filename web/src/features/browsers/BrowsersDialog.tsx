@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, subscribe, type BoardBrowserView, type BrowserHolder, type BrowsersState, type ChromeBrowser, type CopiedLogin, type LoginHealth } from "../../lib/api";
+import { api, subscribe, type BoardBrowserView, type BrowserHolder, type BrowserPick, type BrowsersState, type ChromeBrowser, type CopiedLogin, type LoginHealth } from "../../lib/api";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Modal } from "../../components/Modal";
 import { FormError, LoadState, SavedNote, useSavedFlash } from "../../components/formParts";
@@ -10,7 +10,7 @@ import { usePhone } from "../../hooks/usePhone";
 import { useBackEntry } from "../../app/backEntry";
 import { machine } from "../../lib/host";
 import { PhoneBar } from "../schedules/AutomationsDialog";
-import { BrowserChoiceDialog, ownPicks, picksText } from "./BrowserChoice";
+import { allowedText, BoardBrowsersDialog, boardAllowed, cleanPicks, goneName, isGone, ownPicks, realPicks } from "./BrowserChoice";
 import { NewBrowserDialog, SharingChoice } from "./NewBrowserDialog";
 import { handUrl, signedRows, type SiteRow } from "./signedSites";
 
@@ -145,7 +145,7 @@ export function BrowsersDialog({ onClose, onOpenTicket }: {
               {phone && <PhoneBar title={title} onBack={back} />}
               <div className="bw-pane">
                 {picked && (
-                  <BrowserPage key={picked.id} browser={picked} only={boardBrowsers.length === 1} chromeInstalled={state.chrome.installed}
+                  <BrowserPage key={picked.id} browser={picked} state={state} only={boardBrowsers.length === 1} chromeInstalled={state.chrome.installed}
                     setState={setState} onOpenTicket={onOpenTicket} copyMsg={copyMsg?.id === picked.id ? copyMsg.text : null}
                     onCopied={(text, s) => { setState(s); setCopyMsg(text ? { id: picked.id, text } : null); }} />
                 )}
@@ -171,8 +171,9 @@ export function BrowsersDialog({ onClose, onOpenTicket }: {
 }
 
 /** One board browser's page (mockup b's right side). */
-function BrowserPage({ browser: b, only, chromeInstalled, setState, onOpenTicket, copyMsg, onCopied }: {
+function BrowserPage({ browser: b, state, only, chromeInstalled, setState, onOpenTicket, copyMsg, onCopied }: {
   browser: BoardBrowserView;
+  state: BrowsersState;
   /** The only board browser: it can't be removed ("Any board browser" needs one to start in). */
   only: boolean;
   chromeInstalled: boolean;
@@ -324,6 +325,8 @@ function BrowserPage({ browser: b, only, chromeInstalled, setState, onOpenTicket
       <input id={`${ids}-note`} value={note} maxLength={120} placeholder="e.g. General web work, GitHub, Google Docs" onChange={(e) => setNote(e.target.value)}
         onBlur={() => void saveNote()} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
       <span className="muted small">Every AI reads this to choose the right browser.</span>
+
+      {state.boards.length > 0 && <BoardsThatUse browser={b} state={state} setState={setState} />}
 
       <h4 className="bw-h" id={`${ids}-sharing`}>Sharing</h4>
       <SharingChoice name={`${ids}-sharing`} labelledBy={`${ids}-sharing`} value={b.sharing} disabled={!!busy}
@@ -481,28 +484,44 @@ function OwnChromePage({ state, setState }: { state: BrowsersState; setState: (s
   );
 }
 
-/** Each board's choice: a line per board with what it picked and Change (the pick window, mockup d). */
+/** "Personal whatsapp is gone." / "A and B are gone." */
+const goneText = (names: string[]) =>
+  `${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]} are` : `${names[0]} is`} gone.`;
+
+/**
+ * Browsers each board uses (mockup a): a line per board with the browsers it can use (its list, or the default only),
+ * a warning when its list names a browser that no longer exists, and Change.
+ */
 function BoardsPage({ state, onSaved }: { state: BrowsersState; onSaved: (s: BrowsersState) => void }) {
   const [editing, setEditing] = useState<string | null>(null);
   const board = state.boards.find((b) => b.slug === editing);
   return (
     <div className="bw-page">
       <h3 className="bw-name">Browsers each board uses</h3>
-      <p className="muted small bw-p">A task uses its board's choice unless the task or its schedule picks its own. If a browser needs sign-in, the AI stops and tells you.</p>
+      <p className="muted small bw-p">A board only reaches the browsers listed here. Tasks, schedules and AIs on it can't pick others. A board with nothing set uses only the default browser.</p>
       <ul className="bw-boards">
-        {state.boards.map((p) => (
-          <li key={p.slug}>
-            <span className="bw-board-main">
-              <span className="bw-board-name">{p.name}</span>
-              <span className="muted small">{picksText(ownPicks(p), state) ?? "Any board browser"}</span>
-            </span>
-            <button type="button" className="btn" aria-label={`Change browsers for ${p.name}`} onClick={() => setEditing(p.slug)}>Change</button>
-          </li>
-        ))}
+        {state.boards.map((p) => {
+          const list = realPicks(ownPicks(p));
+          const gone = list.filter((x) => isGone(x, state));
+          const live = allowedText(state, list);
+          return (
+            <li key={p.slug}>
+              <span className="bw-board-main">
+                <span className="bw-board-name">{p.name}</span>
+                {live && <span className="muted small">{live}</span>}
+                {gone.length > 0 && (
+                  <span className="small bw-warn-text">
+                    {goneText(gone.map(goneName))}{gone.length === list.length ? " Nothing left: tasks will stop." : ""}
+                  </span>
+                )}
+              </span>
+              <button type="button" className="btn" aria-label={`Change browsers for ${p.name}`} onClick={() => setEditing(p.slug)}>Change</button>
+            </li>
+          );
+        })}
       </ul>
       {board && (
-        <BrowserChoiceDialog title={`Browsers for ${board.name}`} intro="Every ticket on this board uses this, unless the ticket picks its own." state={state}
-          value={ownPicks(board)} onClose={() => setEditing(null)}
+        <BoardBrowsersDialog state={state} board={board} onClose={() => setEditing(null)}
           onSave={async (browsers) => {
             await api.updateProfile(board.slug, { browsers });
             onSaved(await api.browsers());
@@ -510,6 +529,65 @@ function BoardsPage({ state, onSaved }: { state: BrowsersState; onSaved: (s: Bro
           }} />
       )}
     </div>
+  );
+}
+
+/** How many boards "Boards that can use it" shows before "Show all". */
+const BOARDS_SHOWN = 6;
+
+/**
+ * Boards that can use it (mockup b): a tick per board that adds this browser to that board's list or takes it off
+ * (the same list as "Browsers each board uses"). On the default browser, a board with no list shows ticked and can't
+ * be unticked: it uses the default until it gets a list. Ticking for a board with no list keeps the default it had.
+ */
+function BoardsThatUse({ browser: b, state, setState }: { browser: BoardBrowserView; state: BrowsersState; setState: (s: BrowsersState) => void }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [all, setAll] = useState(false);
+  const me: BrowserPick = { kind: "board", id: b.id };
+  const mine = (x: BrowserPick) => x.kind === "board" && x.id === b.id;
+  const toggle = async (slug: string, list: BrowserPick[], on: boolean) => {
+    const next = on ? [...(list.length ? list : boardAllowed(state, null)), me] : list.filter((x) => !mine(x));
+    setBusy(slug);
+    setError(null);
+    try {
+      await api.updateProfile(slug, { browsers: cleanPicks(next) });
+      setState(await api.browsers());
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const boards = all ? state.boards : state.boards.slice(0, BOARDS_SHOWN);
+  const more = state.boards.length - boards.length;
+  return (
+    <>
+      <h4 className="bw-h">Boards that can use it</h4>
+      <div className="bw-board-ticks" role="group" aria-label="Boards that can use it">
+        {boards.map((p) => {
+          const list = realPicks(ownPicks(p));
+          const byDefault = b.default && !list.length;
+          const on = byDefault || list.some(mine);
+          const hint = byDefault ? "no list, uses the default" : b.default ? (on ? "in its list" : "has its own list") : null;
+          const id = `bw-${b.id}-board-${p.slug}`;
+          return (
+            <label key={p.slug} htmlFor={id} className={`bw-tick bw-board-tick${byDefault ? " off" : ""}`}>
+              <input id={id} type="checkbox" checked={on} disabled={byDefault || !!busy} onChange={(e) => void toggle(p.slug, list, e.target.checked)} />
+              <span className="bw-board-tick-name">{p.name}</span>
+              {busy === p.slug ? <span className="muted small"><span className="spinner" /> Saving…</span> : hint && <span className="muted small">{hint}</span>}
+            </label>
+          );
+        })}
+        {more > 0 && <button type="button" className="btn ghost small bw-show-all" onClick={() => setAll(true)}>Show {more} more board{more === 1 ? "" : "s"}</button>}
+      </div>
+      <FormError>{error}</FormError>
+      <span className="muted small">
+        {b.default
+          ? "Boards with no list always use the default. To take it off one of those, give that board a list."
+          : "Ticking a board adds this browser to that board's list; unticking takes it off. Same list as \"Browsers each board uses\"."}
+      </span>
+    </>
   );
 }
 
