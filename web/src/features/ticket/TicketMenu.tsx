@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { copy, type Ticket } from "../../lib/api";
-import { BranchIcon, BugIcon, CheckIcon, CloseIcon, CopyIcon, HuddleIcon, InfoIcon, MoreIcon, MoveIcon, PinIcon, RefreshIcon, ShieldCheckIcon, SparkIcon, TerminalIcon, TrashIcon } from "../../components/icons";
+import { BranchIcon, BugIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, CopyIcon, HuddleIcon, InfoIcon, MoreIcon, MoveIcon, PinIcon, RefreshIcon, ShieldCheckIcon, SparkIcon, TerminalIcon, TrashIcon } from "../../components/icons";
 import { capInputText, parseCap } from "../usage/capText";
 import { useLayer } from "../../lib/layers";
 import { MenuSheet } from "../../components/MenuSheet";
@@ -8,8 +8,10 @@ import { aboutPct, limitDollars } from "../../lib/plan";
 import { usePlanRate } from "../../hooks/usePlanTotals";
 
 /**
- * "⋯" menu in the ticket panel header: the session (resume command, branch, ID, linked session),
- * then Report a bug and Delete. ↑↓ move, Esc closes only the menu.
+ * "⋯" menu in the ticket panel header: the resume command first (the button's live dot points at it), then the groups
+ * "How Claude works", "Get help" and "This ticket" (its last row folds away the branch, the ID and the linked Claude
+ * Code chat), then Report a bug and, alone at the end, Delete. Hints are a grey line under the label.
+ * ↑↓ move, Esc closes only the menu.
  */
 export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, boardCap, onCap, onBranch, onMoveToBoard, onPickSession, onUnlink, onCheckPr, onReportBug, onRunSteps, onDelete, onHuddle, onContext, onPin, doneCheck, shapeCheck, otherAi, terminal = true, resumeNote, canBranch = true }: {
   /** "Model and effort" with the current choice under it; picking it opens the dropdowns. */
@@ -57,6 +59,8 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
 }) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
+  // "Branch and ticket ID": shut each time the menu opens.
+  const [fold, setFold] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -65,6 +69,7 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
     clearTimeout(closeTimer.current);
     setOpen(false);
     setCopied(null);
+    setFold(false);
     if (focusButton) button.current?.focus();
   };
   useLayer(() => close(), { active: open });
@@ -98,6 +103,14 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
 
   const hasSession = !!(ticket.workdir && ticket.sessionId);
   const canLink = !hasSession && !working && ticket.status !== "done" && ticket.runCount === 0;
+  const ai = otherAi ?? "Claude";
+  const wait = `Wait until ${ai} is done`;
+  const showResume = !!(terminal && ticket.resumeCommand);
+  const showTry = !!(canBranch && ticket.session);
+  const showLinkEdit = !otherAi && hasSession && !working;
+  const showLinkNew = !otherAi && canLink;
+  const howWorks = !!(runSettings || shapeCheck || doneCheck || onContext);
+  const getHelp = !!(onHuddle || showTry);
 
   return (
     <div className="ticket-menu-wrap" ref={root}>
@@ -110,70 +123,79 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
       {open && (
         <MenuSheet onClose={() => close(false)}>
           <div className="inbox-menu ticket-menu" role="menu" aria-label="Ticket actions" ref={menu} onKeyDown={onKey}>
-            {runSettings && (
-              <>
-                <button role="menuitem" className="menu-item run-settings-item" onClick={pick(runSettings.onOpen)}
-                  title="Change the model and effort for this ticket's next runs">
-                  <span className="menu-icon" aria-hidden><SparkIcon size={14} /></span>
-                  <span className="menu-label">Model and effort<small className="menu-sub">{runSettings.value}</small></span>
-                </button>
-                <div className="menu-sep" role="separator" />
-              </>
-            )}
-            <div className="menu-heading">
-              {otherAi ?? "Claude Code"}
-              {terminal && live && <span className="badge ok live-badge"><span className="live-dot" /> open in terminal</span>}
-            </div>
-            {terminal && ticket.resumeCommand && (
+            {/* First, on its own: the ⋯ button's live dot points at it. */}
+            {showResume && (
               <button role="menuitem" className="term-block" disabled={working}
-                title={working ? `Wait until ${otherAi ?? "Claude"} is done` : ticket.resumeCommand}
+                title={working ? wait : ticket.resumeCommand!}
                 onClick={() => copyItem("resume", ticket.resumeCommand!)}>
                 <span className="term-bar">
                   <span>Resume in your terminal</span>
-                  <span className="term-copy">{working ? `Wait until ${otherAi ?? "Claude"} is done` : copied === "resume" ? "Copied ✓" : "Click to copy"}</span>
+                  {live && <span className="live-badge"><span className="live-dot" /> open now</span>}
+                  <span className="term-copy">{working ? wait : copied === "resume" ? "Copied ✓" : "Click to copy"}</span>
                 </span>
                 <span className="term-line">{ticket.resumeCommand}</span>
                 {resumeNote && <span className="term-note">{resumeNote}</span>}
               </button>
             )}
-            {ticket.branch && (
-              <button role="menuitem" className="menu-item" title={ticket.worktree ?? undefined} onClick={() => copyItem("branch", ticket.branch!)}>
-                <span className="menu-icon" aria-hidden>{copied === "branch" ? <CheckIcon size={14} /> : <CopyIcon size={14} />}</span>
-                <span className="menu-label">{copied === "branch" ? "Copied ✓" : "Copy branch"}</span>
-                <span className="menu-value">{ticket.branch}</span>
+            {howWorks && <div className="menu-heading">How {ai} works</div>}
+            {runSettings && (
+              <button role="menuitem" className="menu-item run-settings-item" onClick={pick(runSettings.onOpen)}
+                title="Change the model and effort for this ticket's next runs">
+                <span className="menu-icon" aria-hidden><SparkIcon size={14} /></span>
+                <span className="menu-label">Model and effort<small className="menu-sub">{runSettings.value}</small></span>
               </button>
             )}
-            <button role="menuitem" className="menu-item" onClick={() => copyItem("id", ticket.id)}>
-              <span className="menu-icon" aria-hidden>{copied === "id" ? <CheckIcon size={14} /> : <CopyIcon size={14} />}</span>
-              <span className="menu-label">{copied === "id" ? "Copied ✓" : "Copy ticket ID"}</span>
-              <span className="menu-value">{ticket.id}</span>
-            </button>
-            {canBranch && ticket.session && (
+            {shapeCheck && (
+              <button role="menuitemcheckbox" aria-checked={!!ticket.shapeCheck} className="menu-item" onClick={pick(shapeCheck)}
+                title="The run builds a rough version first and waits for your look before the details and tests">
+                <span className="menu-icon" aria-hidden><span className={`menu-box${ticket.shapeCheck ? " on" : ""}`}>{ticket.shapeCheck && <CheckIcon size={12} />}</span></span>
+                <span className="menu-label">Show me a rough version first{ticket.main && <small className="menu-sub">When {ai} does it in one go</small>}</span>
+              </button>
+            )}
+            {doneCheck && (
+              <button role="menuitemcheckbox" aria-checked={!!ticket.skipDoneCheck} className="menu-item" onClick={pick(doneCheck)}
+                title="The board runs its done check when a run changed files and says it's done">
+                <span className="menu-icon" aria-hidden><span className={`menu-box${ticket.skipDoneCheck ? " on" : ""}`}>{ticket.skipDoneCheck && <CheckIcon size={12} />}</span></span>
+                <span className="menu-label">Skip the done check for this ticket</span>
+              </button>
+            )}
+            {onContext && (
+              <button role="menuitem" className="menu-item" onClick={pick(onContext)}>
+                <span className="menu-icon" aria-hidden><InfoIcon size={14} /></span>
+                <span className="menu-label">Context<small className="menu-sub">How much {ai} is holding in mind</small></span>
+              </button>
+            )}
+            {getHelp && <div className="menu-heading">Get help</div>}
+            {onHuddle && (
+              <button role="menuitem" className="menu-item" onClick={pick(onHuddle)}>
+                <span className="menu-icon" aria-hidden><HuddleIcon size={14} /></span>
+                <span className="menu-label">Start a huddle…<small className="menu-sub">Helpers review or work with {ai}</small></span>
+              </button>
+            )}
+            {showTry && (
               <button role="menuitem" className="menu-item" disabled={working}
-                title={working ? `Wait until ${otherAi ?? "Claude"} is done` : "New ticket in Planning with a copy of this conversation and the work this one has saved"}
+                title={working ? wait : "New ticket in Planning with a copy of this conversation and the work this one has saved"}
                 onClick={pick(onBranch)}>
                 <span className="menu-icon" aria-hidden><BranchIcon size={14} /></span>
-                <span className="menu-label">Try another direction (copy this ticket)…</span>
-                <span className="menu-hint">{working ? `Wait until ${otherAi ?? "Claude"} is done` : "copy chat + work"}</span>
+                <span className="menu-label">Try another direction (copy this ticket)…<small className="menu-sub">{working ? wait : "Copy chat + work"}</small></span>
               </button>
             )}
-            {!otherAi && hasSession && !working && (
-              <>
-                <button role="menuitem" className="menu-item" onClick={pick(onPickSession)}>
-                  <span className="menu-icon" aria-hidden><TerminalIcon size={14} /></span>
-                  <span className="menu-label">Change linked Claude Code chat…</span>
-                  {linkedLabel && <span className="menu-value">{linkedLabel}</span>}
-                </button>
-                <button role="menuitem" className="menu-item" onClick={pick(onUnlink)}>
-                  <span className="menu-icon" aria-hidden><CloseIcon size={14} /></span>
-                  <span className="menu-label">Unlink Claude Code chat</span>
-                </button>
-              </>
+            <div className="menu-heading">This ticket</div>
+            {/* The dollar cap is Claude's: another AI's runs don't count dollars, so it isn't offered there. */}
+            {!otherAi && <CapRow ticket={ticket} boardCap={boardCap} onCap={onCap} />}
+            {onPin && (
+              <button role="menuitem" className="menu-item" onClick={pick(onPin)}
+                title={ticket.pinnedAt ? "Let the card go back to its usual place in the column" : "Keep the card at the top of its column, wherever it moves, until Done"}>
+                <span className="menu-icon" aria-hidden><PinIcon size={14} /></span>
+                <span className="menu-label">{ticket.pinnedAt ? "Unpin" : "Pin to top"}</span>
+                <span className="menu-hint menu-key">P</span>
+              </button>
             )}
-            {!otherAi && canLink && (
-              <button role="menuitem" className="menu-item" onClick={pick(onPickSession)}>
-                <span className="menu-icon" aria-hidden><TerminalIcon size={14} /></span>
-                <span className="menu-label">Continue a Claude Code chat…</span>
+            {ticket.status === "backlog" && onMoveToBoard && (
+              <button role="menuitem" className="menu-item" disabled={working}
+                title={working ? "Wait until Claude is done" : "Send this ticket to the Backlog of another board"} onClick={pick(onMoveToBoard)}>
+                <span className="menu-icon" aria-hidden><MoveIcon size={14} /></span>
+                <span className="menu-label">Move to board…<small className="menu-sub">{working ? "Wait until Claude is done" : "Title, description, tags"}</small></span>
               </button>
             )}
             {ticket.prUrl && ticket.status === "review" && (
@@ -189,54 +211,45 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
                 <span className="menu-label">What the last run did…</span>
               </button>
             )}
-            {onContext && (
-              <button role="menuitem" className="menu-item" onClick={pick(onContext)}>
-                <span className="menu-icon" aria-hidden><InfoIcon size={14} /></span>
-                <span className="menu-label">Context</span>
-                <span className="menu-hint">how much {otherAi ?? "Claude"} is holding in mind</span>
-              </button>
-            )}
-            {onHuddle && (
-              <button role="menuitem" className="menu-item" onClick={pick(onHuddle)}>
-                <span className="menu-icon" aria-hidden><HuddleIcon size={14} /></span>
-                <span className="menu-label">Start a huddle…</span>
-                <span className="menu-hint">helpers review or work with Claude</span>
-              </button>
-            )}
-            {doneCheck && (
-              <button role="menuitemcheckbox" aria-checked={!!ticket.skipDoneCheck} className="menu-item" onClick={pick(doneCheck)}
-                title="The board runs its done check when a run changed files and says it's done">
-                <span className="menu-icon" aria-hidden><span className={`menu-box${ticket.skipDoneCheck ? " on" : ""}`}>{ticket.skipDoneCheck && <CheckIcon size={12} />}</span></span>
-                <span className="menu-label">Skip the done check for this ticket</span>
-              </button>
-            )}
-            {shapeCheck && (
-              <button role="menuitemcheckbox" aria-checked={!!ticket.shapeCheck} className="menu-item" onClick={pick(shapeCheck)}
-                title="The run builds a rough version first and waits for your look before the details and tests">
-                <span className="menu-icon" aria-hidden><span className={`menu-box${ticket.shapeCheck ? " on" : ""}`}>{ticket.shapeCheck && <CheckIcon size={12} />}</span></span>
-                <span className="menu-label">Shape check: show me the rough version first</span>
-                {ticket.main && <span className="menu-hint">when Claude does it in one go</span>}
-              </button>
-            )}
-            <div className="menu-sep" role="separator" />
-            {/* The dollar cap is Claude's: another AI's runs don't count dollars, so it isn't offered there. */}
-            {!otherAi && <><CapRow ticket={ticket} boardCap={boardCap} onCap={onCap} />
-            <div className="menu-sep" role="separator" /></>}
-            {onPin && (
-              <button role="menuitem" className="menu-item" onClick={pick(onPin)}
-                title={ticket.pinnedAt ? "Let the card go back to its usual place in the column" : "Keep the card at the top of its column, wherever it moves, until Done"}>
-                <span className="menu-icon" aria-hidden><PinIcon size={14} /></span>
-                <span className="menu-label">{ticket.pinnedAt ? "Unpin" : "Pin to top"}</span>
-                <span className="menu-hint menu-key">P</span>
-              </button>
-            )}
-            {ticket.status === "backlog" && onMoveToBoard && (
-              <button role="menuitem" className="menu-item" disabled={working}
-                title={working ? "Wait until Claude is done" : "Send this ticket to the Backlog of another board"} onClick={pick(onMoveToBoard)}>
-                <span className="menu-icon" aria-hidden><MoveIcon size={14} /></span>
-                <span className="menu-label">Move to board…</span>
-                <span className="menu-hint">{working ? "Wait until Claude is done" : "title, description, tags"}</span>
-              </button>
+            <button role="menuitem" className="menu-item" aria-expanded={fold} onClick={() => setFold((f) => !f)}>
+              <span className="menu-icon" aria-hidden>{fold ? <ChevronDownIcon size={14} /> : <ChevronRightIcon size={14} />}</span>
+              <span className="menu-label">Branch and ticket ID</span>
+            </button>
+            {/* Folded rows are unmounted, not hidden, so ↑↓ skip them while the fold is shut. */}
+            {fold && (
+              <>
+                {ticket.branch && (
+                  <button role="menuitem" className="menu-item" title={ticket.worktree ?? undefined} onClick={() => copyItem("branch", ticket.branch!)}>
+                    <span className="menu-icon" aria-hidden>{copied === "branch" ? <CheckIcon size={14} /> : <CopyIcon size={14} />}</span>
+                    <span className="menu-label">{copied === "branch" ? "Copied ✓" : "Copy branch"}</span>
+                    <span className="menu-value">{ticket.branch}</span>
+                  </button>
+                )}
+                <button role="menuitem" className="menu-item" onClick={() => copyItem("id", ticket.id)}>
+                  <span className="menu-icon" aria-hidden>{copied === "id" ? <CheckIcon size={14} /> : <CopyIcon size={14} />}</span>
+                  <span className="menu-label">{copied === "id" ? "Copied ✓" : "Copy ticket ID"}</span>
+                  <span className="menu-value">{ticket.id}</span>
+                </button>
+                {showLinkEdit && (
+                  <>
+                    <button role="menuitem" className="menu-item" onClick={pick(onPickSession)}>
+                      <span className="menu-icon" aria-hidden><TerminalIcon size={14} /></span>
+                      <span className="menu-label">Change linked Claude Code chat…</span>
+                      {linkedLabel && <span className="menu-value">{linkedLabel}</span>}
+                    </button>
+                    <button role="menuitem" className="menu-item" onClick={pick(onUnlink)}>
+                      <span className="menu-icon" aria-hidden><CloseIcon size={14} /></span>
+                      <span className="menu-label">Unlink Claude Code chat</span>
+                    </button>
+                  </>
+                )}
+                {showLinkNew && (
+                  <button role="menuitem" className="menu-item" onClick={pick(onPickSession)}>
+                    <span className="menu-icon" aria-hidden><TerminalIcon size={14} /></span>
+                    <span className="menu-label">Continue a Claude Code chat…</span>
+                  </button>
+                )}
+              </>
             )}
             <button role="menuitem" className="menu-item" title="Something wrong with ckanban on this ticket? File a GitHub issue with its details attached"
               onClick={pick(onReportBug)}>
@@ -255,37 +268,52 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
   );
 }
 
-/** The ticket's spending cap per run: typed, saved with Enter (empty: the board's, 0: none). */
+/**
+ * The ticket's spending cap per run: typed, saved with Enter or on leaving the field (empty: the board's, 0: none).
+ * Also saved when the menu goes away while the field still holds a new amount: a swipe that shuts the phone sheet
+ * doesn't blur the field first, so without this the typed cap was lost.
+ */
 function CapRow({ ticket, boardCap, onCap }: { ticket: Ticket; boardCap: number | null; onCap: (usd: number | null) => Promise<unknown> }) {
   const own = ticket.runCapUsd;
   const [text, setText] = useState(own === 0 ? "none" : capInputText(own));
   const [state, setState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const value = parseCap(text);
+  // The last amount sent, so a blur and the close right after it don't save twice.
+  const sent = useRef<number | null | undefined>(own ?? null);
   const save = async () => {
-    if (value === undefined || value === (own ?? null)) return;
+    if (value === undefined || value === (own ?? null) || value === sent.current) return;
+    sent.current = value;
     setState("saving");
     try {
       await onCap(value);
       setState("saved");
     } catch {
+      sent.current = undefined;
       setState("error");
     }
   };
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  useEffect(() => () => { void saveRef.current(); }, []);
   const rate = usePlanRate();
   const board = boardCap ? `board: ${limitDollars(boardCap)}` : "board: no cap";
   // The typed cap (else the board's) as plan %: "about 2% of your 5-hour window"; the dollars alone without a rate.
   const shown = value === null ? boardCap : value || null;
   const about = shown ? aboutPct(shown, rate) : null;
+  const bad = value === undefined || state === "error";
+  const hint = value === undefined ? "Type an amount, or none" : state === "saved" ? "Saved ✓" : state === "error" ? "Not saved" : state === "saving" ? "Saving…" : about ? `${about} of your 5-hour window${value === null ? " (board's cap)" : ""}` : board;
   return (
     <label className="menu-item cap-row" title="Each work run of this ticket stops once it has used this much, set in dollars. Empty: the board's cap; none: no cap.">
-      <span className="menu-label">Spending cap per run</span>
+      <span className="menu-icon" aria-hidden />
+      <span className="menu-label">Spending cap per run
+        <small className={`menu-sub${bad ? " danger-text" : ""}`} role="status">{hint}</small>
+      </span>
       <span className="cap-input">
         $<input inputMode="decimal" aria-label="Spending cap per run in dollars" value={text} placeholder={board}
           aria-invalid={value === undefined}
           onChange={(e) => { setText(e.target.value); setState("idle"); }}
           onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); save(); } }} onBlur={save} />
       </span>
-      <span className="menu-hint">{value === undefined ? "an amount, or none" : state === "saved" ? "Saved ✓" : state === "error" ? "Not saved" : state === "saving" ? "Saving…" : about ? `${about} of your 5-hour window${value === null ? " (board's cap)" : ""}` : board}</span>
     </label>
   );
 }

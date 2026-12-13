@@ -1951,6 +1951,7 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .term-block:hover:not(:disabled), .term-block:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
 .term-block:disabled { cursor: default; opacity: 0.7; }
 .term-bar { display: flex; gap: var(--sp-3); font-size: var(--fs-2xs); color: var(--term-muted); }
+.term-bar .live-badge { margin-left: 0; color: var(--term-text); }
 .term-copy { margin-left: auto; color: var(--term-text); font-weight: 600; }
 .term-line { font-family: var(--mono); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .term-line::before { content: "$ "; color: var(--term-prompt); }
@@ -1961,14 +1962,15 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .menu-hint { margin-left: auto; font-size: var(--fs-2xs); color: var(--accent-text); white-space: nowrap; }
 .menu-item:disabled .menu-hint { color: var(--muted); }
 /* Ticket ⋯ menu: spending cap per run */
-.menu-item.cap-row { flex-wrap: wrap; cursor: default; row-gap: var(--sp-1); }
+.menu-item.cap-row { cursor: default; }
 .cap-input { margin-left: auto; display: inline-flex; align-items: center; gap: var(--sp-1); font-size: var(--fs-xs); color: var(--muted); }
 .cap-input input {
   width: 96px; padding: var(--sp-2) var(--sp-2h); font: inherit; font-size: var(--fs-xs); color: var(--text); background: var(--surface);
   border: 1px solid var(--border); border-radius: var(--r-sm); font-variant-numeric: tabular-nums;
 }
 .cap-input input[aria-invalid="true"] { border-color: var(--err); }
-.cap-row .menu-hint { flex-basis: 100%; text-align: right; color: var(--muted); }
+/* A hint that warns (the cap's "Not saved", a typed amount it can't read) takes the danger colour. */
+.menu-label .menu-sub.danger-text { color: var(--err); }
 .menu-sep { border-top: 1px solid var(--border); margin: var(--sp-2) var(--sp-1); }
 .menu-item.danger, .menu-item.danger .menu-icon { color: var(--err); }
 .menu-item.danger:hover, .menu-item.danger:focus-visible { background: var(--err-soft); }
@@ -4551,6 +4553,9 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .menu-sheet > *::before { content: ""; display: block; width: 36px; height: 4px; border-radius: var(--r-sm); background: var(--border); margin: var(--sp-2) auto var(--sp-3); }
   .menu-sheet :is(.menu-item, .select-item, .inbox-item, .hd-round-pick) { min-height: 44px; font-size: var(--fs-lg); }
   .menu-sheet .menu-value { max-width: 50vw; }
+  .menu-sheet .menu-label .menu-sub { font-size: var(--fs-sm); }
+  /* 16px in the cap field, so iPhone doesn't zoom in when it gets focus. */
+  .menu-sheet .cap-input input { width: 136px; font-size: var(--fs-lg); padding: var(--sp-2h) var(--sp-3); }
   .menu-sheet .select-item { align-items: center; white-space: normal; padding: var(--sp-3) var(--sp-4) var(--sp-3) var(--sp-3); }
   .menu-sheet .term-block { width: 100%; margin: var(--sp-1) 0 var(--sp-2h); }
   /* More sheet: the plan usage list above the items; rows stack (face, name and chips, then the two cells). */
