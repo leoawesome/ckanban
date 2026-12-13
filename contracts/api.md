@@ -609,9 +609,9 @@ field) while `ownChrome` is off 400. Picks already saved are always read as they
 | POST | `/api/board-browsers/:id/input` | tap or typing object passed to `BoardBrowsers.input`; user only | 200 `{ok: true}` | 403, `BrowserError` |
 | POST | `/api/board-browsers/:id/close` | user only | 200 `BrowsersView` plus `closed` and `message` | 403, 409 a run uses it, `BrowserError` |
 | POST | `/api/board-browsers/:id/copy-logins` | `{profile, sites}`: a Chrome profile folder from `/api/chrome-profiles` and site names; user only | 200 `{ok: true, copied, cookies, handSignIn, google, message}` | 400 bad body, 403 user only or the Mac's keychain refused, 404 unknown browser or profile, 408 keychain question unanswered, 409 a copy into it is going on, `BrowserError` when Chrome can't start |
-| GET | `/api/board-browsers/:id/copied-logins` | user only | 200 `{sites: [{site, from, at}]}` | 403, 404 unknown browser |
-| GET | `/api/chrome-profiles` | user only | 200 `{profiles: [{folder, name}]}` | 403 |
-| GET | `/api/chrome-profiles/:folder/sites` | user only | 200 `{profile: {folder, name}, sites: [{site, cookies, google}]}` | 400 bad folder, 403, 404 unknown profile |
+| GET | `/api/board-browsers/:id/copied-logins` | user only (read) | 200 `{sites: [{site, from, at}]}` | 403, 404 unknown browser |
+| GET | `/api/chrome-profiles` | user only (read) | 200 `{profiles: [{folder, name}]}` | 403 |
+| GET | `/api/chrome-profiles/:folder/sites` | user only (read) | 200 `{profile: {folder, name}, sites: [{site, cookies, google}]}` | 400 bad folder, 403, 404 unknown profile |
 | GET | `/api/browsers` | | 200 `BrowsersView` | |
 | PATCH | `/api/browsers/:deviceId` | `{name: string}` | 200 `BrowsersView` | 403 run/huddle header, 400 name not text, `ChromeError` |
 | DELETE | `/api/browsers/:deviceId` | | 200 `BrowsersView` | 403 run/huddle header, `ChromeError` |

@@ -225,16 +225,19 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         public_port,
         mask: mask.clone(),
         user_only: Arc::new(|h, peer| Box::pin(async move { crate::guard::user_only(&h, peer).await })),
+        user_reads: Arc::new(|h, peer| Box::pin(async move { crate::guard::user_reads(Listener::Local, &h, peer, 0).await })),
     };
     let phone_routes = browsers::routes::RouteCtx {
         public_port,
         mask: mask.clone(),
         user_only: Arc::new(move |h, peer| Box::pin(async move { crate::guard::phone_user(&h, peer, remote_port).await })),
+        user_reads: Arc::new(move |h, peer| Box::pin(async move { crate::guard::user_reads(Listener::Remote, &h, peer, remote_port).await })),
     };
     let cf_routes = browsers::routes::RouteCtx {
         public_port,
         mask: mask.clone(),
         user_only: Arc::new(|h, peer| Box::pin(async move { crate::guard::cloudflare_user(&h, peer).await })),
+        user_reads: Arc::new(|h, peer| Box::pin(async move { crate::guard::user_reads(Listener::Cloudflare, &h, peer, 0).await })),
     };
     // P2: the Share menu's Publish; the helper command is known once the server has its Bun (`connect_outside`).
     let publish_run: Arc<OnceLock<ckanban_board::git::publish::PublishRun>> = Arc::new(OnceLock::new());

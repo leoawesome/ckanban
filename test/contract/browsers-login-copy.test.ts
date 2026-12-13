@@ -11,7 +11,7 @@ import { createCipheriv, createHash, pbkdf2Sync } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type Daemon, startDaemon } from "./daemon";
-import { asUser } from "./user-browser";
+import { asUser, MANY_USER_REQUESTS_MS } from "./user-browser";
 
 let d: Daemon;
 const PASSWORD = "contract-chrome-key";
@@ -91,6 +91,16 @@ describe("Chrome profiles and their sites", () => {
     expect((await d.api("POST", "/api/board-browsers/x/copy-logins", { profile: "Default", sites: ["x.com"] }, { origin: d.url })).status).toBe(403);
   });
 
+  test("the user's browser reads them without an Origin (a same-origin GET sends none); a run's or huddle's header still gets 403", async () => {
+    const noOrigin = { noOrigin: true };
+    expect((await asUser(d.url, "GET", "/api/chrome-profiles", undefined, noOrigin)).status).toBe(200);
+    expect((await asUser(d.url, "GET", "/api/chrome-profiles/Default/sites", undefined, noOrigin)).status).toBe(200);
+    expect((await asUser(d.url, "GET", "/api/chrome-profiles", undefined, { noOrigin: true, headers: { [RUN]: "b/t_20260101_aaaa" } })).status).toBe(403);
+    expect((await asUser(d.url, "GET", "/api/chrome-profiles/Default/sites", undefined, { noOrigin: true, headers: { "x-ckanban-huddle-agent": "h1" } })).status).toBe(403);
+    // A change still needs the Origin, from the user's browser too.
+    expect((await asUser(d.url, "POST", "/api/board-browsers", { name: "No origin" }, noOrigin)).status).toBe(403);
+  }, MANY_USER_REQUESTS_MS);
+
   test("GET /api/chrome-profiles lists Local State's profiles in Chrome's order", async () => {
     const r = await user("GET", "/api/chrome-profiles");
     expect(r.status).toBe(200);
@@ -130,6 +140,15 @@ describe("copy-logins into a board browser", () => {
     expect((await user("POST", `/api/board-browsers/${id}/copy-logins`, { profile: "../x", sites: ["x.com"] })).status).toBe(400);
     expect((await user("POST", `/api/board-browsers/${id}/copy-logins`, { profile: "Nope", sites: ["x.com"] })).status).toBe(404);
   });
+
+  test("the user's browser reads copied-logins without an Origin; a run's header or a plain program still gets 403", async () => {
+    const path = `/api/board-browsers/${id}/copied-logins`;
+    const r = await asUser(d.url, "GET", path, undefined, { noOrigin: true });
+    expect(r.status).toBe(200);
+    expect(r.data).toEqual({ sites: [] });
+    expect((await asUser(d.url, "GET", path, undefined, { noOrigin: true, headers: { [RUN]: "b/t_20260101_aaaa" } })).status).toBe(403);
+    expect((await d.api("GET", path)).status).toBe(403);
+  }, MANY_USER_REQUESTS_MS);
 
   test("Google sites are never copied: only Google ticked starts no Chrome and copies nothing", async () => {
     const starts = d.chromeStarts().length;
