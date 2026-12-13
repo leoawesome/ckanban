@@ -49,9 +49,9 @@ export interface BoardBrowserView {
   startUrl: string | null;
   /** stopped, starting, hidden (running for tasks, no window), visible (a window on the Mac), closing. */
   state: "stopped" | "starting" | "hidden" | "visible" | "closing";
-  /** Open window's plain window (no AI connection, so Google accepts a sign-in) while it is open: since when. Tasks
-   * wait for this browser meanwhile; Close window ends it. */
-  plainWindow: { since: string } | null;
+  /** The window without AI (no AI connection, so Google accepts a sign-in) while it is open: since when, and the tasks
+   * waiting for this browser meanwhile. Close window ("Done, give back to AI") ends it. Null for the normal window. */
+  plainWindow: { since: string; waiting: BrowserHolder[] } | null;
   /** What the last look at its pages said; "Not checked" when it hasn't been looked at yet. */
   signIn: "Signed in" | "Needs sign-in" | "Not checked";
   /** The login page's site when it needs sign-in. */
