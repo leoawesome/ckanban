@@ -198,7 +198,7 @@ describe("Gemini and Grok: no Rewind or Fork from here, Branch copies the whole 
     // agy's transcript of the session (the fake agy keeps none).
     const logs = join(userHome(), ".gemini", "antigravity-cli", "brain", src.sessionId, ".system_generated", "logs");
     mkdirSync(logs, { recursive: true });
-    copyFileSync(join(REPO, "rust", "board", "crates", "base", "src", "provider", "gemini", "fixtures", "transcript_full.jsonl"), join(logs, "transcript_full.jsonl"));
+    copyFileSync(join(REPO, "rust", "board", "crates", "ais", "src", "provider", "gemini", "fixtures", "transcript_full.jsonl"), join(logs, "transcript_full.jsonl"));
     const b = await d.api("POST", tp(src.id, "/branch"), {});
     expect(b.status).toBe(201);
     const nt = b.data.ticket;
@@ -227,7 +227,7 @@ describe("Gemini and Grok: no Rewind or Fork from here, Branch copies the whole 
     writeFileSync(join(host, "sessions", src.sessionId, "meta.json"), JSON.stringify({ workspacePaths: ["/w"] }));
     const dir = join(host, "projects", "w", "agent-transcripts", src.sessionId);
     mkdirSync(dir, { recursive: true });
-    copyFileSync(join(REPO, "rust", "board", "crates", "base", "src", "provider", "grok", "fixtures", "transcript.jsonl"), join(dir, `${src.sessionId}.jsonl`));
+    copyFileSync(join(REPO, "rust", "board", "crates", "ais", "src", "provider", "grok", "fixtures", "transcript.jsonl"), join(dir, `${src.sessionId}.jsonl`));
     const b = await d.api("POST", tp(src.id, "/branch"), {});
     expect(b.status).toBe(201);
     const nt = b.data.ticket;

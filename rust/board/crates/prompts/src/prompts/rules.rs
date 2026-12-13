@@ -1,5 +1,5 @@
 //! `src/runs/prompts-rules.ts`: the rules every run prompt shares (result line, forms, land rules, plain words,
-//! huddles, deliverables, browsers, devices). Same text as Bun, byte for byte (`tests/prompts.rs`).
+//! huddles, deliverables, browsers, devices). Same text as Bun, byte for byte (`tests/all/prompts.rs`).
 
 use std::sync::LazyLock;
 

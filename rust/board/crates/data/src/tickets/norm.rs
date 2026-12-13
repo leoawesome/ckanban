@@ -109,9 +109,9 @@ pub const OTHER_AIS: [&str; 3] = [crate::provider::CODEX, crate::provider::GEMIN
 pub const CODEX_EFFORTS: [&str; 8] = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
 
 /// Gemini's thinking levels (agy's model ids end with one of them).
-pub const GEMINI_EFFORTS: [&str; 4] = crate::provider::gemini::EFFORTS;
+pub const GEMINI_EFFORTS: [&str; 4] = crate::provider::catalog::ID_EFFORTS;
 /// Grok's reasoning levels (its model ids end with one of them: `grok-4.7-low`).
-pub const GROK_EFFORTS: [&str; 4] = crate::provider::grok::EFFORTS;
+pub const GROK_EFFORTS: [&str; 4] = crate::provider::catalog::ID_EFFORTS;
 
 /// Another AI's model id ("gpt-6.2-sol", "gemini-4-hydrogen"): the AI lists its models at run time, so any plain id
 /// passes except a Claude name.

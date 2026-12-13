@@ -51,6 +51,8 @@ export const RUST_AREAS: [area: string, tests: string[]][] = [
   ["rust/board/crates/data/src/chat/", ["chat"]],
   ["rust/board/crates/base/src/chat/", ["chat"]],
   ["rust/board/crates/data/src/index/lookup.rs", ["tickets-lookup"]],
+  // Codex, Gemini, Grok and ACP: the contract tests that run them on their fakes (test/fixtures/fake-codex.ts, fake-agy.ts).
+  ["rust/board/crates/ais/src/provider/", ["acp-", "chat-rewind-ais", "providers", "ask-ticket", "avatars", "handoff", "lost-session"]],
   ["rust/src/outside/cloudflare/", ["cloudflare", "remote"]],
   ["rust/src/outside/claude_signin.rs", ["claude-signin"]],
   ["rust/src/outside/signin/", ["claude-signin"]],

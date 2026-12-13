@@ -13,7 +13,7 @@ use serde_json::{Map, Value, json};
 fn doc() -> Value {
     let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/runloop.json")).expect("fixture file");
     let d: Value = serde_json::from_str(&text).expect("fixture JSON");
-    // SAFETY: every test of this binary sets the same value before reading local time.
+    // SAFETY: the only TZ in this crate's test program; every test here sets the same value before reading local time.
     unsafe { std::env::set_var("TZ", d["tz"].as_str().unwrap()) };
     d
 }

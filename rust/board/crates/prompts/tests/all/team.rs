@@ -134,7 +134,7 @@ fn bun(c: &Value) -> Result<Value, String> {
 
 #[test]
 fn every_case_matches_bun() {
-    let text = include_str!("../../../tests/fixtures/team.json");
+    let text = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/team.json"));
     let cases: Vec<Value> = ckanban_core::datafile::parse_json(text).and_then(|v| v.as_array().cloned()).expect("fixture table");
     let mut bad = Vec::new();
     for (i, c) in cases.iter().enumerate() {

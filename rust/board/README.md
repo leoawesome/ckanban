@@ -15,7 +15,8 @@ as `src/runloop/` are module folders: the table says which crate holds each.
 
 | crate (`crates/<name>`) | modules | lines | uses |
 |---|---|---|---|
-| `ckanban-board-base` (`base`) | api, bus, events, activity, lock, mode, dryrun, provider (all AIs), runs, gate; the parsing half of sessions (markers, text, cards, cache, chat_cache, settle, feed, js), `prompts::js` (`cat!`), `team::jsv`, `index::text`, `chat::sha256` | 24.6k | rust/core |
+| `ckanban-board-base` (`base`) | api, bus, events, activity, lock, mode, dryrun, provider (the layer, Claude, the AI table `provider/registry.rs`), runs, gate; the parsing half of sessions (markers, text, cards, cache, chat_cache, settle, feed, js), `prompts::js` (`cat!`), `team::jsv`, `index::text`, `chat::sha256` | 16.7k | rust/core |
+| `ckanban-board-ais` (`ais`) | `provider::{codex, gemini, grok, acp}`: the AIs other than Claude, given to base's AI table at start (`AIS`, `install`) | 8.4k | base |
 | `ckanban-board-prompts` (`prompts`) | prompts, team | 6.1k | base |
 | `ckanban-board-git` (`git`) | git (minus routes, overlap, publish), `huddles::{copies, workspace}` | 12.5k | base |
 | `ckanban-board-data` (`data`) | core, index, tickets (minus wiring), families; `git::{routes, overlap, publish}` and the git start jobs, `chat::commands`, `runloop::{ideas, ask_pass, handoff_summary}` | 16.7k | base, prompts, git |
@@ -25,7 +26,7 @@ as `src/runloop/` are module folders: the table says which crate holds each.
 | `ckanban-board-huddles` (`huddles`) | huddles | 6.2k | runloop |
 | `ckanban-board-schedules` (`schedules`) | schedules | 4.3k | runloop |
 | `ckanban-board-helper` (`helper`) | helper, telegram (with the front desk) | 14.3k | runloop, schedules |
-| `ckanban-board` (`src/`, top) | re-exports; `tickets/wiring.rs`; `provider/leak_tests.rs` | 0.8k | all |
+| `ckanban-board` (`src/`, top) | re-exports; `provider::install_ais` (called first in `rust/src/main.rs`); `tickets/wiring.rs`; `provider/{leak_tests,replay_tests}.rs`; `tests/shared_photos.rs` (needs Codex's chats) | 0.8k | all |
 
 A module split across crates (sessions, prompts, team, index, chat, git, huddles, runloop) has its lower part in a
 lower crate and the rest re-exports it (`pub use ...::sessions::{markers, ...}`), so its paths don't change.
@@ -34,13 +35,16 @@ Where new code goes:
 - In the crate of the module it belongs to. Code that changes often should sit in a crate few others use (runloop,
   huddles, schedules, helper are near the top; base, prompts, git and data are rebuilt with everything above them).
 - A crate never uses a crate above it (cargo refuses the cycle). When lower code needs something from above, pass it
-  in: a trait in the lower crate filled in at start (`tickets/upper_routes.rs` `RunRoutes`, `index/view.rs`
-  `PlanShares`, `api.rs` `HuddleInfo::list`), or move a small pure helper or constant down and re-export it from its
+  in: a trait or table in the lower crate filled in at start (`tickets/upper_routes.rs` `RunRoutes`, `index/view.rs`
+  `PlanShares`, `api.rs` `HuddleInfo::list`, `provider/registry.rs` for the AIs), or move a small pure helper or constant down and re-export it from its
   old place (`runs::js::random_uuid`, `provider::history::clip`, `api::FROM_PROJECT`).
 - `pub(crate)` stops at the crate: an item another crate uses is `pub`.
 - `#[cfg(test)]` stops at the crate too: a test helper the crates above use is always compiled and `#[doc(hidden)]`
   (`git::ops::mem`, `Git::hold_setups`). Not a cargo feature: `cargo test` and the quick `cargo build`
   (scripts/test-server.ts) would then build every crate above it twice.
+- No crate but the top one uses `ckanban-board-ais`, not even as a dev-dependency (a change to an AI would then
+  rebuild that crate's tests). A test that needs Codex, Gemini or Grok through the provider layer goes in the top crate
+  and calls `ckanban_board::provider::install_ais()` first; below the top, those AIs are unknown ids.
 - A new crate goes in `rust/Cargo.toml` (`members`, `default-members`, `[workspace.dependencies]`), gets the
   re-exports in its `lib.rs`, and its folders get a `RUST_AREAS` entry in `scripts/test-plan.ts` when their contract
   tests are clearly named.
@@ -122,7 +126,7 @@ A library for the run loop (R7a); nothing calls it at run time yet except `LiveC
 
 Checked against Bun: `tests/fixtures/runs.json` holds 252 inputs with Bun's answers (written by
 `test/rust-board-runs-fixtures.test.ts`, part of `bun run test`; `UPDATE_RUST_FIXTURES=1` rewrites them) and
-`tests/runs.rs` checks Rust gives the same JSON text. `tests/runner_fake.rs` runs `start_run` against the fake Claude
+`tests/all/runs.rs` checks Rust gives the same JSON text. `tests/all/runner_fake.rs` runs `start_run` against the fake Claude
 (`test/fixtures/fake-claude.ts`, needs Bun; skipped without it), never the real `claude`.
 
 Every dependency the tasks are expected to need is already in `Cargo.toml` (referenced in `lib.rs` until used), so
@@ -157,10 +161,10 @@ are `serde_json` maps with Bun's key order. `sessions/` works only on the common
 - `ticket_files.rs`: `TicketSource`, read from the ticket files until the ticket store (R1/R2a) replaces it.
 - `service.rs`: `Sessions`, the `SessionInfo` the other modules use (summaries from the watcher, no file read).
 
-Parity with Bun: `tests/sessions_markers.rs`, `sessions_agents.rs`, `sessions_parse.rs` read the fixtures in
+Parity with Bun: `tests/all/sessions_markers.rs`, `sessions_agents.rs`, `sessions_parse.rs` read the fixtures in
 `tests/fixtures/sessions/` (inputs with Bun's answers, filled by `test/rust-board-*-fixtures.test.ts`; after a
 deliberate change to Bun's code: `UPDATE_RUST_FIXTURES=1 bun test test/rust-board-<name>-fixtures.test.ts`). Parse
-speed: `R5_BENCH=<transcript> cargo test --release -p ckanban-board --test sessions_parse -- --ignored --nocapture`.
+speed: `R5_BENCH=<transcript> cargo test --release -p ckanban-board-sessions --test all sessions_parse:: -- --ignored --nocapture`.
 
 ## Gate, system routes and the satellite edge (R13, `src/gate/`)
 
@@ -191,7 +195,7 @@ checks); their user-only checks look at the caller (`tailscale serve`) and refus
 - `cron/preview` uses `schedules::cron` (brought in here; R10 builds the scheduler on it).
 - `tests/fixtures/gate.json`: Bun's answers for `requestRefusal`, `isAllowedSocket`, `cronError`, `describeCron`,
   `nextRuns` (in America/Los_Angeles, DST days included) and `isNewer`, written by
-  `test/rust-board-gate-fixtures.test.ts`; `tests/gate.rs` checks Rust gives the same.
+  `test/rust-board-gate-fixtures.test.ts`; `tests/all/gate.rs` checks Rust gives the same.
 
 ## Quick chats (R8, `src/quickchat/`)
 
@@ -213,8 +217,8 @@ desk plugs its hooks in (`ChatHooks`, P1c: env, note, narrower rights, result li
 Undo rewind, Fork and Make ticket are R7b's (`src/chat/`). User actions from the phone come through the phone access port, which Bun still holds
 until R13.
 
-Checked: `tests/quickchat_text.rs` against Bun's answers in `tests/fixtures/quickchat.json`
-(`test/rust-board-quickchat-fixtures.test.ts`); `tests/quickchat_fake.rs` runs whole chats against the fake Claude;
+Checked: `tests/all/quickchat_text.rs` against Bun's answers in `tests/fixtures/quickchat.json`
+(`test/rust-board-quickchat-fixtures.test.ts`); `tests/all/quickchat_fake.rs` runs whole chats against the fake Claude;
 `test/contract/quickchat-read.test.ts` in board mode. A title cut through an emoji keeps half of it in Bun and drops it
 in Rust (the same known gap as R3 and R5).
 
@@ -229,9 +233,9 @@ program unless `deps::set_helper_command` sets it.
 
 `tests/fixtures/prompts.json` is the parity table: about 800 cases over tickets, boards, roles, huddles and forms,
 each with Bun's answer (texts as SHA-1 and length). `test/rust-prompt-fixtures.test.ts` (in `bun run test`) checks
-Bun still gives them; `tests/prompts.rs` checks Rust does. After a deliberate prompt change in Bun:
+Bun still gives them; `tests/all/prompts.rs` checks Rust does. After a deliberate prompt change in Bun:
 `UPDATE_RUST_FIXTURES=1 bun test test/rust-prompt-fixtures.test.ts`, then change the Rust text until
-`cargo test -p ckanban-board --test prompts` passes (it writes its differing texts to `rust/target/prompt-fixtures/`;
+`cargo test -p ckanban-board-prompts --test all prompts::` passes (it writes its differing texts to `rust/target/prompt-fixtures/`;
 `DUMP_PROMPTS=<dir>` makes the Bun test write Bun's, numbered the same).
 
 ## Team (R11b)
@@ -248,7 +252,7 @@ statuses; `routes.rs` answers `/api/profiles/:p/huddle-presets`, `/huddle-templa
 - A squad card on a ticket (R2a) and a huddle's proposed squad (R11a) are marked saved through
   `Team::set_ticket_cards` and `set_learning_cards`; without them such a save answers 503 before writing anything.
 - `tests/fixtures/team.json` is the parity table (about 400 cases with Bun's answer or error text);
-  `test/rust-team-fixtures.test.ts` checks Bun, `tests/team.rs` Rust, `tests/team_store.rs` the files and routes.
+  `test/rust-team-fixtures.test.ts` checks Bun, `tests/all/team.rs` Rust, `tests/all/team_store.rs` the files and routes.
   After a deliberate change in Bun: `UPDATE_RUST_FIXTURES=1 bun test test/rust-team-fixtures.test.ts`.
 
 ## Huddle rooms (R11a)
@@ -275,7 +279,7 @@ huddle JSON pretty with a newline, the message log one masked line each, read on
   ticket's Claude only when it is idle in Planning or Review.
 - Answered 503: "Save as squad…" (`generic-squad`, a side call, not ported yet). Lessons a helper proposes with done
   go to R12's learner (`Huddles::set_learn`).
-- `tests/huddles.rs` drives the routes on a temp data folder; `huddle.test.ts` and `huddle-team.test.ts` check the
+- `tests/all/huddles.rs` drives the routes on a temp data folder; `huddle.test.ts` and `huddle-team.test.ts` check the
   same answers against Bun (the room tests that need no helper run are in `contract-files.txt`).
 
 ## Huddle agents (R11c)
@@ -381,7 +385,7 @@ Ported from `src/board/board-families.ts`, `board-plans.ts`, `board-main.ts` (wi
   moves a task to Ready only while it is still in Backlog and the plan unchanged, otherwise it goes again. A panic in
   one plan's step is caught (the others go on, the board isn't left marked as advancing). Links (`set_part_of`,
   `make_own_work`, `gather`) hold the board's link lock across check and write, taken before the board's write lock.
-  `tests/families_race.rs` makes a second thread act in the middle of a pass or a link.
+  `tests/all/families_race.rs` makes a second thread act in the middle of a pass or a link.
 - Plugged into the ticket writes through `tickets::wiring::Wired` (`place_in_feature`, `set_part_of`, `new_step`,
   `gather`, `after_create`, `after_update`, `board_changed`) and `TicketOps` (`push_event`, `holds_review`,
   `record_milestone`). The create route places a run's `partOf` in its feature (Bun's own-feature, open-feature and
@@ -393,7 +397,7 @@ Ported from `src/board/board-families.ts`, `board-plans.ts`, `board-main.ts` (wi
   turns it into main tickets; the next start finds none. Only real boards (a readable profile.json) count, and the
   refusal names the ticket file. The step waits for the start-up load.
 - Checked against Bun: `tests/fixtures/families.json` (written by `test/rust-board-families-fixtures.test.ts`,
-  `UPDATE_RUST_FIXTURES=1`; `tests/families.rs`), and `test/contract/board-family-writes.test.ts` (one script of
+  `UPDATE_RUST_FIXTURES=1`; `tests/all/families.rs`), and `test/contract/board-family-writes.test.ts` (one script of
   family writes on both servers: the same answers and the same bytes of ticket.md, comments, status.json, status.md).
 
 ## R6: git, copies of the folder, landing, files (`src/git/`)
@@ -454,7 +458,7 @@ once the ticket writes, families and R6's `landing::Git` exist.
   first prompt carries a capped summary built from the ticket, the old chat kept in `earlierSessions`; which AIs are
   set up or at their limit), `routes.rs`.
 - `rules.rs`, `limit.rs`, `followup.rs`: the pure rules, checked against Bun by `tests/fixtures/runloop.json`
-  (written by `test/rust-board-runloop-fixtures.test.ts`, `UPDATE_RUST_FIXTURES=1`; `tests/runloop_rules.rs`).
+  (written by `test/rust-board-runloop-fixtures.test.ts`, `UPDATE_RUST_FIXTURES=1`; `tests/all/runloop_rules.rs`).
 - `wiring.rs`: `LateRuns` (the `RunControl` the services made before the loop ask), `PlanRuns` for R2b, `RunHooks`
   (the run half of the ticket writes' hooks: run rights, a move asked in the chat, Stop on a move, key cards, Close
   question), `RunActions` (the satellite's Telegram messages, marks and comments), the run log compressor's board.
@@ -511,7 +515,7 @@ What the board learns on its own, Find links, recall, mockups and usage, ported 
 - `routes.rs`: in board mode Rust answers `/api/profiles/:p/learned...`, `POST .../find-links` (the user only; the
   owner's phone too), `GET .../tickets/:id/usage`, `GET /api/team-usage` and `GET /api/plan`.
 
-Huddle agents' lessons come from R11a's `Huddles::set_learn` hook (wired in `board_mode.rs`). Checked: `tests/extras.rs` against Bun's
+Huddle agents' lessons come from R11a's `Huddles::set_learn` hook (wired in `board_mode.rs`). Checked: `tests/all/extras.rs` against Bun's
 answers in `tests/fixtures/extras.json` (`test/rust-extras-fixtures.test.ts`, `UPDATE_RUST_FIXTURES=1`), and
 `test/contract/board-extras.test.ts` in board mode.
 
@@ -558,9 +562,13 @@ bun run test:contract:rust-board                       # the files in contract-f
 bun run test:contract:rust-board tickets.test.ts       # any contract file in board mode, listed or not
 ```
 
-The integration tests (each file one test binary) sit in the lowest crate that has what they use
-(`crates/<crate>/tests/`, e.g. `crates/prompts/tests/prompts.rs`), so a change relinks only the test binaries of its
-crate and the crates above it. Their fixture tables stay in `tests/fixtures/` (written by Bun's fixture tests), read
+The integration tests sit in the lowest crate that has what they use, as modules of one test program per crate
+(`crates/<crate>/tests/all/main.rs` lists them, e.g. `crates/prompts/tests/all/prompts.rs`), so a change links one
+test program per crate it touches, not one per file (45 test programs became 26, counted 2026-12-13). Run one file's
+tests with `cargo test -p ckanban-board-prompts --test all prompts::`. A new test file goes in `tests/all/` with a
+`mod` line in `main.rs`; only a test that sets a process-wide environment variable other tests of its crate read stays
+a file of its own (`crates/base/tests/provider_fork.rs` and `crates/data/tests/shared_photos.rs` set
+`CLAUDE_CONFIG_DIR`). Tests that set `TZ` share one program only with tests that set the same zone. Their fixture tables stay in `tests/fixtures/` (written by Bun's fixture tests), read
 as `../../tests/fixtures/` from a crate's folder.
 
 `contract-files.txt` lists the contract test files (or `file | test name pattern`) that pass in board mode; a listed
@@ -654,7 +662,7 @@ One `Telegram` value (made by `BoardMode::connect_telegram` once the server has 
 - `desk.rs`: the front desk (a quick chat a day, its rights and daily cap through `quickchat::ChatHooks`, answers
   back, waits it named marked seen), the gate, Confirm cards and their taps (the held request replayed as the user
   through the server's routes), `send_file`, alerts edited when their waits close.
-- `text.rs`: the pure rules, checked against Bun on `tests/fixtures/telegram.json` (`tests/telegram.rs`,
+- `text.rs`: the pure rules, checked against Bun on `tests/fixtures/telegram.json` (`tests/all/telegram.rs`,
   `test/rust-board-telegram-fixtures.test.ts`).
 In the server (`rust/src/board_mode/tg.rs`): every request with `x-ckanban-frontdesk` goes through the gate right
 after the request gate; one that may go ahead is sent to this server again without the header, so every route answers

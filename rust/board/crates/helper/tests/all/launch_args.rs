@@ -3,7 +3,7 @@
 //! a JSON schema, a reading call in a folder), the Telegram front desk's narrowed quick chat, a run without Claude in
 //! Chrome, ultracode with a cap, the context check's arguments, and the environment filters for runs and side calls.
 //! Compared with `tests/fixtures/launch_args.json`; to record again after a change that is meant to change a command
-//! line: `CKANBAN_GOLDEN_UPDATE=1 cargo test -p ckanban-board --test launch_args`.
+//! line: `CKANBAN_GOLDEN_UPDATE=1 cargo test -p ckanban-board-helper --test all launch_args::`.
 
 use std::path::Path;
 

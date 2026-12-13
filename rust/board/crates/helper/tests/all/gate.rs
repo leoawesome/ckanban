@@ -68,7 +68,7 @@ fn socket_like_bun() {
 /// The fixture's time zone for this process (every cron test sets the same one).
 fn tz() {
     let tz = doc()["tz"].as_str().unwrap().to_string();
-    // SAFETY: every test in this file that reads local time sets the same value first.
+    // SAFETY: every test in this crate's test program that sets TZ sets the same zone (America/Los_Angeles).
     unsafe { std::env::set_var("TZ", tz) };
 }
 

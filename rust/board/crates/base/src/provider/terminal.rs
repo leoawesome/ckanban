@@ -57,13 +57,9 @@ fn program(ai: &'static str) -> String {
         return p.clone().unwrap_or_else(|| configured_bin(ai));
     }
     let bin = configured_bin(ai);
-    let found = match ai {
-        CODEX => super::codex::setup::find(&bin),
-        GEMINI => super::gemini::find(&bin),
-        GROK => super::grok::find(&bin),
-        _ => None,
-    }
-    .map(|p| p.to_string_lossy().into_owned());
+    let found = super::registry::ai(ai)
+        .and_then(|a| (a.find)(&bin))
+        .map(|p| p.to_string_lossy().into_owned());
     FOUND.lock().insert(ai, (Instant::now(), found.clone()));
     found.unwrap_or(bin)
 }

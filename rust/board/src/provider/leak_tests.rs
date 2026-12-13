@@ -33,7 +33,7 @@ const CODEX_BROWSER_LINE: &str = r#"{"timestamp":"2026-12-12T06:57:05.346Z","ord
 const CODEX_OTHER_LINE: &str = r#"{"timestamp":"2026-12-12T06:57:06.000Z","type":"event_msg","payload":{"type":"item_completed","turn_id":"01a26908-d0a7-75a2-888e-d7231fb19fa2","item":{"type":"AgentMessage","id":"msg_2","content":[{"type":"Text","text":"Checked the page.\n::open-panel[Files]{path=\"/w\"}"}],"phase":"final_answer"}}}"#;
 
 fn codex_history() -> &'static str {
-    let s = format!("{}{CODEX_BROWSER_LINE}\n{CODEX_OTHER_LINE}\n", include_str!("../../crates/base/src/provider/codex/history/fixtures/probe-turns.jsonl"));
+    let s = format!("{}{CODEX_BROWSER_LINE}\n{CODEX_OTHER_LINE}\n", include_str!("../../crates/ais/src/provider/codex/history/fixtures/probe-turns.jsonl"));
     Box::leak(s.into_boxed_str())
 }
 
@@ -100,8 +100,8 @@ fn samples(id: &str) -> Option<Samples> {
     Some(match id {
         super::CLAUDE => claude_samples(),
         super::CODEX => codex_samples(),
-        super::GEMINI => acp_samples(&super::gemini::GeminiDialect::new("agy"), include_str!("../../crates/base/src/provider/gemini/fixtures/acp-updates.jsonl"), include_str!("../../crates/base/src/provider/gemini/fixtures/transcript_full.jsonl")),
-        super::GROK => acp_samples(&super::grok::GrokDialect::new("grok"), include_str!("../../crates/base/src/provider/grok/fixtures/acp-updates.jsonl"), include_str!("../../crates/base/src/provider/grok/fixtures/transcript.jsonl")),
+        super::GEMINI => acp_samples(&super::gemini::GeminiDialect::new("agy"), include_str!("../../crates/ais/src/provider/gemini/fixtures/acp-updates.jsonl"), include_str!("../../crates/ais/src/provider/gemini/fixtures/transcript_full.jsonl")),
+        super::GROK => acp_samples(&super::grok::GrokDialect::new("grok"), include_str!("../../crates/ais/src/provider/grok/fixtures/acp-updates.jsonl"), include_str!("../../crates/ais/src/provider/grok/fixtures/transcript.jsonl")),
         _ => return None,
     })
 }
@@ -118,6 +118,7 @@ fn check(what: &str, id: &str, texts: impl IntoIterator<Item = String>) {
 
 #[test]
 fn no_ais_own_commands_reach_the_user() {
+    super::install_ais();
     let providers = Providers::new("claude");
     let dir = tempfile::tempdir().unwrap();
     for id in PROVIDER_IDS {
@@ -165,6 +166,7 @@ fn no_ais_own_commands_reach_the_user() {
 
 #[test]
 fn codex_browser_line_reads_as_a_small_note() {
+    super::install_ais();
     let s = codex_samples();
     let mut reader = super::chat_files(super::CODEX, None).unwrap().reader();
     reader.feed(s.history.as_bytes());

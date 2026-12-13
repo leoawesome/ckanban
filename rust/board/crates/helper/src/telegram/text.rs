@@ -1,5 +1,5 @@
 //! Telegram's pure text rules (Bun's `telegram.ts`, `tgreply.ts`, `tgforms.ts`, `frontdesk.ts`), each checked against
-//! Bun's own answers on a shared table (`tests/telegram.rs`, `tests/fixtures/telegram.json`).
+//! Bun's own answers on a shared table (`tests/all/telegram.rs`, `tests/fixtures/telegram.json`).
 
 use std::path::Path;
 use std::sync::LazyLock;

@@ -70,7 +70,7 @@ fn summarises_like_bun() {
     }
 }
 
-/// Parse speed on a big transcript: `R5_BENCH=<file> cargo test --release -p ckanban-board --test sessions_parse --
+/// Parse speed on a big transcript: `R5_BENCH=<file> cargo test --release -p ckanban-board-sessions --test all sessions_parse:: --
 /// --ignored --nocapture`. Prints the whole parse, the cache's first read, and an unchanged second read (no file read).
 #[test]
 #[ignore]

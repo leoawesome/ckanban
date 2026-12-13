@@ -122,7 +122,7 @@ pub fn find_program(bin: &str, dirs: &[String]) -> Option<PathBuf> {
 }
 
 /// The thinking levels a model id can end with (agy's `gemini-4-hydrogen-low`, Grok's `grok-4.7-low`), lowest first.
-pub const ID_EFFORTS: [&str; 4] = ["low", "medium", "high", "xhigh"];
+pub const ID_EFFORTS: [&str; 4] = crate::provider::catalog::ID_EFFORTS;
 
 /// A model id without its effort: `gemini-4-hydrogen-low` → (`gemini-4-hydrogen`, Some("low")).
 pub fn split_effort(id: &str) -> (&str, Option<&'static str>) {

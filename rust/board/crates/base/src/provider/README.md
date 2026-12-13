@@ -2,11 +2,16 @@
 
 The layer between the board and the AI that works its tickets: Claude Code (`claude/`), Codex (`codex/`, runs and
 setup; its plan usage meter is `codex/usage.rs`), Gemini (`gemini/`) and Grok (`grok/`), the last two dialects of the
-shared ACP provider `acp/`. The board knows four ids, `claude`, `codex`, `gemini` and `grok` (`PROVIDER_IDS`). Ticket runs pick theirs from `Providers`
+shared ACP provider `acp/`. Codex, Gemini, Grok and ACP live in the crate `ckanban-board-ais`
+(`rust/board/crates/ais/src/provider/`), above this one, so a change to them rebuilds only that crate and the top one;
+the code here that picks by id reaches them through the AI table `registry.rs` (per id: make its provider, its history
+reader, its text rules, find its program), which `ckanban_board::provider::install_ais` fills once at the start of the
+program's `main`. Until then (and in the unit tests of the board crates below the top one) the board has Claude only.
+The board knows four ids, `claude`, `codex`, `gemini` and `grok` (`PROVIDER_IDS`). Ticket runs pick theirs from `Providers`
 (`RunLoop::providers`, the registry) by the ticket's resolved id (`RunLoop::run_provider`); everything that stays
 Claude uses `RunLoop::provider` (`Arc<dyn Provider>`). Users see no difference: the Claude provider gives
 exactly the command line, environment and events the board used before (pinned by `test/contract/launch-golden.test.ts`
-and `rust/board/crates/helper/tests/launch_args.rs`).
+and `rust/board/crates/helper/tests/all/launch_args.rs`).
 
 ## The pieces (`mod.rs`)
 
@@ -164,17 +169,19 @@ launch tests that name them; board code doesn't use them.
 
 ## Adding a provider
 
-Make a folder next to `claude/` with a type that implements `Provider`, and push it onto the list in
-`Providers::new` (`mod.rs`): runs of tickets whose resolved `provider` is its id then use it, and `/api/providers`
+Make a folder in the AI crate (`rust/board/crates/ais/src/provider/`, next to `codex/`) with a type that implements
+`Provider`, and add its row to `AIS` in that crate's `lib.rs` (the AI table, `registry.rs`): runs of tickets whose resolved `provider` is its id then use it, and `/api/providers`
 lists its `setup()`. Keep the shared types free of the new provider's own terms; a feature it lacks is ignored (`Features`).
 
 What every new AI must implement:
-1. Its id in `PROVIDER_IDS` and `provider_name`, and its type pushed onto `Providers::new`.
+1. Its id in `PROVIDER_IDS` and `provider_name`, and its row in `AIS` (`crates/ais/src/lib.rs`: provider, history
+   reader, text rules, finding its program), which `Providers::new`, `history`, `all_chat_files`, `clean::rules_for`
+   and `terminal.rs` read.
 2. `Provider` in full: setup, runs (`start` with the board's tools and identity), its run events in the board's
    run-log shapes (a translator, like `codex/translate.rs` or an ACP `Dialect`), the answer readers (`final_text`,
-   `turn_texts`, `limit`, `transient_error`, ...), chat history (`history()`, a `HistoryFiles` and its reader, added to
-   `all_chat_files`) and `side_call`.
-3. Its text cleaning entry: `text_rules()` (or `Dialect::text_rules`) and a line in `clean::rules_for`, even when it
+   `turn_texts`, `limit`, `transient_error`, ...), chat history (`history()`, a `HistoryFiles` and its reader, its
+   `AIS` row) and `side_call`.
+3. Its text cleaning entry: `text_rules()` (or `Dialect::text_rules`) and its `AIS` row's `text_rules`, even when it
    writes no commands of its own (`TextRules::none`); its translator and history reader run each message through it.
 4. Its samples in the shared test `leak_tests.rs` (`samples`): its live events through its translator and one stored
    conversation, holding each command its rules name. Without the entry or the samples the test fails.
@@ -200,7 +207,7 @@ the board's own as `ckanban` (replacing a same-name server of the user's `~/.cod
 its `env`; the board's other servers get their own `env` and the daemon's `CKANBAN_*` settings, never the identity.
 The run's own environment keeps the identity, so its shell commands (the `ckanban` CLI) know the run, as in Claude.
 `setup()` asks a short app-server for `account/read` and `model/list` (`Setup::model_choices`, `ultra` left out).
-`POST /api/providers/refresh` is "Check again". Tests: `tests/codex_fake.rs` with `test/fixtures/fake-codex.ts`;
+`POST /api/providers/refresh` is "Check again". Tests: `crates/ais/tests/all/codex_fake.rs` with `test/fixtures/fake-codex.ts`;
 contract daemons get the fake as `CKANBAN_CODEX_BIN`, never the Mac's real Codex.
 
 ACP agents (`acp/`, see its `mod.rs` for the files): one shared provider, `AcpProvider`, for any agent that speaks the
@@ -227,7 +234,7 @@ carry the effort (`gemini-4-hydrogen-low`), so the board shows one model per bas
 your quota on this model.") are a `LimitHit` with the reset; "high traffic" is a passing error. History
 (`gemini/history.rs`): `~/.gemini/antigravity-cli/brain/<session id>/.system_generated/logs/transcript_full.jsonl`,
 found by id (never a walk of the brain folder; `scan` is empty), fed incrementally like Codex's rollouts. Tests:
-`gemini/tests.rs` (the probe's real capture in `gemini/fixtures/`), `tests/acp_fake.rs` with `test/fixtures/fake-agy.ts`;
+`gemini/tests.rs` (the probe's real capture in `gemini/fixtures/`), `crates/ais/tests/all/acp_fake.rs` with `test/fixtures/fake-agy.ts`;
 contract daemons get the fake as `agy` on PATH, never the Mac's real agy.
 
 Grok (`grok/`): `grok --no-auto-update agent [--always-approve] stdio` (the update flag is top-level and goes before
@@ -244,5 +251,5 @@ then `use_tool {tool_name: "<server>__<tool>"}`; usage is in the prompt answer's
 `_x.ai/*` notifications (`turn_completed`, `retry_state`, hooks) are left out. A lost session is "Path not found.".
 History (`grok/history.rs`): `~/.grok/agent-host/projects/<folder slug>/agent-transcripts/<id>/<id>.jsonl`, found by id
 from `sessions/<id>/meta.json` (never a walk; `scan` is empty); it keeps no tool outputs. Tests: `grok/tests.rs` (real
-capture in `grok/fixtures/`), `tests/acp_fake.rs` with the same fake started as `grok`; contract daemons get it as
+capture in `grok/fixtures/`), `crates/ais/tests/all/acp_fake.rs` with the same fake started as `grok`; contract daemons get it as
 `grok` on PATH.

@@ -236,7 +236,7 @@ fn diff_dir() -> PathBuf {
 fn every_prompt_is_buns_bytes() {
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/prompts.json");
     let doc: Value = serde_json::from_str(&std::fs::read_to_string(&file).expect("fixture file")).expect("fixture JSON");
-    // SAFETY: the only test in this binary, before any thread or local time read.
+    // SAFETY: the only test of this crate's test program that sets TZ (team and team_store read no local time).
     unsafe { std::env::set_var("TZ", doc["tz"].as_str().expect("tz")) };
     deps::set_helper_command(doc["helper"].as_str().expect("helper"));
     let cases = doc["cases"].as_array().expect("cases");
