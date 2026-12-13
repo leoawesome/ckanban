@@ -25,11 +25,12 @@ export interface ChromeBrowser {
 }
 
 /**
- * One browser a board or ticket chose (server: chromes.ts BrowserPick): a Claude in Chrome Chrome (kind "chrome", id =
- * deviceId), a board browser (kind "board", id = its id), or "ask". note: what it is for, told to the run.
+ * One browser a board or ticket chose (server: chromes.rs BrowserPick): "any" board browser (no id, starts in the
+ * default one), a board browser (kind "board", id = its id: a list of them is "Only these"), or the user's own Chrome
+ * through Claude in Chrome (kind "chrome", id = deviceId, or "ask"). note: what it is for, told to the run.
  */
 export interface BrowserPick {
-  kind: "chrome" | "board" | "ask";
+  kind: "any" | "chrome" | "board" | "ask";
   id?: string;
   note?: string;
 }
@@ -63,7 +64,33 @@ export interface BoardBrowserView {
   /** Last start or close problem, in plain words. */
   error: string | null;
   folder: string;
+  /** What it is for ("" when not set); every AI reads it to choose a browser. */
+  note: string;
+  /** "shared": several tasks at once, each in its own tab; "single": one task at a time, the others wait. */
+  sharing: "shared" | "single";
+  /** "Any board browser" starts here; exactly one browser is the default. */
+  default: boolean;
 }
+
+/** A Chrome profile on this Mac (server: login_copy.rs), to copy logins from. */
+export interface ChromeProfile { folder: string; name: string }
+
+/** A site signed in on a Chrome profile: how many cookies, and whether it is Google's (never copied; sign in by hand). */
+export interface ChromeProfileSite { site: string; cookies: number; google: boolean }
+
+/** The answer of a login copy into a board browser. */
+export interface CopyLoginsResult {
+  ok: true;
+  copied: string[];
+  cookies: number;
+  /** Ticked sites that still need a sign-in by hand (Google, nothing to copy, or not readable). */
+  handSignIn: string[];
+  google: string[];
+  message: string;
+}
+
+/** A site whose logins were copied into a board browser, from which Chrome profile, when. */
+export interface CopiedLogin { site: string; from: string; at: string }
 
 export interface BrowserHolder {
   kind: "task" | "huddle" | "chat";
@@ -82,6 +109,8 @@ export interface BrowsersState {
   connected: string[];
   /** The board's own browsers. */
   boardBrowsers: BoardBrowserView[];
+  /** The user lets a ticket use their own Chrome (Claude in Chrome, Claude only); off by default. */
+  ownChrome: boolean;
   /** Google Chrome on this Mac (board browsers need it); message in plain words when missing. */
   chrome: { installed: boolean; message: string | null };
   /** Each board's old single Chrome and its list (the list, or the old Chrome as a list of one; null: none). */

@@ -1,12 +1,12 @@
 import { useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { api, type BrowserPick, type BrowsersState, type Profile, type Ticket } from "../../lib/api";
+import { api, type Profile, type Ticket } from "../../lib/api";
 import { aiEfforts, aiFixed, aiModelLabel, aiModelOptions, AI_NAMES, boardAiEffort, boardAiModel, defaultAiModel, signInStep } from "../../lib/aiModels";
 import { PROVIDERS, type ProviderId } from "../../lib/models";
 import { providerInfo, ticketProvider, useProviders } from "../../hooks/useProviders";
 import { useBotName } from "../avatar/AvatarFace";
 import { Select } from "../../components/Select";
-import { BrowsersChoice, cleanPicks, ownPicks, picksText, useBrowsers } from "../browsers/BrowsersDialog";
+import { BrowserChoiceDialog, ownPicks, picksText, useBrowsers } from "../browsers/BrowserChoice";
 import { Modal } from "../../components/Modal";
 import { UsedVersion } from "./ModelWarning";
 import { lostTools, switchAsk } from "../usage/handoffText";
@@ -85,7 +85,7 @@ export function RunSettings({ profile, ticket, onError, startOpen = false, rows 
       {showUltra && <RunChip rows={rows} label="Ultracode" short="Helper agents for big tasks" value={ultraValue} board={boardUltra ? "on" : "off"}
         onChange={(v) => save({ ultracode: v === "" ? null : v === "on" })} options={["on", "off"]}
         hint="Claude runs a workflow of helper agents for every big task. More thorough, uses much more of your plan." />}
-      {(open || !!ownPicks(ticket)) && <BrowsersChip rows={rows} profile={profile} ticket={ticket} onError={onError} />}
+      {(open || !!ownPicks(ticket)) && <BrowsersChip rows={rows} profile={profile} ticket={ticket} />}
       {!rows && !(showModel && showEffort) && (
         <button className="mini-link run-settings-more" onClick={() => setOpen(true)}
           title={`This ticket uses the board's ${showModel ? "effort" : showEffort ? "model" : "model and effort"}. Change it for this ticket`}>
@@ -200,59 +200,33 @@ function RunChip({ label, value, board, options, onChange, hint, short, rows, wo
 }
 
 /**
- * "Browsers: Fatt Interior WhatsApp" for this ticket's runs: opens a window to tick one or more browsers with notes, or
- * to follow the main ticket's (a tool step) or the board's choice. Shown once there is a browser to pick, or the ticket
- * already has its own.
+ * "Browsers: Any board browser" for this ticket's runs: opens a window to pick any board browser, only some, or the
+ * user's own Chrome (while that is allowed), or to follow the main ticket's (a tool step) or the board's choice when
+ * that is a narrower one. Shown once there is a browser to pick, or the ticket already has its own.
  */
-function BrowsersChip({ profile, ticket, onError, rows }: { profile: Profile; ticket: Ticket; onError: (msg: string) => void; rows?: boolean }) {
+function BrowsersChip({ profile, ticket, rows }: { profile: Profile; ticket: Ticket; rows?: boolean }) {
   const state = useBrowsers();
   const [open, setOpen] = useState(false);
   if (!state) return null;
   const own = ownPicks(ticket);
-  const canPick = state.boardBrowsers.length > 0 || state.browsers.some((b) => b.name);
-  if (!canPick && !own) return null;
+  if (!state.boardBrowsers.length && !own) return null;
   const above = ticket.browsersAbove?.length ? ticket.browsersAbove : (ticket.chromeAbove ? ownPicks({ chrome: ticket.chromeAbove }) : null);
-  const fallback = picksText(above ?? ownPicks(profile), state);
-  const defaultLabel = `${above ? "Main ticket's choice" : "Board's choice"}${fallback ? ` (${fallback})` : ""}`;
+  const aboveList = above ?? ownPicks(profile);
+  // Following "any" is the same as any: then the window shows only the three choices of its own.
+  const aboveText = aboveList && !aboveList.every((p) => p.kind === "any") ? picksText(aboveList, state) : null;
+  const follow = aboveText ? `${above ? "Main ticket's choice" : "Board's choice"} (${aboveText})` : null;
   const shown = own ? picksText(own, state) : null;
-  const value = rows ? (shown ?? defaultLabel) : shown ?? fallback;
+  const value = shown ?? aboveText ?? "Any board browser";
   return (
-    <RunRowOrChip rows={rows} label="Browsers" title={`${own ? "Browsers set for this ticket" : `Browsers: ${defaultLabel}`}, ${NEXT_RUN}`}>
+    <RunRowOrChip rows={rows} label="Browsers" title={`${own ? "Browsers set for this ticket" : `Browsers: ${follow ?? "Any board browser"}`}, ${NEXT_RUN}`}>
       <span className={`select${own ? " chip-set" : ""}`}>
         <button type="button" className="select-trigger" aria-haspopup="dialog" aria-label={`Browsers for this ticket, ${NEXT_RUN}`} onClick={() => setOpen(true)}>
-          <span className="select-value">{rows ? value : value ? <><span className="run-key">Browsers</span>{value}</> : "Any browser"}</span>
+          <span className="select-value">{rows ? value : <><span className="run-key">Browsers</span>{value}</>}</span>
         </button>
       </span>
-      {open && createPortal(<TaskBrowsers state={state} own={own} defaultLabel={defaultLabel} onClose={() => setOpen(false)}
-        onSave={(browsers) => api.updateTicket(profile.slug, ticket.id, { browsers }).then(() => setOpen(false), (e) => onError(`Not saved: ${e.message}`))} />, document.body)}
+      {open && createPortal(<BrowserChoiceDialog title="Browsers for this ticket" intro="From this ticket's next run. Add browsers or sign in to them in More, Browsers."
+        state={state} value={own} follow={follow} onClose={() => setOpen(false)}
+        onSave={(browsers) => api.updateTicket(profile.slug, ticket.id, { browsers }).then(() => setOpen(false))} />, document.body)}
     </RunRowOrChip>
-  );
-}
-
-/** The per-task pick: follow the board's (or main ticket's) choice, or tick this task's own browsers with notes. */
-function TaskBrowsers({ state, own, defaultLabel, onSave, onClose }: {
-  state: BrowsersState; own: BrowserPick[] | null; defaultLabel: string;
-  onSave: (browsers: BrowserPick[] | null) => Promise<void>; onClose: () => void;
-}) {
-  const [mine, setMine] = useState(!!own);
-  const [draft, setDraft] = useState<BrowserPick[]>(own ?? []);
-  const [busy, setBusy] = useState(false);
-  const done = async () => {
-    const next = mine ? cleanPicks(draft) : null;
-    if (JSON.stringify(next) === JSON.stringify(own)) return onClose();
-    setBusy(true);
-    await onSave(next);
-    setBusy(false);
-  };
-  const changed = mine !== !!own || (mine && JSON.stringify(draft) !== JSON.stringify(own ?? []));
-  return (
-    <Modal title="Browsers for this task" onClose={onClose} guard={changed} className="task-browsers"
-      action={<button className="btn primary run-sheet-done" disabled={busy} onClick={() => void done()}>{busy ? "Saving…" : "Done"}</button>}>
-      <div className="browsers">
-        <p className="muted small browsers-intro">From this task's next run. Add or sign in to browsers in More, Browsers.</p>
-        <BrowsersChoice state={state} name="task-browsers" defaultLabel={defaultLabel} ownLabel="Pick for this task"
-          mine={mine} onMine={setMine} value={draft} onChange={setDraft} />
-      </div>
-    </Modal>
   );
 }

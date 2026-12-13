@@ -144,3 +144,5 @@ export const QuestionIcon = (p: IconProps) => svg24(<><circle cx="12" cy="12" r=
 export const ArrowUpRightIcon = (p: IconProps) => svg(<path d="M5 11l6-6M6 5h5v5" />, p);
 /** A ticket stub (notches on both sides, a dashed tear line): Make ticket from a chat. */
 export const TicketIcon = (p: IconProps) => svg(<><path d="M2.5 4.5c0-.6.4-1 1-1h9c.6 0 1 .4 1 1v1.7a1.8 1.8 0 0 0 0 3.6v1.7c0 .6-.4 1-1 1h-9c-.6 0-1-.4-1-1V9.8a1.8 1.8 0 0 0 0-3.6V4.5z" /><path d="M10 4.5v1M10 7.5v1M10 10.5v1" /></>, p);
+/** A five-point star: the default board browser. */
+export const StarIcon = (p: IconProps) => svg(<path d="M8 2.2l1.8 3.7 4 .6-2.9 2.8.7 4L8 11.4l-3.6 1.9.7-4-2.9-2.8 4-.6z" />, p);
