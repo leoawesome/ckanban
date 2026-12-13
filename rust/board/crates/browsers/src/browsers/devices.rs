@@ -141,6 +141,9 @@ struct Hold {
     owner: String,
     name: String,
     at: String,
+    /// Taken by huddle helpers for the ticket (`try_take`): their lease keys. It goes when the last of them ends
+    /// (`release_helper`). Empty: the ticket's own hold (its run took it, or took it over with take_devices).
+    helpers: Vec<String>,
 }
 
 struct Wait {
@@ -294,6 +297,10 @@ impl Devices {
             let mut s = self.state.lock();
             let mine: Vec<String> = s.holds.iter().filter(|h| h.owner == owner).map(|h| h.name.clone()).collect();
             if names.iter().all(|n| mine.contains(n)) {
+                // A hold a huddle helper took for this ticket is the ticket's own from now on (a helper's end keeps it).
+                for h in s.holds.iter_mut().filter(|h| h.owner == owner && names.contains(&h.name)) {
+                    h.helpers.clear();
+                }
                 return Ok(TakeResult::Got { names });
             }
             if !mine.is_empty() {
@@ -420,13 +427,17 @@ impl Devices {
         self.state.lock().holds.iter().any(|h| h.owner == owner && h.name == name)
     }
 
-    /// Takes one device for the ticket only if it is free now and nobody waits in line for it (never waits, never
-    /// queues): a huddle helper using a one-at-a-time board browser for its host ticket. True when the ticket has it.
-    pub fn try_take(&self, slug: &str, id: &str, name: &str) -> bool {
+    /// A huddle helper (`lease`) uses one device for its ticket: true when the ticket has it, taking it only if it is
+    /// free now and nobody waits in line (never waits, never queues). A hold the helpers took is recorded with every
+    /// helper relying on it and goes when the last one ends (`release_helper`); the ticket's own hold is left alone.
+    pub fn try_take(&self, slug: &str, id: &str, name: &str, lease: &str) -> bool {
         let owner = owner_key(slug, id);
         let changed = {
             let mut s = self.state.lock();
-            if s.holds.iter().any(|h| h.owner == owner && h.name == name) {
+            if let Some(h) = s.holds.iter_mut().find(|h| h.owner == owner && h.name == name) {
+                if !h.helpers.is_empty() && !h.helpers.iter().any(|l| l == lease) {
+                    h.helpers.push(lease.to_string());
+                }
                 return true;
             }
             let cap = match s.list.iter().find(|d| d.name == name) {
@@ -444,12 +455,36 @@ impl Devices {
             if let Some(d) = s.list.iter_mut().find(|d| d.name == name) {
                 d.last_used_at = json!(at);
             }
-            s.holds.push(Hold { owner: owner.clone(), name: name.to_string(), at });
+            s.holds.push(Hold { owner: owner.clone(), name: name.to_string(), at, helpers: vec![lease.to_string()] });
             self.save(&s);
             vec![owner]
         };
         self.tell(changed);
         true
+    }
+
+    /// A huddle helper's run ended: the holds only helpers relied on, and this one was the last, go (the next in
+    /// line gets them). A hold its ticket took over, or that another helper still uses, stays.
+    pub fn release_helper(&self, lease: &str) {
+        let changed = {
+            let mut s = self.state.lock();
+            let mut owners = Vec::new();
+            s.holds.retain_mut(|h| {
+                let Some(i) = h.helpers.iter().position(|l| l == lease) else { return true };
+                h.helpers.remove(i);
+                if h.helpers.is_empty() {
+                    owners.push(h.owner.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+            if owners.is_empty() {
+                return;
+            }
+            self.pump(&mut s, owners)
+        };
+        self.tell(changed);
     }
 
     /// The ticket's run ended: frees everything it holds or waits for.
@@ -513,7 +548,7 @@ impl Devices {
                 for n in &w.names {
                     let left = room(&free, n) - 1;
                     set(&mut free, n, left);
-                    s.holds.push(Hold { owner: w.owner.clone(), name: n.clone(), at: at.clone() });
+                    s.holds.push(Hold { owner: w.owner.clone(), name: n.clone(), at: at.clone(), helpers: Vec::new() });
                     if let Some(d) = s.list.iter_mut().find(|d| &d.name == n) {
                         d.last_used_at = json!(at);
                     }

@@ -109,12 +109,7 @@ pub struct Browsers {
     pub terminals: Arc<TerminalWatcher>,
     pub lookup: Arc<dyn BoardLookup>,
     bus: Arc<OnceLock<Arc<Bus>>>,
-    /// One-at-a-time browsers a huddle helper took for its host ticket, by the helper's lease key: freed when it ends.
-    helper_turns: HelperTurns,
 }
-
-/// Lease key -> (board, host ticket, browser id) taken by that huddle helper.
-type HelperTurns = Arc<parking_lot::Mutex<std::collections::HashMap<String, Vec<(String, String, String)>>>>;
 
 fn emit(bus: &OnceLock<Arc<Bus>>, v: Value) {
     if let Some(b) = bus.get() {
@@ -156,20 +151,12 @@ impl Browsers {
         let changed = Arc::new(move || emit(&b, json!({ "type": "browsers.updated" })));
         let chromes = Arc::new(Chromes::new(root, changed.clone()));
         let board_browsers = BoardBrowsers::new(root, changed, deps);
-        let helper_turns: HelperTurns = Arc::new(parking_lot::Mutex::new(std::collections::HashMap::new()));
         // A one-at-a-time board browser is held through the device queue: the device named as the browser's id.
         // A huddle helper (it can't take_devices) uses its host ticket's turn, and takes it for the host when it is free
         // and nobody waits (never queues); that take ends with the helper's run (`release_lease`).
-        let (d, taken) = (devices.clone(), helper_turns.clone());
+        let d = devices.clone();
         board_browsers.set_turn_check(Arc::new(move |key: &str, h: &board_browsers::Holder, id: &str| {
-            if d.holds(&h.slug, &h.id, id) {
-                return true;
-            }
-            if h.kind != "huddle" || !d.try_take(&h.slug, &h.id, id) {
-                return false;
-            }
-            taken.lock().entry(key.to_string()).or_default().push((h.slug.clone(), h.id.clone(), id.to_string()));
-            true
+            if h.kind == "huddle" { d.try_take(&h.slug, &h.id, id, key) } else { d.holds(&h.slug, &h.id, id) }
         }));
         let (b, l) = (bus.clone(), lookup.clone());
         let terminals = TerminalWatcher::new(sessions, Arc::new(move |slug: &str, id: &str| emit_ticket(&b, &*l, slug, id)));
@@ -182,7 +169,6 @@ impl Browsers {
             terminals,
             lookup,
             bus,
-            helper_turns,
         })
     }
 
@@ -190,10 +176,7 @@ impl Browsers {
     /// host ticket (the next task in line gets them).
     pub fn release_lease(&self, lease: &str) {
         self.board_browsers.release(lease);
-        let taken = self.helper_turns.lock().remove(lease).unwrap_or_default();
-        for (slug, id, name) in taken {
-            let _ = self.devices.release(&slug, &id, Some(&json!([name])));
-        }
+        self.devices.release_helper(lease);
     }
 
     /// The board's bus, once the core is built: events go out from then on.
@@ -450,11 +433,31 @@ mod tests {
         b.devices.release("b", "other", None).unwrap();
         bb.claim(&h, id).await.unwrap();
         assert!(b.devices.holds("b", "t1", id));
-        // A task waiting meanwhile gets it once the helper's run ends.
+        // A second helper of the same task relies on it too: the first one's end keeps it.
+        let h2 = bb.grant("huddle:b/h1/dev", &[id.to_string()], helper("t1"));
+        bb.claim(&h2, id).await.unwrap();
+        // A task waiting meanwhile gets it once the last helper's run ends.
         assert!(matches!(b.devices.take("b", "t2", &json!([id]), 0.0).await.unwrap(), TakeResult::Waiting { .. }));
         b.release_lease("huddle:b/h1/qa");
+        assert!(b.devices.holds("b", "t1", id), "the other helper still uses it");
+        b.release_lease("huddle:b/h1/dev");
         assert!(!b.devices.holds("b", "t1", id));
         assert_eq!(bb.in_use(id), 0);
         assert!(b.devices.holds("b", "t2", id));
+        b.devices.release("b", "t2", None).unwrap();
+        // The task's own run takes it over (take_devices finds it held): the helper's end no longer frees it.
+        let h3 = bb.grant("huddle:b/h2/qa", &[id.to_string()], helper("t1"));
+        bb.claim(&h3, id).await.unwrap();
+        assert!(matches!(b.devices.take("b", "t1", &json!([id]), 0.0).await.unwrap(), TakeResult::Got { .. }));
+        b.release_lease("huddle:b/h2/qa");
+        assert!(b.devices.holds("b", "t1", id), "the task's own turn stays mid-run");
+        // A stale helper record never frees a later own take: the run's end freed it, the task took it again.
+        let h4 = bb.grant("huddle:b/h3/qa", &[id.to_string()], helper("t1"));
+        b.release_all("b", "t1");
+        bb.claim(&h4, id).await.unwrap();
+        b.release_all("b", "t1");
+        assert!(matches!(b.devices.take("b", "t1", &json!([id]), 0.0).await.unwrap(), TakeResult::Got { .. }));
+        b.release_lease("huddle:b/h3/qa");
+        assert!(b.devices.holds("b", "t1", id));
     }
 }
