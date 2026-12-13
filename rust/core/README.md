@@ -53,15 +53,15 @@ cd rust && ~/.cargo/bin/cargo test   # the whole workspace (or -p ckanban-core)
 ```
 
 `tests/fixtures/` holds inputs with Bun's answers in `expect` (usage bodies, logins, HTTP replies, cache scenarios
-with a fake clock, a whole data folder for spend). `tests/fixtures.rs` checks Rust gives the same JSON;
+with a fake clock, a whole data folder for spend). `tests/all/fixtures.rs` checks Rust gives the same JSON;
 `test/rust-fixtures.test.ts` (part of `bun run test`) checks Bun still does. After a deliberate change to Bun's usage
 or spend code, run `UPDATE_RUST_FIXTURES=1 bun test test/rust-fixtures.test.ts`, then make `cargo test` pass again.
 
 `tests/fixtures/data/` is the same for the data folder: `yaml.json` (YAML cases, many of them random, with Bun's
-output) and `home/` (a data folder written by Bun's Store and writers). `tests/data.rs` checks Rust parses and writes
+output) and `home/` (a data folder written by Bun's Store and writers). `tests/all/data.rs` checks Rust parses and writes
 them back byte for byte; `test/rust-data-fixtures.test.ts` checks Bun still writes those bytes (update with
 `UPDATE_RUST_FIXTURES=1 bun test test/rust-data-fixtures.test.ts`). To check a real data folder, read only:
-`CKANBAN_PARITY_HOME=~/.claude-kanban cargo test -p ckanban-core --test data -- --ignored --nocapture`.
+`CKANBAN_PARITY_HOME=~/.claude-kanban cargo test -p ckanban-core --test all data:: -- --ignored --nocapture`.
 
 ## Known gaps (edge cases Bun handles by accident)
 

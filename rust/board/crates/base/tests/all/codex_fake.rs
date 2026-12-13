@@ -380,7 +380,7 @@ async fn stop_before_the_turn_has_its_id_ends_quickly() {
     assert_eq!(out.code, 0, "{}", out.stderr);
 }
 
-/// Real Codex (on demand: `CKANBAN_REAL_CODEX=1 cargo test -p ckanban-board --test codex_fake real_ -- --ignored
+/// Real Codex (on demand: `CKANBAN_REAL_CODEX=1 cargo test -p ckanban-board-base --test all codex_fake::real_ -- --ignored
 /// --nocapture`; one tiny turn each, on the signed-in account): a Planning run writes notes.md in its outputs folder
 /// and can't change the project folder.
 #[tokio::test]

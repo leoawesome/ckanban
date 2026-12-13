@@ -33,6 +33,6 @@ pub mod run_temp;
 pub mod side_call;
 
 // Moved into the Claude provider (`provider/claude/`); still reachable here under the paths the launch tests
-// (`tests/launch_args.rs`, `tests/runs.rs`, `tests/runner_fake.rs`) name. Board code goes through `provider::`.
+// (`tests/all/launch_args.rs`, `tests/all/runs.rs`, `tests/all/runner_fake.rs`) name. Board code goes through `provider::`.
 pub use crate::provider::claude::install as claude;
 pub use crate::provider::claude::runner;

@@ -1,5 +1,5 @@
 //! R4: the run prompts (`src/runs/prompts-*.ts`) and the question forms logic (`web/src/features/ticket/questionForms.ts`),
-//! the same bytes as Bun's. `tests/prompts.rs` runs every builder over the fixture table Bun writes
+//! the same bytes as Bun's. `tests/all/prompts.rs` runs every builder over the fixture table Bun writes
 //! (`tests/fixtures/prompts.json`, kept by `test/rust-prompt-fixtures.test.ts`) and compares byte for byte.
 //!
 //! The text is pure: builders take the ticket and board facts and return a string. Two read the outside world like

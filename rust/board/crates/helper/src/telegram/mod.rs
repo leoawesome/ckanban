@@ -13,7 +13,7 @@
 //! - `forms`: a ticket's question form answered with buttons.
 //! - `buttons`: Mark done / Reopen, Retry / Stop on an alert about one ticket.
 //! - `desk`: the front desk (messages in, answers out, Confirm cards for held requests, closed alerts, files).
-//! - `text`: the pure text rules, checked against Bun's answers (`tests/telegram.rs`).
+//! - `text`: the pure text rules, checked against Bun's answers (`tests/all/telegram.rs`).
 
 pub mod api;
 pub mod bot;

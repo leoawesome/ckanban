@@ -6,7 +6,7 @@ shared ACP provider `acp/`. The board knows four ids, `claude`, `codex`, `gemini
 (`RunLoop::providers`, the registry) by the ticket's resolved id (`RunLoop::run_provider`); everything that stays
 Claude uses `RunLoop::provider` (`Arc<dyn Provider>`). Users see no difference: the Claude provider gives
 exactly the command line, environment and events the board used before (pinned by `test/contract/launch-golden.test.ts`
-and `rust/board/crates/helper/tests/launch_args.rs`).
+and `rust/board/crates/helper/tests/all/launch_args.rs`).
 
 ## The pieces (`mod.rs`)
 
@@ -200,7 +200,7 @@ the board's own as `ckanban` (replacing a same-name server of the user's `~/.cod
 its `env`; the board's other servers get their own `env` and the daemon's `CKANBAN_*` settings, never the identity.
 The run's own environment keeps the identity, so its shell commands (the `ckanban` CLI) know the run, as in Claude.
 `setup()` asks a short app-server for `account/read` and `model/list` (`Setup::model_choices`, `ultra` left out).
-`POST /api/providers/refresh` is "Check again". Tests: `tests/codex_fake.rs` with `test/fixtures/fake-codex.ts`;
+`POST /api/providers/refresh` is "Check again". Tests: `tests/all/codex_fake.rs` with `test/fixtures/fake-codex.ts`;
 contract daemons get the fake as `CKANBAN_CODEX_BIN`, never the Mac's real Codex.
 
 ACP agents (`acp/`, see its `mod.rs` for the files): one shared provider, `AcpProvider`, for any agent that speaks the
@@ -227,7 +227,7 @@ carry the effort (`gemini-4-hydrogen-low`), so the board shows one model per bas
 your quota on this model.") are a `LimitHit` with the reset; "high traffic" is a passing error. History
 (`gemini/history.rs`): `~/.gemini/antigravity-cli/brain/<session id>/.system_generated/logs/transcript_full.jsonl`,
 found by id (never a walk of the brain folder; `scan` is empty), fed incrementally like Codex's rollouts. Tests:
-`gemini/tests.rs` (the probe's real capture in `gemini/fixtures/`), `tests/acp_fake.rs` with `test/fixtures/fake-agy.ts`;
+`gemini/tests.rs` (the probe's real capture in `gemini/fixtures/`), `tests/all/acp_fake.rs` with `test/fixtures/fake-agy.ts`;
 contract daemons get the fake as `agy` on PATH, never the Mac's real agy.
 
 Grok (`grok/`): `grok --no-auto-update agent [--always-approve] stdio` (the update flag is top-level and goes before
@@ -244,5 +244,5 @@ then `use_tool {tool_name: "<server>__<tool>"}`; usage is in the prompt answer's
 `_x.ai/*` notifications (`turn_completed`, `retry_state`, hooks) are left out. A lost session is "Path not found.".
 History (`grok/history.rs`): `~/.grok/agent-host/projects/<folder slug>/agent-transcripts/<id>/<id>.jsonl`, found by id
 from `sessions/<id>/meta.json` (never a walk; `scan` is empty); it keeps no tool outputs. Tests: `grok/tests.rs` (real
-capture in `grok/fixtures/`), `tests/acp_fake.rs` with the same fake started as `grok`; contract daemons get it as
+capture in `grok/fixtures/`), `tests/all/acp_fake.rs` with the same fake started as `grok`; contract daemons get it as
 `grok` on PATH.

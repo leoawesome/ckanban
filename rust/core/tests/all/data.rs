@@ -3,7 +3,7 @@
 //! byte for byte after Rust reads and writes it.
 //!
 //! `real_board_round_trip` (ignored) does the same, read only, on a real data folder:
-//! `CKANBAN_PARITY_HOME=~/.claude-kanban cargo test -p ckanban-core --test data -- --ignored --nocapture`.
+//! `CKANBAN_PARITY_HOME=~/.claude-kanban cargo test -p ckanban-core --test all data:: -- --ignored --nocapture`.
 
 use ckanban_core::datafile::{self, formats, Format};
 use ckanban_core::{jsnum, jsonl, ticket, yaml_read, yaml_write};
