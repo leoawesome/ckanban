@@ -1,19 +1,14 @@
-import { useContext, useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { type SessionEntry, type Ticket } from "../../lib/api";
-import { liveLine, runMood } from "../avatar/avatarMood";
-import { useBotName } from "../avatar/AvatarFace";
-import { ticketProvider } from "../../hooks/useProviders";
 import { CopyIcon, DownloadIcon, FileTextIcon, MoreIcon } from "../../components/icons";
 import { MoreSheet } from "../../app/PhoneNav";
 import { replyText } from "../ticket/simplifyText";
-import { ChatBot, ClaudeFace } from "./ConvTurn";
 import { wakeLabel } from "./chatTurns";
 import { commandNote, messageCommand, type SlashCommand } from "./slashText";
 import { norm } from "../../lib/pendingBubbles";
 import { baseName, dirName } from "../../lib/share";
 import { repeatsForm } from "../ticket/questionForms";
-import { elapsed, fullTime, timeAgo } from "../../lib/time";
-import { stepsLine, stepsLineText, stepsWorking } from "../ticket/stepsLive";
+import { fullTime, timeAgo } from "../../lib/time";
 import { Markdown } from "./Transcript";
 import { usePhone } from "../../hooks/usePhone";
 
@@ -210,33 +205,3 @@ export const SIDE_WAIT_MS = 3000;
  * (terminal chat, board runs, messages typed here) in one timeline, plus a box to send more.
  */
 /** Stop Claude with instant feedback: "Stopping…" from the click until the run is gone. */
-/**
- * A main ticket's live "Working: <step>" line while steps of its feature (or tickets the user added) work; each name
- * opens that step. One working step also shows its latest activity and how long it has run.
- */
-export function StepsWorking({ ticket, tickets, onOpenTicket }: { ticket: Ticket; tickets: Ticket[]; onOpenTicket: (id: string) => void }) {
-  const steps = useMemo(() => stepsWorking(tickets, ticket), [tickets, ticket]);
-  const one0 = steps.length === 1 && steps[0].running ? steps[0] : null;
-  // One working step: its own AI's face and name (a Codex task under a Claude ticket shows the owl); else the chat's.
-  const bot = useContext(ChatBot);
-  const ai = one0 ? ticketProvider(one0) : bot;
-  const claude = useBotName(ai);
-  const line = stepsLine(steps);
-  if (!line) return null;
-  const one = one0;
-  return (
-    <div className="steps-live" role="status" aria-live="polite" title={stepsLineText(steps.map((t) => t.title))}>
-      <ChatBot.Provider value={ai}><ClaudeFace mood={one ? runMood(one.lastActivity) : "working"} size={24} /></ChatBot.Provider>
-      <span className="steps-live-text">
-        {line.lead}{" "}
-        {/* One task per line: a button can't flow inline like text, so ", " between long names could start a line. */}
-        {line.shown.map((t) => (
-          <button key={t.id} type="button" className="link-btn" onClick={() => onOpenTicket(t.id)}>{t.title}</button>
-        ))}
-        {line.more > 0 && <span className="steps-live-more">and {line.more} more</span>}
-        {one?.lastActivity && <span className="steps-live-activity"> · {liveLine(one.lastActivity, claude)}</span>}
-      </span>
-      {one?.runStartedAt && <span className="working-time">· {elapsed(one.runStartedAt)}</span>}
-    </div>
-  );
-}

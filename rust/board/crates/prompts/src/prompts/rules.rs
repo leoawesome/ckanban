@@ -47,7 +47,7 @@ pub const CARD_NOTE_RULE: &str = card_note_rule!();
 /// `RESULT_RULE`, so every run kind that works a ticket gets it; planning chats (refine) never get `RESULT_RULE`.
 macro_rules! run_plan_rule {
     () => {
-        "When you start real work, call the ckanban `set_plan` tool with a short plan (3 to 8 steps). Keep it current: mark a step doing when you start it and done when it is finished, and add, change or drop steps whenever you find more work; the list never limits what you do. Skip it for a quick reply."
+        "When you start real work, call the ckanban `set_plan` tool with a short plan (3 to 8 steps). Keep it current: mark a step doing when you start it and done when it is finished, and add, change or drop steps whenever you find more work; the list never limits what you do. Each time you call `set_note`, update the plan with `set_plan` too. Before your final result line, mark every finished step done and drop the steps you won't do. Skip it for a quick reply."
     };
 }
 pub const RUN_PLAN_RULE: &str = run_plan_rule!();

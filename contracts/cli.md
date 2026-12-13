@@ -730,7 +730,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `plan_control` | POST `{t}/{id}/plan` body `{action: start\|resume}` | start or resume a main ticket's tool tickets |
 | `gather_tickets` | POST `{t}/{id}/gather` | gather tickets into a feature (optionally a new group, hide) |
 | `update_status` | POST `{t}/{id}/status` | update a feature's status sections, returns its markdown |
-| `set_note` | POST `{t}/{own}/note` | write Claude's one-line note on its own card (`runNote`); refused outside a run and for huddle helpers |
+| `set_note` | POST `{t}/{own}/note` | write Claude's one-line note on its own card (`runNote`); refused outside a run and for huddle helpers; adds the endpoint's `planReminder` line under its answer when there is one |
 | `set_plan` | POST `{t}/{own}/run-plan` | save this run's live checklist on its own ticket (`runPlan`), the whole list each call; refused outside a run and for huddle helpers |
 | `ask_ticket` | POST `{t}/{own}/ask` | ask another ticket's session (a fork) a question; answer arrives later as an event |
 | `merge_into_main` | POST `{t}/{own}/merge-into-main` (long) | bring a tool ticket's work into its main ticket's copy |

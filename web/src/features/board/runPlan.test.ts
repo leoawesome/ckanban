@@ -1,6 +1,6 @@
 // The run plan's progress line and list (web/src/features/board/runPlan.ts).
 import { expect, test } from "bun:test";
-import { planAge, planLive, planRows, progressLine } from "./runPlan";
+import { planAge, planFoot, planLive, planRows, progressLine, shortAge } from "./runPlan";
 
 const plan = (states: string[], extra: { runStartedAt?: string | null; at?: string } = {}) => ({
   items: states.map((state, i) => ({ text: `step ${i + 1}`, state })),
@@ -61,4 +61,29 @@ test("updated time in plain words", () => {
   expect(planAge("2026-12-13T10:03:00.000Z", now)).toBe("updated 2 min ago");
   expect(planAge("2026-12-13T07:00:00.000Z", now)).toBe("updated 3 h ago");
   expect(planAge("2026-12-11T07:00:00.000Z", now)).toBe("updated 2 d ago");
+});
+
+test("the bar's pieces, the step label and its text alternative", () => {
+  const l = progressLine(plan(["done", "done", "doing", "todo", "dropped", "todo", "todo", "todo"]), true)!;
+  expect(l.segs).toEqual(["done", "done", "doing", "todo", "todo", "todo", "todo"]);
+  expect(l.label).toBe("Step 3 of 7");
+  expect(l.short).toBe("3 of 7");
+  expect(l.alt).toBe("2 of 7 steps done");
+  // No doing step: the first to-do is the one on now.
+  expect(progressLine(plan(["done", "todo", "todo"]), true)!.segs).toEqual(["done", "doing", "todo"]);
+  // After the run nothing glows, and the label counts what got done.
+  const ended = progressLine(plan(["done", "done", "doing", "todo"]), false)!;
+  expect(ended.segs).toEqual(["done", "done", "todo", "todo"]);
+  expect(ended.label).toBe("2 of 4 done");
+  expect(progressLine(plan(["done", "done"]), true)!.label).toBe("Step 2 of 2");
+});
+
+test("dropdown footer and short ages", () => {
+  const p: { items: { text: string; state: string; added?: boolean }[]; at: string } = { items: [{ text: "a", state: "done" }, { text: "b", state: "todo", added: true }, { text: "c", state: "dropped" }], at: "2026-12-13T10:05:00.000Z" };
+  expect(planFoot(p)).toBe("1 of 2 done · 1 step added during the run");
+  expect(planFoot({ ...p, items: p.items.slice(0, 1) })).toBe("1 of 1 done");
+  const now = Date.parse("2026-12-13T10:05:30.000Z");
+  expect(shortAge("2026-12-13T10:05:00.000Z", now)).toBe("now");
+  expect(shortAge("2026-12-13T10:03:00.000Z", now)).toBe("2m");
+  expect(shortAge("2026-12-13T07:00:00.000Z", now)).toBe("3h");
 });

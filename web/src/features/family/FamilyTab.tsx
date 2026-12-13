@@ -1,6 +1,7 @@
 // The Tasks tab (DrawerTab "family"): on a feature's top ticket its status on top (StatusBlock), then the whole feature from its top ticket down, grouped and folded, with each ticket's model, cost and
 // status, a short view of the clicked row, the plan controls of a main ticket, and "Add tickets…" (GatherDialog).
 import { PlanLine } from "../board/PlanLine";
+import { PlanSteps } from "../board/PlanSteps";
 import { planLive, progressLine } from "../board/runPlan";
 import { resolveRun, runText } from "../../lib/models";
 import { useEffect, useMemo, useState } from "react";
@@ -47,11 +48,24 @@ const DONE_PAGE = 50;
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
-/** A task's progress line from its run plan (the family view's copy, else the ticket's), as on its card. */
-function rowPlan(t: Ticket, v: FamilyViewRow | undefined) {
+/** A task's progress line from its run plan (the family view's copy, else the ticket's), as on its card. Tapping it
+ *  unfolds the full plan under the row (mockup c); tapping again folds it. */
+function RowPlan({ t, v, open, onToggle }: { t: Ticket; v: FamilyViewRow | undefined; open: boolean; onToggle: () => void }) {
   const plan = v?.runPlan ?? t.runPlan ?? null;
-  const line = plan ? progressLine(plan, planLive(t, plan, t.status === "in_progress" || !!t.running)) : null;
-  return line && <PlanLine line={line} className="ft-plan" />;
+  const live = !!plan && planLive(t, plan, t.status === "in_progress" || !!t.running);
+  const line = plan ? progressLine(plan, live) : null;
+  if (!plan || !line) return null;
+  const id = `ft-plan-${t.id}`;
+  return (
+    <>
+      <button type="button" className="ft-plan-btn" aria-expanded={open} aria-controls={open ? id : undefined}
+        aria-label={`${open ? "Fold" : "Unfold"} the plan of ${t.title}: ${line.alt}`} onClick={onToggle}>
+        <ChevronRightIcon size={12} className="ft-plan-chev" aria-hidden />
+        <PlanLine line={line} className="ft-plan" />
+      </button>
+      {open && <PlanSteps id={id} plan={plan} live={live} className="ft-plan-list" />}
+    </>
+  );
 }
 
 export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTicket, onError, onMarkDone, onAddMore }: {
@@ -93,6 +107,8 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
   // Folded: groups whose children are all settled, unless the user opened them (and the one holding the opened ticket).
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [peek, setPeek] = useState<string | null>(null);
+  // Tasks whose plan is unfolded under their row (kept while the tab stays open).
+  const [planOpen, setPlanOpen] = useState<Record<string, boolean>>({});
   // The Done fold: the user's open/fold for the opened ticket, else it follows that ticket (open when it is a finished
   // task, so a jump to it lands on its row); donePage: finished rows drawn.
   const [doneChoice, setDoneChoice] = useState<{ id: string; open: boolean } | null>(null);
@@ -209,7 +225,8 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
         {/* Its AI's face (Claude's or Codex's) in the row's state (the words beside it say the state too). */}
         <span className="ft-face" aria-hidden><ChatBot.Provider value={ticketProvider(t, profile)}><ClaudeFace mood={familyMood(groupState)} size={24} /></ChatBot.Provider></span>
         {/* The title and its line open a short summary of the task (keyboard: Tab, then Enter). */}
-        <button type="button" className="ft-open ft-body" onClick={() => setPeek(peek === t.id ? null : t.id)} aria-expanded={peek === t.id} title={t.title}>
+        <div className="ft-body">
+        <button type="button" className="ft-open" onClick={() => setPeek(peek === t.id ? null : t.id)} aria-expanded={peek === t.id} title={t.title}>
           <span className="ft-title">{subRow(r) && <span className="part-chip ft-sub">Sub-feature</span>}{t.important && <ImportantStar />}{t.title}</span>
           <span className="ft-meta">
             {subRow(r)
@@ -220,8 +237,10 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
             <span className={`ft-st ${STATE_CLASS[groupState]}`}>{shownState(groupState)}</span>
             {v && cost(r) > 0 && <span className="ft-cost" title="Share of your 5-hour window">{planPct(cost(r))}</span>}
           </span>
-          {!group && !subRow(r) && rowPlan(t, v)}
         </button>
+        {/* Its plan's line sits outside the title button: it is its own button that unfolds the plan under the row. */}
+        {!group && !subRow(r) && <RowPlan t={t} v={v} open={!!planOpen[t.id]} onToggle={() => setPlanOpen((o) => ({ ...o, [t.id]: !o[t.id] }))} />}
+        </div>
         {(subRow(r) || (t.tool && r.depth > 0) || (hideableCard(t) && r.depth > 0)) && (
           <span className="ft-actions">
             {subRow(r) ? (
