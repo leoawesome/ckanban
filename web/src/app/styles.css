@@ -7434,7 +7434,7 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 .bw-signed-main { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
 .bw-signed-site { min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
 .bw-signed-sub { color: var(--muted); font-size: var(--fs-xs); overflow-wrap: anywhere; }
-/* Its state and, when signed out or ending, the fix (Copy again / Sign in by hand). */
+/* Its state and, when signed out or ending, the fix (Copy again / Sign in). */
 .bw-signed-side { display: flex; flex-direction: column; align-items: flex-end; gap: var(--sp-2h); flex: none; }
 .bw-signed-side .browser-tag { margin: 0; }
 .bw-signed-side .btn.small { min-height: 40px; padding: var(--sp-2) var(--sp-4); font-size: var(--fs-sm); }
