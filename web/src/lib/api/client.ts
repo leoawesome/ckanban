@@ -15,7 +15,7 @@ const queryOf = (q: Record<string, number | undefined>): string => {
   return parts.length ? `?${parts.join("&")}` : "";
 };
 import type { Health, Profile, RepoKind, SetupDetection, Snippet, SnippetInput, TicketPage, TicketRow, VersionHistory } from "./types/board";
-import type { BrowsersState, DeviceView } from "./types/browsers";
+import type { BrowsersState, ChromeProfile, ChromeProfileSite, CopiedLogin, CopyLoginsResult, DeviceView } from "./types/browsers";
 import type { DiskSpace, FreeUp, RestartState, UpdateInstall, VersionInfo } from "./types/disk";
 import type { ProviderInfo } from "./types/providers";
 import type { ProviderId } from "../models";
@@ -106,8 +106,10 @@ export const api = {
   renameBrowser: (deviceId: string, name: string) => req<BrowsersState>("PATCH", `/api/browsers/${encodeURIComponent(deviceId)}`, { name }),
   removeBrowser: (deviceId: string) => req<BrowsersState>("DELETE", `/api/browsers/${encodeURIComponent(deviceId)}`),
   /** Board browsers (server: board-browsers.ts, routes in http.ts /api/board-browsers). */
-  addBoardBrowser: (name: string) => req<BrowsersState & { added: string }>("POST", "/api/board-browsers", { name }),
-  updateBoardBrowser: (id: string, patch: { name?: string; keepRunning?: boolean; startUrl?: string | null }) =>
+  addBoardBrowser: (input: { name: string; note?: string; sharing?: "shared" | "single" }) => req<BrowsersState & { added: string }>("POST", "/api/board-browsers", input),
+  /** The own-Chrome opt-in: lets a ticket pick the user's own Chrome (Claude only). */
+  setOwnChrome: (on: boolean) => req<BrowsersState>("PATCH", "/api/board-browsers", { ownChrome: on }),
+  updateBoardBrowser: (id: string, patch: { name?: string; keepRunning?: boolean; startUrl?: string | null; note?: string | null; sharing?: "shared" | "single"; default?: true }) =>
     req<BrowsersState>("PATCH", `/api/board-browsers/${encodeURIComponent(id)}`, patch),
   /** Deletes its folder and logins; refused while a task uses it. */
   removeBoardBrowser: (id: string) => req<BrowsersState>("DELETE", `/api/board-browsers/${encodeURIComponent(id)}`),
@@ -124,6 +126,13 @@ export const api = {
   /** A tap (x, y as shares of the picture) or typing passed to that login tab. */
   boardBrowserInput: (id: string, ev: { type: "click"; x: number; y: number } | { type: "text"; text: string } | { type: "key"; key: "Enter" | "Backspace" | "Tab" }) =>
     req<{ ok: true }>("POST", `/api/board-browsers/${encodeURIComponent(id)}/input`, ev),
+  /** Chrome profiles on this Mac and a profile's signed-in sites (no cookie values), to copy logins from. */
+  chromeProfiles: () => req<{ profiles: ChromeProfile[] }>("GET", "/api/chrome-profiles"),
+  chromeProfileSites: (folder: string) => req<{ profile: ChromeProfile; sites: ChromeProfileSite[] }>("GET", `/api/chrome-profiles/${encodeURIComponent(folder)}/sites`),
+  /** A one-time copy of the ticked sites' logins into a board browser (the Mac asks for its password; Google never copied). */
+  copyLogins: (id: string, profile: string, sites: string[]) =>
+    req<CopyLoginsResult>("POST", `/api/board-browsers/${encodeURIComponent(id)}/copy-logins`, { profile, sites }),
+  copiedLogins: (id: string) => req<{ sites: CopiedLogin[] }>("GET", `/api/board-browsers/${encodeURIComponent(id)}/copied-logins`),
   closeBoardBrowser: (id: string) => req<BrowsersState & { closed: boolean; message: string }>("POST", `/api/board-browsers/${encodeURIComponent(id)}/close`),
   devices: () => req<DeviceView[]>("GET", "/api/devices"),
   saveDevice: (input: { name: string; description?: string; capacity?: number }) => req<DeviceView[]>("POST", "/api/devices", input),

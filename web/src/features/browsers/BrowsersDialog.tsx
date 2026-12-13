@@ -1,154 +1,52 @@
-import { useEffect, useId, useRef, useState } from "react";
-import { api, subscribe, type BoardBrowserView, type BrowserHolder, type BrowserPick, type BrowsersState, type ChromeBrowser } from "../../lib/api";
+import { useEffect, useRef, useState } from "react";
+import { api, subscribe, type BoardBrowserView, type BrowserHolder, type BrowsersState, type ChromeBrowser, type CopiedLogin } from "../../lib/api";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
-import { Modal, useFormDirty } from "../../components/Modal";
+import { Modal } from "../../components/Modal";
 import { FormError, LoadState, SavedNote, useSavedFlash } from "../../components/formParts";
-import { PlusIcon } from "../../components/icons";
+import { ChevronRightIcon, PlusIcon, StarIcon } from "../../components/icons";
 import { timeAgo } from "../../lib/time";
 import { useNow } from "../../hooks/useNow";
 import { usePhone } from "../../hooks/usePhone";
+import { useBackEntry } from "../../app/backEntry";
 import { machine } from "../../lib/host";
+import { PhoneBar } from "../schedules/AutomationsDialog";
+import { BrowserChoiceDialog, ownPicks, picksText } from "./BrowserChoice";
+import { NewBrowserDialog, SharingChoice } from "./NewBrowserDialog";
 
-/** A board's or ticket's chrome setting meaning "ask each time" (server: chromes.ts ASK_CHROME). */
-export const ASK_CHROME = "ask";
+/** What the right side (on a phone: its own screen) shows: one board browser, your own Chrome, or each board's choice. */
+type Pane = { kind: "browser"; id: string } | { kind: "own" } | { kind: "boards" };
+const samePane = (a: Pane | null, b: Pane) => !!a && a.kind === b.kind && (a.kind !== "browser" || (b.kind === "browser" && a.id === b.id));
 
-/** How a Chrome reads in menus: the user's name, else Claude in Chrome's own display name. */
-export function chromeLabel(b: Pick<ChromeBrowser, "name" | "label"> | undefined): string {
-  return b?.name || (b?.label ? `${b.label} (unnamed)` : "Unnamed Chrome");
-}
-
-/** Browsers state for any component, kept live (browsers.updated). */
-export function useBrowsers(): BrowsersState | null {
-  const [state, setState] = useState<BrowsersState | null>(null);
-  useEffect(() => {
-    const load = () => void api.browsers().then(setState, () => {});
-    load();
-    return subscribe((e) => (e.type === "browsers.updated" || e.type === "profile.updated") && load());
-  }, []);
-  return state;
-}
-
-const samePick = (a: BrowserPick, b: BrowserPick) => a.kind === b.kind && (a.id ?? "") === (b.id ?? "");
-
-/** How one chosen browser reads in a chip or list: its name, "(your own Chrome)" for an extension Chrome. */
-export function pickLabel(p: BrowserPick, state: BrowsersState): string {
-  if (p.kind === "ask") return "Ask each time";
-  if (p.kind === "board") return state.boardBrowsers.find((b) => b.id === p.id)?.name ?? "A removed browser";
-  const c = state.browsers.find((b) => b.deviceId === p.id);
-  return c ? `${chromeLabel(c)} (your own Chrome)` : "A removed Chrome";
-}
-
-/** "Fatt Interior WhatsApp, Personal WhatsApp" for a list, or null when nothing is chosen. */
-export function picksText(picks: BrowserPick[] | null | undefined, state: BrowsersState): string | null {
-  return picks?.length ? picks.map((p) => pickLabel(p, state)).join(", ") : null;
+/** A board browser's line in the list: default, sharing, how many tasks use it, and sign-in. */
+function listLine(b: BoardBrowserView): string {
+  const parts: string[] = [];
+  if (b.default) parts.push("Default");
+  parts.push(b.sharing === "single" ? "One at a time" : "Shared");
+  if (b.inUse > 0) parts.push(b.sharing === "single" ? "in use" : `${b.inUse} task${b.inUse === 1 ? "" : "s"} now`);
+  if (b.signIn === "Needs sign-in") parts.push("needs sign-in");
+  else if (b.signIn === "Signed in" && !b.inUse) parts.push("signed in");
+  return parts.map((p, i) => (i ? p : p[0].toUpperCase() + p.slice(1))).join(" · ");
 }
 
 /**
- * Tick one or more browsers, each with a note on what it is for (Claude reads it). Lists the board browsers, then the
- * named own Chromes, then "Ask each time"; a chosen browser that was removed still shows, so it can be unticked.
- */
-export function BrowserPicker({ state, value, onChange }: {
-  state: BrowsersState;
-  value: BrowserPick[];
-  onChange: (next: BrowserPick[]) => void;
-}) {
-  const uid = useId();
-  const options: { pick: BrowserPick; label: string; own?: boolean }[] = [
-    ...state.boardBrowsers.map((b) => ({ pick: { kind: "board" as const, id: b.id }, label: b.name })),
-    ...state.browsers.filter((b) => b.name).map((b) => ({ pick: { kind: "chrome" as const, id: b.deviceId }, label: b.name, own: true })),
-  ];
-  // Chosen ones no longer listed (removed, or an own Chrome without a name) and "Ask each time" when chosen or useful.
-  for (const p of value) {
-    if (p.kind !== "ask" && !options.some((o) => samePick(o.pick, p))) options.push({ pick: { kind: p.kind, id: p.id }, label: pickLabel(p, state) });
-  }
-  const askUseful = state.browsers.some((b) => b.name) || value.some((p) => p.kind === "ask");
-  if (askUseful) options.push({ pick: { kind: "ask" }, label: "Ask each time which of your own Chromes" });
-
-  const toggle = (pick: BrowserPick, on: boolean) =>
-    onChange(on ? [...value, pick] : value.filter((p) => !samePick(p, pick)));
-  const setNote = (pick: BrowserPick, note: string) =>
-    onChange(value.map((p) => (samePick(p, pick) ? { ...p, note } : p)));
-
-  if (!options.length) return <p className="muted small">No browsers yet. Add a board browser above, or name one of your own Chromes.</p>;
-  return (
-    <div className="browser-pick">
-      {options.map(({ pick, label, own }, i) => {
-        const chosen = value.find((p) => samePick(p, pick));
-        const id = `${uid}-${i}`;
-        return (
-          <div key={`${pick.kind}:${pick.id ?? ""}`} className="browser-opt">
-            <input type="checkbox" id={id} checked={!!chosen} onChange={(e) => toggle(pick, e.target.checked)} />
-            <div className="browser-opt-main">
-              <label htmlFor={id}>{label}{own && <span className="muted small"> (your own Chrome)</span>}</label>
-              {chosen && pick.kind !== "ask" && (
-                <input type="text" value={chosen.note ?? ""} maxLength={200} aria-label={`What ${label} is for`}
-                  placeholder="What it is for (optional)"
-                  onChange={(e) => setNote(pick, e.target.value)} />
-              )}
-            </div>
-          </div>
-        );
-      })}
-      <span className="muted small">Claude reads the note to know which browser to use for which job.</span>
-    </div>
-  );
-}
-
-/** A board's or ticket's list, or its old single Chrome read as a list of one (server: chromes.rs own_picks). */
-export function ownPicks(x: { browsers?: BrowserPick[] | null; chrome?: string | null }): BrowserPick[] | null {
-  if (x.browsers?.length) return x.browsers;
-  if (!x.chrome) return null;
-  return x.chrome === ASK_CHROME ? [{ kind: "ask" }] : [{ kind: "chrome", id: x.chrome }];
-}
-
-/** A picked list as it is saved: notes trimmed, an empty note left out; null when nothing is picked. */
-export function cleanPicks(draft: BrowserPick[]): BrowserPick[] | null {
-  const clean = draft.map((d) => (d.note?.trim() ? { ...d, note: d.note.trim() } : { kind: d.kind, ...(d.id ? { id: d.id } : {}) }));
-  return clean.length ? clean : null;
-}
-
-/**
- * Follow the choice above (the board's or main ticket's) or pick these runs' own browsers: a ticket's Browsers window
- * and a schedule's form.
- */
-export function BrowsersChoice({ state, name, defaultLabel, ownLabel, mine, onMine, value, onChange }: {
-  state: BrowsersState;
-  /** The radio group's name (unique on the page). */
-  name: string;
-  defaultLabel: string;
-  ownLabel: string;
-  mine: boolean;
-  onMine: (mine: boolean) => void;
-  value: BrowserPick[];
-  onChange: (next: BrowserPick[]) => void;
-}) {
-  return (
-    <>
-      <label className="browser-opt">
-        <input type="radio" name={name} checked={!mine} onChange={() => onMine(false)} />
-        <span className="browser-opt-main">{defaultLabel}</span>
-      </label>
-      <label className="browser-opt">
-        <input type="radio" name={name} checked={mine} onChange={() => onMine(true)} />
-        <span className="browser-opt-main">{ownLabel}</span>
-      </label>
-      {mine && <BrowserPicker state={state} value={value} onChange={onChange} />}
-    </>
-  );
-}
-
-/**
- * More → Browsers, one page: the board's own browsers (board-browsers.ts: Chromes the board starts, each with its own
- * logins) as cards, Add, the user's own Chromes through the Claude extension (chromes.ts) folded, then the browsers
- * each board uses.
+ * More → Browsers (mockup b, the Automations frame): the board's browsers in a list (default first in its own order,
+ * your own Chrome as one row, each board's choice), then the picked one's page: name, what it is for, sharing,
+ * signed-in sites, Open window, Import more logins, Make default, Remove. A phone shows the list, then one page.
  */
 export function BrowsersDialog({ onClose, onOpenTicket }: {
   onClose: () => void;
   /** Opens a holder's ticket (on its board). */
   onOpenTicket?: (board: string, id: string) => void;
 }) {
+  const phone = usePhone();
   const [state, setState] = useState<BrowsersState | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [pane, setPane] = useState<Pane | null>(null);
+  /** Phone only: the picked page is showing (else the list). */
+  const [phoneOpen, setPhoneOpen] = useState(false);
+  const [adding, setAdding] = useState(false);
+  /** What the last login copy said, shown on that browser's page. */
+  const [copyMsg, setCopyMsg] = useState<{ id: string; text: string } | null>(null);
   useNow();
 
   const load = () => void api.browsers().then((s) => { setState(s); setError(null); }, (e) => setError(e.message));
@@ -156,91 +54,129 @@ export function BrowsersDialog({ onClose, onOpenTicket }: {
     load();
     return subscribe((e) => (e.type === "browsers.updated" || e.type === "profile.updated") && load());
   }, []);
-
-  /** Runs a change for one row; its error is returned so that row shows it under itself. */
-  const act = async (fn: () => Promise<BrowsersState>): Promise<string | null> => {
-    try {
-      setState(await fn());
-      return null;
-    } catch (e) {
-      return (e as Error).message;
-    }
-  };
-
-  const own = state?.browsers ?? [];
+  // Desktop opens on the default browser; a removed browser's page falls back to it.
   const boardBrowsers = state?.boardBrowsers ?? [];
-  const canPick = boardBrowsers.length > 0 || own.some((b) => b.name);
+  const fallback: Pane | null = boardBrowsers.length ? { kind: "browser", id: (boardBrowsers.find((b) => b.default) ?? boardBrowsers[0]).id } : state ? { kind: "own" } : null;
+  const current: Pane | null = pane && (pane.kind !== "browser" || boardBrowsers.some((b) => b.id === pane.id)) ? pane : fallback;
+
+  const open = (p: Pane) => { setPane(p); setPhoneOpen(true); };
+  const back = () => setPhoneOpen(false);
+  useBackEntry(phone && phoneOpen, back);
+
+  const detail = phone && phoneOpen;
+  const picked = current?.kind === "browser" ? boardBrowsers.find((b) => b.id === current.id) ?? null : null;
+  const title = !detail ? "Browsers" : picked ? picked.name : current?.kind === "own" ? "Your own Chrome" : "Browsers each board uses";
 
   return (
-    <Modal title="Browsers" onClose={onClose} focusDialog>
-      <div className="browsers">
-        <p className="muted small browsers-intro">
-          Board browsers are Chrome windows the board keeps for itself, each with its own logins. They keep working when you switch Claude account.
-        </p>
-        {!state && <LoadState error={error} onRetry={load} rows={3} className="browsers-loading" />}
-        {state && (
-          <>
-            <h3 className="browsers-h">Board browsers</h3>
-            {!state.chrome.installed && state.chrome.message && <div className="browsers-note">{state.chrome.message}</div>}
-            {!boardBrowsers.length && state.chrome.installed && (
-              <p className="muted small">None yet. Add one for each set of logins a task needs, for example a business WhatsApp.</p>
-            )}
-            {boardBrowsers.map((b) => (
-              <BoardBrowserCard key={b.id} browser={b} chromeInstalled={state.chrome.installed} setState={setState} onOpenTicket={onOpenTicket} />
-            ))}
-            <AddBoardBrowser disabled={!state.chrome.installed} onAdded={setState} />
-
-            <details className="browsers-own" open={!boardBrowsers.length}>
-              <summary>Your own Chrome (through the Claude extension){own.length ? ` · ${own.length}` : ""}</summary>
-              {!own.length && (
-                <p className="muted small">
-                  No Chrome seen yet. A Chrome shows up here after a task has used the browser while it was connected to Claude in Chrome.
+    <Modal title={title} onClose={onClose} wide className="auto-modal bw-modal" bare={detail} focusDialog>
+      {!state && <LoadState error={error} onRetry={load} rows={3} className="browsers-loading" />}
+      {state && (
+        <div className="auto-wrap">
+          {!detail && (
+            <div className="auto-side bw-side">
+              {phone && (
+                <p className="auto-intro bw-list-intro">
+                  Chromes the board keeps on your {machine()}, each with its own logins. Every AI can use them, with no extension sign-in.
                 </p>
               )}
-              {own.map((b) => (
-                <BrowserRow key={b.deviceId} browser={b} connected={state.connected.includes(b.deviceId)} listedAt={state.listedAt}
-                  onRename={(name) => act(() => api.renameBrowser(b.deviceId, name))}
-                  onRemove={() => act(() => api.removeBrowser(b.deviceId))} />
-              ))}
-              <p className="muted small browsers-own-foot">These depend on the Claude extension and on the Claude account it is signed in to.</p>
-            </details>
-
-            <h3 className="browsers-h">Browsers each board uses</h3>
-            {!canPick && <p className="muted small">Add a board browser or name one of your own Chromes, then pick it for a board here.</p>}
-            {canPick && (
-              <div>
-                {state.boards.map((p) => <BoardPick key={p.slug} board={p} state={state} onSaved={setState} />)}
+              {!state.chrome.installed && state.chrome.message && <div className="browsers-note bw-side-note">{state.chrome.message}</div>}
+              <div className="auto-list" role="list" aria-label="Browsers">
+                {boardBrowsers.map((b) => {
+                  const p: Pane = { kind: "browser", id: b.id };
+                  const warn = b.signIn === "Needs sign-in";
+                  const tone = warn ? "blocked" : b.signIn === "Signed in" ? "ok" : "";
+                  return (
+                    <button key={b.id} type="button" role="listitem" className={`auto-item${!phone && samePane(current, p) ? " sel" : ""}`} onClick={() => open(p)}>
+                      <span className={`auto-dot ${tone}`} role="img" aria-label={b.signIn} title={b.signIn} />
+                      <span className="auto-item-main">
+                        <span className="auto-item-name">{b.name}{b.default && <StarIcon size={12} className="bw-star" />}</span>
+                        <span className="auto-item-sub">{listLine(b)}</span>
+                      </span>
+                      {phone && <ChevronRightIcon size={16} className="auto-chev" />}
+                    </button>
+                  );
+                })}
+                <button type="button" role="listitem" className={`auto-item${!phone && current?.kind === "own" ? " sel" : ""}`} onClick={() => open({ kind: "own" })}>
+                  <span className="auto-dot" role="img" aria-label={state.ownChrome ? "On" : "Off"} />
+                  <span className="auto-item-main">
+                    <span className="auto-item-name">Your own Chrome</span>
+                    <span className="auto-item-sub">Claude only · {state.ownChrome ? "on" : "off"}</span>
+                  </span>
+                  {phone && <ChevronRightIcon size={16} className="auto-chev" />}
+                </button>
+                {state.boards.length > 0 && (
+                  <button type="button" role="listitem" className={`auto-item bw-boards-item${!phone && current?.kind === "boards" ? " sel" : ""}`} onClick={() => open({ kind: "boards" })}>
+                    <span className="auto-item-main">
+                      <span className="auto-item-name">Browsers each board uses</span>
+                      <span className="auto-item-sub">{state.boards.length} board{state.boards.length === 1 ? "" : "s"}</span>
+                    </span>
+                    {phone && <ChevronRightIcon size={16} className="auto-chev" />}
+                  </button>
+                )}
               </div>
-            )}
-            <div className="browsers-note">
-              A task only uses the browsers ticked for its board, unless the task picks its own. If one needs sign-in, Claude stops and tells you.
+              <div className="auto-side-actions">
+                <button type="button" className="btn icon-label" disabled={!state.chrome.installed} onClick={() => setAdding(true)}><PlusIcon size={14} aria-hidden /> New browser</button>
+              </div>
             </div>
-          </>
-        )}
-        {state && <FormError>{error}</FormError>}
-      </div>
+          )}
+          {(!phone || phoneOpen) && current && (
+            <div className="auto-main">
+              {phone && <PhoneBar title={title} onBack={back} />}
+              <div className="bw-pane">
+                {picked && (
+                  <BrowserPage key={picked.id} browser={picked} only={boardBrowsers.length === 1} chromeInstalled={state.chrome.installed}
+                    setState={setState} onOpenTicket={onOpenTicket} copyMsg={copyMsg?.id === picked.id ? copyMsg.text : null}
+                    onCopied={(text, s) => { setState(s); setCopyMsg(text ? { id: picked.id, text } : null); }} />
+                )}
+                {current.kind === "own" && <OwnChromePage state={state} setState={setState} />}
+                {current.kind === "boards" && <BoardsPage state={state} onSaved={setState} />}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+      {adding && (
+        <NewBrowserDialog onClose={() => setAdding(false)}
+          onDone={(id, message, s) => {
+            setState(s);
+            setAdding(false);
+            setPane({ kind: "browser", id });
+            setPhoneOpen(true);
+            setCopyMsg(message ? { id, text: message } : null);
+          }} />
+      )}
     </Modal>
   );
 }
 
-/** One board browser: name, Signed in / Needs sign-in, last site and use, Open window or Sign in, keep running, rename, remove. */
-function BoardBrowserCard({ browser: b, chromeInstalled, setState, onOpenTicket }: {
+/** One board browser's page (mockup b's right side). */
+function BrowserPage({ browser: b, only, chromeInstalled, setState, onOpenTicket, copyMsg, onCopied }: {
   browser: BoardBrowserView;
+  /** The only board browser: it can't be removed ("Any board browser" needs one to start in). */
+  only: boolean;
   chromeInstalled: boolean;
   setState: (s: BrowsersState) => void;
   onOpenTicket?: (board: string, id: string) => void;
+  copyMsg: string | null;
+  onCopied: (message: string | null, s: BrowsersState) => void;
 }) {
-  const [renaming, setRenaming] = useState(false);
+  const phone = usePhone();
   const [name, setName] = useState(b.name);
+  const [note, setNote] = useState(b.note);
   const [startUrl, setStartUrl] = useState(b.startUrl ?? "");
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
-  /** "✓ Saved" beside a setting that saves by itself (name, Keep running, start page). */
+  const [importing, setImporting] = useState(false);
+  const [copied, setCopied] = useState<CopiedLogin[] | null>(null);
   const saved = useSavedFlash();
   useEffect(() => setName(b.name), [b.name]);
+  useEffect(() => setNote(b.note), [b.note]);
   useEffect(() => setStartUrl(b.startUrl ?? ""), [b.startUrl]);
+  // Its copied sites: read when the page opens and after an import (one small file per browser).
+  const loadCopied = () => void api.copiedLogins(b.id).then((r) => setCopied(r.sites), () => setCopied([]));
+  useEffect(loadCopied, [b.id]);
 
   const run = async <T extends BrowsersState>(what: string, fn: () => Promise<T>): Promise<T | null> => {
     setBusy(what);
@@ -256,9 +192,9 @@ function BoardBrowserCard({ browser: b, chromeInstalled, setState, onOpenTicket 
       setBusy(null);
     }
   };
-  const open = async () => {
+  const open = async (url?: string) => {
     setMessage(null);
-    const r = await run("open", () => api.openBoardBrowser(b.id));
+    const r = await run("open", () => api.openBoardBrowser(b.id, url));
     if (r) setMessage(r.message);
   };
   const close = async () => {
@@ -268,8 +204,14 @@ function BoardBrowserCard({ browser: b, chromeInstalled, setState, onOpenTicket 
   };
   const saveName = async () => {
     const clean = name.trim();
-    if (!clean || clean === b.name) { setName(b.name); setRenaming(false); return; }
-    if (await run("rename", () => api.updateBoardBrowser(b.id, { name: clean }))) { setRenaming(false); saved.flash(); }
+    if (!clean || clean === b.name) { setName(b.name); return; }
+    if (await run("rename", () => api.updateBoardBrowser(b.id, { name: clean }))) saved.flash();
+    else setName(b.name);
+  };
+  const saveNote = async () => {
+    const clean = note.trim();
+    if (clean === b.note) return;
+    if (await run("note", () => api.updateBoardBrowser(b.id, { note: clean || null }))) saved.flash();
   };
   const saveStart = async () => {
     const v = startUrl.trim();
@@ -278,71 +220,92 @@ function BoardBrowserCard({ browser: b, chromeInstalled, setState, onOpenTicket 
     else saved.flash();
   };
 
-  const phone = usePhone();
   const needsSignIn = b.signIn === "Needs sign-in";
-  const notChecked = b.signIn === "Not checked";
   const running = b.state === "hidden" || b.state === "visible";
   const inUse = b.inUse > 0;
-  const where = needsSignIn && b.signInSite ? `logged out of ${b.signInSite}` : b.lastSite ? b.lastSite.site : notChecked ? "no site opened yet" : null;
-  // A browser that isn't running keeps what the last look said, with when.
-  const checked = !running && b.checkedAt && !notChecked ? `checked ${timeAgo(b.checkedAt)}` : null;
-  const used = b.lastUsedAt ? `used ${timeAgo(b.lastUsedAt)}` : null;
-  const stateText = b.state === "visible" ? `Window open on your ${machine()}` : b.state === "starting" ? "Starting…" : b.state === "closing" ? "Closing…" : null;
+  const stateText = b.state === "visible" ? `Window open on your ${machine()}` : b.state === "hidden" ? "Window hidden"
+    : b.state === "starting" ? "Starting…" : b.state === "closing" ? "Closing…" : "Not running";
+  const used = b.lastUsedAt ? `used ${timeAgo(b.lastUsedAt)}` : "not used yet";
   const onMac = phone ? ` on the ${machine()}` : "";
+  const ids = `bw-${b.id}`;
+  // Signed in to: each copied site, plus the site it is logged out of when that isn't one of them.
+  const outSite = needsSignIn ? b.signInSite : null;
+  const rows = (copied ?? []).map((c) => ({ site: c.site, ok: c.site !== outSite, text: c.site === outSite ? "Logged out · copy again" : `✓ copied from Chrome “${c.from}”` }));
+  if (outSite && !rows.some((r) => r.site === outSite)) rows.push({ site: outSite, ok: false, text: "Logged out · sign in again" });
+
   return (
-    <div className="browser board-browser">
-      <span className={`browser-dot${needsSignIn ? " warn" : notChecked ? " off" : ""}`} />
-      <div className="browser-meta">
-        {renaming ? (
-          <input value={name} autoFocus maxLength={40} aria-label="Browser name" onChange={(e) => setName(e.target.value)}
-            onBlur={() => void saveName()}
-            onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") { e.stopPropagation(); setName(b.name); setRenaming(false); } }} />
-        ) : <span className="browser-name">{b.name} <SavedNote shown={saved.shown} /></span>}
-        <span className="muted small">
-          <span className={`browser-tag${needsSignIn ? " warn" : notChecked ? " off" : ""}`}>{b.signIn}</span>
-          {inUse && <span className="browser-tag busy">In use by a task</span>}
-          {[checked, where, used, stateText].filter(Boolean).join(" · ")}
-        </span>
-        {needsSignIn && running && <SignInScreen id={b.id} site={b.signInSite} />}
-        <div className="browser-acts">
-          {needsSignIn
-            ? <button className="btn primary" disabled={!chromeInstalled || !!busy} onClick={() => void open()}>{busy === "open" ? "Opening…" : phone ? `Sign in on the ${machine()}` : `Sign in on your ${machine()}`}</button>
-            : <button className="btn" disabled={!chromeInstalled || !!busy} onClick={() => void open()}>{busy === "open" ? "Opening…" : `Open window${onMac}`}</button>}
-          {b.state === "visible" && !inUse && (
-            <button className="btn ghost" disabled={!!busy} onClick={() => void close()}>{busy === "close" ? "Closing…" : "Close window"}</button>
-          )}
-          {!renaming && <button className="btn ghost" disabled={!!busy} onClick={() => setRenaming(true)}>Rename</button>}
-          {!inUse && <button className="btn ghost danger browser-remove-btn" disabled={!!busy} onClick={() => setConfirming(true)}>Remove</button>}
-        </div>
-        {inUse && <BrowserHolders holders={b.holders ?? []} pending={b.windowPending} onOpenTicket={onOpenTicket} />}
-        {!inUse && <span className="muted small">
-          {phone
-            ? needsSignIn && running
-              ? `Or sign in above, from this phone. The button opens a window on the ${machine()}, not on this phone.`
-              : `Opens a Chrome window on the ${machine()}, not on this phone.`
-            : needsSignIn || notChecked
-              ? `Opens a Chrome window on your ${machine()}. Sign in to the sites this browser needs, then close it.`
-              : `Opens a Chrome window on your ${machine()}.`}
-        </span>}
-        <label className="browser-keep">
-          <input type="checkbox" role="switch" className="switch" checked={b.keepRunning} disabled={!!busy}
-            onChange={async (e) => { if (await run("keep", () => api.updateBoardBrowser(b.id, { keepRunning: e.target.checked }))) saved.flash(); }} />
-          <span>
-            Keep running
-            <span className="muted small">Stays open in the background, for tasks that watch a page all day.</span>
-          </span>
-        </label>
-        {b.keepRunning && (
-          <label className="browser-start">
-            <span className="muted small">Opens at</span>
-            <input value={startUrl} maxLength={300} placeholder="e.g. web.whatsapp.com" aria-label="Page it opens at" inputMode="url" autoCapitalize="off" autoCorrect="off"
-              onChange={(e) => setStartUrl(e.target.value)} onBlur={() => void saveStart()}
-              onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
-          </label>
-        )}
-        {message && <span className="browser-msg small">{message}</span>}
-        {(error || b.error) && <span className="form-error small" role="alert">{error ?? b.error}</span>}
+    <div className="bw-page">
+      <div className="bw-title">
+        <input className="auto-name" value={name} maxLength={40} aria-label="Browser name" onChange={(e) => setName(e.target.value)}
+          onBlur={() => void saveName()}
+          onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") { e.stopPropagation(); setName(b.name); } }} />
+        {b.default && <span className="bw-chip"><StarIcon size={12} aria-hidden /> Default</span>}
+        <SavedNote shown={saved.shown} />
       </div>
+      <div className="muted small bw-status">
+        <span className={`browser-tag${needsSignIn ? " warn" : b.signIn === "Not checked" ? " off" : ""}`}>{b.signIn}</span>
+        {stateText} · {used}
+      </div>
+      {inUse && <BrowserHolders holders={b.holders ?? []} pending={b.windowPending} onOpenTicket={onOpenTicket} />}
+      {needsSignIn && running && <SignInScreen id={b.id} site={b.signInSite} />}
+      {copyMsg && <span className="browser-msg small">{copyMsg}</span>}
+
+      <h4 className="bw-h"><label htmlFor={`${ids}-note`}>What it is for</label></h4>
+      <input id={`${ids}-note`} value={note} maxLength={120} placeholder="e.g. General web work, GitHub, Google Docs" onChange={(e) => setNote(e.target.value)}
+        onBlur={() => void saveNote()} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
+      <span className="muted small">Every AI reads this to choose the right browser.</span>
+
+      <h4 className="bw-h" id={`${ids}-sharing`}>Sharing</h4>
+      <SharingChoice name={`${ids}-sharing`} labelledBy={`${ids}-sharing`} value={b.sharing} disabled={!!busy}
+        onChange={async (v) => { if (await run("sharing", () => api.updateBoardBrowser(b.id, { sharing: v }))) saved.flash(); }} />
+
+      <h4 className="bw-h">Signed in to</h4>
+      {copied === null ? <span className="muted small"><span className="spinner" /> Loading…</span>
+        : rows.length ? (
+          <ul className="bw-signed" aria-label="Signed in to">
+            {rows.map((r) => (
+              <li key={r.site}><span className="bw-signed-site">{r.site}</span><span className={r.ok ? "bw-ok" : "bw-out"}>{r.text}</span></li>
+            ))}
+          </ul>
+        ) : <span className="muted small">No logins copied yet. Sign in to sites in its window, or import them from a Chrome profile.</span>}
+      {copied !== null && <span className="muted small">Sites you sign in to by hand in its window (like Google) aren't listed; they stay signed in.</span>}
+
+      <div className="browser-acts bw-acts">
+        {needsSignIn
+          ? <button className="btn primary" disabled={!chromeInstalled || !!busy} onClick={() => void open()}>{busy === "open" ? "Opening…" : phone ? `Sign in on the ${machine()}` : `Sign in on your ${machine()}`}</button>
+          : <button className="btn" disabled={!chromeInstalled || !!busy} onClick={() => void open()}>{busy === "open" ? "Opening…" : `Open window${onMac}`}</button>}
+        {b.state === "visible" && !inUse && (
+          <button className="btn" disabled={!!busy} onClick={() => void close()}>{busy === "close" ? "Closing…" : "Close window"}</button>
+        )}
+        <button className="btn" disabled={!chromeInstalled || !!busy} onClick={() => setImporting(true)}>Import more logins</button>
+        {!b.default && <button className="btn" disabled={!!busy} onClick={async () => { if (await run("default", () => api.updateBoardBrowser(b.id, { default: true }))) saved.flash(); }}>Make default</button>}
+        {!inUse && !only && <button className="btn ghost danger" disabled={!!busy} onClick={() => setConfirming(true)}>Remove</button>}
+      </div>
+      {message && <span className="browser-msg small">{message}</span>}
+      {(error || b.error) && <span className="form-error small" role="alert">{error ?? b.error}</span>}
+      <span className="muted small">
+        {phone ? `Open window opens Chrome on the ${machine()}, not on this phone.` : `Open window opens Chrome on your ${machine()}. Sign in to the sites this browser needs, then close it.`}
+        {only && " It is your only browser, so it can't be removed."}
+      </span>
+
+      <h4 className="bw-h">In the background</h4>
+      <label className="browser-keep">
+        <input type="checkbox" role="switch" className="switch" checked={b.keepRunning} disabled={!!busy}
+          onChange={async (e) => { if (await run("keep", () => api.updateBoardBrowser(b.id, { keepRunning: e.target.checked }))) saved.flash(); }} />
+        <span>
+          Keep running
+          <span className="muted small">Stays open in the background, for tasks that watch a page all day.</span>
+        </span>
+      </label>
+      {b.keepRunning && (
+        <label className="browser-start">
+          <span className="muted small">Opens at</span>
+          <input value={startUrl} maxLength={300} placeholder="e.g. web.whatsapp.com" aria-label="Page it opens at" inputMode="url" autoCapitalize="off" autoCorrect="off"
+            onChange={(e) => setStartUrl(e.target.value)} onBlur={() => void saveStart()}
+            onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
+        </label>
+      )}
+
       {confirming && (
         <ConfirmDialog title={`Remove ${b.name}?`} confirmLabel="Remove" busyLabel="Removing…"
           onCancel={() => setConfirming(false)}
@@ -350,8 +313,97 @@ function BoardBrowserCard({ browser: b, chromeInstalled, setState, onOpenTicket 
             setState(await api.removeBoardBrowser(b.id));
             setConfirming(false);
           }}>
-          This deletes the browser and every login saved in it. To use those sites again, you would add a new browser and sign in again.
+          This deletes the browser and every login saved in it. Your own Chrome isn't changed.{b.default ? " Another browser becomes the default." : ""}
         </ConfirmDialog>
+      )}
+      {importing && (
+        <NewBrowserDialog importInto={{ id: b.id, name: b.name }} onClose={() => setImporting(false)}
+          onDone={(_id, msg, s) => { setImporting(false); onCopied(msg, s); loadCopied(); }} />
+      )}
+    </div>
+  );
+}
+
+/** Your own Chrome (Claude only): the opt-in switch, then the Chromes Claude in Chrome has seen, to name or forget. */
+function OwnChromePage({ state, setState }: { state: BrowsersState; setState: (s: BrowsersState) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const saved = useSavedFlash();
+  const act = async (fn: () => Promise<BrowsersState>): Promise<string | null> => {
+    try {
+      setState(await fn());
+      return null;
+    } catch (e) {
+      return (e as Error).message;
+    }
+  };
+  const toggle = async (on: boolean) => {
+    setBusy(true);
+    const failed = await act(() => api.setOwnChrome(on));
+    setError(failed);
+    if (!failed) saved.flash();
+    setBusy(false);
+  };
+  const own = state.browsers;
+  return (
+    <div className="bw-page">
+      <div className="bw-title">
+        <h3 className="bw-name">Your own Chrome</h3>
+        <span className="bw-chip">Claude only</span>
+        <SavedNote shown={saved.shown} />
+      </div>
+      <label className="browser-keep bw-switch">
+        <input type="checkbox" role="switch" className="switch" checked={state.ownChrome} disabled={busy} onChange={(e) => void toggle(e.target.checked)} />
+        <span>
+          Let a ticket use my own Chrome when I pick it
+          <span className="muted small">
+            Only Claude runs can, through the Claude extension, and only on the account it is signed in to. Off: no task ever touches your own Chrome.
+          </span>
+        </span>
+      </label>
+      <FormError>{error}</FormError>
+      {(state.ownChrome || own.length > 0) && (
+        <>
+          <h4 className="bw-h">Your Chromes Claude has seen{own.length ? ` · ${own.length}` : ""}</h4>
+          {!own.length && <p className="muted small bw-p">None yet. A Chrome shows up here after a Claude task has used it through the extension. Name it to pick it for a ticket.</p>}
+          {own.map((b) => (
+            <BrowserRow key={b.deviceId} browser={b} connected={state.connected.includes(b.deviceId)} listedAt={state.listedAt}
+              onRename={(name) => act(() => api.renameBrowser(b.deviceId, name))}
+              onRemove={() => act(() => api.removeBrowser(b.deviceId))} />
+          ))}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Each board's choice: a line per board with what it picked and Change (the pick window, mockup d). */
+function BoardsPage({ state, onSaved }: { state: BrowsersState; onSaved: (s: BrowsersState) => void }) {
+  const [editing, setEditing] = useState<string | null>(null);
+  const board = state.boards.find((b) => b.slug === editing);
+  return (
+    <div className="bw-page">
+      <h3 className="bw-name">Browsers each board uses</h3>
+      <p className="muted small bw-p">A task uses its board's choice unless the task or its schedule picks its own. If a browser needs sign-in, the AI stops and tells you.</p>
+      <ul className="bw-boards">
+        {state.boards.map((p) => (
+          <li key={p.slug}>
+            <span className="bw-board-main">
+              <span className="bw-board-name">{p.name}</span>
+              <span className="muted small">{picksText(ownPicks(p), state) ?? "Any board browser"}</span>
+            </span>
+            <button type="button" className="btn" aria-label={`Change browsers for ${p.name}`} onClick={() => setEditing(p.slug)}>Change</button>
+          </li>
+        ))}
+      </ul>
+      {board && (
+        <BrowserChoiceDialog title={`Browsers for ${board.name}`} intro="Every ticket on this board uses this, unless the ticket picks its own." state={state}
+          value={ownPicks(board)} onClose={() => setEditing(null)}
+          onSave={async (browsers) => {
+            await api.updateProfile(board.slug, { browsers });
+            onSaved(await api.browsers());
+            setEditing(null);
+          }} />
       )}
     </div>
   );
@@ -486,92 +538,6 @@ function SignInScreen({ id, site }: { id: string; site: string | null }) {
         <button className="btn ghost" aria-pressed={big} onClick={() => setBig(!big)}>{big ? "Smaller" : "Bigger"}</button>
       </div>
       {error && <span className="form-error small" role="alert">{error}</span>}
-    </div>
-  );
-}
-
-/** "+ Add a board browser", then a name field. */
-function AddBoardBrowser({ disabled, onAdded }: { disabled: boolean; onAdded: (s: BrowsersState) => void }) {
-  const [open, setOpen] = useState(false);
-  const [name, setName] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  useFormDirty(open && !busy && !!name.trim());
-  const add = async () => {
-    if (!name.trim()) return;
-    setBusy(true);
-    setError(null);
-    try {
-      onAdded(await api.addBoardBrowser(name));
-      setName("");
-      setOpen(false);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  if (!open) {
-    return <button className="btn browsers-add icon-label" disabled={disabled} onClick={() => setOpen(true)}><PlusIcon size={14} aria-hidden /> New board browser</button>;
-  }
-  return (
-    <div className="browsers-add-form">
-      <label className="field-label" htmlFor="new-browser-name">Name<span className="req" aria-hidden>*</span></label>
-      <input id="new-browser-name" value={name} autoFocus maxLength={40} placeholder="e.g. Business WhatsApp" aria-required="true"
-        onChange={(e) => setName(e.target.value)}
-        onKeyDown={(e) => { if (e.key === "Enter") void add(); if (e.key === "Escape") { e.stopPropagation(); setOpen(false); } }} />
-      <div className="browser-acts">
-        <button className="btn primary" disabled={busy || !name.trim()} onClick={() => void add()}>{busy ? "Adding…" : "Add"}</button>
-        <button className="btn ghost" onClick={() => { setOpen(false); setName(""); setError(null); }}>Cancel</button>
-      </div>
-      <span className="muted small">Then sign in to the sites it is for. Its logins stay separate from your own Chrome.</span>
-      {error && <span className="form-error small" role="alert">{error}</span>}
-    </div>
-  );
-}
-
-/** One board's row: the chosen browsers as chips, Change opens the ticks (Done saves). */
-function BoardPick({ board: p, state, onSaved }: {
-  board: BrowsersState["boards"][number];
-  state: BrowsersState;
-  onSaved: (s: BrowsersState) => void;
-}) {
-  const [error, setError] = useState<string | null>(null);
-  const onError = setError;
-  const [draft, setDraft] = useState<BrowserPick[] | null>(null);
-  const [busy, setBusy] = useState(false);
-  const picks = p.browsers ?? [];
-  const done = async () => {
-    if (!draft) return;
-    const clean = draft.map((d) => (d.note?.trim() ? { ...d, note: d.note.trim() } : { kind: d.kind, ...(d.id ? { id: d.id } : {}) }));
-    if (JSON.stringify(clean) === JSON.stringify(picks)) { setDraft(null); return; }
-    setBusy(true);
-    onError(null);
-    try {
-      await api.updateProfile(p.slug, { browsers: clean.length ? clean : null });
-      onSaved(await api.browsers());
-      setDraft(null);
-    } catch (e) {
-      onError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="browsers-board">
-      <div className="browsers-board-top">
-        <span className="browsers-board-name">{p.name}</span>
-        <span className="browsers-chips">
-          {picks.length
-            ? picks.map((x) => <span key={`${x.kind}:${x.id ?? ""}`} className="pill" title={x.note || undefined}>{pickLabel(x, state)}</span>)
-            : <span className="muted small">Not set</span>}
-          {draft
-            ? <button className="btn ghost" disabled={busy} onClick={() => void done()}>{busy ? "Saving…" : "Done"}</button>
-            : <button className="btn ghost" onClick={() => setDraft(picks)} aria-label={`Change browsers for ${p.name}`}>Change</button>}
-        </span>
-      </div>
-      {draft && <BrowserPicker state={state} value={draft} onChange={setDraft} />}
-      <FormError>{error}</FormError>
     </div>
   );
 }
