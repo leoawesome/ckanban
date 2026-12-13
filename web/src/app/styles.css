@@ -191,6 +191,10 @@
   --photo-thumb: 72px;
   /* The same in an answered form, so four fit in a row on a phone. */
   --photo-thumb-sm: 56px;
+  /* A run plan's progress bar (card, Tasks tab, ticket) and the round mark before each step on the ticket. */
+  --plan-bar-w: 56px;
+  --plan-bar-h: 4px;
+  --plan-mark: 16px;
   /* Motion: hover and exits, menus and chips, dialogs and sheets. Arrivals ease out, exits ease in. */
   --dur-fast: 120ms;
   --dur-base: 180ms;
@@ -614,6 +618,16 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
 }
 .card-note.fresh { color: var(--text); animation: activity-in var(--dur-base) var(--ease-out); }
 @media (max-width: 720px) { .card-note { -webkit-line-clamp: 2; } }
+/* A run's live plan in one line (PlanLine.tsx): bar, "3 of 6", the step on now; greyed with "N left open" after the run. */
+.plan-line { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; font-size: var(--fs-xs); }
+.plan-bar { flex: none; width: var(--plan-bar-w); height: var(--plan-bar-h); border-radius: var(--r-pill); background: var(--surface-2); overflow: hidden; }
+.plan-bar i { display: block; height: 100%; background: var(--info); transform-origin: left; transition: transform var(--dur-slow) var(--ease-out); }
+.plan-count { flex: none; font-weight: 600; color: var(--info); white-space: nowrap; }
+.plan-step { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.plan-line.ended .plan-bar i { background: var(--muted); }
+.plan-line.ended .plan-count, .plan-line.ended .plan-step { color: var(--muted); }
+.card-plan { margin-top: var(--sp-3); }
+@media (max-width: 720px) { .plan-line { font-size: var(--fs-sm); } }
 .card-via { margin-top: var(--sp-1); font-size: var(--fs-2xs); color: var(--muted); font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A tool ticket's chat: its feature is in charge. */
 .tool-note { margin: var(--sp-3) var(--sp-4) 0; padding: var(--sp-2h) var(--sp-3h); border-radius: var(--r-sm); background: var(--surface-2); color: var(--muted); font-size: var(--fs-xs); }
@@ -1651,6 +1665,44 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .head-note.fresh { color: var(--text); animation: activity-in var(--dur-base) var(--ease-out); }
 .head-note-row { padding: 0 var(--sp-4) var(--sp-3); }
 .head-note-row .head-note { margin-top: 0; }
+/* The opened ticket's run plan above the chat (RunPlanList.tsx): open on desktop, folded behind "Plan" on a phone. */
+.run-plan { flex: none; margin: var(--sp-4) max(var(--sp-6), calc((100% - var(--read-max)) / 2)) 0; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg); }
+.run-plan-head {
+  display: flex; align-items: center; gap: var(--sp-3); width: 100%; min-height: var(--tap); padding: var(--sp-3) var(--sp-4);
+  border: 0; background: none; color: var(--text); font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; border-radius: var(--r-md);
+}
+.run-plan-head:hover { background: var(--surface-2); }
+.run-plan-chev { flex: none; color: var(--muted); transition: transform var(--dur-fast) var(--ease-out); }
+.run-plan.open .run-plan-chev { transform: rotate(90deg); }
+.run-plan-count { white-space: nowrap; }
+.run-plan-when { margin-left: auto; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
+.run-plan-items { list-style: none; margin: 0; padding: 0 var(--sp-4) var(--sp-3h); max-height: 40vh; overflow-y: auto; }
+.run-plan-item { display: flex; align-items: flex-start; gap: var(--sp-3); padding: var(--sp-2) 0; font-size: var(--fs-sm); }
+.run-plan-mark {
+  flex: none; width: var(--plan-mark); height: var(--plan-mark); margin-top: var(--sp-1); border-radius: 50%;
+  border: 2px solid var(--muted); display: grid; place-items: center;
+}
+.run-plan-text { min-width: 0; overflow-wrap: anywhere; }
+.run-plan-item.done .run-plan-mark { background: var(--ok); border-color: var(--ok); color: var(--on-ok); }
+.run-plan-item.done .run-plan-text, .run-plan-item.dropped .run-plan-text { color: var(--muted); text-decoration: line-through; }
+.run-plan-item.dropped .run-plan-mark { border-style: dashed; }
+.run-plan-item.doing .run-plan-mark { border-color: var(--info); background: var(--info-soft); }
+.run-plan-item.doing .run-plan-mark::after { content: ""; width: var(--sp-2h); height: var(--sp-2h); border-radius: 50%; background: var(--info); }
+.run-plan-item.doing .run-plan-text { font-weight: 600; }
+.run-plan-tag {
+  display: inline-block; margin-left: var(--sp-2h); padding: 0 var(--sp-3); border-radius: var(--r-pill); vertical-align: baseline;
+  font-size: var(--fs-2xs); font-weight: 600; background: var(--accent-soft); color: var(--accent-text); text-decoration: none;
+}
+.run-plan-tag.open { background: var(--warn-soft); color: var(--warn); }
+.run-plan.ended .run-plan-head b, .run-plan.ended .run-plan-count { color: var(--muted); }
+.run-plan.ended .plan-bar i { background: var(--muted); }
+.run-plan.ended .run-plan-item.open .run-plan-text { color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { .plan-bar i, .run-plan-chev { transition: none; } }
+@media (max-width: 720px) {
+  .run-plan { margin: var(--sp-4) var(--sp-4) 0; }
+  .run-plan-head { font-size: var(--fs-md); }
+  .run-plan-item { font-size: var(--fs-lg); padding: var(--sp-3) 0; }
+}
 .head-status .head-cost { margin-left: calc(-1 * var(--sp-2)); }
 .head-row1 .title-input {
   flex: 0 1 auto; min-width: 8ch; field-sizing: content; max-width: 100%;
@@ -5641,6 +5693,7 @@ label.bset-row.disabled { cursor: default; }
 .ft-face { flex: none; display: inline-flex; }
 .ft-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
 .ft-title { line-height: 1.35; overflow-wrap: anywhere; }
+.ft-plan { margin-top: var(--sp-1); }
 .ft-meta { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); font-size: var(--fs-2xs); color: var(--muted); }
 .ft-sum { font-weight: 500; }
 .ft-actions { flex: none; display: flex; align-items: center; gap: var(--sp-3); font-size: var(--fs-2xs); color: var(--muted); cursor: default; }

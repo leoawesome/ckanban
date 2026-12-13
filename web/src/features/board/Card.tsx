@@ -29,6 +29,8 @@ import { IdeasChip } from "../ideas/IdeasChip";
 import { openIdeas } from "../ideas/ideasText";
 import { attentionLabel, cardFamily, cardNote, folderShareText, folderWaitPill, familyLineText, partChip, cardHuddleLine, HUDDLE_WORKING, huddleLineText, familyWorkingNames, finishMark, foldChips, openedAt, overCap, previewShown, shouldPulse, tryLine, signInError, stepAge, stepsShown, stepsText, type FinishMark } from "./cardState";
 import { boardColumnOf } from "./columns";
+import { PlanLine } from "./PlanLine";
+import { planLive, progressLine } from "./runPlan";
 import { shapeChip } from "../chat/shapeText";
 import { usePhone } from "../../hooks/usePhone";
 import { ChatBot, ClaudeFace } from "../chat/ConvTurn";
@@ -248,6 +250,9 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   const showActivity = ownWorking && ticket.lastActivity && !quietActivity(ticket.lastActivity);
   // Claude's own "did X, next is Y" line, above the live line; muted once its run is over.
   const note = cardNote(ticket, ownWorking);
+  // The run's live plan under the note: bar, "3 of 6" and the step on now; greyed with "N left open" after the run.
+  const plan = ticket.status === "done" ? null : ticket.runPlan ?? null;
+  const planLine = plan ? progressLine(plan, planLive(ticket, plan, ownWorking)) : null;
   // Its own huddle working while its own run isn't: a blue working line in place of the last message ("Needs you" wins).
   const huddleLine = cardHuddleLine(ticket, { working, needsYou: !!att });
   // How long since the run's last step; amber and a slower spinner once it has been quiet for 3 minutes.
@@ -398,6 +403,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
       {note && (
         <div key={note.text} className={`card-note${note.fresh ? " fresh" : ""}`} title={`${claudeName}'s note: ${note.text}`}>{note.text}</div>
       )}
+      {planLine && <PlanLine line={planLine} className="card-plan" />}
       {!showActivity && fc?.line && !att ? (
         <FamilyLineView line={fc.line} fc={fc} id={a11yId && `${a11yId}-line`} />
       ) : huddleLine ? (

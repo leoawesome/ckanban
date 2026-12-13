@@ -111,6 +111,22 @@ export interface FamilyViewRow {
   summary: string | null;
   finishedAt: string | null;
   report: boolean;
+  /** The task's live plan (null when its runs kept none). */
+  runPlan?: RunPlan | null;
+}
+
+/** One step of a run's live plan (`set_plan`). added: put in after the run's first list. */
+export interface RunPlanItem {
+  text: string;
+  state: "todo" | "doing" | "done" | "dropped";
+  added?: true;
+}
+
+/** The live checklist a run keeps: its steps, when it last changed, and which run wrote it. */
+export interface RunPlan {
+  items: RunPlanItem[];
+  at: string;
+  runStartedAt: string | null;
 }
 
 export interface Ticket {
@@ -146,6 +162,10 @@ export interface Ticket {
   runNote?: string | null;
   /** When runNote was written. */
   runNoteAt?: string | null;
+  /** The run's live plan (`set_plan`): kept after the run, replaced by the next run's. */
+  runPlan?: RunPlan | null;
+  /** Older runs' plans, newest first. */
+  runPlanHistory?: RunPlan[] | null;
   lastRunAt: string | null;
   /** When the current run or chat reply started (live elapsed time on the card). */
   runStartedAt?: string | null;
