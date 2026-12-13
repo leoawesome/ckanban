@@ -16,7 +16,10 @@
       "type": "object",
       "additionalProperties": true,
       "required": ["ticketId"],
-      "properties": { "ticketId": { "type": "string", "description": "The ticket whose board run asked for it." } }
+      "properties": {
+        "ticketId": { "type": "string", "description": "The ticket whose board run asked for it." },
+        "board": { "type": "string", "description": "Edits only: that ticket's board, when it isn't the schedule's." }
+      }
     },
     "fired": {
       "type": "object",

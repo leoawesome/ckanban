@@ -258,7 +258,9 @@ pub fn browser_picks(
             Some("board") => match id.and_then(Value::as_str) {
                 Some(i) if known_board(i) => BrowserPick { kind: "board".into(), id: Some(i.into()), note: None },
                 Some(i) if !trim(i).is_empty() => {
-                    return Err(err(400, format!("There is no board browser \"{}\": More, Browsers lists them.", slice16(trim(i), 80))));
+                    // Control characters (new lines, escapes) are left out of the id the message repeats.
+                    let shown: String = slice16(trim(i), 80).chars().filter(|c| !c.is_control()).collect();
+                    return Err(err(400, format!("There is no board browser \"{shown}\": More, Browsers lists them.")));
                 }
                 _ => return Err(err(400, "That board browser isn't in More, Browsers.")),
             },

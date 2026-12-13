@@ -670,7 +670,7 @@ chat.
   - `{ at, kind: "error", trigger, message, by? }`
   - `{ at, kind: "quiet", ticketId, summary, costUsd }`
   - `{ at, kind: "edited", action: "created" | "updated" | "paused" | "resumed", fields: string[], by: "user" |
-    { ticketId }, previous?: { title?, body?, cron?, browsers? } }` (`browsers`: the old picks in words, e.g.
+    { ticketId, board? }, previous?: { title?, body?, cron?, browsers? } }` (`browsers`: the old picks in words, e.g.
     `board browser biz, Chrome dev-1` or `none (the board's choice)`)
 - The first line of a new schedule is `{"at":...,"kind":"edited","action":"created","fields":[],"by":"user"}`, or
   `"by":{"ticketId":"..."}` when a board run created it.

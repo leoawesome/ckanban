@@ -935,7 +935,8 @@ fixed variables win) and their names in the run note; the Telegram front desk's 
 ## Schedules
 
 Prefix `/api/profiles/:slug/schedules`. A request with `x-ckanban-run` whose ticket id matches `t_...` is credited to
-that ticket (`ScheduleEditor`), else to the user. Input fields (`ScheduleInput`): `name, title, body, mode, cron,
+that ticket (`ScheduleEditor`: `{ticketId}`, plus `board` when the run's board, the header's first part, is another
+known board), else to the user. History and `pausedBy` look that ticket up on its own board. Input fields (`ScheduleInput`): `name, title, body, mode, cron,
 enabled, skipIfRunning, tags, quiet, model, partOf, browsers`. The view is `Schedule` plus `summary` (cron in words), `active`,
 `partOfTitle?`.
 
@@ -951,7 +952,7 @@ says which Chrome a run uses if it needs one: it doesn't make a ticket need Chro
 
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
-| GET | `/schedules` | | 200 views plus `spend7dUsd`, `spend7dPlan`, `quietPerDay` (7 numbers), and for paused ones `pausedAt`, `pausedBy` (`"user"` or `{ticketId, title}`) | |
+| GET | `/schedules` | | 200 views plus `spend7dUsd`, `spend7dPlan`, `quietPerDay` (7 numbers), and for paused ones `pausedAt`, `pausedBy` (`"user"` or `{ticketId, title, board?}`) | |
 | POST | `/schedules` | `ScheduleInput` | 201 view | `ScheduleError` |
 | PATCH | `/schedules/:sid` | partial `ScheduleInput` | 200 view | `ScheduleError` |
 | DELETE | `/schedules/:sid` | | 204 | 403 from a run, huddle agent, quick chat, the remote listener without Origin, or a program the daemon started; `ScheduleError` |
