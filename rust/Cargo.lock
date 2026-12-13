@@ -260,6 +260,7 @@ dependencies = [
 name = "ckanban-board-browsers"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "base64",
  "bytes",
  "ckanban-board-data",

@@ -69,7 +69,7 @@ pub fn owns(method: &Method, path: &str, headers: &HeaderMap) -> bool {
     }
     let Some(p) = parts(path) else { return false };
     match p.first().map(String::as_str) {
-        Some("board-browsers" | "browsers" | "devices") => true,
+        Some("board-browsers" | "browsers" | "devices" | "chrome-profiles") => true,
         Some("profiles") => {
             (p.len() == 3 && p[2] == "shell" && method == Method::GET)
                 || (p.len() == 5 && p[2] == "tickets" && p[4] == "devices" && method == Method::POST)
@@ -194,6 +194,7 @@ impl Browsers {
             "board-browsers" => self.board_browser_routes(req, &p, &m, peer_port, ctx).await,
             "browsers" => self.chrome_routes(req, &p, &m, ctx).await,
             "devices" => self.device_routes(req, &p, &m, ctx).await,
+            "chrome-profiles" => chrome_profile_routes(req, &p, &m, peer_port, ctx).await,
             _ if p.len() == 3 => self.shell_route(req, &p, ctx).await,
             _ => self.ticket_devices(req, &p, ctx).await,
         };
@@ -278,6 +279,17 @@ impl Browsers {
             let ev = if b.is_null() { json!({}) } else { b };
             bb.input(&id, &ev).await.map_err(be)?;
             return ctx.ok(json!({ "ok": true }));
+        }
+        // Logins copied from one of the user's Chrome profiles (login_copy.rs).
+        if p.len() == 3 && p[2] == "copy-logins" && m == Method::POST {
+            let b = body_or_empty(req).await?;
+            return ctx.ok(super::login_copy::copy_into(&bb, &id, &b).await.map_err(|e| http(e.status, e.message))?);
+        }
+        if p.len() == 3 && p[2] == "copied-logins" && m == Method::GET {
+            if bb.get(&id).is_none() {
+                return Err(http(404, "There is no board browser with that name."));
+            }
+            return ctx.ok(json!({ "sites": super::login_copy::record_view(&bb.folder(&id).map_err(be)?) }));
         }
         if p.len() == 3 && p[2] == "close" && m == Method::POST {
             if bb.in_use(&id) > 0 {
@@ -620,4 +632,17 @@ mod tests {
         h.append(HOST, HeaderValue::from_static("127.0.0.1:7777"));
         assert!(refused(&h, &Method::GET, 7777));
     }
+}
+
+/// `/api/chrome-profiles[/<folder>/sites]`: the user's own Chrome profiles and a profile's signed-in sites (names and
+/// counts only), for copying logins into a board browser. The user's only: which sites they are signed in to is theirs.
+async fn chrome_profile_routes(req: Request<Incoming>, p: &[String], m: &Method, peer: u16, ctx: &RouteCtx) -> Answer {
+    ctx.user_only(req.headers(), peer, "Reading your Chrome profiles").await?;
+    if p.len() == 1 && m == Method::GET {
+        return ctx.ok(super::login_copy::profiles_view().await);
+    }
+    if p.len() == 3 && p[2] == "sites" && m == Method::GET {
+        return ctx.ok(super::login_copy::sites_view(&p[1]).await.map_err(|e| http(e.status, e.message))?);
+    }
+    Err(http(404, "not found"))
 }
