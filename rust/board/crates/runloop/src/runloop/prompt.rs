@@ -29,8 +29,10 @@ pub const BOARD_NOTES: [&str; 8] = [
     "This ticket's Claude session is still open",
 ];
 
-/// "Run on B now" on a ticket waiting for Chrome's account (`noChromeRun: {account}`, set by the limit route, cleared
-/// when that run starts): the account id its next run uses, without Claude in Chrome.
+/// "Run on B" on a ticket waiting for Chrome's account (`noChromeRun: {account, at}`, set by the limit route): the
+/// account id the ticket's own runs use from then on, without Claude in Chrome. It lasts until the user taps "Use A
+/// again" (`use_chrome_account`) or that account runs out of usage (`drop_choice_of`). Tasks without one follow their
+/// main ticket's (`RunLoop::no_chrome_choice`).
 pub fn no_chrome_run(t: &Tk) -> Option<String> {
     t.get("noChromeRun").and_then(|o| o.get("account")).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)
 }
@@ -675,6 +677,12 @@ impl RunLoop {
         plan.ids.into_iter().filter(|i| b.board_browsers.get(i).is_some_and(|x| x.sharing == crate::browsers::board_browsers::Sharing::Single)).collect()
     }
 
+    /// The lasting "Run on B" choice a run of `t` follows: its own `noChromeRun`, else (a task) its main ticket's.
+    /// Reads the ticket list (the index), no files.
+    pub fn no_chrome_choice(&self, slug: &str, t: &Tk) -> Option<String> {
+        no_chrome_run(t).or_else(|| if t.main { None } else { self.tickets.main_of(slug, t).filter(|m| m.id != t.id).and_then(|m| no_chrome_run(&m)) })
+    }
+
     /// `chatArgs` + `chatEnv`: what a run of the ticket's chat is, for the provider (no folder, prompt or callbacks
     /// yet): its conversation, model and effort, limits, tool servers, identity (`<board>/<ticket>`, `output_dir`)
     /// and the board's saved keys.
@@ -702,8 +710,9 @@ impl RunLoop {
             ultracode = false;
         }
         let conversation = if resume { Conversation::Resume(session_id.into()) } else { Conversation::New(session_id.into()) };
-        // "Run on B now" (`noChromeRun`, one run): on the account it names, without Claude in Chrome.
-        let once = no_chrome_run(t);
+        // "Run on B" (`noChromeRun`, the ticket's own or its main ticket's): on the account it names, without Claude
+        // in Chrome, until the user switches back or that account runs out.
+        let once = self.no_chrome_choice(slug, t);
         crate::provider::RunSetup {
             conversation: Some(conversation),
             instructions: system_prompt,

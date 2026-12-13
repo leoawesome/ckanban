@@ -188,7 +188,7 @@ test("a ticket whose run called a Chrome tool carries on with B when A runs out"
 let chromeTicket = "";
 
 test("a ticket with a Chrome pick waits for A when A runs out", async () => {
-  const tag = s.set("chrome-pick", [{ mode: "limit" }, { summary: "Ran on B." }]);
+  const tag = s.set("chrome-pick", [{ mode: "limit" }, { summary: "Ran on B." }, { summary: "Still on B." }, { summary: "Back on A." }]);
   const { id } = await runTicket("Post the replies", `x ${tag}`, { browsers: [CHROME_PICK] });
   const v = await settled(d, SLUG, id, (x) => x.outcome === "limit");
   expect(v.limit).toMatchObject({ account: "default", chrome: true, chromeWhy: "browser" });
@@ -198,7 +198,7 @@ test("a ticket with a Chrome pick waits for A when A runs out", async () => {
   chromeTicket = id;
 }, 30_000);
 
-test("continue on B: one run on B without Chrome; the ticket still needs Chrome", async () => {
+test("run on B: every later run stays on B without Chrome until Use A again", async () => {
   const id = chromeTicket;
   const folder = join(d.home, "claude-accounts", "b");
   const T = `/api/profiles/${SLUG}/tickets/${id}/limit`;
@@ -212,11 +212,28 @@ test("continue on B: one run on B without Chrome; the ticket still needs Chrome"
   expect(run.env.CLAUDE_CONFIG_DIR).toBe(folder);
   expect(run.args).toContain("--no-chrome");
   const v = await settled(d, SLUG, id, (x) => x.outcome !== "limit");
-  expect(v.noChromeRun ?? null).toBeNull();
+  expect(v.noChromeRun).toMatchObject({ account: "b" });
   expect(v.claudeAccount).toEqual({ id: "b", name: "B", chrome: false });
   // Only for a ticket waiting on a usage limit.
   expect((await d.api("POST", T, { action: "run-without-chrome" })).status).toBe(409);
-}, 60_000);
+  // The next message runs on B again, without Chrome, though A is still out.
+  expect((await d.api("POST", `/api/profiles/${SLUG}/tickets/${id}/chat`, { text: "one more pass" })).status).toBe(202);
+  await until(() => runsOf(id).length === 3 || null, 30_000, "the second run on B");
+  expect(runOf(id).env.CLAUDE_CONFIG_DIR).toBe(folder);
+  expect(runOf(id).args).toContain("--no-chrome");
+  const w = await settled(d, SLUG, id, (x) => x.runCount === 3);
+  expect(w.noChromeRun).toMatchObject({ account: "b" });
+  // Use A again: the user only; the next run is back on Chrome's account with Claude in Chrome.
+  expect((await d.api("POST", T, { action: "use-chrome-account" }, { "x-ckanban-run": `${SLUG}/${id}` })).status).toBe(403);
+  const back = await d.api("POST", T, { action: "use-chrome-account" });
+  expect(back.status).toBe(200);
+  expect(back.data.noChromeRun ?? null).toBeNull();
+  expect((await d.api("POST", T, { action: "use-chrome-account" })).status).toBe(409);
+  expect((await d.api("POST", `/api/profiles/${SLUG}/tickets/${id}/chat`, { text: "and again" })).status).toBe(202);
+  await until(() => runsOf(id).length === 4 || null, 30_000, "the run back on A");
+  expect(runOf(id).env.CLAUDE_CONFIG_DIR).toBe(d.env.CLAUDE_CONFIG_DIR);
+  expect(runOf(id).args).not.toContain("--no-chrome");
+}, 90_000);
 
 test("remove B: off the list, A active again, its folder kept", async () => {
   expect((await phone(d, "POST", "/api/claude-signin/accounts/remove", { id: "default" })).status).toBe(400);

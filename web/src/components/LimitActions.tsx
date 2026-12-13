@@ -6,8 +6,8 @@ import { chromeWaitText, continueAccount, continueOnLabel, runOnOtherHint } from
 
 /**
  * "Continue on B" for a ticket waiting on a Claude account's usage limit while another account has usage left: one
- * run now on that account. A ticket set to use the user's own Chrome runs without Claude in Chrome there (the hint
- * says so; later runs stay on Chrome's account). Nothing when no other account can take it.
+ * run now on that account, and its later runs stay there until "Use A again" or it runs out. A ticket set to use
+ * the user's own Chrome runs without Claude in Chrome there (the hint says so). Nothing when no other account can take it.
  */
 export function ContinueOnOther({ slug, ticket, onError, className, hint = true }: {
   slug: string; ticket: Ticket; onError: (msg: string) => void;
@@ -28,7 +28,7 @@ export function ContinueOnOther({ slug, ticket, onError, className, hint = true 
     setBusy(true);
     try {
       const r = await api.limitRunWithoutChrome(slug, ticket.id);
-      toast(chrome ? `Running on ${r.account} now, without Claude in Chrome.` : `Continuing on ${r.account} now.`);
+      toast(chrome ? `Running on ${r.account} from now on, without Claude in Chrome.` : `Continuing on ${r.account} from now on.`);
     } catch (err: any) {
       onError(err.message);
     } finally {

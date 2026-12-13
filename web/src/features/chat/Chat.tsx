@@ -63,7 +63,7 @@ import { ideaGroups } from "../ideas/ideasText";
 import { ShapeCard } from "./ShapeCard";
 import { shapeWaiting } from "./shapeText";
 import { fromAutomation, fromTicket, heldSteps, labelOutside, layoutTurns, outsideKey, mergeTurnSteps, placeByTime, plainActivity, splitFolded, stepsSummary, telegramMarks, type TurnLayout } from "./chatTurns";
-import { DockedLive, NeedsYouBar } from "./ComposerStrip";
+import { AccountLine, DockedLive, NeedsYouBar } from "./ComposerStrip";
 import { dockShown, needsYou } from "./stripRules";
 import { attentionGoal } from "../board/attentionGoal";
 import { gapOf, jumpAfterScroll, stickAfterScroll } from "./chatFollow";
@@ -1425,6 +1425,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       {docked && dockLine && <DockedLive {...dockLine} onTap={toLive} />}
       {/* Phone: saved prompt buttons, not while Claude's own suggested replies show (one row of buttons at a time). */}
       {phone && !quickShown.length && <SnippetButtons slug={slug} onTap={(t) => send(t, { draft: false })} onEdit={editQuick} />}
+      <AccountLine slug={slug} ticket={ticket} onError={onError} />
       <div className="composer">
         <textarea ref={composer} rows={phone ? 1 : 2} value={draft} disabled={stopping} className={images.dragOver ? "drop-target" : undefined} {...images.handlers}
           aria-label={running && caps.steer ? `Steer ${claude}` : `Message ${claude}`} aria-describedby={images.error ? "chat-attach-error" : undefined}

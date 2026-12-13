@@ -836,12 +836,23 @@ Each bot (`claude`, `you` or a teammate in handle form: lowercase letters, digit
   account without a Chrome call writes `ranWithoutChrome` (the time). Limit waits saved before may still carry the old
   reasons (`"used"`, `"needs"`, `"tag"`, `"text"`); such a wait carries on with another account at the next
   limit-watcher pass. A limit wait on Chrome's account copies the reason as `limit.chromeWhy`.
-  Continue on B: `POST /api/profiles/:slug/tickets/:id/limit {action: "run-without-chrome"}` (user only: 403 from a
-  run) for a ticket waiting on a Claude account's usage limit (`outcome: "limit"` with `limit.account`): its next run
-  starts now on the account new runs use when it has usage left, is signed in and isn't the one the ticket waits on,
-  else the first such one in list order, without `--chrome`; 202 `{account: name, ticket}`. 409 when the ticket isn't
-  waiting on a Claude usage limit, is running, or no other account has usage left. The ticket holds `noChromeRun`
-  `{account, at}` until that run starts; a ticket with a Chrome pick still needs Chrome on later runs.
+  Continue on B (Run on B when it waits for Chrome's account): `POST /api/profiles/:slug/tickets/:id/limit {action:
+  "run-without-chrome"}` (user only: 403 from a run) for a ticket waiting on a Claude account's usage limit
+  (`outcome: "limit"` with `limit.account`): a run starts now on the account new runs use when it has usage left, is
+  signed in and isn't the one the ticket waits on, else the first such one in list order, without `--chrome`; 202
+  `{account: name, ticket}`. 409 when the ticket isn't waiting on a Claude usage limit, is running, or no other
+  account has usage left. The choice lasts: the ticket holds
+  `noChromeRun` `{account, at}` (kept on the ticket, so across restarts) and every later run of it (chat replies,
+  automatic continues, continue) runs on that account without `--chrome` and never waits for Chrome's account. A task
+  of a main ticket with no `noChromeRun` of its own follows its main ticket's; a task already waiting for Chrome's
+  account then carries on with that account at the next limit-watcher pass. Note on the tap: "Running on B from now
+  on, without Claude in Chrome. Tap Use A again to switch back." (for a wait not on Chrome's account: "Continuing on B
+  from now on. ...") It ends when the user sends `{action:
+  "use-chrome-account"}` (user only: 403 from a run; 409 when the ticket has no `noChromeRun`; 200 `TicketView`;
+  note "Back on Chrome's account A. ..."; nothing starts, later runs follow the rules above, so the usual limit wait
+  when A is still out), or when that account runs out of usage: a run on it hits its limit (every ticket holding it
+  drops `noChromeRun` with a note, and that run's limit wait is for Chrome's account, `limit.chrome: true`, when the
+  ticket needs Chrome), or it is out when a run starts (dropped before the run). Nothing switches back to A by itself.
   Switch by itself (`auto`, default on): a run that hits its usage limit marks its account out (`out`); when it was
   the active one, the next account (list order) not out and whose saved usage isn't full becomes active and event
   `claude-accounts.switched` `{text}` goes out ("A ran out. New runs use B until A resets at 22:00."). A run that
@@ -1525,7 +1536,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 | POST | `/notify` | `{message, urgent?, why?}`; only this ticket's own run | 200 `Notifier.message()` result | 403, 400, `MessageError` |
 | POST | `/cap-continue` | `{addUsd}` | 202 `TicketView` | 403 run header, 400, 409 |
 | POST | `/stall` | `{action: "stop"\|"wait"\|"restart"}` | 200 `TicketView` | 403 run header, 400, 409 |
-| POST | `/limit` | `{action: "continue"}`, `{action: "run-without-chrome"}` (Claude accounts: run on B now) or `{auto: boolean}` | 202 `TicketView` for continue, 202 `{account, ticket}` for run-without-chrome, 200 for auto | 403 run header, 400, 409 |
+| POST | `/limit` | `{action: "continue"}`, `{action: "run-without-chrome"}` (Claude accounts: run on B, lasting), `{action: "use-chrome-account"}` (Use A again: ends it) or `{auto: boolean}` | 202 `TicketView` for continue, 202 `{account, ticket}` for run-without-chrome, 200 `TicketView` for use-chrome-account and auto | 403 run header, 400, 409 |
 | GET | `/handoff` | | 200 `{provider, chat, running, paused, uses: {chrome, connections}, ais: [{id, name, ready, why, atLimit, resetAt, current}]}`: `provider` the ticket's AI, `chat` its chat's AI (null: no chat yet), `paused` waiting at its usage limit, `uses.chrome` why it needs Claude in Chrome (`used`, `browser`, `needs`, `tag`) or null, `uses.connections` it called a claude.ai connector; `ais` Codex first, then Claude, Gemini, Grok: `ready` installed and signed in (the kept `/api/providers` probe; true before the first probe), `why` plain words when not, `atLimit` and `resetAt` (ISO or null) from Codex's, Gemini's and Grok's plan meters, for Claude when every Claude account is out of usage (reset: the first one back), and for the AI whose limit pauses this ticket (`limit.resetAt`) | 404 |
 | POST | `/handoff` | `{provider}`; user only | 202 `{ticket: TicketView, handoff: {from, to, at, reason, summaryFile, summary, earlier}}`: the hand-off (see "Hand-off to another AI"), then the new AI starts at once with the chat message `Continue the work on this ticket. You take over from Claude: the hand-off summary below says where it stands.` (the usual chat path; the summary goes at the end of its prompt) | 403 run or huddle header; 400 no provider, an unknown AI, the same AI as the chat's, no chat yet (`This ticket has no chat yet: pick Codex in its settings instead.`); 409 running (`Claude is working on this ticket right now: stop it first, then hand it to Codex.`), the AI isn't set up (`Codex isn't installed on this Mac. Set it up in Settings, then hand the ticket over.` / `... isn't signed in. ...`), at its limit (`Codex is at its usage limit until 18:30: pick another AI.`) |
 | POST | `/check-pr` | | 200 `{state, ticket}` | |

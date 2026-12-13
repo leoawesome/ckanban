@@ -84,8 +84,20 @@ export function otherAccount(s: ClaudeAccountsState | null, aUsage: UsageResult 
   return s.accounts.find(ok) ?? null;
 }
 
-/** The hint under "Continue on B" for a ticket that waits for Chrome's account. */
-export const runOnOtherHint = (name: string): string => `On ${name} it runs without Claude in Chrome.`;
+/** The hint under "Continue on B" for a ticket that waits for Chrome's account: the choice lasts for the chat. */
+export const runOnOtherHint = (name: string): string =>
+  `This chat keeps running on ${name}, without Claude in Chrome, until you switch back.`;
+
+/**
+ * The line above a chat's message box while it runs on another account without Chrome (`noChromeRun`, which names
+ * the account by id): the account's name and Chrome's account's name, for "Use A again". Null with one account or none
+ * chosen.
+ */
+export function noChromeRunLine(t: { noChromeRun?: { account: string } | null }, s: ClaudeAccountsState | null): { on: string; chrome: string } | null {
+  const id = t.noChromeRun?.account;
+  if (!id || !several(s)) return null;
+  return { on: accountById(s, id)?.name ?? id, chrome: accountById(s, s.chrome)?.name ?? "A" };
+}
 
 /**
  * The account a ticket waiting on a Claude usage limit can continue on now ("Continue on B"): otherAccount, when it

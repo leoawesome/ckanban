@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ClaudeAccountsState } from "../../lib/api/types/claudeAccounts";
-import { accountSwapText, autoSwitchLine, cardAccountLine, chromeLimitLabel, chromeWaitText, chromeWhyText, continueAccount, continueOnLabel, otherAccount, runOnOtherHint, outOfUsage, several, switchedText, topPercent, usageLine } from "./accountsText";
+import { noChromeRunLine, accountSwapText, autoSwitchLine, cardAccountLine, chromeLimitLabel, chromeWaitText, chromeWhyText, continueAccount, continueOnLabel, otherAccount, runOnOtherHint, outOfUsage, several, switchedText, topPercent, usageLine } from "./accountsText";
 
 const u = (five: number, week: number, resetsAt: string | null = null) => ({
   fetchedAt: "2026-12-10T10:00:00Z",
@@ -73,7 +73,7 @@ describe("Continue on B", () => {
     expect(otherAccount(null)).toBeNull();
   });
   test("words", () => {
-    expect(runOnOtherHint("B")).toBe("On B it runs without Claude in Chrome.");
+    expect(runOnOtherHint("B")).toBe("This chat keeps running on B, without Claude in Chrome, until you switch back.");
     expect(continueOnLabel("B")).toBe("Continue on B");
     expect(chromeWhyText("browser")).toBe("It is set to use your own Chrome, and Claude in Chrome works only on that account.");
     // Old waits' reasons no longer keep a ticket on Chrome's account.
@@ -88,5 +88,19 @@ describe("Continue on B", () => {
     expect(continueAccount({ outcome: "limit", limit: {} }, s)).toBeNull();
     expect(continueAccount({ outcome: "done", limit: { account: "default" } }, s)).toBeNull();
     expect(continueAccount({ outcome: "limit", limit: { account: "default" } }, { ...base, accounts: [acc("default", "A")] })).toBeNull();
+  });
+});
+
+describe("Running on B line", () => {
+  const acc = (id: string, name: string) => ({ id, name, email: null, signedIn: true, usage: null });
+  const s = { active: "default", chrome: "default", home: "default", auto: true, accounts: [acc("default", "A"), acc("b", "B")] };
+  test("names the chosen account and Chrome's", () => {
+    expect(noChromeRunLine({ noChromeRun: { account: "b" } }, s)).toEqual({ on: "B", chrome: "A" });
+  });
+  test("hidden with none chosen or one account", () => {
+    expect(noChromeRunLine({ noChromeRun: null }, s)).toBeNull();
+    expect(noChromeRunLine({}, s)).toBeNull();
+    expect(noChromeRunLine({ noChromeRun: { account: "b" } }, { ...s, accounts: [acc("default", "A")] })).toBeNull();
+    expect(noChromeRunLine({ noChromeRun: { account: "b" } }, null)).toBeNull();
   });
 });

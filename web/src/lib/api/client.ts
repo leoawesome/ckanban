@@ -624,6 +624,8 @@ export const api = {
   /** Claude accounts: run a ticket waiting for Chrome's account now on another account, without Claude in Chrome. */
   limitRunWithoutChrome: (slug: string, id: string) =>
     req<{ account: string; ticket: Ticket }>("POST", `${t(slug, id)}/limit`, { action: "run-without-chrome" }),
+  /** "Use A again": back to Chrome's account (clears `noChromeRun`). */
+  limitUseChromeAccount: (slug: string, id: string) => req<Ticket>("POST", `${t(slug, id)}/limit`, { action: "use-chrome-account" }),
   limitAuto: (slug: string, id: string, auto: boolean) => req<Ticket>("POST", `${t(slug, id)}/limit`, { auto }),
   planningCommand: (slug: string, id: string) => req<{ command: string }>("POST", `${t(slug, id)}/planning-command`),
   /** Raw image bytes; the server saves them and returns the URL to put in markdown. */
