@@ -526,8 +526,9 @@ place in the device queue, whose device is named as the browser's id: `{usedBy: 
 waiting: <tasks in line>}`; `null` for a `shared` browser), and `signedInByHand` (sites the user signed in to by hand in
 its window, newest first: `[{site, at, loggedOut}]`, from `handSignIns` in the file, which the view doesn't show as is;
 `loggedOut` when the sign-in check now reads that site, or the site of its login page such as `accounts.google.com`
-for `google.com`, as `"out"`; `[]` when none), and `plainWindow` (`{since}` while Open window's plain window is open,
-else `null`; `state` is then `"visible"`). The sign-in check records one when, while the window is open (not a
+for `google.com`, as `"out"`; `[]` when none), and `plainWindow` (`{since, waiting}` while the window without AI is open,
+else `null`; `state` is then `"visible"`; `waiting` is the tasks holding the browser, which wait for that window to
+close: `holders`' entries with `title` and `board`). The sign-in check records one when, while the window is open (not a
 task's hidden Chrome), a tab that showed a site's login page later shows that site signed in (a login page on
 `accounts.google.com` counts for `google.com` and its subdomains); that site's `"out"` entries in `sites` then read
 `"in"`. Site names and times only, never cookies. How these are first set is in
@@ -550,8 +551,9 @@ data-files.md (`board-browsers.json`, one-time setup); a new install starts with
 - DELETE of the default browser hands the default to the first `shared` browser left (else the first left). DELETE of
   the only board browser is 409 ("Any board browser" always needs one to start in).
 - Starting Chrome (open, sign-in, ensure, a run's start): a Chrome that exits before it reports its port gives 502,
-  too slow 504; the message also shows as the browser's `error`. open and sign-in start the plain window (below) on
-  `--user-data-dir=<folder>` and the given URL; ensure and a run's start start it hidden (`--headless=new`).
+  too slow 504; the message also shows as the browser's `error`. open and sign-in start, on `--user-data-dir=<folder>` and the
+  given URL, the normal window (`--remote-debugging-port=0`, no `--headless`) or the window without AI (below), as
+  routed below; ensure and a run's start start it hidden (`--headless=new`).
 - Which board browsers a run gets, from its picks (its own, the nearest ticket above, else the board's): nothing
   picked or `any`: every board browser, the default first (it starts there and may switch when another browser's note
   fits better); `board` picks ("Only these"): just those; `chrome`/`ask` ("My own Chrome"): Claude in Chrome for a
@@ -582,9 +584,25 @@ data-files.md (`board-browsers.json`, one-time setup); a new install starts with
   told once (an urgent notice on every channel that is on, Telegram included, linking to the ticket); after 30
   minutes the pause runs out and the run is told to stop as blocked; a run still holding it 3 minutes later is stopped
   by the board with a note. The run's end clears its pause. Only the site's name is logged, never the address.
-- The plain window (`browsers/plain_window.rs`): Google refuses a sign-in in a Chrome with a debugging port ("This
-  browser or app may not be secure"), so open and sign-in (and `sign-in-pause/open`), when no run holds the browser
-  (runs in a sign-in pause don't count), close the browser's Chrome cleanly and start the same Chrome on the same
+- Open window routing (open and sign-in take `{url?, plain?}`; `plain` not a boolean or null: 400): `plain: true`, or
+  a `url` on a site in `REFUSES_AI` (`browsers/sign_in_switch.rs`, today `google.com` and its subdomains, matched by
+  sign-in family), opens the window without AI (below); anything else the normal window: the browser's Chrome with a
+  window and its port, so runs keep using it (a hidden Chrome is closed cleanly and started with a window; a window
+  already open is shown). `sign-in-pause/open` routes its sign-in page the same way. While a run that isn't paused
+  holds the browser, open waits (`windowPending`) and opens the window asked for (without AI and its page kept, or the
+  normal one) once the last holder lets go; for the window without AI this holds for a normal window runs joined too.
+- Google sign-in switch (`browsers/sign_in_switch.rs`), while a normal window is open: the board keeps one connection
+  to its Chrome, catches main-frame document requests to Google's sign-in pages on `accounts.google.com`
+  (`/ServiceLogin*`, `/signin`, `/v3/signin/*`, `/signin/v2/*`, `/AddSession`, `/AccountChooser`, `/InteractiveLogin`;
+  never other Google sites, OAuth pages or frames) in tabs and popups that aren't a run's (a tab a run's tools reported
+  through `tab`, or one opened from it, is let through unchanged), and answers with its own page. No run holding the
+  browser: a "Reopening" page, and the window reopens without AI at that address at once. Runs holding it: a page that
+  names them (titles) with Continue (reopens without AI; those runs wait for it) and Go back (the previous page). Google's
+  refusal page (`/v3/signin/rejected`, which comes without a page load) in such a tab sends it to the same page.
+  The reopen is the window without AI below (the board's Chrome quits before the plain one starts).
+- The plain window (window without AI, `browsers/plain_window.rs`): Google refuses a sign-in in a Chrome with a debugging port ("This
+  browser or app may not be secure"), so open and sign-in routed to it (and the sign-in switch's reopen), when no run holds
+  the browser (runs in a sign-in pause don't count; the switch's Continue goes ahead anyway), close the browser's Chrome cleanly and start the same Chrome on the same
   `--user-data-dir` with the same flags (`--use-mock-keychain` included) but no `--remote-debugging-port`, never
   headless, at the given URL (else `startUrl`, else the last site, else Chrome's new tab page). 200 `opened: true`
   once it started (a Chrome that can't start: 502). Asked again while open: 200, nothing new starts. While it is open:

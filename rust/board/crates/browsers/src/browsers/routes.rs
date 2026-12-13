@@ -293,7 +293,14 @@ impl Browsers {
         }
         if p.len() == 3 && (p[2] == "open" || p[2] == "sign-in") && m == Method::POST {
             let b = body_or_empty(req).await?;
-            let (opened, message) = bb.open_window(&id, field(&b, "url").unwrap_or(&Value::Null)).await.map_err(be)?;
+            // `plain: true`: the window without AI for any site ("Site won't let you sign in?"). Without it, a site
+            // known to refuse sign-in under AI control (Google) gets that window too, any other the normal window.
+            let plain = match field(&b, "plain") {
+                None | Some(Value::Null) => false,
+                Some(Value::Bool(v)) => *v,
+                Some(_) => return Err(http(400, "plain must be true or false.")),
+            };
+            let (opened, message) = bb.open_window_as(&id, field(&b, "url").unwrap_or(&Value::Null), plain).await.map_err(be)?;
             return ctx.ok(merge(view(), json!({ "opened": opened, "message": message })));
         }
         // The ticket's sign-in pause: "Open window" (the browser's window at the sign-in page) and "Done, carry on".

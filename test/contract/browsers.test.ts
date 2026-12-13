@@ -195,8 +195,9 @@ describe("board browsers (/api/board-browsers)", () => {
     expect(d.chromeStarts()).toEqual([]);
   });
 
-  test("open starts the plain window on the browser's own folder (no debugging port), then the browser as usual", async () => {
-    const r = await user("POST", `/api/board-browsers/${id}/open`, { url: "example.com/login" });
+  test("open with plain starts the window without AI on the browser's own folder (no debugging port), then the browser as usual", async () => {
+    expect((await user("POST", `/api/board-browsers/${id}/open`, { url: "example.com/login", plain: "yes" })).status).toBe(400);
+    const r = await user("POST", `/api/board-browsers/${id}/open`, { url: "example.com/login", plain: true });
     expect(r.status).toBe(200);
     expect(r.data.opened).toBe(true);
     // The stub writes down its arguments once it runs: a moment after the answer.
@@ -222,6 +223,28 @@ describe("board browsers (/api/board-browsers)", () => {
     expect(typeof v.error).toBe("string");
     expect((await user("POST", `/api/board-browsers/${id}/sign-in`, { url: "not a url at all://" })).status).toBe(400);
     expect((await user("POST", "/api/board-browsers/nope/open", {})).status).toBe(404);
+  });
+
+  test("open routes: the normal window (with its port, tasks keep working) unless the site refuses sign-in under AI", async () => {
+    // No page or an ordinary site: the browser's Chrome with a window and its port (the stub dies at once: 502).
+    for (const body of [{}, { url: "example.com/login" }]) {
+      const n = d.chromeStarts().length;
+      const r = await user("POST", `/api/board-browsers/${id}/open`, body);
+      expect(r.status).toBe(502);
+      const argv = d.chromeStarts()[n];
+      expect(argv).toContain("--remote-debugging-port=0");
+      expect(argv.some((a) => a.startsWith("--headless"))).toBe(false);
+    }
+    // Google: the window without AI straight away (no port).
+    const n = d.chromeStarts().length;
+    const g = await user("POST", `/api/board-browsers/${id}/sign-in`, { url: "accounts.google.com" });
+    expect(g.status).toBe(200);
+    expect(g.data.opened).toBe(true);
+    await until(() => d.chromeStarts().length > n, 10_000, "the window without AI");
+    const plain = d.chromeStarts()[n];
+    expect(plain.some((a) => a.startsWith("--remote-debugging") || a.startsWith("--headless"))).toBe(false);
+    expect(plain.at(-1)).toBe("https://accounts.google.com/");
+    await until(async () => (await d.api("GET", "/api/board-browsers")).data.boardBrowsers.find((x: any) => x.id === id).plainWindow === null, 10_000, "the window without AI to end");
   });
 
   test("the sign-in screen and its input need a running browser that needs sign-in", async () => {
@@ -433,6 +456,8 @@ describe("board browsers (/api/board-browsers)", () => {
     await until(() => d.chromeStarts().length > before, 10_000, "a Chrome start with a window");
     const shown = d.chromeStarts()[before];
     expect(shown.some((a) => a.startsWith("--headless"))).toBe(false);
+    // An ordinary site: the normal window, with its port (Google's would be the window without AI).
+    expect(shown).toContain("--remote-debugging-port=0");
     expect(shown[shown.length - 1]).toBe("https://www.notion.so/login");
 
     // A waiting call answers as soon as the user presses Done, carry on; the ticket's banner goes.
