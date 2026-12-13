@@ -54,7 +54,7 @@ import { QuestionText } from "../ticket/QuestionText";
 import { TaskCard, TaskSheet, TaskTrail, useSheet, WaitingButton } from "../ticket/TaskSheet";
 import { shortNote, waitingItems, type WaitingItem } from "../ticket/taskCards";
 import { useSimpler } from "../ticket/Simpler";
-import { replyText, simplifiable } from "../ticket/simplifyText";
+import { blankReply, replyText, simplifiable } from "../ticket/simplifyText";
 import { ChatBot, ErrorTurn, LIVE_THINKING, LetterAvatar, ReplyActions, ReplyAnnouncer, SendOrStop, StepsLine, TimeDivider, Turn, WorkingRow, useWorkingRing } from "./ConvTurn";
 import { DoneCheckCard } from "./DoneCheckCard";
 import { TryItCard } from "./TryItCard";
@@ -719,9 +719,11 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
             );
           }
           const shown = () => simpler.textFor(e.uuid) ?? replyText(e.text);
+          // Only the result line (as after a question form): no empty bubble and lone face.
+          if (blankReply(e, !!cards.get(e.uuid)?.length)) return null;
           return (
             <Turn key={e.uuid} entry={e.uuid} start={l.start} at={e.at} className={inherited}>
-              {e.text && <div className="reply-text"><Markdown text={shown()} drafts /></div>}
+              {!!shown() && <div className="reply-text"><Markdown text={shown()} drafts /></div>}
               {tgMarks.out.has(e.uuid) && <span className="tg-mark" title="This reply was sent to you in Telegram">sent to Telegram</span>}
               {e.text && replyText(e.text) && (
                 <ReplyActions text={shown} simpler={simplifiable(e) ? simpler.link(e.uuid) : undefined}
@@ -1263,7 +1265,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
             </>
           );
         })()}
-        {waitingHandoff.map((h) => (
+        {waitingHandoff.filter((h) => liveView(h.text).text || liveView(h.text).preparing).map((h) => (
           <Turn key={h.at} start={tailStart()} className="live">
             {liveView(h.text).text && <div className="reply-text"><Markdown text={liveView(h.text).text} drafts /></div>}
             {liveView(h.text).preparing && <div className="preparing-line"><span className="live-action">{liveView(h.text).preparing}</span></div>}
