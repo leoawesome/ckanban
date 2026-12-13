@@ -87,6 +87,8 @@ fn err(status: u16, message: impl Into<String>) -> BrowserError {
 }
 
 const NO_SUCH: &str = "There is no board browser with that name.";
+/// Removing the last board browser is refused: "Any board browser" always needs one to start in.
+const LAST_ONE: &str = "This is the only board browser, and tasks need one. Add another browser before you remove this one.";
 
 pub fn valid_browser_id(v: &str) -> bool {
     ID_RE.is_match(v)
@@ -134,6 +136,49 @@ pub struct BoardBrowser {
     pub check: Option<SignInCheck>,
     /// Per site: "in" or "out"; None until the first sign-in look.
     pub sites: Option<Map<String, Value>>,
+    /// Sites the user signed in to by hand in its window, with when (`handSignIns`): site name and time only, at most
+    /// `SITES_MAX`, oldest first.
+    pub hand: Map<String, Value>,
+    /// What it is for, in the user's words ("" when none, at most `NOTE_MAX` characters).
+    pub note: String,
+    pub sharing: Sharing,
+    /// The one browser "Any board browser" starts in (exactly one in a list that isn't empty).
+    pub default: bool,
+}
+
+/// How many tasks may use a board browser at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sharing {
+    /// Several tasks at once, each in its own tab.
+    Shared,
+    /// One task at a time; the others wait their turn (a WhatsApp login, say).
+    Single,
+}
+
+impl Sharing {
+    pub fn word(self) -> &'static str {
+        match self {
+            Sharing::Shared => "shared",
+            Sharing::Single => "single",
+        }
+    }
+    pub fn parse(v: &Value) -> Option<Sharing> {
+        match v.as_str()? {
+            "shared" => Some(Sharing::Shared),
+            "single" => Some(Sharing::Single),
+            _ => None,
+        }
+    }
+}
+
+/// A WhatsApp browser (its id or name says so): one login that two tasks can't use at once.
+pub fn is_whatsapp(id: &str, name: &str) -> bool {
+    id.to_lowercase().contains("whatsapp") || name.to_lowercase().contains("whatsapp")
+}
+
+/// The sharing a browser gets when nobody chose one: single for WhatsApp, shared for the rest.
+pub fn default_sharing(id: &str, name: &str) -> Sharing {
+    if is_whatsapp(id, name) { Sharing::Single } else { Sharing::Shared }
 }
 
 impl BoardBrowser {
@@ -151,6 +196,12 @@ impl BoardBrowser {
         if let Some(s) = &self.sites {
             m.insert("sites".into(), Value::Object(order_map(s.clone())));
         }
+        if !self.hand.is_empty() {
+            m.insert("handSignIns".into(), Value::Object(self.hand.clone()));
+        }
+        m.insert("note".into(), json!(self.note));
+        m.insert("sharing".into(), json!(self.sharing.word()));
+        m.insert("default".into(), json!(self.default));
         m
     }
 }
@@ -490,6 +541,17 @@ pub fn clean_start_url(v: &Value) -> Result<Option<String>, BrowserError> {
     }
 }
 
+/// The fields a PATCH may change (each None when the request leaves it out).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BrowserChange<'a> {
+    pub name: Option<&'a Value>,
+    pub keep_running: Option<&'a Value>,
+    pub start_url: Option<&'a Value>,
+    pub note: Option<&'a Value>,
+    pub sharing: Option<&'a Value>,
+    pub default: Option<&'a Value>,
+}
+
 /// Who holds a browser, for the card's "Used now by": a task's run or a huddle helper working on a task.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Holder {
@@ -543,8 +605,15 @@ struct State {
     checked_at: HashMap<String, String>,
     out_ticks: HashMap<String, u32>,
     login_tab: HashMap<String, String>,
+    /// "<id> <site>" -> the tab of the open window that showed that site's login page: signed in by hand once it
+    /// shows the site signed in.
+    hand_wait: HashMap<String, String>,
     /// Running from Google Chrome itself, started before the board had its own copy: moved over once nothing uses it.
     old_bin: HashSet<String>,
+    /// The user allows picking their own Chrome (Claude in Chrome) for a task (`ownChrome`, off by default).
+    own_chrome: bool,
+    /// The one-time setup that gave every browser its sharing and the list its default (`setup`): 0 until it ran.
+    setup: u64,
 }
 
 impl State {
@@ -574,8 +643,49 @@ impl State {
         for (k, r) in &self.running {
             running.insert(k.clone(), r.to_json());
         }
-        json!({ "browsers": self.browsers.iter().map(|b| Value::Object(b.to_json())).collect::<Vec<_>>(), "running": Value::Object(order_map(running)) })
+        json!({
+            "browsers": self.browsers.iter().map(|b| Value::Object(b.to_json())).collect::<Vec<_>>(),
+            "running": Value::Object(order_map(running)),
+            "ownChrome": self.own_chrome,
+            "setup": self.setup,
+        })
     }
+}
+
+/// The setup version `init` brings an older `board-browsers.json` up to (`setup`).
+pub const SETUP_VERSION: u64 = 1;
+/// The browser a new install, or a list with only WhatsApp browsers, gets as its default.
+pub const EVERYDAY: &str = "Everyday";
+
+/// Keeps exactly one default in a list that isn't empty: the first one marked, else the first shared browser, else
+/// the first. True when it changed something.
+pub fn fix_default(list: &mut [BoardBrowser]) -> bool {
+    let marked: Vec<usize> = list.iter().enumerate().filter(|(_, b)| b.default).map(|(i, _)| i).collect();
+    if marked.len() == 1 {
+        return false;
+    }
+    if marked.len() > 1 {
+        for &i in &marked[1..] {
+            list[i].default = false;
+        }
+        return true;
+    }
+    let Some(i) = list.iter().position(|b| b.sharing == Sharing::Shared).or(if list.is_empty() { None } else { Some(0) }) else { return false };
+    list[i].default = true;
+    true
+}
+
+/// A browser's note from a request: text, spaces squashed, at most `NOTE_MAX` characters; null or "" clears it.
+fn clean_note(v: &Value) -> Result<String, BrowserError> {
+    match v {
+        Value::Null => Ok(String::new()),
+        Value::String(s) => Ok(slice16(trim(&js::squash_spaces(s)), super::chromes::NOTE_MAX).to_string()),
+        _ => Err(err(400, "The note must be text.")),
+    }
+}
+
+fn clean_sharing(v: &Value) -> Result<Sharing, BrowserError> {
+    Sharing::parse(v).ok_or_else(|| err(400, "Sharing must be \"shared\" or \"single\"."))
 }
 
 fn now_iso() -> String {
@@ -585,6 +695,20 @@ fn now_iso() -> String {
 /// Told when a signed-in browser is seen logged out: (id, name, site).
 pub type LoggedOut = Arc<dyn Fn(&str, &str, Option<&str>) + Send + Sync>;
 
+/// Whether a run (its lease key and holder) has its turn on a one-at-a-time browser (id): the device queue's hold of
+/// the device named as the browser's id (`Browsers` plugs the device queue in). Not set: every claim is let through.
+pub type TurnCheck = Arc<dyn Fn(&str, &Holder, &str) -> bool + Send + Sync>;
+
+/// Refused claim on a one-at-a-time browser the run hasn't taken.
+pub fn not_your_turn(name: &str, id: &str, huddle: bool) -> String {
+    if huddle {
+        return format!("\"{name}\" is a browser for one task at a time, and another task has it now. A huddle helper can't wait in line for it: try again later, or work on without it and say so.");
+    }
+    format!(
+        "\"{name}\" is a browser for one task at a time, and this task doesn't have it now. Take it first with the ckanban take_devices tool ([\"{id}\"]); if another task has it, the call waits and you keep your place in line. Then try again, and let go with release_devices when you are done."
+    )
+}
+
 pub struct BoardBrowsers {
     root: PathBuf,
     pub dir: PathBuf,
@@ -593,6 +717,10 @@ pub struct BoardBrowsers {
     ops: Ops,
     on_change: Arc<dyn Fn() + Send + Sync>,
     on_logged_out: Mutex<Option<LoggedOut>>,
+    turn: Mutex<Option<TurnCheck>>,
+    /// True once `init` has run the one-time setup and fixed the default: a run's browser plan waits for it
+    /// (`wait_ready`), so the first runs after a start don't read a list without its default or opt-in.
+    ready: tokio::sync::watch::Sender<bool>,
     d: BrowserDeps,
     ticking: AtomicBool,
     stopped: AtomicBool,
@@ -609,6 +737,8 @@ impl BoardBrowsers {
             ops: Mutex::new(HashMap::new()),
             on_change,
             on_logged_out: Mutex::new(None),
+            turn: Mutex::new(None),
+            ready: tokio::sync::watch::channel(false).0,
             d: deps,
             ticking: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
@@ -618,6 +748,18 @@ impl BoardBrowsers {
 
     pub fn set_on_logged_out(&self, f: LoggedOut) {
         *self.on_logged_out.lock() = Some(f);
+    }
+
+    /// Waits until `init` has run the one-time setup (default, sharing, own-Chrome opt-in), at most `limit` (a board
+    /// whose `init` never runs, as in some tests, goes on after it).
+    pub async fn wait_ready(&self, limit: Duration) {
+        let mut rx = self.ready.subscribe();
+        let _ = tokio::time::timeout(limit, rx.wait_for(|r| *r)).await;
+    }
+
+    /// How a claim on a one-at-a-time browser checks the run's turn (the device queue).
+    pub fn set_turn_check(&self, f: TurnCheck) {
+        *self.turn.lock() = Some(f);
     }
 
     /// The browser's data folder; never anything outside `browsers/`, whatever the id.
@@ -652,8 +794,35 @@ impl BoardBrowsers {
         self.state.lock().browsers.iter().map(|b| b.id.clone()).collect()
     }
 
+    /// Every browser as (id, is the default), in list order (what a run's browser plan reads).
+    pub fn list_defaults(&self) -> Vec<(String, bool)> {
+        self.state.lock().browsers.iter().map(|b| (b.id.clone(), b.default)).collect()
+    }
+
     pub fn in_use(&self, id: &str) -> usize {
         self.state.lock().in_use(id)
+    }
+
+    /// The browser "Any board browser" starts in; None only while the list is empty.
+    pub fn default_id(&self) -> Option<String> {
+        self.state.lock().browsers.iter().find(|b| b.default).map(|b| b.id.clone())
+    }
+
+    /// Whether tasks may pick the user's own Chrome (Claude in Chrome).
+    pub fn own_chrome(&self) -> bool {
+        self.state.lock().own_chrome
+    }
+
+    /// Switches the own-Chrome opt-in. Picks of the user's Chrome already saved stay as they are when it goes off.
+    pub fn set_own_chrome(&self, v: &Value) -> Result<(), BrowserError> {
+        let Value::Bool(on) = v else { return Err(err(400, "ownChrome must be true or false.")) };
+        {
+            let mut s = self.state.lock();
+            s.own_chrome = *on;
+            self.save_locked(&s);
+        }
+        (self.on_change)();
+        Ok(())
     }
 
     fn note(&self, id: &str, what: &str) {
@@ -679,6 +848,9 @@ impl BoardBrowsers {
                         if c.state == "out" { ("Needs sign-in", json!(c.site), json!(at)) } else { ("Signed in", Value::Null, json!(at)) }
                     }
                 };
+                m.remove("handSignIns");
+                let hand: Vec<Value> = b.hand.iter().rev().map(|(site, at)| json!({ "site": site, "at": at, "loggedOut": hand_logged_out(b, site) })).collect();
+                m.insert("signedInByHand".into(), Value::Array(hand));
                 m.insert("signIn".into(), json!(sign));
                 m.insert("signInSite".into(), site);
                 m.insert("checkedAt".into(), at);
@@ -760,6 +932,10 @@ impl BoardBrowsers {
                     start_url: name.contains("whatsapp").then(|| "https://web.whatsapp.com/".to_string()),
                     check: None,
                     sites: None,
+                    hand: Map::new(),
+                    note: String::new(),
+                    sharing: default_sharing(name, &name_from_id(name)),
+                    default: false,
                 });
                 changed = true;
             }
@@ -772,6 +948,19 @@ impl BoardBrowsers {
             let known: HashSet<String> = s.browsers.iter().map(|b| b.id.clone()).collect();
             s.running.retain(|(k, _)| known.contains(k));
         }
+        // The one-time setup and the default first (no Chrome is asked anything): runs wait for this, not for the
+        // Chromes below to be picked up again.
+        if self.setup().await {
+            changed = true;
+        }
+        if fix_default(&mut self.state.lock().browsers) {
+            changed = true;
+        }
+        if changed {
+            self.save();
+            changed = false;
+        }
+        self.ready.send_replace(true);
         for id in self.ids() {
             let was = self.state.lock().rt(&id).is_some();
             let live = self.adopt(&id).await;
@@ -796,6 +985,71 @@ impl BoardBrowsers {
             tokio::spawn(async move { me.keep_alive(&id).await });
         }
         self.move_to_own_copy();
+    }
+
+    /// The one-time setup (`SETUP_VERSION`) of a list saved before browsers had a default, a sharing mode and the
+    /// own-Chrome opt-in, or of a new install. Sharing needs nothing here: a browser saved without one reads as single
+    /// for WhatsApp, shared otherwise (`default_sharing`). The default is the first browser that isn't WhatsApp, else a
+    /// new empty "Everyday" browser (its folder only: Chrome doesn't start). The opt-in goes on when a board, schedule
+    /// or ticket already picks one of the user's Chromes (kind chrome or ask), so those picks stay valid; picks are
+    /// never changed. Runs once: the file then says `setup: 1`. The look through every board's files runs once, on the
+    /// blocking pool. True when it changed the state.
+    async fn setup(self: &Arc<Self>) -> bool {
+        if self.state.lock().setup >= SETUP_VERSION {
+            return false;
+        }
+        let root = self.root.clone();
+        let chrome = tokio::task::spawn_blocking(move || super::browser_setup::chrome_picked(&root)).await.unwrap_or(false);
+        let mut s = self.state.lock();
+        if !s.browsers.iter().any(|b| b.default) {
+            match s.browsers.iter().position(|b| !is_whatsapp(&b.id, &b.name)) {
+                Some(i) => s.browsers[i].default = true,
+                None => match self.make_everyday(&s) {
+                    Ok(b) => {
+                        (self.d.log)(&format!("[browsers] {EVERYDAY} ({}): made as the default board browser", b.id));
+                        s.browsers.push(b);
+                    }
+                    Err(e) => eprintln!("board browsers: can't make the {EVERYDAY} browser: {e}"),
+                },
+            }
+        }
+        if chrome && !s.own_chrome {
+            s.own_chrome = true;
+            (self.d.log)("[browsers] own Chrome allowed: a board, schedule or ticket already picks one");
+        }
+        s.setup = SETUP_VERSION;
+        true
+    }
+
+    /// The empty "Everyday" default browser: its record and its folder (mode 0700); Chrome isn't started.
+    fn make_everyday(&self, s: &State) -> std::io::Result<BoardBrowser> {
+        let base = slug_for(EVERYDAY);
+        let mut id = base.clone();
+        let mut n = 2;
+        while s.get(&id).is_some() || self.dir.join(&id).exists() {
+            id = format!("{base}-{n}");
+            n += 1;
+        }
+        std::fs::create_dir_all(&self.dir)?;
+        set_mode(&self.dir, 0o700);
+        mkdir_private(&self.dir.join(&id))?;
+        // No browser is named "Everyday" here: one would not be WhatsApp, so it would have become the default.
+        Ok(BoardBrowser {
+            name: EVERYDAY.to_string(),
+            id,
+            created_at: now_iso(),
+            last_used_at: None,
+            last_site: None,
+            keep_running: false,
+            signed_in: false,
+            start_url: None,
+            check: None,
+            sites: None,
+            hand: Map::new(),
+            note: String::new(),
+            sharing: Sharing::Shared,
+            default: true,
+        })
     }
 
     /// Hidden browsers still running from Google Chrome itself (started before the board had its own copy) are closed
@@ -1029,6 +1283,7 @@ impl BoardBrowsers {
         let prefix = format!("{id} ");
         s.out_ticks.retain(|k, _| !k.starts_with(&prefix));
         s.login_tab.retain(|k, _| !k.starts_with(&prefix));
+        s.hand_wait.retain(|k, _| !k.starts_with(&prefix));
         s.calm.remove(id);
     }
 
@@ -1112,7 +1367,24 @@ impl BoardBrowsers {
     /// A run's browser tools are about to use the browser (`claim`): held for that run from now (or still held, its
     /// idle clock reset) and started if needed; its port. Only the secret `grant` gave that run works. The first call
     /// waits for the browser to start; a browser that was idle or stopped is started again, never refused.
+    /// A one-at-a-time browser (`Sharing::Single`) is claimed only while the run has its turn in the device queue
+    /// (`TurnCheck`); otherwise 409 with what to do.
     pub async fn claim(self: &Arc<Self>, token: &str, id: &str) -> Result<u16, BrowserError> {
+        // Checked before the hold, outside the lock (the device queue has its own).
+        let single = {
+            let s = self.state.lock();
+            let g = s.grants.iter().find(|(_, g)| !token.is_empty() && g.token == token && g.ids.contains(id));
+            match (g, s.get(id)) {
+                (Some((key, g)), Some(b)) if b.sharing == Sharing::Single => Some((key.clone(), g.holder.clone(), b.name.clone())),
+                _ => None,
+            }
+        };
+        if let Some((key, holder, name)) = single {
+            let check = self.turn.lock().clone();
+            if check.is_some_and(|f| !f(&key, &holder, id)) {
+                return Err(err(409, not_your_turn(&name, id, holder.kind == "huddle")));
+            }
+        }
         let fresh = {
             let mut s = self.state.lock();
             let Some(key) = s.grants.iter().find(|(_, g)| !token.is_empty() && g.token == token).map(|(k, g)| (k.clone(), g.ids.contains(id))) else {
@@ -1147,6 +1419,15 @@ impl BoardBrowsers {
                 }
                 Err(e)
             }
+        }
+    }
+
+    /// A run let go of a one-at-a-time browser in the device queue (`release_devices`, or the user's "Free it"): its
+    /// hold ends now, not after the idle time (its next browser call is refused until it takes it again).
+    pub fn drop_hold(self: &Arc<Self>, id: &str, key: &str) {
+        let held = self.state.lock().leases.get(id).is_some_and(|l| l.contains_key(key));
+        if held {
+            self.let_go(id, key);
         }
     }
 
@@ -1231,8 +1512,12 @@ impl BoardBrowsers {
 
     // --- The user's actions -------------------------------------------------------------------------
 
-    pub async fn add(self: &Arc<Self>, name: &Value) -> Result<BoardBrowser, BrowserError> {
+    /// A new browser (`note` and `sharing` optional; sharing defaults to `default_sharing`). The first browser of an
+    /// empty list becomes the default.
+    pub async fn add(self: &Arc<Self>, name: &Value, note: Option<&Value>, sharing: Option<&Value>) -> Result<BoardBrowser, BrowserError> {
         let clean = clean_name(name)?;
+        let note = note.map(clean_note).transpose()?.unwrap_or_default();
+        let sharing = sharing.map(clean_sharing).transpose()?;
         let low = clean.to_lowercase();
         if self.state.lock().browsers.iter().any(|b| b.name.to_lowercase() == low) {
             return Err(err(409, format!("Another browser is already named \"{clean}\".")));
@@ -1253,6 +1538,8 @@ impl BoardBrowsers {
             set_mode(&self.dir, 0o700);
             let folder = self.folder(&id)?;
             mkdir_private(&folder).map_err(|e| err(500, e.to_string()))?;
+            let sharing = sharing.unwrap_or_else(|| default_sharing(&id, &clean));
+            let default = !s.browsers.iter().any(|b| b.default);
             let b = BoardBrowser {
                 id,
                 name: clean,
@@ -1264,6 +1551,10 @@ impl BoardBrowsers {
                 start_url: None,
                 check: None,
                 sites: None,
+                hand: Map::new(),
+                note,
+                sharing,
+                default,
             };
             s.browsers.push(b.clone());
             self.save_locked(&s);
@@ -1273,7 +1564,23 @@ impl BoardBrowsers {
         Ok(b)
     }
 
-    pub fn update(self: &Arc<Self>, id: &str, name: Option<&Value>, keep_running: Option<&Value>, start_url: Option<&Value>) -> Result<BoardBrowser, BrowserError> {
+    /// Changes a browser's settings: every field is checked before any is saved. `default: true` moves the default to
+    /// this browser in one step under the lock (the old one loses it in the same save); `false` is refused, since the
+    /// list always has one default: make another browser the default instead.
+    pub fn update(self: &Arc<Self>, id: &str, ch: &BrowserChange) -> Result<BoardBrowser, BrowserError> {
+        let note = ch.note.map(clean_note).transpose()?;
+        let sharing = ch.sharing.map(clean_sharing).transpose()?;
+        let make_default = match ch.default {
+            None => false,
+            Some(Value::Bool(true)) => true,
+            Some(Value::Bool(false)) => return Err(err(400, "There is always one default browser: make another browser the default instead.")),
+            Some(_) => return Err(err(400, "Default must be true.")),
+        };
+        if matches!(ch.keep_running, Some(v) if !v.is_boolean()) {
+            return Err(err(400, "Keep running must be on or off."));
+        }
+        let start_url = ch.start_url.map(clean_start_url).transpose()?;
+        let (name, keep_running) = (ch.name, ch.keep_running);
         let (b, start) = {
             let mut s = self.state.lock();
             let Some(i) = s.browsers.iter().position(|b| b.id == id) else { return Err(err(404, NO_SUCH)) };
@@ -1286,7 +1593,18 @@ impl BoardBrowsers {
                 s.browsers[i].name = clean;
             }
             if let Some(u) = start_url {
-                s.browsers[i].start_url = clean_start_url(u)?;
+                s.browsers[i].start_url = u;
+            }
+            if let Some(n) = note {
+                s.browsers[i].note = n;
+            }
+            if let Some(sh) = sharing {
+                s.browsers[i].sharing = sh;
+            }
+            if make_default {
+                for (j, b) in s.browsers.iter_mut().enumerate() {
+                    b.default = j == i;
+                }
             }
             let mut start = false;
             if let Some(k) = keep_running {
@@ -1314,6 +1632,10 @@ impl BoardBrowsers {
         if self.get(id).is_none() {
             return Err(err(404, NO_SUCH));
         }
+        // Checked before Chrome is closed too, so the last browser is never closed for nothing.
+        if self.state.lock().browsers.len() == 1 {
+            return Err(err(409, LAST_ONE));
+        }
         if self.in_use(id) > 0 {
             return Err(err(409, "A task is using this browser now. Remove it once the task is done."));
         }
@@ -1326,7 +1648,12 @@ impl BoardBrowsers {
         }
         {
             let mut s = self.state.lock();
+            if s.browsers.len() == 1 && s.browsers[0].id == id {
+                return Err(err(409, LAST_ONE));
+            }
             s.browsers.retain(|b| b.id != id);
+            // The default went: the first shared browser left takes over (else the first).
+            fix_default(&mut s.browsers);
             s.del_rt(id);
             s.pending.remove(id);
             s.errors.remove(id);
@@ -1765,8 +2092,48 @@ impl BoardBrowsers {
                 sites.insert(site.clone(), json!("out"));
                 changed = true;
             }
-            // A site's login look that didn't come back this tick starts over.
             let prefix = format!("{id} ");
+            // Signed in by hand: in the open window (the user at the Mac, not a task), a tab that showed a site's
+            // login page now shows that site signed in. Only the site's name and the time are kept.
+            let mut hand = b.hand.clone();
+            if s.rt(id).map(|r| r.mode) == Some(Mode::Visible) {
+                for (site, v, tab) in &seen {
+                    if *v == PageSignIn::Out {
+                        s.hand_wait.insert(format!("{prefix}{}", sign_in::login_family(site)), tab.clone());
+                    }
+                }
+                for (site, v, tab) in &seen {
+                    if *v != PageSignIn::In {
+                        continue;
+                    }
+                    let done: Vec<String> = s
+                        .hand_wait
+                        .iter()
+                        .filter(|(k, t)| *t == tab && k.strip_prefix(&prefix).is_some_and(|f| sign_in::in_family(site, f)))
+                        .map(|(k, _)| k.clone())
+                        .collect();
+                    for k in done {
+                        s.hand_wait.remove(&k);
+                        let fam = k[prefix.len()..].to_string();
+                        notes.push(format!("sign-in: signed in by hand on {fam}"));
+                        hand.shift_remove(&fam);
+                        hand.insert(fam.clone(), json!(now));
+                        // Its login page is behind it now: that page's site no longer reads as logged out.
+                        for (k2, v2) in sites.iter_mut() {
+                            if v2.as_str() == Some("out") && sign_in::in_family(&sign_in::login_family(k2), &fam) {
+                                *v2 = json!("in");
+                                s.out_ticks.remove(&format!("{prefix}{k2}"));
+                            }
+                        }
+                        changed = true;
+                    }
+                }
+                let skip = hand.len().saturating_sub(SITES_MAX);
+                hand = hand.into_iter().skip(skip).collect();
+            } else {
+                s.hand_wait.retain(|k, _| !k.starts_with(&prefix));
+            }
+            // A site's login look that didn't come back this tick starts over.
             s.out_ticks.retain(|k, _| !(k.starts_with(&prefix) && !pending.contains(&k[prefix.len()..])));
             let seen_out = |site: &str| seen.iter().any(|(x, v, _)| x == site && *v == PageSignIn::Out);
             s.login_tab.retain(|k, _| {
@@ -1795,6 +2162,7 @@ impl BoardBrowsers {
                 };
                 let bm = s.get_mut(id).expect("checked above");
                 bm.sites = Some(sites);
+                bm.hand = hand;
                 if bm.check.as_ref().is_none_or(|c| c.state != next.state || c.site != next.site) {
                     bm.signed_in = next.state == "in";
                     bm.check = Some(next);
@@ -1953,6 +2321,12 @@ fn tab_sig(pages: &[PageTarget]) -> String {
 
 /// Signed in enough to hide its window: some site signed in, none logged out, and no login page on its way to
 /// counting as logged out.
+/// A site signed in to by hand that the sign-in check now finds logged out: its login page's site, or the site
+/// itself, reads "out".
+fn hand_logged_out(b: &BoardBrowser, site: &str) -> bool {
+    b.sites.as_ref().is_some_and(|m| m.iter().any(|(k, v)| v.as_str() == Some("out") && sign_in::in_family(&sign_in::login_family(k), site)))
+}
+
 fn signed_in_for_hiding(s: &State, id: &str) -> bool {
     let prefix = format!("{id} ");
     if s.out_ticks.keys().any(|k| k.starts_with(&prefix)) {
@@ -2055,6 +2429,12 @@ fn load(file: &Path) -> State {
                 let skip = all.len().saturating_sub(SITES_MAX);
                 all.into_iter().skip(skip).collect::<Map<String, Value>>()
             });
+            let hand: Map<String, Value> = b.get("handSignIns").and_then(Value::as_object).map(|x| {
+                let all: Vec<(String, Value)> = x.iter().filter(|(k, v)| !k.is_empty() && k.len() <= 253 && v.is_string()).map(|(k, v)| (k.clone(), v.clone())).collect();
+                let skip = all.len().saturating_sub(SITES_MAX);
+                all.into_iter().skip(skip).collect()
+            }).unwrap_or_default();
+            let sharing = b.get("sharing").and_then(Sharing::parse).unwrap_or_else(|| default_sharing(id, &name));
             s.browsers.push(BoardBrowser {
                 id: id.to_string(),
                 name,
@@ -2066,9 +2446,15 @@ fn load(file: &Path) -> State {
                 start_url: str_of(b.get("startUrl")),
                 check,
                 sites,
+                hand,
+                note: b.get("note").and_then(Value::as_str).map(|n| slice16(n, super::chromes::NOTE_MAX).to_string()).unwrap_or_default(),
+                sharing,
+                default: b.get("default") == Some(&Value::Bool(true)),
             });
         }
     }
+    s.own_chrome = raw.get("ownChrome") == Some(&Value::Bool(true));
+    s.setup = raw.get("setup").and_then(Value::as_u64).unwrap_or(0);
     if let Some(run) = raw.get("running").and_then(Value::as_object) {
         for (id, r) in order_map(run.clone()) {
             if s.get(&id).is_none() {
@@ -2099,7 +2485,7 @@ fn load(file: &Path) -> State {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Deps with no Chrome at all: nothing answers, nothing starts.
@@ -2134,6 +2520,13 @@ mod tests {
     /// A board with one browser whose Chrome already runs (adopted on its port file, nothing spawned), and a clock
     /// the test moves.
     async fn running_board(d: &Path, clock: Arc<Mutex<f64>>, started: Arc<Mutex<Vec<Vec<String>>>>) -> Arc<BoardBrowsers> {
+        let bb = BoardBrowsers::new(d, Arc::new(|| {}), running_deps(d, clock, started));
+        bb.init().await;
+        bb
+    }
+
+    /// The deps and files of `running_board`, for a board built elsewhere (`Browsers::with_deps`).
+    pub(crate) fn running_deps(d: &Path, clock: Arc<Mutex<f64>>, started: Arc<Mutex<Vec<Vec<String>>>>) -> BrowserDeps {
         let dir = d.join("browsers/biz-whatsapp");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(PORT_FILE), "53111\n/devtools/browser/0b5e5a6c-1111-2222-3333-444455556666\n").unwrap();
@@ -2153,9 +2546,7 @@ mod tests {
         deps.owner = Arc::new(|_, _| Box::pin(async { Ok(PortOwner { pid: 777, headless: true, own_copy: true }) }));
         deps.alive = Arc::new(move |pid| pid == 777 && !c3.load(Ordering::SeqCst));
         deps.now = Arc::new(move || *clock.lock());
-        let bb = BoardBrowsers::new(d, Arc::new(|| {}), deps);
-        bb.init().await;
-        bb
+        deps
     }
 
     #[tokio::test]
@@ -2185,6 +2576,62 @@ mod tests {
         assert_eq!(bb.in_use(id), 0);
         assert_eq!(bb.claim(&token, id).await.unwrap_err().status, 403);
         assert_eq!(bb.in_use(id), 0);
+    }
+
+    #[tokio::test]
+    async fn a_one_at_a_time_browser_is_claimed_only_in_its_turn() {
+        use crate::browsers::devices::{Devices, TakeResult};
+        let d = tempfile::tempdir().unwrap();
+        let clock = Arc::new(Mutex::new(1_000_000.0));
+        let bb = running_board(d.path(), clock, Arc::new(Mutex::new(Vec::new()))).await;
+        let id = "biz-whatsapp";
+        assert_eq!(bb.get(id).unwrap().sharing, Sharing::Single, "WhatsApp reads as one at a time");
+        let devices = Arc::new(Devices::new(d.path(), Arc::new(|_: &[String]| {})));
+        let dv = devices.clone();
+        bb.set_turn_check(Arc::new(move |_: &str, h: &Holder, id: &str| dv.holds(&h.slug, &h.id, id)));
+        let (t1, t2) = (bb.grant("b/t1", &[id.to_string()], holder("t1")), bb.grant("b/t2", &[id.to_string()], holder("t2")));
+        // Not taken: refused, with what to do.
+        let e = bb.claim(&t1, id).await.unwrap_err();
+        assert_eq!(e.status, 409);
+        assert!(e.message.contains("take_devices tool ([\"biz-whatsapp\"])") && e.message.contains("one task at a time"), "{}", e.message);
+        assert_eq!(bb.in_use(id), 0);
+        // t1 takes its turn: its tools work. t2 waits in line and is refused meanwhile.
+        assert!(matches!(devices.take("b", "t1", &json!([id]), 0.0).await.unwrap(), TakeResult::Got { .. }));
+        assert_eq!(bb.claim(&t1, id).await.unwrap(), 53111);
+        assert!(matches!(devices.take("b", "t2", &json!([id]), 0.0).await.unwrap(), TakeResult::Waiting { place: 1, .. }));
+        assert_eq!(bb.claim(&t2, id).await.unwrap_err().status, 409);
+        assert_eq!(bb.in_use(id), 1);
+        // t1 lets go (release_devices): its hold ends at once and its next call is refused; t2 gets the turn.
+        devices.release("b", "t1", Some(&json!([id]))).unwrap();
+        bb.drop_hold(id, "b/t1");
+        assert_eq!(bb.in_use(id), 0);
+        assert_eq!(bb.claim(&t1, id).await.unwrap_err().status, 409);
+        assert!(devices.holds("b", "t2", id));
+        assert_eq!(bb.claim(&t2, id).await.unwrap(), 53111);
+        // A huddle helper of a task uses that task's turn (taking it when free is `Browsers`' check, tested there).
+        let h = bb.grant("huddle:b/h1/qa", &[id.to_string()], Holder { kind: "huddle", slug: "b".into(), id: "t1".into() });
+        assert!(bb.claim(&h, id).await.unwrap_err().message.contains("huddle helper can't wait in line"));
+        let h2 = bb.grant("huddle:b/h2/qa", &[id.to_string()], Holder { kind: "huddle", slug: "b".into(), id: "t2".into() });
+        assert_eq!(bb.claim(&h2, id).await.unwrap(), 53111);
+        // A shared browser needs no turn.
+        bb.update(id, &BrowserChange { sharing: Some(&json!("shared")), ..Default::default() }).unwrap();
+        assert_eq!(bb.claim(&t1, id).await.unwrap(), 53111);
+    }
+
+    #[tokio::test]
+    async fn runs_wait_for_the_one_time_setup_after_a_start() {
+        let d = tempfile::tempdir().unwrap();
+        let bb = BoardBrowsers::new(d.path(), Arc::new(|| {}), fake(Arc::new(Mutex::new(Vec::new()))));
+        // Before init: not ready (a run would wait, here at most 50 ms).
+        let t = Instant::now();
+        bb.wait_ready(Duration::from_millis(50)).await;
+        assert!(t.elapsed() >= Duration::from_millis(50));
+        let me = bb.clone();
+        let waiter = tokio::spawn(async move { me.wait_ready(Duration::from_secs(30)).await; me.default_id() });
+        bb.init().await;
+        // Once init ran the setup, the waiting run reads the default it made.
+        assert_eq!(waiter.await.unwrap().as_deref(), Some("everyday"));
+        assert!(bb.get("everyday").is_some());
     }
 
     #[tokio::test]
@@ -2273,17 +2720,130 @@ mod tests {
         assert_eq!(encode_uri_component("https://a.b/c?d=e f"), "https%3A%2F%2Fa.b%2Fc%3Fd%3De%20f");
     }
 
+    fn browsers_file(d: &Path) -> Value {
+        serde_json::from_str(&std::fs::read_to_string(d.join("board-browsers.json")).unwrap()).unwrap()
+    }
+
+    fn defaults(bb: &BoardBrowsers) -> Vec<String> {
+        bb.state.lock().browsers.iter().filter(|b| b.default).map(|b| b.id.clone()).collect()
+    }
+
+    /// The one-time setup of a list saved before defaults: WhatsApp browsers single, the rest shared, the first
+    /// non-WhatsApp browser the default; no Chrome pick anywhere, so the opt-in stays off. A second start changes nothing.
+    #[tokio::test]
+    async fn setup_keeps_every_browser_and_picks_a_non_whatsapp_default() {
+        let d = tempfile::tempdir().unwrap();
+        for id in ["biz-whatsapp", "work-google", "shop"] {
+            std::fs::create_dir_all(d.path().join("browsers").join(id)).unwrap();
+        }
+        let old = json!({"browsers": [
+            {"id": "biz-whatsapp", "name": "Biz", "createdAt": "2026-11-01T10:00:00.000Z", "lastUsedAt": null, "lastSite": null, "keepRunning": false, "signedIn": true, "startUrl": null, "check": null},
+            {"id": "work-google", "name": "Work Google", "createdAt": "2026-11-01T10:00:00.000Z", "lastUsedAt": null, "lastSite": null, "keepRunning": false, "signedIn": false, "startUrl": null, "check": null},
+            {"id": "shop", "name": "Shop WhatsApp", "createdAt": "2026-11-01T10:00:00.000Z", "lastUsedAt": null, "lastSite": null, "keepRunning": false, "signedIn": false, "startUrl": null, "check": null},
+        ], "running": {}});
+        std::fs::write(d.path().join("board-browsers.json"), serde_json::to_string_pretty(&old).unwrap()).unwrap();
+        // A board that picks a board browser only: not the user's own Chrome.
+        let board = d.path().join("profiles/b");
+        std::fs::create_dir_all(&board).unwrap();
+        std::fs::write(board.join("profile.json"), r#"{"slug":"b","browsers":[{"kind":"board","id":"work-google"}]}"#).unwrap();
+        let started = Arc::new(Mutex::new(Vec::new()));
+        let bb = BoardBrowsers::new(d.path(), Arc::new(|| {}), fake(started.clone()));
+        bb.init().await;
+        let f = browsers_file(d.path());
+        let ids: Vec<&str> = f["browsers"].as_array().unwrap().iter().map(|b| b["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["biz-whatsapp", "work-google", "shop"], "no browser lost, none added");
+        let sharing: Vec<&str> = f["browsers"].as_array().unwrap().iter().map(|b| b["sharing"].as_str().unwrap()).collect();
+        assert_eq!(sharing, ["single", "shared", "single"], "WhatsApp by id or by name");
+        assert_eq!(defaults(&bb), ["work-google"]);
+        assert_eq!((f["ownChrome"].clone(), f["setup"].clone()), (json!(false), json!(1)));
+        assert_eq!(f["browsers"][0]["note"], "");
+        assert_eq!(std::fs::read_to_string(board.join("profile.json")).unwrap(), r#"{"slug":"b","browsers":[{"kind":"board","id":"work-google"}]}"#);
+        let text = std::fs::read_to_string(d.path().join("board-browsers.json")).unwrap();
+        // Done once: a second start, even with a Chrome pick now, leaves the file alone.
+        std::fs::write(board.join("profile.json"), r#"{"slug":"b","chrome":"dev-1"}"#).unwrap();
+        let again = BoardBrowsers::new(d.path(), Arc::new(|| {}), fake(started.clone()));
+        again.init().await;
+        assert_eq!(std::fs::read_to_string(d.path().join("board-browsers.json")).unwrap(), text);
+        assert!(started.lock().is_empty(), "setup never starts Chrome");
+    }
+
+    /// Only WhatsApp browsers (or none, a new install): an empty "Everyday" browser is made the default, folder and
+    /// all, without starting Chrome. A Chrome pick somewhere turns the opt-in on and stays as it was.
+    #[tokio::test]
+    async fn setup_makes_everyday_and_allows_own_chrome_when_picked() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("browsers/personal-whatsapp")).unwrap();
+        let sched = d.path().join("profiles/b/schedules");
+        std::fs::create_dir_all(&sched).unwrap();
+        let pick = r#"{"id":"aaaaaaaa","browsers":[{"kind":"chrome","id":"8e20160c"}]}"#;
+        std::fs::write(sched.join("aaaaaaaa.json"), pick).unwrap();
+        let started = Arc::new(Mutex::new(Vec::new()));
+        let bb = BoardBrowsers::new(d.path(), Arc::new(|| {}), fake(started.clone()));
+        bb.init().await;
+        let ids = bb.ids();
+        assert_eq!(ids, ["personal-whatsapp", "everyday"]);
+        let e = bb.get("everyday").unwrap();
+        assert_eq!((e.name.as_str(), e.sharing, e.default, e.signed_in), ("Everyday", Sharing::Shared, true, false));
+        assert_eq!(bb.get("personal-whatsapp").unwrap().sharing, Sharing::Single);
+        assert!(d.path().join("browsers/everyday").is_dir());
+        assert!(started.lock().is_empty());
+        assert!(bb.own_chrome());
+        assert_eq!(std::fs::read_to_string(sched.join("aaaaaaaa.json")).unwrap(), pick);
+        // A new install: Everyday alone, opt-in off.
+        let fresh = tempfile::tempdir().unwrap();
+        let nb = BoardBrowsers::new(fresh.path(), Arc::new(|| {}), fake(started.clone()));
+        nb.init().await;
+        assert_eq!(nb.ids(), ["everyday"]);
+        assert_eq!(nb.default_id().as_deref(), Some("everyday"));
+        assert!(!nb.own_chrome());
+    }
+
+    /// Make default moves it in one save; removing the default hands it on; the last browser can't be removed.
+    #[tokio::test]
+    async fn the_default_moves_and_is_never_lost() {
+        let d = tempfile::tempdir().unwrap();
+        let bb = BoardBrowsers::new(d.path(), Arc::new(|| {}), fake(Arc::new(Mutex::new(Vec::new()))));
+        bb.init().await;
+        let wa = bb.add(&json!("Shop WhatsApp"), Some(&json!("  customer   chats ")), None).await.unwrap();
+        assert_eq!((wa.sharing, wa.default, wa.note.as_str()), (Sharing::Single, false, "customer chats"));
+        let work = bb.add(&json!("Work"), None, Some(&json!("single"))).await.unwrap();
+        assert_eq!(work.sharing, Sharing::Single);
+        assert_eq!(bb.add(&json!("X"), None, Some(&json!("both"))).await.unwrap_err().status, 400);
+        let set = |v: Value| BrowserChange { default: Some(Box::leak(Box::new(v))), ..Default::default() };
+        bb.update("work", &set(json!(true))).unwrap();
+        assert_eq!(defaults(&bb), ["work"]);
+        let f = browsers_file(d.path());
+        assert_eq!(f["browsers"].as_array().unwrap().iter().filter(|b| b["default"] == json!(true)).count(), 1);
+        assert_eq!(bb.update("work", &set(json!(false))).unwrap_err().status, 400);
+        // A bad field anywhere changes nothing.
+        let bad = BrowserChange { name: Some(&json!("Renamed")), sharing: Some(&json!("nope")), ..Default::default() };
+        assert_eq!(bb.update("work", &bad).unwrap_err().status, 400);
+        assert_eq!(bb.get("work").unwrap().name, "Work");
+        let ok = BrowserChange { note: Some(&json!(null)), sharing: Some(&json!("shared")), ..Default::default() };
+        assert_eq!(bb.update("shop-whatsapp", &ok).unwrap().sharing, Sharing::Shared);
+        // Removing the default: the first shared browser left takes over.
+        bb.remove("work").await.unwrap();
+        assert_eq!(defaults(&bb), ["everyday"]);
+        bb.remove("everyday").await.unwrap();
+        assert_eq!(defaults(&bb), ["shop-whatsapp"]);
+        assert_eq!(bb.remove("shop-whatsapp").await.unwrap_err().status, 409);
+        assert_eq!(bb.ids(), ["shop-whatsapp"]);
+        bb.set_own_chrome(&json!(true)).unwrap();
+        assert_eq!(browsers_file(d.path())["ownChrome"], json!(true));
+        assert_eq!(bb.set_own_chrome(&json!("yes")).unwrap_err().status, 400);
+    }
+
     #[tokio::test]
     async fn add_open_close_remove_without_chrome() {
         let d = tempfile::tempdir().unwrap();
         let started = Arc::new(Mutex::new(Vec::new()));
         let bb = BoardBrowsers::new(d.path(), Arc::new(|| {}), fake(started.clone()));
         bb.init().await;
-        let b = bb.add(&json!("  Work   WhatsApp ")).await.unwrap();
+        let b = bb.add(&json!("  Work   WhatsApp "), None, None).await.unwrap();
         assert_eq!(b.id, "work-whatsapp");
-        assert_eq!(bb.add(&json!("work whatsapp")).await.unwrap_err().status, 409);
-        assert_eq!(bb.add(&json!("   ")).await.unwrap_err().status, 400);
-        assert_eq!(bb.add(&json!("Work: WhatsApp!")).await.unwrap().id, "work-whatsapp-2");
+        assert_eq!(bb.add(&json!("work whatsapp"), None, None).await.unwrap_err().status, 409);
+        assert_eq!(bb.add(&json!("   "), None, None).await.unwrap_err().status, 400);
+        assert_eq!(bb.add(&json!("Work: WhatsApp!"), None, None).await.unwrap().id, "work-whatsapp-2");
         bb.remove("work-whatsapp-2").await.unwrap();
         let file: Value = serde_json::from_str(&std::fs::read_to_string(d.path().join("board-browsers.json")).unwrap()).unwrap();
         assert_eq!(file["running"], json!({}));
@@ -2293,8 +2853,9 @@ mod tests {
         assert_eq!(started.lock()[0].last().unwrap(), "https://example.com/login");
         let (views, chrome) = bb.view();
         assert_eq!(chrome, json!({ "installed": true, "message": null }));
-        assert_eq!(views[0]["state"], "stopped");
-        assert_eq!(views[0]["error"], json!(e.message));
+        let v = views.iter().find(|v| v["id"] == "work-whatsapp").unwrap();
+        assert_eq!(v["state"], "stopped");
+        assert_eq!(v["error"], json!(e.message));
         assert_eq!(bb.screen("work-whatsapp").await.unwrap_err().status, 409);
         assert_eq!(bb.input("work-whatsapp", &json!({"type":"click","x":2,"y":0})).await.unwrap_err().status, 400);
         assert_eq!(bb.input("work-whatsapp", &json!({"type":"text","text":"hi"})).await.unwrap_err().status, 409);
@@ -2351,7 +2912,10 @@ mod tests {
       "keepRunning": true,
       "signedIn": true,
       "startUrl": "https://web.whatsapp.com/",
-      "check": null
+      "check": null,
+      "note": "Customer chats",
+      "sharing": "single",
+      "default": true
     }
   ],
   "running": {
@@ -2362,7 +2926,9 @@ mod tests {
       "mode": "hidden",
       "startedAt": "2026-11-17T01:00:00.000Z"
     }
-  }
+  },
+  "ownChrome": false,
+  "setup": 1
 }"#;
         std::fs::write(d.path().join("board-browsers.json"), bun).unwrap();
         let started = Arc::new(Mutex::new(Vec::new()));
@@ -2391,7 +2957,7 @@ mod tests {
         let alerts = Arc::new(Mutex::new(Vec::<String>::new()));
         deps.probe = Arc::new(|_, _, _| Box::pin(async { Some(json!("out")) }));
         let bb = BoardBrowsers::new(d.path(), Arc::new(|| {}), deps);
-        bb.add(&json!("Biz WhatsApp")).await.unwrap();
+        bb.add(&json!("Biz WhatsApp"), None, None).await.unwrap();
         let a = alerts.clone();
         bb.set_on_logged_out(Arc::new(move |_, _, site| a.lock().push(site.unwrap_or("").into())));
         bb.state.lock().set_rt("biz-whatsapp", Runtime { pid: Some(1), port: 9, path: "/devtools/browser/abcdefgh".into(), mode: Mode::Hidden, started_at: "x".into() });
@@ -2408,6 +2974,47 @@ mod tests {
         assert_eq!(views[0]["signIn"], "Needs sign-in");
         // A port that changed meanwhile: nothing is kept.
         assert!(!bb.check_sign_in("biz-whatsapp", 10, &[page("https://web.whatsapp.com/")]).await);
+    }
+
+    #[tokio::test]
+    async fn a_login_tab_that_turns_signed_in_in_the_window_is_a_hand_sign_in() {
+        let d = tempfile::tempdir().unwrap();
+        let bb = BoardBrowsers::new(d.path(), Arc::new(|| {}), fake(Arc::new(Mutex::new(Vec::new()))));
+        bb.add(&json!("Shop Google"), None, None).await.unwrap();
+        let rt = |mode| Runtime { pid: Some(1), port: 9, path: "/devtools/browser/abcdefgh".into(), mode, started_at: "x".into() };
+        let page = |id: &str, url: &str| PageTarget { id: id.into(), title: String::new(), url: url.into() };
+        let login = "https://accounts.google.com/v3/signin/identifier?continue=x";
+        // A task's hidden window passing a Google login page and then Google: not the user, nothing recorded.
+        bb.state.lock().set_rt("shop-google", rt(Mode::Hidden));
+        bb.check_sign_in("shop-google", 9, &[page("T1", login)]).await;
+        bb.check_sign_in("shop-google", 9, &[page("T1", "https://business.google.com/locations")]).await;
+        assert!(bb.get("shop-google").unwrap().hand.is_empty());
+        // The open window: Google's login page in T1, a site visited in T2, then T1 shows Google Business signed in.
+        bb.state.lock().set_rt("shop-google", rt(Mode::Visible));
+        bb.check_sign_in("shop-google", 9, &[page("T1", login), page("T2", "https://news.example.com/")]).await;
+        assert!(bb.get("shop-google").unwrap().hand.is_empty());
+        assert!(bb.check_sign_in("shop-google", 9, &[page("T1", "https://business.google.com/locations"), page("T2", "https://news.example.com/")]).await);
+        let b = bb.get("shop-google").unwrap();
+        assert_eq!(b.hand.keys().collect::<Vec<_>>(), ["google.com"], "only the site whose login page turned signed in");
+        assert_eq!(b.sites.as_ref().unwrap().get("accounts.google.com"), Some(&json!("in")), "its login page no longer reads logged out");
+        assert_eq!(b.check.as_ref().unwrap().state, "in");
+        let v = &bb.view().0[0];
+        assert_eq!(v["signedInByHand"][0]["site"], "google.com");
+        assert_eq!(v["signedInByHand"][0]["loggedOut"], false);
+        assert!(v.get("handSignIns").is_none());
+        // Saved by name and time only, and read back.
+        bb.save();
+        let raw = std::fs::read_to_string(d.path().join("board-browsers.json")).unwrap();
+        let saved: Value = serde_json::from_str(&raw).unwrap();
+        assert!(saved["browsers"][0]["handSignIns"]["google.com"].is_string(), "{raw}");
+        let again = BoardBrowsers::new(d.path(), Arc::new(|| {}), fake(Arc::new(Mutex::new(Vec::new()))));
+        again.init().await;
+        assert_eq!(again.get("shop-google").unwrap().hand.keys().collect::<Vec<_>>(), ["google.com"]);
+        // Logged out later: the login page stays two looks, then the hand sign-in reads logged out.
+        for _ in 0..OUT_TICKS {
+            bb.check_sign_in("shop-google", 9, &[page("T3", login)]).await;
+        }
+        assert_eq!(bb.view().0[0]["signedInByHand"][0]["loggedOut"], true);
     }
 
     /// What a test's Chrome with a window shows: its tab, the sign-in look's answer and whether the tab has focus.

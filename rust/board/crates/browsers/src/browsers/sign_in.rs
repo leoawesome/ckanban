@@ -70,6 +70,21 @@ pub fn site_of(url: &str) -> Option<String> {
     if h.is_empty() { None } else { Some(h) }
 }
 
+/// The site a login page's site signs in to: Google's and X's login pages sign in to the whole site; any other login
+/// page to its own site ("accounts.google.com" -> "google.com").
+pub fn login_family(site: &str) -> String {
+    match site {
+        "accounts.google.com" => "google.com".into(),
+        "twitter.com" => "x.com".into(),
+        s => s.into(),
+    }
+}
+
+/// Whether a page's site is that site or one of its subdomains ("business.google.com" is in "google.com").
+pub fn in_family(site: &str, family: &str) -> bool {
+    site == family || site.strip_suffix(family).is_some_and(|rest| rest.ends_with('.'))
+}
+
 /// `classifyByAddress`; None for a blank or non-web tab (says nothing).
 pub fn classify_by_address(url: &str, _title: &str) -> Option<ByAddress> {
     let u = js::parse_url(url)?;

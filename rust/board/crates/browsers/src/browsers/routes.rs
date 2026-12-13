@@ -69,7 +69,7 @@ pub fn owns(method: &Method, path: &str, headers: &HeaderMap) -> bool {
     }
     let Some(p) = parts(path) else { return false };
     match p.first().map(String::as_str) {
-        Some("board-browsers" | "browsers" | "devices") => true,
+        Some("board-browsers" | "browsers" | "devices" | "chrome-profiles") => true,
         Some("profiles") => {
             (p.len() == 3 && p[2] == "shell" && method == Method::GET)
                 || (p.len() == 5 && p[2] == "tickets" && p[4] == "devices" && method == Method::POST)
@@ -194,6 +194,7 @@ impl Browsers {
             "board-browsers" => self.board_browser_routes(req, &p, &m, peer_port, ctx).await,
             "browsers" => self.chrome_routes(req, &p, &m, ctx).await,
             "devices" => self.device_routes(req, &p, &m, ctx).await,
+            "chrome-profiles" => chrome_profile_routes(req, &p, &m, peer_port, ctx).await,
             _ if p.len() == 3 => self.shell_route(req, &p, ctx).await,
             _ => self.ticket_devices(req, &p, ctx).await,
         };
@@ -225,19 +226,36 @@ impl Browsers {
             let b = body_or_empty(req).await?;
             let token = field(&b, "token").and_then(Value::as_str).unwrap_or("").to_string();
             let port = bb.claim(&token, &id).await.map_err(be)?;
-            return ctx.ok(json!({ "ok": true, "port": port }));
+            // `single`: the tools check the turn on every call and the holder may use any tab.
+            let single = bb.get(&id).is_some_and(|x| x.sharing == super::board_browsers::Sharing::Single);
+            return ctx.ok(json!({ "ok": true, "port": port, "single": single }));
         }
         // Everything else is the user's, from the board in a browser (checked before the route is matched).
         ctx.user_only(req.headers(), peer, "Changing board browsers").await?;
         let view = || self.browsers_view();
         if p.len() == 1 && m == Method::POST {
             let b = body_or_empty(req).await?;
-            let added = bb.add(field(&b, "name").unwrap_or(&Value::Null)).await.map_err(be)?;
+            let added = bb.add(field(&b, "name").unwrap_or(&Value::Null), field(&b, "note"), field(&b, "sharing")).await.map_err(be)?;
             return ctx.ok(merge(view(), json!({ "added": added.id })));
         }
         if p.len() == 2 && m == Method::PATCH {
             let b = body_or_empty(req).await?;
-            bb.update(&id, field(&b, "name"), field(&b, "keepRunning"), field(&b, "startUrl")).map_err(be)?;
+            let change = super::board_browsers::BrowserChange {
+                name: field(&b, "name"),
+                keep_running: field(&b, "keepRunning"),
+                start_url: field(&b, "startUrl"),
+                note: field(&b, "note"),
+                sharing: field(&b, "sharing"),
+                default: field(&b, "default"),
+            };
+            bb.update(&id, &change).map_err(be)?;
+            return ctx.ok(view());
+        }
+        // The settings of the whole list (no id): the own-Chrome opt-in.
+        if p.len() == 1 && m == Method::PATCH {
+            let b = body_or_empty(req).await?;
+            let Some(v) = field(&b, "ownChrome") else { return Err(http(400, "Send ownChrome: true or false.")) };
+            bb.set_own_chrome(v).map_err(be)?;
             return ctx.ok(view());
         }
         if p.len() == 2 && m == Method::DELETE {
@@ -263,6 +281,17 @@ impl Browsers {
             let ev = if b.is_null() { json!({}) } else { b };
             bb.input(&id, &ev).await.map_err(be)?;
             return ctx.ok(json!({ "ok": true }));
+        }
+        // Logins copied from one of the user's Chrome profiles (login_copy.rs).
+        if p.len() == 3 && p[2] == "copy-logins" && m == Method::POST {
+            let b = body_or_empty(req).await?;
+            return ctx.ok(super::login_copy::copy_into(&bb, &id, &b).await.map_err(|e| http(e.status, e.message))?);
+        }
+        if p.len() == 3 && p[2] == "copied-logins" && m == Method::GET {
+            if bb.get(&id).is_none() {
+                return Err(http(404, "There is no board browser with that name."));
+            }
+            return ctx.ok(json!({ "sites": super::login_copy::record_view(&bb.folder(&id).map_err(be)?) }));
         }
         if p.len() == 3 && p[2] == "close" && m == Method::POST {
             if bb.in_use(&id) > 0 {
@@ -326,7 +355,10 @@ impl Browsers {
         }
         if p.len() == 3 && p[2] == "free" && m == Method::POST {
             let b = body_or_empty(req).await?;
-            self.devices.free(&name, &text(field(&b, "profile")), &text(field(&b, "id"))).map_err(de)?;
+            let (slug, id) = (text(field(&b, "profile")), text(field(&b, "id")));
+            self.devices.free(&name, &slug, &id).map_err(de)?;
+            // A one-at-a-time board browser of that name: the task's hold on it ends too.
+            self.board_browsers.drop_hold(&name, &format!("{slug}/{id}"));
             return ctx.ok(self.device_views());
         }
         Err(http(404, "not found"))
@@ -375,6 +407,10 @@ impl Browsers {
             }
             Some("release") => {
                 let released = self.devices.release(slug, id, field(&b, "names")).map_err(de)?;
+                // One-at-a-time board browsers let go here stop being held by this run at once.
+                for n in &released {
+                    self.board_browsers.drop_hold(n, &format!("{slug}/{id}"));
+                }
                 ctx.ok(json!({ "released": released }))
             }
             _ => Err(http(400, "action must be take or release")),
@@ -605,4 +641,17 @@ mod tests {
         h.append(HOST, HeaderValue::from_static("127.0.0.1:7777"));
         assert!(refused(&h, &Method::GET, 7777));
     }
+}
+
+/// `/api/chrome-profiles[/<folder>/sites]`: the user's own Chrome profiles and a profile's signed-in sites (names and
+/// counts only), for copying logins into a board browser. The user's only: which sites they are signed in to is theirs.
+async fn chrome_profile_routes(req: Request<Incoming>, p: &[String], m: &Method, peer: u16, ctx: &RouteCtx) -> Answer {
+    ctx.user_only(req.headers(), peer, "Reading your Chrome profiles").await?;
+    if p.len() == 1 && m == Method::GET {
+        return ctx.ok(super::login_copy::profiles_view().await);
+    }
+    if p.len() == 3 && p[2] == "sites" && m == Method::GET {
+        return ctx.ok(super::login_copy::sites_view(&p[1]).await.map_err(|e| http(e.status, e.message))?);
+    }
+    Err(http(404, "not found"))
 }

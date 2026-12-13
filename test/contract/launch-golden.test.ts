@@ -115,6 +115,8 @@ function normaliser() {
     t = t.replace(/(<daemon>\/run-temp\/)[^/]+\/(.+)-[0-9a-f]{8}$/, "$1<server key>/$2-<random>");
     t = t.split(String(d.port)).join("<port>").split(String(d.remotePort)).join("<remote port>").split(String(d.cfPort)).join("<cf port>");
     return t
+      // A run's secret for its board browsers (`browser-mcp --claim`): new each run.
+      .replace(/^[0-9a-f]{48}$/, "<browser secret>")
       .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, name("session"))
       .replace(/\b[tsj]_\d{8}_[a-z0-9]{4}\b/g, name("ticket"))
       .replace(/\b[a-z]_[0-9a-z]{6,}\b/g, name("id"))

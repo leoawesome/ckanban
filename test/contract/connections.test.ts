@@ -8,10 +8,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Daemon, FAKE_CLAUDE, startDaemon, until } from "./daemon";
 import { documentedPaths, filesUnder, readJsonl } from "./files";
-import { asUser } from "./user-browser";
+import { asUser, MANY_USER_REQUESTS_MS } from "./user-browser";
 
-// Each user request starts a short-lived "browser" and the daemon looks it up with lsof and ps: slow on a busy Mac.
-setDefaultTimeout(60_000);
+// Each user request starts a short-lived "browser" and the daemon looks it up with lsof and ps: slow on a busy Mac,
+// and several tests here send 10-16 of them (see MANY_USER_REQUESTS_MS).
+setDefaultTimeout(MANY_USER_REQUESTS_MS);
 
 let d: Daemon;
 const SLUG = "conn";

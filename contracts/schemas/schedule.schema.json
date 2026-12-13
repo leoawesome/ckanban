@@ -22,7 +22,7 @@
     "browsers": {
       "type": ["array", "null"],
       "description": "The browser pick every ticket it creates gets as its own (a ticket's browsers list); null: the board's choice.",
-      "items": { "type": "object", "required": ["kind"], "properties": { "kind": { "enum": ["chrome", "board", "ask"] }, "id": { "type": "string" }, "note": { "type": "string" } } }
+      "items": { "type": "object", "required": ["kind"], "properties": { "kind": { "enum": ["chrome", "board", "ask", "any"] }, "id": { "type": "string" }, "note": { "type": "string" } } }
     },
     "createdAt": { "type": "string", "format": "date-time" },
     "updatedAt": { "type": "string", "format": "date-time" },

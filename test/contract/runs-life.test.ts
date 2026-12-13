@@ -84,6 +84,13 @@ describe("starting runs from column moves", () => {
     expect(page.data.entries[0].event).toEqual({ type: "ckanban_run", kind: "work" });
 
     // The event stream: ticket.updated with running true, then the final view; activity events of this ticket.
+    // The stream builds each event's view on the blocking pool, one event at a time, so on a busy Mac it can trail the
+    // answers above by a moment: wait for the final view and the result's activity event rather than look once.
+    const mineNow = () => ev.all.slice(before).filter((e) => e.id === t.id || e.ticket?.id === t.id);
+    await until(() => {
+      const last = mineNow().filter((e) => e.type === "ticket.updated").at(-1)?.ticket;
+      return last?.status === "review" && last.running === false && mineNow().some((e) => e.type === "activity" && e.event?.type === "result");
+    }, 10_000, "the final ticket.updated and the result's activity event on the stream");
     const mine = ev.all.slice(before);
     const updates = mine.filter((e) => e.type === "ticket.updated" && e.ticket?.id === t.id);
     expect(updates.some((e) => e.ticket.running === true && e.ticket.status === "in_progress")).toBe(true);

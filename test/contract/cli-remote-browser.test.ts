@@ -238,7 +238,11 @@ describe("browser-mcp", () => {
       const nav = await m.call("browser_navigate", { url: "example.com" });
       expect(nav).toEqual({ content: [{ type: "text", text: "Page: Example\nAddress: https://example.com/" }] });
       expect(await m.call("browser_navigate", { url: "file:///etc/passwd" })).toEqual({ content: [{ type: "text", text: "only http and https pages can be opened" }], isError: true });
-      expect(text(await m.call("browser_tabs", { action: "list" }))).toBe("0: WhatsApp - https://web.whatsapp.com/\n1: (no title) - https://example.com/ (yours) (current)");
+      // A shared browser: another task's (or the board's) tab is listed as not usable and can't be selected.
+      expect(text(await m.call("browser_tabs", { action: "list" }))).toBe("0: WhatsApp - https://web.whatsapp.com/ (another task's or the board's: not usable)\n1: (no title) - https://example.com/ (yours) (current)");
+      const other = await m.call("browser_tabs", { action: "select", index: 0 });
+      expect(other.isError).toBe(true);
+      expect(text(other)).toStartWith("That tab belongs to another task or to the board");
       expect(await m.call("browser_tabs", { action: "close", index: 0 })).toEqual({ content: [{ type: "text", text: "That tab wasn't opened by this task: leave it open." }], isError: true });
       expect(text(await m.call("browser_tabs", { action: "select", index: 7 }))).toBe("no tab with that number: call browser_tabs with action list");
       expect(text(await m.call("browser_snapshot", {}))).toBe('Page: Example\nAddress: https://example.com/\n\n- heading "Example" [level=1]');
@@ -259,6 +263,25 @@ describe("browser-mcp", () => {
       expect(m.all.at(-1)).toEqual({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } });
 
       // The run ends (its input closes): only its own tab closes.
+      m.p.stdin.end();
+      expect(await m.p.exited).toBe(0);
+      expect(f.targets.map((t) => t.targetId)).toEqual(["user-tab"]);
+    } finally {
+      m.p.kill();
+      f.server.stop(true);
+    }
+  });
+
+  test("a one-at-a-time browser (--single): the run whose turn it is may use any tab, and still closes only its own", async () => {
+    const f = fakeBrowser();
+    const dir = join(sb.root, "chrome-single");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "DevToolsActivePort"), `${f.server.port}\n${f.path}`);
+    const m = browserMcp(["--id", "wa", "--name", "Fatt WhatsApp", "--dir", dir, "--single"]);
+    try {
+      expect(text(await m.call("browser_tabs", { action: "list" }))).toBe("0: WhatsApp - https://web.whatsapp.com/");
+      expect(text(await m.call("browser_tabs", { action: "select", index: 0 }))).toStartWith("Working in tab 0 now.");
+      expect((await m.call("browser_tabs", { action: "close", index: 0 })).isError).toBe(true);
       m.p.stdin.end();
       expect(await m.p.exited).toBe(0);
       expect(f.targets.map((t) => t.targetId)).toEqual(["user-tab"]);

@@ -19,7 +19,13 @@ const CHROMES = {
 };
 
 beforeAll(async () => {
-  d = await startDaemon({ before: ({ home }) => writeFileSync(join(home, "browsers.json"), JSON.stringify(CHROMES, null, 2)) });
+  d = await startDaemon({
+    before: ({ home }) => {
+      writeFileSync(join(home, "browsers.json"), JSON.stringify(CHROMES, null, 2));
+      // Picking the user's own Chrome is allowed (the opt-in), so schedules may pick it.
+      writeFileSync(join(home, "board-browsers.json"), JSON.stringify({ browsers: [], running: {}, ownChrome: true, setup: 1 }, null, 2));
+    },
+  });
   expect((await d.api("POST", "/api/profiles", { name: "Sched", path: d.project })).status).toBe(201);
 }, 60_000);
 
@@ -114,6 +120,8 @@ test("a schedule's Chrome pick is copied onto every ticket it creates", async ()
   const board = await d.api("PATCH", `${base}/${id}`, { browsers: [{ kind: "board", id: "biz" }] }, run);
   expect(board.status).toBe(403);
   expect(board.data.error).toContain("board browsers");
+  // "Any board browser" too: it would override the board's own list.
+  expect((await d.api("PATCH", `${base}/${id}`, { browsers: [{ kind: "any" }] }, run)).status).toBe(403);
   expect((await d.api("PATCH", `${base}/${id}`, { browsers: pick })).status).toBe(200);
 
   // Run now: the new ticket has the pick as its own (and the old single field in step).

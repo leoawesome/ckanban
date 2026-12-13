@@ -2989,8 +2989,8 @@ textarea.drop-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--
 .sched-presets { flex-wrap: wrap; }
 .sched-browsers { display: flex; flex-direction: column; gap: var(--sp-3h); }
 /* The ticket's browser rows inside a schedule form: a radio or checkbox beside its words, not a form field's stack. */
-.mcp-add .sched-browsers label.browser-opt { flex-direction: row; align-items: flex-start; gap: var(--sp-3h); font-weight: 500; }
-.mcp-add .sched-browsers .browser-opt-main > label { display: block; font-weight: 500; }
+.mcp-add .sched-browsers label.bw-opt { flex-direction: row; align-items: flex-start; gap: var(--sp-3h); font-weight: 400; }
+.mcp-add .sched-browsers label.bw-tick { flex-direction: row; align-items: center; gap: var(--sp-3h); font-weight: 400; }
 /* one-time scheduled jobs (Schedules → Upcoming, the ticket's chip) */
 .sched-group { display: flex; flex-direction: column; gap: var(--sp-2h); }
 .sched-heading { margin: var(--sp-2) 0 0; }
@@ -6391,12 +6391,9 @@ button.composer-old:hover { color: var(--text); }
   /* 28px to look at in the stacked box, 44px to tap: an invisible strip above and below. */
   .ctx-chip::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: var(--tap); translate: 0 -50%; }
 }
-/* More, Browsers: board browsers, your own Chromes and each board's pick (BrowsersDialog.tsx). */
-.browsers { display: flex; flex-direction: column; gap: var(--sp-3h); padding: var(--sp-2) var(--sp-5) var(--sp-5); }
-.browsers-intro { margin: 0 0 var(--sp-1); }
+/* More, Browsers: the parts of a browser's page shared with the old cards (BrowsersDialog.tsx; the frame is .bw-*). */
 .browser { border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-3h) var(--sp-4); display: flex; align-items: flex-start; gap: var(--sp-4); }
 .browser > .browser-dot { margin-top: var(--sp-4); }
-.board-browser > .browser-dot { margin-top: var(--sp-2h); }
 .browser-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--ok); flex: none; }
 .browser-dot.off { background: var(--muted); opacity: .45; }
 .browser-dot.warn { background: var(--warn); }
@@ -6423,48 +6420,21 @@ button.composer-old:hover { color: var(--text); }
 .browser-start input { width: 220px; }
 /* Who holds a board browser now (BrowserHolders): one line per holder, then what Open window does meanwhile. */
 .browser-use { display: flex; flex-direction: column; gap: var(--sp-1); background: var(--surface-2); border-radius: var(--r-md); padding: var(--sp-3) var(--sp-3h); font-size: var(--fs-sm); overflow-wrap: anywhere; }
-.browser-use .link-btn { display: inline; }
+/* Inline in its sentence on a phone too (the .auto-modal phone rule would make it a 44px block line); the shared ::after keeps a 44px tap area. */
+.browser-use .link-btn { display: inline; min-height: 0; }
 .browser-msg { background: var(--ok-soft); color: var(--ok); border-radius: var(--r-sm); padding: var(--sp-2) var(--sp-3); align-self: flex-start; }
 /* The whole id, wrapped (never cut mid-way): it is how the board tells two Chromes apart. */
 .browser-id { font-family: var(--mono); font-size: var(--fs-2xs); overflow-wrap: anywhere; }
 .browser-remove { align-self: flex-start; margin: var(--sp-1) 0 0 calc(-1 * var(--sp-3h)); }
-.browsers-add { align-self: flex-start; }
-.browsers-add-form { display: flex; flex-direction: column; gap: var(--sp-2h); border: 1px dashed var(--border); border-radius: var(--r-md); padding: var(--sp-3h) var(--sp-4); }
-.browsers-add-form input { width: 260px; max-width: 100%; }
-.browsers-own { border: 1px solid var(--border); border-radius: var(--r-md); padding: 0 var(--sp-4); }
-.browsers-own > summary { cursor: pointer; padding: var(--sp-3h) 0; font-weight: 600; font-size: var(--fs-sm); min-height: 40px; display: flex; align-items: center; }
-.browsers-own .own-browser { border: 0; border-top: 1px solid var(--border); border-radius: 0; padding: var(--sp-3h) 0; }
-.browsers-own > p { margin: 0 0 var(--sp-3h); }
-.browsers-h { font-size: var(--fs-sm); margin: var(--sp-3) 0 0; }
-.browsers-board { padding: var(--sp-2h) 0; border-bottom: 1px solid var(--border); }
-.browsers-board-top { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-4); }
-.browsers-board-name { min-width: 0; overflow-wrap: anywhere; }
-.browsers-chips { display: flex; gap: var(--sp-2h); flex-wrap: wrap; justify-content: flex-end; align-items: center; }
-.browsers-chips .pill { color: var(--text); }
-.browser-pick { margin-top: var(--sp-3); background: var(--bg); border-radius: var(--r-md); padding: var(--sp-3) var(--sp-3h); display: flex; flex-direction: column; gap: var(--sp-3); }
-.browser-opt { display: flex; gap: var(--sp-3h); align-items: flex-start; cursor: pointer; }
-.browser-opt > input { width: 18px; height: 18px; margin: var(--sp-1) 0 0; flex: none; accent-color: var(--accent-strong); }
-.browser-opt-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
-.browser-opt-main > label { cursor: pointer; }
-.browser-opt-main > input { width: 100%; }
 .browsers-note { background: var(--warn-soft); color: var(--warn); border-radius: var(--r-md); padding: var(--sp-3) var(--sp-3h); font-size: var(--fs-xs); margin-top: var(--sp-2); }
-.task-browsers .modal-head .run-sheet-done { flex: none; min-height: 34px; padding: 0 var(--sp-5); }
 @media (max-width: 720px) {
-  .browser-meta > input, .browsers-add-form input, .browser-start input { width: 100%; font-size: var(--fs-lg); }
-  .browser-opt-main > input { font-size: var(--fs-lg); }
+  .browser-meta > input, .browser-start input { width: 100%; font-size: var(--fs-lg); }
   .browser-remove { min-height: var(--tap); }
-  .browser-acts .btn, .browsers-add, .browsers-board-top .btn { min-height: 42px; padding: var(--sp-3) var(--sp-5); }
-  .signin-type input { font-size: var(--fs-lg); min-height: 42px; }
-  .signin-type .btn { min-height: 42px; padding: var(--sp-3) var(--sp-5); }
-  .browser-acts .btn.ghost, .browsers-board-top .btn.ghost { padding: var(--sp-3) var(--sp-3h); }
-  .board-browser { gap: var(--sp-3h); padding: var(--sp-3h); }
-  .browsers-own > summary { min-height: 44px; }
-  .browser-opt { min-height: var(--tap); }
-  .browser-opt > input { width: 22px; height: 22px; }
-  .browsers-board-top { flex-direction: column; align-items: flex-start; gap: var(--sp-2); }
-  .browsers-chips { justify-content: flex-start; }
+  .browser-acts .btn { min-height: var(--tap); padding: var(--sp-3) var(--sp-5); }
+  .signin-type input { font-size: var(--fs-lg); min-height: var(--tap); }
+  .signin-type .btn { min-height: var(--tap); padding: var(--sp-3) var(--sp-5); }
+  .browser-acts .btn.ghost { padding: var(--sp-3) var(--sp-3h); }
   .browser-start { flex-direction: column; align-items: stretch; gap: var(--sp-1); }
-  .task-browsers .modal-head .run-sheet-done { min-height: var(--tap); padding: 0 var(--sp-5); margin-right: var(--sp-4); }
 }
 
 /* AI sign-in badges (Board settings → AI and models). */
@@ -6982,7 +6952,6 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 .devices-loading { padding: 0; min-height: 0; }
 /* Browsers: "✓ Saved" beside settings that save by themselves; Remove reads as destructive. */
 .browser-name-row { display: flex; align-items: center; gap: var(--sp-3); }
-.browsers-add-form .field-label { color: var(--text); }
 .browsers-loading { padding: 0; min-height: 0; }
 .notify-saved { margin-right: var(--sp-3); }
 .form label.field-label { display: block; }
@@ -7397,4 +7366,89 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 @media (prefers-reduced-motion: reduce) { .checks-quiet > span.live-dot { animation: none; } }
 @media (max-width: 720px) {
   .fix-checks-row .fix-it, .fix-checks-banner .fix-it { min-height: var(--tap); }
+}
+
+/* Browsers window (features/browsers/BrowsersDialog.tsx, mockup b): the Automations frame (.auto-modal) with the
+   board's browsers on the left and the picked one's page on the right; a phone shows the list, then one page. */
+.bw-side { width: 260px; }
+.bw-side-note { margin: 0; }
+.bw-star { flex: none; margin-left: var(--sp-2); color: var(--star); vertical-align: -1px; }
+.bw-star path { fill: currentColor; }
+.bw-boards-item { margin-top: var(--sp-3); border-top: 1px solid var(--border); border-radius: 0 0 var(--r-md) var(--r-md); }
+.bw-pane { flex: 1; min-height: 0; overflow-y: auto; }
+.bw-page { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-5) var(--sp-6) var(--sp-6); max-width: 640px; }
+.bw-title { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
+.bw-title .auto-name { flex: 1 1 200px; }
+.bw-name { margin: 0; font-size: var(--fs-lg); font-weight: 600; overflow-wrap: anywhere; text-wrap: balance; }
+.bw-chip { display: inline-flex; align-items: center; gap: var(--sp-2); flex: none; font-size: var(--fs-xs); font-weight: 600; padding: var(--sp-1) var(--sp-3); border-radius: var(--r-pill); background: var(--accent-soft); color: var(--accent-text); }
+.bw-chip .icon path { fill: currentColor; }
+.bw-status { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2h); }
+.bw-status .browser-tag { margin: 0; }
+.bw-h { margin: var(--sp-4) 0 0; font-size: var(--fs-xs); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.bw-h label { cursor: pointer; }
+.bw-p { margin: 0; }
+.bw-signed { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); overflow: hidden; }
+.bw-signed li { display: flex; justify-content: space-between; align-items: baseline; gap: var(--sp-4); padding: var(--sp-3) var(--sp-3h); border-top: 1px solid var(--border); font-size: var(--fs-sm); }
+.bw-signed li:first-child { border-top: 0; }
+.bw-signed-site { min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
+.bw-ok { color: var(--ok); text-align: right; }
+.bw-out { color: var(--warn); font-weight: 600; text-align: right; }
+.bw-acts { margin-top: var(--sp-3); }
+.bw-switch { margin-top: 0; }
+.bw-boards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.bw-boards li { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); padding: var(--sp-3) 0; border-bottom: 1px solid var(--border); }
+.bw-board-main { display: flex; flex-direction: column; min-width: 0; }
+.bw-board-name { font-weight: 600; overflow-wrap: anywhere; }
+.bw-board-main .muted { overflow-wrap: anywhere; }
+
+/* Radio cards (mockups c and d): sharing, logins, and a board's, ticket's or schedule's browser choice. */
+.bw-choice { display: flex; flex-direction: column; gap: var(--sp-2h); }
+.bw-opt { display: flex; gap: var(--sp-3h); align-items: flex-start; padding: var(--sp-3h) var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); cursor: pointer; transition: border-color var(--dur-fast), background var(--dur-fast); }
+.bw-opt:hover { border-color: var(--border-strong); }
+.bw-opt.on { border-color: var(--accent); background: var(--accent-soft); }
+.bw-opt.off { cursor: default; opacity: .7; }
+.bw-opt > input { width: 18px; height: 18px; margin: var(--sp-1) 0 0; flex: none; accent-color: var(--accent-strong); }
+.bw-opt-text { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; font-size: var(--fs-sm); }
+.bw-opt-title { font-weight: 600; }
+.bw-opt-sub { font-size: var(--fs-xs); color: var(--muted); }
+.bw-opt.on .bw-opt-sub { color: var(--text); }
+.bw-ticks { display: flex; flex-direction: column; margin: 0 0 var(--sp-2) calc(var(--sp-7) - var(--sp-1)); }
+.bw-tick { display: flex; align-items: center; gap: var(--sp-3h); min-height: 32px; cursor: pointer; font-size: var(--fs-sm); }
+.bw-tick > input { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--accent-strong); }
+.bw-sub { margin-left: calc(var(--sp-7) - var(--sp-1)); }
+.bw-intro { margin: 0; }
+.bw-choice-body, .bw-new-body { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-2) var(--sp-5) var(--sp-5); }
+.bw-new-body > .field-label { margin-top: var(--sp-2); }
+.bw-new-body .field-label .muted { font-weight: 400; }
+.bw-step { margin: 0; }
+.bw-foot { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: var(--sp-3); margin-top: var(--sp-3); }
+.bw-foot .why-off { margin-right: auto; }
+.bw-sites { max-height: 260px; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); }
+.bw-site { display: flex; align-items: center; gap: var(--sp-3h); min-height: 40px; padding: 0 var(--sp-4); border-top: 1px solid var(--border); cursor: pointer; font-size: var(--fs-sm); }
+.bw-site:first-child { border-top: 0; }
+.bw-site > input { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--accent-strong); }
+.bw-site-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.bw-sites-none { margin: 0; padding: var(--sp-3) var(--sp-4); }
+.bw-warn { background: var(--warn-soft); color: var(--warn); border-radius: var(--r-md); padding: var(--sp-3) var(--sp-3h); font-size: var(--fs-sm); }
+@media (max-width: 720px) {
+  .bw-side { width: 100%; }
+  .bw-list-intro { border-bottom: 1px solid var(--border); }
+  .bw-side-note { margin: var(--sp-4) var(--sp-5); }
+  .bw-boards-item { margin-top: 0; border-top: 0; border-radius: 0; }
+  .bw-page { padding: var(--sp-4) var(--sp-5) max(var(--sp-6), env(safe-area-inset-bottom)); max-width: none; }
+  .bw-signed li { flex-direction: column; gap: var(--sp-1); }
+  .bw-ok, .bw-out { text-align: left; }
+  .bw-acts .btn { flex: 1 1 calc(50% - var(--sp-2h)); }
+  .bw-boards li .btn { min-height: var(--tap); }
+  .bw-opt { min-height: var(--tap); padding: var(--sp-4); }
+  .bw-opt > input { width: 22px; height: 22px; }
+  .bw-opt-text { font-size: var(--fs-md); }
+  .bw-opt-sub { font-size: var(--fs-sm); }
+  .bw-tick, .bw-site { min-height: var(--tap); font-size: var(--fs-md); }
+  .bw-tick > input, .bw-site > input { width: 20px; height: 20px; }
+  .bw-choice-body, .bw-new-body { padding: var(--sp-2) var(--sp-5) max(var(--sp-5), env(safe-area-inset-bottom)); }
+  /* The phone bar above already names the page. */
+  .bw-page > .bw-name, .bw-title > .bw-name { display: none; }
+  .bw-foot .btn { flex: 1; min-height: var(--tap); }
+  .bw-foot .why-off { flex-basis: 100%; }
 }

@@ -515,39 +515,103 @@ the saved entry plus `state`, `signIn` "Signed in"/"Needs sign-in"/"Not checked"
 (runs holding it), `holders` (who holds it: `[{kind: "task"|"huddle", slug, id, title, board}]`, `id` a huddle's host
 ticket, `title` null when the ticket is gone, `board` the board's name or its slug), `windowPending`, `error` (last start or close problem, plain words, or null), `folder`
 (`<data>/browsers/<id>`)), `chrome: {installed, message}` (whether Google Chrome is found: `CKANBAN_CHROME_BIN`, then
-the usual app paths), and `boards: [{slug, name, chrome, browsers}]` (`browsers` is the board's own picks or null).
+the usual app paths), `ownChrome` (the user allows picking their own Chrome: Claude in Chrome, Claude only; off by
+default), and `boards: [{slug, name, chrome, browsers}]` (`browsers` is the board's own picks or null).
+Each board browser also has `note` (what it is for: "" or text of at most 120 characters), `sharing` (`"shared"`:
+several tasks at once, each in its own tab; `"single"`: one task at a time, the others wait) and `default` (exactly one
+browser is `true` whenever the list isn't empty: "Any board browser" starts there), and `turn` (a `single` browser's
+place in the device queue, whose device is named as the browser's id: `{usedBy: {slug, id, since, title, board} | null,
+waiting: <tasks in line>}`; `null` for a `shared` browser), and `signedInByHand` (sites the user signed in to by hand in
+its window, newest first: `[{site, at, loggedOut}]`, from `handSignIns` in the file, which the view doesn't show as is;
+`loggedOut` when the sign-in check now reads that site, or the site of its login page such as `accounts.google.com`
+for `google.com`, as `"out"`; `[]` when none). The sign-in check records one when, while the window is open (not a
+task's hidden Chrome), a tab that showed a site's login page later shows that site signed in (a login page on
+`accounts.google.com` counts for `google.com` and its subdomains); that site's `"out"` entries in `sites` then read
+`"in"`. Site names and times only, never cookies. How these are first set is in
+data-files.md (`board-browsers.json`, one-time setup); a new install starts with one empty `Everyday` browser.
 `:id` and `:deviceId` are percent-decoded.
 - Add: the id is a slug of the name (`work-whatsapp`, then `-2`, `-3` on a clash); the name is trimmed, inner spaces
   squashed, at most 40 characters; empty 400, a name equal to another one ignoring case 409. Makes `browsers/<id>/`
   (mode 0700) and saves `board-browsers.json`; it never starts Chrome. `board-browsers.json` doesn't exist until the
   first change.
 - PATCH `startUrl`: a web address with or without `https://` (saved as the full URL), `null` or `""` clears it, any
-  other scheme 400; `keepRunning` not boolean 400; unknown id 404.
+  other scheme 400; `keepRunning` not boolean 400; unknown id 404. `note`: text (trimmed, spaces squashed, cut at 120
+  characters), `null` or `""` clears it, anything else 400. `sharing`: `"shared"` or `"single"`, else 400.
+  `default: true` makes this browser the default and takes it off the old one in the same save; `default: false` 400
+  (make another browser the default instead). Every field is checked before any is saved: one bad field changes
+  nothing.
+- POST (add) also takes `note?` and `sharing?` (checked as in PATCH; no `sharing`: `single` when the name says
+  WhatsApp, else `shared`). The first browser of an empty list becomes the default.
+- PATCH `/api/board-browsers` (no id): `{ownChrome: boolean}` switches the own-Chrome opt-in; no `ownChrome` or not a
+  boolean 400. Switching it off leaves saved Chrome picks as they are.
+- DELETE of the default browser hands the default to the first `shared` browser left (else the first left). DELETE of
+  the only board browser is 409 ("Any board browser" always needs one to start in).
 - Starting Chrome (open, sign-in, ensure, a run's start): a Chrome that exits before it reports its port gives 502,
   too slow 504; the message also shows as the browser's `error`. open and sign-in start it with a window on
   `--user-data-dir=<folder>` and the given URL; ensure and a run's start start it hidden (`--headless=new`).
-- A run (or huddle helper) whose ticket or board picked a board browser gets its tool server with a secret
-  (`browser-mcp --claim`) but holds nothing at its start. Its first browser call holds it (`claim`, which starts
+- Which board browsers a run gets, from its picks (its own, the nearest ticket above, else the board's): nothing
+  picked or `any`: every board browser, the default first (it starts there and may switch when another browser's note
+  fits better); `board` picks ("Only these"): just those; `chrome`/`ask` ("My own Chrome"): Claude in Chrome for a
+  Claude run while `ownChrome` is on (no board browser for that pick); for Codex, Gemini and Grok, or with the opt-in
+  off, the default board browser in its place. Board picks listed next to them still apply. Only a Claude run that
+  keeps its own Chrome (or "Any board browser" with no browser that can start: none yet, or no Google Chrome) has
+  Claude in Chrome; such a run on board browsers only isn't tied to Chrome's Claude account.
+- A run (or huddle helper) gets each of its board browsers' tool servers with a secret
+  (`browser-mcp --claim`, plus `--single` for a `single` browser) but holds nothing at its start. Its first browser call holds it (`claim`, which starts
   Chrome hidden if needed); it lets go when the run ends or after 5 minutes with no browser call (its next call holds
   it again). A claim whose Chrome can't start doesn't hold it. While held: close and DELETE 409, open and sign-in wait
   (`windowPending`) and open once the last holder lets go, ensure tries to start it; once let go, ensure 409.
+- A `single` browser is claimed only while the run's ticket holds the device of the same name (`take_devices`; a huddle
+  helper, which can't take_devices, uses its host ticket's turn and takes it for the host when it is free and nobody
+  waits, never queuing; that take ends with the helper's run): otherwise claim is 409 with what to do. After a start,
+  runs read their browsers only once the one-time setup has run (at most 60 s wait). Letting go of that device
+  (`release_devices`, or the user's Free it) ends the run's hold on the browser at once; a run's end frees both
+  (`release_all`).
 - close on a browser that isn't running: 200 `closed: true`. screen and input: 404 unknown, 409 when it isn't
   running or doesn't need sign-in; input checks its shape first (400 for a tap outside 0..1, an unknown key or type).
 - DELETE moves its folder out of `browsers/` at once and deletes it in the background.
+- Copying logins (login_copy.rs): profiles come from `$HOME/Library/Application Support/Google/Chrome/Local State`
+  (`profile.info_cache`, in `profiles_order`); a profile's sites from a copy of its `Network/Cookies` (or `Cookies`)
+  made in a private temp folder and read there with `sqlite3`. The user's Chrome folder is never written. `sites`
+  groups cookie hosts by site (`accounts.x.co.uk` is `x.co.uk`), most cookies first, with `cookies` a count and
+  `google` true when any of the site's cookie hosts is Google's (a label starting with google or youtube, youtu.be,
+  gmail, gstatic, ytimg, ggpht, doubleclick, the .google ending...; every label is checked, per host). No cookie value is ever in an answer, an error, daemon.log or a file.
+- copy-logins asks the Mac keychain for "Chrome Safe Storage" (the Mac asks the user; Deny is 403 "Nothing was
+  copied..."), decrypts only the ticked non-Google sites' cookies (expired and partitioned ones left out, session ones
+  kept 30 days), starts the browser hidden if it isn't running and sets them with CDP `Storage.setCookies`. Google
+  sites are never copied, whatever is ticked: they come back in `google` and `handSignIn`, and a request with only
+  Google sites never asks the keychain or starts Chrome. `copied` lists the sites with at least one cookie set,
+  `cookies` how many, `handSignIn` every ticked site still needing a hand sign-in (Google, nothing to copy, or not
+  readable), `message` plain words for the user. Copied sites are recorded in `browsers/<id>/ckanban-copied-logins.json`
+  (`{sites: {<site>: {from: <profile name>, at}}}`), which copied-logins lists. With `CKANBAN_NO_KEYCHAIN=1` (tests)
+  the keychain is never asked: `CKANBAN_TEST_CHROME_SAFE_STORAGE` is the password, and without it the answer is the
+  Deny one.
+
+Browser picks (a board's, ticket's or schedule's `browsers`, `BrowserPick[]`): `{kind, id?, note?}` with kind
+`"any"` (any board browser, starting in the default one; no id), `"board"` (`id` a board browser: a list of them is
+"Only these"), `"chrome"` (`id` a named Chrome's deviceId) or `"ask"` (ask which Chrome); `chrome` and `ask` are "My own
+Chrome". Picking nothing (`null`) means the same as `any`; a ticket's `[{kind: "any"}]` overrides a board's list. Saving
+a list: an unknown kind 400; `any` together with a `board` pick 400; a `chrome` or `ask` pick (or the old `chrome`
+field) while `ownChrome` is off 400. Picks already saved are always read as they are, whatever `ownChrome` says.
 
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
 | GET | `/api/board-browsers` | | 200 `BrowsersView` | |
 | POST | `/api/board-browsers/:id/ensure` | body ignored | 200 `{ok: true, port}` | 404 unknown browser, 409 no run is using it |
-| POST | `/api/board-browsers/:id/claim` | `{token}`: the run's secret from its `browser-mcp --claim` | 200 `{ok: true, port}` | 403 no live run has that secret or its run didn't pick this browser, 404 unknown browser, `BrowserError` when Chrome can't start |
-| POST | `/api/board-browsers` | `{name}`; user only | 200 `BrowsersView` plus `added` (new id) | 403, `BrowserError` status |
-| PATCH | `/api/board-browsers/:id` | `{name?, keepRunning?, startUrl?}`; user only | 200 `BrowsersView` | 403, `BrowserError` |
-| DELETE | `/api/board-browsers/:id` | user only | 200 `BrowsersView` | 403, `BrowserError` |
+| POST | `/api/board-browsers/:id/claim` | `{token}`: the run's secret from its `browser-mcp --claim` | 200 `{ok: true, port, single}` (`single`: one task at a time now) | 403 no live run has that secret or its run didn't pick this browser, 404 unknown browser, 409 a `single` browser whose device the run's ticket doesn't hold, `BrowserError` when Chrome can't start |
+| POST | `/api/board-browsers` | `{name, note?, sharing?}`; user only | 200 `BrowsersView` plus `added` (new id) | 403, `BrowserError` status |
+| PATCH | `/api/board-browsers` | `{ownChrome: boolean}`; user only | 200 `BrowsersView` | 403, 400 |
+| PATCH | `/api/board-browsers/:id` | `{name?, keepRunning?, startUrl?, note?, sharing?, default?}`; user only | 200 `BrowsersView` | 403, `BrowserError` |
+| DELETE | `/api/board-browsers/:id` | user only | 200 `BrowsersView` | 403, 409 the only browser, `BrowserError` |
 | POST | `/api/board-browsers/:id/open` | `{url?}`; user only | 200 `BrowsersView` plus `openWindow()` result | 403, `BrowserError` |
 | POST | `/api/board-browsers/:id/sign-in` | same as open | same | same |
 | POST | `/api/board-browsers/:id/screen` | user only | 200 `image/jpeg` of the login tab, `cache-control: no-store`, header `x-page-site` | 403, `BrowserError` |
 | POST | `/api/board-browsers/:id/input` | tap or typing object passed to `BoardBrowsers.input`; user only | 200 `{ok: true}` | 403, `BrowserError` |
 | POST | `/api/board-browsers/:id/close` | user only | 200 `BrowsersView` plus `closed` and `message` | 403, 409 a run uses it, `BrowserError` |
+| POST | `/api/board-browsers/:id/copy-logins` | `{profile, sites}`: a Chrome profile folder from `/api/chrome-profiles` and site names; user only | 200 `{ok: true, copied, cookies, handSignIn, google, message}` | 400 bad body, 403 user only or the Mac's keychain refused, 404 unknown browser or profile, 408 keychain question unanswered, 409 a copy into it is going on, `BrowserError` when Chrome can't start |
+| GET | `/api/board-browsers/:id/copied-logins` | user only | 200 `{sites: [{site, from, at}]}` | 403, 404 unknown browser |
+| GET | `/api/chrome-profiles` | user only | 200 `{profiles: [{folder, name}]}` | 403 |
+| GET | `/api/chrome-profiles/:folder/sites` | user only | 200 `{profile: {folder, name}, sites: [{site, cookies, google}]}` | 400 bad folder, 403, 404 unknown profile |
 | GET | `/api/browsers` | | 200 `BrowsersView` | |
 | PATCH | `/api/browsers/:deviceId` | `{name: string}` | 200 `BrowsersView` | 403 run/huddle header, 400 name not text, `ChromeError` |
 | DELETE | `/api/browsers/:deviceId` | | 200 `BrowsersView` | 403 run/huddle header, `ChromeError` |
@@ -824,10 +888,10 @@ that ticket (`ScheduleEditor`), else to the user. Input fields (`ScheduleInput`)
 enabled, skipIfRunning, tags, quiet, model, partOf, browsers`. The view is `Schedule` plus `summary` (cron in words), `active`,
 `partOfTitle?`.
 
-`browsers` is the browser pick every ticket it creates gets as its own, in a ticket's shape (`[{kind: "chrome"|"board"|"ask",
-id?, note?}]`, checked as a ticket's: a Chrome or board browser More, Browsers doesn't know is 400 `browsers: ...`);
+`browsers` is the browser pick every ticket it creates gets as its own, in a ticket's shape (`[{kind: "any"|"board"|"chrome"|"ask",
+id?, note?}]`, see "Browser picks", checked as a ticket's: a Chrome or board browser More, Browsers doesn't know is 400 `browsers: ...`);
 `null` or `[]` clears it (runs follow the board's choice, or the feature's). A run (`x-ckanban-run`) may set Chrome and
-`ask` picks; a list with a `board` pick is the user's only (403 from a run or huddle agent, else the user-only check).
+`ask` picks; a list with a `board` or `any` pick is the user's only (403 from a run or huddle agent, else the user-only check).
 A fired ticket gets the list as `browsers` and its first Chrome pick as `chrome` (the old single field), so its runs are
 told to use that Chrome (Claude: "Which Chrome"; Codex, Gemini and Grok: which Chrome it is, that they can't drive it,
 and to say so in their result) and run on the Claude account paired with Chrome. A board's own default Chrome only

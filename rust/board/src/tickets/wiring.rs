@@ -286,12 +286,13 @@ impl BoardHooks for Wired {
         let Some(b) = &self.browsers else { return Err((400, "choosing browsers is not in the Rust board yet".into())) };
         let known_chrome = |id: &str| b.chromes.get(id).is_some();
         let known_board = |id: &str| b.board_browsers.get(id).is_some();
+        let own_chrome = b.board_browsers.own_chrome();
         if let Some(list) = browsers {
-            let picks = browser_picks(list, known_chrome, known_board).map_err(|e| (e.status, e.message))?;
+            let picks = browser_picks(list, known_chrome, known_board, own_chrome).map_err(|e| (e.status, e.message))?;
             let chrome = legacy_chrome(picks.as_deref());
             return Ok((chrome.map(Value::String).unwrap_or(Value::Null), picks_json(&picks)));
         }
-        let chrome = chrome_setting(chrome.unwrap_or(&Value::Null), known_chrome).map_err(|e| (e.status, e.message))?;
+        let chrome = chrome_setting(chrome.unwrap_or(&Value::Null), known_chrome, own_chrome).map_err(|e| (e.status, e.message))?;
         let picks = picks_from_legacy(chrome.as_deref());
         Ok((chrome.map(Value::String).unwrap_or(Value::Null), picks_json(&picks)))
     }

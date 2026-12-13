@@ -94,11 +94,15 @@ fn deleter(r: &Req) -> Result<(), Fail> {
     Ok(())
 }
 
-/// A schedule's board browsers (signed-in browsers whose tools its runs get) are the user's to pick, as on a ticket. A
-/// Chrome pick (or "ask") only says which of the user's Chromes a run uses, so runs may set it (a main ticket sets it on
-/// its posting schedules).
+/// A schedule's board browsers (signed-in browsers whose tools its runs get) are the user's to pick, as on a ticket:
+/// a "board" pick, and "any" (every board browser, which would override a board's "Only these" list). A Chrome pick
+/// (or "ask") only says which of the user's Chromes a run uses, so runs may set it (a main ticket sets it on its
+/// posting schedules).
 fn board_browsers_by_user(r: &Req, b: &Map<String, Value>) -> Result<(), Fail> {
-    let board = b.get("browsers").and_then(Value::as_array).is_some_and(|l| l.iter().any(|p| p.get("kind").and_then(Value::as_str) == Some("board")));
+    let board = b
+        .get("browsers")
+        .and_then(Value::as_array)
+        .is_some_and(|l| l.iter().any(|p| matches!(p.get("kind").and_then(Value::as_str), Some("board" | "any"))));
     if !board {
         return Ok(());
     }

@@ -13,7 +13,7 @@
       "additionalProperties": true,
       "required": ["kind"],
       "properties": {
-        "kind": { "enum": ["chrome", "board", "ask"] },
+        "kind": { "enum": ["chrome", "board", "ask", "any"] },
         "id": { "type": "string" },
         "note": { "type": "string", "maxLength": 120 }
       }

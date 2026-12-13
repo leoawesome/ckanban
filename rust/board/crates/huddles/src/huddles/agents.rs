@@ -280,7 +280,7 @@ impl Agents {
             }
             me.runs.lock().remove(&Huddles::key(&slug, &hid, &handle));
             if let Some(b) = &me.board.browsers {
-                b.board_browsers.release(&Self::lease(&slug, &hid, &handle));
+                b.release_lease(&Self::lease(&slug, &hid, &handle));
             }
             let _ = run.done.send(true);
             let (again, stop) = {

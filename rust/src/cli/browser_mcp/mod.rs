@@ -6,6 +6,12 @@
 //!
 //! With `--claim <secret>` (a board run's tools) the browser is held for the run only from its first browser call:
 //! each call tells the board (`POST /api/board-browsers/<id>/claim`, at most once a minute), which starts it if needed.
+//!
+//! Tabs: several runs may share one browser (one Chrome, one tool server per run), so on a shared browser a run works
+//! only in tabs it opened itself (`own`): `select` refuses the others and the list marks them not usable, and a run
+//! never closes a tab it didn't open. A one-at-a-time browser (`--single`, or the board's claim answer) is used by one
+//! task at a time: there the holder may select any web tab (like WhatsApp Web's own tab), and every call asks the
+//! board again, so a run that let go of its turn is refused at once.
 
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
@@ -237,6 +243,8 @@ pub struct BrowserMcp {
     port: u16,
     /// The run's secret for holding the browser (`--claim`); None: the old way (the browser is held for the whole run).
     claim: Option<String>,
+    /// One task at a time (`--single`, updated by each claim answer): any tab may be used, the turn checked on every call.
+    single: std::sync::atomic::AtomicBool,
     /// When this run last told the board it is using the browser.
     claimed_at: Mutex<Option<Instant>>,
     state: Arc<Mutex<State>>,
@@ -265,7 +273,7 @@ impl BrowserMcp {
     /// `TOUCH_EVERY` unless `force`. A board that can't be reached doesn't stop the call; a refusal does.
     async fn hold(&self, force: bool) -> R<()> {
         let Some(token) = &self.claim else { return Ok(()) };
-        if !force && self.claimed_at.lock().expect("claimed").is_some_and(|t| t.elapsed() < TOUCH_EVERY) {
+        if !force && !self.is_single() && self.claimed_at.lock().expect("claimed").is_some_and(|t| t.elapsed() < TOUCH_EVERY) {
             return Ok(());
         }
         let Ok(c) = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(90)).build() else { return Ok(()) };
@@ -279,10 +287,17 @@ impl BrowserMcp {
         let Ok(r) = r else { return Ok(()) };
         if r.status().is_success() {
             *self.claimed_at.lock().expect("claimed") = Some(Instant::now());
+            if let Some(single) = r.text().await.ok().and_then(|t| bjs::parse(&t)).and_then(|v| v.get("single").and_then(Value::as_bool)) {
+                self.single.store(single, std::sync::atomic::Ordering::SeqCst);
+            }
             return Ok(());
         }
         let text = r.text().await.unwrap_or_default();
         let why = bjs::parse(&text).and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string)).unwrap_or(text);
+        if turn_refused(&why) {
+            // Not this run's turn on a one-at-a-time browser: the board's words say what to do.
+            return Err(why);
+        }
         Err(format!("The board browser \"{}\" isn't available to this task right now: {why} Tell the user; don't use another browser in its place.", self.name))
     }
 
@@ -383,10 +398,21 @@ impl BrowserMcp {
         self.attach(&target).await
     }
 
-    /// The tab this run works in: the selected one, else a new tab of its own.
+    fn is_single(&self) -> bool {
+        self.single.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// The tab this run works in: the selected one, else a new tab of its own. On a shared browser only a tab this run
+    /// opened counts (another run's tab is never used, even if it was selected before the browser became shared).
     async fn page(&self) -> R<(String, String)> {
         let cdp = self.connect().await?;
-        let cur = self.st().current.clone();
+        let cur = {
+            let mut st = self.st();
+            if !self.is_single() && st.current.as_ref().is_some_and(|c| !st.own.contains(&c.0)) {
+                st.current = None;
+            }
+            st.current.clone()
+        };
         if let Some(c) = cur {
             if cdp.send("Target.getTargetInfo", json!({ "targetId": c.0 }), None, ms(30_000)).await.is_ok() {
                 return Ok(c);
@@ -523,6 +549,9 @@ impl BrowserMcp {
                     if !(url.starts_with("http:") || url.starts_with("https:") || url.starts_with("about:blank")) {
                         return Err("Only web page tabs can be used.".into());
                     }
+                    if let Err(e) = tab_usable(self.is_single(), self.st().own.contains(&list[i].0)) {
+                        return Err(e.into());
+                    }
                     let s = self.attach(&list[i].0).await?;
                     return text(format!("Working in tab {i} now.\n{}", self.where_(&s.1).await));
                 }
@@ -545,12 +574,13 @@ impl BrowserMcp {
                 }
                 let st = self.st();
                 let cur = st.current.as_ref().map(|c| c.0.as_str());
+                let single = self.is_single();
                 text(
                     list.iter()
                         .enumerate()
                         .map(|(i, t)| {
                             let title = if t.1.is_empty() { "(no title)" } else { &t.1 };
-                            let yours = if st.own.contains(&t.0) { " (yours)" } else { "" };
+                            let yours = tab_mark(single, st.own.contains(&t.0));
                             let here = if Some(t.0.as_str()) == cur { " (current)" } else { "" };
                             format!("{i}: {title} - {}{yours}{here}", t.2)
                         })
@@ -823,6 +853,30 @@ impl BrowserMcp {
     }
 }
 
+/// Whether a tab may be selected: on a one-at-a-time browser any tab (the run has its turn); on a shared one only a
+/// tab this run opened.
+fn tab_usable(single: bool, own: bool) -> Result<(), &'static str> {
+    if single || own {
+        Ok(())
+    } else {
+        Err("That tab belongs to another task or to the board: this browser is shared, so work only in tabs you opened. Open your own with browser_tabs action \"new\" (or browser_navigate).")
+    }
+}
+
+/// How the tab list marks a tab: yours, or (on a shared browser) not usable.
+fn tab_mark(single: bool, own: bool) -> &'static str {
+    match (own, single) {
+        (true, _) => " (yours)",
+        (false, true) => "",
+        (false, false) => " (another task's or the board's: not usable)",
+    }
+}
+
+/// The board refused a claim because it isn't this run's turn on a one-at-a-time browser (its text says what to do).
+fn turn_refused(why: &str) -> bool {
+    why.contains("one task at a time")
+}
+
 fn tools() -> &'static Vec<Value> {
     static T: std::sync::OnceLock<Vec<Value>> = std::sync::OnceLock::new();
     T.get_or_init(|| serde_json::from_str(TOOLS_JSON).expect("tools.json"))
@@ -872,6 +926,7 @@ pub fn run(argv: &[String]) -> u8 {
         out,
         port: super::board_port(),
         claim: arg(argv, "claim").filter(|t| !t.is_empty()).map(str::to_string),
+        single: std::sync::atomic::AtomicBool::new(argv.iter().any(|a| a == "--single")),
         claimed_at: Mutex::new(None),
         state: Arc::new(Mutex::new(State { cdp: None, own: HashSet::new(), current: None })),
         notes: Arc::new(Mutex::new(Vec::new())),
@@ -983,6 +1038,20 @@ mod tests {
     fn json_indent_one() {
         assert_eq!(pretty1(&json!({ "a": [1, {}], "b": "x:,{" , "c": [] })), "{\n \"a\": [\n  1,\n  {}\n ],\n \"b\": \"x:,{\",\n \"c\": []\n}");
         assert_eq!(pretty1(&json!("s")), "\"s\"");
+    }
+
+    #[test]
+    fn shared_browsers_use_only_their_own_tabs() {
+        // Shared: only a tab this run opened can be selected; the list marks the others not usable.
+        assert!(tab_usable(false, true).is_ok());
+        assert!(tab_usable(false, false).unwrap_err().contains("belongs to another task"));
+        assert_eq!(tab_mark(false, true), " (yours)");
+        assert_eq!(tab_mark(false, false), " (another task's or the board's: not usable)");
+        // One task at a time: the holder may use any tab (WhatsApp Web's own tab).
+        assert!(tab_usable(true, false).is_ok());
+        assert_eq!(tab_mark(true, false), "");
+        assert!(turn_refused(&ckanban_board::browsers::board_browsers::not_your_turn("WhatsApp", "wa", false)));
+        assert!(turn_refused(&ckanban_board::browsers::board_browsers::not_your_turn("WhatsApp", "wa", true)));
     }
 
     #[test]
