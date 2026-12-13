@@ -70,6 +70,9 @@ export interface BoardBrowserView {
   sharing: "shared" | "single";
   /** "Any board browser" starts here; exactly one browser is the default. */
   default: boolean;
+  /** Sites the user signed in to by hand in its window, newest first; loggedOut when the sign-in check now finds that
+   * site's login page. Site names only. */
+  signedInByHand: HandSignIn[];
   /** A one-at-a-time browser's turn (its device queue): the task that has it and how many tasks wait; null when shared. */
   turn: BrowserTurn | null;
 }
@@ -96,6 +99,9 @@ export interface CopyLoginsResult {
 
 /** A site whose logins were copied into a board browser, from which Chrome profile, when. */
 export interface CopiedLogin { site: string; from: string; at: string }
+
+/** A site signed in to by hand in a board browser's window (server: board_browsers.rs `handSignIns`). */
+export interface HandSignIn { site: string; at: string; loggedOut: boolean }
 
 export interface BrowserHolder {
   kind: "task" | "huddle" | "chat";
