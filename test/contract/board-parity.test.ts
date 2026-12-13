@@ -121,13 +121,20 @@ function files(home: string): Record<string, string> {
  * `bun src/cli.ts` or the ckanban-rs binary, both the CLI). One masker per server: ids get names in the order they
  * first appear, answers first and files after, so the same object has the same name on both sides.
  */
+// Board browsers for every run (after Bun): a run that picked nothing uses "Any board browser" in place of Claude in
+// Chrome, so its prompt carries the board-only browser rule and a resumed turn the browsers note again. Bun's text is
+// put back here (browsers.test.ts and the runloop tests check the new texts). Applied to JSON text (escaped).
+const BOARD_ONLY = String.raw`# Browser\nThis task uses only the board's own browsers listed under \"Which browsers\"; Claude in Chrome is not used.`;
+const CHROME = String.raw`# Browser\nClaude in Chrome is available (mcp__claude-in-chrome__* tools, in the user's own Chrome). Open your own new tab and don't close or take over the user's tabs. If it isn't connected, say so and carry on without it.`;
+const TURN_NOTE = /\\n\\n<ckanban-context note=\\"Which Chrome for this turn\\">.*?<\/ckanban-context>/g;
+
 function masker(): (text: string) => string {
   const seen = new Map<string, string>();
   const name = (kind: string) => (m: string) => {
     if (!seen.has(m)) seen.set(m, `<${kind}${seen.size}>`);
     return seen.get(m)!;
   };
-  return (text) => dropRunTemp(text)
+  return (text) => dropRunTemp(text.split(BOARD_ONLY).join(CHROME).replace(TURN_NOTE, ""))
     .replace(/'[^'\n]*\/bun' '[^'\n]*\/src\/cli\.ts'|'[^'\n]*\/ckanban-rs'/g, "<ckanban>")
     .replace(/t_\d{8}_[a-z0-9]{4}/g, name("ticket"))
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, name("uuid"))

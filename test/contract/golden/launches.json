@@ -45,6 +45,22 @@
           {
             "json": {
               "mcpServers": {
+                "browser-everyday": {
+                  "command": "<server>",
+                  "args": [
+                    "browser-mcp",
+                    "--id",
+                    "everyday",
+                    "--name",
+                    "Everyday",
+                    "--dir",
+                    "<daemon>/data/browsers/everyday",
+                    "--out",
+                    "<daemon>/data/profiles/launch/tickets/<ticket 1>/outputs",
+                    "--claim",
+                    "<browser secret>"
+                  ]
+                },
                 "ckanban": {
                   "command": "<server>",
                   "args": [
@@ -56,7 +72,7 @@
           },
           "--append-system-prompt",
           "<system prompt>",
-          "--chrome",
+          "--no-chrome",
           "--permission-prompt-tool",
           "stdio"
         ],
@@ -132,6 +148,22 @@
           {
             "json": {
               "mcpServers": {
+                "browser-everyday": {
+                  "command": "<server>",
+                  "args": [
+                    "browser-mcp",
+                    "--id",
+                    "everyday",
+                    "--name",
+                    "Everyday",
+                    "--dir",
+                    "<daemon>/data/browsers/everyday",
+                    "--out",
+                    "<daemon>/data/profiles/launch/tickets/<ticket 1>/outputs",
+                    "--claim",
+                    "<browser secret>"
+                  ]
+                },
                 "ckanban": {
                   "command": "<server>",
                   "args": [
@@ -143,7 +175,7 @@
           },
           "--append-system-prompt",
           "<system prompt>",
-          "--chrome",
+          "--no-chrome",
           "--permission-prompt-tool",
           "stdio"
         ],
@@ -219,6 +251,22 @@
           {
             "json": {
               "mcpServers": {
+                "browser-everyday": {
+                  "command": "<server>",
+                  "args": [
+                    "browser-mcp",
+                    "--id",
+                    "everyday",
+                    "--name",
+                    "Everyday",
+                    "--dir",
+                    "<daemon>/data/browsers/everyday",
+                    "--out",
+                    "<daemon>/data/profiles/launch/tickets/<ticket 2>/outputs",
+                    "--claim",
+                    "<browser secret>"
+                  ]
+                },
                 "ckanban": {
                   "command": "<server>",
                   "args": [
@@ -230,7 +278,7 @@
           },
           "--append-system-prompt",
           "<system prompt>",
-          "--chrome",
+          "--no-chrome",
           "--permission-prompt-tool",
           "stdio"
         ],
@@ -306,6 +354,22 @@
           {
             "json": {
               "mcpServers": {
+                "browser-everyday": {
+                  "command": "<server>",
+                  "args": [
+                    "browser-mcp",
+                    "--id",
+                    "everyday",
+                    "--name",
+                    "Everyday",
+                    "--dir",
+                    "<daemon>/data/browsers/everyday",
+                    "--out",
+                    "<daemon>/data/profiles/launch/tickets/<ticket 2>/outputs",
+                    "--claim",
+                    "<browser secret>"
+                  ]
+                },
                 "ckanban": {
                   "command": "<server>",
                   "args": [
@@ -317,7 +381,7 @@
           },
           "--append-system-prompt",
           "<system prompt>",
-          "--chrome",
+          "--no-chrome",
           "--permission-prompt-tool",
           "stdio"
         ],
@@ -433,6 +497,20 @@
           {
             "json": {
               "mcpServers": {
+                "browser-everyday": {
+                  "command": "<server>",
+                  "args": [
+                    "browser-mcp",
+                    "--id",
+                    "everyday",
+                    "--name",
+                    "Everyday",
+                    "--dir",
+                    "<daemon>/data/browsers/everyday",
+                    "--out",
+                    "<daemon>/data/profiles/launch/tickets/<ticket 2>/outputs"
+                  ]
+                },
                 "ckanban": {
                   "command": "<server>",
                   "args": [
@@ -515,6 +593,22 @@
           {
             "json": {
               "mcpServers": {
+                "browser-everyday": {
+                  "command": "<server>",
+                  "args": [
+                    "browser-mcp",
+                    "--id",
+                    "everyday",
+                    "--name",
+                    "Everyday",
+                    "--dir",
+                    "<daemon>/data/browsers/everyday",
+                    "--out",
+                    "<daemon>/data/profiles/launch/tickets/<ticket 3>/outputs",
+                    "--claim",
+                    "<browser secret>"
+                  ]
+                },
                 "ckanban": {
                   "command": "<server>",
                   "args": [
@@ -526,7 +620,7 @@
           },
           "--append-system-prompt",
           "<system prompt>",
-          "--chrome",
+          "--no-chrome",
           "--permission-prompt-tool",
           "stdio"
         ],
@@ -602,6 +696,22 @@
           {
             "json": {
               "mcpServers": {
+                "browser-everyday": {
+                  "command": "<server>",
+                  "args": [
+                    "browser-mcp",
+                    "--id",
+                    "everyday",
+                    "--name",
+                    "Everyday",
+                    "--dir",
+                    "<daemon>/data/browsers/everyday",
+                    "--out",
+                    "<daemon>/data/profiles/launch/tickets/<ticket 3>/outputs",
+                    "--claim",
+                    "<browser secret>"
+                  ]
+                },
                 "ckanban": {
                   "command": "<server>",
                   "args": [
@@ -613,7 +723,7 @@
           },
           "--append-system-prompt",
           "<system prompt>",
-          "--chrome",
+          "--no-chrome",
           "--permission-prompt-tool",
           "stdio"
         ],
@@ -684,6 +794,22 @@
           {
             "json": {
               "mcpServers": {
+                "browser-everyday": {
+                  "command": "<server>",
+                  "args": [
+                    "browser-mcp",
+                    "--id",
+                    "everyday",
+                    "--name",
+                    "Everyday",
+                    "--dir",
+                    "<daemon>/data/browsers/everyday",
+                    "--out",
+                    "<daemon>/data/profiles/launch/tickets/<ticket 4>/outputs",
+                    "--claim",
+                    "<browser secret>"
+                  ]
+                },
                 "ckanban": {
                   "command": "<server>",
                   "args": [
@@ -693,7 +819,9 @@
               }
             }
           },
-          "--chrome",
+          "--append-system-prompt",
+          "<system prompt>",
+          "--no-chrome",
           "--permission-prompt-tool",
           "stdio"
         ],
@@ -1014,6 +1142,22 @@
           {
             "json": {
               "mcpServers": {
+                "browser-everyday": {
+                  "command": "<server>",
+                  "args": [
+                    "browser-mcp",
+                    "--id",
+                    "everyday",
+                    "--name",
+                    "Everyday",
+                    "--dir",
+                    "<daemon>/data/browsers/everyday",
+                    "--out",
+                    "<daemon>/data/profiles/launchgit/tickets/<ticket 5>/outputs",
+                    "--claim",
+                    "<browser secret>"
+                  ]
+                },
                 "ckanban": {
                   "command": "<server>",
                   "args": [
@@ -1025,7 +1169,7 @@
           },
           "--append-system-prompt",
           "<system prompt>",
-          "--chrome",
+          "--no-chrome",
           "--permission-prompt-tool",
           "stdio"
         ],
@@ -1096,6 +1240,22 @@
           {
             "json": {
               "mcpServers": {
+                "browser-everyday": {
+                  "command": "<server>",
+                  "args": [
+                    "browser-mcp",
+                    "--id",
+                    "everyday",
+                    "--name",
+                    "Everyday",
+                    "--dir",
+                    "<daemon>/data/browsers/everyday",
+                    "--out",
+                    "<daemon>/data/profiles/launchgit/tickets/<ticket 5>/outputs",
+                    "--claim",
+                    "<browser secret>"
+                  ]
+                },
                 "ckanban": {
                   "command": "<server>",
                   "args": [
@@ -1107,7 +1267,7 @@
           },
           "--append-system-prompt",
           "<system prompt>",
-          "--chrome",
+          "--no-chrome",
           "--permission-prompt-tool",
           "stdio"
         ],
@@ -1183,6 +1343,22 @@
           {
             "json": {
               "mcpServers": {
+                "browser-everyday": {
+                  "command": "<server>",
+                  "args": [
+                    "browser-mcp",
+                    "--id",
+                    "everyday",
+                    "--name",
+                    "Everyday",
+                    "--dir",
+                    "<daemon>/data/browsers/everyday",
+                    "--out",
+                    "<daemon>/data/profiles/launch/tickets/<ticket 6>/outputs",
+                    "--claim",
+                    "<browser secret>"
+                  ]
+                },
                 "ckanban": {
                   "command": "<server>",
                   "args": [
@@ -1192,7 +1368,9 @@
               }
             }
           },
-          "--chrome",
+          "--append-system-prompt",
+          "<system prompt>",
+          "--no-chrome",
           "--permission-prompt-tool",
           "stdio"
         ],
@@ -1268,6 +1446,22 @@
           {
             "json": {
               "mcpServers": {
+                "browser-everyday": {
+                  "command": "<server>",
+                  "args": [
+                    "browser-mcp",
+                    "--id",
+                    "everyday",
+                    "--name",
+                    "Everyday",
+                    "--dir",
+                    "<daemon>/data/browsers/everyday",
+                    "--out",
+                    "<daemon>/data/profiles/launch/tickets/<ticket 1>/outputs/reviewer",
+                    "--claim",
+                    "<browser secret>"
+                  ]
+                },
                 "ckanban": {
                   "command": "<server>",
                   "args": [
@@ -1279,7 +1473,7 @@
           },
           "--append-system-prompt",
           "<system prompt>",
-          "--chrome",
+          "--no-chrome",
           "--permission-prompt-tool",
           "stdio"
         ],

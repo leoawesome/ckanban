@@ -21,6 +21,11 @@ beforeAll(async () => {
     before: ({ home }) => writeRemoteJson(home, true),
   });
   expect((await d.api("POST", "/api/profiles", { name: "Accounts", path: d.project })).status).toBe(201);
+  // These runs are about Claude in Chrome's account: the board picks the user's own Chrome ("ask"), so its Claude
+  // runs keep Claude in Chrome (a run on the board's own browsers needs none and could use any account).
+  await until(async () => (await d.api("GET", "/api/board-browsers")).data.boardBrowsers.length === 1, 15_000, "the one-time browser setup");
+  expect((await phone(d, "PATCH", "/api/board-browsers", { ownChrome: true })).status).toBe(200);
+  expect((await phone(d, "PATCH", `/api/profiles/${SLUG}`, { browsers: [{ kind: "ask" }] })).status).toBe(200);
 }, 60_000);
 
 afterAll(async () => {
