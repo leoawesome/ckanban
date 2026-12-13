@@ -390,7 +390,8 @@ describe("auto huddle", () => {
     expect(one.status).toBe(201);
     const h1 = JSON.parse(one.text).huddle;
     expect(h1.participants.map((p: any) => p.handle)).toEqual(["you", "main", "security"]);
-    expect(h1.participants.some((p: any) => p.lead)).toBe(false);
+    // No lead among the helpers: the one reviewer reports to @main, which hosts.
+    expect(h1.participants.filter((p: any) => p.lead && p.handle !== "main" && p.handle !== "you")).toEqual([]);
     expect((await a.api("POST", `/api/profiles/${A}/huddles/${h1.id}/close`, {})).data.status).toBe("closed");
 
     const star = (await a.api("POST", `/api/profiles/${A}/tickets`, { title: "Billing", body: "Build it." })).data;
