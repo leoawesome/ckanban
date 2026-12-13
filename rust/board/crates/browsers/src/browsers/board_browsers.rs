@@ -1469,7 +1469,8 @@ impl BoardBrowsers {
 
     async fn tick_now(self: &Arc<Self>) {
         self.expire_leases();
-        // Only with the real Chrome (tests' stub and the contract tests' `false` sit in no app folder).
+        // Strays left by runs, every `STRAYS_EVERY`. Only with the real Chrome (tests' stub and the contract tests'
+        // `false` sit in no app folder).
         if ckanban_core::host::MAC && (self.d.chrome_bin)().and_then(|b| super::own_chrome::app_of(Path::new(&b))).is_some()
             && let Ok(pids) = tokio::task::spawn_blocking(super::own_chrome::close_strays).await
             && !pids.is_empty()

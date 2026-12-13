@@ -133,8 +133,19 @@ pub fn strays(ps: &str) -> Vec<u32> {
         .collect()
 }
 
-/// Closes `strays` (one `ps`). Blocking; macOS only.
+/// How often `close_strays` looks: a stray only breaks the Dock icon, so a few minutes' wait is fine.
+pub const STRAYS_EVERY: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+static STRAYS_AT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// Closes `strays` (one `ps`), at most every `STRAYS_EVERY`. Blocking; macOS only.
 pub fn close_strays() -> Vec<u32> {
+    {
+        let mut at = STRAYS_AT.lock().unwrap_or_else(|e| e.into_inner());
+        if at.is_some_and(|t| t.elapsed() < STRAYS_EVERY) {
+            return Vec::new();
+        }
+        *at = Some(std::time::Instant::now());
+    }
     let ps = Command::new("/bin/ps").args(["-axww", "-o", "pid=,ppid=,command="]).output().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
     let pids = strays(&ps);
     for pid in &pids {
