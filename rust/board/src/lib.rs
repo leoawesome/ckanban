@@ -17,11 +17,20 @@ pub use ckanban_board_sessions::{extras, sessions};
 
 pub use ckanban_board_base::cat;
 
-/// The AI providers (`ckanban-board-base`), plus the test that runs every AI's text through every chat reader.
+/// The AI providers: Claude and the provider layer (`ckanban-board-base`) with Codex, Gemini and Grok
+/// (`ckanban-board-ais`), plus the test that runs every AI's text through every chat reader.
 pub mod provider {
-    pub use ckanban_board_base::provider::*;
+    pub use ckanban_board_ais::provider::*;
     #[cfg(test)]
     mod leak_tests;
+    #[cfg(test)]
+    mod replay_tests;
+
+    /// Gives the provider layer Codex, Gemini and Grok (its AI table, `registry.rs` in the base crate). The program
+    /// calls it first thing in `main`; until then the board knows Claude only. Calling it again does nothing.
+    pub fn install_ais() {
+        ckanban_board_ais::install();
+    }
 }
 
 /// Tickets (`ckanban-board-data`), plus the wiring of the board's services into the ticket writer (`wiring.rs`).

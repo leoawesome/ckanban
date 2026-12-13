@@ -52,10 +52,10 @@ pub type OnEvent = Box<dyn FnMut(&Value) + Send>;
 pub type OnWaiting = Box<dyn FnMut(Option<&[BackgroundTask]>) + Send>;
 pub type OnStall = Box<dyn FnMut(bool) + Send>;
 
-pub(crate) type ControlReply = oneshot::Sender<Result<(), String>>;
+pub type ControlReply = oneshot::Sender<Result<(), String>>;
 
 /// What the handle asks of the run's task.
-pub(crate) enum Cmd {
+pub enum Cmd {
     /// A user message (steering while it works). local: a built-in command that is never echoed back.
     Write { text: String, local: bool },
     /// Stop one background task and keep the run going.
@@ -67,13 +67,13 @@ pub(crate) enum Cmd {
     Stop,
 }
 
-pub(crate) struct Shared {
+pub struct Shared {
     /// The run takes messages now (Claude's stdin is open).
     pub open: bool,
     pub queue: VecDeque<Cmd>,
 }
 
-pub(crate) struct Ctl {
+pub struct Ctl {
     pub shared: Mutex<Shared>,
     pub wake: Notify,
     pub stopped: AtomicBool,
@@ -94,7 +94,7 @@ impl Ctl {
 
 /// Starts a run's task on the tokio runtime and returns its handle at once. open: the run takes messages from the
 /// start (a first message is on its way), so one sent before the provider is up is queued behind it.
-pub(crate) fn spawn_run<F, Fut>(open: bool, task: F) -> RunHandle
+pub fn spawn_run<F, Fut>(open: bool, task: F) -> RunHandle
 where
     F: FnOnce(Arc<Ctl>) -> Fut,
     Fut: Future<Output = RunOutput> + Send + 'static,

@@ -1,0 +1,20 @@
+[package]
+name = "ckanban-board-ais"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "The AIs other than Claude: Codex, Gemini and Grok (the last two over ACP); part of ckanban-board (see rust/board/README.md)"
+
+[dependencies]
+ckanban-core.workspace = true
+ckanban-board-base.workspace = true
+tokio.workspace = true
+futures-util.workspace = true
+parking_lot.workspace = true
+serde_json.workspace = true
+regex.workspace = true
+chrono.workspace = true
+libc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

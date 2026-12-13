@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ckanban_board_base::provider::acp::AcpProvider;
-use ckanban_board_base::provider::gemini::GeminiDialect;
-use ckanban_board_base::provider::grok::GrokDialect;
-use ckanban_board_base::provider::{BoardTools, Conversation, Identity, Provider, RunSetup, RunWatch};
+use ckanban_board_ais::provider::acp::AcpProvider;
+use ckanban_board_ais::provider::gemini::GeminiDialect;
+use ckanban_board_ais::provider::grok::GrokDialect;
+use ckanban_board_ais::provider::{BoardTools, Conversation, Identity, Provider, RunSetup, RunWatch};
 use parking_lot::Mutex;
 use serde_json::Value;
 
@@ -310,7 +310,7 @@ async fn grok_signed_out_a_lost_session_a_limit_and_setup() {
 /// sign-in); neither can stop before a turn.
 #[tokio::test]
 async fn gemini_and_grok_copy_whole_conversations() {
-    use ckanban_board_base::provider::CopyChat;
+    use ckanban_board_ais::provider::CopyChat;
     for (f, shows) in [(fake(), CopyChat::Never), (fake_grok(), CopyChat::AfterUse)] {
         let Some(f) = f else { return };
         let from = "11111111-2222-4333-8444-555555555555";
@@ -349,7 +349,7 @@ async fn grok_says_its_tools_are_starting_then_thinking_and_caps_the_wait() {
     let at = |pred: &dyn Fn(&Value) -> bool| out.events.iter().position(|e| pred(e)).unwrap();
     assert!(at(&|e| e["isReplay"] == true) < at(&|e| e["subtype"] == "live_line"));
     assert!(at(&|e| e["subtype"] == "live_line") < at(&|e| e["message"]["content"][0]["type"] == "thinking"));
-    assert_eq!(ckanban_board_base::runs::activity::summarize_event(&out.events[at(&|e| e["subtype"] == "live_line")], false).as_deref(), Some("Waiting for Grok's tools to start (0 of 2 ready)"));
+    assert_eq!(ckanban_board_ais::runs::activity::summarize_event(&out.events[at(&|e| e["subtype"] == "live_line")], false).as_deref(), Some("Waiting for Grok's tools to start (0 of 2 ready)"));
     // Grok waits at most 20 s for its tool servers.
     assert_eq!(f.sent("session/new")[0]["mcpWait"], "20");
 }
@@ -366,7 +366,7 @@ async fn a_thought_says_thinking_at_its_first_chunk_and_gemini_has_no_tools_line
 
 #[tokio::test]
 async fn a_side_call_is_one_short_read_only_run() {
-    use ckanban_board_base::runs::side_call::{SideCallInput, SideCallResult};
+    use ckanban_board_ais::runs::side_call::{SideCallInput, SideCallResult};
     for f in [fake(), fake_grok()].into_iter().flatten() {
         let input = SideCallInput { prompt: "Name this ticket".into(), system: "Answer with a short name".into(), cwd: Some(f.dir.path().to_path_buf()), ..Default::default() };
         let r = tokio::time::timeout(Duration::from_secs(20), f.provider.side_call(input)).await.expect("answered in time");

@@ -3,7 +3,5 @@
 //! modules, not as new `tests/*.rs` files; only a test that must run in its own process (it sets a process-wide
 //! environment variable other tests read) stays a file of its own in `tests/`.
 
-mod acp_fake;
-mod codex_fake;
 mod runner_fake;
 mod runs;

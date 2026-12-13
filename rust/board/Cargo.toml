@@ -10,6 +10,7 @@ description = "The board, runs and chat of ckanban in Rust (Rust port step 7, bo
 [dependencies]
 ckanban-core.workspace = true
 ckanban-board-base.workspace = true
+ckanban-board-ais = { path = "crates/ais" }
 ckanban-board-prompts.workspace = true
 ckanban-board-git.workspace = true
 ckanban-board-data.workspace = true

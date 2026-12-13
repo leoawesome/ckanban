@@ -6,14 +6,11 @@
 //! is an opaque string the provider understands (Claude's session id, Codex's thread id), and spend is dollars or a
 //! share of a plan's window.
 
-pub mod acp;
 pub mod catalog;
 pub mod clean;
 pub mod claude;
-pub mod codex;
-pub mod gemini;
-pub mod grok;
 pub mod history;
+pub mod registry;
 pub mod run;
 pub mod terminal;
 pub mod side_run;
@@ -152,15 +149,11 @@ pub struct Providers {
 }
 
 impl Providers {
-    /// Claude Code as `claude_bin`, Codex (`CKANBAN_CODEX_BIN`, else `codex`), Gemini (`CKANBAN_GEMINI_BIN`, else
-    /// `agy`, over ACP) and Grok (`CKANBAN_GROK_BIN`, else `grok`, over ACP).
+    /// Claude Code as `claude_bin`, then every AI in the table (`registry`): Codex (`CKANBAN_CODEX_BIN`, else
+    /// `codex`), Gemini (`CKANBAN_GEMINI_BIN`, else `agy`, over ACP) and Grok (`CKANBAN_GROK_BIN`, else `grok`, over ACP).
     pub fn new(claude_bin: impl Into<String>) -> Self {
-        let list: Vec<std::sync::Arc<dyn Provider>> = vec![
-            for_bin(claude_bin),
-            std::sync::Arc::new(codex::CodexProvider::from_env()),
-            std::sync::Arc::new(acp::AcpProvider::new(gemini::GeminiDialect::from_env())),
-            std::sync::Arc::new(acp::AcpProvider::new(grok::GrokDialect::from_env())),
-        ];
+        let mut list: Vec<std::sync::Arc<dyn Provider>> = vec![for_bin(claude_bin)];
+        list.extend(registry::ais().iter().map(|ai| (ai.provider)()));
         Providers { list }
     }
 
@@ -203,10 +196,7 @@ impl Providers {
 pub fn history(provider: &str) -> Result<&'static dyn ChatHistory, String> {
     match provider {
         CLAUDE => Ok(&claude::history::ClaudeHistory),
-        CODEX => Ok(&codex::history::CodexHistory),
-        GEMINI => Ok(&gemini::history::GeminiHistory),
-        GROK => Ok(&grok::history::GrokHistory),
-        _ => Err(format!("{} chat history is not available yet", provider_name(provider))),
+        _ => registry::ai(provider).map(|ai| (ai.history)()).ok_or_else(|| format!("{} chat history is not available yet", provider_name(provider))),
     }
 }
 
@@ -225,7 +215,9 @@ pub fn chat_files(provider: &str, folder: Option<&Path>) -> Result<std::sync::Ar
 /// Codex's `~/.codex/sessions`, found by thread id; Gemini's `~/.gemini/antigravity-cli/brain` and Grok's `~/.grok/agent-host/projects`, both found by session id). The board's session cache and change feed read through this, so
 /// a ticket's chat, card and search come from whichever provider holds its conversation id.
 pub fn all_chat_files() -> std::sync::Arc<dyn HistoryFiles> {
-    std::sync::Arc::new(history::Combined::new(vec![claude_files(None), codex::history::CodexHistory.files(None), gemini::history::GeminiHistory.files(None), grok::history::GrokHistory.files(None)]))
+    let mut all = vec![claude_files(None)];
+    all.extend(registry::ais().iter().map(|ai| (ai.history)().files(None)));
+    std::sync::Arc::new(history::Combined::new(all))
 }
 
 /// Claude's conversations folder (`chat_files` of Claude, which is always there).

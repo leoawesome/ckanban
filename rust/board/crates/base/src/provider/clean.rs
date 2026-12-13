@@ -151,10 +151,7 @@ impl TextRules {
 pub fn rules_for(id: &str) -> Option<&'static TextRules> {
     match id {
         super::CLAUDE => Some(&super::claude::TEXT_RULES),
-        super::CODEX => Some(&super::codex::TEXT_RULES),
-        super::GEMINI => Some(&super::gemini::TEXT_RULES),
-        super::GROK => Some(&super::grok::TEXT_RULES),
-        _ => None,
+        _ => super::registry::ai(id).map(|ai| (ai.text_rules)()),
     }
 }
 
@@ -203,46 +200,17 @@ pub fn clean_answer(rules: &TextRules, text: &str) -> String {
     rules.clean(text).text.into_owned()
 }
 
+/// This file's code, for the chat cache key of a reader that cleans with it (Codex's history, in the crate above).
+pub const CLEAN_SRC: &str = include_str!("clean.rs");
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    use crate::provider::codex::TEXT_RULES as RULES;
-
-    #[test]
-    fn a_command_line_becomes_a_note() {
-        let c = RULES.clean("::browser-complete{title=\"Confirmed browser access unavailable\"}");
-        assert_eq!(c.text, "");
-        assert_eq!(c.notes, vec!["Browser step ended: Confirmed browser access unavailable"]);
-        assert!(!c.has_text());
-        assert_eq!(RULES.answer("::browser-complete{title=\"x\"}"), None);
-    }
-
-    #[test]
-    fn other_commands_are_hidden_and_words_stay() {
-        let c = RULES.clean("Checked it.\n  ::open-panel[Files]{path='/a' }\nDone.");
-        assert_eq!(c.text, "Checked it.\nDone.");
-        assert!(c.notes.is_empty());
-        // Not a whole line, or not a command: left alone (and borrowed).
-        for t in ["Use `::browser-complete{}` when done", "a::b{c}", "::{x}", "::9x{}", "no colons"] {
-            assert!(matches!(RULES.clean(t).text, Cow::Borrowed(_)), "{t}");
-        }
-        assert_eq!(RULES.clean("::browser-complete{}").notes, vec!["Browser step ended"]);
-        assert_eq!(RULES.clean("::browser-complete{id=1 title=\"Said \\\"hi\\\"\"}").notes, vec!["Browser step ended: Said \"hi\""]);
-    }
 
     #[test]
     fn rules_without_entries_change_nothing() {
         let none = TextRules::none("claude");
         let t = "::browser-complete{title=\"x\"}";
         assert_eq!(none.clean(t), Cleaned { text: Cow::Borrowed(t), notes: Vec::new() });
-    }
-
-    #[test]
-    fn the_answer_skips_a_command_only_message() {
-        let ev = |t: &str| serde_json::json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": t }] } });
-        let events = vec![ev("The answer."), ev("::browser-complete{title=\"x\"}")];
-        assert_eq!(final_text(&RULES, &events), "The answer.");
-        assert_eq!(final_text(&TextRules::none("claude"), &events), "::browser-complete{title=\"x\"}");
     }
 }

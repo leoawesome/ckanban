@@ -314,17 +314,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// Codex's user messages (`provider/codex/translate.rs`) read back as the replayed text (moved here from the
-    /// translator's tests, which sit in a crate below this one).
-    #[test]
-    fn codex_user_messages_echo_as_read() {
-        let mut t = crate::provider::codex::translate::Translator::default();
-        let init = t.init(&json!({ "thread": { "id": "th1", "cwd": "/w" }, "model": "gpt-6.2-sol" }), "/x");
-        assert_eq!(init["session_id"], "th1");
-        let ev = t.notification("item/completed", &json!({ "item": { "type": "userMessage", "id": "u", "content": [{ "type": "text", "text": "hi" }] } }));
-        assert_eq!(replay_text(&ev[0]).as_deref(), Some("hi"));
-    }
-
     #[test]
     fn thinking_line_names_the_ai() {
         assert_eq!(thinking_line("claude"), THINKING_LINE);

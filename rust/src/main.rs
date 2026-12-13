@@ -35,6 +35,9 @@ use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
 
 fn main() -> ExitCode {
+    // Codex, Gemini and Grok for the board's provider layer (its AI table): before any command, the MCP server or the
+    // board, so every one of them knows all the AIs.
+    ckanban_board::provider::install_ais();
     let args: Vec<String> = std::env::args().skip(1).collect();
     // `ckanban-rs mcp`: the board's stdio MCP server (src/mcp/, the port of `ckanban mcp`).
     if args.len() == 1 && args[0] == "mcp" {
