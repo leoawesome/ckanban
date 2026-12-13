@@ -71,7 +71,7 @@ describe("board browser setup", () => {
     expect(JSON.parse(readFileSync(join(d.home, "profiles", "posting", "profile.json"), "utf8"))).toMatchObject(profile);
     expect(readFileSync(join(d.home, "profiles", "posting", "tickets", "t_20261101_post", "ticket.md"), "utf8")).toBe(ticket);
     expect(readFileSync(join(d.home, "profiles", "posting", "schedules", "aaaaaaaa.json"), "utf8")).toBe(schedule);
-    expect(v.boards).toContainEqual({ slug: "posting", name: "posting", chrome: "dev-work-1", browsers: profile.browsers });
+    expect(v.boards).toContainEqual({ slug: "posting", name: "posting", chrome: "dev-work-1", browsers: profile.browsers, allowed: expect.any(Array), missing: expect.any(Array) });
     // Its Chrome picks can still be saved again.
     expect((await d.api("PATCH", "/api/profiles/posting", { chrome: "ask" })).status).toBe(200);
   }, 60_000);

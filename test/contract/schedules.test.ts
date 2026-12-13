@@ -5,6 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Daemon, startDaemon } from "./daemon";
 import { readJsonl } from "./files";
+import { asUser } from "./user-browser";
 
 let d: Daemon;
 const SLUG = "sched";
@@ -95,6 +96,14 @@ test("validation errors", async () => {
 
 test("a schedule's Chrome pick is copied onto every ticket it creates", async () => {
   const pick = [{ kind: "chrome", id: "dev-work-1", note: "posting" }];
+  // A board with no browser list may use only the default board browser: the user's own Chrome is refused, by name.
+  const outside = await d.api("POST", base, { name: "Post", title: "Post {date}", body: "Post it.", cron: "0 3 * * *", browsers: pick });
+  expect(outside.status).toBe(400);
+  expect(outside.data.error).toBe(
+    'browsers: "Work" isn\'t on the Sched board\'s browser list (it can use: no browsers). Change the list in More, Browsers, Browsers each board uses.',
+  );
+  // The user puts that Chrome on the board's list: the schedule may pick it.
+  expect((await asUser(d.url, "PATCH", `/api/profiles/${SLUG}`, { browsers: [{ kind: "chrome", id: "dev-work-1" }] })).status).toBe(200);
   const created = await d.api("POST", base, { name: "Post", title: "Post {date}", body: "Post it.", cron: "0 3 * * *", browsers: pick });
   expect(created.status).toBe(201);
   expect(created.data.browsers).toEqual(pick);

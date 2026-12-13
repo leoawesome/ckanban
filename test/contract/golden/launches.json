@@ -909,7 +909,7 @@
               }
             }
           },
-          "--chrome",
+          "--no-chrome",
           "--permission-prompt-tool",
           "stdio"
         ],
@@ -995,7 +995,7 @@
           },
           "--append-system-prompt",
           "<system prompt>",
-          "--chrome",
+          "--no-chrome",
           "--permission-prompt-tool",
           "stdio"
         ],
@@ -1081,7 +1081,7 @@
           },
           "--append-system-prompt",
           "<system prompt>",
-          "--chrome",
+          "--no-chrome",
           "--permission-prompt-tool",
           "stdio"
         ],

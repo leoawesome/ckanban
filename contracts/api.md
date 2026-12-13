@@ -518,7 +518,9 @@ the saved entry plus `state`, `signIn` "Signed in"/"Needs sign-in"/"Not checked"
 ticket, `title` null when the ticket is gone, `board` the board's name or its slug), `windowPending`, `error` (last start or close problem, plain words, or null), `folder`
 (`<data>/browsers/<id>`)), `chrome: {installed, message}` (whether Google Chrome is found: `CKANBAN_CHROME_BIN`, then
 the usual app paths), `ownChrome` (the user allows picking their own Chrome: Claude in Chrome, Claude only; off by
-default), and `boards: [{slug, name, chrome, browsers}]` (`browsers` is the board's own picks or null).
+default), and `boards: [{slug, name, chrome, browsers, allowed, missing}]` (`browsers` is the board's own picks or null;
+`allowed` is what the board may use now, see "A board's browser list" below; `missing` the ids of board browsers its
+list names that were removed since).
 Each board browser also has `note` (what it is for: "" or text of at most 120 characters), `sharing` (`"shared"`:
 several tasks at once, each in its own tab; `"single"`: one task at a time, the others wait) and `default` (exactly one
 browser is `true` whenever the list isn't empty: "Any board browser" starts there), and `turn` (a `single` browser's
@@ -552,7 +554,9 @@ data-files.md (`board-browsers.json`, one-time setup); a new install starts with
 - Starting Chrome (open, sign-in, ensure, a run's start): a Chrome that exits before it reports its port gives 502,
   too slow 504; the message also shows as the browser's `error`. open and sign-in start the plain window (below) on
   `--user-data-dir=<folder>` and the given URL; ensure and a run's start start it hidden (`--headless=new`).
-- Which board browsers a run gets, from its picks (its own, the nearest ticket above, else the board's): nothing
+- Which board browsers a run gets, from its picks (its own, the nearest ticket above, else the board's), first held to
+  its board's list (see "A board's browser list" below; so `any` and nothing picked become the list, and a board
+  browser this paragraph would add is dropped when the list doesn't have it): nothing
   picked or `any`: every board browser, the default first (it starts there and may switch when another browser's note
   fits better); `board` picks ("Only these"): just those; `chrome`/`ask` ("My own Chrome"): Claude in Chrome for a
   Claude run while `ownChrome` is on (no board browser for that pick); for Codex, Gemini and Grok, or with the opt-in
@@ -639,11 +643,26 @@ Chrome". Picking nothing (`null`) means the same as `any`; a ticket's `[{kind: "
 a list: an unknown kind 400; `any` together with a `board` pick 400; a `chrome` or `ask` pick (or the old `chrome`
 field) while `ownChrome` is off 400. Picks already saved are always read as they are, whatever `ownChrome` says.
 
+A board's browser list is a hard limit (`allowed_browsers`, one function every path calls). A board with a list may use
+exactly what it lists (board browsers removed since are left out, never replaced); a board with no list (or only an
+old `any`) may use the default board browser alone, never the user's own Chromes. Only the user sets a board's list.
+- Saving a ticket's or schedule's picks (web API, MCP `create_schedule`/`update_schedule`, `chrome` too) refuses any
+  pick outside its board's list with 400 and the same words on every path: `"<browser>" isn't on the <board> board's
+  browser list (it can use: <names, or "no browsers">). Change the list in More, Browsers, Browsers each board uses.`
+  A `chrome` pick needs that Chrome on the list; `ask` needs `ask` on it; `any` means the board's list.
+- A run's picks (its own, a ticket above it, else the board's) are held to the list at start: outside picks are
+  dropped and `any` or nothing picked is the list. When none remain the run gets no browser, no Claude in Chrome and a
+  "# Which browsers" note with that refusal, and the ticket's `notice` is `This run has no browser: <refusal>`. A run's
+  "Shared devices" list leaves out board browsers off its list. A board's quick chats and `ask_ticket` forks get Claude
+  in Chrome only when its list has one of the user's Chromes or `ask`.
+- `grant` leaves out, and claim, ensure and `take_devices` refuse (403, same words), a board browser off the list of
+  the run's board, also when the user changed the list mid-run.
+
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
 | GET | `/api/board-browsers` | | 200 `BrowsersView` | |
-| POST | `/api/board-browsers/:id/ensure` | body ignored | 200 `{ok: true, port}` | 404 unknown browser, 409 no run is using it |
-| POST | `/api/board-browsers/:id/claim` | `{token}`: the run's secret from its `browser-mcp --claim` | 200 `{ok: true, port, single}` (`single`: one task at a time now) | 403 no live run has that secret or its run didn't pick this browser, 404 unknown browser, 409 a `single` browser whose device the run's ticket doesn't hold, `BrowserError` when Chrome can't start |
+| POST | `/api/board-browsers/:id/ensure` | `{token}`: the run's secret from its `browser-mcp --claim` | 200 `{ok: true, port}` | 404 unknown browser, 409 no run is using it, 403 no live run has that secret for this browser or the browser is off its board's list |
+| POST | `/api/board-browsers/:id/claim` | `{token}`: the run's secret from its `browser-mcp --claim` | 200 `{ok: true, port, single}` (`single`: one task at a time now) | 403 no live run has that secret, its run didn't pick this browser, or the browser is off its board's list, 404 unknown browser, 409 a `single` browser whose device the run's ticket doesn't hold, `BrowserError` when Chrome can't start |
 | POST | `/api/board-browsers/:id/tab` | `{token, target}`: the run's secret and the id of the tab its tools work in now (sent by `browser-mcp` when it selects a tab: on a shared browser only a tab it opened) | 200 `{ok: true}`; kept in memory until the run ends | 400 not a tab id, 403 no live run has that secret or its run didn't pick this browser |
 | POST | `/api/board-browsers/:id/sign-in-pause` | `{token, site?, url?, waitMs?}`: the run's secret from its `browser-mcp --claim`; `url` an http(s) sign-in page | 200 `{state: "waiting" \| "done" \| "expired", site, siteName, browser, waitedMs, url}` | 403 no live run has that secret or its run didn't pick this browser, 404 unknown browser |
 | POST | `/api/board-browsers/:id/sign-in-pause/open` | `{slug, ticket}`; user only | 200 `{ok: true, opened, message}` (`openWindow()` at the pause's page) | 400 bad slug or ticket, 403, 404 no pause of that ticket on this browser, `BrowserError` |
