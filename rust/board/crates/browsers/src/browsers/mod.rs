@@ -246,6 +246,16 @@ impl Browsers {
         chromes::not_on_list(picked, &board, &names)
     }
 
+    /// Why a run on this board has no browser although nothing it picked was refused: what the list allows, and
+    /// where to change it.
+    pub fn nothing_usable(&self, slug: &str) -> String {
+        let allowed = self.allowed(slug);
+        let board = self.lookup.profile(slug).and_then(|p| p.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)).unwrap_or_else(|| slug.to_string());
+        let names: Vec<String> = allowed.picks.iter().map(|p| self.pick_name(p)).collect();
+        let can = if names.is_empty() { "no browsers".to_string() } else { names.join(", ") };
+        format!("nothing on the {board} board's browser list works for this run (it can use: {can}). Change the list in More, Browsers, Browsers each board uses.")
+    }
+
     /// A ticket's or schedule's picks to save on a board: Err(the refusal) for the first one outside its list.
     pub fn check_picks(&self, slug: &str, picks: &[chromes::BrowserPick]) -> Result<(), String> {
         let allowed = self.allowed(slug);

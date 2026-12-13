@@ -111,7 +111,14 @@ test("MCP: a schedule's pick outside its board's list is refused; a run can't ch
   // A run's request to change a board's list is refused (only the user picks it).
   const byRun = await d.api("PATCH", `/api/profiles/${KANBAN}`, { browsers: [{ kind: "board", id: wa }] }, { [RUN]: `${KANBAN}/${host}` });
   expect(byRun.status).toBe(403);
-  expect((await d.api("GET", "/api/board-browsers")).data.boards.find((b: any) => b.slug === KANBAN).browsers).toBeNull();
+  // The old single `chrome` field rewrites the list too: a plain program (no user, no run header) is refused, for a
+  // board and for a ticket, and nothing changes.
+  for (const chrome of ["ask", "dev-work-1", null]) {
+    expect((await d.api("PATCH", `/api/profiles/${KANBAN}`, { chrome })).status).toBe(403);
+    expect((await d.api("PATCH", T(KANBAN, host), { chrome })).status).toBe(403);
+  }
+  const kb = (await d.api("GET", "/api/board-browsers")).data.boards.find((b: any) => b.slug === KANBAN);
+  expect([kb.browsers, kb.chrome]).toEqual([null, null]);
 }, MANY_USER_REQUESTS_MS);
 
 test("run start: an inherited pick outside the list is dropped; the run gets no browser and the card says why", async () => {
@@ -157,6 +164,12 @@ test("take_devices and claim: a browser off the run's board list is refused", as
   const take = await d.api("POST", `${T(KANBAN, k)}/devices`, { action: "take", names: [wa], waitMs: 0 }, { [RUN]: `${KANBAN}/${k}` });
   expect(take.status).toBe(403);
   expect(take.data.error).toBe(refusal("Fatt WhatsApp", "Kanban", "Everyday"));
+  // However the name is written (a "a,b" string, other case, spaces), the device queue's own reading is checked.
+  for (const names of [wa, wa.toUpperCase(), [` ${wa} `], [wa.toUpperCase()], `everyday,${wa}`]) {
+    const r = await d.api("POST", `${T(KANBAN, k)}/devices`, { action: "take", names, waitMs: 0 }, { [RUN]: `${KANBAN}/${k}` });
+    expect([JSON.stringify(names), r.status]).toEqual([JSON.stringify(names), 403]);
+  }
+  expect((await d.api("GET", "/api/devices")).data.find((x: any) => x.name === wa)?.using ?? []).toEqual([]);
 
   // A Fatt run is given its WhatsApp browser; once the user takes it off Fatt's list, its claim is refused.
   const f = await ticket(FATT, "Claim");

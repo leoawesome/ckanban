@@ -481,14 +481,15 @@ impl Browsers {
                     Some(Value::Number(n)) => n.as_f64().filter(|x| x.is_finite()).map_or(TAKE_WAIT_MS, |x| x.clamp(0.0, TAKE_WAIT_MS)),
                     _ => TAKE_WAIT_MS,
                 };
-                let names = field(&b, "names").cloned().unwrap_or(Value::Null);
-                // A board browser's turn only for a run on a board whose list has it.
-                for n in names.as_array().into_iter().flatten().filter_map(Value::as_str) {
-                    if self.board_browsers.get(n).is_some() {
-                        self.check_board_browser(slug, n).map_err(|m| http(403, m))?;
-                    }
+                let raw = field(&b, "names").cloned().unwrap_or(Value::Null);
+                // The names as the device queue reads them (a list or "a,b"; trimmed, lowercase), each checked: a
+                // board browser's turn only for a run on a board whose list has it.
+                let names = super::devices::device_names(&raw).map_err(de)?;
+                let ids = self.board_browsers.ids();
+                for bid in names.iter().filter_map(|n| ids.iter().find(|i| i.eq_ignore_ascii_case(n))) {
+                    self.check_board_browser(slug, bid).map_err(|m| http(403, m))?;
                 }
-                let r = self.devices.take(slug, id, &names, wait).await.map_err(de)?;
+                let r = self.devices.take(slug, id, &json!(names), wait).await.map_err(de)?;
                 ctx.ok(match r {
                     TakeResult::Got { names } => json!({ "ok": true, "names": names }),
                     TakeResult::Waiting { names, place, used_by } => {

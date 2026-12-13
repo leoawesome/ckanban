@@ -65,6 +65,9 @@ pub fn k_tokens(n: f64) -> String {
     format!("{}k", ((n / 1000.0).round() as i64).max(1))
 }
 
+/// How the ticket's notice starts when its run had no browser (cleared by a later run that has one).
+const NO_BROWSER_NOTICE: &str = "This run has no browser:";
+
 /// A run's board browsers (`RunBrowsers`): tool servers, the prompt note, whether to leave out Claude in Chrome.
 #[derive(Default)]
 pub struct RunBrowsers {
@@ -756,10 +759,21 @@ impl RunLoop {
         if let Some(why) = &refused {
             if !lease.starts_with("huddle:") {
                 let mut p = Map::new();
-                p.insert("notice".into(), json!(format!("This run has no browser: {why}")));
+                p.insert("notice".into(), json!(format!("{NO_BROWSER_NOTICE} {why}")));
                 let _ = self.tickets.patch(slug, id, p);
             }
             return RunBrowsers { servers: Map::new(), note: Some(crate::prompts::rules::no_browser_on_list_note(why)), no_chrome: true };
+        }
+        // A later run that has its browsers again: the earlier run's "no browser" notice goes.
+        if !lease.starts_with("huddle:") && self.get(slug, id).is_some_and(|t| ts(&t, "notice").is_some_and(|n| n.starts_with(NO_BROWSER_NOTICE))) {
+            let mut p = Map::new();
+            p.insert("notice".into(), Value::Null);
+            let _ = self.tickets.patch(slug, id, p);
+        }
+        // Nothing on the list this run can use (e.g. another AI on a board that lists only the user's own Chromes, or a
+        // list of removed browsers): no browser, and the run hears why.
+        if plan.ids.is_empty() && !plan.keep_chrome {
+            return RunBrowsers { servers: Map::new(), note: Some(crate::prompts::rules::no_browser_on_list_note(&b.nothing_usable(slug))), no_chrome: true };
         }
         let installed = b.board_browsers.chrome_installed();
         let chrome = if plan.keep_chrome { b.chromes.choice_of(Some(picks.as_slice())) } else { None };

@@ -645,17 +645,23 @@ field) while `ownChrome` is off 400. Picks already saved are always read as they
 
 A board's browser list is a hard limit (`allowed_browsers`, one function every path calls). A board with a list may use
 exactly what it lists (board browsers removed since are left out, never replaced); a board with no list (or only an
-old `any`) may use the default board browser alone, never the user's own Chromes. Only the user sets a board's list.
+old `any`) may use the default board browser alone, never the user's own Chromes. A board's old single `chrome` field
+(a deviceId or `ask`, from before lists) counts as its list when it has no `browsers`. Only the user sets a board's or
+a ticket's list, by `browsers` or by `chrome` (both 403 for a run, a huddle helper or a program that isn't the user).
 - Saving a ticket's or schedule's picks (web API, MCP `create_schedule`/`update_schedule`, `chrome` too) refuses any
   pick outside its board's list with 400 and the same words on every path: `"<browser>" isn't on the <board> board's
   browser list (it can use: <names, or "no browsers">). Change the list in More, Browsers, Browsers each board uses.`
   A `chrome` pick needs that Chrome on the list; `ask` needs `ask` on it; `any` means the board's list.
 - A run's picks (its own, a ticket above it, else the board's) are held to the list at start: outside picks are
   dropped and `any` or nothing picked is the list. When none remain the run gets no browser, no Claude in Chrome and a
-  "# Which browsers" note with that refusal, and the ticket's `notice` is `This run has no browser: <refusal>`. A run's
+  "# Which browsers" note with that refusal, and the ticket's `notice` is `This run has no browser: <refusal>` (cleared
+  by a later run that has a browser). A run left with nothing it can use for another reason (another AI on a list of
+  only the user's Chromes, a list of removed browsers) gets the same note naming what the list allows, no `notice`.
+  The Chrome a Claude run may use is named in its prompt; Claude in Chrome itself can reach any connected Chrome. A run's
   "Shared devices" list leaves out board browsers off its list. A board's quick chats and `ask_ticket` forks get Claude
   in Chrome only when its list has one of the user's Chromes or `ask`.
-- `grant` leaves out, and claim, ensure and `take_devices` refuse (403, same words), a board browser off the list of
+- `grant` leaves out, and claim, ensure and `take_devices` refuse (403, same words; take checks each name as the device
+  queue reads it: a list or `"a,b"`, trimmed, any case), a board browser off the list of
   the run's board, also when the user changed the list mid-run.
 
 | Method | Path | Request | Success | Errors |
