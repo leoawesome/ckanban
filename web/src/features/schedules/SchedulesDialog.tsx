@@ -155,7 +155,8 @@ export function SchedulesDialog({ profile, schedules, jobs, jobFilter, onJobFilt
       <>
         Paused {timeAgo(s.pausedAt)}
         {by === "user" && " by you"}
-        {by && by !== "user" && (by.title
+        {by && by !== "user" && by.board && <> by Claude in {by.title ?? by.ticketId} on board {by.board}</>}
+        {by && by !== "user" && !by.board && (by.title
           ? <> by Claude in <button type="button" className="link-btn sched-by" onClick={() => onOpenTicket(by.ticketId)}>{by.title}</button></>
           : " by Claude in a ticket that was deleted")}
       </>
@@ -435,6 +436,8 @@ function History({ slug, schedule, tickets, onOpenTicket }: {
                 <span className="muted small">by</span>
                 {e.by === "user"
                   ? <span className="muted small">you</span>
+                  : e.by.board
+                  ? <span className="muted small">Claude in {t?.title ?? e.by.ticketId} on board {e.by.board}</span>
                   : t
                   ? <button className="link-btn sched-ticket" onClick={() => onOpenTicket(t.id)} title={`Claude in ${t.title}`}>Claude in {t.title}</button>
                   : <span className="muted small">Claude in {e.by.ticketId} (deleted)</span>}

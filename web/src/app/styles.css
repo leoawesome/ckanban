@@ -2601,6 +2601,12 @@ button.your-turn.go:focus-visible { outline: 2px solid currentColor; outline-off
   .panel-body.details-closed { grid-template-columns: 1fr; }
 }
 
+/* "Running on B, without Claude in Chrome" + "Use A again" just above the message box (ComposerStrip.tsx AccountLine). */
+.acct-line { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); font-size: var(--fs-sm); color: var(--muted); background: var(--surface-2); border-radius: var(--r-sm); padding: var(--sp-2) var(--sp-3h); }
+.acct-line > span { flex: 1 1 200px; min-width: 0; }
+.acct-line b { color: var(--text); }
+.acct-line .btn.ghost { color: var(--accent-text); }
+@media (max-width: 720px) { .acct-line .btn { min-height: var(--tap); } }
 .composer-warn { font-size: var(--fs-sm); color: var(--text); background: var(--surface-2); border-radius: var(--r-sm); padding: var(--sp-2h) var(--sp-3h); }
 /* An old ticket chat (cacheNote.ts): a muted line in the box's footer, and one ask when the user presses Send. */
 .old-chat-ask { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; font-size: var(--fs-sm); color: var(--text); background: var(--surface-2); border-radius: var(--r-sm); padding: var(--sp-2h) var(--sp-3h); }
@@ -4217,7 +4223,7 @@ button.hd-mode:disabled { cursor: default; }
 /* Usage limit hit: amber badge, and "Continue now" / auto-continue on the card and in the drawer banner. */
 .badge.limit { background: var(--warn-soft); color: var(--warn); }
 .limit-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2h); margin-top: var(--sp-3); }
-/* "On B it runs without Claude in Chrome." under "Run on B now". */
+/* "Run on B: this chat keeps running on B…" under "Run on B". */
 .limit-hint { flex-basis: 100%; font-size: var(--fs-xs); color: var(--muted); }
 /* The drawer's banner: one line + its main button; Details opens the explanation and the other choices below. */
 .limit-banner { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2h) var(--sp-4); justify-content: space-between; }
@@ -6443,7 +6449,12 @@ button.composer-old:hover { color: var(--text); }
 /* Who holds a board browser now (BrowserHolders): one line per holder, then what Open window does meanwhile. */
 .browser-use { display: flex; flex-direction: column; gap: var(--sp-1); background: var(--surface-2); border-radius: var(--r-md); padding: var(--sp-3) var(--sp-3h); font-size: var(--fs-sm); overflow-wrap: anywhere; }
 /* Inline in its sentence on a phone too (the .auto-modal phone rule would make it a 44px block line); the shared ::after keeps a 44px tap area. */
-.browser-use .link-btn { display: inline; min-height: 0; }
+.browser-use .link-btn, .bw-plain .link-btn { display: inline; min-height: 0; }
+/* The window without AI is open (mockup c, state 3): tasks waiting, then "Done, give back to AI". */
+.bw-plain { display: flex; flex-direction: column; gap: var(--sp-2); background: var(--info-soft); border-radius: var(--r-md); padding: var(--sp-3) var(--sp-3h); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.bw-plain .browser-acts { margin: 0; }
+/* "Site won't let you sign in?": small, under Open window; a 44px block line on a phone (the .auto-modal rule). */
+.bw-plain-link { font-weight: 500; text-decoration: underline; }
 .browser-msg { background: var(--ok-soft); color: var(--ok); border-radius: var(--r-sm); padding: var(--sp-2) var(--sp-3); align-self: flex-start; }
 /* The whole id, wrapped (never cut mid-way): it is how the board tells two Chromes apart. */
 .browser-id { font-family: var(--mono); font-size: var(--fs-2xs); overflow-wrap: anywhere; }
@@ -7415,7 +7426,7 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 .bw-signed-main { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
 .bw-signed-site { min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
 .bw-signed-sub { color: var(--muted); font-size: var(--fs-xs); overflow-wrap: anywhere; }
-/* Its state and, when signed out or ending, the fix (Copy again / Sign in by hand). */
+/* Its state and, when signed out or ending, the fix (Copy again / Sign in). */
 .bw-signed-side { display: flex; flex-direction: column; align-items: flex-end; gap: var(--sp-2h); flex: none; }
 .bw-signed-side .browser-tag { margin: 0; }
 .bw-signed-side .btn.small { min-height: 40px; padding: var(--sp-2) var(--sp-4); font-size: var(--fs-sm); }

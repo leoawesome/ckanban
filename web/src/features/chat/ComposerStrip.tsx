@@ -1,4 +1,7 @@
-import { useContext, type ReactNode } from "react";
+import { useContext, useState, type ReactNode } from "react";
+import { api, type Ticket } from "../../lib/api";
+import { useClaudeAccounts } from "../claudeAccounts/useClaudeAccounts";
+import { noChromeRunLine } from "../claudeAccounts/accountsText";
 import { ArrowDownIcon } from "../../components/icons";
 import { ChatBot, ClaudeFace, LiveLine } from "./ConvTurn";
 import { useBotName } from "../avatar/AvatarFace";
@@ -51,6 +54,33 @@ export function NeedsYouBar({ detail, onAnswer, answerLabel = "Answer", children
         <button type="button" className="btn needs-answer" onClick={onAnswer}>{answerLabel}</button>
       </div>
       {children}
+    </div>
+  );
+}
+
+/**
+ * AccountLine: after "Run on B", one quiet line says the chat keeps running on B without Claude in Chrome, with
+ * "Use A again" (A: Chrome's account) to go back. Hidden with one account.
+ */
+export function AccountLine({ slug, ticket, onError }: { slug: string; ticket: Ticket; onError: (msg: string) => void }) {
+  const line = noChromeRunLine(ticket, useClaudeAccounts());
+  const [busy, setBusy] = useState(false);
+  if (!line) return null;
+  const back = async () => {
+    setBusy(true);
+    try {
+      await api.limitUseChromeAccount(slug, ticket.id);
+    } catch (e: any) {
+      onError(`Not switched: ${e.message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="acct-line" role="status">
+      <span>Running on <b>{line.on}</b>, without Claude in Chrome</span>
+      <button type="button" className="btn ghost small" disabled={busy} onClick={back}
+        title={`Run this chat on ${line.chrome} again, with Claude in Chrome`}>Use {line.chrome} again</button>
     </div>
   );
 }

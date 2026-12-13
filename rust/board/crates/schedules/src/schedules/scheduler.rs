@@ -26,17 +26,25 @@ static MODEL_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-
 pub(crate) static ID_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_-]{1,80}$").unwrap());
 
 /// Who made an edit: "user" or `{ticketId}`.
-pub fn editor(run: Option<&str>) -> Value {
-    match run {
-        Some(t) => json!({ "ticketId": t }),
-        None => Value::from("user"),
+/// Who changed a schedule: the user, or a ticket's run; `board` when that ticket is on another board.
+pub fn editor(run: Option<&str>, board: Option<&str>) -> Value {
+    match (run, board) {
+        (Some(t), Some(b)) => json!({ "ticketId": t, "board": b }),
+        (Some(t), None) => json!({ "ticketId": t }),
+        (None, _) => Value::from("user"),
     }
 }
 
+/// The board an editor's ticket is on: its own `board`, else the schedule's.
+fn editor_board<'a>(by: &'a Value, slug: &'a str) -> &'a str {
+    by.get("board").and_then(Value::as_str).filter(|b| !b.is_empty()).unwrap_or(slug)
+}
+
 fn editor_text(by: &Value) -> String {
-    match by.get("ticketId").and_then(Value::as_str) {
-        Some(t) => format!("ticket {t}"),
-        None => "the user".into(),
+    match (by.get("ticketId").and_then(Value::as_str), by.get("board").and_then(Value::as_str)) {
+        (Some(t), Some(b)) => format!("ticket {t} on board {b}"),
+        (Some(t), None) => format!("ticket {t}"),
+        _ => "the user".into(),
     }
 }
 
@@ -106,7 +114,14 @@ impl Schedules {
         {
             v.insert("pausedAt".into(), at.into());
             let by = match by.get("ticketId").and_then(Value::as_str) {
-                Some(t) => json!({ "ticketId": t, "title": self.title_of(slug, t) }),
+                Some(t) => {
+                    let board = editor_board(&by, slug);
+                    let mut v = json!({ "ticketId": t, "title": self.title_of(board, t) });
+                    if board != slug {
+                        v["board"] = board.into();
+                    }
+                    v
+                }
                 None => Value::from("user"),
             };
             v.insert("pausedBy".into(), by);
@@ -330,7 +345,9 @@ impl Schedules {
                 } else {
                     None
                 };
-                let t = tid.and_then(|tid| self.d.tickets.get(slug, &tid));
+                // An edit by a run on another board: its ticket is looked up there.
+                let board = if kind == "edited" { e.get("by").map_or(slug, |b| editor_board(b, slug)) } else { slug };
+                let t = tid.and_then(|tid| self.d.tickets.get(board, &tid));
                 let mut out = obj(e.clone());
                 let ticket = match t {
                     Some(t) => {
@@ -338,7 +355,7 @@ impl Schedules {
                         if let Some(o) = t.get("outcome") {
                             m.insert("outcome".into(), o.clone());
                         }
-                        m.insert("running".into(), self.d.runs.is_running(slug, &t.id).into());
+                        m.insert("running".into(), self.d.runs.is_running(board, &t.id).into());
                         Value::Object(m)
                     }
                     None => Value::Null,

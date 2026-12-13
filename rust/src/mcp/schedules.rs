@@ -110,9 +110,10 @@ fn history_line(e: &Value) -> String {
         "error" => format!("{at}  could not create the ticket ({}{run_by}): {}", sh(e, "trigger"), sh(e, "message")),
         "quiet" => format!("{at}  checked, nothing new: {}", js::sh_or_empty(e, "summary")),
         _ => {
-            let who = match by_ticket {
-                None => "the user".to_string(),
-                Some(t) => format!("ticket {t}"),
+            let who = match (by_ticket, by.and_then(|b| s(b, "board"))) {
+                (None, _) => "the user".to_string(),
+                (Some(t), Some(b)) => format!("ticket {t} on board {b}"),
+                (Some(t), None) => format!("ticket {t}"),
             };
             let fields = if js::len(e, "fields") > 0 {
                 format!(" {}", arr(e, "fields").iter().map(|x| js::show(Some(x))).collect::<Vec<_>>().join(", "))

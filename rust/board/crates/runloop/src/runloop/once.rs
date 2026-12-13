@@ -845,6 +845,8 @@ impl RunLoop {
         if t.s("conversationProvider").is_none_or(str::is_empty) {
             self.patch_quiet(&slug, &id, obj(json!({ "conversationProvider": prep.provider.id() })));
         }
+        // A "Run on B" choice whose account ran out meanwhile is dropped first: the run follows today's rules.
+        let t = self.drop_spent_choice(&slug, &t).unwrap_or(t);
         let mut setup = self.run_setup(&slug, &t, &prep.profile, prep.refine, &session.session_id, session.existed, prep.system_prompt.clone(), cap, browsers.as_ref(), &prep.output_dir.to_string_lossy());
         // Which Claude account the card names ("Runs on B"); null with one account. Only written when it changed.
         // `chromeWhy`: why it runs on Chrome's account (`claude_accounts::chrome_why`), copied into a limit wait.
@@ -869,10 +871,7 @@ impl RunLoop {
         if t.get("claudeAccount").unwrap_or(&Value::Null) != &account {
             self.patch_quiet(&slug, &id, obj(json!({ "claudeAccount": account })));
         }
-        // "Run on B now" is for this one run.
-        if t.get("noChromeRun").is_some_and(|v| !v.is_null()) {
-            self.patch_quiet(&slug, &id, obj(json!({ "noChromeRun": null })));
-        }
+        // "Run on B" (`noChromeRun`) lasts: it is cleared only by "Use A again" or when that account runs out.
         {
             let mut st = run.st.lock();
             st.chrome_possible = chrome_possible;
@@ -1331,6 +1330,7 @@ impl RunLoop {
         if let Some(m) = limited {
             // The provider's reset time (Codex: its plan window), else the one in its words (Claude).
             let reset = m.resets_at_ms.unwrap_or_else(|| super::limit::parse_reset(&m.message, self.now()));
+            let ran_on = self.get(slug, id).and_then(|t| t.get("claudeAccount").and_then(|a| a.get("id")).and_then(Value::as_str).map(str::to_string));
             // With several Claude accounts and switching by itself on: carry on now on the account new runs use.
             if !stop_requested
                 && provider.id() == crate::provider::CLAUDE
@@ -1339,7 +1339,9 @@ impl RunLoop {
                 return Next::Again(text);
             }
             run.st.lock().limit_hit = true;
-            self.limit_hit(slug, id, base, &m.message, m.resets_at_ms, provider.id());
+            // A "Run on B" choice that ended here leaves a Chrome ticket waiting for Chrome's account: until it resets.
+            let resets = if provider.id() == crate::provider::CLAUDE { self.chrome_wait_reset(slug, id, ran_on.as_deref()) } else { None };
+            self.limit_hit(slug, id, base, &m.message, resets.or(m.resets_at_ms), provider.id());
             return Next::Done;
         }
         if out.code != 0 {

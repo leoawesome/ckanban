@@ -1099,7 +1099,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   );
 }
 
-/** The banner line for a wait on Chrome's account: "Waiting for A: it uses Chrome · starts 22:00" (null otherwise). */
+/** The banner line for a wait on Chrome's account: "Waiting for A: it uses your Chrome · starts 22:00" (null otherwise). */
 function chromeLimitLine(t: Ticket): string | null {
   const w = chromeWaitText(t);
   return w && t.limit?.resetAt ? `${w} · starts ${clockTime(t.limit.resetAt)}` : w;

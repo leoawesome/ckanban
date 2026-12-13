@@ -201,8 +201,19 @@ impl RunLoop {
         let to = self.carry_target();
         // Whether the account in use is signed in: asked once per pass, and only when a ticket could carry on with it.
         let mut signed_in: Option<bool> = None;
+        // Tickets with a lasting "Run on B" choice (their own or their main ticket's) don't wait for Chrome's account.
+        let accounts = ckanban_core::claude_accounts::Accounts::load(&self.root);
+        let mut usable_cache: std::collections::HashMap<String, bool> = Default::default();
+        let mut usable = |c: &str| *usable_cache.entry(c.to_string()).or_insert_with(|| accounts.list.len() > 1 && accounts.get(c).is_some() && accounts.usable(&self.root, c, self.now()));
         for slug in self.boards() {
+            // One account: no choice to follow, nothing to scan.
+            let follow: Vec<String> = if accounts.list.len() < 2 { Vec::new() } else { self.tickets.list(&slug).tickets.iter().filter(|t| self.choice_due(&slug, t, &mut usable)).map(|t| t.id.clone()).collect() };
+            for id in &follow {
+                self.follow_choice(&slug, id);
+            }
             let (mut due, carry) = self.due_waits(&slug, CONTINUE_DELAY_MS, to.as_ref());
+            let carry: Vec<String> = carry.into_iter().filter(|id| !follow.contains(id)).collect();
+            due.retain(|id| !follow.contains(id));
             if let Some(to) = &to
                 && !carry.is_empty()
             {
@@ -213,6 +224,7 @@ impl RunLoop {
                 } else {
                     // Signed out: they wait for their own account's reset, like every other limit wait.
                     due = self.due_waits(&slug, CONTINUE_DELAY_MS, None).0;
+                    due.retain(|id| !follow.contains(id));
                 }
             }
             for id in due {

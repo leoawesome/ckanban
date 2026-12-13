@@ -121,7 +121,9 @@ export const api = {
   signInPauseOpen: (id: string, slug: string, ticket: string) => req<{ ok: true; opened: boolean; message: string }>("POST", `/api/board-browsers/${encodeURIComponent(id)}/sign-in-pause/open`, { slug, ticket }),
   /** A paused task's "Done, carry on": its run reloads its page and goes on. */
   signInPauseDone: (id: string, slug: string, ticket: string) => req<{ ok: true }>("POST", `/api/board-browsers/${encodeURIComponent(id)}/sign-in-pause/done`, { slug, ticket }),
-  openBoardBrowser: (id: string, url?: string) => req<BrowsersState & { opened: boolean; message: string }>("POST", `/api/board-browsers/${encodeURIComponent(id)}/open`, url ? { url } : {}),
+  /** Open window: the normal window (tasks keep working), or the window without AI when `plain` is true or `url` is on a
+   * site that refuses sign-in under AI control (Google; the server decides). `opened: false`: it waits for a task. */
+  openBoardBrowser: (id: string, url?: string, plain?: boolean) => req<BrowsersState & { opened: boolean; message: string }>("POST", `/api/board-browsers/${encodeURIComponent(id)}/open`, { ...(url ? { url } : {}), ...(plain ? { plain: true } : {}) }),
   /** A live picture of a logged-out browser's login tab (an object URL; revoke it when replaced). */
   boardBrowserScreen: async (id: string): Promise<string> => {
     const r = await fetch(`/api/board-browsers/${encodeURIComponent(id)}/screen`, {
@@ -624,6 +626,8 @@ export const api = {
   /** Claude accounts: run a ticket waiting for Chrome's account now on another account, without Claude in Chrome. */
   limitRunWithoutChrome: (slug: string, id: string) =>
     req<{ account: string; ticket: Ticket }>("POST", `${t(slug, id)}/limit`, { action: "run-without-chrome" }),
+  /** "Use A again": back to Chrome's account (clears `noChromeRun`). */
+  limitUseChromeAccount: (slug: string, id: string) => req<Ticket>("POST", `${t(slug, id)}/limit`, { action: "use-chrome-account" }),
   limitAuto: (slug: string, id: string, auto: boolean) => req<Ticket>("POST", `${t(slug, id)}/limit`, { auto }),
   planningCommand: (slug: string, id: string) => req<{ command: string }>("POST", `${t(slug, id)}/planning-command`),
   /** Raw image bytes; the server saves them and returns the URL to put in markdown. */

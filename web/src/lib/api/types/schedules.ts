@@ -59,7 +59,8 @@ export interface Schedule {
   quietPerDay?: { day: string; count: number }[];
   /** Paused only, from its last "paused" edit (list only): when, and by the user or Claude in a ticket (title null: deleted). */
   pausedAt?: string;
-  pausedBy?: "user" | { ticketId: string; title: string | null };
+  /** board: set when the ticket is on another board. */
+  pausedBy?: "user" | { ticketId: string; title: string | null; board?: string };
 }
 
 /** What a one-time scheduled job does when it runs (src/schedules/jobs.ts). */
@@ -111,7 +112,7 @@ export type ScheduleHistoryItem = { at: string } & (
   /** by: who changed it (a ticket = Claude in that ticket's run). previous: old title/prompt/cron. */
   | {
       kind: "edited"; action: "created" | "updated" | "paused" | "resumed"; fields: string[];
-      by: "user" | { ticketId: string }; previous?: { title?: string; body?: string; cron?: string };
+      by: "user" | { ticketId: string; board?: string }; previous?: { title?: string; body?: string; cron?: string; browsers?: string };
     }
 ) & { ticket: { id: string; title: string; status: Status; outcome: Outcome; running: boolean } | null };
 

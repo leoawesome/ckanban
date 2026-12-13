@@ -526,8 +526,9 @@ place in the device queue, whose device is named as the browser's id: `{usedBy: 
 waiting: <tasks in line>}`; `null` for a `shared` browser), and `signedInByHand` (sites the user signed in to by hand in
 its window, newest first: `[{site, at, loggedOut}]`, from `handSignIns` in the file, which the view doesn't show as is;
 `loggedOut` when the sign-in check now reads that site, or the site of its login page such as `accounts.google.com`
-for `google.com`, as `"out"`; `[]` when none), and `plainWindow` (`{since}` while Open window's plain window is open,
-else `null`; `state` is then `"visible"`). The sign-in check records one when, while the window is open (not a
+for `google.com`, as `"out"`; `[]` when none), and `plainWindow` (`{since, waiting}` while the window without AI is open,
+else `null`; `state` is then `"visible"`; `waiting` is the tasks holding the browser, which wait for that window to
+close: `holders`' entries with `title` and `board`). The sign-in check records one when, while the window is open (not a
 task's hidden Chrome), a tab that showed a site's login page later shows that site signed in (a login page on
 `accounts.google.com` counts for `google.com` and its subdomains); that site's `"out"` entries in `sites` then read
 `"in"`. Site names and times only, never cookies. How these are first set is in
@@ -550,8 +551,9 @@ data-files.md (`board-browsers.json`, one-time setup); a new install starts with
 - DELETE of the default browser hands the default to the first `shared` browser left (else the first left). DELETE of
   the only board browser is 409 ("Any board browser" always needs one to start in).
 - Starting Chrome (open, sign-in, ensure, a run's start): a Chrome that exits before it reports its port gives 502,
-  too slow 504; the message also shows as the browser's `error`. open and sign-in start the plain window (below) on
-  `--user-data-dir=<folder>` and the given URL; ensure and a run's start start it hidden (`--headless=new`).
+  too slow 504; the message also shows as the browser's `error`. open and sign-in start, on `--user-data-dir=<folder>` and the
+  given URL, the normal window (`--remote-debugging-port=0`, no `--headless`) or the window without AI (below), as
+  routed below; ensure and a run's start start it hidden (`--headless=new`).
 - Which board browsers a run gets, from its picks (its own, the nearest ticket above, else the board's): nothing
   picked or `any`: every board browser, the default first (it starts there and may switch when another browser's note
   fits better); `board` picks ("Only these"): just those; `chrome`/`ask` ("My own Chrome"): Claude in Chrome for a
@@ -584,9 +586,25 @@ data-files.md (`board-browsers.json`, one-time setup); a new install starts with
   told once (an urgent notice on every channel that is on, Telegram included, linking to the ticket); after 30
   minutes the pause runs out and the run is told to stop as blocked; a run still holding it 3 minutes later is stopped
   by the board with a note. The run's end clears its pause. Only the site's name is logged, never the address.
-- The plain window (`browsers/plain_window.rs`): Google refuses a sign-in in a Chrome with a debugging port ("This
-  browser or app may not be secure"), so open and sign-in (and `sign-in-pause/open`), when no run holds the browser
-  (runs in a sign-in pause don't count), close the browser's Chrome cleanly and start the same Chrome on the same
+- Open window routing (open and sign-in take `{url?, plain?}`; `plain` not a boolean or null: 400): `plain: true`, or
+  a `url` on a site in `REFUSES_AI` (`browsers/sign_in_switch.rs`, today `google.com` and its subdomains, matched by
+  sign-in family), opens the window without AI (below); anything else the normal window: the browser's Chrome with a
+  window and its port, so runs keep using it (a hidden Chrome is closed cleanly and started with a window; a window
+  already open is shown). `sign-in-pause/open` routes its sign-in page the same way. While a run that isn't paused
+  holds the browser, open waits (`windowPending`) and opens the window asked for (without AI and its page kept, or the
+  normal one) once the last holder lets go; for the window without AI this holds for a normal window runs joined too.
+- Google sign-in switch (`browsers/sign_in_switch.rs`), while a normal window is open: the board keeps one connection
+  to its Chrome, catches main-frame document requests to Google's sign-in pages on `accounts.google.com`
+  (`/ServiceLogin*`, `/signin`, `/v3/signin/*`, `/signin/v2/*`, `/AddSession`, `/AccountChooser`, `/InteractiveLogin`;
+  never other Google sites, OAuth pages or frames) in tabs and popups that aren't a run's (a tab a run's tools reported
+  through `tab`, or one opened from it, is let through unchanged), and answers with its own page. No run holding the
+  browser: a "Reopening" page, and the window reopens without AI at that address at once. Runs holding it: a page that
+  names them (titles) with Continue (reopens without AI; those runs wait for it) and Go back (the previous page). Google's
+  refusal page (`/v3/signin/rejected`, which comes without a page load) in such a tab sends it to the same page.
+  The reopen is the window without AI below (the board's Chrome quits before the plain one starts).
+- The plain window (window without AI, `browsers/plain_window.rs`): Google refuses a sign-in in a Chrome with a debugging port ("This
+  browser or app may not be secure"), so open and sign-in routed to it (and the sign-in switch's reopen), when no run holds
+  the browser (runs in a sign-in pause don't count; the switch's Continue goes ahead anyway), close the browser's Chrome cleanly and start the same Chrome on the same
   `--user-data-dir` with the same flags (`--use-mock-keychain` included) but no `--remote-debugging-port`, never
   headless, at the given URL (else `startUrl`, else the last site, else Chrome's new tab page). 200 `opened: true`
   once it started (a Chrome that can't start: 502). Asked again while open: 200, nothing new starts. While it is open:
@@ -826,20 +844,33 @@ Each bot (`claude`, `you` or a teammate in handle form: lowercase letters, digit
   id). `POST /api/claude-signin/start {account}` signs an added account in, in its own folder (404 unknown).
   Runs: a ticket run that needs Chrome uses the Chrome account, every other run and side call the active one; an
   account other than Chrome's runs without `--chrome`. The ticket gets `claudeAccount` `{id, name, chrome, chromeWhy?}`
-  (null with one account). Why a ticket needs Chrome (`chromeWhy`, strongest first): `"used"` one of its runs called
-  a Claude in Chrome tool (`mcp__claude-in-chrome__*`): the first call writes `usedChrome: true` and `usedChromeAt`
-  (and, mid-run, `claudeAccount.chrome: true`, `chromeWhy: "used"`); `"browser"` it picked a Chrome itself
-  (`browsers` kind chrome, or the old `chrome`); `"needs"` a `chrome-...` device; `"tag"` tagged chrome or browser;
-  its title and text never count, even when they name a deviceId or `select_browser` (a posting schedule sets a Chrome
-  pick, the schedule's `browsers`, on its tickets instead). A whole work run that ended with its result line on Chrome's
-  account without a Chrome call writes `ranWithoutChrome` (the time). Evidence is written only with several accounts.
-  `"text"` is no longer given; a limit wait saved before may still carry it. A limit wait on Chrome's account copies it as `limit.chromeWhy`.
-  Run on B now: `POST /api/profiles/:slug/tickets/:id/limit {action: "run-without-chrome"}` (user only: 403 from a
-  run) for a ticket waiting for Chrome's account because it needs Chrome (`outcome: "limit"`, `limit.chrome`, and it
-  still needs Chrome): its next run starts now on the account new runs use when it has usage left and is signed in,
-  else the first such one in list order, without `--chrome`; 202 `{account: name, ticket}`. 409 when the ticket isn't
-  waiting for Chrome's account, is running, or no other account has usage left. The ticket holds `noChromeRun`
-  `{account, at}` until that run starts; later runs still need Chrome.
+  (null with one account). A ticket needs Chrome only when it picked the user's own Chrome itself (`browsers` kind
+  chrome, or the old `chrome`): `chromeWhy: "browser"`. Board browsers (`{"kind":"board"}`) work on any account. A
+  run's Claude in Chrome call (`mcp__claude-in-chrome__*`) writes `usedChrome: true` and `usedChromeAt` on the ticket
+  (only with several accounts), but neither that, a `chrome-...` device in `needs`, a chrome or browser tag nor its
+  title and text keep a ticket on Chrome's account; a ticket with `usedChrome` and no Chrome pick switches like any
+  other from its next run on, and a hand-off to another AI still says it used Claude in Chrome (`uses.chrome:
+  "used"`). A board's default Chrome doesn't count. A whole work run that ended with its result line on Chrome's
+  account without a Chrome call writes `ranWithoutChrome` (the time). Limit waits saved before may still carry the old
+  reasons (`"used"`, `"needs"`, `"tag"`, `"text"`); such a wait carries on with another account at the next
+  limit-watcher pass. A limit wait on Chrome's account copies the reason as `limit.chromeWhy`.
+  Continue on B (Run on B when it waits for Chrome's account): `POST /api/profiles/:slug/tickets/:id/limit {action:
+  "run-without-chrome"}` (user only: 403 from a run) for a ticket waiting on a Claude account's usage limit
+  (`outcome: "limit"` with `limit.account`): a run starts now on the account new runs use when it has usage left, is
+  signed in and isn't the one the ticket waits on, else the first such one in list order, without `--chrome`; 202
+  `{account: name, ticket}`. 409 when the ticket isn't waiting on a Claude usage limit, is running, or no other
+  account has usage left. The choice lasts: the ticket holds
+  `noChromeRun` `{account, at}` (kept on the ticket, so across restarts) and every later run of it (chat replies,
+  automatic continues, continue) runs on that account without `--chrome` and never waits for Chrome's account. A task
+  of a main ticket with no `noChromeRun` of its own follows its main ticket's; a task already waiting for Chrome's
+  account then carries on with that account at the next limit-watcher pass. Note on the tap: "Running on B from now
+  on, without Claude in Chrome. Tap Use A again to switch back." (for a wait not on Chrome's account: "Continuing on B
+  from now on. ...") It ends when the user sends `{action:
+  "use-chrome-account"}` (user only: 403 from a run; 409 when the ticket has no `noChromeRun`; 200 `TicketView`;
+  note "Back on Chrome's account A. ..."; nothing starts, later runs follow the rules above, so the usual limit wait
+  when A is still out), or when that account runs out of usage: a run on it hits its limit (every ticket holding it
+  drops `noChromeRun` with a note, and that run's limit wait is for Chrome's account, `limit.chrome: true`, when the
+  ticket needs Chrome), or it is out when a run starts (dropped before the run). Nothing switches back to A by itself.
   Switch by itself (`auto`, default on): a run that hits its usage limit marks its account out (`out`); when it was
   the active one, the next account (list order) not out and whose saved usage isn't full becomes active and event
   `claude-accounts.switched` `{text}` goes out ("A ran out. New runs use B until A resets at 22:00."). A run that
@@ -933,7 +964,8 @@ fixed variables win) and their names in the run note; the Telegram front desk's 
 ## Schedules
 
 Prefix `/api/profiles/:slug/schedules`. A request with `x-ckanban-run` whose ticket id matches `t_...` is credited to
-that ticket (`ScheduleEditor`), else to the user. Input fields (`ScheduleInput`): `name, title, body, mode, cron,
+that ticket (`ScheduleEditor`: `{ticketId}`, plus `board` when the run's board, the header's first part, is another
+known board), else to the user. History and `pausedBy` look that ticket up on its own board. Input fields (`ScheduleInput`): `name, title, body, mode, cron,
 enabled, skipIfRunning, tags, quiet, model, partOf, browsers`. The view is `Schedule` plus `summary` (cron in words), `active`,
 `partOfTitle?`.
 
@@ -949,7 +981,7 @@ says which Chrome a run uses if it needs one: it doesn't make a ticket need Chro
 
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
-| GET | `/schedules` | | 200 views plus `spend7dUsd`, `spend7dPlan`, `quietPerDay` (7 numbers), and for paused ones `pausedAt`, `pausedBy` (`"user"` or `{ticketId, title}`) | |
+| GET | `/schedules` | | 200 views plus `spend7dUsd`, `spend7dPlan`, `quietPerDay` (7 numbers), and for paused ones `pausedAt`, `pausedBy` (`"user"` or `{ticketId, title, board?}`) | |
 | POST | `/schedules` | `ScheduleInput` | 201 view | `ScheduleError` |
 | PATCH | `/schedules/:sid` | partial `ScheduleInput` | 200 view | `ScheduleError` |
 | DELETE | `/schedules/:sid` | | 204 | 403 from a run, huddle agent, quick chat, the remote listener without Origin, or a program the daemon started; `ScheduleError` |
@@ -1522,7 +1554,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 | POST | `/notify` | `{message, urgent?, why?}`; only this ticket's own run | 200 `Notifier.message()` result | 403, 400, `MessageError` |
 | POST | `/cap-continue` | `{addUsd}` | 202 `TicketView` | 403 run header, 400, 409 |
 | POST | `/stall` | `{action: "stop"\|"wait"\|"restart"}` | 200 `TicketView` | 403 run header, 400, 409 |
-| POST | `/limit` | `{action: "continue"}`, `{action: "run-without-chrome"}` (Claude accounts: run on B now) or `{auto: boolean}` | 202 `TicketView` for continue, 202 `{account, ticket}` for run-without-chrome, 200 for auto | 403 run header, 400, 409 |
+| POST | `/limit` | `{action: "continue"}`, `{action: "run-without-chrome"}` (Claude accounts: run on B, lasting), `{action: "use-chrome-account"}` (Use A again: ends it) or `{auto: boolean}` | 202 `TicketView` for continue, 202 `{account, ticket}` for run-without-chrome, 200 `TicketView` for use-chrome-account and auto | 403 run header, 400, 409 |
 | GET | `/handoff` | | 200 `{provider, chat, running, paused, uses: {chrome, connections}, ais: [{id, name, ready, why, atLimit, resetAt, current}]}`: `provider` the ticket's AI, `chat` its chat's AI (null: no chat yet), `paused` waiting at its usage limit, `uses.chrome` why it needs Claude in Chrome (`used`, `browser`, `needs`, `tag`) or null, `uses.connections` it called a claude.ai connector; `ais` Codex first, then Claude, Gemini, Grok: `ready` installed and signed in (the kept `/api/providers` probe; true before the first probe), `why` plain words when not, `atLimit` and `resetAt` (ISO or null) from Codex's, Gemini's and Grok's plan meters, for Claude when every Claude account is out of usage (reset: the first one back), and for the AI whose limit pauses this ticket (`limit.resetAt`) | 404 |
 | POST | `/handoff` | `{provider}`; user only | 202 `{ticket: TicketView, handoff: {from, to, at, reason, summaryFile, summary, earlier}}`: the hand-off (see "Hand-off to another AI"), then the new AI starts at once with the chat message `Continue the work on this ticket. You take over from Claude: the hand-off summary below says where it stands.` (the usual chat path; the summary goes at the end of its prompt) | 403 run or huddle header; 400 no provider, an unknown AI, the same AI as the chat's, no chat yet (`This ticket has no chat yet: pick Codex in its settings instead.`); 409 running (`Claude is working on this ticket right now: stop it first, then hand it to Codex.`), the AI isn't set up (`Codex isn't installed on this Mac. Set it up in Settings, then hand the ticket over.` / `... isn't signed in. ...`), at its limit (`Codex is at its usage limit until 18:30: pick another AI.`) |
 | POST | `/check-pr` | | 200 `{state, ticket}` | |

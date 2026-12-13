@@ -129,7 +129,9 @@ fn route(s: &Arc<Schedules>, r: &Req) -> Result<Answer, Fail> {
             // Set by the MCP tools inside a board run: the edit is credited to that ticket.
             let run = r.run.as_deref().and_then(|h| h.split('/').nth(1)).unwrap_or("");
             let by_run = (!run.is_empty() && run.len() > 2 && run[..2].eq_ignore_ascii_case("t_") && run[2..].bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')).then_some(run);
-            let by = editor(by_run);
+            // A run on another board: its board goes with it, so the history says where the ticket is.
+            let run_board = r.run.as_deref().and_then(|h| h.split('/').next()).filter(|b| *b != slug && s.files.board(b).is_some());
+            let by = editor(by_run, run_board.filter(|_| by_run.is_some()));
             if n == 3 && m == "GET" {
                 return ok(Value::Array(s.list_schedule_rows(slug)));
             }

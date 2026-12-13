@@ -100,8 +100,9 @@ impl BoardBrowsers {
 
     /// Open window with no task holding the browser (`open_window`): quits the browser's Chrome and opens its profile
     /// as a plain window at `url`. Refused (409 `BUSY`) when a task that isn't waiting for a sign-in started using it
-    /// meanwhile. Its message for the user.
-    pub(super) async fn open_plain(self: &Arc<Self>, id: &str, url: Option<String>) -> Result<String, BrowserError> {
+    /// meanwhile, unless `take`: the user agreed in the window that those tasks wait (`sign_in_switch.rs`, Continue).
+    /// Its message for the user.
+    pub(super) async fn open_plain(self: &Arc<Self>, id: &str, url: Option<String>, take: bool) -> Result<String, BrowserError> {
         if self.get(id).is_none() {
             return Err(err(404, NO_SUCH));
         }
@@ -118,7 +119,7 @@ impl BoardBrowsers {
             if s.plain.contains_key(id) {
                 return Ok(open);
             }
-            if s.in_use_unpaused(id) > 0 {
+            if !take && s.in_use_unpaused(id) > 0 {
                 return Err(err(409, BUSY));
             }
             // Held from now: a task's claim waits instead of starting the board's Chrome again.
@@ -128,18 +129,18 @@ impl BoardBrowsers {
         // On its own task, so the held entry is set or cleared even if the request that asked is dropped midway.
         let me = self.clone();
         let id = id.to_string();
-        let job = tokio::spawn(async move { me.open_plain_now(&id, bin, url).await });
+        let job = tokio::spawn(async move { me.open_plain_now(&id, bin, url, take).await });
         match job.await {
             Ok(r) => r.map(|()| open),
             Err(_) => Err(err(500, "The window couldn't be opened. Try again.")),
         }
     }
 
-    async fn open_plain_now(self: &Arc<Self>, id: &str, bin: String, url: Option<String>) -> Result<(), BrowserError> {
+    async fn open_plain_now(self: &Arc<Self>, id: &str, bin: String, url: Option<String>, take: bool) -> Result<(), BrowserError> {
         let busy = BUSY;
         let r = self
             .serial(id, async {
-                if self.state.lock().in_use_unpaused(id) > 0 {
+                if !take && self.state.lock().in_use_unpaused(id) > 0 {
                     return Err(err(409, busy));
                 }
                 let dir = self.folder(id)?;
@@ -485,6 +486,7 @@ mod tests {
         let waiting = tokio::spawn(async move { me.claim(&token, "g").await });
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert!(!waiting.is_finished());
+        assert_eq!(bb.view().0[0]["plainWindow"]["waiting"], json!([{ "kind": "task", "slug": "b", "id": "t_2" }]), "the waiting task shows");
         windows.store(1, Ordering::SeqCst);
         let port = waiting.await.unwrap().unwrap();
         assert_eq!(port, 53112);
@@ -506,13 +508,13 @@ mod tests {
         let bb = BoardBrowsers::new(d.path(), Arc::new(|| {}), deps(d.path(), clock, started, windows, false));
         bb.init().await;
         assert!(!bb.close_plain("g"));
-        bb.open_window("g", &Value::Null).await.unwrap();
+        bb.open_window_as("g", &Value::Null, true).await.unwrap();
         assert_eq!(bb.remove("g").await.unwrap_err().status, 409);
         assert!(bb.close("g", "test").await.unwrap());
         until(|| !bb.signing_in("g")).await;
         assert!(!bb.get("g").unwrap().hand.contains_key("google.com"));
         // A request dropped midway still leaves the window held with its Chrome, never a hold with no window.
-        let open = bb.open_plain("g", None);
+        let open = bb.open_plain("g", None, false);
         tokio::pin!(open);
         assert!(tokio::time::timeout(Duration::ZERO, &mut open).await.is_err());
         drop(open);

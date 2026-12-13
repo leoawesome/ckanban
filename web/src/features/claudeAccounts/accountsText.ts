@@ -48,37 +48,31 @@ export function switchedText(s: ClaudeAccountsState, to: string, full: string | 
   return parts.filter(Boolean).join(" ");
 }
 
-/** The card's line about its run's account: "Runs on B", "Uses Chrome · runs on A". */
+/** The card's line about its run's account: "Runs on B", "Uses your Chrome · runs on A". */
 export function cardAccountLine(t: { claudeAccount?: { name: string; chrome: boolean } | null }): string | null {
   const a = t.claudeAccount;
   if (!a) return null;
-  return a.chrome ? `Uses Chrome · runs on ${a.name}` : `Runs on ${a.name}`;
+  return a.chrome ? `Uses your Chrome · runs on ${a.name}` : `Runs on ${a.name}`;
 }
 
 type ChromeWaitTicket = { claudeAccount?: { name: string; chrome: boolean } | null; limit?: { resetAt: string; chrome?: boolean } | null };
 
-/** Waits for Chrome's account because it uses Chrome (the limit says so; older waits only have claudeAccount). */
+/** Waits for Chrome's account because it picked the user's own Chrome (the limit says so; older waits only have claudeAccount). */
 const waitsForChrome = (t: ChromeWaitTicket): boolean => !!t.claudeAccount && (t.limit?.chrome ?? t.claudeAccount.chrome);
 
-/** A Chrome ticket waiting on the usage limit: "Waiting for A: it uses Chrome". */
+/** A ticket set to use the user's own Chrome, waiting on the usage limit: "Waiting for A: it uses your Chrome". */
 export function chromeWaitText(t: ChromeWaitTicket): string | null {
-  return waitsForChrome(t) ? `Waiting for ${t.claudeAccount!.name}: it uses Chrome` : null;
+  return waitsForChrome(t) ? `Waiting for ${t.claudeAccount!.name}: it uses your Chrome` : null;
 }
 
-/** Why the board thinks it needs Chrome (`limit.chromeWhy`), for the ticket view's details. */
+/** Why it waits for Chrome's account (`limit.chromeWhy`), for the ticket view's details. Only a Chrome pick does now;
+ *  older waits may carry other reasons, which no longer keep a ticket on Chrome's account. */
 export function chromeWhyText(why: string | null | undefined): string | null {
-  switch (why) {
-    case "used": return "An earlier run of it used Claude in Chrome.";
-    case "browser": return "It was set to use a Chrome.";
-    case "needs": return "It needs a Chrome device.";
-    case "tag": return "It is tagged chrome or browser.";
-    case "text": return "Its text asks for Claude in Chrome.";
-    default: return null;
-  }
+  return why === "browser" ? "It is set to use your own Chrome, and Claude in Chrome works only on that account." : null;
 }
 
 /**
- * The account "Run on B now" would use: the one new runs use when it isn't Chrome's, is signed in and has usage left,
+ * The account "Continue on B" would use: the one new runs use when it isn't Chrome's, is signed in and has usage left,
  * else the first such one in list order (the server picks the same way and answers 409 when there is none).
  * aUsage: A's usage (/api/usage); unknown usage counts as usable, the server has the last word.
  */
@@ -90,8 +84,34 @@ export function otherAccount(s: ClaudeAccountsState | null, aUsage: UsageResult 
   return s.accounts.find(ok) ?? null;
 }
 
-/** The hint under "Run on B now". */
-export const runOnOtherHint = (name: string): string => `On ${name} it runs without Claude in Chrome.`;
+/** The hint under "Continue on B" for a ticket that waits for Chrome's account: the choice lasts for the chat. */
+export const runOnOtherHint = (name: string): string =>
+  `This chat keeps running on ${name}, without Claude in Chrome, until you switch back.`;
+
+/**
+ * The line above a chat's message box while it runs on another account without Chrome (`noChromeRun`, which names
+ * the account by id): the account's name and Chrome's account's name, for "Use A again". Null with one account or none
+ * chosen.
+ */
+export function noChromeRunLine(t: { noChromeRun?: { account: string } | null }, s: ClaudeAccountsState | null): { on: string; chrome: string } | null {
+  const id = t.noChromeRun?.account;
+  if (!id || !several(s)) return null;
+  return { on: accountById(s, id)?.name ?? id, chrome: accountById(s, s.chrome)?.name ?? "A" };
+}
+
+/**
+ * The account a ticket waiting on a Claude usage limit can continue on now ("Continue on B"): otherAccount, when it
+ * isn't the one the ticket waits on. Null for other waits (another AI's limit, one account).
+ */
+export function continueAccount(t: { outcome?: string | null; limit?: { account?: string | null; provider?: string } | null }, s: ClaudeAccountsState | null, aUsage: UsageResult | null = null): ClaudeAccount | null {
+  const waitsOn = t.limit?.account;
+  if (t.outcome !== "limit" || !waitsOn || t.limit?.provider) return null;
+  const other = otherAccount(s, aUsage);
+  return other && other.id !== waitsOn ? other : null;
+}
+
+/** "Continue on B". */
+export const continueOnLabel = (name: string): string => `Continue on ${name}`;
 
 /** A run whose account ran out and carried on with another: "A ran out at 17:42. Carrying on with B." */
 export function accountSwapText(t: { accountSwap?: { from: string; to: string; at: string } | null }, now = Date.now()): string | null {

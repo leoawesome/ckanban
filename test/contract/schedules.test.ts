@@ -141,6 +141,24 @@ test("a schedule's Chrome pick is copied onto every ticket it creates", async ()
     expect(nope.data.error).toBe('browsers: There is no board browser "nope-browser": More, Browsers lists them.');
   }
   expect(JSON.parse(readFileSync(file, "utf8")).browsers).toEqual([{ kind: "any" }]);
+  // A run on another board: the history and pausedBy name its board, and its ticket is found there.
+  mkdirSync(join(d.project, "elsewhere"), { recursive: true });
+  expect((await d.api("POST", "/api/profiles", { name: "Elsewhere", path: join(d.project, "elsewhere") })).status).toBe(201);
+  const far = (await d.api("POST", "/api/profiles/elsewhere/tickets", { title: "Far away", status: "backlog" })).data;
+  const farRun = { "x-ckanban-run": `elsewhere/${far.id}` };
+  expect((await d.api("PATCH", `${base}/${id}`, { enabled: false }, farRun)).status).toBe(200);
+  expect(readJsonl(join(dir(), `${id}.history.jsonl`)).at(-1)).toMatchObject({ action: "paused", by: { ticketId: far.id, board: "elsewhere" } });
+  const farHist = (await d.api("GET", `${base}/${id}/history`)).data;
+  expect(farHist[0]).toMatchObject({ by: { ticketId: far.id, board: "elsewhere" }, ticket: { id: far.id, title: "Far away" } });
+  const row = (await d.api("GET", base)).data.find((x: { id: string }) => x.id === id);
+  expect(row.pausedBy).toEqual({ ticketId: far.id, title: "Far away", board: "elsewhere" });
+  // A run header naming no known board, or this board, adds none.
+  expect((await d.api("PATCH", `${base}/${id}`, { enabled: true }, run)).status).toBe(200);
+  expect(readJsonl(join(dir(), `${id}.history.jsonl`)).at(-1).by).toEqual({ ticketId: t.id });
+  // Control characters are left out of the id an error repeats.
+  const ctl = await d.api("PATCH", `${base}/${id}`, { browsers: [{ kind: "board", id: "bad\nid\u001b" }] }, run);
+  expect(ctl.status).toBe(400);
+  expect(ctl.data.error).toBe('browsers: There is no board browser "badid": More, Browsers lists them.');
   // A schedule that doesn't exist is 404.
   const gone = await d.api("PATCH", `${base}/nosuchsc`, { browsers: [{ kind: "board", id: "biz" }] }, run);
   expect(gone.status).toBe(404);

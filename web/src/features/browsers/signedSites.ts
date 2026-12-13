@@ -32,7 +32,7 @@ const WHY: Record<string, string> = {
   check: "its window shows the sign-in page",
 };
 
-/** Where "Sign in by hand" opens the window: Google's sign-in page for Google, else the site itself. */
+/** Where a site row's "Sign in" opens the window: Google's sign-in page for Google, else the site itself. */
 export function handUrl(site: string): string {
   return site === "google.com" ? "https://accounts.google.com/" : `https://${site}/`;
 }
