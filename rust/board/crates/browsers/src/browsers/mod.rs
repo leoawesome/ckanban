@@ -48,6 +48,14 @@ use terminals::{Linked, TerminalWatcher};
 /// How often the terminal watcher looks for terminals with a ticket's session (`TerminalWatcher.start`).
 const TERMINAL_POLL: Duration = Duration::from_secs(3);
 
+/// A run's browser picks held to its board's list (`Browsers::run_picks`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RunPicks {
+    pub picks: Vec<chromes::BrowserPick>,
+    /// Every pick fell outside the board's list: the refusal, for the run's prompt and the card.
+    pub refused: Option<String>,
+}
+
 /// What the browser routes read from the board: boards and single tickets, as Bun's JSON.
 pub trait BoardLookup: Send + Sync {
     /// Every board's `profile.json`, oldest first (`listProfiles`).
@@ -168,7 +176,7 @@ impl Browsers {
         });
         let (b, l) = (bus.clone(), lookup.clone());
         let terminals = TerminalWatcher::new(sessions, Arc::new(move |slug: &str, id: &str| emit_ticket(&b, &*l, slug, id)));
-        Arc::new(Browsers {
+        let me = Arc::new(Browsers {
             root: root.to_path_buf(),
             devices,
             chromes,
@@ -177,7 +185,11 @@ impl Browsers {
             terminals,
             lookup,
             bus,
-        })
+        });
+        // Every grant and claim of a board browser stays inside the list of the run's board.
+        let w = Arc::downgrade(&me);
+        me.board_browsers.set_board_check(Arc::new(move |slug: &str, id: &str| w.upgrade().map_or(Ok(()), |b| b.check_board_browser(slug, id))));
+        me
     }
 
     /// A huddle helper's run ended: it lets go of its board browsers, and of the one-at-a-time browsers it took for its
@@ -208,6 +220,80 @@ impl Browsers {
             me.shells.kill_all();
             me.board_browsers.shutdown();
         });
+    }
+
+    /// The browsers a board may use (`chromes::allowed_browsers` on its saved list and today's board browsers): the
+    /// hard limit every pick, run, claim and take on that board is held to. Reads the board's small profile.
+    pub fn allowed(&self, slug: &str) -> chromes::AllowedBrowsers {
+        chromes::allowed_browsers(self.lookup.profile(slug).as_ref(), &self.board_browsers.list_defaults())
+    }
+
+    /// A pick as the user sees it named: a board browser's name, a Chrome's name, or "Ask each time".
+    pub fn pick_name(&self, p: &chromes::BrowserPick) -> String {
+        let id = p.id.clone().unwrap_or_default();
+        match p.kind.as_str() {
+            "board" => self.board_browsers.get(&id).map(|b| b.name).unwrap_or(id),
+            "chrome" => self.chromes.get(&id).map(|b| Chromes::shown_name(&b)).unwrap_or(id),
+            "ask" => chromes::ASK_NAME.into(),
+            _ => "Any board browser".into(),
+        }
+    }
+
+    /// The refusal for a browser outside the board's list (`chromes::not_on_list`), naming the board and what it can use.
+    pub fn not_on_list(&self, slug: &str, allowed: &chromes::AllowedBrowsers, picked: &str) -> String {
+        let board = self.lookup.profile(slug).and_then(|p| p.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)).unwrap_or_else(|| slug.to_string());
+        let names: Vec<String> = allowed.picks.iter().map(|p| self.pick_name(p)).collect();
+        chromes::not_on_list(picked, &board, &names)
+    }
+
+    /// A ticket's or schedule's picks to save on a board: Err(the refusal) for the first one outside its list.
+    pub fn check_picks(&self, slug: &str, picks: &[chromes::BrowserPick]) -> Result<(), String> {
+        let allowed = self.allowed(slug);
+        match picks.iter().find(|p| !allowed.allows(p)) {
+            Some(p) => Err(self.not_on_list(slug, &allowed, &self.pick_name(p))),
+            None => Ok(()),
+        }
+    }
+
+    /// A board browser (by id) a run on this board asks for: Err(the refusal) when it isn't on the board's list.
+    pub fn check_board_browser(&self, slug: &str, id: &str) -> Result<(), String> {
+        let allowed = self.allowed(slug);
+        if allowed.has_board(id) {
+            return Ok(());
+        }
+        let name = self.board_browsers.get(id).map(|b| b.name).unwrap_or_else(|| id.to_string());
+        Err(self.not_on_list(slug, &allowed, &name))
+    }
+
+    /// The browsers a ticket's runs get: its picks (its own, the nearest ticket above it, else the board's) held to
+    /// the board's list. `refused`: every pick fell outside the list, so the run gets no browser and is told why.
+    pub fn run_picks(&self, slug: &str, id: Option<&str>) -> RunPicks {
+        let allowed = self.allowed(slug);
+        let profile = self.lookup.profile(slug);
+        let resolved = match id.and_then(|i| self.lookup.ticket(slug, i)) {
+            None => chromes::own_picks(profile.as_ref()),
+            Some(t) => {
+                // The walk only needs the tickets above this one: read them one by one (at most 64 hops).
+                let mut chain = vec![t.clone()];
+                let mut cur = t.clone();
+                for _ in 0..64 {
+                    let Some(up) = cur.get("parentId").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string) else { break };
+                    if chain.iter().any(|x| x.get("id").and_then(Value::as_str) == Some(&up)) {
+                        break;
+                    }
+                    let Some(p) = self.lookup.ticket(slug, &up) else { break };
+                    chain.push(p.clone());
+                    cur = p;
+                }
+                chromes::resolve_browser_picks(&t, &chain, profile.as_ref())
+            }
+        };
+        let (picks, dropped) = chromes::limit_picks(resolved, &allowed);
+        let refused = match (picks.is_empty(), dropped.first()) {
+            (true, Some(p)) => Some(self.not_on_list(slug, &allowed, &self.pick_name(p))),
+            _ => None,
+        };
+        RunPicks { picks, refused }
     }
 
     /// `browsersView`: the named Chromes, the board's own browsers, and each board's choice.
@@ -249,6 +335,7 @@ impl Browsers {
         m.insert("boardBrowsers".into(), Value::Array(own));
         m.insert("ownChrome".into(), json!(self.board_browsers.own_chrome()));
         m.insert("chrome".into(), chrome);
+        let all = self.board_browsers.list_defaults();
         let boards: Vec<Value> = self
             .lookup
             .profiles()
@@ -261,7 +348,13 @@ impl Browsers {
                     }
                 }
                 b.insert("chrome".into(), p.get("chrome").cloned().unwrap_or(Value::Null));
-                b.insert("browsers".into(), chromes::picks_json(&chromes::own_picks(Some(p))));
+                let own = chromes::own_picks(Some(p));
+                b.insert("browsers".into(), chromes::picks_json(&own));
+                // What the board may use now (its list without removed board browsers; no list: the default board
+                // browser), and the board browsers its list names that were removed since (shown as gone).
+                b.insert("allowed".into(), chromes::picks_json(&Some(chromes::allowed_browsers(Some(p), &all).picks)));
+                let missing: Vec<Value> = own.iter().flatten().filter(|x| x.kind == "board").filter_map(|x| x.id.clone()).filter(|i| !all.iter().any(|(b, _)| b == i)).map(Value::String).collect();
+                b.insert("missing".into(), Value::Array(missing));
                 Value::Object(b)
             })
             .collect();
@@ -359,28 +452,10 @@ impl DeviceInfo for Browsers {
         self.board_browsers.release(&format!("{slug}/{id}"));
     }
 
-    /// The browsers a ticket's runs may use: its own, the nearest ticket above it with some, else the board's.
+    /// The browsers a ticket's runs may use: its own, the nearest ticket above it with some, else the board's, held
+    /// to the board's list (`run_picks`). An empty list: nothing on the list fits.
     fn browser_picks(&self, slug: &str, id: Option<&str>) -> Option<Value> {
-        let profile = self.lookup.profile(slug);
-        let picks = match id.and_then(|i| self.lookup.ticket(slug, i)) {
-            None => chromes::own_picks(profile.as_ref()),
-            Some(t) => {
-                // The walk only needs the tickets above this one: read them one by one (at most 64 hops).
-                let mut chain = vec![t.clone()];
-                let mut cur = t.clone();
-                for _ in 0..64 {
-                    let Some(up) = cur.get("parentId").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string) else { break };
-                    if chain.iter().any(|x| x.get("id").and_then(Value::as_str) == Some(&up)) {
-                        break;
-                    }
-                    let Some(p) = self.lookup.ticket(slug, &up) else { break };
-                    chain.push(p.clone());
-                    cur = p;
-                }
-                chromes::resolve_browser_picks(&t, &chain, profile.as_ref())
-            }
-        };
-        picks.map(|p| chromes::picks_json(&Some(p)))
+        Some(chromes::picks_json(&Some(self.run_picks(slug, id).picks)))
     }
 }
 
@@ -391,12 +466,106 @@ mod tests {
     use devices::TakeResult;
     use parking_lot::Mutex;
 
+    /// Boards with their saved browser lists (`profiles/<slug>/profile.json`).
+    fn board_lists(root: &Path, boards: &[(&str, &str)]) {
+        for (slug, list) in boards {
+            let dir = root.join("profiles").join(slug);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("profile.json"), format!(r#"{{"slug":"{slug}","name":"{slug}","browsers":{list}}}"#)).unwrap();
+        }
+    }
+
+    /// Boards and tickets in memory, for the browser-list tests.
+    struct Mem {
+        boards: Vec<Value>,
+        tickets: Vec<(String, Value)>,
+    }
+
+    impl BoardLookup for Mem {
+        fn profiles(&self) -> Vec<Value> {
+            self.boards.clone()
+        }
+        fn profile(&self, slug: &str) -> Option<Value> {
+            self.boards.iter().find(|b| b["slug"] == slug).cloned()
+        }
+        fn ticket(&self, slug: &str, id: &str) -> Option<Value> {
+            self.tickets.iter().find(|(s, t)| s == slug && t["id"] == id).map(|(_, t)| t.clone())
+        }
+    }
+
+    /// Two boards: "fatt" lists the WhatsApp browser and one of the user's Chromes; "kanban" has no list (the
+    /// default board browser only). Every pick, grant, claim and take on "kanban" stays inside its list.
+    #[tokio::test]
+    async fn a_board_uses_only_the_browsers_on_its_list() {
+        let d = tempfile::tempdir().unwrap();
+        let deps = board_browsers::tests::running_deps(d.path(), Arc::new(Mutex::new(1_000_000.0)), Arc::new(Mutex::new(Vec::new())));
+        let mem = Mem {
+            boards: vec![
+                json!({"slug": "fatt", "name": "Fatt Interior", "browsers": [{"kind": "board", "id": "biz-whatsapp"}, {"kind": "chrome", "id": "dev-1"}, {"kind": "board", "id": "gone"}]}),
+                json!({"slug": "kanban", "name": "kanban"}),
+            ],
+            tickets: vec![
+                ("kanban".into(), json!({"id": "m", "browsers": [{"kind": "board", "id": "biz-whatsapp"}]})),
+                ("kanban".into(), json!({"id": "t", "parentId": "m"})),
+                ("kanban".into(), json!({"id": "c", "browsers": [{"kind": "chrome", "id": "dev-1"}]})),
+                ("kanban".into(), json!({"id": "a", "browsers": [{"kind": "any"}]})),
+                ("fatt".into(), json!({"id": "f", "browsers": [{"kind": "ask"}]})),
+            ],
+        };
+        let b = Browsers::with_deps(d.path(), Arc::new(mem), Arc::new(crate::api::StandIn), deps);
+        b.board_browsers.init().await;
+        b.chromes.listed(&[json!({"deviceId": "dev-1", "name": "Browser 1"})], None);
+        b.chromes.rename("dev-1", "Rednote").unwrap();
+        let all = b.board_browsers.list_defaults();
+        let (default, _) = all.iter().find(|(_, d)| *d).cloned().expect("a default board browser");
+        let default_name = b.board_browsers.get(&default).unwrap().name;
+        assert_ne!(default, "biz-whatsapp");
+        // The allowed sets: a list exactly (its removed browser left out); no list, the default alone.
+        let fatt = b.allowed("fatt");
+        assert!(fatt.has_board("biz-whatsapp") && fatt.has_chrome("dev-1") && !fatt.has_board("gone") && !fatt.has_board(&default));
+        let kanban = b.allowed("kanban");
+        assert_eq!(kanban.picks.len(), 1);
+        assert!(kanban.has_board(&default) && !kanban.any_own_chrome());
+        // Saving: a pick outside the list is refused with the words the user reads.
+        let wa = chromes::BrowserPick { kind: "board".into(), id: Some("biz-whatsapp".into()), note: None };
+        let want = format!("\"Biz WhatsApp\" isn't on the kanban board's browser list (it can use: {default_name}). Change the list in More, Browsers, Browsers each board uses.");
+        assert_eq!(b.check_picks("kanban", std::slice::from_ref(&wa)).unwrap_err(), want);
+        assert!(b.check_picks("fatt", std::slice::from_ref(&wa)).is_ok());
+        let own = chromes::BrowserPick { kind: "chrome".into(), id: Some("dev-1".into()), note: None };
+        assert!(b.check_picks("kanban", std::slice::from_ref(&own)).unwrap_err().starts_with("\"Rednote\" isn't on the kanban board"));
+        let ask = chromes::BrowserPick { kind: "ask".into(), id: None, note: None };
+        assert!(b.check_picks("fatt", &[ask]).unwrap_err().contains("(it can use: Biz WhatsApp, Rednote)"));
+        // A run: an inherited pick outside the list is dropped, and the run told why; "any" is the board's list.
+        let rp = b.run_picks("kanban", Some("t"));
+        assert!(rp.picks.is_empty());
+        assert_eq!(rp.refused.as_deref(), Some(want.as_str()));
+        assert_eq!(b.run_picks("kanban", Some("c")).picks, Vec::<chromes::BrowserPick>::new(), "own Chrome outside the list");
+        assert_eq!(b.run_picks("kanban", Some("a")).picks, kanban.picks);
+        assert_eq!(b.run_picks("kanban", Some("none")).picks, kanban.picks, "nothing picked: the board's list");
+        assert!(b.run_picks("fatt", Some("f")).refused.is_some(), "Ask each time isn't on fatt's list");
+        // Grant leaves it out, claim and take refuse it, for a run on kanban; fatt's run gets it.
+        let k = b.board_browsers.grant("kanban/t", &["biz-whatsapp".to_string()], Holder { kind: "task", slug: "kanban".into(), id: "t".into() });
+        assert_eq!(b.board_browsers.claim(&k, "biz-whatsapp").await.unwrap_err().status, 403);
+        assert!(b.board_browsers.granted(&k, "biz-whatsapp").is_none());
+        assert_eq!(b.check_board_browser("kanban", "biz-whatsapp").unwrap_err(), want);
+        let f = b.board_browsers.grant("fatt/f", &["biz-whatsapp".to_string()], Holder { kind: "task", slug: "fatt".into(), id: "f".into() });
+        assert_eq!(b.board_browsers.granted(&f, "biz-whatsapp").map(|h| h.slug), Some("fatt".to_string()));
+        // The Browsers window: each board's allowed set and its removed entries.
+        let view = b.browsers_view();
+        let fv = view["boards"].as_array().unwrap().iter().find(|x| x["slug"] == "fatt").unwrap().clone();
+        assert_eq!(fv["missing"], json!(["gone"]));
+        assert_eq!(fv["allowed"], json!([{"kind": "board", "id": "biz-whatsapp"}, {"kind": "chrome", "id": "dev-1"}]));
+        let kv = view["boards"].as_array().unwrap().iter().find(|x| x["slug"] == "kanban").unwrap().clone();
+        assert_eq!(kv["allowed"], json!([{"kind": "board", "id": default}]));
+    }
+
     /// Every run end (done, failed, stopped or killed: the run loop's `after_run` and `drop_run` both call
     /// `release_all`) frees a one-at-a-time browser's turn and hold, and the next task in line gets it.
     #[tokio::test]
     async fn a_run_end_frees_a_one_at_a_time_browser_for_the_next_task() {
         let d = tempfile::tempdir().unwrap();
         let deps = board_browsers::tests::running_deps(d.path(), Arc::new(Mutex::new(1_000_000.0)), Arc::new(Mutex::new(Vec::new())));
+        board_lists(d.path(), &[("b", r#"[{"kind":"board","id":"biz-whatsapp"}]"#)]);
         let b = Browsers::with_deps(d.path(), Arc::new(FileLookup::new(d.path())), Arc::new(crate::api::StandIn), deps);
         b.board_browsers.init().await;
         let id = "biz-whatsapp";
@@ -430,6 +599,7 @@ mod tests {
     async fn a_huddle_helper_takes_its_tasks_turn_when_free_and_frees_it_when_it_ends() {
         let d = tempfile::tempdir().unwrap();
         let deps = board_browsers::tests::running_deps(d.path(), Arc::new(Mutex::new(1_000_000.0)), Arc::new(Mutex::new(Vec::new())));
+        board_lists(d.path(), &[("b", r#"[{"kind":"board","id":"biz-whatsapp"}]"#)]);
         let b = Browsers::with_deps(d.path(), Arc::new(FileLookup::new(d.path())), Arc::new(crate::api::StandIn), deps);
         b.board_browsers.init().await;
         let (id, bb) = ("biz-whatsapp", &b.board_browsers);

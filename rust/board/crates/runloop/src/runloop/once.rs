@@ -729,7 +729,9 @@ impl RunLoop {
             });
         };
         if !refine && let Some(b) = &self.browsers {
-            let devices: Vec<pt::Device> = b.devices.devices().iter().map(|d| pt::Device { name: d.name.clone(), description: Some(d.description.clone()).filter(|x| !x.is_empty()), capacity: d.capacity as f64 }).collect();
+            // A board browser's device (named as its id) only when the board's list has it: a run never hears of others.
+            let allowed = b.allowed(slug);
+            let devices: Vec<pt::Device> = b.devices.devices().iter().filter(|d| b.board_browsers.get(&d.name).is_none() || allowed.has_board(&d.name)).map(|d| pt::Device { name: d.name.clone(), description: Some(d.description.clone()).filter(|x| !x.is_empty()), capacity: d.capacity as f64 }).collect();
             let needs: Vec<String> = t.get("needs").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
             let singles = self.single_browsers(slug, id, provider.id() == crate::provider::CLAUDE);
             if let Some(n) = crate::prompts::rules::devices_note(&devices, &needs, &singles) {

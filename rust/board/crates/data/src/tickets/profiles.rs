@@ -308,7 +308,7 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
         if b.contains_key("browsers") && (req.not_user() || req.huddle || !(req.user)()) {
             return Err(user_only_refusal("Choosing the board's browsers"));
         }
-        let (chrome, browsers) = w.tickets.hooks().browsers(b.get("browsers"), b.get("chrome"))?;
+        let (chrome, browsers) = w.tickets.hooks().browsers(slug, true, b.get("browsers"), b.get("chrome"))?;
         if b.contains_key("browsers") {
             set(&mut next, "browsers", browsers);
             set(&mut next, "chrome", chrome);

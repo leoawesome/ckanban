@@ -153,7 +153,8 @@ impl RunLoop {
                 no_commands: true,
                 tools: None,
                 identity: Identity { output_dir: Some(self.tickets.ticket_dir(slug, &target.id).join("outputs").to_string_lossy().into_owned()), ..Default::default() },
-                features: Features { chrome: true, artifacts: crate::provider::artifacts_on(Some(&profile)), ..Default::default() },
+                // Claude in Chrome only on a board whose browser list has one of the user's own Chromes.
+                features: Features { chrome: self.browsers.as_ref().is_none_or(|b| b.allowed(slug).any_own_chrome()), artifacts: crate::provider::artifacts_on(Some(&profile)), ..Default::default() },
                 ..Default::default()
             };
             (setup, Some(fork), None)

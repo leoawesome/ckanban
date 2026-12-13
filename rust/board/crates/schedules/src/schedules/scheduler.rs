@@ -119,7 +119,7 @@ impl Schedules {
     }
 
     /// `validate`: the editable fields in Bun's order, over `base` for an edit.
-    fn validate_schedule(&self, input: &Obj, base: Option<&Obj>) -> Result<Obj, Fail> {
+    fn validate_schedule(&self, slug: &str, input: &Obj, base: Option<&Obj>) -> Result<Obj, Fail> {
         let b = |k: &str| base.map(|b| st(b, k)).unwrap_or("");
         let name = js::trim(&text_or(input, "name", b("name"))).to_string();
         let title = js::trim(&text_or(input, "title", b("title"))).to_string();
@@ -163,7 +163,7 @@ impl Schedules {
             browsers = match v {
                 Value::Null => Value::Null,
                 Value::Array(a) if a.is_empty() => Value::Null,
-                v => self.d.tickets.hooks().browsers(Some(v), None).map_err(|(st, m)| fail(st, format!("browsers: {m}")))?.1,
+                v => self.d.tickets.hooks().browsers(slug, false, Some(v), None).map_err(|(st, m)| fail(st, format!("browsers: {m}")))?.1,
             };
         }
         let flag = |k: &str, d: bool| match input.get(k) {
@@ -217,7 +217,7 @@ impl Schedules {
     pub fn create_schedule(&self, slug: &str, input: &Obj, by: &Value) -> Result<Obj, Fail> {
         // Edits wait for a tick or run now in progress, which re-reads each schedule before it moves it on.
         let _g = self.fire_lock.lock();
-        let fields = self.validate_schedule(input, None)?;
+        let fields = self.validate_schedule(slug, input, None)?;
         self.check_part_of(slug, input, &fields)?;
         let at = now_iso();
         let enabled = fields.get("enabled") == Some(&Value::Bool(true));
@@ -240,7 +240,7 @@ impl Schedules {
     pub fn update_schedule(&self, slug: &str, id: &str, input: &Obj, by: &Value) -> Result<Obj, Fail> {
         let _g = self.fire_lock.lock();
         let current = self.get_schedule(slug, id)?;
-        let fields = self.validate_schedule(input, Some(&current))?;
+        let fields = self.validate_schedule(slug, input, Some(&current))?;
         self.check_part_of(slug, input, &fields)?;
         let mut next = current.clone();
         for (k, v) in fields {

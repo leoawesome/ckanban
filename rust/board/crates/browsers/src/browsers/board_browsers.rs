@@ -747,6 +747,8 @@ pub type LoggedOut = Arc<dyn Fn(&str, &str, Option<&str>) + Send + Sync>;
 /// Whether a run (its lease key and holder) has its turn on a one-at-a-time browser (id): the device queue's hold of
 /// the device named as the browser's id (`Browsers` plugs the device queue in). Not set: every claim is let through.
 pub type TurnCheck = Arc<dyn Fn(&str, &Holder, &str) -> bool + Send + Sync>;
+/// Whether a board (slug) may use a board browser (id): Err(the refusal) when it isn't on the board's list.
+pub type BoardCheck = Arc<dyn Fn(&str, &str) -> Result<(), String> + Send + Sync>;
 
 /// Refused claim on a one-at-a-time browser the run hasn't taken.
 pub fn not_your_turn(name: &str, id: &str, huddle: bool) -> String {
@@ -767,6 +769,8 @@ pub struct BoardBrowsers {
     on_change: Arc<dyn Fn() + Send + Sync>,
     on_logged_out: Mutex<Option<LoggedOut>>,
     turn: Mutex<Option<TurnCheck>>,
+    /// The board's browser list, held to on every grant and claim (`set_board_check`).
+    board_check: Mutex<Option<BoardCheck>>,
     /// True once `init` has run the one-time setup and fixed the default: a run's browser plan waits for it
     /// (`wait_ready`), so the first runs after a start don't read a list without its default or opt-in.
     ready: tokio::sync::watch::Sender<bool>,
@@ -793,6 +797,7 @@ impl BoardBrowsers {
             on_change,
             on_logged_out: Mutex::new(None),
             turn: Mutex::new(None),
+            board_check: Mutex::new(None),
             ready: tokio::sync::watch::channel(false).0,
             d: deps,
             ticking: AtomicBool::new(false),
@@ -818,6 +823,18 @@ impl BoardBrowsers {
     /// How a claim on a one-at-a-time browser checks the run's turn (the device queue).
     pub fn set_turn_check(&self, f: TurnCheck) {
         *self.turn.lock() = Some(f);
+    }
+
+    /// How a board's browser list is checked (`Browsers::check_board_browser`): every grant leaves out and every
+    /// claim refuses a browser outside the list of the run's board.
+    pub fn set_board_check(&self, f: BoardCheck) {
+        *self.board_check.lock() = Some(f);
+    }
+
+    /// The run's board (`holder.slug`) may use this browser; called with no state lock held.
+    fn on_board_list(&self, slug: &str, id: &str) -> Result<(), String> {
+        let check = self.board_check.lock().clone();
+        check.map_or(Ok(()), |f| f(slug, id))
     }
 
     /// The browser's data folder; never anything outside `browsers/`, whatever the id.
@@ -1429,12 +1446,20 @@ impl BoardBrowsers {
     /// is held yet. Its browser tools claim a browser with the secret returned here on their first call (`claim`).
     /// Browsers that don't exist are left out. Asking again for the same key keeps its secret.
     pub fn grant(&self, key: &str, ids: &[String], holder: Holder) -> String {
+        // Only browsers on the list of the run's board (checked before the lock: the check reads the list).
+        let ids: Vec<String> = ids.iter().filter(|id| self.on_board_list(&holder.slug, id).is_ok()).cloned().collect();
         let mut s = self.state.lock();
         let known: Vec<String> = ids.iter().filter(|id| s.get(id).is_some()).cloned().collect();
         let g = s.grants.entry(key.to_string()).or_insert_with(|| Grant { token: new_token(), ids: HashSet::new(), holder: holder.clone(), tab: None });
         g.ids.extend(known);
         g.holder = holder;
         g.token.clone()
+    }
+
+    /// Who a run's secret was granted this browser for (`grant`); None: no such secret, or not this browser.
+    pub fn granted(&self, token: &str, id: &str) -> Option<Holder> {
+        let s = self.state.lock();
+        s.grants.values().find(|g| !token.is_empty() && g.token == token && g.ids.contains(id)).map(|g| g.holder.clone())
     }
 
     /// Google Chrome is on this Mac (board browsers can start).
@@ -1448,6 +1473,11 @@ impl BoardBrowsers {
     /// A one-at-a-time browser (`Sharing::Single`) is claimed only while the run has its turn in the device queue
     /// (`TurnCheck`); otherwise 409 with what to do.
     pub async fn claim(self: &Arc<Self>, token: &str, id: &str) -> Result<u16, BrowserError> {
+        // A browser outside the list of the run's board is refused, whatever the run was granted.
+        let holder = self.state.lock().grants.values().find(|g| !token.is_empty() && g.token == token).map(|g| g.holder.clone());
+        if let Some(h) = &holder {
+            self.on_board_list(&h.slug, id).map_err(|m| err(403, m))?;
+        }
         // Checked before the hold, outside the lock (the device queue has its own).
         let single = {
             let s = self.state.lock();

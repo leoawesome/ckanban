@@ -223,6 +223,13 @@ impl Browsers {
             if bb.in_use(&id) == 0 {
                 return Err(http(409, "Only a task using this browser can start it again."));
             }
+            // Only that task's own browser tools (its secret, granted this browser), on a board whose list has it.
+            let b = body_or_empty(req).await?;
+            let token = field(&b, "token").and_then(Value::as_str).unwrap_or("");
+            let Some(holder) = bb.granted(token, &id) else {
+                return Err(http(403, "Only a task using this browser can start it again."));
+            };
+            self.check_board_browser(&holder.slug, &id).map_err(|m| http(403, m))?;
             let port = bb.ensure(&id).await.map_err(be)?;
             return ctx.ok(json!({ "ok": true, "port": port }));
         }
@@ -475,6 +482,12 @@ impl Browsers {
                     _ => TAKE_WAIT_MS,
                 };
                 let names = field(&b, "names").cloned().unwrap_or(Value::Null);
+                // A board browser's turn only for a run on a board whose list has it.
+                for n in names.as_array().into_iter().flatten().filter_map(Value::as_str) {
+                    if self.board_browsers.get(n).is_some() {
+                        self.check_board_browser(slug, n).map_err(|m| http(403, m))?;
+                    }
+                }
                 let r = self.devices.take(slug, id, &names, wait).await.map_err(de)?;
                 ctx.ok(match r {
                     TakeResult::Got { names } => json!({ "ok": true, "names": names }),

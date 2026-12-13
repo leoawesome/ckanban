@@ -182,8 +182,9 @@ pub trait BoardHooks: Send + Sync {
     /// The board's parent suggestion for a ticket the user made (`suggestParent`, linker, R12).
     fn suggest_parent(&self, _slug: &str, _id: &str) {}
     /// A browser pick for a ticket or board (`browserPicks`/`chromeSetting`, R9): the `(chrome, browsers)` to save,
-    /// or (status, message) refusing it.
-    fn browsers(&self, _browsers: Option<&Value>, _chrome: Option<&Value>) -> Result<(Value, Value), (u16, String)> {
+    /// or (status, message) refusing it. `slug`: the board it is saved on; `for_board`: the board's own list (set by
+    /// the user only); otherwise a ticket's or schedule's pick, refused outside the board's list.
+    fn browsers(&self, _slug: &str, _for_board: bool, _browsers: Option<&Value>, _chrome: Option<&Value>) -> Result<(Value, Value), (u16, String)> {
         Err((400, format!("choosing browsers is {NOT_YET}")))
     }
     /// A board's terminal shells end (its folder changed or it was deleted, R9).
