@@ -611,9 +611,22 @@ impl Writes {
             let mut p = Map::new();
             p.insert("main".into(), true.into());
             self.tickets.patch(slug, &o.id, p)?;
+        }
+        let t = match self.tickets.create(slug, input) {
+            Ok(t) => t,
+            Err((s, e)) => {
+                // No task was made: the ticket goes back to a plain one, as it was before this call.
+                if let Some(o) = &promote {
+                    let mut p = Map::new();
+                    p.insert("main".into(), Value::Null);
+                    let _ = self.tickets.patch(slug, &o.id, p);
+                }
+                return Err((if s == 500 { 500 } else { 400 }, e));
+            }
+        };
+        if let Some(o) = &promote {
             self.tickets.note(slug, &o.id, &format!("Became a main ticket: its run made \"{title}\" as part of it, so that card runs as its task and reports here."));
         }
-        let t = self.tickets.create(slug, input).map_err(|(s, e)| (if s == 500 { 500 } else { 400 }, e))?;
         let tid = t.id.clone();
         if let Some(pl) = &planner {
             self.tickets.note(slug, &tid, &format!("Tool ticket of {} (\"{}\").", pl.id, pl.title));
