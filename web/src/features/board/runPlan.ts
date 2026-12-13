@@ -14,14 +14,27 @@ export function planLive(t: { runStartedAt?: string | null }, plan: PlanLike, ow
   return from >= t.runStartedAt;
 }
 
+/** One piece of the segmented bar: done (green), the step on now (blue) or still to do (grey). */
+export type PlanSeg = "done" | "doing" | "todo";
+
 export interface ProgressLine {
   done: number;
   /** Steps not dropped. */
   total: number;
   /** 0-100, for the bar. */
   pct: number;
-  /** "3 of 6". */
+  /** "3 of 6": steps done out of all. */
   count: string;
+  /** The step on now, counted from 1 (the last step once all are done). */
+  step: number;
+  /** "Step 3 of 7" while the run works, "5 of 7 done" after it. */
+  label: string;
+  /** "3 of 7": the label's short form for a phone ("5 of 7 done" after the run). */
+  short: string;
+  /** The bar's pieces, one per step not dropped; no piece is "doing" once the run is over. */
+  segs: PlanSeg[];
+  /** The bar's text alternative: "3 of 7 steps done". */
+  alt: string;
   /** While live: the step being worked on (the doing one, else the first to-do), "All done" when none is left.
    *  After the run: "N left open", or "" when every step got done. */
   text: string;
@@ -40,7 +53,13 @@ export function progressLine(plan: PlanLike | null | undefined, live: boolean): 
   const open = total - done;
   const current = kept.find((i) => i.state === "doing") ?? kept.find((i) => i.state === "todo");
   const text = live ? (current?.text ?? "All done") : open > 0 ? `${open} left open` : "";
-  return { done, total, pct: Math.round((done / total) * 100), count: `${done} of ${total}`, text, live, left: live ? 0 : open };
+  const step = current ? kept.indexOf(current) + 1 : total;
+  const segs: PlanSeg[] = kept.map((i) => i.state === "done" ? "done" : live && i === current ? "doing" : "todo");
+  return {
+    done, total, pct: Math.round((done / total) * 100), count: `${done} of ${total}`,
+    step, label: live ? `Step ${step} of ${total}` : `${done} of ${total} done`, short: live ? `${step} of ${total}` : `${done} of ${total} done`,
+    segs, alt: `${done} of ${total} steps done`, text, live, left: live ? 0 : open,
+  };
 }
 
 /** How the opened ticket draws a step: done, the one worked on now, dropped, or still to do ("left open" once over). */
@@ -53,13 +72,33 @@ export function planRows(plan: PlanLike, live: boolean): { text: string; kind: P
   });
 }
 
-/** "updated just now", "updated 2 min ago", "updated 3 h ago", "updated 2 d ago". */
-export function planAge(at: string, now: number): string {
+/** The dropdown's footer: "2 of 7 done · 1 step added during the run". */
+export function planFoot(plan: PlanLike): string {
+  const kept = plan.items.filter((i) => i.state !== "dropped");
+  const done = kept.filter((i) => i.state === "done").length;
+  const added = plan.items.filter((i) => i.added).length;
+  return `${done} of ${kept.length} done${added ? ` · ${added} step${added === 1 ? "" : "s"} added during the run` : ""}`;
+}
+
+/** "just now", "2 min ago", "3 h ago", "2 d ago" ("" for a bad time). */
+export function ago(at: string, now: number): string {
   const ms = now - Date.parse(at);
   if (!Number.isFinite(ms)) return "";
   const m = Math.max(0, Math.floor(ms / 60_000));
-  if (m < 1) return "updated just now";
-  if (m < 60) return `updated ${m} min ago`;
+  if (m < 1) return "just now";
+  if (m < 60) return `${m} min ago`;
   const h = Math.floor(m / 60);
-  return h < 24 ? `updated ${h} h ago` : `updated ${Math.floor(h / 24)} d ago`;
+  return h < 24 ? `${h} h ago` : `${Math.floor(h / 24)} d ago`;
+}
+
+/** "updated just now", "updated 2 min ago", "updated 3 h ago", "updated 2 d ago". */
+export function planAge(at: string, now: number): string {
+  const a = ago(at, now);
+  return a && `updated ${a}`;
+}
+
+/** The phone's short age: "now", "2m", "3h", "2d". */
+export function shortAge(at: string, now: number): string {
+  const a = ago(at, now);
+  return a === "just now" ? "now" : a.replace(/ (min|h|d) ago$/, (_, u: string) => u === "min" ? "m" : u);
 }

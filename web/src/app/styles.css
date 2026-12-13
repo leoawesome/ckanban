@@ -191,10 +191,15 @@
   --photo-thumb: 72px;
   /* The same in an answered form, so four fit in a row on a phone. */
   --photo-thumb-sm: 56px;
-  /* A run plan's progress bar (card, Tasks tab, ticket) and the round mark before each step on the ticket. */
-  --plan-bar-w: 56px;
+  /* A run plan's segmented bar (one piece per step): its height, the gap between pieces, the narrowest a one-line bar
+     (card, Tasks row) gets and the width each piece adds to it; the round mark before each step in the list; the
+     ticket's plan dropdown's tallest. */
+  --plan-bar-w: 64px;
   --plan-bar-h: 4px;
-  --plan-mark: 16px;
+  --plan-seg-gap: 3px;
+  --plan-seg-w: 8px;
+  --plan-mark: 18px;
+  --plan-drop-max: 330px;
   /* Motion: hover and exits, menus and chips, dialogs and sheets. Arrivals ease out, exits ease in. */
   --dur-fast: 120ms;
   --dur-base: 180ms;
@@ -618,13 +623,19 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
 }
 .card-note.fresh { color: var(--text); animation: activity-in var(--dur-base) var(--ease-out); }
 @media (max-width: 720px) { .card-note { -webkit-line-clamp: 2; } }
-/* A run's live plan in one line (PlanLine.tsx): bar, "3 of 6", the step on now; greyed with "N left open" after the run. */
+/* A run plan's segmented bar (PlanBar.tsx): one piece per step, green done, blue (pulsing) on now, grey to do; done
+   pieces grey once the run is over. Full width by default; .compact (card, Tasks row) grows with the steps up to 45% of
+   the row, then its pieces shrink, so it never overflows. */
+.plan-bar { display: flex; gap: var(--plan-seg-gap); height: var(--plan-bar-h); min-width: 0; overflow: hidden; }
+.plan-bar i { flex: 1 1 0; min-width: 0; border-radius: var(--r-pill); background: var(--border); }
+.plan-bar i.done { background: var(--ok); }
+.plan-bar i.doing { background: var(--info); animation: hd-pulse 1.6s ease-in-out infinite; }
+.plan-bar.ended i.done { background: var(--muted); }
+.plan-bar.compact { flex: none; width: max(var(--plan-bar-w), calc(var(--plan-n) * var(--plan-seg-w))); max-width: 45%; }
+/* A run's live plan in one line (PlanLine.tsx): bar, "Step 3 of 7", the step on now; greyed with "N left open" after. */
 .plan-line { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; font-size: var(--fs-xs); }
-.plan-bar { flex: none; width: var(--plan-bar-w); height: var(--plan-bar-h); border-radius: var(--r-pill); background: var(--surface-2); overflow: hidden; }
-.plan-bar i { display: block; height: 100%; background: var(--info); transform-origin: left; transition: transform var(--dur-slow) var(--ease-out); }
 .plan-count { flex: none; font-weight: 600; color: var(--info); white-space: nowrap; }
 .plan-step { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
-.plan-line.ended .plan-bar i { background: var(--muted); }
 .plan-line.ended .plan-count, .plan-line.ended .plan-step { color: var(--muted); }
 .card-plan { margin-top: var(--sp-3); }
 @media (max-width: 720px) { .plan-line { font-size: var(--fs-sm); } }
@@ -1665,44 +1676,75 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .head-note.fresh { color: var(--text); animation: activity-in var(--dur-base) var(--ease-out); }
 .head-note-row { padding: 0 var(--sp-4) var(--sp-3); }
 .head-note-row .head-note { margin-top: 0; }
-/* The opened ticket's run plan above the chat (RunPlanList.tsx): open on desktop, folded behind "Plan" on a phone. */
-.run-plan { flex: none; margin: var(--sp-4) max(var(--sp-6), calc((100% - var(--read-max)) / 2)) 0; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg); }
-.run-plan-head {
-  display: flex; align-items: center; gap: var(--sp-3); width: 100%; min-height: var(--tap); padding: var(--sp-3) var(--sp-4);
-  border: 0; background: none; color: var(--text); font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; border-radius: var(--r-md);
+/* The opened ticket's run plan folded to one line at the top of the chat (RunPlanLine.tsx): chevron, "Plan", "Step 3 of
+   7", the step on now, its age, and the bar under them. The list opens as a dropdown floating over the chat. */
+.plan-strip-wrap {
+  position: relative; z-index: var(--z-menu); flex: none; background: var(--chat-bg);
+  padding: var(--sp-4) max(var(--sp-6), calc((100% - var(--read-max)) / 2)) var(--sp-1);
 }
-.run-plan-head:hover { background: var(--surface-2); }
-.run-plan-head:hover .plan-bar { background: var(--border); }
-.run-plan-chev { flex: none; color: var(--muted); transition: transform var(--dur-fast) var(--ease-out); }
-.run-plan.open .run-plan-chev { transform: rotate(90deg); }
-.run-plan-count { white-space: nowrap; }
-.run-plan-when { margin-left: auto; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
-.run-plan-items { list-style: none; margin: 0; padding: 0 var(--sp-4) var(--sp-3h); max-height: 40vh; overflow-y: auto; }
-.run-plan-item { display: flex; align-items: flex-start; gap: var(--sp-3); padding: var(--sp-2) 0; font-size: var(--fs-sm); }
-.run-plan-mark {
-  flex: none; width: var(--plan-mark); height: var(--plan-mark); margin-top: var(--sp-1); border-radius: 50%;
-  border: 2px solid var(--muted); display: grid; place-items: center;
+.plan-strip {
+  position: relative;
+  border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface);
 }
-.run-plan-text { min-width: 0; overflow-wrap: anywhere; }
-.run-plan-item.done .run-plan-mark { background: var(--ok); border-color: var(--ok); color: var(--on-ok); }
-.run-plan-item.done .run-plan-text, .run-plan-item.dropped .run-plan-text { color: var(--muted); text-decoration: line-through; }
-.run-plan-item.dropped .run-plan-mark { border-style: dashed; }
-.run-plan-item.doing .run-plan-mark { border-color: var(--info); background: var(--info-soft); }
-.run-plan-item.doing .run-plan-mark::after { content: ""; width: var(--sp-2h); height: var(--sp-2h); border-radius: 50%; background: var(--info); }
-.run-plan-item.doing .run-plan-text { font-weight: 600; }
-.run-plan-tag {
-  display: inline-block; margin-left: var(--sp-2h); padding: 0 var(--sp-3); border-radius: var(--r-pill); vertical-align: baseline;
-  font-size: var(--fs-2xs); font-weight: 600; background: var(--accent-soft); color: var(--accent-text); text-decoration: none;
+.plan-strip-head {
+  display: flex; align-items: center; gap: var(--sp-3h); width: 100%; min-height: var(--tap); padding: var(--sp-3) var(--sp-4) var(--sp-2h);
+  border: 0; background: none; color: var(--text); font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer;
+  border-radius: var(--r-md) var(--r-md) 0 0;
 }
-.run-plan-tag.open { background: var(--warn-soft); color: var(--warn); }
-.run-plan.ended .run-plan-head b, .run-plan.ended .run-plan-count { color: var(--muted); }
-.run-plan.ended .plan-bar i { background: var(--muted); }
-.run-plan.ended .run-plan-item.open .run-plan-text { color: var(--muted); }
-@media (prefers-reduced-motion: reduce) { .plan-bar i, .run-plan-chev { transition: none; } }
+.plan-strip-head:hover { background: var(--surface-2); }
+.plan-strip-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.plan-strip-chev { flex: none; color: var(--muted); transition: transform var(--dur-fast) var(--ease-out); }
+.plan-strip.open .plan-strip-chev { transform: rotate(90deg); }
+.plan-strip-lbl { flex: none; font-weight: 600; }
+.plan-strip-cnt { flex: none; font-weight: 600; color: var(--info); white-space: nowrap; }
+.plan-strip-cur { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-strip-age { flex: none; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
+.plan-strip-bar { margin: 0 var(--sp-4) var(--sp-3h); }
+.plan-strip.ended .plan-strip-lbl, .plan-strip.ended .plan-strip-cnt, .plan-strip.ended .plan-strip-cur { color: var(--muted); }
+.plan-drop {
+  position: absolute; left: -1px; right: -1px; top: calc(100% + var(--sp-2h)); max-height: min(var(--plan-drop-max), var(--plan-drop-room, 60vh)); overflow-y: auto;
+  padding: var(--sp-3) var(--sp-5) var(--sp-3h); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow-pop);
+  animation: pop var(--dur-fast) var(--ease-out);
+}
+.plan-drop-foot {
+  display: flex; justify-content: space-between; flex-wrap: wrap; gap: var(--sp-1) var(--sp-4); margin-top: var(--sp-2h); padding-top: var(--sp-3);
+  border-top: 1px solid var(--border); font-size: var(--fs-xs); color: var(--muted);
+}
+/* A run plan's full list (PlanSteps.tsx): a line joins the marks, green under done steps. */
+.plan-steps { list-style: none; margin: 0; padding: 0; }
+.plan-step-row { position: relative; display: flex; align-items: flex-start; gap: var(--sp-4); padding: var(--sp-2h) 0; font-size: var(--fs-md); }
+.plan-step-row:not(:last-child)::before {
+  content: ""; position: absolute; left: calc(var(--plan-mark) / 2 - 1px); top: calc(var(--sp-2h) + var(--plan-mark) + var(--sp-1)); bottom: calc(-1 * var(--sp-2h));
+  width: 2px; background: var(--border);
+}
+.plan-step-row.done::before { background: var(--ok); }
+.plan-mark {
+  position: relative; z-index: 1; flex: none; width: var(--plan-mark); height: var(--plan-mark); margin-top: var(--sp-1); border-radius: 50%;
+  border: 2px solid var(--border-strong); background: var(--surface); display: grid; place-items: center;
+}
+.plan-step-text { min-width: 0; overflow-wrap: anywhere; }
+.plan-step-row.done .plan-mark { background: var(--ok); border-color: var(--ok); color: var(--on-ok); }
+.plan-step-row.done .plan-step-text, .plan-step-row.open .plan-step-text { color: var(--muted); }
+.plan-step-row.dropped .plan-mark { border-style: dashed; }
+.plan-step-row.dropped .plan-step-text { color: var(--muted); text-decoration: line-through; }
+.plan-step-row.doing .plan-mark { border-color: var(--info); background: var(--info-soft); }
+.plan-step-row.doing .plan-mark::after { content: ""; width: var(--sp-3); height: var(--sp-3); border-radius: 50%; background: var(--info); }
+.plan-step-row.doing .plan-step-text { font-weight: 600; }
+.plan-tag {
+  display: inline-block; margin-left: var(--sp-3); padding: 0 var(--sp-3); border-radius: var(--r-pill); vertical-align: baseline;
+  font-size: var(--fs-2xs); font-weight: 600; background: var(--info-soft); color: var(--info); text-decoration: none;
+}
+.plan-tag.added { background: var(--accent-soft); color: var(--accent-text); }
+.plan-tag.open { background: var(--warn-soft); color: var(--warn); }
+.plan-strip-cur .plan-tag { margin-left: 0; }
+@media (prefers-reduced-motion: reduce) { .plan-bar i.doing { animation: none; } .plan-strip-chev { transition: none; } .plan-drop { animation: none; } }
 @media (max-width: 720px) {
-  .run-plan { margin: var(--sp-4) var(--sp-4) 0; }
-  .run-plan-head { font-size: var(--fs-md); }
-  .run-plan-item { font-size: var(--fs-lg); padding: var(--sp-3) 0; }
+  .plan-strip-wrap { padding: var(--sp-3h) var(--sp-4) var(--sp-1); }
+  .plan-strip-head { font-size: var(--fs-md); min-height: calc(var(--tap) + var(--sp-2)); }
+  .plan-strip-lbl { display: none; }
+  .plan-step-row { font-size: var(--fs-lg); padding: var(--sp-3) 0; }
+  .plan-step-row:not(:last-child)::before { top: calc(var(--sp-3) + var(--plan-mark) + var(--sp-2)); bottom: calc(-1 * var(--sp-3)); }
+  .plan-step-row .plan-mark { margin-top: var(--sp-2); }
 }
 .head-status .head-cost { margin-left: calc(-1 * var(--sp-2)); }
 .head-row1 .title-input {
