@@ -1672,6 +1672,7 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
   border: 0; background: none; color: var(--text); font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; border-radius: var(--r-md);
 }
 .run-plan-head:hover { background: var(--surface-2); }
+.run-plan-head:hover .plan-bar { background: var(--border); }
 .run-plan-chev { flex: none; color: var(--muted); transition: transform var(--dur-fast) var(--ease-out); }
 .run-plan.open .run-plan-chev { transform: rotate(90deg); }
 .run-plan-count { white-space: nowrap; }
