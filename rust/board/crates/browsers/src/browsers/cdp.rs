@@ -30,6 +30,11 @@ pub struct PortFile {
 static PATH_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^/devtools/browser/[A-Za-z0-9-]{8,}$").unwrap());
 static TAB_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9-]{1,64}$").unwrap());
 
+/// A tab id as Chrome gives it (letters, digits and dashes).
+pub fn is_tab_id(s: &str) -> bool {
+    TAB_RE.is_match(s)
+}
+
 /// `parsePortFile`.
 pub fn parse_port_file(text: &str) -> Option<PortFile> {
     let mut lines = text.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l));
@@ -186,6 +191,37 @@ pub async fn page_call(port: u16, target: &str, calls: &[(&str, Value)], timeout
     }
     let _ = ws.close(None).await;
     result.map(|_| out)
+}
+
+/// A small JPEG of what a tab shows now (the ticket's live picture): `width` px wide at `quality`, the top of the page
+/// at most 3:4 tall, kept in memory only. Chrome paints a background tab or a hidden or minimised window's tab for
+/// this too (checked with Chrome 14x: the board's flags keep renderers from going to sleep), so no tab is brought to
+/// the front. Two calls on one connection: the page's size, then the picture scaled to `width`.
+pub async fn page_shot(port: u16, target: &str, width: f64, quality: u32, timeout: Duration) -> Result<Vec<u8>, CdpError> {
+    use base64::Engine;
+    if !TAB_RE.is_match(target) {
+        return Err(CdpError("not a tab id".into()));
+    }
+    let mut ws = connect(&format!("ws://127.0.0.1:{port}/devtools/page/{target}"), timeout).await?;
+    let r = async {
+        let m = call(&mut ws, 1, "Page.getLayoutMetrics", &json!({}), timeout).await?;
+        let vp = m.get("cssVisualViewport");
+        let num = |k: &str| vp.and_then(|v| v.get(k)).and_then(Value::as_f64).filter(|x| x.is_finite() && *x > 0.0);
+        let (w, h) = (num("clientWidth").unwrap_or(1280.0), num("clientHeight").unwrap_or(900.0));
+        let h = h.min(w * 0.75);
+        let clip = json!({ "x": 0, "y": 0, "width": w, "height": h, "scale": (width / w).min(1.0) });
+        let p = json!({ "format": "jpeg", "quality": quality, "clip": clip, "fromSurface": true });
+        call(&mut ws, 2, "Page.captureScreenshot", &p, timeout).await
+    }
+    .await;
+    let _ = ws.close(None).await;
+    let data = r?.get("data").and_then(Value::as_str).map(str::to_string).ok_or_else(|| CdpError("no picture".into()))?;
+    // Decoded off the async workers (a few dozen KB, but never on the server's request threads).
+    tokio::task::spawn_blocking(move || base64::engine::general_purpose::STANDARD.decode(data.as_bytes()))
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .ok_or_else(|| CdpError("a broken picture".into()))
 }
 
 /// Runs a read-only expression in a tab and returns its value (`evaluateInPage`); None when it fails or times out.

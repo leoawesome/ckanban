@@ -337,6 +337,46 @@ describe("board browsers (/api/board-browsers)", () => {
     await stopRun(t);
   }, 60_000);
 
+  test("live tab picture: user only, only the ticket's own run's reported tab, 204 when there is none", async () => {
+    const t = await ticket("Watch its tab");
+    const live = `/api/profiles/${SLUG}/tickets/${t}/live-tab`;
+    const calls = () => readFileSync(d.env.FAKE_ARGS_FILE, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    const sent = existsSync(d.env.FAKE_ARGS_FILE) ? calls().length : 0;
+    // No run: nothing to show (and nothing is taken).
+    const none = await user("GET", live);
+    expect(none.status).toBe(204);
+    expect(none.headers["cache-control"]).toBe("no-store");
+    await startRun(t);
+    const everyday = (c: any): string[] | null => {
+      const i = c.args.indexOf("--mcp-config");
+      return i < 0 ? null : JSON.parse(c.args[i + 1]).mcpServers?.["browser-everyday"]?.args ?? null;
+    };
+    const tool: string[] = await until(() => (existsSync(d.env.FAKE_ARGS_FILE) ? calls().slice(sent).map(everyday).find(Boolean) ?? null : null), 10_000, "the run's Claude");
+    const secret = tool[tool.indexOf("--claim") + 1];
+
+    // The picture is the user's only: a plain program, a run (even this ticket's own) or a huddle helper gets 403.
+    expect((await d.api("GET", live)).status).toBe(403);
+    expect((await d.api("GET", live, undefined, { [RUN]: `${SLUG}/${t}` })).status).toBe(403);
+    expect((await d.api("GET", live, undefined, { ...origin(), [HUDDLE]: "h1/qa" })).status).toBe(403);
+    expect((await user("GET", `/api/profiles/${SLUG}/tickets/t_20260101_none/live-tab`)).status).toBe(404);
+    expect((await user("GET", `/api/profiles/nope/tickets/${t}/live-tab`)).status).toBe(404);
+
+    // Only the run's tools say which tab it works in: its secret, a browser it may use, a tab id.
+    const tab = (token: string, target: string, browser = "everyday") => d.api("POST", `/api/board-browsers/${browser}/tab`, { token, target });
+    expect((await tab("0".repeat(48), "ABC123")).status).toBe(403);
+    expect((await tab("", "ABC123")).status).toBe(403);
+    expect((await tab(secret, "../x")).status).toBe(400);
+    expect((await tab(secret, "ABC123", "no-such-browser")).status).toBe(403);
+    expect((await tab(secret, "ABC123")).data).toEqual({ ok: true });
+    // The browser isn't running (the test's Chrome is a stub), so there is no picture of that tab.
+    expect((await user("GET", live)).status).toBe(204);
+
+    await stopRun(t);
+    // The run is over: its secret no longer reports a tab.
+    expect((await tab(secret, "ABC123")).status).toBe(403);
+    expect((await user("GET", live)).status).toBe(204);
+  }, MANY_USER_REQUESTS_MS);
+
   test("DELETE removes it and its folder", async () => {
     const folder = join(d.home, "browsers", id);
     expect((await d.api("DELETE", `/api/board-browsers/${id}`, undefined, origin())).status).toBe(403);

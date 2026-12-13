@@ -59,6 +59,9 @@ const chatsUrl = (slug: string, id?: string) =>
 
 const sizes = new Map<string, Promise<number | null>>();
 
+/** One live picture of a run's browser tab (`api.liveTab`): `src` is an object URL, `at` when it came. */
+export interface LiveTabShot { src: string; browserId: string; browser: string; url: string; title: string; at: number }
+
 export const api = {
   claudeProjects: () => req<ClaudeProject[]>("GET", "/api/claude/projects"),
   /** Claude's own default model, and the version each alias means as learned from real runs ({ fable: "5.2" }). */
@@ -122,6 +125,17 @@ export const api = {
     });
     if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? `${r.status} ${r.statusText}`);
     return URL.createObjectURL(await r.blob());
+  },
+  /**
+   * The live picture of the tab a ticket's run works in now in a board browser (an object URL; revoke it when
+   * replaced), or null when the run has no such tab now. Taken by the board on each call, never kept.
+   */
+  liveTab: async (slug: string, id: string): Promise<LiveTabShot | null> => {
+    const r = await fetch(`/api/profiles/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(id)}/live-tab`, { cache: "no-store" });
+    if (r.status === 204) return null;
+    if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? `${r.status} ${r.statusText}`);
+    const h = (k: string) => { try { return decodeURIComponent(r.headers.get(k) ?? ""); } catch { return ""; } };
+    return { src: URL.createObjectURL(await r.blob()), browserId: h("x-browser-id"), browser: h("x-browser-name"), url: h("x-page-url"), title: h("x-page-title"), at: Date.now() };
   },
   /** A tap (x, y as shares of the picture) or typing passed to that login tab. */
   boardBrowserInput: (id: string, ev: { type: "click"; x: number; y: number } | { type: "text"; text: string } | { type: "key"; key: "Enter" | "Backspace" | "Tab" }) =>

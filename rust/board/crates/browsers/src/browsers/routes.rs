@@ -76,6 +76,7 @@ pub fn owns(method: &Method, path: &str, headers: &HeaderMap) -> bool {
         Some("profiles") => {
             (p.len() == 3 && p[2] == "shell" && method == Method::GET)
                 || (p.len() == 5 && p[2] == "tickets" && p[4] == "devices" && method == Method::POST)
+                || (p.len() == 5 && p[2] == "tickets" && p[4] == "live-tab" && method == Method::GET)
         }
         _ => false,
     }
@@ -201,6 +202,7 @@ impl Browsers {
             "devices" => self.device_routes(req, &p, &m, ctx).await,
             "chrome-profiles" => chrome_profile_routes(req, &p, &m, peer_port, ctx).await,
             _ if p.len() == 3 => self.shell_route(req, &p, ctx).await,
+            _ if p[4] == "live-tab" => self.live_tab(req, &p, peer_port, ctx).await,
             _ => self.ticket_devices(req, &p, ctx).await,
         };
         r.unwrap_or_else(|e| ctx.json(e.status, &json!({ "error": e.message })))
@@ -234,6 +236,15 @@ impl Browsers {
             // `single`: the tools check the turn on every call and the holder may use any tab.
             let single = bb.get(&id).is_some_and(|x| x.sharing == super::board_browsers::Sharing::Single);
             return ctx.ok(json!({ "ok": true, "port": port, "single": single }));
+        }
+        // A run's browser tools say which tab they work in now (for the ticket's live picture): only with that run's
+        // secret, like claim.
+        if p.len() == 3 && p[2] == "tab" && m == Method::POST {
+            let b = body_or_empty(req).await?;
+            let token = field(&b, "token").and_then(Value::as_str).unwrap_or("");
+            let target = field(&b, "target").and_then(Value::as_str).unwrap_or("");
+            bb.report_tab(token, &id, target).map_err(be)?;
+            return ctx.ok(json!({ "ok": true }));
         }
         // Everything else is the user's, from the board in a browser (checked before the route is matched).
         ctx.user_only(m, req.headers(), peer, "Changing board browsers").await?;
@@ -375,6 +386,36 @@ impl Browsers {
     }
 
     /// `POST /api/profiles/:p/tickets/:id/devices`: take_devices / release_devices.
+    /// `GET /api/profiles/:p/tickets/:id/live-tab`: a small JPEG of the tab the ticket's own run works in now in a
+    /// board browser, for the user watching the ticket (never for a run, helper or other program). 204 when that run
+    /// has no tab in a running board browser now. The picture is taken on each request and never kept.
+    async fn live_tab(&self, req: Request<Incoming>, p: &[String], peer: u16, ctx: &RouteCtx) -> Answer {
+        let (slug, id) = (&p[1], &p[3]);
+        ctx.user_only(&Method::GET, req.headers(), peer, "The live picture of a task's browser tab").await?;
+        self.board_of(slug)?;
+        if !TICKET_RE.is_match(id) || self.lookup.ticket(slug, id).is_none() {
+            return Err(http(404, format!("ticket {id} not found")));
+        }
+        let be = |e: super::board_browsers::BrowserError| http(e.status, e.message);
+        let Some(tab) = self.board_browsers.live_tab(slug, id).await.map_err(be)? else {
+            let mut r = Response::new(Full::new(Bytes::new()).map_err(|n| match n {}).boxed());
+            *r.status_mut() = StatusCode::NO_CONTENT;
+            r.headers_mut().insert("cache-control", HeaderValue::from_static("no-store"));
+            return Ok(r);
+        };
+        // Header values are ASCII: the name, address and title go percent-encoded (decodeURIComponent reads them).
+        let enc = |s: &str| HeaderValue::from_str(&percent_encoding::utf8_percent_encode(s, percent_encoding::NON_ALPHANUMERIC).to_string()).unwrap_or(HeaderValue::from_static(""));
+        let mut r = Response::new(Full::new(Bytes::from(tab.jpeg)).map_err(|n| match n {}).boxed());
+        let hs = r.headers_mut();
+        hs.insert(CONTENT_TYPE, HeaderValue::from_static("image/jpeg"));
+        hs.insert("cache-control", HeaderValue::from_static("no-store"));
+        hs.insert("x-browser-id", enc(&tab.id));
+        hs.insert("x-browser-name", enc(&tab.name));
+        hs.insert("x-page-url", enc(&tab.url));
+        hs.insert("x-page-title", enc(&tab.title));
+        Ok(r)
+    }
+
     async fn ticket_devices(&self, req: Request<Incoming>, p: &[String], ctx: &RouteCtx) -> Answer {
         let (slug, id) = (&p[1], &p[3]);
         self.board_of(slug)?;

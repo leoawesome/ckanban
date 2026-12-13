@@ -191,6 +191,9 @@
   --photo-thumb: 72px;
   /* The same in an answered form, so four fit in a row on a phone. */
   --photo-thumb-sm: 56px;
+  /* The live picture of a task's browser tab at the top of its chat (LiveTabCard.tsx): desktop and phone width. */
+  --live-thumb-w: 176px;
+  --live-thumb-w-sm: 120px;
   /* A run plan's segmented bar (one piece per step): its height, the gap between pieces, the narrowest a one-line bar
      (card, Tasks row) gets and the width each piece adds to it; the round mark before each step in the list; the
      ticket's plan dropdown's tallest. */
@@ -2358,6 +2361,39 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .qcontext { font-size: var(--fs-sm); color: var(--muted); }
 .qcontext summary { cursor: pointer; width: fit-content; }
 .qcontext > .qmd { margin-top: var(--sp-2h); }
+/* The live picture of the task's browser tab (LiveTabCard.tsx), at the top of the chat: picture left, browser name,
+   address and "live · 3 s ago" right; a tap enlarges it in .live-tab-modal (a bottom sheet on phone). */
+.live-tab { flex: none; display: flex; gap: var(--sp-4); align-items: flex-start; margin: var(--sp-3) var(--sp-5) 0; padding: var(--sp-3);
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); }
+.live-tab-thumb { position: relative; flex: none; width: var(--live-thumb-w); aspect-ratio: 4 / 3; padding: 0; overflow: hidden; cursor: zoom-in;
+  border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--surface-2);
+  transition: opacity var(--dur-fast) var(--ease-out); }
+.live-tab-thumb:active { opacity: 0.85; }
+.live-tab-img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.live-tab-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; padding: var(--sp-3);
+  color: var(--muted); font-size: var(--fs-xs); text-align: center; }
+.live-tab-info { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-2); font-size: var(--fs-sm); }
+.live-tab-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }
+.live-tab-name { font-weight: 600; overflow-wrap: anywhere; }
+.live-tab-url { color: var(--muted); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.live-tab-meta { font-size: var(--fs-xs); }
+.live-tab-when { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--muted); font-variant-numeric: tabular-nums; }
+.live-tab-when.on { color: var(--ok); }
+.live-tab-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.live-tab-error { color: var(--warn); font-size: var(--fs-xs); }
+.live-tab-body { padding: var(--sp-3) var(--sp-5) var(--sp-5); }
+.live-tab-stage { background: var(--term-bg); border-radius: var(--r-sm); overflow: hidden; display: flex; justify-content: center; }
+.live-tab-full { display: block; max-width: 100%; max-height: 70vh; object-fit: contain; }
+.live-tab-stage .live-tab-empty { position: static; min-height: 200px; color: var(--term-muted); }
+.live-tab-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--sp-3); margin-top: var(--sp-3); font-size: var(--fs-xs); }
+@media (max-width: 720px) {
+  .live-tab { margin: var(--sp-3) var(--sp-4) 0; gap: var(--sp-3); }
+  .live-tab-thumb { width: var(--live-thumb-w-sm); }
+  .live-tab-head .btn { min-height: var(--tap); }
+  .live-tab-full { max-height: 60vh; }
+  .live-tab-body { padding: var(--sp-3) var(--sp-4) calc(var(--sp-4) + env(safe-area-inset-bottom)); }
+}
+
 /* A question's photos (QuestionPhotos.tsx): square thumbnails, "+N" on the 4th; a tap opens .photo-modal. */
 /* Thumbnails share the row and shrink (never under a tap target) so four always fit on one line, also in a phone's chat. */
 .qphotos { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--sp-3); margin: var(--sp-2) 0; }

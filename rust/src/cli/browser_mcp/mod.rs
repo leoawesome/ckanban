@@ -395,7 +395,29 @@ impl BrowserMcp {
         let _ = self.send("Page.enable", json!({}), Some(&sid)).await;
         let cur = (target.to_string(), sid);
         self.st().current = Some(cur.clone());
+        self.report_tab(target);
         Ok(cur)
+    }
+
+    /// Tells the board the tab this run works in now, for the live picture on its ticket (only the tab's id, with the
+    /// run's secret; the picture itself is the board's and never comes here). On a shared browser only a tab of the
+    /// run's own; on a one-at-a-time browser the run has its turn, so the tab it selected. Sent in the background: a
+    /// board that can't be reached changes nothing for the run.
+    fn report_tab(&self, target: &str) {
+        let Some(token) = self.claim.clone() else { return };
+        if !self.is_single() && !self.st().own.contains(target) {
+            return;
+        }
+        let (port, id, target) = (self.port, super::http::enc(&self.id), target.to_string());
+        tokio::spawn(async move {
+            let Ok(c) = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(10)).build() else { return };
+            let _ = c
+                .post(format!("http://localhost:{port}/api/board-browsers/{id}/tab"))
+                .header("content-type", "application/json")
+                .body(stringify(&json!({ "token": token, "target": target })))
+                .send()
+                .await;
+        });
     }
 
     async fn new_tab(&self, url: &str) -> R<(String, String)> {

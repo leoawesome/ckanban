@@ -599,6 +599,7 @@ field) while `ownChrome` is off 400. Picks already saved are always read as they
 | GET | `/api/board-browsers` | | 200 `BrowsersView` | |
 | POST | `/api/board-browsers/:id/ensure` | body ignored | 200 `{ok: true, port}` | 404 unknown browser, 409 no run is using it |
 | POST | `/api/board-browsers/:id/claim` | `{token}`: the run's secret from its `browser-mcp --claim` | 200 `{ok: true, port, single}` (`single`: one task at a time now) | 403 no live run has that secret or its run didn't pick this browser, 404 unknown browser, 409 a `single` browser whose device the run's ticket doesn't hold, `BrowserError` when Chrome can't start |
+| POST | `/api/board-browsers/:id/tab` | `{token, target}`: the run's secret and the id of the tab its tools work in now (sent by `browser-mcp` when it selects a tab: on a shared browser only a tab it opened) | 200 `{ok: true}`; kept in memory until the run ends | 400 not a tab id, 403 no live run has that secret or its run didn't pick this browser |
 | POST | `/api/board-browsers` | `{name, note?, sharing?}`; user only | 200 `BrowsersView` plus `added` (new id) | 403, `BrowserError` status |
 | PATCH | `/api/board-browsers` | `{ownChrome: boolean}`; user only | 200 `BrowsersView` | 403, 400 |
 | PATCH | `/api/board-browsers/:id` | `{name?, keepRunning?, startUrl?, note?, sharing?, default?}`; user only | 200 `BrowsersView` | 403, `BrowserError` |
@@ -1464,6 +1465,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 | POST | `/snooze` | `{hours?}` (default `SNOOZE_MS`, 0..720) or `{forever: true}` | 200 `TicketView` | 403 run header, 400 hours, 409 nothing to snooze |
 | DELETE | `/snooze` | | 200 `TicketView` | 403 run header |
 | POST | `/seen` | body ignored | 200 `TicketView` | 403 run header |
+| GET | `/live-tab` | user only (read: no Origin needed; a run, helper, agent or other program gets 403) | 200 `image/jpeg` (about 640 px wide, quality 50) of the tab this ticket's own run reported last (`/api/board-browsers/:id/tab`), taken on this request and never kept; `cache-control: no-store`; headers `x-browser-id`, `x-browser-name`, `x-page-url`, `x-page-title`, each percent-encoded. 204 when the run has no such tab now (no run, no browser call yet, its hold on the browser ended, a huddle helper's tab only, the browser stopped or the tab closed) | 403, 404 unknown board or ticket, 504 the browser didn't send a picture within 5 s |
 | POST | `/devices` | `{action: "take"\|"release", names, waitMs?}`; only this ticket's own run | 200 take result (with `usedBy` titles when not ok) or `{released}` | 403, 400, `DeviceError` |
 | POST | `/notify` | `{message, urgent?, why?}`; only this ticket's own run | 200 `Notifier.message()` result | 403, 400, `MessageError` |
 | POST | `/cap-continue` | `{addUsd}` | 202 `TicketView` | 403 run header, 400, 409 |
