@@ -564,7 +564,7 @@ bun run test:contract:rust-board tickets.test.ts       # any contract file in bo
 
 The integration tests sit in the lowest crate that has what they use, as modules of one test program per crate
 (`crates/<crate>/tests/all/main.rs` lists them, e.g. `crates/prompts/tests/all/prompts.rs`), so a change links one
-test program per crate it touches, not one per file (44 test programs became 24, measured 2026-12-13). Run one file's
+test program per crate it touches, not one per file (45 test programs became 26, counted 2026-12-13). Run one file's
 tests with `cargo test -p ckanban-board-prompts --test all prompts::`. A new test file goes in `tests/all/` with a
 `mod` line in `main.rs`; only a test that sets a process-wide environment variable other tests of its crate read stays
 a file of its own (`crates/base/tests/provider_fork.rs` and `crates/data/tests/shared_photos.rs` set
