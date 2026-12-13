@@ -534,6 +534,22 @@ the usual app paths), and `boards: [{slug, name, chrome, browsers}]` (`browsers`
 - close on a browser that isn't running: 200 `closed: true`. screen and input: 404 unknown, 409 when it isn't
   running or doesn't need sign-in; input checks its shape first (400 for a tap outside 0..1, an unknown key or type).
 - DELETE moves its folder out of `browsers/` at once and deletes it in the background.
+- Copying logins (login_copy.rs): profiles come from `$HOME/Library/Application Support/Google/Chrome/Local State`
+  (`profile.info_cache`, in `profiles_order`); a profile's sites from a copy of its `Network/Cookies` (or `Cookies`)
+  made in a private temp folder and read with `sqlite3 -readonly`. The user's Chrome folder is never written. `sites`
+  groups cookie hosts by site (`accounts.x.co.uk` is `x.co.uk`), most cookies first, with `cookies` a count and
+  `google` true for Google's sites (google.* in any country, youtube, youtu.be, gmail, googleusercontent, gstatic,
+  doubleclick...). No cookie value is ever in an answer, an error, daemon.log or a file.
+- copy-logins asks the Mac keychain for "Chrome Safe Storage" (the Mac asks the user; Deny is 403 "Nothing was
+  copied..."), decrypts only the ticked non-Google sites' cookies (expired and partitioned ones left out, session ones
+  kept 30 days), starts the browser hidden if it isn't running and sets them with CDP `Storage.setCookies`. Google
+  sites are never copied, whatever is ticked: they come back in `google` and `handSignIn`, and a request with only
+  Google sites never asks the keychain or starts Chrome. `copied` lists the sites with at least one cookie set,
+  `cookies` how many, `handSignIn` every ticked site still needing a hand sign-in (Google, nothing to copy, or not
+  readable), `message` plain words for the user. Copied sites are recorded in `browsers/<id>/ckanban-copied-logins.json`
+  (`{sites: {<site>: {from: <profile name>, at}}}`), which copied-logins lists. With `CKANBAN_NO_KEYCHAIN=1` (tests)
+  the keychain is never asked: `CKANBAN_TEST_CHROME_SAFE_STORAGE` is the password, and without it the answer is the
+  Deny one.
 
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
@@ -548,6 +564,10 @@ the usual app paths), and `boards: [{slug, name, chrome, browsers}]` (`browsers`
 | POST | `/api/board-browsers/:id/screen` | user only | 200 `image/jpeg` of the login tab, `cache-control: no-store`, header `x-page-site` | 403, `BrowserError` |
 | POST | `/api/board-browsers/:id/input` | tap or typing object passed to `BoardBrowsers.input`; user only | 200 `{ok: true}` | 403, `BrowserError` |
 | POST | `/api/board-browsers/:id/close` | user only | 200 `BrowsersView` plus `closed` and `message` | 403, 409 a run uses it, `BrowserError` |
+| POST | `/api/board-browsers/:id/copy-logins` | `{profile, sites}`: a Chrome profile folder from `/api/chrome-profiles` and site names; user only | 200 `{ok: true, copied, cookies, handSignIn, google, message}` | 400 bad body, 403 user only or the Mac's keychain refused, 404 unknown browser or profile, 408 keychain question unanswered, 409 a copy into it is going on, `BrowserError` when Chrome can't start |
+| GET | `/api/board-browsers/:id/copied-logins` | user only | 200 `{sites: [{site, from, at}]}` | 403, 404 unknown browser |
+| GET | `/api/chrome-profiles` | user only | 200 `{profiles: [{folder, name}]}` | 403 |
+| GET | `/api/chrome-profiles/:folder/sites` | user only | 200 `{profile: {folder, name}, sites: [{site, cookies, google}]}` | 400 bad folder, 403, 404 unknown profile |
 | GET | `/api/browsers` | | 200 `BrowsersView` | |
 | PATCH | `/api/browsers/:deviceId` | `{name: string}` | 200 `BrowsersView` | 403 run/huddle header, 400 name not text, `ChromeError` |
 | DELETE | `/api/browsers/:deviceId` | | 200 `BrowsersView` | 403 run/huddle header, `ChromeError` |
