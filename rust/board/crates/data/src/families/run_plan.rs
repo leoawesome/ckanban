@@ -95,6 +95,47 @@ pub fn plan_patch(cur: &Map<String, Value>, items: Vec<(String, String)>, at: &s
     p
 }
 
+/// The line `set_note` adds to its answer when the run's plan looks stale, from the ticket's front matter `cur` as it
+/// was before this note and the time `now`: the plan belongs to this run (its `runStartedAt` is the ticket's), has a
+/// step still todo or doing, and wasn't written since this run's previous card note (`runNoteAt`, at or after the run
+/// started). None on the run's first note, with no plan, or when every step is done or dropped.
+pub fn note_reminder(cur: &Map<String, Value>, now: &str) -> Option<String> {
+    let started = cur.get("runStartedAt").and_then(Value::as_str);
+    let plan = cur.get("runPlan")?.as_object()?;
+    if plan.get("runStartedAt").and_then(Value::as_str) != started {
+        return None;
+    }
+    let prev = cur.get("runNoteAt").and_then(Value::as_str)?;
+    if started.is_some_and(|s| prev < s) {
+        return None;
+    }
+    let at = plan.get("at").and_then(Value::as_str)?;
+    if at > prev {
+        return None;
+    }
+    let items = plan.get("items")?.as_array()?;
+    let step = |st: &str| items.iter().find(|i| i.get("state").and_then(Value::as_str) == Some(st)).and_then(|i| i.get("text")?.as_str());
+    let (text, role) = match step("doing") {
+        Some(t) => (t, "the step on now"),
+        None => (step("todo")?, "the next step"),
+    };
+    Some(format!("Your plan still shows \"{text}\" as {role} (updated {}); call set_plan if a step changed.", age(at, now)))
+}
+
+/// How long ago `at` was at `now`, in plain words: "just now", "6 min ago", "2 h ago".
+fn age(at: &str, now: &str) -> String {
+    let parse = |t: &str| chrono::DateTime::parse_from_rfc3339(t).ok();
+    let mins = match (parse(at), parse(now)) {
+        (Some(a), Some(n)) => (n - a).num_minutes().max(0),
+        _ => 0,
+    };
+    match mins {
+        0 => "just now".into(),
+        m if m < 60 => format!("{m} min ago"),
+        m => format!("{} h ago", m / 60),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,5 +216,49 @@ mod tests {
         let p = plan_patch(&cur, vec![pair("A", "done"), pair("B", "todo")], "t2");
         assert!(!p.contains_key("runPlanHistory"));
         assert_eq!(p["runPlan"]["items"][1]["added"], json!(true));
+    }
+
+    fn note_cur(plan_at: &str, note_at: Option<&str>, states: &[&str]) -> Map<String, Value> {
+        let mut cur = Map::new();
+        cur.insert("runStartedAt".into(), "2026-12-13T06:00:00.000Z".into());
+        let items: Vec<(String, String)> = states.iter().enumerate().map(|(i, s)| (format!("Step {}", i + 1), s.to_string())).collect();
+        cur.extend(plan_patch(&cur, items, plan_at));
+        if let Some(n) = note_at {
+            cur.insert("runNoteAt".into(), n.into());
+        }
+        cur
+    }
+
+    const NOW: &str = "2026-12-13T06:07:30.000Z";
+
+    #[test]
+    fn note_reminder_fires_for_a_stale_plan() {
+        let cur = note_cur("2026-12-13T06:01:00.000Z", Some("2026-12-13T06:03:00.000Z"), &["done", "doing", "todo"]);
+        assert_eq!(note_reminder(&cur, NOW).unwrap(), "Your plan still shows \"Step 2\" as the step on now (updated 6 min ago); call set_plan if a step changed.");
+        // No step doing: the first todo one; the plan written at the same moment as the note still counts as not changed since.
+        let cur = note_cur("2026-12-13T06:03:00.000Z", Some("2026-12-13T06:03:00.000Z"), &["done", "todo", "todo"]);
+        assert_eq!(note_reminder(&cur, NOW).unwrap(), "Your plan still shows \"Step 2\" as the next step (updated 4 min ago); call set_plan if a step changed.");
+        assert!(note_reminder(&cur, "2026-12-13T06:03:20.000Z").unwrap().contains("(updated just now)"));
+        assert!(note_reminder(&cur, "2026-12-13T08:10:00.000Z").unwrap().contains("(updated 2 h ago)"));
+    }
+
+    #[test]
+    fn note_reminder_stays_quiet() {
+        // The run's first note.
+        assert_eq!(note_reminder(&note_cur("2026-12-13T06:01:00.000Z", None, &["doing"]), NOW), None);
+        // The previous note was from an earlier run.
+        assert_eq!(note_reminder(&note_cur("2026-12-13T06:01:00.000Z", Some("2026-12-13T05:00:00.000Z"), &["doing"]), NOW), None);
+        // The plan changed after the previous note.
+        assert_eq!(note_reminder(&note_cur("2026-12-13T06:04:00.000Z", Some("2026-12-13T06:03:00.000Z"), &["doing"]), NOW), None);
+        // Every step done or dropped.
+        assert_eq!(note_reminder(&note_cur("2026-12-13T06:01:00.000Z", Some("2026-12-13T06:03:00.000Z"), &["done", "dropped"]), NOW), None);
+        // No plan.
+        let mut cur = note_cur("2026-12-13T06:01:00.000Z", Some("2026-12-13T06:03:00.000Z"), &["doing"]);
+        cur.remove("runPlan");
+        assert_eq!(note_reminder(&cur, NOW), None);
+        // The saved plan belongs to an earlier run.
+        let mut cur = note_cur("2026-12-13T06:01:00.000Z", Some("2026-12-13T06:03:00.000Z"), &["doing"]);
+        cur.insert("runStartedAt".into(), "2026-12-13T06:02:00.000Z".into());
+        assert_eq!(note_reminder(&cur, NOW), None);
     }
 }

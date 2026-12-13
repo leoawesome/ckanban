@@ -114,11 +114,19 @@ pub fn answer(f: &Arc<Families>, req: &Req, slug: &str, id: &str, rest: &[&str])
             }
             let b = body_obj(req)?;
             let text = card_note(b.get("text")).map_err(|e| (400, e))?;
-            let mut p = Map::new();
-            p.insert("runNoteAt".into(), if text.is_some() { crate::tickets::writer::now().into() } else { Value::Null });
-            p.insert("runNote".into(), text.map(Value::from).unwrap_or(Value::Null));
-            let t = f.tickets.patch(slug, id, p)?;
-            json_ok(json!({ "note": t.json.get("runNote").cloned().unwrap_or(Value::Null) }))
+            let now = crate::tickets::writer::now();
+            // Read the ticket as it was before this note in the same write, for the stale-plan reminder.
+            let mut reminder = None;
+            let t = f.tickets.update_with(slug, id, |cur| {
+                if text.is_some() {
+                    reminder = super::run_plan::note_reminder(cur, &now);
+                }
+                let mut p = Map::new();
+                p.insert("runNoteAt".into(), if text.is_some() { now.clone().into() } else { Value::Null });
+                p.insert("runNote".into(), text.map(Value::from).unwrap_or(Value::Null));
+                Ok(p)
+            })?;
+            json_ok(json!({ "note": t.json.get("runNote").cloned().unwrap_or(Value::Null), "planReminder": reminder }))
         }
         // set_plan: a ticket's own run keeps its live checklist (`runPlan`), the whole list each call.
         ("POST", ["run-plan"]) => {
