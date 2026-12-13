@@ -36,7 +36,7 @@ impl ChatHistory for CodexHistory {
 }
 
 /// The code that turns a rollout into the chat format: its hash goes into the saved summaries' tag.
-const CODE: [&str; 3] = [include_str!("parser.rs"), include_str!("mod.rs"), include_str!("../../clean.rs")];
+const CODE: [&str; 3] = [include_str!("parser.rs"), include_str!("mod.rs"), crate::provider::clean::CLEAN_SRC];
 
 /// One Codex sessions folder.
 pub struct CodexFiles {

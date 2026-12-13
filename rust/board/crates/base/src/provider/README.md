@@ -2,7 +2,12 @@
 
 The layer between the board and the AI that works its tickets: Claude Code (`claude/`), Codex (`codex/`, runs and
 setup; its plan usage meter is `codex/usage.rs`), Gemini (`gemini/`) and Grok (`grok/`), the last two dialects of the
-shared ACP provider `acp/`. The board knows four ids, `claude`, `codex`, `gemini` and `grok` (`PROVIDER_IDS`). Ticket runs pick theirs from `Providers`
+shared ACP provider `acp/`. Codex, Gemini, Grok and ACP live in the crate `ckanban-board-ais`
+(`rust/board/crates/ais/src/provider/`), above this one, so a change to them rebuilds only that crate and the top one;
+the code here that picks by id reaches them through the AI table `registry.rs` (per id: make its provider, its history
+reader, its text rules, find its program), which `ckanban_board::provider::install_ais` fills once at the start of the
+program's `main`. Until then (and in the unit tests of the board crates below the top one) the board has Claude only.
+The board knows four ids, `claude`, `codex`, `gemini` and `grok` (`PROVIDER_IDS`). Ticket runs pick theirs from `Providers`
 (`RunLoop::providers`, the registry) by the ticket's resolved id (`RunLoop::run_provider`); everything that stays
 Claude uses `RunLoop::provider` (`Arc<dyn Provider>`). Users see no difference: the Claude provider gives
 exactly the command line, environment and events the board used before (pinned by `test/contract/launch-golden.test.ts`
@@ -164,17 +169,19 @@ launch tests that name them; board code doesn't use them.
 
 ## Adding a provider
 
-Make a folder next to `claude/` with a type that implements `Provider`, and push it onto the list in
-`Providers::new` (`mod.rs`): runs of tickets whose resolved `provider` is its id then use it, and `/api/providers`
+Make a folder in the AI crate (`rust/board/crates/ais/src/provider/`, next to `codex/`) with a type that implements
+`Provider`, and add its row to `AIS` in that crate's `lib.rs` (the AI table, `registry.rs`): runs of tickets whose resolved `provider` is its id then use it, and `/api/providers`
 lists its `setup()`. Keep the shared types free of the new provider's own terms; a feature it lacks is ignored (`Features`).
 
 What every new AI must implement:
-1. Its id in `PROVIDER_IDS` and `provider_name`, and its type pushed onto `Providers::new`.
+1. Its id in `PROVIDER_IDS` and `provider_name`, and its row in `AIS` (`crates/ais/src/lib.rs`: provider, history
+   reader, text rules, finding its program), which `Providers::new`, `history`, `all_chat_files`, `clean::rules_for`
+   and `terminal.rs` read.
 2. `Provider` in full: setup, runs (`start` with the board's tools and identity), its run events in the board's
    run-log shapes (a translator, like `codex/translate.rs` or an ACP `Dialect`), the answer readers (`final_text`,
-   `turn_texts`, `limit`, `transient_error`, ...), chat history (`history()`, a `HistoryFiles` and its reader, added to
-   `all_chat_files`) and `side_call`.
-3. Its text cleaning entry: `text_rules()` (or `Dialect::text_rules`) and a line in `clean::rules_for`, even when it
+   `turn_texts`, `limit`, `transient_error`, ...), chat history (`history()`, a `HistoryFiles` and its reader, its
+   `AIS` row) and `side_call`.
+3. Its text cleaning entry: `text_rules()` (or `Dialect::text_rules`) and its `AIS` row's `text_rules`, even when it
    writes no commands of its own (`TextRules::none`); its translator and history reader run each message through it.
 4. Its samples in the shared test `leak_tests.rs` (`samples`): its live events through its translator and one stored
    conversation, holding each command its rules name. Without the entry or the samples the test fails.

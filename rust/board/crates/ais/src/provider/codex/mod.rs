@@ -19,6 +19,9 @@ pub mod setup;
 pub mod translate;
 pub mod usage;
 
+#[cfg(test)]
+mod clean_tests;
+
 use std::path::Path;
 use std::sync::Arc;
 

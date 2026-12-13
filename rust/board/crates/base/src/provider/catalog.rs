@@ -175,6 +175,10 @@ pub fn capabilities_json(c: Capabilities) -> Value {
 /// Claude's effort levels (`tickets/norm.rs` re-exports them).
 pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
+/// The thinking levels Gemini's and Grok's model ids can end with (agy's `gemini-4-hydrogen-low`, Grok's
+/// `grok-4.7-low`), lowest first (`acp/dialect.rs` in the AI crate uses them; here so `tickets/norm.rs` needs no AI crate).
+pub const ID_EFFORTS: [&str; 4] = ["low", "medium", "high", "xhigh"];
+
 /// The board settings that hold an AI's model and effort: Claude's `model`/`effort`, Codex's `codexModel`/`codexEffort`,
 /// Gemini's `geminiModel`/`geminiEffort`, Grok's `grokModel`/`grokEffort`.
 pub fn provider_setting_keys(provider: &str) -> (&'static str, &'static str) {

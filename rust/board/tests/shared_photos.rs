@@ -5,17 +5,17 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ckanban_board_data::api::StandIn;
-use ckanban_board_data::bus::Bus;
-use ckanban_board_data::index::store::Index;
-use ckanban_board_data::tickets::shared_files::settle;
-use ckanban_board_data::tickets::writer::Tickets;
+use ckanban_board::api::StandIn;
+use ckanban_board::bus::Bus;
+use ckanban_board::index::store::Index;
+use ckanban_board::tickets::shared_files::settle;
+use ckanban_board::tickets::writer::Tickets;
 use serde_json::{Map, json};
 
 const PNG: &[u8] = &[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0];
 
 fn photo(root: &Path) -> String {
-    ckanban_board_data::tickets::files::save_attachment(&root.join("attachments"), Some("png"), PNG).unwrap()
+    ckanban_board::tickets::files::save_attachment(&root.join("attachments"), Some("png"), PNG).unwrap()
 }
 
 fn ticket(t: &Tickets, title: &str, body: &str) -> String {
@@ -51,6 +51,8 @@ fn exists(root: &Path, name: &str) -> bool {
 
 #[test]
 fn deleting_a_ticket_keeps_the_photos_other_tickets_still_use() {
+    // Codex's chats (the AI crate, through the provider layer's AI table) as the program has them.
+    ckanban_board::provider::install_ais();
     let config = tempfile::tempdir().unwrap();
     // SAFETY: the only test in this binary, set before anything reads them.
     let codex = tempfile::tempdir().unwrap();

@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ckanban_board_base::provider::codex::{CodexProvider, runner::{HELD_ELSEWHERE, HELD_LINE, NOT_SIGNED_IN, RUN_TAG_ENV}};
-use ckanban_board_base::provider::{BoardTools, Conversation, Identity, Provider, RunSetup, RunWatch};
+use ckanban_board_ais::provider::codex::{CodexProvider, runner::{HELD_ELSEWHERE, HELD_LINE, NOT_SIGNED_IN, RUN_TAG_ENV}};
+use ckanban_board_ais::provider::{BoardTools, Conversation, Identity, Provider, RunSetup, RunWatch};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
@@ -346,7 +346,7 @@ async fn setup_finds_codex_its_plan_and_models() {
 #[tokio::test]
 async fn a_message_sent_as_the_turn_ends_starts_another_turn() {
     let Some(f) = fake() else { return };
-    let handle: Arc<std::sync::OnceLock<ckanban_board_base::provider::RunHandle>> = Default::default();
+    let handle: Arc<std::sync::OnceLock<ckanban_board_ais::provider::RunHandle>> = Default::default();
     let (h2, sent) = (handle.clone(), Arc::new(Mutex::new(false)));
     let s2 = sent.clone();
     let w = RunWatch {
@@ -461,7 +461,7 @@ async fn real_stop_kills_a_nohup_job() {
 
 #[tokio::test]
 async fn the_usage_meter_keeps_what_runs_and_polls_report_and_a_limit_resets_with_it() {
-    use ckanban_board_base::provider::codex::usage::{Poll, poll};
+    use ckanban_board_ais::provider::codex::usage::{Poll, poll};
     let Some(f) = fake() else { return };
     assert_eq!(f.provider.usage(), Value::Null);
     // A run's plan report fills the meter, with no poll.

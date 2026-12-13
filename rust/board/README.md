@@ -15,7 +15,8 @@ as `src/runloop/` are module folders: the table says which crate holds each.
 
 | crate (`crates/<name>`) | modules | lines | uses |
 |---|---|---|---|
-| `ckanban-board-base` (`base`) | api, bus, events, activity, lock, mode, dryrun, provider (all AIs), runs, gate; the parsing half of sessions (markers, text, cards, cache, chat_cache, settle, feed, js), `prompts::js` (`cat!`), `team::jsv`, `index::text`, `chat::sha256` | 24.6k | rust/core |
+| `ckanban-board-base` (`base`) | api, bus, events, activity, lock, mode, dryrun, provider (the layer, Claude, the AI table `provider/registry.rs`), runs, gate; the parsing half of sessions (markers, text, cards, cache, chat_cache, settle, feed, js), `prompts::js` (`cat!`), `team::jsv`, `index::text`, `chat::sha256` | 16.7k | rust/core |
+| `ckanban-board-ais` (`ais`) | `provider::{codex, gemini, grok, acp}`: the AIs other than Claude, given to base's AI table at start (`AIS`, `install`) | 8.4k | base |
 | `ckanban-board-prompts` (`prompts`) | prompts, team | 6.1k | base |
 | `ckanban-board-git` (`git`) | git (minus routes, overlap, publish), `huddles::{copies, workspace}` | 12.5k | base |
 | `ckanban-board-data` (`data`) | core, index, tickets (minus wiring), families; `git::{routes, overlap, publish}` and the git start jobs, `chat::commands`, `runloop::{ideas, ask_pass, handoff_summary}` | 16.7k | base, prompts, git |
@@ -25,7 +26,7 @@ as `src/runloop/` are module folders: the table says which crate holds each.
 | `ckanban-board-huddles` (`huddles`) | huddles | 6.2k | runloop |
 | `ckanban-board-schedules` (`schedules`) | schedules | 4.3k | runloop |
 | `ckanban-board-helper` (`helper`) | helper, telegram (with the front desk) | 14.3k | runloop, schedules |
-| `ckanban-board` (`src/`, top) | re-exports; `tickets/wiring.rs`; `provider/leak_tests.rs` | 0.8k | all |
+| `ckanban-board` (`src/`, top) | re-exports; `provider::install_ais` (called first in `rust/src/main.rs`); `tickets/wiring.rs`; `provider/{leak_tests,replay_tests}.rs`; `tests/shared_photos.rs` (needs Codex's chats) | 0.8k | all |
 
 A module split across crates (sessions, prompts, team, index, chat, git, huddles, runloop) has its lower part in a
 lower crate and the rest re-exports it (`pub use ...::sessions::{markers, ...}`), so its paths don't change.
@@ -34,13 +35,16 @@ Where new code goes:
 - In the crate of the module it belongs to. Code that changes often should sit in a crate few others use (runloop,
   huddles, schedules, helper are near the top; base, prompts, git and data are rebuilt with everything above them).
 - A crate never uses a crate above it (cargo refuses the cycle). When lower code needs something from above, pass it
-  in: a trait in the lower crate filled in at start (`tickets/upper_routes.rs` `RunRoutes`, `index/view.rs`
-  `PlanShares`, `api.rs` `HuddleInfo::list`), or move a small pure helper or constant down and re-export it from its
+  in: a trait or table in the lower crate filled in at start (`tickets/upper_routes.rs` `RunRoutes`, `index/view.rs`
+  `PlanShares`, `api.rs` `HuddleInfo::list`, `provider/registry.rs` for the AIs), or move a small pure helper or constant down and re-export it from its
   old place (`runs::js::random_uuid`, `provider::history::clip`, `api::FROM_PROJECT`).
 - `pub(crate)` stops at the crate: an item another crate uses is `pub`.
 - `#[cfg(test)]` stops at the crate too: a test helper the crates above use is always compiled and `#[doc(hidden)]`
   (`git::ops::mem`, `Git::hold_setups`). Not a cargo feature: `cargo test` and the quick `cargo build`
   (scripts/test-server.ts) would then build every crate above it twice.
+- No crate but the top one uses `ckanban-board-ais`, not even as a dev-dependency (a change to an AI would then
+  rebuild that crate's tests). A test that needs Codex, Gemini or Grok through the provider layer goes in the top crate
+  and calls `ckanban_board::provider::install_ais()` first; below the top, those AIs are unknown ids.
 - A new crate goes in `rust/Cargo.toml` (`members`, `default-members`, `[workspace.dependencies]`), gets the
   re-exports in its `lib.rs`, and its folders get a `RUST_AREAS` entry in `scripts/test-plan.ts` when their contract
   tests are clearly named.

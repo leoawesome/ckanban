@@ -196,6 +196,7 @@ name = "ckanban-board"
 version = "0.1.0"
 dependencies = [
  "arc-swap",
+ "ckanban-board-ais",
  "ckanban-board-base",
  "ckanban-board-browsers",
  "ckanban-board-data",
@@ -213,6 +214,22 @@ dependencies = [
  "tempfile",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "ckanban-board-ais"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "ckanban-board-base",
+ "ckanban-core",
+ "futures-util",
+ "libc",
+ "parking_lot",
+ "regex",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
