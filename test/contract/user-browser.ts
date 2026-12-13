@@ -35,12 +35,19 @@ function chromeLink(): string {
 }
 
 /** A request from "the user's browser": the board's Origin plus a JSON body when given. `noOrigin`: as a real browser
- * sends a same-origin GET (fetch from the board's own page), with no Origin header. */
-export async function asUser<T = any>(base: string, method: string, path: string, body?: unknown, opts: { noOrigin?: boolean } = {}): Promise<UserAnswer<T>> {
+ * sends a same-origin GET (fetch from the board's own page), with no Origin header. `headers`: more headers to send,
+ * such as a run's, to check the browser's request is still refused with them. */
+export async function asUser<T = any>(
+  base: string,
+  method: string,
+  path: string,
+  body?: unknown,
+  opts: { noOrigin?: boolean; headers?: Record<string, string> } = {},
+): Promise<UserAnswer<T>> {
   const req = {
     url: base + path,
     method,
-    headers: { ...(opts.noOrigin ? {} : { origin: base }), ...(body === undefined && method === "GET" ? {} : { "content-type": "application/json" }) },
+    headers: { ...(opts.noOrigin ? {} : { origin: base }), ...(body === undefined && method === "GET" ? {} : { "content-type": "application/json" }), ...opts.headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   };
   const p = Bun.spawn([chromeLink(), import.meta.path, JSON.stringify(req)], { stdout: "pipe", stderr: "pipe" });

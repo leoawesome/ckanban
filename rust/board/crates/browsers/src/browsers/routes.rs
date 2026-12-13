@@ -51,6 +51,9 @@ pub struct RouteCtx {
     pub mask: Arc<dyn Fn(&str) -> String + Send + Sync>,
     /// `userOnly`'s check of the caller (the headers and the user's own browser behind `peer_port`).
     pub user_only: Arc<dyn Fn(HeaderMap, u16) -> BoxFuture<'static, bool> + Send + Sync>,
+    /// The same caller check for a read (GET), without the Origin a change needs: a browser sends no Origin on a
+    /// same-origin GET. Board runs, huddle helpers and agents are still refused (`guard::user_reads`).
+    pub user_reads: Arc<dyn Fn(HeaderMap, u16) -> BoxFuture<'static, bool> + Send + Sync>,
 }
 
 /// The path after `/api/`, split and decoded like Bun's `parts`; None when it isn't an `/api/` path or doesn't decode.
@@ -135,8 +138,10 @@ impl RouteCtx {
     }
 
     /// `userOnly(req, what)`.
-    async fn user_only(&self, h: &HeaderMap, peer_port: u16, what: &str) -> Result<(), Http> {
-        if (self.user_only)(h.clone(), peer_port).await {
+    /// A GET uses `user_reads` (no Origin needed), every other method `user_only`.
+    async fn user_only(&self, m: &Method, h: &HeaderMap, peer_port: u16, what: &str) -> Result<(), Http> {
+        let check = if m == Method::GET { &self.user_reads } else { &self.user_only };
+        if check(h.clone(), peer_port).await {
             return Ok(());
         }
         Err(http(
@@ -231,7 +236,7 @@ impl Browsers {
             return ctx.ok(json!({ "ok": true, "port": port, "single": single }));
         }
         // Everything else is the user's, from the board in a browser (checked before the route is matched).
-        ctx.user_only(req.headers(), peer, "Changing board browsers").await?;
+        ctx.user_only(m, req.headers(), peer, "Changing board browsers").await?;
         let view = || self.browsers_view();
         if p.len() == 1 && m == Method::POST {
             let b = body_or_empty(req).await?;
@@ -646,7 +651,7 @@ mod tests {
 /// `/api/chrome-profiles[/<folder>/sites]`: the user's own Chrome profiles and a profile's signed-in sites (names and
 /// counts only), for copying logins into a board browser. The user's only: which sites they are signed in to is theirs.
 async fn chrome_profile_routes(req: Request<Incoming>, p: &[String], m: &Method, peer: u16, ctx: &RouteCtx) -> Answer {
-    ctx.user_only(req.headers(), peer, "Reading your Chrome profiles").await?;
+    ctx.user_only(m, req.headers(), peer, "Reading your Chrome profiles").await?;
     if p.len() == 1 && m == Method::GET {
         return ctx.ok(super::login_copy::profiles_view().await);
     }
