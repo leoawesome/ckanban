@@ -97,6 +97,11 @@ pub fn catch_of(url: &str) -> Option<Caught> {
         let (id, what) = rest.split_once('/')?;
         return Some(Caught::Own(id.to_string(), what.to_string()));
     }
+    // Google's silent bounce (`passive`): it shows no page and goes straight back when signed in; when signed out it
+    // goes on to `/v3/signin/identifier` (seen live), which is caught there.
+    if path.starts_with("/ServiceLogin") && u.query_pairs().any(|(k, _)| k == "passive") {
+        return None;
+    }
     if is_refusal_path(path) {
         return Some(Caught::Refused);
     }
@@ -270,7 +275,8 @@ impl BoardBrowsers {
                 "Fetch.requestPaused" => {
                     // Each on its own task: a request never waits for another (a new tab's wait included).
                     let (me, cdp, guard, id) = (self.clone(), cdp.clone(), guard.clone(), id.to_string());
-                    tokio::spawn(async move { me.on_paused(&id, &cdp, &guard, &params).await });
+                    let rt = rt.clone();
+                    tokio::spawn(async move { me.on_paused(&id, &rt, &cdp, &guard, &params).await });
                 }
                 _ => {}
             }
@@ -311,7 +317,7 @@ impl BoardBrowsers {
         }
     }
 
-    async fn on_paused(self: &Arc<Self>, id: &str, cdp: &Arc<Cdp>, guard: &Arc<Mutex<Guard>>, p: &Value) {
+    async fn on_paused(self: &Arc<Self>, id: &str, rt: &Runtime, cdp: &Arc<Cdp>, guard: &Arc<Mutex<Guard>>, p: &Value) {
         let rid = p["requestId"].as_str().unwrap_or("").to_string();
         let url = p["request"]["url"].as_str().unwrap_or("");
         let frame = p["frameId"].as_str().unwrap_or("");
@@ -344,7 +350,8 @@ impl BoardBrowsers {
                 let Some(at) = at else { return pass().await };
                 if what == "go" {
                     self.fulfill(cdp, &rid, &reopening_page(&browser)).await;
-                    self.switch_to_plain(id, at);
+                    // The user pressed Continue: tasks holding the browser wait for the window without AI.
+                    self.switch_to_plain(id, at, true);
                     return;
                 }
                 at
@@ -355,7 +362,10 @@ impl BoardBrowsers {
         let tasks = self.waiting_titles(id);
         if tasks.is_empty() {
             self.fulfill(cdp, &rid, &reopening_page(&browser)).await;
-            self.switch_to_plain(id, target);
+            // Only while this very window is still open; a task that started meanwhile keeps it (no `take`).
+            if self.still_visible(id, rt) {
+                self.switch_to_plain(id, target, false);
+            }
             return;
         }
         let token = new_token();
@@ -401,13 +411,16 @@ impl BoardBrowsers {
 
     /// Reopens the window without AI at `url` (`open_plain`, which quits this Chrome first and only then starts the
     /// plain one). Tasks holding the browser wait for it: the user agreed in the window (or none holds it).
-    fn switch_to_plain(self: &Arc<Self>, id: &str, url: String) {
+    fn switch_to_plain(self: &Arc<Self>, id: &str, url: String, take: bool) {
         let site = sign_in::site_of(&url).unwrap_or_default();
         self.note(id, &format!("sign-in switch: reopening the window without AI for {site}"));
         let (me, id) = (self.clone(), id.to_string());
         tokio::spawn(async move {
-            if let Err(e) = me.open_plain(&id, Some(url), true).await {
+            if let Err(e) = me.open_plain(&id, Some(url), take).await {
                 me.note(&id, &format!("sign-in switch: couldn't reopen without AI: {}", e.message));
+                // Shown on the browser in the board (the tab stays on the board's page).
+                me.state.lock().errors.insert(id.clone(), format!("The window couldn't reopen without AI for Google sign-in: {}", e.message));
+                (me.on_change)();
             }
         });
     }
@@ -442,6 +455,9 @@ mod tests {
             assert_eq!(catch_of(u), Some(Caught::SignIn), "{u}");
         }
         assert_eq!(catch_of("https://accounts.google.com/v3/signin/rejected?dsh=x"), Some(Caught::Refused));
+        // Google's silent bounce passes; where it leads when signed out is caught.
+        assert_eq!(catch_of("https://accounts.google.com/ServiceLogin?passive=1209600&continue=https://www.youtube.com/"), None);
+        assert_eq!(catch_of("https://accounts.google.com/ServiceLogin?passive=true&continue=https://accounts.google.com/"), None);
         for u in [
             "https://mail.google.com/mail/",
             "https://www.google.com/search?q=hi",
