@@ -362,6 +362,18 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         schedules: Some(schedules.clone()),
         helper: helper_runner.clone(),
     }));
+    // Once per start, in the background: cards a plain ticket's own run made as part of itself before such cards
+    // became its tasks turn into tasks (`own_cards_to_tasks`). Later starts find none left.
+    let (ix, f) = (core.index.clone(), families.clone());
+    tokio::task::spawn_blocking(move || {
+        ix.wait_loaded(Duration::from_secs(600));
+        for slug in ix.board_slugs() {
+            let moved = f.own_cards_to_tasks(&slug);
+            if !moved.is_empty() {
+                eprintln!("[board] {slug}: {} cards made by their ticket's run became its tasks: {}", moved.len(), moved.join(", "));
+            }
+        }
+    });
     // R11c: what runs for a huddle (helpers' runs, ticket sessions' replies, auto huddles, the session viewer), set
     // before recover() so helpers cut off by the last stop carry on.
     let agents = Agents::new(&huddles, runs.clone(), Some(sessions.clone()), AgentOptions::from_env());

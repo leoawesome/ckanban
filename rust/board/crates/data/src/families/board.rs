@@ -473,6 +473,71 @@ impl Families {
         self.patch(slug, id, one("showOnBoard", false.into()))
     }
 
+    /// Cards a plain ticket's own run made "as part of" itself before such cards became its tasks: each unfinished one
+    /// (Ready, In Progress, Review) becomes a task of that ticket, and the ticket a main ticket, so they leave the board
+    /// and report to its chat. Proof the run made it: linked from that ticket's chat (`partOfVia: chat`) and its
+    /// "Created by the run of" note. Cards filed by hand, done or parked in Backlog, cards under another feature's
+    /// ticket and anything with tickets under it stay as they are. Reads the board's index, and only the comments of
+    /// the few cards that match. Returns the cards it changed.
+    pub fn own_cards_to_tasks(&self, slug: &str) -> Vec<String> {
+        let lock = self.link_lock(slug);
+        let _g = lock.lock();
+        let list = self.list(slug);
+        let linked: HashSet<&str> = list.tickets.iter().filter_map(|t| t.parent_link().map(|(p, _)| p)).collect();
+        let plain_parent = |id: &str| {
+            // A plain ticket, or one already made a main ticket (by a newer card of its run, or by the user).
+            list.get(id).is_some_and(|p| !p.tool && !p.corrupt && p.parent_link().is_none() && !matches!(p.kind.as_deref(), Some("group" | "round")))
+        };
+        let picks: Vec<(String, String)> = list
+            .tickets
+            .iter()
+            .filter(|t| {
+                t.part_of_chat
+                    && !t.tool
+                    && !t.main
+                    && !t.corrupt
+                    && t.parent_id.is_none()
+                    && !matches!(t.kind.as_deref(), Some("group" | "round"))
+                    && matches!(t.status.as_str(), "ready" | "in_progress" | "review")
+                    && !linked.contains(t.id.as_str())
+                    && t.part_of.as_deref().is_some_and(plain_parent)
+            })
+            .map(|t| (t.id.clone(), t.part_of.clone().unwrap_or_default()))
+            .collect();
+        drop(list);
+        let mut done = Vec::new();
+        for (id, parent) in picks {
+            let made_by_run = format!("Created by the run of {parent} (");
+            if !self.tickets.comments(slug, &id).iter().any(|c| c.get("text").and_then(Value::as_str).is_some_and(|t| t.starts_with(&made_by_run))) {
+                continue;
+            }
+            // Read again: a run may have changed either since the listing.
+            let (Some(t), Some(p)) = (self.get(slug, &id), self.get(slug, &parent)) else { continue };
+            if t.tool || t.part_of.as_deref() != Some(parent.as_str()) || p.tool {
+                continue;
+            }
+            if !p.main {
+                if self.patch(slug, &parent, one("main", true.into())).is_err() {
+                    continue;
+                }
+                self.note(slug, &parent, "Became a main ticket: cards its run made as part of it are its tasks now, so they report here.");
+            }
+            let mut patch = Map::new();
+            patch.insert("tool".into(), true.into());
+            patch.insert("parentId".into(), parent.clone().into());
+            patch.insert("partOf".into(), Value::Null);
+            patch.insert("partOfVia".into(), Value::Null);
+            patch.insert("showOnBoard".into(), Value::Null);
+            if self.patch(slug, &id, patch).is_err() {
+                continue;
+            }
+            self.note(slug, &id, &format!("Now a task of {parent} (\"{}\"): its run made this card as part of it, so it leaves the board and its questions and result go to that ticket's chat.", p.title));
+            self.ensure_plan(slug, &parent);
+            done.push(id);
+        }
+        done
+    }
+
     /// `placeInFeature`: a new round is titled "Testing round N" and goes under its feature's top; a new ticket under
     /// another must keep the family rules.
     pub fn place_in_feature(&self, slug: &str, input: &mut Map<String, Value>) -> Result<(), String> {

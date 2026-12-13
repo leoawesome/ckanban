@@ -438,10 +438,30 @@ impl Writes {
                 }
             }
         }
+        // A plain ticket's own active run making a card part of itself (partOfThisTicket on its own board): the ticket
+        // becomes a main ticket, so the card is its task like any main ticket's (hidden from the board, its questions
+        // and result in this chat). Only a ticket in no feature: one inside a feature already hands its cards to that
+        // feature's main ticket below. A partOf the run can't use lands here too (it went under the run's own ticket).
+        // Planning chats, huddles, remote agents and other boards never get here. Only decided here: `main: true` is
+        // written right before the card is made, once every check below passed.
+        let mut promote: Option<Arc<Tk>> = None;
+        if !want_main
+            && part_of_via == Some("chat")
+            && let (Some(o), Some(r)) = (&own_run, &rights.runner)
+            && r.id == o.id
+            && part_of.as_deref() == Some(o.id.as_str())
+            && !is_manager(o)
+            && !o.tool
+            && self.tickets.main_of(slug, o).is_none()
+        {
+            let mut j = o.json.clone();
+            j.insert("main".into(), true.into());
+            promote = Some(Arc::new(Tk::from_json(j, o.corrupt)));
+        }
         // A ticket a run makes inside its own main ticket's family is a tool ticket of the nearest ticket above it that
         // runs steps (a group or round, else the main ticket).
-        let mut step_of: Option<Arc<Tk>> = None;
-        if let (false, Some(po), Some(o)) = (want_main, &part_of, &own_run)
+        let mut step_of: Option<Arc<Tk>> = promote.clone();
+        if let (None, false, Some(po), Some(o)) = (&promote, want_main, &part_of, &own_run)
             && rights.planner.as_ref().is_none_or(|p| is_manager(p))
         {
             use crate::families::rules::{MAX_LEVEL, level_of};
@@ -542,14 +562,14 @@ impl Writes {
         };
         let session = b.get("sessionId").filter(|v| truthy(Some(v))).cloned();
         let main = want_main || (from_run.is_none() && rights.agent.is_none() && parent_id.is_none() && part_of.is_none() && session.is_none());
-        let main_ticket = planner.as_ref().and_then(|pl| self.tickets.main_of(slug, pl));
+        let main_ticket = promote.clone().or_else(|| planner.as_ref().and_then(|pl| self.tickets.main_of(slug, pl)));
         let start_from = if tool {
             main_ticket.as_ref().filter(|m| truthy(m.get("worktree"))).and_then(|m| m.get("branch").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string))
         } else {
             None
         };
         let mut input = Map::new();
-        input.insert("title".into(), title.into());
+        input.insert("title".into(), title.clone().into());
         input.insert("body".into(), js_string(b.get("body"), "").into());
         input.insert("status".into(), if session.is_some() && planner.is_none() { "backlog".into() } else { status.clone().into() });
         input.insert("mode".into(), mode.into());
@@ -587,6 +607,12 @@ impl Writes {
         }
         put_opt(&mut input, "startFrom", start_from);
         put_opt(&mut input, "remoteAgent", req.agent.clone().filter(|_| from_run.is_none()));
+        if let Some(o) = &promote {
+            let mut p = Map::new();
+            p.insert("main".into(), true.into());
+            self.tickets.patch(slug, &o.id, p)?;
+            self.tickets.note(slug, &o.id, &format!("Became a main ticket: its run made \"{title}\" as part of it, so that card runs as its task and reports here."));
+        }
         let t = self.tickets.create(slug, input).map_err(|(s, e)| (if s == 500 { 500 } else { 400 }, e))?;
         let tid = t.id.clone();
         if let Some(pl) = &planner {

@@ -188,7 +188,10 @@ impl RunHooks {
     pub fn request_self_move(&self, slug: &str, id: &str, status: &str) -> SelfMove {
         let Some(r) = self.runs.run_of(slug, id) else { return SelfMove::Refused };
         let s = self.run_state(slug, id);
-        let (tool, main) = self.runs.tickets.get(slug, id).map_or((false, false), |t| (t.tool, t.main));
+        // main as the run started (`no_edit`): a plain ticket's run that made a task (and so made its ticket a main
+        // ticket) may still close its own card, as a scheduled run does.
+        let tool = self.runs.tickets.get(slug, id).is_some_and(|t| t.tool);
+        let main = r.no_edit;
         let kind = self_move_kind(&s, status, tool, main);
         if kind != SelfMove::Refused {
             let mut st = r.st.lock();

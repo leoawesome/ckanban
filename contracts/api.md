@@ -1200,7 +1200,10 @@ up the waiting jobs itself and only the user's click cancels anything.
 `partOf`, `important`, `kind` (`TICKET_KINDS`), `provider` (see "Which AI" below), `model`, `effort`, `main: boolean` (the user's own new ticket, with no run header, `parentId`, `partOf` or `sessionId`, is a main ticket even with `main: false`), `gather: {id, group}[]` (only with
 `main: true`), `newGroup`, `sessionId` (link an existing Claude session). Rules: `main: true` from a run
 needs a run answering the user's typed message (else 403) and refuses `parentId` and `sessionId` (400). A main
-ticket's (or tool group's) run adds tool tickets to its own family (400 unknown dependency). `parentId` from anyone
+ticket's (or tool group's) run adds tool tickets to its own family (400 unknown dependency). A plain ticket's own
+active work run or chat reply (in no feature) that makes a ticket `partOf` its own ticket makes that ticket a main
+ticket first (`main: true`, a note on it), so the new one is its tool ticket too; at start-up, unfinished cards made that
+way before (`partOfVia: chat`, a "Created by the run of" note, Ready to Review) become its tool tickets the same way. `parentId` from anyone
 else is 400: planned tickets are retired. From a run, an unsuitable
 `partOf` is replaced and explained in `note`. Starting statuses from another ticket's run are checked for loops (409).
 

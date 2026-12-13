@@ -72,7 +72,9 @@ impl RunLoop {
     pub(super) fn run_edits_in_place(&self, r: &ActiveRun) -> Option<Arc<Tk>> {
         let refine = r.st.lock().chat.as_ref().is_some_and(|c| c.refine());
         let t = self.get(&r.slug, &r.id)?;
-        (!r.no_edit && self.edits_in_place(&r.slug, &t, refine)).then_some(t)
+        // By the run's role at its start (`no_edit`: a main ticket then), not the ticket's now: a plain ticket that
+        // became a main ticket mid-run (its run made a task) still edits the folder until that run ends.
+        (!r.no_edit && crate::prompts::rules::run_changes_files(false, t.tool, refine) && self.runs_in_folder(&r.slug, &t) != Some(false)).then_some(t)
     }
 
     /// The board's "One ticket at a time in my folder" setting (`folderTurns`, off unless the user turned it on).
@@ -511,6 +513,16 @@ mod tests {
         assert_eq!((va["offer"].clone(), vb["offer"].clone()), (json!(false), json!(true)));
         // The hidden tasks have no card: their main tickets show it.
         assert!(share(&b, &ta).is_null() && share(&b, &tb).is_null());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_plain_run_whose_ticket_became_main_mid_run_still_counts_as_editing() {
+        let b = board(None);
+        let plain = ticket(&b, "Weekly", json!({ "status": "in_progress", "runCount": 1 }));
+        run_for(&b, &plain, false);
+        // Its run made a task, so the ticket is a main ticket now; the run it started with still edits the folder.
+        b.core.tickets.patch("b", &plain, json!({ "main": true }).as_object().unwrap().clone()).unwrap();
+        assert_eq!(b.runs.folder_editors(&project(&b)), vec![("b".to_string(), plain.clone())]);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
