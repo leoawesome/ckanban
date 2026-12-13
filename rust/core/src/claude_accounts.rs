@@ -272,7 +272,7 @@ impl Accounts {
         Some(Switch::Out { from: self.name(id), to: self.name(&next), until: reset })
     }
 
-    /// The account a one-off run without Chrome uses ("Run on B now" on a ticket waiting for Chrome's account): the
+    /// The account a lasting "Run on B" choice (without Chrome) uses, for a ticket waiting for Chrome's account: the
     /// one new runs use when it has usage left and is signed in, else the first such one in list order. None with
     /// one account, or when none has usage left.
     pub fn with_usage_left(&self, root: &Path, now: f64) -> Option<&Account> {

@@ -845,6 +845,8 @@ impl RunLoop {
         if t.s("conversationProvider").is_none_or(str::is_empty) {
             self.patch_quiet(&slug, &id, obj(json!({ "conversationProvider": prep.provider.id() })));
         }
+        // A "Run on B" choice whose account ran out meanwhile is dropped first: the run follows today's rules.
+        let t = self.drop_spent_choice(&slug, &t).unwrap_or(t);
         let mut setup = self.run_setup(&slug, &t, &prep.profile, prep.refine, &session.session_id, session.existed, prep.system_prompt.clone(), cap, browsers.as_ref(), &prep.output_dir.to_string_lossy());
         // Which Claude account the card names ("Runs on B"); null with one account. Only written when it changed.
         // `chromeWhy`: why it runs on Chrome's account (`claude_accounts::chrome_why`), copied into a limit wait.
@@ -869,10 +871,7 @@ impl RunLoop {
         if t.get("claudeAccount").unwrap_or(&Value::Null) != &account {
             self.patch_quiet(&slug, &id, obj(json!({ "claudeAccount": account })));
         }
-        // "Run on B now" is for this one run.
-        if t.get("noChromeRun").is_some_and(|v| !v.is_null()) {
-            self.patch_quiet(&slug, &id, obj(json!({ "noChromeRun": null })));
-        }
+        // "Run on B" (`noChromeRun`) lasts: it is cleared only by "Use A again" or when that account runs out.
         {
             let mut st = run.st.lock();
             st.chrome_possible = chrome_possible;
