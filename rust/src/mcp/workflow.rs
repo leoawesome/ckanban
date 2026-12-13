@@ -22,6 +22,7 @@ pub async fn run(name: &str, a: &Value, cx: &Ctx) -> Option<R<String>> {
         "move_ticket" => move_ticket(a, cx).await,
         "update_status" => update_status(a, cx).await,
         "set_note" => set_note(a, cx).await,
+        "set_plan" => set_plan(a, cx).await,
         "gather_tickets" => gather_tickets(a, cx).await,
         "plan_control" => plan_control(a, cx).await,
         _ => return None,
@@ -190,6 +191,27 @@ async fn set_note(a: &Value, cx: &Ctx) -> R<String> {
         Some(n) => format!("The card of {own} now shows: {n}"),
         None => format!("Cleared the note on the card of {own}."),
     })
+}
+
+/// set_plan: this run's live checklist on its own ticket, the whole list each call.
+async fn set_plan(a: &Value, cx: &Ctx) -> R<String> {
+    let Some(own) = cx.run_ticket() else { return err("set_plan works inside a board run or ticket chat, on its own ticket") };
+    if cx.env.get(HUDDLE_AGENT_ENV).is_some() {
+        return err("huddle helpers don't keep a plan; tell @main what you found");
+    }
+    let slug = cx.slug(a).await?;
+    let items = get(a, "items").cloned().unwrap_or(Value::Null);
+    let r = cx.client.set_plan(&slug, own, &items, cx.run_env()).await?;
+    let list = r.get("runPlan").and_then(|p| p.get("items")).and_then(Value::as_array).cloned().unwrap_or_default();
+    let count = |st: &str| list.iter().filter(|i| i.get("state").and_then(Value::as_str) == Some(st)).count();
+    let (done, dropped) = (count("done"), count("dropped"));
+    let doing: Vec<&str> = list.iter().filter(|i| i.get("state").and_then(Value::as_str) == Some("doing")).filter_map(|i| i.get("text").and_then(Value::as_str)).collect();
+    let mut out = format!("Saved the plan of {own}: {done} of {} steps done", list.len() - dropped);
+    if !doing.is_empty() {
+        out.push_str(&format!(", now: {}", doing.join("; ")));
+    }
+    out.push('.');
+    Ok(out)
 }
 
 async fn gather_tickets(a: &Value, cx: &Ctx) -> R<String> {

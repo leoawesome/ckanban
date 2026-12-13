@@ -28,6 +28,17 @@
     "lastActivity": { "type": ["string", "null"] },
     "runNote": { "type": ["string", "null"], "description": "Claude's own one-line note for the card (set_note), kept after the run." },
     "runNoteAt": { "type": ["string", "null"] },
+    "runPlan": {
+      "type": ["object", "null"],
+      "description": "The run's live checklist (set_plan), kept after the run; the next run moves it to runPlanHistory.",
+      "properties": {
+        "items": { "type": "array", "items": { "type": "object", "properties": { "text": { "type": "string" }, "state": { "enum": ["todo", "doing", "done", "dropped"] }, "added": { "const": true } }, "required": ["text", "state"] } },
+        "at": { "type": "string" },
+        "runStartedAt": { "type": ["string", "null"] }
+      },
+      "required": ["items", "at", "runStartedAt"]
+    },
+    "runPlanHistory": { "type": "array", "maxItems": 10, "description": "Earlier runs' lists, newest first.", "items": { "type": "object" } },
     "lastRunAt": { "type": ["string", "null"] },
     "runCount": { "type": "integer", "minimum": 0 },
     "error": { "type": ["string", "null"] },

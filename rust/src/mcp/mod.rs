@@ -1,5 +1,5 @@
 //! `ckanban-rs mcp`: the stdio MCP server (newline-delimited JSON-RPC 2.0), the port of `ckanban mcp`
-//! (src/mcp/server.ts). Same protocol answers, the same tools (69 then, ask_connection, answer_review and set_note since) with the same names, descriptions and input schemas
+//! (src/mcp/server.ts). Same protocol answers, the same tools (69 then, ask_connection, answer_review, set_note and set_plan since) with the same names, descriptions and input schemas
 //! (tools.json, generated from Bun's TOOLS before P4, edited by hand since), and the same answers and refusals: the tools
 //! call the daemon over HTTP (client.rs) and build the same texts.
 //!
@@ -94,7 +94,7 @@ pub struct Ctx {
 /// on purpose: huddles (they would act as the user), schedules and one-time jobs that run (a job can be a shell
 /// command), deleting, files on this Mac by path, artifacts, cards and pushes in the user's name, a feature's status
 /// (`update_status`: a run may only write its own feature's, and its pull request links feed the PR checker) and the
-/// card note (`set_note` is only for runs).
+/// card note and plan (`set_note` and `set_plan` are only for runs).
 pub const REMOTE_ALLOWED: [&str; 15] = [
     "list_profiles",
     "list_tickets",
@@ -726,8 +726,8 @@ mod tests {
     #[test]
     fn tools_json_is_complete() {
         let list: Vec<Value> = serde_json::from_str(&format!("[{}]", tools_list())).unwrap();
-        assert_eq!(list.len(), 72);
-        assert_eq!(flags().len(), 72);
+        assert_eq!(list.len(), 73);
+        assert_eq!(flags().len(), 73);
         for t in &list {
             assert!(flags().contains_key(t["name"].as_str().unwrap()));
         }

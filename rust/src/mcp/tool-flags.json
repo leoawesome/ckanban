@@ -17,6 +17,7 @@
 {"name":"move_ticket","changes":true,"allowInRun":false,"plannerScope":true},
 {"name":"update_status","changes":true,"allowInRun":true,"plannerScope":false},
 {"name":"set_note","changes":true,"allowInRun":true,"plannerScope":false},
+{"name":"set_plan","changes":true,"allowInRun":true,"plannerScope":false},
 {"name":"gather_tickets","changes":true,"allowInRun":true,"plannerScope":false},
 {"name":"plan_control","changes":true,"allowInRun":false,"plannerScope":true},
 {"name":"chat_ticket","changes":true,"allowInRun":false,"plannerScope":true},

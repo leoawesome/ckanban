@@ -15,6 +15,7 @@ pub mod board;
 pub mod old_plans;
 pub mod plan;
 pub mod routes;
+pub mod run_plan;
 pub mod rules;
 pub mod status;
 
