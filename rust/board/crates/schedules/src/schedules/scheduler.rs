@@ -282,6 +282,10 @@ impl Schedules {
                     previous.insert(k.into(), js::head16(st(&current, k), PREVIOUS_MAX).into());
                 }
             }
+            // Which browsers it had, in words, so the history shows who moved it from which browser.
+            if changed.iter().any(|c| c == "browsers") {
+                previous.insert("browsers".into(), picks_text(current.get("browsers")).into());
+            }
             let action = if toggle { if on(&next) { "resumed" } else { "paused" } } else { "updated" };
             self.log_edit(slug, id, action, changed, by, Some(previous));
         }
@@ -510,5 +514,38 @@ impl crate::runloop::board::ScheduleHooks for Schedules {
     }
     fn quiet_ended(&self, slug: &str, schedule_id: &str, ticket_id: &str, summary: &str, cost_usd: f64) {
         Schedules::quiet_ended(self, slug, schedule_id, ticket_id, summary, cost_usd);
+    }
+}
+
+/// A schedule's browser picks in words, for its history: "board browser biz, Chrome dev-1"; none is "none".
+fn picks_text(v: Option<&Value>) -> String {
+    let picks = v.and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
+    if picks.is_empty() {
+        return "none (the board's choice)".into();
+    }
+    let id = |p: &Value| p.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+    picks
+        .iter()
+        .map(|p| match p.get("kind").and_then(Value::as_str) {
+            Some("board") => format!("board browser {}", id(p)),
+            Some("any") => "any board browser".into(),
+            Some("ask") => "ask which Chrome".into(),
+            _ => format!("Chrome {}", id(p)),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+#[cfg(test)]
+mod picks_text_tests {
+    use super::picks_text;
+    use serde_json::json;
+
+    #[test]
+    fn says_each_pick_in_words() {
+        assert_eq!(picks_text(None), "none (the board's choice)");
+        assert_eq!(picks_text(Some(&json!([]))), "none (the board's choice)");
+        let v = json!([{ "kind": "board", "id": "biz" }, { "kind": "chrome", "id": "dev-1" }, { "kind": "any" }, { "kind": "ask" }]);
+        assert_eq!(picks_text(Some(&v)), "board browser biz, Chrome dev-1, any board browser, ask which Chrome");
     }
 }

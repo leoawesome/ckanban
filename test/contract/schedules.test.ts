@@ -1,7 +1,7 @@
 // Outside-in contract: schedules (create, list, pause, resume, run history, delete) over HTTP, and the files under
 // profiles/<slug>/schedules/. See contracts/api.md and contracts/data-files.md.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Daemon, startDaemon } from "./daemon";
 import { readJsonl } from "./files";
@@ -23,7 +23,13 @@ beforeAll(async () => {
     before: ({ home }) => {
       writeFileSync(join(home, "browsers.json"), JSON.stringify(CHROMES, null, 2));
       // Picking the user's own Chrome is allowed (the opt-in), so schedules may pick it.
-      writeFileSync(join(home, "board-browsers.json"), JSON.stringify({ browsers: [], running: {}, ownChrome: true, setup: 1 }, null, 2));
+      // One board browser ("biz"), so a run can give a schedule a board browser pick.
+      const biz = {
+        id: "biz", name: "Biz", createdAt: SEEN, lastUsedAt: null, lastSite: null, keepRunning: false, signedIn: false,
+        startUrl: null, check: null, sites: {}, note: "", sharing: "shared", default: true,
+      };
+      mkdirSync(join(home, "browsers", "biz"), { recursive: true });
+      writeFileSync(join(home, "board-browsers.json"), JSON.stringify({ browsers: [biz], running: {}, ownChrome: true, setup: 1 }, null, 2));
     },
   });
   expect((await d.api("POST", "/api/profiles", { name: "Sched", path: d.project })).status).toBe(201);
@@ -109,7 +115,7 @@ test("a schedule's Chrome pick is copied onto every ticket it creates", async ()
   expect((await d.api("PATCH", `${base}/${id}`, { browsers: "dev-work-1" })).status).toBe(400);
   expect(JSON.parse(readFileSync(file, "utf8")).browsers).toEqual(pick);
 
-  // A run may set a Chrome pick (the edit is credited to it); board browsers are the user's to pick.
+  // A run may set a Chrome pick (the edit is credited to it), and board browser picks too.
   const t = (await d.api("POST", `/api/profiles/${SLUG}/tickets`, { title: "Main", status: "backlog" })).data;
   const run = { "x-ckanban-run": `${SLUG}/${t.id}` };
   const byRun = await d.api("PATCH", `${base}/${id}`, { browsers: [{ kind: "chrome", id: "dev-work-1" }] }, run);
@@ -118,10 +124,32 @@ test("a schedule's Chrome pick is copied onto every ticket it creates", async ()
   const hist = readJsonl(join(dir(), `${id}.history.jsonl`));
   expect(hist.at(-1)).toMatchObject({ kind: "edited", action: "updated", fields: ["browsers"], by: { ticketId: t.id } });
   const board = await d.api("PATCH", `${base}/${id}`, { browsers: [{ kind: "board", id: "biz" }] }, run);
-  expect(board.status).toBe(403);
-  expect(board.data.error).toContain("board browsers");
-  // "Any board browser" too: it would override the board's own list.
-  expect((await d.api("PATCH", `${base}/${id}`, { browsers: [{ kind: "any" }] }, run)).status).toBe(403);
+  expect(board.status).toBe(200);
+  expect(board.data.browsers).toEqual([{ kind: "board", id: "biz" }]);
+  expect(JSON.parse(readFileSync(file, "utf8")).browsers).toEqual([{ kind: "board", id: "biz" }]);
+  expect(readJsonl(join(dir(), `${id}.history.jsonl`)).at(-1)).toMatchObject({
+    kind: "edited", fields: ["browsers"], by: { ticketId: t.id }, previous: { browsers: "Chrome dev-work-1" },
+  });
+  // A huddle helper too, and "any board browser".
+  const anyPick = await d.api("PATCH", `${base}/${id}`, { browsers: [{ kind: "any" }] }, { ...run, "x-ckanban-huddle-agent": "qa" });
+  expect(anyPick.status).toBe(200);
+  expect(anyPick.data.browsers).toEqual([{ kind: "any" }]);
+  // A board browser More, Browsers doesn't know is refused by name, from a run as from the user; nothing changes.
+  for (const h of [run, undefined]) {
+    const nope = await d.api("PATCH", `${base}/${id}`, { browsers: [{ kind: "board", id: "nope-browser" }] }, h);
+    expect(nope.status).toBe(400);
+    expect(nope.data.error).toBe('browsers: There is no board browser "nope-browser": More, Browsers lists them.');
+  }
+  expect(JSON.parse(readFileSync(file, "utf8")).browsers).toEqual([{ kind: "any" }]);
+  // A schedule that doesn't exist is 404.
+  const gone = await d.api("PATCH", `${base}/nosuchsc`, { browsers: [{ kind: "board", id: "biz" }] }, run);
+  expect(gone.status).toBe(404);
+  expect(gone.data.error).toBe("schedule nosuchsc not found");
+  // A run creates a schedule with a board browser.
+  const made = await d.api("POST", base, { name: "Biz", title: "Biz {date}", body: "b", cron: "0 4 * * *", browsers: [{ kind: "board", id: "biz" }] }, run);
+  expect(made.status).toBe(201);
+  expect(made.data.browsers).toEqual([{ kind: "board", id: "biz" }]);
+  expect((await d.api("DELETE", `${base}/${made.data.id}`)).status).toBe(204);
   expect((await d.api("PATCH", `${base}/${id}`, { browsers: pick })).status).toBe(200);
 
   // Run now: the new ticket has the pick as its own (and the old single field in step).

@@ -938,9 +938,10 @@ enabled, skipIfRunning, tags, quiet, model, partOf, browsers`. The view is `Sche
 `partOfTitle?`.
 
 `browsers` is the browser pick every ticket it creates gets as its own, in a ticket's shape (`[{kind: "any"|"board"|"chrome"|"ask",
-id?, note?}]`, see "Browser picks", checked as a ticket's: a Chrome or board browser More, Browsers doesn't know is 400 `browsers: ...`);
-`null` or `[]` clears it (runs follow the board's choice, or the feature's). A run (`x-ckanban-run`) may set Chrome and
-`ask` picks; a list with a `board` or `any` pick is the user's only (403 from a run or huddle agent, else the user-only check).
+id?, note?}]`, see "Browser picks", checked as a ticket's: a Chrome or board browser More, Browsers doesn't know is 400 `browsers: ...`,
+for a board browser `browsers: There is no board browser "<id>": More, Browsers lists them.`);
+`null` or `[]` clears it (runs follow the board's choice, or the feature's). Anyone who may edit a schedule may set any
+pick, a run (`x-ckanban-run`) or huddle agent included; the edit is credited in its history as any other.
 A fired ticket gets the list as `browsers` and its first Chrome pick as `chrome` (the old single field), so its runs are
 told to use that Chrome (Claude: "Which Chrome"; Codex, Gemini and Grok: which Chrome it is, that they can't drive it,
 and to say so in their result) and run on the Claude account paired with Chrome. A board's own default Chrome only

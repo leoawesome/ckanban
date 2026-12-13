@@ -92,7 +92,8 @@
           "properties": {
             "title": { "type": "string" },
             "body": { "type": "string" },
-            "cron": { "type": "string" }
+            "cron": { "type": "string" },
+            "browsers": { "type": "string", "description": "The old browser picks in words, e.g. \"board browser biz\"." }
           }
         }
       }

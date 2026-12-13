@@ -94,24 +94,6 @@ fn deleter(r: &Req) -> Result<(), Fail> {
     Ok(())
 }
 
-/// A schedule's board browsers (signed-in browsers whose tools its runs get) are the user's to pick, as on a ticket:
-/// a "board" pick, and "any" (every board browser, which would override a board's "Only these" list). A Chrome pick
-/// (or "ask") only says which of the user's Chromes a run uses, so runs may set it (a main ticket sets it on its
-/// posting schedules).
-fn board_browsers_by_user(r: &Req, b: &Map<String, Value>) -> Result<(), Fail> {
-    let board = b
-        .get("browsers")
-        .and_then(Value::as_array)
-        .is_some_and(|l| l.iter().any(|p| matches!(p.get("kind").and_then(Value::as_str), Some("board" | "any"))));
-    if !board {
-        return Ok(());
-    }
-    if r.run.as_deref().is_some_and(|h| !h.is_empty()) || r.huddle {
-        return Err(fail(403, "only the user picks a schedule's board browsers (in the Schedules window); a run may set a Chrome pick"));
-    }
-    (r.user)("Choosing a schedule's board browsers")
-}
-
 fn ok(v: Value) -> Result<Answer, Fail> {
     Ok((200, Some(v)))
 }
@@ -153,14 +135,12 @@ fn route(s: &Arc<Schedules>, r: &Req) -> Result<Answer, Fail> {
             }
             if n == 3 && m == "POST" {
                 let b = body(r)?;
-                board_browsers_by_user(r, &b)?;
                 let sc = s.create_schedule(slug, &b, &by)?;
                 return Ok((201, Some(Value::Object(s.schedule_view(slug, &sc)))));
             }
             let sid = p(3);
             if n == 4 && m == "PATCH" {
                 let b = body(r)?;
-                board_browsers_by_user(r, &b)?;
                 let sc = s.update_schedule(slug, sid, &b, &by)?;
                 return ok(Value::Object(s.schedule_view(slug, &sc)));
             }

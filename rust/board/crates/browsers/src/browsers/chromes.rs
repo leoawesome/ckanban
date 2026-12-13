@@ -257,6 +257,9 @@ pub fn browser_picks(
             },
             Some("board") => match id.and_then(Value::as_str) {
                 Some(i) if known_board(i) => BrowserPick { kind: "board".into(), id: Some(i.into()), note: None },
+                Some(i) if !trim(i).is_empty() => {
+                    return Err(err(400, format!("There is no board browser \"{}\": More, Browsers lists them.", slice16(trim(i), 80))));
+                }
                 _ => return Err(err(400, "That board browser isn't in More, Browsers.")),
             },
             _ => return Err(err(400, "a browser's kind must be any, board, chrome or ask")),

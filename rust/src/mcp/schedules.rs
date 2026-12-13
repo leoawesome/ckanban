@@ -54,6 +54,7 @@ fn schedule_line(sc: &Value) -> String {
             .iter()
             .map(|p| match s(p, "kind") {
                 Some("ask") => "ask which Chrome".to_string(),
+                Some("any") => "any board browser".to_string(),
                 Some("board") => format!("board browser {}", sh(p, "id")),
                 _ => format!("Chrome {}", sh(p, "id")),
             })
