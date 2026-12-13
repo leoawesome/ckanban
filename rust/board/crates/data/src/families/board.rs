@@ -485,8 +485,9 @@ impl Families {
         let list = self.list(slug);
         let linked: HashSet<&str> = list.tickets.iter().filter_map(|t| t.parent_link().map(|(p, _)| p)).collect();
         let plain_parent = |id: &str| {
-            // A plain ticket, or one already made a main ticket (by a newer card of its run, or by the user).
-            list.get(id).is_some_and(|p| !p.tool && !p.corrupt && p.parent_link().is_none() && !matches!(p.kind.as_deref(), Some("group" | "round")))
+            // Only a plain ticket: a card under a main ticket is that ticket's business (it may have been made before the
+            // ticket became main, and the user already sees it there).
+            list.get(id).is_some_and(|p| !is_manager(p) && !p.tool && !p.corrupt && p.parent_link().is_none())
         };
         let picks: Vec<(String, String)> = list
             .tickets

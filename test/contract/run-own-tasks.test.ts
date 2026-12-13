@@ -26,6 +26,8 @@ const OLD = {
   finished: "t_20261201_fin1",
   noNote: "t_20261201_non1",
   parked: "t_20261201_prk1",
+  mainParent: "t_20261201_mpa1",
+  underMain: "t_20261201_umn1",
 };
 
 function ticketMd(id: string, title: string, fields: Record<string, string>) {
@@ -56,6 +58,9 @@ beforeAll(async () => {
       write(OLD.finished, "Post done", { status: "done", partOf: OLD.parent, partOfVia: "chat" }, [byRun]);
       write(OLD.noNote, "Planning chat card", { status: "review", partOf: OLD.parent, partOfVia: "chat" });
       write(OLD.parked, "Parked idea", { status: "backlog", partOf: OLD.parent, partOfVia: "chat" }, [byRun]);
+      // A card under a ticket that is a main ticket already: its own business, left alone.
+      write(OLD.mainParent, "A feature", { status: "review", main: "true" });
+      write(OLD.underMain, "Card under a feature", { status: "review", partOf: OLD.mainParent, partOfVia: "chat" }, [`Created by the run of ${OLD.mainParent} ("A feature").`]);
     },
   });
 }, 60_000);
@@ -139,6 +144,8 @@ describe("cards made that way before the rule", () => {
     expect(m.showOnBoard ?? null).toBeNull();
     expect(notes(OLD.made).some((n) => n.startsWith(`Now a task of ${OLD.parent}`))).toBe(true);
     expect(meta(OLD.parent).main).toBe(true);
+    expect(meta(OLD.underMain)).toMatchObject({ partOf: OLD.mainParent, partOfVia: "chat" });
+    expect(meta(OLD.underMain).tool ?? false).toBe(false);
     for (const id of [OLD.hand, OLD.finished, OLD.noNote, OLD.parked]) {
       const t = meta(id);
       expect(t.tool ?? false).toBe(false);
