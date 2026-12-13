@@ -26,6 +26,14 @@ fn fail<T>(status: u16, msg: impl Into<String>) -> R<T> {
     Err(Fail::new(status, msg))
 }
 
+/// The one-person roster a `Reviewer: <teammate>` line asks for: that teammate, reporting to @main (no lead).
+pub fn one_reviewer(preset: &str) -> Value {
+    json!({
+        "preset": preset,
+        "prompt": format!("{} You are the only reviewer: report to @main directly. Review the change (the diff and the files it touches) for what this ticket's \"{}\" section asks; one finding per line: [MUST|SHOULD|COULD] file:line - problem - concrete fix.", crate::prompts::deps::AUTO_REVIEW_READ_ONLY, &REVIEW_HUDDLE_HEADING[3..]),
+    })
+}
+
 fn now_iso() -> String {
     ckanban_core::time::iso(ckanban_core::time::now_ms())
 }
@@ -134,14 +142,23 @@ impl Agents {
         if trigger == "important" && !crate::team::jsv::truthy(host.json.get("important")) {
             return fail(400, "trigger \"important\" is only for a ticket marked ⭐ Important; this one isn't");
         }
-        let roster = input.roster.clone().filter(|r| !r.is_empty());
-        // A huddle the ticket asks for uses the template it names; otherwise the run builds a roster for this change.
+        let mut roster = input.roster.clone().filter(|r| !r.is_empty());
+        // A huddle the ticket asks for uses the template it names; otherwise the run builds a roster sized to this
+        // change, or names a squad (a feature-sized or risky change uses `auto-review-important`).
         let template = template_in.or_else(|| if roster.is_none() && trigger == "asked" { requested.as_ref().and_then(|r| r.template.clone()) } else { None }).unwrap_or_default();
-        if roster.is_none() && !(trigger == "asked" && !template.is_empty()) {
+        // A small change's section names one reviewer (`Reviewer: security`): that teammate alone, no lead.
+        if roster.is_none()
+            && template.is_empty()
+            && trigger == "asked"
+            && let Some(r) = requested.as_ref().and_then(|r| r.reviewer.clone())
+        {
+            roster = Some(vec![one_reviewer(&r)]);
+        }
+        if roster.is_none() && template.is_empty() {
             return fail(
                 400,
                 format!(
-                    "pass a roster built for this change (trigger {trigger}): 1-4 reviewers or testers whose prompts say what to check, plus a lead (e.g. qa-lead) when there are 2 or more; list_huddle_presets lists the teammates you can use"
+                    "pass a roster built for this change (trigger {trigger}): one reviewer matched to the risk for a small change (no lead), else 2-4 reviewers or testers whose prompts say what to check plus a lead (e.g. qa-lead), or squad auto-review-important for a feature-sized or risky change; list_huddle_presets lists the teammates you can use"
                 ),
             );
         }

@@ -273,6 +273,7 @@ impl RunLoop {
             "goal": goal, "statusPath": status_path, "depReports": [], "mainBranch": if in_place { Value::Null } else { ts(&main, "branch").map(Value::from).unwrap_or(Value::Null) },
             "outputDir": out.to_string_lossy(), "withYou": (t.kind.as_deref() == Some("with_you")).then_some(true),
             "folderCopy": !in_place && repo == "plain" && !t.is("workdir") && t.is(crate::git::folder_copy::FOLDER_CLONE),
+            "landOnMain": crate::prompts::deps::land_on_main(&t.body),
         });
         let mut role: ToolRole = serde_json::from_value(v).ok()?;
         role.dep_reports = dep_reports;

@@ -203,6 +203,8 @@ pub struct ToolRole {
     pub with_you: Option<bool>,
     /// It works in its own copy of a plain project folder (no version history); `merge_into_main` copies its work back.
     pub folder_copy: bool,
+    /// Its description has a `## Land on main` section: a fix after the feature went live, landing its own commits.
+    pub land_on_main: bool,
 }
 
 impl ToolRole {

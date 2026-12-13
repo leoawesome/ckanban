@@ -1,12 +1,12 @@
 //! `src/runs/prompts-main.ts`: main tickets and tool tickets (their rules, first prompts, chat notes and wakes).
 
-use super::deps::{self, task_models_text};
+use super::deps::{self, LAND_ON_MAIN_HEADING, task_models_text};
 use super::js::{self, plural, some_text};
 use super::planning::open_questions_rule;
 use super::rules::{
     CHAT_PLAIN_WORDS, JOB_RULE, MAIN_QUESTIONS_RULE, REPLY_RULE, RESULT_RULE, SCHEDULES_RULE,
     SELF_MOVE_RULE, artifact_rule_for, auto_section, browser_rule, bug_report_rule, can_commit, context, notes_section, recall_section,
-    remote_agent_note, review_file_rule, wake_summary, where_rule,
+    remote_agent_note, review_file_rule, wake_summary, where_rule, REVIEW_SIZE_RULE, TEST_ONCE,
 };
 use super::types::{Comment, MainRole, Question, Ticket, ToolRole};
 use crate::cat;
@@ -34,6 +34,14 @@ pub const MAIN_HAS_TASKS_RULE: &str = "This ticket already has tasks, so it can'
 
 pub const MAIN_PAUSED: &str = "- Your tasks are paused because the user pressed Stop: tool tickets you create now won't start until the user moves this ticket to ready or writes in this chat. Never say a task is queued or started while they are paused; tell the user it waits for them. If the user asks you to go on, call `plan_control` with action \"resume\".";
 
+/// A fix after the feature went live lands itself (git copies only; plain folders keep the milestone flow).
+fn self_land_rule(r: &MainRole) -> String {
+    if r.in_place || !can_commit(&r.repo) {
+        return String::new();
+    }
+    format!("\n- Once the feature has landed on the main branch (a milestone is live), a follow-up fix task lands itself: add a \"{LAND_ON_MAIN_HEADING}\" section to its description (one line: the feature is live, this fix lands its own commits) and don't create a separate land task for it. The task then brings only its own commits onto the main branch, lands them the way the project's instructions say, and still merges into your copy. Before the feature's first landing, don't add that section: land through milestones as below.")
+}
+
 /// The fixed rules of every main ticket run (`mainTicketRules`).
 pub fn main_ticket_rules(r: &MainRole) -> String {
     let sub = match &r.sub_feature_of {
@@ -46,7 +54,11 @@ pub fn main_ticket_rules(r: &MainRole) -> String {
         "; model names always mean the newest version). Use with_you only for a step that needs the user live (a phone test, an approval, a login): it talks to the user itself. Its messages and question forms show in this chat as its own labelled blocks (\"<step> asks:\"), the user answers them right there, and the answers go straight to the step, not to you; it may notify the user, and its result still comes to you. Never answer a with_you step's questions for the user (no `chat_ticket` with an answer the user didn't give you), and don't repeat its questions to the user: they already see them here. Use `dependsOn` for order. The board starts each one itself as soon as its dependsOn are done, all at once if none wait (no limit per family; `needs` never holds one back) and wakes you with each result, in any column; don't move them to ready yourself except to retry one.\n- Write each tool ticket's description with exactly these headings: ## Objective (what to do and why), ## Hand back (what its report must answer), ## Tools and files (where to look, which checks to run before it merges), ## Limits (what not to touch, how far to go). Its Claude sees only that description, the feature's goal and status, and the reports of the tickets it depends on.\n- ",
         MAIN_NOTES_RULE,
         if r.small_job { format!("\n- {MAIN_ONE_SESSION_RULE}") } else { String::new() },
-        "\n- Decide for each tool ticket whether its work is risky (security, stored data, payments). If it is, mark it ⭐ important (`update_ticket` important: true) or add a \"## Review huddle\" section to its description: the board's auto-huddle rules then review it before it merges.\n- Results come back as events: read a tool ticket's report (its path is in the event) before you decide or ask it anything. To ask a tool ticket about its work, use `ask_ticket` (the answer comes back as an event, in at most 5 sentences). To answer a tool ticket's question, use `chat_ticket`: that resumes it.\n- Build and fix tickets merge into this ticket's copy themselves",
+        "\n- Decide for each tool ticket whether its work is risky (security, stored data, payments). If it is, mark it ⭐ important (`update_ticket` important: true) or add a \"## Review huddle\" section to its description: the board's auto-huddle rules then review it before it merges. ",
+        REVIEW_SIZE_RULE,
+        " In the section, write `Reviewer: security` (one teammate, matched to the risk) for a small change and `Squad: auto-review-important` for a feature-sized or risky one; a ⭐ task sizes its own review the same way.\n- Test once, at the right level: the task that writes the code runs the tests related to its change; the feature gets one full test run before it first lands; a later step on the same code (a land task, a re-check) reuses that pass and doesn't run the tests again unless newer changes came in from the main branch. Write land and test tasks' descriptions that way.",
+        self_land_rule(r),
+        "\n- Results come back as events: read a tool ticket's report (its path is in the event) before you decide or ask it anything. To ask a tool ticket about its work, use `ask_ticket` (the answer comes back as an event, in at most 5 sentences). To answer a tool ticket's question, use `chat_ticket`: that resumes it.\n- Build and fix tickets merge into this ticket's copy themselves",
         some_text(&r.branch).map(|b| format!(" (branch `{b}`)")).unwrap_or_default(),
         ". Land per milestone, not only at the end (for example before a test round that needs the work deployed): ",
         milestone_rule(r),
@@ -79,7 +91,8 @@ fn tool_land_rule(r: &ToolRole) -> String {
     }
     match some_text(&r.main_branch) {
         None => format!("If it changes files: edit them in place in the project folder (tool tickets edit it one at a time). Don't push or open a pull request; prUrl is null. {list}"),
-        Some(b) => format!("If it changes files: commit them on this branch. Don't push, open a pull request or merge into the project folder: the main ticket lands the work. When your work is done: run `git merge {b}` in this worktree to bring in what other tool tickets merged meanwhile, sort out any clashes here in your copy, re-run the checks your instructions name, commit, then call the ckanban `merge_into_main` tool. If it says the main copy moved, merge again and retry; after 3 failed tries end with status \"blocked\". prUrl is null. {list}"),
+        Some(b) if r.land_on_main => format!("If it changes files: commit them on this branch. The feature is already live on the project's main branch, so this fix lands itself (its \"{}\" section). When your work is done and the checks your instructions name pass: (1) run `git merge {b}` in this worktree to bring in what other tool tickets merged meanwhile, sort out any clashes here and commit. (2) Land only your own commits on the main branch: list them with `git log --reverse --no-merges --format=%H {b}..HEAD` (the feature copy still holds commits from before the feature was squashed onto main, so never merge or rebase this whole branch onto main), cherry-pick them onto the up-to-date main branch in a separate temporary worktree (for example `git fetch origin`, then `git worktree add <scratchpad>/land origin/main`; the local main branch when there is no remote), and land them the way the project's instructions say (for example its CLAUDE.md: checks, one commit, push to main, restart); remove the temporary worktree after. If the project's instructions don't say how to land, don't land on main yourself: say so in your summary and the main ticket lands it. (3) Call the ckanban `merge_into_main` tool so the feature copy has the fix too; if it says the main copy moved, merge again and retry; after 3 failed tries end with status \"blocked\". {TEST_ONCE} prUrl is null unless the project's instructions made you open a pull request. Say in your summary which commit landed on main and whether a restart is pending, done or skipped. {list}", &LAND_ON_MAIN_HEADING[3..]),
+        Some(b) => format!("If it changes files: commit them on this branch. Don't push, open a pull request or merge into the project folder: the main ticket lands the work. When your work is done: run `git merge {b}` in this worktree to bring in what other tool tickets merged meanwhile, sort out any clashes here in your copy, re-run the checks your instructions name, commit, then call the ckanban `merge_into_main` tool. If it says the main copy moved, merge again and retry; after 3 failed tries end with status \"blocked\". {TEST_ONCE} prUrl is null. {list}"),
     }
 }
 
@@ -396,5 +409,41 @@ mod tests {
         let o = MainWake { kind: "update".into(), events: vec!["finished: t_x".into()], table: "-".into(), ..Default::default() };
         let wake = main_wake_prompt(&t, &o);
         assert!(wake.contains("its ## Checks"), "{wake}");
+    }
+    #[test]
+    fn main_ticket_rules_size_review_test_once_and_let_live_fixes_land_themselves() {
+        let r = MainRole { repo: "remote".into(), branch: Some("ck/t_main".into()), ..Default::default() };
+        let rules = main_ticket_rules(&r);
+        assert!(rules.contains(REVIEW_SIZE_RULE), "{rules}");
+        assert!(rules.contains("`Reviewer: security` (one teammate, matched to the risk) for a small change and `Squad: auto-review-important` for a feature-sized or risky one"));
+        assert!(rules.contains("the feature gets one full test run before it first lands") && rules.contains("reuses that pass"));
+        assert!(rules.contains("a follow-up fix task lands itself: add a \"## Land on main\" section"), "{rules}");
+        assert!(rules.contains("Before the feature's first landing, don't add that section"));
+        // The project folder itself (no copies): no self-landing fixes.
+        for r in [MainRole { repo: "plain".into(), ..Default::default() }, MainRole { repo: "remote".into(), in_place: true, ..Default::default() }] {
+            let rules = main_ticket_rules(&r);
+            assert!(!rules.contains("Land on main") && rules.contains(REVIEW_SIZE_RULE), "{rules}");
+        }
+    }
+
+    #[test]
+    fn a_fix_marked_land_on_main_lands_only_its_own_commits() {
+        let usual = tool_rules(&role(None));
+        assert!(usual.contains("Don't push, open a pull request or merge into the project folder: the main ticket lands the work."));
+        assert!(usual.contains(TEST_ONCE) && !usual.contains("cherry-pick"));
+        let r = ToolRole { land_on_main: true, ..role(None) };
+        let own = tool_rules(&r);
+        assert!(!own.contains("the main ticket lands the work"), "{own}");
+        assert!(own.contains("this fix lands itself (its \"Land on main\" section)"));
+        assert!(own.contains("`git log --reverse --no-merges --format=%H ck/t_main..HEAD`"));
+        assert!(own.contains("never merge or rebase this whole branch onto main") && own.contains("cherry-pick them onto the up-to-date main branch"));
+        assert!(own.contains("land them the way the project's instructions say") && own.contains("don't land on main yourself"));
+        assert!(own.contains("Call the ckanban `merge_into_main` tool so the feature copy has the fix too"));
+        assert!(own.contains(TEST_ONCE) && own.contains("whether a restart is pending, done or skipped"));
+        // A plain folder copy keeps its path even if the section is there.
+        let folder = ToolRole { repo: "plain".into(), main_branch: None, folder_copy: true, land_on_main: true, ..role(None) };
+        assert!(!tool_rules(&folder).contains("cherry-pick"));
+        let in_place = ToolRole { main_branch: None, land_on_main: true, ..role(None) };
+        assert!(tool_rules(&in_place).contains("edit them in place in the project folder") && !tool_rules(&in_place).contains("cherry-pick"));
     }
 }

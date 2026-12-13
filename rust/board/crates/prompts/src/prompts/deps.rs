@@ -25,6 +25,9 @@ pub const MOCKUPS_DIR: &str = "mockups";
 pub const USER_HUDDLE_TRIGGER: &str = "user";
 /// Heading of the ticket section asking for a review huddle.
 pub const REVIEW_HUDDLE_HEADING: &str = "## Review huddle";
+/// Heading of a fix task's section asking it to land its own commits on the project's main branch (the feature is
+/// already live there).
+pub const LAND_ON_MAIN_HEADING: &str = "## Land on main";
 /// The coordinator's handle.
 pub const MAIN_HANDLE: &str = "main";
 
@@ -69,6 +72,8 @@ pub fn active_host(h: &Huddle) -> String {
 pub struct ReviewHuddleRequest {
     pub text: String,
     pub template: Option<String>,
+    /// A `Reviewer: <teammate>` line: a small change's one-person review (that teammate, no lead).
+    pub reviewer: Option<String>,
     pub max_cost_usd: Option<f64>,
 }
 
@@ -79,6 +84,12 @@ static TEMPLATE: LazyLock<Regex> = LazyLock::new(|| {
     let s = JS_SPACE_CLASS;
     Regex::new(&format!(r"^[{s}>*-]*\**(?i-u:template|squad)\**[{s}]*:\**[{s}]*`?([a-zA-Z0-9][A-Za-z0-9_-]*)`?")).unwrap()
 });
+static REVIEWER: LazyLock<Regex> = LazyLock::new(|| {
+    let s = JS_SPACE_CLASS;
+    Regex::new(&format!(r"^[{s}>*-]*\**(?i-u:reviewer)\**[{s}]*:\**[{s}]*`?([a-zA-Z0-9][A-Za-z0-9_-]*)`?")).unwrap()
+});
+static LAND_HEADING: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!(r"^#{{1,6}}[{JS_SPACE_CLASS}]+(?i-u:land on main)[{JS_SPACE_CLASS}]*$")).unwrap());
 static BUDGET: LazyLock<Regex> = LazyLock::new(|| {
     let s = JS_SPACE_CLASS;
     Regex::new(&format!(r"^[{s}>*-]*\**(?i-u:budget)(?-u:\b)[^:\n]*:\**[^$\n]*\$[{s}]*([0-9][0-9,]*(?:\.[0-9]+)?)")).unwrap()
@@ -100,19 +111,31 @@ fn first_at_line_start<'t>(re: &Regex, text: &'t str) -> Option<regex::Captures<
     starts.into_iter().find_map(|p| re.captures(&text[p..]))
 }
 
-pub fn review_huddle_request(body: &str) -> Option<ReviewHuddleRequest> {
+/// The section under the first heading matching `heading`, up to the next heading of the same or a higher level.
+fn section_text(body: &str, heading: &Regex) -> Option<String> {
     let lines: Vec<&str> = body.split('\n').collect();
-    let start = lines.iter().position(|l| HEADING.is_match(js::trim(l)))?;
+    let start = lines.iter().position(|l| heading.is_match(js::trim(l)))?;
     let level = hashes(js::trim(lines[start]));
     let end = lines
         .iter()
         .enumerate()
         .position(|(i, l)| i > start && ANY_HEADING.is_match(js::trim(l)) && hashes(js::trim(l)) <= level);
     let section = &lines[start + 1..end.unwrap_or(lines.len())];
-    let text = js::trim(&section.join("\n")).to_string();
+    Some(js::trim(&section.join("\n")).to_string())
+}
+
+pub fn review_huddle_request(body: &str) -> Option<ReviewHuddleRequest> {
+    let text = section_text(body, &HEADING)?;
     let template = first_at_line_start(&TEMPLATE, &text).map(|c| c[1].to_string());
     let budget = first_at_line_start(&BUDGET, &text).and_then(|c| c[1].replace(',', "").parse::<f64>().ok());
-    Some(ReviewHuddleRequest { text, template, max_cost_usd: budget.filter(|b| *b > 0.0) })
+    let reviewer = first_at_line_start(&REVIEWER, &text).map(|c| c[1].to_string());
+    Some(ReviewHuddleRequest { text, template, reviewer, max_cost_usd: budget.filter(|b| *b > 0.0) })
+}
+
+/// A fix task whose description has a `## Land on main` section lands its own commits on the project's main branch
+/// (the main ticket writes it only once the feature is live there).
+pub fn land_on_main(body: &str) -> bool {
+    section_text(body, &LAND_HEADING).is_some()
 }
 
 static ENTRY_START: LazyLock<Regex> =
@@ -313,6 +336,22 @@ mod tests {
         assert_eq!(r.template.as_deref(), Some("auto-review"));
         assert_eq!(r.max_cost_usd, Some(1200.5));
         assert!(review_huddle_request("no section").is_none());
+        assert_eq!(r.reviewer, None);
+    }
+
+    #[test]
+    fn review_section_one_reviewer() {
+        let r = review_huddle_request("x\n## Review huddle\n- **Reviewer:** `security`\nCheck the origin guard.\nBudget: ~$5").unwrap();
+        assert_eq!(r.reviewer.as_deref(), Some("security"));
+        assert_eq!(r.template, None);
+        assert_eq!(r.max_cost_usd, Some(5.0));
+    }
+
+    #[test]
+    fn land_on_main_section() {
+        assert!(land_on_main("## Objective\nfix\n## Land on main\nThe feature is live; land this fix yourself.\n## Limits\nx"));
+        assert!(land_on_main("### land on main"));
+        assert!(!land_on_main("## Objective\nDon't land on main yourself."));
     }
 
     #[test]

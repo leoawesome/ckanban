@@ -297,12 +297,12 @@ describe("auto huddle", () => {
   beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), "ck-contract-auto-"));
     writeFileSync(join(dir, "calls.json"), "[]");
-    // Only the work run replays the calls: its prompt is the only one with the auto huddle rule. Without the match every
+    // Only the work run replays the calls: its prompt is the only one with the auto (or asked-for) huddle rule. Without the match every
     // fake Claude of this daemon did, and the board's own background ones (the connector check `claude -p ok` at start,
     // `/context` after a run) read calls.json late under load and slipped their answers in between the work run's.
     a = await startDaemon({
       fakeMode: "call",
-      env: { FAKE_CALLS_FILE: join(dir, "calls.json"), FAKE_CALL_OUT: join(dir, "out.jsonl"), FAKE_CALL_MATCH: "# Auto huddle (review before landing)" },
+      env: { FAKE_CALLS_FILE: join(dir, "calls.json"), FAKE_CALL_OUT: join(dir, "out.jsonl"), FAKE_CALL_MATCH: "- When: after the work is done" },
     });
     expect((await a.api("POST", "/api/profiles", { name: "Auto", path: a.project })).status).toBe(201);
   }, 60_000);
@@ -364,5 +364,43 @@ describe("auto huddle", () => {
     const comments = (await a.api("GET", `/api/profiles/${A}/tickets/${t.id}/comments`)).data;
     expect(comments.some((c: any) => c.author === "ai" && c.text === "Auto huddle started (custom roster, security): New login form")).toBe(true);
     expect((await a.api("POST", `/api/profiles/${A}/huddles/${h.id}/close`, {})).data.status).toBe("closed");
+  }, 90_000);
+
+  // Review sized to the change: a small change's section names one reviewer (no lead); a ⭐ feature may name the
+  // important squad in place of a roster.
+  test("a Reviewer line starts that one teammate with no lead; a ⭐ ticket may pass the important squad", async () => {
+    const path = `/api/profiles/${A}/huddles/auto`;
+    const calls = async (id: string, body: object) => {
+      const before = (() => { try { return readJsonl(join(dir, "out.jsonl")).length; } catch { return 0; } })();
+      writeFileSync(join(dir, "calls.json"), JSON.stringify([{ method: "POST", path, headers: { [RUN]: `${A}/${id}` }, body }]));
+      expect((await a.api("PATCH", `/api/profiles/${A}/tickets/${id}`, { status: "ready" })).status).toBe(200);
+      const out = await until(() => {
+        try {
+          const lines = readJsonl(join(dir, "out.jsonl"));
+          return lines.length > before ? lines[before] : null;
+        } catch {
+          return null;
+        }
+      }, 30_000, "the run's call");
+      writeFileSync(join(dir, "calls.json"), "[]");
+      return out;
+    };
+    const small = (await a.api("POST", `/api/profiles/${A}/tickets`, { title: "Fix origin guard", body: "Fix it.\n\n## Review huddle\nReviewer: security\nCheck the origin guard." })).data;
+    const one = await calls(small.id, { reason: "Origin guard changed", trigger: "asked" });
+    expect(one.status).toBe(201);
+    const h1 = JSON.parse(one.text).huddle;
+    expect(h1.participants.map((p: any) => p.handle)).toEqual(["you", "main", "security"]);
+    // No lead among the helpers: the one reviewer reports to @main, which hosts.
+    expect(h1.participants.filter((p: any) => p.lead && p.handle !== "main" && p.handle !== "you")).toEqual([]);
+    expect((await a.api("POST", `/api/profiles/${A}/huddles/${h1.id}/close`, {})).data.status).toBe("closed");
+
+    const star = (await a.api("POST", `/api/profiles/${A}/tickets`, { title: "Billing", body: "Build it." })).data;
+    expect((await a.api("PATCH", `/api/profiles/${A}/tickets/${star.id}`, { important: true })).status).toBe(200);
+    const big = await calls(star.id, { reason: "Billing feature", trigger: "important", squad: "auto-review-important" });
+    expect(big.status).toBe(201);
+    const h2 = JSON.parse(big.text).huddle;
+    expect(h2.template).toBe("auto-review-important");
+    expect(h2.participants.map((p: any) => p.handle)).toContain("blast-radius");
+    expect((await a.api("POST", `/api/profiles/${A}/huddles/${h2.id}/close`, {})).data.status).toBe("closed");
   }, 90_000);
 });
