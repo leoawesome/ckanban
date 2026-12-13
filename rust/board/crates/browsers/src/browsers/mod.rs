@@ -159,6 +159,12 @@ impl Browsers {
         board_browsers.set_turn_check(Arc::new(move |key: &str, h: &board_browsers::Holder, id: &str| {
             if h.kind == "huddle" { d.try_take(&h.slug, &h.id, id, key) } else { d.holds(&h.slug, &h.id, id) }
         }));
+        // A sign-in pause started or ended: the task's card and page show it (its view's `signInPause`).
+        let (b, l) = (bus.clone(), lookup.clone());
+        board_browsers.set_pause_hooks(board_browsers::PauseHooks {
+            changed: Some(Arc::new(move |p: &board_browsers::Pause| emit_ticket(&b, &*l, &p.holder.slug, &p.holder.id))),
+            ..Default::default()
+        });
         let (b, l) = (bus.clone(), lookup.clone());
         let terminals = TerminalWatcher::new(sessions, Arc::new(move |slug: &str, id: &str| emit_ticket(&b, &*l, slug, id)));
         Arc::new(Browsers {
@@ -340,6 +346,10 @@ impl DeviceInfo for Browsers {
 
     fn device_state(&self, slug: &str, id: &str) -> Option<Value> {
         self.devices.ticket_state(slug, id)
+    }
+
+    fn sign_in_pause(&self, slug: &str, id: &str) -> Option<Value> {
+        self.board_browsers.sign_in_pause_view(slug, id)
     }
 
     /// A run ended: its devices are freed and its board browsers let go (Bun's `releaseAll` and `release(key)`).

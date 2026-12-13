@@ -250,5 +250,18 @@
     "paths"
    ]
   }
+ },
+ {
+  "name": "browser_ask_sign_in",
+  "description": "The page shows a sign-in (or a QR code to link the account) that you can't get past: ask the user to sign in and wait. Don't sign in yourself. The task's page shows the user a banner with Open window and Done, carry on. Each call waits up to 4 minutes: while it says the user is still away, call it again. When the user is done it reloads your page and you carry on; after 30 minutes it tells you to stop.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "site": {
+     "type": "string",
+     "description": "The site that needs the sign-in, e.g. notion.so (default: your current tab's site)."
+    }
+   }
+  }
  }
 ]

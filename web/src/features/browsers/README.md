@@ -6,5 +6,6 @@ Shared browsers and devices, and the terminal view of the side panel (`TerminalV
 - `NewBrowserDialog.tsx`: New browser in two steps (name, note, logins, sharing; then the Chrome profile's sites to copy, Google signed in by hand). Import more logins is its second step.
 - `BrowserChoice.tsx`: the board, ticket and schedule browser choice (Any board browser, Only these, My own Chrome while allowed) and the helpers that read and save picks.
 - `DevicesDialog.tsx`: shared devices.
+- `SignInPause.tsx`: a task waiting for a sign-in in a board browser (`Ticket.signInPause`): the banner on top of the ticket, the same card in its chat (Open window, Done, carry on) and the board card's chip.
 
 Components are PascalCase `.tsx`, the rest camelCase. Unit tests sit next to their source (`*.test.ts`).

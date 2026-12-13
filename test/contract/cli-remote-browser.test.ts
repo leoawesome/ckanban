@@ -228,7 +228,7 @@ describe("browser-mcp", () => {
       const list = (await m.ask("tools/list")).result.tools;
       expect(list.map((t: any) => t.name)).toEqual([
         "browser_tabs", "browser_navigate", "browser_navigate_back", "browser_snapshot", "browser_click", "browser_type", "browser_press_key",
-        "browser_select_option", "browser_evaluate", "browser_wait_for", "browser_take_screenshot", "browser_file_upload",
+        "browser_select_option", "browser_evaluate", "browser_wait_for", "browser_take_screenshot", "browser_file_upload", "browser_ask_sign_in",
       ]);
       expect(list[1].description).toEndWith(' (Board browser "Fatt WhatsApp".)');
       expect(list[1].inputSchema).toEqual({ type: "object", properties: { url: { type: "string" } }, required: ["url"] });

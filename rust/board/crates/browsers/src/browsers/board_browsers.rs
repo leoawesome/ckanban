@@ -37,6 +37,10 @@ use super::js;
 use super::sign_in::{self, ByAddress, PageSignIn};
 use crate::prompts::js::{slice16, trim};
 
+#[path = "sign_in_pause.rs"]
+mod pause;
+pub use pause::{PAUSE_GRACE_MS, PAUSE_LIMIT_MS, PAUSE_NOTIFY_MS, PAUSE_WAIT_MS, Pause, PauseHooks, PauseState};
+
 pub const BROWSERS_DIR: &str = "browsers";
 /// Folders being removed go here first (outside `BROWSERS_DIR`, so they are never adopted again), then get deleted.
 const REMOVED_DIR: &str = "browsers-removed";
@@ -635,6 +639,8 @@ struct State {
     own_chrome: bool,
     /// The one-time setup that gave every browser its sharing and the list its default (`setup`): 0 until it ran.
     setup: u64,
+    /// Sign-in pauses by lease key (`sign_in_pause.rs`): a run's tab reached a sign-in page and it waits for the user.
+    pauses: HashMap<String, Pause>,
 }
 
 impl State {
@@ -658,6 +664,14 @@ impl State {
     }
     fn in_use(&self, id: &str) -> usize {
         self.leases.get(id).map_or(0, HashMap::len)
+    }
+    /// The runs holding `id` that aren't waiting in a sign-in pause on it (a paused run doesn't keep its window shut).
+    fn in_use_unpaused(&self, id: &str) -> usize {
+        self.leases.get(id).map_or(0, |l| l.keys().filter(|k| !self.paused_on(k, id)).count())
+    }
+    /// The run `key` waits in a sign-in pause on browser `id`.
+    fn paused_on(&self, key: &str, id: &str) -> bool {
+        self.pauses.get(key).is_some_and(|p| p.browser == id && p.state == PauseState::Waiting)
     }
     fn to_json(&self) -> Value {
         let mut running = Map::new();
@@ -746,6 +760,10 @@ pub struct BoardBrowsers {
     ticking: AtomicBool,
     stopped: AtomicBool,
     timer: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// What the board does when a sign-in pause changes, waits 2 minutes or runs out (`set_pause_hooks`).
+    pause_hooks: Mutex<PauseHooks>,
+    /// Wakes the runs' tools waiting in a sign-in pause.
+    pause_wake: tokio::sync::Notify,
 }
 
 impl BoardBrowsers {
@@ -764,6 +782,8 @@ impl BoardBrowsers {
             ticking: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
             timer: Mutex::new(None),
+            pause_hooks: Mutex::new(PauseHooks::default()),
+            pause_wake: tokio::sync::Notify::new(),
         })
     }
 
@@ -1475,8 +1495,12 @@ impl BoardBrowsers {
     /// Under the lock: `key` stops holding `id`. Returns `Some(id)` when it was the last holder and a window waits.
     fn drop_lease(s: &mut State, id: &str, key: &str, now: f64, stopped: bool) -> Option<String> {
         let set = s.leases.get_mut(id)?;
-        if set.remove(key).is_none() || !set.is_empty() {
+        if set.remove(key).is_none() {
             return None;
+        }
+        if !set.is_empty() {
+            // Only runs waiting in a sign-in pause still hold it: a window asked for meanwhile opens now.
+            return (s.in_use_unpaused(id) == 0 && s.pending.contains(id) && !stopped).then(|| id.to_string());
         }
         s.leases.remove(id);
         s.idle_since.insert(id.to_string(), now);
@@ -1502,9 +1526,11 @@ impl BoardBrowsers {
     pub fn release(self: &Arc<Self>, key: &str) {
         let mut open = Vec::new();
         let mut changed = false;
+        let ended: Option<Pause>;
         {
             let mut s = self.state.lock();
             s.grants.remove(key);
+            ended = s.pauses.remove(key);
             let now = (self.d.now)();
             let stopped = self.stopped.load(Ordering::SeqCst);
             let ids: Vec<String> = s.leases.iter().filter(|(_, l)| l.contains_key(key)).map(|(id, _)| id.clone()).collect();
@@ -1514,6 +1540,9 @@ impl BoardBrowsers {
             }
         }
         self.after_drop(open, changed);
+        if let Some(p) = ended {
+            self.pause_changed(&p);
+        }
     }
 
     /// Runs that made no browser call for `LEASE_IDLE_MS` let go (`expire_leases`, each upkeep tick); their next call
@@ -1529,6 +1558,7 @@ impl BoardBrowsers {
                 .leases
                 .iter()
                 .flat_map(|(id, l)| l.iter().filter(|(_, at)| now - **at >= LEASE_IDLE_MS).map(move |(k, _)| (id.clone(), k.clone())))
+                .filter(|(id, k)| !s.paused_on(k, id))
                 .collect();
             for (id, key) in idle {
                 open.extend(Self::drop_lease(&mut s, &id, &key, now, stopped));
@@ -1729,7 +1759,7 @@ impl BoardBrowsers {
         let later = format!("A task is using this browser now. Its window opens on this {MACHINE} once the task is done.");
         {
             let mut s = self.state.lock();
-            if s.rt(id).map(|r| r.mode) != Some(Mode::Visible) && s.in_use(id) > 0 {
+            if s.rt(id).map(|r| r.mode) != Some(Mode::Visible) && s.in_use_unpaused(id) > 0 {
                 s.pending.insert(id.to_string());
                 drop(s);
                 (self.on_change)();
@@ -1751,7 +1781,7 @@ impl BoardBrowsers {
                     self.show_window(rt, page.as_deref()).await;
                     return Ok((true, format!("The window is open on this {MACHINE}.")));
                 }
-                if self.in_use(id) > 0 {
+                if self.state.lock().in_use_unpaused(id) > 0 {
                     self.state.lock().pending.insert(id.to_string());
                     (self.on_change)();
                     return Ok((false, later.clone()));
@@ -1827,6 +1857,7 @@ impl BoardBrowsers {
 
     async fn tick_now(self: &Arc<Self>) {
         self.expire_leases();
+        self.pause_tick();
         // Strays left by runs, every `STRAYS_EVERY`. Only with the real Chrome (tests' stub and the contract tests'
         // `false` sit in no app folder).
         if ckanban_core::host::MAC && (self.d.chrome_bin)().and_then(|b| super::own_chrome::app_of(Path::new(&b))).is_some()

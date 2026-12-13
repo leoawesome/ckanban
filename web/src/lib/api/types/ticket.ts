@@ -278,6 +278,8 @@ export interface Ticket {
   review?: SentComment[] | null;
   /** Shared devices its run uses now (since when) and the ones it waits for; null when neither. */
   devices?: TicketDevices | null;
+  /** Its run (or a huddle helper on it) reached a sign-in page in a board browser and waits for the user to sign in. */
+  signInPause?: SignInPause | null;
   /** It would start now, but another ticket is editing the board's folder in place (board setting "One ticket at a time in my folder" on). */
   folderWait?: boolean;
   /** A main ticket's card: a task of it with no card of its own waits for the folder (same setting). */
@@ -597,4 +599,19 @@ export interface Handoff {
   from: ProviderId; to: ProviderId; at: string; reason: "limit" | "choice"; summaryFile?: string; summary: string; earlier: number;
   /** The old chat's entry count (conversation entry only); null when it can't be read. */
   messages?: number | null;
+}
+
+/** A run waiting for the user to sign in to a site in a board browser (`browser_ask_sign_in`). */
+export interface SignInPause {
+  /** The board browser's id and name. */
+  browser: string;
+  browserName: string;
+  /** The sign-in page's site ("notion.so") and how it reads ("WhatsApp"); null when unknown. */
+  site: string | null;
+  siteName: string;
+  /** The sign-in page Open window shows; null when unknown. */
+  url: string | null;
+  since: string;
+  /** When the run stops waiting (30 minutes after since). */
+  endsAt: string;
 }

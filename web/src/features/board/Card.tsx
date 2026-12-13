@@ -13,6 +13,7 @@ import { StallActions, stallWait } from "../../components/StallActions";
 import { clockTime, limitLabel, limitWait } from "../usage/limitText";
 import { accountSwapText, cardAccountLine, chromeLimitLabel, chromeWaitText } from "../claudeAccounts/accountsText";
 import { DeviceChips } from "../helper/Needs";
+import { SignInPauseChip } from "../browsers/SignInPause";
 import { ImportantStar } from "../../components/StarToggle";
 import { elapsed, fullTime, plainPreview, timeAgo } from "../../lib/time";
 import { planOf, planPct } from "../../lib/plan";
@@ -432,7 +433,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
           {tryIt.warn ? tryIt.text : <><span className="card-try-label">Try this:</span> {tryIt.text}</>}
         </div>
       )}
-      {(pill || facts.length > 0 || modelWarn || ticket.scheduleId || ticket.needs?.length || ticket.devices || ticket.followUp || shape || sameFiles || bigChange || ideas || hasJobs || ticket.terminalOpen || extras.length > 0) && (
+      {(pill || facts.length > 0 || modelWarn || ticket.scheduleId || ticket.needs?.length || ticket.devices || ticket.signInPause || ticket.followUp || shape || sameFiles || bigChange || ideas || hasJobs || ticket.terminalOpen || extras.length > 0) && (
         <div className="card-meta" id={a11yId && `${a11yId}-meta`}>
           {pill}
           {ticket.scheduleId && (
@@ -442,6 +443,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
           )}
           <ModelWarningChip warning={modelWarn} />
           <DeviceChips ticket={ticket} />
+          <SignInPauseChip ticket={ticket} />
           {/* Why Claude stopped following up is history: the ticket shows it, the card doesn't. */}
           {limit && ticket.followUp && (
             <FollowUpChip slug={limit.slug} ticket={ticket} onError={limit.onError} disabled={dragging} />

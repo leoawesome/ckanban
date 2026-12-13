@@ -122,8 +122,12 @@ pub fn mcp_servers(tools: &BoardTools, identity: &Identity, planning: bool, daem
     let mut m = Map::new();
     for (k, v) in &tools.servers {
         if k != BOARD_SERVER
-            && let Some(e) = other_server(v, daemon)
+            && let Some(mut e) = other_server(v, daemon)
         {
+            // A board browser's `browser_ask_sign_in` waits up to 4 minutes for the user (past Codex's 60 seconds).
+            if k.starts_with("browser-") {
+                e["tool_timeout_sec"] = json!(BOARD_TOOL_TIMEOUT_SEC);
+            }
             m.insert(k.clone(), e);
         }
     }

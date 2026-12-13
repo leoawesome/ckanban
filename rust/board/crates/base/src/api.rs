@@ -124,6 +124,10 @@ pub trait DeviceInfo: Send + Sync {
     fn terminal_open(&self, _slug: &str, _id: &str) -> bool {
         false
     }
+    /// The ticket's run waits for the user to sign in to a site in a board browser (`signInPause`); None otherwise.
+    fn sign_in_pause(&self, _slug: &str, _id: &str) -> Option<Value> {
+        None
+    }
 }
 
 /// Copies of the folder and landing (`board-main.ts`, `board-repo.ts`).

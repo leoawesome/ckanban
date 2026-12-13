@@ -323,6 +323,9 @@ routes.
 - `own_chrome.rs`: the board's own copy of Chrome ("Board Chrome", `<data>/browser-chrome/<version>/`), a renamed
   clone board browsers run from, so the Dock's Chrome icon never wakes a hidden board browser instead of the user's
   Chrome. Logins use `--use-mock-keychain`, since the copy is signed for this Mac only.
+- `sign_in_pause.rs` (a child module of `board_browsers.rs`): a run's tab hit a sign-in page and it waits for the user
+  (`ask_sign_in`, the ticket's banner, the 2-minute notice, the 30-minute end; `sign_in_pause_started` is the hook for
+  "a pause started").
 - `board_browsers.rs`, `cdp.rs`, `sign_in.rs`: board browsers on their own Chrome, the debugging port client, the
   sign-in check and screen. Chromes are detached (own session), so they outlive any daemon. At start (`init`) Rust
   adopts every Chrome still running on a board browser's folder, Bun's included: it reads Bun's

@@ -568,6 +568,31 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
             eprintln!("[browsers] {name} ({bid}): logged-out alert sent{}", if err.is_some() { " (one channel failed; see Settings, Notifications)" } else { "" });
         });
     }));
+    // Sign-in pause (browsers/sign_in_pause.rs): after 2 minutes the user is told; a run still paused after the 30
+    // minutes and the grace time is stopped, with a note on its ticket saying why.
+    {
+        let bb = &browsers.board_browsers;
+        let mut hooks = bb.pause_hooks();
+        let w = helper.watch.clone();
+        hooks.waiting = Some(Arc::new(move |p: &browsers::board_browsers::Pause| {
+            let (w, slug, id, name, site) = (w.clone(), p.holder.slug.clone(), p.holder.id.clone(), p.browser_name.clone(), p.site_name());
+            tokio::spawn(async move {
+                if let Some(e) = w.sign_in_waiting(&slug, &id, &name, &site).await {
+                    eprintln!("[browsers] sign-in reminder for {slug}/{id}: one channel failed: {e}");
+                }
+            });
+        }));
+        let r = runs.clone();
+        hooks.expired = Some(Arc::new(move |p: &browsers::board_browsers::Pause| {
+            if p.holder.kind != "task" {
+                return;
+            }
+            let (slug, id) = (p.holder.slug.as_str(), p.holder.id.as_str());
+            r.note(slug, id, &format!("Stopped: waited 30 minutes for a sign-in to {} in the board browser \"{}\". Sign in there (More, Browsers, Open window), then run it again.", p.site_name(), p.browser_name));
+            r.stop(slug, id);
+        }));
+        bb.set_pause_hooks(hooks);
+    }
     let index = core.index.clone();
     let stop = helper.start(core.bus.clone(), ckanban_board::helper::Timing::default(), Arc::new(move || {
         index.wait_loaded(Duration::from_secs(600));

@@ -86,6 +86,7 @@ import { LINK_CHIPS, windowRoom, besideRoom, CHANGES_WIDTH, CHAT_ROOM, clampWidt
 import { useGoTo } from "./useGoTo";
 import { useDrawerSync } from "./useDrawerSync";
 import { usePanelKeys } from "./usePanelKeys";
+import { SignInPauseBanner } from "../browsers/SignInPause";
 import { useDrawerTabs } from "./useDrawerTabs";
 
 /** Ticket view: details on the left, the chat with Claude filling the right side. */
@@ -974,6 +975,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
               </div>
             )}
             <FixChecksBanner slug={slug} ticket={ticket} onError={onError} />
+            {/* The task waits for the user to sign in to a site in a board browser; its chat shows the same card. */}
+            <SignInPauseBanner slug={slug} ticket={ticket} onError={onError} />
             {limitWait(ticket) && (
               <LimitBanner slug={slug} ticket={ticket} chromeLine={chromeLimitLine(ticket)} onError={onError}
                 details={<>{chromeWhyText(ticket.limit?.chromeWhy) && <span>{chromeWhyText(ticket.limit?.chromeWhy)}</span>}{limitHint(ticket)}{ticket.limit?.message && <span className="muted small">{ticket.limit.message}</span>}</>} />

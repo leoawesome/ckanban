@@ -294,9 +294,11 @@ fn board_browsers_note(list: &[BoardBrowserChoice], with_chrome: bool, claude: b
         &turn,
         r#"
 - Wait for a page to be ready with `browser_wait_for` (a text or element you expect), not a fixed delay. Right after a browser starts, sites like WhatsApp Web can take up to a minute.
-- If a site shows a sign-in page or a QR code instead of the account, stop: don't sign in yourself. Tell the user to open More, then Browsers, press Sign in on ""#,
+- If a site shows a sign-in page or a QR code instead of the account and you can't go on without it, don't sign in yourself: call that browser's `browser_ask_sign_in` tool (for example `mcp__"#,
+        list.iter().find(|b| b.available).map(|b| b.server.as_str()).unwrap_or("browser-<id>"),
+        "__browser_ask_sign_in`) and wait. The user sees a banner on this task with Open window and Done, carry on. Each call waits up to 4 minutes; while it says the user is still away, call it again and do nothing else. When the user is done it reloads your page: carry on. If it says 30 minutes passed, stop and end your run as blocked, saying which site needs a sign-in in which browser (\"",
         named,
-        "\", sign in in the window that opens and close it; then ask again.",
+        "\").",
     )
 }
 

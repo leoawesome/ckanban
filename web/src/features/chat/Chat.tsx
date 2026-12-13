@@ -97,6 +97,7 @@ import { SnippetButtons } from "./SnippetButtons";
 import { quickReplies } from "./quickReplyRules";
 import { useQueuedEdits } from "./useQueuedEdits";
 import { useChatRewind } from "./useChatRewind";
+import { SignInPauseBanner } from "../browsers/SignInPause";
 
 /** When a block happened, for turns and placing notes: a group of steps counts from its last step (a turn's merged
  *  steps sit after its replies). */
@@ -1286,6 +1287,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         })()}
         <ReplyAnnouncer live={!!live} />
         {running && !live && !!ticket.waitingOn?.length && <WaitingCard tasks={ticket.waitingOn} />}
+        <SignInPauseBanner slug={slug} ticket={ticket} onError={onError} place="chat" />
         {!running && ticket.outcome === "stopped" && blocks.length > 0 && speaker(blocks[blocks.length - 1]) === "claude" && !pending.length && (
           <div className="chat-note stopped">Stopped</div>
         )}

@@ -7488,3 +7488,24 @@ ul.family-tab-tree { list-style: none; margin: 0; }
   .bw-foot .btn { flex: 1; min-height: var(--tap); }
   .bw-foot .why-off { flex-basis: 100%; }
 }
+
+/* Sign-in pause (SignInPause.tsx): a task waits for the user to sign in to a site in a board browser. The banner on
+   top of the ticket and the same card in its chat; two full-size buttons that share a row and wrap on a phone. */
+.sign-in-pause {
+  display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4); margin: var(--sp-3) var(--sp-4) 0;
+  background: var(--warn-soft); color: var(--text); border: 1px solid var(--warn); border-radius: var(--r-md);
+}
+.sign-in-pause.sip-chat { margin: var(--sp-3) 0; max-width: var(--thread-max); }
+.sip-head { display: flex; align-items: center; gap: var(--sp-3); color: var(--warn); font-size: var(--fs-lg); overflow-wrap: anywhere; }
+.sip-head .icon { flex: none; }
+.sip-text { margin: 0; font-size: var(--fs-md); }
+.sip-actions { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
+.sip-actions .btn { min-height: var(--tap); padding: var(--sp-3) var(--sp-5); font-size: var(--fs-md); flex: 0 1 auto; }
+.sip-meta { font-size: var(--fs-xs); color: var(--muted); }
+.sip-said:empty { display: none; }
+.sip-said { font-size: var(--fs-sm); }
+@media (max-width: 720px) {
+  .sign-in-pause { margin: var(--sp-3) var(--sp-3) 0; }
+  .sign-in-pause.sip-chat { margin: var(--sp-3) 0; }
+  .sip-actions .btn { flex: 1 1 0; }
+}

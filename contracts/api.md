@@ -140,12 +140,14 @@ ticket PATCH.
 Most ticket routes return a `TicketView`: a `Ticket` plus these fields (built by `view()` in http.ts): `running`,
 `holdsSlot`, `resumeCommand`, `session` (`SessionSummary`, session.ts, or null; with a pending ticket proposal it
 also has `pendingProposalId`, the card's id), `links`, `outputDir`, `shareJobs`,
-`canCopyFile`, `terminalOpen`, `recovery`, `devices`, `chromeAbove`, `browsersAbove`, `folderWait`, `taskFolderWait` (main tickets), `folderShare`, `sameFiles`, `userWait`,
+`canCopyFile`, `terminalOpen`, `recovery`, `devices`, `signInPause`, `chromeAbove`, `browsersAbove`, `folderWait`, `taskFolderWait` (main tickets), `folderShare`, `sameFiles`, `userWait`,
 `attention`, `snoozed`, `huddleBusy`, `huddleLine`, `costUsd`, `planUsed`, `runCap`; for a main ticket also `familyWorking`,
 `stepsRunning`, `familyCard` (with `plan`, the feature's plan %); for a sub-feature `subFeatureOf`; for a tool ticket `mainTicket`. Board listings add
 `feature: true` on open features. `links` is `{url, label, at, source}[]` newest first (`board/links.ts`): claude.ai
 artifact URLs from the ticket's session, its huddle teammates' sessions (`huddle:@<handle>`) and its `ai` comments
 (`result`; label from the Markdown link text, else `claude.ai artifact`), plus its share links (`share`).
+`signInPause` is null unless its run (or a huddle helper working on it) waits in a sign-in pause:
+`{browser, browserName, site, siteName, url, since, endsAt}` (see Browsers and devices).
 
 ### Event stream
 
@@ -567,6 +569,18 @@ data-files.md (`board-browsers.json`, one-time setup); a new install starts with
   runs read their browsers only once the one-time setup has run (at most 60 s wait). Letting go of that device
   (`release_devices`, or the user's Free it) ends the run's hold on the browser at once; a run's end frees both
   (`release_all`).
+- Sign-in pause (`browsers/sign_in_pause.rs`): a run's `browser_ask_sign_in` sends `sign-in-pause` with its secret.
+  The first call starts the run's pause (the ticket's `signInPause`, a `ticket.updated`); every call waits until the
+  user is done, the pause runs out or `waitMs` passes (default and most 240000), keeps the run's hold on the browser
+  (a paused run never lets go for being idle) and answers `{state, site, siteName, browser, waitedMs, url}` with state
+  `waiting`, `done` or `expired`; after a done answer the next call starts a new pause (two calls waiting at
+  once both hear done). The 30 minutes are the run's: once expired, every later call answers `expired` and a call
+  after the run was told stops the run. `url` is kept without its query or fragment. A paused run doesn't keep the browser's
+  window shut: open (and `sign-in-pause/open`) opens it at once when only paused runs hold it (a hidden Chrome is
+  closed and started with the window; the run's tab is opened again when it carries on). After 2 minutes the user is
+  told once (an urgent notice on every channel that is on, Telegram included, linking to the ticket); after 30
+  minutes the pause runs out and the run is told to stop as blocked; a run still holding it 3 minutes later is stopped
+  by the board with a note. The run's end clears its pause. Only the site's name is logged, never the address.
 - close on a browser that isn't running: 200 `closed: true`. screen and input: 404 unknown, 409 when it isn't
   running or doesn't need sign-in; input checks its shape first (400 for a tap outside 0..1, an unknown key or type).
 - DELETE moves its folder out of `browsers/` at once and deletes it in the background.
@@ -600,6 +614,9 @@ field) while `ownChrome` is off 400. Picks already saved are always read as they
 | POST | `/api/board-browsers/:id/ensure` | body ignored | 200 `{ok: true, port}` | 404 unknown browser, 409 no run is using it |
 | POST | `/api/board-browsers/:id/claim` | `{token}`: the run's secret from its `browser-mcp --claim` | 200 `{ok: true, port, single}` (`single`: one task at a time now) | 403 no live run has that secret or its run didn't pick this browser, 404 unknown browser, 409 a `single` browser whose device the run's ticket doesn't hold, `BrowserError` when Chrome can't start |
 | POST | `/api/board-browsers/:id/tab` | `{token, target}`: the run's secret and the id of the tab its tools work in now (sent by `browser-mcp` when it selects a tab: on a shared browser only a tab it opened) | 200 `{ok: true}`; kept in memory until the run ends | 400 not a tab id, 403 no live run has that secret or its run didn't pick this browser |
+| POST | `/api/board-browsers/:id/sign-in-pause` | `{token, site?, url?, waitMs?}`: the run's secret from its `browser-mcp --claim`; `url` an http(s) sign-in page | 200 `{state: "waiting" \| "done" \| "expired", site, siteName, browser, waitedMs, url}` | 403 no live run has that secret or its run didn't pick this browser, 404 unknown browser |
+| POST | `/api/board-browsers/:id/sign-in-pause/open` | `{slug, ticket}`; user only | 200 `{ok: true, opened, message}` (`openWindow()` at the pause's page) | 400 bad slug or ticket, 403, 404 no pause of that ticket on this browser, `BrowserError` |
+| POST | `/api/board-browsers/:id/sign-in-pause/done` | `{slug, ticket}`; user only | 200 `{ok: true}`: the run's waiting call answers `done` | 400, 403, 404 no pause of that ticket on this browser |
 | POST | `/api/board-browsers` | `{name, note?, sharing?}`; user only | 200 `BrowsersView` plus `added` (new id) | 403, `BrowserError` status |
 | PATCH | `/api/board-browsers` | `{ownChrome: boolean}`; user only | 200 `BrowsersView` | 403, 400 |
 | PATCH | `/api/board-browsers/:id` | `{name?, keepRunning?, startUrl?, note?, sharing?, default?}`; user only | 200 `BrowsersView` | 403, `BrowserError` |

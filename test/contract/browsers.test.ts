@@ -377,6 +377,66 @@ describe("board browsers (/api/board-browsers)", () => {
     expect((await user("GET", live)).status).toBe(204);
   }, MANY_USER_REQUESTS_MS);
 
+  test("sign-in pause: a run's tools ask, the ticket shows it, Open window and Done, carry on answer it; the run's end clears it", async () => {
+    const t = await ticket("Needs a sign-in");
+    const calls = () => readFileSync(d.env.FAKE_ARGS_FILE, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    const sent = existsSync(d.env.FAKE_ARGS_FILE) ? calls().length : 0;
+    await startRun(t);
+    const everyday = (c: any): string[] | null => {
+      const i = c.args.indexOf("--mcp-config");
+      const a: string[] | undefined = i < 0 ? undefined : JSON.parse(c.args[i + 1]).mcpServers?.["browser-everyday"]?.args;
+      // Only the run's own tools carry a claim (other calls, like a chat's, have none).
+      return a?.includes("--claim") ? a : null;
+    };
+    const tool: string[] = await until(() => (existsSync(d.env.FAKE_ARGS_FILE) ? calls().slice(sent).map(everyday).find(Boolean) ?? null : null), 10_000, "the run's Claude");
+    const token = tool[tool.indexOf("--claim") + 1];
+    const url = "/api/board-browsers/everyday/sign-in-pause";
+    // Only the run's own secret starts a pause.
+    expect((await d.api("POST", url, {})).status).toBe(403);
+    expect((await d.api("POST", url, { token: "0".repeat(48) })).status).toBe(403);
+    expect((await d.api("POST", "/api/board-browsers/nope/sign-in-pause", { token })).status).toBe(403);
+    expect((await getTicket(t)).signInPause).toBe(null);
+
+    const first = await d.api("POST", url, { token, url: "https://www.notion.so/login?next=x", waitMs: 0 });
+    expect(first.status).toBe(200);
+    expect(first.data).toMatchObject({ state: "waiting", site: "notion.so", siteName: "notion.so", browser: "Everyday", url: "https://www.notion.so/login" });
+    expect(typeof first.data.waitedMs).toBe("number");
+    const pause = (await getTicket(t)).signInPause;
+    expect(pause).toMatchObject({ browser: "everyday", browserName: "Everyday", site: "notion.so", siteName: "notion.so", url: "https://www.notion.so/login" });
+    expect(Date.parse(pause.endsAt) - Date.parse(pause.since)).toBe(30 * 60_000);
+
+    // The buttons are the user's; a wrong ticket or a bad body is refused.
+    const done = "/api/board-browsers/everyday/sign-in-pause/done";
+    expect((await d.api("POST", done, { slug: SLUG, ticket: t }, origin())).status).toBe(403);
+    expect((await user("POST", done, { slug: SLUG, ticket: "../x" })).status).toBe(400);
+    expect((await user("POST", done, { slug: SLUG, ticket: "t_none" })).status).toBe(404);
+    expect((await user("POST", "/api/board-browsers/everyday/sign-in-pause/open", { slug: SLUG, ticket: "t_none" })).status).toBe(404);
+
+    // Open window: the browser starts with a window at the sign-in page, though the paused run holds it.
+    const before = d.chromeStarts().length;
+    await user("POST", "/api/board-browsers/everyday/sign-in-pause/open", { slug: SLUG, ticket: t });
+    await until(() => d.chromeStarts().length > before, 10_000, "a Chrome start with a window");
+    const shown = d.chromeStarts()[before];
+    expect(shown.some((a) => a.startsWith("--headless"))).toBe(false);
+    expect(shown[shown.length - 1]).toBe("https://www.notion.so/login");
+
+    // A waiting call answers as soon as the user presses Done, carry on; the ticket's banner goes.
+    const waiting = d.api("POST", url, { token, waitMs: 20_000 });
+    await Bun.sleep(300);
+    expect((await user("POST", done, { slug: SLUG, ticket: t })).status).toBe(200);
+    const answer = await waiting;
+    expect(answer.data.state).toBe("done");
+    expect((await getTicket(t)).signInPause).toBe(null);
+    expect((await user("POST", done, { slug: SLUG, ticket: t })).status).toBe(404);
+
+    // A new pause ends with the run.
+    expect((await d.api("POST", url, { token, site: "x.com", waitMs: 0 })).data).toMatchObject({ state: "waiting", site: "x.com" });
+    expect((await getTicket(t)).signInPause.site).toBe("x.com");
+    await stopRun(t);
+    expect((await getTicket(t)).signInPause).toBe(null);
+    expect((await d.api("POST", url, { token, waitMs: 0 })).status).toBe(403);
+  }, 60_000);
+
   test("DELETE removes it and its folder", async () => {
     const folder = join(d.home, "browsers", id);
     expect((await d.api("DELETE", `/api/board-browsers/${id}`, undefined, origin())).status).toBe(403);

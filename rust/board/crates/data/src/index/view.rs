@@ -40,6 +40,10 @@ pub trait Live: Send + Sync {
     /// The ticket's open huddle (`HostHuddle`), None without one.
     fn host(&self, slug: &str, id: &str) -> Option<Value>;
     fn devices(&self, slug: &str, id: &str) -> Value;
+    /// `signInPause`: the run waits for the user to sign in to a site in a board browser, else null.
+    fn sign_in_pause(&self, _slug: &str, _id: &str) -> Value {
+        Value::Null
+    }
     fn share_jobs(&self, slug: &str, id: &str) -> Vec<Value>;
     fn terminal_open(&self, slug: &str, id: &str) -> bool;
     fn folder_wait(&self, slug: &str, ticket: &Tk) -> bool;
@@ -98,6 +102,9 @@ impl Live for ServicesLive {
     }
     fn devices(&self, slug: &str, id: &str) -> Value {
         self.services.devices.device_state(slug, id).unwrap_or(Value::Null)
+    }
+    fn sign_in_pause(&self, slug: &str, id: &str) -> Value {
+        self.services.devices.sign_in_pause(slug, id).unwrap_or(Value::Null)
     }
     fn share_jobs(&self, slug: &str, id: &str) -> Vec<Value> {
         self.services.satellite.share_jobs(slug, id)
@@ -350,6 +357,8 @@ impl Viewer {
         m.insert("terminalOpen".into(), live.terminal_open(slug, id).into());
         m.insert("recovery".into(), if running { Value::Null } else { recovery_for(t.s("error")) });
         m.insert("devices".into(), live.devices(slug, id));
+        // While its run (or a huddle helper working on it) waits for the user to sign in; the pause ends with the run.
+        m.insert("signInPause".into(), live.sign_in_pause(slug, id));
         m.insert("chromeAbove".into(), legacy_chrome(&above));
         m.insert("browsersAbove".into(), above);
         m.insert("folderWait".into(), live.folder_wait(slug, t).into());

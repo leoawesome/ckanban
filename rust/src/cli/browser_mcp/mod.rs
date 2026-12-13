@@ -37,6 +37,9 @@ const TOOLS_JSON: &str = include_str!("tools.json");
 const USAGE: &str = "usage: ckanban browser-mcp --id <id> --dir <data folder> [--name <name>] [--out <folder>]";
 /// How often a working run tells the board it still uses the browser (well inside the board's 5 idle minutes).
 const TOUCH_EVERY: Duration = Duration::from_secs(60);
+/// One `browser_ask_sign_in` call's longest wait (the board's `PAUSE_WAIT_MS`); `CKANBAN_SIGN_IN_WAIT_MS` sets it
+/// shorter (tests).
+const SIGN_IN_WAIT_MS: u64 = 240_000;
 
 fn ms(n: u64) -> Duration {
     Duration::from_millis(n)
@@ -502,6 +505,105 @@ impl BrowserMcp {
         }
     }
 
+    /// The page's address and title, or None when it doesn't answer.
+    async fn page_info(&self, sid: &str) -> Option<(String, String)> {
+        let v = self.evaluate("({ t: document.title, u: location.href })", sid, ms(5000)).await.ok()??;
+        Some((v.get("u").and_then(Value::as_str)?.to_string(), v.get("t").and_then(Value::as_str).unwrap_or("").to_string()))
+    }
+
+    /// After opening a page: a line when the board's sign-in check (`sign_in.rs`) reads it as a login page.
+    async fn sign_in_hint(&self, sid: &str) -> String {
+        let Some((url, title)) = self.page_info(sid).await else { return String::new() };
+        if ckanban_board::browsers::sign_in::classify_by_address(&url, &title) != Some(ckanban_board::browsers::sign_in::ByAddress::Known(ckanban_board::browsers::sign_in::PageSignIn::Out)) {
+            return String::new();
+        }
+        let site = ckanban_board::browsers::sign_in::site_name(ckanban_board::browsers::sign_in::site_of(&url).as_deref());
+        if self.claim.is_some() {
+            format!("\n(This is a sign-in page for {site}. If the task can't go on without signing in, call browser_ask_sign_in and wait for the user; don't sign in yourself.)")
+        } else {
+            format!("\n(This is a sign-in page for {site}. Don't sign in yourself: if the task can't go on without it, say so in your reply.)")
+        }
+    }
+
+    /// The run's tab in a live browser: (targetId, sessionId) when it still exists, without opening a new one.
+    async fn live_tab(&self) -> Option<(String, String)> {
+        let cdp = self.connect().await.ok()?;
+        let cur = self.st().current.clone()?;
+        cdp.send("Target.getTargetInfo", json!({ "targetId": cur.0 }), None, ms(5000)).await.ok()?;
+        Some(cur)
+    }
+
+    /// `browser_ask_sign_in`: asks the user to sign in (the board shows the task's banner) and waits for one call's
+    /// time. Done: the page is reloaded (or opened again in a new tab when the browser restarted with its window) and
+    /// the run carries on. Ran out (30 minutes): the run is told to stop as needing the user.
+    async fn ask_sign_in(&self, a: &Value) -> R<String> {
+        let Some(token) = &self.claim else {
+            return Err(format!("This browser can't pause to ask for a sign-in here. Don't sign in yourself: say in your reply which site needs a sign-in in the board browser \"{}\".", self.name));
+        };
+        let tab = self.live_tab().await;
+        let url = match &tab {
+            Some(t) => self.page_info(&t.1).await.map(|(u, _)| u),
+            None => None,
+        };
+        let site = a.get("site").and_then(Value::as_str).map(str::to_string);
+        let wait = std::env::var("CKANBAN_SIGN_IN_WAIT_MS").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(SIGN_IN_WAIT_MS).min(SIGN_IN_WAIT_MS);
+        let unreachable = || format!("The board didn't answer, so the user couldn't be asked. Don't sign in yourself: stop and say in your reply which site needs a sign-in in the board browser \"{}\".", self.name);
+        let c = reqwest::Client::builder().no_proxy().timeout(ms(wait + 60_000)).build().map_err(|_| unreachable())?;
+        let id = super::http::enc(&self.id);
+        let r = c
+            .post(format!("http://localhost:{}/api/board-browsers/{id}/sign-in-pause", self.port))
+            .header("content-type", "application/json")
+            .body(stringify(&json!({ "token": token, "site": site, "url": url, "waitMs": wait })))
+            .send()
+            .await
+            .map_err(|_| unreachable())?;
+        let ok = r.status().is_success();
+        let body = r.text().await.ok().and_then(|t| bjs::parse(&t)).unwrap_or(Value::Null);
+        if !ok {
+            let why = body.get("error").and_then(Value::as_str).unwrap_or("the board refused");
+            return Err(format!("The user couldn't be asked: {why} Don't sign in yourself: say in your reply which site needs a sign-in in the board browser \"{}\".", self.name));
+        }
+        let site_name = body.get("siteName").and_then(Value::as_str).unwrap_or("the site").to_string();
+        let browser = body.get("browser").and_then(Value::as_str).unwrap_or(&self.name).to_string();
+        let mins = (body.get("waitedMs").and_then(Value::as_f64).unwrap_or(0.0) / 60_000.0).floor() as u64;
+        match body.get("state").and_then(Value::as_str) {
+            Some("waiting") => Ok(format!(
+                "Still waiting for the user to sign in to {site_name} in the board browser \"{browser}\" ({mins} min so far). The task's page shows them Open window and Done, carry on. Call browser_ask_sign_in again now to keep waiting; don't use this browser or do other work meanwhile."
+            )),
+            Some("done") => {
+                // The window may have restarted Chrome: connect again and find the tab, else open the page anew.
+                let _ = self.hold(true).await;
+                let back = body.get("url").and_then(Value::as_str).map(str::to_string);
+                let (what, sid) = match self.live_tab().await {
+                    Some(t) => {
+                        // Told again for the ticket's live picture (a new tab is told when it attaches).
+                        self.report_tab(&t.0);
+                        let _ = self.send("Page.reload", json!({}), Some(&t.1)).await;
+                        ("Reloaded your page.", Some(t.1))
+                    }
+                    None => match back.as_deref().map(site_ok) {
+                        Some(Ok(u)) => match self.new_tab(&u).await {
+                            Ok(t) => ("Your tab had closed, so the sign-in page's address was opened again in a new tab of your own.", Some(t.1)),
+                            Err(_) => ("Your tab had closed and it couldn't be opened again: open the page again.", None),
+                        },
+                        _ => ("Your tab had closed: open the page again.", None),
+                    },
+                };
+                let place = match &sid {
+                    Some(sid) => {
+                        self.wait_ready(sid).await;
+                        format!("\n{}{}", self.where_(sid).await, self.sign_in_hint(sid).await)
+                    }
+                    None => String::new(),
+                };
+                Ok(format!("The user says they signed in to {site_name}. {what}{place}\nCarry on with the task. If the page still asks for a sign-in, call browser_ask_sign_in again."))
+            }
+            _ => Ok(format!(
+                "Nobody signed in to {site_name} in the board browser \"{browser}\" within 30 minutes. Stop now and don't try other ways in: end your run as blocked (needs the user), saying in plain words that the task needs a sign-in to {site_name} in the board browser \"{browser}\" (More, Browsers, Open window) and should be run again after that."
+            )),
+        }
+    }
+
     async fn tabs(&self) -> R<Vec<(String, String, String)>> {
         let r = self.send("Target.getTargets", json!({}), None).await?;
         let list = r.get("targetInfos").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -628,8 +730,10 @@ impl BrowserMcp {
                 }
                 let ready = self.wait_ready(&s.1).await;
                 let elsewhere = ckanban_board::browsers::board_browsers::signed_in_elsewhere(&url, &self.signed_in).map(|h| format!("\n{h}")).unwrap_or_default();
-                text(format!("{}{}{elsewhere}", self.where_(&s.1).await, if ready { "" } else { "\n(Still loading: use browser_wait_for.)" }))
+                let hint = self.sign_in_hint(&s.1).await;
+                text(format!("{}{}{elsewhere}{hint}", self.where_(&s.1).await, if ready { "" } else { "\n(Still loading: use browser_wait_for.)" }))
             }
+            "browser_ask_sign_in" => self.ask_sign_in(a).await.map(Value::String),
             "browser_navigate_back" => {
                 let s = self.page().await?;
                 self.eval30("history.back()", &s.1).await?;

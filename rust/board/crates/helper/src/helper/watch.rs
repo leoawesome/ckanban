@@ -558,6 +558,20 @@ impl Watcher {
         first_error(&results)
     }
 
+    /// A task has waited 2 minutes in a sign-in pause: its tab in a board browser reached a site's sign-in page and it
+    /// waits for the user (every channel that is on, Telegram included). A click opens the ticket, where the banner has
+    /// "Open window" and "Done, carry on". None: sent; Some: the first channel error.
+    pub async fn sign_in_waiting(&self, slug: &str, id: &str, browser: &str, site: &str) -> Option<String> {
+        let title = self.core.board.ticket(slug, id).map(|t| t.title.clone()).unwrap_or_default();
+        let body = format!("A task is waiting for you: sign in to {site} in the board browser \"{browser}\".");
+        let task = if title.is_empty() { String::new() } else { format!("\n\nTask: {title}") };
+        let text = format!("{body}{task}\n\nOpen the task and press Open window, sign in there, then press Done, carry on. It stops by itself after 30 minutes.");
+        let m = NewMessage::new("urgent", body.clone(), text.clone());
+        let out = OutBody::new("urgent", "Sign-in needed", &body, &text, Some(self.core.link(slug, Some(id)))).with("urgent", true).with("tag", format!("sign-in-{slug}-{id}"));
+        let (_, results) = self.core.send(m, out, None).await;
+        first_error(&results)
+    }
+
     /// A one-time job failed after the ticket that scheduled it was deleted: there is no ticket to note it on, so the
     /// user hears it the way a failed run is told (every channel that is on, when "failed" alerts are on). A click
     /// opens the board. None: sent (or "failed" alerts are off); Some: the first channel error.

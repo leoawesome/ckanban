@@ -117,6 +117,10 @@ export const api = {
   /** Deletes its folder and logins; refused while a task uses it. */
   removeBoardBrowser: (id: string) => req<BrowsersState>("DELETE", `/api/board-browsers/${encodeURIComponent(id)}`),
   /** Sign in / Open window: a visible window on the Mac (url: the site to open). opened false: it opens once the task using it is done. */
+  /** A paused task's "Open window": the board browser's own window at the sign-in page. */
+  signInPauseOpen: (id: string, slug: string, ticket: string) => req<{ ok: true; opened: boolean; message: string }>("POST", `/api/board-browsers/${encodeURIComponent(id)}/sign-in-pause/open`, { slug, ticket }),
+  /** A paused task's "Done, carry on": its run reloads its page and goes on. */
+  signInPauseDone: (id: string, slug: string, ticket: string) => req<{ ok: true }>("POST", `/api/board-browsers/${encodeURIComponent(id)}/sign-in-pause/done`, { slug, ticket }),
   openBoardBrowser: (id: string, url?: string) => req<BrowsersState & { opened: boolean; message: string }>("POST", `/api/board-browsers/${encodeURIComponent(id)}/open`, url ? { url } : {}),
   /** A live picture of a logged-out browser's login tab (an object URL; revoke it when replaced). */
   boardBrowserScreen: async (id: string): Promise<string> => {

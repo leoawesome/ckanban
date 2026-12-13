@@ -246,6 +246,19 @@ impl Browsers {
             bb.report_tab(token, &id, target).map_err(be)?;
             return ctx.ok(json!({ "ok": true }));
         }
+        // A run's browser tools: its tab reached a sign-in page it can't pass, so it asks the user and waits (at most
+        // `PAUSE_WAIT_MS` per call; the tools call again). Only that run's secret works.
+        if p.len() == 3 && p[2] == "sign-in-pause" && m == Method::POST {
+            let b = body_or_empty(req).await?;
+            let s = |k: &str| field(&b, k).and_then(Value::as_str).map(str::to_string);
+            let token = s("token").unwrap_or_default();
+            let wait = match field(&b, "waitMs") {
+                Some(Value::Number(n)) => n.as_f64().filter(|x| x.is_finite()).unwrap_or(super::board_browsers::PAUSE_WAIT_MS),
+                _ => super::board_browsers::PAUSE_WAIT_MS,
+            };
+            let v = bb.ask_sign_in(&token, &id, s("site").as_deref(), s("url").as_deref(), wait).await.map_err(be)?;
+            return ctx.ok(v);
+        }
         // Everything else is the user's, from the board in a browser (checked before the route is matched).
         ctx.user_only(m, req.headers(), peer, "Changing board browsers").await?;
         let view = || self.browsers_view();
@@ -282,6 +295,21 @@ impl Browsers {
             let b = body_or_empty(req).await?;
             let (opened, message) = bb.open_window(&id, field(&b, "url").unwrap_or(&Value::Null)).await.map_err(be)?;
             return ctx.ok(merge(view(), json!({ "opened": opened, "message": message })));
+        }
+        // The ticket's sign-in pause: "Open window" (the browser's window at the sign-in page) and "Done, carry on".
+        if p.len() == 4 && p[2] == "sign-in-pause" && (p[3] == "open" || p[3] == "done") && m == Method::POST {
+            let b = body_or_empty(req).await?;
+            let s = |k: &str| field(&b, k).and_then(Value::as_str).unwrap_or("").to_string();
+            let (slug, ticket) = (s("slug"), s("ticket"));
+            if !super::safe_segment(&slug) || !TICKET_RE.is_match(&ticket) {
+                return Err(http(400, "Send the task's board (slug) and ticket."));
+            }
+            if p[3] == "done" {
+                bb.sign_in_done(&slug, &ticket, &id).map_err(be)?;
+                return ctx.ok(json!({ "ok": true }));
+            }
+            let (opened, message) = bb.sign_in_open(&slug, &ticket, &id).await.map_err(be)?;
+            return ctx.ok(json!({ "ok": true, "opened": opened, "message": message }));
         }
         if p.len() == 3 && p[2] == "screen" && m == Method::POST {
             let (jpeg, site) = bb.screen(&id).await.map_err(be)?;
