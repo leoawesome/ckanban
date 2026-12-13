@@ -213,7 +213,7 @@ export function NewBrowserDialog({ importInto, onClose, onDone }: {
         )}
         {googleTicked && (
           <div className="bw-warn">
-            Google accounts can't be copied (Google signs copied sessions out). After this, the browser opens on your {machine()} at the Google sign-in page: sign in once there.
+            Google accounts can't be copied (Google signs copied logins out). After this, the browser opens on your {machine()} at the Google sign-in page: sign in once there.
           </div>
         )}
         <FormError>{error}</FormError>
