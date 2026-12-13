@@ -20,6 +20,7 @@ pub mod devices;
 pub mod js;
 pub mod last_pages;
 pub mod login_copy;
+pub mod login_health;
 pub mod own_chrome;
 pub mod procs;
 pub mod routes;

@@ -3,6 +3,7 @@
 Shared browsers and devices, and the terminal view of the side panel (`TerminalView.tsx`).
 
 - `BrowsersDialog.tsx`: More, Browsers. The board's browsers as a list, then the picked one's page (what it is for, sharing, signed-in sites, Open window, Import more logins, Make default, Remove), your own Chrome (the Claude-only switch) and each board's choice.
+- `signedSites.ts`: the page's "Signed in to" rows: Signed in, Ends soon or Signed out per site, and its fix (Copy again from its Chrome profile, or Sign in by hand).
 - `NewBrowserDialog.tsx`: New browser in two steps (name, note, logins, sharing; then the Chrome profile's sites to copy, Google signed in by hand). Import more logins is its second step.
 - `BrowserChoice.tsx`: the board, ticket and schedule browser choice (Any board browser, Only these, My own Chrome while allowed) and the helpers that read and save picks.
 - `DevicesDialog.tsx`: shared devices.

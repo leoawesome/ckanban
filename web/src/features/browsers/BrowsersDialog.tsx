@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, subscribe, type BoardBrowserView, type BrowserHolder, type BrowsersState, type ChromeBrowser, type CopiedLogin } from "../../lib/api";
+import { api, subscribe, type BoardBrowserView, type BrowserHolder, type BrowsersState, type ChromeBrowser, type CopiedLogin, type LoginHealth } from "../../lib/api";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Modal } from "../../components/Modal";
 import { FormError, LoadState, SavedNote, useSavedFlash } from "../../components/formParts";
@@ -12,6 +12,7 @@ import { machine } from "../../lib/host";
 import { PhoneBar } from "../schedules/AutomationsDialog";
 import { BrowserChoiceDialog, ownPicks, picksText } from "./BrowserChoice";
 import { NewBrowserDialog, SharingChoice } from "./NewBrowserDialog";
+import { handUrl, signedRows, type SiteRow } from "./signedSites";
 
 /** What the right side (on a phone: its own screen) shows: one board browser, your own Chrome, or each board's choice. */
 type Pane = { kind: "browser"; id: string } | { kind: "own" } | { kind: "boards" };
@@ -190,12 +191,16 @@ function BrowserPage({ browser: b, only, chromeInstalled, setState, onOpenTicket
   const [confirming, setConfirming] = useState(false);
   const [importing, setImporting] = useState(false);
   const [copied, setCopied] = useState<CopiedLogin[] | null>(null);
+  const [health, setHealth] = useState<Record<string, LoginHealth>>({});
+  /** The site (or "all") being copied again now. */
+  const [redo, setRedo] = useState<string | null>(null);
   const saved = useSavedFlash();
   useEffect(() => setName(b.name), [b.name]);
   useEffect(() => setNote(b.note), [b.note]);
   useEffect(() => setStartUrl(b.startUrl ?? ""), [b.startUrl]);
-  // Its copied sites: read when the page opens and after an import (one small file per browser).
-  const loadCopied = () => void api.copiedLogins(b.id).then((r) => setCopied(r.sites), () => setCopied([]));
+  // Its copied sites and whether each login still holds: read when the page opens and after an import or copy (its
+  // record, marks and own cookie file's end dates; never on a timer).
+  const loadCopied = () => void api.copiedLogins(b.id).then((r) => { setCopied(r.sites); setHealth(r.health ?? {}); }, () => setCopied([]));
   useEffect(loadCopied, [b.id]);
 
   const run = async <T extends BrowsersState>(what: string, fn: () => Promise<T>): Promise<T | null> => {
@@ -251,15 +256,43 @@ function BrowserPage({ browser: b, only, chromeInstalled, setState, onOpenTicket
   const onMac = phone ? ` on the ${machine()}` : "";
   const ids = `bw-${b.id}`;
   // Signed in to: each copied site, then each site signed in to by hand in its window (newest first), plus the site it
-  // is logged out of when that isn't one of them (a Google login page counts for google.com).
+  // is logged out of when that isn't one of them (a Google login page counts for google.com); each with "Signed in",
+  // "Ends soon" or "Signed out" and its fix (signedSites.ts).
   const outSite = needsSignIn ? b.signInSite : null;
-  const rows = (copied ?? []).map((c) => ({ site: c.site, ok: c.site !== outSite, text: c.site === outSite ? "Logged out · copy again" : `✓ copied from Chrome “${c.from}”` }));
-  for (const h of b.signedInByHand ?? []) {
-    if (rows.some((r) => r.site === h.site)) continue;
-    rows.push({ site: h.site, ok: !h.loggedOut, text: h.loggedOut ? "Logged out · sign in again" : "✓ signed in by hand" });
-  }
-  const outCovered = (b.signedInByHand ?? []).some((h) => h.loggedOut);
-  if (outSite && !outCovered && !rows.some((r) => r.site === outSite)) rows.push({ site: outSite, ok: false, text: "Logged out · sign in again" });
+  const rows = signedRows(copied ?? [], b.signedInByHand ?? [], health, outSite, Date.now());
+  const outRows = rows.filter((r) => r.tone === "out");
+  const copyOut = outRows.filter((r) => r.fix?.kind === "copy");
+  const anyCopy = rows.some((r) => r.tone !== "ok" && r.fix?.kind === "copy");
+  /** Copies the rows' sites again from the Chrome profile each came from (one call per profile). */
+  const copyAgain = async (list: SiteRow[], key: string) => {
+    setRedo(key);
+    setError(null);
+    setMessage(null);
+    const byProfile = new Map<string, string[]>();
+    for (const r of list) if (r.fix?.kind === "copy") byProfile.set(r.fix.profile, [...(byProfile.get(r.fix.profile) ?? []), r.site]);
+    const said: string[] = [];
+    try {
+      for (const [profile, sites] of byProfile) said.push((await api.copyLogins(b.id, profile, sites)).message);
+      setMessage(said.join(" "));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setRedo(null);
+      loadCopied();
+    }
+  };
+  const fixButton = (r: SiteRow) => {
+    if (!r.fix) return null;
+    const primary = r.tone === "out" ? " primary" : "";
+    if (r.fix.kind === "hand") {
+      return <button className={`btn small${primary}`} disabled={!chromeInstalled || !!busy || !!redo} onClick={() => void open(handUrl(r.site))}>Sign in by hand</button>;
+    }
+    return (
+      <button className={`btn small${primary}`} disabled={!chromeInstalled || !!busy || !!redo} onClick={() => void copyAgain([r], r.site)}>
+        {redo === r.site ? "Copying…" : `Copy again from “${r.fix.from}”`}
+      </button>
+    );
+  };
 
   return (
     <div className="bw-page">
@@ -290,14 +323,35 @@ function BrowserPage({ browser: b, only, chromeInstalled, setState, onOpenTicket
         onChange={async (v) => { if (await run("sharing", () => api.updateBoardBrowser(b.id, { sharing: v }))) saved.flash(); }} />
 
       <h4 className="bw-h">Signed in to</h4>
+      {copied !== null && outRows.length > 0 && (
+        <div className="bw-out-banner" role="status">
+          <strong>{outRows.length === 1 ? "1 site is signed out" : `${outRows.length} sites are signed out`}</strong>
+          <span className="small">{outRows.length === 1 ? "Its login ended." : "Their logins ended."} Copy {outRows.length === 1 ? "it" : "them"} again or sign in by hand below.</span>
+        </div>
+      )}
       {copied === null ? <span className="muted small"><span className="spinner" /> Loading…</span>
         : rows.length ? (
           <ul className="bw-signed" aria-label="Signed in to">
             {rows.map((r) => (
-              <li key={r.site}><span className="bw-signed-site">{r.site}</span><span className={r.ok ? "bw-ok" : "bw-out"}>{r.text}</span></li>
+              <li key={r.site}>
+                <span className="bw-signed-main">
+                  <span className="bw-signed-site">{r.site}</span>
+                  <span className="bw-signed-sub">{r.sub}</span>
+                </span>
+                <span className="bw-signed-side">
+                  <span className={`browser-tag${r.tone === "out" ? " err" : r.tone === "soon" ? " warn" : ""}`}>{r.label}</span>
+                  {fixButton(r)}
+                </span>
+              </li>
             ))}
           </ul>
         ) : <span className="muted small">No sign-ins yet. Sign in to sites in its window, or import them from a Chrome profile.</span>}
+      {copyOut.length > 1 && (
+        <button className="btn bw-copy-all" disabled={!chromeInstalled || !!busy || !!redo} onClick={() => void copyAgain(copyOut, "all")}>
+          {redo === "all" ? "Copying…" : "Copy all signed-out sites again"}
+        </button>
+      )}
+      {anyCopy && <span className="muted small">Copying again reads the same Chrome profile as before; your {machine()} may ask for its password once.</span>}
       {copied !== null && <span className="muted small">A site you sign in to by hand in its window (like Google) shows here within a minute.</span>}
 
       <div className="browser-acts bw-acts">

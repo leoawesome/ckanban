@@ -145,7 +145,7 @@ describe("copy-logins into a board browser", () => {
     const path = `/api/board-browsers/${id}/copied-logins`;
     const r = await asUser(d.url, "GET", path, undefined, { noOrigin: true });
     expect(r.status).toBe(200);
-    expect(r.data).toEqual({ sites: [] });
+    expect(r.data).toEqual({ sites: [], health: {} });
     expect((await asUser(d.url, "GET", path, undefined, { noOrigin: true, headers: { [RUN]: "b/t_20260101_aaaa" } })).status).toBe(403);
     expect((await d.api("GET", path)).status).toBe(403);
   }, MANY_USER_REQUESTS_MS);
@@ -160,7 +160,7 @@ describe("copy-logins into a board browser", () => {
     expect(r.data.handSignIn).toEqual(["google.com", "youtube.com"]);
     expect(r.data.message).toMatch(/Google can't be copied/);
     expect(d.chromeStarts().length).toBe(starts);
-    expect((await user("GET", `/api/board-browsers/${id}/copied-logins`)).data).toEqual({ sites: [] });
+    expect((await user("GET", `/api/board-browsers/${id}/copied-logins`)).data).toEqual({ sites: [], health: {} });
   });
 
   test("other ticked sites are decrypted and written through the board browser, started hidden", async () => {
@@ -173,7 +173,47 @@ describe("copy-logins into a board browser", () => {
     expect(s.length).toBe(starts + 1);
     expect(s[s.length - 1]).toContain("--headless=new");
     expect(s[s.length - 1]!.some((a) => a.includes(`browsers/${id}`))).toBe(true);
-    expect((await user("GET", `/api/board-browsers/${id}/copied-logins`)).data).toEqual({ sites: [] });
+    expect((await user("GET", `/api/board-browsers/${id}/copied-logins`)).data).toEqual({ sites: [], health: {} });
+  });
+
+  test("copied-logins says which sites are signed out: end dates from the browser's own cookie file, marks from tasks", async () => {
+    // The board browser's own jar (values are never read; this marker proves none is sent).
+    const folder = join(d.home, "browsers", id);
+    mkdirSync(join(folder, "Default/Network"), { recursive: true });
+    const db = new Database(join(folder, "Default/Network/Cookies"));
+    db.run("CREATE TABLE cookies(host_key TEXT, name TEXT, value TEXT, encrypted_value BLOB, expires_utc INTEGER, has_expires INTEGER, is_persistent INTEGER)");
+    const chromeTime = (ms: number) => Math.round((ms / 1000 + 11_644_473_600) * 1e6);
+    const now = Date.now();
+    const add = db.prepare("INSERT INTO cookies VALUES(?, ?, 'BOARDJARVALUE', x'00', ?, 1, 1)");
+    add.run(".github.com", "user_session", chromeTime(now + 60 * 86_400_000));
+    add.run(".notion.so", "token_v2", chromeTime(now + 2 * 86_400_000));
+    add.run(".x.com", "auth_token", chromeTime(now - 86_400_000));
+    add.run(".google.com", "SID", chromeTime(now + 300 * 86_400_000));
+    db.close();
+    const old = new Date(now - 3 * 86_400_000).toISOString();
+    writeFileSync(join(folder, "ckanban-copied-logins.json"), JSON.stringify({ sites: {
+      "github.com": { from: "Leo", profile: "Default", at: old },
+      "notion.so": { from: "Work", at: old },
+      "x.com": { from: "Leo", profile: "Default", at: old },
+    } }));
+    // A task stopped at Google's sign-in page (sign-in pause).
+    writeFileSync(join(folder, "ckanban-signed-out.json"), JSON.stringify({ sites: { "google.com": { site: "accounts.google.com", at: old } } }));
+    const r = await user("GET", `/api/board-browsers/${id}/copied-logins`);
+    expect(r.status).toBe(200);
+    expect(r.data.sites).toEqual([
+      { site: "github.com", from: "Leo", at: old, profile: "Default" },
+      { site: "notion.so", from: "Work", at: old, profile: "Profile 1" },
+      { site: "x.com", from: "Leo", at: old, profile: "Default" },
+    ]);
+    expect(r.data.health["github.com"]).toMatchObject({ state: "in", reason: null });
+    expect(r.data.health["notion.so"]).toMatchObject({ state: "endsSoon", reason: null });
+    expect(typeof r.data.health["notion.so"].endsAt).toBe("string");
+    expect(r.data.health["x.com"]).toEqual({ state: "out", endsAt: null, reason: "ranOut", markedAt: null });
+    expect(r.text).not.toContain("BOARDJARVALUE");
+    expect(r.text).not.toContain("user_session");
+    expect(r.text).not.toContain(SECRET);
+    // The board browser's cookie file is only read.
+    expect(readdirSync(join(folder, "Default/Network"))).toEqual(["Cookies"]);
   });
 
   test("no cookie value reaches daemon.log or any file of the board, and the user's Chrome is unchanged", () => {

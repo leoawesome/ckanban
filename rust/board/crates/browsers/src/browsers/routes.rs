@@ -332,10 +332,18 @@ impl Browsers {
             return ctx.ok(super::login_copy::copy_into(&bb, &id, &b).await.map_err(|e| http(e.status, e.message))?);
         }
         if p.len() == 3 && p[2] == "copied-logins" && m == Method::GET {
-            if bb.get(&id).is_none() {
+            let Some(b) = bb.get(&id) else {
                 return Err(http(404, "There is no board browser with that name."));
-            }
-            return ctx.ok(json!({ "sites": super::login_copy::record_view(&bb.folder(&id).map_err(be)?) }));
+            };
+            // Read only when a browser's page opens: the record, the signed-out marks and the end dates in its own
+            // cookie file (names and dates, never values), on the blocking pool (login_health.rs).
+            let (folder, chrome) = (bb.folder(&id).map_err(be)?, super::login_copy::chrome_dir());
+            let hand: Vec<String> = b.hand.keys().rev().cloned().collect();
+            let now = ckanban_core::time::now_ms();
+            let v = tokio::task::spawn_blocking(move || super::login_health::page_view(&folder, &chrome, &hand, now))
+                .await
+                .map_err(|_| http(500, "Couldn't read this browser's logins."))?;
+            return ctx.ok(v);
         }
         if p.len() == 3 && p[2] == "close" && m == Method::POST {
             if bb.in_use(&id) > 0 {

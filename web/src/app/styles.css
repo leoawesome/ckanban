@@ -7424,11 +7424,19 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 .bw-h label { cursor: pointer; }
 .bw-p { margin: 0; }
 .bw-signed { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); overflow: hidden; }
-.bw-signed li { display: flex; justify-content: space-between; align-items: baseline; gap: var(--sp-4); padding: var(--sp-3) var(--sp-3h); border-top: 1px solid var(--border); font-size: var(--fs-sm); }
+.bw-signed li { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-4); padding: var(--sp-3) var(--sp-3h); border-top: 1px solid var(--border); font-size: var(--fs-sm); }
 .bw-signed li:first-child { border-top: 0; }
+.bw-signed-main { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
 .bw-signed-site { min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
-.bw-ok { color: var(--ok); text-align: right; }
-.bw-out { color: var(--warn); font-weight: 600; text-align: right; }
+.bw-signed-sub { color: var(--muted); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+/* Its state and, when signed out or ending, the fix (Copy again / Sign in by hand). */
+.bw-signed-side { display: flex; flex-direction: column; align-items: flex-end; gap: var(--sp-2h); flex: none; }
+.bw-signed-side .browser-tag { margin: 0; }
+.bw-signed-side .btn.small { min-height: 40px; padding: var(--sp-2) var(--sp-4); font-size: var(--fs-sm); }
+.browser-tag.err { background: var(--err-soft); color: var(--err); }
+.bw-out-banner { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-3) var(--sp-4); border: 1px solid var(--warn); border-radius: var(--r-md); background: var(--warn-soft); color: var(--text); }
+.bw-out-banner strong { color: var(--warn); }
+.bw-copy-all { align-self: flex-start; }
 .bw-acts { margin-top: var(--sp-3); }
 .bw-switch { margin-top: 0; }
 .bw-boards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
@@ -7472,8 +7480,10 @@ ul.family-tab-tree { list-style: none; margin: 0; }
   .bw-side-note { margin: var(--sp-4) var(--sp-5); }
   .bw-boards-item { margin-top: 0; border-top: 0; border-radius: 0; }
   .bw-page { padding: var(--sp-4) var(--sp-5) max(var(--sp-6), env(safe-area-inset-bottom)); max-width: none; }
-  .bw-signed li { flex-direction: column; gap: var(--sp-1); }
-  .bw-ok, .bw-out { text-align: left; }
+  .bw-signed li { flex-direction: column; align-items: stretch; gap: var(--sp-2h); }
+  .bw-signed-side { flex-direction: row; flex-wrap: wrap; align-items: center; }
+  .bw-signed-side .btn.small { flex: 1 1 100%; min-height: var(--tap); }
+  .bw-copy-all { align-self: stretch; min-height: var(--tap); }
   .bw-acts .btn { flex: 1 1 calc(50% - var(--sp-2h)); }
   .bw-boards li .btn { min-height: var(--tap); }
   .bw-opt { min-height: var(--tap); padding: var(--sp-4); }

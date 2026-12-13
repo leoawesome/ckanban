@@ -2094,6 +2094,7 @@ impl BoardBrowsers {
             }
         }
         let mut notes: Vec<String> = Vec::new();
+        let mut by_hand: Vec<String> = Vec::new();
         let mut alert: Option<(String, String, String)> = None;
         let changed = {
             let mut s = self.state.lock();
@@ -2178,6 +2179,7 @@ impl BoardBrowsers {
                         s.hand_wait.remove(&k);
                         let fam = k[prefix.len()..].to_string();
                         notes.push(format!("sign-in: signed in by hand on {fam}"));
+                        by_hand.push(fam.clone());
                         hand.shift_remove(&fam);
                         hand.insert(fam.clone(), json!(now));
                         // Its login page is behind it now: that page's site no longer reads as logged out.
@@ -2235,6 +2237,12 @@ impl BoardBrowsers {
         };
         for n in notes {
             self.note(id, &n);
+        }
+        // Signed in by hand: a task's "signed out" mark on that site is over (login_health.rs).
+        if !by_hand.is_empty()
+            && let Ok(folder) = self.folder(id)
+        {
+            let _ = tokio::task::spawn_blocking(move || super::login_health::clear_marks(&folder, &by_hand)).await;
         }
         if let Some((bid, name, site)) = alert {
             let f = self.on_logged_out.lock().clone();
@@ -3267,6 +3275,10 @@ pub(crate) mod tests {
         bb.check_sign_in("shop-google", 9, &[page("T1", login)]).await;
         bb.check_sign_in("shop-google", 9, &[page("T1", "https://business.google.com/locations")]).await;
         assert!(bb.get("shop-google").unwrap().hand.is_empty());
+        // A task had found Google signed out (sign-in pause): the hand sign-in below clears that mark.
+        let folder = bb.folder("shop-google").unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+        super::super::login_health::mark_signed_out(&folder, "accounts.google.com", "2026-12-13T00:00:00.000Z");
         // The open window: Google's login page in T1, a site visited in T2, then T1 shows Google Business signed in.
         bb.state.lock().set_rt("shop-google", rt(Mode::Visible));
         bb.check_sign_in("shop-google", 9, &[page("T1", login), page("T2", "https://news.example.com/")]).await;
@@ -3274,6 +3286,7 @@ pub(crate) mod tests {
         assert!(bb.check_sign_in("shop-google", 9, &[page("T1", "https://business.google.com/locations"), page("T2", "https://news.example.com/")]).await);
         let b = bb.get("shop-google").unwrap();
         assert_eq!(b.hand.keys().collect::<Vec<_>>(), ["google.com"], "only the site whose login page turned signed in");
+        assert!(super::super::login_health::read_marks(&folder).is_empty(), "the hand sign-in cleared the task's mark");
         assert_eq!(b.sites.as_ref().unwrap().get("accounts.google.com"), Some(&json!("in")), "its login page no longer reads logged out");
         assert_eq!(b.check.as_ref().unwrap().state, "in");
         let v = &bb.view().0[0];

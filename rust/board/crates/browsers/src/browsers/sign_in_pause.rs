@@ -136,6 +136,16 @@ impl BoardBrowsers {
     /// today it writes the browser's log line; the signed-out sites list marks the site signed out here.
     pub fn sign_in_pause_started(&self, id: &str, site: Option<&str>) {
         self.note(id, &format!("sign-in: a task paused to ask the user to sign in to {}", sign_in::site_name(site)));
+        // The task confirms the site is signed out: marked for the browser's page (login_health.rs), off the async
+        // threads when there are some.
+        if let (Some(site), Ok(folder)) = (site, self.folder(id)) {
+            let (site, at) = (site.to_string(), ckanban_core::time::iso(ckanban_core::time::now_ms()));
+            let mark = move || super::super::login_health::mark_signed_out(&folder, &site, &at);
+            match tokio::runtime::Handle::try_current() {
+                Ok(h) => drop(h.spawn_blocking(mark)),
+                Err(_) => mark(),
+            }
+        }
     }
 
     pub(super) fn pause_changed(&self, p: &Pause) {
@@ -476,7 +486,17 @@ mod tests {
         let bb = board(d.path(), Arc::new(Mutex::new(1_000_000.0)), Arc::new(Mutex::new(Vec::new()))).await;
         let token = bb.grant("b/t1", &[ID.to_string()], task("t1"));
         assert_eq!(bb.sign_in_done("b", "t1", ID).unwrap_err().status, 404);
+        let folder = bb.folder(ID).unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
         assert_eq!(ask(&bb, &token).await["state"], "waiting");
+        // The pause marks the site signed out for the browser's page (written off the async threads).
+        for _ in 0..100 {
+            if !super::super::super::login_health::read_marks(&folder).is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(super::super::super::login_health::read_marks(&folder).keys().collect::<Vec<_>>(), ["notion.so"]);
         let (b2, t2) = (bb.clone(), token.clone());
         let waiting = tokio::spawn(async move { b2.ask_sign_in(&t2, ID, None, None, PAUSE_WAIT_MS).await.unwrap() });
         tokio::time::sleep(Duration::from_millis(50)).await;

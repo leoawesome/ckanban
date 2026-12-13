@@ -597,9 +597,23 @@ data-files.md (`board-browsers.json`, one-time setup); a new install starts with
   Google sites never asks the keychain or starts Chrome. `copied` lists the sites with at least one cookie set,
   `cookies` how many, `handSignIn` every ticked site still needing a hand sign-in (Google, nothing to copy, or not
   readable), `message` plain words for the user. Copied sites are recorded in `browsers/<id>/ckanban-copied-logins.json`
-  (`{sites: {<site>: {from: <profile name>, at}}}`), which copied-logins lists. With `CKANBAN_NO_KEYCHAIN=1` (tests)
+  (`{sites: {<site>: {from: <profile name>, profile: <its folder>, at}}}`; older records have no `profile`), which
+  copied-logins lists. With `CKANBAN_NO_KEYCHAIN=1` (tests)
   the keychain is never asked: `CKANBAN_TEST_CHROME_SAFE_STORAGE` is the password, and without it the answer is the
   Deny one.
+- Signed-out sites (login_health.rs), read only when copied-logins is asked (a browser's page opens), on the blocking
+  pool. `sites[].profile` is the Chrome profile folder to copy again from (the recorded one, else the one profile
+  with that name; null when it is gone or the name is ambiguous). `health` has an entry for each copied site and each
+  site signed in to by hand: `state` `"in"`, `"endsSoon"` (its login ends within 7 days), `"out"` or `"unknown"`;
+  `endsAt` ISO or null; `reason` `"task"` (a task stopped at its sign-in page) or `"ranOut"` (no login cookie left
+  unexpired) when out; `markedAt` when a task marked it. End dates come from a copy of the board browser's own
+  `Default/Network/Cookies` (host names, cookie names and end dates only, never a value; cookie names stay on the
+  server): cookies whose names look like a login (sess, sid, auth, token, login, user...) decide, else all of the
+  site's; one that ends with the browser means signed in with no date; a copied site with no cookie left is out. A
+  copy less than 2 minutes old, a site read inside the page (WhatsApp) or a browser with no cookie file yet is
+  `"unknown"`. Marks live in `browsers/<id>/ckanban-signed-out.json` (`{sites: {<registrable site>: {site, at}}}`): a
+  task's sign-in pause marks its site (`accounts.google.com` marks `google.com`), a copy that sets the site's cookies
+  or a hand sign-in in the browser's window clears it.
 
 Browser picks (a board's, ticket's or schedule's `browsers`, `BrowserPick[]`): `{kind, id?, note?}` with kind
 `"any"` (any board browser, starting in the default one; no id), `"board"` (`id` a board browser: a list of them is
@@ -627,7 +641,7 @@ field) while `ownChrome` is off 400. Picks already saved are always read as they
 | POST | `/api/board-browsers/:id/input` | tap or typing object passed to `BoardBrowsers.input`; user only | 200 `{ok: true}` | 403, `BrowserError` |
 | POST | `/api/board-browsers/:id/close` | user only | 200 `BrowsersView` plus `closed` and `message` | 403, 409 a run uses it, `BrowserError` |
 | POST | `/api/board-browsers/:id/copy-logins` | `{profile, sites}`: a Chrome profile folder from `/api/chrome-profiles` and site names; user only | 200 `{ok: true, copied, cookies, handSignIn, google, message}` | 400 bad body, 403 user only or the Mac's keychain refused, 404 unknown browser or profile, 408 keychain question unanswered, 409 a copy into it is going on, `BrowserError` when Chrome can't start |
-| GET | `/api/board-browsers/:id/copied-logins` | user only (read) | 200 `{sites: [{site, from, at}]}` | 403, 404 unknown browser |
+| GET | `/api/board-browsers/:id/copied-logins` | user only (read) | 200 `{sites: [{site, from, at, profile}], health: {<site>: {state, endsAt, reason, markedAt}}}` | 403, 404 unknown browser |
 | GET | `/api/chrome-profiles` | user only (read) | 200 `{profiles: [{folder, name}]}` | 403 |
 | GET | `/api/chrome-profiles/:folder/sites` | user only (read) | 200 `{profile: {folder, name}, sites: [{site, cookies, google}]}` | 400 bad folder, 403, 404 unknown profile |
 | GET | `/api/browsers` | | 200 `BrowsersView` | |

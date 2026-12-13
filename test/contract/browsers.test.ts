@@ -349,7 +349,9 @@ describe("board browsers (/api/board-browsers)", () => {
     await startRun(t);
     const everyday = (c: any): string[] | null => {
       const i = c.args.indexOf("--mcp-config");
-      return i < 0 ? null : JSON.parse(c.args[i + 1]).mcpServers?.["browser-everyday"]?.args ?? null;
+      const a: string[] | undefined = i < 0 ? undefined : JSON.parse(c.args[i + 1]).mcpServers?.["browser-everyday"]?.args;
+      // Only this run's own tools carry a claim (a side call, like a chat's, has none; under load one can come first).
+      return a?.includes("--claim") ? a : null;
     };
     const tool: string[] = await until(() => (existsSync(d.env.FAKE_ARGS_FILE) ? calls().slice(sent).map(everyday).find(Boolean) ?? null : null), 10_000, "the run's Claude");
     const secret = tool[tool.indexOf("--claim") + 1];

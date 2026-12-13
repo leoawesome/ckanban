@@ -97,8 +97,13 @@ export interface CopyLoginsResult {
   message: string;
 }
 
-/** A site whose logins were copied into a board browser, from which Chrome profile, when. */
-export interface CopiedLogin { site: string; from: string; at: string }
+/** A site whose logins were copied into a board browser, from which Chrome profile (its name, and its folder to copy
+ * again from; null when that profile is gone), when. */
+export interface CopiedLogin { site: string; from: string; at: string; profile?: string | null }
+
+/** Whether a copied or hand-signed-in site still has its login (server: login_health.rs): "out" because a task hit its
+ * sign-in page ("task") or its login cookies ran out ("ranOut"); "endsSoon" within 7 days; "unknown" with no dates. */
+export interface LoginHealth { state: "in" | "endsSoon" | "out" | "unknown"; endsAt: string | null; reason: "task" | "ranOut" | null; markedAt: string | null }
 
 /** A site signed in to by hand in a board browser's window (server: board_browsers.rs `handSignIns`). */
 export interface HandSignIn { site: string; at: string; loggedOut: boolean }

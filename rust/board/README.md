@@ -326,6 +326,9 @@ routes.
 - `sign_in_pause.rs` (a child module of `board_browsers.rs`): a run's tab hit a sign-in page and it waits for the user
   (`ask_sign_in`, the ticket's banner, the 2-minute notice, the 30-minute end; `sign_in_pause_started` is the hook for
   "a pause started").
+- `login_health.rs`: which of a board browser's sites are signed out, for its page (`GET .../copied-logins`): end
+  dates from the browser's own cookie file (names and dates, never values) and marks a sign-in pause leaves
+  (`ckanban-signed-out.json`), cleared by a copy or a hand sign-in.
 - `board_browsers.rs`, `cdp.rs`, `sign_in.rs`: board browsers on their own Chrome, the debugging port client, the
   sign-in check and screen. Chromes are detached (own session), so they outlive any daemon. At start (`init`) Rust
   adopts every Chrome still running on a board browser's folder, Bun's included: it reads Bun's

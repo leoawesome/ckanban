@@ -142,9 +142,9 @@ pub fn is_google(host: &str) -> bool {
 // --- Reading a copy of the database --------------------------------------------------------------------------
 
 /// A private temp folder holding a copy of the cookie database; removed when dropped.
-struct TempCopy {
+pub(super) struct TempCopy {
     dir: PathBuf,
-    db: PathBuf,
+    pub(super) db: PathBuf,
 }
 
 impl Drop for TempCopy {
@@ -154,7 +154,7 @@ impl Drop for TempCopy {
 }
 
 /// Copies the database (and its journal, when Chrome is mid-write) into a new private folder. Only reads the original.
-fn copy_db(src: &Path) -> Result<TempCopy, CopyError> {
+pub(super) fn copy_db(src: &Path) -> Result<TempCopy, CopyError> {
     let mut rnd = [0u8; 8];
     let _ = getrandom::fill(&mut rnd);
     let name: String = rnd.iter().map(|b| format!("{b:02x}")).collect();
@@ -178,7 +178,7 @@ fn copy_db(src: &Path) -> Result<TempCopy, CopyError> {
 
 /// Runs one read-only query with the Mac's `sqlite3` and returns its rows. The output stays in memory; errors carry no
 /// database text.
-fn query(db: &Path, sql: &str) -> Result<Vec<Map<String, Value>>, CopyError> {
+pub(super) fn query(db: &Path, sql: &str) -> Result<Vec<Map<String, Value>>, CopyError> {
     let out = std::process::Command::new(sqlite3_bin())
         // Not -readonly: this is the private copy (the original is never opened), and a copied hot journal needs a
         // write to roll back.
@@ -455,7 +455,8 @@ pub async fn set_cookies(port: u16, path: &str, cookies: &[CookieParam]) -> Resu
     result.map(|_| set)
 }
 
-/// The record of copied sites: `{ "sites": { "<site>": { "from": "<Chrome profile name>", "at": "<ISO>" } } }`.
+/// The record of copied sites: `{ "sites": { "<site>": { "from": "<Chrome profile name>", "profile": "<its folder>",
+/// "at": "<ISO>" } } }` (records written before the signed-out sites change have no `profile`).
 pub fn read_record(folder: &Path) -> Map<String, Value> {
     std::fs::read_to_string(folder.join(RECORD_FILE))
         .ok()
@@ -471,10 +472,10 @@ pub fn record_view(folder: &Path) -> Value {
     Value::Array(rec.iter().map(|(site, v)| json!({ "site": site, "from": v.get("from").cloned().unwrap_or(Value::Null), "at": v.get("at").cloned().unwrap_or(Value::Null) })).collect())
 }
 
-fn write_record(folder: &Path, from: &str, sites: &[String], at: &str) {
+fn write_record(folder: &Path, from: &ChromeProfile, sites: &[String], at: &str) {
     let mut rec = read_record(folder);
     for s in sites {
-        rec.insert(s.clone(), json!({ "from": from, "at": at }));
+        rec.insert(s.clone(), json!({ "from": from.name, "profile": from.folder, "at": at }));
     }
     let text = serde_json::to_string_pretty(&json!({ "sites": rec })).unwrap_or_default() + "\n";
     let tmp = folder.join(format!(".{RECORD_FILE}.tmp"));
@@ -571,8 +572,13 @@ async fn copy_locked(
         && let Ok(folder) = bb.folder(id)
     {
         let at = ckanban_core::time::iso(ckanban_core::time::now_ms());
-        let (f, from, c) = (folder, profile.name.clone(), copied.clone());
-        let _ = tokio::task::spawn_blocking(move || write_record(&f, &from, &c, &at)).await;
+        let (f, from, c) = (folder, profile.clone(), copied.clone());
+        let _ = tokio::task::spawn_blocking(move || {
+            write_record(&f, &from, &c, &at);
+            // Copied again: a task's "signed out" mark on these sites is over.
+            super::login_health::clear_marks(&f, &c);
+        })
+        .await;
     }
     // daemon.log: counts only, never a value.
     println!("board browsers: copied {total} cookies for {} sites from a Chrome profile into {id}", copied.len());
@@ -810,8 +816,9 @@ mod tests {
     #[test]
     fn record_keeps_sites_not_values() {
         let t = tempfile::tempdir().unwrap();
-        write_record(t.path(), "Leo", &["x.com".into()], "2026-12-13T00:00:00.000Z");
-        write_record(t.path(), "Work", &["github.com".into()], "2026-12-13T01:00:00.000Z");
+        let p = |f: &str, n: &str| ChromeProfile { folder: f.into(), name: n.into() };
+        write_record(t.path(), &p("Default", "Leo"), &["x.com".into()], "2026-12-13T00:00:00.000Z");
+        write_record(t.path(), &p("Profile 1", "Work"), &["github.com".into()], "2026-12-13T01:00:00.000Z");
         assert_eq!(
             record_view(t.path()),
             json!([{ "site": "github.com", "from": "Work", "at": "2026-12-13T01:00:00.000Z" }, { "site": "x.com", "from": "Leo", "at": "2026-12-13T00:00:00.000Z" }])

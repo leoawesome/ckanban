@@ -15,7 +15,7 @@ const queryOf = (q: Record<string, number | undefined>): string => {
   return parts.length ? `?${parts.join("&")}` : "";
 };
 import type { Health, Profile, RepoKind, SetupDetection, Snippet, SnippetInput, TicketPage, TicketRow, VersionHistory } from "./types/board";
-import type { BrowsersState, ChromeProfile, ChromeProfileSite, CopiedLogin, CopyLoginsResult, DeviceView } from "./types/browsers";
+import type { BrowsersState, ChromeProfile, ChromeProfileSite, CopiedLogin, CopyLoginsResult, DeviceView, LoginHealth } from "./types/browsers";
 import type { DiskSpace, FreeUp, RestartState, UpdateInstall, VersionInfo } from "./types/disk";
 import type { ProviderInfo } from "./types/providers";
 import type { ProviderId } from "../models";
@@ -150,7 +150,8 @@ export const api = {
   /** A one-time copy of the ticked sites' logins into a board browser (the Mac asks for its password; Google never copied). */
   copyLogins: (id: string, profile: string, sites: string[]) =>
     req<CopyLoginsResult>("POST", `/api/board-browsers/${encodeURIComponent(id)}/copy-logins`, { profile, sites }),
-  copiedLogins: (id: string) => req<{ sites: CopiedLogin[] }>("GET", `/api/board-browsers/${encodeURIComponent(id)}/copied-logins`),
+  /** Its copied sites and, for those and its hand sign-ins, whether each login still holds (read when its page opens). */
+  copiedLogins: (id: string) => req<{ sites: CopiedLogin[]; health?: Record<string, LoginHealth> }>("GET", `/api/board-browsers/${encodeURIComponent(id)}/copied-logins`),
   closeBoardBrowser: (id: string) => req<BrowsersState & { closed: boolean; message: string }>("POST", `/api/board-browsers/${encodeURIComponent(id)}/close`),
   devices: () => req<DeviceView[]>("GET", "/api/devices"),
   saveDevice: (input: { name: string; description?: string; capacity?: number }) => req<DeviceView[]>("POST", "/api/devices", input),
