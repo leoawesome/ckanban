@@ -232,12 +232,27 @@ impl Browsers {
         let view = || self.browsers_view();
         if p.len() == 1 && m == Method::POST {
             let b = body_or_empty(req).await?;
-            let added = bb.add(field(&b, "name").unwrap_or(&Value::Null)).await.map_err(be)?;
+            let added = bb.add(field(&b, "name").unwrap_or(&Value::Null), field(&b, "note"), field(&b, "sharing")).await.map_err(be)?;
             return ctx.ok(merge(view(), json!({ "added": added.id })));
         }
         if p.len() == 2 && m == Method::PATCH {
             let b = body_or_empty(req).await?;
-            bb.update(&id, field(&b, "name"), field(&b, "keepRunning"), field(&b, "startUrl")).map_err(be)?;
+            let change = super::board_browsers::BrowserChange {
+                name: field(&b, "name"),
+                keep_running: field(&b, "keepRunning"),
+                start_url: field(&b, "startUrl"),
+                note: field(&b, "note"),
+                sharing: field(&b, "sharing"),
+                default: field(&b, "default"),
+            };
+            bb.update(&id, &change).map_err(be)?;
+            return ctx.ok(view());
+        }
+        // The settings of the whole list (no id): the own-Chrome opt-in.
+        if p.len() == 1 && m == Method::PATCH {
+            let b = body_or_empty(req).await?;
+            let Some(v) = field(&b, "ownChrome") else { return Err(http(400, "Send ownChrome: true or false.")) };
+            bb.set_own_chrome(v).map_err(be)?;
             return ctx.ok(view());
         }
         if p.len() == 2 && m == Method::DELETE {

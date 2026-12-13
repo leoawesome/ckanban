@@ -132,8 +132,10 @@ impl ChromeChoice {
     }
 }
 
-/// One browser a board or ticket chose (`BrowserPick`): kind "chrome" (id = deviceId), "board" (id = a board browser)
-/// or "ask"; note says what it is for.
+/// One browser a board or ticket chose (`BrowserPick`): kind "chrome" (id = deviceId), "board" (id = a board browser),
+/// "ask" (ask which of the user's Chromes) or "any" (any board browser, starting in the default one; no id); note says
+/// what it is for. "Only these" is a list of "board" picks; "My own Chrome" is "chrome" or "ask" picks. A list with
+/// "any" has no "board" picks. Picking nothing at all means the same as "any".
 #[derive(Debug, Clone, PartialEq)]
 pub struct BrowserPick {
     pub kind: String,
@@ -169,8 +171,16 @@ pub fn picks_json(p: &Option<Vec<BrowserPick>>) -> Value {
     p.as_ref().map_or(Value::Null, |l| Value::Array(l.iter().map(BrowserPick::to_json).collect()))
 }
 
-/// A board's or ticket's `chrome` setting from a request (`chromeSetting`): a known deviceId, "ask", or None.
-pub fn chrome_setting(v: &Value, known: impl Fn(&str) -> bool) -> Result<Option<String>, ChromeError> {
+/// Refused when a request picks the user's own Chrome while the opt-in is off.
+pub const OWN_CHROME_OFF: &str = "Picking your own Chrome is off. Turn on \"Allow my own Chrome\" in More, Browsers first.";
+
+/// A board's or ticket's `chrome` setting from a request (`chromeSetting`): a known deviceId, "ask", or None. A Chrome
+/// or "ask" only while the own-Chrome opt-in is on (`own_chrome`).
+pub fn chrome_setting(v: &Value, known: impl Fn(&str) -> bool, own_chrome: bool) -> Result<Option<String>, ChromeError> {
+    let picks = matches!(v, Value::String(s) if !s.is_empty());
+    if picks && !own_chrome {
+        return Err(err(400, OWN_CHROME_OFF));
+    }
     match v {
         Value::Null => Ok(None),
         Value::String(s) if s.is_empty() => Ok(None),
@@ -207,8 +217,14 @@ pub fn legacy_chrome(picks: Option<&[BrowserPick]>) -> Option<String> {
 }
 
 /// A board's or ticket's browser list from a request (`browserPicks`): each id must be known; duplicates dropped;
-/// null or an empty list is None.
-pub fn browser_picks(v: &Value, known_chrome: impl Fn(&str) -> bool, known_board: impl Fn(&str) -> bool) -> Result<Option<Vec<BrowserPick>>, ChromeError> {
+/// null or an empty list is None. "chrome" and "ask" only while the own-Chrome opt-in is on (`own_chrome`); "any"
+/// never with "board" picks.
+pub fn browser_picks(
+    v: &Value,
+    known_chrome: impl Fn(&str) -> bool,
+    known_board: impl Fn(&str) -> bool,
+    own_chrome: bool,
+) -> Result<Option<Vec<BrowserPick>>, ChromeError> {
     let list = match v {
         Value::Null => return Ok(None),
         Value::Array(a) => a,
@@ -229,7 +245,11 @@ pub fn browser_picks(v: &Value, known_chrome: impl Fn(&str) -> bool, known_board
             return Err(err(400, "a browser's note must be text"));
         }
         let id = raw.get("id");
+        if matches!(kind.and_then(Value::as_str), Some("chrome" | "ask")) && !own_chrome {
+            return Err(err(400, OWN_CHROME_OFF));
+        }
         let mut pick = match kind.and_then(Value::as_str) {
+            Some("any") => BrowserPick { kind: "any".into(), id: None, note: None },
             Some("ask") => BrowserPick { kind: "ask".into(), id: None, note: None },
             Some("chrome") => match id.and_then(valid_id_value) {
                 Some(i) if known_chrome(i) => BrowserPick { kind: "chrome".into(), id: Some(i.into()), note: None },
@@ -239,7 +259,7 @@ pub fn browser_picks(v: &Value, known_chrome: impl Fn(&str) -> bool, known_board
                 Some(i) if known_board(i) => BrowserPick { kind: "board".into(), id: Some(i.into()), note: None },
                 _ => return Err(err(400, "That board browser isn't in More, Browsers.")),
             },
-            _ => return Err(err(400, "a browser's kind must be chrome, board or ask")),
+            _ => return Err(err(400, "a browser's kind must be any, board, chrome or ask")),
         };
         if !note.is_empty() {
             pick.note = Some(note);
@@ -248,6 +268,9 @@ pub fn browser_picks(v: &Value, known_chrome: impl Fn(&str) -> bool, known_board
             continue;
         }
         out.push(pick);
+    }
+    if out.iter().any(|p| p.kind == "any") && out.iter().any(|p| p.kind == "board") {
+        return Err(err(400, "Pick either any board browser or a list of board browsers, not both."));
     }
     Ok(if out.is_empty() { None } else { Some(out) })
 }
@@ -648,12 +671,23 @@ mod tests {
     #[test]
     fn picks_like_bun() {
         let yes = |_: &str| true;
-        let p = browser_picks(&json!([{"kind":"board","id":"wa","note":"  for   customers "},{"kind":"board","id":"wa"},{"kind":"ask"}]), yes, yes).unwrap().unwrap();
+        let p = browser_picks(&json!([{"kind":"board","id":"wa","note":"  for   customers "},{"kind":"board","id":"wa"},{"kind":"ask"}]), yes, yes, true).unwrap().unwrap();
         assert_eq!(p.len(), 2);
         assert_eq!(p[0].note.as_deref(), Some("for customers"));
-        assert_eq!(browser_picks(&json!([]), yes, yes).unwrap(), None);
-        assert_eq!(browser_picks(&json!("x"), yes, yes).unwrap_err().status, 400);
-        assert_eq!(browser_picks(&json!([{"kind":"chrome","id":"x","note":5}]), yes, yes).unwrap_err().message, "a browser's note must be text");
+        assert_eq!(browser_picks(&json!([]), yes, yes, true).unwrap(), None);
+        assert_eq!(browser_picks(&json!("x"), yes, yes, true).unwrap_err().status, 400);
+        assert_eq!(browser_picks(&json!([{"kind":"chrome","id":"x","note":5}]), yes, yes, true).unwrap_err().message, "a browser's note must be text");
+        // "any": no id, never with board picks; the user's own Chrome only while the opt-in is on.
+        let any = browser_picks(&json!([{"kind":"any","id":"ignored"}]), yes, yes, false).unwrap().unwrap();
+        assert_eq!(any, vec![BrowserPick { kind: "any".into(), id: None, note: None }]);
+        assert_eq!(any[0].to_json(), json!({"kind":"any"}));
+        assert_eq!(browser_picks(&json!([{"kind":"any"},{"kind":"board","id":"wa"}]), yes, yes, true).unwrap_err().status, 400);
+        assert_eq!(browser_picks(&json!([{"kind":"chrome","id":"c1"}]), yes, yes, false).unwrap_err().message, OWN_CHROME_OFF);
+        assert_eq!(browser_picks(&json!([{"kind":"ask"}]), yes, yes, false).unwrap_err().message, OWN_CHROME_OFF);
+        assert!(browser_picks(&json!([{"kind":"board","id":"wa"}]), yes, yes, false).unwrap().is_some());
+        assert_eq!(chrome_setting(&json!("ask"), yes, false).unwrap_err().message, OWN_CHROME_OFF);
+        assert_eq!(chrome_setting(&json!(null), yes, false).unwrap(), None);
+        assert_eq!(chrome_setting(&json!("ask"), yes, true).unwrap().as_deref(), Some("ask"));
         let all = vec![json!({"id":"m","browsers":[{"kind":"chrome","id":"c1"}]}), json!({"id":"t","parentId":"m"})];
         let r = resolve_browser_picks(&all[1], &all, Some(&json!({"chrome":"ask"}))).unwrap();
         assert_eq!(r[0].id.as_deref(), Some("c1"));

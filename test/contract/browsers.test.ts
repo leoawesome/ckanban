@@ -32,6 +32,8 @@ beforeAll(async () => {
     before: ({ home }) => writeFileSync(join(home, "browsers.json"), JSON.stringify(CHROMES, null, 2)),
   });
   expect((await d.api("POST", "/api/profiles", { name: "Browsers", path: d.project })).status).toBe(201);
+  // A new install's one-time setup (in the background at start) makes the empty "Everyday" default browser.
+  await until(async () => (await d.api("GET", "/api/board-browsers")).data.boardBrowsers.length === 1, 15_000, "the Everyday browser");
 }, 60_000);
 
 afterAll(async () => {
@@ -59,6 +61,9 @@ function expectBrowsersView(v: any) {
   expect(Array.isArray(v.connected)).toBe(true);
   expect(Array.isArray(v.boardBrowsers)).toBe(true);
   expect(v.chrome).toEqual({ installed: true, message: null });
+  expect(typeof v.ownChrome).toBe("boolean");
+  // Exactly one default whenever the list isn't empty.
+  if (v.boardBrowsers.length) expect(v.boardBrowsers.filter((b: any) => b.default === true).length).toBe(1);
   expect(v.boards).toContainEqual({ slug: SLUG, name: "Browsers", chrome: null, browsers: null });
 }
 
@@ -73,7 +78,13 @@ describe("browsers view", () => {
     expect(a.data.browsers).toEqual(CHROMES.browsers);
     expect(a.data.listedAt).toBe(SEEN);
     expect(a.data.connected).toEqual(["dev-work-1"]);
-    expect(a.data.boardBrowsers).toEqual([]);
+    // A new install: one empty "Everyday" browser, the default, shared; Chrome not started; own Chrome off.
+    expect(a.data.boardBrowsers.map((b: any) => b.id)).toEqual(["everyday"]);
+    expect(a.data.boardBrowsers[0]).toMatchObject({ name: "Everyday", note: "", sharing: "shared", default: true, signedIn: false, state: "stopped" });
+    expect(a.data.ownChrome).toBe(false);
+    expect(statSync(join(d.home, "browsers", "everyday")).mode & 0o777).toBe(0o700);
+    expect(readJson("board-browsers.json")).toMatchObject({ ownChrome: false, setup: 1 });
+    expect(d.chromeStarts()).toEqual([]);
     // Runs read it too.
     expect((await d.api("GET", "/api/board-browsers", undefined, { [RUN]: `${SLUG}/t_20260101_aaaa` })).status).toBe(200);
   });
@@ -124,8 +135,8 @@ describe("board browsers (/api/board-browsers)", () => {
     expect((await d.api("POST", "/api/board-browsers", { name: "Nope" }, { ...origin(), [RUN]: `${SLUG}/t_20260101_aaaa` })).status).toBe(403);
     // Quirk: the check runs before the route is matched, so even a path that doesn't exist is 403 for a run.
     expect((await d.api("POST", "/api/board-browsers/x/no-such-action", {}, { [RUN]: `${SLUG}/t_20260101_aaaa` })).status).toBe(403);
-    // Nothing was added, so nothing was saved.
-    expect(existsSync(join(d.home, "board-browsers.json"))).toBe(false);
+    // Nothing was added.
+    expect(readJson("board-browsers.json").browsers.map((x: any) => x.id)).toEqual(["everyday"]);
   });
 
   test("POST adds a browser with its own folder and saves board-browsers.json", async () => {
@@ -139,12 +150,14 @@ describe("board browsers (/api/board-browsers)", () => {
       id, name: "Work WhatsApp", lastUsedAt: null, lastSite: null, keepRunning: false, signedIn: false, startUrl: null, check: null,
       state: "stopped", signIn: "Not checked", signInSite: null, checkedAt: null, inUse: 0, windowPending: false, error: null,
       folder: join(d.home, "browsers", id),
+      // A WhatsApp name: one task at a time. Not the default: Everyday keeps it.
+      note: "", sharing: "single", default: false,
     });
     expect(typeof b.createdAt).toBe("string");
     expect(statSync(b.folder).isDirectory()).toBe(true);
     expect(statSync(b.folder).mode & 0o777).toBe(0o700);
     const file = readJson("board-browsers.json");
-    expect(file.browsers.map((x: any) => x.id)).toEqual([id]);
+    expect(file.browsers.map((x: any) => x.id)).toEqual(["everyday", id]);
     expect(file.running).toEqual({});
     // Adding never starts Chrome.
     expect(d.chromeStarts()).toEqual([]);
@@ -164,7 +177,7 @@ describe("board browsers (/api/board-browsers)", () => {
     const r = await user("PATCH", `/api/board-browsers/${id}`, { name: "Business WhatsApp", startUrl: "web.whatsapp.com" });
     expect(r.status).toBe(200);
     expect(r.data.boardBrowsers.find((x: any) => x.id === id)).toMatchObject({ id, name: "Business WhatsApp", startUrl: "https://web.whatsapp.com/" });
-    expect(readJson("board-browsers.json").browsers[0]).toMatchObject({ id, name: "Business WhatsApp", startUrl: "https://web.whatsapp.com/" });
+    expect(readJson("board-browsers.json").browsers.find((x: any) => x.id === id)).toMatchObject({ id, name: "Business WhatsApp", startUrl: "https://web.whatsapp.com/" });
     expect((await user("PATCH", `/api/board-browsers/${id}`, { startUrl: "ftp://example.com" })).status).toBe(400);
     expect((await user("PATCH", `/api/board-browsers/${id}`, { keepRunning: "yes" })).status).toBe(400);
     expect((await user("PATCH", `/api/board-browsers/${id}`, { name: "" })).status).toBe(400);
@@ -269,10 +282,88 @@ describe("board browsers (/api/board-browsers)", () => {
     const r = await user("DELETE", `/api/board-browsers/${id}`);
     expect(r.status).toBe(200);
     expectBrowsersView(r.data);
-    expect(r.data.boardBrowsers).toEqual([]);
-    expect(readJson("board-browsers.json").browsers).toEqual([]);
+    expect(r.data.boardBrowsers.map((x: any) => x.id)).toEqual(["everyday"]);
+    expect(readJson("board-browsers.json").browsers.map((x: any) => x.id)).toEqual(["everyday"]);
     expect(existsSync(folder)).toBe(false);
     expect((await user("DELETE", `/api/board-browsers/${id}`)).status).toBe(404);
+  });
+});
+
+describe("board browser settings: note, sharing, default, own Chrome, picks", () => {
+  const list = async () => (await d.api("GET", "/api/board-browsers")).data;
+  const one = async (bid: string) => (await list()).boardBrowsers.find((x: any) => x.id === bid);
+  const saved = (bid: string) => readJson("board-browsers.json").browsers.find((x: any) => x.id === bid);
+
+  test("POST takes a note and sharing; PATCH changes them; each is checked and a bad field changes nothing", async () => {
+    const r = await user("POST", "/api/board-browsers", { name: "Research", note: "  Google   and docs ", sharing: "single" });
+    expect(r.status).toBe(200);
+    expectBrowsersView(r.data);
+    expect(r.data.boardBrowsers.find((x: any) => x.id === "research")).toMatchObject({ note: "Google and docs", sharing: "single", default: false });
+    expect((await user("POST", "/api/board-browsers", { name: "Bad", sharing: "both" })).status).toBe(400);
+    expect((await user("POST", "/api/board-browsers", { name: "Bad", note: 5 })).status).toBe(400);
+    const p = await user("PATCH", "/api/board-browsers/research", { note: "x".repeat(200), sharing: "shared" });
+    expect(p.status).toBe(200);
+    expect(saved("research")).toMatchObject({ note: "x".repeat(120), sharing: "shared", default: false });
+    expect((await user("PATCH", "/api/board-browsers/research", { name: "Renamed", sharing: "nope" })).status).toBe(400);
+    expect((await user("PATCH", "/api/board-browsers/research", { note: [] })).status).toBe(400);
+    expect(saved("research").name).toBe("Research");
+    expect((await user("PATCH", "/api/board-browsers/research", { note: null })).data.boardBrowsers.find((x: any) => x.id === "research").note).toBe("");
+    // Runs can't change them.
+    expect((await d.api("PATCH", "/api/board-browsers/research", { note: "run" }, { [RUN]: `${SLUG}/t_20260101_aaaa` })).status).toBe(403);
+  });
+
+  test("Make default moves the one default in a single save; false is refused", async () => {
+    const r = await user("PATCH", "/api/board-browsers/research", { default: true });
+    expect(r.status).toBe(200);
+    expectBrowsersView(r.data);
+    expect(r.data.boardBrowsers.filter((x: any) => x.default).map((x: any) => x.id)).toEqual(["research"]);
+    expect(readJson("board-browsers.json").browsers.filter((x: any) => x.default).map((x: any) => x.id)).toEqual(["research"]);
+    expect((await user("PATCH", "/api/board-browsers/research", { default: false })).status).toBe(400);
+    expect((await user("PATCH", "/api/board-browsers/research", { default: "yes" })).status).toBe(400);
+    expect((await one("research")).default).toBe(true);
+  });
+
+  test("removing the default hands it on; the last browser can't be removed", async () => {
+    const r = await user("DELETE", "/api/board-browsers/research");
+    expect(r.status).toBe(200);
+    expect(r.data.boardBrowsers.map((x: any) => [x.id, x.default])).toEqual([["everyday", true]]);
+    const last = await user("DELETE", "/api/board-browsers/everyday");
+    expect(last.status).toBe(409);
+    expect(last.data.error).toMatch(/only board browser/);
+    expect(existsSync(join(d.home, "browsers", "everyday"))).toBe(true);
+  });
+
+  test("picks: any board browser; the user's own Chrome only while the opt-in is on", async () => {
+    const t = await ticket("Picks");
+    const path = `/api/profiles/${SLUG}/tickets/${t}`;
+    const any = await user("PATCH", path, { browsers: [{ kind: "any" }] });
+    expect(any.status).toBe(200);
+    expect(any.data.browsers).toEqual([{ kind: "any" }]);
+    expect(any.data.chrome).toBe(null);
+    expect((await user("PATCH", path, { browsers: [{ kind: "any" }, { kind: "board", id: "everyday" }] })).status).toBe(400);
+    expect((await user("PATCH", path, { browsers: [{ kind: "nope" }] })).status).toBe(400);
+    // Own Chrome is off: a Chrome or "ask" pick (or the old chrome field) is refused, on a ticket and on a board.
+    for (const body of [{ browsers: [{ kind: "chrome", id: "dev-work-1" }] }, { browsers: [{ kind: "ask" }] }, { chrome: "dev-work-1" }]) {
+      const r = await user("PATCH", path, body);
+      expect(r.status).toBe(400);
+      expect(r.data.error).toMatch(/own Chrome/);
+    }
+    expect((await user("PATCH", `/api/profiles/${SLUG}`, { browsers: [{ kind: "ask" }] })).status).toBe(400);
+    expect((await getTicket(t)).browsers).toEqual([{ kind: "any" }]);
+    // The opt-in: the user's only, a boolean.
+    expect((await d.api("PATCH", "/api/board-browsers", { ownChrome: true }, origin())).status).toBe(403);
+    expect((await user("PATCH", "/api/board-browsers", { ownChrome: "yes" })).status).toBe(400);
+    expect((await user("PATCH", "/api/board-browsers", {})).status).toBe(400);
+    const on = await user("PATCH", "/api/board-browsers", { ownChrome: true });
+    expect(on.status).toBe(200);
+    expect(on.data.ownChrome).toBe(true);
+    expect(readJson("board-browsers.json").ownChrome).toBe(true);
+    const chrome = await user("PATCH", path, { browsers: [{ kind: "chrome", id: "dev-work-1" }] });
+    expect(chrome.status).toBe(200);
+    expect(chrome.data).toMatchObject({ browsers: [{ kind: "chrome", id: "dev-work-1" }], chrome: "dev-work-1" });
+    // Off again: the saved pick stays as it is.
+    expect((await user("PATCH", "/api/board-browsers", { ownChrome: false })).data.ownChrome).toBe(false);
+    expect((await getTicket(t)).browsers).toEqual([{ kind: "chrome", id: "dev-work-1" }]);
   });
 });
 

@@ -515,14 +515,29 @@ the saved entry plus `state`, `signIn` "Signed in"/"Needs sign-in"/"Not checked"
 (runs holding it), `holders` (who holds it: `[{kind: "task"|"huddle", slug, id, title, board}]`, `id` a huddle's host
 ticket, `title` null when the ticket is gone, `board` the board's name or its slug), `windowPending`, `error` (last start or close problem, plain words, or null), `folder`
 (`<data>/browsers/<id>`)), `chrome: {installed, message}` (whether Google Chrome is found: `CKANBAN_CHROME_BIN`, then
-the usual app paths), and `boards: [{slug, name, chrome, browsers}]` (`browsers` is the board's own picks or null).
+the usual app paths), `ownChrome` (the user allows picking their own Chrome: Claude in Chrome, Claude only; off by
+default), and `boards: [{slug, name, chrome, browsers}]` (`browsers` is the board's own picks or null).
+Each board browser also has `note` (what it is for: "" or text of at most 120 characters), `sharing` (`"shared"`:
+several tasks at once, each in its own tab; `"single"`: one task at a time, the others wait) and `default` (exactly one
+browser is `true` whenever the list isn't empty: "Any board browser" starts there). How these are first set is in
+data-files.md (`board-browsers.json`, one-time setup); a new install starts with one empty `Everyday` browser.
 `:id` and `:deviceId` are percent-decoded.
 - Add: the id is a slug of the name (`work-whatsapp`, then `-2`, `-3` on a clash); the name is trimmed, inner spaces
   squashed, at most 40 characters; empty 400, a name equal to another one ignoring case 409. Makes `browsers/<id>/`
   (mode 0700) and saves `board-browsers.json`; it never starts Chrome. `board-browsers.json` doesn't exist until the
   first change.
 - PATCH `startUrl`: a web address with or without `https://` (saved as the full URL), `null` or `""` clears it, any
-  other scheme 400; `keepRunning` not boolean 400; unknown id 404.
+  other scheme 400; `keepRunning` not boolean 400; unknown id 404. `note`: text (trimmed, spaces squashed, cut at 120
+  characters), `null` or `""` clears it, anything else 400. `sharing`: `"shared"` or `"single"`, else 400.
+  `default: true` makes this browser the default and takes it off the old one in the same save; `default: false` 400
+  (make another browser the default instead). Every field is checked before any is saved: one bad field changes
+  nothing.
+- POST (add) also takes `note?` and `sharing?` (checked as in PATCH; no `sharing`: `single` when the name says
+  WhatsApp, else `shared`). The first browser of an empty list becomes the default.
+- PATCH `/api/board-browsers` (no id): `{ownChrome: boolean}` switches the own-Chrome opt-in; no `ownChrome` or not a
+  boolean 400. Switching it off leaves saved Chrome picks as they are.
+- DELETE of the default browser hands the default to the first `shared` browser left (else the first left). DELETE of
+  the only board browser is 409 ("Any board browser" always needs one to start in).
 - Starting Chrome (open, sign-in, ensure, a run's start): a Chrome that exits before it reports its port gives 502,
   too slow 504; the message also shows as the browser's `error`. open and sign-in start it with a window on
   `--user-data-dir=<folder>` and the given URL; ensure and a run's start start it hidden (`--headless=new`).
@@ -535,14 +550,22 @@ the usual app paths), and `boards: [{slug, name, chrome, browsers}]` (`browsers`
   running or doesn't need sign-in; input checks its shape first (400 for a tap outside 0..1, an unknown key or type).
 - DELETE moves its folder out of `browsers/` at once and deletes it in the background.
 
+Browser picks (a board's, ticket's or schedule's `browsers`, `BrowserPick[]`): `{kind, id?, note?}` with kind
+`"any"` (any board browser, starting in the default one; no id), `"board"` (`id` a board browser: a list of them is
+"Only these"), `"chrome"` (`id` a named Chrome's deviceId) or `"ask"` (ask which Chrome); `chrome` and `ask` are "My own
+Chrome". Picking nothing (`null`) means the same as `any`; a ticket's `[{kind: "any"}]` overrides a board's list. Saving
+a list: an unknown kind 400; `any` together with a `board` pick 400; a `chrome` or `ask` pick (or the old `chrome`
+field) while `ownChrome` is off 400. Picks already saved are always read as they are, whatever `ownChrome` says.
+
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
 | GET | `/api/board-browsers` | | 200 `BrowsersView` | |
 | POST | `/api/board-browsers/:id/ensure` | body ignored | 200 `{ok: true, port}` | 404 unknown browser, 409 no run is using it |
 | POST | `/api/board-browsers/:id/claim` | `{token}`: the run's secret from its `browser-mcp --claim` | 200 `{ok: true, port}` | 403 no live run has that secret or its run didn't pick this browser, 404 unknown browser, `BrowserError` when Chrome can't start |
-| POST | `/api/board-browsers` | `{name}`; user only | 200 `BrowsersView` plus `added` (new id) | 403, `BrowserError` status |
-| PATCH | `/api/board-browsers/:id` | `{name?, keepRunning?, startUrl?}`; user only | 200 `BrowsersView` | 403, `BrowserError` |
-| DELETE | `/api/board-browsers/:id` | user only | 200 `BrowsersView` | 403, `BrowserError` |
+| POST | `/api/board-browsers` | `{name, note?, sharing?}`; user only | 200 `BrowsersView` plus `added` (new id) | 403, `BrowserError` status |
+| PATCH | `/api/board-browsers` | `{ownChrome: boolean}`; user only | 200 `BrowsersView` | 403, 400 |
+| PATCH | `/api/board-browsers/:id` | `{name?, keepRunning?, startUrl?, note?, sharing?, default?}`; user only | 200 `BrowsersView` | 403, `BrowserError` |
+| DELETE | `/api/board-browsers/:id` | user only | 200 `BrowsersView` | 403, 409 the only browser, `BrowserError` |
 | POST | `/api/board-browsers/:id/open` | `{url?}`; user only | 200 `BrowsersView` plus `openWindow()` result | 403, `BrowserError` |
 | POST | `/api/board-browsers/:id/sign-in` | same as open | same | same |
 | POST | `/api/board-browsers/:id/screen` | user only | 200 `image/jpeg` of the login tab, `cache-control: no-store`, header `x-page-site` | 403, `BrowserError` |
@@ -824,8 +847,8 @@ that ticket (`ScheduleEditor`), else to the user. Input fields (`ScheduleInput`)
 enabled, skipIfRunning, tags, quiet, model, partOf, browsers`. The view is `Schedule` plus `summary` (cron in words), `active`,
 `partOfTitle?`.
 
-`browsers` is the browser pick every ticket it creates gets as its own, in a ticket's shape (`[{kind: "chrome"|"board"|"ask",
-id?, note?}]`, checked as a ticket's: a Chrome or board browser More, Browsers doesn't know is 400 `browsers: ...`);
+`browsers` is the browser pick every ticket it creates gets as its own, in a ticket's shape (`[{kind: "any"|"board"|"chrome"|"ask",
+id?, note?}]`, see "Browser picks", checked as a ticket's: a Chrome or board browser More, Browsers doesn't know is 400 `browsers: ...`);
 `null` or `[]` clears it (runs follow the board's choice, or the feature's). A run (`x-ckanban-run`) may set Chrome and
 `ask` picks; a list with a `board` pick is the user's only (403 from a run or huddle agent, else the user-only check).
 A fired ticket gets the list as `browsers` and its first Chrome pick as `chrome` (the old single field), so its runs are

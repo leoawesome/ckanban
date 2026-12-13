@@ -19,7 +19,13 @@ const CHROMES = {
 };
 
 beforeAll(async () => {
-  d = await startDaemon({ before: ({ home }) => writeFileSync(join(home, "browsers.json"), JSON.stringify(CHROMES, null, 2)) });
+  d = await startDaemon({
+    before: ({ home }) => {
+      writeFileSync(join(home, "browsers.json"), JSON.stringify(CHROMES, null, 2));
+      // Picking the user's own Chrome is allowed (the opt-in), so schedules may pick it.
+      writeFileSync(join(home, "board-browsers.json"), JSON.stringify({ browsers: [], running: {}, ownChrome: true, setup: 1 }, null, 2));
+    },
+  });
   expect((await d.api("POST", "/api/profiles", { name: "Sched", path: d.project })).status).toBe(201);
 }, 60_000);
 

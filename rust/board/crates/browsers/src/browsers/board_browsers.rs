@@ -87,6 +87,8 @@ fn err(status: u16, message: impl Into<String>) -> BrowserError {
 }
 
 const NO_SUCH: &str = "There is no board browser with that name.";
+/// Removing the last board browser is refused: "Any board browser" always needs one to start in.
+const LAST_ONE: &str = "This is the only board browser, and tasks need one. Add another browser before you remove this one.";
 
 pub fn valid_browser_id(v: &str) -> bool {
     ID_RE.is_match(v)
@@ -134,6 +136,46 @@ pub struct BoardBrowser {
     pub check: Option<SignInCheck>,
     /// Per site: "in" or "out"; None until the first sign-in look.
     pub sites: Option<Map<String, Value>>,
+    /// What it is for, in the user's words ("" when none, at most `NOTE_MAX` characters).
+    pub note: String,
+    pub sharing: Sharing,
+    /// The one browser "Any board browser" starts in (exactly one in a list that isn't empty).
+    pub default: bool,
+}
+
+/// How many tasks may use a board browser at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sharing {
+    /// Several tasks at once, each in its own tab.
+    Shared,
+    /// One task at a time; the others wait their turn (a WhatsApp login, say).
+    Single,
+}
+
+impl Sharing {
+    pub fn word(self) -> &'static str {
+        match self {
+            Sharing::Shared => "shared",
+            Sharing::Single => "single",
+        }
+    }
+    pub fn parse(v: &Value) -> Option<Sharing> {
+        match v.as_str()? {
+            "shared" => Some(Sharing::Shared),
+            "single" => Some(Sharing::Single),
+            _ => None,
+        }
+    }
+}
+
+/// A WhatsApp browser (its id or name says so): one login that two tasks can't use at once.
+pub fn is_whatsapp(id: &str, name: &str) -> bool {
+    id.to_lowercase().contains("whatsapp") || name.to_lowercase().contains("whatsapp")
+}
+
+/// The sharing a browser gets when nobody chose one: single for WhatsApp, shared for the rest.
+pub fn default_sharing(id: &str, name: &str) -> Sharing {
+    if is_whatsapp(id, name) { Sharing::Single } else { Sharing::Shared }
 }
 
 impl BoardBrowser {
@@ -151,6 +193,9 @@ impl BoardBrowser {
         if let Some(s) = &self.sites {
             m.insert("sites".into(), Value::Object(order_map(s.clone())));
         }
+        m.insert("note".into(), json!(self.note));
+        m.insert("sharing".into(), json!(self.sharing.word()));
+        m.insert("default".into(), json!(self.default));
         m
     }
 }
@@ -490,6 +535,17 @@ pub fn clean_start_url(v: &Value) -> Result<Option<String>, BrowserError> {
     }
 }
 
+/// The fields a PATCH may change (each None when the request leaves it out).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BrowserChange<'a> {
+    pub name: Option<&'a Value>,
+    pub keep_running: Option<&'a Value>,
+    pub start_url: Option<&'a Value>,
+    pub note: Option<&'a Value>,
+    pub sharing: Option<&'a Value>,
+    pub default: Option<&'a Value>,
+}
+
 /// Who holds a browser, for the card's "Used now by": a task's run or a huddle helper working on a task.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Holder {
@@ -545,6 +601,10 @@ struct State {
     login_tab: HashMap<String, String>,
     /// Running from Google Chrome itself, started before the board had its own copy: moved over once nothing uses it.
     old_bin: HashSet<String>,
+    /// The user allows picking their own Chrome (Claude in Chrome) for a task (`ownChrome`, off by default).
+    own_chrome: bool,
+    /// The one-time setup that gave every browser its sharing and the list its default (`setup`): 0 until it ran.
+    setup: u64,
 }
 
 impl State {
@@ -574,8 +634,49 @@ impl State {
         for (k, r) in &self.running {
             running.insert(k.clone(), r.to_json());
         }
-        json!({ "browsers": self.browsers.iter().map(|b| Value::Object(b.to_json())).collect::<Vec<_>>(), "running": Value::Object(order_map(running)) })
+        json!({
+            "browsers": self.browsers.iter().map(|b| Value::Object(b.to_json())).collect::<Vec<_>>(),
+            "running": Value::Object(order_map(running)),
+            "ownChrome": self.own_chrome,
+            "setup": self.setup,
+        })
     }
+}
+
+/// The setup version `init` brings an older `board-browsers.json` up to (`setup`).
+pub const SETUP_VERSION: u64 = 1;
+/// The browser a new install, or a list with only WhatsApp browsers, gets as its default.
+pub const EVERYDAY: &str = "Everyday";
+
+/// Keeps exactly one default in a list that isn't empty: the first one marked, else the first shared browser, else
+/// the first. True when it changed something.
+pub fn fix_default(list: &mut [BoardBrowser]) -> bool {
+    let marked: Vec<usize> = list.iter().enumerate().filter(|(_, b)| b.default).map(|(i, _)| i).collect();
+    if marked.len() == 1 {
+        return false;
+    }
+    if marked.len() > 1 {
+        for &i in &marked[1..] {
+            list[i].default = false;
+        }
+        return true;
+    }
+    let Some(i) = list.iter().position(|b| b.sharing == Sharing::Shared).or(if list.is_empty() { None } else { Some(0) }) else { return false };
+    list[i].default = true;
+    true
+}
+
+/// A browser's note from a request: text, spaces squashed, at most `NOTE_MAX` characters; null or "" clears it.
+fn clean_note(v: &Value) -> Result<String, BrowserError> {
+    match v {
+        Value::Null => Ok(String::new()),
+        Value::String(s) => Ok(slice16(trim(&js::squash_spaces(s)), super::chromes::NOTE_MAX).to_string()),
+        _ => Err(err(400, "The note must be text.")),
+    }
+}
+
+fn clean_sharing(v: &Value) -> Result<Sharing, BrowserError> {
+    Sharing::parse(v).ok_or_else(|| err(400, "Sharing must be \"shared\" or \"single\"."))
 }
 
 fn now_iso() -> String {
@@ -654,6 +755,28 @@ impl BoardBrowsers {
 
     pub fn in_use(&self, id: &str) -> usize {
         self.state.lock().in_use(id)
+    }
+
+    /// The browser "Any board browser" starts in; None only while the list is empty.
+    pub fn default_id(&self) -> Option<String> {
+        self.state.lock().browsers.iter().find(|b| b.default).map(|b| b.id.clone())
+    }
+
+    /// Whether tasks may pick the user's own Chrome (Claude in Chrome).
+    pub fn own_chrome(&self) -> bool {
+        self.state.lock().own_chrome
+    }
+
+    /// Switches the own-Chrome opt-in. Picks of the user's Chrome already saved stay as they are when it goes off.
+    pub fn set_own_chrome(&self, v: &Value) -> Result<(), BrowserError> {
+        let Value::Bool(on) = v else { return Err(err(400, "ownChrome must be true or false.")) };
+        {
+            let mut s = self.state.lock();
+            s.own_chrome = *on;
+            self.save_locked(&s);
+        }
+        (self.on_change)();
+        Ok(())
     }
 
     fn note(&self, id: &str, what: &str) {
@@ -760,6 +883,9 @@ impl BoardBrowsers {
                     start_url: name.contains("whatsapp").then(|| "https://web.whatsapp.com/".to_string()),
                     check: None,
                     sites: None,
+                    note: String::new(),
+                    sharing: default_sharing(name, &name_from_id(name)),
+                    default: false,
                 });
                 changed = true;
             }
@@ -784,6 +910,12 @@ impl BoardBrowsers {
                 changed = true;
             }
         }
+        if self.setup().await {
+            changed = true;
+        }
+        if fix_default(&mut self.state.lock().browsers) {
+            changed = true;
+        }
         if changed {
             self.save();
         }
@@ -796,6 +928,70 @@ impl BoardBrowsers {
             tokio::spawn(async move { me.keep_alive(&id).await });
         }
         self.move_to_own_copy();
+    }
+
+    /// The one-time setup (`SETUP_VERSION`) of a list saved before browsers had a default, a sharing mode and the
+    /// own-Chrome opt-in, or of a new install. Sharing needs nothing here: a browser saved without one reads as single
+    /// for WhatsApp, shared otherwise (`default_sharing`). The default is the first browser that isn't WhatsApp, else a
+    /// new empty "Everyday" browser (its folder only: Chrome doesn't start). The opt-in goes on when a board, schedule
+    /// or ticket already picks one of the user's Chromes (kind chrome or ask), so those picks stay valid; picks are
+    /// never changed. Runs once: the file then says `setup: 1`. The look through every board's files runs once, on the
+    /// blocking pool. True when it changed the state.
+    async fn setup(self: &Arc<Self>) -> bool {
+        if self.state.lock().setup >= SETUP_VERSION {
+            return false;
+        }
+        let root = self.root.clone();
+        let chrome = tokio::task::spawn_blocking(move || super::browser_setup::chrome_picked(&root)).await.unwrap_or(false);
+        let mut s = self.state.lock();
+        if !s.browsers.iter().any(|b| b.default) {
+            match s.browsers.iter().position(|b| !is_whatsapp(&b.id, &b.name)) {
+                Some(i) => s.browsers[i].default = true,
+                None => match self.make_everyday(&s) {
+                    Ok(b) => {
+                        (self.d.log)(&format!("[browsers] {EVERYDAY} ({}): made as the default board browser", b.id));
+                        s.browsers.push(b);
+                    }
+                    Err(e) => eprintln!("board browsers: can't make the {EVERYDAY} browser: {e}"),
+                },
+            }
+        }
+        if chrome && !s.own_chrome {
+            s.own_chrome = true;
+            (self.d.log)("[browsers] own Chrome allowed: a board, schedule or ticket already picks one");
+        }
+        s.setup = SETUP_VERSION;
+        true
+    }
+
+    /// The empty "Everyday" default browser: its record and its folder (mode 0700); Chrome isn't started.
+    fn make_everyday(&self, s: &State) -> std::io::Result<BoardBrowser> {
+        let base = slug_for(EVERYDAY);
+        let mut id = base.clone();
+        let mut n = 2;
+        while s.get(&id).is_some() || self.dir.join(&id).exists() {
+            id = format!("{base}-{n}");
+            n += 1;
+        }
+        std::fs::create_dir_all(&self.dir)?;
+        set_mode(&self.dir, 0o700);
+        mkdir_private(&self.dir.join(&id))?;
+        // No browser is named "Everyday" here: one would not be WhatsApp, so it would have become the default.
+        Ok(BoardBrowser {
+            name: EVERYDAY.to_string(),
+            id,
+            created_at: now_iso(),
+            last_used_at: None,
+            last_site: None,
+            keep_running: false,
+            signed_in: false,
+            start_url: None,
+            check: None,
+            sites: None,
+            note: String::new(),
+            sharing: Sharing::Shared,
+            default: true,
+        })
     }
 
     /// Hidden browsers still running from Google Chrome itself (started before the board had its own copy) are closed
@@ -1231,8 +1427,12 @@ impl BoardBrowsers {
 
     // --- The user's actions -------------------------------------------------------------------------
 
-    pub async fn add(self: &Arc<Self>, name: &Value) -> Result<BoardBrowser, BrowserError> {
+    /// A new browser (`note` and `sharing` optional; sharing defaults to `default_sharing`). The first browser of an
+    /// empty list becomes the default.
+    pub async fn add(self: &Arc<Self>, name: &Value, note: Option<&Value>, sharing: Option<&Value>) -> Result<BoardBrowser, BrowserError> {
         let clean = clean_name(name)?;
+        let note = note.map(clean_note).transpose()?.unwrap_or_default();
+        let sharing = sharing.map(clean_sharing).transpose()?;
         let low = clean.to_lowercase();
         if self.state.lock().browsers.iter().any(|b| b.name.to_lowercase() == low) {
             return Err(err(409, format!("Another browser is already named \"{clean}\".")));
@@ -1253,6 +1453,8 @@ impl BoardBrowsers {
             set_mode(&self.dir, 0o700);
             let folder = self.folder(&id)?;
             mkdir_private(&folder).map_err(|e| err(500, e.to_string()))?;
+            let sharing = sharing.unwrap_or_else(|| default_sharing(&id, &clean));
+            let default = !s.browsers.iter().any(|b| b.default);
             let b = BoardBrowser {
                 id,
                 name: clean,
@@ -1264,6 +1466,9 @@ impl BoardBrowsers {
                 start_url: None,
                 check: None,
                 sites: None,
+                note,
+                sharing,
+                default,
             };
             s.browsers.push(b.clone());
             self.save_locked(&s);
@@ -1273,7 +1478,23 @@ impl BoardBrowsers {
         Ok(b)
     }
 
-    pub fn update(self: &Arc<Self>, id: &str, name: Option<&Value>, keep_running: Option<&Value>, start_url: Option<&Value>) -> Result<BoardBrowser, BrowserError> {
+    /// Changes a browser's settings: every field is checked before any is saved. `default: true` moves the default to
+    /// this browser in one step under the lock (the old one loses it in the same save); `false` is refused, since the
+    /// list always has one default: make another browser the default instead.
+    pub fn update(self: &Arc<Self>, id: &str, ch: &BrowserChange) -> Result<BoardBrowser, BrowserError> {
+        let note = ch.note.map(clean_note).transpose()?;
+        let sharing = ch.sharing.map(clean_sharing).transpose()?;
+        let make_default = match ch.default {
+            None => false,
+            Some(Value::Bool(true)) => true,
+            Some(Value::Bool(false)) => return Err(err(400, "There is always one default browser: make another browser the default instead.")),
+            Some(_) => return Err(err(400, "Default must be true.")),
+        };
+        if matches!(ch.keep_running, Some(v) if !v.is_boolean()) {
+            return Err(err(400, "Keep running must be on or off."));
+        }
+        let start_url = ch.start_url.map(clean_start_url).transpose()?;
+        let (name, keep_running) = (ch.name, ch.keep_running);
         let (b, start) = {
             let mut s = self.state.lock();
             let Some(i) = s.browsers.iter().position(|b| b.id == id) else { return Err(err(404, NO_SUCH)) };
@@ -1286,7 +1507,18 @@ impl BoardBrowsers {
                 s.browsers[i].name = clean;
             }
             if let Some(u) = start_url {
-                s.browsers[i].start_url = clean_start_url(u)?;
+                s.browsers[i].start_url = u;
+            }
+            if let Some(n) = note {
+                s.browsers[i].note = n;
+            }
+            if let Some(sh) = sharing {
+                s.browsers[i].sharing = sh;
+            }
+            if make_default {
+                for (j, b) in s.browsers.iter_mut().enumerate() {
+                    b.default = j == i;
+                }
             }
             let mut start = false;
             if let Some(k) = keep_running {
@@ -1314,6 +1546,10 @@ impl BoardBrowsers {
         if self.get(id).is_none() {
             return Err(err(404, NO_SUCH));
         }
+        // Checked before Chrome is closed too, so the last browser is never closed for nothing.
+        if self.state.lock().browsers.len() == 1 {
+            return Err(err(409, LAST_ONE));
+        }
         if self.in_use(id) > 0 {
             return Err(err(409, "A task is using this browser now. Remove it once the task is done."));
         }
@@ -1326,7 +1562,12 @@ impl BoardBrowsers {
         }
         {
             let mut s = self.state.lock();
+            if s.browsers.len() == 1 && s.browsers[0].id == id {
+                return Err(err(409, LAST_ONE));
+            }
             s.browsers.retain(|b| b.id != id);
+            // The default went: the first shared browser left takes over (else the first).
+            fix_default(&mut s.browsers);
             s.del_rt(id);
             s.pending.remove(id);
             s.errors.remove(id);
@@ -2055,6 +2296,7 @@ fn load(file: &Path) -> State {
                 let skip = all.len().saturating_sub(SITES_MAX);
                 all.into_iter().skip(skip).collect::<Map<String, Value>>()
             });
+            let sharing = b.get("sharing").and_then(Sharing::parse).unwrap_or_else(|| default_sharing(id, &name));
             s.browsers.push(BoardBrowser {
                 id: id.to_string(),
                 name,
@@ -2066,9 +2308,14 @@ fn load(file: &Path) -> State {
                 start_url: str_of(b.get("startUrl")),
                 check,
                 sites,
+                note: b.get("note").and_then(Value::as_str).map(|n| slice16(n, super::chromes::NOTE_MAX).to_string()).unwrap_or_default(),
+                sharing,
+                default: b.get("default") == Some(&Value::Bool(true)),
             });
         }
     }
+    s.own_chrome = raw.get("ownChrome") == Some(&Value::Bool(true));
+    s.setup = raw.get("setup").and_then(Value::as_u64).unwrap_or(0);
     if let Some(run) = raw.get("running").and_then(Value::as_object) {
         for (id, r) in order_map(run.clone()) {
             if s.get(&id).is_none() {
@@ -2273,17 +2520,130 @@ mod tests {
         assert_eq!(encode_uri_component("https://a.b/c?d=e f"), "https%3A%2F%2Fa.b%2Fc%3Fd%3De%20f");
     }
 
+    fn browsers_file(d: &Path) -> Value {
+        serde_json::from_str(&std::fs::read_to_string(d.join("board-browsers.json")).unwrap()).unwrap()
+    }
+
+    fn defaults(bb: &BoardBrowsers) -> Vec<String> {
+        bb.state.lock().browsers.iter().filter(|b| b.default).map(|b| b.id.clone()).collect()
+    }
+
+    /// The one-time setup of a list saved before defaults: WhatsApp browsers single, the rest shared, the first
+    /// non-WhatsApp browser the default; no Chrome pick anywhere, so the opt-in stays off. A second start changes nothing.
+    #[tokio::test]
+    async fn setup_keeps_every_browser_and_picks_a_non_whatsapp_default() {
+        let d = tempfile::tempdir().unwrap();
+        for id in ["biz-whatsapp", "work-google", "shop"] {
+            std::fs::create_dir_all(d.path().join("browsers").join(id)).unwrap();
+        }
+        let old = json!({"browsers": [
+            {"id": "biz-whatsapp", "name": "Biz", "createdAt": "2026-11-01T10:00:00.000Z", "lastUsedAt": null, "lastSite": null, "keepRunning": false, "signedIn": true, "startUrl": null, "check": null},
+            {"id": "work-google", "name": "Work Google", "createdAt": "2026-11-01T10:00:00.000Z", "lastUsedAt": null, "lastSite": null, "keepRunning": false, "signedIn": false, "startUrl": null, "check": null},
+            {"id": "shop", "name": "Shop WhatsApp", "createdAt": "2026-11-01T10:00:00.000Z", "lastUsedAt": null, "lastSite": null, "keepRunning": false, "signedIn": false, "startUrl": null, "check": null},
+        ], "running": {}});
+        std::fs::write(d.path().join("board-browsers.json"), serde_json::to_string_pretty(&old).unwrap()).unwrap();
+        // A board that picks a board browser only: not the user's own Chrome.
+        let board = d.path().join("profiles/b");
+        std::fs::create_dir_all(&board).unwrap();
+        std::fs::write(board.join("profile.json"), r#"{"slug":"b","browsers":[{"kind":"board","id":"work-google"}]}"#).unwrap();
+        let started = Arc::new(Mutex::new(Vec::new()));
+        let bb = BoardBrowsers::new(d.path(), Arc::new(|| {}), fake(started.clone()));
+        bb.init().await;
+        let f = browsers_file(d.path());
+        let ids: Vec<&str> = f["browsers"].as_array().unwrap().iter().map(|b| b["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["biz-whatsapp", "work-google", "shop"], "no browser lost, none added");
+        let sharing: Vec<&str> = f["browsers"].as_array().unwrap().iter().map(|b| b["sharing"].as_str().unwrap()).collect();
+        assert_eq!(sharing, ["single", "shared", "single"], "WhatsApp by id or by name");
+        assert_eq!(defaults(&bb), ["work-google"]);
+        assert_eq!((f["ownChrome"].clone(), f["setup"].clone()), (json!(false), json!(1)));
+        assert_eq!(f["browsers"][0]["note"], "");
+        assert_eq!(std::fs::read_to_string(board.join("profile.json")).unwrap(), r#"{"slug":"b","browsers":[{"kind":"board","id":"work-google"}]}"#);
+        let text = std::fs::read_to_string(d.path().join("board-browsers.json")).unwrap();
+        // Done once: a second start, even with a Chrome pick now, leaves the file alone.
+        std::fs::write(board.join("profile.json"), r#"{"slug":"b","chrome":"dev-1"}"#).unwrap();
+        let again = BoardBrowsers::new(d.path(), Arc::new(|| {}), fake(started.clone()));
+        again.init().await;
+        assert_eq!(std::fs::read_to_string(d.path().join("board-browsers.json")).unwrap(), text);
+        assert!(started.lock().is_empty(), "setup never starts Chrome");
+    }
+
+    /// Only WhatsApp browsers (or none, a new install): an empty "Everyday" browser is made the default, folder and
+    /// all, without starting Chrome. A Chrome pick somewhere turns the opt-in on and stays as it was.
+    #[tokio::test]
+    async fn setup_makes_everyday_and_allows_own_chrome_when_picked() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("browsers/personal-whatsapp")).unwrap();
+        let sched = d.path().join("profiles/b/schedules");
+        std::fs::create_dir_all(&sched).unwrap();
+        let pick = r#"{"id":"aaaaaaaa","browsers":[{"kind":"chrome","id":"8e20160c"}]}"#;
+        std::fs::write(sched.join("aaaaaaaa.json"), pick).unwrap();
+        let started = Arc::new(Mutex::new(Vec::new()));
+        let bb = BoardBrowsers::new(d.path(), Arc::new(|| {}), fake(started.clone()));
+        bb.init().await;
+        let ids = bb.ids();
+        assert_eq!(ids, ["personal-whatsapp", "everyday"]);
+        let e = bb.get("everyday").unwrap();
+        assert_eq!((e.name.as_str(), e.sharing, e.default, e.signed_in), ("Everyday", Sharing::Shared, true, false));
+        assert_eq!(bb.get("personal-whatsapp").unwrap().sharing, Sharing::Single);
+        assert!(d.path().join("browsers/everyday").is_dir());
+        assert!(started.lock().is_empty());
+        assert!(bb.own_chrome());
+        assert_eq!(std::fs::read_to_string(sched.join("aaaaaaaa.json")).unwrap(), pick);
+        // A new install: Everyday alone, opt-in off.
+        let fresh = tempfile::tempdir().unwrap();
+        let nb = BoardBrowsers::new(fresh.path(), Arc::new(|| {}), fake(started.clone()));
+        nb.init().await;
+        assert_eq!(nb.ids(), ["everyday"]);
+        assert_eq!(nb.default_id().as_deref(), Some("everyday"));
+        assert!(!nb.own_chrome());
+    }
+
+    /// Make default moves it in one save; removing the default hands it on; the last browser can't be removed.
+    #[tokio::test]
+    async fn the_default_moves_and_is_never_lost() {
+        let d = tempfile::tempdir().unwrap();
+        let bb = BoardBrowsers::new(d.path(), Arc::new(|| {}), fake(Arc::new(Mutex::new(Vec::new()))));
+        bb.init().await;
+        let wa = bb.add(&json!("Shop WhatsApp"), Some(&json!("  customer   chats ")), None).await.unwrap();
+        assert_eq!((wa.sharing, wa.default, wa.note.as_str()), (Sharing::Single, false, "customer chats"));
+        let work = bb.add(&json!("Work"), None, Some(&json!("single"))).await.unwrap();
+        assert_eq!(work.sharing, Sharing::Single);
+        assert_eq!(bb.add(&json!("X"), None, Some(&json!("both"))).await.unwrap_err().status, 400);
+        let set = |v: Value| BrowserChange { default: Some(Box::leak(Box::new(v))), ..Default::default() };
+        bb.update("work", &set(json!(true))).unwrap();
+        assert_eq!(defaults(&bb), ["work"]);
+        let f = browsers_file(d.path());
+        assert_eq!(f["browsers"].as_array().unwrap().iter().filter(|b| b["default"] == json!(true)).count(), 1);
+        assert_eq!(bb.update("work", &set(json!(false))).unwrap_err().status, 400);
+        // A bad field anywhere changes nothing.
+        let bad = BrowserChange { name: Some(&json!("Renamed")), sharing: Some(&json!("nope")), ..Default::default() };
+        assert_eq!(bb.update("work", &bad).unwrap_err().status, 400);
+        assert_eq!(bb.get("work").unwrap().name, "Work");
+        let ok = BrowserChange { note: Some(&json!(null)), sharing: Some(&json!("shared")), ..Default::default() };
+        assert_eq!(bb.update("shop-whatsapp", &ok).unwrap().sharing, Sharing::Shared);
+        // Removing the default: the first shared browser left takes over.
+        bb.remove("work").await.unwrap();
+        assert_eq!(defaults(&bb), ["everyday"]);
+        bb.remove("everyday").await.unwrap();
+        assert_eq!(defaults(&bb), ["shop-whatsapp"]);
+        assert_eq!(bb.remove("shop-whatsapp").await.unwrap_err().status, 409);
+        assert_eq!(bb.ids(), ["shop-whatsapp"]);
+        bb.set_own_chrome(&json!(true)).unwrap();
+        assert_eq!(browsers_file(d.path())["ownChrome"], json!(true));
+        assert_eq!(bb.set_own_chrome(&json!("yes")).unwrap_err().status, 400);
+    }
+
     #[tokio::test]
     async fn add_open_close_remove_without_chrome() {
         let d = tempfile::tempdir().unwrap();
         let started = Arc::new(Mutex::new(Vec::new()));
         let bb = BoardBrowsers::new(d.path(), Arc::new(|| {}), fake(started.clone()));
         bb.init().await;
-        let b = bb.add(&json!("  Work   WhatsApp ")).await.unwrap();
+        let b = bb.add(&json!("  Work   WhatsApp "), None, None).await.unwrap();
         assert_eq!(b.id, "work-whatsapp");
-        assert_eq!(bb.add(&json!("work whatsapp")).await.unwrap_err().status, 409);
-        assert_eq!(bb.add(&json!("   ")).await.unwrap_err().status, 400);
-        assert_eq!(bb.add(&json!("Work: WhatsApp!")).await.unwrap().id, "work-whatsapp-2");
+        assert_eq!(bb.add(&json!("work whatsapp"), None, None).await.unwrap_err().status, 409);
+        assert_eq!(bb.add(&json!("   "), None, None).await.unwrap_err().status, 400);
+        assert_eq!(bb.add(&json!("Work: WhatsApp!"), None, None).await.unwrap().id, "work-whatsapp-2");
         bb.remove("work-whatsapp-2").await.unwrap();
         let file: Value = serde_json::from_str(&std::fs::read_to_string(d.path().join("board-browsers.json")).unwrap()).unwrap();
         assert_eq!(file["running"], json!({}));
@@ -2293,8 +2653,9 @@ mod tests {
         assert_eq!(started.lock()[0].last().unwrap(), "https://example.com/login");
         let (views, chrome) = bb.view();
         assert_eq!(chrome, json!({ "installed": true, "message": null }));
-        assert_eq!(views[0]["state"], "stopped");
-        assert_eq!(views[0]["error"], json!(e.message));
+        let v = views.iter().find(|v| v["id"] == "work-whatsapp").unwrap();
+        assert_eq!(v["state"], "stopped");
+        assert_eq!(v["error"], json!(e.message));
         assert_eq!(bb.screen("work-whatsapp").await.unwrap_err().status, 409);
         assert_eq!(bb.input("work-whatsapp", &json!({"type":"click","x":2,"y":0})).await.unwrap_err().status, 400);
         assert_eq!(bb.input("work-whatsapp", &json!({"type":"text","text":"hi"})).await.unwrap_err().status, 409);
@@ -2351,7 +2712,10 @@ mod tests {
       "keepRunning": true,
       "signedIn": true,
       "startUrl": "https://web.whatsapp.com/",
-      "check": null
+      "check": null,
+      "note": "Customer chats",
+      "sharing": "single",
+      "default": true
     }
   ],
   "running": {
@@ -2362,7 +2726,9 @@ mod tests {
       "mode": "hidden",
       "startedAt": "2026-11-17T01:00:00.000Z"
     }
-  }
+  },
+  "ownChrome": false,
+  "setup": 1
 }"#;
         std::fs::write(d.path().join("board-browsers.json"), bun).unwrap();
         let started = Arc::new(Mutex::new(Vec::new()));
@@ -2391,7 +2757,7 @@ mod tests {
         let alerts = Arc::new(Mutex::new(Vec::<String>::new()));
         deps.probe = Arc::new(|_, _, _| Box::pin(async { Some(json!("out")) }));
         let bb = BoardBrowsers::new(d.path(), Arc::new(|| {}), deps);
-        bb.add(&json!("Biz WhatsApp")).await.unwrap();
+        bb.add(&json!("Biz WhatsApp"), None, None).await.unwrap();
         let a = alerts.clone();
         bb.set_on_logged_out(Arc::new(move |_, _, site| a.lock().push(site.unwrap_or("").into())));
         bb.state.lock().set_rt("biz-whatsapp", Runtime { pid: Some(1), port: 9, path: "/devtools/browser/abcdefgh".into(), mode: Mode::Hidden, started_at: "x".into() });

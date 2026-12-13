@@ -13,6 +13,7 @@
 //! list of linked tickets comes from the R1 index (`linked_from_index`, plugged in by the server).
 
 pub mod board_browsers;
+pub mod browser_setup;
 pub mod cdp;
 pub mod chromes;
 pub mod devices;
@@ -204,6 +205,7 @@ impl Browsers {
             }
         }
         m.insert("boardBrowsers".into(), Value::Array(own));
+        m.insert("ownChrome".into(), json!(self.board_browsers.own_chrome()));
         m.insert("chrome".into(), chrome);
         let boards: Vec<Value> = self
             .lookup

@@ -328,7 +328,10 @@ routes.
   adopts every Chrome still running on a board browser's folder, Bun's included: it reads Bun's
   `board-browsers.json` and each folder's `DevToolsActivePort`, and uses a Chrome only when its port answers as that
   very Chrome and is bound to this Mac. It writes `running` back in Bun's format, so Bun adopts Rust's after a switch
-  back. Logged-out alerts go to the helper once R13 connects it (logged in `daemon.log` until then).
+  back. Logged-out alerts go to the helper once R13 connects it (logged in `daemon.log` until then). Each browser
+  has a note, a sharing mode (`shared`/`single`) and the list exactly one default; the own-Chrome opt-in lives in the
+  same file. `browser_setup.rs`: the one-time setup's look for picks of the user's own Chrome (every board's files,
+  once, on the blocking pool).
 - `shell.rs`: one shell per folder on a pty (`portable-pty`), scrollback for a new tab; `terminals.rs`: which tickets
   have their conversation open in a terminal, any AI (one `ps` per poll, looked up in a per-board id map built from
   the R1 index only when a board's listing changes, `linked_from_index`; headless `claude -p` lines don't count).

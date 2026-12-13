@@ -779,10 +779,21 @@ All CORE.
 | `helper.json` | JSON object, pretty +nl, `HelperSettings` `{ model, night, nightOptIn, feedback }` (`helper/settings.ts`) | atomic | every read | no |
 | `devices.json` | JSON **array**, pretty, **no** final newline, `Device[]` `{ name, description, capacity, addedByClaude?, lastUsedAt }` (`lastUsedAt` is always written, `null` until first used; each entry is rebuilt on load, so unknown fields are lost). Schema: `schemas/devices.schema.json` | `Devices.save`, fixed-tmp | once | no |
 | `browsers.json` | JSON object, pretty, no final newline, `ChromesState` `{ browsers, listedAt, connected }` (`chromes.ts`) | fixed-tmp | once | no |
-| `board-browsers.json` | JSON object, pretty, no final newline, `{ browsers: BoardBrowser[], running: Record<id, Runtime> }` (`board-browsers.ts`) | fixed-tmp | once | no |
+| `board-browsers.json` | JSON object, pretty, no final newline, `{ browsers: BoardBrowser[], running: Record<id, Runtime>, ownChrome: boolean, setup: number }` (`board_browsers.rs`). Each `BoardBrowser` ends with `note` (what it is for, "" or at most 120 characters), `sharing` (`"shared"`: several tasks at once, each in its own tab; `"single"`: one task at a time) and `default` (exactly one `true` in a list that isn't empty: where "Any board browser" starts). `ownChrome`: the user allows picking their own Chrome (Claude in Chrome); off by default. `setup`: 1 once the one-time setup ran (see below); a file without it (Bun's, or from before) gets it at the next start. Missing `sharing` reads as `single` when the id or name contains "whatsapp", else `shared` | fixed-tmp | once | no |
 | `browsers/<id>/` | Chrome's own `--user-data-dir` for a board browser (cookies, logins, `DevToolsActivePort`). Folder `0700` | Chrome | n/a | yes |
 
 All CORE (for `board-browsers.json`, `running` is state that is rebuilt).
+
+One-time setup of `board-browsers.json` (at start, when `setup` is missing or 0; then `setup: 1` and it never runs again):
+- Every browser is kept, with its sharing as above (WhatsApp by id or name `single`, the rest `shared`).
+- The default: the first browser that isn't WhatsApp; when there is none (only WhatsApp browsers, or a new install),
+  an empty `Everyday` browser (id `everyday`, `-2`... on a clash) is added as the default, with its folder
+  `browsers/<id>/` (mode 0700). Chrome isn't started.
+- `ownChrome` goes on when any board (`profile.json`), schedule (`schedules/<id>.json`) or ticket (`ticket.md`) already
+  picks the user's own Chrome (a `chrome` or `ask` pick, or the old single `chrome` setting). Picks are never changed.
+  This look reads every board's files once, on the blocking pool, and stops at the first pick it finds.
+- At every start, a list that isn't empty keeps exactly one default (the first marked; none marked: the first
+  `shared` browser, else the first).
 
 ## Core: spend history (root)
 
