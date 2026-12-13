@@ -323,6 +323,10 @@ routes.
 - `own_chrome.rs`: the board's own copy of Chrome ("Board Chrome", `<data>/browser-chrome/<version>/`), a renamed
   clone board browsers run from, so the Dock's Chrome icon never wakes a hidden board browser instead of the user's
   Chrome. Logins use `--use-mock-keychain`, since the copy is signed for this Mac only.
+- `plain_window.rs` (a child module of `board_browsers.rs`): Open window with no task holding the browser opens its
+  profile as a plain window (no debugging port: Google refuses a sign-in in a Chrome with one); tasks wait, and the
+  browser starts again as usual once the window is closed, quit or Close window is pressed; Google's sign-in cookie
+  then shows `google.com` signed in.
 - `sign_in_pause.rs` (a child module of `board_browsers.rs`): a run's tab hit a sign-in page and it waits for the user
   (`ask_sign_in`, the ticket's banner, the 2-minute notice, the 30-minute end; `sign_in_pause_started` is the hook for
   "a pause started").

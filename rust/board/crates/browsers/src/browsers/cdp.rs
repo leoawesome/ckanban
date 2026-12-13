@@ -235,6 +235,15 @@ pub async fn evaluate_in_page(port: u16, target: &str, expression: &str, timeout
     r.get("result").and_then(|x| x.get("value")).cloned().filter(|v| !v.is_null())
 }
 
+/// Whether Google's sign-in cookie (`SID`, or `__Secure-1PSID`) is in the browser, read through one tab: only the
+/// cookie names for Google's sign-in address are looked at, never their values. None when the look failed.
+pub async fn google_signed_in(port: u16, target: &str, timeout: Duration) -> Option<bool> {
+    let r = page_call(port, target, &[("Network.getCookies", json!({ "urls": ["https://accounts.google.com/"] }))], timeout).await.ok()?;
+    let first = r.into_iter().next()?;
+    let list = first.get("cookies")?.as_array()?;
+    Some(list.iter().any(|c| matches!(c.get("name").and_then(Value::as_str), Some("SID" | "__Secure-1PSID"))))
+}
+
 /// An event from the browser: method, params and the page session it came from.
 pub type CdpEvent = (String, Value, Option<String>);
 

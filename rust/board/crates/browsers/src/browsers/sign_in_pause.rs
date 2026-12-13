@@ -301,6 +301,8 @@ impl BoardBrowsers {
             p.clone()
         };
         self.note(id, &format!("sign-in: the user says they signed in to {}", p.site_name()));
+        // Their plain window is quit, and the browser starts again with its port for the task.
+        self.close_plain(id);
         self.pause_changed(&p);
         Ok(())
     }

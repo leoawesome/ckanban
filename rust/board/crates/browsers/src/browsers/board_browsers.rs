@@ -39,6 +39,9 @@ use crate::prompts::js::{slice16, trim};
 
 #[path = "sign_in_pause.rs"]
 mod pause;
+#[path = "plain_window.rs"]
+mod plain;
+pub use plain::{PLAIN_LIMIT_MS, PlainWindow, SIGNING_IN, is_google, plain_args};
 pub use pause::{PAUSE_GRACE_MS, PAUSE_LIMIT_MS, PAUSE_NOTIFY_MS, PAUSE_WAIT_MS, Pause, PauseHooks, PauseState};
 
 pub const BROWSERS_DIR: &str = "browsers";
@@ -272,6 +275,12 @@ pub struct BrowserDeps {
     pub log: Arc<dyn Fn(&str) + Send + Sync>,
     /// Chrome's major version, for the hidden browser's user agent.
     pub chrome_major: Arc<dyn Fn() -> Fut<Option<String>> + Send + Sync>,
+    /// How many person-sized windows a process has (the user's plain window, which has no port); None: can't tell.
+    pub windows: Arc<dyn Fn(u32) -> Fut<Option<usize>> + Send + Sync>,
+    /// Asks a process to quit cleanly (SIGTERM): the user's plain window, which has no port to ask.
+    pub quit: Arc<dyn Fn(u32) -> bool + Send + Sync>,
+    /// Whether Google's sign-in cookie is in the browser (port, a tab); None when the look failed.
+    pub google_in: Arc<dyn Fn(u16, String) -> Fut<Option<bool>> + Send + Sync>,
     /// The board's clock (idle times), in ms.
     pub now: Arc<dyn Fn() -> f64 + Send + Sync>,
     pub idle_ms: f64,
@@ -295,6 +304,9 @@ impl BrowserDeps {
             shot: Arc::new(|port, target| Box::pin(async move { cdp::page_shot(port, &target, LIVE_WIDTH, LIVE_QUALITY, LIVE_TIMEOUT).await.map_err(|e| e.0) })),
             log: Arc::new(|line| println!("{line}")),
             chrome_major: Arc::new(|| Box::pin(real_chrome_major(find_chrome()))),
+            windows: Arc::new(|pid| Box::pin(plain::mac_windows(pid))),
+            quit: Arc::new(plain::sigterm),
+            google_in: Arc::new(|port, target| Box::pin(async move { cdp::google_signed_in(port, &target, Duration::from_secs(5)).await })),
             now: Arc::new(ckanban_core::time::now_ms),
             idle_ms: IDLE_MS,
             start_timeout_ms: START_TIMEOUT_MS,
@@ -641,6 +653,8 @@ struct State {
     setup: u64,
     /// Sign-in pauses by lease key (`sign_in_pause.rs`): a run's tab reached a sign-in page and it waits for the user.
     pauses: HashMap<String, Pause>,
+    /// Per browser: the user's plain window (no debugging port), open now (`plain_window.rs`).
+    plain: HashMap<String, PlainWindow>,
 }
 
 impl State {
@@ -764,6 +778,8 @@ pub struct BoardBrowsers {
     pause_hooks: Mutex<PauseHooks>,
     /// Wakes the runs' tools waiting in a sign-in pause.
     pause_wake: tokio::sync::Notify,
+    /// Wakes what waits for a plain window (its watcher, and tasks waiting for the browser).
+    plain_wake: tokio::sync::Notify,
 }
 
 impl BoardBrowsers {
@@ -784,6 +800,7 @@ impl BoardBrowsers {
             timer: Mutex::new(None),
             pause_hooks: Mutex::new(PauseHooks::default()),
             pause_wake: tokio::sync::Notify::new(),
+            plain_wake: tokio::sync::Notify::new(),
         })
     }
 
@@ -890,8 +907,9 @@ impl BoardBrowsers {
             .iter()
             .map(|b| {
                 let mut m = b.to_json();
-                let state = s.busy.get(&b.id).copied().or_else(|| s.rt(&b.id).map(|r| r.mode.word())).unwrap_or("stopped");
+                let state = if s.plain.contains_key(&b.id) { "visible" } else { s.busy.get(&b.id).copied().or_else(|| s.rt(&b.id).map(|r| r.mode.word())).unwrap_or("stopped") };
                 m.insert("state".into(), json!(state));
+                m.insert("plainWindow".into(), s.plain.get(&b.id).map_or(Value::Null, |p| json!({ "since": ckanban_core::time::iso(p.since.max(0.0)) })));
                 let (sign, site, at) = match &b.check {
                     None => ("Not checked", Value::Null, Value::Null),
                     Some(c) => {
@@ -1201,7 +1219,12 @@ impl BoardBrowsers {
         if self.get(id).is_none() {
             return Err(err(404, NO_SUCH));
         }
+        // The user's plain window has the profile: wait for it (never a second Chrome on the folder).
+        self.wait_plain(id, plain::PLAIN_TASK_WAIT).await?;
         self.serial(id, async {
+            if self.signing_in(id) {
+                return Err(err(409, format!("{SIGNING_IN} Wait a minute or two, then try the same step again; don't use another browser in its place.")));
+            }
             let has = self.state.lock().rt(id).is_some();
             if has && self.adopt(id).await
                 && let Some(rt) = self.state.lock().rt(id) {
@@ -1322,6 +1345,10 @@ impl BoardBrowsers {
 
     /// Closes it cleanly (Browser.close over its checked port) and waits until Chrome is gone. Never kills.
     pub async fn close(self: &Arc<Self>, id: &str, why: &str) -> Result<bool, BrowserError> {
+        // The user's plain window: quit, and the browser goes back to the background (`plain_window.rs`).
+        if self.close_plain(id) {
+            return Ok(true);
+        }
         self.serial(id, self.close_now(id, why)).await
     }
 
@@ -1700,12 +1727,18 @@ impl BoardBrowsers {
         if self.in_use(id) > 0 {
             return Err(err(409, "A task is using this browser now. Remove it once the task is done."));
         }
+        if self.signing_in(id) {
+            return Err(err(409, "Its window is open. Close it first."));
+        }
         let dir = self.folder(id)?;
-        if !self.close(id, "removed by the user").await? {
+        if !self.serial(id, self.close_now(id, "removed by the user")).await? {
             return Err(err(409, "Chrome is still closing. Try again in a minute."));
         }
         if self.in_use(id) > 0 {
             return Err(err(409, "A task started using this browser. Remove it once the task is done."));
+        }
+        if self.signing_in(id) {
+            return Err(err(409, "Its window is open. Close it first."));
         }
         {
             let mut s = self.state.lock();
@@ -1744,8 +1777,11 @@ impl BoardBrowsers {
         Ok(())
     }
 
-    /// Sign in / Open window (`openWindow`): a visible Chrome window on this Mac. A hidden browser is closed cleanly
-    /// and started visible; while a run uses it the window opens once that run is done.
+    /// Sign in / Open window (`openWindow`): a Chrome window on this Mac for the user. With no task holding the
+    /// browser (runs waiting in a sign-in pause don't count) it is the plain window (`plain_window.rs`: the same
+    /// profile with no debugging port, which Google accepts a sign-in in); while a task holds it the window opens once
+    /// that task is done. A window that is already open (the plain one, or a window with the port picked up after a
+    /// restart) stays as it is.
     pub async fn open_window(self: &Arc<Self>, id: &str, url: &Value) -> Result<(bool, String), BrowserError> {
         let Some(b) = self.get(id) else { return Err(err(404, NO_SUCH)) };
         let page = match url {
@@ -1756,53 +1792,55 @@ impl BoardBrowsers {
         if (self.d.chrome_bin)().is_none() {
             return Err(err(409, format!("Google Chrome isn't installed on this {MACHINE}. Board browsers need it: install it from google.com/chrome.")));
         }
-        let later = format!("A task is using this browser now. Its window opens on this {MACHINE} once the task is done.");
+        if self.signing_in(id) {
+            return Ok((true, plain::plain_open_message()));
+        }
+        let later = format!("{} Its window opens on this {MACHINE} once the task is done.", plain::BUSY);
+        let wait = || {
+            self.state.lock().pending.insert(id.to_string());
+            (self.on_change)();
+            Ok((false, later.clone()))
+        };
         {
-            let mut s = self.state.lock();
+            let s = self.state.lock();
             if s.rt(id).map(|r| r.mode) != Some(Mode::Visible) && s.in_use_unpaused(id) > 0 {
-                s.pending.insert(id.to_string());
                 drop(s);
-                (self.on_change)();
-                return Ok((false, later));
+                return wait();
             }
         }
-        self.serial(id, async {
-            self.state.lock().pending.remove(id);
-            if self.state.lock().rt(id).is_some() && !self.adopt(id).await {
-                self.state.lock().del_rt(id);
+        // A window with the port already open (picked up after a restart): show it.
+        let shown = self
+            .serial(id, async {
+                self.state.lock().pending.remove(id);
+                if self.state.lock().rt(id).is_some() && !self.adopt(id).await {
+                    self.state.lock().del_rt(id);
+                }
+                let rt = self.state.lock().rt(id).cloned();
+                match rt {
+                    Some(rt) if rt.mode == Mode::Visible => {
+                        // The user is at the window again: the 15 minutes start over.
+                        self.state.lock().calm.remove(id);
+                        self.show_window(&rt, page.as_deref()).await;
+                        true
+                    }
+                    _ => false,
+                }
+            })
+            .await;
+        if shown {
+            return Ok((true, format!("The window is open on this {MACHINE}.")));
+        }
+        let b = self.get(id).unwrap_or(b);
+        let start = page.or(b.start_url.clone()).or(b.last_site.as_ref().map(|(s, _)| format!("https://{s}/")));
+        match self.open_plain(id, start).await {
+            Ok(m) => {
+                self.state.lock().empty_ticks.remove(id);
+                Ok((true, m))
             }
-            let rt = self.state.lock().rt(id).cloned();
-            let b = self.get(id).unwrap_or(b);
-            let start = page.clone().or(b.start_url.clone()).or(b.last_site.as_ref().map(|(s, _)| format!("https://{s}/")));
-            if let Some(rt) = &rt {
-                if rt.mode == Mode::Visible {
-                    // The user is at the window again: the 15 minutes start over.
-                    self.state.lock().calm.remove(id);
-                    self.show_window(rt, page.as_deref()).await;
-                    return Ok((true, format!("The window is open on this {MACHINE}.")));
-                }
-                if self.state.lock().in_use_unpaused(id) > 0 {
-                    self.state.lock().pending.insert(id.to_string());
-                    (self.on_change)();
-                    return Ok((false, later.clone()));
-                }
-                if !self.close_now(id, "to open it again with a window").await? {
-                    return Err(err(409, "Chrome is still closing. Try again in a minute."));
-                }
-            }
-            self.launch(id, Mode::Visible, start, "Open window, by the user").await?;
-            self.state.lock().empty_ticks.remove(id);
-            let signed = self.get(id).and_then(|b| b.check).is_some_and(|c| c.state == "in");
-            Ok((
-                true,
-                if signed {
-                    format!("The window is open on this {MACHINE}.")
-                } else {
-                    format!("The window is open on this {MACHINE}. Sign in to the sites this browser is for. The board hides the window again about {} minutes after you're signed in.", (HIDE_AFTER_MS / 60_000.0).round())
-                },
-            ))
-        })
-        .await
+            // A task started using it meanwhile.
+            Err(e) if e.status == 409 && e.message == plain::BUSY => wait(),
+            Err(e) => Err(e),
+        }
     }
 
     /// A visible browser already runs: open the page (or a blank tab when it has no window left) in it.
@@ -1819,7 +1857,7 @@ impl BoardBrowsers {
 
     async fn keep_alive(self: &Arc<Self>, id: &str) {
         let Some(b) = self.get(id) else { return };
-        if !b.keep_running || self.stopped.load(Ordering::SeqCst) || (self.d.chrome_bin)().is_none() {
+        if !b.keep_running || self.stopped.load(Ordering::SeqCst) || (self.d.chrome_bin)().is_none() || self.signing_in(id) {
             return;
         }
         let prev = self.state.lock().retry.get(id).copied();
@@ -1829,6 +1867,10 @@ impl BoardBrowsers {
             }
         let r = self
             .serial(id, async {
+                // The user's plain window opened meanwhile: it holds the profile folder.
+                if self.signing_in(id) {
+                    return Ok(());
+                }
                 let has = self.state.lock().rt(id).is_some();
                 if has && self.adopt(id).await {
                     return Ok(());
@@ -1868,7 +1910,7 @@ impl BoardBrowsers {
         }
         let mut changed = false;
         for id in self.ids() {
-            if self.op_running(&id) || self.state.lock().busy.contains_key(&id) {
+            if self.op_running(&id) || self.state.lock().busy.contains_key(&id) || self.signing_in(&id) {
                 continue;
             }
             let Some(b) = self.get(&id) else { continue };
@@ -2653,6 +2695,9 @@ pub(crate) mod tests {
             shot: Arc::new(|_, _| Box::pin(async { Err("no Chrome".to_string()) })),
             log: Arc::new(|_| {}),
             chrome_major: Arc::new(|| Box::pin(async { None })),
+            windows: Arc::new(|_| Box::pin(async { None })),
+            quit: Arc::new(|_| true),
+            google_in: Arc::new(|_, _| Box::pin(async { None })),
             now: Arc::new(ckanban_core::time::now_ms),
             idle_ms: IDLE_MS,
             start_timeout_ms: 2000,
@@ -3133,10 +3178,18 @@ pub(crate) mod tests {
         bb.remove("work-whatsapp-2").await.unwrap();
         let file: Value = serde_json::from_str(&std::fs::read_to_string(d.path().join("board-browsers.json")).unwrap()).unwrap();
         assert_eq!(file["running"], json!({}));
-        // The stub "Chrome" is gone at once: 502, and the error shows on the browser.
-        let e = bb.open_window("work-whatsapp", &json!("example.com/login")).await.unwrap_err();
-        assert_eq!(e.status, 502);
+        // The plain window opens; the stub "Chrome" is gone at once, so the browser is started again as usual, which
+        // fails (502), and the error shows on the browser.
+        assert!(bb.open_window("work-whatsapp", &json!("example.com/login")).await.unwrap().0);
         assert_eq!(started.lock()[0].last().unwrap(), "https://example.com/login");
+        for _ in 0..300 {
+            if !bb.signing_in("work-whatsapp") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(started.lock()[1].contains(&"--headless=new".to_string()));
+        let e = BrowserError { status: 502, message: bb.view().0.iter().find(|v| v["id"] == "work-whatsapp").unwrap()["error"].as_str().unwrap().to_string() };
         let (views, chrome) = bb.view();
         assert_eq!(chrome, json!({ "installed": true, "message": null }));
         let v = views.iter().find(|v| v["id"] == "work-whatsapp").unwrap();

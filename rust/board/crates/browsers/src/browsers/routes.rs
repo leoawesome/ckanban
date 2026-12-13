@@ -346,11 +346,15 @@ impl Browsers {
             return ctx.ok(v);
         }
         if p.len() == 3 && p[2] == "close" && m == Method::POST {
-            if bb.in_use(&id) > 0 {
+            // The user's own window closes even while a paused task waits for the sign-in in it.
+            let plain = bb.signing_in(&id);
+            if !plain && bb.in_use(&id) > 0 {
                 return Err(http(409, "A task is using this browser now. It closes by itself once the task is done."));
             }
             let closed = bb.close(&id, "asked by the user").await.map_err(be)?;
-            let message = if closed { "Closed. Its logins are saved." } else { "Chrome is still closing. Try again in a minute." };
+            let message = if plain {
+                "Closing. Its logins are saved, and tasks can use it again in a moment."
+            } else if closed { "Closed. Its logins are saved." } else { "Chrome is still closing. Try again in a minute." };
             return ctx.ok(merge(view(), json!({ "closed": closed, "message": message })));
         }
         Err(http(404, "not found"))

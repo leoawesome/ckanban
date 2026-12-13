@@ -195,18 +195,31 @@ describe("board browsers (/api/board-browsers)", () => {
     expect(d.chromeStarts()).toEqual([]);
   });
 
-  test("open starts Chrome with a window on the browser's own folder (the stub closes at once: 502)", async () => {
+  test("open starts the plain window on the browser's own folder (no debugging port), then the browser as usual", async () => {
     const r = await user("POST", `/api/board-browsers/${id}/open`, { url: "example.com/login" });
-    expect(r.status).toBe(502);
-    expect(typeof r.data.error).toBe("string");
-    const starts = d.chromeStarts();
-    expect(starts.length).toBe(1);
-    expect(starts[0]).toContain(`--user-data-dir=${join(d.home, "browsers", id)}`);
-    expect(starts[0].some((a) => a.startsWith("--headless"))).toBe(false);
-    expect(starts[0].at(-1)).toBe("https://example.com/login");
-    // The failure shows on the browser, in plain words.
-    const v = (await d.api("GET", "/api/board-browsers")).data.boardBrowsers.find((x: any) => x.id === id);
-    expect(v).toMatchObject({ state: "stopped", error: r.data.error });
+    expect(r.status).toBe(200);
+    expect(r.data.opened).toBe(true);
+    // The stub writes down its arguments once it runs: a moment after the answer.
+    await until(() => d.chromeStarts().length > 0, 10_000, "the plain window's start");
+    const plain = d.chromeStarts()[0];
+    expect(plain).toContain(`--user-data-dir=${join(d.home, "browsers", id)}`);
+    expect(plain).toContain("--use-mock-keychain");
+    expect(plain.some((a) => a.startsWith("--headless") || a.startsWith("--remote-debugging"))).toBe(false);
+    expect(plain.at(-1)).toBe("https://example.com/login");
+    // The stub quits at once (as if the user quit it): the browser is started again hidden with its port, which the
+    // stub fails (502); the failure shows on the browser, in plain words.
+    await until(() => d.chromeStarts().length > 1, 10_000, "the browser started again after its window");
+    const again = d.chromeStarts()[1];
+    expect(again).toContain("--remote-debugging-port=0");
+    expect(again).toContain("--headless=new");
+    let v: any;
+    for (let i = 0; i < 100; i++) {
+      v = (await d.api("GET", "/api/board-browsers")).data.boardBrowsers.find((x: any) => x.id === id);
+      if (v.plainWindow === null && v.error) break;
+      await Bun.sleep(100);
+    }
+    expect(v).toMatchObject({ state: "stopped", plainWindow: null });
+    expect(typeof v.error).toBe("string");
     expect((await user("POST", `/api/board-browsers/${id}/sign-in`, { url: "not a url at all://" })).status).toBe(400);
     expect((await user("POST", "/api/board-browsers/nope/open", {})).status).toBe(404);
   });

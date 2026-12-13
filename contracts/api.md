@@ -526,7 +526,8 @@ place in the device queue, whose device is named as the browser's id: `{usedBy: 
 waiting: <tasks in line>}`; `null` for a `shared` browser), and `signedInByHand` (sites the user signed in to by hand in
 its window, newest first: `[{site, at, loggedOut}]`, from `handSignIns` in the file, which the view doesn't show as is;
 `loggedOut` when the sign-in check now reads that site, or the site of its login page such as `accounts.google.com`
-for `google.com`, as `"out"`; `[]` when none). The sign-in check records one when, while the window is open (not a
+for `google.com`, as `"out"`; `[]` when none), and `plainWindow` (`{since}` while Open window's plain window is open,
+else `null`; `state` is then `"visible"`). The sign-in check records one when, while the window is open (not a
 task's hidden Chrome), a tab that showed a site's login page later shows that site signed in (a login page on
 `accounts.google.com` counts for `google.com` and its subdomains); that site's `"out"` entries in `sites` then read
 `"in"`. Site names and times only, never cookies. How these are first set is in
@@ -549,7 +550,7 @@ data-files.md (`board-browsers.json`, one-time setup); a new install starts with
 - DELETE of the default browser hands the default to the first `shared` browser left (else the first left). DELETE of
   the only board browser is 409 ("Any board browser" always needs one to start in).
 - Starting Chrome (open, sign-in, ensure, a run's start): a Chrome that exits before it reports its port gives 502,
-  too slow 504; the message also shows as the browser's `error`. open and sign-in start it with a window on
+  too slow 504; the message also shows as the browser's `error`. open and sign-in start the plain window (below) on
   `--user-data-dir=<folder>` and the given URL; ensure and a run's start start it hidden (`--headless=new`).
 - Which board browsers a run gets, from its picks (its own, the nearest ticket above, else the board's): nothing
   picked or `any`: every board browser, the default first (it starts there and may switch when another browser's note
@@ -581,6 +582,20 @@ data-files.md (`board-browsers.json`, one-time setup); a new install starts with
   told once (an urgent notice on every channel that is on, Telegram included, linking to the ticket); after 30
   minutes the pause runs out and the run is told to stop as blocked; a run still holding it 3 minutes later is stopped
   by the board with a note. The run's end clears its pause. Only the site's name is logged, never the address.
+- The plain window (`browsers/plain_window.rs`): Google refuses a sign-in in a Chrome with a debugging port ("This
+  browser or app may not be secure"), so open and sign-in (and `sign-in-pause/open`), when no run holds the browser
+  (runs in a sign-in pause don't count), close the browser's Chrome cleanly and start the same Chrome on the same
+  `--user-data-dir` with the same flags (`--use-mock-keychain` included) but no `--remote-debugging-port`, never
+  headless, at the given URL (else `startUrl`, else the last site, else Chrome's new tab page). 200 `opened: true`
+  once it started (a Chrome that can't start: 502). Asked again while open: 200, nothing new starts. While it is open:
+  claim and ensure wait up to 80 s for it to end, then 409 with words for the run (its tools pass them on: wait and
+  try again); DELETE 409; close ends it; the upkeep tick leaves it alone. It ends when its Chrome quits, when its
+  person-sized windows drop below the count seen in its first seconds after its first window showed (macOS window
+  list: the user closed the window), on close, or after 30 minutes; the board then quits that Chrome (SIGTERM), waits
+  until it is gone, starts the browser hidden as usual, and reads only the cookie names for `accounts.google.com`
+  (`Network.getCookies`): `SID` or `__Secure-1PSID` records `google.com` in `signedInByHand` and turns Google sites'
+  `"out"` in `sites` (and a Google `check`) to `"in"`. A window with the port that is already open (picked up after
+  a restart) is shown as before.
 - close on a browser that isn't running: 200 `closed: true`. screen and input: 404 unknown, 409 when it isn't
   running or doesn't need sign-in; input checks its shape first (400 for a tap outside 0..1, an unknown key or type).
 - DELETE moves its folder out of `browsers/` at once and deletes it in the background.

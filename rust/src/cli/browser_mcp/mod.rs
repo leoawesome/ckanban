@@ -1034,7 +1034,8 @@ fn tab_mark(single: bool, own: bool) -> &'static str {
 
 /// The board refused a claim because it isn't this run's turn on a one-at-a-time browser (its text says what to do).
 fn turn_refused(why: &str) -> bool {
-    why.contains("one task at a time")
+    // Also the user's window (open for a sign-in): the board's words say to wait and try again.
+    why.contains("one task at a time") || why.contains("signing in to a site in this browser's window")
 }
 
 fn tools() -> &'static Vec<Value> {
@@ -1220,6 +1221,7 @@ mod tests {
         assert_eq!(tab_mark(true, false), "");
         assert!(turn_refused(&ckanban_board::browsers::board_browsers::not_your_turn("WhatsApp", "wa", false)));
         assert!(turn_refused(&ckanban_board::browsers::board_browsers::not_your_turn("WhatsApp", "wa", true)));
+        assert!(turn_refused(ckanban_board::browsers::board_browsers::SIGNING_IN));
     }
 
     #[test]
