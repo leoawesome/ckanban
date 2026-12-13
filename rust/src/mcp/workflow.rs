@@ -187,10 +187,15 @@ async fn set_note(a: &Value, cx: &Ctx) -> R<String> {
         Some(_) => return err("text must be one short line of text"),
     };
     let r = cx.client.set_note(&slug, own, &text, cx.run_env()).await?;
-    Ok(match s(&r, "note") {
+    let mut out = match s(&r, "note") {
         Some(n) => format!("The card of {own} now shows: {n}"),
         None => format!("Cleared the note on the card of {own}."),
-    })
+    };
+    if let Some(line) = s(&r, "planReminder") {
+        out.push('\n');
+        out.push_str(line);
+    }
+    Ok(out)
 }
 
 /// set_plan: this run's live checklist on its own ticket, the whole list each call.

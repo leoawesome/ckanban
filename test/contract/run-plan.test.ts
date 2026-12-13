@@ -84,7 +84,8 @@ describe("run plan", () => {
       { summary: "Again.", calls: [{ method: "POST", path: `${T}/{ticket}/run-plan`, body: { items: third } }] },
     ]);
     const id = await newTicket("Plan run", { body: `Do it. ${marker}`, status: "ready", mode: "auto" });
-    const v = await settled(d, SLUG, id, (x) => x.runCount === 1);
+    // The run end clears runStartedAt a moment after the status settles (runloop board.rs), so wait for both.
+    const v = await settled(d, SLUG, id, (x) => x.runCount === 1 && !x.runStartedAt);
     const out = s.out("plan");
     expect(out.map((o) => o.status)).toEqual([200, 200]);
     const [one, two] = out.map((o) => o.data.runPlan);
@@ -125,4 +126,60 @@ describe("run plan", () => {
       await user.close();
     }
   });
+
+  test("a card note reminds the run when its plan hasn't changed since the previous note", async () => {
+    const id = await newTicket("Plan reminder");
+    const own = { [RUN]: `${SLUG}/${id}` };
+    const note = async (text: string) => {
+      const r = await d.api("POST", `${T}/${id}/note`, { text }, own);
+      expect(r.status).toBe(200);
+      return r.data.planReminder ?? null;
+    };
+    const items = [{ text: "Read the code", state: "done" }, { text: "Add the route", state: "doing" }, { text: "Write the tests", state: "todo" }];
+    // No plan yet: no reminder.
+    expect(await note("Started")).toBeNull();
+    expect((await d.api("POST", plan(id), { items }, own)).status).toBe(200);
+    // The plan changed after the previous note: no reminder.
+    expect(await note("Read the code; next: the route")).toBeNull();
+    // Nothing changed since that note: the reminder names the step on now.
+    expect(await note("Still on the route")).toBe('Your plan still shows "Add the route" as the step on now (updated just now); call set_plan if a step changed.');
+    // No step doing: the first todo one.
+    expect((await d.api("POST", plan(id), { items: [items[0], { text: "Add the route", state: "done" }, items[2]] }, own)).status).toBe(200);
+    expect(await note("Route done")).toBeNull();
+    expect(await note("Tests next")).toBe('Your plan still shows "Write the tests" as the next step (updated just now); call set_plan if a step changed.');
+    // Clearing the note never reminds.
+    expect(await note("")).toBeNull();
+    // Every step done or dropped: no reminder.
+    expect((await d.api("POST", plan(id), { items: [items[0], { text: "Add the route", state: "done" }, { text: "Write the tests", state: "dropped" }] }, own)).status).toBe(200);
+    expect(await note("All done")).toBeNull();
+    expect(await note("Really done")).toBeNull();
+
+    // The set_note tool adds the line under its answer.
+    expect((await d.api("POST", plan(id), { items }, own)).status).toBe(200);
+    const run: Mcp = await startMcp(d, { env: { CKANBAN_TICKET: `${SLUG}/${id}` } });
+    try {
+      expect((await run.call("set_note", { text: "First after the plan" })).text).toBe(`The card of ${id} now shows: First after the plan`);
+      expect((await run.call("set_note", { text: "Second" })).text).toBe(
+        `The card of ${id} now shows: Second\nYour plan still shows "Add the route" as the step on now (updated just now); call set_plan if a step changed.`,
+      );
+    } finally {
+      await run.close();
+    }
+  });
+
+  test("a run's first card note and a plan from an earlier run give no reminder", async () => {
+    const stale = [{ text: "Old step", state: "doing" }];
+    const marker = s.set("remind", [
+      { summary: "One.", calls: [{ method: "POST", path: `${T}/{ticket}/run-plan`, body: { items: stale } }, { method: "POST", path: `${T}/{ticket}/note`, body: { text: "a" } }, { method: "POST", path: `${T}/{ticket}/note`, body: { text: "b" } }] },
+      { summary: "Two.", calls: [{ method: "POST", path: `${T}/{ticket}/note`, body: { text: "c" } }, { method: "POST", path: `${T}/{ticket}/note`, body: { text: "d" } }] },
+    ]);
+    const id = await newTicket("Reminder runs", { body: `Do it. ${marker}`, status: "ready", mode: "auto" });
+    await settled(d, SLUG, id, (x) => x.runCount === 1);
+    expect((await d.api("POST", `${T}/${id}/chat`, { text: "Again." })).status).toBe(202);
+    await until(() => s.out("remind").length === 5, 30_000, "second run's notes");
+    await settled(d, SLUG, id, (x) => x.runCount === 2);
+    const got = s.out("remind").map((o) => o.data.planReminder ?? null);
+    // Run one: plan, first note (none), second note (reminder). Run two: the plan is the first run's, so none.
+    expect(got.slice(1)).toEqual([null, 'Your plan still shows "Old step" as the step on now (updated just now); call set_plan if a step changed.', null, null]);
+  }, 60_000);
 });
