@@ -25,6 +25,7 @@ import { RecapDialog } from "../features/recap/RecapDialog";
 import { useRecap } from "../features/recap/useRecap";
 import { DevicesDialog } from "../features/browsers/DevicesDialog";
 import { BrowsersDialog } from "../features/browsers/BrowsersDialog";
+import { OPEN_BROWSERS_EVENT } from "../features/browsers/BrowserChoice";
 import { AlertsBell } from "../features/helper/AlertsBell";
 import { startPushClient } from "../features/helper/push";
 import { PushPrompt } from "../features/helper/PushPrompt";
@@ -280,6 +281,12 @@ export function App() {
     take();
     window.addEventListener("hashchange", take);
     return () => window.removeEventListener("hashchange", take);
+  }, []);
+  // "Need another browser? … More, Browsers" in a ticket's or schedule's browser pick.
+  useEffect(() => {
+    const show = () => setBrowsersOpen(true);
+    window.addEventListener(OPEN_BROWSERS_EVENT, show);
+    return () => window.removeEventListener(OPEN_BROWSERS_EVENT, show);
   }, []);
   // Phone notifications: tell the daemon while the board is on screen here, open tapped notifications' tickets.
   useEffect(() => startPushClient(), []);
