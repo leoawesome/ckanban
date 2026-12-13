@@ -81,10 +81,10 @@ export function turnReason(att: { kind: string; label: string } | null, limitLab
   return label.charAt(0).toLowerCase() + label.slice(1);
 }
 
-/** Whether the phone header's status line shows the reason after the status (": review the result"). Not while the
- *  chat's green "Your turn" bar says the same right above the message box; other tabs keep it ("limit hit, resets
- *  14:00", "run failed"). The header's aria-label always keeps it. */
-export function headerShowsReason(o: { phone: boolean; tab: string; turnBarShown: boolean }): boolean {
+/** Whether the phone header's status line shows "· Your turn" and the reason after it (": review the result"). Not
+ *  while the chat's green "Your turn" bar says the same right above the message box (the header reads "Review ▾");
+ *  other tabs keep both ("limit hit, resets 14:00", "run failed"). The header's aria-label always keeps both. */
+export function headerShowsTurn(o: { phone: boolean; tab: string; turnBarShown: boolean }): boolean {
   return !(o.phone && o.tab === "chat" && o.turnBarShown);
 }
 

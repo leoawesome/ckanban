@@ -49,7 +49,7 @@ import { PrBox } from "./PrBox";
 import { FixChecksBanner } from "./FixChecks";
 import { PrList } from "./PrList";
 import { Select } from "../../components/Select";
-import { headerShowsReason, phoneStatus, tasksUnderWay, turnReason, turnStep } from "./phoneStatus";
+import { headerShowsTurn, phoneStatus, tasksUnderWay, turnReason, turnStep } from "./phoneStatus";
 import { useBotName } from "../avatar/AvatarFace";
 import { ChatBot } from "../chat/ConvTurn";
 import { useProvider } from "../../hooks/useProviders";
@@ -780,13 +780,15 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const colLabel = STATUS_MENU.find((c) => c.id === boardColumnOf(ticket))?.label ?? col?.label ?? ticket.status;
   // The column alone when the status says nothing more (a ticket waiting in Backlog says "Backlog" once).
   const sameAsCol = !att && shortStatus === colLabel;
+  // While the chat's green turn bar is up, "· Your turn: reason" is said there; the header reads just "Review ▾".
+  const showTurn = headerShowsTurn({ phone, tab, turnBarShown });
   const phoneWho = (
     <button type="button" className={`phone-who tone-${ps.tone}`} onClick={() => setSheet("open")} aria-haspopup="dialog"
       aria-label={`${title || ticket.title}. ${colLabel}${sameAsCol ? "" : `, ${shortStatus}`}${reason ? `: ${reason}` : ""}. Ticket details and move to a column`}>
       <b className="pw-title">{title || ticket.title}</b>
       <span className="pw-status">{statusMark}<span className="pw-col">{colLabel}</span>
-        {!sameAsCol && <span className="pw-word">· {shortStatus}{runTime && <> {runTime}</>}</span>}
-        {reason && headerShowsReason({ phone, tab, turnBarShown }) && <span className="pw-reason">: {reason}</span>}<span className="pw-chev" aria-hidden>▾</span></span>
+        {!sameAsCol && (showTurn || !att) && <span className="pw-word">· {shortStatus}{runTime && <> {runTime}</>}</span>}
+        {reason && showTurn && <span className="pw-reason">: {reason}</span>}<span className="pw-chev" aria-hidden>▾</span></span>
     </button>
   );
   // Desktop, under the title: the column pill (a click opens Move to), then the short status and the cost.
