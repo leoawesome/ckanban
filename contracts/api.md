@@ -521,7 +521,13 @@ Each board browser also has `note` (what it is for: "" or text of at most 120 ch
 several tasks at once, each in its own tab; `"single"`: one task at a time, the others wait) and `default` (exactly one
 browser is `true` whenever the list isn't empty: "Any board browser" starts there), and `turn` (a `single` browser's
 place in the device queue, whose device is named as the browser's id: `{usedBy: {slug, id, since, title, board} | null,
-waiting: <tasks in line>}`; `null` for a `shared` browser). How these are first set is in
+waiting: <tasks in line>}`; `null` for a `shared` browser), and `signedInByHand` (sites the user signed in to by hand in
+its window, newest first: `[{site, at, loggedOut}]`, from `handSignIns` in the file, which the view doesn't show as is;
+`loggedOut` when the sign-in check now reads that site, or the site of its login page such as `accounts.google.com`
+for `google.com`, as `"out"`; `[]` when none). The sign-in check records one when, while the window is open (not a
+task's hidden Chrome), a tab that showed a site's login page later shows that site signed in (a login page on
+`accounts.google.com` counts for `google.com` and its subdomains); that site's `"out"` entries in `sites` then read
+`"in"`. Site names and times only, never cookies. How these are first set is in
 data-files.md (`board-browsers.json`, one-time setup); a new install starts with one empty `Everyday` browser.
 `:id` and `:deviceId` are percent-decoded.
 - Add: the id is a slug of the name (`work-whatsapp`, then `-2`, `-3` on a clash); the name is trimmed, inner spaces

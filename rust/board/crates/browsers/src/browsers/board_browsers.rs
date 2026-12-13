@@ -136,6 +136,9 @@ pub struct BoardBrowser {
     pub check: Option<SignInCheck>,
     /// Per site: "in" or "out"; None until the first sign-in look.
     pub sites: Option<Map<String, Value>>,
+    /// Sites the user signed in to by hand in its window, with when (`handSignIns`): site name and time only, at most
+    /// `SITES_MAX`, oldest first.
+    pub hand: Map<String, Value>,
     /// What it is for, in the user's words ("" when none, at most `NOTE_MAX` characters).
     pub note: String,
     pub sharing: Sharing,
@@ -192,6 +195,9 @@ impl BoardBrowser {
         m.insert("check".into(), self.check.as_ref().map_or(Value::Null, |c| json!({ "state": c.state, "site": c.site, "at": c.at })));
         if let Some(s) = &self.sites {
             m.insert("sites".into(), Value::Object(order_map(s.clone())));
+        }
+        if !self.hand.is_empty() {
+            m.insert("handSignIns".into(), Value::Object(self.hand.clone()));
         }
         m.insert("note".into(), json!(self.note));
         m.insert("sharing".into(), json!(self.sharing.word()));
@@ -599,6 +605,9 @@ struct State {
     checked_at: HashMap<String, String>,
     out_ticks: HashMap<String, u32>,
     login_tab: HashMap<String, String>,
+    /// "<id> <site>" -> the tab of the open window that showed that site's login page: signed in by hand once it
+    /// shows the site signed in.
+    hand_wait: HashMap<String, String>,
     /// Running from Google Chrome itself, started before the board had its own copy: moved over once nothing uses it.
     old_bin: HashSet<String>,
     /// The user allows picking their own Chrome (Claude in Chrome) for a task (`ownChrome`, off by default).
@@ -839,6 +848,9 @@ impl BoardBrowsers {
                         if c.state == "out" { ("Needs sign-in", json!(c.site), json!(at)) } else { ("Signed in", Value::Null, json!(at)) }
                     }
                 };
+                m.remove("handSignIns");
+                let hand: Vec<Value> = b.hand.iter().rev().map(|(site, at)| json!({ "site": site, "at": at, "loggedOut": hand_logged_out(b, site) })).collect();
+                m.insert("signedInByHand".into(), Value::Array(hand));
                 m.insert("signIn".into(), json!(sign));
                 m.insert("signInSite".into(), site);
                 m.insert("checkedAt".into(), at);
@@ -920,6 +932,7 @@ impl BoardBrowsers {
                     start_url: name.contains("whatsapp").then(|| "https://web.whatsapp.com/".to_string()),
                     check: None,
                     sites: None,
+                    hand: Map::new(),
                     note: String::new(),
                     sharing: default_sharing(name, &name_from_id(name)),
                     default: false,
@@ -1032,6 +1045,7 @@ impl BoardBrowsers {
             start_url: None,
             check: None,
             sites: None,
+            hand: Map::new(),
             note: String::new(),
             sharing: Sharing::Shared,
             default: true,
@@ -1269,6 +1283,7 @@ impl BoardBrowsers {
         let prefix = format!("{id} ");
         s.out_ticks.retain(|k, _| !k.starts_with(&prefix));
         s.login_tab.retain(|k, _| !k.starts_with(&prefix));
+        s.hand_wait.retain(|k, _| !k.starts_with(&prefix));
         s.calm.remove(id);
     }
 
@@ -1536,6 +1551,7 @@ impl BoardBrowsers {
                 start_url: None,
                 check: None,
                 sites: None,
+                hand: Map::new(),
                 note,
                 sharing,
                 default,
@@ -2076,8 +2092,48 @@ impl BoardBrowsers {
                 sites.insert(site.clone(), json!("out"));
                 changed = true;
             }
-            // A site's login look that didn't come back this tick starts over.
             let prefix = format!("{id} ");
+            // Signed in by hand: in the open window (the user at the Mac, not a task), a tab that showed a site's
+            // login page now shows that site signed in. Only the site's name and the time are kept.
+            let mut hand = b.hand.clone();
+            if s.rt(id).map(|r| r.mode) == Some(Mode::Visible) {
+                for (site, v, tab) in &seen {
+                    if *v == PageSignIn::Out {
+                        s.hand_wait.insert(format!("{prefix}{}", sign_in::login_family(site)), tab.clone());
+                    }
+                }
+                for (site, v, tab) in &seen {
+                    if *v != PageSignIn::In {
+                        continue;
+                    }
+                    let done: Vec<String> = s
+                        .hand_wait
+                        .iter()
+                        .filter(|(k, t)| *t == tab && k.strip_prefix(&prefix).is_some_and(|f| sign_in::in_family(site, f)))
+                        .map(|(k, _)| k.clone())
+                        .collect();
+                    for k in done {
+                        s.hand_wait.remove(&k);
+                        let fam = k[prefix.len()..].to_string();
+                        notes.push(format!("sign-in: signed in by hand on {fam}"));
+                        hand.shift_remove(&fam);
+                        hand.insert(fam.clone(), json!(now));
+                        // Its login page is behind it now: that page's site no longer reads as logged out.
+                        for (k2, v2) in sites.iter_mut() {
+                            if v2.as_str() == Some("out") && sign_in::in_family(&sign_in::login_family(k2), &fam) {
+                                *v2 = json!("in");
+                                s.out_ticks.remove(&format!("{prefix}{k2}"));
+                            }
+                        }
+                        changed = true;
+                    }
+                }
+                let skip = hand.len().saturating_sub(SITES_MAX);
+                hand = hand.into_iter().skip(skip).collect();
+            } else {
+                s.hand_wait.retain(|k, _| !k.starts_with(&prefix));
+            }
+            // A site's login look that didn't come back this tick starts over.
             s.out_ticks.retain(|k, _| !(k.starts_with(&prefix) && !pending.contains(&k[prefix.len()..])));
             let seen_out = |site: &str| seen.iter().any(|(x, v, _)| x == site && *v == PageSignIn::Out);
             s.login_tab.retain(|k, _| {
@@ -2106,6 +2162,7 @@ impl BoardBrowsers {
                 };
                 let bm = s.get_mut(id).expect("checked above");
                 bm.sites = Some(sites);
+                bm.hand = hand;
                 if bm.check.as_ref().is_none_or(|c| c.state != next.state || c.site != next.site) {
                     bm.signed_in = next.state == "in";
                     bm.check = Some(next);
@@ -2264,6 +2321,12 @@ fn tab_sig(pages: &[PageTarget]) -> String {
 
 /// Signed in enough to hide its window: some site signed in, none logged out, and no login page on its way to
 /// counting as logged out.
+/// A site signed in to by hand that the sign-in check now finds logged out: its login page's site, or the site
+/// itself, reads "out".
+fn hand_logged_out(b: &BoardBrowser, site: &str) -> bool {
+    b.sites.as_ref().is_some_and(|m| m.iter().any(|(k, v)| v.as_str() == Some("out") && sign_in::in_family(&sign_in::login_family(k), site)))
+}
+
 fn signed_in_for_hiding(s: &State, id: &str) -> bool {
     let prefix = format!("{id} ");
     if s.out_ticks.keys().any(|k| k.starts_with(&prefix)) {
@@ -2366,6 +2429,11 @@ fn load(file: &Path) -> State {
                 let skip = all.len().saturating_sub(SITES_MAX);
                 all.into_iter().skip(skip).collect::<Map<String, Value>>()
             });
+            let hand: Map<String, Value> = b.get("handSignIns").and_then(Value::as_object).map(|x| {
+                let all: Vec<(String, Value)> = x.iter().filter(|(k, v)| !k.is_empty() && k.len() <= 253 && v.is_string()).map(|(k, v)| (k.clone(), v.clone())).collect();
+                let skip = all.len().saturating_sub(SITES_MAX);
+                all.into_iter().skip(skip).collect()
+            }).unwrap_or_default();
             let sharing = b.get("sharing").and_then(Sharing::parse).unwrap_or_else(|| default_sharing(id, &name));
             s.browsers.push(BoardBrowser {
                 id: id.to_string(),
@@ -2378,6 +2446,7 @@ fn load(file: &Path) -> State {
                 start_url: str_of(b.get("startUrl")),
                 check,
                 sites,
+                hand,
                 note: b.get("note").and_then(Value::as_str).map(|n| slice16(n, super::chromes::NOTE_MAX).to_string()).unwrap_or_default(),
                 sharing,
                 default: b.get("default") == Some(&Value::Bool(true)),
@@ -2905,6 +2974,47 @@ pub(crate) mod tests {
         assert_eq!(views[0]["signIn"], "Needs sign-in");
         // A port that changed meanwhile: nothing is kept.
         assert!(!bb.check_sign_in("biz-whatsapp", 10, &[page("https://web.whatsapp.com/")]).await);
+    }
+
+    #[tokio::test]
+    async fn a_login_tab_that_turns_signed_in_in_the_window_is_a_hand_sign_in() {
+        let d = tempfile::tempdir().unwrap();
+        let bb = BoardBrowsers::new(d.path(), Arc::new(|| {}), fake(Arc::new(Mutex::new(Vec::new()))));
+        bb.add(&json!("Shop Google"), None, None).await.unwrap();
+        let rt = |mode| Runtime { pid: Some(1), port: 9, path: "/devtools/browser/abcdefgh".into(), mode, started_at: "x".into() };
+        let page = |id: &str, url: &str| PageTarget { id: id.into(), title: String::new(), url: url.into() };
+        let login = "https://accounts.google.com/v3/signin/identifier?continue=x";
+        // A task's hidden window passing a Google login page and then Google: not the user, nothing recorded.
+        bb.state.lock().set_rt("shop-google", rt(Mode::Hidden));
+        bb.check_sign_in("shop-google", 9, &[page("T1", login)]).await;
+        bb.check_sign_in("shop-google", 9, &[page("T1", "https://business.google.com/locations")]).await;
+        assert!(bb.get("shop-google").unwrap().hand.is_empty());
+        // The open window: Google's login page in T1, a site visited in T2, then T1 shows Google Business signed in.
+        bb.state.lock().set_rt("shop-google", rt(Mode::Visible));
+        bb.check_sign_in("shop-google", 9, &[page("T1", login), page("T2", "https://news.example.com/")]).await;
+        assert!(bb.get("shop-google").unwrap().hand.is_empty());
+        assert!(bb.check_sign_in("shop-google", 9, &[page("T1", "https://business.google.com/locations"), page("T2", "https://news.example.com/")]).await);
+        let b = bb.get("shop-google").unwrap();
+        assert_eq!(b.hand.keys().collect::<Vec<_>>(), ["google.com"], "only the site whose login page turned signed in");
+        assert_eq!(b.sites.as_ref().unwrap().get("accounts.google.com"), Some(&json!("in")), "its login page no longer reads logged out");
+        assert_eq!(b.check.as_ref().unwrap().state, "in");
+        let v = &bb.view().0[0];
+        assert_eq!(v["signedInByHand"][0]["site"], "google.com");
+        assert_eq!(v["signedInByHand"][0]["loggedOut"], false);
+        assert!(v.get("handSignIns").is_none());
+        // Saved by name and time only, and read back.
+        bb.save();
+        let raw = std::fs::read_to_string(d.path().join("board-browsers.json")).unwrap();
+        let saved: Value = serde_json::from_str(&raw).unwrap();
+        assert!(saved["browsers"][0]["handSignIns"]["google.com"].is_string(), "{raw}");
+        let again = BoardBrowsers::new(d.path(), Arc::new(|| {}), fake(Arc::new(Mutex::new(Vec::new()))));
+        again.init().await;
+        assert_eq!(again.get("shop-google").unwrap().hand.keys().collect::<Vec<_>>(), ["google.com"]);
+        // Logged out later: the login page stays two looks, then the hand sign-in reads logged out.
+        for _ in 0..OUT_TICKS {
+            bb.check_sign_in("shop-google", 9, &[page("T3", login)]).await;
+        }
+        assert_eq!(bb.view().0[0]["signedInByHand"][0]["loggedOut"], true);
     }
 
     /// What a test's Chrome with a window shows: its tab, the sign-in look's answer and whether the tab has focus.

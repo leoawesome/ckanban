@@ -250,10 +250,16 @@ function BrowserPage({ browser: b, only, chromeInstalled, setState, onOpenTicket
   const used = b.lastUsedAt ? `used ${timeAgo(b.lastUsedAt)}` : "not used yet";
   const onMac = phone ? ` on the ${machine()}` : "";
   const ids = `bw-${b.id}`;
-  // Signed in to: each copied site, plus the site it is logged out of when that isn't one of them.
+  // Signed in to: each copied site, then each site signed in to by hand in its window (newest first), plus the site it
+  // is logged out of when that isn't one of them (a Google login page counts for google.com).
   const outSite = needsSignIn ? b.signInSite : null;
   const rows = (copied ?? []).map((c) => ({ site: c.site, ok: c.site !== outSite, text: c.site === outSite ? "Logged out · copy again" : `✓ copied from Chrome “${c.from}”` }));
-  if (outSite && !rows.some((r) => r.site === outSite)) rows.push({ site: outSite, ok: false, text: "Logged out · sign in again" });
+  for (const h of b.signedInByHand ?? []) {
+    if (rows.some((r) => r.site === h.site)) continue;
+    rows.push({ site: h.site, ok: !h.loggedOut, text: h.loggedOut ? "Logged out · sign in again" : "✓ signed in by hand" });
+  }
+  const outCovered = (b.signedInByHand ?? []).some((h) => h.loggedOut);
+  if (outSite && !outCovered && !rows.some((r) => r.site === outSite)) rows.push({ site: outSite, ok: false, text: "Logged out · sign in again" });
 
   return (
     <div className="bw-page">
@@ -291,8 +297,8 @@ function BrowserPage({ browser: b, only, chromeInstalled, setState, onOpenTicket
               <li key={r.site}><span className="bw-signed-site">{r.site}</span><span className={r.ok ? "bw-ok" : "bw-out"}>{r.text}</span></li>
             ))}
           </ul>
-        ) : <span className="muted small">No logins copied yet. Sign in to sites in its window, or import them from a Chrome profile.</span>}
-      {copied !== null && <span className="muted small">Sites you sign in to by hand in its window (like Google) aren't listed; they stay signed in.</span>}
+        ) : <span className="muted small">No sign-ins yet. Sign in to sites in its window, or import them from a Chrome profile.</span>}
+      {copied !== null && <span className="muted small">A site you sign in to by hand in its window (like Google) shows here within a minute.</span>}
 
       <div className="browser-acts bw-acts">
         {needsSignIn
