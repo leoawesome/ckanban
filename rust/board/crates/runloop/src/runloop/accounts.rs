@@ -65,8 +65,13 @@ impl RunLoop {
         let (acct, mut chrome) = run_account(&t)?;
         // The run was on a lasting "Run on B" choice and B ran out: every ticket holding it goes back to today's
         // rules. A ticket that needs Chrome then waits for Chrome's account (the limit banner offers its choices again).
-        if self.no_chrome_choice(slug, &t).as_deref() == Some(acct.as_str()) {
-            self.drop_choice_of(&acct);
+        let chosen = self.no_chrome_choice(slug, &t).as_deref() == Some(acct.as_str());
+        // Any run on it hitting the limit ends the choice on every ticket (only with several accounts: one account has
+        // no choice to drop).
+        if Accounts::load(&self.root).list.len() > 1 {
+            self.drop_choice_of(&acct, "ran out of usage");
+        }
+        if chosen {
             if let Some(why) = accounts::chrome_why(&t.json)
                 && let Some(Value::Object(a)) = t.get("claudeAccount")
             {
@@ -226,7 +231,8 @@ impl RunLoop {
 
     /// Account `acct` ran out: every ticket whose lasting "Run on B" choice names it drops it (one pass over the
     /// in-memory ticket lists, only when an account runs out).
-    pub(super) fn drop_choice_of(&self, acct: &str) {
+    /// `why`: what happened to the account, in the note ("ran out of usage").
+    pub(super) fn drop_choice_of(&self, acct: &str, why: &str) {
         let a = Accounts::load(&self.root);
         let name = a.get(acct).map(|x| x.name.clone()).unwrap_or_else(|| "B".into());
         let chrome = a.get(&a.chrome).map(|c| c.name.clone()).unwrap_or_else(|| "A".into());
@@ -235,21 +241,25 @@ impl RunLoop {
             let ids: Vec<String> = list.tickets.iter().filter(|t| super::prompt::no_chrome_run(t).as_deref() == Some(acct)).map(|t| t.id.clone()).collect();
             for id in ids {
                 self.patch_quiet(&slug, &id, obj(json!({ "noChromeRun": null })));
-                self.note(&slug, &id, &format!("{name} ran out of usage, so this ticket is back on Chrome's account {chrome}."));
+                self.note(&slug, &id, &format!("{name} {why}, so this ticket is back on Chrome's account {chrome}."));
             }
         }
     }
 
     /// A run of `t` is about to start on its "Run on B" choice (own or its main ticket's) while that account is out
-    /// (another ticket's run hit its limit, or its saved usage says it is full): the choice is dropped first, so the
+    /// (another ticket's run hit its limit, or its saved usage says it is full) or signed out: the choice is dropped first, so the
     /// run follows today's rules. The ticket as it is now when something changed.
     pub(super) fn drop_spent_choice(&self, slug: &str, t: &crate::index::ticket::Tk) -> Option<std::sync::Arc<crate::index::ticket::Tk>> {
         let acct = self.no_chrome_choice(slug, t)?;
         let a = Accounts::load(&self.root);
         if a.list.len() > 1 && a.get(&acct).is_some() && !a.is_out(&self.root, &acct, self.now()) {
-            return None;
+            if accounts::signed_in(&self.root, &acct) {
+                return None;
+            }
+            self.drop_choice_of(&acct, "isn't signed in");
+            return self.get(slug, &t.id);
         }
-        self.drop_choice_of(&acct);
+        self.drop_choice_of(&acct, "ran out of usage");
         self.get(slug, &t.id)
     }
 
@@ -442,6 +452,15 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn another_tickets_run_running_out_on_b_clears_the_choice_too() {
+        let b = board();
+        let held = waits_for_a(&b, "Dashboard", json!({ "noChromeRun": { "account": "b", "at": "2026-12-14T00:00:00.000Z" } }));
+        let plain = ticket(&b, "Refactor", json!({ "status": "in_progress", "runCount": 1, "claudeAccount": { "id": "b", "name": "B", "chrome": false } }));
+        b.runs.account_ran_out("b", &plain, b.runs.now() + 3_600_000.0, true);
+        assert!(choice(&b, &held).is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_task_follows_its_main_tickets_choice() {
         let b = board();
         let main = ticket(&b, "Feature", json!({ "main": true, "status": "in_progress", "noChromeRun": { "account": "b", "at": "2026-12-14T00:00:00.000Z" } }));
@@ -457,7 +476,7 @@ mod tests {
         assert!(!b.runs.choice_due("b", &get(&alone), &mut |_| true));
         assert!(!b.runs.choice_due("b", &get(&task), &mut |_| false));
         // B ran out: the main ticket's choice goes, and the task waits for A again.
-        b.runs.drop_choice_of("b");
+        b.runs.drop_choice_of("b", "ran out of usage");
         assert!(b.runs.no_chrome_choice("b", &get(&task)).is_none());
     }
 

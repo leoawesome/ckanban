@@ -206,7 +206,8 @@ impl RunLoop {
         let mut usable_cache: std::collections::HashMap<String, bool> = Default::default();
         let mut usable = |c: &str| *usable_cache.entry(c.to_string()).or_insert_with(|| accounts.list.len() > 1 && accounts.get(c).is_some() && accounts.usable(&self.root, c, self.now()));
         for slug in self.boards() {
-            let follow: Vec<String> = self.tickets.list(&slug).tickets.iter().filter(|t| self.choice_due(&slug, t, &mut usable)).map(|t| t.id.clone()).collect();
+            // One account: no choice to follow, nothing to scan.
+            let follow: Vec<String> = if accounts.list.len() < 2 { Vec::new() } else { self.tickets.list(&slug).tickets.iter().filter(|t| self.choice_due(&slug, t, &mut usable)).map(|t| t.id.clone()).collect() };
             for id in &follow {
                 self.follow_choice(&slug, id);
             }
