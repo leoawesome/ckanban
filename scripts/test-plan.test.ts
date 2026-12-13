@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, utimesSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, readFileSync, utimesSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { CONTRACT_SMOKE, RUST_AREAS, changedFiles, codeKey, fixtureUsers, passedAt, recordPass, relatedBase, relatedPlan } from "./test-plan";
+import { CONTRACT_SMOKE, RUST_AREAS, changedFiles, codeKey, fixtureUsers, helperUsers, passedAt, recordPass, relatedBase, relatedPlan } from "./test-plan";
 
 const tempDir = (prefix: string) => mkdtempSync(join(tmpdir(), prefix));
 async function run(cmd: string[], cwd: string): Promise<{ stdout: string }> {
@@ -156,4 +156,45 @@ test("--related runs the tests that use a changed fixture, directly or through a
   const plan = relatedPlan(["test/fixtures/fake-claude.ts"]);
   expect(plan.full).toBe(false);
   if (!plan.full) expect(plan.extra).toContain("test/contract/runs-life.test.ts");
+});
+
+test("a narrow contract helper runs only its importer tests plus the smoke set; a start-up helper still runs everything", () => {
+  const files = new Map([
+    ["test/contract/daemon.ts", `export const start = 1;`],
+    ["test/contract/narrow.ts", `export const n = 1;`],
+    ["test/contract/wrapper.ts", `import { n } from "./narrow";`],
+    ["test/contract/by-path.ts", `process.exit(0);`],
+    ["test/contract/startup-dep.ts", `export const s = 1;`],
+    ["test/contract/daemon-dep-user.ts", `export const d = 1;`],
+    ["test/contract/orphan.ts", `export const o = 1;`],
+    ["test/contract/a.test.ts", `import { start } from "./daemon"; import { n } from "./narrow";`],
+    ["test/contract/b.test.ts", `import { start } from "./daemon"; import { w } from "./wrapper";`],
+    ["test/contract/c.test.ts", `import { start } from "./daemon"; const P = join(import.meta.dir, "by-path.ts");`],
+    ["test/contract/d.test.ts", `import { start } from "./daemon";`],
+    ["test/other/e.test.ts", `import { n } from "./narrow";`],
+    ["scripts/test-server.ts", `const x = "test/contract/setup-only.ts";`],
+    ["test/contract/setup-only.ts", `export const z = 1;`],
+  ]);
+  files.set("test/contract/daemon.ts", `import { s } from "./startup-dep";`);
+  // Directly or through another helper; "./narrow" from another folder is a different file.
+  expect(helperUsers("test/contract/narrow.ts", files)).toEqual({ tests: ["test/contract/a.test.ts", "test/contract/b.test.ts"], via: ["test/contract/wrapper.ts"] });
+  expect(helperUsers("test/contract/by-path.ts", files)).toEqual({ tests: ["test/contract/c.test.ts"], via: [] });
+  expect(helperUsers("test/contract/daemon.ts", files)).toEqual({ all: expect.stringContaining("start-up helper") });
+  expect(helperUsers("test/contract/startup-dep.ts", files)).toEqual({ all: expect.stringContaining("used by test/contract/daemon.ts") });
+  expect(helperUsers("test/contract/setup-only.ts", files)).toEqual({ all: expect.stringContaining("scripts/test-server.ts") });
+  expect(helperUsers("test/contract/orphan.ts", files)).toEqual({ all: expect.stringContaining("importers not worked out") });
+  expect(helperUsers("test/contract/gone.ts", files)).toEqual({ all: expect.stringContaining("not found") });
+
+  // In this repo: user-browser.ts runs its importers and the smoke set, not all contract tests, and says why.
+  const plan = relatedPlan(["test/contract/user-browser.ts"]);
+  expect(plan.full).toBe(false);
+  if (plan.full) return;
+  const importers = CONTRACT_TESTS.filter((t) => /["']\.\/user-browser(\.ts)?["']/.test(readFileSync(t, "utf8")));
+  expect(importers.length).toBeGreaterThan(0);
+  expect(plan.extra).toEqual([...new Set([...importers, ...CONTRACT_SMOKE])].sort());
+  expect(plan.extra.length).toBeLessThan(CONTRACT_TESTS.length);
+  expect(plan.why).toEqual([expect.stringMatching(/^test\/contract\/user-browser\.ts: contract test helper -> its \d+ importer test file\(s\) \+ smoke$/)]);
+  // A helper every test uses through daemon.ts still runs everything.
+  const daemon = relatedPlan(["test/contract/daemon.ts"]);
+  expect(daemon).toEqual({ full: false, extra: CONTRACT_TESTS, why: [expect.stringContaining("running all contract tests")] });
 });

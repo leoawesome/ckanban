@@ -160,7 +160,7 @@ export function relatedPlan(changed: string[], cwd = process.cwd()): RelatedPlan
   const extra = new Set<string>();
   const files = sourceFiles(cwd);
   const contract = [...files.keys()].filter((t) => t.startsWith(CONTRACT) && TEST_FILE.test(t)).sort();
-  const picked = rustContract(changed, contract);
+  const picked = rustContract(changed, contract, files);
   for (const t of picked.tests) if (!changed.includes(t)) extra.add(t);
   for (const f of changed) for (const t of STARTED_BY_PATH[f] ?? []) if (!changed.includes(t)) extra.add(t);
   const fixtures = [...new Set(changed.filter((f) => f.startsWith(FIXTURES)).map((f) => f.slice(FIXTURES.length).split("/")[0]))];
@@ -170,17 +170,26 @@ export function relatedPlan(changed: string[], cwd = process.cwd()): RelatedPlan
 
 /**
  * The contract tests (out of `contract`) that changed Rust files and contract helpers can affect, and one line per
- * changed file saying which rule it matched. A Rust file no rule covers, shared Rust code, or a helper in test/contract
- * (daemon.ts and friends, used by every test) runs them all; a mapped area runs its tests plus CONTRACT_SMOKE.
+ * changed file saying which rule it matched. A Rust file no rule covers or shared Rust code runs them all; a mapped
+ * area runs its tests plus CONTRACT_SMOKE. A helper in test/contract runs the test files that use it (helperUsers)
+ * plus CONTRACT_SMOKE, or all of them when it is a start-up helper or its users can't be worked out.
  */
-export function rustContract(changed: string[], contract: string[]): { tests: string[]; why: string[] } {
+export function rustContract(changed: string[], contract: string[], files?: Map<string, string>): { tests: string[]; why: string[] } {
   const tests = new Set<string>();
   const why: string[] = [];
   let all = false;
   for (const f of changed) {
     if (f.startsWith(CONTRACT) && !TEST_FILE.test(f) && /\.tsx?$/.test(f)) {
-      why.push(`${f}: contract test helper, running all contract tests`);
-      all = true;
+      const users = files ? helperUsers(f, files) : { all: "importers not worked out" };
+      if ("all" in users) {
+        why.push(`${f}: contract test helper, ${users.all}, running all contract tests`);
+        all = true;
+        continue;
+      }
+      const via = users.via.length ? ` (via ${users.via.join(", ")})` : "";
+      why.push(`${f}: contract test helper -> its ${users.tests.length} importer test file(s)${via} + smoke`);
+      for (const t of users.tests) tests.add(t);
+      for (const t of CONTRACT_SMOKE) if (contract.includes(t)) tests.add(t);
       continue;
     }
     if (!f.startsWith(RUST) || f.endsWith(".md")) continue;
@@ -200,7 +209,62 @@ export function rustContract(changed: string[], contract: string[]): { tests: st
     why.push(`${f}: ${dir} -> ${prefixes.map((p) => `${p}*`).join(", ")} (${hits.length} test file(s)) + smoke`);
     for (const t of [...hits, ...CONTRACT_SMOKE]) if (contract.includes(t)) tests.add(t);
   }
-  return { tests: all ? contract : [...tests].sort(), why };
+  return { tests: all ? [...new Set([...contract, ...tests])].sort() : [...tests].sort(), why };
+}
+
+/**
+ * Contract helpers every test starts with (the daemon start-up): a change to them, or to a helper they use, runs
+ * every contract test without looking for importers.
+ */
+export const SHARED_CONTRACT_HELPERS = [`${CONTRACT}daemon.ts`];
+
+/**
+ * The test files that use a helper in test/: they import it ("./user-browser", ".../contract/user-browser") or name
+ * its file by path ("fake-claude-mcp.ts", for helpers started as a program), directly or through other helpers in
+ * test/ that do. `via` lists those helpers. Returns `all` with the reason instead when the users can't be narrowed
+ * safely: the helper is gone, a start-up helper (SHARED_CONTRACT_HELPERS) uses it, code outside test/ that sets up
+ * the run (scripts/test-server.ts, scripts/test.ts; not this file, which names helpers only in comments) names it, or nothing uses it by a name we can see (a computed
+ * dynamic import, say).
+ */
+export function helperUsers(helper: string, files: Map<string, string>): { tests: string[]; via: string[] } | { all: string } {
+  if (SHARED_CONTRACT_HELPERS.includes(helper)) return { all: "a start-up helper every test uses" };
+  if (!files.has(helper)) return { all: "deleted or not found, importers not worked out" };
+  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const patternOf = (h: string) => {
+    const stem = basename(h).replace(/\.tsx?$/, "");
+    const dir = h.split("/").slice(-2, -1)[0]!;
+    return {
+      imp: new RegExp(`["'](\\./|.*/${esc(dir)}/)${esc(stem)}(\\.tsx?)?["']`),
+      path: new RegExp(`["'/]${esc(stem)}\\.tsx?["']`),
+      dir: h.slice(0, h.lastIndexOf("/")),
+    };
+  };
+  const uses = (file: string, p: ReturnType<typeof patternOf>) => {
+    const text = files.get(file)!;
+    if (p.path.test(text)) return true;
+    const m = text.match(p.imp);
+    return !!m && (!m[1]!.startsWith("./") || file.startsWith(p.dir + "/"));
+  };
+  const patterns = [patternOf(helper)];
+  const reached: string[] = [];
+  const helpers = [...files.keys()].filter((f) => f.startsWith("test/") && !TEST_FILE.test(f) && f !== helper);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const h of helpers) {
+      if (!reached.includes(h) && patterns.some((p) => uses(h, p))) {
+        if (SHARED_CONTRACT_HELPERS.includes(h)) return { all: `used by ${h}, a start-up helper every test uses` };
+        reached.push(h);
+        patterns.push(patternOf(h));
+        grew = true;
+      }
+    }
+  }
+  const setup = [...files.keys()].find((f) => !f.startsWith("test/") && !TEST_FILE.test(f) && FULL_IF_CHANGED.includes(f) && f !== "scripts/test-plan.ts" && patterns.some((p) => uses(f, p)));
+  if (setup) return { all: `named by ${setup}, which sets up every run` };
+  // Only test files under test/: a test elsewhere (this script's own) may name a helper as data, not use it.
+  const tests = [...files.keys()].filter((f) => f.startsWith("test/") && TEST_FILE.test(f) && patterns.some((p) => uses(f, p))).sort();
+  if (!tests.length) return { all: "no test file imports or names it, importers not worked out" };
+  return { tests, via: reached.sort() };
 }
 
 /** Every .ts/.tsx file the suite can reach, with its text (about 900 small files: a fixed-size scan, done once per run). */
