@@ -93,7 +93,6 @@ import { WorkingNow } from "./WorkingNow";
 import { useChatForms, type CardActions } from "./useChatForms";
 import { useChatSend } from "./useChatSend";
 import { QuickReplies } from "./QuickReplies";
-import { SnippetButtons } from "./SnippetButtons";
 import { quickReplies } from "./quickReplyRules";
 import { useQueuedEdits } from "./useQueuedEdits";
 import { useChatRewind } from "./useChatRewind";
@@ -117,7 +116,7 @@ const OutsideAvatar = () => <span className="turn-av outside-av" aria-hidden><Te
 /** How long the typing bubble stays out of view before the docked fox row stands in for it. */
 const DOCK_AFTER_MS = 250;
 
-export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenOutput, onError, onPendingProposal, huddle = null, onOpenHuddle, onOpenTeam, help, onFilesChanged, contextRequest = 0, formRequest = 0, turnBar, boardAi = null }: {
+export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenOutput, onError, onPendingProposal, huddle = null, onOpenHuddle, onOpenTeam, help, onFilesChanged, contextRequest = 0, formRequest = 0, turnBar, onTurnBarShown, boardAi = null }: {
   /** The board's AI, for a ticket that inherits it (its chat's AI wins once there is one). */
   boardAi?: ProviderId | null;
   /** A Date.now() stamp: a new one opens the Context panel (the ticket ⋯ menu's Context item). */
@@ -151,6 +150,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
    * a form is open here its button scrolls to that form (render gets showOpenForm) and the waiting chip stays hidden.
    */
   turnBar?: { forForm: boolean; render: (openForm: (() => void) | null) => ReactNode } | null;
+  /** Told whether the phone's "Your turn" bar is drawn now, so the header can drop the reason it would repeat. */
+  onTurnBarShown?: (shown: boolean) => void;
 }) {
   // The ticket's AI, driven by its capabilities: rewind, fork and the / menu show greyed with a plain reason
   // (lib/aiGaps.ts) for an AI without them; parts with no meaning there (the old-chat line, Claude version warnings) are left out.
@@ -1014,6 +1015,13 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // The bar's button names what the user will do ("Add keys", "Connect a service", "See what Claude needs"): the
   // attention's own button words; "Answer" for a questions form.
   const needGoal = need?.to === "chat" ? attentionGoal(ticket.attention, ticket) : null;
+  // The "Your turn" bar is drawn only while the amber bar isn't; the header hears it (and false when the chat closes).
+  const turnBarShown = !need && !!turnBar;
+  useEffect(() => {
+    onTurnBarShown?.(turnBarShown);
+    return () => onTurnBarShown?.(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [turnBarShown]);
   // Only a plain question or a block waits on words typed in the message box; keys, a service or the spending cap
   // are answered in their own box in the chat, where an opening phone keyboard would only cover it.
   const needTyped = need?.to === "chat" && !ticket.capHit
@@ -1414,7 +1422,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           come as their own blocks in the conversation). */}
       <WorkingNow ticket={ticket} tickets={tickets} onOpenTicket={onOpenTicket} />
       {waiting.length > 0 && <WaitingButton items={waiting} onPick={pickWaiting} />}
-      {!need && turnBar?.render(barForForm ? () => showOpenForm("start") : null)}
+      {turnBarShown && turnBar?.render(barForForm ? () => showOpenForm("start") : null)}
       {need && (
         <NeedsYouBar detail={need.detail} onAnswer={answerNeed} answerLabel={needGoal?.button ?? "Answer"}>
           {quickShown.length > 0 && (
@@ -1423,8 +1431,6 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         </NeedsYouBar>
       )}
       {docked && dockLine && <DockedLive {...dockLine} onTap={toLive} />}
-      {/* Phone: saved prompt buttons, not while Claude's own suggested replies show (one row of buttons at a time). */}
-      {phone && !quickShown.length && <SnippetButtons slug={slug} onTap={(t) => send(t, { draft: false })} onEdit={editQuick} />}
       <AccountLine slug={slug} ticket={ticket} onError={onError} />
       <div className="composer">
         <textarea ref={composer} rows={phone ? 1 : 2} value={draft} disabled={stopping} className={images.dragOver ? "drop-target" : undefined} {...images.handlers}

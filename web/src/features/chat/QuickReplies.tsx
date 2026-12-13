@@ -2,9 +2,8 @@ import { useEffect, useRef } from "react";
 import { QUICK_PRESS_MS } from "./quickReplyRules";
 
 /**
- * Tap to send, press and hold (or right-click) to put the text in the message box first. Shared by Claude's suggested
- * replies and the saved prompt buttons (SnippetButtons.tsx), so both kinds of button work the same. Returns the
- * pointer and click handlers for one button.
+ * Tap to send, press and hold (or right-click) to put the text in the message box first, for Claude's suggested
+ * replies. Returns the pointer and click handlers for one button.
  */
 export function useTapOrHold(onTap: (text: string) => void, onEdit: (text: string) => void) {
   const press = useRef<ReturnType<typeof setTimeout>>();
