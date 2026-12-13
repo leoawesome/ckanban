@@ -686,14 +686,14 @@ fn now_iso() -> String {
 /// Told when a signed-in browser is seen logged out: (id, name, site).
 pub type LoggedOut = Arc<dyn Fn(&str, &str, Option<&str>) + Send + Sync>;
 
-/// Whether a run (its holder) has its turn on a one-at-a-time browser (id): the device queue's hold of the device named
-/// as the browser's id (`Browsers` plugs the device queue in). Not set: every claim is let through (tests).
-pub type TurnCheck = Arc<dyn Fn(&Holder, &str) -> bool + Send + Sync>;
+/// Whether a run (its lease key and holder) has its turn on a one-at-a-time browser (id): the device queue's hold of
+/// the device named as the browser's id (`Browsers` plugs the device queue in). Not set: every claim is let through.
+pub type TurnCheck = Arc<dyn Fn(&str, &Holder, &str) -> bool + Send + Sync>;
 
 /// Refused claim on a one-at-a-time browser the run hasn't taken.
 pub fn not_your_turn(name: &str, id: &str, huddle: bool) -> String {
     if huddle {
-        return format!("\"{name}\" is a browser for one task at a time. A huddle helper can use it only while the task that started the huddle has it (taken with take_devices [\"{id}\"]).");
+        return format!("\"{name}\" is a browser for one task at a time, and another task has it now. A huddle helper can't wait in line for it: try again later, or work on without it and say so.");
     }
     format!(
         "\"{name}\" is a browser for one task at a time, and this task doesn't have it now. Take it first with the ckanban take_devices tool ([\"{id}\"]); if another task has it, the call waits and you keep your place in line. Then try again, and let go with release_devices when you are done."
@@ -709,6 +709,9 @@ pub struct BoardBrowsers {
     on_change: Arc<dyn Fn() + Send + Sync>,
     on_logged_out: Mutex<Option<LoggedOut>>,
     turn: Mutex<Option<TurnCheck>>,
+    /// True once `init` has run the one-time setup and fixed the default: a run's browser plan waits for it
+    /// (`wait_ready`), so the first runs after a start don't read a list without its default or opt-in.
+    ready: tokio::sync::watch::Sender<bool>,
     d: BrowserDeps,
     ticking: AtomicBool,
     stopped: AtomicBool,
@@ -726,6 +729,7 @@ impl BoardBrowsers {
             on_change,
             on_logged_out: Mutex::new(None),
             turn: Mutex::new(None),
+            ready: tokio::sync::watch::channel(false).0,
             d: deps,
             ticking: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
@@ -735,6 +739,13 @@ impl BoardBrowsers {
 
     pub fn set_on_logged_out(&self, f: LoggedOut) {
         *self.on_logged_out.lock() = Some(f);
+    }
+
+    /// Waits until `init` has run the one-time setup (default, sharing, own-Chrome opt-in), at most `limit` (a board
+    /// whose `init` never runs, as in some tests, goes on after it).
+    pub async fn wait_ready(&self, limit: Duration) {
+        let mut rx = self.ready.subscribe();
+        let _ = tokio::time::timeout(limit, rx.wait_for(|r| *r)).await;
     }
 
     /// How a claim on a one-at-a-time browser checks the run's turn (the device queue).
@@ -924,6 +935,19 @@ impl BoardBrowsers {
             let known: HashSet<String> = s.browsers.iter().map(|b| b.id.clone()).collect();
             s.running.retain(|(k, _)| known.contains(k));
         }
+        // The one-time setup and the default first (no Chrome is asked anything): runs wait for this, not for the
+        // Chromes below to be picked up again.
+        if self.setup().await {
+            changed = true;
+        }
+        if fix_default(&mut self.state.lock().browsers) {
+            changed = true;
+        }
+        if changed {
+            self.save();
+            changed = false;
+        }
+        self.ready.send_replace(true);
         for id in self.ids() {
             let was = self.state.lock().rt(&id).is_some();
             let live = self.adopt(&id).await;
@@ -935,12 +959,6 @@ impl BoardBrowsers {
             if was != live {
                 changed = true;
             }
-        }
-        if self.setup().await {
-            changed = true;
-        }
-        if fix_default(&mut self.state.lock().browsers) {
-            changed = true;
         }
         if changed {
             self.save();
@@ -1340,15 +1358,15 @@ impl BoardBrowsers {
         // Checked before the hold, outside the lock (the device queue has its own).
         let single = {
             let s = self.state.lock();
-            let g = s.grants.values().find(|g| !token.is_empty() && g.token == token && g.ids.contains(id));
+            let g = s.grants.iter().find(|(_, g)| !token.is_empty() && g.token == token && g.ids.contains(id));
             match (g, s.get(id)) {
-                (Some(g), Some(b)) if b.sharing == Sharing::Single => Some((g.holder.clone(), b.name.clone())),
+                (Some((key, g)), Some(b)) if b.sharing == Sharing::Single => Some((key.clone(), g.holder.clone(), b.name.clone())),
                 _ => None,
             }
         };
-        if let Some((holder, name)) = single {
+        if let Some((key, holder, name)) = single {
             let check = self.turn.lock().clone();
-            if check.is_some_and(|f| !f(&holder, id)) {
+            if check.is_some_and(|f| !f(&key, &holder, id)) {
                 return Err(err(409, not_your_turn(&name, id, holder.kind == "huddle")));
             }
         }
@@ -2501,7 +2519,7 @@ pub(crate) mod tests {
         assert_eq!(bb.get(id).unwrap().sharing, Sharing::Single, "WhatsApp reads as one at a time");
         let devices = Arc::new(Devices::new(d.path(), Arc::new(|_: &[String]| {})));
         let dv = devices.clone();
-        bb.set_turn_check(Arc::new(move |h: &Holder, id: &str| dv.holds(&h.slug, &h.id, id)));
+        bb.set_turn_check(Arc::new(move |_: &str, h: &Holder, id: &str| dv.holds(&h.slug, &h.id, id)));
         let (t1, t2) = (bb.grant("b/t1", &[id.to_string()], holder("t1")), bb.grant("b/t2", &[id.to_string()], holder("t2")));
         // Not taken: refused, with what to do.
         let e = bb.claim(&t1, id).await.unwrap_err();
@@ -2521,14 +2539,30 @@ pub(crate) mod tests {
         assert_eq!(bb.claim(&t1, id).await.unwrap_err().status, 409);
         assert!(devices.holds("b", "t2", id));
         assert_eq!(bb.claim(&t2, id).await.unwrap(), 53111);
-        // A huddle helper of a task uses that task's turn.
+        // A huddle helper of a task uses that task's turn (taking it when free is `Browsers`' check, tested there).
         let h = bb.grant("huddle:b/h1/qa", &[id.to_string()], Holder { kind: "huddle", slug: "b".into(), id: "t1".into() });
-        assert!(bb.claim(&h, id).await.unwrap_err().message.contains("huddle helper"));
+        assert!(bb.claim(&h, id).await.unwrap_err().message.contains("huddle helper can't wait in line"));
         let h2 = bb.grant("huddle:b/h2/qa", &[id.to_string()], Holder { kind: "huddle", slug: "b".into(), id: "t2".into() });
         assert_eq!(bb.claim(&h2, id).await.unwrap(), 53111);
         // A shared browser needs no turn.
         bb.update(id, &BrowserChange { sharing: Some(&json!("shared")), ..Default::default() }).unwrap();
         assert_eq!(bb.claim(&t1, id).await.unwrap(), 53111);
+    }
+
+    #[tokio::test]
+    async fn runs_wait_for_the_one_time_setup_after_a_start() {
+        let d = tempfile::tempdir().unwrap();
+        let bb = BoardBrowsers::new(d.path(), Arc::new(|| {}), fake(Arc::new(Mutex::new(Vec::new()))));
+        // Before init: not ready (a run would wait, here at most 50 ms).
+        let t = Instant::now();
+        bb.wait_ready(Duration::from_millis(50)).await;
+        assert!(t.elapsed() >= Duration::from_millis(50));
+        let me = bb.clone();
+        let waiter = tokio::spawn(async move { me.wait_ready(Duration::from_secs(30)).await; me.default_id() });
+        bb.init().await;
+        // Once init ran the setup, the waiting run reads the default it made.
+        assert_eq!(waiter.await.unwrap().as_deref(), Some("everyday"));
+        assert!(bb.get("everyday").is_some());
     }
 
     #[tokio::test]

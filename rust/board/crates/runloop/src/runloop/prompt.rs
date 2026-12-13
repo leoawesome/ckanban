@@ -696,6 +696,7 @@ impl RunLoop {
     /// `claude`: the run is Claude's; another AI hears the pick in its own words.
     pub async fn run_browsers(&self, slug: &str, id: &str, lease: &str, out_dir: &std::path::Path, claude: bool) -> RunBrowsers {
         let Some(b) = self.browsers.clone() else { return RunBrowsers::default() };
+        b.board_browsers.wait_ready(super::once::BROWSERS_READY_WAIT).await;
         let picks = self.devices.browser_picks(slug, Some(id));
         let plan = browser_plan(picks.as_ref(), &b.board_browsers.list_defaults(), b.board_browsers.own_chrome(), claude);
         let installed = b.board_browsers.chrome_installed();
@@ -752,6 +753,8 @@ impl RunLoop {
         } else {
             crate::prompts::rules::other_ai_chrome_choice_note(None, &board, plan.any)
         };
+        // A huddle helper can't take_devices: its tools take the huddle task's turn when it is free.
+        let note = if lease.starts_with("huddle:") { note.map(|n| crate::prompts::rules::for_huddle_helper(&n)) } else { note };
         // Claude in Chrome only for a Claude run that keeps the user's own Chrome (or has no board browser at all).
         RunBrowsers { servers, note, no_chrome: !claude || (!board.is_empty() && choice.is_none()) }
     }

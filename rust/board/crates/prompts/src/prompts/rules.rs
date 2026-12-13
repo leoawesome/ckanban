@@ -279,6 +279,22 @@ fn board_browsers_note(list: &[BoardBrowserChoice], with_chrome: bool, claude: b
     )
 }
 
+/// The browsers note of a huddle helper: it can't use `take_devices`, so a one-at-a-time browser's tools take the turn
+/// for the huddle's task when it is free (and refuse while another task has it). Other notes are left as they are.
+pub fn for_huddle_helper(note: &str) -> String {
+    const START: &str = "\n- A browser marked \"one task at a time\" must be yours before you use it:";
+    const END: &str = "the board also lets go when your run ends.";
+    let (Some(a), Some(b)) = (note.find(START), note.find(END)) else { return note.to_string() };
+    if b < a {
+        return note.to_string();
+    }
+    cat!(
+        &note[..a],
+        "\n- A browser marked \"one task at a time\" is used by one task at a time. Its tools take the turn for the task this huddle works on when nobody else has it, and refuse while another task has it: then say so and go on without it (huddle helpers can't use `take_devices` or wait in line). While you have it you may use any of its tabs, such as a WhatsApp Web tab already open there; don't close that tab or open a second copy of the site. The turn ends when your run ends.",
+        &note[b + END.len()..],
+    )
+}
+
 /// Which browsers a run uses (`chromeChoiceNote`); None: CHROME_RULE alone.
 /// `any`: "Any board browser" (start in the default, switch when another note fits better).
 pub fn chrome_choice_note(choice: Option<&ChromeChoice>, board: &[BoardBrowserChoice], any: bool) -> Option<String> {
@@ -953,5 +969,10 @@ mod tests {
         let dev = devices_note(&[], &[], &["shop-whatsapp".into()]).unwrap();
         assert!(dev.contains("taken the same way, by their id (\"shop-whatsapp\")"), "{dev}");
         assert!(devices_note(&[], &[], &[]).is_none());
+        // A huddle helper hears its own turn rule (no take_devices), and nothing else changes.
+        let helper = for_huddle_helper(&any);
+        assert!(!helper.contains("take_devices` tool") && helper.contains("huddle helpers can't use `take_devices`"), "{helper}");
+        assert!(helper.contains("Start in the default browser") && helper.contains("Open a new tab of your own") && helper.contains("Wait for a page"), "{helper}");
+        assert_eq!(for_huddle_helper(&only), only);
     }
 }

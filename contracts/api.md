@@ -556,7 +556,9 @@ data-files.md (`board-browsers.json`, one-time setup); a new install starts with
   it again). A claim whose Chrome can't start doesn't hold it. While held: close and DELETE 409, open and sign-in wait
   (`windowPending`) and open once the last holder lets go, ensure tries to start it; once let go, ensure 409.
 - A `single` browser is claimed only while the run's ticket holds the device of the same name (`take_devices`; a huddle
-  helper uses its host ticket's turn): otherwise claim is 409 with what to do. Letting go of that device
+  helper, which can't take_devices, uses its host ticket's turn and takes it for the host when it is free and nobody
+  waits, never queuing; that take ends with the helper's run): otherwise claim is 409 with what to do. After a start,
+  runs read their browsers only once the one-time setup has run (at most 60 s wait). Letting go of that device
   (`release_devices`, or the user's Free it) ends the run's hold on the browser at once; a run's end frees both
   (`release_all`).
 - close on a browser that isn't running: 200 `closed: true`. screen and input: 404 unknown, 409 when it isn't

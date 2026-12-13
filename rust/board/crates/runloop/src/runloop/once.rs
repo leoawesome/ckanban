@@ -138,6 +138,11 @@ pub fn spent_with(spend: &Mutex<RunSpend>) -> f64 {
     total
 }
 
+
+/// How long a run waits at most for the board browsers' one-time setup after a start (it takes a moment; a board
+/// that never runs it goes on after this).
+pub const BROWSERS_READY_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
 impl RunLoop {
     /// `executeOnce`. healed: the one retry in a new session after Claude couldn't find the old one. resume: the
     /// board continues this run's own work in its session with this text as the whole prompt.
@@ -233,6 +238,10 @@ impl RunLoop {
             if stop {
                 self.blocking_end(&run, "Run stopped by user.".into(), obj(json!({ "outcome": "stopped", "lastActivity": null }))).await;
                 return;
+            }
+            // The board browsers' one-time setup (default, own-Chrome opt-in) is done before the run's picks are read.
+            if let Some(b) = &self.browsers {
+                b.board_browsers.wait_ready(BROWSERS_READY_WAIT).await;
             }
             let me = self.clone();
             let r = run.clone();

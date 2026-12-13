@@ -420,6 +420,38 @@ impl Devices {
         self.state.lock().holds.iter().any(|h| h.owner == owner && h.name == name)
     }
 
+    /// Takes one device for the ticket only if it is free now and nobody waits in line for it (never waits, never
+    /// queues): a huddle helper using a one-at-a-time board browser for its host ticket. True when the ticket has it.
+    pub fn try_take(&self, slug: &str, id: &str, name: &str) -> bool {
+        let owner = owner_key(slug, id);
+        let changed = {
+            let mut s = self.state.lock();
+            if s.holds.iter().any(|h| h.owner == owner && h.name == name) {
+                return true;
+            }
+            let cap = match s.list.iter().find(|d| d.name == name) {
+                Some(d) => d.capacity as usize,
+                None => 1,
+            };
+            let used = s.holds.iter().filter(|h| h.name == name).count();
+            if used >= cap || s.queue.iter().any(|w| w.names.iter().any(|n| n == name)) {
+                return false;
+            }
+            let at = now_iso((self.now)());
+            if !s.list.iter().any(|d| d.name == name) {
+                s.list.push(Device { name: name.to_string(), description: String::new(), capacity: 1, added_by_claude: true, last_used_at: Value::Null });
+            }
+            if let Some(d) = s.list.iter_mut().find(|d| d.name == name) {
+                d.last_used_at = json!(at);
+            }
+            s.holds.push(Hold { owner: owner.clone(), name: name.to_string(), at });
+            self.save(&s);
+            vec![owner]
+        };
+        self.tell(changed);
+        true
+    }
+
     /// The ticket's run ended: frees everything it holds or waits for.
     pub fn release_all(&self, slug: &str, id: &str) {
         let _ = self.release(slug, id, None);
