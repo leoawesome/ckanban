@@ -120,6 +120,8 @@ test("a schedule's Chrome pick is copied onto every ticket it creates", async ()
   const board = await d.api("PATCH", `${base}/${id}`, { browsers: [{ kind: "board", id: "biz" }] }, run);
   expect(board.status).toBe(403);
   expect(board.data.error).toContain("board browsers");
+  // "Any board browser" too: it would override the board's own list.
+  expect((await d.api("PATCH", `${base}/${id}`, { browsers: [{ kind: "any" }] }, run)).status).toBe(403);
   expect((await d.api("PATCH", `${base}/${id}`, { browsers: pick })).status).toBe(200);
 
   // Run now: the new ticket has the pick as its own (and the old single field in step).
