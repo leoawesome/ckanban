@@ -78,7 +78,7 @@ export function chromeWhyText(why: string | null | undefined): string | null {
 }
 
 /**
- * The account "Run on B now" would use: the one new runs use when it isn't Chrome's, is signed in and has usage left,
+ * The account "Run on B" would use: the one new runs use when it isn't Chrome's, is signed in and has usage left,
  * else the first such one in list order (the server picks the same way and answers 409 when there is none).
  * aUsage: A's usage (/api/usage); unknown usage counts as usable, the server has the last word.
  */
@@ -90,8 +90,20 @@ export function otherAccount(s: ClaudeAccountsState | null, aUsage: UsageResult 
   return s.accounts.find(ok) ?? null;
 }
 
-/** The hint under "Run on B now". */
-export const runOnOtherHint = (name: string): string => `On ${name} it runs without Claude in Chrome.`;
+/** The hint under "Run on B": the choice lasts for the chat. */
+export const runOnOtherHint = (name: string): string =>
+  `Run on ${name}: this chat keeps running on ${name}, without Claude in Chrome, until you switch back.`;
+
+/**
+ * The line above a chat's message box while it runs on another account without Chrome (`noChromeRun`, which names
+ * the account by id): the account's name and Chrome's account's name, for "Use A again". Null with one account or none
+ * chosen.
+ */
+export function noChromeRunLine(t: { noChromeRun?: { account: string } | null }, s: ClaudeAccountsState | null): { on: string; chrome: string } | null {
+  const id = t.noChromeRun?.account;
+  if (!id || !several(s)) return null;
+  return { on: accountById(s, id)?.name ?? id, chrome: accountById(s, s.chrome)?.name ?? "A" };
+}
 
 /** A run whose account ran out and carried on with another: "A ran out at 17:42. Carrying on with B." */
 export function accountSwapText(t: { accountSwap?: { from: string; to: string; at: string } | null }, now = Date.now()): string | null {

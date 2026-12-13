@@ -1,6 +1,6 @@
 // The drawer's banner for a ticket paused at its usage limit. When another AI is set up it offers "Continue on Codex"
 // (one button per AI, HandoffButtons) and "Wait for 16:40"; Details holds the explanation and the old choices
-// (Continue now, auto-continue, Run on B now). With no other AI set up it is the plain one-line WaitBanner. Its ✕ hides it
+// (Continue now, auto-continue, Run on B). With no other AI set up it is the plain one-line WaitBanner. Its ✕ hides it
 // for this limit hit (limitDismiss.ts), also after a reload; the next hit shows it again.
 import { useState } from "react";
 import { api, type Ticket } from "../../lib/api";
