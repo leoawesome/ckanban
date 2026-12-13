@@ -1,5 +1,7 @@
 // The Tasks tab (DrawerTab "family"): on a feature's top ticket its status on top (StatusBlock), then the whole feature from its top ticket down, grouped and folded, with each ticket's model, cost and
 // status, a short view of the clicked row, the plan controls of a main ticket, and "Add tickets…" (GatherDialog).
+import { PlanLine } from "../board/PlanLine";
+import { planLive, progressLine } from "../board/runPlan";
 import { resolveRun, runText } from "../../lib/models";
 import { useEffect, useMemo, useState } from "react";
 import { api, COLUMNS, type FamilyViewRow, type Profile, type Ticket } from "../../lib/api";
@@ -44,6 +46,13 @@ const holds = (r: FamilyRow<Ticket>, kids: Map<string, unknown[]>) => !subRow(r)
 const DONE_PAGE = 50;
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+
+/** A task's progress line from its run plan (the family view's copy, else the ticket's), as on its card. */
+function rowPlan(t: Ticket, v: FamilyViewRow | undefined) {
+  const plan = v?.runPlan ?? t.runPlan ?? null;
+  const line = plan ? progressLine(plan, planLive(t, plan, t.status === "in_progress" || !!t.running)) : null;
+  return line && <PlanLine line={line} className="ft-plan" />;
+}
 
 export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTicket, onError, onMarkDone, onAddMore }: {
   slug: string;
@@ -211,6 +220,7 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
             <span className={`ft-st ${STATE_CLASS[groupState]}`}>{shownState(groupState)}</span>
             {v && cost(r) > 0 && <span className="ft-cost" title="Share of your 5-hour window">{planPct(cost(r))}</span>}
           </span>
+          {!group && !subRow(r) && rowPlan(t, v)}
         </button>
         {(subRow(r) || (t.tool && r.depth > 0) || (hideableCard(t) && r.depth > 0)) && (
           <span className="ft-actions">

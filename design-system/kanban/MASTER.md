@@ -135,6 +135,7 @@ Every `padding`, `margin` and `gap` is `0`, `auto`, one of these tokens, or a `c
 - Tree indents step by `--sp-4` per level (`--sp-5` in the family tree).
 - Reading widths are tokens too: `--read-max` 1100px (ticket chat, plan), `--thread-max` 760px (quick chat, huddle threads).
 - The header plan usage popup is `--usage-pop-w` 452px wide; its two window columns are `--usage-cell-w` 112px each.
+- A run plan's progress bar (card, Tasks tab row, opened ticket) is `--plan-bar-w` 56px by `--plan-bar-h` 4px; each step on the opened ticket starts with a round `--plan-mark` 16px mark (filled `--ok` with a check when done, `--info` dot when worked on now, dashed when dropped).
 - Photo thumbnails in the question form are square, at most `--photo-thumb` 72px (`--photo-thumb-sm` 56px in an answered form); in a narrow row they shrink, never under `--tap`, so four always fit on one line.
 
 The 2026-11-15 sweep moved 534 off-scale values (14px, 3px, 5px, 7px, 18px, 9px…) to the nearest step: a tie went up for padding and negative margins (controls never shrink, and a negative margin keeps cancelling its padding) and down for margins and gaps; 1px became 2px, never 0. The other 2,200 on-scale px values became tokens.
@@ -296,6 +297,7 @@ Small numbers (0 to 7) only order parts inside one component (a resize handle ov
 | Reduced motion in JS | global CSS rule only | JS smooth scrolling checks the setting too | The CSS rule can't stop `scrollTo({ behavior: "smooth" })` (phone column tabs, jump to message). |
 | `--accent`, `--accent-strong`, `--accent-text`, status colours, dark tokens, radii, shadows, type scale | as today | no change | All text pairs pass 4.5:1 in both themes; the brand stays. |
 | `--paper`, `--on-color`, `--shade`, `--term-*`, `--file-*`, `--thread-max` | raw values in rules | tokens | Found while replacing every raw colour and width (see section 1 and 3). |
+| `--plan-bar-w`, `--plan-bar-h`, `--plan-mark` | none | 56px, 4px, 16px | The run plan's progress bar and step marks (2026-12-13, mockup a of the live plan feature). |
 | Pinned card palette | about 34 copied hex values | the theme tokens via a second selector | Can't drift from the themes (A22). Its surfaces are now exactly the other theme's (light `#ffffff`, dark `#242320`). |
 
 ## 13. Do / Don't
