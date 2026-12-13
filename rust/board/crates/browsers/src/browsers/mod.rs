@@ -166,6 +166,9 @@ impl Browsers {
             changed: Some(Arc::new(move |p: &board_browsers::Pause| emit_ticket(&b, &*l, &p.holder.slug, &p.holder.id))),
             ..Default::default()
         });
+        // The Google sign-in switch's page in the window names the waiting tasks by title.
+        let l = lookup.clone();
+        board_browsers.set_title_of(Arc::new(move |slug: &str, id: &str| l.ticket(slug, id).and_then(|t| t.get("title").and_then(Value::as_str).map(str::to_string))));
         let (b, l) = (bus.clone(), lookup.clone());
         let terminals = TerminalWatcher::new(sessions, Arc::new(move |slug: &str, id: &str| emit_ticket(&b, &*l, slug, id)));
         Arc::new(Browsers {
@@ -225,6 +228,11 @@ impl Browsers {
                     o.insert("title".into(), title);
                     o.insert("board".into(), board);
                 }
+            }
+            // The window without AI's waiting tasks are the browser's holders: the same list, with titles.
+            let named = b.get("holders").cloned();
+            if let (Some(w), Some(named)) = (b.get_mut("plainWindow").and_then(|p| p.get_mut("waiting")), named) {
+                *w = named;
             }
         }
         // A one-at-a-time browser's turn, from the device queue: who has it and how many tasks wait for it.

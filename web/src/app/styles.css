@@ -6463,7 +6463,12 @@ button.composer-old:hover { color: var(--text); }
 /* Who holds a board browser now (BrowserHolders): one line per holder, then what Open window does meanwhile. */
 .browser-use { display: flex; flex-direction: column; gap: var(--sp-1); background: var(--surface-2); border-radius: var(--r-md); padding: var(--sp-3) var(--sp-3h); font-size: var(--fs-sm); overflow-wrap: anywhere; }
 /* Inline in its sentence on a phone too (the .auto-modal phone rule would make it a 44px block line); the shared ::after keeps a 44px tap area. */
-.browser-use .link-btn { display: inline; min-height: 0; }
+.browser-use .link-btn, .bw-plain .link-btn { display: inline; min-height: 0; }
+/* The window without AI is open (mockup c, state 3): tasks waiting, then "Done, give back to AI". */
+.bw-plain { display: flex; flex-direction: column; gap: var(--sp-2); background: var(--info-soft); border-radius: var(--r-md); padding: var(--sp-3) var(--sp-3h); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.bw-plain .browser-acts { margin: 0; }
+/* "Site won't let you sign in?": small, under Open window; a 44px block line on a phone (the .auto-modal rule). */
+.bw-plain-link { font-weight: 500; text-decoration: underline; }
 .browser-msg { background: var(--ok-soft); color: var(--ok); border-radius: var(--r-sm); padding: var(--sp-2) var(--sp-3); align-self: flex-start; }
 /* The whole id, wrapped (never cut mid-way): it is how the board tells two Chromes apart. */
 .browser-id { font-family: var(--mono); font-size: var(--fs-2xs); overflow-wrap: anywhere; }
@@ -7435,7 +7440,7 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 .bw-signed-main { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
 .bw-signed-site { min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
 .bw-signed-sub { color: var(--muted); font-size: var(--fs-xs); overflow-wrap: anywhere; }
-/* Its state and, when signed out or ending, the fix (Copy again / Sign in by hand). */
+/* Its state and, when signed out or ending, the fix (Copy again / Sign in). */
 .bw-signed-side { display: flex; flex-direction: column; align-items: flex-end; gap: var(--sp-2h); flex: none; }
 .bw-signed-side .browser-tag { margin: 0; }
 .bw-signed-side .btn.small { min-height: 40px; padding: var(--sp-2) var(--sp-4); font-size: var(--fs-sm); }

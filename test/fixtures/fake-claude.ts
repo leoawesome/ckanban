@@ -2,7 +2,7 @@
 // Fake `claude` CLI for tests. Behaviour controlled by env:
 // FAKE_QUIET=1: the result line says "quiet": true (a quiet schedule's run that found nothing).
 // FAKE_VERDICT=passed|problem: the result line carries a test verdict.
-// FAKE_MODE=call: see "call" below (FAKE_CALL_MATCH limits it to some runs). FAKE_MODE=ok|fail|limit|budget|slow|partial|blocked|noresult|background|bgsilent|asks|nosession|overloaded|badrequest|silent, FAKE_PR=<url>, FAKE_ARGS_FILE=<path to append argv JSON>
+// FAKE_MODE=call: see "call" below (FAKE_CALL_MATCH limits it to some runs). FAKE_MODE=ok|fail|limit|budget|slow (FAKE_SLOW_MS, default 30000)|partial|blocked|noresult|background|bgsilent|asks|nosession|overloaded|badrequest|silent, FAKE_PR=<url>, FAKE_ARGS_FILE=<path to append argv JSON>
 // FAKE_ONCE_FILE=<path>: overloaded/silent only misbehave on the first run (the file marks it); later runs are ok.
 // FAKE_SILENT_MS: how long silent mode goes quiet after init before carrying on (default 30s).
 // FAKE_HEARD_FILE=<path>: appends {session, text} for every user message it reads (huddle routing tests).
@@ -411,7 +411,7 @@ if (mode === "child") {
 }
 
 if (mode === "slow") {
-  await Bun.sleep(30000);
+  await Bun.sleep(Number(process.env.FAKE_SLOW_MS ?? 30000));
 }
 
 // Starts writing its reply, then hangs (a restart cuts it off mid-reply).

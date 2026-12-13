@@ -41,6 +41,9 @@ use crate::prompts::js::{slice16, trim};
 mod pause;
 #[path = "plain_window.rs"]
 mod plain;
+#[path = "sign_in_switch.rs"]
+mod switch;
+pub use switch::{REFUSES_AI, refuses_ai, url_refuses_ai};
 pub use plain::{PLAIN_LIMIT_MS, PlainWindow, SIGNING_IN, is_google, plain_args};
 pub use pause::{PAUSE_GRACE_MS, PAUSE_LIMIT_MS, PAUSE_NOTIFY_MS, PAUSE_WAIT_MS, Pause, PauseHooks, PauseState};
 
@@ -655,6 +658,13 @@ struct State {
     pauses: HashMap<String, Pause>,
     /// Per browser: the user's plain window (no debugging port), open now (`plain_window.rs`).
     plain: HashMap<String, PlainWindow>,
+    /// Per browser waiting in `pending`: the window asked for is the one without AI, at this page (`open_window_as`).
+    pending_plain: HashMap<String, Option<String>>,
+    /// Per browser: the Chrome (port, path) whose normal window has its sign-in switch running (`sign_in_switch.rs`).
+    guards: HashMap<String, (u16, String)>,
+    /// Per browser: tabs the runs' tools said they work in (`report_tab`), so the sign-in switch never touches them.
+    /// Forgotten when the browser stops (tab ids end with their Chrome).
+    task_tabs: HashMap<String, HashSet<String>>,
 }
 
 impl State {
@@ -780,7 +790,12 @@ pub struct BoardBrowsers {
     pause_wake: tokio::sync::Notify,
     /// Wakes what waits for a plain window (its watcher, and tasks waiting for the browser).
     plain_wake: tokio::sync::Notify,
+    /// A ticket's title by (board, ticket), for the sign-in switch's page (`set_title_of`).
+    title_of: Mutex<Option<TitleOf>>,
 }
+
+/// A ticket's title by (board slug, ticket id); None when it can't be read.
+pub type TitleOf = Arc<dyn Fn(&str, &str) -> Option<String> + Send + Sync>;
 
 impl BoardBrowsers {
     pub fn new(root: &Path, on_change: Arc<dyn Fn() + Send + Sync>, deps: BrowserDeps) -> Arc<Self> {
@@ -801,6 +816,7 @@ impl BoardBrowsers {
             pause_hooks: Mutex::new(PauseHooks::default()),
             pause_wake: tokio::sync::Notify::new(),
             plain_wake: tokio::sync::Notify::new(),
+            title_of: Mutex::new(None),
         })
     }
 
@@ -813,6 +829,11 @@ impl BoardBrowsers {
     pub async fn wait_ready(&self, limit: Duration) {
         let mut rx = self.ready.subscribe();
         let _ = tokio::time::timeout(limit, rx.wait_for(|r| *r)).await;
+    }
+
+    /// How the sign-in switch's page reads a waiting task's title.
+    pub fn set_title_of(&self, f: TitleOf) {
+        *self.title_of.lock() = Some(f);
     }
 
     /// How a claim on a one-at-a-time browser checks the run's turn (the device queue).
@@ -909,7 +930,7 @@ impl BoardBrowsers {
                 let mut m = b.to_json();
                 let state = if s.plain.contains_key(&b.id) { "visible" } else { s.busy.get(&b.id).copied().or_else(|| s.rt(&b.id).map(|r| r.mode.word())).unwrap_or("stopped") };
                 m.insert("state".into(), json!(state));
-                m.insert("plainWindow".into(), s.plain.get(&b.id).map_or(Value::Null, |p| json!({ "since": ckanban_core::time::iso(p.since.max(0.0)) })));
+
                 let (sign, site, at) = match &b.check {
                     None => ("Not checked", Value::Null, Value::Null),
                     Some(c) => {
@@ -927,6 +948,10 @@ impl BoardBrowsers {
                 let mut keys: Vec<&String> = s.leases.get(&b.id).map(|l| l.keys().collect()).unwrap_or_default();
                 keys.sort();
                 let holders: Vec<Value> = keys.into_iter().filter_map(|k| s.grants.get(k)).map(|g| g.holder.to_json()).collect();
+                // The window without AI: since when, and the tasks waiting for it (they hold the browser; titles are
+                // added by `browsers_view`).
+                let plain = s.plain.get(&b.id).map_or(Value::Null, |p| json!({ "since": ckanban_core::time::iso(p.since.max(0.0)), "waiting": holders.clone() }));
+                m.insert("plainWindow".into(), plain);
                 m.insert("holders".into(), Value::Array(holders));
                 m.insert("windowPending".into(), json!(s.pending.contains(&b.id)));
                 m.insert("error".into(), json!(s.errors.get(&b.id)));
@@ -1363,6 +1388,7 @@ impl BoardBrowsers {
         s.login_tab.retain(|k, _| !k.starts_with(&prefix));
         s.hand_wait.retain(|k, _| !k.starts_with(&prefix));
         s.calm.remove(id);
+        s.task_tabs.remove(id);
     }
 
     async fn close_now(self: &Arc<Self>, id: &str, why: &str) -> Result<bool, BrowserError> {
@@ -1538,7 +1564,10 @@ impl BoardBrowsers {
         for id in open {
             let me = self.clone();
             tokio::spawn(async move {
-                if let Err(e) = me.open_window(&id, &Value::Null).await {
+                // A window without AI asked for meanwhile opens as one, at its page.
+                let plain = me.state.lock().pending_plain.remove(&id);
+                let page = plain.clone().flatten().map(Value::String).unwrap_or(Value::Null);
+                if let Err(e) = me.open_window_as(&id, &page, plain.is_some()).await {
                     eprintln!("board browser {id}: open window: {}", e.message);
                 }
             });
@@ -1777,12 +1806,22 @@ impl BoardBrowsers {
         Ok(())
     }
 
-    /// Sign in / Open window (`openWindow`): a Chrome window on this Mac for the user. With no task holding the
-    /// browser (runs waiting in a sign-in pause don't count) it is the plain window (`plain_window.rs`: the same
-    /// profile with no debugging port, which Google accepts a sign-in in); while a task holds it the window opens once
-    /// that task is done. A window that is already open (the plain one, or a window with the port picked up after a
-    /// restart) stays as it is.
+    /// Sign in / Open window (`openWindow`): a Chrome window on this Mac for the user, routed by `open_window_as`
+    /// (a site known to refuse sign-in under AI control, such as Google, gets the window without AI).
     pub async fn open_window(self: &Arc<Self>, id: &str, url: &Value) -> Result<(bool, String), BrowserError> {
+        self.open_window_as(id, url, false).await
+    }
+
+    /// Open window, routed:
+    /// - `plain`, or a `url` on a site that refuses sign-in under AI control (`switch::refuses_ai`, Google first): the
+    ///   window without AI (`plain_window.rs`: the same profile with no debugging port; tasks wait until it closes).
+    /// - Otherwise the normal window: the browser's Chrome with a window and its port (`Mode::Visible`), so tasks can
+    ///   keep using it; its Google sign-in pages switch to the window without AI (`sign_in_switch.rs`). A hidden
+    ///   browser is closed cleanly and started with a window. Closing the window puts it back to hidden (`tick`).
+    ///
+    /// While a task (not one waiting in a sign-in pause) uses the hidden browser, the window opens once that task is
+    /// done (`pending`). A window that is already open stays as it is (the plain one; a normal one is shown).
+    pub async fn open_window_as(self: &Arc<Self>, id: &str, url: &Value, plain: bool) -> Result<(bool, String), BrowserError> {
         let Some(b) = self.get(id) else { return Err(err(404, NO_SUCH)) };
         let page = match url {
             Value::Null => None,
@@ -1795,51 +1834,103 @@ impl BoardBrowsers {
         if self.signing_in(id) {
             return Ok((true, plain::plain_open_message()));
         }
+        let plain = plain || page.as_deref().is_some_and(switch::url_refuses_ai);
         let later = format!("{} Its window opens on this {MACHINE} once the task is done.", plain::BUSY);
         let wait = || {
-            self.state.lock().pending.insert(id.to_string());
+            {
+                let mut s = self.state.lock();
+                s.pending.insert(id.to_string());
+                if plain {
+                    s.pending_plain.insert(id.to_string(), page.clone());
+                } else {
+                    s.pending_plain.remove(id);
+                }
+            }
             (self.on_change)();
             Ok((false, later.clone()))
         };
         {
             let s = self.state.lock();
-            if s.rt(id).map(|r| r.mode) != Some(Mode::Visible) && s.in_use_unpaused(id) > 0 {
+            let visible = s.rt(id).map(|r| r.mode) == Some(Mode::Visible);
+            // The window without AI shuts out every task, so it waits for them even when they joined a normal window.
+            if (plain || !visible) && s.in_use_unpaused(id) > 0 {
                 drop(s);
                 return wait();
             }
         }
-        // A window with the port already open (picked up after a restart): show it.
-        let shown = self
+        let b = self.get(id).unwrap_or(b);
+        let start = page.clone().or(b.start_url.clone()).or(b.last_site.as_ref().map(|(s, _)| format!("https://{s}/")));
+        if plain {
+            {
+                let mut s = self.state.lock();
+                s.pending.remove(id);
+                s.pending_plain.remove(id);
+            }
+            return match self.open_plain(id, start, false).await {
+                Ok(m) => {
+                    self.state.lock().empty_ticks.remove(id);
+                    Ok((true, m))
+                }
+                // A task started using it meanwhile.
+                Err(e) if e.status == 409 && e.message == plain::BUSY => wait(),
+                Err(e) => Err(e),
+            };
+        }
+        enum Opened {
+            Shown,
+            Started(Runtime),
+            Busy,
+        }
+        let r = self
             .serial(id, async {
-                self.state.lock().pending.remove(id);
+                {
+                    let mut s = self.state.lock();
+                    s.pending.remove(id);
+                    s.pending_plain.remove(id);
+                }
+                if self.signing_in(id) {
+                    return Ok(Opened::Shown);
+                }
                 if self.state.lock().rt(id).is_some() && !self.adopt(id).await {
                     self.state.lock().del_rt(id);
                 }
                 let rt = self.state.lock().rt(id).cloned();
-                match rt {
-                    Some(rt) if rt.mode == Mode::Visible => {
+                if let Some(rt) = &rt {
+                    if rt.mode == Mode::Visible {
                         // The user is at the window again: the 15 minutes start over.
                         self.state.lock().calm.remove(id);
-                        self.show_window(&rt, page.as_deref()).await;
-                        true
+                        self.show_window(rt, page.as_deref()).await;
+                        return Ok(Opened::Started(rt.clone()));
                     }
-                    _ => false,
+                    if self.state.lock().in_use_unpaused(id) > 0 {
+                        return Ok(Opened::Busy);
+                    }
+                    if !self.close_now(id, "to open it again with a window").await? {
+                        return Err(err(409, "Chrome is still closing. Try again in a minute."));
+                    }
                 }
+                self.launch(id, Mode::Visible, start, "Open window, by the user").await.map(Opened::Started)
             })
-            .await;
-        if shown {
-            return Ok((true, format!("The window is open on this {MACHINE}.")));
-        }
-        let b = self.get(id).unwrap_or(b);
-        let start = page.or(b.start_url.clone()).or(b.last_site.as_ref().map(|(s, _)| format!("https://{s}/")));
-        match self.open_plain(id, start).await {
-            Ok(m) => {
+            .await?;
+        match r {
+            Opened::Busy => wait(),
+            Opened::Shown => Ok((true, plain::plain_open_message())),
+            Opened::Started(rt) => {
                 self.state.lock().empty_ticks.remove(id);
-                Ok((true, m))
+                self.guard_window(id, &rt);
+                let signed = self.get(id).and_then(|b| b.check).is_some_and(|c| c.state == "in");
+                Ok((
+                    true,
+                    if signed {
+                        format!("The window is open on this {MACHINE}. Tasks can keep using this browser meanwhile.")
+                    } else {
+                        format!(
+                            "The window is open on this {MACHINE}. Sign in to the sites this browser is for; tasks can keep using it meanwhile. The board hides the window again about {} minutes after you're signed in.",
+                            (HIDE_AFTER_MS / 60_000.0).round()
+                        )
+                    },
+                ))
             }
-            // A task started using it meanwhile.
-            Err(e) if e.status == 409 && e.message == plain::BUSY => wait(),
-            Err(e) => Err(e),
         }
     }
 
@@ -1946,6 +2037,10 @@ impl BoardBrowsers {
                 continue;
             }
             self.state.lock().misses.remove(&id);
+            // A normal window (picked up after a restart, say): its Google sign-in switch runs while it is open.
+            if rt.mode == Mode::Visible {
+                self.guard_window(&id, &rt);
+            }
             let pages = (self.d.pages)(rt.port).await;
             let site = pages.as_ref().and_then(|p| p.iter().find_map(|x| sign_in::site_of(&x.url)));
             if let Some(site) = site {
@@ -2312,6 +2407,12 @@ impl BoardBrowsers {
             return Err(err(403, "This task didn't pick this browser."));
         }
         g.tab = Some((id.to_string(), target.to_string()));
+        let tabs = s.task_tabs.entry(id.to_string()).or_default();
+        // A Chrome running for days with many runs: a cap keeps this small (a forgotten tab only loses that guard).
+        if tabs.len() >= 2000 {
+            tabs.clear();
+        }
+        tabs.insert(target.to_string());
         Ok(())
     }
 
@@ -2975,6 +3076,60 @@ pub(crate) mod tests {
         assert!(!argv.iter().any(|a| a.starts_with("--headless")));
     }
 
+    #[tokio::test]
+    async fn open_window_routes_google_to_the_window_without_ai_and_others_to_the_normal_window() {
+        let d = tempfile::tempdir().unwrap();
+        let started = Arc::new(Mutex::new(Vec::new()));
+        let bb = BoardBrowsers::new(d.path(), Arc::new(|| {}), fake(started.clone()));
+        bb.init().await;
+        let id = bb.add(&json!("Work"), None, None).await.unwrap().id;
+        // No page, or a site that signs in under AI control: the normal window, with the port (the stub dies: 502).
+        for page in [Value::Null, json!("example.com/login")] {
+            let n = started.lock().len();
+            assert_eq!(bb.open_window(&id, &page).await.unwrap_err().status, 502);
+            let argv = started.lock()[n].clone();
+            assert!(argv.contains(&"--remote-debugging-port=0".to_string()), "{argv:?}");
+            assert!(!argv.iter().any(|a| a.starts_with("--headless")));
+        }
+        assert_eq!(started.lock()[1].last().unwrap(), "https://example.com/login");
+        // Google, or any site asked for without AI: the window without AI (no port).
+        for (page, plain) in [(json!("accounts.google.com"), false), (json!("notion.so/login"), true)] {
+            let n = started.lock().len();
+            assert!(bb.open_window_as(&id, &page, plain).await.unwrap().0);
+            let argv = started.lock()[n].clone();
+            assert!(!argv.iter().any(|a| a.starts_with("--remote-debugging") || a.starts_with("--headless")), "{argv:?}");
+            for _ in 0..300 {
+                if !bb.signing_in(&id) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_google_window_asked_for_during_a_task_opens_without_ai_once_it_is_done() {
+        let d = tempfile::tempdir().unwrap();
+        let clock = Arc::new(Mutex::new(1_000_000.0));
+        let started = Arc::new(Mutex::new(Vec::new()));
+        let bb = running_board(d.path(), clock.clone(), started.clone()).await;
+        let id = "biz-whatsapp";
+        let token = bb.grant("b/t1", &[id.to_string()], holder("t1"));
+        bb.claim(&token, id).await.unwrap();
+        let (opened, _) = bb.open_window(id, &json!("accounts.google.com/signin")).await.unwrap();
+        assert!(!opened);
+        bb.release("b/t1");
+        for _ in 0..300 {
+            if !started.lock().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let argv = started.lock().first().cloned().expect("opened once the task let go");
+        assert!(!argv.iter().any(|a| a.starts_with("--remote-debugging")), "{argv:?}");
+        assert_eq!(argv.last().unwrap(), "https://accounts.google.com/signin");
+    }
+
     #[test]
     fn opening_a_site_only_another_browser_is_signed_in_to_names_that_browser() {
         let signed = json!({ "own": ["github.com"], "others": [{ "name": "Work", "server": "browser-work", "sites": ["notion.so", "github.com"] }] });
@@ -3180,7 +3335,7 @@ pub(crate) mod tests {
         assert_eq!(file["running"], json!({}));
         // The plain window opens; the stub "Chrome" is gone at once, so the browser is started again as usual, which
         // fails (502), and the error shows on the browser.
-        assert!(bb.open_window("work-whatsapp", &json!("example.com/login")).await.unwrap().0);
+        assert!(bb.open_window_as("work-whatsapp", &json!("example.com/login"), true).await.unwrap().0);
         assert_eq!(started.lock()[0].last().unwrap(), "https://example.com/login");
         for _ in 0..300 {
             if !bb.signing_in("work-whatsapp") {
