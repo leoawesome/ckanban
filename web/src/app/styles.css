@@ -6306,7 +6306,8 @@ button.composer-old:hover { color: var(--text); }
 .browser-start input { width: 220px; }
 /* Who holds a board browser now (BrowserHolders): one line per holder, then what Open window does meanwhile. */
 .browser-use { display: flex; flex-direction: column; gap: var(--sp-1); background: var(--surface-2); border-radius: var(--r-md); padding: var(--sp-3) var(--sp-3h); font-size: var(--fs-sm); overflow-wrap: anywhere; }
-.browser-use .link-btn { display: inline; }
+/* Inline in its sentence on a phone too (the .auto-modal phone rule would make it a 44px block line); the shared ::after keeps a 44px tap area. */
+.browser-use .link-btn { display: inline; min-height: 0; }
 .browser-msg { background: var(--ok-soft); color: var(--ok); border-radius: var(--r-sm); padding: var(--sp-2) var(--sp-3); align-self: flex-start; }
 /* The whole id, wrapped (never cut mid-way): it is how the board tells two Chromes apart. */
 .browser-id { font-family: var(--mono); font-size: var(--fs-2xs); overflow-wrap: anywhere; }

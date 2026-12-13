@@ -17,14 +17,34 @@ import { NewBrowserDialog, SharingChoice } from "./NewBrowserDialog";
 type Pane = { kind: "browser"; id: string } | { kind: "own" } | { kind: "boards" };
 const samePane = (a: Pane | null, b: Pane) => !!a && a.kind === b.kind && (a.kind !== "browser" || (b.kind === "browser" && a.id === b.id));
 
-/** A board browser's line in the list: default, sharing, how many tasks use it, and sign-in. */
+/** Who uses a browser now: its holders, plus the task that has a one-at-a-time browser's turn when it isn't one of them. */
+function usersOf(b: BoardBrowserView): BrowserHolder[] {
+  const holders = b.holders ?? [];
+  const u = b.turn?.usedBy;
+  if (!u || holders.some((h) => h.kind !== "chat" && h.slug === u.slug && h.id === u.id)) return holders;
+  return [...holders, { kind: "task", slug: u.slug, id: u.id, title: u.title, board: u.board }];
+}
+
+/** "1 task waiting for its turn" / "3 tasks waiting for their turn" (mockup a), or "" when nobody waits. */
+const waitingText = (n: number) => (n > 0 ? `${n} task${n === 1 ? "" : "s"} waiting for ${n === 1 ? "its" : "their"} turn` : "");
+
+/**
+ * A board browser's line in the list: default, sharing, how many tasks use it (a one-at-a-time browser: how many wait,
+ * then who has its turn, last so a long title is what gets cut), and sign-in.
+ */
 function listLine(b: BoardBrowserView): string {
   const parts: string[] = [];
   if (b.default) parts.push("Default");
   parts.push(b.sharing === "single" ? "One at a time" : "Shared");
-  if (b.inUse > 0) parts.push(b.sharing === "single" ? "in use" : `${b.inUse} task${b.inUse === 1 ? "" : "s"} now`);
+  const waiting = b.turn?.waiting ?? 0;
+  if (b.sharing === "single") {
+    if (waiting > 0) parts.push(`${waiting} waiting`);
+    const user = usersOf(b).find((h) => h.kind !== "chat" && h.title);
+    if (user) parts.push(`used by ${user.title}`);
+    else if (b.inUse > 0 || b.turn?.usedBy) parts.push("in use");
+  } else if (b.inUse > 0) parts.push(`${b.inUse} task${b.inUse === 1 ? "" : "s"} now`);
   if (b.signIn === "Needs sign-in") parts.push("needs sign-in");
-  else if (b.signIn === "Signed in" && !b.inUse) parts.push("signed in");
+  else if (b.signIn === "Signed in" && !b.inUse && !b.turn?.usedBy && !waiting) parts.push("signed in");
   return parts.map((p, i) => (i ? p : p[0].toUpperCase() + p.slice(1))).join(" · ");
 }
 
@@ -223,6 +243,8 @@ function BrowserPage({ browser: b, only, chromeInstalled, setState, onOpenTicket
   const needsSignIn = b.signIn === "Needs sign-in";
   const running = b.state === "hidden" || b.state === "visible";
   const inUse = b.inUse > 0;
+  const users = usersOf(b);
+  const waiting = b.turn?.waiting ?? 0;
   const stateText = b.state === "visible" ? `Window open on your ${machine()}` : b.state === "hidden" ? "Window hidden"
     : b.state === "starting" ? "Starting…" : b.state === "closing" ? "Closing…" : "Not running";
   const used = b.lastUsedAt ? `used ${timeAgo(b.lastUsedAt)}` : "not used yet";
@@ -246,7 +268,9 @@ function BrowserPage({ browser: b, only, chromeInstalled, setState, onOpenTicket
         <span className={`browser-tag${needsSignIn ? " warn" : b.signIn === "Not checked" ? " off" : ""}`}>{b.signIn}</span>
         {stateText} · {used}
       </div>
-      {inUse && <BrowserHolders holders={b.holders ?? []} pending={b.windowPending} onOpenTicket={onOpenTicket} />}
+      {(inUse || users.length > 0 || waiting > 0) && (
+        <BrowserHolders holders={users} inUse={inUse} waiting={waiting} pending={b.windowPending} onOpenTicket={onOpenTicket} />
+      )}
       {needsSignIn && running && <SignInScreen id={b.id} site={b.signInSite} />}
       {copyMsg && <span className="browser-msg small">{copyMsg}</span>}
 
@@ -413,8 +437,12 @@ function BoardsPage({ state, onSaved }: { state: BrowsersState; onSaved: (s: Bro
  * Who holds a board browser now, one line each ("Used now by <task> (<board>)", the task a link to it; a huddle
  * helper or a quick chat gets a plain label), then what Open window does meanwhile.
  */
-function BrowserHolders({ holders, pending, onOpenTicket }: {
+function BrowserHolders({ holders, inUse, waiting, pending, onOpenTicket }: {
   holders: BrowserHolder[];
+  /** A task runs in it now (not only holds its turn): Open window waits for it. */
+  inUse: boolean;
+  /** Tasks waiting for a one-at-a-time browser's turn. */
+  waiting: number;
   pending: boolean;
   onOpenTicket?: (board: string, id: string) => void;
 }) {
@@ -429,14 +457,15 @@ function BrowserHolders({ holders, pending, onOpenTicket }: {
     : "Open window waits until it is done with the browser.";
   return (
     <div className="browser-use">
-      {holders.length === 0 && <span>A task is using it now.</span>}
+      {holders.length === 0 && inUse && <span>A task is using it now.</span>}
       {holders.map((h) => (
         <span key={`${h.kind}:${h.slug}/${h.id}`}>
           Used now by {h.kind === "chat" ? "a quick chat" : h.kind === "huddle" ? <>a huddle on {task(h, false)}</> : task(h, true)}
           {" "}<span className="muted">({h.board})</span>
         </span>
       ))}
-      <span className="muted">{after}</span>
+      {waiting > 0 && <span>{waitingText(waiting)}</span>}
+      {inUse && <span className="muted">{after}</span>}
     </div>
   );
 }

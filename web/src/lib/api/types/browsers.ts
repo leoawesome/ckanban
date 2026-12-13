@@ -70,7 +70,12 @@ export interface BoardBrowserView {
   sharing: "shared" | "single";
   /** "Any board browser" starts here; exactly one browser is the default. */
   default: boolean;
+  /** A one-at-a-time browser's turn (its device queue): the task that has it and how many tasks wait; null when shared. */
+  turn: BrowserTurn | null;
 }
+
+/** Who has a one-at-a-time browser's turn now, and how many tasks wait in line for it. */
+export interface BrowserTurn { usedBy: DeviceUser | null; waiting: number }
 
 /** A Chrome profile on this Mac (server: login_copy.rs), to copy logins from. */
 export interface ChromeProfile { folder: string; name: string }
