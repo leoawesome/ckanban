@@ -94,6 +94,10 @@ pub struct BrowserPlan {
 /// - "board" picks ("Only these"): just those;
 /// - "chrome"/"ask" picks ("My own Chrome"): Claude in Chrome for a Claude run while the opt-in is on; otherwise
 ///   (another AI, or the opt-in off) the default board browser in its place. Board picks listed with them still apply.
+/// - "board" and "chrome"/"ask" picks together: a choice saved before board browsers had a default (the Browsers
+///   window can't make one now; e.g. a board's two WhatsApp browsers plus two of the user's Chromes). The board
+///   browsers it lists stay, and the default board browser joins them in front for every AI, so Claude and another AI
+///   get the same board browsers; a Claude run also keeps Claude in Chrome while the opt-in is on.
 pub fn browser_plan(picks: Option<&Value>, browsers: &[(String, bool)], own_chrome: bool, claude: bool) -> BrowserPlan {
     let list: Vec<&Value> = picks.and_then(Value::as_array).into_iter().flatten().collect();
     let kind = |p: &Value| p.get("kind").and_then(Value::as_str).unwrap_or("").to_string();
@@ -125,7 +129,8 @@ pub fn browser_plan(picks: Option<&Value>, browsers: &[(String, bool)], own_chro
         let mut all: Vec<String> = default.iter().cloned().collect();
         all.extend(browsers.iter().map(|(b, _)| b.clone()).filter(|b| Some(b) != default.as_ref()));
         plan.ids = all;
-    } else if chrome && !keep_chrome
+    } else if chrome
+        && (!keep_chrome || !plan.ids.is_empty() || !plan.missing.is_empty())
         && let Some(d) = default
         && !plan.ids.contains(&d)
     {
@@ -961,10 +966,22 @@ mod tests {
                 assert_eq!(ids(&p), v(&["everyday"]));
             }
         }
-        // A Chrome pick with board picks: those stay; another AI gets the default in front.
+        // A Chrome pick with board picks (an old saved choice): those stay and the default joins them in front, the
+        // same for Claude (which also keeps Claude in Chrome while the opt-in is on) and another AI.
         let mixed = json!([{ "kind": "chrome", "id": "dev-1" }, { "kind": "board", "id": "work" }]);
-        assert_eq!(ids(&browser_plan(Some(&mixed), &all, true, true)), v(&["work"]));
-        assert_eq!(ids(&browser_plan(Some(&mixed), &all, true, false)), v(&["everyday", "work"]));
+        for (own, claude) in [(true, true), (true, false), (false, true), (false, false)] {
+            let p = browser_plan(Some(&mixed), &all, own, claude);
+            assert_eq!(ids(&p), v(&["everyday", "work"]), "own {own} claude {claude}");
+            assert_eq!(p.keep_chrome, own && claude);
+        }
+        // A board pick that was removed since, with a Chrome pick: the default still joins for every AI.
+        let gone = json!([{ "kind": "board", "id": "gone" }, { "kind": "chrome", "id": "dev-1" }]);
+        for claude in [true, false] {
+            assert_eq!(ids(&browser_plan(Some(&gone), &all, true, claude)), v(&["everyday"]));
+        }
+        // A listed board browser that is the default is not added twice.
+        let with_default = json!([{ "kind": "board", "id": "everyday" }, { "kind": "ask" }]);
+        assert_eq!(ids(&browser_plan(Some(&with_default), &all, true, true)), v(&["everyday"]));
         // No board browser at all: nothing to give.
         assert!(browser_plan(None, &[], true, false).ids.is_empty());
     }

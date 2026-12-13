@@ -556,7 +556,9 @@ data-files.md (`board-browsers.json`, one-time setup); a new install starts with
   picked or `any`: every board browser, the default first (it starts there and may switch when another browser's note
   fits better); `board` picks ("Only these"): just those; `chrome`/`ask` ("My own Chrome"): Claude in Chrome for a
   Claude run while `ownChrome` is on (no board browser for that pick); for Codex, Gemini and Grok, or with the opt-in
-  off, the default board browser in its place. Board picks listed next to them still apply. Only a Claude run that
+  off, the default board browser in its place. Board picks listed next to them still apply, and then the default
+  board browser joins them in front for every AI (an older saved choice, e.g. a board's WhatsApp browsers plus the
+  user's Chromes), so Claude and other AIs get the same board browsers. Only a Claude run that
   keeps its own Chrome (or "Any board browser" with no browser that can start: none yet, or no Google Chrome) has
   Claude in Chrome; such a run on board browsers only isn't tied to Chrome's Claude account.
 - A run (or huddle helper) gets each of its board browsers' tool servers with a secret
