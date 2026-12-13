@@ -1469,6 +1469,13 @@ impl BoardBrowsers {
 
     async fn tick_now(self: &Arc<Self>) {
         self.expire_leases();
+        // Only with the real Chrome (tests' stub and the contract tests' `false` sit in no app folder).
+        if ckanban_core::host::MAC && (self.d.chrome_bin)().and_then(|b| super::own_chrome::app_of(Path::new(&b))).is_some()
+            && let Ok(pids) = tokio::task::spawn_blocking(super::own_chrome::close_strays).await
+            && !pids.is_empty()
+        {
+            eprintln!("closed hidden Chrome left behind by a run (pids {pids:?}), so the Dock's Chrome icon opens the user's Chrome");
+        }
         let mut changed = false;
         for id in self.ids() {
             if self.op_running(&id) || self.state.lock().busy.contains_key(&id) {

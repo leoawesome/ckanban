@@ -115,6 +115,34 @@ fn prune(root: &Path, keep: &str) {
     }
 }
 
+/// Hidden Chromes left behind by a run's own script (a screenshot tool that started Google Chrome itself, then died
+/// before closing it): pids from `ps -axww -o pid=,ppid=,command=`. Only Google Chrome's own app (never the board's
+/// copy, never a Chrome with a window), whose parent is gone (ppid 1) and whose profile is a temp folder. Like a board
+/// browser before the copy, macOS takes such a Chrome for the user's and the Dock's Chrome icon opens no window.
+pub fn strays(ps: &str) -> Vec<u32> {
+    const TEMP: [&str; 4] = ["/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/"];
+    ps.lines()
+        .filter_map(|l| {
+            let (pid, rest) = l.trim_start().split_once(char::is_whitespace)?;
+            let (ppid, cmd) = rest.trim_start().split_once(char::is_whitespace)?;
+            let (pid, ppid, cmd): (u32, u32, &str) = (pid.parse().ok()?, ppid.parse().ok()?, cmd.trim_start());
+            let ours = cmd.starts_with("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome ") && !runs_copy(cmd);
+            let temp = cmd.split(" --user-data-dir=").nth(1).is_some_and(|d| TEMP.iter().any(|t| d.starts_with(t)));
+            (ppid == 1 && ours && cmd.contains(" --headless") && temp).then_some(pid)
+        })
+        .collect()
+}
+
+/// Closes `strays` (one `ps`). Blocking; macOS only.
+pub fn close_strays() -> Vec<u32> {
+    let ps = Command::new("/bin/ps").args(["-axww", "-o", "pid=,ppid=,command="]).output().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+    let pids = strays(&ps);
+    for pid in &pids {
+        let _ = Command::new("/bin/kill").arg(pid.to_string()).status();
+    }
+    pids
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,6 +159,21 @@ mod tests {
     fn runs_copy_matches_only_the_copy() {
         assert!(runs_copy("/Users/x/.claude-kanban/browser-chrome/158.0.1/Board Chrome.app/Contents/MacOS/Google Chrome --headless=new"));
         assert!(!runs_copy("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --headless=new"));
+    }
+
+    #[test]
+    fn strays_are_only_orphaned_hidden_temp_chromes() {
+        let c = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+        let ps = format!(
+            "  10     1 {c} --headless=new --remote-debugging-port=9504 --user-data-dir=/tmp/x/chrome-a --no-first-run about:blank\n\
+               11   500 {c} --headless=new --user-data-dir=/tmp/x/chrome-b\n\
+               12     1 {c} --user-data-dir=/tmp/x/chrome-c\n\
+               13     1 {c}\n\
+               14     1 {c} --headless=new --user-data-dir=/Users/x/.claude-kanban/browsers/p\n\
+               15     1 /Users/x/.claude-kanban/browser-chrome/1/Board Chrome.app/Contents/MacOS/Google Chrome --headless=new --user-data-dir=/tmp/y\n\
+               16     1 {c} --headless --user-data-dir=/private/var/folders/ab/T/p\n"
+        );
+        assert_eq!(strays(&ps), vec![10, 16]);
     }
 
     #[test]
