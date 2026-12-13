@@ -799,6 +799,16 @@ impl BoardBrowsers {
         self.state.lock().browsers.iter().map(|b| (b.id.clone(), b.default)).collect()
     }
 
+    /// The sites a browser is signed in to, as a run's prompt names them: signed in by hand (newest first), then
+    /// pages the sign-in check saw signed in, then copied logins (by name); a site its sign-in check now sees
+    /// logged out is left out. Site names only, never a cookie. Blocking: reads the browser's small copied-logins
+    /// record (no cookie store is opened), so call it off the async path.
+    pub fn signed_in_sites(&self, id: &str) -> Vec<String> {
+        let Some(b) = self.get(id) else { return Vec::new() };
+        let copied = self.folder(id).map(|f| super::login_copy::read_record(&f)).unwrap_or_default();
+        signed_in_sites_of(&b, copied.keys())
+    }
+
     pub fn in_use(&self, id: &str) -> usize {
         self.state.lock().in_use(id)
     }
@@ -2327,6 +2337,39 @@ fn hand_logged_out(b: &BoardBrowser, site: &str) -> bool {
     b.sites.as_ref().is_some_and(|m| m.iter().any(|(k, v)| v.as_str() == Some("out") && sign_in::in_family(&sign_in::login_family(k), site)))
 }
 
+/// The line a browser tool adds when it opens a site this browser isn't signed in to and another of the run's
+/// browsers is (`signed`: the `--signed-in` argument, `{own, others: [{name, server, sites}]}`). None otherwise.
+pub fn signed_in_elsewhere(url: &str, signed: &Value) -> Option<String> {
+    let host = url::Url::parse(url).ok()?.host_str()?.trim_start_matches("www.").to_lowercase();
+    let has = |v: &Value| v.as_array().into_iter().flatten().filter_map(Value::as_str).any(|s| sign_in::in_family(&host, &s.to_lowercase()));
+    if has(&signed["own"]) {
+        return None;
+    }
+    let other = signed["others"].as_array()?.iter().find(|o| has(&o["sites"]))?;
+    let (name, server) = (other["name"].as_str()?, other["server"].as_str()?);
+    Some(format!("Note: this browser isn't signed in to {host}, and the board browser \"{name}\" is. Use that browser's tools (`mcp__{server}__*`) for this site, and close this tab if you opened it only for that."))
+}
+
+/// `signed_in_sites` on a browser and its copied sites (no file read).
+fn signed_in_sites_of<'a>(b: &BoardBrowser, copied: impl Iterator<Item = &'a String>) -> Vec<String> {
+    // The sign-in check marks any visited page that isn't a login page "in"; only a site it really checks (a probe
+    // site, or the site the browser starts on) counts as signed in.
+    let start = b.start_url.as_deref().and_then(sign_in::site_of);
+    let checked = b
+        .sites
+        .iter()
+        .flatten()
+        .filter(|(k, v)| v.as_str() == Some("in") && (sign_in::has_probe(k) || start.as_deref() == Some(k.as_str())))
+        .map(|(k, _)| sign_in::login_family(k));
+    let mut out: Vec<String> = Vec::new();
+    for site in b.hand.keys().rev().cloned().chain(checked).chain(copied.cloned()) {
+        if !out.contains(&site) && !hand_logged_out(b, &site) {
+            out.push(site);
+        }
+    }
+    out
+}
+
 fn signed_in_for_hiding(s: &State, id: &str) -> bool {
     let prefix = format!("{id} ");
     if s.out_ticks.keys().any(|k| k.starts_with(&prefix)) {
@@ -2687,6 +2730,51 @@ pub(crate) mod tests {
         }
         let argv = started.lock().first().cloned().expect("the window was opened once the run let go");
         assert!(!argv.iter().any(|a| a.starts_with("--headless")));
+    }
+
+    #[test]
+    fn opening_a_site_only_another_browser_is_signed_in_to_names_that_browser() {
+        let signed = json!({ "own": ["github.com"], "others": [{ "name": "Work", "server": "browser-work", "sites": ["notion.so", "github.com"] }] });
+        let hint = signed_in_elsewhere("https://www.notion.so/team", &signed).expect("named");
+        assert!(hint.contains("isn't signed in to notion.so") && hint.contains("\"Work\" is") && hint.contains("`mcp__browser-work__*`"), "{hint}");
+        assert!(signed_in_elsewhere("https://app.notion.so/", &signed).is_some(), "a subdomain is the same site");
+        assert_eq!(signed_in_elsewhere("https://github.com/x", &signed), None, "this browser is signed in there too");
+        assert_eq!(signed_in_elsewhere("https://example.com/", &signed), None);
+        assert_eq!(signed_in_elsewhere("about:blank", &signed), None);
+        assert_eq!(signed_in_elsewhere("https://notion.so.evil.com/", &signed), None);
+    }
+
+    #[test]
+    fn signed_in_sites_join_hand_checked_and_copied_without_logged_out_ones() {
+        let mut hand = Map::new();
+        hand.insert("google.com".into(), json!("2026-12-01T00:00:00.000Z"));
+        hand.insert("notion.so".into(), json!("2026-12-02T00:00:00.000Z"));
+        let mut sites = Map::new();
+        sites.insert("web.whatsapp.com".into(), json!("in"));
+        sites.insert("accounts.google.com".into(), json!("in"));
+        sites.insert("mail.notion.so".into(), json!("out"));
+        sites.insert("maps.apple.com".into(), json!("in"));
+        sites.insert("app.example.com".into(), json!("in"));
+        let b = BoardBrowser {
+            id: "w".into(),
+            name: "W".into(),
+            created_at: String::new(),
+            last_used_at: None,
+            last_site: None,
+            keep_running: false,
+            signed_in: true,
+            start_url: Some("https://app.example.com/home".into()),
+            check: None,
+            sites: Some(sites),
+            hand,
+            note: String::new(),
+            sharing: Sharing::Shared,
+            default: true,
+        };
+        let copied = ["github.com".to_string(), "google.com".to_string(), "x.com".to_string()];
+        // notion.so is left out: its sign-in check sees it logged out now. maps.apple.com was only visited (not a site
+        // the check watches); app.example.com is the browser's start site.
+        assert_eq!(signed_in_sites_of(&b, copied.iter()), ["google.com", "web.whatsapp.com", "app.example.com", "github.com", "x.com"]);
     }
 
     #[test]

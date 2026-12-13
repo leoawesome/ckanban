@@ -304,6 +304,8 @@ pub struct BoardBrowserChoice {
     pub default: bool,
     /// One task at a time: taken through the device queue (`take_devices`, device named as its id) before use.
     pub single: bool,
+    /// The sites it is signed in to (copied logins, signed in by hand, seen signed in), names only.
+    pub sites: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

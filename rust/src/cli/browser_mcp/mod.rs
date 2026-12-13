@@ -250,6 +250,8 @@ pub struct BrowserMcp {
     claim: Option<String>,
     /// One task at a time (`--single`, updated by each claim answer): any tab may be used, the turn checked on every call.
     single: std::sync::atomic::AtomicBool,
+    /// The run's other browsers and the sites each is signed in to (`--signed-in`), for a hint when one opens.
+    signed_in: Value,
     /// When this run last told the board it is using the browser.
     claimed_at: Mutex<Option<Instant>>,
     state: Arc<Mutex<State>>,
@@ -603,7 +605,8 @@ impl BrowserMcp {
                     return Err(format!("couldn't open {url}: {}", to_string(e)));
                 }
                 let ready = self.wait_ready(&s.1).await;
-                text(format!("{}{}", self.where_(&s.1).await, if ready { "" } else { "\n(Still loading: use browser_wait_for.)" }))
+                let elsewhere = ckanban_board::browsers::board_browsers::signed_in_elsewhere(&url, &self.signed_in).map(|h| format!("\n{h}")).unwrap_or_default();
+                text(format!("{}{}{elsewhere}", self.where_(&s.1).await, if ready { "" } else { "\n(Still loading: use browser_wait_for.)" }))
             }
             "browser_navigate_back" => {
                 let s = self.page().await?;
@@ -964,6 +967,7 @@ pub fn run(argv: &[String]) -> u8 {
         port: super::board_port(),
         claim: arg(argv, "claim").filter(|t| !t.is_empty()).map(str::to_string),
         single: std::sync::atomic::AtomicBool::new(argv.iter().any(|a| a == "--single")),
+        signed_in: arg(argv, "signed-in").and_then(|t| serde_json::from_str(t).ok()).unwrap_or(Value::Null),
         claimed_at: Mutex::new(None),
         state: Arc::new(Mutex::new(State { cdp: None, own: HashSet::new(), current: None })),
         pages: args_all(argv, "pages").into_iter().filter(|p| !p.is_empty()).map(PathBuf::from).collect(),

@@ -210,6 +210,19 @@ fn note_of(note: &Option<String>) -> String {
 /// `claude`: the run is Claude's (it may mention Claude in Chrome); another AI's note doesn't name it. `any`: the task
 /// may use every board browser ("Any board browser"): it starts in the default one and may switch when another one's
 /// note fits a step better. A one-at-a-time browser (`single`) is taken through the device queue before use.
+/// How many signed-in sites a browser's line names before "and N more".
+pub const SIGNED_IN_SHOWN: usize = 15;
+
+/// " Signed in to: a.com, b.com and 3 more." for a browser's line ("" when none).
+fn signed_in_of(sites: &[String]) -> String {
+    if sites.is_empty() {
+        return String::new();
+    }
+    let shown = sites.iter().take(SIGNED_IN_SHOWN).map(String::as_str).collect::<Vec<_>>().join(", ");
+    let more = sites.len().saturating_sub(SIGNED_IN_SHOWN);
+    if more > 0 { format!(" Signed in to: {shown} and {more} more.") } else { format!(" Signed in to: {shown}.") }
+}
+
 fn board_browsers_note(list: &[BoardBrowserChoice], with_chrome: bool, claude: bool, any: bool) -> String {
     let lines: Vec<String> = list
         .iter()
@@ -222,9 +235,10 @@ fn board_browsers_note(list: &[BoardBrowserChoice], with_chrome: bool, claude: b
             };
             if b.available {
                 format!(
-                    "- \"{}\"{}{tags}: tools `mcp__{s}__*` (for example `mcp__{s}__browser_navigate`, `mcp__{s}__browser_snapshot`).",
+                    "- \"{}\"{}{tags}: tools `mcp__{s}__*` (for example `mcp__{s}__browser_navigate`, `mcp__{s}__browser_snapshot`).{}",
                     b.name,
                     note_of(&b.note),
+                    signed_in_of(&b.sites),
                     s = b.server
                 )
             } else {
@@ -240,11 +254,18 @@ fn board_browsers_note(list: &[BoardBrowserChoice], with_chrome: bool, claude: b
         .collect();
     let named = if list.len() == 1 { list[0].name.as_str() } else { "<the browser's name>" };
     let start = list.iter().find(|b| b.default && b.available).or_else(|| list.iter().find(|b| b.available && !b.single));
+    let usable = list.iter().filter(|b| b.available).count();
+    let signed = list.iter().any(|b| b.available && !b.sites.is_empty());
     let which = match (any, start) {
+        (true, Some(d)) if signed && usable > 1 => format!(
+            "\n- Before you open a site, use the browser on this list that is signed in to it. If none is, use the default browser, \"{}\". Also switch when another browser's note fits a step better.",
+            d.name
+        ),
         (true, Some(d)) => format!(
             "\n- Start in the default browser, \"{}\". Switch to another browser on this list when its note fits a step better (for example a site that is signed in only there).",
             d.name
         ),
+        _ if signed && usable > 1 => "\n- Before you open a site, use the browser on this list that is signed in to it.".to_string(),
         _ => String::new(),
     };
     let singles: Vec<&BoardBrowserChoice> = list.iter().filter(|b| b.single && b.available).collect();
@@ -1052,5 +1073,22 @@ mod tests {
         assert!(star.contains("trigger` (`important`)") && star.contains("ONE helper matched to its risk") && star.contains("pass squad `auto-review-important` instead of a roster"), "{star}");
         assert!(land_rule("remote", false, false, None).ends_with(TEST_ONCE));
         assert!(!land_rule("plain", false, false, None).contains(TEST_ONCE));
+    }
+
+    #[test]
+    fn the_browsers_note_names_each_browsers_signed_in_sites_and_says_to_use_that_one() {
+        let many: Vec<String> = (1..=17).map(|i| format!("site{i}.com")).collect();
+        let everyday = BoardBrowserChoice { id: "everyday".into(), name: "Everyday".into(), server: "browser-everyday".into(), available: true, default: true, sites: vec!["github.com".into()], ..Default::default() };
+        let work = BoardBrowserChoice { id: "work".into(), name: "Work".into(), server: "browser-work".into(), available: true, sites: many, ..Default::default() };
+        let any = other_ai_chrome_choice_note(None, &[everyday.clone(), work.clone()], true).unwrap();
+        assert!(any.contains("`mcp__browser-everyday__browser_snapshot`). Signed in to: github.com.\n"), "{any}");
+        assert!(any.contains("site15.com and 2 more.\n") && !any.contains("site16.com"), "{any}");
+        assert!(any.contains("Before you open a site, use the browser on this list that is signed in to it. If none is, use the default browser, \"Everyday\"."), "{any}");
+        assert!(!any.contains("Start in the default"), "{any}");
+        let only = chrome_choice_note(None, &[everyday.clone(), work], false).unwrap();
+        assert!(only.contains("Before you open a site, use the browser on this list that is signed in to it.\n") && !only.contains("If none is"), "{only}");
+        // One browser: nothing to choose, so no choosing line, but its sites are still named.
+        let one = chrome_choice_note(None, std::slice::from_ref(&everyday), true).unwrap();
+        assert!(one.contains("Signed in to: github.com.") && one.contains("Start in the default browser"), "{one}");
     }
 }

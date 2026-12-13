@@ -135,6 +135,33 @@ pub fn browser_plan(picks: Option<&Value>, browsers: &[(String, bool)], own_chro
 }
 
 /// The prompt's view of a ticket.
+/// How many sites per browser a browser tool server is told about (its hint when another browser has the site).
+const SIGNED_IN_ARG_MAX: usize = 100;
+
+/// Gives each board browser tool server of a run `--signed-in <json>`: `{"own": [sites], "others": [{name, server,
+/// sites}]}`, the run's other browsers and the sites they are signed in to, so opening a site that only another one
+/// is signed in to says so. Site names only. Left off when no other browser is signed in anywhere.
+pub fn add_signed_in_args(servers: &mut Map<String, Value>, ids: &[String], signed: &std::collections::HashMap<String, Vec<String>>, name_of: impl Fn(&str) -> Option<String>) {
+    let capped = |i: &str| signed.get(i).map(|v| v.iter().take(SIGNED_IN_ARG_MAX).cloned().collect::<Vec<_>>()).unwrap_or_default();
+    for id in ids {
+        let server = crate::browsers::board_browsers::server_name(id);
+        let others: Vec<Value> = ids
+            .iter()
+            .filter(|o| *o != id && servers.contains_key(&crate::browsers::board_browsers::server_name(o)))
+            .filter_map(|o| {
+                let sites = capped(o);
+                (!sites.is_empty()).then(|| json!({ "name": name_of(o).unwrap_or_else(|| o.clone()), "server": crate::browsers::board_browsers::server_name(o), "sites": sites }))
+            })
+            .collect();
+        if others.is_empty() {
+            continue;
+        }
+        let Some(args) = servers.get_mut(&server).and_then(|v| v.get_mut("args")).and_then(Value::as_array_mut) else { continue };
+        args.push(json!("--signed-in"));
+        args.push(json!(json!({ "own": capped(id), "others": others }).to_string()));
+    }
+}
+
 pub fn prompt_ticket(t: &Tk) -> pt::Ticket {
     serde_json::from_value(Value::Object(t.json.clone())).unwrap_or_default()
 }
@@ -730,6 +757,12 @@ impl RunLoop {
             })
             .collect();
         let mut servers = Map::new();
+        // The sites each browser is signed in to: from what the board keeps per browser (its sign-ins and its small
+        // copied-logins record), never its cookie store; read on the blocking pool.
+        let signed: std::collections::HashMap<String, Vec<String>> = {
+            let (bbs, ids) = (b.board_browsers.clone(), plan.ids.clone());
+            tokio::task::spawn_blocking(move || ids.iter().map(|i| (i.clone(), bbs.signed_in_sites(i))).collect()).await.unwrap_or_default()
+        };
         // Last pages: a task's run saves where it was (its ticket, and its schedule) and hears where the last one was;
         // a huddle helper does neither.
         let (pages_dirs, last) = if lease.starts_with("huddle:") || plan.ids.is_empty() || !installed { (Vec::new(), None) } else { self.last_pages_places(slug, id) };
@@ -742,6 +775,7 @@ impl RunLoop {
             let token = b.board_browsers.grant(lease, &plan.ids, holder);
             if installed {
                 servers = self.browser_servers(&plan.ids, Some(out_dir), Some(&token), &pages_dirs);
+                add_signed_in_args(&mut servers, &plan.ids, &signed, |i| b.board_browsers.get(i).map(|x| x.name));
             }
             for pid in &plan.ids {
                 let Some(bb) = b.board_browsers.get(pid) else { continue };
@@ -755,6 +789,7 @@ impl RunLoop {
                     why: (!installed).then(|| "Google Chrome isn't installed on this Mac".to_string()),
                     default: bb.default,
                     single: bb.sharing == crate::browsers::board_browsers::Sharing::Single,
+                    sites: signed.get(pid).cloned().unwrap_or_default(),
                 });
                 if let Some((dirs, _)) = &last {
                     let now = ckanban_core::time::now_ms() as u64;
@@ -869,6 +904,31 @@ mod tests {
         assert!(folder_turns_on(json!({ "folderTurns": true }).as_object()));
         assert!(!folder_turns_on(json!({}).as_object()));
         assert!(!folder_turns_on(None));
+    }
+
+    #[test]
+    fn each_browser_server_hears_the_sites_the_runs_other_browsers_are_signed_in_to() {
+        let sn = crate::browsers::board_browsers::server_name;
+        let ids: Vec<String> = ["everyday", "work", "empty"].map(String::from).to_vec();
+        let mut servers = Map::new();
+        for i in &ids {
+            servers.insert(sn(i), json!({ "command": "ckanban", "args": ["browser-mcp", "--id", i] }));
+        }
+        let signed: std::collections::HashMap<String, Vec<String>> = [("everyday".to_string(), vec!["github.com".to_string()]), ("work".to_string(), vec!["notion.so".to_string()])].into();
+        add_signed_in_args(&mut servers, &ids, &signed, |i| Some(i.to_uppercase()));
+        let arg = |i: &str| -> Value {
+            let a = servers[&sn(i)]["args"].as_array().unwrap();
+            let at = a.iter().position(|x| x == "--signed-in").expect("has --signed-in");
+            serde_json::from_str(a[at + 1].as_str().unwrap()).unwrap()
+        };
+        assert_eq!(arg("everyday"), json!({ "own": ["github.com"], "others": [{ "name": "WORK", "server": sn("work"), "sites": ["notion.so"] }] }));
+        assert_eq!(arg("empty")["own"], json!([]));
+        assert_eq!(arg("empty")["others"].as_array().unwrap().len(), 2);
+        // A browser alone (or with no other browser signed in anywhere) gets no extra argument.
+        let mut one = Map::new();
+        one.insert(sn("everyday"), json!({ "command": "ckanban", "args": ["browser-mcp"] }));
+        add_signed_in_args(&mut one, &ids[..1], &signed, |_| None);
+        assert_eq!(one[&sn("everyday")]["args"], json!(["browser-mcp"]));
     }
 
     #[test]
