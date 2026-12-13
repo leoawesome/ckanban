@@ -1,6 +1,6 @@
 // Outside-in contract: several Claude accounts (`/api/claude-signin/accounts*`, contracts/api.md after "Claude's
 // sign-in"). With one account nothing changes; once B is added and made active, a ticket run gets B's folder as
-// CLAUDE_CONFIG_DIR while a ticket that needs Chrome stays on A (Chrome's account) and gets the run's environment as
+// CLAUDE_CONFIG_DIR while a ticket set to use the user's own Chrome stays on A (Chrome's account) and gets the run's environment as
 // before. Changes are for the user only (the owner's phone stands in for the user, as in claude-signin.test.ts).
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, lstatSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -14,11 +14,19 @@ import { Scripts, scriptDir, settled, view } from "./runs";
 let d: Daemon;
 const s = new Scripts(scriptDir(mkdtempSync(join(tmpdir(), "ck-contract-accounts-"))));
 const SLUG = "accounts";
+// The user's own Chrome, picked on a ticket: only such a ticket stays on Chrome's account.
+const CHROME_PICK = { kind: "chrome", id: "dev-work-1" };
 
 beforeAll(async () => {
   d = await startDaemon({
     env: { FAKE_ENV_KEYS: "CLAUDE_CONFIG_DIR", FAKE_ENV_PREFIXES: "CKANBAN_TICKET", FAKE_SCRIPT_DIR: s.dir },
-    before: ({ home }) => writeRemoteJson(home, true),
+    before: ({ home }) => {
+      writeRemoteJson(home, true);
+      // One Chrome a run listed earlier (browsers.json), for the tickets that pick it.
+      const seen = "2026-11-01T10:00:00.000Z";
+      const chromes = { browsers: [{ deviceId: CHROME_PICK.id, name: "Work", label: "Browser 1", osPlatform: "mac", firstSeenAt: seen, lastSeenAt: seen, hint: null }], listedAt: seen, connected: [CHROME_PICK.id] };
+      writeFileSync(join(home, "browsers.json"), JSON.stringify(chromes, null, 2));
+    },
   });
   expect((await d.api("POST", "/api/profiles", { name: "Accounts", path: d.project })).status).toBe(201);
   // These runs are about Claude in Chrome's account: the board picks the user's own Chrome ("ask"), so its Claude
@@ -39,9 +47,15 @@ const runOf = (id: string) => runsOf(id).at(-1);
 const saved = () => JSON.parse(readFileSync(join(d.home, "claude-accounts.json"), "utf8"));
 
 async function runTicket(title: string, body = "", more: Record<string, unknown> = {}): Promise<any> {
-  const r = await d.api("POST", `/api/profiles/${SLUG}/tickets`, { title, body, mode: "auto", status: "ready", ...more });
+  // A browser pick is the user's own change (PATCH), made before the ticket is ready to run.
+  const { browsers, ...rest } = more;
+  const r = await d.api("POST", `/api/profiles/${SLUG}/tickets`, { title, body, mode: "auto", status: browsers ? "backlog" : "ready", ...rest });
   expect(r.status).toBe(201);
   const id = r.data.id;
+  if (browsers) {
+    const p = await phone(d, "PATCH", `/api/profiles/${SLUG}/tickets/${id}`, { browsers, status: "ready" });
+    expect(p.status).toBe(200);
+  }
   await until(() => runOf(id), 30_000, `a run of ${title}`);
   return { id, call: runOf(id) };
 }
@@ -84,15 +98,17 @@ test("add B, make it active: plain runs use B's folder, Chrome runs stay on A", 
   await until(async () => (await view(d, SLUG, plain.id)).claudeAccount?.name === "B" || null);
   expect((await view(d, SLUG, plain.id)).claudeAccount).toEqual({ id: "b", name: "B", chrome: false });
 
-  const chrome = await runTicket("X replies", "Post the replies in Chrome.", { tags: ["chrome"] });
+  const chrome = await runTicket("X replies", "Post the replies in Chrome.", { browsers: [CHROME_PICK] });
   expect(chrome.call.env.CLAUDE_CONFIG_DIR).toBe(d.env.CLAUDE_CONFIG_DIR);
   await until(async () => (await view(d, SLUG, chrome.id)).claudeAccount?.name === "A" || null);
-  expect((await view(d, SLUG, chrome.id)).claudeAccount).toEqual({ id: "default", name: "A", chrome: true, chromeWhy: "tag" });
+  expect((await view(d, SLUG, chrome.id)).claudeAccount).toEqual({ id: "default", name: "A", chrome: true, chromeWhy: "browser" });
 
-  // Its text saying how to reach Chrome doesn't count: only a pick, a need, a tag or a run's Chrome call does.
+  // Only a Chrome pick counts: not its text, a chrome tag or a Chrome device it needs.
   const text = await runTicket("Inbox", "Post the replies in Chrome: select_browser with its deviceId.");
   expect(text.call.env.CLAUDE_CONFIG_DIR).toBe(folder);
   expect(text.call.args).toContain("--no-chrome");
+  const tagged = await runTicket("Dashboard check", "", { tags: ["chrome"], needs: ["chrome-personal"] });
+  expect(tagged.call.env.CLAUDE_CONFIG_DIR).toBe(folder);
 });
 
 // The fake `claude` hits the usage limit on the first run (FAKE_MODE limit's message), then finishes. The test daemon
@@ -109,6 +125,10 @@ test("A runs out and B is signed out: nothing switches, the run waits for A's re
   expect(runsOf(id)).toHaveLength(1);
   expect(saved()).toMatchObject({ active: "default", home: "default" });
   expect(typeof saved().out.default).toBe("number");
+  // "Continue on B" is offered for any wait on A, but B can't take it while signed out.
+  const r = await d.api("POST", `/api/profiles/${SLUG}/tickets/${id}/limit`, { action: "run-without-chrome" });
+  expect(r.status).toBe(409);
+  expect(r.data.error).toMatch(/no other Claude account/);
   waiting = id;
 }, 30_000);
 
@@ -129,7 +149,7 @@ test("with B signed in, a run cut off on A carries on with B in the same convers
   expect(runOf(waiting).env.CLAUDE_CONFIG_DIR).toBe(folder);
 }, 60_000);
 
-// Which tickets need Chrome is learned from their runs (contracts/api.md, Claude accounts). A is in use again here
+// Only a Chrome pick keeps a ticket on Chrome's account (contracts/api.md, Claude accounts). A is in use again here
 // (A is still marked out from above: runs on it go on, the fake doesn't care).
 test("a ticket that ran once without Chrome carries on with B after A runs out", async () => {
   expect((await phone(d, "POST", "/api/claude-signin/accounts/active", { id: "default" })).data.active).toBe("default");
@@ -151,24 +171,34 @@ test("a ticket that ran once without Chrome carries on with B after A runs out",
   expect(third.args).toContain("--no-chrome");
 }, 60_000);
 
-let chromeTicket = "";
-
-test("a ticket whose run called a Chrome tool waits for A when A runs out", async () => {
+test("a ticket whose run called a Chrome tool carries on with B when A runs out", async () => {
   expect((await phone(d, "POST", "/api/claude-signin/accounts/active", { id: "default" })).data.active).toBe("default");
+  const folder = join(d.home, "claude-accounts", "b");
   const tag = s.set("used-chrome", [{ tools: [{ name: "mcp__claude-in-chrome__tabs_context_mcp", input: {} }], mode: "limit" }, { summary: "Ran on B." }]);
-  // Nothing in its text says Chrome: the run starts as a plain one on A (in use) and calls Chrome.
+  // No Chrome pick: the run starts as a plain one on A (in use) and calls Chrome. That no longer keeps it on A.
   const { id } = await runTicket("Look at the dashboard", `x ${tag}`);
-  const v = await settled(d, SLUG, id, (x) => x.outcome === "limit");
+  await until(() => runsOf(id).length === 2 || null, 30_000, "the carry-on run on B");
+  expect(runsOf(id)[1].env.CLAUDE_CONFIG_DIR).toBe(folder);
+  const v = await settled(d, SLUG, id, (x) => x.outcome !== "limit" && x.claudeAccount?.name === "B");
   expect(v.usedChrome).toBe(true);
   expect(typeof v.usedChromeAt).toBe("string");
-  expect(v.limit).toMatchObject({ account: "default", chrome: true, chromeWhy: "used" });
-  expect(v.claudeAccount).toMatchObject({ name: "A", chrome: true, chromeWhy: "used" });
+  expect(v.claudeAccount).toEqual({ id: "b", name: "B", chrome: false });
+}, 60_000);
+
+let chromeTicket = "";
+
+test("a ticket with a Chrome pick waits for A when A runs out", async () => {
+  const tag = s.set("chrome-pick", [{ mode: "limit" }, { summary: "Ran on B." }]);
+  const { id } = await runTicket("Post the replies", `x ${tag}`, { browsers: [CHROME_PICK] });
+  const v = await settled(d, SLUG, id, (x) => x.outcome === "limit");
+  expect(v.limit).toMatchObject({ account: "default", chrome: true, chromeWhy: "browser" });
+  expect(v.claudeAccount).toMatchObject({ name: "A", chrome: true, chromeWhy: "browser" });
   expect(v.accountSwap ?? null).toBeNull();
   expect(runsOf(id)).toHaveLength(1);
   chromeTicket = id;
 }, 30_000);
 
-test("run on B now: one run on B without Chrome; the ticket still needs Chrome", async () => {
+test("continue on B: one run on B without Chrome; the ticket still needs Chrome", async () => {
   const id = chromeTicket;
   const folder = join(d.home, "claude-accounts", "b");
   const T = `/api/profiles/${SLUG}/tickets/${id}/limit`;
@@ -184,8 +214,7 @@ test("run on B now: one run on B without Chrome; the ticket still needs Chrome",
   const v = await settled(d, SLUG, id, (x) => x.outcome !== "limit");
   expect(v.noChromeRun ?? null).toBeNull();
   expect(v.claudeAccount).toEqual({ id: "b", name: "B", chrome: false });
-  expect(v.usedChrome).toBe(true);
-  // Only for a ticket waiting for Chrome's account.
+  // Only for a ticket waiting on a usage limit.
   expect((await d.api("POST", T, { action: "run-without-chrome" })).status).toBe(409);
 }, 60_000);
 

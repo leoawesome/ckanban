@@ -1,10 +1,10 @@
 // The drawer's banner for a ticket paused at its usage limit. When another AI is set up it offers "Continue on Codex"
-// (one button per AI, HandoffButtons) and "Wait for 16:40"; Details holds the explanation and the old choices
-// (Continue now, auto-continue, Run on B now). With no other AI set up it is the plain one-line WaitBanner. Its ✕ hides it
+// (one button per AI, HandoffButtons), "Continue on B" when another Claude account has usage left (ContinueOnOther)
+// and "Wait for 16:40"; Details holds the explanation and the old choices (Continue now, auto-continue). With no other AI set up it is the plain one-line WaitBanner. Its ✕ hides it
 // for this limit hit (limitDismiss.ts), also after a reload; the next hit shows it again.
 import { useState } from "react";
 import { api, type Ticket } from "../../lib/api";
-import { LimitActions } from "../../components/LimitActions";
+import { ContinueHint, ContinueOnOther, LimitActions } from "../../components/LimitActions";
 import { toast } from "../../components/toast";
 import { usePhone } from "../../hooks/usePhone";
 import { AI_NAMES } from "../../lib/models";
@@ -68,18 +68,20 @@ export function LimitBanner({ slug, ticket, chromeLine, details, onError }: {
       <p className="handoff-intro">{handoffIntro(ai, resetAt, phone)}</p>
       <div className="handoff-actions" onKeyDown={(e) => e.stopPropagation()}>
         <HandoffButtons slug={slug} ticketId={ticket.id} info={info} primary small={!phone} onError={onError} />
+        <ContinueOnOther slug={slug} ticket={ticket} onError={onError} className={`btn${phone ? "" : " small"} handoff-btn`} hint={false} />
         {resetAt && (
           <button type="button" className={`btn${phone ? "" : " small"} handoff-btn`} disabled={busy} onClick={() => void wait()}
             title={ticket.limit?.auto ? `Stay on ${AI_NAMES[ai]}: it carries on by itself after the reset` : `Turn on auto-continue: ${AI_NAMES[ai]} carries on after the reset`}>
             {waitLabel(resetAt)}
           </button>
         )}
+        <ContinueHint ticket={ticket} />
       </div>
       {!phone && resetAt && ticket.limit?.auto && <span className="handoff-more">{autoStaysLine(resetAt)}</span>}
       {open && (
         <div className="limit-more">
           {details}
-          <LimitActions slug={slug} ticket={ticket} onError={onError} small={!phone} plain />
+          <LimitActions slug={slug} ticket={ticket} onError={onError} small={!phone} plain other={false} />
         </div>
       )}
     </div>

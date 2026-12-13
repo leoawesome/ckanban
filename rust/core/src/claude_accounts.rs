@@ -354,35 +354,27 @@ pub fn needs_chrome(ticket: &Map<String, Value>) -> bool {
     chrome_why(ticket).is_some()
 }
 
-/// Why a ticket's runs need Claude in Chrome, None when they don't. From strongest to weakest:
-/// - `"used"`: one of its runs called a Claude in Chrome tool (`usedChrome`, written as the run calls it);
-/// - `"browser"`: it picked a Chrome itself (`browsers`, or the old `chrome`);
-/// - `"needs"`: it needs a Chrome device (`needs: ["chrome-..."]`);
-/// - `"tag"`: it is tagged chrome or browser.
+/// Why a ticket's runs need Claude in Chrome, None when they don't: `"browser"` when it picked the user's own Chrome
+/// itself (`browsers` with kind chrome, or the old `chrome` field). The Claude extension pairs only with Chrome's
+/// account, so only such a ticket stays on it.
 ///
-/// Its title and text don't count, even when they name a deviceId or `select_browser`: a posting schedule sets a
-/// Chrome pick on its tickets instead (the schedule's `browsers`), and a ticket about the Chrome extension or a
-/// browser bug is code work that can run on any account. A ticket without any of the above that calls Chrome anyway
-/// gets `"used"` from that run on.
-///
-/// A board's default Chrome doesn't count: most boards have one, and code tickets on them don't need it. A wrong yes
-/// only keeps a run on Chrome's account, as before accounts existed.
+/// Nothing else counts. Board browsers (`{"kind":"board"}`) work on any account. A run that called Claude in Chrome
+/// (`usedChrome`), a `chrome-...` device in `needs`, a chrome or browser tag and the title or text no longer keep a
+/// ticket on Chrome's account: a posting schedule sets a Chrome pick on its tickets instead (the schedule's
+/// `browsers`). A board's default Chrome doesn't count either: most boards have one, and code tickets on them don't
+/// need it. Limit waits saved before may still carry the old reasons (used, needs, tag, text).
 pub fn chrome_why(ticket: &Map<String, Value>) -> Option<&'static str> {
-    if ticket.get("usedChrome").is_some_and(|v| !v.is_null() && v != &Value::Bool(false)) {
-        return Some("used");
-    }
     let picks = ticket.get("browsers").and_then(Value::as_array);
     if picks.into_iter().flatten().any(|p| p.get("kind").and_then(Value::as_str) == Some("chrome")) {
         return Some("browser");
     }
-    if ticket.get("chrome").and_then(Value::as_str).is_some_and(|c| !c.is_empty()) {
-        return Some("browser");
-    }
-    let list = |k: &str| ticket.get(k).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_lowercase).collect::<Vec<_>>();
-    if list("needs").iter().any(|n| n.starts_with("chrome")) {
-        return Some("needs");
-    }
-    list("tags").iter().any(|t| t.contains("chrome") || t.contains("browser")).then_some("tag")
+    ticket.get("chrome").and_then(Value::as_str).is_some_and(|c| !c.is_empty()).then_some("browser")
+}
+
+/// Whether one of the ticket's runs called a Claude in Chrome tool (`usedChrome`). It doesn't keep the ticket on
+/// Chrome's account (`chrome_why`); a hand-off to another AI says so.
+pub fn used_chrome(ticket: &Map<String, Value>) -> bool {
+    ticket.get("usedChrome").is_some_and(|v| !v.is_null() && v != &Value::Bool(false))
 }
 
 /// Claude Code's Keychain item for a config folder (Claude 2.1+, as Orca's `claudeKeychainService`).
@@ -585,35 +577,33 @@ mod tests {
     #[test]
     fn which_tickets_need_chrome() {
         let t = |v: Value| v.as_object().unwrap().clone();
+        // Only a pick of the user's own Chrome keeps a ticket on Chrome's account.
         assert!(needs_chrome(&t(json!({ "title": "x", "browsers": [{ "kind": "chrome", "id": "d" }] }))));
         assert!(needs_chrome(&t(json!({ "title": "x", "chrome": "8e2" }))));
-        assert!(needs_chrome(&t(json!({ "title": "x", "needs": ["chrome-personal"] }))));
-        assert!(needs_chrome(&t(json!({ "title": "x", "tags": ["chrome"] }))));
+        assert!(!needs_chrome(&t(json!({ "title": "x", "chrome": "" }))));
+        // A board browser works on any account.
         assert!(!needs_chrome(&t(json!({ "title": "Fix login bug", "body": "in rust/", "browsers": [{ "kind": "board", "id": "w" }] }))));
-        // The text doesn't count, even when it says how to reach Chrome: a schedule's Chrome pick does that.
+        // A Chrome device, a tag or the text don't count.
+        assert!(!needs_chrome(&t(json!({ "title": "x", "needs": ["chrome-personal"] }))));
+        assert!(!needs_chrome(&t(json!({ "title": "x", "tags": ["chrome", "browser"] }))));
         assert!(!needs_chrome(&t(json!({ "title": "X replies", "body": "Use Chrome deviceId 8e2..." }))));
         assert!(!needs_chrome(&t(json!({ "title": "Inbox", "body": "list_connected_browsers, then select_browser, mcp__claude-in-chrome__navigate" }))));
-        assert!(!needs_chrome(&t(json!({ "title": "Several Claude accounts", "body": "the Claude in Chrome extension only pairs with its own account" }))));
         assert!(!needs_chrome(&t(json!({ "title": "Fix the browser pane crash", "needs": ["iphone-15"] }))));
     }
 
     #[test]
-    fn evidence_from_runs_decides_over_the_text() {
+    fn a_run_that_used_chrome_does_not_pin_the_ticket() {
         let t = |v: Value| v.as_object().unwrap().clone();
-        // A run that called a Chrome tool wins over everything, the text never counts.
-        let text = json!({ "title": "Posting", "body": "Use Chrome deviceId 8e2...", "ranWithoutChrome": "2026-12-11T05:00:00.000Z" });
-        assert_eq!(chrome_why(&t(text.clone())), None);
-        let mut ran = text;
-        ran["usedChrome"] = json!(true);
-        assert_eq!(chrome_why(&t(ran)), Some("used"));
-        assert_eq!(chrome_why(&t(json!({ "title": "x", "usedChrome": true }))), Some("used"));
-        // A pick, a need or a tag still says Chrome after a run without it.
+        let used = t(json!({ "title": "Look at the dashboard", "usedChrome": true, "usedChromeAt": "2026-12-13T10:03:00.000Z" }));
+        assert_eq!(chrome_why(&used), None);
+        assert!(!needs_chrome(&used));
+        assert!(used_chrome(&used));
+        assert!(!used_chrome(&t(json!({ "title": "x", "usedChrome": false }))));
+        // With a Chrome pick it still needs Chrome, used or not.
         let r = json!("2026-12-11T05:00:00.000Z");
-        assert_eq!(chrome_why(&t(json!({ "title": "x", "ranWithoutChrome": r, "browsers": [{ "kind": "chrome", "id": "d" }] }))), Some("browser"));
+        assert_eq!(chrome_why(&t(json!({ "title": "x", "usedChrome": true, "browsers": [{ "kind": "chrome", "id": "d" }] }))), Some("browser"));
         assert_eq!(chrome_why(&t(json!({ "title": "x", "ranWithoutChrome": r, "chrome": "8e2" }))), Some("browser"));
-        assert_eq!(chrome_why(&t(json!({ "title": "x", "ranWithoutChrome": r, "needs": ["chrome-personal"] }))), Some("needs"));
-        assert_eq!(chrome_why(&t(json!({ "title": "x", "ranWithoutChrome": r, "tags": ["browser"] }))), Some("tag"));
-        assert_eq!(chrome_why(&t(json!({ "title": "x", "usedChrome": false }))), None);
+        assert_eq!(chrome_why(&t(json!({ "title": "x", "usedChrome": true, "browsers": [{ "kind": "board", "id": "w" }] }))), None);
     }
 
     #[test]

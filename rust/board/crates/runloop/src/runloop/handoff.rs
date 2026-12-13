@@ -234,7 +234,8 @@ impl RunLoop {
             "running": self.is_running(slug, id),
             "paused": t.s("outcome") == Some("limit"),
             "uses": {
-                "chrome": ckanban_core::claude_accounts::chrome_why(&t.json),
+                // A run that called Claude in Chrome doesn't keep the ticket on Chrome's account, but the hand-off still says so.
+                "chrome": ckanban_core::claude_accounts::chrome_why(&t.json).or_else(|| ckanban_core::claude_accounts::used_chrome(&t.json).then_some("used")),
                 "connections": t.is("usedConnections"),
             },
             "ais": ais,
@@ -353,7 +354,7 @@ impl RunLoop {
         s.push('\n');
         let caps = self.providers.get(to).map(|p| p.capabilities()).unwrap_or_default();
         let mut only = Vec::new();
-        if ckanban_core::claude_accounts::chrome_why(&t.json).is_some() && !caps.browser {
+        if (ckanban_core::claude_accounts::chrome_why(&t.json).is_some() || ckanban_core::claude_accounts::used_chrome(&t.json)) && !caps.browser {
             only.push(format!("{f} used Claude in Chrome on this ticket; you can't. Do what you can without it and say in your result what still needs the browser."));
         }
         if t.is("usedConnections") && !caps.connections {

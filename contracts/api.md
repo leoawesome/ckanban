@@ -826,20 +826,22 @@ Each bot (`claude`, `you` or a teammate in handle form: lowercase letters, digit
   id). `POST /api/claude-signin/start {account}` signs an added account in, in its own folder (404 unknown).
   Runs: a ticket run that needs Chrome uses the Chrome account, every other run and side call the active one; an
   account other than Chrome's runs without `--chrome`. The ticket gets `claudeAccount` `{id, name, chrome, chromeWhy?}`
-  (null with one account). Why a ticket needs Chrome (`chromeWhy`, strongest first): `"used"` one of its runs called
-  a Claude in Chrome tool (`mcp__claude-in-chrome__*`): the first call writes `usedChrome: true` and `usedChromeAt`
-  (and, mid-run, `claudeAccount.chrome: true`, `chromeWhy: "used"`); `"browser"` it picked a Chrome itself
-  (`browsers` kind chrome, or the old `chrome`); `"needs"` a `chrome-...` device; `"tag"` tagged chrome or browser;
-  its title and text never count, even when they name a deviceId or `select_browser` (a posting schedule sets a Chrome
-  pick, the schedule's `browsers`, on its tickets instead). A whole work run that ended with its result line on Chrome's
-  account without a Chrome call writes `ranWithoutChrome` (the time). Evidence is written only with several accounts.
-  `"text"` is no longer given; a limit wait saved before may still carry it. A limit wait on Chrome's account copies it as `limit.chromeWhy`.
-  Run on B now: `POST /api/profiles/:slug/tickets/:id/limit {action: "run-without-chrome"}` (user only: 403 from a
-  run) for a ticket waiting for Chrome's account because it needs Chrome (`outcome: "limit"`, `limit.chrome`, and it
-  still needs Chrome): its next run starts now on the account new runs use when it has usage left and is signed in,
+  (null with one account). A ticket needs Chrome only when it picked the user's own Chrome itself (`browsers` kind
+  chrome, or the old `chrome`): `chromeWhy: "browser"`. Board browsers (`{"kind":"board"}`) work on any account. A
+  run's Claude in Chrome call (`mcp__claude-in-chrome__*`) writes `usedChrome: true` and `usedChromeAt` on the ticket
+  (only with several accounts), but neither that, a `chrome-...` device in `needs`, a chrome or browser tag nor its
+  title and text keep a ticket on Chrome's account; a ticket with `usedChrome` and no Chrome pick switches like any
+  other from its next run on, and a hand-off to another AI still says it used Claude in Chrome (`uses.chrome:
+  "used"`). A board's default Chrome doesn't count. A whole work run that ended with its result line on Chrome's
+  account without a Chrome call writes `ranWithoutChrome` (the time). Limit waits saved before may still carry the old
+  reasons (`"used"`, `"needs"`, `"tag"`, `"text"`); such a wait carries on with another account at the next
+  limit-watcher pass. A limit wait on Chrome's account copies the reason as `limit.chromeWhy`.
+  Continue on B: `POST /api/profiles/:slug/tickets/:id/limit {action: "run-without-chrome"}` (user only: 403 from a
+  run) for a ticket waiting on a Claude account's usage limit (`outcome: "limit"` with `limit.account`): its next run
+  starts now on the account new runs use when it has usage left, is signed in and isn't the one the ticket waits on,
   else the first such one in list order, without `--chrome`; 202 `{account: name, ticket}`. 409 when the ticket isn't
-  waiting for Chrome's account, is running, or no other account has usage left. The ticket holds `noChromeRun`
-  `{account, at}` until that run starts; later runs still need Chrome.
+  waiting on a Claude usage limit, is running, or no other account has usage left. The ticket holds `noChromeRun`
+  `{account, at}` until that run starts; a ticket with a Chrome pick still needs Chrome on later runs.
   Switch by itself (`auto`, default on): a run that hits its usage limit marks its account out (`out`); when it was
   the active one, the next account (list order) not out and whose saved usage isn't full becomes active and event
   `claude-accounts.switched` `{text}` goes out ("A ran out. New runs use B until A resets at 22:00."). A run that

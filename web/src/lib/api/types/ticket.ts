@@ -324,7 +324,7 @@ export interface Ticket {
   /** Set with outcome "limit": when it resets and whether the board sends "continue" then. */
   limit?: {
     resetAt: string; auto: boolean; capped?: boolean; at: string; message: string;
-    /** Several Claude accounts: the account that ran out, whether it is Chrome's because the ticket uses Chrome, and why. */
+    /** Several Claude accounts: the account that ran out, whether it is Chrome's because the ticket picked the user's own Chrome, and why ("browser"; older waits may carry the old reasons). */
     account?: string | null; chrome?: boolean; chromeWhy?: "used" | "browser" | "needs" | "tag" | "text";
     provider?: ProviderId;
   } | null;

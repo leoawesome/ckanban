@@ -182,7 +182,7 @@ export function outcomeBadge(t: Ticket, face = true) {
     case "stopped": return <span className="badge stopped">Stopped</span>;
     case "limit": {
       // A ticket that needs Chrome waits for Chrome's account, whichever account new runs use.
-      // "Waiting for A: it uses Chrome", with "Waiting for A · starts 4:00" as its tooltip.
+      // "Waiting for A: it uses your Chrome", with "Waiting for A · starts 4:00" as its tooltip.
       const chrome = chromeWaitText(t);
       return <span className="badge limit" title={chromeLimitLabel(t) ?? t.limit?.message ?? t.error ?? limitLabel(t)}>{twoLabels(chrome ?? limitLabel(t), chrome ? `Waiting for ${t.claudeAccount!.name}` : "Limit hit")}</span>;
     }
@@ -424,7 +424,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
           {plainPreview(last.from === "huddle" ? digestPreview(last.text) : last.text)}
         </div>
       )}
-      {/* With several Claude accounts: which one this run uses ("Runs on B", "Uses Chrome · runs on A"). */}
+      {/* With several Claude accounts: which one this run uses ("Runs on B", "Uses your Chrome · runs on A"). */}
       {/* Claude's accounts only: another AI's run isn't on one (the server still notes the board's Claude account). */}
       {ai !== "claude" ? null : ownWorking && accountSwapText(ticket) ? <div className="card-acct swap">{accountSwapText(ticket)}</div>
         : ownWorking && cardAccountLine(ticket) && <div className="card-acct">{cardAccountLine(ticket)}</div>}
