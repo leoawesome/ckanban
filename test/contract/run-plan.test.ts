@@ -27,7 +27,7 @@ beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), "ck-contract-runplan-"));
   s = new Scripts(scriptDir(root));
   d = await startDaemon({ env: { FAKE_SCRIPT_DIR: s.dir } });
-  expect((await d.api("POST", "/api/profiles", { name: "Run plan", path: d.project })).status).toBe(201);
+  expect((await d.api("POST", "/api/profiles", { name: "Runplan", path: d.project })).status).toBe(201);
 }, 60_000);
 
 afterAll(async () => {
