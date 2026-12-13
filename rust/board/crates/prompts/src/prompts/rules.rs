@@ -38,7 +38,7 @@ pub const CHECK_RULE: &str = check_rule!();
 /// Claude's own line on the card ("did X, next is Y"): part of `RESULT_RULE`, so every run kind that works a ticket gets it.
 macro_rules! card_note_rule {
     () => {
-        "At each real milestone of the work (a step done, a decision made, a new blocker), call the ckanban `set_note` tool with one plain line for this ticket's card saying what is done and what comes next, for example \"Built the board tool; next: the card line\" (at most 120 characters). Skip it for a quick reply."
+        "At each real milestone of the work (a step done, a decision made, a new blocker), call the ckanban `set_note` tool with one plain line for this ticket's card saying what is done and what comes next, for example \"Built the board tool; next: the card line\" (at most 120 characters, with no version ids, hashes or branch names). Skip it for a quick reply."
     };
 }
 pub const CARD_NOTE_RULE: &str = card_note_rule!();

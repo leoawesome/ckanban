@@ -413,7 +413,7 @@ fn locale_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     key(a).cmp(&key(b)).then_with(|| a.cmp(b))
 }
 
-/// The starter snippets, shown as phone buttons above a ticket chat's reply box: (name, text).
+/// The starter snippets, picked from + > Snippet or typed as `@name` in a ticket chat: (name, text).
 const STARTER_SNIPPETS: [(&str, &str); 4] = [
     ("continue", "continue"),
     ("run-the-tests", "Run the tests and fix anything that fails."),
@@ -426,7 +426,7 @@ fn starters_file(root: &Path) -> PathBuf {
     root.join("snippet-starters.json")
 }
 
-/// Adds the starter snippets once per data folder (global, as buttons), skipping a name the user already has on all
+/// Adds the starter snippets once per data folder (global), skipping a name the user already has on all
 /// boards. A small fixed list, so this stays cheap on the list's read path. Nothing to add: false.
 pub fn add_starter_snippets(root: &Path, bus: &crate::bus::Bus) -> bool {
     static ONCE: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -441,7 +441,7 @@ pub fn add_starter_snippets(root: &Path, bus: &crate::bus::Bus) -> bool {
         if list.iter().any(|s| s_str(s, "scope") == "global" && s_str(s, "name") == name) {
             continue;
         }
-        list.push(json!({ "id": new_id(), "name": name, "text": text, "scope": "global", "button": true, "createdAt": at, "updatedAt": at }));
+        list.push(json!({ "id": new_id(), "name": name, "text": text, "scope": "global", "createdAt": at, "updatedAt": at }));
         added = true;
     }
     if added && write_snippets(root, &list, bus).is_err() {
@@ -512,7 +512,8 @@ pub fn create_snippet(root: &Path, input: &Value, bus: &crate::bus::Bus) -> Resu
     let (name, text, scope) = validate_snippet(root, input, &list, None)?;
     let at = now();
     let mut s = json!({ "id": new_id(), "name": name, "text": text, "scope": scope, "createdAt": at, "updatedAt": at });
-    // "Show as button" (a phone button above a ticket chat's reply box): only when asked, so files stay as they were.
+    // `button`: the old "Show as button" flag. The page no longer sets or shows it; still kept when a caller sends it,
+    // so older pages and files work as before.
     if let Some(b) = input.get("button").and_then(Value::as_bool) {
         s["button"] = b.into();
     }
@@ -649,10 +650,10 @@ mod tests {
     }
 
     #[test]
-    fn snippet_starters_once_and_button_flag() {
+    fn snippet_starters_once_and_old_button_flag() {
         let d = tempfile::tempdir().unwrap();
         let bus = crate::bus::Bus::new();
-        // A user's own global "continue" stays; the other three are added as buttons.
+        // A user's own global "continue" stays; the other three are added, with no button flag.
         let mine = create_snippet(d.path(), &json!({ "name": "continue", "text": "go on" }), &bus).unwrap();
         assert!(mine.get("button").is_none(), "no button field unless asked");
         assert!(add_starter_snippets(d.path(), &bus));
@@ -660,16 +661,18 @@ mod tests {
         let names: Vec<&str> = list.iter().map(|s| s_str(s, "name")).collect();
         assert_eq!(names, ["continue", "land-it", "run-the-tests", "what-is-left"]);
         assert_eq!(s_str(&list[0], "text"), "go on");
-        assert!(list[1..].iter().all(|s| s["button"] == json!(true) && s_str(s, "scope") == "global"));
+        assert!(list[1..].iter().all(|s| s.get("button").is_none() && s_str(s, "scope") == "global"));
         // A deleted starter doesn't come back.
         remove_snippet(d.path(), s_str(&list[1], "id"), &bus).unwrap();
         assert!(!add_starter_snippets(d.path(), &bus));
         assert_eq!(list_snippets(d.path(), None).len(), 3);
-        // The switch: patched on and off, other fields kept.
+        // The old flag still reads and patches, and an edit without it keeps the stored value.
         let on = update_snippet(d.path(), s_str(&mine, "id"), &json!({ "button": true }), &bus).unwrap();
         assert_eq!((on["button"].clone(), s_str(&on, "text")), (json!(true), "go on"));
         let off = update_snippet(d.path(), s_str(&mine, "id"), &json!({ "text": "keep going", "button": false }), &bus).unwrap();
         assert_eq!(off["button"], json!(false));
+        let kept = update_snippet(d.path(), s_str(&mine, "id"), &json!({ "text": "on we go" }), &bus).unwrap();
+        assert_eq!(kept["button"], json!(false));
         let made = create_snippet(d.path(), &json!({ "name": "x", "text": "y", "button": true }), &bus).unwrap();
         assert_eq!(made["button"], json!(true));
     }

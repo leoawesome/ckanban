@@ -1,7 +1,7 @@
 // The opened ticket's run plan, folded to one line at the top of the chat (desktop and phone): the segmented bar,
 // "Step 3 of 7", the step on now and "updated N min ago". Tapping it opens the full list as a dropdown that floats over
 // the chat; tapping the line again, anywhere outside, or Escape closes it. After the run the line is greyed and says
-// "5 of 7 done" with "2 left open".
+// "5 of 7 done" with "2 left open"; on a phone, a plan with nothing left open is then one plain row without the bar.
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import type { Ticket } from "../../lib/api";
 import { ChevronRightIcon } from "../../components/icons";
@@ -61,9 +61,12 @@ export function RunPlanLine({ ticket, working }: { ticket: Ticket; working: bool
   const ended = !live && ticket.runEndedAt && ticket.runEndedAt >= plan.at ? ticket.runEndedAt : null;
   const age = phone ? shortAge(ended ?? plan.at, now) : ended ? `ended ${ago(ended, now)}` : `updated ${ago(plan.at, now)}`;
   const started = plan.runStartedAt ? ago(plan.runStartedAt, now) : "";
+  // Phones, a finished plan (run over, no step left open): one plain 44px row with no bar and no box, so it takes
+  // little room above the chat; a tap still opens the list. A step left open keeps the full line.
+  const slim = phone && !live && line.left === 0;
   return (
-    <div className="plan-strip-wrap">
-    <section ref={box} className={`plan-strip${live ? "" : " ended"}${open ? " open" : ""}`} aria-label="Plan">
+    <div className={`plan-strip-wrap${slim ? " slim" : ""}`}>
+    <section ref={box} className={`plan-strip${live ? "" : " ended"}${open ? " open" : ""}${slim ? " slim" : ""}`} aria-label="Plan">
       <button ref={head} type="button" className="plan-strip-head" aria-expanded={open} aria-controls={dropId} onClick={() => setOpen(!open)}>
         <ChevronRightIcon size={12} className="plan-strip-chev" aria-hidden />
         <b className="plan-strip-lbl">Plan</b>
@@ -73,7 +76,7 @@ export function RunPlanLine({ ticket, working }: { ticket: Ticket; working: bool
         </span>
         {age && <span className="plan-strip-age">{age}</span>}
       </button>
-      <PlanBar line={line} className="plan-strip-bar" />
+      {!slim && <PlanBar line={line} className="plan-strip-bar" />}
       {open && (
         <div id={dropId} className="plan-drop" style={room ? { "--plan-drop-room": `${room}px` } as CSSProperties : undefined}>
           <PlanSteps plan={plan} live={live} />

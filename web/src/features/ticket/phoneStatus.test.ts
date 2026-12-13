@@ -1,6 +1,6 @@
 // The phone ticket header's one status button (web/src/features/ticket/phoneStatus.ts): its label and colour.
 import { expect, test } from "bun:test";
-import { phoneStatus, tasksUnderWay, turnStep } from "./phoneStatus";
+import { headerShowsReason, phoneStatus, tasksUnderWay, turnStep } from "./phoneStatus";
 
 const t = (o: Record<string, unknown> = {}) => ({ status: "backlog" as const, outcome: null, ...o }) as Parameters<typeof phoneStatus>[0];
 
@@ -87,4 +87,15 @@ test("tasksUnderWay: a task running or queued, or a running plan with open tasks
   expect(tasksUnderWay({ main: true, plan: null, familyCard: null })).toBe(false);
   // Not a main ticket: never.
   expect(tasksUnderWay({ main: false, familyCard: card(["t_1"]) })).toBe(false);
+});
+
+test("the header drops its reason only while the chat's turn bar is on screen", () => {
+  expect(headerShowsReason({ phone: true, tab: "chat", turnBarShown: true })).toBe(false);
+  // The amber bar replaced it, or no bar: the reason stays.
+  expect(headerShowsReason({ phone: true, tab: "chat", turnBarShown: false })).toBe(true);
+  // Other tabs keep "limit hit, resets 14:00" or "run failed".
+  expect(headerShowsReason({ phone: true, tab: "changes", turnBarShown: true })).toBe(true);
+  expect(headerShowsReason({ phone: true, tab: "family", turnBarShown: false })).toBe(true);
+  // Desktop has no turn bar and no phone header.
+  expect(headerShowsReason({ phone: false, tab: "chat", turnBarShown: true })).toBe(true);
 });
