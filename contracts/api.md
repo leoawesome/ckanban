@@ -536,10 +536,10 @@ the usual app paths), and `boards: [{slug, name, chrome, browsers}]` (`browsers`
 - DELETE moves its folder out of `browsers/` at once and deletes it in the background.
 - Copying logins (login_copy.rs): profiles come from `$HOME/Library/Application Support/Google/Chrome/Local State`
   (`profile.info_cache`, in `profiles_order`); a profile's sites from a copy of its `Network/Cookies` (or `Cookies`)
-  made in a private temp folder and read with `sqlite3 -readonly`. The user's Chrome folder is never written. `sites`
+  made in a private temp folder and read there with `sqlite3`. The user's Chrome folder is never written. `sites`
   groups cookie hosts by site (`accounts.x.co.uk` is `x.co.uk`), most cookies first, with `cookies` a count and
-  `google` true for Google's sites (google.* in any country, youtube, youtu.be, gmail, googleusercontent, gstatic,
-  doubleclick...). No cookie value is ever in an answer, an error, daemon.log or a file.
+  `google` true when any of the site's cookie hosts is Google's (a label starting with google or youtube, youtu.be,
+  gmail, gstatic, ytimg, ggpht, doubleclick, the .google ending...; every label is checked, per host). No cookie value is ever in an answer, an error, daemon.log or a file.
 - copy-logins asks the Mac keychain for "Chrome Safe Storage" (the Mac asks the user; Deny is 403 "Nothing was
   copied..."), decrypts only the ticked non-Google sites' cookies (expired and partitioned ones left out, session ones
   kept 30 days), starts the browser hidden if it isn't running and sets them with CDP `Storage.setCookies`. Google

@@ -125,12 +125,18 @@ pub fn site_of(host: &str) -> String {
     labels[n - keep..].join(".")
 }
 
-/// Google's own sign-in sites, never copied: google.* (any country), YouTube, Gmail and Google's other domains.
-pub fn is_google(site: &str) -> bool {
-    let s = site_of(site);
-    let first = s.split('.').next().unwrap_or("");
-    first.starts_with("google")
-        || matches!(first, "youtube" | "youtu" | "gmail" | "gstatic" | "doubleclick" | "withgoogle" | "blogger" | "ggpht" | "gvt1" | "gvt2")
+/// Google's own sites, never copied: any host with a label starting with "google" or "youtube" (google.*, any country,
+/// googleusercontent, youtube-nocookie...), Google's other names (youtu.be, gmail, gstatic, ytimg...) and the .google
+/// ending. Every label is checked, not only the grouped site's, so a host the grouping gets wrong is still caught.
+pub fn is_google(host: &str) -> bool {
+    let h = host.trim().trim_start_matches('.').trim_end_matches('.').to_ascii_lowercase();
+    let labels: Vec<&str> = h.split('.').filter(|l| !l.is_empty()).collect();
+    labels.last() == Some(&"google")
+        || labels.iter().any(|l| {
+            l.starts_with("google")
+                || l.starts_with("youtube")
+                || matches!(*l, "youtu" | "gmail" | "gstatic" | "doubleclick" | "withgoogle" | "blogger" | "ggpht" | "gvt1" | "gvt2" | "ytimg")
+        })
 }
 
 // --- Reading a copy of the database --------------------------------------------------------------------------
@@ -174,7 +180,9 @@ fn copy_db(src: &Path) -> Result<TempCopy, CopyError> {
 /// database text.
 fn query(db: &Path, sql: &str) -> Result<Vec<Map<String, Value>>, CopyError> {
     let out = std::process::Command::new(sqlite3_bin())
-        .args(["-readonly", "-json"])
+        // Not -readonly: this is the private copy (the original is never opened), and a copied hot journal needs a
+        // write to roll back.
+        .args(["-json"])
         .arg(db)
         .arg(sql)
         .stdin(Stdio::null())
@@ -215,14 +223,17 @@ pub fn list_sites(dir: &Path, folder: &str) -> Result<(ChromeProfile, Vec<Site>)
     let profile = find_profile(dir, folder)?;
     let Some(file) = cookies_file(dir, folder) else { return Ok((profile, Vec::new())) };
     let copy = copy_db(&file)?;
-    let mut by_site: BTreeMap<String, u64> = BTreeMap::new();
+    // Per site: cookies, and whether any of its hosts is Google's.
+    let mut by_site: BTreeMap<String, (u64, bool)> = BTreeMap::new();
     for (h, n) in host_counts(&copy.db)? {
         let s = site_of(&h);
         if !s.is_empty() {
-            *by_site.entry(s).or_default() += n;
+            let e = by_site.entry(s.clone()).or_default();
+            e.0 += n;
+            e.1 |= is_google(&h) || is_google(&s);
         }
     }
-    let mut sites: Vec<Site> = by_site.into_iter().map(|(site, cookies)| Site { google: is_google(&site), site, cookies }).collect();
+    let mut sites: Vec<Site> = by_site.into_iter().map(|(site, (cookies, google))| Site { google, site, cookies }).collect();
     sites.sort_by(|a, b| b.cookies.cmp(&a.cookies).then(a.site.cmp(&b.site)));
     Ok((profile, sites))
 }
@@ -341,7 +352,7 @@ pub fn read_cookies(dir: &Path, folder: &str, sites: &BTreeSet<String>, password
     let copy = copy_db(&file)?;
     let hosts: Vec<String> = host_counts(&copy.db)?.into_iter().map(|(h, _)| h).filter(|h| {
         let site = site_of(h);
-        sites.contains(&site) && !is_google(&site)
+        sites.contains(&site) && !is_google(&site) && !is_google(h)
     }).collect();
     if hosts.is_empty() {
         return Ok(out);
@@ -357,7 +368,7 @@ pub fn read_cookies(dir: &Path, folder: &str, sites: &BTreeSet<String>, password
         let host = s(&r, "host_key").to_string();
         let site = site_of(&host);
         // Partitioned cookies belong to a site embedded in another one: never a login.
-        if !s(&r, "partition").is_empty() || is_google(&site) {
+        if !s(&r, "partition").is_empty() || is_google(&site) || is_google(&host) {
             continue;
         }
         let persistent = n(&r, "is_persistent") != 0 || n(&r, "has_expires") != 0;
@@ -381,6 +392,8 @@ pub fn read_cookies(dir: &Path, folder: &str, sites: &BTreeSet<String>, password
         } else {
             // Host-only (no Domain attribute, as `__Host-` cookies need): set by URL.
             p.insert("url".into(), json!(format!("{}://{}{}", if secure { "https" } else { "http" }, host, path)));
+            // Chrome takes the URL's host but not its path.
+            p.insert("path".into(), json!(path));
         }
         p.insert("secure".into(), json!(secure));
         p.insert("httpOnly".into(), json!(n(&r, "is_httponly") != 0));
@@ -619,7 +632,11 @@ mod tests {
 
     #[test]
     fn google_sites_are_marked() {
-        for g in ["google.com", "accounts.google.com", "business.google.com", "google.co.uk", "youtube.com", "m.youtube.com", "gmail.com", "googleusercontent.com", "googleapis.com", "youtu.be", "doubleclick.net"] {
+        for g in [
+            "google.com", ".google.com", "accounts.google.com", "business.google.com", "google.co.uk", "ACCOUNTS.Google.COM.",
+            "accounts.google.it.ao", "youtube.com", "m.youtube.com", "youtube-nocookie.com", "i.ytimg.com", "blog.google",
+            "gmail.com", "googleusercontent.com", "googleapis.com", "youtu.be", "doubleclick.net", "lh3.ggpht.com",
+        ] {
             assert!(is_google(g), "{g}");
         }
         for o in ["github.com", "x.com", "notgoogle.com", "facebook.com", "googl.example.com"] {
@@ -686,6 +703,8 @@ mod tests {
             (".x.com", "embed", enc(".x.com", "SECRET-PART"), far, 1, 1, 0, "https://other.com"),
             (".google.com", "SID", enc(".google.com", "GOOGLE-SECRET-1"), far, 1, 1, 1, ""),
             ("accounts.google.com", "LSID", enc("accounts.google.com", "GOOGLE-SECRET-2"), far, 1, 1, 1, ""),
+            // Grouped as "it.ao", still Google's by its host.
+            ("accounts.google.it.ao", "SID", enc("accounts.google.it.ao", "GOOGLE-SECRET-3"), far, 1, 1, 1, ""),
         ];
         let mut sql = String::from(
             "CREATE TABLE meta(key LONGVARCHAR NOT NULL UNIQUE PRIMARY KEY, value LONGVARCHAR); INSERT INTO meta VALUES('version','24');\
@@ -712,11 +731,12 @@ mod tests {
                 Site { site: "github.com".into(), cookies: 3, google: false },
                 Site { site: "google.com".into(), cookies: 2, google: true },
                 Site { site: "x.com".into(), cookies: 2, google: false },
+                Site { site: "it.ao".into(), cookies: 1, google: true },
             ]
         );
         assert!(list_sites(t.path(), "Nope").is_err());
 
-        let ticked: BTreeSet<String> = ["github.com", "google.com", "x.com"].into_iter().map(String::from).collect();
+        let ticked: BTreeSet<String> = ["github.com", "google.com", "x.com", "it.ao"].into_iter().map(String::from).collect();
         let r = read_cookies(t.path(), "Default", &ticked, b"pw", 1_800_000_000.0).unwrap();
         let all = serde_json::to_string(&r.cookies.iter().map(|c| &c.param).collect::<Vec<_>>()).unwrap();
         // Google never, expired and partitioned cookies left out.
@@ -728,6 +748,7 @@ mod tests {
         assert_eq!(gh[0]["sameSite"], "Lax");
         // Host-only by URL; a session cookie gets a 30-day expiry.
         assert_eq!(gh[1]["url"], "https://github.com/");
+        assert_eq!(gh[1]["path"], "/");
         assert!(gh[1].get("domain").is_none());
         assert_eq!(gh[1]["expires"], json!((1_800_000_000.0 + 30.0 * 86_400.0f64).floor()));
         let x = r.cookies.iter().find(|c| c.site == "x.com").unwrap();
