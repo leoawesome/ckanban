@@ -150,6 +150,13 @@ test("run start: an inherited pick outside the list is dropped; the run gets no 
   expect(JSON.stringify(o.args)).not.toContain("dev-work-1");
   expect((await d.api("GET", T(KANBAN, own))).data.notice).toBe(`This run has no browser: ${refusal("Work", "Kanban", "Everyday")}`);
   await stopRun(KANBAN, own);
+  // The user puts that Chrome back on the list: the next run has it, and the old notice goes.
+  expect((await user("PATCH", `/api/profiles/${KANBAN}`, { browsers: [{ kind: "chrome", id: "dev-work-1" }] })).status).toBe(200);
+  const again = await runOf(KANBAN, own);
+  expect(again.args).not.toContain("--no-chrome");
+  expect((await d.api("GET", T(KANBAN, own))).data.notice ?? null).toBeNull();
+  await stopRun(KANBAN, own);
+  expect((await user("PATCH", `/api/profiles/${KANBAN}`, { browsers: null })).status).toBe(200);
 
   // Nothing picked on a board with no list: the default board browser alone.
   const plain = await ticket(KANBAN, "Plain");

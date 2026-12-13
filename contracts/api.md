@@ -656,7 +656,7 @@ a ticket's list, by `browsers` or by `chrome` (both 403 for a run, a huddle help
   dropped and `any` or nothing picked is the list. When none remain the run gets no browser, no Claude in Chrome and a
   "# Which browsers" note with that refusal, and the ticket's `notice` is `This run has no browser: <refusal>` (cleared
   by a later run that has a browser). A run left with nothing it can use for another reason (another AI on a list of
-  only the user's Chromes, a list of removed browsers) gets the same note naming what the list allows, no `notice`.
+  only the user's Chromes, a list of removed browsers) gets the same note naming what the list allows, and the same `notice`.
   The Chrome a Claude run may use is named in its prompt; Claude in Chrome itself can reach any connected Chrome. A run's
   "Shared devices" list leaves out board browsers off its list. A board's quick chats and `ask_ticket` forks get Claude
   in Chrome only when its list has one of the user's Chromes or `ask`.
