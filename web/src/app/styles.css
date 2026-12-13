@@ -2174,6 +2174,7 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .wn-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 0 var(--sp-4); margin-top: var(--sp-2h); font-size: var(--fs-xs); color: var(--muted); }
 .wn-open { display: inline-flex; align-items: center; gap: var(--sp-1); min-height: var(--sp-7); padding: 0; font-size: var(--fs-xs); font-weight: 600; color: var(--accent-text); }
 @media (prefers-reduced-motion: reduce) { .wn-chev { transition: none; } }
+@media (pointer: coarse) { .wn-open, .ft-plan-btn { min-height: var(--tap); } }
 @media (max-width: 720px) {
   .working-now { max-height: var(--working-max-phone); }
   .panel-main .working-now { margin: 0 var(--sp-3) var(--sp-3); }
