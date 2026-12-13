@@ -98,6 +98,9 @@ pub fn ticket_text(tk: &Value, comments: &[Value], earlier: Option<(i64, String)
             lines.push(format!("{label}: {}", sh(tk, key)));
         }
     }
+    if let Some(plan) = plan_line(tk, ckanban_core::time::now_ms()) {
+        lines.push(plan);
+    }
     let body = s(tk, "body").map(trim).unwrap_or("");
     lines.push(String::new());
     lines.push(if body.is_empty() { "(no description)".into() } else { body.to_string() });
@@ -112,6 +115,44 @@ pub fn ticket_text(tk: &Value, comments: &[Value], earlier: Option<(i64, String)
         }
     }
     lines.join("\n")
+}
+
+/// The run plan (`runPlan`, from set_plan) in one line, counted like the card's progress line (web
+/// `features/board/runPlan.ts`): done out of the steps not dropped; while the run works, the step on now (the doing
+/// one, else the first to-do) and how long ago the list changed; once that run is over, how many were left open.
+/// None with no plan or only dropped steps.
+fn plan_line(tk: &Value, now: f64) -> Option<String> {
+    let plan = get(tk, "runPlan").filter(|p| p.is_object())?;
+    let kept: Vec<&Value> = arr(plan, "items").iter().filter(|i| s(i, "state") != Some("dropped")).collect();
+    if kept.is_empty() {
+        return None;
+    }
+    let done = kept.iter().filter(|i| s(i, "state") == Some("done")).count();
+    let total = kept.len();
+    // Live: the ticket's own run works now and wrote this list (not one left by an earlier run), as planLive does.
+    let from = s(plan, "runStartedAt").filter(|x| !x.is_empty()).or(s(plan, "at")).unwrap_or("");
+    let live = t(tk, "running") && s(tk, "runStartedAt").filter(|x| !x.is_empty()).is_none_or(|started| from >= started);
+    if !live {
+        let open = total - done;
+        let left = if open > 0 { format!(", {open} left open") } else { String::new() };
+        return Some(format!("Plan (run ended): {done} of {total} done{left}"));
+    }
+    let current = kept.iter().find(|i| s(i, "state") == Some("doing")).or(kept.iter().find(|i| s(i, "state") == Some("todo")));
+    let now_on = current.map(|i| format!(", now: {}", sh(i, "text"))).unwrap_or_else(|| ", all done".into());
+    let age = s(plan, "at").and_then(ckanban_core::time::parse_date).map(|at| {
+        let m = ((now - at) / 60_000.0).floor().max(0.0) as i64;
+        let ago = if m < 1 {
+            "just now".to_string()
+        } else if m < 60 {
+            format!("{m} min ago")
+        } else if m < 60 * 24 {
+            format!("{} h ago", m / 60)
+        } else {
+            format!("{} d ago", m / 60 / 24)
+        };
+        format!(" (updated {ago})")
+    });
+    Some(format!("Plan: {done} of {total} done{now_on}{}", age.unwrap_or_default()))
 }
 
 /// `ticketListText`.
@@ -307,6 +348,36 @@ mod tests {
         assert_eq!(ticket_line(&tk), "t_1  [backlog, done]  ⭐ Do it  (build; needs a, b; #post)");
         let running = json!({"id": "t_2", "title": "X", "status": "in_progress", "running": true, "attention": {"kind": "questions"}});
         assert_eq!(ticket_line(&running), "t_2  [in_progress, running]  X");
+    }
+
+    #[test]
+    fn plan_lines() {
+        let now = ckanban_core::time::parse_date("2026-12-13T10:02:30.000Z").unwrap();
+        let items = json!([
+            {"text": "Read", "state": "done"}, {"text": "Build", "state": "done"}, {"text": "Old", "state": "dropped"},
+            {"text": "Test", "state": "done"}, {"text": "Write the card line", "state": "todo"}, {"text": "Land", "state": "todo"},
+            {"text": "Report", "state": "todo"}, {"text": "Fix", "state": "doing"}
+        ]);
+        let plan = json!({"items": items, "at": "2026-12-13T10:00:00.000Z", "runStartedAt": "2026-12-13T09:00:00.000Z"});
+        let live = json!({"running": true, "runStartedAt": "2026-12-13T09:00:00.000Z", "runPlan": plan});
+        assert_eq!(plan_line(&live, now).as_deref(), Some("Plan: 3 of 7 done, now: Fix (updated 2 min ago)"));
+        // No doing step: the first to-do; ticket text carries it.
+        let todo = json!({"items": [{"text": "A", "state": "done"}, {"text": "B", "state": "todo"}], "at": "2026-12-13T10:02:10.000Z", "runStartedAt": null});
+        assert_eq!(plan_line(&json!({"running": true, "runStartedAt": null, "runPlan": todo}), now).as_deref(), Some("Plan: 1 of 2 done, now: B (updated just now)"));
+        // The run stopped, or a newer run hasn't written its own list yet: ended.
+        let stopped = json!({"running": false, "runStartedAt": "2026-12-13T09:00:00.000Z", "runPlan": plan});
+        assert_eq!(plan_line(&stopped, now).as_deref(), Some("Plan (run ended): 3 of 7 done, 4 left open"));
+        let newer = json!({"running": true, "runStartedAt": "2026-12-13T10:01:00.000Z", "runPlan": plan});
+        assert_eq!(plan_line(&newer, now).as_deref(), Some("Plan (run ended): 3 of 7 done, 4 left open"));
+        let all = json!({"items": [{"text": "A", "state": "done"}], "at": "2026-12-13T10:00:00.000Z"});
+        assert_eq!(plan_line(&json!({"runPlan": all}), now).as_deref(), Some("Plan (run ended): 1 of 1 done"));
+        // No plan, a null plan or only dropped steps: no line.
+        assert_eq!(plan_line(&json!({}), now), None);
+        assert_eq!(plan_line(&json!({"runPlan": null}), now), None);
+        assert_eq!(plan_line(&json!({"runPlan": {"items": [{"text": "A", "state": "dropped"}], "at": ""}}), now), None);
+        let page = ticket_text(&json!({"id": "t_1", "title": "T", "status": "in_progress", "running": true, "runPlan": plan}), &[], None);
+        assert!(page.contains("\nPlan: 3 of 7 done, now: Fix (updated "), "{page}");
+        assert!(!ticket_text(&json!({"id": "t_1", "title": "T", "status": "backlog"}), &[], None).contains("Plan"));
     }
 
     #[test]
