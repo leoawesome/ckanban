@@ -313,7 +313,7 @@ fn answer(fun: &str, a: &[Value]) -> Value {
 fn helper_matches_bun() {
     let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/helper.json")).unwrap();
     let doc: Value = serde_json::from_str(&text).unwrap();
-    // SAFETY: set before any time is read, in this test binary's only test that reads local time.
+    // SAFETY: every test in this crate's test program that sets TZ sets the same zone (America/Los_Angeles).
     unsafe { std::env::set_var("TZ", doc["tz"].as_str().unwrap()) };
     let mut failed = Vec::new();
     let cases = doc["cases"].as_array().unwrap();

@@ -286,7 +286,7 @@ fn around(a: &str, b: &str) -> String {
 async fn runner_writes_what_bun_writes() {
     let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/helper_runner.json")).unwrap();
     let doc: Value = serde_json::from_str(&text).unwrap();
-    // SAFETY: set before any local time is read; this binary's only test.
+    // SAFETY: every test in this crate's test program that sets TZ sets the same zone (America/Los_Angeles).
     unsafe { std::env::set_var("TZ", doc["tz"].as_str().unwrap()) };
     let mut failed = Vec::new();
     for (n, sc) in doc["scenarios"].as_array().unwrap().iter().enumerate() {

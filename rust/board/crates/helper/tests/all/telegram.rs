@@ -40,7 +40,7 @@ fn answer(fun: &str, a: &[Value]) -> Value {
 fn bun_fixtures() {
     let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/telegram.json")).unwrap();
     let doc: Value = serde_json::from_str(&text).unwrap();
-    // SAFETY: set before any other thread reads the environment (this test file has one test).
+    // SAFETY: every test in this crate's test program that sets TZ sets the same zone (America/Los_Angeles).
     unsafe { std::env::set_var("TZ", doc["tz"].as_str().unwrap()) };
     let mut bad = Vec::new();
     for (i, c) in doc["cases"].as_array().unwrap().iter().enumerate() {
