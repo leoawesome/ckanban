@@ -5,9 +5,9 @@ import { CheckIcon } from "../../components/icons";
 import { planRows, type PlanLike } from "./runPlan";
 
 /** `live`: the run still works (planLive()); after it, unticked steps read "left open". */
-export function PlanSteps({ plan, live, className = "" }: { plan: PlanLike; live: boolean; className?: string }) {
+export function PlanSteps({ plan, live, className = "", id }: { plan: PlanLike; live: boolean; className?: string; id?: string }) {
   return (
-    <ol className={`plan-steps${live ? "" : " ended"}${className ? ` ${className}` : ""}`}>
+    <ol id={id} className={`plan-steps${live ? "" : " ended"}${className ? ` ${className}` : ""}`}>
       {planRows(plan, live).map((r, i) => (
         <li key={i} className={`plan-step-row ${r.kind}`}>
           <span className="plan-mark" aria-hidden>{r.kind === "done" && <CheckIcon size={12} />}</span>

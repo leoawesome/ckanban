@@ -200,6 +200,12 @@
   --plan-seg-w: 8px;
   --plan-mark: 18px;
   --plan-drop-max: 330px;
+  /* A feature chat's "Working now" panel (WorkingNow.tsx): its tallest on a desktop, on a phone, and on a phone with the
+     keyboard open (head plus about one row, the rest scrolls); a task row's least height. */
+  --working-max: 300px;
+  --working-max-phone: 330px;
+  --working-max-kb: 136px;
+  --working-row-h: 52px;
   /* Motion: hover and exits, menus and chips, dialogs and sheets. Arrivals ease out, exits ease in. */
   --dur-fast: 120ms;
   --dur-base: 180ms;
@@ -2126,15 +2132,62 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .live-action { min-width: 0; overflow-wrap: anywhere; color: var(--text); }
 .live-meta, .working-time { flex: none; font-variant-numeric: tabular-nums; }
 .turn.working .stall-actions, .turn.working .btn { align-self: flex-start; }
-/* A main ticket's steps working now (Chat.tsx StepsWorking): live, never a saved message */
-.steps-live { display: flex; align-items: baseline; gap: var(--sp-3); font-size: var(--fs-sm); color: var(--muted); padding: var(--sp-2) 0; min-width: 0; }
-.steps-live .av { flex: none; align-self: center; }
-.steps-live-text { min-width: 0; overflow-wrap: anywhere; }
-/* The working tasks one per line under "2 tasks working:" (no commas to strand at a line start). */
-.steps-live-text .link-btn, .steps-live-more { display: block; width: fit-content; max-width: 100%; padding: 0; font-size: inherit; overflow-wrap: anywhere; text-align: left; }
-.steps-live-text :is(.link-btn, .steps-live-more) + :is(.link-btn, .steps-live-more) { margin-top: var(--sp-1); }
-.steps-live-activity { display: inline; }
-@media (max-width: 640px) { .steps-live-activity { display: none; } }
+/* A main ticket's "Working now" panel above the message box (WorkingNow.tsx): a head that folds it to one line, then one
+   row per task working (chevron, face, name, then bar · "Step 2 of 6" · step on now · age); a row unfolds its plan. */
+/* It gives way first when the chat is short (phone keyboard, a tall header): it shrinks down to its head and its list
+   scrolls, so the message box always stays in view. */
+.working-now {
+  flex: 0 1 auto; display: flex; flex-direction: column; max-height: var(--working-max); min-height: calc(var(--tap) + 2 * var(--sp-1));
+  border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface);
+}
+.panel-main .working-now { margin: 0 max(var(--sp-6), calc((100% - var(--read-max)) / 2)) var(--sp-3); }
+.wn-head {
+  flex: none; display: flex; align-items: center; gap: var(--sp-3); width: 100%; min-height: var(--tap); padding: var(--sp-2h) var(--sp-4);
+  border: 0; border-radius: var(--r-md); background: none; color: var(--text); font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer;
+}
+.working-now.open .wn-head { border-radius: var(--r-md) var(--r-md) 0 0; }
+.wn-head:hover, .wn-btn:hover { background: var(--surface-2); }
+.wn-head:focus-visible, .wn-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.wn-count { color: var(--muted); }
+.wn-sum { margin-left: auto; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
+.wn-chev { flex: none; color: var(--muted); transition: transform var(--dur-fast) var(--ease-out); }
+.working-now.open > .wn-head .wn-chev, .wn-row.open > .wn-btn .wn-chev { transform: rotate(90deg); }
+.wn-chev.none { visibility: hidden; }
+.wn-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-top: 1px solid var(--border); }
+.wn-row + .wn-row { border-top: 1px solid var(--border); }
+.wn-btn {
+  display: grid; grid-template-columns: var(--sp-4) var(--sp-6) minmax(0, 1fr); column-gap: var(--sp-3h); row-gap: var(--sp-1); align-items: center;
+  width: 100%; min-height: var(--working-row-h); padding: var(--sp-3) var(--sp-4);
+  border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer;
+}
+.wn-btn > .wn-chev, .wn-face { grid-row: span 2; }
+.wn-face { display: inline-flex; }
+.wn-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); font-weight: 600; }
+.wn-line { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; font-size: var(--fs-xs); }
+.wn-step-no { flex: none; font-weight: 600; color: var(--info); white-space: nowrap; }
+.wn-cur { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wn-age { flex: none; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* The unfolded plan lines up under the task's name. */
+.wn-body { padding: var(--sp-1) var(--sp-4) var(--sp-3h) calc(var(--sp-4) + var(--sp-4) + var(--sp-6) + 2 * var(--sp-3h)); }
+.wn-body .plan-step-row { font-size: var(--fs-sm); padding: var(--sp-2) 0; }
+.wn-body .plan-step-row:not(:last-child)::before { top: calc(var(--sp-2) + var(--plan-mark) + var(--sp-1)); bottom: calc(-1 * var(--sp-2)); }
+.wn-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 0 var(--sp-4); margin-top: var(--sp-2h); font-size: var(--fs-xs); color: var(--muted); }
+.wn-open { display: inline-flex; align-items: center; gap: var(--sp-1); min-height: var(--sp-7); padding: 0; font-size: var(--fs-xs); font-weight: 600; color: var(--accent-text); }
+@media (prefers-reduced-motion: reduce) { .wn-chev { transition: none; } }
+@media (max-width: 720px) {
+  .working-now { max-height: var(--working-max-phone); }
+  .panel-main .working-now { margin: 0 var(--sp-3) var(--sp-3); }
+  .wn-head { font-size: var(--fs-lg); min-height: calc(var(--tap) + var(--sp-1)); }
+  .wn-sum { font-size: var(--fs-sm); }
+  .wn-name { font-size: var(--fs-lg); }
+  .wn-line { font-size: var(--fs-md); }
+  .wn-btn { min-height: calc(var(--working-row-h) + var(--sp-3)); }
+  .wn-body { padding-left: calc(var(--sp-4) + var(--sp-4) + var(--sp-6)); }
+  .wn-body .plan-step-row { font-size: var(--fs-md); }
+  .wn-open { min-height: var(--tap); font-size: var(--fs-md); }
+  /* Keyboard open: the panel keeps a short list that scrolls, so the message box and some chat stay in view. */
+  .kb-open .working-now { max-height: var(--working-max-kb); }
+}
 @media (prefers-reduced-motion: reduce) { .reply-text.writing .md > :last-child::after { animation: none; } }
 
 /* A run that ended with an error */
@@ -5736,7 +5789,25 @@ label.bset-row.disabled { cursor: default; }
 .ft-face { flex: none; display: inline-flex; }
 .ft-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
 .ft-title { line-height: 1.35; overflow-wrap: anywhere; }
-.ft-plan { margin-top: var(--sp-1); }
+.ft-open { display: flex; flex-direction: column; gap: var(--sp-1); }
+/* A task's plan line (Tasks tab): its own button with a chevron; tapped, the full plan unfolds under the row. */
+.ft-plan-btn {
+  display: flex; align-items: center; gap: var(--sp-3); width: 100%; min-height: var(--sp-7); margin-top: var(--sp-1); padding: 0 var(--sp-2);
+  margin-left: calc(-1 * var(--sp-2)); border: 0; border-radius: var(--r-sm); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.ft-plan-btn:hover { background: var(--surface); }
+.ft-plan-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+.ft-plan-btn .ft-plan { flex: 1; }
+.ft-plan-chev { flex: none; color: var(--muted); transition: transform var(--dur-fast) var(--ease-out); }
+.ft-plan-btn[aria-expanded="true"] .ft-plan-chev { transform: rotate(90deg); }
+.ft-plan-list { margin: var(--sp-2) 0 var(--sp-1) calc(var(--sp-4) + var(--sp-3) - var(--sp-2)); }
+.ft-plan-list .plan-step-row { font-size: var(--fs-sm); padding: var(--sp-2) 0; }
+.ft-plan-list .plan-step-row:not(:last-child)::before { top: calc(var(--sp-2) + var(--plan-mark) + var(--sp-1)); bottom: calc(-1 * var(--sp-2)); }
+@media (prefers-reduced-motion: reduce) { .ft-plan-chev { transition: none; } }
+@media (max-width: 720px) {
+  .ft-plan-btn { min-height: var(--tap); }
+  .ft-plan-list .plan-step-row { font-size: var(--fs-md); }
+}
 .ft-meta { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); font-size: var(--fs-2xs); color: var(--muted); }
 .ft-sum { font-weight: 500; }
 .ft-actions { flex: none; display: flex; align-items: center; gap: var(--sp-3); font-size: var(--fs-2xs); color: var(--muted); cursor: default; }
@@ -6749,6 +6820,8 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 .ft-open { border: 0; background: none; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; border-radius: var(--r-sm); }
 .ft-row { cursor: default; }
 .ft-chev { display: inline-flex; align-items: center; justify-content: center; align-self: stretch; }
+/* A row that can't fold keeps its still chevron on the title's line, also when its plan unfolds under it. */
+.ft-chev.none { align-self: flex-start; height: calc(var(--fs-sm) * 1.35); }
 /* B11: section headings are h3 around their fold button, in the same small look as before. */
 .sec-h { margin: 0; font-size: inherit; font-weight: 600; }
 .details-desc .sec-h, .details-desc .fold-title { font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
