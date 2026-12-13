@@ -6,7 +6,7 @@ import { PROVIDERS, type ProviderId } from "../../lib/models";
 import { providerInfo, ticketProvider, useProviders } from "../../hooks/useProviders";
 import { useBotName } from "../avatar/AvatarFace";
 import { Select } from "../../components/Select";
-import { BrowserChoiceDialog, ownPicks, picksText, useBrowsers } from "../browsers/BrowserChoice";
+import { allowedText, boardAllowed, BrowserChoiceDialog, ownPicks, picksText, realPicks, useBrowsers } from "../browsers/BrowserChoice";
 import { Modal } from "../../components/Modal";
 import { UsedVersion } from "./ModelWarning";
 import { lostTools, switchAsk } from "../usage/handoffText";
@@ -200,32 +200,30 @@ function RunChip({ label, value, board, options, onChange, hint, short, rows, wo
 }
 
 /**
- * "Browsers: Any board browser" for this ticket's runs: opens a window to pick any board browser, only some, or the
- * user's own Chrome (while that is allowed), or to follow the main ticket's (a tool step) or the board's choice when
- * that is a narrower one. Shown once there is a browser to pick, or the ticket already has its own.
+ * "Browsers: Fatt Interior" for this ticket's runs: opens a window to follow the main ticket's (a tool step) or the
+ * board's choice, or to pick only some of the browsers the board can use. Shown once there is a browser to pick, or
+ * the ticket already has its own.
  */
 function BrowsersChip({ profile, ticket, rows }: { profile: Profile; ticket: Ticket; rows?: boolean }) {
   const state = useBrowsers();
   const [open, setOpen] = useState(false);
   if (!state) return null;
-  const own = ownPicks(ticket);
+  const own = realPicks(ownPicks(ticket)).length ? ownPicks(ticket) : null;
   if (!state.boardBrowsers.length && !own) return null;
-  const above = ticket.browsersAbove?.length ? ticket.browsersAbove : (ticket.chromeAbove ? ownPicks({ chrome: ticket.chromeAbove }) : null);
-  const aboveList = above ?? ownPicks(profile);
-  // Following "any" is the same as any: then the window shows only the three choices of its own.
-  const aboveText = aboveList && !aboveList.every((p) => p.kind === "any") ? picksText(aboveList, state) : null;
-  const follow = aboveText ? `${above ? "Main ticket's choice" : "Board's choice"} (${aboveText})` : null;
-  const shown = own ? picksText(own, state) : null;
-  const value = shown ?? aboveText ?? "Any board browser";
+  const above = realPicks(ticket.browsersAbove?.length ? ticket.browsersAbove : (ticket.chromeAbove ? ownPicks({ chrome: ticket.chromeAbove }) : null));
+  const aboveText = above.length ? picksText(above, state) : allowedText(state, ownPicks(profile));
+  const follow = `${above.length ? "Main ticket's choice" : "Board's choice"} (${aboveText})`;
+  const shown = own ? picksText(realPicks(own), state) : null;
+  const value = shown ?? aboveText;
   return (
-    <RunRowOrChip rows={rows} label="Browsers" title={`${own ? "Browsers set for this ticket" : `Browsers: ${follow ?? "Any board browser"}`}, ${NEXT_RUN}`}>
+    <RunRowOrChip rows={rows} label="Browsers" title={`${own ? "Browsers set for this ticket" : `Browsers: ${follow}`}, ${NEXT_RUN}`}>
       <span className={`select${own ? " chip-set" : ""}`}>
         <button type="button" className="select-trigger" aria-haspopup="dialog" aria-label={`Browsers for this ticket, ${NEXT_RUN}`} onClick={() => setOpen(true)}>
           <span className="select-value">{rows ? value : <><span className="run-key">Browsers</span>{value}</>}</span>
         </button>
       </span>
-      {open && createPortal(<BrowserChoiceDialog title="Browsers for this ticket" intro="From this ticket's next run. Add browsers or sign in to them in More, Browsers."
-        state={state} value={own} follow={follow} onClose={() => setOpen(false)}
+      {open && createPortal(<BrowserChoiceDialog title="Browsers for this ticket" intro="Only browsers this board can use are listed. From this ticket's next run."
+        state={state} value={own} follow={follow} allowed={boardAllowed(state, ownPicks(profile))} onClose={() => setOpen(false)}
         onSave={(browsers) => api.updateTicket(profile.slug, ticket.id, { browsers }).then(() => setOpen(false))} />, document.body)}
     </RunRowOrChip>
   );

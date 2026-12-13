@@ -1,7 +1,8 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { api, subscribe, type BrowserPick, type BrowsersState, type ChromeBrowser } from "../../lib/api";
 import { Modal } from "../../components/Modal";
 import { FormError } from "../../components/formParts";
+import { StarIcon } from "../../components/icons";
 
 /** A board's or ticket's chrome setting meaning "ask each time" (server: chromes.rs ASK_CHROME). */
 export const ASK_CHROME = "ask";
@@ -24,7 +25,7 @@ export function useBrowsers(): BrowsersState | null {
 
 const samePick = (a: BrowserPick, b: BrowserPick) => a.kind === b.kind && (a.id ?? "") === (b.id ?? "");
 
-/** The default board browser's name ("Any board browser" starts there). */
+/** The default board browser's name (a board with no list uses only this one). */
 export function defaultName(state: BrowsersState): string | null {
   return state.boardBrowsers.find((b) => b.default)?.name ?? state.boardBrowsers[0]?.name ?? null;
 }
@@ -33,7 +34,7 @@ export function defaultName(state: BrowsersState): string | null {
 export function pickLabel(p: BrowserPick, state: BrowsersState): string {
   if (p.kind === "any") return "Any board browser";
   if (p.kind === "ask") return "Your own Chrome (ask each time)";
-  if (p.kind === "board") return state.boardBrowsers.find((b) => b.id === p.id)?.name ?? "A removed browser";
+  if (p.kind === "board") return state.boardBrowsers.find((b) => b.id === p.id)?.name ?? `${goneName(p)} (removed)`;
   const c = state.browsers.find((b) => b.deviceId === p.id);
   return c ? `${chromeLabel(c)} (your own Chrome)` : "A removed Chrome";
 }
@@ -56,124 +57,202 @@ export function cleanPicks(draft: BrowserPick[]): BrowserPick[] | null {
   return clean.length ? clean : null;
 }
 
-/** Which of the choices is picked: follow the choice above, any board browser, only these, or the user's own Chrome. */
-export type ChoiceMode = "follow" | "any" | "only" | "own";
 
-/** A choice being edited: the mode and the ticks of "Only these" and "My own Chrome" (each kept while switching). */
-export interface ChoiceDraft { mode: ChoiceMode; only: BrowserPick[]; own: BrowserPick[] }
+/** Opens More, Browsers from anywhere (App listens), e.g. the "Need another browser?" link of a ticket's pick. */
+export const OPEN_BROWSERS_EVENT = "ckanban:open-browsers";
+export const openBrowsers = () => window.dispatchEvent(new CustomEvent(OPEN_BROWSERS_EVENT));
+
+/** A saved list without the old "any board browser" pick (that choice is gone: it reads as no list). */
+export function realPicks(list: BrowserPick[] | null | undefined): BrowserPick[] {
+  return (list ?? []).filter((p) => p.kind !== "any");
+}
+
+/** A picked browser that no longer exists (a removed board browser, a forgotten Chrome). */
+export function isGone(p: BrowserPick, state: BrowsersState): boolean {
+  if (p.kind === "board") return !state.boardBrowsers.some((b) => b.id === p.id);
+  if (p.kind === "chrome") return !state.browsers.some((b) => b.deviceId === p.id);
+  return false;
+}
+
+/** A removed browser's name, guessed back from its id (a board browser's id is its name as a slug). */
+export function goneName(p: BrowserPick): string {
+  if (p.kind !== "board" || !p.id) return "A removed Chrome";
+  const words = p.id.replace(/-+/g, " ").trim();
+  return words ? words[0].toUpperCase() + words.slice(1) : "A removed browser";
+}
 
 /**
- * The draft for a saved list. `follows`: this level can follow a choice above (a ticket the board's, a schedule the
- * board's): then nothing saved means follow. Without one, nothing saved means any board browser.
+ * The browsers a board can use (server: the same rule): its list, or only the default board browser when it has
+ * none. A board with a list gets exactly that list; the default isn't added.
+ */
+export function boardAllowed(state: BrowsersState, boardList: BrowserPick[] | null | undefined): BrowserPick[] {
+  const own = realPicks(boardList);
+  if (own.length) return own;
+  const def = state.boardBrowsers.find((b) => b.default) ?? state.boardBrowsers[0];
+  return def ? [{ kind: "board", id: def.id }] : [];
+}
+
+/** "Fatt Interior, Everyday" for a board's list, or "Default only (Everyday)" for a board with none. */
+export function allowedText(state: BrowsersState, boardList: BrowserPick[] | null | undefined): string {
+  const own = realPicks(boardList);
+  if (!own.length) return `Default only${defaultName(state) ? ` (${defaultName(state)})` : ""}`;
+  return own.filter((p) => !isGone(p, state)).map((p) => pickLabel(p, state)).join(", ");
+}
+
+/** Which choice is picked: follow the choice above (a ticket, a schedule), the default only (a board), or only these. */
+export type ChoiceMode = "follow" | "default" | "only";
+
+/** A choice being edited: the mode and the ticks of "Only these", in order (the first is where tasks start). */
+export interface ChoiceDraft { mode: ChoiceMode; only: BrowserPick[] }
+
+/**
+ * The draft for a saved list. `follows`: this level follows a choice above (a ticket or schedule the board's); then
+ * nothing saved means follow. A board's nothing saved means the default browser only.
  */
 export function choiceDraft(value: BrowserPick[] | null | undefined, follows: boolean): ChoiceDraft {
-  const v = value ?? [];
-  const only = v.filter((p) => p.kind === "board");
-  const own = v.filter((p) => p.kind === "chrome" || p.kind === "ask");
-  const mode: ChoiceMode = !v.length ? (follows ? "follow" : "any") : own.length && !only.length ? "own" : only.length ? "only" : "any";
-  return { mode, only, own };
+  const only = realPicks(value);
+  return { mode: only.length ? "only" : follows ? "follow" : "default", only };
 }
 
-/** The list a draft saves (null: nothing, which means follow, or any where there is nothing to follow). */
-export function choicePicks(d: ChoiceDraft, follows: boolean): BrowserPick[] | null {
-  if (d.mode === "follow") return null;
-  if (d.mode === "any") return follows ? [{ kind: "any" }] : null;
-  return cleanPicks(d.mode === "only" ? d.only : d.own);
+/** The list a draft saves (null: nothing, which means follow, or the default only for a board). */
+export function choicePicks(d: ChoiceDraft): BrowserPick[] | null {
+  return d.mode === "only" ? cleanPicks(d.only) : null;
 }
 
-/** Why a draft can't be saved yet, in plain words, or null. */
-export function choiceProblem(d: ChoiceDraft): string | null {
-  if (d.mode === "only" && !d.only.length) return "Tick at least one browser.";
-  if (d.mode === "own" && !d.own.length) return "Tick one of your Chromes, or Ask each time.";
+/** Why a draft can't be saved yet, in plain words, or null. `allowed`: the board's browsers (a ticket's pick). */
+export function choiceProblem(d: ChoiceDraft, allowed?: BrowserPick[]): string | null {
+  if (d.mode !== "only") return null;
+  if (!d.only.length) return "Tick at least one browser.";
+  if (allowed && d.only.some((p) => !allowed.some((a) => samePick(a, p)))) return "Untick the browsers this board can't use.";
   return null;
 }
 
-/**
- * Board, ticket and schedule browser choice (mockup d): "Any board browser" (the default, starting in the default
- * browser), "Only these" with ticks, and "My own Chrome (Claude only)" only while the own-Chrome opt-in is on (or
- * already picked). With `follow`, a first choice follows the board's (or main ticket's) choice.
- */
-export function BrowserChoice({ state, draft, onChange, follow }: {
-  state: BrowsersState;
-  draft: ChoiceDraft;
-  onChange: (next: ChoiceDraft) => void;
-  /** "Board's choice (Any board browser)": shown first when this level can follow a choice above. */
-  follow?: string | null;
-}) {
+type Opt = { pick: BrowserPick; label: ReactNode; hint?: string; warn?: boolean };
+
+/** Radio rows and tick lists shared by the board's and a ticket's choice. */
+function useChoiceParts(draft: ChoiceDraft, onChange: (next: ChoiceDraft) => void) {
   const uid = useId();
-  const def = defaultName(state);
-  const showOwn = state.ownChrome || draft.mode === "own" || draft.own.length > 0;
-  const setMode = (mode: ChoiceMode) => onChange({ ...draft, mode });
-  // Following with nothing left to follow (the feature was taken off a schedule) is any board browser.
-  const mode: ChoiceMode = draft.mode === "follow" && !follow ? "any" : draft.mode;
-  const tick = (key: "only" | "own", pick: BrowserPick, on: boolean) =>
-    onChange({ ...draft, [key]: on ? [...draft[key], pick] : draft[key].filter((p) => !samePick(p, pick)) });
-
-  // Board browsers to tick, then a ticked one that was removed (so it can be unticked).
-  const boardOpts: { pick: BrowserPick; label: string; hint?: string }[] = state.boardBrowsers.map((b) => ({
-    pick: { kind: "board", id: b.id }, label: b.name, hint: b.sharing === "single" ? "One task at a time" : undefined,
-  }));
-  for (const p of draft.only) if (!boardOpts.some((o) => samePick(o.pick, p))) boardOpts.push({ pick: p, label: pickLabel(p, state) });
-  const ownOpts: { pick: BrowserPick; label: string }[] = state.browsers.filter((b) => b.name).map((b) => ({ pick: { kind: "chrome", id: b.deviceId }, label: b.name }));
-  for (const p of draft.own) if (p.kind !== "ask" && !ownOpts.some((o) => samePick(o.pick, p))) ownOpts.push({ pick: p, label: pickLabel(p, state) });
-  ownOpts.push({ pick: { kind: "ask" }, label: "Ask each time which one" });
-
-  const radio = (m: ChoiceMode, title: string, sub?: string) => (
-    <label className={`bw-opt${mode === m ? " on" : ""}`}>
-      <input type="radio" name={`${uid}-mode`} checked={mode === m} onChange={() => setMode(m)} />
+  const radio = (m: ChoiceMode, title: string, sub?: ReactNode) => (
+    <label className={`bw-opt${draft.mode === m ? " on" : ""}`}>
+      <input type="radio" name={`${uid}-mode`} checked={draft.mode === m} onChange={() => onChange({ ...draft, mode: m })} />
       <span className="bw-opt-text">
         <span className="bw-opt-title">{title}</span>
         {sub && <span className="bw-opt-sub">{sub}</span>}
       </span>
     </label>
   );
-  const ticks = (key: "only" | "own", opts: { pick: BrowserPick; label: string; hint?: string }[]) => (
-    <div className="bw-ticks" role="group">
-      {opts.map(({ pick, label, hint }) => {
-        const id = `${uid}-${key}-${pick.kind}-${pick.id ?? ""}`;
-        const on = draft[key].some((p) => samePick(p, pick));
+  const tick = (pick: BrowserPick, on: boolean) =>
+    onChange({ ...draft, only: on ? [...draft.only, pick] : draft.only.filter((p) => !samePick(p, pick)) });
+  const ticks = (opts: Opt[], group?: string) => (
+    <div className="bw-ticks" role="group" aria-label={group}>
+      {group && <span className="bw-group">{group}</span>}
+      {opts.map(({ pick, label, hint, warn }) => {
+        const id = `${uid}-${pick.kind}-${pick.id ?? ""}`;
         return (
           <label key={id} htmlFor={id} className="bw-tick">
-            <input id={id} type="checkbox" checked={on} onChange={(e) => tick(key, pick, e.target.checked)} />
-            <span>{label}{hint && <span className="muted small"> · {hint}</span>}</span>
+            <input id={id} type="checkbox" checked={draft.only.some((p) => samePick(p, pick))} onChange={(e) => tick(pick, e.target.checked)} />
+            <span>{label}{hint && <span className={`small ${warn ? "bw-warn-text" : "muted"}`}> · {hint}</span>}</span>
           </label>
         );
       })}
     </div>
   );
+  return { radio, ticks };
+}
 
+/** The ticks a board's "Only these" offers: its board browsers, then your own Chromes while allowed (or picked). */
+function boardOptions(state: BrowsersState, draft: ChoiceDraft): { board: Opt[]; own: Opt[] } {
+  const board: Opt[] = state.boardBrowsers.map((b) => ({
+    pick: { kind: "board", id: b.id }, label: b.default ? <>{b.name}<StarIcon size={12} className="bw-star" aria-hidden={false} aria-label="Default" role="img" /></> : b.name, hint: b.sharing === "single" ? "One task at a time" : undefined,
+  }));
+  const own: Opt[] = state.browsers.filter((b) => b.name).map((b) => ({ pick: { kind: "chrome", id: b.deviceId }, label: b.name }));
+  // A ticked browser that was removed stays, so it can be unticked.
+  for (const p of draft.only) {
+    if (!isGone(p, state)) continue;
+    (p.kind === "board" ? board : own).push({ pick: p, label: goneName(p), hint: "removed", warn: true });
+  }
+  const showOwn = state.ownChrome || draft.only.some((p) => p.kind === "chrome" || p.kind === "ask");
+  if (showOwn) own.push({ pick: { kind: "ask" }, label: "Ask each time which one" });
+  return { board, own: showOwn ? own : [] };
+}
+
+/**
+ * A board's browsers (mockup a, Change): "Default browser only" (no list) or "Only these", ticks of board browsers
+ * and your own Chromes. It is a hard limit: tasks, schedules and AIs on the board can't pick others.
+ */
+export function BoardBrowsersChoice({ state, draft, onChange }: { state: BrowsersState; draft: ChoiceDraft; onChange: (next: ChoiceDraft) => void }) {
+  const def = defaultName(state);
+  // Switching to "Only these" with nothing ticked starts from what the board has now: the default browser.
+  const change = (next: ChoiceDraft) =>
+    onChange(next.mode === "only" && draft.mode !== "only" && !next.only.length ? { ...next, only: boardAllowed(state, null) } : next);
+  const { radio, ticks } = useChoiceParts(draft, change);
+  const opts = boardOptions(state, draft);
   return (
     <div className="bw-choice" role="radiogroup">
-      {follow && radio("follow", follow)}
-      {radio("any", "Any board browser",
-        def ? `Starts in ${def} (the default). The AI may switch to another browser when its note fits the job better.` : "Starts in the default board browser.")}
-      {radio("only", "Only these")}
-      {mode === "only" && (boardOpts.length ? ticks("only", boardOpts) : <p className="muted small bw-ticks">No board browsers yet. Add one in More, Browsers.</p>)}
-      {showOwn && radio("own", "My own Chrome (Claude only)",
-        `Uses the Claude extension and the account it is signed in to. Codex, Gemini and Grok fall back to ${def ?? "the default browser"}.${state.ownChrome ? "" : " Turned off in More, Browsers: pick another to keep it working."}`)}
-      {showOwn && mode === "own" && ticks("own", ownOpts)}
+      {radio("default", "Default browser only",
+        def ? <>{def}<StarIcon size={12} className="bw-star" aria-hidden={false} aria-label="Default" role="img" />. Changes if you make another browser the default.</> : "No board browsers yet.")}
+      {radio("only", "Only these", "The first one ticked is where tasks start.")}
+      {draft.mode === "only" && (
+        <>
+          {opts.board.length ? ticks(opts.board, "Board browsers") : <p className="muted small bw-ticks">No board browsers yet. Add one with New browser.</p>}
+          {opts.own.length > 0 && ticks(opts.own, "Your own Chrome (Claude only)")}
+        </>
+      )}
     </div>
   );
 }
 
-/** A window to change one level's choice (a board's or a ticket's), with Cancel and Save at the bottom (mockup d). */
-export function BrowserChoiceDialog({ title, intro, state, value, follow, onSave, onClose }: {
+/**
+ * A ticket's or schedule's browsers (mockup c): follow the board's (or feature's) choice, or only some of the
+ * browsers the board can use. Nothing outside the board's list is offered; a saved pick outside it shows, marked,
+ * so it can be unticked. Ends with a link to More, Browsers to add one to the board.
+ */
+export function BrowserChoice({ state, draft, onChange, follow, allowed, onMore }: {
+  state: BrowsersState;
+  draft: ChoiceDraft;
+  onChange: (next: ChoiceDraft) => void;
+  /** "Board's choice (Fatt Interior, Everyday)": the first choice. */
+  follow: string;
+  /** The browsers the board can use (boardAllowed). */
+  allowed: BrowserPick[];
+  /** Before More, Browsers opens (a picker window closes itself first). */
+  onMore?: () => void;
+}) {
+  const { radio, ticks } = useChoiceParts(draft, onChange);
+  const opts: Opt[] = allowed.map((pick) => ({ pick, label: pickLabel(pick, state), hint: isGone(pick, state) ? "removed" : undefined, warn: isGone(pick, state) }));
+  for (const p of draft.only) {
+    if (!opts.some((o) => samePick(o.pick, p))) opts.push({ pick: p, label: pickLabel(p, state), hint: "not on this board's list", warn: true });
+  }
+  return (
+    <div className="bw-choice" role="radiogroup">
+      {radio("follow", follow)}
+      {radio("only", "Only these")}
+      {draft.mode === "only" && (opts.length ? ticks(opts) : <p className="muted small bw-ticks">This board has no browsers yet.</p>)}
+      <p className="muted small bw-more">
+        Need another browser? Add it to this board in{" "}
+        <button type="button" className="link-btn" onClick={() => { onMore?.(); openBrowsers(); }}>More, Browsers</button>.
+      </p>
+    </div>
+  );
+}
+
+/** A window to change one level's choice, with Cancel and Save at the bottom; a refusal shows the server's words. */
+function ChoiceDialog({ title, intro, value, follows, onSave, onClose, children, problemFor }: {
   title: string;
   intro: string;
-  state: BrowsersState;
   value: BrowserPick[] | null;
-  /** The choice above this one, to follow ("Board's choice (…)"); none for a board. */
-  follow?: string | null;
+  follows: boolean;
   onSave: (next: BrowserPick[] | null) => Promise<void>;
   onClose: () => void;
+  children: (draft: ChoiceDraft, setDraft: (d: ChoiceDraft) => void) => ReactNode;
+  problemFor: (d: ChoiceDraft) => string | null;
 }) {
-  const follows = !!follow;
   const [draft, setDraft] = useState(() => choiceDraft(value, follows));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const next = choicePicks(draft, follows);
-  const changed = JSON.stringify(next) !== JSON.stringify(value?.length ? value : null);
-  const problem = choiceProblem(draft);
+  const next = choicePicks(draft);
+  const changed = JSON.stringify(next) !== JSON.stringify(cleanPicks(realPicks(value)));
+  const problem = problemFor(draft);
   const save = async () => {
     if (!changed) return onClose();
     setBusy(true);
@@ -190,7 +269,7 @@ export function BrowserChoiceDialog({ title, intro, state, value, follow, onSave
     <Modal title={title} onClose={onClose} guard={changed} guardKind="changes" className="bw-choice-modal">
       <div className="bw-choice-body">
         <p className="muted small bw-intro">{intro}</p>
-        <BrowserChoice state={state} draft={draft} onChange={setDraft} follow={follow} />
+        {children(draft, setDraft)}
         <FormError>{error}</FormError>
         <div className="bw-foot">
           {problem && <span className="why-off">{problem}</span>}
@@ -199,5 +278,38 @@ export function BrowserChoiceDialog({ title, intro, state, value, follow, onSave
         </div>
       </div>
     </Modal>
+  );
+}
+
+/** Change one board's browsers (mockup a). */
+export function BoardBrowsersDialog({ state, board, onSave, onClose }: {
+  state: BrowsersState;
+  board: { name: string; browsers: BrowserPick[] | null; chrome: string | null };
+  onSave: (next: BrowserPick[] | null) => Promise<void>;
+  onClose: () => void;
+}) {
+  return (
+    <ChoiceDialog title={`Browsers for ${board.name}`} intro="Tasks, schedules and AIs on this board can only use these."
+      value={ownPicks(board)} follows={false} onSave={onSave} onClose={onClose} problemFor={(d) => choiceProblem(d)}>
+      {(draft, setDraft) => <BoardBrowsersChoice state={state} draft={draft} onChange={setDraft} />}
+    </ChoiceDialog>
+  );
+}
+
+/** Change a ticket's browsers (mockup c): only the board's, or follow the choice above. */
+export function BrowserChoiceDialog({ title, intro, state, value, follow, allowed, onSave, onClose }: {
+  title: string;
+  intro: string;
+  state: BrowsersState;
+  value: BrowserPick[] | null;
+  follow: string;
+  allowed: BrowserPick[];
+  onSave: (next: BrowserPick[] | null) => Promise<void>;
+  onClose: () => void;
+}) {
+  return (
+    <ChoiceDialog title={title} intro={intro} value={value} follows onSave={onSave} onClose={onClose} problemFor={(d) => choiceProblem(d, allowed)}>
+      {(draft, setDraft) => <BrowserChoice state={state} draft={draft} onChange={setDraft} follow={follow} allowed={allowed} onMore={onClose} />}
+    </ChoiceDialog>
   );
 }
