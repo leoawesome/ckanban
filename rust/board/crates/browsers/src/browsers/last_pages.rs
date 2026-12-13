@@ -16,8 +16,9 @@ use serde_json::{Value, json};
 pub const MAX_PAGES: usize = 5;
 /// Pages older than this aren't offered any more.
 pub const KEEP_DAYS: u64 = 30;
-/// A longer address is left out (after cleaning).
-const MAX_URL: usize = 500;
+/// A longer address is left out (after cleaning). Kept short: a page can set its own address, and the address
+/// reaches the next run's prompt.
+const MAX_URL: usize = 200;
 /// The folder under a board's folder that holds each schedule's last pages.
 pub const SCHEDULE_PAGES_DIR: &str = "schedule-pages";
 
@@ -36,37 +37,43 @@ pub fn schedule_dir(board_folder: &Path, schedule_id: &str) -> Option<PathBuf> {
     safe_name(schedule_id).then(|| board_folder.join(SCHEDULE_PAGES_DIR).join(schedule_id))
 }
 
-/// Words in a path or host part that mark a sign-in, sign-out or callback page: its query and fragment are dropped.
+/// Words in a path segment or the host's first label that mark a sign-in, sign-out, invite or callback page: the path
+/// is cut after that segment and the query dropped (tokens sit in `/magic-link/<token>`, `/invite/<token>`...).
 const AUTH_PARTS: &[&str] = &[
     "login", "log-in", "logout", "signin", "sign-in", "sign_in", "signout", "sign-out", "signup", "sign-up", "oauth", "oauth2", "auth", "authorize",
     "authenticate", "callback", "sso", "saml", "token", "verify", "verification", "confirm", "magic-link", "reset", "reset-password", "password",
     "2fa", "mfa", "otp", "invite", "accounts", "account", "session", "consent",
 ];
 
-/// Parts of a query or fragment key that may carry a secret: the whole query (or fragment) is dropped.
+/// Parts of a query key that may carry a secret: the whole query is dropped.
 const SECRET_KEYS: &[&str] = &[
     "token", "code", "key", "secret", "sig", "auth", "sess", "pass", "pwd", "state", "ticket", "otp", "jwt", "nonce", "credential", "assertion",
     "saml", "hash", "hmac", "signature", "expires", "access", "refresh", "invite", "magic", "login", "email", "phone",
 ];
+/// Short secret words matched only as a whole word of the key (`sid`, `_sid`), so `sidebar` stays.
+const SECRET_WORDS: &[&str] = &["sid"];
 
-fn auth_path(host: &str, path: &str) -> bool {
-    let first = host.split('.').next().unwrap_or("");
-    let lower = path.to_ascii_lowercase();
-    AUTH_PARTS.contains(&first) || lower.split(['/', '.', ';']).any(|seg| AUTH_PARTS.contains(&seg))
+/// Whether a path segment (raw, without `;params`) is a sign-in, invite or callback word: matched after
+/// percent-decoding, as a whole or by its parts split at `.`, `-`, `_` and `/` (`login.php`, `shared_invite`).
+fn auth_segment(seg: &str) -> bool {
+    let dec = percent_encoding::percent_decode_str(seg).decode_utf8_lossy().to_ascii_lowercase();
+    AUTH_PARTS.contains(&dec.as_str()) || dec.split(['.', '-', '_', '/', ';']).any(|w| AUTH_PARTS.contains(&w))
 }
 
-/// Whether a query or fragment (`a=1&b=2`) looks like it may carry a secret.
+/// Whether a query (`a=1&b=2`) looks like it may carry a secret.
 fn secret_pairs(s: &str) -> bool {
     s.split(['&', ';']).any(|pair| {
         let Some((k, _)) = pair.split_once('=') else { return false };
-        let k = k.to_ascii_lowercase();
-        SECRET_KEYS.iter().any(|w| k.contains(w))
+        let k = percent_encoding::percent_decode_str(k).decode_utf8_lossy().to_ascii_lowercase();
+        SECRET_KEYS.iter().any(|w| k.contains(w)) || k.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| SECRET_WORDS.contains(&w))
     })
 }
 
-/// An address safe to keep: http(s) only, no user name or password, no fragment or query on a sign-in or callback
-/// page, and no query or fragment that has a key which may carry a secret (token, code, state, sig...). None when it
-/// isn't worth keeping (about:blank, chrome://, data:, file:, too long).
+/// An address safe to keep: http(s) only, no user name or password, never a fragment (share links keep their key
+/// there), no `;params` in the path (`;jsessionid=`), on a sign-in, invite or callback page the path cut after that
+/// segment (all of it when the host is one, like `accounts.`) and no query, and no query that has a key which may
+/// carry a secret (token, code, state, sid...). None when it isn't worth keeping (about:blank, chrome://, data:,
+/// file:, longer than `MAX_URL`).
 pub fn clean_url(raw: &str) -> Option<String> {
     let mut u = url::Url::parse(raw.trim()).ok()?;
     if !matches!(u.scheme(), "http" | "https") || u.host_str().is_none() {
@@ -74,13 +81,26 @@ pub fn clean_url(raw: &str) -> Option<String> {
     }
     let _ = u.set_username("");
     let _ = u.set_password(None);
+    u.set_fragment(None);
     let host = u.host_str().unwrap_or("").to_ascii_lowercase();
-    let auth = auth_path(&host, u.path());
+    let mut auth = AUTH_PARTS.contains(&host.split('.').next().unwrap_or(""));
+    let mut keep: Vec<String> = Vec::new();
+    if !auth {
+        for seg in u.path_segments().into_iter().flatten() {
+            let seg = seg.split(';').next().unwrap_or("");
+            keep.push(seg.to_string());
+            if auth_segment(seg) {
+                auth = true;
+                break;
+            }
+        }
+    }
+    let path = format!("/{}", keep.join("/"));
+    if path != u.path() {
+        u.set_path(&path);
+    }
     if auth || u.query().is_some_and(secret_pairs) {
         u.set_query(None);
-    }
-    if auth || u.fragment().is_some_and(|f| secret_pairs(f) || f.len() > 200) {
-        u.set_fragment(None);
     }
     let s = u.to_string();
     (s.len() <= MAX_URL).then_some(s)
@@ -96,10 +116,23 @@ pub fn page_name(url: &str) -> String {
     if s.chars().count() > 80 { format!("{}…", s.chars().take(79).collect::<String>()) } else { s }
 }
 
+/// For a schedule's folder (`<board folder>/schedule-pages/<id>`): whether that schedule's file
+/// (`<board folder>/schedules/<id>.json`, core's `DataDir::schedule`) is gone, so a run that outlives its deleted
+/// schedule doesn't write the folder again. False for any other folder.
+fn schedule_gone(dir: &Path) -> bool {
+    let (Some(parent), Some(id)) = (dir.parent(), dir.file_name().and_then(|n| n.to_str())) else { return false };
+    if parent.file_name().and_then(|n| n.to_str()) != Some(SCHEDULE_PAGES_DIR) {
+        return false;
+    }
+    let Some(board) = parent.parent() else { return true };
+    !board.join("schedules").join(format!("{id}.json")).is_file()
+}
+
 /// Saves a browser's last pages in `dir` (cleaned, without repeats, at most `MAX_PAGES`), over the old file. Nothing
-/// is written when no page is worth keeping, so the previous run's pages stay. Returns whether it wrote.
+/// is written when no page is worth keeping, so the previous run's pages stay, nor in the folder of a schedule that
+/// no longer exists. Returns whether it wrote.
 pub fn save(dir: &Path, browser: &str, urls: &[String], now_ms: u64) -> std::io::Result<bool> {
-    if !safe_name(browser) {
+    if !safe_name(browser) || schedule_gone(dir) {
         return Ok(false);
     }
     let mut keep: Vec<String> = Vec::new();
@@ -142,11 +175,11 @@ mod tests {
     #[test]
     fn cleaning_keeps_plain_pages_and_drops_what_may_carry_secrets() {
         assert_eq!(clean_url("https://github.com/a/b/pulls?q=is%3Aopen").as_deref(), Some("https://github.com/a/b/pulls?q=is%3Aopen"));
-        assert_eq!(clean_url("https://mail.google.com/mail/u/0/#inbox/FMfcg").as_deref(), Some("https://mail.google.com/mail/u/0/#inbox/FMfcg"));
-        assert_eq!(clean_url("https://app.example.com/oauth/callback?code=abc&state=x").as_deref(), Some("https://app.example.com/oauth/callback"));
+        assert_eq!(clean_url("https://mail.google.com/mail/u/0/#inbox/FMfcg").as_deref(), Some("https://mail.google.com/mail/u/0/"));
+        assert_eq!(clean_url("https://app.example.com/oauth/callback?code=abc&state=x").as_deref(), Some("https://app.example.com/oauth"));
         assert_eq!(clean_url("https://example.com/page?access_token=abc").as_deref(), Some("https://example.com/page"));
         assert_eq!(clean_url("https://example.com/p#id_token=abc&x=1").as_deref(), Some("https://example.com/p"));
-        assert_eq!(clean_url("https://accounts.google.com/o/x?continue=y#z").as_deref(), Some("https://accounts.google.com/o/x"));
+        assert_eq!(clean_url("https://accounts.google.com/o/x?continue=y#z").as_deref(), Some("https://accounts.google.com/"));
         assert_eq!(clean_url("https://user:pw@example.com/x").as_deref(), Some("https://example.com/x"));
         assert_eq!(clean_url("https://shop.com/login?next=/cart").as_deref(), Some("https://shop.com/login"));
         assert_eq!(clean_url("https://x.com/reset-password?Email=a%40b.c").as_deref(), Some("https://x.com/reset-password"));
@@ -155,6 +188,51 @@ mod tests {
         assert_eq!(clean_url("file:///etc/passwd"), None);
         assert_eq!(clean_url("data:text/html,hi"), None);
         assert_eq!(clean_url(&format!("https://e.com/{}", "a".repeat(600))), None);
+    }
+
+    #[test]
+    fn fragments_go_and_sign_in_or_invite_paths_are_cut() {
+        // Share links keep their key in the fragment.
+        assert_eq!(clean_url("https://mega.nz/file/AbC#KeyKeyKey").as_deref(), Some("https://mega.nz/file/AbC"));
+        assert_eq!(clean_url("https://excalidraw.com/#json=id,KEY").as_deref(), Some("https://excalidraw.com/"));
+        assert_eq!(clean_url("https://app.com/#/reset-password/TOKEN").as_deref(), Some("https://app.com/"));
+        // Tokens in the path after a sign-in, invite or magic-link segment.
+        assert_eq!(clean_url("https://app.com/magic-link/TOKEN123").as_deref(), Some("https://app.com/magic-link"));
+        assert_eq!(clean_url("https://app.com/team/invite/TOKEN?x=1").as_deref(), Some("https://app.com/team/invite"));
+        assert_eq!(clean_url("https://join.slack.com/t/ws/shared_invite/zt-abc123").as_deref(), Some("https://join.slack.com/t/ws/shared_invite"));
+        assert_eq!(clean_url("https://x.com/reset-password/TOKEN").as_deref(), Some("https://x.com/reset-password"));
+        // Matched after percent-decoding.
+        assert_eq!(clean_url("https://app.com/%6Cogin/TOKEN").as_deref(), Some("https://app.com/%6Cogin"));
+        assert_eq!(clean_url("https://app.com/Magic%2DLink/TOKEN").as_deref(), Some("https://app.com/Magic%2DLink"));
+        // ;params such as jsessionid go from every segment.
+        assert_eq!(clean_url("https://shop.com/cart;jsessionid=ABC/items").as_deref(), Some("https://shop.com/cart/items"));
+        assert_eq!(clean_url("https://shop.com/login;jsessionid=ABC/next").as_deref(), Some("https://shop.com/login"));
+        // sid is a secret key, as a whole word; sidebar is not.
+        assert_eq!(clean_url("https://e.com/p?sid=abc").as_deref(), Some("https://e.com/p"));
+        assert_eq!(clean_url("https://e.com/p?x_sid=abc").as_deref(), Some("https://e.com/p"));
+        assert_eq!(clean_url("https://e.com/p?sidebar=1").as_deref(), Some("https://e.com/p?sidebar=1"));
+        // Plain pages keep their path.
+        assert_eq!(clean_url("https://github.com/a/b/").as_deref(), Some("https://github.com/a/b/"));
+        assert_eq!(clean_url("https://e.com").as_deref(), Some("https://e.com/"));
+        // At most 200 characters.
+        assert!(clean_url(&format!("https://e.com/{}", "a".repeat(180))).is_some());
+        assert_eq!(clean_url(&format!("https://e.com/{}", "a".repeat(190))), None);
+    }
+
+    #[test]
+    fn a_deleted_schedule_gets_no_pages_folder_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = schedule_dir(tmp.path(), "abc123").unwrap();
+        let urls = vec!["https://e.com/a".to_string()];
+        // No schedule file: nothing written, no folder made.
+        assert!(!save(&dir, "everyday", &urls, 1).unwrap());
+        assert!(!dir.exists());
+        std::fs::create_dir_all(tmp.path().join("schedules")).unwrap();
+        std::fs::write(tmp.path().join("schedules").join("abc123.json"), "{}").unwrap();
+        assert!(save(&dir, "everyday", &urls, 1).unwrap());
+        assert_eq!(load(&dir, "everyday", 2), urls);
+        // A ticket's own folder needs no schedule.
+        assert!(save(&ticket_dir(&tmp.path().join("t1")), "everyday", &urls, 1).unwrap());
     }
 
     #[test]

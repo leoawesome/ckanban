@@ -331,7 +331,7 @@ describe("board browsers (/api/board-browsers)", () => {
     const system = run.args[run.args.indexOf("--append-system-prompt") + 1] as string;
     expect(system).toContain("Pages from this task's last run");
     expect(system).toContain('Last time you had github.com/acme/app/pulls open in "Everyday": https://github.com/acme/app/pulls?q=is%3Aopen');
-    expect(system).toContain('Last time you had app.example.com/oauth/callback open in "Everyday": https://app.example.com/oauth/callback\n');
+    expect(system).toContain('Last time you had app.example.com/oauth open in "Everyday": https://app.example.com/oauth\n');
     expect(system).not.toContain("code=abc");
     expect(system).not.toContain("about:blank");
     await stopRun(t);
