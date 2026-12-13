@@ -211,7 +211,7 @@ impl RunLoop {
             return Err(RunError { status: 409, message: "no other Claude account has usage left and is signed in".into() });
         };
         let name = to.name.clone();
-        self.patch(slug, id, obj(json!({ "noChromeRun": { "account": to.id, "at": ckanban_core::time::iso(self.now()) } })))?;
+        self.patch(slug, id, obj(json!({ "noChromeRun": { "account": to.id, "at": ckanban_core::time::iso(self.now()), "chrome": chrome } })))?;
         let a_name = a.get(&a.chrome).map(|c| c.name.clone()).unwrap_or_else(|| "A".into());
         if chrome {
             self.note(slug, id, &format!("Running on {name} from now on, without Claude in Chrome. Tap Use {a_name} again to switch back."));
@@ -417,6 +417,8 @@ mod tests {
         let id2 = id.clone();
         assert_eq!(tokio::task::spawn_blocking(move || runs.run_without_chrome("b", &id2)).await.unwrap().unwrap(), "B");
         assert_eq!(choice(&b, &id).as_deref(), Some("b"));
+        // The choice says it was made on a wait for Chrome's account (the UI then says "without Claude in Chrome").
+        assert_eq!(b.core.tickets.get("b", &id).unwrap().get("noChromeRun").and_then(|c| c.get("chrome")), Some(&Value::Bool(true)));
         // Every later run is on B without Claude in Chrome and isn't tied to Chrome's account.
         let t = b.core.tickets.get("b", &id).unwrap();
         let setup = b.runs.run_setup("b", &t, &Map::new(), false, "s", true, None, None, None, "out");
@@ -430,6 +432,19 @@ mod tests {
         let (core2, runs2) = open(b.d.path(), profile);
         let t2 = core2.tickets.get("b", &id).unwrap();
         assert_eq!(runs2.no_chrome_choice("b", &t2).as_deref(), Some("b"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn continue_on_b_for_a_plain_wait_is_not_a_chrome_choice() {
+        let b = board();
+        let id = waits_for_a(&b, "Refactor", json!({ "browsers": null,
+            "limit": { "account": "default", "resetAt": "2099-01-01T00:00:00.000Z", "auto": true },
+            "claudeAccount": { "id": "default", "name": "A", "chrome": false } }));
+        let runs = b.runs.clone();
+        let id2 = id.clone();
+        assert_eq!(tokio::task::spawn_blocking(move || runs.run_without_chrome("b", &id2)).await.unwrap().unwrap(), "B");
+        assert_eq!(b.core.tickets.get("b", &id).unwrap().get("noChromeRun").and_then(|c| c.get("chrome")), Some(&Value::Bool(false)));
+        wait_for("the run's end", || !b.runs.is_running("b", &id)).await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

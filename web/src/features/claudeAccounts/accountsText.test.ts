@@ -95,7 +95,18 @@ describe("Running on B line", () => {
   const acc = (id: string, name: string) => ({ id, name, email: null, signedIn: true, usage: null });
   const s = { active: "default", chrome: "default", home: "default", auto: true, accounts: [acc("default", "A"), acc("b", "B")] };
   test("names the chosen account and Chrome's", () => {
-    expect(noChromeRunLine({ noChromeRun: { account: "b" } }, s)).toEqual({ on: "B", chrome: "A" });
+    expect(noChromeRunLine({ noChromeRun: { account: "b", chrome: true } }, s)).toEqual({ on: "B", chrome: "A", noChrome: true });
+  });
+  test("says without Claude in Chrome only for a choice made on a Chrome wait", () => {
+    expect(noChromeRunLine({ noChromeRun: { account: "b", chrome: false } }, s)?.noChrome).toBe(false);
+    // The saved flag wins over the ticket's Chrome pick.
+    expect(noChromeRunLine({ noChromeRun: { account: "b", chrome: false }, browsers: [{ kind: "chrome" }] }, s)?.noChrome).toBe(false);
+  });
+  test("older choices without the flag: only a ticket that picked Chrome", () => {
+    expect(noChromeRunLine({ noChromeRun: { account: "b" } }, s)?.noChrome).toBe(false);
+    expect(noChromeRunLine({ noChromeRun: { account: "b" }, browsers: [{ kind: "board" }] }, s)?.noChrome).toBe(false);
+    expect(noChromeRunLine({ noChromeRun: { account: "b" }, browsers: [{ kind: "chrome" }] }, s)?.noChrome).toBe(true);
+    expect(noChromeRunLine({ noChromeRun: { account: "b" }, chrome: "Personal" }, s)?.noChrome).toBe(true);
   });
   test("hidden with none chosen or one account", () => {
     expect(noChromeRunLine({ noChromeRun: null }, s)).toBeNull();

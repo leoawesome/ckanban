@@ -885,7 +885,8 @@ Each bot (`claude`, `you` or a teammate in handle form: lowercase letters, digit
   signed in and isn't the one the ticket waits on, else the first such one in list order, without `--chrome`; 202
   `{account: name, ticket}`. 409 when the ticket isn't waiting on a Claude usage limit, is running, or no other
   account has usage left. The choice lasts: the ticket holds
-  `noChromeRun` `{account, at}` (kept on the ticket, so across restarts) and every later run of it (chat replies,
+  `noChromeRun` `{account, at, chrome}` (`chrome`: whether it was a wait for Chrome's account, so the UI says
+  "without Claude in Chrome" only then; older choices lack it; kept on the ticket, so across restarts) and every later run of it (chat replies,
   automatic continues, continue) runs on that account without `--chrome` and never waits for Chrome's account. A task
   of a main ticket with no `noChromeRun` of its own follows its main ticket's; a task already waiting for Chrome's
   account then carries on with that account at the next limit-watcher pass. Note on the tap: "Running on B from now

@@ -2601,7 +2601,7 @@ button.your-turn.go:focus-visible { outline: 2px solid currentColor; outline-off
   .panel-body.details-closed { grid-template-columns: 1fr; }
 }
 
-/* "Running on B, without Claude in Chrome" + "Use A again" just above the message box (ComposerStrip.tsx AccountLine). */
+/* "Running on B" (", without Claude in Chrome" after a Chrome wait) + "Use A again" just above the message box (ComposerStrip.tsx AccountLine). */
 .acct-line { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); font-size: var(--fs-sm); color: var(--muted); background: var(--surface-2); border-radius: var(--r-sm); padding: var(--sp-2) var(--sp-3h); }
 .acct-line > span { flex: 1 1 200px; min-width: 0; }
 .acct-line b { color: var(--text); }

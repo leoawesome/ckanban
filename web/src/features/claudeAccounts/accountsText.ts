@@ -88,15 +88,25 @@ export function otherAccount(s: ClaudeAccountsState | null, aUsage: UsageResult 
 export const runOnOtherHint = (name: string): string =>
   `This chat keeps running on ${name}, without Claude in Chrome, until you switch back.`;
 
+/** A ticket set to use the user's own Chrome (a Chrome pick in `browsers`, or the old `chrome` field), as the server's
+ *  `claude_accounts::chrome_why` decides. */
+const picksChrome = (t: { browsers?: { kind: string }[] | null; chrome?: string | null }): boolean =>
+  !!t.browsers?.some((b) => b.kind === "chrome") || !!t.chrome;
+
 /**
- * The line above a chat's message box while it runs on another account without Chrome (`noChromeRun`, which names
- * the account by id): the account's name and Chrome's account's name, for "Use A again". Null with one account or none
- * chosen.
+ * The line above a chat's message box while it runs on another account (`noChromeRun`, which names the account by
+ * id): the account's name, Chrome's account's name for "Use A again", and noChrome: whether to add "without Claude in
+ * Chrome" (the choice was made on a wait for Chrome's account, `noChromeRun.chrome`; older choices lack it, then
+ * whether the ticket picked Chrome). Null with one account or none chosen.
  */
-export function noChromeRunLine(t: { noChromeRun?: { account: string } | null }, s: ClaudeAccountsState | null): { on: string; chrome: string } | null {
+export function noChromeRunLine(
+  t: { noChromeRun?: { account: string; chrome?: boolean } | null; browsers?: { kind: string }[] | null; chrome?: string | null },
+  s: ClaudeAccountsState | null,
+): { on: string; chrome: string; noChrome: boolean } | null {
   const id = t.noChromeRun?.account;
   if (!id || !several(s)) return null;
-  return { on: accountById(s, id)?.name ?? id, chrome: accountById(s, s.chrome)?.name ?? "A" };
+  const noChrome = t.noChromeRun!.chrome ?? picksChrome(t);
+  return { on: accountById(s, id)?.name ?? id, chrome: accountById(s, s.chrome)?.name ?? "A", noChrome };
 }
 
 /**

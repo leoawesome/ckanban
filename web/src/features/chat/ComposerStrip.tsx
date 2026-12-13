@@ -59,8 +59,9 @@ export function NeedsYouBar({ detail, onAnswer, answerLabel = "Answer", children
 }
 
 /**
- * AccountLine: after "Run on B", one quiet line says the chat keeps running on B without Claude in Chrome, with
- * "Use A again" (A: Chrome's account) to go back. Hidden with one account.
+ * AccountLine: after "Run on B" / "Continue on B", one quiet line says the chat keeps running on B (adding "without
+ * Claude in Chrome" only when it was a wait for Chrome's account), with "Use A again" (A: Chrome's account) to go
+ * back. Hidden with one account.
  */
 export function AccountLine({ slug, ticket, onError }: { slug: string; ticket: Ticket; onError: (msg: string) => void }) {
   const line = noChromeRunLine(ticket, useClaudeAccounts());
@@ -78,9 +79,9 @@ export function AccountLine({ slug, ticket, onError }: { slug: string; ticket: T
   };
   return (
     <div className="acct-line" role="status">
-      <span>Running on <b>{line.on}</b>, without Claude in Chrome</span>
+      <span>Running on <b>{line.on}</b>{line.noChrome ? ", without Claude in Chrome" : ""}</span>
       <button type="button" className="btn ghost small" disabled={busy} onClick={back}
-        title={`Run this chat on ${line.chrome} again, with Claude in Chrome`}>Use {line.chrome} again</button>
+        title={line.noChrome ? `Run this chat on ${line.chrome} again, with Claude in Chrome` : `Run this chat on ${line.chrome} again`}>Use {line.chrome} again</button>
     </div>
   );
 }

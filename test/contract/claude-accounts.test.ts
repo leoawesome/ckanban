@@ -213,7 +213,7 @@ test("run on B: every later run stays on B without Chrome until Use A again", as
   expect(run.env.CLAUDE_CONFIG_DIR).toBe(folder);
   expect(run.args).toContain("--no-chrome");
   const v = await settled(d, SLUG, id, (x) => x.outcome !== "limit");
-  expect(v.noChromeRun).toMatchObject({ account: "b" });
+  expect(v.noChromeRun).toMatchObject({ account: "b", chrome: true });
   expect(v.claudeAccount).toEqual({ id: "b", name: "B", chrome: false });
   // Only for a ticket waiting on a usage limit.
   expect((await d.api("POST", T, { action: "run-without-chrome" })).status).toBe(409);
