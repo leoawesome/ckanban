@@ -122,7 +122,7 @@ describe("plans: a main ticket's run adds tool tickets, and a ticket starts when
       ["Step B", 1, main.id, "plan"],
     ]);
     expect(family[1]).toMatchObject({ task: true, prUrl: null, result: "fake done" });
-    expect(Object.keys(family[0]).sort()).toEqual(["depth", "how", "id", "parent", "prUrl", "result", "resumeCommand", "sessionId", "status", "title", "updatedAt"]);
+    expect(Object.keys(family[0]).sort()).toEqual(["depth", "how", "id", "parent", "prUrl", "result", "resumeCommand", "runPlan", "sessionId", "status", "title", "updatedAt"]);
     // Any member answers with the same family.
     expect((await d.api("GET", `${P}/tickets/${step("Step B").id}/family`)).data.map((r: any) => r.id)).toEqual(family.map((r) => r.id));
     const view = (await d.api("GET", `${P}/tickets/${main.id}/family-view`)).data;

@@ -1,6 +1,6 @@
 //! A ticket's family routes in board mode (`src/api/ticket-info.ts`, `ticket-actions.ts`): `GET family`,
-//! `GET family-view`, `GET`/`POST status`, `POST status/notes`, `POST own-work`, `POST gather`, `POST plan`, and
-//! `merge-into-main` and `land` over R6's landing (`git::landing::Git`), and `POST note` (Claude's short note on its card).
+//! `GET family-view`, `GET`/`POST status`, `POST status/notes`, `POST own-work`, `POST gather`, `POST plan`,
+//! `merge-into-main` and `land` over R6's landing (`git::landing::Git`), `POST note` (Claude's short note on its card) and `POST run-plan` (its live checklist, `run_plan.rs`).
 //! Called from the write routes (`tickets::routes::Writes`) after the board and the ticket were found.
 
 use std::sync::Arc;
@@ -18,7 +18,7 @@ use crate::tickets::writer::{Refusal, bad};
 pub fn wanted(method: &str, rest: &[&str]) -> bool {
     matches!(
         (method, rest),
-        ("GET", ["family"]) | ("GET", ["family-view"]) | ("GET" | "POST", ["status"]) | ("POST", ["status", "notes"]) | ("POST", ["own-work" | "gather" | "plan" | "merge-into-main" | "land" | "note"])
+        ("GET", ["family"]) | ("GET", ["family-view"]) | ("GET" | "POST", ["status"]) | ("POST", ["status", "notes"]) | ("POST", ["own-work" | "gather" | "plan" | "merge-into-main" | "land" | "note" | "run-plan"])
     )
 }
 
@@ -120,6 +120,17 @@ pub fn answer(f: &Arc<Families>, req: &Req, slug: &str, id: &str, rest: &[&str])
             let t = f.tickets.patch(slug, id, p)?;
             json_ok(json!({ "note": t.json.get("runNote").cloned().unwrap_or(Value::Null) }))
         }
+        // set_plan: a ticket's own run keeps its live checklist (`runPlan`), the whole list each call.
+        ("POST", ["run-plan"]) => {
+            if run_ticket(req, slug)?.as_deref() != Some(id) || req.huddle {
+                return Err((403, "set_plan works only from the ticket's own run or chat".into()));
+            }
+            let b = body_obj(req)?;
+            let items = super::run_plan::plan_items(b.get("items")).map_err(|e| (400, e))?;
+            let at = crate::tickets::writer::now();
+            let t = f.tickets.update_with(slug, id, |cur| Ok(super::run_plan::plan_patch(cur, items, &at)))?;
+            json_ok(json!({ "runPlan": t.json.get("runPlan").cloned().unwrap_or(Value::Null) }))
+        }
         ("POST", ["plan"]) => plan(f, req, slug, id),
         // merge_into_main: a tool ticket's own run fast-forwards its main ticket's copy (R6's landing).
         ("POST", ["merge-into-main"]) => {
@@ -216,6 +227,7 @@ fn family(f: &Families, slug: &str, id: &str) -> Result<Reply, Refusal> {
             if let Some(u) = t.json.get("updatedAt") {
                 m.insert("updatedAt".into(), u.clone());
             }
+            m.insert("runPlan".into(), t.json.get("runPlan").cloned().unwrap_or(Value::Null));
             let last = f.reads.viewer.comments.last_ai(&f.tickets.ticket_dir(slug, &t.id));
             m.insert("result".into(), last.map(Value::from).unwrap_or(Value::Null));
             Value::Object(m)

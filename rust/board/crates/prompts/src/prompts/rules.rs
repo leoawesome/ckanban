@@ -43,6 +43,15 @@ macro_rules! card_note_rule {
 }
 pub const CARD_NOTE_RULE: &str = card_note_rule!();
 
+/// The run's live checklist (`set_plan`), shown as a progress line on the card and the list on the ticket: part of
+/// `RESULT_RULE`, so every run kind that works a ticket gets it; planning chats (refine) never get `RESULT_RULE`.
+macro_rules! run_plan_rule {
+    () => {
+        "When you start real work, call the ckanban `set_plan` tool with a short plan (3 to 8 steps). Keep it current: mark a step doing when you start it and done when it is finished, and add, change or drop steps whenever you find more work; the list never limits what you do. Skip it for a quick reply."
+    };
+}
+pub const RUN_PLAN_RULE: &str = run_plan_rule!();
+
 /// The result line and the rules every run that ends with one gets. `$check` is the check rule: the brief chat note
 /// (`BRIEF_RESULT_RULE`) leaves it out, since the full rules sent earlier in that conversation still apply.
 macro_rules! result_rule {
@@ -51,6 +60,8 @@ macro_rules! result_rule {
     " ",
     long_output_rule!(),
     $(" ", $check,)?
+    "\n\n",
+    run_plan_rule!(),
     "\n\n",
     card_note_rule!(),
     "\n\n",
