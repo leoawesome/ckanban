@@ -331,6 +331,9 @@ export interface Ticket {
   /** With several Claude accounts: the one its last run used ("B"); chrome: it needs Chrome, so it stays on Chrome's
    *  account. Missing or null with one account. */
   claudeAccount?: { id?: string; name: string; chrome: boolean } | null;
+  /** "Run on B": this chat runs on that account (an id), without Claude in Chrome, until the user picks Chrome's
+   *  account again ("Use A again") or it runs out. Tasks follow their main ticket's. */
+  noChromeRun?: { account: string; at: string } | null;
   /** The run's account ran out and it carried on with another one (cleared when that run ends). */
   accountSwap?: { from: string; to: string; at: string } | null;
   /** false: automatic continues after the usage limit are off for this ticket. */

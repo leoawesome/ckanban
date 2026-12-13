@@ -6,7 +6,7 @@ import { chromeWaitText, otherAccount, runOnOtherHint } from "../features/claude
 
 /** "Continue now" and "Don't auto-continue" / "Auto-continue" for a ticket waiting on the usage limit. */
 /** secondary: also show the auto-continue switch (the drawer's one-line banner shows it only under Details). */
-/** A ticket waiting for Chrome's account (several Claude accounts) also gets "Run on B now", which runs it without Claude in Chrome. */
+/** A ticket waiting for Chrome's account (several Claude accounts) also gets "Run on B", which keeps it on B without Claude in Chrome until the user switches back. */
 /** plain: "Continue now" isn't the filled button (the hand-off banner already has one). */
 export function LimitActions({ slug, ticket, onError, small, secondary = true, plain = false }: { slug: string; ticket: Ticket; onError: (msg: string) => void; small?: boolean; secondary?: boolean; plain?: boolean }) {
   const [busy, setBusy] = useState(false);
@@ -35,9 +35,9 @@ export function LimitActions({ slug, ticket, onError, small, secondary = true, p
         <button className={`btn${size}`} disabled={busy} aria-describedby={hintId} title={runOnOtherHint(other.name)}
           onClick={run(async () => {
             const r = await api.limitRunWithoutChrome(slug, ticket.id);
-            toast(`Running on ${r.account} now, without Claude in Chrome.`);
+            toast(`Running on ${r.account}, without Claude in Chrome.`);
           })}>
-          Run on {other.name} now
+          Run on {other.name}
         </button>
       )}
       {secondary && ticket.limit && (

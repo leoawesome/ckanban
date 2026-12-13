@@ -2598,6 +2598,12 @@ button.your-turn.go:focus-visible { outline: 2px solid currentColor; outline-off
   .panel-body.details-closed { grid-template-columns: 1fr; }
 }
 
+/* "Running on B, without Claude in Chrome" + "Use A again" just above the message box (ComposerStrip.tsx AccountLine). */
+.acct-line { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); font-size: var(--fs-sm); color: var(--muted); background: var(--surface-2); border-radius: var(--r-sm); padding: var(--sp-2) var(--sp-3h); }
+.acct-line > span { flex: 1 1 200px; min-width: 0; }
+.acct-line b { color: var(--text); }
+.acct-line .btn.ghost { color: var(--accent-text); }
+@media (max-width: 720px) { .acct-line .btn { min-height: var(--tap); } }
 .composer-warn { font-size: var(--fs-sm); color: var(--text); background: var(--surface-2); border-radius: var(--r-sm); padding: var(--sp-2h) var(--sp-3h); }
 /* An old ticket chat (cacheNote.ts): a muted line in the box's footer, and one ask when the user presses Send. */
 .old-chat-ask { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; font-size: var(--fs-sm); color: var(--text); background: var(--surface-2); border-radius: var(--r-sm); padding: var(--sp-2h) var(--sp-3h); }
@@ -4234,7 +4240,7 @@ button.hd-mode:disabled { cursor: default; }
 /* Usage limit hit: amber badge, and "Continue now" / auto-continue on the card and in the drawer banner. */
 .badge.limit { background: var(--warn-soft); color: var(--warn); }
 .limit-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2h); margin-top: var(--sp-3); }
-/* "On B it runs without Claude in Chrome." under "Run on B now". */
+/* "Run on B: this chat keeps running on B…" under "Run on B". */
 .limit-hint { flex-basis: 100%; font-size: var(--fs-xs); color: var(--muted); }
 /* The drawer's banner: one line + its main button; Details opens the explanation and the other choices below. */
 .limit-banner { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2h) var(--sp-4); justify-content: space-between; }
