@@ -722,7 +722,8 @@ impl RunLoop {
         if !refine && let Some(b) = &self.browsers {
             let devices: Vec<pt::Device> = b.devices.devices().iter().map(|d| pt::Device { name: d.name.clone(), description: Some(d.description.clone()).filter(|x| !x.is_empty()), capacity: d.capacity as f64 }).collect();
             let needs: Vec<String> = t.get("needs").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
-            if let Some(n) = crate::prompts::rules::devices_note(&devices, &needs) {
+            let singles = self.single_browsers(slug, id, provider.id() == crate::provider::CLAUDE);
+            if let Some(n) = crate::prompts::rules::devices_note(&devices, &needs, &singles) {
                 add(&mut system_prompt, n);
             }
         }

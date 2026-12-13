@@ -207,14 +207,22 @@ fn note_of(note: &Option<String>) -> String {
     }
 }
 
-/// `claude`: the run is Claude's (it may mention Claude in Chrome); another AI's note doesn't name it.
-fn board_browsers_note(list: &[BoardBrowserChoice], with_chrome: bool, claude: bool) -> String {
+/// `claude`: the run is Claude's (it may mention Claude in Chrome); another AI's note doesn't name it. `any`: the task
+/// may use every board browser ("Any board browser"): it starts in the default one and may switch when another one's
+/// note fits a step better. A one-at-a-time browser (`single`) is taken through the device queue before use.
+fn board_browsers_note(list: &[BoardBrowserChoice], with_chrome: bool, claude: bool, any: bool) -> String {
     let lines: Vec<String> = list
         .iter()
         .map(|b| {
+            let tags = match (b.default, b.single) {
+                (true, true) => " [default; one task at a time]",
+                (true, false) => " [default]",
+                (false, true) => " [one task at a time]",
+                (false, false) => "",
+            };
             if b.available {
                 format!(
-                    "- \"{}\"{}: tools `mcp__{s}__*` (for example `mcp__{s}__browser_navigate`, `mcp__{s}__browser_snapshot`).",
+                    "- \"{}\"{}{tags}: tools `mcp__{s}__*` (for example `mcp__{s}__browser_navigate`, `mcp__{s}__browser_snapshot`).",
                     b.name,
                     note_of(&b.note),
                     s = b.server
@@ -222,7 +230,7 @@ fn board_browsers_note(list: &[BoardBrowserChoice], with_chrome: bool, claude: b
             } else {
                 let why = some_text(&b.why).map(|w| format!(" ({})", w.strip_suffix('.').unwrap_or(w))).unwrap_or_default();
                 format!(
-                    "- \"{}\"{}: not available for this run{why}. Don't try to use it or another browser in its place; say in your result, in plain words, that the browser \"{}\" wasn't available.",
+                    "- \"{}\"{}{tags}: not available for this run{why}. Don't try to use it or another browser in its place; say in your result, in plain words, that the browser \"{}\" wasn't available.",
                     b.name,
                     note_of(&b.note),
                     b.name
@@ -231,17 +239,39 @@ fn board_browsers_note(list: &[BoardBrowserChoice], with_chrome: bool, claude: b
         })
         .collect();
     let named = if list.len() == 1 { list[0].name.as_str() } else { "<the browser's name>" };
+    let start = list.iter().find(|b| b.default && b.available).or_else(|| list.iter().find(|b| b.available && !b.single));
+    let which = match (any, start) {
+        (true, Some(d)) => format!(
+            "\n- Start in the default browser, \"{}\". Switch to another browser on this list when its note fits a step better (for example a site that is signed in only there).",
+            d.name
+        ),
+        _ => String::new(),
+    };
+    let singles: Vec<&BoardBrowserChoice> = list.iter().filter(|b| b.single && b.available).collect();
+    let turn = if singles.is_empty() {
+        String::new()
+    } else {
+        let names = singles.iter().map(|b| format!("\"{}\"", b.id)).collect::<Vec<_>>().join(", ");
+        cat!(
+            "\n- A browser marked \"one task at a time\" must be yours before you use it: take it with the ckanban `take_devices` tool, named by its id (",
+            &names,
+            "). If another task has it, the call waits and you keep your place in line; call again with the same name when it says to. Its tools refuse every call until you have it. While it is yours you may use any of its tabs, such as a WhatsApp Web tab already open there (`browser_tabs` list, then select); don't close that tab or open a second copy of the site. Let go with `release_devices` as soon as you are done with it, so the next task gets its turn; the board also lets go when your run ends.",
+        )
+    };
     cat!(
         "# Which browsers\nThis task may use these board browsers: Chromes the board keeps on this Mac, each with its own saved logins, separate from the user's own Chrome",
         if with_chrome { " and from Claude in Chrome" } else { "" },
         ".\n",
         lines.join("\n"),
+        &which,
         "\n- Use only ",
         if with_chrome { "these and the Chrome named above" } else { "these browsers" },
         ", each for what its note says. Never use one browser's tools for another browser's sites",
         if with_chrome || !claude { "" } else { ", and don't use Claude in Chrome" },
         r#".
-- Work in a new tab of your own (`browser_tabs` with action "new", or `browser_navigate` opens one) and never close a tab you didn't open. One exception: a site that allows only one open copy (like WhatsApp Web) that is already open in a tab: select that tab (`browser_tabs` list, then select) and work there, without closing it or opening a second copy.
+- Other tasks may use the same browser at the same time. Open a new tab of your own (`browser_tabs` with action "new", or `browser_navigate` opens one) and work only there. Leave every other tab alone: don't select, use or close a tab you didn't open."#,
+        &turn,
+        r#"
 - Wait for a page to be ready with `browser_wait_for` (a text or element you expect), not a fixed delay. Right after a browser starts, sites like WhatsApp Web can take up to a minute.
 - If a site shows a sign-in page or a QR code instead of the account, stop: don't sign in yourself. Tell the user to open More, then Browsers, press Sign in on ""#,
         named,
@@ -250,12 +280,13 @@ fn board_browsers_note(list: &[BoardBrowserChoice], with_chrome: bool, claude: b
 }
 
 /// Which browsers a run uses (`chromeChoiceNote`); None: CHROME_RULE alone.
-pub fn chrome_choice_note(choice: Option<&ChromeChoice>, board: &[BoardBrowserChoice]) -> Option<String> {
+/// `any`: "Any board browser" (start in the default, switch when another note fits better).
+pub fn chrome_choice_note(choice: Option<&ChromeChoice>, board: &[BoardBrowserChoice], any: bool) -> Option<String> {
     let chrome = chrome_only_note(choice);
     if board.is_empty() {
         return chrome;
     }
-    let own = board_browsers_note(board, chrome.is_some(), true);
+    let own = board_browsers_note(board, chrome.is_some(), true, any);
     Some(match chrome {
         Some(c) => format!("{c}\n\n{own}"),
         None => own,
@@ -263,8 +294,8 @@ pub fn chrome_choice_note(choice: Option<&ChromeChoice>, board: &[BoardBrowserCh
 }
 
 /// Another AI's run (no Claude in Chrome): only the board browsers' note; None without any.
-pub fn other_ai_browsers_note(board: &[BoardBrowserChoice]) -> Option<String> {
-    (!board.is_empty()).then(|| board_browsers_note(board, false, false))
+pub fn other_ai_browsers_note(board: &[BoardBrowserChoice], any: bool) -> Option<String> {
+    (!board.is_empty()).then(|| board_browsers_note(board, false, false, any))
 }
 
 fn chrome_only_note(choice: Option<&ChromeChoice>) -> Option<String> {
@@ -314,7 +345,7 @@ fn chrome_only_note(choice: Option<&ChromeChoice>) -> Option<String> {
 /// Claude's only, so a Chrome picked for the ticket (or the board's, which only says which Chrome if a step needs one)
 /// can't be driven here: the run is told which Chrome it is, not to use another in its place, and to say so in its
 /// result. Board browsers work through their own tools, as for Claude. None: nothing to say.
-pub fn other_ai_chrome_choice_note(choice: Option<&ChromeChoice>, board: &[BoardBrowserChoice]) -> Option<String> {
+pub fn other_ai_chrome_choice_note(choice: Option<&ChromeChoice>, board: &[BoardBrowserChoice], any: bool) -> Option<String> {
     const CANT: &str = " Those Chromes are reached through Claude in Chrome, which only Claude's runs have, so you can't drive them in this run. Don't use another Chrome on this Mac in their place, even if a browser tool of yours could. Do every part you can without them; if a step needs one, say so plainly in your result (which step, and which Chrome by name), so the user can run that step with Claude.";
     let chrome = choice.map(|c| match c {
         ChromeChoice::Device { device_id: id, name, note } => cat!(
@@ -340,7 +371,7 @@ pub fn other_ai_chrome_choice_note(choice: Option<&ChromeChoice>, board: &[Board
     if board.is_empty() {
         return chrome;
     }
-    let own = board_browsers_note(board, false, false);
+    let own = board_browsers_note(board, false, false, any);
     Some(match chrome {
         Some(c) => format!("{c}\n\n{own}"),
         None => own,
@@ -370,9 +401,10 @@ pub static NOTIFY_USER_RULE: LazyLock<String> = LazyLock::new(|| {
     )
 });
 
-/// The shared device list, the ticket's hint and how to take and let go of a device (`devicesNote`).
-pub fn devices_note(devices: &[Device], needs: &[String]) -> Option<String> {
-    if devices.is_empty() && needs.is_empty() {
+/// The shared device list, the ticket's hint and how to take and let go of a device (`devicesNote`). `browsers`: the
+/// ids of the one-at-a-time board browsers this run may use (taken the same way, by id).
+pub fn devices_note(devices: &[Device], needs: &[String], browsers: &[String]) -> Option<String> {
+    if devices.is_empty() && needs.is_empty() && browsers.is_empty() {
         return None;
     }
     let list: Vec<String> = devices
@@ -391,6 +423,10 @@ pub fn devices_note(devices: &[Device], needs: &[String]) -> Option<String> {
     });
     if !needs.is_empty() {
         parts.push(format!("This ticket expects to use: {} (a hint; it holds nothing).", needs.join(", ")));
+    }
+    if !browsers.is_empty() {
+        let names = browsers.iter().map(|b| format!("\"{b}\"")).collect::<Vec<_>>().join(", ");
+        parts.push(format!("The board browsers marked \"one task at a time\" under \"Which browsers\" are taken the same way, by their id ({names}): their tools work only while you have them."));
     }
     parts.push("Just before you use one of these, take it with the ckanban `take_devices` tool (exact names; several you need together in one call). If it's busy, the call waits, and you keep your place in line; call again with the same names when it says to. Let go with `release_devices` as soon as you are done with it (don't keep it while you write code or wait), so the next ticket can have it; the board also frees it when your run ends. Anything not on the list, like plain Chrome, needs no take. If you need something else only one ticket may use at a time, give it a specific name (\"chrome-whatsapp\", not \"chrome\") and take it.".into());
     Some(parts.join("\n\n"))
@@ -875,24 +911,47 @@ mod tests {
     #[test]
     fn another_ai_hears_the_chrome_pick_in_its_own_words() {
         let one = ChromeChoice::Device { device_id: "dev-1".into(), name: "Personal".into(), note: Some("posting".into()) };
-        let n = other_ai_chrome_choice_note(Some(&one), &[]).unwrap();
+        let n = other_ai_chrome_choice_note(Some(&one), &[], false).unwrap();
         assert!(n.starts_with("# Which Chrome\nIf a step needs the user's own Chrome, the one set for this task is \"Personal\" (deviceId `dev-1`) (posting)."), "{n}");
         assert!(n.contains("you can't drive it in this run") && n.contains("needs the Chrome named \"Personal\""), "{n}");
         // Claude's tool names are Claude's: another AI isn't told to call them.
         assert!(!n.contains("select_browser") && !n.contains("list_connected_browsers"), "{n}");
-        let claude = chrome_choice_note(Some(&one), &[]).unwrap();
+        let claude = chrome_choice_note(Some(&one), &[], false).unwrap();
         assert!(claude.contains("`select_browser` with deviceId `dev-1`"), "{claude}");
 
         let two = ChromeChoice::Devices { list: vec![ChromeDevice { device_id: "a".into(), name: "A".into(), note: None }, ChromeDevice { device_id: "b".into(), name: "B".into(), note: Some("mail".into()) }] };
-        let n = other_ai_chrome_choice_note(Some(&two), &[]).unwrap();
+        let n = other_ai_chrome_choice_note(Some(&two), &[], false).unwrap();
         assert!(n.contains("- \"A\" (deviceId `a`)\n- \"B\" (deviceId `b`) (mail)\nThose Chromes are reached"), "{n}");
         let ask = ChromeChoice::Ask { named: vec![ChromeDevice { device_id: "a".into(), name: "A".into(), note: None }] };
-        assert!(other_ai_chrome_choice_note(Some(&ask), &[]).unwrap().contains("wants to be asked which one (named ones: \"A\"). Those Chromes"));
+        assert!(other_ai_chrome_choice_note(Some(&ask), &[], false).unwrap().contains("wants to be asked which one (named ones: \"A\"). Those Chromes"));
 
         let board = [BoardBrowserChoice { id: "w".into(), name: "WhatsApp".into(), server: "browser_w".into(), available: true, ..Default::default() }];
-        let n = other_ai_chrome_choice_note(Some(&one), &board).unwrap();
+        let n = other_ai_chrome_choice_note(Some(&one), &board, false).unwrap();
         assert!(n.contains("\n\n# Which browsers\n") && n.contains("mcp__browser_w__"), "{n}");
-        assert!(other_ai_chrome_choice_note(None, &board).unwrap().starts_with("# Which browsers"));
-        assert!(other_ai_chrome_choice_note(None, &[]).is_none());
+        assert!(other_ai_chrome_choice_note(None, &board, false).unwrap().starts_with("# Which browsers"));
+        assert!(other_ai_chrome_choice_note(None, &[], false).is_none());
+    }
+
+    #[test]
+    fn the_browsers_note_names_the_default_own_tabs_and_the_turn_of_a_one_at_a_time_browser() {
+        let everyday = BoardBrowserChoice { id: "everyday".into(), name: "Everyday".into(), note: Some("most sites".into()), server: "browser-everyday".into(), available: true, default: true, ..Default::default() };
+        let wa = BoardBrowserChoice { id: "shop-whatsapp".into(), name: "Shop WhatsApp".into(), server: "browser-shop-whatsapp".into(), available: true, single: true, ..Default::default() };
+        let any = chrome_choice_note(None, &[everyday.clone(), wa.clone()], true).unwrap();
+        assert!(any.contains("- \"Everyday\" (most sites) [default]: tools `mcp__browser-everyday__*`"), "{any}");
+        assert!(any.contains("- \"Shop WhatsApp\" [one task at a time]: tools"), "{any}");
+        assert!(any.contains("Start in the default browser, \"Everyday\". Switch to another browser on this list when its note fits a step better"), "{any}");
+        assert!(any.contains("Open a new tab of your own") && any.contains("don't select, use or close a tab you didn't open"), "{any}");
+        assert!(any.contains("take it with the ckanban `take_devices` tool, named by its id (\"shop-whatsapp\")") && any.contains("`release_devices`"), "{any}");
+        assert!(any.contains("don't use Claude in Chrome"), "{any}");
+        // "Only these": no default start line; no turn line without a one-at-a-time browser.
+        let only = chrome_choice_note(None, std::slice::from_ref(&everyday), false).unwrap();
+        assert!(!only.contains("Start in the default") && !only.contains("take_devices"), "{only}");
+        // Another AI hears the same list, without Claude in Chrome.
+        let other = other_ai_chrome_choice_note(None, &[everyday, wa], true).unwrap();
+        assert!(other.contains("Start in the default browser") && other.contains("`take_devices`") && !other.contains("Claude in Chrome"), "{other}");
+        // The shared devices note names the run's one-at-a-time browsers.
+        let dev = devices_note(&[], &[], &["shop-whatsapp".into()]).unwrap();
+        assert!(dev.contains("taken the same way, by their id (\"shop-whatsapp\")"), "{dev}");
+        assert!(devices_note(&[], &[], &[]).is_none());
     }
 }

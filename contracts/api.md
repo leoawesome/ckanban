@@ -519,7 +519,9 @@ the usual app paths), `ownChrome` (the user allows picking their own Chrome: Cla
 default), and `boards: [{slug, name, chrome, browsers}]` (`browsers` is the board's own picks or null).
 Each board browser also has `note` (what it is for: "" or text of at most 120 characters), `sharing` (`"shared"`:
 several tasks at once, each in its own tab; `"single"`: one task at a time, the others wait) and `default` (exactly one
-browser is `true` whenever the list isn't empty: "Any board browser" starts there). How these are first set is in
+browser is `true` whenever the list isn't empty: "Any board browser" starts there), and `turn` (a `single` browser's
+place in the device queue, whose device is named as the browser's id: `{usedBy: {slug, id, since, title, board} | null,
+waiting: <tasks in line>}`; `null` for a `shared` browser). How these are first set is in
 data-files.md (`board-browsers.json`, one-time setup); a new install starts with one empty `Everyday` browser.
 `:id` and `:deviceId` are percent-decoded.
 - Add: the id is a slug of the name (`work-whatsapp`, then `-2`, `-3` on a clash); the name is trimmed, inner spaces
@@ -541,11 +543,22 @@ data-files.md (`board-browsers.json`, one-time setup); a new install starts with
 - Starting Chrome (open, sign-in, ensure, a run's start): a Chrome that exits before it reports its port gives 502,
   too slow 504; the message also shows as the browser's `error`. open and sign-in start it with a window on
   `--user-data-dir=<folder>` and the given URL; ensure and a run's start start it hidden (`--headless=new`).
-- A run (or huddle helper) whose ticket or board picked a board browser gets its tool server with a secret
-  (`browser-mcp --claim`) but holds nothing at its start. Its first browser call holds it (`claim`, which starts
+- Which board browsers a run gets, from its picks (its own, the nearest ticket above, else the board's): nothing
+  picked or `any`: every board browser, the default first (it starts there and may switch when another browser's note
+  fits better); `board` picks ("Only these"): just those; `chrome`/`ask` ("My own Chrome"): Claude in Chrome for a
+  Claude run while `ownChrome` is on (no board browser for that pick); for Codex, Gemini and Grok, or with the opt-in
+  off, the default board browser in its place. Board picks listed next to them still apply. Only a Claude run that
+  keeps its own Chrome (or "Any board browser" with no browser that can start: none yet, or no Google Chrome) has
+  Claude in Chrome; such a run on board browsers only isn't tied to Chrome's Claude account.
+- A run (or huddle helper) gets each of its board browsers' tool servers with a secret
+  (`browser-mcp --claim`, plus `--single` for a `single` browser) but holds nothing at its start. Its first browser call holds it (`claim`, which starts
   Chrome hidden if needed); it lets go when the run ends or after 5 minutes with no browser call (its next call holds
   it again). A claim whose Chrome can't start doesn't hold it. While held: close and DELETE 409, open and sign-in wait
   (`windowPending`) and open once the last holder lets go, ensure tries to start it; once let go, ensure 409.
+- A `single` browser is claimed only while the run's ticket holds the device of the same name (`take_devices`; a huddle
+  helper uses its host ticket's turn): otherwise claim is 409 with what to do. Letting go of that device
+  (`release_devices`, or the user's Free it) ends the run's hold on the browser at once; a run's end frees both
+  (`release_all`).
 - close on a browser that isn't running: 200 `closed: true`. screen and input: 404 unknown, 409 when it isn't
   running or doesn't need sign-in; input checks its shape first (400 for a tap outside 0..1, an unknown key or type).
 - DELETE moves its folder out of `browsers/` at once and deletes it in the background.
@@ -577,7 +590,7 @@ field) while `ownChrome` is off 400. Picks already saved are always read as they
 |---|---|---|---|---|
 | GET | `/api/board-browsers` | | 200 `BrowsersView` | |
 | POST | `/api/board-browsers/:id/ensure` | body ignored | 200 `{ok: true, port}` | 404 unknown browser, 409 no run is using it |
-| POST | `/api/board-browsers/:id/claim` | `{token}`: the run's secret from its `browser-mcp --claim` | 200 `{ok: true, port}` | 403 no live run has that secret or its run didn't pick this browser, 404 unknown browser, `BrowserError` when Chrome can't start |
+| POST | `/api/board-browsers/:id/claim` | `{token}`: the run's secret from its `browser-mcp --claim` | 200 `{ok: true, port, single}` (`single`: one task at a time now) | 403 no live run has that secret or its run didn't pick this browser, 404 unknown browser, 409 a `single` browser whose device the run's ticket doesn't hold, `BrowserError` when Chrome can't start |
 | POST | `/api/board-browsers` | `{name, note?, sharing?}`; user only | 200 `BrowsersView` plus `added` (new id) | 403, `BrowserError` status |
 | PATCH | `/api/board-browsers` | `{ownChrome: boolean}`; user only | 200 `BrowsersView` | 403, 400 |
 | PATCH | `/api/board-browsers/:id` | `{name?, keepRunning?, startUrl?, note?, sharing?, default?}`; user only | 200 `BrowsersView` | 403, `BrowserError` |

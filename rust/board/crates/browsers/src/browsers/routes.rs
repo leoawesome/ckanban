@@ -226,7 +226,9 @@ impl Browsers {
             let b = body_or_empty(req).await?;
             let token = field(&b, "token").and_then(Value::as_str).unwrap_or("").to_string();
             let port = bb.claim(&token, &id).await.map_err(be)?;
-            return ctx.ok(json!({ "ok": true, "port": port }));
+            // `single`: the tools check the turn on every call and the holder may use any tab.
+            let single = bb.get(&id).is_some_and(|x| x.sharing == super::board_browsers::Sharing::Single);
+            return ctx.ok(json!({ "ok": true, "port": port, "single": single }));
         }
         // Everything else is the user's, from the board in a browser (checked before the route is matched).
         ctx.user_only(req.headers(), peer, "Changing board browsers").await?;
@@ -353,7 +355,10 @@ impl Browsers {
         }
         if p.len() == 3 && p[2] == "free" && m == Method::POST {
             let b = body_or_empty(req).await?;
-            self.devices.free(&name, &text(field(&b, "profile")), &text(field(&b, "id"))).map_err(de)?;
+            let (slug, id) = (text(field(&b, "profile")), text(field(&b, "id")));
+            self.devices.free(&name, &slug, &id).map_err(de)?;
+            // A one-at-a-time board browser of that name: the task's hold on it ends too.
+            self.board_browsers.drop_hold(&name, &format!("{slug}/{id}"));
             return ctx.ok(self.device_views());
         }
         Err(http(404, "not found"))
@@ -402,6 +407,10 @@ impl Browsers {
             }
             Some("release") => {
                 let released = self.devices.release(slug, id, field(&b, "names")).map_err(de)?;
+                // One-at-a-time board browsers let go here stop being held by this run at once.
+                for n in &released {
+                    self.board_browsers.drop_hold(n, &format!("{slug}/{id}"));
+                }
                 ctx.ok(json!({ "released": released }))
             }
             _ => Err(http(400, "action must be take or release")),

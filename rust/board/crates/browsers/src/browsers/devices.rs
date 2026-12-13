@@ -414,6 +414,12 @@ impl Devices {
         Ok(gone)
     }
 
+    /// The ticket holds this device now (a one-at-a-time board browser's turn).
+    pub fn holds(&self, slug: &str, id: &str, name: &str) -> bool {
+        let owner = owner_key(slug, id);
+        self.state.lock().holds.iter().any(|h| h.owner == owner && h.name == name)
+    }
+
     /// The ticket's run ended: frees everything it holds or waits for.
     pub fn release_all(&self, slug: &str, id: &str) {
         let _ = self.release(slug, id, None);

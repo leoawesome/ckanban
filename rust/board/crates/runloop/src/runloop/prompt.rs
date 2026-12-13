@@ -73,6 +73,67 @@ pub struct RunBrowsers {
     pub no_chrome: bool,
 }
 
+/// Which browsers a run gets from its picks (`browser_plan`), before anything is granted.
+#[derive(Debug, Default, PartialEq)]
+pub struct BrowserPlan {
+    /// Board browsers that exist, in the order the run hears them (the default first for "Any board browser").
+    pub ids: Vec<String>,
+    /// Board browsers picked by id that were removed since: (id, pick note).
+    pub missing: Vec<(String, Option<String>)>,
+    /// Each picked board browser's note from the pick (the browser's own note is used otherwise).
+    pub pick_notes: Vec<(String, String)>,
+    /// "Any board browser" (also nothing picked): start in the default, switch when another note fits better.
+    pub any: bool,
+    /// The user's own Chrome (Claude in Chrome) stays: a Claude run with a Chrome pick while the opt-in is on.
+    pub keep_chrome: bool,
+}
+
+/// How a run's picks map to browsers (`browser_plan`). `browsers`: every board browser as (id, default), in list order;
+/// `own_chrome`: the opt-in; `claude`: the run is Claude's.
+/// - nothing picked, or "any": every board browser, the default first;
+/// - "board" picks ("Only these"): just those;
+/// - "chrome"/"ask" picks ("My own Chrome"): Claude in Chrome for a Claude run while the opt-in is on; otherwise
+///   (another AI, or the opt-in off) the default board browser in its place. Board picks listed with them still apply.
+pub fn browser_plan(picks: Option<&Value>, browsers: &[(String, bool)], own_chrome: bool, claude: bool) -> BrowserPlan {
+    let list: Vec<&Value> = picks.and_then(Value::as_array).into_iter().flatten().collect();
+    let kind = |p: &Value| p.get("kind").and_then(Value::as_str).unwrap_or("").to_string();
+    let chrome = list.iter().any(|p| matches!(kind(p).as_str(), "chrome" | "ask"));
+    let keep_chrome = chrome && claude && own_chrome;
+    let exists = |id: &str| browsers.iter().any(|(b, _)| b == id);
+    let default = browsers.iter().find(|(_, d)| *d).or(browsers.first()).map(|(b, _)| b.clone());
+    let mut plan = BrowserPlan { keep_chrome, ..Default::default() };
+    let any = list.is_empty() || list.iter().any(|p| kind(p) == "any");
+    for p in &list {
+        if kind(p) != "board" {
+            continue;
+        }
+        let Some(id) = p.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) else { continue };
+        let note = p.get("note").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
+        if !exists(id) {
+            plan.missing.push((id.to_string(), note));
+            continue;
+        }
+        if let Some(n) = note {
+            plan.pick_notes.push((id.to_string(), n));
+        }
+        if !plan.ids.iter().any(|x| x == id) {
+            plan.ids.push(id.to_string());
+        }
+    }
+    if any {
+        plan.any = true;
+        let mut all: Vec<String> = default.iter().cloned().collect();
+        all.extend(browsers.iter().map(|(b, _)| b.clone()).filter(|b| Some(b) != default.as_ref()));
+        plan.ids = all;
+    } else if chrome && !keep_chrome
+        && let Some(d) = default
+        && !plan.ids.contains(&d)
+    {
+        plan.ids.insert(0, d);
+    }
+    plan
+}
+
 /// The prompt's view of a ticket.
 pub fn prompt_ticket(t: &Tk) -> pt::Ticket {
     serde_json::from_value(Value::Object(t.json.clone())).unwrap_or_default()
@@ -538,28 +599,43 @@ impl RunLoop {
         crate::provider::BoardTools { servers, ckanban: self.opts.mcp_argv.clone() }
     }
 
-    /// `browserServers`: tool servers for the board browsers in a list (without starting them). `claim`: the run's
-    /// secret from `grant`, so its tools can hold the browser on their first call (None: they can't, e.g. /context).
-    pub(super) fn browser_servers(&self, picks: Option<&Value>, out_dir: Option<&std::path::Path>, claim: Option<&str>) -> Map<String, Value> {
+    /// `browserServers`: tool servers for these board browsers (without starting them). `claim`: the run's secret from
+    /// `grant`, so its tools can hold the browser on their first call (None: they can't, e.g. /context). A
+    /// one-at-a-time browser's server gets `--single`: it lets the holder use any tab and checks its turn on every call.
+    pub(super) fn browser_servers(&self, ids: &[String], out_dir: Option<&std::path::Path>, claim: Option<&str>) -> Map<String, Value> {
         let mut out = Map::new();
         let Some(b) = &self.browsers else { return out };
-        for p in picks.and_then(Value::as_array).into_iter().flatten() {
-            if p.get("kind").and_then(Value::as_str) != Some("board") {
-                continue;
-            }
-            let Some(id) = p.get("id").and_then(Value::as_str) else { continue };
+        for id in ids {
             let Some(bb) = b.board_browsers.get(id) else { continue };
             let Ok(folder) = b.board_browsers.folder(id) else { continue };
             let dir = out_dir.map(PathBuf::from).unwrap_or_else(|| self.root.join(crate::browsers::board_browsers::BROWSER_FILES_DIR).join(id));
             let (command, args) = self.opts.mcp_argv.split_first().map(|(c, _)| (c.clone(), Vec::<String>::new())).unwrap_or_else(|| ("ckanban".into(), vec![]));
             let mut a = args;
             a.extend(["browser-mcp", "--id", id, "--name", &bb.name, "--dir", &folder.to_string_lossy(), "--out", &dir.to_string_lossy()].map(String::from));
+            if bb.sharing == crate::browsers::board_browsers::Sharing::Single {
+                a.push("--single".into());
+            }
             if let Some(token) = claim {
                 a.extend(["--claim".to_string(), token.to_string()]);
             }
             out.insert(crate::browsers::board_browsers::server_name(id), json!({ "command": command, "args": a }));
         }
         out
+    }
+
+    /// The browser plan of a ticket's runs (`browser_plan` on its picks and the board browsers as they are now).
+    /// Blocking: reads the ticket, the tickets above it and the board (a few small files).
+    pub fn run_browser_plan(&self, slug: &str, id: &str, claude: bool) -> Option<BrowserPlan> {
+        let b = self.browsers.as_ref()?;
+        let picks = self.devices.browser_picks(slug, Some(id));
+        let all = b.board_browsers.list_defaults();
+        Some(browser_plan(picks.as_ref(), &all, b.board_browsers.own_chrome(), claude))
+    }
+
+    /// The one-at-a-time board browsers a run of the ticket may use (their ids are their device names).
+    pub fn single_browsers(&self, slug: &str, id: &str, claude: bool) -> Vec<String> {
+        let (Some(b), Some(plan)) = (&self.browsers, self.run_browser_plan(slug, id, claude)) else { return Vec::new() };
+        plan.ids.into_iter().filter(|i| b.board_browsers.get(i).is_some_and(|x| x.sharing == crate::browsers::board_browsers::Sharing::Single)).collect()
     }
 
     /// `chatArgs` + `chatEnv`: what a run of the ticket's chat is, for the provider (no folder, prompt or callbacks
@@ -573,9 +649,9 @@ impl RunLoop {
         match browsers {
             Some(b) => servers.extend(b.servers.clone()),
             None => {
-                let picks = self.devices.browser_picks(slug, Some(&t.id));
                 let out = self.tickets.ticket_dir(slug, &t.id).join("outputs");
-                servers.extend(self.browser_servers(picks.as_ref(), Some(&out), None));
+                let ids = self.run_browser_plan(slug, &t.id, ai == crate::provider::CLAUDE).map(|p| p.ids).unwrap_or_default();
+                servers.extend(self.browser_servers(&ids, Some(&out), None));
             }
         }
         let mut model = ts(t, "model").map(str::to_string).or_else(|| if t.main { profile.get("mainModel").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string) } else { None }).or_else(|| profile.get("model").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string));
@@ -604,50 +680,60 @@ impl RunLoop {
             board: profile.clone(),
             features: Features { chrome: once.is_none() && !browsers.is_some_and(|b| b.no_chrome), ultracode, ..Default::default() },
             cap_usd: cap,
-            needs_chrome: once.is_none() && ckanban_core::claude_accounts::needs_chrome(&t.json),
+            // A run without Claude in Chrome (board browsers only) isn't tied to Chrome's Claude account.
+            needs_chrome: once.is_none() && !browsers.is_some_and(|b| b.no_chrome) && ckanban_core::claude_accounts::needs_chrome(&t.json),
             account: once,
             ..Default::default()
         }
     }
 
-    /// `runBrowsers`: each chosen board browser's tool server for the run. Nothing starts and nothing is held here:
-    /// the run may claim them (`grant`, under `lease`), and its tools hold a browser only from their first browser
-    /// call (`claim`) until the run ends or makes no browser call for a while. A removed browser (or no Chrome on the
-    /// Mac) is left out and the run told so. Nothing chosen: nothing changes.
-    /// `claude`: the run is Claude's; another AI has no Claude in Chrome, so it hears the pick in its own words.
+    /// `runBrowsers`: each board browser's tool server the run may use (`browser_plan`), and what the run is told.
+    /// Nothing starts and nothing is held here: the run may claim them (`grant`, under `lease`), and its tools hold a
+    /// browser only from their first browser call (`claim`) until the run ends or makes no browser call for a while; a
+    /// one-at-a-time browser also needs the run's turn in the device queue (`take_devices`). A removed browser (or no
+    /// Chrome on the Mac) is left out and the run told so. Claude in Chrome stays only for a Claude run that picked the
+    /// user's own Chrome while the opt-in is on; another AI never gets it.
+    /// `claude`: the run is Claude's; another AI hears the pick in its own words.
     pub async fn run_browsers(&self, slug: &str, id: &str, lease: &str, out_dir: &std::path::Path, claude: bool) -> RunBrowsers {
         let Some(b) = self.browsers.clone() else { return RunBrowsers::default() };
         let picks = self.devices.browser_picks(slug, Some(id));
-        let list: Vec<Value> = picks.as_ref().and_then(Value::as_array).cloned().unwrap_or_default();
-        let parsed: Vec<crate::browsers::chromes::BrowserPick> = list.iter().filter_map(crate::browsers::chromes::BrowserPick::from_json).collect();
-        let chrome = b.chromes.choice_of(picks.as_ref().map(|_| parsed.as_slice()));
-        let mut board: Vec<BoardBrowserChoice> = Vec::new();
-        let mut own: Vec<(String, Option<String>)> = Vec::new();
-        for p in &list {
-            if p.get("kind").and_then(Value::as_str) != Some("board") {
-                continue;
-            }
-            let Some(pid) = p.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) else { continue };
-            let note = p.get("note").and_then(Value::as_str).map(str::to_string);
-            if b.board_browsers.get(pid).is_none() {
-                board.push(BoardBrowserChoice { id: pid.into(), name: pid.into(), note, server: crate::browsers::board_browsers::server_name(pid), available: false, why: Some("it was removed from More, Browsers".into()) });
-            } else {
-                own.push((pid.to_string(), note));
-            }
+        let plan = browser_plan(picks.as_ref(), &b.board_browsers.list_defaults(), b.board_browsers.own_chrome(), claude);
+        let installed = b.board_browsers.chrome_installed();
+        // "Any board browser" with no board browser that can start (none yet, or no Google Chrome on this Mac): as
+        // before board browsers, Claude keeps Claude in Chrome and nothing more is said.
+        if plan.any && !plan.keep_chrome && plan.missing.is_empty() && (plan.ids.is_empty() || !installed) {
+            return RunBrowsers { servers: Map::new(), note: None, no_chrome: !claude };
         }
+        let chrome = if plan.keep_chrome {
+            let parsed: Vec<crate::browsers::chromes::BrowserPick> = picks.as_ref().and_then(Value::as_array).into_iter().flatten().filter_map(crate::browsers::chromes::BrowserPick::from_json).collect();
+            b.chromes.choice_of(Some(parsed.as_slice()))
+        } else {
+            None
+        };
+        let mut board: Vec<BoardBrowserChoice> = plan
+            .missing
+            .iter()
+            .map(|(pid, note)| BoardBrowserChoice {
+                id: pid.clone(),
+                name: pid.clone(),
+                note: note.clone(),
+                server: crate::browsers::board_browsers::server_name(pid),
+                available: false,
+                why: Some("it was removed from More, Browsers".into()),
+                ..Default::default()
+            })
+            .collect();
         let mut servers = Map::new();
-        if !own.is_empty() {
-            let installed = b.board_browsers.chrome_installed();
-            let ids: Vec<String> = own.iter().map(|(i, _)| i.clone()).collect();
+        if !plan.ids.is_empty() {
             let kind = if lease.starts_with("huddle:") { "huddle" } else { "task" };
             let holder = crate::browsers::board_browsers::Holder { kind, slug: slug.to_string(), id: id.to_string() };
-            let token = b.board_browsers.grant(lease, &ids, holder);
+            let token = b.board_browsers.grant(lease, &plan.ids, holder);
             if installed {
-                let up: Vec<Value> = ids.iter().map(|i| json!({ "kind": "board", "id": i })).collect();
-                servers = self.browser_servers(Some(&Value::Array(up)), Some(out_dir), Some(&token));
+                servers = self.browser_servers(&plan.ids, Some(out_dir), Some(&token));
             }
-            for (pid, note) in own {
-                let Some(bb) = b.board_browsers.get(&pid) else { continue };
+            for pid in &plan.ids {
+                let Some(bb) = b.board_browsers.get(pid) else { continue };
+                let note = plan.pick_notes.iter().find(|(i, _)| i == pid).map(|(_, n)| n.clone()).or_else(|| Some(bb.note.clone()).filter(|n| !n.is_empty()));
                 board.push(BoardBrowserChoice {
                     id: bb.id.clone(),
                     name: bb.name.clone(),
@@ -655,16 +741,18 @@ impl RunLoop {
                     server: crate::browsers::board_browsers::server_name(&bb.id),
                     available: installed,
                     why: (!installed).then(|| "Google Chrome isn't installed on this Mac".to_string()),
+                    default: bb.default,
+                    single: bb.sharing == crate::browsers::board_browsers::Sharing::Single,
                 });
             }
         }
         let choice: Option<pt::ChromeChoice> = chrome.and_then(|c| serde_json::from_value(c.to_json()).ok());
         let note = if claude {
-            crate::prompts::rules::chrome_choice_note(choice.as_ref(), &board)
+            crate::prompts::rules::chrome_choice_note(choice.as_ref(), &board, plan.any)
         } else {
-            crate::prompts::rules::other_ai_chrome_choice_note(choice.as_ref(), &board)
+            crate::prompts::rules::other_ai_chrome_choice_note(None, &board, plan.any)
         };
-        // Another AI has no Claude in Chrome: always off for its runs (it still hears which Chrome a step would need).
+        // Claude in Chrome only for a Claude run that keeps the user's own Chrome (or has no board browser at all).
         RunBrowsers { servers, note, no_chrome: !claude || (!board.is_empty() && choice.is_none()) }
     }
 
@@ -734,6 +822,44 @@ mod tests {
         assert!(folder_turns_on(json!({ "folderTurns": true }).as_object()));
         assert!(!folder_turns_on(json!({}).as_object()));
         assert!(!folder_turns_on(None));
+    }
+
+    #[test]
+    fn each_browser_choice_maps_to_tool_servers_per_ai() {
+        let all = vec![("shop-whatsapp".to_string(), false), ("everyday".to_string(), true), ("work".to_string(), false)];
+        let ids = |p: &BrowserPlan| p.ids.clone();
+        let v = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        // Nothing picked or "Any board browser": every board browser, the default first, for every AI.
+        for picks in [None, Some(json!([])), Some(json!([{ "kind": "any" }]))] {
+            for claude in [true, false] {
+                let p = browser_plan(picks.as_ref(), &all, true, claude);
+                assert!(p.any && !p.keep_chrome, "{picks:?}");
+                assert_eq!(ids(&p), v(&["everyday", "shop-whatsapp", "work"]));
+            }
+        }
+        // "Only these": just those, notes from the pick.
+        let only = json!([{ "kind": "board", "id": "work", "note": "Jira" }, { "kind": "board", "id": "gone" }]);
+        let p = browser_plan(Some(&only), &all, false, false);
+        assert_eq!((ids(&p), p.any, p.keep_chrome), (v(&["work"]), false, false));
+        assert_eq!(p.pick_notes, vec![("work".to_string(), "Jira".to_string())]);
+        assert_eq!(p.missing, vec![("gone".to_string(), None)]);
+        // "My own Chrome": Claude keeps Claude in Chrome while the opt-in is on, and gets no board browser for it.
+        for mine in [json!([{ "kind": "chrome", "id": "dev-1" }]), json!([{ "kind": "ask" }])] {
+            let p = browser_plan(Some(&mine), &all, true, true);
+            assert!(p.keep_chrome && ids(&p).is_empty() && !p.any);
+            // The opt-in off, or another AI (Codex, Gemini, Grok): the default board browser instead, never Claude in Chrome.
+            for (own, claude) in [(false, true), (true, false), (false, false)] {
+                let p = browser_plan(Some(&mine), &all, own, claude);
+                assert!(!p.keep_chrome && !p.any);
+                assert_eq!(ids(&p), v(&["everyday"]));
+            }
+        }
+        // A Chrome pick with board picks: those stay; another AI gets the default in front.
+        let mixed = json!([{ "kind": "chrome", "id": "dev-1" }, { "kind": "board", "id": "work" }]);
+        assert_eq!(ids(&browser_plan(Some(&mixed), &all, true, true)), v(&["work"]));
+        assert_eq!(ids(&browser_plan(Some(&mixed), &all, true, false)), v(&["everyday", "work"]));
+        // No board browser at all: nothing to give.
+        assert!(browser_plan(None, &[], true, false).ids.is_empty());
     }
 
     #[test]

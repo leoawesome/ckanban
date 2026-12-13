@@ -123,12 +123,12 @@ fn call(f: &str, a: &[Value]) -> Out {
         "quietSection" => p::quiet_section(&arg(a, 0)),
         "chromeChoiceNote" => {
             let board: Vec<BoardBrowserChoice> = opt(a, 1).unwrap_or_default();
-            match p::chrome_choice_note(opt::<ChromeChoice>(a, 0).as_ref(), &board) {
+            match p::chrome_choice_note(opt::<ChromeChoice>(a, 0).as_ref(), &board, b(a, 2)) {
                 Some(t) => t,
                 None => return Json(Value::Null),
             }
         }
-        "devicesNote" => match p::devices_note(&arg::<Vec<Device>>(a, 0), &opt::<Vec<String>>(a, 1).unwrap_or_default()) {
+        "devicesNote" => match p::devices_note(&arg::<Vec<Device>>(a, 0), &opt::<Vec<String>>(a, 1).unwrap_or_default(), &opt::<Vec<String>>(a, 2).unwrap_or_default()) {
             Some(t) => t,
             None => return Json(Value::Null),
         },

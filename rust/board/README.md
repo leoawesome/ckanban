@@ -331,7 +331,10 @@ routes.
   back. Logged-out alerts go to the helper once R13 connects it (logged in `daemon.log` until then). Each browser
   has a note, a sharing mode (`shared`/`single`) and the list exactly one default; the own-Chrome opt-in lives in the
   same file. `browser_setup.rs`: the one-time setup's look for picks of the user's own Chrome (every board's files,
-  once, on the blocking pool).
+  once, on the blocking pool). A `single` browser's turn is the device queue's (`devices.rs`, device named as the
+  browser's id): `claim` asks the `TurnCheck` that `Browsers` plugs in, `release_devices`/Free it end the hold
+  (`drop_hold`), and a run's end frees both (`release_all`). Which browsers a run gets is `runloop/prompt.rs`
+  `browser_plan`; tab rules (own tabs only on a shared browser) are in `rust/src/cli/browser_mcp/`.
 - `shell.rs`: one shell per folder on a pty (`portable-pty`), scrollback for a new tab; `terminals.rs`: which tickets
   have their conversation open in a terminal, any AI (one `ps` per poll, looked up in a per-board id map built from
   the R1 index only when a board's listing changes, `linked_from_index`; headless `claude -p` lines don't count).

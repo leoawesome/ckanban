@@ -259,6 +259,19 @@ describe("board browsers (/api/board-browsers)", () => {
     expect((await d.api("POST", `/api/board-browsers/${id}/claim`, { token: "0".repeat(48) })).status).toBe(403);
     expect((await user("POST", `/api/board-browsers/${id}/claim`, { token: "nope" })).status).toBe(403);
 
+    // A WhatsApp browser is one task at a time: its tools are refused until the run takes its turn (the device of
+    // the same name), and its server gets --single.
+    expect(tool).toContain("--single");
+    const refused = await d.api("POST", `/api/board-browsers/${id}/claim`, { token: secret });
+    expect(refused.status).toBe(409);
+    expect(refused.data.error).toContain(`take_devices tool (["${id}"])`);
+    expect(d.chromeStarts().length).toBe(before);
+    const devicesUrl = `/api/profiles/${SLUG}/tickets/${t}/devices`;
+    expect((await d.api("POST", devicesUrl, { action: "take", names: [id], waitMs: 0 }, { [RUN]: `${SLUG}/${t}` })).data.ok).toBe(true);
+    const turn = (await d.api("GET", "/api/board-browsers")).data.boardBrowsers.find((x: any) => x.id === id).turn;
+    expect(turn).toMatchObject({ usedBy: { slug: SLUG, id: t, title: "Uses the browser", board: "Browsers" }, waiting: 0 });
+    expect((await d.api("GET", "/api/board-browsers")).data.boardBrowsers.find((x: any) => x.id === "everyday").turn).toBe(null);
+
     // The tools' first call holds it and starts it hidden (the stub then closes: 502, and the hold is dropped).
     const claim = await d.api("POST", `/api/board-browsers/${id}/claim`, { token: secret });
     expect(claim.status).toBe(502);
@@ -271,9 +284,29 @@ describe("board browsers (/api/board-browsers)", () => {
     expect(typeof after.lastUsedAt).toBe("string");
 
     await stopRun(t);
-    // The run is over: its secret no longer works.
+    // The run is over: its secret no longer works, and its turn on the browser is free.
     expect((await d.api("POST", `/api/board-browsers/${id}/claim`, { token: secret })).status).toBe(403);
     expect((await d.api("POST", `/api/board-browsers/${id}/ensure`, {})).status).toBe(409);
+    expect((await d.api("GET", "/api/board-browsers")).data.boardBrowsers.find((x: any) => x.id === id).turn).toEqual({ usedBy: null, waiting: 0 });
+    // The device the run's take added goes again (the shared devices tests below start from an empty list).
+    expect((await user("DELETE", `/api/devices/${id}`)).status).toBe(200);
+  }, 60_000);
+
+  test("nothing picked is any board browser: the run gets every board browser's tool server", async () => {
+    const t = await ticket("Any browser");
+    const calls = () => readFileSync(d.env.FAKE_ARGS_FILE, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    const sent = existsSync(d.env.FAKE_ARGS_FILE) ? calls().length : 0;
+    await startRun(t);
+    const servers = (c: any): Record<string, any> | null => {
+      const i = c.args.indexOf("--mcp-config");
+      const all = i < 0 ? null : JSON.parse(c.args[i + 1]).mcpServers;
+      return all?.["browser-everyday"] ? all : null;
+    };
+    const got = await until(() => (existsSync(d.env.FAKE_ARGS_FILE) ? calls().slice(sent).map(servers).find(Boolean) ?? null : null), 10_000, "the run's Claude");
+    expect(Object.keys(got).filter((k) => k.startsWith("browser-")).sort()).toEqual(["browser-everyday", `browser-${id}`].sort());
+    expect(got["browser-everyday"].args).not.toContain("--single");
+    expect(got[`browser-${id}`].args).toContain("--single");
+    await stopRun(t);
   }, 60_000);
 
   test("DELETE removes it and its folder", async () => {

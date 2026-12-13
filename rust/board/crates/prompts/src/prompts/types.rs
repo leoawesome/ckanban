@@ -298,6 +298,10 @@ pub struct BoardBrowserChoice {
     pub server: String,
     pub available: bool,
     pub why: Option<String>,
+    /// The board's default browser (where an "Any board browser" run starts).
+    pub default: bool,
+    /// One task at a time: taken through the device queue (`take_devices`, device named as its id) before use.
+    pub single: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
