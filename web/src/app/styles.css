@@ -1682,9 +1682,11 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 /* The opened ticket's run plan folded to one line at the top of the chat (RunPlanLine.tsx): chevron, "Plan", "Step 3 of
    7", the step on now, its age, and the bar under them. The list opens as a dropdown floating over the chat. */
 .plan-strip-wrap {
-  position: relative; z-index: var(--z-menu); flex: none; background: var(--chat-bg);
+  position: relative; z-index: var(--z-raised); flex: none; background: var(--chat-bg);
   padding: var(--sp-4) max(var(--sp-6), calc((100% - var(--read-max)) / 2)) var(--sp-1);
 }
+/* Above the chat only while its list is open: on the menu layer all the time, it drew over the phone's title sheet. */
+.plan-strip-wrap:has(> .plan-strip.open) { z-index: var(--z-menu); }
 .plan-strip {
   position: relative;
   border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface);
