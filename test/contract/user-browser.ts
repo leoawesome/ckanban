@@ -14,6 +14,15 @@ export interface UserAnswer<T = any> {
   headers: Record<string, string>;
 }
 
+/**
+ * Time limit for a test that sends many requests through `asUser`. Each one makes the daemon look up its caller with
+ * lsof and ps (rust/src/guard.rs): a first try limited to 3 s per tool, then once more with 10 s. In a full parallel
+ * test run (about 800 processes, many daemons doing the same check) lsof alone takes about 2.5 s, so a request often
+ * takes 3.5-9 s, and a test with 10-16 of them goes past bun's 60 s; bun then kills the daemon and every later test in
+ * the file fails too. Measured on 2026-12-13 (t_20261213_fxd8).
+ */
+export const MANY_USER_REQUESTS_MS = 180_000;
+
 let link: string | null = null;
 
 /** The symlink, made once per test process; the folder sits in the temp folder like the daemons' own. */

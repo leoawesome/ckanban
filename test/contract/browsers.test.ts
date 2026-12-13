@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Daemon, startDaemon, until } from "./daemon";
-import { asUser } from "./user-browser";
+import { asUser, MANY_USER_REQUESTS_MS } from "./user-browser";
 
 let d: Daemon;
 const SLUG = "browsers";
@@ -397,7 +397,7 @@ describe("board browser settings: note, sharing, default, own Chrome, picks", ()
     // Off again: the saved pick stays as it is.
     expect((await user("PATCH", "/api/board-browsers", { ownChrome: false })).data.ownChrome).toBe(false);
     expect((await getTicket(t)).browsers).toEqual([{ kind: "chrome", id: "dev-work-1" }]);
-  });
+  }, MANY_USER_REQUESTS_MS);
 });
 
 describe("shared devices", () => {

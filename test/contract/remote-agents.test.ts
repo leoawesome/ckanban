@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { type Daemon, startDaemon, until } from "./daemon";
 import { parseTicketFile, readJsonl } from "./files";
 import { running, Scripts, scriptDir, sh } from "./runs";
-import { asUser } from "./user-browser";
+import { asUser, MANY_USER_REQUESTS_MS } from "./user-browser";
 
 const HOST = "board.contract.example";
 
@@ -131,7 +131,7 @@ describe("the key routes", () => {
     expect((await asUser(d.url, "POST", "/api/remote-agents", { name: "Lister" })).status).toBe(201);
     // The key never shows up in the daemon's log.
     expect(d.log()).not.toContain(made.data.key);
-  });
+  }, MANY_USER_REQUESTS_MS);
 
   test("addressReady and addressError: an agent is still made when Cloudflare can't open the address", async () => {
     const write = (extra: Record<string, unknown>) =>
@@ -160,7 +160,7 @@ describe("the key routes", () => {
     } finally {
       write({});
     }
-  });
+  }, MANY_USER_REQUESTS_MS);
 });
 
 describe("/mcp on the gate port", () => {
