@@ -5,7 +5,7 @@
 // "user only" requests come from user-browser.ts. The fake Claude runs in slow mode, so a run stays active until the
 // test stops it (a run holds its devices while it runs, and a board browser from its tools' first call).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Daemon, startDaemon, until } from "./daemon";
 import { asUser, MANY_USER_REQUESTS_MS } from "./user-browser";
@@ -306,6 +306,34 @@ describe("board browsers (/api/board-browsers)", () => {
     expect(Object.keys(got).filter((k) => k.startsWith("browser-")).sort()).toEqual(["browser-everyday", `browser-${id}`].sort());
     expect(got["browser-everyday"].args).not.toContain("--single");
     expect(got[`browser-${id}`].args).toContain("--single");
+    await stopRun(t);
+  }, 60_000);
+
+  test("last pages: the run's tools save into the ticket's folder, and the next run hears where it was (cleaned)", async () => {
+    const t = await ticket("Back to my pages");
+    const pagesDir = join(d.home, "profiles", SLUG, "tickets", t, "browser-pages");
+    // What a run's end saved (as the tool server writes it); one address still carries a token from an older save.
+    mkdirSync(pagesDir, { recursive: true });
+    const saved = { at: Date.now(), urls: ["https://github.com/acme/app/pulls?q=is%3Aopen", "https://app.example.com/oauth/callback?code=abc", "about:blank"] };
+    writeFileSync(join(pagesDir, "everyday.json"), JSON.stringify(saved));
+    const calls = () => readFileSync(d.env.FAKE_ARGS_FILE, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    const sent = existsSync(d.env.FAKE_ARGS_FILE) ? calls().length : 0;
+    await startRun(t);
+    const run = await until(
+      () => (existsSync(d.env.FAKE_ARGS_FILE) ? calls().slice(sent).find((c: any) => !c.side && c.args.includes("--mcp-config") && c.args[c.args.indexOf("--mcp-config") + 1].includes(`tickets/${t}/browser-pages`)) ?? null : null),
+      10_000,
+      "the run's Claude",
+    );
+    const servers = JSON.parse(run.args[run.args.indexOf("--mcp-config") + 1]).mcpServers;
+    const args: string[] = servers["browser-everyday"].args;
+    expect(args.filter((a) => a === "--pages").length).toBe(1);
+    expect(args[args.indexOf("--pages") + 1].endsWith(join("tickets", t, "browser-pages"))).toBe(true);
+    const system = run.args[run.args.indexOf("--append-system-prompt") + 1] as string;
+    expect(system).toContain("Pages from this task's last run");
+    expect(system).toContain('Last time you had github.com/acme/app/pulls open in "Everyday": https://github.com/acme/app/pulls?q=is%3Aopen');
+    expect(system).toContain('Last time you had app.example.com/oauth/callback open in "Everyday": https://app.example.com/oauth/callback\n');
+    expect(system).not.toContain("code=abc");
+    expect(system).not.toContain("about:blank");
     await stopRun(t);
   }, 60_000);
 

@@ -603,7 +603,8 @@ impl RunLoop {
     /// `browserServers`: tool servers for these board browsers (without starting them). `claim`: the run's secret from
     /// `grant`, so its tools can hold the browser on their first call (None: they can't, e.g. /context). A
     /// one-at-a-time browser's server gets `--single`: it lets the holder use any tab and checks its turn on every call.
-    pub(super) fn browser_servers(&self, ids: &[String], out_dir: Option<&std::path::Path>, claim: Option<&str>) -> Map<String, Value> {
+    /// `pages`: where the run's end saves the addresses of the tabs it opened (`last_pages`); empty: not saved.
+    pub(super) fn browser_servers(&self, ids: &[String], out_dir: Option<&std::path::Path>, claim: Option<&str>, pages: &[PathBuf]) -> Map<String, Value> {
         let mut out = Map::new();
         let Some(b) = &self.browsers else { return out };
         for id in ids {
@@ -618,6 +619,9 @@ impl RunLoop {
             }
             if let Some(token) = claim {
                 a.extend(["--claim".to_string(), token.to_string()]);
+            }
+            for p in pages {
+                a.extend(["--pages".to_string(), p.to_string_lossy().into_owned()]);
             }
             out.insert(crate::browsers::board_browsers::server_name(id), json!({ "command": command, "args": a }));
         }
@@ -652,7 +656,7 @@ impl RunLoop {
             None => {
                 let out = self.tickets.ticket_dir(slug, &t.id).join("outputs");
                 let ids = self.run_browser_plan(slug, &t.id, ai == crate::provider::CLAUDE).map(|p| p.ids).unwrap_or_default();
-                servers.extend(self.browser_servers(&ids, Some(&out), None));
+                servers.extend(self.browser_servers(&ids, Some(&out), None, &[]));
             }
         }
         let mut model = ts(t, "model").map(str::to_string).or_else(|| if t.main { profile.get("mainModel").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string) } else { None }).or_else(|| profile.get("model").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string));
@@ -726,12 +730,18 @@ impl RunLoop {
             })
             .collect();
         let mut servers = Map::new();
+        // Last pages: a task's run saves where it was (its ticket, and its schedule) and hears where the last one was;
+        // a huddle helper does neither.
+        let (pages_dirs, last) = if lease.starts_with("huddle:") || plan.ids.is_empty() || !installed { (Vec::new(), None) } else { self.last_pages_places(slug, id) };
+        let mut last_pages: Vec<crate::prompts::rules::LastPages> = Vec::new();
+        // Whether any page offered is from this ticket's own last run (else all are from its schedule's last ticket).
+        let mut own_pages = false;
         if !plan.ids.is_empty() {
             let kind = if lease.starts_with("huddle:") { "huddle" } else { "task" };
             let holder = crate::browsers::board_browsers::Holder { kind, slug: slug.to_string(), id: id.to_string() };
             let token = b.board_browsers.grant(lease, &plan.ids, holder);
             if installed {
-                servers = self.browser_servers(&plan.ids, Some(out_dir), Some(&token));
+                servers = self.browser_servers(&plan.ids, Some(out_dir), Some(&token), &pages_dirs);
             }
             for pid in &plan.ids {
                 let Some(bb) = b.board_browsers.get(pid) else { continue };
@@ -746,6 +756,20 @@ impl RunLoop {
                     default: bb.default,
                     single: bb.sharing == crate::browsers::board_browsers::Sharing::Single,
                 });
+                if let Some((dirs, _)) = &last {
+                    let now = ckanban_core::time::now_ms() as u64;
+                    let found = dirs.iter().enumerate().map(|(i, d)| (i, crate::browsers::last_pages::load(d, pid, now))).find(|(_, u)| !u.is_empty());
+                    if found.as_ref().is_some_and(|(i, _)| *i == 0) {
+                        own_pages = true;
+                    }
+                    let urls = found.map(|(_, u)| u).unwrap_or_default();
+                    last_pages.push(crate::prompts::rules::LastPages {
+                        name: bb.name.clone(),
+                        server: crate::browsers::board_browsers::server_name(&bb.id),
+                        single: bb.sharing == crate::browsers::board_browsers::Sharing::Single,
+                        pages: urls.iter().map(|u| (crate::browsers::last_pages::page_name(u), u.clone())).collect(),
+                    });
+                }
             }
         }
         let choice: Option<pt::ChromeChoice> = chrome.and_then(|c| serde_json::from_value(c.to_json()).ok());
@@ -754,10 +778,29 @@ impl RunLoop {
         } else {
             crate::prompts::rules::other_ai_chrome_choice_note(None, &board, plan.any)
         };
+        let from_schedule = !own_pages && last.as_ref().is_some_and(|(_, sched)| *sched);
+        let note = match (note, crate::prompts::rules::last_pages_note(&last_pages, from_schedule)) {
+            (Some(n), Some(p)) => Some(format!("{n}\n\n{p}")),
+            (n, p) => n.or(p),
+        };
         // A huddle helper can't take_devices: its tools take the huddle task's turn when it is free.
         let note = if lease.starts_with("huddle:") { note.map(|n| crate::prompts::rules::for_huddle_helper(&n)) } else { note };
         // Claude in Chrome only for a Claude run that keeps the user's own Chrome (or has no board browser at all).
         RunBrowsers { servers, note, no_chrome: !claude || (!board.is_empty() && choice.is_none()) }
+    }
+
+    /// Where a ticket's runs save their last pages (`last_pages`): its own folder, then its schedule's when it came
+    /// from one; and where to read them back (the ticket's own first, else its schedule's), with whether the ticket
+    /// came from a schedule. Reads only this ticket.
+    #[allow(clippy::type_complexity)]
+    fn last_pages_places(&self, slug: &str, id: &str) -> (Vec<PathBuf>, Option<(Vec<PathBuf>, bool)>) {
+        let mut dirs = vec![crate::browsers::last_pages::ticket_dir(&self.tickets.ticket_dir(slug, id))];
+        let sched = self.get(slug, id).and_then(|t| ts(&t, "scheduleId").map(str::to_string));
+        if let Some(d) = sched.and_then(|s| crate::browsers::last_pages::schedule_dir(&ckanban_core::DataDir::new(self.root.clone()).profile_dir(slug), &s)) {
+            dirs.push(d);
+        }
+        let from_schedule = dirs.len() > 1;
+        (dirs.clone(), Some((dirs, from_schedule)))
     }
 
     /// `contextSession` (R7b, the Context panel): the session `context_spec` would check, without building the chat's

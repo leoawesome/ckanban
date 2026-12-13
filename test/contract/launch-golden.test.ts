@@ -117,6 +117,8 @@ function normaliser() {
     return t
       // A run's secret for its board browsers (`browser-mcp --claim`): new each run.
       .replace(/^[0-9a-f]{48}$/, "<browser secret>")
+      // A schedule's last browser pages folder (`browser-mcp --pages`): its schedule id is new each test.
+      .replace(/(?<=schedule-pages\/)[0-9a-z]+$/, name("schedule"))
       .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, name("session"))
       .replace(/\b[tsj]_\d{8}_[a-z0-9]{4}\b/g, name("ticket"))
       .replace(/\b[a-z]_[0-9a-z]{6,}\b/g, name("id"))

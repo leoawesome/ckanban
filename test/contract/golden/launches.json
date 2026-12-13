@@ -58,7 +58,9 @@
                     "--out",
                     "<daemon>/data/profiles/launch/tickets/<ticket 1>/outputs",
                     "--claim",
-                    "<browser secret>"
+                    "<browser secret>",
+                    "--pages",
+                    "<daemon>/data/profiles/launch/tickets/<ticket 1>/browser-pages"
                   ]
                 },
                 "ckanban": {
@@ -161,7 +163,9 @@
                     "--out",
                     "<daemon>/data/profiles/launch/tickets/<ticket 1>/outputs",
                     "--claim",
-                    "<browser secret>"
+                    "<browser secret>",
+                    "--pages",
+                    "<daemon>/data/profiles/launch/tickets/<ticket 1>/browser-pages"
                   ]
                 },
                 "ckanban": {
@@ -264,7 +268,9 @@
                     "--out",
                     "<daemon>/data/profiles/launch/tickets/<ticket 2>/outputs",
                     "--claim",
-                    "<browser secret>"
+                    "<browser secret>",
+                    "--pages",
+                    "<daemon>/data/profiles/launch/tickets/<ticket 2>/browser-pages"
                   ]
                 },
                 "ckanban": {
@@ -367,7 +373,9 @@
                     "--out",
                     "<daemon>/data/profiles/launch/tickets/<ticket 2>/outputs",
                     "--claim",
-                    "<browser secret>"
+                    "<browser secret>",
+                    "--pages",
+                    "<daemon>/data/profiles/launch/tickets/<ticket 2>/browser-pages"
                   ]
                 },
                 "ckanban": {
@@ -606,7 +614,9 @@
                     "--out",
                     "<daemon>/data/profiles/launch/tickets/<ticket 3>/outputs",
                     "--claim",
-                    "<browser secret>"
+                    "<browser secret>",
+                    "--pages",
+                    "<daemon>/data/profiles/launch/tickets/<ticket 3>/browser-pages"
                   ]
                 },
                 "ckanban": {
@@ -709,7 +719,9 @@
                     "--out",
                     "<daemon>/data/profiles/launch/tickets/<ticket 3>/outputs",
                     "--claim",
-                    "<browser secret>"
+                    "<browser secret>",
+                    "--pages",
+                    "<daemon>/data/profiles/launch/tickets/<ticket 3>/browser-pages"
                   ]
                 },
                 "ckanban": {
@@ -807,7 +819,9 @@
                     "--out",
                     "<daemon>/data/profiles/launch/tickets/<ticket 4>/outputs",
                     "--claim",
-                    "<browser secret>"
+                    "<browser secret>",
+                    "--pages",
+                    "<daemon>/data/profiles/launch/tickets/<ticket 4>/browser-pages"
                   ]
                 },
                 "ckanban": {
@@ -1155,7 +1169,9 @@
                     "--out",
                     "<daemon>/data/profiles/launchgit/tickets/<ticket 5>/outputs",
                     "--claim",
-                    "<browser secret>"
+                    "<browser secret>",
+                    "--pages",
+                    "<daemon>/data/profiles/launchgit/tickets/<ticket 5>/browser-pages"
                   ]
                 },
                 "ckanban": {
@@ -1253,7 +1269,9 @@
                     "--out",
                     "<daemon>/data/profiles/launchgit/tickets/<ticket 5>/outputs",
                     "--claim",
-                    "<browser secret>"
+                    "<browser secret>",
+                    "--pages",
+                    "<daemon>/data/profiles/launchgit/tickets/<ticket 5>/browser-pages"
                   ]
                 },
                 "ckanban": {
@@ -1356,7 +1374,11 @@
                     "--out",
                     "<daemon>/data/profiles/launch/tickets/<ticket 6>/outputs",
                     "--claim",
-                    "<browser secret>"
+                    "<browser secret>",
+                    "--pages",
+                    "<daemon>/data/profiles/launch/tickets/<ticket 6>/browser-pages",
+                    "--pages",
+                    "<daemon>/data/profiles/launch/schedule-pages/<schedule 1>"
                   ]
                 },
                 "ckanban": {

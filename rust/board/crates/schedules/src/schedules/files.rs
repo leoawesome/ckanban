@@ -132,6 +132,10 @@ impl Files {
             let _ = std::fs::remove_file(f);
         }
         let _ = std::fs::remove_file(self.dir.schedule_history(slug, id));
+        // Its last browser pages (browsers' `last_pages::SCHEDULE_PAGES_DIR`), if its runs saved any.
+        if ckanban_core::layout::is_short_id(id) {
+            let _ = std::fs::remove_dir_all(self.dir.profile_dir(slug).join("schedule-pages").join(id));
+        }
         d.saved(&dir, &format!("{id}.json"), None, before);
     }
     pub fn append_history(&self, slug: &str, id: &str, e: &Value) {

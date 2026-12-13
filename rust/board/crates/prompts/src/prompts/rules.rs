@@ -395,6 +395,47 @@ pub fn other_ai_chrome_choice_note(choice: Option<&ChromeChoice>, board: &[Board
 }
 
 /// The Chrome note again, in the message of a turn that resumes a session.
+/// One board browser's pages from the ticket's (or its schedule's) last run, for `last_pages_note`.
+#[derive(Debug, Clone, Default)]
+pub struct LastPages {
+    /// The browser's name as the run sees it.
+    pub name: String,
+    /// Its tool server (`browser-<id>`).
+    pub server: String,
+    /// One task at a time: the run takes its turn first.
+    pub single: bool,
+    /// (short name, address) of each page, at most a few.
+    pub pages: Vec<(String, String)>,
+}
+
+/// Where the ticket's last run was in the board browsers (its tabs closed when it ended): one line per page and how to
+/// open it again in a tab of the run's own. Nothing opens by itself. `from_schedule`: the pages are from the
+/// schedule's previous ticket. None when there is nothing to offer.
+pub fn last_pages_note(list: &[LastPages], from_schedule: bool) -> Option<String> {
+    let list: Vec<&LastPages> = list.iter().filter(|b| !b.pages.is_empty()).collect();
+    if list.is_empty() {
+        return None;
+    }
+    let mut out = vec![format!(
+        "Pages from {} last run (its tabs closed when it ended; nothing is open now):",
+        if from_schedule { "this schedule's" } else { "this task's" }
+    )];
+    for b in &list {
+        for (name, url) in &b.pages {
+            out.push(format!("- Last time you had {name} open in \"{}\": {url}", b.name));
+        }
+    }
+    let first = list[0].server.as_str();
+    out.push(format!(
+        "To pick up where you left off, open the ones the task still needs in a tab of your own (`mcp__{first}__browser_tabs` action \"new\" with the address, or `browser_navigate`, on that browser's tools). Skip any it no longer needs; if a page asks you to sign in again, follow the browser rules above."
+    ));
+    let singles: Vec<String> = list.iter().filter(|b| b.single).map(|b| format!("\"{}\"", b.name)).collect();
+    if !singles.is_empty() {
+        out.push(format!("{} {} used by one task at a time: take its turn first, as said above, before you open anything there.", singles.join(", "), if singles.len() == 1 { "is" } else { "are" }));
+    }
+    Some(out.join("\n"))
+}
+
 pub fn chrome_turn_note(note: &str) -> String {
     context(
         "Which Chrome for this turn",
@@ -955,6 +996,23 @@ mod tests {
         assert!(n.contains("\n\n# Which browsers\n") && n.contains("mcp__browser_w__"), "{n}");
         assert!(other_ai_chrome_choice_note(None, &board, false).unwrap().starts_with("# Which browsers"));
         assert!(other_ai_chrome_choice_note(None, &[], false).is_none());
+    }
+
+    #[test]
+    fn last_pages_get_one_line_each_and_a_one_at_a_time_browser_waits_its_turn() {
+        assert_eq!(last_pages_note(&[], false), None);
+        assert_eq!(last_pages_note(&[LastPages { name: "Everyday".into(), server: "browser-everyday".into(), ..Default::default() }], false), None);
+        let list = [
+            LastPages { name: "Everyday".into(), server: "browser-everyday".into(), single: false, pages: vec![("github.com/a/b".into(), "https://github.com/a/b".into())] },
+            LastPages { name: "Shop WhatsApp".into(), server: "browser-shop".into(), single: true, pages: vec![("web.whatsapp.com".into(), "https://web.whatsapp.com/".into())] },
+        ];
+        let n = last_pages_note(&list, true).unwrap();
+        assert!(n.starts_with("Pages from this schedule's last run"));
+        assert!(n.contains("- Last time you had github.com/a/b open in \"Everyday\": https://github.com/a/b\n"));
+        assert!(n.contains("- Last time you had web.whatsapp.com open in \"Shop WhatsApp\": https://web.whatsapp.com/"));
+        assert!(n.contains("`mcp__browser-everyday__browser_tabs` action \"new\""));
+        assert!(n.contains("\"Shop WhatsApp\" is used by one task at a time: take its turn first"));
+        assert!(last_pages_note(&list[..1], false).unwrap().starts_with("Pages from this task's last run"));
     }
 
     #[test]

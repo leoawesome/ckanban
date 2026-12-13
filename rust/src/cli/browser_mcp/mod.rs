@@ -12,6 +12,10 @@
 //! never closes a tab it didn't open. A one-at-a-time browser (`--single`, or the board's claim answer) is used by one
 //! task at a time: there the holder may select any web tab (like WhatsApp Web's own tab), and every call asks the
 //! board again, so a run that let go of its turn is refused at once.
+//!
+//! Last pages: with `--pages <dir>` (once per place: the ticket's, and its schedule's) the run's end saves the
+//! addresses of the tabs it opened, cleaned, before closing them (`ckanban_board::browsers::last_pages`), so the next
+//! run is told where it was.
 
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
@@ -19,6 +23,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ckanban_board::browsers::cdp::{Cdp, CdpError, PortFile, port_matches, read_port_file};
+use ckanban_board::browsers::last_pages;
 use ckanban_board::runs::js::{self as bjs, len16, number, stringify, to_string, truthy};
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -248,6 +253,8 @@ pub struct BrowserMcp {
     /// When this run last told the board it is using the browser.
     claimed_at: Mutex<Option<Instant>>,
     state: Arc<Mutex<State>>,
+    /// Where the run's end saves its own tabs' addresses (`--pages`, repeatable); empty: nothing is saved.
+    pages: Vec<PathBuf>,
     notes: Arc<Mutex<Vec<String>>>,
     /// Serialises connecting, so overlapping calls share one connection.
     connecting: tokio::sync::Mutex<()>,
@@ -846,9 +853,33 @@ impl BrowserMcp {
         if let Some(c) = cdp
             && !c.closed()
         {
+            if !own.is_empty() && !self.pages.is_empty() {
+                self.save_pages(&c, &own).await;
+            }
             let closes = own.iter().map(|t| c.send("Target.closeTarget", json!({ "targetId": t }), None, ms(3000)));
             futures_util::future::join_all(closes).await;
             c.close();
+        }
+    }
+}
+
+impl BrowserMcp {
+    /// Saves the addresses of this run's own tabs (in the browser's tab order) for the next run, in each `--pages`
+    /// folder. Only addresses, cleaned of what may carry a secret; a failure just means nothing is offered next time.
+    async fn save_pages(&self, c: &Cdp, own: &[String]) {
+        let Ok(r) = c.send("Target.getTargets", json!({}), None, ms(2000)).await else { return };
+        let urls: Vec<String> = r
+            .get("targetInfos")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|t| t.get("type").and_then(Value::as_str) == Some("page"))
+            .filter(|t| t.get("targetId").and_then(Value::as_str).is_some_and(|id| own.iter().any(|o| o == id)))
+            .filter_map(|t| t.get("url").and_then(Value::as_str).map(str::to_string))
+            .collect();
+        let now = ckanban_core::time::now_ms() as u64;
+        for dir in &self.pages {
+            let _ = last_pages::save(dir, &self.id, &urls, now);
         }
     }
 }
@@ -907,6 +938,12 @@ fn shot_name(f: &str) -> String {
     s + ".png"
 }
 
+/// Every value of a repeatable `--name <value>`.
+fn args_all(argv: &[String], name: &str) -> Vec<String> {
+    let flag = format!("--{name}");
+    argv.windows(2).filter(|w| w[0] == flag).map(|w| w[1].clone()).collect()
+}
+
 fn arg<'a>(argv: &'a [String], name: &str) -> Option<&'a str> {
     let i = argv.iter().position(|a| a == &format!("--{name}"))?;
     argv.get(i + 1).map(String::as_str)
@@ -929,6 +966,7 @@ pub fn run(argv: &[String]) -> u8 {
         single: std::sync::atomic::AtomicBool::new(argv.iter().any(|a| a == "--single")),
         claimed_at: Mutex::new(None),
         state: Arc::new(Mutex::new(State { cdp: None, own: HashSet::new(), current: None })),
+        pages: args_all(argv, "pages").into_iter().filter(|p| !p.is_empty()).map(PathBuf::from).collect(),
         notes: Arc::new(Mutex::new(Vec::new())),
         connecting: tokio::sync::Mutex::new(()),
     });
