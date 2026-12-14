@@ -91,7 +91,7 @@ pub fn route_of(method: &Method, path: &str) -> Option<Route> {
 pub fn answer(root: &Path, route: Route) -> Response<Body> {
     match route {
         Route::List => respond(StatusCode::OK, &list(root)),
-        Route::One(id) => match read_look(&folder(root), &id) {
+        Route::One(id) => match read_look(&folder(root), &id, true) {
             Ok(look) => respond(StatusCode::OK, &look),
             Err(Problem { status, text }) => respond(status, &json!({ "error": text })),
         },
@@ -146,10 +146,9 @@ pub fn list(root: &Path) -> Value {
     let total = ids.len() + odd.len();
     let mut looks: Vec<Value> = Vec::new();
     for id in ids.iter().take(MAX_LOOKS) {
-        looks.push(match read_look(&dir, id) {
+        looks.push(match read_look(&dir, id, false) {
             Ok(mut v) => {
                 if let Some(o) = v.as_object_mut() {
-                    o.remove("html");
                     o.insert("ok".into(), json!(true));
                     o.insert("problem".into(), Value::Null);
                 }
@@ -174,7 +173,7 @@ pub fn list(root: &Path) -> Value {
 }
 
 /// One look: its manifest's fields and its page. Errors say what to fix.
-pub fn read_look(dir: &Path, id: &str) -> Result<Value, Problem> {
+pub fn read_look(dir: &Path, id: &str, with_page: bool) -> Result<Value, Problem> {
     if !valid_id(id) {
         return Err(problem(StatusCode::NOT_FOUND, "not found"));
     }
@@ -185,6 +184,12 @@ pub fn read_look(dir: &Path, id: &str) -> Result<Value, Problem> {
     })?;
     let manifest = read_in(&look, MANIFEST, MAX_MANIFEST)?;
     let m = parse_manifest(&manifest, id)?;
+    if !with_page {
+        // The list only checks the page (a real file, not too big); reading up to MAX_LOOKS pages of 2 MB to drop them
+        // would make every open of the Looks list slow. Its text is checked when the look is used.
+        open_in(&look, PAGE, MAX_PAGE)?;
+        return Ok(json!({ "id": id, "name": m.name, "description": m.description, "kit": m.kit }));
+    }
     let page = read_in(&look, PAGE, MAX_PAGE)?;
     let html = String::from_utf8(page).map_err(|_| problem(StatusCode::UNPROCESSABLE_ENTITY, "index.html isn't UTF-8 text."))?;
     Ok(json!({ "id": id, "name": m.name, "description": m.description, "kit": m.kit, "html": html }))
@@ -252,8 +257,8 @@ fn open_dir(dir: &Path, inside: Option<(&OwnedFd, &str)>) -> std::io::Result<Own
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
-/// Reads `name` in an opened folder: not through a link, only a regular file with one name, at most `max` bytes.
-fn read_in(dir: &OwnedFd, name: &str, max: u64) -> Result<Vec<u8>, Problem> {
+/// Opens `name` in an opened folder: not through a link, only a regular file with one name, at most `max` bytes.
+fn open_in(dir: &OwnedFd, name: &str, max: u64) -> Result<File, Problem> {
     let unusable = |why: String| problem(StatusCode::UNPROCESSABLE_ENTITY, why);
     let p = cpath(name).map_err(|_| problem(StatusCode::NOT_FOUND, "not found"))?;
     // O_NONBLOCK: a named pipe in its place must not hang the open; it is refused below as not a regular file.
@@ -268,7 +273,7 @@ fn read_in(dir: &OwnedFd, name: &str, max: u64) -> Result<Vec<u8>, Problem> {
         });
     }
     // SAFETY: fd is a fresh descriptor owned from here on.
-    let mut f = unsafe { File::from_raw_fd(fd) };
+    let f = unsafe { File::from_raw_fd(fd) };
     let meta = f.metadata().map_err(|e| unusable(format!("{name} can't be read ({e}).")))?;
     if !meta.is_file() {
         return Err(unusable(format!("{name} isn't a regular file.")));
@@ -277,12 +282,22 @@ fn read_in(dir: &OwnedFd, name: &str, max: u64) -> Result<Vec<u8>, Problem> {
         return Err(unusable(format!("{name} has another name elsewhere (a hard link); copy the file into the look's folder instead.")));
     }
     if meta.len() > max {
-        return Err(problem(StatusCode::PAYLOAD_TOO_LARGE, format!("{name} is too big (at most {} KB).", max / 1024)));
+        return Err(too_big(name, max));
     }
-    let mut out = Vec::with_capacity(meta.len() as usize);
-    f.by_ref().take(max + 1).read_to_end(&mut out).map_err(|e| unusable(format!("{name} can't be read ({e}).")))?;
+    Ok(f)
+}
+
+fn too_big(name: &str, max: u64) -> Problem {
+    problem(StatusCode::PAYLOAD_TOO_LARGE, format!("{name} is too big (at most {} KB).", max / 1024))
+}
+
+/// Reads `name` in an opened folder, checked as `open_in` does.
+fn read_in(dir: &OwnedFd, name: &str, max: u64) -> Result<Vec<u8>, Problem> {
+    let mut f = open_in(dir, name, max)?;
+    let mut out = Vec::new();
+    f.by_ref().take(max + 1).read_to_end(&mut out).map_err(|e| problem(StatusCode::UNPROCESSABLE_ENTITY, format!("{name} can't be read ({e}).")))?;
     if out.len() as u64 > max {
-        return Err(problem(StatusCode::PAYLOAD_TOO_LARGE, format!("{name} is too big (at most {} KB).", max / 1024)));
+        return Err(too_big(name, max));
     }
     Ok(out)
 }

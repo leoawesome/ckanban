@@ -126,7 +126,7 @@ export function LookView(p: LookViewProps) {
     const name = state.look.name;
     const onMessage = (e: MessageEvent) => {
       if (!frame.current || e.source !== frame.current.contentWindow) return;
-      const d = e.data as { from?: string; kind?: string; message?: string; data?: unknown } | null;
+      const d = e.data as { from?: string; kind?: string; message?: string; data?: unknown; tap?: boolean } | null;
       if (!d || typeof d !== "object") return;
       if (d.from === "host") {
         if (d.kind === "reloaded") setState({ kind: "failed", name, why: "It tried to leave its page." });
@@ -140,6 +140,9 @@ export function LookView(p: LookViewProps) {
         setState((s) => (s.kind === "running" && !s.ready ? { ...s, ready: true } : s));
         return;
       }
+      // Only right after the user tapped in the look (the host frame's mark, once per tap): a look can't open windows
+      // on its own, so it can't reopen a ticket the user just closed.
+      if (d.tap !== true) return;
       const now = Date.now();
       if (now - lastOpen.current < OPEN_GAP_MS) return;
       lastOpen.current = now;
@@ -155,15 +158,19 @@ export function LookView(p: LookViewProps) {
     boardName: p.boardName, tickets: p.tickets, doneUnloaded: p.doneUnloaded, inbox: p.inbox, board: p.board, theme, claudeName,
   }), [p.boardName, p.tickets, p.doneUnloaded, p.inbox, p.board, theme, claudeName]);
   const sent = useRef<string>("");
+  const sentAt = useRef(0);
   useEffect(() => {
-    if (!ready) { sent.current = ""; return; }
+    if (!ready) { sent.current = ""; sentAt.current = 0; return; }
+    // Counted from the last send, so updates that keep coming can't hold the snapshot back.
+    const wait = Math.max(0, sentAt.current + SEND_GAP_MS - Date.now());
     const t = setTimeout(() => {
       const { sentAt: _at, ...rest } = snapshot;
       const key = JSON.stringify(rest);
       if (key === sent.current) return;
       sent.current = key;
+      sentAt.current = Date.now();
       post(snapshot);
-    }, sent.current ? SEND_GAP_MS : 0);
+    }, wait);
     return () => clearTimeout(t);
   }, [ready, snapshot]);
 

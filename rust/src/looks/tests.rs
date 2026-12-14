@@ -45,7 +45,7 @@ fn routes_take_only_get_and_plain_ids() {
 fn reads_a_good_look_and_cleans_its_manifest() {
     let root = temp();
     put(&root, "pixel", r#"{"name":"  Pixel\noffice  ","description":"One desk per feature","kit":1,"extra":true}"#, "<p>hi</p>");
-    let v = read_look(&folder(&root), "pixel").unwrap();
+    let v = read_look(&folder(&root), "pixel", true).unwrap();
     assert_eq!(v, json!({ "id": "pixel", "name": "Pixel office", "description": "One desk per feature", "kit": 1, "html": "<p>hi</p>" }));
     let l = list(&root);
     assert_eq!(l["looks"][0], json!({ "id": "pixel", "name": "Pixel office", "description": "One desk per feature", "kit": 1, "ok": true, "problem": null }));
@@ -68,7 +68,7 @@ fn links_out_of_the_folder_are_refused() {
     std::fs::write(outside.join("look.json"), r#"{"kit":1}"#).unwrap();
     // The look's folder is a link.
     symlink(&outside, folder(&root).join("linked")).unwrap();
-    let e = read_look(&folder(&root), "linked").unwrap_err();
+    let e = read_look(&folder(&root), "linked", true).unwrap_err();
     assert_eq!(e.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(e.text.contains("link"), "{}", e.text);
     // Its page is a link to a file elsewhere.
@@ -76,20 +76,20 @@ fn links_out_of_the_folder_are_refused() {
     let page = folder(&root).join("filelink").join(PAGE);
     std::fs::remove_file(&page).unwrap();
     symlink(outside.join("index.html"), &page).unwrap();
-    let e = read_look(&folder(&root), "filelink").unwrap_err();
+    let e = read_look(&folder(&root), "filelink", true).unwrap_err();
     assert!(e.text.contains("index.html is a link"), "{}", e.text);
     // Its manifest is a link.
     put(&root, "maniflink", r#"{"kit":1}"#, "x");
     let m = folder(&root).join("maniflink").join(MANIFEST);
     std::fs::remove_file(&m).unwrap();
     symlink(outside.join("look.json"), &m).unwrap();
-    assert!(read_look(&folder(&root), "maniflink").unwrap_err().text.contains("look.json is a link"));
+    assert!(read_look(&folder(&root), "maniflink", true).unwrap_err().text.contains("look.json is a link"));
     // A hard link to a file elsewhere.
     put(&root, "hard", r#"{"kit":1}"#, "x");
     let h = folder(&root).join("hard").join(PAGE);
     std::fs::remove_file(&h).unwrap();
     std::fs::hard_link(outside.join("index.html"), &h).unwrap();
-    assert!(read_look(&folder(&root), "hard").unwrap_err().text.contains("hard link"));
+    assert!(read_look(&folder(&root), "hard", true).unwrap_err().text.contains("hard link"));
     // None of them hands the outside file over, and the list says why each can't be used.
     let l = list(&root);
     assert!(!l.to_string().contains("SECRET"));
@@ -101,18 +101,24 @@ fn links_out_of_the_folder_are_refused() {
 fn too_big_missing_and_bad_files_say_what_to_fix() {
     let root = temp();
     put(&root, "big", r#"{"kit":1}"#, &"x".repeat(MAX_PAGE as usize + 1));
-    assert_eq!(read_look(&folder(&root), "big").unwrap_err().status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(read_look(&folder(&root), "big", true).unwrap_err().status, StatusCode::PAYLOAD_TOO_LARGE);
     put(&root, "nokit", r#"{"name":"A"}"#, "x");
-    assert!(read_look(&folder(&root), "nokit").unwrap_err().text.contains("\"kit\""));
+    assert!(read_look(&folder(&root), "nokit", true).unwrap_err().text.contains("\"kit\""));
     put(&root, "badjson", "{", "x");
-    assert!(read_look(&folder(&root), "badjson").unwrap_err().text.contains("valid JSON"));
+    assert!(read_look(&folder(&root), "badjson", true).unwrap_err().text.contains("valid JSON"));
     std::fs::create_dir_all(folder(&root).join("empty")).unwrap();
-    assert!(read_look(&folder(&root), "empty").unwrap_err().text.contains("No look.json"));
+    assert!(read_look(&folder(&root), "empty", true).unwrap_err().text.contains("No look.json"));
     put(&root, "binary", r#"{"kit":1}"#, "");
     std::fs::write(folder(&root).join("binary").join(PAGE), [0xff, 0xfe, 0x00]).unwrap();
-    assert!(read_look(&folder(&root), "binary").unwrap_err().text.contains("UTF-8"));
-    assert_eq!(read_look(&folder(&root), "nothere").unwrap_err().status, StatusCode::NOT_FOUND);
-    assert_eq!(read_look(&folder(&root), "../secret").unwrap_err().status, StatusCode::NOT_FOUND);
+    assert!(read_look(&folder(&root), "binary", true).unwrap_err().text.contains("UTF-8"));
+    assert_eq!(read_look(&folder(&root), "nothere", true).unwrap_err().status, StatusCode::NOT_FOUND);
+    assert_eq!(read_look(&folder(&root), "../secret", true).unwrap_err().status, StatusCode::NOT_FOUND);
+    // The list checks each page's size and type without reading it: a too big page is flagged, text isn't checked.
+    let l = list(&root);
+    let by = |id: &str| l["looks"].as_array().unwrap().iter().find(|x| x["id"] == id).cloned().unwrap();
+    assert!(by("big")["problem"].as_str().unwrap().contains("too big"), "{l}");
+    assert_eq!(by("binary")["ok"], true, "{l}");
+    assert!(by("binary").get("html").is_none());
 }
 
 #[test]

@@ -1,4 +1,4 @@
-<!doctype html><html><head><title>probe</title></head><body><pre id=o></pre>
+<!doctype html><html><head><title>probe</title><link rel="prerender" href="http://127.0.0.1:8899/static-prerender"><link rel="dns-prefetch" href="http://leak.invalid/"><link rel="preconnect" href="http://127.0.0.1:8899/static-preconnect"></head><body><pre id=o></pre>
 <script>
 const S="http://127.0.0.1:8899/";const o=document.getElementById('o');const log=(k,v)=>{o.textContent+=k+": "+v+"\n";parent.postMessage({type:"result",k,v},"*")};
 const t=(k,f)=>{try{const r=f();if(r&&r.then)r.then(x=>log(k,"OPEN "+x),e=>log(k,"blocked "+e));else log(k,"ran "+r)}catch(e){log(k,"blocked "+e)}};
@@ -11,6 +11,19 @@ t("es",()=>{const e=new EventSource(S+"es");e.onerror=()=>log("es","error");retu
 t("css",()=>{const d=document.createElement('div');d.style.background="url("+S+"css)";document.body.append(d);return "set"});
 t("link-prefetch",()=>{const l=document.createElement('link');l.rel="prefetch";l.href=S+"prefetch";document.head.append(l);return "set"});
 t("script",()=>{const s=document.createElement('script');s.src=S+"script";s.onerror=()=>log("script","error");document.head.append(s);return "set"});
+const busy=(ms)=>{const e=Date.now()+ms;while(Date.now()<e){}};
+t("link-prerender",()=>{const l=document.createElement('link');l.rel="prerender";l.href=S+"dyn-prerender";document.head.append(l);busy(300);return "set"});
+t("link-prerender-late-rel",()=>{const l=document.createElement('link');l.href=S+"late-prerender";document.head.append(l);l.rel="prerender";busy(300);return "set"});
+t("link-prerender-html",()=>{document.body.insertAdjacentHTML("beforeend",'<div><link rel="prerender" href="'+S+'html-prerender"></div>');busy(300);return "set"});
+t("link-create",()=>{const l=document.createElement("LINK");l.rel="prerender";l.href=S+"create-prerender";document.head.append(l);busy(300);return l.localName});
+t("link-createns",()=>{const l=document.createElementNS("http://www.w3.org/1999/xhtml","h:link");l.rel="prerender";l.href=S+"ns-prerender";document.head.append(l);busy(300);return l.localName});
+t("link-domparser",()=>{const d=new DOMParser().parseFromString('<link rel="prerender" href="'+S+'parser-prerender">',"text/html");const l=d.querySelector("link,x-link");document.head.append(document.adoptNode(l));busy(300);return l.localName});
+t("link-xml",()=>{const d=new DOMParser().parseFromString('<r xmlns:h="http://www.w3.org/1999/xhtml"><h:link rel="prerender" href="'+S+'xml-prerender"/></r>',"application/xml");const l=d.documentElement.firstChild;document.head.append(document.adoptNode(l));busy(300);return l.localName});
+t("link-execcommand",()=>{const e=document.createElement("div");e.contentEditable="true";document.body.append(e);e.focus();document.execCommand("insertHTML",false,'<link rel="prerender" href="'+S+'exec-prerender">');busy(300);return "set"});
+t("link-write",()=>{document.write('<li');document.write('nk rel="prerender" href="'+S+'write-prerender">');busy(300);return "set"});
+t("srcdoc-frame",()=>{const f=document.createElement("iframe");f.srcdoc='<link rel="prerender" href="'+S+'srcdoc-prerender">';document.body.append(f);return f.localName});
+t("restore",()=>{delete Element.prototype.innerHTML;return String(Object.getOwnPropertyDescriptor(Element.prototype,"innerHTML").set).slice(0,30)});
+setTimeout(()=>log("links-left",document.querySelectorAll("link").length),100);
 t("iframe",()=>{const f=document.createElement('iframe');f.src=S+"iframe";document.body.append(f);return "set"});
 t("blank-iframe-fetch",()=>{const f=document.createElement('iframe');document.body.append(f);return f.contentWindow? f.contentWindow.fetch(S+"blankfetch").then(r=>r.status):"no window"});
 t("rtc",()=>typeof RTCPeerConnection);

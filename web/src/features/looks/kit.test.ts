@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { buildSnapshot, diffEvents, KIT_VERSION, LIMITS, readRequest, type KitTheme, type KitTicket as Ticket } from "./kit";
-import { hostDocument, LOOK_CSP, lookDocument } from "./frame";
+import { cleanHtml, hostDocument, LOOK_CSP, lookDocument } from "./frame";
 import type { InboxItem } from "../../lib/api/types/helper";
 
 const theme: KitTheme = { mode: "light", colors: { bg: "#fff" }, font: "system-ui" };
@@ -126,5 +126,26 @@ describe("the locked-down frame", () => {
     expect(host).not.toContain(`"><script>parent.alert`);
     expect(host.match(/<iframe/g)!.length).toBe(1);
     expect(host).not.toContain("allow-same-origin");
+  });
+  test("links and frames are renamed in a look's page text, whatever their case or prefix", () => {
+    expect(cleanHtml(`<LINK rel=prerender href=x><link\nrel=prefetch><x:link/><iframe srcdoc=a></iframe><object></object><embed>`))
+      .toBe(`<x-LINK rel=prerender href=x><x-link\nrel=prefetch><x:x-link/><x-iframe srcdoc=a></x-iframe><x-object></x-object><x-embed>`);
+    expect(cleanHtml(`<linkx><p>link</p><a href="/link">`)).toBe(`<linkx><p>link</p><a href="/link">`);
+    const doc = lookDocument(`<head><link rel="prerender" href="http://out/?d"></head><script>x.innerHTML='<link rel=prerender>'</script>`);
+    expect(doc).not.toMatch(/<link[\s>]/i);
+  });
+  test("the prelude is valid script that hooks every way to make a link or a frame", () => {
+    const script = lookDocument("").match(/<script>([\s\S]*?)<\/script>/)![1];
+    expect(() => new Function(script)).not.toThrow();
+    for (const hook of ['"createElement"', '"createElementNS"', '"innerHTML"', '"outerHTML"', '"insertAdjacentHTML"', '"setHTMLUnsafe"',
+      '"parseFromString"', '"createContextualFragment"', '"execCommand"', '"write"', '"writeln"', '"XSLTProcessor"', "MutationObserver"]) {
+      expect(script).toContain(hook);
+    }
+    expect(lookDocument("")).toContain(`<meta http-equiv="x-dns-prefetch-control" content="off">`);
+  });
+  test("an open request is marked as a tap only by the host, once per tap", () => {
+    const host = hostDocument("<p>look</p>");
+    expect(host).toContain("navigator.userActivation");
+    expect(host).toContain(`parent.postMessage({from:"look",data:d,tap:t},"*")`);
   });
 });

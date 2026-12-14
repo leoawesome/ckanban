@@ -30,7 +30,8 @@ grows (see "The kit only grows").
 
 `index.html` holds everything: its HTML, its `<style>` and its `<script>`, all inline. At most 2 MB. Pictures go in
 as `data:` URLs (or inline SVG), or use the pictures the board sends (below). The folder and both files must be real
-files: a link (symlink) or a hard link to a file elsewhere is refused.
+files: a link (symlink) or a hard link to a file elsewhere is refused. Don't use `<link>` elements: the board removes
+every one the moment it is added (put styles in a `<style>`).
 
 To try it: open the board, press **Looks** in the top bar, find it under **Yours** and press **Use**. The Looks list
 also says what is wrong with a look that can't load.
@@ -39,7 +40,7 @@ also says what is wrong with a look that can't load.
 
 A look runs in a locked-down frame. It can:
 - read what the board sends it (the messages below);
-- ask the board to open a ticket, a ticket's chat, or the Inbox.
+- ask the board to open a ticket, a ticket's chat, or the Inbox, right after the user taps in the look.
 
 It can't, and trying fails quietly or with an error in the look's own console:
 - reach the network: no `fetch`, XHR, WebSocket, EventSource, `sendBeacon`, WebRTC, images, fonts, scripts or styles
@@ -62,11 +63,14 @@ Messages are plain objects sent with `postMessage`. Listen with `window.addEvent
 | --- | --- |
 | `{ "type": "ready" }` | Once your look is set up and listening. Send it within 5 seconds of loading, or the board shows the plain board again with a short note. The board answers with `pictures` and `board`. |
 | `{ "type": "open", "what": "ticket", "id": "<ticket id>" }` | Open a ticket's window (for example when a desk or card is tapped). |
-| `{ "type": "open", "what": "chat", "id": "<ticket id>" }` | Open a ticket's window on its chat. |
+| `{ "type": "open", "what": "chat", "id": "<ticket id>" }` | Open a ticket's window (kit 1 opens it like `ticket`; a later board may open it on its chat). |
 | `{ "type": "open", "what": "inbox" }` | Open the Inbox (what needs the user). |
 
-Only ids the board holds open (ids from the messages it sent). Anything else is ignored, and so is more than one
-request a second.
+`open` works only right after the user taps or clicks in your look, once per tap: send it from the tap's handler.
+An `open` sent on its own (on a timer, on a new snapshot) is ignored, so a look can never pop a window up by itself
+or reopen one the user just closed. After one `open`, the next needs a new tap a moment later (the browser decides
+how long a tap counts, up to about 5 seconds). Only ids the board holds open (the ids it sent you); anything else is
+ignored, and so is more than one request a second.
 
 ### Board to look
 
@@ -233,4 +237,5 @@ The next `board` message carries the new state; an event only says something hap
 ## What's new for looks
 
 - **Kit 1** (December 2026): the first kit. Messages `board`, `pictures` and `event` (shipped, landed, question,
-  run-started, run-ended); requests `ready` and `open` (ticket, chat, inbox).
+  run-started, run-ended); requests `ready` and `open` (ticket, chat, inbox; only right after a tap in the look).
+  `<link>` elements are removed.
