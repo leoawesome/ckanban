@@ -157,6 +157,15 @@ describe("run plan", () => {
     expect((await d.api("POST", plan(id), { items: [items[0], { text: "Add the route", state: "done" }, items[2]] }, own)).status).toBe(200);
     expect(await note("Route done")).toBeNull();
     expect(await note("Tests next")).toBe('Your plan still shows "Write the tests" as the next step (updated just now); call set_plan if a step changed.');
+    // Saved times keep the order of the writes even inside one millisecond: a list is newer than the note before it,
+    // and a note is never older than the list before it.
+    const noteAt = async () => (await ticket(id)).runNoteAt as string;
+    const before = await noteAt();
+    const planned = (await d.api("POST", plan(id), { items }, own)).data.runPlan.at as string;
+    expect(planned > before).toBe(true);
+    expect(await note("Back on the route")).toBeNull();
+    expect((await noteAt()) >= planned).toBe(true);
+    expect(await note("Still the route")).toBe('Your plan still shows "Add the route" as the step on now (updated just now); call set_plan if a step changed.');
     // Clearing the note never reminds.
     expect(await note("")).toBeNull();
     // Every step done or dropped: no reminder.

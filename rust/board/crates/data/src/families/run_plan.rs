@@ -8,6 +8,7 @@
 //! The run's tool time so far (`runTools.ms`, kept by the run loop) is copied into `toolsAt` when a step starts, and
 //! `tools` holds what the step's tools took once it ends (by kind, in ms); the rest of its time was the model.
 
+use ckanban_core::time::{iso, parse_date};
 use serde_json::{Map, Value, json};
 
 /// The most steps one list holds.
@@ -203,6 +204,27 @@ fn tools_between(from: &Map<String, Value>, to: &Map<String, Value>) -> Map<Stri
         }
     }
     out
+}
+
+/// The time a new list is saved under, from the ticket's front matter `cur` and the clock's `now`: `now`, or one
+/// millisecond after the run's last card note (`runNoteAt`) when that note has the same time or a later one. Times
+/// have millisecond steps, so a list written in the same millisecond as the note before it would otherwise look as
+/// old as that note, and the next note would remind the run of a list it had just changed.
+pub fn plan_time(cur: &Map<String, Value>, now: &str) -> String {
+    match (cur.get("runNoteAt").and_then(Value::as_str).and_then(parse_date), parse_date(now)) {
+        (Some(note), Some(t)) if t <= note => iso(note + 1.0),
+        _ => now.to_string(),
+    }
+}
+
+/// The time a card note is saved under (`runNoteAt`): `now`, or the saved list's time when that is later (a list
+/// moved one millisecond ahead by `plan_time`), so a note always counts as written at or after the list before it.
+pub fn note_time(cur: &Map<String, Value>, now: &str) -> String {
+    let at = cur.get("runPlan").and_then(|p| p.get("at")).and_then(Value::as_str);
+    match (at.and_then(parse_date), parse_date(now)) {
+        (Some(a), Some(t)) if a > t => at.unwrap_or(now).to_string(),
+        _ => now.to_string(),
+    }
 }
 
 /// The line `set_note` adds to its answer when the run's plan looks stale, from the ticket's front matter `cur` as it
@@ -454,5 +476,78 @@ mod tests {
         let mut cur = note_cur("2026-12-13T06:01:00.000Z", Some("2026-12-13T06:03:00.000Z"), &["doing"]);
         cur.insert("runStartedAt".into(), "2026-12-13T06:02:00.000Z".into());
         assert_eq!(note_reminder(&cur, NOW), None);
+    }
+
+    /// The two writes as the routes do them, in one ticket's front matter: `set_plan` and `set_note` at the clock's `now`.
+    fn write_plan(cur: &mut Map<String, Value>, now: &str, states: &[&str]) {
+        let items: Vec<(String, String)> = states.iter().enumerate().map(|(i, s)| (format!("Step {}", i + 1), s.to_string())).collect();
+        let at = plan_time(cur, now);
+        let p = plan_patch(cur, items, &at);
+        cur.extend(p);
+    }
+
+    fn write_note(cur: &mut Map<String, Value>, now: &str) -> Option<String> {
+        let reminder = note_reminder(cur, now);
+        let at = note_time(cur, now);
+        cur.insert("runNoteAt".into(), at.into());
+        reminder
+    }
+
+    fn run_cur() -> Map<String, Value> {
+        let mut cur = Map::new();
+        cur.insert("runStartedAt".into(), "2026-12-13T06:00:00.000Z".into());
+        cur
+    }
+
+    const T: &str = "2026-12-13T06:05:00.123Z";
+
+    #[test]
+    fn a_plan_written_in_the_same_millisecond_after_a_note_counts_as_changed() {
+        let mut cur = run_cur();
+        assert_eq!(write_note(&mut cur, "2026-12-13T06:01:00.000Z"), None);
+        write_plan(&mut cur, "2026-12-13T06:02:00.000Z", &["doing", "todo"]);
+        // Note, then a new plan, both in millisecond T.
+        assert_eq!(write_note(&mut cur, T), None);
+        write_plan(&mut cur, T, &["done", "doing"]);
+        assert_eq!(cur["runPlan"]["at"], json!("2026-12-13T06:05:00.124Z"));
+        // The next note, still in T: the plan changed since the previous note, so no reminder.
+        assert_eq!(write_note(&mut cur, T), None);
+        assert_eq!(cur["runNoteAt"], json!("2026-12-13T06:05:00.124Z"));
+        // A repeated note with no plan change since does remind, in the same millisecond and later.
+        assert_eq!(write_note(&mut cur, T).unwrap(), "Your plan still shows \"Step 2\" as the step on now (updated just now); call set_plan if a step changed.");
+        assert!(write_note(&mut cur, "2026-12-13T06:05:00.125Z").is_some());
+    }
+
+    #[test]
+    fn a_note_written_in_the_same_millisecond_after_a_plan_still_reminds_next_time() {
+        let mut cur = run_cur();
+        assert_eq!(write_note(&mut cur, "2026-12-13T06:01:00.000Z"), None);
+        // Plan, then a note, both in millisecond T: the plan changed since the first note.
+        write_plan(&mut cur, T, &["doing", "todo"]);
+        assert_eq!(cur["runPlan"]["at"], json!(T));
+        assert_eq!(write_note(&mut cur, T), None);
+        assert_eq!(cur["runNoteAt"], json!(T));
+        // Nothing changed since that note: the next note reminds, in the same millisecond and later.
+        assert!(write_note(&mut cur, T).unwrap().contains("\"Step 1\" as the step on now"));
+        assert!(write_note(&mut cur, "2026-12-13T06:09:01.000Z").unwrap().contains("(updated 4 min ago)"));
+    }
+
+    #[test]
+    fn ordinary_times_are_kept_as_the_clock_gives_them() {
+        let mut cur = run_cur();
+        // No note yet: the plan keeps the clock's time.
+        write_plan(&mut cur, "2026-12-13T06:01:00.000Z", &["doing"]);
+        assert_eq!(cur["runPlan"]["at"], json!("2026-12-13T06:01:00.000Z"));
+        assert_eq!(write_note(&mut cur, "2026-12-13T06:02:00.000Z"), None);
+        assert_eq!(cur["runNoteAt"], json!("2026-12-13T06:02:00.000Z"));
+        write_plan(&mut cur, "2026-12-13T06:03:00.000Z", &["done", "doing"]);
+        assert_eq!(cur["runPlan"]["at"], json!("2026-12-13T06:03:00.000Z"));
+        assert_eq!(write_note(&mut cur, "2026-12-13T06:04:00.000Z"), None);
+        assert!(write_note(&mut cur, "2026-12-13T06:05:00.000Z").is_some());
+        // A list older than the clock leaves the note's time alone.
+        assert_eq!(note_time(&cur, "2026-12-13T06:06:00.000Z"), "2026-12-13T06:06:00.000Z");
+        // Unreadable saved times never move the clock's time.
+        cur.insert("runNoteAt".into(), "soon".into());
+        assert_eq!(plan_time(&cur, T), T);
     }
 }
