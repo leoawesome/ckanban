@@ -145,7 +145,8 @@ describe("looks: installing one (ckanban look install, install_look)", () => {
 
   test("the list carries the board's kit and what's new", async () => {
     const r = await d.api("GET", "/api/looks");
-    expect(r.data.boardKit).toBe(1);
+    expect(r.data.boardKit).toBe(r.data.whatsNew.at(-1).kit);
+    expect(r.data.boardKit).toBeGreaterThanOrEqual(2);
     expect(r.data.whatsNew[0].kit).toBe(1);
     expect(r.data.whatsNew[0].text).toContain("the first kit");
   });

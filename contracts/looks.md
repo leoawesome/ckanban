@@ -113,7 +113,7 @@ second). Each one is complete: draw from the newest and forget the last.
 
 ```js
 {
-  type: "board", kit: 1, sentAt: "2026-12-14T10:00:00.000Z",
+  type: "board", kit: 2, sentAt: "2026-12-14T10:00:00.000Z",
   board: { name: "kanban" },
   theme: {
     mode: "light" | "dark",
@@ -148,12 +148,16 @@ second). Each one is complete: draw from the newest and forget the last.
           startedAt: "…" | null    // when its current run started
         }
       ],
-      tasksMore: 0
+      tasksMore: 0,
+      account: "A" | null,         // kit 2: the lead's own Claude account, face and line, like a task's
+      mood: "working",
+      doing: "Drawing mockups" | null
     }
   ],
   featuresMore: 0,
   needsYou: { count: 2, items: [ { id, title, why: "Questions for you" } ] },
   review:   { count: 3, items: [ { id, title } ] },
+  backlog:  { count: 12, items: [ { id, title } ] },          // kit 2: in board order
   done:     { count: 1406, recent: [ { id, title, feature: true } ] },   // newest first
   limits: { features: 12, tasks: 12, plan: 20, items: 10, recent: 5, events: 20, text: 200 }
 }
@@ -168,7 +172,7 @@ after `ready`, and again as the 3D loops finish (each one is complete).
 
 ```js
 {
-  type: "pictures", kit: 1,
+  type: "pictures", kit: 2,
   claude: { name: "Claude", animal: "fox", tile: "cream", tileColors: { a: "#fbf1e3", b: "#f1dcc0" } },
   moods: {
     idle: {
@@ -177,7 +181,7 @@ after `ready`, and again as the 3D loops finish (each one is complete).
     },
     thinking: {…}, working: {…}, waiting: {…}, done: {…}, failed: {…}
   },
-  roles: { build: { name: "Builder", color: "#6f4fb0" }, fix: {…}, test: {…}, explore: {…}, review: {…}, task: {…} }
+  roles: { build: { name: "Builder", color: "#6f4fb0", icon: "<svg …>" }, fix: {…}, test: {…}, explore: {…}, review: {…}, task: {…} }
 }
 ```
 
@@ -185,12 +189,14 @@ A `strip` is the 3D animal as `frames` pictures side by side in one image, playe
 square box with `overflow: hidden`, make the image `frames * 100%` wide and move it with
 `animation: play <ms>ms steps(<frames>) <loop ? "infinite" : "1">` from `translateX(0)` to `translateX(-100%)`. Use the
 `still` frame (`translateX(-still / frames * 100%)`) when the user prefers reduced motion. While `strip` is null, show
-`flat`. Draw the role by tinting the tile or a badge with the role's colour, not by drawing another animal.
+`flat`. Draw the role by tinting the tile or a badge with the role's colour, not by drawing another animal. A role's
+`icon` (kit 2) is the board's own icon for it (Builder hammer, Fixer wrench, Tester flask, Explorer compass, Reviewer
+magnifier, a tick for other tasks) as a whole `<svg>`, stroked in `currentColor`: put it inline and set `color`.
 
 **`event`**: one moment, for a little animation. Sent as it happens, never for old news.
 
 ```js
-{ type: "event", kit: 1, event: "shipped" | "landed" | "question" | "run-started" | "run-ended", id, title, at }
+{ type: "event", kit: 2, event: "shipped" | "landed" | "question" | "run-started" | "run-ended", id, title, at }
 ```
 
 - `shipped`: a ticket reached Done. `landed`: a whole feature did (its card also gets a `shipped` first, so play one or the other).
@@ -271,3 +277,5 @@ The next `board` message carries the new state; an event only says something hap
 - **Kit 1** (December 2026): the first kit. Messages `board`, `pictures` and `event` (shipped, landed, question,
   run-started, run-ended); requests `ready` and `open` (ticket, chat, inbox; only right after a tap in the look).
   `<link>` elements are removed.
+- **Kit 2** (December 2026): `backlog` (count and the first items, in board order); each feature's own `account`,
+  `mood` and `doing`, like a task's; each role's `icon` in `pictures`.

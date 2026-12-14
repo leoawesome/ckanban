@@ -4,7 +4,7 @@ Looks: other ways to draw the board area (contracts/looks.md is the guide and th
 header, ticket window, chats, Inbox and settings stay the board's own; a look can only read what the kit sends and ask
 to open a ticket, its chat or the Inbox.
 
-- `kit.ts`: the kit, version 1 (pure, tested in `kit.test.ts`): the message types, `buildSnapshot` (from the tickets
+- `kit.ts`: the kit, version 2 (pure, tested in `kit.test.ts`): the message types, `buildSnapshot` (from the tickets
   and Inbox the page already holds, every list capped by `LIMITS`), `diffEvents` (runs and questions), `shipEvent`,
   and `readRequest`, the only door back in (ready, open ticket / chat / inbox for ids the board holds).
 - `frame.ts`: how a look runs locked down: two nested `sandbox="allow-scripts"` srcdoc frames, a content security
@@ -17,10 +17,18 @@ to open a ticket, its chat or the Inbox.
   the More sheet on a phone), and `useLooksList` for the dialog. `LooksDialog.tsx`: the Looks list; `top` and
   `actions` are the places for the "New in this update" notice and the New look button.
 - `lookChoice.ts`: the look in use, kept per device in localStorage (`ckanban.look`, `ckanban.lookOther`,
-  `ckanban.lookOtherName`); Board is the default.
+  `ckanban.lookOtherName`); Board is the default. It also knows when the plain board is showing (`useBoardShowing`:
+  Board chosen, or the look fell back, so the phone header shows the board's own search), and keeps a starting mark
+  (`ckanban.lookStarting`) so a look that hung the page isn't started again on the next load until Try again.
+- `LookView.dom.test.tsx`: LookView and the choice in a happy-dom page (fallbacks, the hang mark, the phone search).
 - `builtin.ts`: looks that ship with the app: a folder `builtin/<id>/` with `look.json` and `index.html`, written
   only against the kit like a user's look. `looksApi.ts`: the server's `GET /api/looks` and `GET /api/looks/:id`
   (`rust/src/looks/`), which read the user's looks in `<data>/looks/`.
+- `builtin/office/`: Office, the first built-in look (kit 2): one table per feature in progress with its lead Claude
+  and open tasks (role ring, badge and A/B account), a planning corner, a backlog shelf and your desk (letters that
+  need you, the Review tray, the Done shelf). A tap opens a small card, then the ticket's chat; the letters open the
+  Inbox. "shipped" flies a box to the Done shelf; "landed" makes the table's crew jump, then frees the table. To take
+  it out, delete the folder.
 - Making looks: `NewLookDialog.tsx` (New look and "Ask Claude to change it": a small job on this board, tagged `look`)
   and `lookTicket.ts` (pure, tested in `lookTicket.test.ts`: the job's text, which tells the run to write
   `<outputs>/look/` and call `install_look`; the look id from the words; the "Look folder" line that ties a ticket to

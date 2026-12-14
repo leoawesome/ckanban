@@ -37,7 +37,7 @@ import { useShipEvents } from "../features/ship/useShipEvents";
 import { ShipMoment } from "../features/ship/ShipMoment";
 import { LookSwitch, LooksIcon, useLooksList } from "../features/looks/LookSwitch";
 import { LookArea } from "../features/looks/LookView";
-import { BOARD as PLAIN_BOARD, useLookChoice } from "../features/looks/lookChoice";
+import { useBoardShowing, useLookChoice } from "../features/looks/lookChoice";
 import { markLeaving } from "../features/ship/shipFx";
 import { QuickChatPane } from "../features/quickchat/QuickChat";
 import { usePhone } from "../hooks/usePhone";
@@ -250,6 +250,12 @@ export function App() {
   const phone = usePhone();
   // Looks (features/looks): the look this device shows in the board area, and the Looks list.
   const lookUse = useLookChoice().use;
+<<<<<<< HEAD
+=======
+  // The plain board is in the board area: no look chosen, or the chosen one fell back to it (the phone search then shows).
+  const boardShowing = useBoardShowing();
+  const looks = useLooksList();
+>>>>>>> ck/t_20261214_lat6-make-it-more-gamify
   const phoneRef = useRef(phone);
   phoneRef.current = phone;
   // Phone home is the board (bottom tab bar: Board, Inbox, Ask); More opens the header menu as a sheet, with Team first.
@@ -1079,7 +1085,7 @@ export function App() {
             </button>
           </div>
         )}
-        {phone && phoneTab === "board" && profile && lookUse === PLAIN_BOARD ? (
+        {phone && phoneTab === "board" && profile && boardShowing ? (
           // The Board tab: 🔍 searches and filters this board; a dot says a search or filter is on while the panel is closed.
           <button className={`btn ghost phone-only topbar-icon board-search-btn${phoneSearch ? " on" : ""}`} aria-expanded={phoneSearch}
             aria-label={phoneSearch ? "Close search and filter" : filtering ? "Search and filter this board (a filter is on)" : "Search and filter this board"}

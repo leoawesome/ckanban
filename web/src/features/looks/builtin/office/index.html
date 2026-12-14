@@ -1,0 +1,498 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Office</title>
+<!--
+  Office: the board as an office where Claude's crew works. One table per feature in progress (its lead Claude with an
+  orange ring, its open tasks with a ring and badge in their role colour), a planning corner, a backlog shelf, and your
+  desk (the letters that need you, the Review tray, the Done shelf).
+
+  Written only against the look kit (contracts/looks.md, kit 2), exactly like a user's look: plain file, no imports.
+  Colours come from the board's theme; the sizes below are this look's own small scale.
+-->
+<style>
+  :root {
+    --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px;
+    --r-sm: 6px; --r-md: 10px; --r-pill: 999px;
+    --tap: 44px; --face: 46px; --badge: 22px;
+    --fs-xs: 12px; --fs-sm: 13px; --fs-md: 14px; --fs-lg: 16px;
+    --dur-fast: 120ms; --dur-base: 180ms; --dur-fly: 700ms; --dur-jump: 450ms;
+    --ease-out: cubic-bezier(.2, .8, .2, 1);
+    /* Office materials, mixed from the board's own colours so light and dark both hold. */
+    --floor: color-mix(in srgb, var(--warn) 14%, var(--surface-2));
+    --wall: color-mix(in srgb, var(--surface) 82%, var(--warn-soft));
+    --wood: color-mix(in srgb, var(--warn) 45%, var(--surface-2));
+    --paper: color-mix(in srgb, var(--warn-soft) 70%, var(--surface));
+    --shadow: 0 10px 28px color-mix(in srgb, var(--text) 22%, transparent);
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; }
+  body { background: var(--bg); color: var(--text); font: var(--fs-md)/1.45 system-ui, -apple-system, sans-serif; overflow-x: hidden; -webkit-tap-highlight-color: transparent; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .loading { padding: var(--sp-5); color: var(--muted); }
+
+  .stage { padding: var(--sp-4); background: var(--floor); min-height: 100vh; display: flex; flex-direction: column; gap: var(--sp-4); padding-bottom: calc(var(--sp-5) * 4); }
+  .tables { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--sp-4); }
+  .lower { display: grid; grid-template-columns: 1fr 1fr 2fr; gap: var(--sp-4); }
+  .zone { position: relative; background: var(--wall); border: 1px solid color-mix(in srgb, var(--border) 70%, transparent); border-radius: var(--r-md); padding: var(--sp-2) var(--sp-3) var(--sp-3); min-height: 200px; display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
+  .zone-head { display: block; width: 100%; text-align: left; background: none; border: 0; padding: var(--sp-1) 0; border-radius: var(--r-sm); min-height: var(--tap); }
+  .zone-head:hover h2 { text-decoration: underline; }
+  .zone h2 { margin: 0; font-size: var(--fs-sm); font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+  .zone small { display: block; color: var(--muted); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .crew { flex: 1; display: flex; flex-wrap: wrap; gap: var(--sp-3); align-items: flex-end; justify-content: center; padding-top: var(--sp-2); }
+  .table { height: 18px; border-radius: var(--r-pill); background: var(--wood); margin: var(--sp-1) 8% 0; }
+  .draft { height: 14px; background: var(--wood); border-radius: 3px; transform: skewX(-24deg); margin: var(--sp-1) 20% 0; }
+  .more { font-size: var(--fs-xs); color: var(--muted); align-self: center; padding: var(--sp-1) var(--sp-2); background: var(--surface); border-radius: var(--r-pill); }
+  .free h2 { color: var(--muted); }
+  .free .crew { color: var(--muted); font-size: var(--fs-sm); align-items: center; text-align: center; }
+  .more-tile { display: grid; place-items: center; min-height: 120px; color: var(--muted); font-size: var(--fs-sm); text-align: center; }
+
+  /* A fox: the bubble (what it does), the face in its ring with the role badge and the account, the name tag. */
+  .fox { display: flex; flex-direction: column; align-items: center; gap: var(--sp-1); border: 0; background: none; padding: var(--sp-1); border-radius: var(--r-md); min-width: var(--tap); max-width: 124px; }
+  .fox:hover .tag { background: var(--surface-2); }
+  .face { position: relative; width: var(--face); height: var(--face); border-radius: 50%; background: linear-gradient(160deg, var(--tile-a), var(--tile-b)); box-shadow: 0 0 0 3px var(--c); flex: none; }
+  .pic { position: absolute; inset: 0; border-radius: 50%; overflow: hidden; }
+  .pic img { position: absolute; top: 0; left: 0; height: 100%; display: block; }
+  .pic img.strip { animation-name: play; animation-timing-function: steps(var(--frames)); }
+  @keyframes play { to { transform: translateX(-100%); } }
+  .badge, .acct { position: absolute; border-radius: var(--r-pill); display: grid; place-items: center; }
+  .badge { right: -7px; bottom: -5px; width: var(--badge); height: var(--badge); background: var(--c); color: var(--surface); border: 2px solid var(--wall); }
+  .badge svg { width: 12px; height: 12px; }
+  .acct { left: -9px; top: -7px; min-width: 18px; height: 18px; padding: 0 var(--sp-1); background: var(--surface); border: 1px solid var(--border); font-size: 10px; font-weight: 700; color: var(--muted); }
+  .tag { font-size: var(--fs-xs); font-weight: 600; background: var(--surface); border-radius: var(--r-pill); padding: 1px var(--sp-2); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--c-text, var(--text)); }
+  .bubble { background: var(--surface); border: 1px solid var(--border); border-radius: var(--sp-3); padding: 2px var(--sp-2); font-size: var(--fs-xs); font-weight: 600; text-align: center; max-width: 124px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+  .asks .bubble { background: var(--warn); border-color: var(--warn); color: var(--surface); }
+  .flat.working .face { animation: bob .6s ease-in-out infinite alternate; }
+  @keyframes bob { to { transform: translateY(-3px); } }
+
+  /* Backlog shelf: sticky notes. */
+  .notes { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: var(--sp-1); padding-top: var(--sp-2); }
+  .note { text-align: left; background: var(--paper); color: var(--text); border: 0; border-radius: 3px; padding: var(--sp-1) var(--sp-2); font-size: var(--fs-xs); min-height: 36px; box-shadow: 0 1px 2px color-mix(in srgb, var(--text) 16%, transparent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .shelf { height: 8px; background: var(--wood); border-radius: 2px; }
+
+  /* Planning corner. */
+  .planners { flex: 1; display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: flex-end; justify-content: center; padding-top: var(--sp-2); }
+
+  /* Your desk. */
+  .desk { flex-direction: row; flex-wrap: wrap; align-items: flex-end; justify-content: space-around; gap: var(--sp-3); padding-top: calc(var(--sp-5) + var(--sp-3)); }
+  .desk h2 { position: absolute; top: var(--sp-3); left: var(--sp-3); }
+  .spot { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); border: 0; background: none; padding: var(--sp-1); border-radius: var(--r-md); min-height: var(--tap); }
+  .spot:disabled { cursor: default; }
+  .pile, .tray, .shelfb { width: 112px; height: 46px; display: flex; align-items: flex-end; justify-content: center; gap: 3px; padding: 5px 5px 5px 19px; border-radius: var(--r-sm); }
+  .tray, .shelfb { background: var(--wood); padding-left: 5px; }
+  .letter { display: block; width: 26px; height: 18px; background: var(--surface); border: 1.5px solid var(--warn); border-radius: 3px; margin-left: -14px; }
+  .letter:nth-child(odd) { transform: rotate(-7deg); }
+  .box { display: block; width: 18px; height: 14px; background: var(--accent); border-radius: 2px; }
+  .spot .tag.warn { background: var(--warn-soft); color: var(--warn); }
+
+  /* Moments. */
+  .fly { position: fixed; z-index: 20; pointer-events: none; margin: 0; }
+  .bit { position: fixed; width: 7px; height: 7px; border-radius: 1px; z-index: 21; pointer-events: none; }
+
+  /* The small card a tap opens. */
+  .card { position: fixed; right: var(--sp-4); bottom: var(--sp-4); width: 340px; max-width: calc(100vw - var(--sp-4) * 2); max-height: calc(100vh - var(--sp-4) * 2); overflow-y: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); box-shadow: var(--shadow); padding: var(--sp-4); z-index: 30; }
+  .card h3 { margin: 0 0 var(--sp-1); font-size: var(--fs-md); }
+  .card p { margin: 0 0 var(--sp-2); color: var(--muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+  .card p b { color: var(--text); font-weight: 600; }
+  .card ul { list-style: none; margin: 0 0 var(--sp-3); padding: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
+  .card li button { width: 100%; text-align: left; min-height: 36px; padding: var(--sp-1) var(--sp-2); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card li button:hover { border-color: var(--border-strong); }
+  .acts { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
+  .btn { min-height: 36px; padding: 0 var(--sp-3); border-radius: var(--r-sm); border: 1px solid var(--border-strong); background: var(--surface); font-weight: 600; }
+  .btn.p { background: var(--accent-strong); border-color: var(--accent-strong); color: var(--on-accent); }
+
+  @media (max-width: 720px) {
+    .stage { padding: var(--sp-2); gap: var(--sp-2); }
+    .tables { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2); }
+    .lower { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2); }
+    .lower .desk { grid-column: 1 / -1; }
+    .zone { padding: var(--sp-2); min-height: 180px; }
+    .crew { gap: var(--sp-2); }
+    .fox { max-width: 84px; }
+    .bubble { max-width: 84px; }
+    .pile, .tray, .shelfb { width: 92px; }
+    .card { left: var(--sp-2); right: var(--sp-2); bottom: var(--sp-2); width: auto; max-width: none; }
+    .btn, .card li button, .note { min-height: var(--tap); }
+    .acts .btn { flex: 1; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+    .pic img.strip { transform: translateX(calc(var(--still) * -100%)); }
+  }
+</style>
+</head>
+<body>
+<p class="loading" id="loading">Opening the office…</p>
+<main class="stage" id="stage" hidden aria-label="Office"></main>
+<aside class="card" id="card" hidden role="dialog" aria-modal="false" aria-labelledby="card-title"></aside>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+let board = null, pics = null;
+
+/** Make an element: h("div", { class: "x", onclick }, child, "text", ...). Text always goes in as text. */
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "style") for (const [p, sv] of Object.entries(v)) e.style.setProperty(p, sv);
+    else e.setAttribute(k, v === true ? "" : String(v));
+  }
+  for (const c of kids.flat()) if (c != null && c !== false) e.append(c instanceof Node ? c : String(c));
+  return e;
+}
+const plural = (n, one, many) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+const open = (what, id) => parent.postMessage(id ? { type: "open", what, id } : { type: "open", what }, "*");
+
+// ---- Who sits where --------------------------------------------------------------------------------------------
+
+const OPEN_STATES = new Set(["working", "waiting", "needs_you", "in_review", "paused"]);
+const STATE_WORDS = {
+  working: "Working on it", waiting: "Waiting for a free spot", needs_you: "Needs you", in_review: "Ready for you to check",
+  paused: "Paused", done: "Done", passed: "Passed its checks", problem: "Found a problem", failed: "Stopped with an error",
+};
+/** Foxes per table besides the lead (more say "+N more"). */
+const SEATS = 3;
+const PLANNERS = 3, NOTES = 4;
+
+function roleOf(r) {
+  const fallback = { build: "Builder", fix: "Fixer", test: "Tester", explore: "Explorer", review: "Reviewer", task: "Task" };
+  const p = pics && pics.roles && pics.roles[r];
+  const c = board && board.theme.colors;
+  const token = { build: "agent-build", fix: "agent-fix", test: "agent-test", explore: "agent-explore", review: "agent-review", task: "muted" }[r] || "muted";
+  return { name: (p && p.name) || fallback[r] || "Task", color: (p && p.color) || (c && c[token]) || "", icon: (p && p.icon) || "" };
+}
+const claudeName = () => (pics && pics.claude && pics.claude.name) || "Claude";
+
+/** The animal's face in a mood: the baked 3D loop when there is one, the flat drawing until then. */
+function picture(mood) {
+  const p = pics && pics.moods && (pics.moods[mood] || pics.moods.idle);
+  const box = h("span", { class: "pic" });
+  if (!p) return { box, flat: true };
+  const img = h("img", { alt: "", draggable: "false" });
+  if (p.strip) {
+    img.src = p.strip.src;
+    img.className = "strip";
+    img.style.width = p.strip.frames * 100 + "%";
+    img.style.setProperty("--frames", p.strip.frames);
+    img.style.setProperty("--still", String(p.strip.still / p.strip.frames));
+    img.style.animationDuration = p.strip.ms + "ms";
+    img.style.animationIterationCount = p.strip.loop ? "infinite" : "1";
+  } else {
+    img.src = p.flat;
+    img.style.width = "100%";
+  }
+  box.append(img);
+  return { box, flat: !p.strip };
+}
+
+/** A fox button. who: { id, lead, role, account, mood, doing, needsYou, label } */
+function fox(who, onTap) {
+  const role = who.lead ? { name: claudeName(), color: board.theme.colors.accent, icon: "" } : roleOf(who.role);
+  const pic = picture(who.mood);
+  const face = h("span", { class: "face" }, pic.box);
+  if (!who.lead && role.icon) {
+    const b = h("i", { class: "badge", "aria-hidden": "true" });
+    b.innerHTML = role.icon; // the board's own icon markup (pictures.roles[].icon)
+    face.append(b);
+  }
+  if (who.account) face.append(h("i", { class: "acct", "aria-hidden": "true" }, who.account));
+  const bubbleText = who.needsYou ? "?" : who.doing;
+  const name = who.lead ? `${claudeName()}, lead` : role.name;
+  const label = [name, who.account && `Claude account ${who.account}`, who.needsYou ? "needs you" : who.doing, who.label].filter(Boolean).join(", ");
+  return h("button", {
+    class: ["fox", who.mood === "working" && "working", who.needsYou && "asks", pic.flat && "flat"].filter(Boolean).join(" "),
+    "data-id": who.id, "aria-label": label, style: { "--c": role.color }, onclick: onTap,
+  },
+    bubbleText ? h("span", { class: "bubble", "aria-hidden": "true" }, bubbleText) : null,
+    face,
+    h("span", { class: "tag", "aria-hidden": "true" }, who.lead ? claudeName() : role.name));
+}
+
+function leadOf(f) {
+  return { id: f.id, lead: true, account: f.account || null, mood: f.mood || (f.working ? "working" : "idle"), doing: f.doing || null, needsYou: f.needsYou, label: f.title };
+}
+function taskWho(t) {
+  return { id: t.id, role: t.role, account: t.account, mood: t.mood, doing: t.doing, needsYou: t.needsYou, label: t.title };
+}
+
+// ---- Drawing ---------------------------------------------------------------------------------------------------
+
+/** Features that just landed: kept on their table for the party, then the table shows as free for a moment. */
+const landing = new Map(); // id -> { feature, free: boolean }
+/** The last version of every feature seen lately (so a landed one can still be drawn after the board dropped it). */
+const seen = new Map();
+/** The tables' order last time, so a freed table stays where it stood. */
+let tableOrder = [];
+
+function tableFor(f) {
+  const land = landing.get(f.id);
+  if (land && land.free) {
+    return h("section", { class: "zone free", "data-feature": f.id },
+      h("div", { class: "zone-head" }, h("h2", {}, "Free table"), h("small", {}, `Landed: ${f.title}`)),
+      h("div", { class: "crew" }, "Ready for the next feature"),
+      h("span", { class: "table" }));
+  }
+  const openTasks = f.tasks.filter((t) => OPEN_STATES.has(t.state));
+  const shown = openTasks.slice(0, SEATS);
+  const lastOpen = f.tasks.length && OPEN_STATES.has(f.tasks[f.tasks.length - 1].state);
+  const more = openTasks.length - shown.length + (lastOpen ? f.tasksMore : 0);
+  const line = [f.step ? `Step: ${f.step}` : f.note, f.tasksTotal ? `${f.tasksDone} of ${f.tasksTotal} tasks done` : null].filter(Boolean);
+  return h("section", { class: "zone", "data-feature": f.id },
+    h("button", { class: "zone-head", "aria-label": `${f.title}. ${line.join(". ")}`, onclick: () => showFeature(f) },
+      h("h2", {}, f.title), line.map((l) => h("small", {}, l))),
+    h("div", { class: "crew" },
+      fox(leadOf(f), () => showFeature(f)),
+      shown.map((t) => fox(taskWho(t), () => showTask(t, f))),
+      more > 0 ? h("span", { class: "more" }, `+${more} more`) : null),
+    h("span", { class: "table" }));
+}
+
+function render() {
+  if (!board) return;
+  if (partyUntil > Date.now()) { setTimeout(render, partyUntil - Date.now() + 20); return; }
+  const c = board.theme.colors;
+  const root = document.documentElement.style;
+  for (const [k, v] of Object.entries(c)) root.setProperty(`--${k}`, v);
+  root.colorScheme = board.theme.mode;
+  if (board.theme.font) document.body.style.fontFamily = board.theme.font;
+  if (pics && pics.claude && pics.claude.tileColors) {
+    root.setProperty("--tile-a", pics.claude.tileColors.a);
+    root.setProperty("--tile-b", pics.claude.tileColors.b);
+  } else {
+    root.setProperty("--tile-a", c["surface-2"]);
+    root.setProperty("--tile-b", c["surface-2"]);
+  }
+
+  for (const f of board.features) seen.set(f.id, f);
+  while (seen.size > 60) seen.delete(seen.keys().next().value);
+  const atWork = board.features.filter((f) => f.column !== "planning" && f.column !== "backlog");
+  const planning = board.features.filter((f) => f.column === "planning");
+  // A feature that just landed keeps its place until its moment is over (where its table was).
+  for (const [id, l] of landing) {
+    if (atWork.some((f) => f.id === id)) continue;
+    const was = tableOrder.indexOf(id);
+    atWork.splice(was < 0 ? atWork.length : Math.min(was, atWork.length), 0, l.feature);
+  }
+  tableOrder = atWork.map((f) => f.id);
+
+  const tables = atWork.map(tableFor);
+  if (board.featuresMore > 0) tables.push(h("section", { class: "zone more-tile" }, `+${board.featuresMore} more features on the board`));
+  if (!tables.length) tables.push(h("section", { class: "zone free" },
+    h("div", { class: "zone-head" }, h("h2", {}, "Free table"), h("small", {}, "No feature in progress")),
+    h("div", { class: "crew" }, "A table fills up when a feature starts"), h("span", { class: "table" })));
+
+  const planners = planning.slice(0, PLANNERS);
+  const planMore = planning.length - planners.length;
+  const corner = h("section", { class: "zone", "aria-label": "Planning corner" },
+    h("div", { class: "zone-head" }, h("h2", {}, "Planning corner"),
+      h("small", {}, planning.length ? plural(planning.length, "feature in planning", "features in planning") : "Nothing in planning")),
+    h("div", { class: "planners" },
+      planners.map((f) => fox(leadOf(f), () => showFeature(f))),
+      planMore > 0 ? h("span", { class: "more" }, `+${planMore} more`) : null),
+    h("span", { class: "draft" }));
+
+  const bl = board.backlog || { count: (board.columns.find((x) => x.id === "backlog") || { count: 0 }).count, items: [] };
+  const notes = bl.items.slice(0, NOTES);
+  const shelf = h("section", { class: "zone", "aria-label": "Backlog shelf" },
+    h("div", { class: "zone-head" }, h("h2", {}, "Backlog shelf"), h("small", {}, bl.count ? plural(bl.count, "waiting to start", "waiting to start") : "Nothing waiting")),
+    h("div", { class: "notes" },
+      notes.map((x) => h("button", { class: "note", title: x.title, onclick: () => showItem(x, "In Backlog, waiting to start") }, x.title)),
+      bl.count > notes.length ? h("span", { class: "more" }, `+${(bl.count - notes.length).toLocaleString()} more`) : null),
+    h("span", { class: "shelf" }));
+
+  const need = board.needsYou.count, check = board.review.count, done = board.done.count;
+  const desk = h("section", { class: "zone desk", "aria-label": "Your desk" },
+    h("h2", {}, "Your desk"),
+    h("button", { class: "spot", id: "letters-spot", onclick: () => open("inbox"), "aria-label": `${plural(need, "thing needs", "things need")} you. Open the Inbox` },
+      h("span", { class: "pile", id: "letters" }, Array.from({ length: Math.min(need, 7) }, () => h("i", { class: "letter" }))),
+      h("span", { class: `tag${need ? " warn" : ""}` }, need ? `${need.toLocaleString()} need you` : "Nothing needs you")),
+    h("button", { class: "spot", id: "tray-spot", disabled: !check, onclick: () => showList("Review tray", `${plural(check, "ticket", "tickets")} to check`, board.review.items, check, "In Review: ready for you to check"), "aria-label": `${plural(check, "ticket", "tickets")} to check in Review` },
+      h("span", { class: "tray", id: "tray" }, Array.from({ length: Math.min(check, 6) }, () => h("i", { class: "box" }))),
+      h("span", { class: "tag" }, `${check.toLocaleString()} to check (Review)`)),
+    h("button", { class: "spot", id: "shelf-spot", disabled: !board.done.recent.length, onclick: () => showList("Done shelf", `${plural(done, "ticket", "tickets")} shipped. The newest:`, board.done.recent, board.done.recent.length, "Done"), "aria-label": `${plural(done, "ticket", "tickets")} shipped (Done)` },
+      h("span", { class: "shelfb", id: "shelf" }, Array.from({ length: Math.min(done, 5) }, () => h("i", { class: "box" }))),
+      h("span", { class: "tag", id: "done-count" }, `${done.toLocaleString()} shipped (Done)`)));
+
+  const stage = $("stage");
+  const focusId = document.activeElement && document.activeElement.closest && document.activeElement.closest("[data-id],[id]");
+  const focusKey = focusId ? (focusId.dataset.id ? `[data-id="${focusId.dataset.id}"]` : `#${focusId.id}`) : null;
+  stage.replaceChildren(h("div", { class: "tables" }, tables), h("div", { class: "lower" }, corner, shelf, desk));
+  stage.hidden = false;
+  $("loading").hidden = true;
+  if (focusKey && stage.contains(document.activeElement) === false) {
+    const again = stage.querySelector(focusKey);
+    if (again) again.focus({ preventScroll: true });
+  }
+}
+
+// ---- The card a tap opens --------------------------------------------------------------------------------------
+
+let cardFrom = null;
+function showCard(title, lines, actions, about) {
+  const card = $("card");
+  if (card.hidden) cardFrom = document.activeElement;
+  card.dataset.about = about || "";
+  card.replaceChildren(
+    h("h3", { id: "card-title" }, title),
+    ...[lines].flat().filter(Boolean),
+    h("div", { class: "acts" }, actions, h("button", { class: "btn", onclick: closeCard }, "Close")));
+  card.hidden = false;
+  const first = card.querySelector("li button, .btn");
+  if (first) first.focus({ preventScroll: true });
+}
+function closeCard() {
+  $("card").hidden = true;
+  if (cardFrom && document.contains(cardFrom)) cardFrom.focus({ preventScroll: true });
+  cardFrom = null;
+}
+addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("card").hidden) closeCard(); });
+
+function showTask(t, f) {
+  const role = roleOf(t.role);
+  showCard(`${role.name}${t.account ? ` · Claude account ${t.account}` : ""}`, [
+    h("p", {}, h("b", {}, f.title)),
+    h("p", {}, t.title),
+    h("p", {}, t.doing ? `${STATE_WORDS[t.state] || t.state}: ${t.doing}` : STATE_WORDS[t.state] || t.state),
+  ], h("button", { class: "btn p", onclick: () => { open("chat", t.id); closeCard(); } }, t.needsYou ? "Answer" : "Open chat"), t.id);
+}
+function showFeature(f) {
+  const lines = [h("p", {}, h("b", {}, f.title))];
+  if (f.step) lines.push(h("p", {}, `Step: ${f.step}`));
+  if (f.doing) lines.push(h("p", {}, f.doing));
+  else if (f.note) lines.push(h("p", {}, f.note));
+  if (f.tasksTotal) lines.push(h("p", {}, `${f.tasksDone} of ${f.tasksTotal} tasks done`));
+  showCard(`${claudeName()} (lead)${f.account ? ` · Claude account ${f.account}` : ""}`, lines,
+    h("button", { class: "btn p", onclick: () => { open("chat", f.id); closeCard(); } }, f.needsYou ? "Answer" : "Open chat"), f.id);
+}
+function showItem(x, where) {
+  showCard(x.title, [h("p", {}, where)], h("button", { class: "btn p", onclick: () => { open("ticket", x.id); closeCard(); } }, "Open"));
+}
+function showList(title, line, items, count, where) {
+  const more = count - items.length;
+  showCard(title, [
+    h("p", {}, line),
+    h("ul", {}, items.map((x) => h("li", {}, h("button", { title: x.title, onclick: () => { open("ticket", x.id); closeCard(); } }, x.title)))),
+    more > 0 ? h("p", {}, `+${more.toLocaleString()} more on the board`) : null,
+  ], null);
+}
+
+// ---- Moments ---------------------------------------------------------------------------------------------------
+
+let partyUntil = 0;
+const still = () => reduce.matches;
+const at = (sel) => document.querySelector(sel);
+const sourceOf = (id) => at(`.fox[data-id="${CSS.escape(id)}"]`) || at(`[data-feature="${CSS.escape(id)}"]`);
+
+/** A box or letter flies from one place to another (none with reduced motion). */
+function fly(from, to, cls) {
+  return new Promise((done) => {
+    if (still() || !from || !to) return done();
+    const a = from.getBoundingClientRect(), b = to.getBoundingClientRect();
+    const e = h("i", { class: `${cls} fly`, style: { left: `${a.left + a.width / 2 - 10}px`, top: `${a.top + a.height / 3}px` } });
+    document.body.append(e);
+    // A shelf out of view (scrolled away): the box heads for the screen's edge on its way there and fades.
+    const ty = Math.min(Math.max(b.top + b.height / 2, 0), innerHeight - 8);
+    const away = ty !== b.top + b.height / 2;
+    const dx = b.left + b.width / 2 - a.left - a.width / 2, dy = ty - a.top - a.height / 3;
+    const anim = e.animate([
+      { transform: "none", opacity: 1 },
+      { transform: `translate(${dx / 2}px, ${dy / 2 - 60}px)`, opacity: 1, offset: 0.5 },
+      { transform: `translate(${dx}px, ${dy}px)`, opacity: away ? 0 : 1 },
+    ], { duration: 700, easing: "ease-in-out" });
+    anim.onfinish = anim.oncancel = () => { e.remove(); done(); };
+  });
+}
+const pop = (el) => { if (el && !still()) el.animate([{ transform: "scale(1)" }, { transform: "scale(1.15)" }, { transform: "scale(1)" }], { duration: 240, easing: "ease-out" }); };
+
+function burst(el) {
+  if (still() || !el) return;
+  const b = el.getBoundingClientRect();
+  const c = board.theme.colors;
+  const colours = [c.accent, c["agent-build"], c["agent-test"], c["agent-explore"], c["agent-fix"]];
+  for (let i = 0; i < 10; i++) {
+    const e = h("i", { class: "bit", style: { left: `${b.left + b.width / 2}px`, top: `${b.top}px`, background: colours[i % colours.length] } });
+    document.body.append(e);
+    const x = (Math.random() - 0.5) * 200, y = -50 - Math.random() * 70;
+    e.animate([
+      { transform: "none", opacity: 1 },
+      { transform: `translate(${x}px, ${y}px) rotate(${i * 40}deg)`, opacity: 1, offset: 0.6 },
+      { transform: `translate(${x * 1.2}px, ${y + 40}px) rotate(${i * 80}deg)`, opacity: 0 },
+    ], { duration: 900, easing: "ease-out" }).onfinish = () => e.remove();
+  }
+}
+
+async function shipped(id) {
+  const from = sourceOf(id) || (board.review.items.some((x) => x.id === id) ? $("tray") : null);
+  await fly(from, $("shelf"), "box");
+  pop($("shelf-spot"));
+  pop($("done-count"));
+}
+
+async function landed(id) {
+  const f = seen.get(id);
+  if (!f) return shipped(id);
+  landing.set(id, { feature: f, free: false });
+  closeCardIfAbout(id);
+  if (!still()) {
+    partyUntil = Date.now() + 1500;
+    const table = at(`[data-feature="${CSS.escape(id)}"]`);
+    if (table) table.querySelectorAll(".fox").forEach((e, i) =>
+      e.animate([{ transform: "none" }, { transform: "translateY(-14px)" }, { transform: "none" }], { duration: 450, delay: i * 60, easing: "ease-out" }));
+    await new Promise((r) => setTimeout(r, 400));
+    await fly(table, $("shelf"), "box");
+    burst($("shelf"));
+    pop($("shelf-spot"));
+    pop($("done-count"));
+    partyUntil = 0;
+  }
+  landing.set(id, { feature: f, free: true });
+  render();
+  setTimeout(() => { landing.delete(id); render(); }, 4000);
+}
+function closeCardIfAbout(id) {
+  if (!$("card").hidden && $("card").dataset.about === id) closeCard();
+}
+
+async function question(id) {
+  await fly(sourceOf(id), $("letters"), "letter");
+  pop($("letters-spot"));
+}
+
+// "landed" comes right after the feature's own "shipped": wait a moment so only one of them plays.
+const pendingShip = new Map();
+function onEvent(m) {
+  if (!board || typeof m.id !== "string") return;
+  if (m.event === "shipped") {
+    clearTimeout(pendingShip.get(m.id));
+    pendingShip.set(m.id, setTimeout(() => { pendingShip.delete(m.id); shipped(m.id); }, 80));
+  } else if (m.event === "landed") {
+    clearTimeout(pendingShip.get(m.id));
+    pendingShip.delete(m.id);
+    landed(m.id);
+  } else if (m.event === "question") {
+    question(m.id);
+  }
+}
+
+// ---- Messages from the board -----------------------------------------------------------------------------------
+
+let drawSoon = 0;
+addEventListener("message", (e) => {
+  const m = e.data;
+  if (!m || typeof m !== "object") return;
+  if (m.type === "board") { board = m; render(); }
+  else if (m.type === "pictures") { pics = m; cancelAnimationFrame(drawSoon); drawSoon = requestAnimationFrame(render); }
+  else if (m.type === "event") onEvent(m);
+});
+parent.postMessage({ type: "ready" }, "*");
+</script>
+</body>
+</html>

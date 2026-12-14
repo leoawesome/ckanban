@@ -1,7 +1,10 @@
 // The kit's "pictures" message: Claude's animal in every mood, flat and as the baked 3D loops the board already makes
 // for its faces (avatar/face3d.ts), so looks never draw animals of their own. The loops are handed over as data: URLs
 // (a look's frame has no origin of its own, so it can't read the board's blob: URLs).
-import { useEffect, useMemo, useState } from "react";
+import { createElement, useEffect, useMemo, useState, type ComponentType } from "react";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+import { CheckIcon, CompassIcon, FlaskIcon, HammerIcon, MagnifierIcon, WrenchIcon } from "../../components/icons";
 import { animalMarkup, tileOf } from "../avatar/animals";
 import { useAvatar, useClaudeName } from "../avatar/AvatarFace";
 import { usePicture } from "../avatar/face3d";
@@ -34,6 +37,24 @@ const flatSvg = (animal: Parameters<typeof animalMarkup>[0], mood: AvatarMood) =
 
 const ROLE_TOKENS: Record<KitRole, string> = { build: "agent-build", fix: "agent-fix", test: "agent-test", explore: "agent-explore", review: "agent-review", task: "muted" };
 
+/** The board's role icons (the chat's teammate faces, ResultCardView.tsx), drawn once as `<svg>` markup for looks. */
+const ROLE_ICONS: Record<KitRole, ComponentType<{ size?: number }>> = {
+  build: HammerIcon, fix: WrenchIcon, test: FlaskIcon, explore: CompassIcon, review: MagnifierIcon, task: CheckIcon,
+};
+let iconMarkup: Record<KitRole, string> | null = null;
+function roleIconMarkup(): Record<KitRole, string> {
+  if (iconMarkup) return iconMarkup;
+  const out = {} as Record<KitRole, string>;
+  for (const r of Object.keys(ROLE_ICONS) as KitRole[]) {
+    const div = document.createElement("div");
+    const root = createRoot(div);
+    flushSync(() => root.render(createElement(ROLE_ICONS[r], { size: 24 })));
+    out[r] = div.innerHTML;
+    root.unmount();
+  }
+  return (iconMarkup = out);
+}
+
 /** The "pictures" message for the look in use; null until the page has what it needs. `colors`: the board's tokens. */
 export function useLookPictures(enabled: boolean, colors: Record<string, string>): KitPictures | null {
   const look = useAvatar("claude");
@@ -59,9 +80,16 @@ export function useLookPictures(enabled: boolean, colors: Record<string, string>
     }
     return () => { live = false; };
   }, [key]);
+  // Drawn outside React's render (a second root can't be flushed while this one renders).
+  const [icons, setIcons] = useState(iconMarkup);
+  useEffect(() => {
+    if (icons) return;
+    const t = setTimeout(() => setIcons(roleIconMarkup()), 0);
+    return () => clearTimeout(t);
+  }, [icons]);
   const colorKey = ROLE_TOKENS.build in colors ? JSON.stringify(colors) : "";
   return useMemo(() => {
-    if (!enabled) return null;
+    if (!enabled || !icons) return null;
     const moods = Object.fromEntries((Object.keys(CLIPS) as AvatarMood[]).map((m) => {
       const src = data[m];
       return [m, {
@@ -69,8 +97,8 @@ export function useLookPictures(enabled: boolean, colors: Record<string, string>
         strip: src ? { src, frames: CLIPS[m].frames, ms: clipMs(m), loop: CLIPS[m].loop, still: stillIndex(m) } : null,
       }];
     })) as KitPictures["moods"];
-    const roles = Object.fromEntries((Object.keys(ROLE_NAMES) as KitRole[]).map((r) => [r, { name: ROLE_NAMES[r], color: colors[ROLE_TOKENS[r]] ?? "" }])) as KitPictures["roles"];
+    const roles = Object.fromEntries((Object.keys(ROLE_NAMES) as KitRole[]).map((r) => [r, { name: ROLE_NAMES[r], color: colors[ROLE_TOKENS[r]] ?? "", icon: icons[r] }])) as KitPictures["roles"];
     const t = tileOf(look.tile);
     return { type: "pictures", kit: KIT_VERSION, claude: { name, animal: look.animal, tile: look.tile, tileColors: { a: t.a, b: t.b } }, moods, roles };
-  }, [enabled, data, look.animal, look.tile, name, colorKey]);
+  }, [enabled, data, look.animal, look.tile, name, colorKey, icons]);
 }
