@@ -44,7 +44,14 @@ test("hints: why sign in again, read only", () => {
 
 test("Claude's own rows: shared already, can't share, or shareable", () => {
   expect(claudeOwnLine(own(), [])).toBeNull();
-  expect(claudeOwnLine(own({ sharedAs: "k1" }), [conn()])).toEqual({ kind: "shared", text: "Also in your connections above as Notion, so Claude runs use that one." });
+  // Claude runs use the board's copy only when it stands in for this row (connected and on for Claude).
+  expect(claudeOwnLine(own({ sharedAs: "k1" }), [conn({ replacesClaude: "claude.ai Gmail" })])).toEqual({ kind: "shared", text: "Also in your connections above as Notion, so Claude runs use that one." });
+  // Off for Claude there (the live Linear case): Claude runs keep the claude.ai one.
+  const offForClaude = conn({ name: "Linear", readOnly: true, ais: { claude: false, codex: true, gemini: true, grok: true } });
+  expect(claudeOwnLine(own({ name: "claude.ai Linear", sharedAs: "k1" }), [offForClaude])).toEqual({ kind: "shared", text: "Also in your connections above as Linear. It's off for Claude there, so Claude runs keep this one." });
+  // Not signed in yet there.
+  expect(claudeOwnLine(own({ sharedAs: "k1" }), [conn({ status: "pending" })])).toEqual({ kind: "shared", text: "Also in your connections above as Notion. It isn't signed in yet, so Claude runs keep this one." });
+  expect(claudeOwnLine(own({ sharedAs: "k1" }), [conn({ status: "needs_reconnect" })])?.text).toMatch(/Claude runs keep this one\.$/);
   expect(claudeOwnLine(own({ shareable: false, why: "Slack only lets in apps your workspace admin approves." }), [])?.kind).toBe("why");
   expect(claudeOwnLine(undefined, [])).toBeNull();
 });

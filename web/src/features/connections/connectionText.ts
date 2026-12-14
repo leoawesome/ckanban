@@ -50,7 +50,12 @@ export function claudeOwnLine(own: ClaudeOwn | undefined, connections: Connectio
   if (!own) return null;
   if (own.sharedAs) {
     const c = connections.find((x) => x.id === own.sharedAs);
-    return { kind: "shared", text: `Also in your connections above${c ? ` as ${c.name}` : ""}, so Claude runs use that one.` };
+    const above = `Also in your connections above${c ? ` as ${c.name}` : ""}`;
+    // Claude runs use the board's copy only when it stands in for this row (the server sets replacesClaude
+    // only for one that is connected and on for Claude); otherwise they keep this one.
+    if (!c || c.replacesClaude === own.name) return { kind: "shared", text: `${above}, so Claude runs use that one.` };
+    const why = !c.ais.claude ? "It's off for Claude there" : "It isn't signed in yet";
+    return { kind: "shared", text: `${above}. ${why}, so Claude runs keep this one.` };
   }
   if (!own.shareable && own.why) return { kind: "why", text: `Can't share with other AIs yet: ${own.why}` };
   return null;
