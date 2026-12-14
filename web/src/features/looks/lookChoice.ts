@@ -83,3 +83,53 @@ export function forgetLook(k: LookKey) {
 export function useLookChoice(): Choice {
   return useSyncExternalStore(subscribe, snapshot);
 }
+
+// The look that fell back to the plain board on this page (kept in memory: a reload tries it again).
+let fellBack: LookKey | null = null;
+/** A look says it fell back to the plain board (on) or runs again (off). */
+export function markFellBack(k: LookKey, on: boolean) {
+  const was = fellBack;
+  if (on) fellBack = k;
+  else if (fellBack === k) fellBack = null;
+  if (was !== fellBack) changed();
+}
+
+/** True when the board area shows the plain board on this device: Board is chosen, or the chosen look fell back. */
+export function boardShowing(): boolean {
+  const use = snapshot().use;
+  return use === BOARD || use === fellBack;
+}
+/** `boardShowing` for a component, so it updates when the choice changes. */
+export function useBoardShowing(): boolean {
+  return useSyncExternalStore(subscribe, boardShowing);
+}
+
+// A look that hangs: while a look starts, a mark says which one; it goes when the look says ready, falls back, or the
+// page closes normally. A look that loops forever can freeze the whole page (frames may share its thread), so none of
+// that happens and the mark is still there when the board next loads: that look isn't started again on its own.
+const STARTING = "ckanban.lookStarting";
+let startingAtLoad: LookKey | null = read(STARTING);
+
+/** Look `k` starts on this page. */
+export function markStarting(k: LookKey) {
+  try { localStorage.setItem(STARTING, k); } catch {}
+}
+/** Look `k` stopped starting while the page kept answering: it is ready, fell back, was switched off, or the page
+ *  closed normally. */
+export function markStarted(k: LookKey) {
+  try { if (localStorage.getItem(STARTING) === k) localStorage.removeItem(STARTING); } catch {}
+  if (startingAtLoad === k) startingAtLoad = null;
+}
+
+/** True if look `k` was still starting when the board last closed (it hung the page). The mark stays until the look
+ *  starts properly, so every reload shows the plain board until the user taps Try again. */
+export function hungLastTime(k: LookKey): boolean {
+  return startingAtLoad === k;
+}
+
+/** Reads the stored choice again, as a fresh page load would (for tests, which clear localStorage between cases). */
+export function rereadLookChoice() {
+  fellBack = null;
+  startingAtLoad = read(STARTING);
+  changed();
+}

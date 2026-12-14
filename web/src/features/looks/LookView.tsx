@@ -1,7 +1,8 @@
 // The board area drawn by a look (contracts/looks.md). The look runs in the locked-down frames of frame.ts; this
 // component loads its page, feeds it the kit's messages (kit.ts) and does what it asks (open a ticket, its chat, the
 // Inbox). A look that doesn't say "ready" in time, fails before that, or navigates away gives the plain board back,
-// with a short note over it; so does a look that needs a newer kit.
+// with a short note over it; so does a look that needs a newer kit, and one that hung the page the last time it
+// started (lookChoice's starting mark), until the user taps Try again.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { onShip } from "../ship/shipEvents";
 import { useClaudeName } from "../avatar/AvatarFace";
@@ -9,7 +10,7 @@ import type { InboxItem, Ticket } from "../../lib/api";
 import { BUILTIN_LOOKS } from "./builtin";
 import { hostDocument, LOOK_ALLOW, LOOK_SANDBOX } from "./frame";
 import { buildSnapshot, diffEvents, KIT_VERSION, readRequest, shipEvent, THEME_TOKENS, type EventMemory, type KitEvent, type KitTheme } from "./kit";
-import { BOARD, parseKey, type LookKey } from "./lookChoice";
+import { BOARD, hungLastTime, markFellBack, markStarted, markStarting, parseKey, type LookKey } from "./lookChoice";
 import { readLook } from "./looksApi";
 import { useLookPictures } from "./useLookPictures";
 
@@ -24,7 +25,7 @@ type Loaded = { name: string; kit: number; html: string };
 type State =
   | { kind: "loading" }
   | { kind: "running"; look: Loaded; ready: boolean }
-  | { kind: "failed"; name: string; why: string }
+  | { kind: "failed"; name: string; why: string; hung?: boolean }
   | { kind: "newer"; name: string; kit: number };
 
 /** The board's colours as a look gets them; changes when the user switches light or dark. */
@@ -92,7 +93,9 @@ export function LookView(p: LookViewProps) {
     setState({ kind: "loading" });
     loadLook(p.lookKey).then((l) => {
       if (!live) return;
-      if (!l.found) setState({ kind: "failed", name: l.name, why: "This look isn't here any more." });
+      if (attempt === 0 && hungLastTime(p.lookKey)) {
+        setState({ kind: "failed", name: l.name, why: "It stopped answering the last time the board opened, so it wasn't started again.", hung: true });
+      } else if (!l.found) setState({ kind: "failed", name: l.name, why: "This look isn't here any more." });
       else if (l.kit > KIT_VERSION) setState({ kind: "newer", name: l.name, kit: l.kit });
       else setState({ kind: "running", look: l, ready: false });
     }, (e: Error) => {
@@ -103,6 +106,26 @@ export function LookView(p: LookViewProps) {
 
   // The frame's page is made once per load (a new string would reload the frame).
   const srcDoc = useMemo(() => (state.kind === "running" ? hostDocument(state.look.html) : ""), [state.kind === "running" ? state.look : null]);
+
+  // While the look starts, the starting mark is set (lookChoice): if the look hangs the page, the next load sees it.
+  // Ready, a fallback, switching the look off or closing the page normally clear it.
+  useEffect(() => {
+    const k = p.lookKey;
+    if (state.kind === "running" && !state.ready) {
+      markStarting(k);
+      const closed = () => markStarted(k);
+      window.addEventListener("pagehide", closed);
+      return () => { window.removeEventListener("pagehide", closed); markStarted(k); };
+    }
+    if (state.kind === "running" || state.kind === "newer" || (state.kind === "failed" && !state.hung)) markStarted(k);
+  }, [state, p.lookKey]);
+
+  // The plain board showing in its place: the header shows the board's own search again (App.tsx).
+  const fell = state.kind === "failed" || state.kind === "newer";
+  useEffect(() => {
+    markFellBack(p.lookKey, fell);
+    return () => markFellBack(p.lookKey, false);
+  }, [fell, p.lookKey]);
 
   // Not ready in time: back to the board.
   useEffect(() => {

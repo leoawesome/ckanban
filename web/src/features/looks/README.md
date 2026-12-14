@@ -17,7 +17,10 @@ to open a ticket, its chat or the Inbox.
   the More sheet on a phone), and `useLooksList` for the dialog. `LooksDialog.tsx`: the Looks list; `top` and
   `actions` are the places for the "New in this update" notice and the New look button.
 - `lookChoice.ts`: the look in use, kept per device in localStorage (`ckanban.look`, `ckanban.lookOther`,
-  `ckanban.lookOtherName`); Board is the default.
+  `ckanban.lookOtherName`); Board is the default. It also knows when the plain board is showing (`useBoardShowing`:
+  Board chosen, or the look fell back, so the phone header shows the board's own search), and keeps a starting mark
+  (`ckanban.lookStarting`) so a look that hung the page isn't started again on the next load until Try again.
+- `LookView.dom.test.tsx`: LookView and the choice in a happy-dom page (fallbacks, the hang mark, the phone search).
 - `builtin.ts`: looks that ship with the app: a folder `builtin/<id>/` with `look.json` and `index.html`, written
   only against the kit like a user's look. `looksApi.ts`: the server's `GET /api/looks` and `GET /api/looks/:id`
   (`rust/src/looks/`), which read the user's looks in `<data>/looks/`.
