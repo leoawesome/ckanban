@@ -235,8 +235,8 @@ impl Browsers {
     pub fn pick_name(&self, p: &chromes::BrowserPick) -> String {
         let id = p.id.clone().unwrap_or_default();
         match p.kind.as_str() {
-            "board" => self.board_browsers.get(&id).map(|b| b.name).unwrap_or(id),
-            "chrome" => self.chromes.get(&id).map(|b| Chromes::shown_name(&b)).unwrap_or(id),
+            "board" => self.board_browsers.get(&id).map(|b| b.name).unwrap_or_else(|| chromes::gone_name("board", &id)),
+            "chrome" => self.chromes.get(&id).map(|b| Chromes::shown_name(&b)).unwrap_or_else(|| chromes::gone_name("chrome", &id)),
             "ask" => chromes::ASK_NAME.into(),
             _ => "Any board browser".into(),
         }
@@ -274,7 +274,7 @@ impl Browsers {
         if allowed.has_board(id) {
             return Ok(());
         }
-        let name = self.board_browsers.get(id).map(|b| b.name).unwrap_or_else(|| id.to_string());
+        let name = self.board_browsers.get(id).map(|b| b.name).unwrap_or_else(|| chromes::gone_name("board", id));
         Err(self.not_on_list(slug, &allowed, &name))
     }
 
@@ -566,6 +566,13 @@ mod tests {
         assert_eq!(b.board_browsers.claim(&k, "biz-whatsapp").await.unwrap_err().status, 403);
         assert!(b.board_browsers.granted(&k, "biz-whatsapp").is_none());
         assert_eq!(b.check_board_browser("kanban", "biz-whatsapp").unwrap_err(), want);
+        // A removed browser is named in words, as the UI shows it, never by its id.
+        let gone = format!("\"Personal whatsapp (removed)\" isn't on the kanban board's browser list (it can use: {default_name}). Change the list in More, Browsers, Browsers each board uses.");
+        assert_eq!(b.check_board_browser("kanban", "personal-whatsapp").unwrap_err(), gone);
+        let gone_pick = chromes::BrowserPick { kind: "board".into(), id: Some("personal-whatsapp".into()), note: None };
+        assert_eq!(b.check_picks("kanban", &[gone_pick]).unwrap_err(), gone);
+        let gone_chrome = chromes::BrowserPick { kind: "chrome".into(), id: Some("dev-gone".into()), note: None };
+        assert!(b.check_picks("kanban", &[gone_chrome]).unwrap_err().starts_with("\"A removed Chrome\" isn't on"));
         let f = b.board_browsers.grant("fatt/f", &["biz-whatsapp".to_string()], Holder { kind: "task", slug: "fatt".into(), id: "f".into() });
         assert_eq!(b.board_browsers.granted(&f, "biz-whatsapp").map(|h| h.slug), Some("fatt".to_string()));
         // The Browsers window: each board's allowed set and its removed entries.

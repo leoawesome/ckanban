@@ -398,6 +398,20 @@ pub fn not_on_list(picked: &str, board: &str, allowed: &[String]) -> String {
     format!("\"{picked}\" isn't on the {board} board's browser list (it can use: {can}). Change the list in More, Browsers, Browsers each board uses.")
 }
 
+/// A picked browser that no longer exists, as the user reads it (the UI's `goneName`): a board browser's id turned
+/// into words, "personal-whatsapp" -> "Personal whatsapp (removed)"; a Chrome -> "A removed Chrome".
+pub fn gone_name(kind: &str, id: &str) -> String {
+    if kind != "board" {
+        return "A removed Chrome".into();
+    }
+    let words = id.split('-').filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+    let mut c = words.chars();
+    match c.next() {
+        Some(f) => format!("{}{} (removed)", f.to_uppercase(), c.as_str()),
+        None => "A removed browser".into(),
+    }
+}
+
 /// What "Ask each time" is called where the user reads it.
 pub const ASK_NAME: &str = "Ask each time";
 
@@ -813,6 +827,9 @@ mod tests {
             "\"Fatt Interior\" isn't on the kanban board's browser list (it can use: Everyday). Change the list in More, Browsers, Browsers each board uses."
         );
         assert!(not_on_list("x", "b", &[]).contains("(it can use: no browsers)"));
+        assert_eq!(gone_name("board", "personal-whatsapp"), "Personal whatsapp (removed)");
+        assert_eq!(gone_name("board", "--"), "A removed browser");
+        assert_eq!(gone_name("chrome", "dev-1"), "A removed Chrome");
     }
 
 }

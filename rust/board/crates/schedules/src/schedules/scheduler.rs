@@ -178,7 +178,7 @@ impl Schedules {
             browsers = match v {
                 Value::Null => Value::Null,
                 Value::Array(a) if a.is_empty() => Value::Null,
-                v => self.d.tickets.hooks().browsers(slug, false, Some(v), None).map_err(|(st, m)| fail(st, format!("browsers: {m}")))?.1,
+                v => self.d.tickets.hooks().browsers(slug, false, Some(v), None).map_err(|(st, m)| fail(st, m))?.1,
             };
         }
         let flag = |k: &str, d: bool| match input.get(k) {
