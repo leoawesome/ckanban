@@ -37,7 +37,9 @@ describe("signed-in sites on a browser's page", () => {
     const rows = signedRows([{ site: "x.com", from: "Leo", at: iso(now), profile: "Default" }], [], {}, "x.com", now);
     expect(rows[0]).toMatchObject({ tone: "out", fix: { kind: "copy", profile: "Default" } });
     const extra = signedRows([], [], {}, "web.whatsapp.com", now);
-    expect(extra[0]).toMatchObject({ site: "web.whatsapp.com", tone: "out", fix: { kind: "hand" } });
+    expect(extra[0]).toMatchObject({ site: "web.whatsapp.com", tone: "out", fix: { kind: "hand" }, removable: true });
+    // Only a site seen on screen can be removed: a copied one isn't.
+    expect(rows[0].removable).toBeUndefined();
   });
 
   test("end and hand-sign-in wording", () => {

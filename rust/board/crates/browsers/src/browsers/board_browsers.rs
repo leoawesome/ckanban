@@ -1773,6 +1773,44 @@ impl BoardBrowsers {
         Ok(b)
     }
 
+    /// Forgets a site the sign-in check only saw on screen (a login page the window happened to show, such as
+    /// claude.ai): off its sites, and no longer the page its window opens on. Copied and hand sign-ins stay (their own
+    /// records); nothing is signed out and no cookie is touched. With no site left to watch it reads "Not checked".
+    pub fn forget_site(&self, id: &str, site: &str) -> Result<(), BrowserError> {
+        {
+            let mut s = self.state.lock();
+            let Some(b) = s.get_mut(id) else { return Err(err(404, NO_SUCH)) };
+            let mut sites = b.sites.clone().unwrap_or_default();
+            if sites.shift_remove(site).is_none() {
+                return Err(err(404, "This browser doesn't list that site."));
+            }
+            if b.last_site.as_ref().is_some_and(|(ls, _)| ls == site) {
+                b.last_site = None;
+            }
+            let ordered = order_map(sites.clone());
+            let out_site = ordered
+                .iter()
+                .find(|(k, v)| v.as_str() == Some("out") && sign_in::has_probe(k))
+                .or_else(|| ordered.iter().find(|(_, v)| v.as_str() == Some("out")))
+                .map(|(k, _)| k.clone());
+            let at = now_iso();
+            b.check = match (&out_site, ordered.keys().next()) {
+                (Some(o), _) => Some(SignInCheck { state: "out".into(), site: Some(o.clone()), at }),
+                (None, Some(first)) => Some(SignInCheck { state: "in".into(), site: Some(first.clone()), at }),
+                (None, None) => None,
+            };
+            b.signed_in = b.check.as_ref().is_some_and(|c| c.state == "in");
+            b.sites = if sites.is_empty() { None } else { Some(sites) };
+            let key = format!("{id} {site}");
+            s.out_ticks.remove(&key);
+            s.login_tab.remove(&key);
+            self.save_locked(&s);
+        }
+        self.note(id, &format!("sign-in: the user removed {site} from its sites"));
+        (self.on_change)();
+        Ok(())
+    }
+
     /// Removes the browser and its data folder with its logins (`remove`). Refused while a run uses it; a running
     /// Chrome is closed cleanly first. Only the browser's own folder is ever deleted.
     pub async fn remove(self: &Arc<Self>, id: &str) -> Result<(), BrowserError> {
@@ -3498,6 +3536,35 @@ pub(crate) mod tests {
         assert_eq!(views[0]["signIn"], "Needs sign-in");
         // A port that changed meanwhile: nothing is kept.
         assert!(!bb.check_sign_in("biz-whatsapp", 10, &[page("https://web.whatsapp.com/")]).await);
+    }
+
+    #[tokio::test]
+    async fn forgetting_a_site_seen_on_screen_drops_it_and_its_sign_in_need() {
+        let d = tempfile::tempdir().unwrap();
+        let bb = BoardBrowsers::new(d.path(), Arc::new(|| {}), fake(Arc::new(Mutex::new(Vec::new()))));
+        bb.add(&json!("Work"), None, None).await.unwrap();
+        {
+            let mut s = bb.state.lock();
+            let b = s.get_mut("work").unwrap();
+            b.sites = Some(json!({ "claude.ai": "out", "github.com": "in" }).as_object().unwrap().clone());
+            b.check = Some(SignInCheck { state: "out".into(), site: Some("claude.ai".into()), at: "x".into() });
+            b.last_site = Some(("claude.ai".into(), "x".into()));
+            b.hand.insert("google.com".into(), json!("x"));
+        }
+        assert_eq!(bb.forget_site("work", "nope.example").unwrap_err().status, 404);
+        assert_eq!(bb.forget_site("gone", "claude.ai").unwrap_err().status, 404);
+        bb.forget_site("work", "claude.ai").unwrap();
+        let b = bb.get("work").unwrap();
+        assert_eq!(b.sites.as_ref().unwrap().keys().collect::<Vec<_>>(), ["github.com"]);
+        assert_eq!(b.check.as_ref().unwrap().state, "in", "no site left that needs sign-in");
+        assert!(b.signed_in);
+        assert!(b.last_site.is_none(), "its window no longer opens on the forgotten site");
+        assert_eq!(b.hand.keys().collect::<Vec<_>>(), ["google.com"], "hand sign-ins stay");
+        // The last site gone: nothing watched, "Not checked".
+        bb.forget_site("work", "github.com").unwrap();
+        let b = bb.get("work").unwrap();
+        assert!(b.sites.is_none() && b.check.is_none());
+        assert_eq!(bb.view().0[0]["signIn"], "Not checked");
     }
 
     #[tokio::test]

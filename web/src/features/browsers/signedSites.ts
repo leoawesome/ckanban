@@ -10,7 +10,9 @@ interface LoginHealth { state: string; endsAt: string | null; reason: string | n
 export type SiteTone = "ok" | "soon" | "out";
 /** What fixes a signed-out or ending site: copy it again from its Chrome profile, or sign in by hand in the window. */
 export type SiteFix = { kind: "copy"; profile: string; from: string } | { kind: "hand" };
-export interface SiteRow { site: string; tone: SiteTone; label: string; sub: string; fix: SiteFix | null }
+/** `removable`: a site only seen on screen (a login page its window showed), neither copied nor signed in to by hand:
+ * the user can take it off the list. */
+export interface SiteRow { site: string; tone: SiteTone; label: string; sub: string; fix: SiteFix | null; removable?: boolean }
 
 const DAY = 86_400_000;
 
@@ -61,7 +63,7 @@ export function signedRows(copied: CopiedLogin[], hand: HandSignIn[], health: Re
   }
   const outCovered = hand.some((h) => h.loggedOut);
   if (outSite && !outCovered && !rows.some((r) => r.site === outSite)) {
-    rows.push({ site: outSite, tone: "out", label: "Signed out", sub: WHY.check, fix: { kind: "hand" } });
+    rows.push({ site: outSite, tone: "out", label: "Signed out", sub: WHY.check, fix: { kind: "hand" }, removable: true });
   }
   return rows;
 }

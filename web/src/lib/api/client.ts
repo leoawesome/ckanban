@@ -116,6 +116,7 @@ export const api = {
     req<BrowsersState>("PATCH", `/api/board-browsers/${encodeURIComponent(id)}`, patch),
   /** Deletes its folder and logins; refused while a task uses it. */
   removeBoardBrowser: (id: string) => req<BrowsersState>("DELETE", `/api/board-browsers/${encodeURIComponent(id)}`),
+  forgetBoardBrowserSite: (id: string, site: string) => req<BrowsersState>("DELETE", `/api/board-browsers/${encodeURIComponent(id)}/sites/${encodeURIComponent(site)}`),
   /** Sign in / Open window: a visible window on the Mac (url: the site to open). opened false: it opens once the task using it is done. */
   /** A paused task's "Open window": the board browser's own window at the sign-in page. */
   signInPauseOpen: (id: string, slug: string, ticket: string) => req<{ ok: true; opened: boolean; message: string }>("POST", `/api/board-browsers/${encodeURIComponent(id)}/sign-in-pause/open`, { slug, ticket }),

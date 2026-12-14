@@ -294,6 +294,11 @@ impl Browsers {
             bb.set_own_chrome(v).map_err(be)?;
             return ctx.ok(view());
         }
+        // A site the sign-in check only saw on screen, off its "Signed in to" list (the user's Remove).
+        if p.len() == 4 && p[2] == "sites" && m == Method::DELETE {
+            bb.forget_site(&id, &p[3]).map_err(be)?;
+            return ctx.ok(view());
+        }
         if p.len() == 2 && m == Method::DELETE {
             bb.remove(&id).await.map_err(be)?;
             return ctx.ok(view());

@@ -351,6 +351,12 @@ function BrowserPage({ browser: b, state, only, chromeInstalled, setState, onOpe
                 <span className="bw-signed-side">
                   <span className={`browser-tag${r.tone === "out" ? " err" : r.tone === "soon" ? " warn" : ""}`}>{r.label}</span>
                   {fixButton(r)}
+                  {r.removable && (
+                    <button className="btn small ghost" aria-label={`Remove ${r.site} from this list`} disabled={!!busy || !!redo}
+                      onClick={() => void run(`forget-${r.site}`, () => api.forgetBoardBrowserSite(b.id, r.site))}>
+                      {busy === `forget-${r.site}` ? "Removing…" : "Remove"}
+                    </button>
+                  )}
                 </span>
               </li>
             ))}
