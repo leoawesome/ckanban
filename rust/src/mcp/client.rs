@@ -340,6 +340,9 @@ impl Client {
     pub async fn claude_servers(&self) -> R<Value> {
         self.get("/api/mcp", vec![]).await
     }
+    pub async fn list_connections(&self) -> R<Value> {
+        self.get("/api/connections", vec![]).await
+    }
     pub async fn list_passes(&self) -> R<Value> {
         self.get("/api/passes", vec![]).await
     }

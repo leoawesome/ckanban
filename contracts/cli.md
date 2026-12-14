@@ -29,6 +29,7 @@ Where something can't be told from the code, this file says so.
 | `mcp` (no further args) | stdio MCP server |
 | `mcp install\|uninstall\|status` | register the MCP server with Claude Code / Codex |
 | `browser-mcp --id ... --dir ...` | internal: one run's browser MCP server (not in usage text) |
+| `connection-mcp --id ... --claim ...` | internal: one run's tool server for one ckanban connection (not in usage text) |
 | `--version`, `-v`, `version` | print the version |
 
 ### How the CLI finds the daemon
@@ -636,6 +637,18 @@ args = ["<serverArgv[1]>", "mcp"]
 - Errors (`AgentError`, stderr, exit 1): `Claude CLI not found (<bin>). Is Claude Code installed and on PATH?`, `claude mcp add failed: <last 3 lines>`.
 - status: one line per agent: `<Claude Code|Codex>: <state><" (CLI not found)" when unavailable>  [<config path>]`, state is `not registered`, `registered`, or `registered with another command (<command>)`.
 - Unknown or missing action (`ckanban mcp` with any other first argument): stderr `usage:` followed by the four `ckanban mcp` lines and the `Register...` line of the ticket usage block (in that block's order), exit 1.
+
+### `ckanban connection-mcp --id <connection id> --claim <run secret>`
+
+Internal, not in the usage text: the board adds one per connection that is on for the run's AI and board to the run's
+tool servers (contracts/api.md, "Runs and connections"). Missing `--id` or `--claim`: stderr `usage: ckanban
+connection-mcp --id <connection id> --claim <run secret>`, exit 1. Stdio JSON-RPC server (one JSON message per line):
+answers `initialize` (echoing a known protocol version, else 2025-06-18), `ping`, `resources/list` and `prompts/list`
+(empty) itself, and sends `tools/list` and `tools/call` as `POST http://127.0.0.1:<port>/api/connection-call`
+`{claim, connection, method, params}` (300 s timeout), answering with the daemon's result unchanged. It holds no
+sign-in and no service address. A refused or failed `tools/call` is a tool error (`isError: true`) with the board's
+own words ("Notion is off for Codex on this board. Turn it on in Connections."); a refused `tools/list` is an empty
+list (the reason goes to stderr). Requests are answered as they finish. Ends when its input closes, exit 0.
 
 ### `ckanban browser-mcp --id <id> --dir <data folder> [--name <name>] [--out <folder>]`
 

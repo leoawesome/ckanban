@@ -1,5 +1,6 @@
-//! ask_connection: the connect box Claude asks for when one of Claude's tools (a service in the Connections window's
-//! For Claude tab, claude.ai connectors included) isn't connected. Like ask_keys (keys.rs): the chat draws the box from
+//! ask_connection: the connect box Claude asks for when one of Claude's tools (a service in the Connections window,
+//! claude.ai connectors included) isn't connected. One of the board's own connections (every AI's) gets a reply saying
+//! what the user does in Connections instead (sign in, or turn it on for this board or AI). Like ask_keys (keys.rs): the chat draws the box from
 //! the call's input (sessions/cards.rs `parse_connect_ask`), and an error reply shows no box. The sign-in the box opens
 //! always comes from the board (its own sign-in flow for the tool), never from this call's input.
 
@@ -17,9 +18,9 @@ pub async fn run(name: &str, a: &Value, cx: &Ctx) -> Option<R<String>> {
     })
 }
 
-const NO_BOX: &str = "ask_connection works only in a board ticket's chat or a quick chat, where the user sees the box. Tell the user which service to connect and that they can do it in Connections (the ⋯ menu), For Claude tab.";
+const NO_BOX: &str = "ask_connection works only in a board ticket's chat or a quick chat, where the user sees the box. Tell the user which service to connect and that they can do it in Connections (the ⋯ menu).";
 /// ask_connection in the Telegram front desk: no box there.
-const DESK_NO_BOX: &str = "The Telegram front desk can't show a Connect box. Tell the user which service to connect and that they can do it on the board, in Connections (the ⋯ menu), For Claude tab.";
+const DESK_NO_BOX: &str = "The Telegram front desk can't show a Connect box. Tell the user which service to connect and that they can do it on the board, in Connections (the ⋯ menu).";
 
 /// TOOL_NO_CONNECT: ask_connection inside a tool ticket's run.
 fn tool_no_box(service: &str) -> String {
@@ -100,7 +101,7 @@ pub fn answer(servers: &[Value], service: &str) -> Result<(), String> {
             let names: Vec<String> = servers.iter().filter_map(|x| s(x, "name")).take(40).map(|n| format!("\"{n}\"")).collect();
             let listed = if names.is_empty() { String::new() } else { format!(" Its tools are: {}.", names.join(", ")) };
             return Err(format!(
-                "No box shown. \"{service}\" isn't one of Claude's tools on this Mac or on claude.ai.{listed} If none of them is the one you need, tell the user it isn't set up yet, and that they can add it in Connections (the ⋯ menu), For Claude tab, or as a connector on claude.ai; then a new run can use it."
+                "No box shown. \"{service}\" isn't one of Claude's tools on this Mac or on claude.ai.{listed} If none of them is the one you need, tell the user it isn't set up yet, and that they can add it in Connections (the ⋯ menu), or as a connector on claude.ai; then a new run can use it."
             ));
         }
     };
@@ -110,13 +111,43 @@ pub fn answer(servers: &[Value], service: &str) -> Result<(), String> {
             "No box shown. {name} is already connected. If its tools are in your tool list, use them. If they aren't, it was connected after this run started: tell the user, end your turn, and the next run has it."
         )),
         Some("pending") => Err(format!(
-            "No box shown. {name} is set up in a project's settings and waits for the user's approval in Claude Code, not for a sign-in. Tell the user to approve it there (or check Connections, For Claude tab), then end your turn."
+            "No box shown. {name} is set up in a project's settings and waits for the user's approval in Claude Code, not for a sign-in. Tell the user to approve it there (or check Connections), then end your turn."
         )),
         _ if !can_sign_in(srv) => Err(format!(
-            "No box shown. {name} doesn't use a sign-in, so a connect box can't fix it: it is a program on this Mac that isn't working. Tell the user to open Connections (the ⋯ menu), For Claude tab, where its card shows what is wrong."
+            "No box shown. {name} doesn't use a sign-in, so a connect box can't fix it: it is a program on this Mac that isn't working. Tell the user to open Connections (the ⋯ menu), where its card shows what is wrong."
         )),
         _ => Ok(()),
     }
+}
+
+/// The reply for a service that is one of the board's own connections (name or server name, any case), or None.
+pub fn connection_reply(conns: &[Value], service: &str, board: &str) -> Option<String> {
+    let want = service.trim().to_lowercase();
+    let c = conns.iter().find(|c| s(c, "name").map(str::to_lowercase).as_deref() == Some(want.as_str()) || s(c, "slug") == Some(want.as_str()))?;
+    let name = s(c, "name").unwrap_or(service);
+    let here = match c.get("boards") {
+        Some(Value::Array(b)) => b.iter().any(|x| x.as_str() == Some(board)),
+        _ => true,
+    };
+    if !here {
+        return Some(format!(
+            "No box shown. {name} is in Connections but off for this board. Tell the user they can turn it on for this board in Connections (the ⋯ menu), then end your turn: the next run gets it."
+        ));
+    }
+    if s(c, "status") != Some("connected") {
+        return Some(format!(
+            "No box shown. {name} is in Connections and needs the user to sign in: tell the user to press Sign in on {name} in Connections (the ⋯ menu), then end your turn: the next run gets its tools."
+        ));
+    }
+    let on: Vec<&str> = [("claude", "Claude"), ("codex", "Codex"), ("gemini", "Gemini"), ("grok", "Grok")]
+        .iter()
+        .filter(|(id, _)| c.get("ais").and_then(|a| a.get(*id)) == Some(&Value::Bool(true)))
+        .map(|(_, n)| *n)
+        .collect();
+    let on = if on.is_empty() { "no AI yet".to_string() } else { on.join(", ") };
+    Some(format!(
+        "No box shown. {name} is connected in Connections (on for {on}). If its tools are in your tool list, use them. If they aren't, it is off for your AI or was turned on after this run started: tell the user they can turn it on for your AI in Connections (the ⋯ menu), then end your turn."
+    ))
 }
 
 async fn ask_connection(a: &Value, cx: &Ctx) -> R<String> {
@@ -130,6 +161,12 @@ async fn ask_connection(a: &Value, cx: &Ctx) -> R<String> {
         if hidden_tool(me.as_ref()) {
             return err(tool_no_box(&service));
         }
+    }
+    // A ckanban connection (the board's own list, every AI): its sign-in and switches are in Connections.
+    if let Ok(list) = cx.client.list_connections().await
+        && let Some(m) = connection_reply(arr(&list, "connections"), &service, &board)
+    {
+        return err(m);
     }
     let state = cx.client.claude_servers().await?;
     if let Err(m) = answer(arr(&state, "servers"), &service) {
@@ -156,6 +193,19 @@ mod tests {
             json!({ "name": "notes", "scope": "user", "transport": "http", "status": "failed" }),
             json!({ "name": "Notes", "scope": "board", "transport": "http", "status": "failed" }),
         ]
+    }
+
+    #[test]
+    fn a_ckanban_connection_says_what_to_do_in_connections() {
+        let conns = vec![
+            json!({ "name": "Notion", "slug": "notion", "status": "connected", "boards": "all", "ais": { "claude": true, "codex": true } }),
+            json!({ "name": "Linear", "slug": "linear", "status": "needs_reconnect", "boards": "all", "ais": {} }),
+            json!({ "name": "Jira", "slug": "jira", "status": "connected", "boards": ["other"], "ais": {} }),
+        ];
+        assert!(connection_reply(&conns, "notion", "b").unwrap().contains("(on for Claude, Codex)"));
+        assert!(connection_reply(&conns, "Linear", "b").unwrap().contains("press Sign in on Linear"));
+        assert!(connection_reply(&conns, "jira", "b").unwrap().contains("off for this board"));
+        assert_eq!(connection_reply(&conns, "claude.ai Gmail", "b"), None);
     }
 
     #[test]

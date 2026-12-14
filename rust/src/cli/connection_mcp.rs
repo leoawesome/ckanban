@@ -79,7 +79,7 @@ fn answer(port: u16, claim: &str, id: &str, msg: &Value) -> Option<Value> {
 pub fn run(argv: &[String]) -> u8 {
     let (Some(id), Some(claim)) = (arg(argv, "--id"), arg(argv, "--claim")) else {
         eprintln!("{USAGE}");
-        return 2;
+        return 1;
     };
     let port = super::board_port();
     let stdin = std::io::stdin();

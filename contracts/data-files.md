@@ -111,6 +111,7 @@ it listed).
   cloudflared.pid  cloudflared.log  bin/cloudflared                                               STATE (the connector)
   remote-agents.json  remote-agents/<id>.jsonl  remote-agents/<id>.1.jsonl                        CORE (key hashes, agents' logs)
   automation-passes.json.lock                                                                     STATE (empty lock file)
+  connections-moved.json  connections-unshareable.json                                            STATE (the connection list)
   board.lock  rust-board  rust-board-status.json                                                  STATE (who owns the board)
   devices.json  browsers.json  board-browsers.json  browsers/<id>/                                CORE
   spend-days.json  telegram-spend.json  telegram-desk-spend.json  helper-spend.jsonl  usage-windows.json   CORE (history)
@@ -133,6 +134,7 @@ a file that no line here matches, so a new file needs a line here (and a section
 config.json                       # the user writes it; the daemon only reads it
 profiles/<slug>/profile.json
 profiles/<slug>/board-tools.json
+profiles/<slug>/board-tools.json.bak-<date>   # a copy before its online tools moved into the connection list
 profiles/<slug>/huddle-presets.json
 profiles/<slug>/huddle-templates.json
 profiles/<slug>/learned-rules.md
@@ -189,6 +191,8 @@ remote-agents/<id>.jsonl
 remote-agents/<id>.1.jsonl
 automation-passes.json
 automation-passes.json.lock
+connections-moved.json
+connections-unshareable.json
 board.lock                        # empty; locked by the daemon that owns the board
 rust-board                        # left from the Rust trial; nothing reads it since P4
 rust-board-status.json            # only `ckanban-rs dev` writes it
@@ -341,6 +345,13 @@ the daemon; Claude runs or the user put them there. A port must leave unknown fi
 - **Writer:** `writeBoardTools` via `Store.saveBoardTools`: temp file with a random suffix, mode `0600` plus `chmod`,
   then rename.
 - **Outside edits:** every read. **Secrets:** yes (headers, env values). **Tier:** CORE.
+- **Moved once into the connection list:** at the first start with the connection list, each online server (`type:
+  "http"`, or no type with a `url`) becomes a connection in `automation-passes.json` for this board only (`boards:
+  [slug]`, every AI on, `movedFrom: "<slug>/<name>"`): an `Authorization: Bearer <key>` header becomes `kind: "key"` with
+  the key; anything else becomes `kind: "mcp"`, `status: "pending"` with an error saying to sign in again (the old
+  sign-in sat in Claude's own store, which the other AIs can't use), other headers kept in `headers`. A copy of the
+  file is kept first (`board-tools.json.bak-<YYYYMMDD>`); programs (`stdio`) and `sse` servers stay here and keep
+  going to runs as before; `connections-moved.json` marks it done.
 
 ```json
 { "mcpServers": { "sentry": { "type": "http", "url": "https://mcp.example.com/mcp", "headers": { "Authorization": "Bearer xxx" } } } }
@@ -780,6 +791,9 @@ All CORE.
 | `cloudflared.log` | cloudflared's own output (appended; started again past 2 MB) | cloudflared | last line for the status | no |
 | `bin/cloudflared` | cloudflared, only when the board downloaded it (no Homebrew) | the setup's cloudflared step | when started | no |
 | `automation-passes.json` | JSON object, pretty +nl, `{ version: 1, passes: Pass[] }` (`integrations/passes.ts`) | `Passes.write` (and `ckanban-rs`, `rust/src/passes.rs`, same format), random tmp, `0600` + chmod; every read-modify-write holds an exclusive `flock` on `automation-passes.json.lock` (macOS) | every read (`board-keys.ts`: mtime/size/inode cache) | yes (API keys, OAuth tokens) |
+| `connections-moved.json` | JSON object, pretty +nl, `{movedAt, count}` | `ckanban-rs` (`signin/moving.rs`), once, after every board's online tools in `board-tools.json` moved into the connection list (written last: a start cut off before it repeats only what isn't done) | at each start: present means nothing more to move | no |
+| `connections-unshareable.json` | JSON object, pretty +nl, `{hosts: string[]}` | `ckanban-rs` (`signin/connections.rs`) when a sign-in answers `no_registration`: the host stops being offered for sharing | `GET /api/connections`, `POST /api/connections` | no |
+| `profiles/<slug>/board-tools.json.bak-<YYYYMMDD>` | the board file's bytes as they were, `0600` | `ckanban-rs` before it moves that board's online tools into the connection list; never overwritten or removed | never | yes (headers, env values) |
 | `automation-passes.json.lock` | empty file, `0600`; only its `flock` matters (Bun opens it with `O_EXLOCK`, `ckanban-rs` uses `flock(LOCK_EX)`) | made by the first locked write; never removed | n/a | no |
 | `helper.json` | JSON object, pretty +nl, `HelperSettings` `{ model, night, nightOptIn, feedback }` (`helper/settings.ts`) | atomic | every read | no |
 | `devices.json` | JSON **array**, pretty, **no** final newline, `Device[]` `{ name, description, capacity, addedByClaude?, lastUsedAt }` (`lastUsedAt` is always written, `null` until first used; each entry is rebuilt on load, so unknown fields are lost). Schema: `schemas/devices.schema.json` | `Devices.save`, fixed-tmp | once | no |
