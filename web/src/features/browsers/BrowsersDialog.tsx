@@ -10,7 +10,7 @@ import { usePhone } from "../../hooks/usePhone";
 import { useBackEntry } from "../../app/backEntry";
 import { machine } from "../../lib/host";
 import { PhoneBar } from "../schedules/AutomationsDialog";
-import { allowedText, BoardBrowsersDialog, boardAllowed, cleanPicks, goneName, isGone, ownPicks, realPicks } from "./BrowserChoice";
+import { allowedText, BoardBrowsersDialog, boardAllowed, cleanPicks, goneName, goneText, isGone, ownPicks, realPicks } from "./BrowserChoice";
 import { NewBrowserDialog, SharingChoice } from "./NewBrowserDialog";
 import { handUrl, signedRows, type SiteRow } from "./signedSites";
 
@@ -97,7 +97,7 @@ export function BrowsersDialog({ onClose, onOpenTicket }: {
             <div className="auto-side bw-side">
               {phone && (
                 <p className="auto-intro bw-list-intro">
-                  Chromes the board keeps on your {machine()}, each with its own logins. Every AI can use them, with no extension sign-in.
+                  Chromes the board keeps on your {machine()}, each with its own logins. Each board uses only the browsers on its own list. A board with nothing set uses only the default browser.
                 </p>
               )}
               {!state.chrome.installed && state.chrome.message && <div className="browsers-note bw-side-note">{state.chrome.message}</div>}
@@ -483,10 +483,6 @@ function OwnChromePage({ state, setState }: { state: BrowsersState; setState: (s
     </div>
   );
 }
-
-/** "Personal whatsapp is gone." / "A and B are gone." */
-const goneText = (names: string[]) =>
-  `${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]} are` : `${names[0]} is`} gone.`;
 
 /**
  * Browsers each board uses (mockup a): a line per board with the browsers it can use (its list, or the default only),

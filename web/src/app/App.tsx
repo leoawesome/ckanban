@@ -1243,14 +1243,6 @@ export function App() {
             openTicket(id, board);
           }} />
       )}
-      {browsersOpen && (
-        <BrowsersDialog onClose={() => setBrowsersOpen(false)}
-          onOpenTicket={(board, id) => {
-            setBrowsersOpen(false);
-            if (board !== slug) switchBoard(board);
-            openTicket(id, board);
-          }} />
-      )}
       {devicesOpen && (
         <DevicesDialog board={profile?.slug ?? null} onClose={() => setDevicesOpen(false)}
           onOpenTicket={(board, id) => {
@@ -1314,6 +1306,15 @@ export function App() {
           onOpenConnections={() => { setAutomationsOpen(false); setConnections(true); }} />
       )}
       {snippetsOpen && profile && <SnippetsDialog profile={profile} onClose={() => setSnippetsOpen(false)} />}
+      {/* After Schedules: the schedule form's "More, Browsers" link opens this on top of the form, which stays open below. */}
+      {browsersOpen && (
+        <BrowsersDialog onClose={() => setBrowsersOpen(false)}
+          onOpenTicket={(board, id) => {
+            setBrowsersOpen(false);
+            if (board !== slug) switchBoard(board);
+            openTicket(id, board);
+          }} />
+      )}
       {parkAsk && (() => {
         const t = tickets.find((x) => x.id === parkAsk.id);
         if (!t) return null;

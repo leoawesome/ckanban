@@ -114,16 +114,24 @@ export function choiceDraft(value: BrowserPick[] | null | undefined, follows: bo
   return { mode: only.length ? "only" : follows ? "follow" : "default", only };
 }
 
-/** The list a draft saves (null: nothing, which means follow, or the default only for a board). */
-export function choicePicks(d: ChoiceDraft): BrowserPick[] | null {
-  return d.mode === "only" ? cleanPicks(d.only) : null;
+/** The list a draft saves (null: nothing, which means follow, or the default only for a board). With `state`, browsers removed since are left out. */
+export function choicePicks(d: ChoiceDraft, state?: BrowsersState): BrowserPick[] | null {
+  return d.mode === "only" ? cleanPicks(state ? d.only.filter((p) => !isGone(p, state)) : d.only) : null;
 }
 
-/** Why a draft can't be saved yet, in plain words, or null. `allowed`: the board's browsers (a ticket's pick). */
-export function choiceProblem(d: ChoiceDraft, allowed?: BrowserPick[]): string | null {
+/** "Personal whatsapp is gone." / "A and B are gone." */
+export const goneText = (names: string[]) =>
+  `${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]} are` : `${names[0]} is`} gone.`;
+
+/**
+ * Why a draft can't be saved yet, in plain words, or null. `allowed`: the board's browsers (a ticket's pick).
+ * With `state`, browsers removed since don't count (they are left out when it saves).
+ */
+export function choiceProblem(d: ChoiceDraft, allowed?: BrowserPick[], state?: BrowsersState): string | null {
   if (d.mode !== "only") return null;
-  if (!d.only.length) return "Tick at least one browser.";
-  if (allowed && d.only.some((p) => !allowed.some((a) => samePick(a, p)))) return "Untick the browsers this board can't use.";
+  const only = state ? d.only.filter((p) => !isGone(p, state)) : d.only;
+  if (!only.length) return "Tick at least one browser.";
+  if (allowed && only.some((p) => !allowed.some((a) => samePick(a, p)))) return "Untick the browsers this board can't use.";
   return null;
 }
 
@@ -219,15 +227,20 @@ export function BrowserChoice({ state, draft, onChange, follow, allowed, onMore 
   onMore?: () => void;
 }) {
   const { radio, ticks } = useChoiceParts(draft, onChange);
-  const opts: Opt[] = allowed.map((pick) => ({ pick, label: pickLabel(pick, state), hint: isGone(pick, state) ? "removed" : undefined, warn: isGone(pick, state) }));
+  // Removed browsers are never offered as ticks; one still saved on this pick shows as a warning line instead.
+  const opts: Opt[] = allowed.filter((pick) => !isGone(pick, state)).map((pick) => ({ pick, label: pickLabel(pick, state) }));
+  const gone = draft.only.filter((p) => isGone(p, state));
   for (const p of draft.only) {
-    if (!opts.some((o) => samePick(o.pick, p))) opts.push({ pick: p, label: pickLabel(p, state), hint: "not on this board's list", warn: true });
+    if (!isGone(p, state) && !opts.some((o) => samePick(o.pick, p))) opts.push({ pick: p, label: pickLabel(p, state), hint: "not on this board's list", warn: true });
   }
   return (
     <div className="bw-choice" role="radiogroup">
       {radio("follow", follow)}
       {radio("only", "Only these")}
       {draft.mode === "only" && (opts.length ? ticks(opts) : <p className="muted small bw-ticks">This board has no browsers yet.</p>)}
+      {draft.mode === "only" && gone.length > 0 && (
+        <p className="small bw-warn-text bw-ticks bw-gone">{goneText(gone.map(goneName))} It's left out when you save.</p>
+      )}
       <p className="muted small bw-more">
         Need another browser? Add it to this board in{" "}
         <button type="button" className="link-btn" onClick={() => { onMore?.(); openBrowsers(); }}>More, Browsers</button>.
@@ -237,7 +250,7 @@ export function BrowserChoice({ state, draft, onChange, follow, allowed, onMore 
 }
 
 /** A window to change one level's choice, with Cancel and Save at the bottom; a refusal shows the server's words. */
-function ChoiceDialog({ title, intro, value, follows, onSave, onClose, children, problemFor }: {
+function ChoiceDialog({ title, intro, value, follows, onSave, onClose, children, problemFor, state }: {
   title: string;
   intro: string;
   value: BrowserPick[] | null;
@@ -246,12 +259,15 @@ function ChoiceDialog({ title, intro, value, follows, onSave, onClose, children,
   onClose: () => void;
   children: (draft: ChoiceDraft, setDraft: (d: ChoiceDraft) => void) => ReactNode;
   problemFor: (d: ChoiceDraft) => string | null;
+  /** A ticket's pick: browsers removed since are left out when it saves (a board's list keeps them as ticks to untick). */
+  state?: BrowsersState;
 }) {
   const [draft, setDraft] = useState(() => choiceDraft(value, follows));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const next = choicePicks(draft);
-  const changed = JSON.stringify(next) !== JSON.stringify(cleanPicks(realPicks(value)));
+  const next = choicePicks(draft, state);
+  // Compared without removed browsers too, so a pick that only still names one doesn't count as changed.
+  const changed = JSON.stringify(next) !== JSON.stringify(choicePicks(choiceDraft(value, follows), state));
   const problem = problemFor(draft);
   const save = async () => {
     if (!changed) return onClose();
@@ -308,7 +324,7 @@ export function BrowserChoiceDialog({ title, intro, state, value, follow, allowe
   onClose: () => void;
 }) {
   return (
-    <ChoiceDialog title={title} intro={intro} value={value} follows onSave={onSave} onClose={onClose} problemFor={(d) => choiceProblem(d, allowed)}>
+    <ChoiceDialog title={title} intro={intro} value={value} follows onSave={onSave} onClose={onClose} state={state} problemFor={(d) => choiceProblem(d, allowed, state)}>
       {(draft, setDraft) => <BrowserChoice state={state} draft={draft} onChange={setDraft} follow={follow} allowed={allowed} onMore={onClose} />}
     </ChoiceDialog>
   );

@@ -518,7 +518,7 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
   const preset = custom ? null : CRON_PRESETS.find((p) => p.cron === cron.trim()) ?? null;
   const cronBad = preview?.valid === false;
   const showCronError = cronBad && (cronTouched || !!preset);
-  const browserProblem = browserState ? choiceProblem(browsers, boardAllowed(browserState, boardPicks)) : null;
+  const browserProblem = browserState ? choiceProblem(browsers, boardAllowed(browserState, boardPicks), browserState) : null;
   const blocker = !name.trim() ? "Give it a name to save." : !title.trim() ? "Add the ticket title to save." : cronBad ? "Fix the timing to save."
     : browserProblem ? `Browsers: ${browserProblem}` : null;
 
@@ -526,7 +526,7 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
     e.preventDefault();
     if (blocker) { setCronTouched(true); return; }
     const input: ScheduleInput = { name: name.trim(), title: title.trim(), body, mode, cron: cron.trim(), skipIfRunning, tags, quiet, model: model || null, partOf: partOf || null,
-      browsers: choicePicks(browsers) };
+      browsers: browserState ? choicePicks(browsers, browserState) : choicePicks(browsers) };
     setBusy(true);
     setErr(null);
     try {
