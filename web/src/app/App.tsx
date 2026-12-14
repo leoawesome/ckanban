@@ -271,7 +271,7 @@ export function App() {
   const { recap, closeRecap } = useRecap();
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [browsersOpen, setBrowsersOpen] = useState(false);
-  // A tap on a "browser logged out" alert (#/<board>?browsers): open More, Browsers on that board.
+  // A tap on a "browser logged out" alert (#/<board>?browsers): open the Browsers window on that board.
   useEffect(() => {
     const take = () => {
       if (!/^#\/[^?]*\?(.*&)?browsers(&|=|$)/.test(location.hash)) return;
@@ -282,7 +282,7 @@ export function App() {
     window.addEventListener("hashchange", take);
     return () => window.removeEventListener("hashchange", take);
   }, []);
-  // "Need another browser? … More, Browsers" in a ticket's or schedule's browser pick.
+  // "Need another browser? … Browsers" in a ticket's or schedule's browser pick.
   useEffect(() => {
     const show = () => setBrowsersOpen(true);
     window.addEventListener(OPEN_BROWSERS_EVENT, show);
@@ -835,12 +835,8 @@ export function App() {
           }, {
             label: "Snippets", icon: <AtIcon />, onSelect: () => setSnippetsOpen(true),
             title: "Reusable prompt text: type @name in a ticket or the chat to insert it",
-          }, {
-            label: "Find links", icon: <LinkIcon />, onSelect: () => setFindLinksOpen(true),
-            title: "Claude suggests which tickets belong together (part of one piece of work); you pick the links to make",
           }] : []),
           { label: "Devices", icon: <DevicesIcon />, onSelect: () => setDevicesOpen(true), title: "Shared devices (a phone, a WhatsApp Web tab): who uses each one and who waits" },
-          { label: "Browsers", icon: <GlobeIcon />, onSelect: () => setBrowsersOpen(true), title: "Add board browsers, sign in, and pick which browsers each board uses" },
           {
             label: "Connections", icon: <PlugIcon />, onSelect: () => setConnections(true), separator: true,
             title: mcpAttention ? `${mcpAttention} MCP server${mcpAttention === 1 ? "" : "s"} failed or need you to log in again` : "Claude Code MCP servers",
@@ -857,6 +853,10 @@ export function App() {
           { label: "Keyboard shortcuts", hint: "?", icon: <KeyboardIcon />, onSelect: () => setShortcuts(true) },
           { label: "Report a bug", icon: <BugIcon />, onSelect: () => setBugReport(true) },
   ];
+  // Browsers has its own top bar button on a computer (beside Panels), so only the phone's More sheet lists it (after
+  // Search). Find links is only in action search (⌘K or the phone's search button): it starts a Claude scan when opened.
+  const browsersTitle = "Add board browsers, sign in, and pick which browsers each board uses";
+  const browsersItem: MenuItem = { label: "Browsers", icon: <GlobeIcon />, onSelect: () => setBrowsersOpen(true), title: browsersTitle };
   // The phone's More sheet: Search and the everyday items first; the rest fold under "More tools" (Connections stays out
   // while it needs you). Keyboard shortcuts don't apply on a phone, and Alerts are on the phone's Inbox tab.
   const PHONE_MAIN = ["Notifications", "Schedules", "Automations", "Board settings"];
@@ -873,6 +873,7 @@ export function App() {
       ) : null,
     }] : []),
     { label: "Search", icon: <SearchIcon />, onSelect: () => setCommandBar(true), title: "Find tickets on every board, actions and boards" },
+    browsersItem,
     ...PHONE_MAIN.flatMap((l) => menuItems.filter((i) => i.label === l)),
     ...(mcpAttention > 0 ? menuItems.filter((i) => i.label === "Connections") : []),
   ].map((i) => ({ ...i, separator: false }));
@@ -1052,6 +1053,13 @@ export function App() {
                 </span>
               ),
             } : {}} />
+        )}
+        {!phone && (
+          <div className="tool-group browsers-group">
+            <button className="btn ghost icon-label browsers-btn" onClick={() => setBrowsersOpen(true)} title={browsersTitle} aria-label="Browsers">
+              <GlobeIcon /><span className="label" aria-hidden>Browsers</span>
+            </button>
+          </div>
         )}
         {phone && phoneTab === "board" && profile ? (
           // The Board tab: 🔍 searches and filters this board; a dot says a search or filter is on while the panel is closed.
@@ -1306,7 +1314,7 @@ export function App() {
           onOpenConnections={() => { setAutomationsOpen(false); setConnections(true); }} />
       )}
       {snippetsOpen && profile && <SnippetsDialog profile={profile} onClose={() => setSnippetsOpen(false)} />}
-      {/* After Schedules: the schedule form's "More, Browsers" link opens this on top of the form, which stays open below. */}
+      {/* After Schedules: the schedule form's "Browsers" link opens this on top of the form, which stays open below. */}
       {browsersOpen && (
         <BrowsersDialog onClose={() => setBrowsersOpen(false)}
           onOpenTicket={(board, id) => {

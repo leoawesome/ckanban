@@ -48,7 +48,7 @@ export interface Profile {
   effort?: string | null;
   /** Ultracode by default: tickets' work runs plan a workflow of helper agents for every substantial task. */
   ultracode?: boolean;
-  /** Default Chrome for its runs: a deviceId from More → Browsers, "ask", or none. */
+  /** Default Chrome for its runs: a deviceId from the Browsers window, "ask", or none. */
   chrome?: string | null;
   /** The browsers its runs may use, with notes (wins over chrome when set; see BrowserPick). */
   browsers?: BrowserPick[] | null;

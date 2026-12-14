@@ -601,7 +601,7 @@ impl BrowserMcp {
                 Ok(format!("The user says they signed in to {site_name}. {what}{place}\nCarry on with the task. If the page still asks for a sign-in, call browser_ask_sign_in again."))
             }
             _ => Ok(format!(
-                "Nobody signed in to {site_name} in the board browser \"{browser}\" within 30 minutes. Stop now and don't try other ways in: end your run as blocked (needs the user), saying in plain words that the task needs a sign-in to {site_name} in the board browser \"{browser}\" (More, Browsers, Open window) and should be run again after that."
+                "Nobody signed in to {site_name} in the board browser \"{browser}\" within 30 minutes. Stop now and don't try other ways in: end your run as blocked (needs the user), saying in plain words that the task needs a sign-in to {site_name} in the board browser \"{browser}\" (Browsers, Open window) and should be run again after that."
             )),
         }
     }

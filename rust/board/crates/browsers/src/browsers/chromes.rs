@@ -1,4 +1,4 @@
-//! Named Chromes (port of `src/browser/chromes.ts`, More → Browsers): the user's Chromes connected through Claude in
+//! Named Chromes (port of `src/browser/chromes.ts`, the Browsers window): the user's Chromes connected through Claude in
 //! Chrome, learned from runs (a `list_connected_browsers` result in a run's stream, `ChromeWatch`), named once by the
 //! user and picked per board or ticket. Keyed by deviceId (Claude in Chrome's display names swap on reconnect).
 //! Saved in `browsers.json`, one list for this Mac, written like Bun (`formats::BROWSERS`).
@@ -172,7 +172,7 @@ pub fn picks_json(p: &Option<Vec<BrowserPick>>) -> Value {
 }
 
 /// Refused when a request picks the user's own Chrome while the opt-in is off.
-pub const OWN_CHROME_OFF: &str = "Picking your own Chrome is off. Turn on \"Allow my own Chrome\" in More, Browsers first.";
+pub const OWN_CHROME_OFF: &str = "Picking your own Chrome is off. Turn on \"Allow my own Chrome\" in the Browsers window first.";
 
 /// A board's or ticket's `chrome` setting from a request (`chromeSetting`): a known deviceId, "ask", or None. A Chrome
 /// or "ask" only while the own-Chrome opt-in is on (`own_chrome`).
@@ -186,7 +186,7 @@ pub fn chrome_setting(v: &Value, known: impl Fn(&str) -> bool, own_chrome: bool)
         Value::String(s) if s.is_empty() => Ok(None),
         Value::String(s) if s == ASK_CHROME => Ok(Some(ASK_CHROME.into())),
         Value::String(s) if valid_chrome_id(s) && known(s) => Ok(Some(s.clone())),
-        _ => Err(err(400, "chrome must be the deviceId of a Chrome in More → Browsers, \"ask\", or null")),
+        _ => Err(err(400, "chrome must be the deviceId of a Chrome in the Browsers window, \"ask\", or null")),
     }
 }
 
@@ -253,16 +253,16 @@ pub fn browser_picks(
             Some("ask") => BrowserPick { kind: "ask".into(), id: None, note: None },
             Some("chrome") => match id.and_then(valid_id_value) {
                 Some(i) if known_chrome(i) => BrowserPick { kind: "chrome".into(), id: Some(i.into()), note: None },
-                _ => return Err(err(400, "That Chrome isn't in More, Browsers.")),
+                _ => return Err(err(400, "That Chrome isn't in the Browsers window.")),
             },
             Some("board") => match id.and_then(Value::as_str) {
                 Some(i) if known_board(i) => BrowserPick { kind: "board".into(), id: Some(i.into()), note: None },
                 Some(i) if !trim(i).is_empty() => {
                     // Control characters (new lines, escapes) are left out of the id the message repeats.
                     let shown: String = slice16(trim(i), 80).chars().filter(|c| !c.is_control()).collect();
-                    return Err(err(400, format!("There is no board browser \"{shown}\": More, Browsers lists them.")));
+                    return Err(err(400, format!("There is no board browser \"{shown}\": the Browsers window lists them.")));
                 }
-                _ => return Err(err(400, "That board browser isn't in More, Browsers.")),
+                _ => return Err(err(400, "That board browser isn't in the Browsers window.")),
             },
             _ => return Err(err(400, "a browser's kind must be any, board, chrome or ask")),
         };
@@ -392,10 +392,10 @@ pub fn limit_picks(picks: Option<Vec<BrowserPick>>, allowed: &AllowedBrowsers) -
 }
 
 /// The refusal for a browser outside a board's list, the same on every path: `"Fatt Interior" isn't on the kanban
-/// board's browser list (it can use: Everyday). Change the list in More, Browsers, Browsers each board uses.`
+/// board's browser list (it can use: Everyday). Change the list in the Browsers window, under Browsers each board uses.`
 pub fn not_on_list(picked: &str, board: &str, allowed: &[String]) -> String {
     let can = if allowed.is_empty() { "no browsers".to_string() } else { allowed.join(", ") };
-    format!("\"{picked}\" isn't on the {board} board's browser list (it can use: {can}). Change the list in More, Browsers, Browsers each board uses.")
+    format!("\"{picked}\" isn't on the {board} board's browser list (it can use: {can}). Change the list in the Browsers window, under Browsers each board uses.")
 }
 
 /// A picked browser that no longer exists, as the user reads it (the UI's `goneName`): a board browser's id turned
@@ -824,7 +824,7 @@ mod tests {
         assert_eq!(dropped, vec![pick("board", Some("everyday")), pick("ask", None), pick("chrome", Some("c2"))]);
         assert_eq!(
             not_on_list("Fatt Interior", "kanban", &["Everyday".into()]),
-            "\"Fatt Interior\" isn't on the kanban board's browser list (it can use: Everyday). Change the list in More, Browsers, Browsers each board uses."
+            "\"Fatt Interior\" isn't on the kanban board's browser list (it can use: Everyday). Change the list in the Browsers window, under Browsers each board uses."
         );
         assert!(not_on_list("x", "b", &[]).contains("(it can use: no browsers)"));
         assert_eq!(gone_name("board", "personal-whatsapp"), "Personal whatsapp (removed)");

@@ -1,4 +1,4 @@
-//! Board browsers (port of `src/browser/board-browsers.ts`, More → Browsers): real Google Chromes the board starts
+//! Board browsers (port of `src/browser/board-browsers.ts`, the Browsers window): real Google Chromes the board starts
 //! itself, one per set of logins, each with its own data folder (`<data>/browsers/<id>/`), driven over its local
 //! debugging port. A run gets each chosen browser as its own MCP server (`ckanban browser-mcp`, still Bun's command).
 //!
@@ -1281,7 +1281,7 @@ impl BoardBrowsers {
     async fn launch(self: &Arc<Self>, id: &str, mode: Mode, url: Option<String>, why: &str) -> Result<Runtime, BrowserError> {
         // Removed while this waited its turn: never start Chrome on a folder being deleted.
         if self.get(id).is_none() {
-            return Err(err(404, "This browser was removed in More, Browsers."));
+            return Err(err(404, "This browser was removed in the Browsers window."));
         }
         let Some(bin) = (self.d.chrome_bin)() else {
             return Err(err(409, format!("Google Chrome isn't installed on this {MACHINE}. Board browsers need it: install it from google.com/chrome.")));
@@ -2509,7 +2509,7 @@ impl BoardBrowsers {
         Ok(Some(LiveTab { id, name, url: page.url, title: page.title, jpeg }))
     }
 
-    // --- Sign-in screen (More, Browsers, from a phone too) -----------------------------------------
+    // --- Sign-in screen (the Browsers window, from a phone too) -----------------------------------------
 
     /// The tab the sign-in screen shows: the one seen on a login page, only while it runs and needs sign-in.
     async fn screen_tab(&self, id: &str) -> Result<(u16, String), BrowserError> {

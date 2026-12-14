@@ -670,7 +670,7 @@ old `any`) may use the default board browser alone, never the user's own Chromes
 a ticket's list, by `browsers` or by `chrome` (both 403 for a run, a huddle helper or a program that isn't the user).
 - Saving a ticket's or schedule's picks (web API, MCP `create_schedule`/`update_schedule`, `chrome` too) refuses any
   pick outside its board's list with 400 and the same words on every path: `"<browser>" isn't on the <board> board's
-  browser list (it can use: <names, or "no browsers">). Change the list in More, Browsers, Browsers each board uses.`
+  browser list (it can use: <names, or "no browsers">). Change the list in the Browsers window, under Browsers each board uses.`
   A `chrome` pick needs that Chrome on the list; `ask` needs `ask` on it; `any` means the board's list.
 - A run's picks (its own, a ticket above it, else the board's) are held to the list at start: outside picks are
   dropped and `any` or nothing picked is the list. When none remain the run gets no browser, no Claude in Chrome and a
@@ -999,8 +999,8 @@ enabled, skipIfRunning, tags, quiet, model, partOf, browsers`. The view is `Sche
 `partOfTitle?`.
 
 `browsers` is the browser pick every ticket it creates gets as its own, in a ticket's shape (`[{kind: "any"|"board"|"chrome"|"ask",
-id?, note?}]`, see "Browser picks", checked as a ticket's: a Chrome or board browser More, Browsers doesn't know is 400 `browsers: ...`,
-for a board browser `browsers: There is no board browser "<id>": More, Browsers lists them.`);
+id?, note?}]`, see "Browser picks", checked as a ticket's: a Chrome or board browser the Browsers window doesn't know is 400 `browsers: ...`,
+for a board browser `browsers: There is no board browser "<id>": the Browsers window lists them.`);
 `null` or `[]` clears it (runs follow the board's choice, or the feature's). Anyone who may edit a schedule may set any
 pick, a run (`x-ckanban-run`) or huddle agent included; the edit is credited in its history as any other.
 A fired ticket gets the list as `browsers` and its first Chrome pick as `chrome` (the old single field), so its runs are

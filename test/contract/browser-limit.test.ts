@@ -22,7 +22,7 @@ const CHROMES = {
   connected: ["dev-work-1"],
 };
 const refusal = (picked: string, board: string, can: string) =>
-  `"${picked}" isn't on the ${board} board's browser list (it can use: ${can}). Change the list in More, Browsers, Browsers each board uses.`;
+  `"${picked}" isn't on the ${board} board's browser list (it can use: ${can}). Change the list in the Browsers window, under Browsers each board uses.`;
 
 beforeAll(async () => {
   d = await startDaemon({ fakeMode: "slow", env: { FAKE_ENV_KEYS: "CKANBAN_TICKET" }, before: ({ home }) => writeFileSync(join(home, "browsers.json"), JSON.stringify(CHROMES, null, 2)) });

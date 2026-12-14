@@ -603,7 +603,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
                 return;
             }
             let (slug, id) = (p.holder.slug.as_str(), p.holder.id.as_str());
-            r.note(slug, id, &format!("Stopped: waited 30 minutes for a sign-in to {} in the board browser \"{}\". Sign in there (More, Browsers, Open window), then run it again.", p.site_name(), p.browser_name));
+            r.note(slug, id, &format!("Stopped: waited 30 minutes for a sign-in to {} in the board browser \"{}\". Sign in there (Browsers, Open window), then run it again.", p.site_name(), p.browser_name));
             r.stop(slug, id);
         }));
         bb.set_pause_hooks(hooks);

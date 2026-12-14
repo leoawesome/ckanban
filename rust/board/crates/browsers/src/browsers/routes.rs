@@ -385,7 +385,7 @@ impl Browsers {
             return ctx.ok(self.browsers_view());
         }
         if has(req.headers(), RUN_HEADER) || has(req.headers(), HUDDLE_HEADER) {
-            return Err(http(403, "only the user names or removes Chromes (More, Browsers)"));
+            return Err(http(403, "only the user names or removes Chromes (the Browsers window)"));
         }
         let device_id = p.get(1).cloned().unwrap_or_default();
         if p.len() == 2 && m == Method::PATCH {
