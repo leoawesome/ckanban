@@ -45,6 +45,17 @@ describe("the kit's board snapshot", () => {
     expect(f.tasks[1]).toMatchObject({ id: test2.id, role: "test", state: "passed", mood: "done", doing: null });
   });
 
+  test("kit 2: the lead's own account, face and line, and the Backlog in board order", () => {
+    const top = t({ main: true, status: "planning", statusAt: "2026-12-01T00:00:00Z", running: true, lastActivity: "Drawing mockups", claudeAccount: { name: "A", chrome: false } });
+    const b2 = t({ status: "backlog", order: 900, title: "Later" });
+    const b1 = t({ status: "backlog", order: 100, title: "Sooner" });
+    const s = snap([top, b2, b1]);
+    expect(s.features[0]).toMatchObject({ id: top.id, column: "planning", account: "A", mood: "working", doing: "Drawing mockups" });
+    expect(s.backlog).toEqual({ count: 2, items: [{ id: b1.id, title: "Sooner" }, { id: b2.id, title: "Later" }] });
+    const idle = snap([t({ main: true, status: "in_progress", statusAt: "2026-12-01T00:00:00Z" })]).features[0];
+    expect(idle).toMatchObject({ account: null, doing: null });
+  });
+
   test("needs you counts only this board's unsnoozed Inbox items", () => {
     const a = t({});
     const inbox = [...inboxOf("kanban", [a.id]), ...inboxOf("other", ["t_x"]), { ...inboxOf("kanban", ["t_s"])[0], snoozedUntil: "2026-12-15T00:00:00Z" }];
@@ -74,7 +85,7 @@ describe("the kit's board snapshot", () => {
     const secret = t({ status: "in_progress", main: true, statusAt: "x", body: "BODY", worktree: "/w", sessionId: "S", costUsd: 3, resumeCommand: "claude -r S", prUrl: "https://x" });
     const text = JSON.stringify(snap([secret]));
     for (const s of ["BODY", "/w", "\"S\"", "claude -r", "https://x", "costUsd"]) expect(text).not.toContain(s);
-    expect(Object.keys(snap([secret])).sort()).toEqual(["board", "columns", "done", "features", "featuresMore", "kit", "limits", "needsYou", "review", "running", "sentAt", "theme", "type"]);
+    expect(Object.keys(snap([secret])).sort()).toEqual(["backlog", "board", "columns", "done", "features", "featuresMore", "kit", "limits", "needsYou", "review", "running", "sentAt", "theme", "type"]);
   });
 });
 

@@ -4,7 +4,7 @@ Looks: other ways to draw the board area (contracts/looks.md is the guide and th
 header, ticket window, chats, Inbox and settings stay the board's own; a look can only read what the kit sends and ask
 to open a ticket, its chat or the Inbox.
 
-- `kit.ts`: the kit, version 1 (pure, tested in `kit.test.ts`): the message types, `buildSnapshot` (from the tickets
+- `kit.ts`: the kit, version 2 (pure, tested in `kit.test.ts`): the message types, `buildSnapshot` (from the tickets
   and Inbox the page already holds, every list capped by `LIMITS`), `diffEvents` (runs and questions), `shipEvent`,
   and `readRequest`, the only door back in (ready, open ticket / chat / inbox for ids the board holds).
 - `frame.ts`: how a look runs locked down: two nested `sandbox="allow-scripts"` srcdoc frames, a content security
@@ -21,6 +21,11 @@ to open a ticket, its chat or the Inbox.
 - `builtin.ts`: looks that ship with the app: a folder `builtin/<id>/` with `look.json` and `index.html`, written
   only against the kit like a user's look. `looksApi.ts`: the server's `GET /api/looks` and `GET /api/looks/:id`
   (`rust/src/looks/`), which read the user's looks in `<data>/looks/`.
+- `builtin/office/`: Office, the first built-in look (kit 2): one table per feature in progress with its lead Claude
+  and open tasks (role ring, badge and A/B account), a planning corner, a backlog shelf and your desk (letters that
+  need you, the Review tray, the Done shelf). A tap opens a small card, then the ticket's chat; the letters open the
+  Inbox. "shipped" flies a box to the Done shelf; "landed" makes the table's crew jump, then frees the table. To take
+  it out, delete the folder.
 - Test looks: `test/fixtures/looks/` (a sample and a probe that tries every way out).
 
 To take looks out: delete this folder and `rust/src/looks/`, and undo the few lines that use them (the report of

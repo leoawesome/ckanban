@@ -28,7 +28,7 @@ export type KitTicket = FeatureTicket & Parameters<typeof onBoard>[0] & {
 type Ticket = KitTicket;
 
 /** The kit version this board speaks. A look whose manifest asks for more shows a note instead of loading. */
-export const KIT_VERSION = 1;
+export const KIT_VERSION = 2;
 
 /** The caps on every list the kit sends (also sent in each snapshot as `limits`, so a look can say "and 4 more"). */
 export const LIMITS = {
@@ -91,6 +91,10 @@ export interface KitFeature {
   tasksTotal: number;
   tasks: KitTask[];
   tasksMore: number;
+  /** Kit 2: the lead's own run, like a task's: its Claude account ("A", "B" or null), its face and what it does now. */
+  account: string | null;
+  mood: AvatarMood;
+  doing: string | null;
 }
 
 export interface KitItem { id: string; title: string }
@@ -109,6 +113,8 @@ export interface KitBoard {
   featuresMore: number;
   needsYou: { count: number; items: (KitItem & { why: string })[] };
   review: { count: number; items: KitItem[] };
+  /** Kit 2: the Backlog column, in board order. */
+  backlog: { count: number; items: KitItem[] };
   done: { count: number; recent: (KitItem & { feature: boolean })[] };
   limits: typeof LIMITS;
 }
@@ -153,7 +159,8 @@ export interface KitPictures {
   kit: number;
   claude: { name: string; animal: string; tile: string; tileColors: { a: string; b: string } };
   moods: Record<AvatarMood, KitPicture>;
-  roles: Record<KitRole, { name: string; color: string }>;
+  /** `icon` (kit 2): the board's role icon as a whole `<svg>` (24x24 view, stroked in `currentColor`), to put inline. */
+  roles: Record<KitRole, { name: string; color: string; icon: string }>;
 }
 
 /** Look to board: the only things a look may say. Anything else is ignored. */
@@ -238,6 +245,9 @@ function kitFeatures(tickets: Ticket[], needs: ReadonlySet<string>, claudeName: 
       tasksTotal: all.length,
       tasks: order.slice(0, LIMITS.tasks).map((t) => kitTask(t, needs, claudeName)),
       tasksMore: Math.max(0, order.length - LIMITS.tasks),
+      account: top.claudeAccount?.name ?? null,
+      mood: moodOf(top, familyState(top, needs.has(top.id) || !!top.attention)),
+      doing: top.running ? cutOrNull(liveLine(top.lastActivity, claudeName) ?? top.runNote) : null,
     };
   });
   return { list, more: Math.max(0, open.length - list.length) };
@@ -267,6 +277,7 @@ export function buildSnapshot(i: SnapshotInput): KitBoard {
   const byPlace = (a: Ticket, b: Ticket) => a.order - b.order;
   const review = shown.filter((t) => kitColumn(t) === "review").sort(byPlace);
   const done = shown.filter((t) => kitColumn(t) === "done").sort(byPlace);
+  const backlog = shown.filter((t) => kitColumn(t) === "backlog").sort(byPlace);
   const features = kitFeatures(i.tickets, needs, i.claudeName);
   return {
     type: "board",
@@ -287,6 +298,7 @@ export function buildSnapshot(i: SnapshotInput): KitBoard {
       items: mine.slice(0, LIMITS.items).map((x) => ({ id: x.id, title: cut(x.title), why: cut(x.attention?.label) })),
     },
     review: { count: review.length, items: review.slice(0, LIMITS.items).map((t) => ({ id: t.id, title: cut(t.title) })) },
+    backlog: { count: backlog.length, items: backlog.slice(0, LIMITS.items).map((t) => ({ id: t.id, title: cut(t.title) })) },
     done: {
       count: done.length + Math.max(0, i.doneUnloaded),
       recent: done.slice(0, LIMITS.recent).map((t) => ({ id: t.id, title: cut(t.title), feature: isFeatureCard(t) })),
