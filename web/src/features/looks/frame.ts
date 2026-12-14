@@ -116,7 +116,7 @@ function risky(x){if(x===null||(typeof x!=="object"&&typeof x!=="function"))retu
 if(t===1){var l=S(RA(LN,x,[]));return BAD[local(l,0,l.length)]===1||RA(NL,RA(QS,x,[SEL]),[])>0}
 if(t===11)return RA(NL,RA(FQ,x,[SEL]),[])>0;return false}
 function guard(o,k){var f=o&&o[k];if(typeof f!=="function")return;lock(o,k,{writable:false,value:function(){var L=arguments.length;
-for(var i=0;i<L;i++)if(risky(arguments[i]))throw new TypeError("A look can't add <link>, frame or object elements");return RA(f,this,arguments)}})}
+for(var i=0;i<L;i++)if(risky(arguments[i]))throw new TypeError("A look can't add link, frame or object elements");return RA(f,this,arguments)}})}
 var NP=Node.prototype,ins=[[NP,"appendChild","insertBefore","replaceChild"],[E,"append","prepend","before","after","replaceWith","replaceChildren","insertAdjacentElement","moveBefore"],
 [D,"append","prepend","replaceChildren","moveBefore"],[DocumentFragment.prototype,"append","prepend","replaceChildren","moveBefore"],
 [CharacterData.prototype,"before","after","replaceWith"],[DocumentType.prototype,"before","after","replaceWith"],[W.Range&&Range.prototype,"insertNode","surroundContents"]];
