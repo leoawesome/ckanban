@@ -499,7 +499,9 @@ mod tests {
         assert!(started.lock().last().unwrap().iter().any(|a| a == "--remote-debugging-port=0"));
     }
 
-    #[tokio::test]
+    // Current-thread on purpose: the "dropped midway" step below relies on open_plain's spawned job not running until
+    // this test yields.
+    #[tokio::test(flavor = "current_thread")]
     async fn close_window_ends_it_and_a_missing_cookie_records_nothing() {
         let d = tempfile::tempdir().unwrap();
         let clock = Arc::new(Mutex::new(1_000_000.0));
@@ -514,9 +516,12 @@ mod tests {
         until(|| !bb.signing_in("g")).await;
         assert!(!bb.get("g").unwrap().hand.contains_key("google.com"));
         // A request dropped midway still leaves the window held with its Chrome, never a hold with no window.
-        let open = bb.open_plain("g", None, false);
-        tokio::pin!(open);
-        assert!(tokio::time::timeout(Duration::ZERO, &mut open).await.is_err());
+        // Polled exactly once by hand: it sets the hold, spawns its job and waits on it. On this current-thread runtime
+        // the job can't run before the test yields, so that one poll is always Pending (a zero timeout raced the job).
+        let mut open = Box::pin(bb.open_plain("g", None, false));
+        let first = std::future::poll_fn(|cx| std::task::Poll::Ready(std::future::Future::poll(open.as_mut(), cx))).await;
+        assert!(first.is_pending(), "the request is still midway");
+        assert!(bb.state.lock().plain.get("g").is_some_and(|p| p.pid.is_none()), "held, its Chrome not started yet");
         drop(open);
         assert!(bb.signing_in("g"));
         until(|| bb.state.lock().plain.get("g").is_some_and(|p| p.pid.is_some())).await;
