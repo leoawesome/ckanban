@@ -1,13 +1,16 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { api, copy, safeHref, type AgentStatus, type McpAddInput, type McpConfig, type McpServer, type McpState, type McpTransport, type Pass } from "../../lib/api";
-import { boardCell } from "../schedules/automations";
-import { connectFromClaude, KeyForm, openSignIn } from "./passConnect";
+import { api, copy, safeHref, type AgentStatus, type Connection, type ConnectionsState, type McpAddInput, type McpConfig, type McpServer, type McpState, type McpTransport, type Pass } from "../../lib/api";
+import { openSignIn } from "./passConnect";
+import { AddConnectionForm, ConnectionRow, signInConnection } from "./ConnectionList";
+import { ConnectionPage } from "./ConnectionPage";
+import { claudeOwnLine, ownFor } from "./connectionText";
+import { useBackEntry } from "../../app/backEntry";
 import { canLogin, CLAUDE_AI_CONNECTORS, shortName } from "./claudeSignIn";
 import { PasteRedirect } from "./PasteRedirect";
 
 export { canLogin };
 import { ConfirmDialog } from "../../components/ConfirmDialog";
-import { CloseIcon, CopyIcon, PlugIcon, PlusIcon, TerminalIcon } from "../../components/icons";
+import { ChevronRightIcon, CloseIcon, CopyIcon, PlugIcon, PlusIcon, TerminalIcon } from "../../components/icons";
 import { EmptyState, FormError, LoadState, SecretInput } from "../../components/formParts";
 import { tabKeys } from "../../lib/tabKeys";
 import { usePhone } from "../../hooks/usePhone";
@@ -59,7 +62,6 @@ const targetBoard = (s: McpServer, board: BoardRef | null | undefined) =>
 
 const looksLikeTty = (err: string | null | undefined) => !!err && /terminal|tty|stdin|interactive/i.test(err);
 
-const BOARD_TIP = "The board checks these by itself on a timer, for automations: free, without Claude. Each has its own sign-in or key, separate from Claude's.";
 
 /** One status badge in plain words: [label, tone]. */
 export function statusBadge(s: McpServer): [string, string] {
@@ -80,21 +82,23 @@ export function needsAttention(s: McpServer): boolean {
 }
 
 /**
- * Claude Code MCP servers, like `/mcp`: status, sign in / out, add, edit and remove (user scope), on a "For Claude" tab.
- * A "For automations" tab shows the board's own pass per service (see automations.ts boardCell).
+ * The Connections window (mockup a): one list of ckanban connections that every AI and the automations can use, with
+ * Claude's own connectors folded below it (Claude only, with Share with every AI), and the Keys tab. A row's
+ * "Who can use it" opens that connection's page (ConnectionPage.tsx); on a phone it is its own screen.
  */
 export function ConnectionsDialog({ state, refreshKey = 0, onClose, onRunInTerminal, board: thisBoard }: {
   state: McpState | null;
-  /** The board the window was opened from: "Only this board" puts tools there. Missing: no board-only choice. */
+  /** The board the window was opened from: its keys come first in the Keys tab. */
   board?: BoardRef | null;
-  /** Bumps when the board's passes or automations changed. */
+  /** Bumps when the board's connections, passes or automations changed (integration.updated). */
   refreshKey?: number;
   onClose: () => void;
   /** Opens the board's terminal and runs the command there. Missing when there's no terminal (no profile). */
   onRunInTerminal?: (command: string) => void;
 }) {
-  const [tab, setTab] = useState<"claude" | "automations" | "keys">("claude");
+  const [tab, setTab] = useState<"connections" | "keys">("connections");
   const [adding, setAdding] = useState(false);
+  const [addingClaude, setAddingClaude] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{ kind: "remove" | "logout"; server: McpServer } | null>(null);
@@ -105,22 +109,29 @@ export function ConnectionsDialog({ state, refreshKey = 0, onClose, onRunInTermi
   const [copied, setCopied] = useState(false);
   // Server whose command / URL was just copied (the phone Copy button says "Copied").
   const [copiedTarget, setCopiedTarget] = useState<string | null>(null);
-  // The board's own passes (For automations tab).
+  // The board's keys (Keys tab).
   const [board, setBoard] = useState<{ passes: Pass[]; automations: number } | null>(null);
-  const [keyFor, setKeyFor] = useState<{ name: string; claudeName: string | null; url: string | null } | null>(null);
-  const [addingPass, setAddingPass] = useState(false);
   const [removePass, setRemovePass] = useState<Pass | null>(null);
+  // ckanban's connections, Claude's own (shareable or not), the boards and the AIs.
+  const [conns, setConns] = useState<ConnectionsState | null>(null);
+  const [connsErr, setConnsErr] = useState<string | null>(null);
+  // The connection whose page is open.
+  const [page, setPage] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  // A tool was added, edited, removed or moved: say once that running Claude sessions keep what they had.
+  // A Claude tool was added, edited or removed: say once that running Claude sessions keep what they had.
   const [changed, setChanged] = useState(false);
   // Tabs opened on a Sign in click, waiting for the sign-in link (opened in the click so it isn't blocked as a popup).
   // `seen`: the server reported the sign-in as started, so its end without a link means the tab isn't needed.
   const signInTabs = useRef(new Map<string, { win: Window | null; seen: boolean }>());
   useNow();
   const loadBoard = () => api.passes().then(setBoard).catch(() => {});
-  useEffect(() => { loadBoard(); }, [refreshKey]);
+  const loadConns = () => api.connections().then((c) => { setConns(c); setConnsErr(null); }, (e) => setConnsErr(e.message));
+  useEffect(() => { loadBoard(); loadConns(); }, [refreshKey]);
+  // Claude's own list changed (mcp.updated): which of them can be shared, or already are, may have too.
+  useEffect(() => { if (state?.checkedAt) loadConns(); }, [state?.checkedAt]);
   const passes = board?.passes ?? [];
   const servers = state?.servers ?? [];
+  const phone = usePhone();
 
   // Point each waiting tab at its sign-in link once the server has it; close it if the sign-in ended without one.
   useEffect(() => {
@@ -172,15 +183,42 @@ export function ConnectionsDialog({ state, refreshKey = 0, onClose, onRunInTermi
   };
   const cancelSignIn = (s: McpServer) => act(`cancel:${s.name}`, () => api.mcpCancelLogin(s.name));
 
-  const connect = (s: McpServer, existing: Pass | null) => act(`board:${s.name}`, async () => {
+  /** The board's own sign-in for a ckanban connection (also "Sign in again", which asks for full access). */
+  const connSignIn = (c: Connection) => act(`conn:${c.id}`, async () => {
     setNote(null);
-    const r = await connectFromClaude(s, existing);
-    if (r === "needs_key") {
-      const cfg = await api.mcpConfig(s.name).catch(() => null);
-      setKeyFor({ name: s.name, claudeName: s.name, url: cfg?.url ?? existing?.url ?? null });
-    } else if (r === "signing_in") setNote(`Approve the board in the tab that just opened. This list updates when you are done.`);
-    await loadBoard();
+    await signInConnection(c);
+    setNote(`Approve the board in the tab that just opened. ${c.name} shows Connected when you are done.`);
   });
+
+  /** Share with every AI: a ckanban connection made from one of Claude's own, then its sign-in. */
+  const share = (s: McpServer) => {
+    // Opened in the click, before the wait, so the browser doesn't block it as a popup.
+    const tab = window.open("about:blank", "_blank");
+    if (tab) tab.opener = null;
+    act(`share:${s.name}`, async () => {
+      setNote(null);
+      let made: Connection | null = null;
+      try {
+        made = await api.addConnection({ fromClaude: s.name });
+        if (made.kind === "mcp" && made.status !== "connected") {
+          openSignIn(tab, (await api.connectionSignIn(made.id)).url);
+          setNote(`Sign in to ${made.name} in the tab that just opened. Every AI you allow can use it once you are done.`);
+        } else {
+          tab?.close();
+          setNote(`${made.name} is in your connections now.`);
+        }
+      } catch (e: any) {
+        tab?.close();
+        if (e?.code === "no_registration") {
+          if (made) await api.deleteConnection(made.id).catch(() => {});
+          throw new Error(`${shortName(s)} can't be shared with other AIs: it only lets in apps it already knows.`);
+        }
+        throw e;
+      } finally {
+        await loadConns();
+      }
+    });
+  };
 
   const run = (server: string, command: string) => {
     if (onRunInTerminal) onRunInTerminal(command);
@@ -197,17 +235,17 @@ export function ConnectionsDialog({ state, refreshKey = 0, onClose, onRunInTermi
     run(s.name, line ? `cd ~ && ${line}` : `claude mcp get ${shellQuote(s.name)}`);
   });
   const startEdit = (s: McpServer) => act(`edit:${s.name}`, async () => {
-    setAdding(false);
+    setAddingClaude(false);
     setEditing(await api.mcpConfig(s.name, s.scope === "board" ? targetBoard(s, thisBoard) : undefined));
   });
-  const move = (s: McpServer) => act(`move:${s.name}`, () => s.scope === "board"
-    ? api.mcpMove(s.name, "all", targetBoard(s, thisBoard))
-    : api.mcpMove(s.name, "board", thisBoard!.slug), true);
 
-  const attention = servers.filter(needsAttention);
-  const connected = servers.filter((s) => !needsAttention(s) && (s.status === "connected" || s.scope !== "claude.ai"));
-  // claude.ai connectors never set up here; kept out of the way (and out of the count).
-  const idle = servers.filter((s) => !needsAttention(s) && s.status !== "connected" && s.scope === "claude.ai");
+  // Claude's own (Claude only). Tools an old board kept ("board") are programs every AI on that board gets: listed with
+  // the connections. "Needs attention" first, then connected; claude.ai connectors never set up stay folded away.
+  const claudeOwn = servers.filter((s) => s.scope !== "board");
+  const boardPrograms = servers.filter((s) => s.scope === "board");
+  const attention = claudeOwn.filter(needsAttention);
+  const connected = claudeOwn.filter((s) => !needsAttention(s) && (s.status === "connected" || s.scope !== "claude.ai"));
+  const idle = claudeOwn.filter((s) => !needsAttention(s) && s.status !== "connected" && s.scope === "claude.ai");
 
   const terminalButton = (label: string, onClick: () => void, key?: string) => (
     <button className="btn small" disabled={!!key && busy === key} onClick={onClick}>
@@ -233,15 +271,18 @@ export function ConnectionsDialog({ state, refreshKey = 0, onClose, onRunInTermi
     const info = SCOPE_HELP[s.scope];
     const own = s.scope === "user" || s.scope === "board";
     const reach = s.scope === "board" ? `Only ${s.boards.map((b) => b.name).join(", ")}` : s.scope === "user" ? "All projects" : null;
-    // Move: user-wide tools go to this board; board-only tools go to all projects (from any board's window).
-    const canMoveHere = s.scope === "board" || (s.scope === "user" && !!thisBoard && (s.move.can || !!s.move.why));
-    const moving = busy === `move:${s.name}`;
+    // Claude's own: shared already (a connection covers it), can't be shared (why), or Share with every AI.
+    const ownInfo = s.scope === "board" ? undefined : ownFor(conns?.claude, s.name);
+    const shareLine = claudeOwnLine(ownInfo, conns?.connections ?? []);
+    const canShare = !!ownInfo?.shareable && !ownInfo.sharedAs;
     const signInButton = (text: string, primary: boolean) => (
       <button className={`btn small${primary ? " primary" : ""}`} disabled={signingIn} onClick={() => signIn(s)}>
         {signingIn ? "Starting…" : text}
       </button>
     );
     const signInShown = canLogin(s) && !waiting;
+    // A claude.ai connector that works needs no sign-in button on its row (Manage on claude.ai is under Address).
+    const signInButtonShown = signInShown && !(s.scope === "claude.ai" && s.status === "connected");
     return (
       <div key={s.name} className="conn-card">
         <div className="conn-top">
@@ -252,14 +293,14 @@ export function ConnectionsDialog({ state, refreshKey = 0, onClose, onRunInTermi
             {reach && <span className={`badge reach${s.scope === "board" ? " board" : ""}`} title={info}>{reach}</span>}
           </div>
           <div className="conn-actions">
-            {signInShown && (s.status === "connected" ? signInButton("Sign in again", false) : signInButton("Sign in", false))}
+            {canShare && (
+              <button className="btn small" disabled={busy === `share:${s.name}`} onClick={() => share(s)}>
+                {busy === `share:${s.name}` ? "Sharing…" : "Share with every AI"}
+              </button>
+            )}
+            {signInButtonShown && (s.status === "connected" ? signInButton("Sign in again", false) : signInButton("Sign in", false))}
             {canLogin(s) && s.scope !== "claude.ai" && !waiting && s.status === "connected" && (
               <button className="btn small" onClick={() => setConfirm({ kind: "logout", server: s })}>Log out</button>
-            )}
-            {canMoveHere && s.name !== "ckanban" && (
-              <button className="btn small" disabled={!s.move.can || moving || !!s.leftover} title={s.move.why ?? undefined} onClick={() => move(s)}>
-                {moving ? "Moving…" : s.scope === "board" ? "Use in all projects" : "Only this board"}
-              </button>
             )}
             {own && (
               <>
@@ -269,16 +310,13 @@ export function ConnectionsDialog({ state, refreshKey = 0, onClose, onRunInTermi
                 <button className="btn small ghost danger" onClick={() => setConfirm({ kind: "remove", server: s })}>Remove</button>
               </>
             )}
-            {/* One sign-in button per row: with Sign in showing, Manage on claude.ai moves under Details. */}
-            {s.scope === "claude.ai" && !signInShown && (
-              <a className="btn small" href={CLAUDE_AI_CONNECTORS} target="_blank" rel="noreferrer">Manage on claude.ai</a>
-            )}
             {!own && s.scope !== "claude.ai" && (
               <span className="muted small mcp-managed" title={SCOPE_HELP[s.scope]}>Set up outside the board</span>
             )}
           </div>
         </div>
-        {(s.target || (s.scope === "claude.ai" && signInShown)) && (
+        {shareLine && <span className={shareLine.kind === "why" ? "cx-why small" : "muted small"}>{shareLine.text}</span>}
+        {(s.target || s.scope === "claude.ai") && (
           <details className="conn-details">
             <summary>{s.target ? (stdio ? "Command" : "Address") : "Details"}</summary>
             {s.target && (
@@ -292,12 +330,11 @@ export function ConnectionsDialog({ state, refreshKey = 0, onClose, onRunInTermi
                 )}
               </div>
             )}
-            {s.scope === "claude.ai" && signInShown && (
+            {s.scope === "claude.ai" && (
               <a className="link-btn small" href={CLAUDE_AI_CONNECTORS} target="_blank" rel="noreferrer">Manage on claude.ai</a>
             )}
           </details>
         )}
-        {canMoveHere && s.move.why && <span className="muted small">{s.move.why}</span>}
         {s.leftover && (
           <div className="mcp-help">
             <div className="mcp-help-text">Moved, but the old copy couldn't be removed: {s.leftover}</div>
@@ -383,17 +420,6 @@ export function ConnectionsDialog({ state, refreshKey = 0, onClose, onRunInTermi
     );
   };
 
-  const section = (title: string, list: McpServer[]) => list.length > 0 && (
-    <div className="conn-section">
-      <div className="inbox-board">{title}</div>
-      {list.map(card)}
-    </div>
-  );
-
-  // For automations: Claude's servers with the board's pass state, plus passes not made from a Claude server.
-  const known = new Set(servers.map((s) => s.name));
-  // A key saved for one board (ask_keys) is listed under Keys, not here.
-  const own = passes.filter((p) => !p.board && (!p.claudeName || !known.has(p.claudeName)));
   // Keys saved per board: this board's first, then the others by name.
   const boardKeys = passes.filter((p) => !!p.board && p.kind === "key");
   const keyBoards = [...new Set(boardKeys.map((p) => p.board!))].sort((a, b) =>
@@ -415,141 +441,104 @@ export function ConnectionsDialog({ state, refreshKey = 0, onClose, onRunInTermi
       </span>
     </div>
   );
-  const fromClaude = servers.filter((s) => s.status === "connected" || s.scope !== "claude.ai").map((s) => ({ s, c: boardCell(s, passes) }));
-  const ready = fromClaude.filter((x) => x.c.kind === "ok");
-  const addable = fromClaude.filter((x) => x.c.kind === "connect");
-  const unavailable = fromClaude.filter((x) => x.c.kind === "none");
-  const usedBy = (p: Pass) => p.usedBy > 0 && <span className="muted small">Used by {p.usedBy} automation{p.usedBy === 1 ? "" : "s"}</span>;
-  const removePassButton = (p: Pass) => <button className="btn small ghost danger" onClick={() => setRemovePass(p)}>Remove</button>;
 
-  const automationCard = ({ s, c }: (typeof fromClaude)[number]) => (
-    <div key={s.name} className="conn-card">
-      <div className="conn-top">
-        <div className="conn-title">
-          <span className="conn-name">{shortName(s)}</span>
-          {c.kind === "ok" && <span className="badge ok">Ready</span>}
-          {c.kind === "connect" && <span className="badge stopped" title={c.pass?.error ?? undefined}>{c.pass ? "Needs connecting" : "Not added"}</span>}
-          {c.kind === "none" && <span className="badge stopped" title={c.why}>Can't be used</span>}
-        </div>
-        <div className="conn-actions">
-          {c.kind === "ok" && <>{usedBy(c.pass)}{removePassButton(c.pass)}</>}
-          {c.kind === "connect" && (
-            <button className="btn small" disabled={busy === `board:${s.name}`} title={c.pass?.error ?? BOARD_TIP} onClick={() => connect(s, c.pass)}>
-              {busy === `board:${s.name}` ? "Connecting…" : "Add for automations"}
-            </button>
-          )}
-        </div>
-      </div>
-      {c.kind === "none" && <span className="muted small">{c.why}</span>}
-      {c.kind === "connect" && c.pass?.error && <div className="mcp-msg">{c.pass.error}</div>}
-      {keyFor?.claudeName === s.name && (
-        <KeyForm name={keyFor.name} claudeName={keyFor.claudeName} url={keyFor.url} onCancel={() => setKeyFor(null)}
-          help={`${s.name} can't sign the board in by itself. Paste a key or token for it instead.`}
-          onSaved={() => { setKeyFor(null); loadBoard(); }} />
-      )}
-    </div>
-  );
-
-  const ownCard = (p: Pass) => (
-    <div key={p.id} className="conn-card">
-      <div className="conn-top">
-        <div className="conn-title">
-          <span className="conn-name">{p.name}</span>
-          {p.status === "connected"
-            ? <span className="badge ok">Ready</span>
-            : <span className="badge blocked">{p.status === "pending" ? "Not signed in" : "Needs connecting"}</span>}
-        </div>
-        <div className="conn-actions">
-          {usedBy(p)}
-          {p.kind === "mcp" && p.status !== "connected" && (
-            <button className="btn small" disabled={busy === `pass:${p.id}`}
-              onClick={() => act(`pass:${p.id}`, async () => { const tab = window.open("about:blank", "_blank"); try { openSignIn(tab, (await api.authorizePass(p.id)).url); } catch (e) { tab?.close(); throw e; } })}>
-              Sign in
-            </button>
-          )}
-          {p.kind === "key" && (
-            <button className="btn small" onClick={() => setKeyFor({ name: p.name, claudeName: p.id, url: p.url })}>Replace key</button>
-          )}
-          {removePassButton(p)}
-        </div>
-      </div>
-      <span className="mcp-target">{p.kind === "key" ? (p.url ? `Key for ${p.url}` : `Key, scripts read it as ${p.envName}`) : p.url ?? p.claudeName ?? ""}</span>
-      {p.error && <div className="mcp-msg">{p.error}</div>}
-      {keyFor?.claudeName === p.id && (
-        <ReplaceKey pass={p} onDone={() => { setKeyFor(null); loadBoard(); }} onCancel={() => setKeyFor(null)} />
-      )}
-    </div>
-  );
-
-  const onAdd = () => {
-    if (tab === "claude") {
-      setEditing(null);
-      setAdding(true);
-    } else setAddingPass(true);
-  };
-  const addOpen = tab === "claude" ? adding : addingPass;
+  const refresh = () => act("refresh", async () => { await api.mcpRefresh(); await Promise.all([loadBoard(), loadConns()]); });
   const tabIds = useId();
-  const TABS = ["claude", "automations", "keys"] as const;
-  const phone = usePhone();
+  const TABS = ["connections", "keys"] as const;
+  const list = conns?.connections ?? [];
+  const open = page ? list.find((c) => c.id === page) ?? null : null;
+  // Phone: Back from a connection's page goes to the list first (the window's own entry closes it after that).
+  useBackEntry(phone && !!open, () => setPage(null));
+  const addButton = (
+    <button className="btn small primary icon-label" onClick={() => { setAdding(true); setNote(null); }}><PlusIcon size={14} aria-hidden /> Add connection</button>
+  );
 
+  const pageOpen = !!(open && conns);
   return (
-    <Modal title="Connections" onClose={onClose} wide>
-      <div className="form mcp">
-        <div className="mcp-toolbar">
-          <span className="muted small mcp-toolbar-text">
-            {state?.checking ? <><span className="spinner" /> Checking…</> : state?.checkedAt ? `Checked ${timeAgo(state.checkedAt)}.` : ""}
-          </span>
-          <div className="spacer" />
-          <button className="btn small" disabled={!!state?.checking} onClick={() => act("refresh", async () => { await api.mcpRefresh(); await loadBoard(); })}>Refresh</button>
-          {tab !== "keys" && !addOpen && (
-            <button className="btn small primary icon-label" onClick={onAdd}><PlusIcon size={14} aria-hidden /> {tab === "claude" ? "New tool" : "New key or address"}</button>
-          )}
-        </div>
+    <Modal title={pageOpen ? open!.name : "Connections"} onClose={onClose} wide bare={pageOpen} className="cx-modal">
+      {pageOpen && (
+        <>
+          <ConnectionPage key={open!.id} c={open!} state={conns!} onBack={() => setPage(null)} onSignIn={connSignIn} signingIn={busy === `conn:${open!.id}`}
+            onChanged={async (c) => { if (!c) setPage(null); await loadConns(); }} />
+          {note && <div className="mcp-msg info cx-page-note">{note}</div>}
+          {err && <FormError className="cx-page-note">{err}</FormError>}
+        </>
+      )}
+      {!pageOpen && <div className="form mcp">
         <div className="tabs conn-tabs" role="tablist" aria-label="Connections" onKeyDown={tabKeys(TABS, tab, setTab, `${tabIds}-tab-`)}>
           {TABS.map((t) => (
             <button key={t} role="tab" id={`${tabIds}-tab-${t}`} aria-controls={`${tabIds}-panel`} aria-selected={tab === t} tabIndex={tab === t ? 0 : -1}
               className={tab === t ? "active" : ""} onClick={() => setTab(t)}>
-              {t === "claude" ? <>For Claude{attention.length > 0 && <span className="conn-count" aria-label={`${attention.length} need attention`}>{attention.length}</span>}</>
-                : t === "automations" ? "For automations" : "Keys"}
+              {t === "connections" ? "Connections" : "Keys"}
             </button>
           ))}
         </div>
         <FormError>{err}</FormError>
         <div className="conn-panel" role="tabpanel" id={`${tabIds}-panel`} aria-labelledby={`${tabIds}-tab-${tab}`}>
-        {tab === "claude" && (
+        {tab === "connections" && (
           <>
-            <span className="muted small">
-              Tools Claude can use.{thisBoard && " Only-this-board tools work in this board's Claude runs, not in Claude chats you open yourself."}
-            </span>
-            {changed && <div className="mcp-msg info">{CHANGES_APPLY}</div>}
-            {adding && <AddServerForm board={thisBoard} onAdded={() => { setAdding(false); setChanged(true); }} onCancel={() => setAdding(false)} />}
-            {state?.error && <div className="banner error mcp-banner">{state.error}</div>}
-            {!state && <LoadState onRetry={() => act("refresh", async () => { await api.mcpRefresh(); await loadBoard(); })} className="conn-loading" />}
-            {state && !servers.length && !state.checking && !state.error && !adding && (
-              <EmptyState icon={<PlugIcon size={20} />} title="No tools yet"
-                actions={<button className="btn primary icon-label" onClick={onAdd}><PlusIcon size={14} aria-hidden /> New tool</button>}>
-                Tools let Claude reach other services, like GitHub or Linear. {phone ? "Tap" : "Click"} New tool to give Claude one.
+            <span className="muted small">Sign in once here. Every AI on your boards (Claude, Codex, Gemini, Grok) and your automations can use these.</span>
+            <div className="mcp-toolbar cx-toolbar">
+              {!adding && addButton}
+              <div className="spacer" />
+              <span className="muted small mcp-toolbar-text">
+                {state?.checking ? <><span className="spinner" /> Checking…</> : state?.checkedAt ? `Checked ${timeAgo(state.checkedAt)}.` : ""}
+              </span>
+              <button className="btn small" disabled={!!state?.checking} onClick={refresh}>Refresh</button>
+            </div>
+            {note && <div className="mcp-msg info">{note}</div>}
+            {adding && <AddConnectionForm onDone={(msg) => { setAdding(false); setNote(msg); loadConns(); }} onCancel={() => setAdding(false)} />}
+            {!conns && <LoadState error={connsErr} onRetry={() => void loadConns()} className="conn-loading" />}
+            {conns && !list.length && !boardPrograms.length && !adding && (
+              <EmptyState icon={<PlugIcon size={20} />} title="No connections yet" actions={addButton}>
+                Add a service like Notion or Linear once, and every AI you allow can use it. Or share one of Claude's own below.
               </EmptyState>
             )}
-            {state && !servers.length && state.checking && !state.checkedAt && (
-              <div className="muted">Checking every tool takes a little while…</div>
-            )}
-            {section("Needs attention", attention)}
-            {section("Connected", connected)}
-            {idle.length > 0 && (
-              <div className="conn-section">
-                <button className="link-btn small" onClick={() => setShowIdle((v) => !v)} aria-expanded={showIdle}>
-                  {showIdle ? "Hide" : "Show"} {idle.length} claude.ai connector{idle.length === 1 ? "" : "s"} not connected
-                </button>
-                {showIdle && idle.map(card)}
+            {(list.length > 0 || boardPrograms.length > 0) && (
+              <div className="conn-section" role="list" aria-label="Your connections">
+                {list.map((c) => (
+                  <div role="listitem" key={c.id}>
+                    <ConnectionRow c={c} onOpen={() => { setNote(null); setErr(null); setPage(c.id); }} onSignIn={() => connSignIn(c)} signingIn={busy === `conn:${c.id}`} />
+                  </div>
+                ))}
+                {boardPrograms.map(card)}
               </div>
             )}
-            {state && state.unparsed.length > 0 && (
-              <div className="conn-section">
-                <div className="inbox-board">Couldn't read these lines</div>
-                <pre className="mcp-raw">{state.unparsed.join("\n")}</pre>
-              </div>
-            )}
+
+            <details className="cx-own">
+              <summary>
+                <ChevronRightIcon size={14} className="cx-own-chev" aria-hidden />
+                <span>Claude's own · {attention.length + connected.length}</span>
+                <span className="badge cx-only">Claude only</span>
+                {attention.length > 0 && <span className="conn-count" aria-label={`${attention.length} need attention`}>{attention.length}</span>}
+              </summary>
+              <p className="muted small">These come from your claude.ai account and Claude Code, so other AIs can't use them. Share one to let every AI use it, or add and remove them in claude.ai, Settings, Connectors.</p>
+              {changed && <div className="mcp-msg info">{CHANGES_APPLY}</div>}
+              {state?.error && <div className="banner error mcp-banner">{state.error}</div>}
+              {!state && <LoadState onRetry={refresh} className="conn-loading" />}
+              {state && !claudeOwn.length && state.checking && !state.checkedAt && (
+                <div className="muted">Checking Claude's tools takes a little while…</div>
+              )}
+              {attention.length > 0 && <div className="conn-section"><div className="inbox-board">Needs attention</div>{attention.map(card)}</div>}
+              {connected.length > 0 && <div className="conn-section">{connected.map(card)}</div>}
+              {idle.length > 0 && (
+                <div className="conn-section">
+                  <button className="link-btn small" onClick={() => setShowIdle((v) => !v)} aria-expanded={showIdle}>
+                    {showIdle ? "Hide" : "Show"} {idle.length} more claude.ai connector{idle.length === 1 ? "" : "s"} not connected
+                  </button>
+                  {showIdle && idle.map(card)}
+                </div>
+              )}
+              {state && state.unparsed.length > 0 && (
+                <div className="conn-section">
+                  <div className="inbox-board">Couldn't read these lines</div>
+                  <pre className="mcp-raw">{state.unparsed.join("\n")}</pre>
+                </div>
+              )}
+              {addingClaude
+                ? <AddServerForm onAdded={() => { setAddingClaude(false); setChanged(true); }} onCancel={() => setAddingClaude(false)} />
+                : <button className="link-btn small cx-add-claude" onClick={() => { setEditing(null); setAddingClaude(true); }}>+ Add a tool for Claude only</button>}
+            </details>
             <AgentsSection />
           </>
         )}
@@ -568,47 +557,17 @@ export function ConnectionsDialog({ state, refreshKey = 0, onClose, onRunInTermi
             ))}
           </>
         )}
-        {tab === "automations" && (
-          <>
-            <span className="muted small">{BOARD_TIP}</span>
-            {note && <div className="mcp-msg info">{note}</div>}
-            {!board && <LoadState onRetry={() => void loadBoard()} className="conn-loading" />}
-            {board && (ready.length > 0 || own.length > 0) && (
-              <div className="conn-section">
-                <div className="inbox-board">In use</div>
-                {ready.map(automationCard)}
-                {own.map(ownCard)}
-              </div>
-            )}
-            {addable.length > 0 && (
-              <div className="conn-section">
-                <div className="inbox-board">Can be added</div>
-                {addable.map(automationCard)}
-              </div>
-            )}
-            {unavailable.length > 0 && (
-              <div className="conn-section">
-                <div className="inbox-board">Can't be used by automations</div>
-                {unavailable.map(automationCard)}
-              </div>
-            )}
-            {addingPass && <AddPassForm onDone={(msg) => { setAddingPass(false); setNote(msg); loadBoard(); }} onCancel={() => setAddingPass(false)} />}
-          </>
-        )}
         </div>
-      </div>
+      </div>}
       {removePass && (
-        <ConfirmDialog title={removePass.board ? `Delete the key ${removePass.name}?` : `Remove ${removePass.name} from automations?`}
-          confirmLabel={removePass.board ? "Delete" : "Remove"} busyLabel={removePass.board ? "Deleting…" : "Removing…"}
+        <ConfirmDialog title={`Delete the key ${removePass.name}?`} confirmLabel="Delete" busyLabel="Deleting…"
           onCancel={() => setRemovePass(null)}
           onConfirm={async () => {
             await api.deletePass(removePass.id);
             setRemovePass(null);
             await loadBoard();
           }}>
-          {removePass.board
-            ? <p>The board forgets this key. New Claude runs no longer get ${removePass.envName}; a run already going keeps it until it ends. Anywhere Claude already put it (a settings file, a GitHub secret) stays as it is.{removePass.usedBy ? ` ${removePass.usedBy} automation${removePass.usedBy === 1 ? "" : "s"} using it will wait until you add it again.` : ""}</p>
-            : <p>The board forgets its own sign-in or key for {removePass.name}. Claude's connection stays.{removePass.usedBy ? ` ${removePass.usedBy} automation${removePass.usedBy === 1 ? "" : "s"} using it will wait until you connect it again.` : ""}</p>}
+          <p>The board forgets this key. New Claude runs no longer get ${removePass.envName}; a run already going keeps it until it ends. Anywhere Claude already put it (a settings file, a GitHub secret) stays as it is.{removePass.usedBy ? ` ${removePass.usedBy} automation${removePass.usedBy === 1 ? "" : "s"} using it will wait until you add it again.` : ""}</p>
         </ConfirmDialog>
       )}
       {confirm && (
@@ -630,7 +589,7 @@ export function ConnectionsDialog({ state, refreshKey = 0, onClose, onRunInTermi
               ? <p>{(() => {
                   const slug = targetBoard(confirm.server, thisBoard);
                   const name = confirm.server.boards.find((b) => b.slug === slug)?.name ?? slug;
-                  return `Claude runs on ${name} won't have it anymore.${confirm.server.boards.length > 1 ? " Other boards keep theirs." : ""}`;
+                  return `Runs on ${name} won't have it anymore.${confirm.server.boards.length > 1 ? " Other boards keep theirs." : ""}`;
                 })()}</p>
               : <p>Claude won't have it in any project anymore, on the board or in the terminal.</p>
             : <p>Clears the saved sign-in. Claude can't use this tool until you sign in again.</p>}
@@ -821,104 +780,6 @@ function AddServerForm({ onAdded, initial, onCancel, board, editBoard }: {
           {initial ? (busy ? "Saving…" : "Save changes") : busy ? "Adding…" : "Add tool"}
         </button>
       </div>
-    </form>
-  );
-}
-
-/** + Add a key or address: an online MCP server the board signs in to by itself, or a key for scripts. */
-function AddPassForm({ onDone, onCancel }: { onDone: (note: string) => void; onCancel: () => void }) {
-  const [kind, setKind] = useState<"mcp" | "key">("mcp");
-  const [name, setName] = useState("");
-  const [url, setUrl] = useState("");
-  const [secret, setSecret] = useState("");
-  const [err, setErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  useFormDirty(!busy && !!(name.trim() || url.trim() || secret));
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setErr(null);
-    // Opened before the wait so the browser doesn't block it as a popup.
-    const tab = kind === "mcp" ? window.open("about:blank", "_blank") : null;
-    try {
-      if (kind === "key") {
-        const p = await api.addPass({ kind: "key", name: name.trim(), secret, ...(url.trim() ? { url: url.trim() } : {}) });
-        onDone(p.url ? `${p.name} is connected with its key.` : `${p.name} is saved. Scripts read it as ${p.envName}.`);
-        return;
-      }
-      const p = await api.addPass({ kind: "mcp", name: name.trim(), url: url.trim() });
-      try {
-        openSignIn(tab, (await api.authorizePass(p.id)).url);
-        onDone(`Approve the board in the tab that just opened. ${p.name} shows ✓ when you are done.`);
-      } catch (e: any) {
-        tab?.close();
-        if (e?.code !== "no_registration") throw e;
-        await api.deletePass(p.id);
-        setKind("key");
-        setErr(`${name.trim() || "This service"} can't sign the board in by itself. Paste a key or token for it instead.`);
-      }
-    } catch (e: any) {
-      tab?.close();
-      setErr(e.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <form className="mcp-add" onSubmit={submit}>
-      <span className="muted small">For services the board should check by itself, separate from Claude's own connection. Sign-ins and keys stay on this computer.</span>
-      <div className="row two">
-        <label>
-          Name
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Linear" autoFocus />
-        </label>
-        <div className="field">
-          <div className="field-label">How</div>
-          <div className="segmented" role="radiogroup" aria-label="How the board connects">
-            <button type="button" role="radio" aria-checked={kind === "mcp"} className={kind === "mcp" ? "on" : ""} onClick={() => setKind("mcp")}>Sign in</button>
-            <button type="button" role="radio" aria-checked={kind === "key"} className={kind === "key" ? "on" : ""} onClick={() => setKind("key")}>Paste a key</button>
-          </div>
-        </div>
-      </div>
-      <label>
-        {kind === "mcp" ? "MCP server address" : "MCP server address (leave empty for a key scripts use)"}
-        <input type="url" inputMode="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://mcp.linear.app/mcp" spellCheck={false} autoCapitalize="off" autoCorrect="off" />
-      </label>
-      {kind === "key" && (
-        <label>
-          Key
-          <SecretInput value={secret} onChange={(e) => setSecret(e.target.value)} aria-label="Key" />
-        </label>
-      )}
-      <FormError>{err}</FormError>
-      <div className="form-actions">
-        <button type="button" className="btn ghost" onClick={onCancel}>Cancel</button>
-        <button type="submit" className="btn primary" disabled={busy || !name.trim() || (kind === "mcp" ? !url.trim() : !secret.trim())}>
-          {busy ? "Connecting…" : kind === "mcp" ? "Sign in" : "Save key"}
-        </button>
-      </div>
-    </form>
-  );
-}
-
-function ReplaceKey({ pass, onDone, onCancel }: { pass: Pass; onDone: () => void; onCancel: () => void }) {
-  const [secret, setSecret] = useState("");
-  const [err, setErr] = useState<string | null>(null);
-  useFormDirty(!!secret);
-  return (
-    <form className="mcp-manual auto-pass" onSubmit={async (e) => {
-      e.preventDefault();
-      try {
-        await api.replacePassKey(pass.id, secret);
-        onDone();
-      } catch (e: any) {
-        setErr(e.message);
-      }
-    }}>
-      <SecretInput value={secret} onChange={(e) => setSecret(e.target.value)} placeholder={`New key for ${pass.name}`} aria-label={`New key for ${pass.name}`} />
-      <button className="btn small primary" disabled={!secret.trim()}>Save</button>
-      <button type="button" className="btn small ghost" onClick={onCancel}>Cancel</button>
-      <FormError>{err}</FormError>
     </form>
   );
 }
