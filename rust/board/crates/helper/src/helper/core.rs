@@ -16,7 +16,7 @@ use serde_json::{Map, Value, json};
 use super::board::HelperBoard;
 use super::channels::{Sender, send_all};
 use super::messages::{self, MessageStore, Msg, NewMessage};
-use super::notify_settings::{channel_enabled, helper_on, read_notify};
+use super::notify_settings::{channel_enabled, enabled, helper_on, read_notify};
 use super::text::{clock_time, cut1, direct_label, usage_limit_line};
 use super::waits::{self, NewWait, Rec, WaitStore, WaitsStart, is_open, pending, rb, ro, rs};
 
@@ -25,6 +25,9 @@ pub const LIMIT_BATCH_MS: f64 = 60_000.0;
 /// Telegram is a backup for urgent alerts: one message this long after the alert when the user hasn't opened its
 /// ticket or tapped Got it / Not urgent by then (at once when phone push didn't reach a phone).
 pub const TELEGRAM_BACKUP_MS: f64 = 10.0 * 60_000.0;
+/// Reminders the board plans for an urgent notify_user it sent itself (helper on): minutes after the alert, by day.
+/// At night (when the user allowed night alerts) each gap is six times longer (30 and 90 minutes).
+pub const DIRECT_REMIND_MIN: [f64; 2] = [5.0, 15.0];
 
 /// Phone push reached a phone with this send (or a channel before it reached the user and push was never tried):
 /// the Telegram backup can wait. Push off, push failing or nothing reaching the user: it goes at once.
@@ -403,10 +406,53 @@ impl HelperCore {
 
     /// The user opened the ticket; returns whether a reminder was pending (markSeen then records the open at once).
     pub fn opened(&self, board: &str, ticket: &str) -> bool {
-        let mut st = self.lock();
-        let pending = st.waits.has_pending_reminder(board, ticket);
-        st.waits.opened(board, ticket);
+        self.opened_how(board, ticket, false)
+    }
+
+    /// `opened`, knowing whether it was the page's own automatic "seen" (auto), which leaves urgent alerts the board
+    /// sent itself as they are. An urgent alert the board sent itself that this open closed gets a line in its
+    /// ticket's history.
+    pub fn opened_how(&self, board: &str, ticket: &str, auto: bool) -> bool {
+        let (pending, closed) = {
+            let mut st = self.lock();
+            let pending = st.waits.has_pending_reminder(board, ticket);
+            let before: Vec<String> = st.waits.open_for(board, Some(ticket)).iter().filter(|r| waits::direct_urgent(r)).map(|r| rs(r, "key").to_string()).collect();
+            st.waits.opened_how(board, ticket, auto);
+            let closed: Vec<Rec> = before.iter().filter_map(|k| st.waits.get(k)).filter(|r| !is_open(r)).cloned().collect();
+            (pending, closed)
+        };
+        for r in closed {
+            let from = ro(&r, "from").unwrap_or(rs(&r, "ticketId"));
+            self.board.add_comment(board, from, &format!("You opened the urgent alert: {}", rs(&r, "question")));
+        }
         pending
+    }
+
+    /// Night and the user didn't allow urgent alerts at night (helper.json `nightOptIn`): when the morning starts.
+    /// None by day, when night alerts are allowed, or when the helper isn't on (no night hours then, as before).
+    pub fn night_hold(&self, settings: &Value) -> Option<f64> {
+        if !self.plugged(settings) {
+            return None;
+        }
+        let sink = self.sink()?;
+        sink.morning(self.now()).filter(|_| !sink.night_allowed())
+    }
+
+    /// An urgent notify_user the board sent itself, with the helper on: the send is the alert's first step (sent,
+    /// so the helper counts it as alerted and never sends it again), then two reminders the helper fires unless the
+    /// user opens the ticket or taps Got it / Not urgent first.
+    pub fn plan_direct_reminders(&self, key: &str, message_id: &str, used: &str, settings: &Value) {
+        let on: Vec<String> = enabled(settings).into_iter().filter(|c| c != "telegram").collect();
+        let Some(first) = on.first() else { return };
+        let now = self.now();
+        let night = self.sink().and_then(|s| s.morning(now)).is_some();
+        let gap = if night { 6.0 } else { 1.0 };
+        let channel = if on.iter().any(|c| c == "push") { "push" } else { first.as_str() };
+        let at = iso(now);
+        let mut plan = vec![json!({ "channel": used, "dueAt": at, "sentAt": at, "messageId": message_id })];
+        plan.extend(DIRECT_REMIND_MIN.iter().map(|m| json!({ "channel": channel, "dueAt": iso(now + m * gap * 60_000.0) })));
+        let until = now + super::decide::REMIND_MAX_MIN * 60_000.0;
+        self.lock().waits.update(key, vec![("remindersStopped", Value::Null), ("remindUntil", iso(until).into()), ("reminders", Value::Array(plan))]);
     }
 
     /// Where each ticket of a message stands now, keyed by itemStateKey.

@@ -429,7 +429,8 @@ export const api = {
   /** Inbox Snooze: hide what the ticket waits for now for a day (or until its state changes). */
   followUpNow: (slug: string, id: string) => req<Ticket>("POST", `${t(slug, id)}/follow-up/now`, {}),
   stopFollowUp: (slug: string, id: string) => req<Ticket>("DELETE", `${t(slug, id)}/follow-up`, {}),
-  markSeen: (slug: string, id: string) => req<Ticket>("POST", `${t(slug, id)}/seen`, {}),
+  /** auto: the page says it by itself (the ticket changed while open), not the user opening or coming back to it. */
+  markSeen: (slug: string, id: string, auto = false) => req<Ticket>("POST", `${t(slug, id)}/seen`, auto ? { auto: true } : {}),
   /** body: {} for a day, { hours } (a week: 168), { forever: true } until unsnoozed (snoozeBody in snooze.ts). */
   snooze: (slug: string, id: string, body: Record<string, unknown> = {}) => req<Ticket>("POST", `${t(slug, id)}/snooze`, body),
   unsnooze: (slug: string, id: string) => req<Ticket>("DELETE", `${t(slug, id)}/snooze`),

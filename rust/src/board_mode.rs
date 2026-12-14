@@ -614,7 +614,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     }));
     core.on_stop("helper", stop);
     let hc = helper.core.clone();
-    writes.set_opened(Arc::new(move |slug: &str, id: &str| hc.opened(slug, id)));
+    writes.set_opened(Arc::new(move |slug: &str, id: &str, auto: bool| hc.opened_how(slug, id, auto)));
     let runs_for_actions = runs.clone();
     Ok(Arc::new(BoardMode {
         core,

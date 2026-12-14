@@ -8,6 +8,7 @@ mod helper;
 mod helper_opened;
 mod helper_runner;
 mod helper_telegram_backup;
+mod helper_urgent_message;
 mod launch_args;
 mod telegram;
 mod telegram_buttons;

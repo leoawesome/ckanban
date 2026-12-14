@@ -140,8 +140,8 @@ pub struct Writes {
     opened: std::sync::OnceLock<Opened>,
 }
 
-/// `notifier.opened(slug, id)`.
-pub type Opened = Arc<dyn Fn(&str, &str) -> bool + Send + Sync>;
+/// `notifier.opened(slug, id)`; the third argument is true for the page's own automatic "seen" (`{ auto: true }`).
+pub type Opened = Arc<dyn Fn(&str, &str, bool) -> bool + Send + Sync>;
 
 /// `body(req)`: the JSON body; 400 when it isn't JSON.
 fn body(req: &Req) -> Result<Value, Refusal> {
@@ -1325,7 +1325,10 @@ impl Writes {
         if req.not_user() {
             return Err((403, "only the user's board marks a ticket seen".into()));
         }
-        let reminded = self.opened.get().is_some_and(|f| f(slug, id));
+        // The open page says "seen" by itself when the ticket changes while it shows (`auto`): that doesn't count as
+        // reading an urgent alert the board just sent.
+        let auto = body_obj(req).ok().is_some_and(|b| b.get("auto") == Some(&Value::Bool(true)));
+        let reminded = self.opened.get().is_some_and(|f| f(slug, id, auto));
         if reminded {
             self.tickets.bus.emit_json(serde_json::json!({ "type": "helper.updated" }));
         }

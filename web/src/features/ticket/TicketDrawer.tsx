@@ -170,24 +170,30 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   // Opening the ticket tells a follow-up's Claude the user looked (the server writes it at most every 5 minutes) and
   // stops its helper reminders. Sent again whenever the drawer shows it anew: it starts waiting on the user while open
   // (after a short wait, so the board has its wait on record), or the user comes back to the board's window.
+  // The re-send when it starts waiting (and its 3 s timer) is the page's own, marked auto: it doesn't count as
+  // reading an urgent alert the board just sent; opening the ticket, a click on an alert or coming back to the window do.
   const waitingSince = ticket.attention?.since ?? null;
+  const shownId = useRef<string | null>(null);
   useEffect(() => {
-    const seen = () => {
-      if (document.visibilityState === "visible") api.markSeen(slug, ticket.id).catch(() => {});
+    const seen = (auto = false) => {
+      if (document.visibilityState === "visible") api.markSeen(slug, ticket.id, auto).catch(() => {});
     };
-    seen();
-    const later = waitingSince ? setTimeout(seen, 3000) : null;
+    const key = `${slug}/${ticket.id}`;
+    seen(shownId.current === key);
+    shownId.current = key;
+    const later = waitingSince ? setTimeout(() => seen(true), 3000) : null;
     // Open on a toast or an Alerts card for the ticket already showing: nothing above changes, so say seen again.
     const onRead = (e: Event) => {
       if (hashIsTicket(String((e as CustomEvent).detail), ticket.id)) seen();
     };
-    window.addEventListener("focus", seen);
-    document.addEventListener("visibilitychange", seen);
+    const back = () => seen();
+    window.addEventListener("focus", back);
+    document.addEventListener("visibilitychange", back);
     window.addEventListener(READ_TAKEN, onRead);
     return () => {
       if (later) clearTimeout(later);
-      window.removeEventListener("focus", seen);
-      document.removeEventListener("visibilitychange", seen);
+      window.removeEventListener("focus", back);
+      document.removeEventListener("visibilitychange", back);
       window.removeEventListener(READ_TAKEN, onRead);
     };
   }, [slug, ticket.id, waitingSince]);

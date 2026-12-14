@@ -429,7 +429,10 @@ impl Watcher {
         let board = self.core.board.clone();
         let (Some(t), true) = (board.ticket(slug, id), board.has_profile(slug)) else { return Err((404, format!("ticket {id} not found"))) };
         let now = (self.core.now)();
-        if let Some(last) = self.core.lock().waits.last_notify_user(slug, id)
+        // Urgent alerts have no gap: the user wants every one. The gap starts only when a message went out or was
+        // handed to the helper (set below), never on a refused or failed one.
+        if !urgent
+            && let Some(last) = self.core.lock().waits.last_notify_user(slug, id)
             && now - last < CLAUDE_MESSAGE_GAP_MS
         {
             let next = iso(last + CLAUDE_MESSAGE_GAP_MS);
@@ -446,7 +449,32 @@ impl Watcher {
         let target = main.filter(|m| m.id != id).unwrap_or_else(|| t.clone());
         let label = if target.id == id { text.clone() } else { format!("{}: {text}", t.title) };
         let why = why.map(js::trim).filter(|w| !w.is_empty()).map(str::to_string);
-        if self.core.active(&settings) {
+        let wait = NewWait {
+            board: slug.into(),
+            ticket_id: target.id.clone(),
+            kind: "message".into(),
+            identity: wait_identity("message", Some(&label)),
+            question: label.clone(),
+            label: label.clone(),
+            since: iso(now),
+            urgent: true,
+            why: why.clone(),
+        };
+        // An urgent one at night, when the user didn't allow night alerts: held for the morning the way the helper
+        // holds any urgent wait (it goes out when the night ends).
+        if urgent && let Some(morning) = self.core.night_hold(&settings) {
+            let rec = self.core.route(wait).await;
+            self.core.lock().waits.update(rs(&rec, "key"), vec![("from", id.into())]);
+            let at = super::text::clock_ms(morning);
+            board.add_comment(slug, id, &format!("Urgent alert held until {at} (night): {text}"));
+            let mut v = none;
+            v["urgent"] = true.into();
+            v["reason"] = "night".into();
+            v["heldUntil"] = iso(morning).into();
+            v["heldUntilClock"] = at.into();
+            return Ok(v);
+        }
+        if !urgent && self.core.active(&settings) {
             self.core
                 .route(NewWait {
                     board: slug.into(),
@@ -474,20 +502,21 @@ impl Watcher {
         let mut item = json!({ "board": slug, "boardName": board_name, "ticketId": target.id, "title": target.title, "question": label });
         // An urgent one is an alert about its ticket: it gets a wait record (already told, so no fallback or digest),
         // which keeps it on the bell until the user opens the ticket, taps Got it or Not urgent, or the ticket goes.
+        // The board sends it itself, helper on or off: the record is told ("direct") before the send, so the helper
+        // never sends it again, and `from` is the ticket whose history gets the "opened" line.
         let rec_key = urgent.then(|| {
-            let w = NewWait {
-                board: slug.into(),
-                ticket_id: target.id.clone(),
-                kind: "message".into(),
-                identity: wait_identity("message", Some(&label)),
-                question: label.clone(),
-                label: label.clone(),
-                since: iso(now),
-                urgent: true,
-                why: why.clone(),
-            };
-            let rec = self.core.lock().waits.add(&w, false, Some("direct"));
-            rs(&rec, "key").to_string()
+            let mut st = self.core.lock();
+            let rec = st.waits.add(&wait, false, Some("direct"));
+            let key = rs(&rec, "key").to_string();
+            // An open record with this text from before (passed to the helper, untold): told now, by this send.
+            st.waits.mark_told(std::slice::from_ref(&key), "direct", None);
+            let mut patch = vec![("from", Value::from(id))];
+            // Same words again after the first alert's Telegram backup went (or was skipped): this alert gets its own.
+            if rec.get("telegramBackup").is_some_and(|p| p.get("sentAt").is_some_and(|x| !x.is_null()) || p.get("skipped").is_some_and(|x| !x.is_null())) {
+                patch.push(("telegramBackup", Value::Null));
+            }
+            st.waits.update(&key, patch);
+            key
         });
         if let Some(k) = &rec_key {
             item["key"] = k.clone().into();
@@ -499,13 +528,26 @@ impl Watcher {
         m.items = vec![item];
         let mut out = OutBody::new(level, &target.title, &label, &full, Some(url)).with("notify", notify);
         if urgent {
-            out = out.with("urgent", true);
+            // Every device, also one with the board on screen: an urgent alert always reaches the phone.
+            out = out.with("urgent", true).with("everyDevice", true);
         }
         let (message, results) = self.core.send(m, out, None).await;
+        let mut backup = Value::Null;
         if let Some(k) = &rec_key {
             self.core.lock().waits.update(k, vec![("messageId", message.get("id").cloned().unwrap_or(Value::Null))]);
             // Telegram gets only its one backup of this alert, later (or at once when push didn't reach a phone).
             self.core.plan_telegram_backup(std::slice::from_ref(k), rs(&message, "id"), &results);
+            let used = results.iter().find(|r| r.get("ok") == Some(&Value::Bool(true))).and_then(|r| r.get("channel").and_then(Value::as_str));
+            // With the helper on, its timer fires reminders until the user opens the ticket (helper off: none, as before).
+            if let Some(used) = used
+                && self.core.plugged(&settings)
+            {
+                self.core.plan_direct_reminders(k, rs(&message, "id"), used, &settings);
+            }
+            if let Some(plan) = self.core.lock().waits.get(k).and_then(|r| r.get("telegramBackup")).filter(|p| p.is_object()).cloned() {
+                let due = plan.get("dueAt").and_then(Value::as_str).and_then(ckanban_core::time::parse_date).unwrap_or(now);
+                backup = json!({ "dueAt": plan.get("dueAt").cloned().unwrap_or(Value::Null), "inMin": ckanban_core::jsnum::num(((due - now) / 60_000.0).round().max(0.0)) });
+            }
         }
         let find = |c: &str| results.iter().find(|r| r.get("channel").and_then(Value::as_str) == Some(c));
         let ok = |r: Option<&Value>| r.is_some_and(|r| r.get("ok") == Some(&Value::Bool(true)));
@@ -516,11 +558,22 @@ impl Watcher {
         let devices = numf(push, "devices") + numf(mac, "devices");
         let on_screen = numf(push, "onScreen") + numf(mac, "onScreen");
         let delivered = banner || ok(hook) || devices > 0.0 || ok(tg);
-        if delivered {
+        let phones = numf(push, "devices");
+        if urgent {
+            let wher = urgent_places(phones, numf(mac, "devices"), banner, ok(hook));
+            let line = if delivered { format!("Urgent alert sent to {wher}: {text}") } else { format!("Urgent alert not sent ({}): {text}", error.as_deref().unwrap_or("no phone set up")) };
+            board.add_comment(slug, id, &line);
+        } else if delivered {
             self.core.lock().waits.set_notify_user(slug, id, now);
             board.add_comment(slug, id, &format!("Sent you a notification: {text}"));
         }
         let mut v = serde_json::Map::new();
+        if urgent {
+            v.insert("urgent".into(), true.into());
+            v.insert("phones".into(), ckanban_core::jsnum::num(phones));
+            v.insert("macBrowser".into(), ckanban_core::jsnum::num(numf(mac, "devices")));
+            v.insert("telegramBackup".into(), backup);
+        }
         v.insert("delivered".into(), delivered.into());
         v.insert("devices".into(), ckanban_core::jsnum::num(devices));
         v.insert("onScreen".into(), ckanban_core::jsnum::num(on_screen));
@@ -585,6 +638,28 @@ impl Watcher {
         let out = OutBody::new("message", title, body, &text, Some(self.core.link(slug, None)));
         let (_, results) = self.core.send(m, out, None).await;
         first_error(&results)
+    }
+}
+
+/// Where an urgent alert went, in words: "1 phone and the Mac banner".
+pub fn urgent_places(phones: f64, mac_browser: f64, banner: bool, webhook: bool) -> String {
+    let mut p: Vec<String> = Vec::new();
+    if phones > 0.0 {
+        p.push(if phones == 1.0 { "1 phone".into() } else { format!("{phones} phones") });
+    }
+    if mac_browser > 0.0 {
+        p.push("the browser on this Mac".into());
+    }
+    if banner {
+        p.push("the Mac banner".into());
+    }
+    if webhook {
+        p.push("the webhook".into());
+    }
+    match p.len() {
+        0 => "nowhere".into(),
+        1 => p.remove(0),
+        n => format!("{} and {}", p[..n - 1].join(", "), p[n - 1]),
     }
 }
 

@@ -1,0 +1,353 @@
+//! An urgent notify_user goes out at once, sent by the board itself (helper on or off), on every device (also one
+//! with the board on screen), with no 10-minute gap; the helper counts it as alerted and never sends it again; the
+//! board's own "seen" ping right after the send doesn't close it, a real open later does (no reminders, no Telegram
+//! backup then); at night it waits for the morning unless the user allowed night alerts. A non-urgent message keeps
+//! the gap, which starts only when a message went out or was handed to the helper.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use ckanban_board_helper::bus::Bus;
+use ckanban_board_helper::helper::board::{Facts, HelperBoard};
+use ckanban_board_helper::helper::channels::Sender;
+use ckanban_board_helper::helper::runner::SideFn;
+use ckanban_board_helper::helper::waits::rs;
+use ckanban_board_helper::helper::{Helper, notify_settings};
+use ckanban_board_helper::index::store::BoardList;
+use ckanban_board_helper::index::ticket::Tk;
+use ckanban_board_helper::runs::js;
+use ckanban_board_helper::runs::side_call::SideCallResult;
+use futures_util::future::BoxFuture;
+use parking_lot::Mutex;
+use serde_json::{Map, Value, json};
+
+const MIN: u64 = 60_000;
+const TOKEN: &str = "123456789:AAHfakeFAKEfakeFAKEfakeFAKEfake_1234";
+
+struct FakeBoard {
+    lists: HashMap<String, Arc<BoardList>>,
+    comments: Mutex<Vec<(String, String)>>,
+}
+
+impl HelperBoard for FakeBoard {
+    fn ticket(&self, slug: &str, id: &str) -> Option<Arc<Tk>> {
+        self.lists.get(slug).and_then(|l| l.get(id).cloned())
+    }
+    fn list(&self, slug: &str) -> Arc<BoardList> {
+        self.lists.get(slug).cloned().unwrap_or_else(|| Arc::new(BoardList::new(slug, vec![], 0)))
+    }
+    fn profiles(&self) -> Vec<(String, String)> {
+        vec![("p".into(), "Product".into())]
+    }
+    fn has_profile(&self, slug: &str) -> bool {
+        slug == "p"
+    }
+    fn board_name(&self, _: &str) -> String {
+        "Product".into()
+    }
+    fn session(&self, _: &str) -> Option<Value> {
+        None
+    }
+    fn running(&self, _: &str, _: &str) -> bool {
+        false
+    }
+    fn host(&self, _: &str, _: &str) -> Option<Value> {
+        None
+    }
+    fn schedule_ids(&self, _: &str) -> HashSet<String> {
+        HashSet::new()
+    }
+    fn has_checkin(&self, _: &str) -> bool {
+        false
+    }
+    fn add_comment(&self, _: &str, id: &str, text: &str) {
+        self.comments.lock().push((id.to_string(), text.to_string()));
+    }
+    fn base_url(&self) -> String {
+        "http://localhost:4000".into()
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Sent {
+    out: Value,
+    targets: Vec<String>,
+}
+
+/// Every channel answers with its entry in `results` (default ok), the way the real channels do.
+struct FakeSender {
+    results: Arc<Mutex<Map<String, Value>>>,
+    log: Arc<Mutex<Vec<Sent>>>,
+}
+
+impl Sender for FakeSender {
+    fn send(&self, out: Value, targets: Vec<String>) -> BoxFuture<'static, Result<Vec<Value>, String>> {
+        let results = self.results.lock().clone();
+        self.log.lock().push(Sent { out, targets: targets.clone() });
+        Box::pin(async move {
+            Ok(targets
+                .iter()
+                .map(|c| {
+                    let mut r = results.get(c).cloned().unwrap_or(json!({ "ok": true }));
+                    r["channel"] = c.clone().into();
+                    if r.get("error").is_none() {
+                        r["error"] = if r["ok"] == json!(true) { Value::Null } else { format!("{c} failed").into() };
+                    }
+                    r
+                })
+                .collect())
+        })
+    }
+    fn facts(&self) -> BoxFuture<'static, Facts> {
+        Box::pin(async { Facts::default() })
+    }
+}
+
+struct Rig {
+    h: Arc<Helper>,
+    clock: Arc<AtomicU64>,
+    replies: Arc<Mutex<Vec<SideCallResult>>>,
+    log: Arc<Mutex<Vec<Sent>>>,
+    results: Arc<Mutex<Map<String, Value>>>,
+    board: Arc<FakeBoard>,
+    dir: std::path::PathBuf,
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+const START: &str = "2026-11-29T03:36:00.000Z";
+
+impl Rig {
+    /// helper: the helper setting; night: Some(opt_in) puts the start inside a one-hour night (else it is 12 hours
+    /// away).
+    fn new(name: &str, helper: bool, night: Option<Option<bool>>) -> Rig {
+        let dir = std::env::temp_dir().join(format!("helper-urgent-msg-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let start = ckanban_core::time::parse_date(START).unwrap();
+        let hour = ckanban_board_helper::helper::local::parts(start).hour;
+        let h = if night.is_some() { hour } else { (hour + 12) % 24 };
+        let mut hj = json!({ "night": { "start": format!("{h:02}:00"), "end": format!("{:02}:00", (h + 1) % 24) } });
+        if let Some(Some(opt)) = night {
+            hj["nightOptIn"] = opt.into();
+        }
+        std::fs::write(dir.join("helper.json"), hj.to_string()).unwrap();
+        let settings = json!({ "mac": true, "push": true, "helper": helper, "telegram": { "on": true, "token": TOKEN, "chatId": 42 } });
+        notify_settings::write_notify(&dir, &notify_settings::normalize_from_file(&settings).unwrap()).unwrap();
+        let clock = Arc::new(AtomicU64::new(start as u64));
+        let c = clock.clone();
+        let now: Arc<dyn Fn() -> f64 + Send + Sync> = Arc::new(move || c.load(Ordering::SeqCst) as f64);
+        let tk = |id: &str, title: &str| Arc::new(Tk::from_json(json!({ "id": id, "title": title, "status": "in_progress", "createdAt": "2026-11-28T10:00:00.000Z", "updatedAt": "2026-11-28T10:00:00.000Z" }).as_object().unwrap().clone(), false));
+        let mut lists = HashMap::new();
+        lists.insert("p".to_string(), Arc::new(BoardList::new("p", vec![tk("t2", "Kitchen quote")], 0)));
+        let board = Arc::new(FakeBoard { lists, comments: Mutex::new(Vec::new()) });
+        let replies: Arc<Mutex<Vec<SideCallResult>>> = Arc::new(Mutex::new(Vec::new()));
+        let r = replies.clone();
+        let side: SideFn = Arc::new(move |_| {
+            let next = {
+                let mut q = r.lock();
+                if q.is_empty() { SideCallResult::Err { error: "no reply".into(), cost_usd: None } } else { q.remove(0) }
+            };
+            Box::pin(async move { next })
+        });
+        let results = Arc::new(Mutex::new(json!({ "mac": { "ok": true }, "push": { "ok": true, "devices": 1 }, "telegram": { "ok": true } }).as_object().unwrap().clone()));
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let h = Helper::with_clock(&dir, board.clone(), Arc::new(FakeSender { results: results.clone(), log: log.clone() }), side, Arc::new(Bus::new()), None, now);
+        Rig { h, clock, replies, log, results, board, dir }
+    }
+
+    fn advance(&self, ms: u64) {
+        self.clock.fetch_add(ms, Ordering::SeqCst);
+    }
+
+    async fn tick(&self) {
+        self.h.runner.tick().await;
+        self.h.core.tick().await;
+    }
+
+    async fn say(&self, text: &str, urgent: bool) -> Result<Value, (u16, String)> {
+        self.h.watch.message("p", "t2", text, urgent, Some("the client waits")).await
+    }
+
+    fn sends(&self, level: &str) -> Vec<Sent> {
+        self.log.lock().iter().filter(|s| s.out["level"] == json!(level)).cloned().collect()
+    }
+
+    fn telegram(&self) -> usize {
+        self.log.lock().iter().filter(|s| s.targets.iter().any(|t| t == "telegram")).count()
+    }
+
+    fn record(&self, question: &str) -> Map<String, Value> {
+        let st = self.h.core.lock();
+        st.waits.all().find(|r| rs(r, "question") == question).cloned().expect("a wait record for the alert")
+    }
+
+    fn comments(&self) -> Vec<String> {
+        self.board.comments.lock().iter().map(|(_, c)| c.clone()).collect()
+    }
+}
+
+#[tokio::test]
+async fn urgent_goes_out_at_once_even_with_the_board_on_screen_and_the_seen_ping_does_not_close_it() {
+    let rig = Rig::new("on-screen", true, None);
+    let r = rig.say("The deploy is broken, approve the rollback", true).await.unwrap();
+    assert_eq!(r["delivered"], json!(true), "{r}");
+    assert!(r.get("helper").is_none(), "the board sent it, not the helper: {r}");
+    assert_eq!(r["phones"], json!(1));
+    assert_eq!(r["telegramBackup"]["inMin"], json!(10), "{r}");
+    let urgent = rig.sends("urgent");
+    assert_eq!(urgent.len(), 1, "sent at once, before any helper wake: {:?}", rig.log.lock());
+    assert_eq!(urgent[0].out["everyDevice"], json!(true), "devices with the board on screen get it too");
+    assert!(!urgent[0].targets.iter().any(|t| t == "telegram"), "Telegram is only the backup");
+    let rec = rig.record("The deploy is broken, approve the rollback");
+    assert_eq!(rec["toldVia"], json!("direct"));
+    assert!(rec["toldAt"].is_string());
+    assert!(rig.comments().iter().any(|c| c == "Urgent alert sent to 1 phone and the Mac banner: The deploy is broken, approve the rollback"), "{:?}", rig.comments());
+
+    // The board on screen says "seen" by itself a few seconds later: the alert stays open (14 Dec: closed in 5 s).
+    rig.advance(5_000);
+    rig.h.core.opened_how("p", "t2", true);
+    let rec = rig.record("The deploy is broken, approve the rollback");
+    assert!(rec.get("closedAt").is_none_or(Value::is_null) && rec.get("openedAt").is_none_or(Value::is_null), "{rec:?}");
+
+    // The first reminder still comes from the helper's timer, the Telegram backup at 10 minutes.
+    rig.advance(5 * MIN);
+    rig.tick().await;
+    assert_eq!(rig.sends("reminder").len(), 1, "{:?}", rig.log.lock());
+    rig.advance(5 * MIN + 1000);
+    rig.tick().await;
+    assert_eq!(rig.telegram(), 1);
+}
+
+#[tokio::test]
+async fn opening_the_task_after_the_send_stops_reminders_and_the_telegram_backup_and_is_logged() {
+    let rig = Rig::new("opened", true, None);
+    rig.say("Approve the refund", true).await.unwrap();
+    rig.advance(2 * MIN);
+    rig.h.core.opened("p", "t2");
+    let rec = rig.record("Approve the refund");
+    assert_eq!(rec["closedWhy"], json!("opened"), "{rec:?}");
+    assert!(rig.comments().iter().any(|c| c == "You opened the urgent alert: Approve the refund"), "{:?}", rig.comments());
+    for _ in 0..6 {
+        rig.advance(5 * MIN);
+        rig.tick().await;
+    }
+    assert!(rig.sends("reminder").is_empty(), "{:?}", rig.log.lock());
+    assert_eq!(rig.telegram(), 0);
+}
+
+#[tokio::test]
+async fn two_urgent_alerts_seconds_apart_both_go_out_and_the_helper_never_sends_them_again() {
+    let rig = Rig::new("twice", true, None);
+    rig.say("First problem", true).await.unwrap();
+    rig.advance(3_000);
+    rig.say("Second problem", true).await.unwrap();
+    rig.advance(3_000);
+    rig.say("Second problem", true).await.expect("the same words again are sent again");
+    assert_eq!(rig.sends("urgent").len(), 3, "{:?}", rig.log.lock());
+    // The helper wakes and tries to alert both itself: it is refused, they were already alerted.
+    let keys: Vec<String> = rig.h.core.lock().waits.open().iter().map(|r| rs(r, "key").to_string()).collect();
+    assert_eq!(keys.len(), 2, "{keys:?}");
+    rig.replies.lock().push(SideCallResult::Ok {
+        text: js::stringify(&json!({ "sends": [{ "level": "urgent", "oneLine": "Problems", "why": "x", "itemKeys": keys, "escalation": [{ "channel": "push", "afterMin": 0 }] }], "nextWakeIn": 30, "notes": "", "log": "urgent" })),
+        cost_usd: 0.01,
+        model: "claude-sonnet".into(),
+    });
+    rig.h.runner.wake().await;
+    assert_eq!(rig.sends("urgent").len(), 3, "no second send from the helper: {:?}", rig.log.lock());
+}
+
+#[tokio::test]
+async fn non_urgent_keeps_the_10_minute_gap_and_urgent_skips_it() {
+    let rig = Rig::new("gap", true, None);
+    let r = rig.say("FYI the build is green", false).await.unwrap();
+    assert_eq!(r["helper"], json!(true), "non-urgent still goes to the helper: {r}");
+    let again = rig.say("Another note", false).await;
+    assert_eq!(again.as_ref().err().map(|e| e.0), Some(429), "{again:?}");
+    let urgent = rig.say("Now it's on fire", true).await.unwrap();
+    assert_eq!(urgent["delivered"], json!(true), "{urgent}");
+    rig.advance(10 * MIN + 1);
+    assert!(rig.say("Another note", false).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_refused_or_undelivered_message_does_not_start_the_gap() {
+    let rig = Rig::new("refused", false, None);
+    let long = "x".repeat(300);
+    assert_eq!(rig.say(&long, false).await.err().map(|e| e.0), Some(400));
+    // Helper off and every channel fails: nothing went out, so no gap.
+    for c in ["mac", "push", "telegram"] {
+        rig.results.lock().insert(c.into(), json!({ "ok": false }));
+    }
+    let r = rig.say("Short note", false).await.unwrap();
+    assert_eq!(r["delivered"], json!(false), "{r}");
+    rig.results.lock().clear();
+    let r = rig.say("Short note", false).await.unwrap();
+    assert_eq!(r["delivered"], json!(true), "{r}");
+}
+
+#[tokio::test]
+async fn helper_off_urgent_is_sent_the_same_way() {
+    let rig = Rig::new("off", false, None);
+    let r = rig.say("Server down", true).await.unwrap();
+    assert_eq!(r["delivered"], json!(true), "{r}");
+    assert_eq!(rig.sends("urgent").len(), 1);
+    assert_eq!(rig.sends("urgent")[0].out["everyDevice"], json!(true));
+}
+
+#[tokio::test]
+async fn at_night_it_waits_for_the_morning_unless_night_alerts_are_allowed() {
+    let held = Rig::new("night-held", true, Some(Some(false)));
+    let r = held.say("Server down", true).await.unwrap();
+    assert_eq!(r["reason"], json!("night"), "{r}");
+    assert!(r["heldUntilClock"].as_str().is_some_and(|c| c.len() == 5), "{r}");
+    assert!(held.sends("urgent").is_empty(), "{:?}", held.log.lock());
+    assert!(held.comments().iter().any(|c| c.starts_with("Urgent alert held until ")), "{:?}", held.comments());
+
+    let allowed = Rig::new("night-allowed", true, Some(Some(true)));
+    let r = allowed.say("Server down", true).await.unwrap();
+    assert_eq!(r["delivered"], json!(true), "{r}");
+    assert_eq!(allowed.sends("urgent").len(), 1);
+}
+
+#[tokio::test]
+async fn a_real_open_seconds_after_the_send_counts() {
+    let rig = Rig::new("tap-soon", true, None);
+    rig.say("Approve the refund", true).await.unwrap();
+    rig.advance(8_000);
+    rig.h.core.opened("p", "t2");
+    assert_eq!(rig.record("Approve the refund")["closedWhy"], json!("opened"));
+    for _ in 0..6 {
+        rig.advance(5 * MIN);
+        rig.tick().await;
+    }
+    assert!(rig.sends("reminder").is_empty(), "{:?}", rig.log.lock());
+    assert_eq!(rig.telegram(), 0);
+}
+
+#[tokio::test]
+async fn a_night_held_alert_is_not_closed_by_an_open() {
+    let rig = Rig::new("night-open", true, Some(Some(false)));
+    rig.say("Server down", true).await.unwrap();
+    rig.advance(5_000);
+    rig.h.core.opened_how("p", "t2", true);
+    rig.h.core.opened("p", "t2");
+    let rec = rig.record("Server down");
+    assert!(rec.get("closedAt").is_none_or(Value::is_null) && rec.get("openedAt").is_none_or(Value::is_null), "it still goes out in the morning: {rec:?}");
+}
+
+#[tokio::test]
+async fn the_same_words_after_the_backup_went_get_a_backup_of_their_own() {
+    let rig = Rig::new("again-backup", false, None);
+    rig.say("Server down", true).await.unwrap();
+    rig.advance(10 * MIN + 1000);
+    rig.tick().await;
+    assert_eq!(rig.telegram(), 1);
+    let r = rig.say("Server down", true).await.unwrap();
+    assert_eq!(r["telegramBackup"]["inMin"], json!(10), "{r}");
+}

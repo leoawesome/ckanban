@@ -65,6 +65,10 @@ pub fn steps_used(r: &Rec) -> f64 {
     let before = r.get("stepsUsed").and_then(Value::as_f64).unwrap_or(0.0);
     before + reminders(r).iter().filter(|x| step_sent(x) && !step_flag(x, "skipped")).count() as f64
 }
+/// An urgent notify_user the board sent itself (not through the helper's AI).
+pub fn direct_urgent(r: &Rec) -> bool {
+    rb(r, "urgent") && rs(r, "kind") == "message" && ro(r, "toldVia") == Some("direct")
+}
 pub fn is_open(r: &Rec) -> bool {
     ro(r, "closedAt").is_none()
 }
@@ -485,8 +489,21 @@ impl WaitStore {
 
     /// The user opened the ticket: openedAt, reminders stop; passed-on messages close.
     pub fn opened(&mut self, board: &str, ticket: &str) -> Vec<Rec> {
+        self.opened_how(board, ticket, false)
+    }
+
+    /// `opened`. An urgent message not told yet (held for the morning) stays as it is: it still goes out. auto: the
+    /// user's board said "seen" by itself (the ticket changed while open on screen), which doesn't count as reading
+    /// an urgent alert the board sent itself.
+    pub fn opened_how(&mut self, board: &str, ticket: &str, auto: bool) -> Vec<Rec> {
         let at = iso((self.now)());
-        let keys: Vec<String> = self.open_for(board, Some(ticket)).iter().map(|r| rs(r, "key").to_string()).collect();
+        let keys: Vec<String> = self
+            .open_for(board, Some(ticket))
+            .iter()
+            .filter(|r| !(rb(r, "urgent") && rs(r, "kind") == "message" && ro(r, "toldAt").is_none()))
+            .filter(|r| !(auto && direct_urgent(r)))
+            .map(|r| rs(r, "key").to_string())
+            .collect();
         let mut msgs = Vec::new();
         for k in &keys {
             if let Some(r) = self.records.get_mut(k).and_then(Value::as_object_mut) {
