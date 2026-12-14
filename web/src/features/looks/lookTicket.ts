@@ -32,6 +32,8 @@ const MAX_TITLE = 80;
 
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
+/** A look's name as the ticket shows it: one line, no backticks, so it can't end its quote or add a line of its own. */
+const shownName = (s: string) => cut(oneLine(s).replace(/`/g, "'"), 60);
 
 /** A look id from the user's words: lowercase a-z and 0-9 joined by "-", at most 32, not one of `taken`. */
 export function lookIdFrom(words: string, taken: Iterable<string>): string {
@@ -51,22 +53,23 @@ export function lookIdFrom(words: string, taken: Iterable<string>): string {
 export function lookTicketTitle(t: Pick<LookTicketInput, "kind" | "words" | "name" | "news">): string {
   const words = oneLine(t.words ?? "");
   if (t.kind === "make") return cut(`Make a look: ${words || "a new look"}`, MAX_TITLE);
-  if (t.kind === "change") return cut(`Change the look ${t.name ?? ""}: ${words}`, MAX_TITLE);
-  return cut(`Add what's new for looks to ${t.name ?? "a look"}`, MAX_TITLE);
+  if (t.kind === "change") return cut(`Change the look ${shownName(t.name ?? "")}: ${words}`, MAX_TITLE);
+  return cut(`Add what's new for looks to ${t.name ? shownName(t.name) : "a look"}`, MAX_TITLE);
 }
 
 /** The ticket's text: everything its run needs, and nothing that lets it do more than write this one look. */
 export function lookTicketBody(t: LookTicketInput): string {
   const words = (t.words ?? "").trim().slice(0, MAX_WORDS);
   const mine = `${t.folder}/${t.id}/`;
+  const name = shownName(t.name ?? t.id);
   const lines: string[] = [];
   if (t.kind === "make") {
     lines.push("Make a new look for this board, as the user describes it:", "", quote(words || "Something fun that still shows the board clearly."), "");
   } else if (t.kind === "change") {
-    lines.push(`Change the look "${t.name ?? t.id}" as the user asks:`, "", quote(words), "");
+    lines.push(`Change the look \`${name}\` as the user asks:`, "", quote(words), "");
   } else {
     const news = (t.news ?? []).filter((n) => n.kit > (t.lookKit ?? 1));
-    lines.push(`The look "${t.name ?? t.id}" was written for look kit ${t.lookKit ?? 1}; this board has kit ${t.kit}. Add what the newer kits offer, where it fits this look, and keep its look and feel:`, "");
+    lines.push(`The look \`${name}\` was written for look kit ${t.lookKit ?? 1}; this board has kit ${t.kit}. Add what the newer kits offer, where it fits this look, and keep its look and feel:`, "");
     for (const n of news) lines.push(`- Kit ${n.kit}: ${oneLine(n.text)}`);
     lines.push("");
   }
@@ -83,7 +86,7 @@ export function lookTicketBody(t: LookTicketInput): string {
   }
   lines.push(
     "3. Follow the guide's rules: everything inline in index.html (at most 2 MB, pictures as data: URLs or the ones the board sends), nothing from the internet, works at phone width and on a computer, light and dark from the board's colours, reduced motion, real buttons for everything tappable.",
-    `4. Install it with the board tool \`install_look\` (id \`${t.id}\`${t.kind === "make" ? "" : ", replace: true"}). It checks the look and puts it in the looks folder; if it refuses, fix what it says and call it again. If the tool isn't there, run \`ckanban look install <your outputs folder>/look --id ${t.id}${t.kind === "make" ? "" : " --replace"}\`.`,
+    `4. Install it with the board tool \`install_look\` (id \`${t.id}\`${t.kind === "make" ? "" : ", replace: true"}). It checks the look and puts it in the looks folder; if it refuses, fix what it says and call it again.`,
     `5. Change nothing else: not the project folder, not other looks${t.kind === "make" ? "" : " (only this one)"}, not the board's data or settings. No copy of the folder, version history or pull request is needed for this.`,
     `6. In your result, say in a sentence or two what the look shows, and that the user can open Looks in the top bar and press Use${t.kind === "make" ? "" : " (the board shows the new version the next time the look loads)"}.`,
   );

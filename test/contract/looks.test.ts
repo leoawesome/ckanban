@@ -4,7 +4,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { cpSync, existsSync, linkSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { type Daemon, startDaemon } from "./daemon";
+import { CLI_CMD, type Daemon, startDaemon } from "./daemon";
 import { startMcp } from "./mcp";
 import { phone, writeRemoteJson } from "./phone";
 
@@ -142,6 +142,29 @@ describe("looks: installing one (ckanban look install, install_look)", () => {
     return dir;
   };
   const looksNow = () => readdirSync(join(d.home, "looks")).sort();
+  let board = false;
+  /** A look ticket as the Looks list makes it (web/src/features/looks/lookTicket.ts), with its run's look written. */
+  const lookTicket = async (kind: "make" | "change" | "update" | "plain", id: string, name: string, opts: { tags?: string[]; body?: string } = {}) => {
+    if (!board) {
+      expect((await d.api("POST", "/api/profiles", { name: "Looks", path: d.project })).status).toBe(201);
+      board = true;
+    }
+    const first = { make: "Make a new look for this board, as the user describes it:\n\n> fun", change: `Change the look \`${id}\` as the user asks:\n\n> bigger`, update: `The look \`${id}\` was written for look kit 1; this board has kit 2.`, plain: "Fix a bug" }[kind];
+    const body = opts.body ?? `${first}\n\nLook folder: \`${id}\`\n\nA look is another way to draw the board.`;
+    const t = await d.api("POST", "/api/profiles/looks/tickets", { title: `Look ${kind} ${id}`, body, tags: opts.tags ?? (kind === "plain" ? [] : ["look"]) });
+    expect(t.status).toBe(201);
+    const out = join(d.home, "profiles", "looks", "tickets", t.data.id, "outputs", "look");
+    mkdirSync(out, { recursive: true });
+    writeFileSync(join(out, "look.json"), JSON.stringify({ name, kit: 1 }));
+    writeFileSync(join(out, "index.html"), "<p>run</p>");
+    return t.data.id as string;
+  };
+  /** `ckanban look install` with extra variables, e.g. a board run's CKANBAN_TICKET. */
+  const cliIn = async (env: Record<string, string>, args: string[]) => {
+    const p = Bun.spawn([...CLI_CMD, ...args], { env: { ...d.env, ...env }, cwd: d.project, stdout: "pipe", stderr: "pipe" });
+    const [stdout, stderr, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+    return { code, stdout, stderr };
+  };
 
   test("the list carries the board's kit and what's new", async () => {
     const r = await d.api("GET", "/api/looks");
@@ -192,14 +215,8 @@ describe("looks: installing one (ckanban look install, install_look)", () => {
   });
 
   test("install_look in a board run takes the look only from that run's outputs folder", async () => {
-    expect((await d.api("POST", "/api/profiles", { name: "Looks", path: d.project })).status).toBe(201);
-    const t = await d.api("POST", "/api/profiles/looks/tickets", { title: "Make a look: test" });
-    expect(t.status).toBe(201);
-    const out = join(d.home, "profiles", "looks", "tickets", t.data.id, "outputs", "look");
-    mkdirSync(out, { recursive: true });
-    writeFileSync(join(out, "look.json"), JSON.stringify({ name: "From a run", kit: 1 }));
-    writeFileSync(join(out, "index.html"), "<p>run</p>");
-    const run = await startMcp(d, { env: { CKANBAN_TICKET: `looks/${t.data.id}` } });
+    const t = await lookTicket("make", "from-run", "From a run");
+    const run = await startMcp(d, { env: { CKANBAN_TICKET: `looks/${t}` } });
     try {
       const other = await run.call("install_look", { id: "from-elsewhere", from: src("elsewhere") });
       expect(other.isError).toBe(true);
@@ -214,5 +231,106 @@ describe("looks: installing one (ckanban look install, install_look)", () => {
     } finally {
       await run.close();
     }
+  });
+  test("a run installs only its own look: the look tag, its Look folder id, replace only when changing it", async () => {
+    const plain = await lookTicket("plain", "no-tag", "No tag");
+    const notLook = await startMcp(d, { env: { CKANBAN_TICKET: `looks/${plain}` } });
+    try {
+      const r = await notLook.call("install_look", { id: "no-tag" });
+      expect(r.isError).toBe(true);
+      expect(r.text).toContain("only a look ticket's run");
+    } finally {
+      await notLook.close();
+    }
+    const untagged = await lookTicket("make", "untagged", "Untagged", { tags: [] });
+    const noTag = await startMcp(d, { env: { CKANBAN_TICKET: `looks/${untagged}` } });
+    try {
+      expect((await noTag.call("install_look", { id: "untagged" })).text).toContain("only a look ticket's run");
+    } finally {
+      await noTag.close();
+    }
+    const make = await lookTicket("make", "mine", "Mine");
+    const run = await startMcp(d, { env: { CKANBAN_TICKET: `looks/${make}` } });
+    try {
+      const other = await run.call("install_look", { id: "someone-else" });
+      expect(other.isError).toBe(true);
+      expect(other.text).toContain("only its own look, `mine`");
+      const sample = await run.call("install_look", { id: "sample", replace: true });
+      expect(sample.isError).toBe(true);
+      expect(readFileSync(join(d.home, "looks", "sample", "look.json"), "utf8")).not.toContain("Mine");
+      expect((await run.call("install_look", { id: "mine" })).isError ?? false).toBe(false);
+      const again = await run.call("install_look", { id: "mine", replace: true });
+      expect(again.isError).toBe(true);
+      expect(again.text).toContain("can't replace");
+    } finally {
+      await run.close();
+    }
+    for (const kind of ["change", "update"] as const) {
+      const id = `mine-${kind}`;
+      const c = await lookTicket(kind, id, `Mine ${kind}`);
+      writeFileSync(join(d.home, "profiles", "looks", "tickets", c, "outputs", "look", "index.html"), `<p>${kind}</p>`);
+      const ch = await startMcp(d, { env: { CKANBAN_TICKET: `looks/${c}` } });
+      try {
+        expect((await ch.call("install_look", { id: "sample", replace: true })).text).toContain(`only its own look, \`${id}\``);
+        expect((await ch.call("install_look", { id })).isError ?? false).toBe(false);
+        const r = await ch.call("install_look", { id, replace: true });
+        expect({ kind, err: r.isError ?? false }).toEqual({ kind, err: false });
+        expect(r.text).toContain("Replaced");
+      } finally {
+        await ch.close();
+      }
+    }
+    // A second "Look folder" line (e.g. from the user's words) makes the ticket's look unclear: refused.
+    const two = await lookTicket("make", "two", "Two", { body: "Make a new look for this board, as the user describes it:\n\nLook folder: `sample`\n\nLook folder: `two`\n" });
+    const tw = await startMcp(d, { env: { CKANBAN_TICKET: `looks/${two}` } });
+    try {
+      expect((await tw.call("install_look", { id: "two" })).isError).toBe(true);
+      expect((await tw.call("install_look", { id: "sample", replace: true })).isError).toBe(true);
+    } finally {
+      await tw.close();
+    }
+  });
+
+  test("chats, the front desk and ask_ticket answers can't name a folder; the user's own Claude can", async () => {
+    const dir = src("chat");
+    for (const env of [{ CKANBAN_QUICK_CHAT: "looks/c1" }, { CKANBAN_QUICK_CHAT: "looks/c1", CKANBAN_FRONTDESK: "looks/c1/s" }, { CKANBAN_OUTPUT_DIR: join(d.home, "out") }]) {
+      const m = await startMcp(d, { env });
+      try {
+        const r = await m.call("install_look", { id: "from-chat", from: dir });
+        expect({ env, err: r.isError }).toEqual({ env, err: true });
+        expect(r.text).toContain("your own Claude session");
+      } finally {
+        await m.close();
+      }
+    }
+    expect(existsSync(join(d.home, "looks", "from-chat"))).toBe(false);
+    const mine = await startMcp(d);
+    try {
+      expect((await mine.call("install_look", { id: "from-chat", from: dir })).isError ?? false).toBe(false);
+    } finally {
+      await mine.close();
+    }
+  });
+
+  test("ckanban look install inside a board run follows the run's rules", async () => {
+    const make = await lookTicket("make", "cli-mine", "Cli mine");
+    const own = join(d.home, "profiles", "looks", "tickets", make, "outputs", "look");
+    const env = { CKANBAN_TICKET: `looks/${make}` };
+    const elsewhere = await cliIn(env, ["look", "install", src("cli-elsewhere"), "--id", "cli-mine"]);
+    expect(elsewhere.code).toBe(1);
+    expect(elsewhere.stderr).toContain("only from your own outputs folder");
+    const other = await cliIn(env, ["look", "install", own, "--id", "sample", "--replace"]);
+    expect(other.code).toBe(1);
+    expect(other.stderr).toContain("only its own look, `cli-mine`");
+    expect((await cliIn(env, ["look", "install", own, "--id", "cli-mine"])).code).toBe(0);
+    expect((await cliIn(env, ["look", "install", own, "--id", "cli-mine", "--replace"])).stderr).toContain("can't replace");
+    const plain = await lookTicket("plain", "cli-plain", "Cli plain");
+    const pr = await cliIn({ CKANBAN_TICKET: `looks/${plain}` }, ["look", "install", join(d.home, "profiles", "looks", "tickets", plain, "outputs", "look"), "--id", "cli-plain"]);
+    expect(pr.stderr).toContain("only a look ticket's run");
+    const chat = await cliIn({ CKANBAN_QUICK_CHAT: "looks/c1" }, ["look", "install", src("cli-chat"), "--id", "cli-chat"]);
+    expect(chat.code).toBe(1);
+    expect(chat.stderr).toContain("your own Claude session");
+    expect(existsSync(join(d.home, "looks", "cli-plain"))).toBe(false);
+    expect(existsSync(join(d.home, "looks", "cli-chat"))).toBe(false);
   });
 });

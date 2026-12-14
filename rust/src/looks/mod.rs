@@ -339,6 +339,7 @@ pub fn install_guide(root: &Path) -> std::io::Result<()> {
 }
 
 pub mod install;
+pub mod who;
 
 #[cfg(test)]
 mod tests;

@@ -47,8 +47,11 @@ How a run puts a look in place (the looks folder is outside the project folder a
 1. It writes the two files into its own outputs folder, in `look/`: `<outputs folder>/look/look.json` and
    `<outputs folder>/look/index.html`, nothing else in that folder.
 2. It calls the board tool `install_look` with the look's id (`replace: true` only when asked to change that look).
-   Inside a board run the tool takes the look only from that run's own `look/` folder. Outside the board, run
-   `ckanban look install <folder> --id <id> [--replace]` yourself.
+   Inside a board run the tool takes the look only from that run's own `look/` folder, and only for the run's own
+   look ticket: the ticket has the `look` tag, the id is the one on its "Look folder" line, and `replace` works only
+   when the ticket changes or updates that look. `ckanban look install` inside a board run follows the same rules.
+   Board chats, the Telegram front desk and helpers can't install a look. In your own Claude session or terminal,
+   run `ckanban look install <folder> --id <id> [--replace]` (or `install_look` with `from`, the folder's full path).
 3. The install checks the look and refuses, writing nothing, when: the id isn't a plain name (above); the folder or a
    file is a link, a hard link or not a regular file; the folder holds anything but `look.json` and `index.html`;
    a file is over its size; the manifest is invalid or asks for a newer kit than the board has; the page isn't UTF-8

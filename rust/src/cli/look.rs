@@ -1,6 +1,8 @@
 //! `ckanban look install <folder> --id <id> [--replace]` (contracts/cli.md): puts a look the user (or their own
 //! Claude) wrote into the looks folder, with every check of `crate::looks::install`. No HTTP and no daemon: the Looks
-//! list reads the folder each time it opens.
+//! list reads the folder each time it opens. Inside a board run it follows the same rules as the MCP tool
+//! `install_look` (`crate::looks::who`): only the run's own look, from its own `outputs/look/` folder; chats and
+//! helpers the board started can't install. The user's own terminal installs any folder.
 
 const USAGE: &str = "usage: ckanban look install <folder> --id <id> [--replace]";
 
@@ -34,6 +36,13 @@ pub fn run(rest: &[String]) -> u8 {
     };
     let from = std::path::absolute(folder).unwrap_or_else(|_| folder.into());
     let root = crate::settings::data_root();
+    let from = match where_from(&root, from, id, replace) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("Nothing was installed: {e}");
+            return 1;
+        }
+    };
     let done = crate::looks::install::read_source(&from).and_then(|files| crate::looks::install::put(&root, id, &files, replace));
     match done {
         Ok(i) => {
@@ -49,6 +58,24 @@ pub fn run(rest: &[String]) -> u8 {
         Err(p) => {
             eprintln!("Nothing was installed: {}", p.text);
             1
+        }
+    }
+}
+
+/// The folder to install from, after `who`'s rules for whoever runs this command.
+fn where_from(root: &std::path::Path, from: std::path::PathBuf, id: &str, replace: bool) -> Result<std::path::PathBuf, String> {
+    use crate::looks::who::{self, Caller};
+    match who::caller(|k| std::env::var(k).ok()) {
+        Caller::Outside => Ok(from),
+        Caller::Board => Err(who::BOARD_REFUSAL.into()),
+        Caller::Run { board, ticket } => {
+            let own = who::run_look(root, &board, &ticket, id, replace)?;
+            // The same folder, however it is spelled (a linked home folder, say); the install then reads `own`.
+            let same = from == own || matches!((std::fs::canonicalize(&from), std::fs::canonicalize(&own)), (Ok(a), Ok(b)) if a == b);
+            if !same {
+                return Err(format!("inside a board run the look comes only from your own outputs folder: write look.json and index.html into {} and install from there", own.display()));
+            }
+            Ok(own)
         }
     }
 }
