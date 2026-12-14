@@ -102,6 +102,9 @@ struct Pending {
     pass_id: String,
     expires: f64,
     verifier: String,
+    /// A new registration at the service (callback address changed, or Sign in again after a read-only sign-in),
+    /// saved only once the sign-in finishes: until then the old sign-in keeps renewing with its own client.
+    oauth: Option<Map<String, Value>>,
 }
 
 /// A look at the file under the lock before a save; Err saves nothing.
@@ -155,6 +158,30 @@ impl Store {
         }
         (self.notify)(PASSES_FILE);
         Ok(())
+    }
+
+    /// Sets only `fields` on the pass as it is now in the file, under the lock, so a change saved meanwhile (a switch
+    /// turned off, a sign-out) isn't written over by what was read before a network wait. `same_tokens`: write only
+    /// while the pass's tokens are still these (a renewal for a sign-in that was since signed out or replaced saves
+    /// nothing). Ok(None): not written for that reason.
+    fn patch(&self, id: &str, fields: Map<String, Value>, same_tokens: Option<&Value>) -> Result<Option<Map<String, Value>>, Fault> {
+        let merged = {
+            let _lock = FileLock::take(&self.file).map_err(|e| Fault::Other(format!("can't lock {PASSES_FILE}: {e}")))?;
+            let mut all = self.read();
+            let Some(i) = all.iter().position(|x| x.get("id").and_then(Value::as_str) == Some(id)) else { return Err(gone()) };
+            let Some(cur) = all[i].as_object_mut() else { return Err(gone()) };
+            if same_tokens.is_some_and(|t| cur.get("tokens").unwrap_or(&Value::Null) != t) {
+                return Ok(None);
+            }
+            for (k, v) in fields {
+                cur.insert(k, v);
+            }
+            let merged = cur.clone();
+            front::write_passes(&self.file, &all).map_err(|e| Fault::Other(e.to_string()))?;
+            merged
+        };
+        (self.notify)(PASSES_FILE);
+        Ok(Some(merged))
     }
 
     fn remove(&self, id: &str) -> Result<(), Fault> {
@@ -373,6 +400,11 @@ impl SignIn {
 
     async fn save(&self, p: Map<String, Value>) -> Result<(), Fault> {
         self.blocking(move |s| s.save(p, None)).await
+    }
+
+    async fn patch(&self, id: &str, fields: Map<String, Value>, same_tokens: Option<Value>) -> Result<Option<Map<String, Value>>, Fault> {
+        let id = id.to_string();
+        self.blocking(move |s| s.patch(&id, fields, same_tokens.as_ref())).await
     }
 
     async fn mask(&self, text: &str) -> String {
@@ -626,12 +658,13 @@ impl SignIn {
     /// `authorizeUrl(id)`: the address to send the user to. Registers the board at the service first (again when the
     /// board's callback address changed).
     async fn authorize(&self, id: &str) -> Result<String, Fault> {
-        let mut p = self.require(id).await?;
+        let p = self.require(id).await?;
         if text_of(p.get("kind")) != Some("mcp") || !js::truthy(p.get("url")) {
             return Err(Fault::pass(400, "This connection has no sign-in step"));
         }
         let redirect = self.callback_url.clone();
         let current = p.get("oauth").filter(|v| js::truthy(Some(v)));
+        let mut fresh: Option<Map<String, Value>> = None;
         // Registered again when the callback address changed, and when the old sign-in asked only for some scopes
         // (read only, before the connection list): Sign in again then asks for the service's full access.
         if current.is_none_or(|o| o.get("redirectUri") != Some(&Value::String(redirect.clone())) || js::truthy(o.get("scope"))) {
@@ -658,18 +691,38 @@ impl SignIn {
             o.insert("authorizationEndpoint".into(), json!(server.authorization_endpoint));
             o.insert("tokenEndpoint".into(), json!(server.token_endpoint));
             o.insert("resource".into(), json!(url));
-            p.insert("oauth".into(), Value::Object(o));
-            self.save(p.clone()).await?;
+            if js::truthy(p.get("tokens")) {
+                // Signed in from before: kept with this sign-in only (Pending) and written in `complete`, so an
+                // abandoned Sign in again leaves the old sign-in (its client, tokens and read-only scope) working.
+                fresh = Some(o);
+            } else {
+                let mut q = Map::new();
+                q.insert("oauth".into(), Value::Object(o.clone()));
+                self.patch(id, q, None).await?;
+                return self.start_sign_in(id, o);
+            }
         }
+        match fresh {
+            Some(o) => self.start_pending(id, o.clone(), Some(o)),
+            None => self.start_sign_in(id, p.get("oauth").and_then(Value::as_object).cloned().unwrap_or_default()),
+        }
+    }
+
+    /// A sign-in with the saved registration `o`: the address to send the user to.
+    fn start_sign_in(&self, id: &str, o: Map<String, Value>) -> Result<String, Fault> {
+        self.start_pending(id, o, None)
+    }
+
+    /// `fresh`: a registration not saved yet, saved by `complete` with the tokens.
+    fn start_pending(&self, id: &str, o: Map<String, Value>, fresh: Option<Map<String, Value>>) -> Result<String, Fault> {
         let state = random_b64(24);
         let verifier = random_b64(32);
         let now = now_ms();
         {
             let mut s = self.sign_ins.lock();
             s.retain(|_, v| v.expires >= now);
-            s.insert(state.clone(), Pending { pass_id: id.to_string(), expires: now + SIGN_IN_MS, verifier: verifier.clone() });
+            s.insert(state.clone(), Pending { pass_id: id.to_string(), expires: now + SIGN_IN_MS, verifier: verifier.clone(), oauth: fresh });
         }
-        let o = p.get("oauth").and_then(Value::as_object).cloned().unwrap_or_default();
         oauth::authorize_url(&o, &state, &challenge_of(&verifier)).map_err(Fault::Other)
     }
 
@@ -681,26 +734,33 @@ impl SignIn {
             return Err(Fault::pass(400, "This sign-in link is not valid any more. Start again from Connections."));
         };
         let p = self.require(&s.pass_id).await?;
-        let Some(o) = p.get("oauth").and_then(Value::as_object).cloned() else {
+        let new_oauth = s.oauth.is_some();
+        let Some(o) = s.oauth.or_else(|| p.get("oauth").and_then(Value::as_object).cloned()) else {
             return Err(Fault::pass(400, "Start the sign-in again from Connections."));
         };
+        let pid = field(&p, "id");
         let tokens = match oauth::exchange(&self.http, &o, code, &s.verifier, now_ms()).await {
             Ok(t) => t,
             Err(e) => {
-                let mut q = p.clone();
-                q.insert("status".into(), json!("pending"));
-                q.insert("error".into(), json!(e.message()));
-                self.save(q).await?;
+                // A connection still signed in from before (Sign in again) keeps working on its old sign-in.
+                if !js::truthy(p.get("tokens")) {
+                    let mut q = Map::new();
+                    q.insert("status".into(), json!("pending"));
+                    q.insert("error".into(), json!(e.message()));
+                    self.patch(&pid, q, None).await?;
+                }
                 return Err(Fault::pass(502, self.mask(e.message()).await));
             }
         };
-        let mut signed = p.clone();
-        signed.insert("tokens".into(), Value::Object(tokens));
-        signed.insert("status".into(), json!("connected"));
-        signed.insert("error".into(), Value::Null);
-        signed.insert("signedInAt".into(), json!(ckanban_core::time::iso(now_ms())));
-        self.save(signed.clone()).await?;
-        let pid = field(&p, "id");
+        let mut q = Map::new();
+        if new_oauth {
+            q.insert("oauth".into(), Value::Object(o));
+        }
+        q.insert("tokens".into(), Value::Object(tokens));
+        q.insert("status".into(), json!("connected"));
+        q.insert("error".into(), Value::Null);
+        q.insert("signedInAt".into(), json!(ckanban_core::time::iso(now_ms())));
+        self.patch(&pid, q, None).await?.ok_or_else(gone)?;
         self.forget_sessions(&pid);
         self.tool_cache.lock().remove(&pid);
         match self.with_client(&pid, &|c| Box::pin(async move { c.list_tools().await })).await {
@@ -709,11 +769,10 @@ impl SignIn {
             }
             Err(e) => {
                 let why = format!("{} signed you in but didn't let the board use its tools: {}", field(&p, "name"), e.message());
-                // The last save wins: read again (a renewal may have saved new tokens meanwhile).
-                let mut now = self.get(&pid).await.unwrap_or(signed);
-                now.insert("status".into(), json!("needs_reconnect"));
-                now.insert("error".into(), json!(why));
-                self.save(now).await?;
+                let mut q = Map::new();
+                q.insert("status".into(), json!("needs_reconnect"));
+                q.insert("error".into(), json!(why));
+                self.patch(&pid, q, None).await?;
                 return Err(Fault::pass(502, self.mask(&why).await));
             }
         }
@@ -748,11 +807,12 @@ impl SignIn {
 
     /// `markNeedsReconnect`: the service refused this pass.
     async fn mark_needs_reconnect(&self, id: &str, message: &str) {
-        let Some(mut p) = self.get(id).await else { return };
+        let Some(p) = self.get(id).await else { return };
         if text_of(p.get("status")) != Some("needs_reconnect") || p.get("error") != Some(&Value::String(message.into())) {
-            p.insert("status".into(), json!("needs_reconnect"));
-            p.insert("error".into(), json!(message));
-            if let Err(e) = self.save(p).await {
+            let mut q = Map::new();
+            q.insert("status".into(), json!("needs_reconnect"));
+            q.insert("error".into(), json!(message));
+            if let Err(e) = self.patch(id, q, None).await {
                 eprintln!("ckanban-rs: {PASSES_FILE}: {}", e.message());
             }
         }
@@ -793,7 +853,7 @@ impl SignIn {
         r
     }
 
-    async fn renew(&self, mut p: Map<String, Value>) -> Result<String, Fault> {
+    async fn renew(&self, p: Map<String, Value>) -> Result<String, Fault> {
         let id = field(&p, "id");
         let old = p.get("tokens").cloned().unwrap_or(Value::Null);
         let o = p.get("oauth").filter(|v| js::truthy(Some(v))).map(|v| v.as_object().cloned().unwrap_or_default());
@@ -808,13 +868,19 @@ impl SignIn {
             t.insert(k.clone(), v.clone());
         }
         let access = js::string(&fresh["access"]);
-        p.insert("tokens".into(), Value::Object(t));
-        if let Err(e) = self.save(p).await {
-            // The service may have rotated the refresh token: the old one may not work again.
-            eprintln!("ckanban-rs: {PASSES_FILE}: couldn't save {id}'s renewed sign-in: {}", e.message());
-            return Err(Fault::Auth("The board couldn't save the renewed sign-in. Sign in again in Connections.".into()));
+        let mut q = Map::new();
+        q.insert("tokens".into(), Value::Object(t));
+        // Only the tokens, and only while the sign-in is still the one renewed: a sign-out or a new sign-in meanwhile
+        // wins (its tokens stay), and a switch changed meanwhile isn't written over.
+        match self.patch(&id, q, Some(old)).await {
+            Ok(Some(_)) => Ok(access),
+            Ok(None) => self.get(&id).await.and_then(|p| p.get("tokens").and_then(|t| t.get("access")).filter(|v| js::truthy(Some(v))).map(js::string)).ok_or_else(|| Fault::Auth("This connection is not signed in".into())),
+            Err(e) => {
+                // The service may have rotated the refresh token: the old one may not work again.
+                eprintln!("ckanban-rs: {PASSES_FILE}: couldn't save {id}'s renewed sign-in: {}", e.message());
+                Err(Fault::Auth("The board couldn't save the renewed sign-in. Sign in again in Connections.".into()))
+            }
         }
-        Ok(access)
     }
 
     /// The pass's tool server, opened (`withClient`'s first half). Its errors never mark the pass.

@@ -346,12 +346,15 @@ the daemon; Claude runs or the user put them there. A port must leave unknown fi
   then rename.
 - **Outside edits:** every read. **Secrets:** yes (headers, env values). **Tier:** CORE.
 - **Moved once into the connection list:** at the first start with the connection list, each online server (`type:
-  "http"`, or no type with a `url`) becomes a connection in `automation-passes.json` for this board only (`boards:
-  [slug]`, every AI on, `movedFrom: "<slug>/<name>"`): an `Authorization: Bearer <key>` header becomes `kind: "key"` with
-  the key; anything else becomes `kind: "mcp"`, `status: "pending"` with an error saying to sign in again (the old
-  sign-in sat in Claude's own store, which the other AIs can't use), other headers kept in `headers`. A copy of the
-  file is kept first (`board-tools.json.bak-<YYYYMMDD>`); programs (`stdio`) and `sse` servers stay here and keep
-  going to runs as before; `connections-moved.json` marks it done.
+  "http"`, or no type with a `url`) reached with fixed headers becomes a connected `kind: "key"` connection in
+  `automation-passes.json` for this board only (`boards: [slug]`, every AI on, `movedFrom: "<slug>/<name>"`): an
+  `Authorization: Bearer <key>` header (scheme in any case) becomes the key; other headers are kept in `headers` (no
+  Bearer header: an empty key, the headers sent as they are). A copy of the file is kept first
+  (`board-tools.json.bak-<YYYYMMDD>`). What stays here and keeps going to runs as before: servers with no headers (open,
+  or signed in through Claude's own store), headers naming an environment variable (`${VAR}`), programs (`stdio`) and
+  `sse` servers. `connections-moved.json` marks it done; a board file that doesn't parse gets no marker, so a later
+  start moves it once fixed. Going back to an older daemon: the moved servers reach runs again only after the backup is
+  copied back over `board-tools.json`.
 
 ```json
 { "mcpServers": { "sentry": { "type": "http", "url": "https://mcp.example.com/mcp", "headers": { "Authorization": "Bearer xxx" } } } }

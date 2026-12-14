@@ -171,6 +171,21 @@ test("a Codex run gets no server for a connection that is off for Codex, and one
   expect(JSON.stringify(start2)).not.toContain(SECRET);
 }, MANY_USER_REQUESTS_MS);
 
+test("an automation Test from a run can't use a connection: it would skip the AI and board switches", async () => {
+  const script = `ckanban call notes find_notes '{"q":"leak"}'`;
+  for (const board of [SLUG, OTHER]) {
+    const r = await d.api("POST", `/api/profiles/${board}/loops/test`, { script, passes: [ID] }, { "x-ckanban-run": `${SLUG}/t_x` });
+    expect(r.status).toBe(403);
+    expect(r.data.error).toStartWith("Testing a script with a connection or saved key (Notes) is for the user only");
+  }
+  expect(calls.some((c) => c.body?.params?.arguments?.q === "leak")).toBe(false);
+  // The user's own Test (the Automations editor) may.
+  const mine = await user("POST", `/api/profiles/${SLUG}/loops/test`, { script, passes: [ID] });
+  expect(mine.status).toBe(200);
+  expect(mine.data.toolsUsed).toEqual(["Notes: find_notes"]);
+  expect(calls.some((c) => c.body?.params?.arguments?.q === "leak")).toBe(true);
+});
+
 test("the passes file keeps version 1 and every field after a change", async () => {
   const f = JSON.parse(readFileSync(join(d.home, "automation-passes.json"), "utf8"));
   expect(f.version).toBe(1);

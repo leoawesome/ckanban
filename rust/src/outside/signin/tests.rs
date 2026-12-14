@@ -28,6 +28,8 @@ struct FakeState {
     /// The token endpoint is down for renewals (503).
     token_down: Mutex<bool>,
     tokens: AtomicUsize,
+    /// The Authorization and X-API-Key headers each /mcp request came with.
+    auths: Mutex<Vec<(String, String)>>,
 }
 
 async fn serve(state: Arc<FakeState>) -> (String, tokio::task::JoinHandle<()>) {
@@ -60,6 +62,10 @@ fn reply(status: u16, ctype: &str, body: String) -> Response<Full<Bytes>> {
 async fn fake(req: Request<Incoming>, st: &FakeState, base: &str) -> Response<Full<Bytes>> {
     let (method, path) = (req.method().to_string(), req.uri().path().to_string());
     let auth = req.headers().get("authorization").map(|v| v.to_str().unwrap().to_string()).unwrap_or_default();
+    let api_key = req.headers().get("x-api-key").map(|v| v.to_str().unwrap().to_string()).unwrap_or_default();
+    if path == "/mcp" {
+        st.auths.lock().push((auth.clone(), api_key.clone()));
+    }
     let body = String::from_utf8(req.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
     st.seen.lock().push((format!("{method} {path}"), body.clone()));
     let json = |v: Value| reply(200, "application/json", v.to_string());
@@ -87,7 +93,7 @@ async fn fake(req: Request<Incoming>, st: &FakeState, base: &str) -> Response<Fu
         }
         "/mcp" if method == "DELETE" => reply(200, "text/plain", String::new()),
         "/mcp" => {
-            if !auth.starts_with("Bearer ") {
+            if !auth.starts_with("Bearer ") && api_key.is_empty() {
                 let mut r = reply(401, "text/plain", "no".into());
                 r.headers_mut().insert("www-authenticate", "Bearer resource_metadata=\"nowhere\"".parse().unwrap());
                 return r;
@@ -591,5 +597,67 @@ async fn automations_are_refused_where_a_connection_is_off() {
     // An old pass with no switches keeps working for its automations (Linear on rocketbots).
     front::write_passes(&e.dir.join(PASSES_FILE), &[json!({ "id": "old", "kind": "key", "name": "Srv", "url": format!("{base}/mcp"), "secret": "access-token-x", "status": "connected" })]).unwrap();
     assert_eq!(e.sign.pass_call(json!({ "service": "Srv", "tool": "list_items", "passes": ["old"], "board": "rocketbots" })).await["status"], 200);
+    server.abort();
+}
+
+/// Sign in again on an old read-only sign-in (Linear before the connection list): the new registration waits for the
+/// sign-in to finish, so an abandoned one leaves the old sign-in renewing with its own client (the automation keeps
+/// working) and still read only.
+#[tokio::test]
+async fn an_abandoned_sign_in_again_keeps_the_old_sign_in() {
+    let e = env();
+    let st = Arc::new(FakeState::default());
+    let (base, server) = serve(st.clone()).await;
+    let oauth = json!({ "clientId": "old-client", "scope": "read", "redirectUri": "http://localhost:4000/api/passes/oauth/callback", "authorizationEndpoint": format!("{base}/authorize"), "tokenEndpoint": format!("{base}/token"), "resource": format!("{base}/mcp") });
+    let old = json!({ "id": "lin1", "kind": "mcp", "name": "Linear", "url": format!("{base}/mcp"), "status": "connected", "error": null, "oauth": oauth, "tokens": { "access": "old-access", "refresh": "old-refresh", "expiresAt": "2020-01-01T00:00:00.000Z" }, "createdAt": "2026-12-01T00:00:00.000Z" });
+    front::write_passes(&e.dir.join(PASSES_FILE), std::slice::from_ref(&old)).unwrap();
+    let (s, v) = json_of(&call(&e, "POST", "/api/connections/lin1/sign-in", json!({})).await);
+    assert_eq!(s, 200, "{v}");
+    let q: HashMap<String, String> = url::Url::parse(v["url"].as_str().unwrap()).unwrap().query_pairs().into_owned().collect();
+    assert_eq!(q["client_id"], "client-1");
+    // Not finished: the file still has the old registration, and the connection still reads as read only.
+    assert_eq!(stored(&e)["passes"][0]["oauth"], oauth);
+    let list = json_of(&call(&e, "GET", "/api/connections", Value::Null).await).1;
+    assert_eq!(list["connections"][0]["readOnly"], true);
+    // The old sign-in renews with its own client and works.
+    let ask = json!({ "service": "Linear", "tool": "list_items", "passes": ["lin1"], "board": "rocketbots" });
+    assert_eq!(e.sign.pass_call(ask.clone()).await["status"], 200);
+    let renewal = st.seen.lock().iter().filter(|(r, _)| r == "POST /token").last().unwrap().1.clone();
+    assert!(renewal.starts_with("grant_type=refresh_token&refresh_token=old-refresh") && renewal.contains("client_id=old-client"), "{renewal}");
+    assert_eq!(stored(&e)["passes"][0]["status"], "connected");
+
+    // A sign-in that fails leaves it connected on the old sign-in.
+    let v = json_of(&call(&e, "POST", "/api/connections/lin1/sign-in", json!({})).await).1;
+    let q2: HashMap<String, String> = url::Url::parse(v["url"].as_str().unwrap()).unwrap().query_pairs().into_owned().collect();
+    let bad = call(&e, "GET", &format!("/api/passes/oauth/callback?state={}&code=bad", q2["state"]), Value::Null).await;
+    assert!(matches!(bad, Answer::Html(502, _)), "{bad:?}");
+    let p = stored(&e)["passes"][0].clone();
+    assert_eq!((p["status"].clone(), p["oauth"].clone()), (json!("connected"), oauth.clone()));
+
+    // Finished: the new registration and full access are saved with the new tokens; switches set meanwhile stay.
+    call(&e, "PATCH", "/api/connections/lin1", json!({ "ais": { "codex": true } })).await;
+    let ok = call(&e, "GET", &format!("/api/passes/oauth/callback?state={}&code=good", q["state"]), Value::Null).await;
+    assert!(matches!(ok, Answer::Html(200, _)), "{ok:?}");
+    let p = stored(&e)["passes"][0].clone();
+    assert_eq!(p["oauth"]["clientId"], "client-1");
+    assert!(p["oauth"].get("scope").is_none());
+    assert_eq!(p["ais"]["codex"], true);
+    let list = json_of(&call(&e, "GET", "/api/connections", Value::Null).await).1;
+    assert_eq!(list["connections"][0]["readOnly"], false);
+    server.abort();
+}
+
+/// A board tool moved with a fixed `X-API-Key` header and no Bearer key: called with that header and no Bearer line.
+#[tokio::test]
+async fn a_key_with_only_fixed_headers() {
+    let e = env();
+    let st = Arc::new(FakeState::default());
+    let (base, server) = serve(st.clone()).await;
+    let p = json!({ "id": "ak1", "kind": "key", "name": "Api", "slug": "api", "url": format!("{base}/mcp"), "secret": "", "headers": { "X-API-Key": "api-key-value-123" }, "status": "connected", "error": null, "ais": { "claude": true, "codex": true, "gemini": true, "grok": true }, "boards": ["rb"], "automations": true });
+    front::write_passes(&e.dir.join(PASSES_FILE), &[p]).unwrap();
+    let r = e.sign.pass_call(json!({ "service": "Api", "tool": "list_items", "passes": ["ak1"], "board": "rb" })).await;
+    assert_eq!(r["status"], 200, "{r}");
+    let auths = st.auths.lock().clone();
+    assert!(!auths.is_empty() && auths.iter().all(|(a, k)| a.is_empty() && k == "api-key-value-123"), "{auths:?}");
     server.abort();
 }

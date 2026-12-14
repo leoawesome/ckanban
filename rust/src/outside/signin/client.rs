@@ -127,15 +127,16 @@ impl HttpMcp {
 
     async fn post(&self, body: &Value) -> Result<super::http::Reply, Fault> {
         let auth = format!("Bearer {}", self.token);
-        let own = ["content-type", "accept", "authorization", "mcp-protocol-version", "mcp-session-id"];
+        // No key (a server reached with fixed headers only): no Bearer line, and a fixed Authorization header of
+        // another scheme goes as it is.
+        let keyed = !self.token.is_empty();
+        let own: &[&str] = if keyed { &["content-type", "accept", "authorization", "mcp-protocol-version", "mcp-session-id"] } else { &["content-type", "accept", "mcp-protocol-version", "mcp-session-id"] };
         let mut headers: Vec<(&str, &str)> =
             self.extra.iter().filter(|(k, _)| !own.contains(&k.to_ascii_lowercase().as_str())).map(|(k, v)| (k.as_str(), v.as_str())).collect();
-        headers.extend([
-            ("content-type", "application/json"),
-            ("accept", "application/json, text/event-stream"),
-            ("authorization", auth.as_str()),
-            ("mcp-protocol-version", PROTOCOL),
-        ]);
+        headers.extend([("content-type", "application/json"), ("accept", "application/json, text/event-stream"), ("mcp-protocol-version", PROTOCOL)]);
+        if keyed {
+            headers.push(("authorization", auth.as_str()));
+        }
         if let Some(s) = &self.session {
             headers.push(("mcp-session-id", s.as_str()));
         }
@@ -227,7 +228,12 @@ impl HttpMcp {
     pub async fn close(&mut self) {
         let Some(s) = self.session.clone() else { return };
         let auth = format!("Bearer {}", self.token);
-        let _ = self.http.send("DELETE", &self.url, &[("authorization", auth.as_str()), ("mcp-session-id", s.as_str())], None).await;
+        let mut headers: Vec<(&str, &str)> = self.extra.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("mcp-session-id") && (self.token.is_empty() || !k.eq_ignore_ascii_case("authorization"))).map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        if !self.token.is_empty() {
+            headers.push(("authorization", auth.as_str()));
+        }
+        headers.push(("mcp-session-id", s.as_str()));
+        let _ = self.http.send("DELETE", &self.url, &headers, None).await;
     }
 }
 

@@ -1085,7 +1085,7 @@ everyMinutes, column, autoStart, askClaude, instructions, partOf`.
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
 | GET | `/loops` | | 200 `LoopView[]` | |
-| POST | `/loops/test` | `LoopInput` (script to try); user only when `passes` holds a key the script would get as a variable | 200 `LoopManager.test()` result | 403, `LoopError` |
+| POST | `/loops/test` | `LoopInput` (script to try); user only when `passes` names any pass (a key the script would get as a variable, or a connection it would reach with the automation's rights, past the switches for the caller's AI and board) | 200 `LoopManager.test()` result | 403, `LoopError` |
 | POST | `/loops` | `LoopInput`; user only | 201 `LoopView`; a first check starts in the background | 403, `LoopError` |
 | PATCH | `/loops/:lid` | partial `LoopInput`; user only | 200 `LoopView`; a new script or switching it on starts a first check in the background | 403, `LoopError` |
 | DELETE | `/loops/:lid` | user only | 204 | 403, `LoopError` |

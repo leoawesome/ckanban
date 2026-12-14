@@ -1,11 +1,13 @@
 //! Moving a board's own online tools into the connection list, once, at the daemon's start (contracts/data-files.md,
 //! `connections-moved.json`).
 //!
-//! Each `profiles/<board>/board-tools.json` online server (`http`, or no type with a `url`) becomes a connection for
-//! that board, on for every AI: a static `Authorization: Bearer <key>` header becomes a key for the server; anything
-//! else is a sign-in the board keeps from now on (`pending`: the old one sat in Claude's own store, which the other AIs
-//! can't use), with other headers kept (secret) in `headers`. Programs on this computer and old-style `sse` servers
-//! stay in `board-tools.json` and keep going to runs as before.
+//! Each `profiles/<board>/board-tools.json` online server (`http`, or no type with a `url`) that is reached with fixed
+//! headers becomes a connection for that board, on for every AI and connected at once: an `Authorization: Bearer
+//! <key>` header (any case) becomes the key, other headers are kept (secret) in `headers`. What the board can't call
+//! the same way stays in `board-tools.json` and keeps going to runs as before: a server with no headers (open, or
+//! signed in through Claude's own store, which the board can't tell apart without calling it), headers naming an
+//! environment variable (`${VAR}`, filled in by each AI from its own environment), programs on this computer and
+//! old-style `sse` servers.
 //!
 //! Safe to repeat and to cut off at any point: a backup of each file is kept (`board-tools.json.bak-<date>`, never
 //! overwritten), an entry already moved (`movedFrom` "<board>/<name>") is never added twice, the board file is
@@ -21,17 +23,24 @@ use crate::passes::{self as front, FileLock, PASSES_FILE};
 
 pub const MOVED_FILE: &str = "connections-moved.json";
 const BOARD_TOOLS: &str = "board-tools.json";
-/// What a moved sign-in says until the user signs in again.
-pub const SIGN_IN_AGAIN: &str = "Sign in again: the board now keeps this sign-in, so every AI can use it.";
-
-/// Whether a board tool is an online server this list can take (streamable HTTP).
+/// Whether a board tool is an online server (streamable HTTP) the board can call just as the AIs did: fixed headers,
+/// none naming an environment variable.
 fn movable(e: &Map<String, Value>) -> bool {
     let url = e.get("url").and_then(Value::as_str).is_some_and(|u| !u.is_empty());
-    match e.get("type").and_then(Value::as_str) {
+    let online = match e.get("type").and_then(Value::as_str) {
         Some("http") => url,
         None => url && e.get("command").is_none(),
         _ => false,
-    }
+    };
+    let headers = e.get("headers").and_then(Value::as_object);
+    let fixed = headers.is_some_and(|h| !h.is_empty() && h.values().all(|v| v.as_str().is_some_and(|v| !v.contains("${"))));
+    online && fixed
+}
+
+/// The key of an `Authorization: Bearer <key>` value, the scheme in any case.
+fn bearer_of(v: &str) -> Option<&str> {
+    let (scheme, key) = v.trim().split_once(' ')?;
+    (scheme.eq_ignore_ascii_case("bearer") && !key.trim().is_empty()).then(|| key.trim())
 }
 
 /// The connection a board tool becomes.
@@ -40,29 +49,24 @@ fn connection_of(board: &str, name: &str, e: &Map<String, Value>, all: &[Value],
     let mut headers: Map<String, Value> = e.get("headers").and_then(Value::as_object).cloned().unwrap_or_default();
     headers.retain(|_, v| v.is_string());
     let auth_key = headers.keys().find(|k| k.eq_ignore_ascii_case("authorization")).cloned();
-    let bearer = auth_key.as_ref().and_then(|k| headers.get(k)).and_then(Value::as_str).and_then(|v| v.strip_prefix("Bearer ").map(str::to_string));
+    let bearer = auth_key.as_ref().and_then(|k| headers.get(k)).and_then(Value::as_str).and_then(bearer_of).map(str::to_string);
     let mut p = Map::new();
     p.insert("id".into(), json!(front::new_id()));
     p.insert("name".into(), json!(name));
     p.insert("slug".into(), json!(shape::unique_slug(&shape::slugify(name), all, None)));
     p.insert("claudeName".into(), Value::Null);
     p.insert("url".into(), json!(url));
-    match bearer.filter(|b| !b.trim().is_empty()) {
-        Some(key) => {
-            if let Some(k) = &auth_key {
-                headers.remove(k);
-            }
-            p.insert("kind".into(), json!("key"));
-            p.insert("secret".into(), json!(key.trim()));
-            p.insert("status".into(), json!("connected"));
-            p.insert("error".into(), Value::Null);
-        }
-        None => {
-            p.insert("kind".into(), json!("mcp"));
-            p.insert("status".into(), json!("pending"));
-            p.insert("error".into(), json!(SIGN_IN_AGAIN));
-        }
+    // A key for the server; without a Bearer header the key is empty and the fixed headers (an `X-API-Key`, another
+    // `Authorization` scheme) are sent as they are.
+    if let (Some(key), Some(k)) = (&bearer, &auth_key) {
+        headers.remove(k);
+        p.insert("secret".into(), json!(key));
+    } else {
+        p.insert("secret".into(), json!(""));
     }
+    p.insert("kind".into(), json!("key"));
+    p.insert("status".into(), json!("connected"));
+    p.insert("error".into(), Value::Null);
     if !headers.is_empty() {
         p.insert("headers".into(), Value::Object(headers));
     }
@@ -84,9 +88,17 @@ pub fn move_board_tools(root: &Path, notify: &front::Notify) -> Result<usize, St
     let day: String = now.chars().take(10).filter(|c| c.is_ascii_digit()).collect();
     let mut added = 0;
     let mut moved_total = 0;
+    // A board file that exists but doesn't parse is left for a later start (no marker), once it is fixed.
+    let mut unreadable = false;
     for p in dir.list_profiles().map_err(|e| e.to_string())? {
         let Some(slug) = p.slug().map(str::to_string) else { continue };
         let file = dir.profile_dir(&slug).join(BOARD_TOOLS);
+        if let Ok(bytes) = std::fs::read(&file)
+            && serde_json::from_slice::<Value>(&bytes).is_err()
+        {
+            unreadable = true;
+            continue;
+        }
         let tools = crate::outside::mcp::parse::read_board_tools(&file);
         let online: Vec<(String, Map<String, Value>)> =
             tools.iter().filter_map(|(k, v)| v.as_object().filter(|e| movable(e)).map(|e| (k.clone(), e.clone()))).collect();
@@ -131,6 +143,9 @@ pub fn move_board_tools(root: &Path, notify: &front::Notify) -> Result<usize, St
         moved_total += online.len();
     }
     // 4. Done: never again.
+    if unreadable {
+        return Ok(added);
+    }
     ckanban_core::datafile::write_json(&root.join(MOVED_FILE), &json!({ "movedAt": now, "count": moved_total }), ckanban_core::datafile::formats::PROFILE)
         .map_err(|e| e.to_string())?;
     Ok(added)
@@ -171,6 +186,9 @@ mod tests {
         board(&root, "rb", json!({
             "notion": { "type": "http", "url": "https://mcp.notion.com/mcp" },
             "jira": { "type": "http", "url": "https://jira.example/mcp", "headers": { "Authorization": "Bearer jira-secret-123", "X-Site": "acme" } },
+            "apikey": { "url": "https://apikey.example/mcp", "headers": { "X-API-Key": "apikey-secret-1" } },
+            "lower": { "type": "http", "url": "https://lower.example/mcp", "headers": { "authorization": "bearer lower-secret-1" } },
+            "envvar": { "type": "http", "url": "https://env.example/mcp", "headers": { "Authorization": "Bearer ${MY_KEY}" } },
             "old": { "type": "sse", "url": "https://old.example/sse" },
             "local": { "type": "stdio", "command": "/bin/echo", "args": [] },
             "bare": { "url": "https://bare.example/mcp" }
@@ -188,18 +206,21 @@ mod tests {
         assert_eq!(all.len(), 4);
         assert_eq!(all[0]["extra"], 1);
         let by = |from: &str| all.iter().find(|p| p["movedFrom"] == from).unwrap().clone();
-        let notion = by("rb/notion");
-        assert_eq!((notion["kind"].clone(), notion["status"].clone(), notion["error"].clone()), (json!("mcp"), json!("pending"), json!(SIGN_IN_AGAIN)));
-        assert_eq!((notion["boards"].clone(), notion["ais"]["grok"].clone(), notion["slug"].clone()), (json!(["rb"]), json!(true), json!("notion")));
         let jira = by("rb/jira");
         assert_eq!((jira["kind"].clone(), jira["secret"].clone(), jira["status"].clone()), (json!("key"), json!("jira-secret-123"), json!("connected")));
         assert_eq!(jira["headers"], json!({ "X-Site": "acme" }));
-        assert_eq!(by("rb/bare")["kind"], "mcp");
-        // The board file keeps the program and the old-style server; the backup has everything.
+        assert_eq!((jira["boards"].clone(), jira["ais"]["grok"].clone(), jira["slug"].clone()), (json!(["rb"]), json!(true), json!("jira")));
+        let apikey = by("rb/apikey");
+        assert_eq!((apikey["kind"].clone(), apikey["secret"].clone(), apikey["status"].clone()), (json!("key"), json!(""), json!("connected")));
+        assert_eq!(apikey["headers"], json!({ "X-API-Key": "apikey-secret-1" }));
+        let lower = by("rb/lower");
+        assert_eq!((lower["secret"].clone(), lower.get("headers").cloned()), (json!("lower-secret-1"), None));
+        // The board file keeps what the board can't call the same way: open servers, `${VAR}` headers, the program
+        // and the old-style server; the backup has everything.
         let left = crate::outside::mcp::parse::read_board_tools(&root.join("profiles/rb").join(BOARD_TOOLS));
         let mut names: Vec<&String> = left.keys().collect();
         names.sort();
-        assert_eq!(names, ["local", "old"]);
+        assert_eq!(names, ["bare", "envvar", "local", "notion", "old"]);
         let baks: Vec<_> = std::fs::read_dir(root.join("profiles/rb")).unwrap().filter_map(|e| e.ok()).filter(|e| e.file_name().to_string_lossy().starts_with("board-tools.json.bak-")).collect();
         assert_eq!(baks.len(), 1);
         assert!(std::fs::read_to_string(baks[0].path()).unwrap().contains("jira-secret-123"));
@@ -211,11 +232,16 @@ mod tests {
         assert_eq!(passes(&root).len(), 4);
         // Cut off before the marker (and before the board file was rewritten): repeating adds nothing twice.
         std::fs::remove_file(root.join(MOVED_FILE)).unwrap();
-        board(&root, "rb", json!({ "notion": { "type": "http", "url": "https://mcp.notion.com/mcp" }, "local": { "command": "/bin/echo" } }));
+        board(&root, "rb", json!({ "jira": { "type": "http", "url": "https://jira.example/mcp", "headers": { "Authorization": "Bearer jira-secret-123" } }, "local": { "command": "/bin/echo" } }));
         assert_eq!(move_board_tools(&root, &notify).unwrap(), 0);
         assert_eq!(passes(&root).len(), 4);
         let left = crate::outside::mcp::parse::read_board_tools(&root.join("profiles/rb").join(BOARD_TOOLS));
         assert_eq!(left.keys().collect::<Vec<_>>(), ["local"]);
+        // A board file that doesn't parse: nothing moved from it and no marker, so a start after the fix moves it.
+        std::fs::remove_file(root.join(MOVED_FILE)).unwrap();
+        std::fs::write(root.join("profiles/empty").join(BOARD_TOOLS), "{ not json").unwrap();
+        assert_eq!(move_board_tools(&root, &notify).unwrap(), 0);
+        assert!(!root.join(MOVED_FILE).exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 
