@@ -139,6 +139,27 @@ pub fn is_google(host: &str) -> bool {
         })
 }
 
+/// Sites that share one login: ticking any of them copies them all. OpenAI signs in on openai.com
+/// (auth.openai.com) and keeps the ChatGPT session on chatgpt.com, so copying one alone leaves the user signed out.
+/// Never holds a Google site (checked in a test).
+const COPY_FAMILIES: &[&[&str]] = &[&["openai.com", "chatgpt.com"]];
+
+/// The ticked sites with the rest of their login family (`COPY_FAMILIES`); a site outside every family stays alone.
+pub fn with_login_family(sites: &BTreeSet<String>) -> BTreeSet<String> {
+    let mut out = sites.clone();
+    for fam in COPY_FAMILIES {
+        if fam.iter().any(|f| sites.contains(*f)) {
+            out.extend(fam.iter().map(|f| f.to_string()));
+        }
+    }
+    out
+}
+
+/// Whether `site` or a site of its login family is in `set`.
+fn family_in(site: &str, set: &BTreeMap<String, u64>) -> bool {
+    set.contains_key(site) || COPY_FAMILIES.iter().any(|fam| fam.contains(&site) && fam.iter().any(|f| set.contains_key(*f)))
+}
+
 // --- Reading a copy of the database --------------------------------------------------------------------------
 
 /// A private temp folder holding a copy of the cookie database; removed when dropped.
@@ -530,6 +551,8 @@ pub async fn copy_into(bb: &Arc<BoardBrowsers>, id: &str, body: &Value) -> Resul
     };
     let (google, copyable): (BTreeSet<String>, BTreeSet<String>) = asked.into_iter().partition(|s| is_google(s));
     let hand: Vec<String> = google.into_iter().collect();
+    // openai.com brings chatgpt.com along (and the other way round); a family never adds a Google site.
+    let copyable: BTreeSet<String> = with_login_family(&copyable).into_iter().filter(|s| !is_google(s)).collect();
     if copyable.is_empty() {
         return Ok(answer(&[], 0, &hand, &[], &[], &browser.name));
     }
@@ -565,9 +588,10 @@ async fn copy_locked(
     }
     let copied: Vec<String> = set.keys().cloned().collect();
     let total: u64 = set.values().sum();
-    // Ticked but nothing usable came over: no cookies there, or none could be read.
-    let missing: Vec<String> = sites.iter().filter(|s| !set.contains_key(*s) && !read.unreadable.contains_key(*s)).cloned().collect();
-    let unreadable: Vec<String> = sites.iter().filter(|s| !set.contains_key(*s) && read.unreadable.contains_key(*s)).cloned().collect();
+    // Ticked but nothing usable came over: no cookies there, or none could be read. A site whose login family partner
+    // came over (chatgpt.com for openai.com) isn't named: that login was copied.
+    let missing: Vec<String> = sites.iter().filter(|s| !family_in(s, &set) && !read.unreadable.contains_key(*s)).cloned().collect();
+    let unreadable: Vec<String> = sites.iter().filter(|s| !family_in(s, &set) && read.unreadable.contains_key(*s)).cloned().collect();
     if !copied.is_empty()
         && let Ok(folder) = bb.folder(id)
     {
@@ -648,6 +672,21 @@ mod tests {
         for o in ["github.com", "x.com", "notgoogle.com", "facebook.com", "googl.example.com"] {
             assert!(!is_google(o), "{o}");
         }
+    }
+
+    #[test]
+    fn openai_and_chatgpt_copy_together_and_never_bring_google() {
+        let set = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<BTreeSet<String>>();
+        assert_eq!(with_login_family(&set(&["openai.com"])), set(&["chatgpt.com", "openai.com"]));
+        assert_eq!(with_login_family(&set(&["chatgpt.com", "x.com"])), set(&["chatgpt.com", "openai.com", "x.com"]));
+        assert_eq!(with_login_family(&set(&["github.com", "google.com"])), set(&["github.com", "google.com"]));
+        assert_eq!(with_login_family(&set(&[])), set(&[]));
+        for fam in COPY_FAMILIES {
+            assert!(fam.iter().all(|f| !is_google(f) && site_of(f) == *f), "{fam:?}");
+        }
+        let got: BTreeMap<String, u64> = [("chatgpt.com".to_string(), 4)].into_iter().collect();
+        assert!(family_in("openai.com", &got) && family_in("chatgpt.com", &got));
+        assert!(!family_in("x.com", &got));
     }
 
     #[test]

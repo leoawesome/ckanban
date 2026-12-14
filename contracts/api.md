@@ -591,8 +591,8 @@ data-files.md (`board-browsers.json`, one-time setup); a new install starts with
   minutes the pause runs out and the run is told to stop as blocked; a run still holding it 3 minutes later is stopped
   by the board with a note. The run's end clears its pause. Only the site's name is logged, never the address.
 - Open window routing (open and sign-in take `{url?, plain?}`; `plain` not a boolean or null: 400): `plain: true`, or
-  a `url` on a site in `REFUSES_AI` (`browsers/sign_in_switch.rs`, today `google.com` and its subdomains, matched by
-  sign-in family), opens the window without AI (below); anything else the normal window: the browser's Chrome with a
+  a `url` on a site in `REFUSES_AI` (`browsers/sign_in_switch.rs`, today `google.com`, `openai.com` and `chatgpt.com`
+  with their subdomains, matched by sign-in family), opens the window without AI (below); anything else the normal window: the browser's Chrome with a
   window and its port, so runs keep using it (a hidden Chrome is closed cleanly and started with a window; a window
   already open is shown). `sign-in-pause/open` routes its sign-in page the same way. While a run that isn't paused
   holds the browser, open waits (`windowPending`) and opens the window asked for (without AI and its page kept, or the
@@ -631,8 +631,10 @@ data-files.md (`board-browsers.json`, one-time setup); a new install starts with
   gmail, gstatic, ytimg, ggpht, doubleclick, the .google ending...; every label is checked, per host). No cookie value is ever in an answer, an error, daemon.log or a file.
 - copy-logins asks the Mac keychain for "Chrome Safe Storage" (the Mac asks the user; Deny is 403 "Nothing was
   copied..."), decrypts only the ticked non-Google sites' cookies (expired and partitioned ones left out, session ones
-  kept 30 days), starts the browser hidden if it isn't running and sets them with CDP `Storage.setCookies`. Google
-  sites are never copied, whatever is ticked: they come back in `google` and `handSignIn`, and a request with only
+  kept 30 days), starts the browser hidden if it isn't running and sets them with CDP `Storage.setCookies`. Sites
+  that share one login copy together (`COPY_FAMILIES` in `browsers/login_copy.rs`, today `openai.com` with
+  `chatgpt.com`): ticking either copies both, and a ticked site whose partner came over isn't named in `handSignIn`.
+  Google sites are never copied, whatever is ticked: they come back in `google` and `handSignIn`, and a request with only
   Google sites never asks the keychain or starts Chrome. `copied` lists the sites with at least one cookie set,
   `cookies` how many, `handSignIn` every ticked site still needing a hand sign-in (Google, nothing to copy, or not
   readable), `message` plain words for the user. Copied sites are recorded in `browsers/<id>/ckanban-copied-logins.json`

@@ -36,8 +36,10 @@ use super::{BoardBrowsers, Mode, Runtime, new_token};
 use crate::browsers::sign_in;
 
 /// Sites known to refuse a sign-in in a browser an AI controls: their "Sign in" opens the window without AI at once.
-/// Matched with their sign-in family (`sign_in::login_family`), so "accounts.google.com" counts for "google.com".
-pub const REFUSES_AI: &[&str] = &["google.com"];
+/// Matched with their sign-in family (`sign_in::login_family`), so "accounts.google.com" counts for "google.com" and
+/// "auth.openai.com" for "openai.com". OpenAI's Cloudflare check challenges a browser an AI controls. Only routing
+/// reads this list: the request catch below stays on Google's sign-in host (`SIGN_IN_HOST`).
+pub const REFUSES_AI: &[&str] = &["google.com", "openai.com", "chatgpt.com"];
 
 /// The host whose sign-in pages the switch catches.
 const SIGN_IN_HOST: &str = "accounts.google.com";
@@ -440,6 +442,23 @@ mod tests {
         assert!(!refuses_ai("notgoogle.com"));
         assert!(url_refuses_ai("https://accounts.google.com/v3/signin/identifier?x=1"));
         assert!(!url_refuses_ai("https://example.com/login"));
+    }
+
+    #[test]
+    fn openai_and_chatgpt_refuse_ai_but_are_never_caught() {
+        for s in ["openai.com", "auth.openai.com", "platform.openai.com", "chatgpt.com", "www.chatgpt.com"] {
+            assert!(refuses_ai(s), "{s}");
+        }
+        for s in ["notopenai.com", "openai.com.evil.example", "chatgpt.co", "x.com", "github.com"] {
+            assert!(!refuses_ai(s), "{s}");
+        }
+        assert!(url_refuses_ai("https://auth.openai.com/log-in"));
+        assert!(url_refuses_ai("https://platform.openai.com/login"));
+        assert!(url_refuses_ai("https://chatgpt.com/auth/login"));
+        // The request catch stays on Google's sign-in pages only.
+        assert_eq!(catch_of("https://auth.openai.com/log-in"), None);
+        assert_eq!(catch_of("https://chatgpt.com/auth/login"), None);
+        assert_eq!(catch_of("https://accounts.google.com/signin"), Some(Caught::SignIn));
     }
 
     #[test]
