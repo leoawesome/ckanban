@@ -10,15 +10,22 @@
 //! Shared file: `automation-passes.json`, changed read-modify-write under the same `flock` as `crate::passes` and Bun,
 //! written by atomic rename; after each change `notify` tells the satellite, which sends the UI `integration.updated`.
 //! The sign-in states (which page, which proof) are kept in memory for 10 minutes, as Bun does.
-
+//!
+//! The connection list (`connections`, `/api/connections*`) is the same file seen as one list for every AI and the
+//! automations; runs reach a connection through `runs` (`/api/connection-call`, checked on every call), and
+//! `moving` brings a board's own online tools (`board-tools.json`) into the list once.
 
 pub mod client;
+pub mod connections;
 pub mod http;
+pub mod moving;
 pub mod oauth;
+pub mod runs;
+pub mod shape;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::Duration;
 
 use base64::Engine;
@@ -80,6 +87,12 @@ const RENEW_MS: f64 = 60_000.0;
 const SIGN_IN_MS: f64 = 10.0 * 60_000.0;
 /// Time limit for one use of a program on this computer.
 const STDIO_TIMEOUT: Duration = Duration::from_secs(60);
+/// An online server's session unused this long is closed instead of used again.
+const SESSION_IDLE_MS: f64 = 5.0 * 60_000.0;
+/// Sessions kept per connection (several runs may call at once; more are opened as needed, these are kept).
+const SESSIONS_KEPT: usize = 4;
+/// A connection's tool list is served from memory and fetched again in the background after this long.
+const TOOLS_FRESH_MS: f64 = 10.0 * 60_000.0;
 static ENV_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Z_][A-Z0-9_]{0,63}$").unwrap());
 const RESERVED_ENV: [&str; 8] = ["PATH", "HOME", "USER", "SHELL", "LANG", "TMPDIR", "CKANBAN_PORT", "CKANBAN_CALL_TOKEN"];
 static TOOL_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_.:\-]{1,100}$").unwrap());
@@ -93,6 +106,12 @@ struct Pending {
 
 /// A look at the file under the lock before a save; Err saves nothing.
 type Check<'a> = dyn Fn(&[Value]) -> Result<(), Fault> + 'a;
+
+/// A list the server hands in once it has it (Claude's own servers, the AIs and whether each is installed).
+pub type ListHook = Arc<dyn Fn() -> Vec<Value> + Send + Sync>;
+
+/// One tool call or list on an opened client, run again after a forced renewal.
+type Op<'f, T> = dyn for<'a> Fn(&'a mut Client) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<T, Fault>> + Send + 'a>> + Send + Sync + 'f;
 
 /// The passes file: read as Bun's `read()` does (missing or unreadable: no passes), changed under the lock.
 #[derive(Clone)]
@@ -280,6 +299,18 @@ pub struct SignIn {
     /// One renewal per pass at a time.
     renewing: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     stdio_timeout: Duration,
+    /// Online servers' open sessions per connection, used again (`take_session`, `put_session`): (session, last used).
+    sessions: Mutex<HashMap<String, Vec<(HttpMcp, f64)>>>,
+    /// Each connection's tools as the service lists them (with their input schemas): (fetched at, tools).
+    tool_cache: Mutex<HashMap<String, (f64, Vec<Value>)>>,
+    /// The claims of runs (set by the board at start): `/api/connection-call` checks them.
+    pub(crate) claims: OnceLock<Arc<ckanban_board::runs::connections::Connections>>,
+    /// Claude's own servers as `/api/mcp` last saw them (the server sets it; no `claude mcp list` on a request).
+    claude_list: OnceLock<ListHook>,
+    /// The AIs and whether each is installed (`GET /api/providers`' kept list).
+    ai_list: OnceLock<ListHook>,
+    /// The program runs start for a connection (`<exe> connection-mcp`).
+    exe: String,
 }
 
 impl SignIn {
@@ -296,7 +327,33 @@ impl SignIn {
             sign_ins: Mutex::new(HashMap::new()),
             renewing: Mutex::new(HashMap::new()),
             stdio_timeout: STDIO_TIMEOUT,
+            sessions: Mutex::new(HashMap::new()),
+            tool_cache: Mutex::new(HashMap::new()),
+            claims: OnceLock::new(),
+            claude_list: OnceLock::new(),
+            ai_list: OnceLock::new(),
+            exe: std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "ckanban".into()),
         })
+    }
+
+    /// The board's run claims, and the offer that gives runs their connections (`runs::offer`).
+    pub fn set_claims(self: &Arc<Self>, c: Arc<ckanban_board::runs::connections::Connections>) {
+        let me = Arc::downgrade(self);
+        c.set_offer(Arc::new(move |claims, board, ai, key| match me.upgrade() {
+            Some(s) => s.offer(claims, board, ai, key),
+            None => Default::default(),
+        }));
+        let _ = self.claims.set(c);
+    }
+
+    /// Claude's own servers (cached by `outside::mcp`) and the AIs' setup, for `GET /api/connections` and the offer.
+    pub fn set_lists(&self, claude: ListHook, ais: ListHook) {
+        let _ = self.claude_list.set(claude);
+        let _ = self.ai_list.set(ais);
+    }
+
+    fn claude_servers(&self) -> Vec<Value> {
+        self.claude_list.get().map(|f| f()).unwrap_or_default()
     }
 
     /// Runs a file job on the blocking pool (the lock may wait for Bun's write).
@@ -361,11 +418,12 @@ impl SignIn {
 
     /// Every `/api/passes...` route. None: not one of them.
     pub async fn answer(self: &Arc<Self>, c: &Call<'_>) -> Option<Answer> {
-        let parts = c.parts;
-        if parts.first().map(String::as_str) != Some("passes") {
-            return None;
+        match c.parts.first().map(String::as_str) {
+            Some("passes") => Some(self.route(c).await.unwrap_or_else(|a| a)),
+            Some("connections") => Some(self.connections_route(c).await.unwrap_or_else(|a| a)),
+            Some("connection-call") if c.parts.len() == 1 => Some(self.connection_call(c).await.unwrap_or_else(|a| a)),
+            _ => None,
         }
-        Some(self.route(c).await.unwrap_or_else(|a| a))
     }
 
     async fn route(self: &Arc<Self>, c: &Call<'_>) -> Result<Answer, Answer> {
@@ -574,7 +632,9 @@ impl SignIn {
         }
         let redirect = self.callback_url.clone();
         let current = p.get("oauth").filter(|v| js::truthy(Some(v)));
-        if current.is_none_or(|o| o.get("redirectUri") != Some(&Value::String(redirect.clone()))) {
+        // Registered again when the callback address changed, and when the old sign-in asked only for some scopes
+        // (read only, before the connection list): Sign in again then asks for the service's full access.
+        if current.is_none_or(|o| o.get("redirectUri") != Some(&Value::String(redirect.clone())) || js::truthy(o.get("scope"))) {
             let url = js::string(&p["url"]);
             let name = field(&p, "name");
             let found = async {
@@ -598,9 +658,6 @@ impl SignIn {
             o.insert("authorizationEndpoint".into(), json!(server.authorization_endpoint));
             o.insert("tokenEndpoint".into(), json!(server.token_endpoint));
             o.insert("resource".into(), json!(url));
-            if !server.read_scopes.is_empty() {
-                o.insert("scope".into(), json!(server.read_scopes.join(" ")));
-            }
             p.insert("oauth".into(), Value::Object(o));
             self.save(p.clone()).await?;
         }
@@ -641,14 +698,24 @@ impl SignIn {
         signed.insert("tokens".into(), Value::Object(tokens));
         signed.insert("status".into(), json!("connected"));
         signed.insert("error".into(), Value::Null);
+        signed.insert("signedInAt".into(), json!(ckanban_core::time::iso(now_ms())));
         self.save(signed.clone()).await?;
         let pid = field(&p, "id");
-        if let Err(e) = self.with_client(&pid, |c| Box::pin(async move { c.list_tools().await })).await {
-            let why = format!("{} signed you in but didn't let the board use its tools: {}", field(&p, "name"), e.message());
-            signed.insert("status".into(), json!("needs_reconnect"));
-            signed.insert("error".into(), json!(why));
-            self.save(signed).await?;
-            return Err(Fault::pass(502, self.mask(&why).await));
+        self.forget_sessions(&pid);
+        self.tool_cache.lock().remove(&pid);
+        match self.with_client(&pid, &|c| Box::pin(async move { c.list_tools().await })).await {
+            Ok(list) => {
+                self.tool_cache.lock().insert(pid.clone(), (now_ms(), list));
+            }
+            Err(e) => {
+                let why = format!("{} signed you in but didn't let the board use its tools: {}", field(&p, "name"), e.message());
+                // The last save wins: read again (a renewal may have saved new tokens meanwhile).
+                let mut now = self.get(&pid).await.unwrap_or(signed);
+                now.insert("status".into(), json!("needs_reconnect"));
+                now.insert("error".into(), json!(why));
+                self.save(now).await?;
+                return Err(Fault::pass(502, self.mask(&why).await));
+            }
         }
         self.get(&pid).await.ok_or_else(gone)
     }
@@ -671,7 +738,7 @@ impl SignIn {
         match self.complete(&get("state").unwrap_or_default(), &get("code").unwrap_or_default()).await {
             Ok(p) => Ok(page(
                 "Connected",
-                &format!("{} is connected for automations. You can close this tab and go back to the board.", esc(&field(&p, "name"))),
+                &format!("{} is connected. You can close this tab and go back to the board.", esc(&field(&p, "name"))),
                 200,
             )),
             Err(Fault::Pass { status, msg, .. }) => Ok(page("Not connected", &esc(&msg), status)),
@@ -692,12 +759,15 @@ impl SignIn {
     }
 
     /// `token(id)`: the access token, renewed first when it is about to run out. One renewal per pass at a time.
-    async fn token(&self, id: &str) -> Result<String, Fault> {
+    /// `refused`: the service just refused this token although it looked valid (revoked early, clock skew, no
+    /// expiry): renewed now unless another call already did.
+    async fn token(&self, id: &str, refused: Option<&str>) -> Result<String, Fault> {
+        let access = |p: &Map<String, Value>| p.get("tokens").and_then(|t| t.get("access")).map(js::string).unwrap_or_else(|| "undefined".into());
         let soon = |p: &Map<String, Value>| {
             let at = p.get("tokens").and_then(|t| t.get("expiresAt")).filter(|v| js::truthy(Some(v)));
             at.and_then(|v| v.as_str()).and_then(ckanban_core::time::parse_date).is_some_and(|ms| ms - now_ms() < RENEW_MS)
+                || refused.is_some_and(|r| access(p) == r)
         };
-        let access = |p: &Map<String, Value>| p.get("tokens").and_then(|t| t.get("access")).map(js::string).unwrap_or_else(|| "undefined".into());
         let has_tokens = |p: &Option<Map<String, Value>>| p.as_ref().is_some_and(|p| js::truthy(p.get("tokens")));
         let p = self.get(id).await;
         if !has_tokens(&p) {
@@ -724,6 +794,7 @@ impl SignIn {
     }
 
     async fn renew(&self, mut p: Map<String, Value>) -> Result<String, Fault> {
+        let id = field(&p, "id");
         let old = p.get("tokens").cloned().unwrap_or(Value::Null);
         let o = p.get("oauth").filter(|v| js::truthy(Some(v))).map(|v| v.as_object().cloned().unwrap_or_default());
         let refresh_token = old.get("refresh").filter(|v| js::truthy(Some(v))).map(js::string);
@@ -738,7 +809,11 @@ impl SignIn {
         }
         let access = js::string(&fresh["access"]);
         p.insert("tokens".into(), Value::Object(t));
-        self.save(p).await?;
+        if let Err(e) = self.save(p).await {
+            // The service may have rotated the refresh token: the old one may not work again.
+            eprintln!("ckanban-rs: {PASSES_FILE}: couldn't save {id}'s renewed sign-in: {}", e.message());
+            return Err(Fault::Auth("The board couldn't save the renewed sign-in. Sign in again in Connections.".into()));
+        }
         Ok(access)
     }
 
@@ -765,34 +840,137 @@ impl SignIn {
             if text_of(p.get("status")) == Some("pending") {
                 return Err(Fault::Auth(format!("{} isn't signed in yet: press Connect in Connections", field(&p, "name"))));
             }
-            let token = self.token(id).await?;
-            return Ok(Client::Http(HttpMcp::new(self.http.clone(), &field(&p, "url"), &token)));
+            let token = self.token(id, None).await?;
+            return Ok(Client::Http(HttpMcp::new(self.http.clone(), &field(&p, "url"), &token).with_headers(shape::headers_of(&p))));
         }
         if js::truthy(p.get("url")) {
             let secret = p.get("secret").filter(|v| !v.is_null()).map(js::string).unwrap_or_default();
-            return Ok(Client::Http(HttpMcp::new(self.http.clone(), &js::string(&p["url"]), &secret)));
+            return Ok(Client::Http(HttpMcp::new(self.http.clone(), &js::string(&p["url"]), &secret).with_headers(shape::headers_of(&p))));
         }
         Err(Fault::pass(400, format!("{} is a key for scripts ({}), not a service the board can call", field(&p, "name"), field(&p, "envName"))))
     }
 
-    /// `withClient`: opens the pass's tool server, runs `op`, closes it again. An auth failure marks the pass.
-    async fn with_client<T>(
-        &self,
-        id: &str,
-        op: impl for<'a> FnOnce(&'a mut Client) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<T, Fault>> + Send + 'a>>,
-    ) -> Result<T, Fault> {
-        let mut c = self.client_for(id).await?;
-        let r = op(&mut c).await;
-        if let Err(Fault::Auth(m)) = &r {
-            self.mark_needs_reconnect(id, m).await;
+    /// `withClient`: opens the pass's tool server, runs `op`, closes it again. An online server's session is kept and
+    /// used again by the next call (closed after 5 idle minutes or when its token changes). A sign-in the service
+    /// refuses is renewed once and the call tried again; only a second refusal marks the pass. A session the service
+    /// forgot (404) is opened again once.
+    async fn with_client<T>(&self, id: &str, op: &Op<'_, T>) -> Result<T, Fault> {
+        let p = self.require(id).await?;
+        let kind = text_of(p.get("kind")).unwrap_or("").to_string();
+        let online = kind == "mcp" || (kind == "key" && js::truthy(p.get("url")));
+        if !online {
+            let mut c = self.client_for(id).await?;
+            let r = op(&mut c).await;
+            if let Err(Fault::Auth(m)) = &r {
+                self.mark_needs_reconnect(id, m).await;
+            }
+            c.close().await;
+            return r;
         }
-        c.close().await;
-        r
+        if kind == "mcp" && text_of(p.get("status")) == Some("pending") {
+            return Err(Fault::Auth(format!("{} isn't signed in yet: press Connect in Connections", field(&p, "name"))));
+        }
+        let url = field(&p, "url");
+        let headers = shape::headers_of(&p);
+        let can_renew = kind == "mcp" && p.get("tokens").and_then(|t| t.get("refresh")).is_some_and(|r| js::truthy(Some(r)));
+        let mut refused: Option<String> = None;
+        let mut reopened = false;
+        loop {
+            let token = if kind == "mcp" {
+                self.token(id, refused.as_deref()).await?
+            } else {
+                p.get("secret").filter(|v| !v.is_null()).map(js::string).unwrap_or_default()
+            };
+            let h = self.take_session(id, &token).unwrap_or_else(|| HttpMcp::new(self.http.clone(), &url, &token).with_headers(headers.clone()));
+            let had_session = h.has_session();
+            let mut c = Client::Http(h);
+            let r = op(&mut c).await;
+            let Client::Http(h) = c else { unreachable!("an online client") };
+            match &r {
+                Err(Fault::Auth(_)) if can_renew && refused.is_none() => {
+                    close_later(h);
+                    refused = Some(token);
+                    continue;
+                }
+                Err(Fault::Auth(m)) => {
+                    close_later(h);
+                    self.mark_needs_reconnect(id, m).await;
+                }
+                Err(Fault::Other(m)) if had_session && !reopened && m == "The service answered 404" => {
+                    reopened = true;
+                    continue;
+                }
+                Ok(_) | Err(Fault::RateLimit(..)) => self.put_session(id, h),
+                Err(_) => close_later(h),
+            }
+            return r;
+        }
+    }
+
+    /// A kept session of this connection signed with `token`; stale ones (idle too long, an old token) are closed.
+    fn take_session(&self, id: &str, token: &str) -> Option<HttpMcp> {
+        let now = now_ms();
+        let mut m = self.sessions.lock();
+        let list = m.get_mut(id)?;
+        let mut found = None;
+        let mut i = list.len();
+        while i > 0 {
+            i -= 1;
+            let fresh = now - list[i].1 < SESSION_IDLE_MS && list[i].0.token() == token;
+            if !fresh {
+                close_later(list.remove(i).0);
+            } else if found.is_none() {
+                found = Some(list.remove(i).0);
+            }
+        }
+        found
+    }
+
+    fn put_session(&self, id: &str, h: HttpMcp) {
+        if !h.has_session() {
+            return;
+        }
+        let mut m = self.sessions.lock();
+        let list = m.entry(id.to_string()).or_default();
+        list.push((h, now_ms()));
+        while list.len() > SESSIONS_KEPT {
+            close_later(list.remove(0).0);
+        }
+    }
+
+    /// The connection signed in again, out or went away: its kept sessions close.
+    fn forget_sessions(&self, id: &str) {
+        let gone = self.sessions.lock().remove(id).unwrap_or_default();
+        for (h, _) in gone {
+            close_later(h);
+        }
+    }
+
+    /// The service's tool list (with input schemas), from memory when it was fetched before: fetched again in the
+    /// background after 10 minutes, so a run's start never waits on the service once it is known.
+    async fn tools_raw(self: &Arc<Self>, id: &str) -> Result<Vec<Value>, Fault> {
+        let kept = self.tool_cache.lock().get(id).cloned();
+        if let Some((at, list)) = kept {
+            if now_ms() - at > TOOLS_FRESH_MS {
+                // Marked fresh now so only one refetch runs.
+                self.tool_cache.lock().insert(id.to_string(), (now_ms(), list.clone()));
+                let (me, pid) = (self.clone(), id.to_string());
+                tokio::spawn(async move {
+                    if let Ok(l) = me.with_client(&pid, &|c| Box::pin(async move { c.list_tools().await })).await {
+                        me.tool_cache.lock().insert(pid, (now_ms(), l));
+                    }
+                });
+            }
+            return Ok(list);
+        }
+        let list = self.with_client(id, &|c| Box::pin(async move { c.list_tools().await })).await?;
+        self.tool_cache.lock().insert(id.to_string(), (now_ms(), list.clone()));
+        Ok(list)
     }
 
     /// `tools(id)`: the pass's tools as `{name, description?}` (descriptions cut to 300).
-    async fn tools(&self, id: &str) -> Result<Vec<Value>, Fault> {
-        let list = self.with_client(id, |c| Box::pin(async move { c.list_tools().await })).await?;
+    async fn tools(self: &Arc<Self>, id: &str) -> Result<Vec<Value>, Fault> {
+        let list = self.tools_raw(id).await?;
         Ok(list
             .into_iter()
             .map(|t| {
@@ -809,8 +987,11 @@ impl SignIn {
 
     /// `call(id, tool, args)`.
     async fn call(&self, id: &str, tool: &str, args: Value) -> Result<Value, Fault> {
-        let tool = tool.to_string();
-        self.with_client(id, move |c| Box::pin(async move { c.call(&tool, args).await })).await
+        self.with_client(id, &|c| {
+            let (tool, args) = (tool.to_string(), args.clone());
+            Box::pin(async move { c.call(&tool, args).await })
+        })
+        .await
     }
 
     /// `find(ref, among)`: a pass by id, Claude server name, display name or key name (any case).
@@ -847,15 +1028,18 @@ impl SignIn {
             Some(v) => js::string(v),
         };
         let (service, tool) = (s("service"), s("tool"));
+        // The automation's board (missing from an older caller: no board check, the other checks still apply).
+        let board = b.get("board").and_then(Value::as_str).map(str::to_string);
         let mut rate = 0.0f64;
-        let r = self.call_with(&passes, allowed.as_deref(), &service, &tool, b.get("args"), &mut rate).await;
+        let r = self.call_with(&passes, allowed.as_deref(), board.as_deref(), &service, &tool, b.get("args"), &mut rate).await;
         match r {
             Ok(result) => json!({ "status": 200, "body": { "result": result }, "rateLimitMs": rate }),
             Err((status, error)) => json!({ "status": status, "body": { "error": error }, "rateLimitMs": rate }),
         }
     }
 
-    async fn call_with(&self, passes: &[String], allowed: Option<&[String]>, service: &str, tool: &str, args: Option<&Value>, rate: &mut f64) -> Result<Value, (u16, String)> {
+    #[allow(clippy::too_many_arguments)]
+    async fn call_with(&self, passes: &[String], allowed: Option<&[String]>, board: Option<&str>, service: &str, tool: &str, args: Option<&Value>, rate: &mut f64) -> Result<Value, (u16, String)> {
         let all = self.blocking(|s| s.read()).await;
         let Some(p) = Self::find(&all, service, passes) else {
             let names: Vec<String> = passes
@@ -866,6 +1050,17 @@ impl SignIn {
             let tail = if names.is_empty() { "It has no connections.".to_string() } else { format!("It can use: {}.", names.join(", ")) };
             return Err((404, format!("This automation can't use \"{service}\". {tail}")));
         };
+        // The connection's own switches, read again on every call: off for automations, or for this board.
+        if shape::is_connection(&p) {
+            if !shape::automations_of(&p) {
+                return Err((403, format!("{} is off for automations. Turn it on in Connections.", field(&p, "name"))));
+            }
+            if let Some(b) = board
+                && !shape::on_board(&p, b)
+            {
+                return Err((403, format!("{} is off for automations on this board. Turn it on in Connections.", field(&p, "name"))));
+            }
+        }
         if !TOOL_NAME.is_match(tool) {
             return Err((400, "That isn't a tool name".into()));
         }
@@ -895,6 +1090,16 @@ impl SignIn {
             Err(Fault::Pass { status, msg, .. }) => Err((status, msg)),
             Err(e) => Err((502, self.mask(e.message()).await)),
         }
+    }
+}
+
+/// Closes an online server's session in the background (best effort).
+fn close_later(mut h: HttpMcp) {
+    if !h.has_session() {
+        return;
+    }
+    if let Ok(rt) = tokio::runtime::Handle::try_current() {
+        rt.spawn(async move { h.close().await });
     }
 }
 

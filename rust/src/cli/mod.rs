@@ -8,6 +8,7 @@ mod args;
 mod artifact;
 mod board;
 mod browser_mcp;
+mod connection_mcp;
 mod http;
 pub(crate) mod launchd;
 mod remote;
@@ -164,6 +165,7 @@ pub fn run(argv: &[String]) -> Option<u8> {
         Some("call") => board_cmd(board::call(rest, &client())),
         Some("mcp") if !rest.is_empty() => board_cmd(agents::mcp_command(rest)),
         Some("browser-mcp") => browser_mcp::run(rest),
+        Some("connection-mcp") => connection_mcp::run(rest),
         Some("artifact") => artifact::run(rest),
         Some("remote") if rest.first().map(String::as_str) == Some("cloudflare") => remote::cloudflare(&rest[1..]),
         Some("remote") => remote::run(rest.first().map(String::as_str)),

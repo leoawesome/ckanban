@@ -20,7 +20,7 @@ pub fn js_len(s: &str) -> usize {
 pub fn saved_secrets(passes: &[Value]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for p in passes {
-        for s in [ptr(p, "secret"), ptr(p, "tokens/access"), ptr(p, "tokens/refresh"), ptr(p, "oauth/clientSecret")] {
+        for s in [ptr(p, "secret"), ptr(p, "tokens/access"), ptr(p, "tokens/refresh"), ptr(p, "oauth/clientSecret")].into_iter().chain(header_values(p)) {
             if let Some(s) = s.filter(|s| js_len(s) >= 8)
                 && !out.iter().any(|x| x == s)
             {
@@ -37,13 +37,18 @@ pub fn saved_secrets(passes: &[Value]) -> Vec<String> {
 pub fn pass_secrets(passes: &[Value]) -> Vec<String> {
     let mut out = Vec::new();
     for p in passes {
-        for s in [ptr(p, "secret"), ptr(p, "tokens/access"), ptr(p, "tokens/refresh"), ptr(p, "oauth/clientSecret")] {
+        for s in [ptr(p, "secret"), ptr(p, "tokens/access"), ptr(p, "tokens/refresh"), ptr(p, "oauth/clientSecret")].into_iter().chain(header_values(p)) {
             if let Some(s) = s.filter(|s| js_len(s) >= 6) {
                 out.push(s.to_string());
             }
         }
     }
     out
+}
+
+/// A connection's saved extra headers (moved from a board's own tools): secrets too.
+fn header_values(p: &Value) -> impl Iterator<Item = Option<&str>> {
+    p.get("headers").and_then(Value::as_object).into_iter().flat_map(|m| m.values().map(Value::as_str))
 }
 
 fn ptr<'a>(p: &'a Value, path: &str) -> Option<&'a str> {

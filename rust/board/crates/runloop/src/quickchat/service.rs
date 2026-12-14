@@ -221,6 +221,9 @@ pub struct QuickChats {
     hooks: Mutex<Option<Arc<dyn ChatHooks>>>,
     /// The board's saved keys as a run's environment (board mode sets it; none by default).
     key_env: std::sync::OnceLock<crate::runloop::board::KeyEnv>,
+    /// The ckanban connection list for runs (board mode sets it): a normal chat's run gets the connections on for its
+    /// AI and board, never the front desk.
+    connections: std::sync::OnceLock<Arc<crate::runs::connections::Connections>>,
     /// Whether a board's list has one of the user's own Chromes (board mode sets it): Claude in Chrome only then.
     chrome_on: std::sync::OnceLock<Arc<dyn Fn(&str) -> bool + Send + Sync>>,
     /// Saves a key box's keys for a board (board mode sets it; the same store as a ticket's key box).
@@ -291,6 +294,7 @@ impl QuickChats {
                 extras: std::sync::OnceLock::new(),
                 hooks: Mutex::new(None),
                 key_env: std::sync::OnceLock::new(),
+                connections: std::sync::OnceLock::new(),
                 chrome_on: std::sync::OnceLock::new(),
                 save_keys: std::sync::OnceLock::new(),
                 mask_json: std::sync::OnceLock::new(),
@@ -306,6 +310,11 @@ impl QuickChats {
     /// The Telegram front desk plugs in (env, prompt, rights and result hooks).
     pub fn set_hooks(&self, h: Arc<dyn ChatHooks>) {
         *self.hooks.lock() = Some(h);
+    }
+
+    /// Board mode plugs in the ckanban connection list for runs.
+    pub fn set_connections(&self, c: Arc<crate::runs::connections::Connections>) {
+        let _ = self.connections.set(c);
     }
 
     /// Board mode plugs in the board's saved keys: read for each run, saved from a quick chat's key box.
@@ -686,6 +695,18 @@ impl QuickChats {
                 (setup.model, setup.effort) = crate::provider::board_model(Some(&profile), ai);
             }
             setup.cwd = PathBuf::from(profile.get("path").and_then(Value::as_str).unwrap_or("."));
+            // A normal chat (never the front desk) gets the ckanban connections on for its AI and board, under a claim
+            // that ends with this reply's run.
+            let conn_key = format!("chat:{slug}/{id}");
+            let desk = setup.narrow.is_some() || js::truthy(c.get("frontDesk"));
+            if let (false, Some(conns)) = (desk, self.connections.get().cloned()) {
+                let (sl, k) = (slug.clone(), conn_key.clone());
+                let got = tokio::task::spawn_blocking(move || conns.for_run(&sl, ai, &k)).await.unwrap_or_default();
+                if let Some(tools) = setup.tools.as_mut() {
+                    crate::runs::connections::add_servers(&mut tools.servers, &got.servers);
+                }
+                setup.hide_tools.extend(got.hide_tools);
+            }
             // A conversation that continues a lost one: the old chat as text after the message.
             let carried = if js::truthy(c.get("carryChat")) {
                 let me = self.clone();
@@ -723,6 +744,9 @@ impl QuickChats {
                 h
             };
             let out = handle.wait().await;
+            if let Some(conns) = self.connections.get() {
+                conns.release(&conn_key);
+            }
             // Stopped, crashed or cut off before its result line: what it spent is still spent (the front desk's cap).
             let (cost, began) = run.state.lock().unbilled.open();
             if began && let Some(h) = self.hooks() {

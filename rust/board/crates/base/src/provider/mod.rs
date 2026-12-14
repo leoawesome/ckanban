@@ -349,6 +349,9 @@ pub struct RunSetup {
     /// Run on this Claude account (its id), without Chrome: the lasting "Run on B" choice of a ticket (or its main
     /// ticket) that waited for Chrome's account. None: `needs_chrome` decides.
     pub account: Option<String>,
+    /// Tool name prefixes the run must not get (Claude: `--disallowedTools`): the claude.ai connector a ckanban
+    /// connection on for this run replaces, so the run doesn't get the same service twice.
+    pub hide_tools: Vec<String>,
 }
 
 /// A run with narrower rights than a chat's (the Telegram front desk). Tool names are the provider's own (Claude's

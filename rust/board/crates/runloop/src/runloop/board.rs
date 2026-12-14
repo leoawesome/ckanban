@@ -210,6 +210,8 @@ pub struct RunLoopOptions {
     pub mcp_argv: Vec<String>,
     /// The board tools' fingerprint (`toolsVersion`); None: unknown, nothing noted.
     pub tools_version: Option<String>,
+    /// The ckanban connection list for runs (claims and the server's offer; none until the server sets it).
+    pub connections: Arc<crate::runs::connections::Connections>,
 }
 
 impl RunLoopOptions {
@@ -227,6 +229,7 @@ impl RunLoopOptions {
             now: Arc::new(|| ckanban_core::time::now_ms() as f64),
             mcp_argv: vec![exe, "mcp".into()],
             tools_version: None,
+            connections: crate::runs::connections::Connections::new(),
         }
     }
 
@@ -814,6 +817,7 @@ impl RunLoop {
                 crate::git::repo::forget_repo_kind(Some(&path));
             }
             me.devices.release_all(&r.slug, &r.id);
+            me.opts.connections.release(&Self::key(&r.slug, &r.id));
             // The cards that shared the folder with it count one fewer, or lose the pill.
             me.share_changed(&r.slug, &r.id);
             // Its copy may change other files now: the "same files" warning looks again soon.
@@ -897,6 +901,7 @@ impl RunLoop {
             }
         }
         self.devices.release_all(slug, id);
+        self.opts.connections.release(&Self::key(slug, id));
         self.share_changed(slug, id);
         if self.get(slug, id).is_some()
             && let Err((_, e)) = self.tickets.patch(slug, id, patch)

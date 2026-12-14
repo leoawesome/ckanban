@@ -1,6 +1,6 @@
 //! The tool servers a pass reaches (ports of `src/integrations/mcp-client.ts` and `stdio-client.ts`): an online MCP
-//! server over streamable HTTP, or a program on this computer over stdio (newline-delimited JSON-RPC). One client per
-//! piece of work; nothing is kept between them.
+//! server over streamable HTTP, or a program on this computer over stdio (newline-delimited JSON-RPC). A program gets
+//! one client per piece of work; an online server's session may be kept and used again (`SignIn`'s session pool).
 
 use std::collections::HashMap;
 use std::process::Stdio;
@@ -76,6 +76,14 @@ impl Client {
         }
     }
 
+    /// A tools/call result as the server sent it (`content`, `isError`, `structuredContent`): a run's call.
+    pub async fn call_raw(&mut self, name: &str, args: Value) -> Result<Value, Fault> {
+        match self {
+            Client::Http(c) => c.call_raw(name, args).await,
+            Client::Stdio(c) => c.call_raw(name, args).await,
+        }
+    }
+
     pub async fn close(&mut self) {
         match self {
             Client::Http(c) => c.close().await,
@@ -89,6 +97,8 @@ pub struct HttpMcp {
     http: Http,
     url: String,
     token: String,
+    /// More headers the connection was saved with (moved from a board's own tools).
+    extra: Vec<(String, String)>,
     session: Option<String>,
     next_id: u64,
     ready: bool,
@@ -96,17 +106,36 @@ pub struct HttpMcp {
 
 impl HttpMcp {
     pub fn new(http: Http, url: &str, token: &str) -> Self {
-        HttpMcp { http, url: url.to_string(), token: token.to_string(), session: None, next_id: 1, ready: false }
+        HttpMcp { http, url: url.to_string(), token: token.to_string(), extra: Vec::new(), session: None, next_id: 1, ready: false }
+    }
+
+    /// With more headers (never one of the protocol's own: those are set last and win).
+    pub fn with_headers(mut self, extra: Vec<(String, String)>) -> Self {
+        self.extra = extra;
+        self
+    }
+
+    /// The token this session signs its requests with.
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+
+    /// The server gave this client a session (it is worth keeping).
+    pub fn has_session(&self) -> bool {
+        self.session.is_some()
     }
 
     async fn post(&self, body: &Value) -> Result<super::http::Reply, Fault> {
         let auth = format!("Bearer {}", self.token);
-        let mut headers = vec![
+        let own = ["content-type", "accept", "authorization", "mcp-protocol-version", "mcp-session-id"];
+        let mut headers: Vec<(&str, &str)> =
+            self.extra.iter().filter(|(k, _)| !own.contains(&k.to_ascii_lowercase().as_str())).map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        headers.extend([
             ("content-type", "application/json"),
             ("accept", "application/json, text/event-stream"),
             ("authorization", auth.as_str()),
             ("mcp-protocol-version", PROTOCOL),
-        ];
+        ]);
         if let Some(s) = &self.session {
             headers.push(("mcp-session-id", s.as_str()));
         }
@@ -187,6 +216,11 @@ impl HttpMcp {
         self.init().await?;
         let r = self.request("tools/call", json!({ "name": name, "arguments": args })).await?;
         tool_answer(name, &r)
+    }
+
+    pub async fn call_raw(&mut self, name: &str, args: Value) -> Result<Value, Fault> {
+        self.init().await?;
+        self.request("tools/call", json!({ "name": name, "arguments": args })).await
     }
 
     /// Ends the session on the server (best effort).
@@ -342,6 +376,11 @@ impl StdioMcp {
         self.init().await?;
         let r = self.request("tools/call", json!({ "name": name, "arguments": args })).await?;
         tool_answer(name, &r)
+    }
+
+    pub async fn call_raw(&mut self, name: &str, args: Value) -> Result<Value, Fault> {
+        self.init().await?;
+        self.request("tools/call", json!({ "name": name, "arguments": args })).await
     }
 
     /// Kills the program's whole process group.

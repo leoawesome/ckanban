@@ -73,6 +73,11 @@ pub fn run_args(s: &RunSetup) -> Vec<String> {
         disallowed.push("Bash".into());
     }
     disallowed.extend(connectors.disallowed);
+    for t in &s.hide_tools {
+        if !disallowed.contains(t) {
+            disallowed.push(t.clone());
+        }
+    }
     let narrow = s.narrow.clone().unwrap_or_default();
     disallowed.extend(narrow.denied);
     let (session_id, resume) = match &s.conversation {

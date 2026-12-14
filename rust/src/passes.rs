@@ -40,6 +40,9 @@ pub const PASSES_FILE: &str = "automation-passes.json";
 /// length gets 413.
 const BODY_LIMIT: usize = 1 << 20;
 
+/// Which automations use a pass: its id, how many, their names.
+pub(crate) type Used = (String, u64, Vec<Value>);
+
 /// Called after Rust changed the passes file: Bun hears of it and tells the UI.
 pub type Notify = Arc<dyn Fn(&str) + Send + Sync>;
 
@@ -466,11 +469,15 @@ impl Passes {
         Ok(clean.into_iter().map(|(env, _, _)| env).collect())
     }
 
-    /// `GET /api/passes`. None: Bun answers.
-    pub(crate) fn list(&self) -> Option<Value> {
-        let passes = read_passes(&self.file)?;
+    /// Which automations use each pass: `(pass id, how many, their names)`, from every board's automations (a few small
+    /// files per board). None: a board or an automation can't be read the way Bun read it.
+    pub(crate) fn used(&self) -> Option<Vec<Used>> {
+        self.used_and_count().map(|(u, _)| u)
+    }
+
+    fn used_and_count(&self) -> Option<(Vec<Used>, u64)> {
         let profiles = self.dir.list_profiles().ok()?;
-        let mut used: Vec<(String, u64, Vec<Value>)> = Vec::new();
+        let mut used: Vec<Used> = Vec::new();
         let mut automations = 0u64;
         for p in &profiles {
             let loops = list_loops(&self.dir.profile_dir(p.slug()?).join("loops"))?;
@@ -494,6 +501,13 @@ impl Passes {
                 }
             }
         }
+        Some((used, automations))
+    }
+
+    /// `GET /api/passes`. None: Bun answers.
+    pub(crate) fn list(&self) -> Option<Value> {
+        let passes = read_passes(&self.file)?;
+        let (used, automations) = self.used_and_count()?;
         let secrets6 = mask::pass_secrets(&passes);
         let list: Vec<Value> = passes
             .iter()

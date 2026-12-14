@@ -201,6 +201,12 @@ impl Mcp {
         json!({ "servers": servers, "unparsed": i.unparsed, "checkedAt": i.checked_at, "checking": i.inflight, "error": i.error })
     }
 
+    /// Claude's own servers as the last `claude mcp list` saw them (name, scope, transport, target, status): kept in
+    /// memory, nothing run. The connection list and runs' offer read it.
+    pub fn claude_list(&self) -> Vec<Value> {
+        self.inner.lock().servers.iter().cloned().map(Value::Object).collect()
+    }
+
     /// Whether any server (Claude's or a board's) is connected: the helper's check-in offer.
     pub fn any_connected(&self) -> bool {
         self.all().iter().any(|s| self::parse::s(s, "status") == "connected")

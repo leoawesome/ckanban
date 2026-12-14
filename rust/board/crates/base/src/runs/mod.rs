@@ -12,6 +12,7 @@
 //! | `run_log` | `run-log.ts` | plain or compressed logs, restore, settle, `append_line` under the log's lock |
 //! | `run_log_compress` | `run-log-compress.ts` | compressing old Done logs, report-only with `CKANBAN_RUST_DELETE=0` |
 //! | `connectors` | `connectors.ts` | unused tools, claude.ai connectors |
+//! | `connections` | (new) | the ckanban connection list for runs: claims and the per-run offer |
 //! | `model_versions` | `model-versions.ts` | versions learned from init events |
 //! | `awake` | `awake.ts` | `caffeinate` while there is work |
 //! | `live_cut` | `live-cut.ts` | `LiveCut`, the event stream's `ActivityCut` |
@@ -20,6 +21,7 @@
 pub mod activity;
 pub mod activity_digest;
 pub mod awake;
+pub mod connections;
 pub mod connectors;
 pub mod js;
 pub mod live_cut;

@@ -383,7 +383,7 @@ impl Schedules {
         if let Some(live) = self.grants.lock().get_mut(token) {
             live.used.insert(key);
         }
-        let body = json!({ "service": service, "tool": tool, "args": args, "passes": g.passes, "allowed": g.allowed });
+        let body = json!({ "service": service, "tool": tool, "args": args, "passes": g.passes, "allowed": g.allowed, "board": g.board });
         let answer = crate::tickets::writer::block(self.d.satellite.pass_call(body)).map_err(|e| fail(502, self.d.passes.mask(&e)))?;
         let rate = answer.get("rateLimitMs").and_then(Value::as_f64).unwrap_or(0.0);
         if rate > 0.0
@@ -408,7 +408,7 @@ impl Schedules {
             return (run, Grant::default());
         }
         let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(raw);
-        let grant = Grant { passes: passes.to_vec(), allowed, used: BTreeSet::new(), expires: self.now() + 10.0 * 60_000.0, rate_limit_ms: 0.0 };
+        let grant = Grant { board: slug.to_string(), passes: passes.to_vec(), allowed, used: BTreeSet::new(), expires: self.now() + 10.0 * 60_000.0, rate_limit_ms: 0.0 };
         self.grants.lock().insert(token.clone(), grant);
         let shim = self.shim.lock().clone().unwrap_or_else(|| super::script::ckanban_shim(&self.d.root));
         let env = script_env(&shim, self.d.port, &token, &self.d.passes.env_for(passes, slug));
