@@ -1,9 +1,11 @@
 //! Looks (contracts/looks.md): other ways to draw the board. A user's look is a folder in `<data>/looks/<id>/` with a
 //! `look.json` manifest and one `index.html`. This module lists them and hands a look's page to the board's page,
-//! which runs it in a locked-down frame (web/src/features/looks/frame.ts). Read only: nothing here writes a look.
+//! which runs it in a locked-down frame (web/src/features/looks/frame.ts). Only install.rs writes a look.
 //!
 //! - `GET /api/looks`: the looks in the folder, each with what is wrong with it if it can't be used.
 //! - `GET /api/looks/<id>`: one look's manifest and its index.html as text.
+//! - `POST /api/looks`: the page's "Make a copy to change" adds a look (the user only; install.rs, which also holds the
+//!   install that `ckanban look install` and the MCP tool `install_look` use).
 //!
 //! The page is handed over as JSON data, never served as a page of the board's own address, so a look can't run with
 //! the board's origin even if someone opens the address in a tab. Files are read safely: the id is a plain folder name
@@ -66,6 +68,8 @@ pub fn valid_id(id: &str) -> bool {
 #[derive(Debug, PartialEq)]
 pub enum Route {
     List,
+    /// `POST /api/looks`: add a look (the caller must be the user, checked by the server first).
+    Add,
     One(String),
     NotFound,
 }
@@ -74,6 +78,9 @@ pub fn route_of(method: &Method, path: &str) -> Option<Route> {
     let rest = path.strip_prefix("/api/looks")?;
     if !(rest.is_empty() || rest.starts_with('/')) {
         return None;
+    }
+    if method == Method::POST && matches!(rest, "" | "/") {
+        return Some(Route::Add);
     }
     if method != Method::GET {
         return Some(Route::NotFound);
@@ -96,6 +103,15 @@ pub fn answer(root: &Path, route: Route) -> Response<Body> {
             Err(Problem { status, text }) => respond(status, &json!({ "error": text })),
         },
         Route::NotFound => respond(StatusCode::NOT_FOUND, &json!({ "error": "not found" })),
+        Route::Add => respond(StatusCode::NOT_FOUND, &json!({ "error": "not found" })),
+    }
+}
+
+/// The answer to `POST /api/looks` from the user (blocking file writes: call it on the blocking pool).
+pub fn answer_add(root: &Path, body: &[u8]) -> Response<Body> {
+    match install::add_from_page(root, body) {
+        Ok(done) => respond(StatusCode::CREATED, &done.json()),
+        Err(Problem { status, text }) => respond(status, &json!({ "error": text })),
     }
 }
 
@@ -169,6 +185,9 @@ pub fn list(root: &Path) -> Value {
         "guide": dir.join(GUIDE_NAME).to_string_lossy(),
         "looks": looks,
         "more": total.saturating_sub(looks.len()),
+        // The board's kit and what each kit added (the guide's "What's new for looks"), for the update notice.
+        "boardKit": install::kit(),
+        "whatsNew": install::whats_new().iter().map(|(kit, text)| json!({ "kit": kit, "text": text })).collect::<Vec<_>>(),
     })
 }
 
@@ -318,6 +337,8 @@ pub fn install_guide(root: &Path) -> std::io::Result<()> {
         let _ = std::fs::remove_file(&tmp);
     })
 }
+
+pub mod install;
 
 #[cfg(test)]
 mod tests;

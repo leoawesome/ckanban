@@ -10,6 +10,7 @@ mod board;
 mod browser_mcp;
 mod http;
 pub(crate) mod launchd;
+mod look;
 mod remote;
 pub(crate) mod systemd;
 mod text;
@@ -100,6 +101,8 @@ Usage:
                        Publish a page to claude.ai (works from headless board runs)
   ckanban artifact read <url> [--out <file>]
                        Save an artifact's page source to a local file
+  ckanban look install <folder> --id <id> [--replace]
+                       Check a look (look.json and index.html) and put it in the looks folder
   ckanban call <service> <tool> ['<json arguments>']
                        From an automation's check script: call a tool of a service connected for automations
 {TICKET_USAGE}
@@ -165,6 +168,7 @@ pub fn run(argv: &[String]) -> Option<u8> {
         Some("mcp") if !rest.is_empty() => board_cmd(agents::mcp_command(rest)),
         Some("browser-mcp") => browser_mcp::run(rest),
         Some("artifact") => artifact::run(rest),
+        Some("look" | "looks") => look::run(rest),
         Some("remote") if rest.first().map(String::as_str) == Some("cloudflare") => remote::cloudflare(&rest[1..]),
         Some("remote") => remote::run(rest.first().map(String::as_str)),
         Some("update") => update::run(VERSION),

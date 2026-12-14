@@ -21,6 +21,13 @@ to open a ticket, its chat or the Inbox.
 - `builtin.ts`: looks that ship with the app: a folder `builtin/<id>/` with `look.json` and `index.html`, written
   only against the kit like a user's look. `looksApi.ts`: the server's `GET /api/looks` and `GET /api/looks/:id`
   (`rust/src/looks/`), which read the user's looks in `<data>/looks/`.
+- Making looks: `NewLookDialog.tsx` (New look and "Ask Claude to change it": a small job on this board, tagged `look`)
+  and `lookTicket.ts` (pure, tested in `lookTicket.test.ts`: the job's text, which tells the run to write
+  `<outputs>/look/` and call `install_look`; the look id from the words; the "Look folder" line that ties a ticket to
+  its look). The Looks list shows open look tickets as "Claude is making it" rows, offers "Make a copy to change" on
+  built-in looks (`POST /api/looks`, `addLook` in looksApi.ts) and the "New in this update" notice when the board's kit
+  (`boardKit`, `whatsNew` from the guide) is newer than a look's. The install and its checks: `rust/src/looks/install.rs`
+  (`ckanban look install`, `rust/src/cli/look.rs`; the MCP tool `install_look`, `rust/src/mcp/looks.rs`).
 - Test looks: `test/fixtures/looks/` (a sample and a probe that tries every way out).
 
 To take looks out: delete this folder and `rust/src/looks/`, and undo the few lines that use them (the report of

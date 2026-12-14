@@ -2,9 +2,10 @@
 // names; links out of the folder, hard links, odd files and big pages are refused; the phone gets the same answers;
 // the guide is in the looks folder after start-up.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { cpSync, linkSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, linkSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { type Daemon, startDaemon } from "./daemon";
+import { startMcp } from "./mcp";
 import { phone, writeRemoteJson } from "./phone";
 
 const REPO = resolve(import.meta.dir, "..", "..");
@@ -108,7 +109,10 @@ describe("looks: list and read, never outside the looks folder", () => {
     expect(await raw.text()).not.toContain(SECRET);
   });
 
-  test("looks are read only: every other method is 404", async () => {
+  test("looks are read only: every other method is 404, and adding one is for the user only", async () => {
+    const add = await d.api("POST", "/api/looks", { id: "sneaky", name: "x", kit: 1, html: "x" });
+    expect(add.status).toBe(403);
+    expect(existsSync(join(d.home, "looks", "sneaky"))).toBe(false);
     for (const m of ["POST", "PUT", "PATCH", "DELETE"]) {
       const r = await d.api(m, "/api/looks/sample", m === "DELETE" ? undefined : { html: "x" });
       expect({ m, status: r.status }).toEqual({ m, status: 404 });
@@ -125,5 +129,89 @@ describe("looks: list and read, never outside the looks folder", () => {
     // Without the owner's login the gate refuses before any look is read.
     const no = await phone(d, "GET", "/api/looks/sample", undefined, { "tailscale-user-login": "" });
     expect(no.status).toBe(403);
+  });
+});
+
+describe("looks: installing one (ckanban look install, install_look)", () => {
+  const src = (name: string, files: Record<string, string> = {}) => {
+    const dir = join(d.home, "..", `src-${name}`);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "look.json"), JSON.stringify({ name: `Look ${name}`, kit: 1 }));
+    writeFileSync(join(dir, "index.html"), `<p>${name}</p>`);
+    for (const [f, text] of Object.entries(files)) writeFileSync(join(dir, f), text);
+    return dir;
+  };
+  const looksNow = () => readdirSync(join(d.home, "looks")).sort();
+
+  test("the list carries the board's kit and what's new", async () => {
+    const r = await d.api("GET", "/api/looks");
+    expect(r.data.boardKit).toBe(1);
+    expect(r.data.whatsNew[0].kit).toBe(1);
+    expect(r.data.whatsNew[0].text).toContain("the first kit");
+  });
+
+  test("the command installs a good look, refuses to replace it by accident, and replaces it on purpose", async () => {
+    const dir = src("good");
+    const r = await d.cli(["look", "install", dir, "--id", "good"]);
+    expect(r).toMatchObject({ code: 0, stderr: "" });
+    expect(r.stdout).toContain('Installed the look "Look good" (kit 1)');
+    expect(readFileSync(join(d.home, "looks", "good", "index.html"), "utf8")).toBe("<p>good</p>");
+    const again = await d.cli(["look", "install", dir, "--id", "good"]);
+    expect(again.code).toBe(1);
+    expect(again.stderr).toContain("already a look named");
+    writeFileSync(join(dir, "index.html"), "<p>v2</p>");
+    expect((await d.cli(["look", "install", dir, "--id", "good", "--replace"])).stdout).toContain("Replaced");
+    expect(readFileSync(join(d.home, "looks", "good", "index.html"), "utf8")).toBe("<p>v2</p>");
+    expect(readdirSync(join(d.home, "looks", ".old")).some((n) => n.startsWith("good-"))).toBe(true);
+    const listed = (await d.api("GET", "/api/looks")).data.looks.map((l: any) => l.id);
+    expect(listed).toContain("good");
+    expect(listed).not.toContain(".old");
+  });
+
+  test("the command refuses bad names, paths and files, and writes nothing", async () => {
+    const before = looksNow();
+    const ok = src("ok");
+    for (const id of ["../escape", "a/b", "..", "Bad", ".old", ""]) {
+      const r = await d.cli(["look", "install", ok, "--id", id]);
+      expect({ id, code: r.code }).toEqual({ id, code: 1 });
+    }
+    const extra = src("extra", { "notes.md": "x" });
+    expect((await d.cli(["look", "install", extra, "--id", "extra"])).stderr).toContain("only look.json and index.html");
+    const linked = src("linked-page");
+    rmSync(join(linked, "index.html"));
+    symlinkSync(join(d.home, "outside", "index.html"), join(linked, "index.html"));
+    expect((await d.cli(["look", "install", linked, "--id", "linkedpage"])).stderr).toContain("is a link");
+    symlinkSync(ok, join(d.home, "..", "src-link"));
+    expect((await d.cli(["look", "install", join(d.home, "..", "src-link"), "--id", "via-link"])).stderr).toContain("is a link");
+    const big = src("big2", { "index.html": "x".repeat(2 * 1024 * 1024 + 1) });
+    expect((await d.cli(["look", "install", big, "--id", "big2"])).stderr).toContain("too big");
+    expect((await d.cli(["look", "install", "--id", "x"])).stderr).toContain("usage: ckanban look install");
+    expect(looksNow()).toEqual(before);
+    expect(existsSync(join(d.home, "escape"))).toBe(false);
+  });
+
+  test("install_look in a board run takes the look only from that run's outputs folder", async () => {
+    expect((await d.api("POST", "/api/profiles", { name: "Looks", path: d.project })).status).toBe(201);
+    const t = await d.api("POST", "/api/profiles/looks/tickets", { title: "Make a look: test" });
+    expect(t.status).toBe(201);
+    const out = join(d.home, "profiles", "looks", "tickets", t.data.id, "outputs", "look");
+    mkdirSync(out, { recursive: true });
+    writeFileSync(join(out, "look.json"), JSON.stringify({ name: "From a run", kit: 1 }));
+    writeFileSync(join(out, "index.html"), "<p>run</p>");
+    const run = await startMcp(d, { env: { CKANBAN_TICKET: `looks/${t.data.id}` } });
+    try {
+      const other = await run.call("install_look", { id: "from-elsewhere", from: src("elsewhere") });
+      expect(other.isError).toBe(true);
+      expect(other.text).toContain("only from your own outputs folder");
+      const bad = await run.call("install_look", { id: "../x" });
+      expect(bad.isError).toBe(true);
+      const r = await run.call("install_look", { id: "from-run" });
+      expect(r.isError ?? false).toBe(false);
+      expect(r.text).toContain('Installed the look "From a run"');
+      expect(readFileSync(join(d.home, "looks", "from-run", "index.html"), "utf8")).toBe("<p>run</p>");
+      expect((await run.call("install_look", { id: "from-run" })).text).toContain("already a look named");
+    } finally {
+      await run.close();
+    }
   });
 });

@@ -7664,6 +7664,25 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 .looks-hint { margin: var(--sp-3) 0 0; overflow-wrap: anywhere; }
 .looks-hint .link-btn { display: inline-flex; align-items: center; gap: var(--sp-2); }
 .looks-foot { margin: var(--sp-5) 0 0; }
+/* Making looks (NewLookDialog.tsx): change and copy links under a look's line, looks Claude is making, the update
+   notice, New look, and the New look form. */
+.look-row-text .look-row-act { align-self: flex-start; margin-top: var(--sp-1); font-size: var(--fs-xs); }
+.look-row-text small.look-row-busy { color: var(--info); }
+.look-row-busy .link-btn { font-size: inherit; }
+.look-thumb.making { animation: skeleton-pulse 1.4s ease-in-out infinite; }
+.banner.looks-update { flex-wrap: wrap; row-gap: var(--sp-2); margin: 0 0 var(--sp-3); border: 0; border-radius: var(--r-md); background: var(--info-soft); }
+.banner.looks-update > span { flex: 1 1 260px; }
+.banner.looks-update b { display: block; }
+.looks-new { margin: var(--sp-3) 0 0; }
+.looks-new .btn { display: inline-flex; align-items: center; gap: var(--sp-2); }
+.new-look-form textarea { font-size: var(--fs-lg); min-height: 96px; }
+.new-look-hint { margin: 0; }
+.new-look-examples { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+@media (max-width: 720px) {
+  .look-row-text .look-row-act, .look-row-busy .link-btn { min-height: var(--tap); font-size: var(--fs-sm); }
+  .looks-new .btn, .banner.looks-update .btn, .new-look-form .form-actions .btn { min-height: var(--tap); }
+  .new-look-examples .chip { min-height: var(--tap); }
+}
 @media (max-width: 720px) {
   .look-switch-row { padding: var(--sp-2) var(--sp-4) 0; }
   .look-switch-row .look-seg { display: flex; width: 100%; }
@@ -7677,4 +7696,5 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 @media (prefers-reduced-motion: reduce) {
   .look-wait { animation: none; opacity: 1; }
   .look-row.skeleton .look-row-text b, .look-row.skeleton .look-row-text small { animation: none; }
+  .look-thumb.making { animation: none; opacity: 0.6; }
 }

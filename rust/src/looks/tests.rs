@@ -35,7 +35,9 @@ fn routes_take_only_get_and_plain_ids() {
     for p in ["/api/looks/..", "/api/looks/%2e%2e", "/api/looks/a/index.html", "/api/looks/../tickets", "/api/looks/a%2fb", "/api/looks//etc"] {
         assert_eq!(route_of(&Method::GET, p), Some(Route::NotFound), "{p}");
     }
-    assert_eq!(route_of(&Method::POST, "/api/looks"), Some(Route::NotFound));
+    assert_eq!(route_of(&Method::POST, "/api/looks"), Some(Route::Add));
+    assert_eq!(route_of(&Method::POST, "/api/looks/pixel"), Some(Route::NotFound));
+    assert_eq!(route_of(&Method::PUT, "/api/looks"), Some(Route::NotFound));
     assert_eq!(route_of(&Method::DELETE, "/api/looks/pixel"), Some(Route::NotFound));
     assert_eq!(route_of(&Method::GET, "/api/looksy"), None);
     assert_eq!(route_of(&Method::GET, "/api/tickets"), None);

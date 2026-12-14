@@ -3,6 +3,7 @@
 // top bar beside the board picker; on a phone the switch is a row over the board (only once another look was picked)
 // and Looks is in the More sheet.
 import { useCallback, useMemo, useState, type ReactNode } from "react";
+import type { Ticket } from "../../lib/api";
 import { BUILTIN_LOOKS } from "./builtin";
 import { LooksDialog } from "./LooksDialog";
 import { BOARD, parseKey, pickLook, useLookChoice } from "./lookChoice";
@@ -23,12 +24,15 @@ function otherName(key: string, saved: string): string {
   return "Board";
 }
 
-/** The Looks list's open state and its dialog, for App: put `dialog` anywhere, call `openList` from any button. */
-export function useLooksList(): { openList: () => void; dialog: ReactNode } {
+/** The Looks list's open state and its dialog, for App: put `dialog` anywhere, call `openList` from any button.
+ *  `board`, `tickets` and `onOpenTicket`: the board in view, for New look and the looks Claude is making. */
+export function useLooksList(board?: string, tickets?: Ticket[], onOpenTicket?: (id: string) => void): { openList: () => void; dialog: ReactNode } {
   const [open, setOpen] = useState(false);
   const { use } = useLookChoice();
   const openList = useCallback(() => setOpen(true), []);
-  const dialog = useMemo(() => (open ? <LooksDialog current={use} onClose={() => setOpen(false)} /> : null), [open, use]);
+  const dialog = useMemo(() => (open
+    ? <LooksDialog current={use} onClose={() => setOpen(false)} board={board} tickets={tickets} onOpenTicket={onOpenTicket} />
+    : null), [open, use, board, tickets, onOpenTicket]);
   return { openList, dialog };
 }
 

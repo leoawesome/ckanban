@@ -97,6 +97,8 @@ Usage:
                        Publish a page to claude.ai (works from headless board runs)
   ckanban artifact read <url> [--out <file>]
                        Save an artifact's page source to a local file
+  ckanban look install <folder> --id <id> [--replace]
+                       Check a look (look.json and index.html) and put it in the looks folder
   ckanban call <service> <tool> ['<json arguments>']
                        From an automation's check script: call a tool of a service connected for automations
 ${TICKET_USAGE}
@@ -574,6 +576,23 @@ No HTTP and no daemon. First runs a headless `claude -p` with `CLAUDE_CODE_ARTIF
 - `artifact publish-output <file> [--name <output name>] [--url <artifact url>]` (internal: the Rust board's Share menu runs it): a Markdown file (by `--name`, else the file name) is made into a standalone page first, as the Share menu always did; anything but Markdown and HTML is refused. Prints the outcome as one JSON line and exits 0 either way: `{"ok":true,"kind":"publish","url":...,"text":...}` or `{"ok":false,"error":...}`.
 - Anything else: stderr (two lines) `usage: ckanban artifact publish <file> [--url <artifact url>] [--title <title>]` / `       ckanban artifact read <url> [--out <file>]`, exit 1.
 
+### `ckanban look install <folder> --id <id> [--replace]`
+
+No HTTP and no daemon (`rust/src/cli/look.rs`, checks in `rust/src/looks/install.rs`; `look` and `looks` both work).
+Puts a look into `<root>/looks/<id>/` (contracts/looks.md "Asking Claude for a look"). Refused, with nothing
+written: an id that isn't 1 to 48 of `a-z 0-9 - _` starting with a letter or digit; a folder that is missing, a link
+or not a folder; anything in it but `look.json` and `index.html` (a `.DS_Store` is skipped), including subfolders and
+links; either file a link, not a regular file, a hard link, or over its cap (16 KB, 2 MB); a manifest that isn't valid
+or asks for a kit newer than the board's; a page that isn't UTF-8 or is empty; an existing look of that id without
+`--replace` (with it the old folder moves to `<root>/looks/.old/<id>-<millis>`, the newest three kept); a new look
+when the folder already holds 50. The files are written into a new hidden folder `<root>/looks/.new-…` and renamed
+into place.
+
+- Success: stdout `Installed the look "<name>" (kit <n>) in <path>. Open the board's Looks list and press Use.`
+  (`Replaced` when it replaced one), exit 0.
+- Refused: stderr `Nothing was installed: <why>`, exit 1. Bad arguments: stderr
+  `usage: ckanban look install <folder> --id <id> [--replace]`, exit 1.
+
 ### `ckanban remote on|off|status`
 
 No HTTP. Reads and writes `<root>/remote.json` (the daemon re-reads it) and drives the `tailscale` CLI (the Tailscale app's own binary when present, else `tailscale` on PATH) with `tailscale serve` to proxy to the phone listener on 127.0.0.1. Phone listener port: `CKANBAN_REMOTE_PORT`, else `config.json` `remotePort`, else board port + 1. No action means `status`.
@@ -785,8 +804,9 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `delete_huddle_preset` | DELETE `{p}/huddle-presets/{name}[?scope=board\|global]` | delete or reset a preset |
 | `read_artifact` | none (local Claude Code helper session) | read a claude.ai artifact's HTML |
 | `publish_artifact` | none (writes the page under `CKANBAN_OUTPUT_DIR`, local helper session) | publish an HTML page as a claude.ai artifact |
+| `install_look` | none (local files: `<root>/looks/`, checked as `ckanban look install`) | install a look; in a board run only from its own `<root>/profiles/<board>/tickets/<id>/outputs/look/` (`from` refused), outside a run from `from` (a full path); refused for huddle helpers |
 
-73 tools in total (the table above lists every one). Huddle, huddle preset, schedule run and job calls carry `x-ckanban-source: mcp` plus `x-ckanban-run` / `x-ckanban-huddle-agent` when set; most other changing calls carry `x-ckanban-run` when in a run.
+74 tools in total (the table above lists every one). Huddle, huddle preset, schedule run and job calls carry `x-ckanban-source: mcp` plus `x-ckanban-run` / `x-ckanban-huddle-agent` when set; most other changing calls carry `x-ckanban-run` when in a run.
 
 ### Tool arguments (`tools/list`)
 
@@ -867,6 +887,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `update_job` | `profile` string, `id`* string, `name` string, `at` string, `action` object |  |
 | `cancel_job` | `profile` string, `id`* string |  |
 | `run_job_now` | `profile` string, `id`* string |  |
+| `install_look` | `id`* string, `replace` boolean, `from` string |  |
 
 ## 7. Not covered here
 

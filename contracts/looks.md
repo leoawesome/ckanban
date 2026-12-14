@@ -36,6 +36,29 @@ every one the moment it is added (put styles in a `<style>`).
 To try it: open the board, press **Looks** in the top bar, find it under **Yours** and press **Use**. The Looks list
 also says what is wrong with a look that can't load.
 
+## Asking Claude for a look
+
+The Looks list has **New look**: describe it in your own words and the board starts a small job ("Make a look: …")
+whose run reads this guide and writes the look. Your own looks have **Ask Claude to change it**, built-in ones **Make a
+copy to change** (the copy lands under Yours first). While the job runs the look shows under Yours as "Claude is
+making it", linked to its job.
+
+How a run puts a look in place (the looks folder is outside the project folder a run works in):
+1. It writes the two files into its own outputs folder, in `look/`: `<outputs folder>/look/look.json` and
+   `<outputs folder>/look/index.html`, nothing else in that folder.
+2. It calls the board tool `install_look` with the look's id (`replace: true` only when asked to change that look).
+   Inside a board run the tool takes the look only from that run's own `look/` folder. Outside the board, run
+   `ckanban look install <folder> --id <id> [--replace]` yourself.
+3. The install checks the look and refuses, writing nothing, when: the id isn't a plain name (above); the folder or a
+   file is a link, a hard link or not a regular file; the folder holds anything but `look.json` and `index.html`;
+   a file is over its size; the manifest is invalid or asks for a newer kit than the board has; the page isn't UTF-8
+   text; a look of that id is already there (without replace); there are already 50 looks. It then puts the look in
+   place in one step. A replaced look's old folder is kept in `looks/.old/` (the newest three per look), so a change
+   can be undone by moving it back.
+
+When the board gets a newer kit, the Looks list says what's new (from "What's new for looks" below) and offers "Add it
+to <look>", which starts a job to change that look. The look keeps working as it was until then.
+
 ## What a look can and can't do
 
 A look runs in a locked-down frame. It can:

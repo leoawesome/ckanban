@@ -18,8 +18,14 @@ export interface LooksList {
   looks: LookEntry[];
   /** Folders left out of the list (it is capped). */
   more: number;
+  /** The board's kit version and what each kit added (the guide's "What's new for looks"); missing on an older board. */
+  boardKit?: number;
+  whatsNew?: { kit: number; text: string }[];
 }
 export interface LookPage { id: string; name: string; description: string; kit: number; html: string }
 
 export const listLooks = () => req<LooksList>("GET", "/api/looks");
 export const readLook = (id: string) => req<LookPage>("GET", `/api/looks/${encodeURIComponent(id)}`);
+/** "Make a copy to change": adds a look to the looks folder (the board checks it as `ckanban look install` does). */
+export const addLook = (look: { id: string; name: string; description: string; kit: number; html: string }) =>
+  req<{ id: string; name: string; kit: number; replaced: boolean }>("POST", "/api/looks", look);

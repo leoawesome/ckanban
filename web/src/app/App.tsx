@@ -250,7 +250,6 @@ export function App() {
   const phone = usePhone();
   // Looks (features/looks): the look this device shows in the board area, and the Looks list.
   const lookUse = useLookChoice().use;
-  const looks = useLooksList();
   const phoneRef = useRef(phone);
   phoneRef.current = phone;
   // Phone home is the board (bottom tab bar: Board, Inbox, Ask); More opens the header menu as a sheet, with Team first.
@@ -643,6 +642,8 @@ export function App() {
   );
 
   const profile = useMemo(() => profiles?.find((p) => p.slug === slug) ?? null, [profiles, slug]);
+  // The Looks list, with New look on this board and its open look tickets.
+  const looks = useLooksList(profile?.slug, tickets, openCard);
   const ticketsLoaded = !!slug && loadedSlug === slug;
   const open = tickets.find((t) => t.id === openId) ?? null;
   // The side panel column (computers): the board gets narrower; an open ticket sits between the board and the column
