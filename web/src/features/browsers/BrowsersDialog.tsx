@@ -543,7 +543,9 @@ function BoardsThatUse({ browser: b, state, setState }: { browser: BoardBrowserV
   const me: BrowserPick = { kind: "board", id: b.id };
   const mine = (x: BrowserPick) => x.kind === "board" && x.id === b.id;
   const toggle = async (slug: string, list: BrowserPick[], on: boolean) => {
-    const next = on ? [...(list.length ? list : boardAllowed(state, null)), me] : list.filter((x) => !mine(x));
+    // A removed browser still on the board's list is left out: the server refuses a list that names one.
+    const kept = (list.length ? list : boardAllowed(state, null)).filter((x) => !isGone(x, state));
+    const next = on ? [...kept, me] : kept.filter((x) => !mine(x));
     setBusy(slug);
     setError(null);
     try {
