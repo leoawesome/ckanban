@@ -33,6 +33,9 @@ import { PhoneAccessDialog } from "../features/settings/PhoneAccessDialog";
 import { MoreSheet, PHONE_TAB_NAMES, PhoneNav, type PhoneTab } from "./PhoneNav";
 import { useAppBadge } from "../features/helper/appBadge";
 import { useBoardSounds } from "../features/helper/useBoardSounds";
+import { useShipEvents } from "../features/ship/useShipEvents";
+import { ShipMoment } from "../features/ship/ShipMoment";
+import { markLeaving } from "../features/ship/shipFx";
 import { QuickChatPane } from "../features/quickchat/QuickChat";
 import { usePhone } from "../hooks/usePhone";
 import { StatusPill, UsageBox, type UsageRequest } from "../features/usage/UsagePill";
@@ -495,6 +498,8 @@ export function App() {
   const needYouKeys = useMemo(() => (inboxLoaded ? inbox.map((i) => `${i.profile}/${i.id}`) : null), [inbox, inboxLoaded]);
   const runTickets = useMemo(() => tickets.filter((t) => onBoard(t)), [tickets]);
   useBoardSounds({ needYouKeys, watching: slug && openId ? `${slug}/${openId}` : null, tickets: runTickets, board: slug, onRunsEnded });
+  // Cards reaching Done on the board shown: the "shipped" and "landed" moments (ship/shipEvents.ts onShip).
+  useShipEvents({ tickets: runTickets, board: slug });
   useEffect(() => () => clearTimeout(ranOutTimer.current), []);
   // Cards remember whether each ticket was working (Card.tsx): forget tickets no longer in the list.
   useEffect(() => {
@@ -611,7 +616,11 @@ export function App() {
             // A finished ticket not loaded yet stays one of Done's unloaded cards.
             if (i < 0) return joinsBoard(e.ticket) ? [...ts, merged] : ts;
             // Claude moved it to another column (the board's own moves already show it there): show the move.
-            if (boardColumnOf(ts[i]) !== boardColumnOf(merged)) noteServerMove(merged.id, boardColumnOf(merged));
+            if (boardColumnOf(ts[i]) !== boardColumnOf(merged)) {
+              noteServerMove(merged.id, boardColumnOf(merged));
+              // Reaching Done: its card is copied as it leaves, for the shipping moment (ship/).
+              if (boardColumnOf(merged) === "done") markLeaving([merged.id]);
+            }
             const next = ts.slice();
             next[i] = merged;
             return next;
@@ -1234,6 +1243,7 @@ export function App() {
               <SetupChecklist key={profile.slug} slug={profile.slug} ranTicket={doneUnseen > 0 || tickets.some((t) => t.status === "review" || t.status === "done")}
                 onNewTicket={() => setNewTicket(true)} onAlerts={() => setNotifications("push")} onPhone={() => setPhoneAccess(true)} />
             ) : undefined} />
+          <ShipMoment board={slug} tickets={tickets} />
         </>
       )}
       {phone && profile && (
