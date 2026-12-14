@@ -7623,14 +7623,16 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 .look-seg button { border-radius: var(--r-pill); max-width: var(--look-switch-max); overflow: hidden; text-overflow: ellipsis; touch-action: manipulation; }
 .look-seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .look-area { flex: 1; min-height: 0; position: relative; display: flex; }
-.look-frame { flex: 1; display: block; width: 100%; height: 100%; border: 0; background: var(--bg); }
+/* Stretched by the flex row (a percentage height would fall back to the frame's own 150px). */
+.look-frame { flex: 1; align-self: stretch; display: block; min-width: 0; border: 0; background: var(--bg); }
 /* While the look starts: a quiet spinner, only once it takes longer than a moment (MASTER: nothing under 300ms). */
 .look-wait { position: absolute; top: var(--sp-4); right: var(--sp-5); pointer-events: none; opacity: 0; animation: look-wait-in var(--dur-base) var(--ease-out) 300ms forwards; }
 @keyframes look-wait-in { to { opacity: 1; } }
 .banner.look-note { flex-wrap: wrap; row-gap: var(--sp-2); }
 .banner.look-note > span { flex: 1 1 260px; }
+.looks-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-2) var(--sp-5) var(--sp-5); }
 .looks-dialog .looks-sec { margin: var(--sp-5) 0 var(--sp-2); font-size: var(--fs-xs); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
-.looks-dialog .looks-sec:first-of-type { margin-top: 0; }
+.looks-body > .looks-sec:first-of-type { margin-top: 0; }
 .looks-list { list-style: none; margin: 0; padding: 0; }
 .look-row { display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-3) 0; border-top: 1px solid var(--border); }
 .look-thumb {

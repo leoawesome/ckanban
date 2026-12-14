@@ -277,7 +277,7 @@ fn read_in(dir: &OwnedFd, name: &str, max: u64) -> Result<Vec<u8>, Problem> {
         return Err(unusable(format!("{name} has another name elsewhere (a hard link); copy the file into the look's folder instead.")));
     }
     if meta.len() > max {
-        return Err(problem(StatusCode::PAYLOAD_TOO_LARGE, format!("{name} is too big ({} KB; at most {} KB).", meta.len() / 1024, max / 1024)));
+        return Err(problem(StatusCode::PAYLOAD_TOO_LARGE, format!("{name} is too big (at most {} KB).", max / 1024)));
     }
     let mut out = Vec::with_capacity(meta.len() as usize);
     f.by_ref().take(max + 1).read_to_end(&mut out).map_err(|e| unusable(format!("{name} can't be read ({e}).")))?;

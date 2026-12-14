@@ -72,6 +72,7 @@ export function LooksDialog({ current, onClose, top, actions }: {
 
   return (
     <Modal title="Looks" onClose={onClose} className="looks-dialog">
+      <div className="looks-body">
       {top}
       <p className="looks-sec" id="looks-built">Built in</p>
       <ul className="looks-list" aria-labelledby="looks-built">
@@ -104,6 +105,7 @@ export function LooksDialog({ current, onClose, top, actions }: {
         feature reaches every look. A look can read the board and open things; it can't start, move or delete anything,
         or reach the internet.
       </p>
+      </div>
     </Modal>
   );
 }

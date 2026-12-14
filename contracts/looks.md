@@ -157,7 +157,7 @@ square box with `overflow: hidden`, make the image `frames * 100%` wide and move
 { type: "event", kit: 1, event: "shipped" | "landed" | "question" | "run-started" | "run-ended", id, title, at }
 ```
 
-- `shipped`: a ticket reached Done. `landed`: a whole feature did.
+- `shipped`: a ticket reached Done. `landed`: a whole feature did (its card also gets a `shipped` first, so play one or the other).
 - `question`: a ticket started needing the user.
 - `run-started`, `run-ended`: a ticket's run started or ended.
 

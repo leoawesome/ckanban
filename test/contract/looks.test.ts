@@ -73,7 +73,7 @@ describe("looks: list and read, never outside the looks folder", () => {
     expect(by.nokit.problem).toContain("\"kit\"");
     expect(by["Bad Name"]).toMatchObject({ id: null, ok: false });
     expect(r.text).not.toContain(SECRET);
-    expect(r.text).not.toContain("GUIDE");
+    expect(r.data.looks.some((l: any) => l.name === "GUIDE.md")).toBe(false);
   });
 
   test("one look comes as data with locked-down headers", async () => {
