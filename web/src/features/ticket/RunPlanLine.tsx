@@ -1,5 +1,6 @@
 // The opened ticket's run plan, folded to one line at the top of the chat (desktop and phone): the segmented bar,
-// "Step 3 of 7", the step on now and "updated N min ago". Tapping it opens the full list as a dropdown that floats over
+// "Step 3 of 7", the step on now with how long it has run (ticking), and "updated N min ago" (on a phone the step's time
+// takes that place while a step runs). Tapping it opens the full list as a dropdown that floats over
 // the chat; tapping the line again, anywhere outside, or Escape closes it. After the run the line is greyed and says
 // "5 of 7 done" with "2 left open"; on a phone, a plan with nothing left open is then one plain row without the bar.
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
@@ -10,7 +11,7 @@ import { usePhone } from "../../hooks/usePhone";
 import { useLayer } from "../../lib/layers";
 import { PlanBar } from "../board/PlanBar";
 import { PlanSteps } from "../board/PlanSteps";
-import { ago, planFoot, planLive, progressLine, shortAge } from "../board/runPlan";
+import { ago, planFoot, planLive, progressLine, shortAge, stepDuration } from "../board/runPlan";
 
 export function RunPlanLine({ ticket, working }: { ticket: Ticket; working: boolean }) {
   const phone = usePhone();
@@ -23,7 +24,9 @@ export function RunPlanLine({ ticket, working }: { ticket: Ticket; working: bool
   const dropId = useId();
   const plan = ticket.runPlan ?? null;
   const live = !!plan && planLive(ticket, plan, working);
-  const now = useNow(!!plan);
+  // The step on now, when the run works and the step has a start time: its time ticks by the second.
+  const doing = live ? plan?.items.find((i) => i.state === "doing" && i.startedAt) ?? null : null;
+  const now = useNow(doing ? "second" : !!plan);
   const line = progressLine(plan, live);
 
   // Escape closes the open list first (a layer above the ticket panel), then the next Escape the ticket.
@@ -59,7 +62,9 @@ export function RunPlanLine({ ticket, working }: { ticket: Ticket; working: bool
   if (!plan || !line) return null;
   // After the run: when it ended, if that run wrote this plan; otherwise when the plan last changed.
   const ended = !live && ticket.runEndedAt && ticket.runEndedAt >= plan.at ? ticket.runEndedAt : null;
-  const age = phone ? shortAge(ended ?? plan.at, now) : ended ? `ended ${ago(ended, now)}` : `updated ${ago(plan.at, now)}`;
+  const stepMs = doing?.startedAt ? now - Date.parse(doing.startedAt) : NaN;
+  const stepTime = Number.isFinite(stepMs) ? stepDuration(stepMs, !phone) : "";
+  const age = phone && stepTime ? "" : phone ? shortAge(ended ?? plan.at, now) : ended ? `ended ${ago(ended, now)}` : `updated ${ago(plan.at, now)}`;
   const started = plan.runStartedAt ? ago(plan.runStartedAt, now) : "";
   // Phones, a finished plan (run over, no step left open): one plain 44px row with no bar and no box, so it takes
   // little room above the chat; a tap still opens the list. A step left open keeps the full line.
@@ -74,6 +79,7 @@ export function RunPlanLine({ ticket, working }: { ticket: Ticket; working: bool
         <span className="plan-strip-cur">
           {live ? line.text : line.left > 0 && <span className="plan-tag open">{line.text}</span>}
         </span>
+        {stepTime && <span className="plan-strip-time"><span className="sr-only">running for </span>{stepTime}</span>}
         {age && <span className="plan-strip-age">{age}</span>}
       </button>
       {!slim && <PlanBar line={line} className="plan-strip-bar" />}

@@ -88,7 +88,7 @@ pub fn plan_patch(cur: &Map<String, Value>, items: Vec<(String, String)>, at: &s
     };
     let saved_items: Vec<&Map<String, Value>> =
         same_run.and_then(|s| s.get("items")?.as_array()).map(|a| a.iter().filter_map(Value::as_object).collect()).unwrap_or_default();
-    // The run's tool time so far, when the run loop counts it for this run (Claude runs); None: steps get no split.
+    // The run's tool time so far, when the run loop counted any tool call in this run; None: steps get no split.
     let snap: Option<Map<String, Value>> = cur
         .get("runTools")
         .and_then(Value::as_object)

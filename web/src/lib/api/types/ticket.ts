@@ -132,7 +132,7 @@ export interface RunPlanItem {
   tools?: Record<string, number>;
 }
 
-/** The run's tool time so far by kind (ms), kept while a Claude run works, and the call on now. */
+/** The run's tool time so far by kind (ms), kept while a run works, and the call on now. */
 export interface RunTools {
   run: string | null;
   ms: Record<string, number>;
@@ -183,7 +183,7 @@ export interface Ticket {
   runPlan?: RunPlan | null;
   /** Older runs' plans, newest first. */
   runPlanHistory?: RunPlan[] | null;
-  /** The run's tool time so far (Claude runs), split into each plan step's time. */
+  /** The run's tool time so far (runs that made a tool call), split into each plan step's time. */
   runTools?: RunTools | null;
   lastRunAt: string | null;
   /** When the current run or chat reply started (live elapsed time on the card). */

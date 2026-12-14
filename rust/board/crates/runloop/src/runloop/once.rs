@@ -1110,16 +1110,11 @@ impl RunLoop {
         }
     }
 
-    /// Adds up the run's tool time by kind (Claude runs only: other AIs send other events) and saves it on the ticket
-    /// as `runTools`, at most about once a second and whenever a call ends.
+    /// Adds up the run's tool time by kind and saves it on the ticket as `runTools`, when a call starts or ends (at
+    /// most about once a second while none ends). Every AI's events come here in Claude's shape with Claude's tool
+    /// names (Codex and ACP translate theirs), so this works for all of them.
     fn watch_tool_time(&self, slug: &str, id: &str, live: &Arc<Mutex<Live>>, ev: &Value) {
-        let fresh = {
-            let l = live.lock();
-            if l.provider.id() != crate::provider::CLAUDE {
-                return;
-            }
-            l.tools.run.is_none()
-        };
+        let fresh = live.lock().tools.run.is_none();
         if fresh {
             let Some(t) = self.get(slug, id) else { return };
             let run = t.get("runStartedAt").cloned().unwrap_or(Value::Null);

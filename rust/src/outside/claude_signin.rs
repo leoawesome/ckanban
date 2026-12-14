@@ -860,6 +860,13 @@ mod tests {
         bin.to_string_lossy().into_owned()
     }
 
+    /// How long a test gives the fake `claude` to print its link: the board's own wait. A fresh script on a busy Mac
+    /// (other builds, security software checking each new file) can take several seconds to start, and a test only
+    /// waits as long as it needs.
+    const LINK_WAIT: Duration = Duration::from_secs(20);
+    /// The "left open" stop in the tests that wait for it: long enough for a slow start to write its pid first.
+    const SHORT_TIMEOUT: Duration = Duration::from_secs(8);
+
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("ck-claude-signin-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
@@ -885,7 +892,7 @@ exit 1
     fn sign(dir: &std::path::Path, script: &str) -> (Arc<ClaudeSignIn>, Arc<Mutex<Vec<Value>>>) {
         let events = Arc::new(Mutex::new(Vec::new()));
         let ev = events.clone();
-        let o = Options { bin: fake(dir, script), link_wait: Duration::from_secs(5), paste_wait: Duration::from_secs(5), ..Options::new() };
+        let o = Options { bin: fake(dir, script), link_wait: LINK_WAIT, paste_wait: Duration::from_secs(5), ..Options::new() };
         (ClaudeSignIn::new(o, dir.to_path_buf(), Arc::new(move |v| ev.lock().push(v))), events)
     }
 
@@ -1006,12 +1013,12 @@ exit 1
     async fn a_sign_in_left_open_is_stopped() {
         let d = tmp("timeout");
         let script = SCRIPT.replace("[ -n \"$CLAUDECODE\" ]", "echo $$ > \"$(dirname \"$0\")/pid\"\n[ -n \"$CLAUDECODE\" ]");
-        let o = Options { bin: fake(&d, &script), link_wait: Duration::from_secs(5), timeout: Duration::from_secs(3), ..Options::new() };
+        let o = Options { bin: fake(&d, &script), link_wait: LINK_WAIT, timeout: SHORT_TIMEOUT, ..Options::new() };
         let s = ClaudeSignIn::new(o, d.clone(), Arc::new(|_| {}));
         s.begin(None).await;
-        // The stop comes 3 s after the start (time for a busy machine to start the script and
+        // The stop comes 8 s after the start (time for a busy machine to start the script and
         // write its pid); a busy machine may take longer to report it.
-        for _ in 0..200 {
+        for _ in 0..300 {
             if s.state(false)["login"]["state"] == "failed" {
                 break;
             }
@@ -1095,8 +1102,9 @@ exit 1
         std::process::Command::new("/bin/kill").args(["-0", pid.trim()]).status().unwrap().success()
     }
 
+    /// Waits up to 20 s for `pid` to end (past SHORT_TIMEOUT, for the tests that wait for the timeout's stop).
     async fn gone(pid: &str) -> bool {
-        for _ in 0..50 {
+        for _ in 0..200 {
             if !alive(pid) {
                 return true;
             }
@@ -1131,7 +1139,7 @@ exit 1
         let v = s.begin(None).await;
         assert!(gone(&kid).await, "a new start left {kid}");
         s.cancel(v["login"]["id"].as_u64().unwrap());
-        let o = Options { bin: d.join("claude").to_string_lossy().into_owned(), link_wait: Duration::from_secs(5), timeout: Duration::from_secs(2), ..Options::new() };
+        let o = Options { bin: d.join("claude").to_string_lossy().into_owned(), link_wait: LINK_WAIT, timeout: SHORT_TIMEOUT, ..Options::new() };
         let s = ClaudeSignIn::new(o, d.clone(), Arc::new(|_| {}));
         s.begin(None).await;
         let kid2 = std::fs::read_to_string(d.join("kid")).unwrap();

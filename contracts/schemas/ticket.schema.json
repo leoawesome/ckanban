@@ -41,7 +41,7 @@
     },
     "runTools": {
       "type": ["object", "null"],
-      "description": "A Claude run's tool time so far, by kind in ms (device, build, tests, browser, helpers, shell, other; overlapping calls count once), and the call on now since when; kept by the run loop from its live events.",
+      "description": "A run's tool time so far, by kind in ms (device, build, tests, browser, helpers, shell, other; overlapping calls count once), and the call on now since when; kept by the run loop from its live events.",
       "properties": { "run": { "type": ["string", "null"] }, "ms": { "$ref": "#/$defs/obj" }, "open": { "$ref": "#/$defs/nullableObj" } }
     },
     "runPlanHistory": { "type": "array", "maxItems": 10, "description": "Earlier runs' lists, newest first.", "items": { "type": "object" } },

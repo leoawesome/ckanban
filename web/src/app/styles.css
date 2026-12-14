@@ -1706,6 +1706,7 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .plan-strip-lbl { flex: none; font-weight: 600; }
 .plan-strip-cnt { flex: none; font-weight: 600; color: var(--info); white-space: nowrap; }
 .plan-strip-cur { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-strip-time { flex: none; color: var(--info); font-size: var(--fs-xs); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .plan-strip-age { flex: none; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
 .plan-strip-bar { margin: 0 var(--sp-4) var(--sp-3h); }
 /* Phones, a finished plan with nothing left open: one plain 44px row across the chat, no box and no bar (RunPlanLine.tsx). */

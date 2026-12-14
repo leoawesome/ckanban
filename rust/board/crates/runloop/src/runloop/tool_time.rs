@@ -1,4 +1,4 @@
-//! Where a run's time goes: while a Claude run works, the board adds up the wall time its tool calls take, by kind
+//! Where a run's time goes: while a run works (any AI: their events arrive in Claude's shape), the board adds up the wall time its tool calls take, by kind
 //! (builds, tests, shell commands, browser, waiting for a shared device, helpers, other tools), from the live events
 //! it already gets. Nothing reads a transcript or log. The counts are saved on the ticket as
 //! `runTools {run, ms: {kind: ms}, open: {kind, since} | null}`; `set_plan` copies them into each step
