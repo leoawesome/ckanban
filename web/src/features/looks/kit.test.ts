@@ -139,7 +139,7 @@ describe("the locked-down frame", () => {
     const script = lookDocument("").match(/<script>([\s\S]*?)<\/script>/)![1];
     expect(() => new Function(script)).not.toThrow();
     for (const hook of ['"createElement"', '"createElementNS"', '"innerHTML"', '"outerHTML"', '"insertAdjacentHTML"', '"setHTMLUnsafe"',
-      '"parseFromString"', '"createContextualFragment"', '"execCommand"', '"write"', '"writeln"', '"XSLTProcessor"', "MutationObserver", '"define"', "RA=Reflect.apply"]) {
+      '"parseFromString"', '"createContextualFragment"', '"execCommand"', '"write"', '"writeln"', '"XSLTProcessor"', "MutationObserver", '"define"', "RA=Reflect.apply", '"appendChild"', '"insertBefore"', '"replaceWith"', '"insertNode"', '"text/html"']) {
       expect(script).toContain(hook);
     }
     expect(lookDocument("")).toContain(`<meta http-equiv="x-dns-prefetch-control" content="off">`);

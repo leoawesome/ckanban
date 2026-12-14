@@ -63,8 +63,10 @@ export const cleanHtml = (html: string) => html.replace(BLOCKED_TAG, "<$1$2x-$3"
  * takes away WebRTC (a peer connection can reach outside servers, and no policy blocks it in every browser), turns
  * off DNS prefetching, and keeps blocked elements (BLOCKED) out of the page: every way a script can make one is
  * replaced (createElement(NS), innerHTML, outerHTML, insertAdjacentHTML, setHTML(Unsafe), parseHTML(Unsafe),
- * DOMParser, createContextualFragment, execCommand, customElements.define with `extends`), document.write is gone (its
- * pieces could join into a tag) and so is XSLT. The page's own text was cleaned before it loaded (lookDocument).
+ * DOMParser (text/html only), createContextualFragment, execCommand, customElements.define with `extends`),
+ * document.write is gone (its pieces could join into a tag) and so is XSLT, and every way a node joins a tree
+ * (appendChild, insertBefore, append, before, replaceWith, insertNode...) refuses one that is or holds a blocked
+ * element, wherever it was made (another document, an XML entity). The page's own text was cleaned before it loaded.
  *
  * The look's script runs in the same window and can change any built-in after this, so the replacements never call
  * through anything it can reach: every original is kept here at the start and called with the saved Reflect.apply, tag
@@ -104,11 +106,23 @@ if(def)lock(CR,"define",{writable:false,value:function(name,ctor,opts){var x=opt
 if(x===undefined)return RA(def,this,[name,ctor]);var e=S(x);if(bad(e))throw new TypeError("A look can't extend <"+e+">");return RA(def,this,[name,ctor,{extends:e}])}});
 set(E,"innerHTML");set(E,"outerHTML");set(R,"innerHTML");
 arg(E,"insertAdjacentHTML",1);arg(E,"setHTMLUnsafe",0);arg(E,"setHTML",0);arg(R,"setHTMLUnsafe",0);arg(R,"setHTML",0);
-arg(Document,"parseHTMLUnsafe",0);arg(Document,"parseHTML",0);arg(W.DOMParser&&DOMParser.prototype,"parseFromString",0);
+arg(Document,"parseHTMLUnsafe",0);arg(Document,"parseHTML",0);
 arg(W.Range&&Range.prototype,"createContextualFragment",0);arg(D,"execCommand",2);
 none(D,"write");none(D,"writeln");none(D,"open");
 var QS=E.querySelectorAll,RM=E.remove,SEL=${JSON.stringify(BLOCKED.replace(/\|/g, ","))},LN=GD(E,"localName").get,NT=GD(Node.prototype,"nodeType").get,
 AN=GD(MutationRecord.prototype,"addedNodes").get,NL=GD(NodeList.prototype,"length").get,IT=NodeList.prototype.item;
+var FQ=DocumentFragment.prototype.querySelectorAll;
+function risky(x){if(x===null||(typeof x!=="object"&&typeof x!=="function"))return false;var t;try{t=RA(NT,x,[])}catch(e){return false}
+if(t===1){var l=S(RA(LN,x,[]));return BAD[local(l,0,l.length)]===1||RA(NL,RA(QS,x,[SEL]),[])>0}
+if(t===11)return RA(NL,RA(FQ,x,[SEL]),[])>0;return false}
+function guard(o,k){var f=o&&o[k];if(typeof f!=="function")return;lock(o,k,{writable:false,value:function(){var L=arguments.length;
+for(var i=0;i<L;i++)if(risky(arguments[i]))throw new TypeError("A look can't add <link>, frame or object elements");return RA(f,this,arguments)}})}
+var NP=Node.prototype,ins=[[NP,"appendChild","insertBefore","replaceChild"],[E,"append","prepend","before","after","replaceWith","replaceChildren","insertAdjacentElement","moveBefore"],
+[D,"append","prepend","replaceChildren","moveBefore"],[DocumentFragment.prototype,"append","prepend","replaceChildren","moveBefore"],
+[CharacterData.prototype,"before","after","replaceWith"],[DocumentType.prototype,"before","after","replaceWith"],[W.Range&&Range.prototype,"insertNode","surroundContents"]];
+for(i=0;i<ins.length;i++)for(var j=1;j<ins[i].length;j++)guard(ins[i][0],ins[i][j]);
+var PF=W.DOMParser&&DOMParser.prototype.parseFromString;
+if(PF)lock(DOMParser.prototype,"parseFromString",{writable:false,value:function(t,ty){var y=S(ty);if(y!=="text/html")throw new TypeError("A look can parse only text/html");return RA(PF,this,[clean(t),y])}});
 function cut(n){if(!n||RA(NT,n,[])!==1)return;var l=S(RA(LN,n,[]));if(BAD[local(l,0,l.length)]===1){RA(RM,n,[]);return}
 var q=RA(QS,n,[SEL]),c=RA(NL,q,[]);for(var j=0;j<c;j++)RA(RM,RA(IT,q,[j]),[])}
 new MutationObserver(function(ms){for(var i=0;i<ms.length;i++){var a=RA(AN,ms[i],[]),c=RA(NL,a,[]);for(var j=0;j<c;j++)cut(RA(IT,a,[j]))}}).observe(document,{childList:true,subtree:true});

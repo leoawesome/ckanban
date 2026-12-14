@@ -50,7 +50,8 @@ It can't, and trying fails quietly or with an error in the look's own console:
 - use `localStorage`, `sessionStorage`, IndexedDB or cookies (the frame has no origin of its own); keep any state you
   need in memory: the board sends everything again when the look loads;
 - make `<link>`, `<iframe>`, `<frame>`, `<object>` or `<embed>` elements, in its page or from script (they become plain
-  `x-link`, `x-iframe`... elements), extend them with `customElements.define`, or use `document.write`.
+  `x-link`, `x-iframe`... elements; adding one made some other way throws), extend them with
+  `customElements.define`, use `document.write`, or parse anything but `text/html` with `DOMParser`.
 
 How sure is the network block? The frame's sandbox and content security policy are the browser's own, and hold.
 One gap is the browser's: Chrome fetches the address of a `<link rel="prerender">` without asking the policy, so
