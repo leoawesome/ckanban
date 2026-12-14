@@ -106,7 +106,7 @@ test("a schedule's Chrome pick is copied onto every ticket it creates", async ()
   const outside = await d.api("POST", base, { name: "Post", title: "Post {date}", body: "Post it.", cron: "0 3 * * *", browsers: pick });
   expect(outside.status).toBe(400);
   expect(outside.data.error).toBe(
-    '"Work" isn\'t on the Sched board\'s browser list (it can use: Biz). Change the list in More, Browsers, Browsers each board uses.',
+    '"Work" isn\'t on the Sched board\'s browser list (it can use: Biz). Change the list in the Browsers window, under Browsers each board uses.',
   );
   // The user puts that Chrome (and Biz) on the board's list: the schedule may pick either.
   expect((await asUser(d.url, "PATCH", `/api/profiles/${SLUG}`, { browsers: [{ kind: "board", id: "biz" }, { kind: "chrome", id: "dev-work-1" }] })).status).toBe(200);
@@ -120,7 +120,7 @@ test("a schedule's Chrome pick is copied onto every ticket it creates", async ()
   // A Chrome the board doesn't know, or a bad shape, is refused; nothing changes.
   const unknown = await d.api("PATCH", `${base}/${id}`, { browsers: [{ kind: "chrome", id: "dev-nope" }] });
   expect(unknown.status).toBe(400);
-  expect(unknown.data.error).toBe("That Chrome isn't in More, Browsers.");
+  expect(unknown.data.error).toBe("That Chrome isn't in the Browsers window.");
   expect((await d.api("PATCH", `${base}/${id}`, { browsers: "dev-work-1" })).status).toBe(400);
   expect(JSON.parse(readFileSync(file, "utf8")).browsers).toEqual(pick);
 
@@ -143,11 +143,11 @@ test("a schedule's Chrome pick is copied onto every ticket it creates", async ()
   const anyPick = await d.api("PATCH", `${base}/${id}`, { browsers: [{ kind: "any" }] }, { ...run, "x-ckanban-huddle-agent": "qa" });
   expect(anyPick.status).toBe(200);
   expect(anyPick.data.browsers).toEqual([{ kind: "any" }]);
-  // A board browser More, Browsers doesn't know is refused by name, from a run as from the user; nothing changes.
+  // A board browser the Browsers window doesn't know is refused by name, from a run as from the user; nothing changes.
   for (const h of [run, undefined]) {
     const nope = await d.api("PATCH", `${base}/${id}`, { browsers: [{ kind: "board", id: "nope-browser" }] }, h);
     expect(nope.status).toBe(400);
-    expect(nope.data.error).toBe('There is no board browser "nope-browser": More, Browsers lists them.');
+    expect(nope.data.error).toBe('There is no board browser "nope-browser": the Browsers window lists them.');
   }
   expect(JSON.parse(readFileSync(file, "utf8")).browsers).toEqual([{ kind: "any" }]);
   // A run on another board: the history and pausedBy name its board, and its ticket is found there.
@@ -167,7 +167,7 @@ test("a schedule's Chrome pick is copied onto every ticket it creates", async ()
   // Control characters are left out of the id an error repeats.
   const ctl = await d.api("PATCH", `${base}/${id}`, { browsers: [{ kind: "board", id: "bad\nid\u001b" }] }, run);
   expect(ctl.status).toBe(400);
-  expect(ctl.data.error).toBe('There is no board browser "badid": More, Browsers lists them.');
+  expect(ctl.data.error).toBe('There is no board browser "badid": the Browsers window lists them.');
   // A schedule that doesn't exist is 404.
   const gone = await d.api("PATCH", `${base}/nosuchsc`, { browsers: [{ kind: "board", id: "biz" }] }, run);
   expect(gone.status).toBe(404);

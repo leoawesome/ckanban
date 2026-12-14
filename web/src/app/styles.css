@@ -3095,6 +3095,8 @@ button.badge.job-chip:hover { filter: brightness(0.96); text-decoration: underli
 /* Terminal, Files, Claude and Team: one group. Where only icons show, the name appears under the icon on hover or focus. */
 .tool-group { display: flex; align-items: center; gap: var(--sp-1); padding: var(--sp-1); border-radius: var(--r-md); border: 1px solid var(--border); }
 .tool-group .btn { padding: var(--sp-2) var(--sp-3); }
+/* Browsers (beside Panels, App.tsx): a one-button group in the Panels frame; its name hides with Panels' below 1360px. */
+.browsers-group { position: relative; }
 @media (max-width: 1360px) {
   .topbar .tool-group .icon-label:is(:hover, :focus-visible) .label {
     display: block; position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); z-index: var(--z-panel); pointer-events: none;
@@ -6419,7 +6421,7 @@ button.composer-old:hover { color: var(--text); }
   /* 28px to look at in the stacked box, 44px to tap: an invisible strip above and below. */
   .ctx-chip::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: var(--tap); translate: 0 -50%; }
 }
-/* More, Browsers: the parts of a browser's page shared with the old cards (BrowsersDialog.tsx; the frame is .bw-*). */
+/* The Browsers window: the parts of a browser's page shared with the old cards (BrowsersDialog.tsx; the frame is .bw-*). */
 .browser { border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-3h) var(--sp-4); display: flex; align-items: flex-start; gap: var(--sp-4); }
 .browser > .browser-dot { margin-top: var(--sp-4); }
 .browser-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--ok); flex: none; }

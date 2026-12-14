@@ -256,7 +256,7 @@ impl Browsers {
         let board = self.lookup.profile(slug).and_then(|p| p.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)).unwrap_or_else(|| slug.to_string());
         let names: Vec<String> = allowed.picks.iter().map(|p| self.pick_name(p)).collect();
         let can = if names.is_empty() { "no browsers".to_string() } else { names.join(", ") };
-        format!("nothing on the {board} board's browser list works for this run (it can use: {can}). Change the list in More, Browsers, Browsers each board uses.")
+        format!("nothing on the {board} board's browser list works for this run (it can use: {can}). Change the list in the Browsers window, under Browsers each board uses.")
     }
 
     /// A ticket's or schedule's picks to save on a board: Err(the refusal) for the first one outside its list.
@@ -546,7 +546,7 @@ mod tests {
         assert!(kanban.has_board(&default) && !kanban.any_own_chrome());
         // Saving: a pick outside the list is refused with the words the user reads.
         let wa = chromes::BrowserPick { kind: "board".into(), id: Some("biz-whatsapp".into()), note: None };
-        let want = format!("\"Biz WhatsApp\" isn't on the kanban board's browser list (it can use: {default_name}). Change the list in More, Browsers, Browsers each board uses.");
+        let want = format!("\"Biz WhatsApp\" isn't on the kanban board's browser list (it can use: {default_name}). Change the list in the Browsers window, under Browsers each board uses.");
         assert_eq!(b.check_picks("kanban", std::slice::from_ref(&wa)).unwrap_err(), want);
         assert!(b.check_picks("fatt", std::slice::from_ref(&wa)).is_ok());
         let own = chromes::BrowserPick { kind: "chrome".into(), id: Some("dev-1".into()), note: None };
@@ -567,7 +567,7 @@ mod tests {
         assert!(b.board_browsers.granted(&k, "biz-whatsapp").is_none());
         assert_eq!(b.check_board_browser("kanban", "biz-whatsapp").unwrap_err(), want);
         // A removed browser is named in words, as the UI shows it, never by its id.
-        let gone = format!("\"Personal whatsapp (removed)\" isn't on the kanban board's browser list (it can use: {default_name}). Change the list in More, Browsers, Browsers each board uses.");
+        let gone = format!("\"Personal whatsapp (removed)\" isn't on the kanban board's browser list (it can use: {default_name}). Change the list in the Browsers window, under Browsers each board uses.");
         assert_eq!(b.check_board_browser("kanban", "personal-whatsapp").unwrap_err(), gone);
         let gone_pick = chromes::BrowserPick { kind: "board".into(), id: Some("personal-whatsapp".into()), note: None };
         assert_eq!(b.check_picks("kanban", &[gone_pick]).unwrap_err(), gone);

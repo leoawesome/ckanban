@@ -58,7 +58,7 @@ export function cleanPicks(draft: BrowserPick[]): BrowserPick[] | null {
 }
 
 
-/** Opens More, Browsers from anywhere (App listens), e.g. the "Need another browser?" link of a ticket's pick. */
+/** Opens the Browsers window from anywhere (App listens), e.g. the "Need another browser?" link of a ticket's pick. */
 export const OPEN_BROWSERS_EVENT = "ckanban:open-browsers";
 export const openBrowsers = () => window.dispatchEvent(new CustomEvent(OPEN_BROWSERS_EVENT));
 
@@ -213,7 +213,7 @@ export function BoardBrowsersChoice({ state, draft, onChange }: { state: Browser
 /**
  * A ticket's or schedule's browsers (mockup c): follow the board's (or feature's) choice, or only some of the
  * browsers the board can use. Nothing outside the board's list is offered; a saved pick outside it shows, marked,
- * so it can be unticked. Ends with a link to More, Browsers to add one to the board.
+ * so it can be unticked. Ends with a link to the Browsers window to add one to the board.
  */
 export function BrowserChoice({ state, draft, onChange, follow, allowed, onMore }: {
   state: BrowsersState;
@@ -223,7 +223,7 @@ export function BrowserChoice({ state, draft, onChange, follow, allowed, onMore 
   follow: string;
   /** The browsers the board can use (boardAllowed). */
   allowed: BrowserPick[];
-  /** Before More, Browsers opens (a picker window closes itself first). */
+  /** Before the Browsers window opens (a picker window closes itself first). */
   onMore?: () => void;
 }) {
   const { radio, ticks } = useChoiceParts(draft, onChange);
@@ -243,7 +243,7 @@ export function BrowserChoice({ state, draft, onChange, follow, allowed, onMore 
       )}
       <p className="muted small bw-more">
         Need another browser? Add it to this board in{" "}
-        <button type="button" className="link-btn" onClick={() => { onMore?.(); openBrowsers(); }}>More, Browsers</button>.
+        <button type="button" className="link-btn" onClick={() => { onMore?.(); openBrowsers(); }}>Browsers</button>.
       </p>
     </div>
   );

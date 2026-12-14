@@ -801,7 +801,7 @@ impl RunLoop {
                 note: note.clone(),
                 server: crate::browsers::board_browsers::server_name(pid),
                 available: false,
-                why: Some("it was removed from More, Browsers".into()),
+                why: Some("it was removed from the Browsers window".into()),
                 ..Default::default()
             })
             .collect();

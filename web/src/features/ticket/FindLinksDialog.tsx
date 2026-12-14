@@ -1,4 +1,4 @@
-// Find links (board menu): Claude reads the board's open and recent tickets once and suggests which family each
+// Find links (in action search, ⌘K): Claude reads the board's open and recent tickets once and suggests which family each
 // unlinked ticket belongs to, grouped by parent. Nothing changes until Link selected.
 import { useEffect, useMemo, useState } from "react";
 import { api, COLUMNS, type Ticket } from "../../lib/api";

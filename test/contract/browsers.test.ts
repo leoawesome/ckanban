@@ -278,7 +278,7 @@ describe("board browsers (/api/board-browsers)", () => {
     const off = await user("PATCH", `/api/profiles/${SLUG}/tickets/${t}`, { browsers: [{ kind: "board", id }] });
     expect(off.status).toBe(400);
     const name = (await d.api("GET", "/api/board-browsers")).data.boardBrowsers.find((x: any) => x.id === id).name;
-    expect(off.data.error).toBe(`"${name}" isn't on the Browsers board's browser list (it can use: Everyday). Change the list in More, Browsers, Browsers each board uses.`);
+    expect(off.data.error).toBe(`"${name}" isn't on the Browsers board's browser list (it can use: Everyday). Change the list in the Browsers window, under Browsers each board uses.`);
     // The user puts it on the board's list (with the default); the ticket may then pick it.
     expect((await user("PATCH", `/api/profiles/${SLUG}`, { browsers: [{ kind: "board", id: "everyday" }, { kind: "board", id }] })).status).toBe(200);
     const set = await user("PATCH", `/api/profiles/${SLUG}/tickets/${t}`, { browsers: [{ kind: "board", id, note: "for customers" }] });

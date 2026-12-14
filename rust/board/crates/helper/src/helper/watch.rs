@@ -598,7 +598,7 @@ impl Watcher {
 
     /// A board browser was logged out: an urgent message on every channel (`browserLoggedOut`).
     pub async fn browser_logged_out(&self, name: &str, site: &str, slug: Option<&str>, boards: &[String]) -> Option<String> {
-        let body = format!("{name} is logged out of {site}. Open More, Browsers to sign in again.");
+        let body = format!("{name} is logged out of {site}. Open Browsers to sign in again.");
         let used = if boards.is_empty() { String::new() } else { format!("\n\nUsed by: {}.", boards.join(", ")) };
         let text = format!("{body}{used}\n\nOn a phone, the Browsers window shows the login page so you can sign in from there.");
         let url = format!("{}?browsers", match slug {

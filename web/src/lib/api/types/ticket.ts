@@ -195,7 +195,7 @@ export interface Ticket {
   handoffPending?: boolean | null;
   /** A run called a claude.ai connector (Connections): another AI can't use them. */
   usedConnections?: boolean | null;
-  /** Chrome for its runs: a deviceId from More → Browsers, "ask", or null (the ticket above it, else the board). */
+  /** Chrome for its runs: a deviceId from the Browsers window, "ask", or null (the ticket above it, else the board). */
   chrome?: string | null;
   /** The Chrome a ticket above it picked (a tool step follows its main ticket's); null: the board's. */
   chromeAbove?: string | null;

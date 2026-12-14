@@ -50,7 +50,7 @@ function listLine(b: BoardBrowserView): string {
 }
 
 /**
- * More → Browsers (mockup b, the Automations frame): the board's browsers in a list (default first in its own order,
+ * the Browsers window (mockup b, the Automations frame): the board's browsers in a list (default first in its own order,
  * your own Chrome as one row, each board's choice), then the picked one's page: name, what it is for, sharing,
  * signed-in sites, Open window, Import more logins, Make default, Remove. A phone shows the list, then one page.
  */
