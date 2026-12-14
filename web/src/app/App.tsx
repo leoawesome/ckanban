@@ -250,12 +250,8 @@ export function App() {
   const phone = usePhone();
   // Looks (features/looks): the look this device shows in the board area, and the Looks list.
   const lookUse = useLookChoice().use;
-<<<<<<< HEAD
-=======
   // The plain board is in the board area: no look chosen, or the chosen one fell back to it (the phone search then shows).
   const boardShowing = useBoardShowing();
-  const looks = useLooksList();
->>>>>>> ck/t_20261214_lat6-make-it-more-gamify
   const phoneRef = useRef(phone);
   phoneRef.current = phone;
   // Phone home is the board (bottom tab bar: Board, Inbox, Ask); More opens the header menu as a sheet, with Team first.
