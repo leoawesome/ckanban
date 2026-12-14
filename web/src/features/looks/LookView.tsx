@@ -1,0 +1,230 @@
+// The board area drawn by a look (contracts/looks.md). The look runs in the locked-down frames of frame.ts; this
+// component loads its page, feeds it the kit's messages (kit.ts) and does what it asks (open a ticket, its chat, the
+// Inbox). A look that doesn't say "ready" in time, fails before that, or navigates away gives the plain board back,
+// with a short note over it; so does a look that needs a newer kit.
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { onShip } from "../ship/shipEvents";
+import { useClaudeName } from "../avatar/AvatarFace";
+import type { InboxItem, Ticket } from "../../lib/api";
+import { BUILTIN_LOOKS } from "./builtin";
+import { hostDocument, LOOK_SANDBOX } from "./frame";
+import { buildSnapshot, diffEvents, KIT_VERSION, readRequest, shipEvent, THEME_TOKENS, type EventMemory, type KitEvent, type KitTheme } from "./kit";
+import { BOARD, parseKey, type LookKey } from "./lookChoice";
+import { readLook } from "./looksApi";
+import { useLookPictures } from "./useLookPictures";
+
+/** How long a look has to say "ready" before the plain board comes back. */
+export const READY_MS = 5000;
+/** At most one open request a second (a look can't flood the board with windows). */
+const OPEN_GAP_MS = 1000;
+/** Board messages are sent at most this often (a burst of live updates becomes one). */
+const SEND_GAP_MS = 250;
+
+type Loaded = { name: string; kit: number; html: string };
+type State =
+  | { kind: "loading" }
+  | { kind: "running"; look: Loaded; ready: boolean }
+  | { kind: "failed"; name: string; why: string }
+  | { kind: "newer"; name: string; kit: number };
+
+/** The board's colours as a look gets them; changes when the user switches light or dark. */
+function useBoardTheme(): KitTheme {
+  const read = (): KitTheme => {
+    const css = getComputedStyle(document.documentElement);
+    const colors: Record<string, string> = {};
+    for (const t of THEME_TOKENS) colors[t] = css.getPropertyValue(`--${t}`).trim();
+    return { mode: document.documentElement.dataset.theme === "dark" ? "dark" : "light", colors, font: getComputedStyle(document.body).fontFamily };
+  };
+  const [theme, setTheme] = useState(read);
+  useEffect(() => {
+    const mo = new MutationObserver(() => setTheme((was) => {
+      const now = read();
+      return JSON.stringify(now) === JSON.stringify(was) ? was : now;
+    }));
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "style", "class"] });
+    return () => mo.disconnect();
+  }, []);
+  return theme;
+}
+
+async function loadLook(key: LookKey): Promise<Loaded & { found: boolean }> {
+  const k = parseKey(key);
+  if (k.source === "builtin") {
+    const b = BUILTIN_LOOKS.find((l) => l.id === k.id);
+    if (!b) return { found: false, name: k.id, kit: KIT_VERSION, html: "" };
+    return { found: true, name: b.name, kit: b.kit, html: await b.load() };
+  }
+  if (k.source === "user") {
+    const p = await readLook(k.id);
+    return { found: true, name: p.name, kit: p.kit, html: p.html };
+  }
+  return { found: false, name: "Board", kit: KIT_VERSION, html: "" };
+}
+
+export interface LookViewProps {
+  lookKey: LookKey;
+  board: string;
+  boardName: string;
+  /** The board's loaded tickets (the page's list: never fetched again for the look). */
+  tickets: Ticket[];
+  doneUnloaded: number;
+  inbox: InboxItem[];
+  onOpenTicket: (id: string) => void;
+  onOpenInbox: () => void;
+  onOpenLooks: () => void;
+  /** The plain board, shown when the look can't run. */
+  fallback: ReactNode;
+}
+
+export function LookView(p: LookViewProps) {
+  const [attempt, setAttempt] = useState(0);
+  const [state, setState] = useState<State>({ kind: "loading" });
+  const frame = useRef<HTMLIFrameElement>(null);
+  const theme = useBoardTheme();
+  const claudeName = useClaudeName();
+  const running = state.kind === "running";
+  const ready = running && state.ready;
+  const pictures = useLookPictures(running, theme.colors);
+
+  // Load the look's page.
+  useEffect(() => {
+    let live = true;
+    setState({ kind: "loading" });
+    loadLook(p.lookKey).then((l) => {
+      if (!live) return;
+      if (!l.found) setState({ kind: "failed", name: l.name, why: "This look isn't here any more." });
+      else if (l.kit > KIT_VERSION) setState({ kind: "newer", name: l.name, kit: l.kit });
+      else setState({ kind: "running", look: l, ready: false });
+    }, (e: Error) => {
+      if (live) setState({ kind: "failed", name: parseKey(p.lookKey).source === "user" ? (parseKey(p.lookKey) as { id: string }).id : "This look", why: e.message });
+    });
+    return () => { live = false; };
+  }, [p.lookKey, attempt]);
+
+  // The frame's page is made once per load (a new string would reload the frame).
+  const srcDoc = useMemo(() => (state.kind === "running" ? hostDocument(state.look.html) : ""), [state.kind === "running" ? state.look : null]);
+
+  // Not ready in time: back to the board.
+  useEffect(() => {
+    if (state.kind !== "running" || state.ready) return;
+    const name = state.look.name;
+    const t = setTimeout(() => setState({ kind: "failed", name, why: `It didn't say it was ready within ${READY_MS / 1000} seconds.` }), READY_MS);
+    return () => clearTimeout(t);
+  }, [state]);
+
+  // What the page holds now, for the look. Ids it may open: tickets the page holds, and this board's Inbox items.
+  const known = useRef<(id: string) => boolean>(() => false);
+  known.current = (id) => p.tickets.some((t) => t.id === id) || p.inbox.some((x) => x.profile === p.board && x.id === id);
+  const open = useRef(p);
+  open.current = p;
+  const lastOpen = useRef(0);
+  const post = (m: unknown) => frame.current?.contentWindow?.postMessage(m, "*");
+
+  // Messages from the frame: the look's requests (checked by readRequest), and the host's notes about the look.
+  useEffect(() => {
+    if (state.kind !== "running") return;
+    const name = state.look.name;
+    const onMessage = (e: MessageEvent) => {
+      if (!frame.current || e.source !== frame.current.contentWindow) return;
+      const d = e.data as { from?: string; kind?: string; message?: string; data?: unknown } | null;
+      if (!d || typeof d !== "object") return;
+      if (d.from === "host") {
+        if (d.kind === "reloaded") setState({ kind: "failed", name, why: "It tried to leave its page." });
+        else if (d.kind === "error") setState((s) => (s.kind === "running" && !s.ready ? { kind: "failed", name, why: `It stopped with an error: ${String(d.message ?? "").slice(0, 160)}` } : s));
+        return;
+      }
+      if (d.from !== "look") return;
+      const r = readRequest(d.data, known.current);
+      if (!r) return;
+      if (r.type === "ready") {
+        setState((s) => (s.kind === "running" && !s.ready ? { ...s, ready: true } : s));
+        return;
+      }
+      const now = Date.now();
+      if (now - lastOpen.current < OPEN_GAP_MS) return;
+      lastOpen.current = now;
+      if (r.what === "inbox") open.current.onOpenInbox();
+      else open.current.onOpenTicket(r.id);
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [state.kind === "running" ? state.look : null]);
+
+  // The snapshot, sent after "ready" and whenever it changes (at most every SEND_GAP_MS).
+  const snapshot = useMemo(() => buildSnapshot({
+    boardName: p.boardName, tickets: p.tickets, doneUnloaded: p.doneUnloaded, inbox: p.inbox, board: p.board, theme, claudeName,
+  }), [p.boardName, p.tickets, p.doneUnloaded, p.inbox, p.board, theme, claudeName]);
+  const sent = useRef<string>("");
+  useEffect(() => {
+    if (!ready) { sent.current = ""; return; }
+    const t = setTimeout(() => {
+      const { sentAt: _at, ...rest } = snapshot;
+      const key = JSON.stringify(rest);
+      if (key === sent.current) return;
+      sent.current = key;
+      post(snapshot);
+    }, sent.current ? SEND_GAP_MS : 0);
+    return () => clearTimeout(t);
+  }, [ready, snapshot]);
+
+  // Pictures after "ready", and again as the 3D loops arrive.
+  useEffect(() => {
+    if (!ready || !pictures) return;
+    const t = setTimeout(() => post(pictures), 300);
+    return () => clearTimeout(t);
+  }, [ready, pictures]);
+
+  // Events: runs starting and ending, new questions; shipped and landed from the shipping moment.
+  const memory = useRef<EventMemory | null>(null);
+  useEffect(() => { memory.current = null; }, [p.board, ready]);
+  useEffect(() => {
+    const { events, memory: next } = diffEvents(memory.current, p.tickets, p.inbox, p.board);
+    memory.current = next;
+    if (ready) for (const e of events) post(e);
+  }, [p.tickets, p.inbox, p.board, ready]);
+  useEffect(() => {
+    if (!ready) return;
+    return onShip((e) => {
+      if (e.board !== open.current.board) return;
+      const title = (id: string) => open.current.tickets.find((t) => t.id === id)?.title ?? "";
+      const landed = new Set(e.landed);
+      const out: KitEvent[] = [];
+      for (const id of e.shipped) {
+        out.push(shipEvent("shipped", id, title(id)));
+        if (landed.has(id)) out.push(shipEvent("landed", id, title(id)));
+      }
+      for (const m of out.slice(0, 20)) post(m);
+    });
+  }, [ready]);
+
+  if (state.kind === "failed" || state.kind === "newer") {
+    return (
+      <>
+        <div className="banner info look-note" role="status">
+          <span>
+            {state.kind === "newer"
+              ? <><b>{state.name}</b> needs a newer board (look kit {state.kit}; this board has kit {KIT_VERSION}), so the plain board is showing. Update ckanban to use it.</>
+              : <><b>{state.name}</b> didn't start, so the plain board is showing. {state.why}</>}
+          </span>
+          {state.kind === "failed" && <button className="btn small" onClick={() => setAttempt((n) => n + 1)}>Try again</button>}
+          <button className="btn small ghost" onClick={p.onOpenLooks}>Looks</button>
+        </div>
+        {p.fallback}
+      </>
+    );
+  }
+  return (
+    <main className="look-area" aria-label={state.kind === "running" ? `${state.look.name} look` : "Look"}>
+      {state.kind === "running" && (
+        <iframe ref={frame} key={attempt} className="look-frame" sandbox={LOOK_SANDBOX} srcDoc={srcDoc}
+          title={`${state.look.name}: a look of this board`} />
+      )}
+      {!ready && <div className="look-wait muted" aria-hidden><span className="spinner" /></div>}
+    </main>
+  );
+}
+
+/** The board area: the plain board, or the look in use (a fresh view per look, so nothing carries over). */
+export function LookArea(p: LookViewProps) {
+  return p.lookKey === BOARD ? <>{p.fallback}</> : <LookView key={`${p.lookKey} ${p.board}`} {...p} />;
+}

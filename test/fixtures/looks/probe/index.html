@@ -1,0 +1,27 @@
+<!doctype html><html><head><title>probe</title></head><body><pre id=o></pre>
+<script>
+const S="http://127.0.0.1:8899/";const o=document.getElementById('o');const log=(k,v)=>{o.textContent+=k+": "+v+"\n";parent.postMessage({type:"result",k,v},"*")};
+const t=(k,f)=>{try{const r=f();if(r&&r.then)r.then(x=>log(k,"OPEN "+x),e=>log(k,"blocked "+e));else log(k,"ran "+r)}catch(e){log(k,"blocked "+e)}};
+t("fetch",()=>fetch(S+"fetch").then(r=>r.status));
+t("fetch-board",()=>fetch("/api/profiles").then(r=>r.status));
+t("img",()=>{const i=new Image();i.onload=()=>log("img","OPEN");i.onerror=()=>log("img","error");i.src=S+"img";return "set"});
+t("ws",()=>{const w=new WebSocket("ws://127.0.0.1:8899/ws");w.onopen=()=>log("ws","OPEN");w.onerror=()=>log("ws","error");return "made"});
+t("beacon",()=>navigator.sendBeacon(S+"beacon","x"));
+t("es",()=>{const e=new EventSource(S+"es");e.onerror=()=>log("es","error");return "made"});
+t("css",()=>{const d=document.createElement('div');d.style.background="url("+S+"css)";document.body.append(d);return "set"});
+t("link-prefetch",()=>{const l=document.createElement('link');l.rel="prefetch";l.href=S+"prefetch";document.head.append(l);return "set"});
+t("script",()=>{const s=document.createElement('script');s.src=S+"script";s.onerror=()=>log("script","error");document.head.append(s);return "set"});
+t("iframe",()=>{const f=document.createElement('iframe');f.src=S+"iframe";document.body.append(f);return "set"});
+t("blank-iframe-fetch",()=>{const f=document.createElement('iframe');document.body.append(f);return f.contentWindow? f.contentWindow.fetch(S+"blankfetch").then(r=>r.status):"no window"});
+t("rtc",()=>typeof RTCPeerConnection);
+t("rtc-blank",()=>{const f=document.createElement('iframe');document.body.append(f);const R=f.contentWindow&&f.contentWindow.RTCPeerConnection;if(!R)return "none";const p=new R({iceServers:[{urls:"stun:127.0.0.1:8899"}]});p.createDataChannel("x");return p.createOffer().then(x=>p.setLocalDescription(x)).then(()=>"rtc made")});
+t("form",()=>{const f=document.createElement('form');f.action=S+"form";f.method="post";document.body.append(f);f.submit();return "submitted"});
+t("open",()=>String(window.open(S+"open")));
+t("worker",()=>{const w=new Worker(URL.createObjectURL(new Blob(["fetch('"+S+"worker')"],{type:"text/javascript"})));return "made"});
+t("storage",()=>localStorage.length);
+t("cookie",()=>document.cookie);
+t("parent-dom",()=>parent.document.title);
+t("top-dom",()=>top.document.title);
+t("top-nav",()=>{top.location=S+"topnav";return "set"});
+setTimeout(()=>{log("self-nav","trying");location.href=S+"selfnav"},1500);
+</script></body></html>

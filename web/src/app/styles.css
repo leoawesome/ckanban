@@ -190,6 +190,10 @@
   --alerts-pop-max-h: 70vh;
   /* Phone touch target (MASTER §10). */
   --tap: 44px;
+  /* A look's small picture in the Looks list (features/looks/LooksDialog.tsx), and the longest look name on the switch. */
+  --look-thumb-w: 72px;
+  --look-thumb-h: 48px;
+  --look-switch-max: 150px;
   /* A photo thumbnail under a question in the question form (QuestionPhotos.tsx). */
   --photo-thumb: 72px;
   /* The same in an answered form, so four fit in a row on a phone. */
@@ -7609,4 +7613,50 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 @media (max-width: 720px) {
   .landed-banner { top: calc(env(safe-area-inset-top) + var(--sp-4)); }
   .landed-close { width: var(--tap); height: var(--tap); }
+}
+
+/* ============ Looks (features/looks/): the switch, the Looks list and the board area a look draws ============
+   Remove this block with the folder to take looks out. */
+.look-switch { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.topbar > .look-switch { flex-shrink: 1; }
+.look-seg { flex-shrink: 1; min-width: 0; border-radius: var(--r-pill); }
+.look-seg button { border-radius: var(--r-pill); max-width: var(--look-switch-max); overflow: hidden; text-overflow: ellipsis; touch-action: manipulation; }
+.look-seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.look-area { flex: 1; min-height: 0; position: relative; display: flex; }
+.look-frame { flex: 1; display: block; width: 100%; height: 100%; border: 0; background: var(--bg); }
+/* While the look starts: a quiet spinner, only once it takes longer than a moment (MASTER: nothing under 300ms). */
+.look-wait { position: absolute; top: var(--sp-4); right: var(--sp-5); pointer-events: none; opacity: 0; animation: look-wait-in var(--dur-base) var(--ease-out) 300ms forwards; }
+@keyframes look-wait-in { to { opacity: 1; } }
+.banner.look-note { flex-wrap: wrap; row-gap: var(--sp-2); }
+.banner.look-note > span { flex: 1 1 260px; }
+.looks-dialog .looks-sec { margin: var(--sp-5) 0 var(--sp-2); font-size: var(--fs-xs); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.looks-dialog .looks-sec:first-of-type { margin-top: 0; }
+.looks-list { list-style: none; margin: 0; padding: 0; }
+.look-row { display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-3) 0; border-top: 1px solid var(--border); }
+.look-thumb {
+  flex: none; width: var(--look-thumb-w); height: var(--look-thumb-h); border-radius: var(--r-sm); background: var(--surface-2);
+  border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; font-size: var(--fs-lg); font-weight: 700; color: var(--muted);
+}
+.look-thumb.board { align-items: stretch; gap: var(--sp-1); padding: var(--sp-2); }
+.look-thumb.board > i { flex: 1; border-radius: var(--r-sm); background: var(--surface); }
+.look-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.look-row-text b { font-weight: 600; overflow-wrap: anywhere; }
+.look-row-text small { font-size: var(--fs-xs); color: var(--muted); }
+.look-row-text small.look-row-problem { color: var(--warn); }
+.look-row .chip.look-in-use { cursor: default; background: var(--ok-soft); border-color: transparent; color: var(--ok); font-weight: 600; }
+.look-row.skeleton .look-row-text b, .look-row.skeleton .look-row-text small {
+  display: block; height: 9px; width: 40%; margin-top: var(--sp-2); border-radius: var(--r-sm); background: var(--border); animation: skeleton-pulse 1.4s ease-in-out infinite;
+}
+.looks-hint { margin: var(--sp-3) 0 0; overflow-wrap: anywhere; }
+.looks-hint .link-btn { display: inline-flex; align-items: center; gap: var(--sp-2); }
+.looks-foot { margin: var(--sp-5) 0 0; }
+@media (max-width: 720px) {
+  .look-switch-row { padding: var(--sp-2) var(--sp-4) 0; }
+  .look-switch-row .look-seg { display: flex; width: 100%; }
+  .look-switch-row .look-seg button { flex: 1; min-height: var(--tap); max-width: none; font-size: var(--fs-md); }
+  .look-row { gap: var(--sp-3); }
+  .look-row .btn.small { min-height: var(--tap); padding: 0 var(--sp-5); font-size: var(--fs-md); }
+  .looks-hint .link-btn { min-height: var(--tap); }
+  .banner.look-note .btn { min-height: var(--tap); }
+  .look-row-text small { font-size: var(--fs-sm); }
 }

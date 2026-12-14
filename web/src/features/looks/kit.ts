@@ -10,7 +10,9 @@ import { BOARD_COLUMNS, familyBusy, waitsForSlot, type Status } from "../board/c
 import { featureRows, featureTasks, familyState, onBoard, settled, type FamilyState } from "../family/family";
 import { liveLine, runMood } from "../avatar/avatarMood";
 import type { AvatarMood } from "../avatar/avatarLook";
-import type { InboxItem, Ticket } from "../../lib/api";
+import { isFeatureCard } from "../ship/shipEvents";
+import type { InboxItem } from "../../lib/api/types/helper";
+import type { Ticket } from "../../lib/api/types/ticket";
 
 /** The kit version this board speaks. A look whose manifest asks for more shows a note instead of loading. */
 export const KIT_VERSION = 1;
@@ -189,9 +191,10 @@ function kitTask(t: Ticket, needs: ReadonlySet<string>, claudeName: string): Kit
 
 const newest = (t: Ticket) => t.lastActivityAt ?? t.runEndedAt ?? t.updatedAt ?? "";
 
-/** The features in progress: open main tickets (and finished ones a step of which runs again), busy ones first. */
+/** The features in progress: open features (and finished ones a step of which runs again), busy ones first. */
 function kitFeatures(tickets: Ticket[], needs: ReadonlySet<string>, claudeName: string): { list: KitFeature[]; more: number } {
-  const open = tickets.filter((t) => t.main && (t.status !== "done" || familyBusy(t)));
+  // A feature is a main ticket with tasks or a written status (isFeatureCard): every ticket the user makes is `main`.
+  const open = tickets.filter((t) => isFeatureCard(t) && (t.status !== "done" || familyBusy(t)));
   const busy = (t: Ticket) => (t.running || (t.familyWorking ?? 0) > 0 ? 2 : needs.has(t.id) || t.attention ? 1 : 0);
   open.sort((a, b) => busy(b) - busy(a) || newest(b).localeCompare(newest(a)));
   const list = open.slice(0, LIMITS.features).map((top): KitFeature => {
@@ -273,7 +276,7 @@ export function buildSnapshot(i: SnapshotInput): KitBoard {
     review: { count: review.length, items: review.slice(0, LIMITS.items).map((t) => ({ id: t.id, title: cut(t.title) })) },
     done: {
       count: done.length + Math.max(0, i.doneUnloaded),
-      recent: done.slice(0, LIMITS.recent).map((t) => ({ id: t.id, title: cut(t.title), feature: !!t.main })),
+      recent: done.slice(0, LIMITS.recent).map((t) => ({ id: t.id, title: cut(t.title), feature: isFeatureCard(t) })),
     },
     limits: LIMITS,
   };
@@ -299,7 +302,7 @@ export function diffEvents(prev: EventMemory | null, tickets: Ticket[], inbox: I
   return { events: events.slice(0, LIMITS.events), memory };
 }
 
-/** A "shipped" or "landed" event (the shipping moment's events, lookEvents.ts). */
+/** A "shipped" or "landed" event, from the shipping moment (ship/shipEvents.ts onShip). */
 export const shipEvent = (event: "shipped" | "landed", id: string, title: string, now = new Date()): KitEvent =>
   ({ type: "event", kit: KIT_VERSION, event, id, title: cut(title), at: now.toISOString() });
 

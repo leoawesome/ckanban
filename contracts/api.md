@@ -806,6 +806,15 @@ deleted (`removed`).
 
 Each bot (`claude`, `you` or a teammate in handle form: lowercase letters, digits and dashes, at most 64 characters) has one look: `animal` is one of `penguin, lion, tiger, fox, panda, owl, cat, bear, rabbit, koala, frog, dog` and `tile` one of `black, white, cream, sky, navy, teal, forest, mint, sand, coral, violet` (both lists in the picker's order). Values must match exactly: lowercase, no trimming, strings only. A PUT replaces that bot's look with the valid fields it sends and drops everything else (unknown fields, the old cartoon fields `face, color, hair, hairColor, hat, accessory, eyes, detail, background`, unknown animals or tiles); it answers 400 when nothing valid is left. Both fields are optional: a missing one means that bot's default, which the browser fills in. `name` is only kept on `claude`, `codex`, `gemini` and `grok` and only set through `/api/avatars/<claude|codex|gemini|grok>/name`; a PUT or DELETE of that bot keeps it. Reads clean the file the same way, so an old cartoon entry reads as nothing (and Claude's as only its name) until the next save writes the clean set. Rule: `rust/board/crates/data/src/tickets/files.rs`; schema `schemas/avatars.schema.json`.
 
+## Looks
+
+| Method | Path | Request | Success | Errors |
+|---|---|---|---|---|
+| GET | `/api/looks` | | 200 `{folder, guide, looks: [{id, name, description, kit, ok, problem}], more}` | |
+| GET | `/api/looks/:id` | | 200 `{id, name, description, kit, html}` | 404 `{error}` unknown id or no looks folder; 422 `{error}` a link, hard link, not a regular file, no `look.json` or `index.html`, bad manifest, not UTF-8; 413 `{error}` `index.html` over 2 MB or `look.json` over 16 KB |
+
+The user's looks: folders in `<data>/looks/<id>/`, each with `look.json` (`{name?, description?, kit}`) and `index.html` (contracts/looks.md is the guide and the look kit's contract). Read only, on both listeners after the gate. `id` is the folder name: `a-z`, `0-9`, `-` and `_`, 1 to 48, starting with a letter or digit; any other path under `/api/looks` (dots, slashes, escapes, a file inside a look) and any method but GET is 404 `{"error":"not found"}`. Files are opened without following links, relative to the folder already opened; only regular files with one name are read. The list is sorted by id, at most 50 looks (`more`: how many were left out), and says in `problem` why a folder can't be used (`ok: false`); a folder whose name can't be an id is listed with `id: null`. Name and description are one line (control characters and runs of spaces become one space), at most 40 and 140 characters; `kit` is the manifest's whole number (at least 1), never checked against the board's (the page does that). Answers are JSON with `x-content-type-options: nosniff`, `content-security-policy: sandbox; default-src 'none'` and `cache-control: no-store`. At start-up the daemon writes the guide to `<data>/looks/GUIDE.md` when it differs (through a new file and a rename, so a link there is replaced, not followed). Code: `rust/src/looks/`.
+
 ## Connections: MCP servers, agents, snippets, passes
 
 | Method | Path | Request | Success | Errors |
