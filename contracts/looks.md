@@ -48,7 +48,15 @@ It can't, and trying fails quietly or with an error in the look's own console:
   away, no new windows;
 - call the board's API, start, move, stop or delete anything, or read keys, cookies or the board's storage;
 - use `localStorage`, `sessionStorage`, IndexedDB or cookies (the frame has no origin of its own); keep any state you
-  need in memory: the board sends everything again when the look loads.
+  need in memory: the board sends everything again when the look loads;
+- make `<link>`, `<iframe>`, `<frame>`, `<object>` or `<embed>` elements, in its page or from script (they become plain
+  `x-link`, `x-iframe`... elements), extend them with `customElements.define`, or use `document.write`.
+
+How sure is the network block? The frame's sandbox and content security policy are the browser's own, and hold.
+One gap is the browser's: Chrome fetches the address of a `<link rel="prerender">` without asking the policy, so
+the board also keeps every `<link>` out of a look's page, with code that runs before the look's own. That part is
+best effort: a look's script runs in the same window, so a new browser feature could open another way round it. Use
+looks you or your Claude wrote, and read a look someone sends you before you put it in the looks folder.
 
 A look draws only the board area. The top bar, the ticket window, chats, the Inbox and settings stay the board's own.
 

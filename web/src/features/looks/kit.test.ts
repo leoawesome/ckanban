@@ -121,7 +121,8 @@ describe("the locked-down frame", () => {
   test("the host frame holds the look in a sandboxed frame, its page escaped into one attribute", () => {
     const host = hostDocument(`"><script>parent.alert(1)</script><iframe src="https://x">`);
     expect(host.indexOf("Content-Security-Policy")).toBeLessThan(host.indexOf("<iframe"));
-    expect(host).toContain(`<iframe id="look" sandbox="allow-scripts" title="Look" srcdoc="`);
+    expect(host).toContain(`<iframe id="look" sandbox="allow-scripts" allow="attribution-reporting 'none';`);
+    expect(host).toContain(`title="Look" srcdoc="`);
     // The look's markup stays inside the attribute: no raw quote or tag of its own ends up in the host page.
     expect(host).not.toContain(`"><script>parent.alert`);
     expect(host.match(/<iframe/g)!.length).toBe(1);
@@ -138,7 +139,7 @@ describe("the locked-down frame", () => {
     const script = lookDocument("").match(/<script>([\s\S]*?)<\/script>/)![1];
     expect(() => new Function(script)).not.toThrow();
     for (const hook of ['"createElement"', '"createElementNS"', '"innerHTML"', '"outerHTML"', '"insertAdjacentHTML"', '"setHTMLUnsafe"',
-      '"parseFromString"', '"createContextualFragment"', '"execCommand"', '"write"', '"writeln"', '"XSLTProcessor"', "MutationObserver"]) {
+      '"parseFromString"', '"createContextualFragment"', '"execCommand"', '"write"', '"writeln"', '"XSLTProcessor"', "MutationObserver", '"define"', "RA=Reflect.apply"]) {
       expect(script).toContain(hook);
     }
     expect(lookDocument("")).toContain(`<meta http-equiv="x-dns-prefetch-control" content="off">`);
@@ -146,6 +147,6 @@ describe("the locked-down frame", () => {
   test("an open request is marked as a tap only by the host, once per tap", () => {
     const host = hostDocument("<p>look</p>");
     expect(host).toContain("navigator.userActivation");
-    expect(host).toContain(`parent.postMessage({from:"look",data:d,tap:t},"*")`);
+    expect(host).toContain(`parent.postMessage({from:"look",data:d,tap:t,fresh:n},"*")`);
   });
 });

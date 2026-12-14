@@ -7,7 +7,7 @@ import { onShip } from "../ship/shipEvents";
 import { useClaudeName } from "../avatar/AvatarFace";
 import type { InboxItem, Ticket } from "../../lib/api";
 import { BUILTIN_LOOKS } from "./builtin";
-import { hostDocument, LOOK_SANDBOX } from "./frame";
+import { hostDocument, LOOK_ALLOW, LOOK_SANDBOX } from "./frame";
 import { buildSnapshot, diffEvents, KIT_VERSION, readRequest, shipEvent, THEME_TOKENS, type EventMemory, type KitEvent, type KitTheme } from "./kit";
 import { BOARD, parseKey, type LookKey } from "./lookChoice";
 import { readLook } from "./looksApi";
@@ -118,6 +118,15 @@ export function LookView(p: LookViewProps) {
   const open = useRef(p);
   open.current = p;
   const lastOpen = useRef(0);
+  // Focus moved into the look since its last open: the board window loses focus to the frame when the user taps or
+  // tabs into the look. The look can't cause it on its own.
+  const tappedIn = useRef(false);
+  useEffect(() => {
+    if (state.kind !== "running") return;
+    const onBlur = () => setTimeout(() => { if (frame.current && document.activeElement === frame.current) tappedIn.current = true; }, 0);
+    window.addEventListener("blur", onBlur);
+    return () => window.removeEventListener("blur", onBlur);
+  }, [state.kind]);
   const post = (m: unknown) => frame.current?.contentWindow?.postMessage(m, "*");
 
   // Messages from the frame: the look's requests (checked by readRequest), and the host's notes about the look.
@@ -126,7 +135,7 @@ export function LookView(p: LookViewProps) {
     const name = state.look.name;
     const onMessage = (e: MessageEvent) => {
       if (!frame.current || e.source !== frame.current.contentWindow) return;
-      const d = e.data as { from?: string; kind?: string; message?: string; data?: unknown; tap?: boolean } | null;
+      const d = e.data as { from?: string; kind?: string; message?: string; data?: unknown; tap?: boolean; fresh?: boolean } | null;
       if (!d || typeof d !== "object") return;
       if (d.from === "host") {
         if (d.kind === "reloaded") setState({ kind: "failed", name, why: "It tried to leave its page." });
@@ -140,12 +149,17 @@ export function LookView(p: LookViewProps) {
         setState((s) => (s.kind === "running" && !s.ready ? { ...s, ready: true } : s));
         return;
       }
-      // Only right after the user tapped in the look (the host frame's mark, once per tap): a look can't open windows
-      // on its own, so it can't reopen a ticket the user just closed.
-      if (d.tap !== true) return;
+      // Only right after the user tapped in the look (the host frame's mark), and only once per tap: the first since
+      // the tap began (fresh), or after focus moved into the look again (the user tapped it after closing what it
+      // opened). So a look can't open windows on its own, nor reopen a ticket the user just closed.
+      if (d.tap !== true || (d.fresh !== true && !tappedIn.current)) return;
       const now = Date.now();
       if (now - lastOpen.current < OPEN_GAP_MS) return;
       lastOpen.current = now;
+      tappedIn.current = false;
+      // Take focus off the look first: a window that opens remembers what had focus and gives it back on close, and
+      // focus coming back into the look must not count as the user tapping it again.
+      if (document.activeElement === frame.current) frame.current?.blur();
       if (r.what === "inbox") open.current.onOpenInbox();
       else open.current.onOpenTicket(r.id);
     };
@@ -223,7 +237,7 @@ export function LookView(p: LookViewProps) {
   return (
     <main className="look-area" aria-label={state.kind === "running" ? `${state.look.name} look` : "Look"}>
       {state.kind === "running" && (
-        <iframe ref={frame} key={attempt} className="look-frame" sandbox={LOOK_SANDBOX} srcDoc={srcDoc}
+        <iframe ref={frame} key={attempt} className="look-frame" sandbox={LOOK_SANDBOX} allow={LOOK_ALLOW} srcDoc={srcDoc}
           title={`${state.look.name}: a look of this board`} />
       )}
       {!ready && <div className="look-wait muted" aria-hidden><span className="spinner" /></div>}

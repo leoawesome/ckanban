@@ -36,6 +36,12 @@ export const LOOK_CSP = [
 /** The sandbox of both frames: scripts only (no same origin, forms, popups, top navigation, downloads or modals). */
 export const LOOK_SANDBOX = "allow-scripts";
 
+/** Browser features a frame may not use, beyond the policy: the ones that make requests of their own (ad and
+ *  attribution reporting, sign-in and payment prompts that fetch from other servers). Set on both frames. */
+export const LOOK_ALLOW = ["attribution-reporting", "browsing-topics", "join-ad-interest-group", "run-ad-auction", "shared-storage",
+  "shared-storage-select-url", "private-aggregation", "identity-credentials-get", "payment", "publickey-credentials-get",
+  "publickey-credentials-create", "otp-credentials", "storage-access", "fullscreen"].map((f) => `${f} 'none'`).join("; ");
+
 /** Escapes text for a double-quoted HTML attribute. */
 export const escapeAttr = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -55,33 +61,57 @@ export const cleanHtml = (html: string) => html.replace(BLOCKED_TAG, "<$1$2x-$3"
 /**
  * Runs first in the look frame. It reports errors before the look is ready (the board falls back to the plain board),
  * takes away WebRTC (a peer connection can reach outside servers, and no policy blocks it in every browser), turns
- * off DNS prefetching, and keeps blocked elements (BLOCKED) out of the page: every way a script can make one goes
- * through cleanHtml or a renamed createElement (innerHTML, outerHTML, insertAdjacentHTML, setHTMLUnsafe, DOMParser,
- * createContextualFragment, execCommand), document.write is gone (its pieces could join into a tag) and so is XSLT.
- * The page's own text was cleaned before it loaded (lookDocument). The replaced functions can't be put back, and no
- * untouched copy exists: the frame can't make frames or windows. A watcher removes any blocked element that still
- * turns up, as a last net.
+ * off DNS prefetching, and keeps blocked elements (BLOCKED) out of the page: every way a script can make one is
+ * replaced (createElement(NS), innerHTML, outerHTML, insertAdjacentHTML, setHTML(Unsafe), parseHTML(Unsafe),
+ * DOMParser, createContextualFragment, execCommand, customElements.define with `extends`), document.write is gone (its
+ * pieces could join into a tag) and so is XSLT. The page's own text was cleaned before it loaded (lookDocument).
+ *
+ * The look's script runs in the same window and can change any built-in after this, so the replacements never call
+ * through anything it can reach: every original is kept here at the start and called with the saved Reflect.apply, tag
+ * names are read character by character with saved string functions, and looked up in a map with no prototype. The
+ * replacements can't be put back, and no untouched copy exists: the frame can't make frames or windows. A watcher
+ * removes any blocked element that still turns up. This is best effort against a browser that fetches for a <link>
+ * without asking the policy (contracts/looks.md says so).
  */
 const PRELUDE = `<meta charset="utf-8">${meta}<meta http-equiv="x-dns-prefetch-control" content="off"><script>(function(){
+var W=window,RA=Reflect.apply,DP=Object.defineProperty,GD=Object.getOwnPropertyDescriptor,S=String,CC=S.prototype.charCodeAt,SL=S.prototype.slice,
+LOW="abcdefghijklmnopqrstuvwxyz",BAD=Object.create(null),N=${JSON.stringify(BLOCKED.split("|"))};
+for(var i=0;i<N.length;i++)BAD[N[i]]=1;
 var gone=["RTCPeerConnection","webkitRTCPeerConnection","RTCDataChannel","RTCIceTransport","RTCSctpTransport","XSLTProcessor"];
-for(var i=0;i<gone.length;i++){try{Object.defineProperty(window,gone[i],{value:undefined,configurable:false,writable:false})}catch(e){}}
-var RE=new RegExp(${JSON.stringify(BLOCKED_TAG.source)},"gi"),TAG=new RegExp("^(?:[\\\\w.-]+:)?(?:${BLOCKED})$","i");
-function clean(s){return String(s).replace(RE,"<$1$2x-$3")}
-function lock(o,k,d){d.configurable=false;try{Object.defineProperty(o,k,d)}catch(e){}}
-function arg(o,k,n){var f=o&&o[k];if(typeof f!=="function")return;lock(o,k,{writable:false,value:function(){var a=Array.prototype.slice.call(arguments);if(a.length>n)a[n]=clean(a[n]);return f.apply(this,a)}})}
-function set(o,k){var d=o&&Object.getOwnPropertyDescriptor(o,k);if(!d||!d.set)return;lock(o,k,{enumerable:d.enumerable,get:d.get,set:function(v){d.set.call(this,clean(v))}})}
+for(i=0;i<gone.length;i++){try{DP(W,gone[i],{value:undefined,configurable:false,writable:false})}catch(e){}}
+function cc(s,i){return RA(CC,s,[i])}
+function sl(s,a,b){return RA(SL,s,[a,b])}
+function colon(s,a,b){var c=-1;for(var i=a;i<b;i++)if(cc(s,i)===58)c=i;return c}
+function local(s,a,b){var o="",c=colon(s,a,b),i,k;for(i=c<0?a:c+1;i<b;i++){k=cc(s,i);o+=k>=65&&k<=90?sl(LOW,k-65,k-64):sl(s,i,i+1)}return o}
+function bad(s){return BAD[local(s,0,s.length)]===1}
+function nameChar(k){return(k>=97&&k<=122)||(k>=65&&k<=90)||(k>=48&&k<=57)||k===45||k===46||k===95||k===58}
+function end(k){return k!==k||k===32||k===9||k===10||k===12||k===13||k===47||k===62}
+function clean(v){var s=S(v),n=s.length,o="",last=0,i=0,j,k,c,at;
+while(i<n){if(cc(s,i)!==60){i++;continue}j=i+1;if(j<n&&cc(s,j)===47)j++;k=j;while(k<n&&nameChar(cc(s,k)))k++;
+if(k>j&&end(k<n?cc(s,k):NaN)&&BAD[local(s,j,k)]===1){c=colon(s,j,k);at=c<0?j:c+1;o+=sl(s,last,at)+"x-";last=at}i=k>j?k:i+1}
+return o+sl(s,last,n)}
+function lock(o,k,d){if(!o)return;d.configurable=false;try{DP(o,k,d)}catch(e){}}
+function args(L,x0,x1,x2){return L>2?[x0,x1,x2]:L>1?[x0,x1]:L>0?[x0]:[]}
+function arg(o,k,n){var f=o&&o[k];if(typeof f!=="function")return;lock(o,k,{writable:false,value:function(a0,a1,a2){var L=arguments.length;
+if(n===0&&L>0)a0=clean(a0);if(n===1&&L>1)a1=clean(a1);if(n===2&&L>2)a2=clean(a2);return RA(f,this,args(L,a0,a1,a2))}})}
+function set(o,k){var d=o&&GD(o,k);if(!d||!d.set)return;var g=d.get,st=d.set;lock(o,k,{enumerable:d.enumerable,get:g,set:function(v){RA(st,this,[clean(v)])}})}
 function none(o,k){if(o&&typeof o[k]==="function")lock(o,k,{writable:false,value:function(){}})}
-var D=Document.prototype,E=Element.prototype,R=window.ShadowRoot&&ShadowRoot.prototype;
-var ce=D.createElement,cn=D.createElementNS;
-lock(D,"createElement",{writable:false,value:function(n,o){if(TAG.test(String(n)))n="x-"+n;return ce.call(this,n,o)}});
-lock(D,"createElementNS",{writable:false,value:function(ns,n,o){var s=String(n),c=s.lastIndexOf(":");if(TAG.test(s))n=s.slice(0,c+1)+"x-"+s.slice(c+1);return cn.call(this,ns,n,o)}});
+var D=Document.prototype,E=Element.prototype,R=W.ShadowRoot&&ShadowRoot.prototype,CR=W.CustomElementRegistry&&CustomElementRegistry.prototype;
+var ce=D.createElement,cn=D.createElementNS,def=CR&&CR.define;
+lock(D,"createElement",{writable:false,value:function(n,o){var s=S(n);if(bad(s))s="x-"+s;return RA(ce,this,arguments.length>1?[s,o]:[s])}});
+lock(D,"createElementNS",{writable:false,value:function(ns,n,o){var s=S(n),c;if(bad(s)){c=colon(s,0,s.length);s=sl(s,0,c+1)+"x-"+sl(s,c+1,s.length)}return RA(cn,this,arguments.length>2?[ns,s,o]:[ns,s])}});
+if(def)lock(CR,"define",{writable:false,value:function(name,ctor,opts){var x=opts===undefined||opts===null?undefined:opts.extends;
+if(x===undefined)return RA(def,this,[name,ctor]);var e=S(x);if(bad(e))throw new TypeError("A look can't extend <"+e+">");return RA(def,this,[name,ctor,{extends:e}])}});
 set(E,"innerHTML");set(E,"outerHTML");set(R,"innerHTML");
 arg(E,"insertAdjacentHTML",1);arg(E,"setHTMLUnsafe",0);arg(E,"setHTML",0);arg(R,"setHTMLUnsafe",0);arg(R,"setHTML",0);
-arg(Document,"parseHTMLUnsafe",0);arg(Document,"parseHTML",0);arg(window.DOMParser&&DOMParser.prototype,"parseFromString",0);
-arg(window.Range&&Range.prototype,"createContextualFragment",0);arg(D,"execCommand",2);
+arg(Document,"parseHTMLUnsafe",0);arg(Document,"parseHTML",0);arg(W.DOMParser&&DOMParser.prototype,"parseFromString",0);
+arg(W.Range&&Range.prototype,"createContextualFragment",0);arg(D,"execCommand",2);
 none(D,"write");none(D,"writeln");none(D,"open");
-function cut(n){if(!n||n.nodeType!==1)return;if(TAG.test(n.localName)){n.remove();return}if(n.querySelectorAll){var l=n.querySelectorAll("${BLOCKED.replace(/\|/g, ",")}");for(var j=0;j<l.length;j++)l[j].remove()}}
-new MutationObserver(function(ms){for(var i=0;i<ms.length;i++){var m=ms[i];for(var j=0;j<m.addedNodes.length;j++)cut(m.addedNodes[j])}}).observe(document,{childList:true,subtree:true});
+var QS=E.querySelectorAll,RM=E.remove,SEL=${JSON.stringify(BLOCKED.replace(/\|/g, ","))},LN=GD(E,"localName").get,NT=GD(Node.prototype,"nodeType").get,
+AN=GD(MutationRecord.prototype,"addedNodes").get,NL=GD(NodeList.prototype,"length").get,IT=NodeList.prototype.item;
+function cut(n){if(!n||RA(NT,n,[])!==1)return;var l=S(RA(LN,n,[]));if(BAD[local(l,0,l.length)]===1){RA(RM,n,[]);return}
+var q=RA(QS,n,[SEL]),c=RA(NL,q,[]);for(var j=0;j<c;j++)RA(RM,RA(IT,q,[j]),[])}
+new MutationObserver(function(ms){for(var i=0;i<ms.length;i++){var a=RA(AN,ms[i],[]),c=RA(NL,a,[]);for(var j=0;j<c;j++)cut(RA(IT,a,[j]))}}).observe(document,{childList:true,subtree:true});
 addEventListener("error",function(e){try{parent.postMessage({type:"ck-host-error",message:String(e.message||"error")},"*")}catch(x){}});
 })()</script>`;
 
@@ -96,15 +126,16 @@ export function lookDocument(html: string): string {
  * as { from: "look", data }. It tells the board when the look frame loads again (it navigated, which the policy should
  * have stopped, or reloaded): { from: "host", kind: "reloaded" }, and of an error in the look: kind "error".
  * A look's "open" request carries `tap: true` only when the user just tapped in the look (the browser's user
- * activation, which a tap in the look gives this frame too and a tap on the board doesn't), once per tap: after one,
- * the next needs the activation to end and a new tap. The look can't set it (it only fills `data`).
+ * activation, which a tap in the look gives this frame too and a tap on the board doesn't), and `fresh: true` on the
+ * first such request since the activation last ended. The board takes an open only with tap, and fresh or a new move
+ * of focus into the look since its last open (LookView.tsx). The look can't set either (it only fills `data`).
  */
 export function hostDocument(lookHtml: string): string {
   return `<!doctype html><meta charset="utf-8">${meta}`
     + `<style>html,body{margin:0;height:100%;overflow:hidden;background:transparent}iframe{display:block;border:0;width:100%;height:100%}</style>`
-    + `<iframe id="look" sandbox="${LOOK_SANDBOX}" title="Look" srcdoc="${escapeAttr(lookDocument(lookHtml))}"></iframe>`
+    + `<iframe id="look" sandbox="${LOOK_SANDBOX}" allow="${LOOK_ALLOW}" title="Look" srcdoc="${escapeAttr(lookDocument(lookHtml))}"></iframe>`
     + `<script>(function(){var f=document.getElementById("look"),w=f.contentWindow,loads=0,armed=true,poll=0;
-function tap(){var u=navigator.userActivation;if(!armed||!u||!u.isActive)return false;armed=false;
+function fresh(){if(!armed)return false;armed=false;
 poll=setInterval(function(){if(!navigator.userActivation.isActive){armed=true;clearInterval(poll)}},200);return true}
 f.addEventListener("load",function(){loads++;if(loads>1)parent.postMessage({from:"host",kind:"reloaded"},"*")});
 addEventListener("message",function(e){
@@ -112,8 +143,8 @@ if(e.source===parent){w.postMessage(e.data,"*");return}
 if(e.source!==w)return;
 var d=e.data;
 if(d&&typeof d==="object"&&d.type==="ck-host-error"){parent.postMessage({from:"host",kind:"error",message:String(d.message).slice(0,300)},"*");return}
-var t=!!(d&&typeof d==="object"&&d.type==="open")&&tap();
-parent.postMessage({from:"look",data:d,tap:t},"*");
+var u=navigator.userActivation,t=!!(d&&typeof d==="object"&&d.type==="open"&&u&&u.isActive),n=t&&fresh();
+parent.postMessage({from:"look",data:d,tap:t,fresh:n},"*");
 });
 addEventListener("focus",function(){try{f.focus()}catch(x){}});
 })()</script>`;
