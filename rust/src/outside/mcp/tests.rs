@@ -57,8 +57,10 @@ fn which(name: &str) -> Option<PathBuf> {
     std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(name)).find(|f| f.is_file()))
 }
 
+/// Waits for a refresh to end: up to 30 s, well past the 5 s probe timeout, since a fresh fake `claude` on a busy Mac
+/// can take seconds to start.
 async fn settle(m: &Arc<Mcp>) {
-    for _ in 0..200 {
+    for _ in 0..1200 {
         if !m.inner.lock().inflight {
             return;
         }

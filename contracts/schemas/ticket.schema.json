@@ -32,11 +32,17 @@
       "type": ["object", "null"],
       "description": "The run's live checklist (set_plan), kept after the run; the next run moves it to runPlanHistory.",
       "properties": {
-        "items": { "type": "array", "items": { "type": "object", "properties": { "text": { "type": "string" }, "state": { "enum": ["todo", "doing", "done", "dropped"] }, "added": { "const": true } }, "required": ["text", "state"] } },
+        "items": { "type": "array", "items": { "type": "object", "properties": { "text": { "type": "string" }, "state": { "enum": ["todo", "doing", "done", "dropped"] }, "added": { "const": true }, "startedAt": { "type": "string" }, "endedAt": { "type": "string" }, "toolsAt": { "$ref": "#/$defs/obj" }, "tools": { "$ref": "#/$defs/obj" } }, "required": ["text", "state"] } },
         "at": { "type": "string" },
-        "runStartedAt": { "type": ["string", "null"] }
+        "runStartedAt": { "type": ["string", "null"] },
+        "mark": { "$ref": "#/$defs/obj", "description": "Where the last ended step ended: {at, endAt, tools?}; a step ticked done at once starts there." }
       },
       "required": ["items", "at", "runStartedAt"]
+    },
+    "runTools": {
+      "type": ["object", "null"],
+      "description": "A run's tool time so far, by kind in ms (device, build, tests, browser, helpers, shell, other; overlapping calls count once), and the call on now since when; kept by the run loop from its live events.",
+      "properties": { "run": { "type": ["string", "null"] }, "ms": { "$ref": "#/$defs/obj" }, "open": { "$ref": "#/$defs/nullableObj" } }
     },
     "runPlanHistory": { "type": "array", "maxItems": 10, "description": "Earlier runs' lists, newest first.", "items": { "type": "object" } },
     "lastRunAt": { "type": ["string", "null"] },

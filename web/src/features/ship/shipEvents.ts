@@ -2,8 +2,7 @@
 // ticket) did. Pure (no DOM, no React) so it can be tested and so other views (the coming Office look) can listen to
 // the same events: `onShip(fn)` hears every moment the board plays. `useShipEvents.ts` feeds it from the page.
 
-import { boardColumnOf } from "../board/columns";
-import type { Status } from "../../lib/api";
+import { boardColumnOf, type Status } from "../board/columns";
 
 /** The ticket fields the detection reads (a board Ticket has them all). */
 export type ShipTicket = {

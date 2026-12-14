@@ -1721,6 +1721,7 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .plan-strip-lbl { flex: none; font-weight: 600; }
 .plan-strip-cnt { flex: none; font-weight: 600; color: var(--info); white-space: nowrap; }
 .plan-strip-cur { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-strip-time { flex: none; color: var(--info); font-size: var(--fs-xs); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .plan-strip-age { flex: none; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
 .plan-strip-bar { margin: 0 var(--sp-4) var(--sp-3h); }
 /* Phones, a finished plan with nothing left open: one plain 44px row across the chat, no box and no bar (RunPlanLine.tsx). */
@@ -1750,7 +1751,13 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
   position: relative; z-index: 1; flex: none; width: var(--plan-mark); height: var(--plan-mark); margin-top: var(--sp-1); border-radius: 50%;
   border: 2px solid var(--border-strong); background: var(--surface); display: grid; place-items: center;
 }
+.plan-step-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
 .plan-step-text { min-width: 0; overflow-wrap: anywhere; }
+/* How long the step took (ticking on the step on now) and, under it, where its time went. */
+.plan-step-time { flex: none; margin-left: auto; padding-top: var(--sp-1); font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.plan-step-row.doing .plan-step-time { color: var(--info); font-weight: 600; }
+.plan-step-split { font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+.plan-step-split b { font-weight: 600; color: var(--text); }
 .plan-step-row.done .plan-mark { background: var(--ok); border-color: var(--ok); color: var(--on-ok); }
 .plan-step-row.done .plan-step-text, .plan-step-row.open .plan-step-text { color: var(--muted); }
 .plan-step-row.dropped .plan-mark { border-style: dashed; }
@@ -1764,6 +1771,7 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 }
 .plan-tag.added { background: var(--accent-soft); color: var(--accent-text); }
 .plan-tag.open { background: var(--warn-soft); color: var(--warn); }
+.plan-tag.slow { background: var(--surface-2); color: var(--text); }
 .plan-strip-cur .plan-tag { margin-left: 0; }
 @media (prefers-reduced-motion: reduce) { .plan-bar i.doing { animation: none; } .plan-strip-chev { transition: none; } .plan-drop { animation: none; } }
 @media (max-width: 720px) {
@@ -1773,6 +1781,8 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
   .plan-step-row { font-size: var(--fs-lg); padding: var(--sp-3) 0; }
   .plan-step-row:not(:last-child)::before { top: calc(var(--sp-3) + var(--plan-mark) + var(--sp-2)); bottom: calc(-1 * var(--sp-3)); }
   .plan-step-row .plan-mark { margin-top: var(--sp-2); }
+  .plan-step-time { padding-top: var(--sp-2); font-size: var(--fs-sm); }
+  .plan-step-split { font-size: var(--fs-sm); }
 }
 .head-status .head-cost { margin-left: calc(-1 * var(--sp-2)); }
 .head-row1 .title-input {

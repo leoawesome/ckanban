@@ -91,7 +91,7 @@ function WorkingRow({ t, line, open, now, phone, onToggle, onOpenTicket }: {
       </button>
       {plan && open && (
         <div id={bodyId} className="wn-body">
-          <PlanSteps plan={plan} live />
+          <PlanSteps plan={plan} live tools={t.runTools} />
           <div className="wn-foot">
             <button type="button" className="link-btn wn-open" onClick={() => onOpenTicket(t.id)}>Open task<ChevronRightIcon size={12} aria-hidden /></button>
             <span>{[t.kind ? KIND_WORDS[t.kind] : null, `updated ${ago(plan.at, now)}`].filter(Boolean).join(" · ")}</span>
