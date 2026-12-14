@@ -1,0 +1,236 @@
+# Writing a look for ckanban
+
+A look is another way to draw the board: an office where Claude's foxes sit at one table per feature, a departures
+board, a garden. You (or Claude) write it as plain files. Board updates never touch it, and every new board feature
+still reaches it, because tapping anything in a look opens the board's own windows (the ticket, its chat, the Inbox).
+
+This guide is all you need to make one. It is the look kit's written contract: the board keeps to it, and the kit only
+grows (see "The kit only grows").
+
+## Where a look lives
+
+```
+~/.claude-kanban/looks/
+  GUIDE.md            this guide (the board puts it here at start-up; don't edit it, it is replaced)
+  <id>/               one folder per look; <id> is its name: a-z, 0-9, - and _, at most 48, starting with a-z or 0-9
+    look.json         the manifest
+    index.html        the whole look, in one file
+```
+
+`look.json`:
+
+```json
+{ "name": "Pixel office", "description": "One desk per feature, the crew at work", "kit": 1 }
+```
+
+- `name`: what the Looks list shows (one line, at most 40 characters). Missing: the folder name.
+- `description`: one line under the name (at most 140 characters). Optional.
+- `kit`: the kit version the look was written for (a whole number). Required. A look that asks for a newer kit than
+  the board has shows "Needs a newer board" instead of loading.
+
+`index.html` holds everything: its HTML, its `<style>` and its `<script>`, all inline. At most 2 MB. Pictures go in
+as `data:` URLs (or inline SVG), or use the pictures the board sends (below). The folder and both files must be real
+files: a link (symlink) or a hard link to a file elsewhere is refused.
+
+To try it: open the board, press **Looks** in the top bar, find it under **Yours** and press **Use**. The Looks list
+also says what is wrong with a look that can't load.
+
+## What a look can and can't do
+
+A look runs in a locked-down frame. It can:
+- read what the board sends it (the messages below);
+- ask the board to open a ticket, a ticket's chat, or the Inbox.
+
+It can't, and trying fails quietly or with an error in the look's own console:
+- reach the network: no `fetch`, XHR, WebSocket, EventSource, `sendBeacon`, WebRTC, images, fonts, scripts or styles
+  from any address (only `data:` and `blob:` URLs it makes itself), no forms, no frames, no workers, no navigating
+  away, no new windows;
+- call the board's API, start, move, stop or delete anything, or read keys, cookies or the board's storage;
+- use `localStorage`, `sessionStorage`, IndexedDB or cookies (the frame has no origin of its own); keep any state you
+  need in memory: the board sends everything again when the look loads.
+
+A look draws only the board area. The top bar, the ticket window, chats, the Inbox and settings stay the board's own.
+
+## Messages
+
+Messages are plain objects sent with `postMessage`. Listen with `window.addEventListener("message", …)`; send with
+`parent.postMessage(message, "*")`. Ignore any message whose `type` you don't know, and any field you don't know.
+
+### Look to board
+
+| Message | When |
+| --- | --- |
+| `{ "type": "ready" }` | Once your look is set up and listening. Send it within 5 seconds of loading, or the board shows the plain board again with a short note. The board answers with `pictures` and `board`. |
+| `{ "type": "open", "what": "ticket", "id": "<ticket id>" }` | Open a ticket's window (for example when a desk or card is tapped). |
+| `{ "type": "open", "what": "chat", "id": "<ticket id>" }` | Open a ticket's window on its chat. |
+| `{ "type": "open", "what": "inbox" }` | Open the Inbox (what needs the user). |
+
+Only ids the board holds open (ids from the messages it sent). Anything else is ignored, and so is more than one
+request a second.
+
+### Board to look
+
+Every message has `type` and `kit` (the board's kit version).
+
+**`board`**: what the board shows now. Sent after `ready` and again whenever something changes (at most a few times a
+second). Each one is complete: draw from the newest and forget the last.
+
+```js
+{
+  type: "board", kit: 1, sentAt: "2026-12-14T10:00:00.000Z",
+  board: { name: "kanban" },
+  theme: {
+    mode: "light" | "dark",
+    colors: { bg, surface, "surface-2", border, "border-strong", text, muted, accent, "accent-strong", "accent-text",
+              "on-accent", "accent-soft", ok, "ok-soft", warn, "warn-soft", err, "err-soft", info, "info-soft",
+              "st-running", "st-review", "st-planning", "st-done",
+              "agent-build", "agent-fix", "agent-test", "agent-explore", "agent-review" },   // CSS colour strings
+    font: "-apple-system, …"
+  },
+  columns: [ { id: "backlog" | "planning" | "in_progress" | "review" | "done", name: "Backlog", count: 4 }, … ],
+  running: 3,                      // tickets running now
+  features: [                      // features in progress, busiest first
+    {
+      id, title,
+      column: "in_progress",       // the column its card shows in
+      step: "Build the look kit" | null,   // the plan step it is on now
+      note: "Built the kit; next: the switch" | null,   // Claude's short note on its card
+      plan: [ { text, state: "todo" | "doing" | "done" | "dropped" } ], planMore: 0,
+      working: true, needsYou: false,
+      tasksDone: 2, tasksTotal: 5,
+      tasks: [                     // open tasks first (running ones first), then the most recently finished
+        {
+          id, title,
+          role: "build" | "fix" | "test" | "explore" | "review" | "task",
+          roleName: "Builder" | "Fixer" | "Tester" | "Explorer" | "Reviewer" | "Task",
+          ai: "claude",            // or "codex", "gemini", "grok"
+          account: "A" | null,     // which Claude account, when there are several
+          state: "working" | "waiting" | "done" | "passed" | "problem" | "failed" | "needs_you" | "in_review" | "paused",
+          mood: "idle" | "thinking" | "working" | "waiting" | "done" | "failed",   // the face to show
+          doing: "Running bun test" | null,     // what it does right now, while it runs
+          needsYou: false,
+          startedAt: "…" | null    // when its current run started
+        }
+      ],
+      tasksMore: 0
+    }
+  ],
+  featuresMore: 0,
+  needsYou: { count: 2, items: [ { id, title, why: "Questions for you" } ] },
+  review:   { count: 3, items: [ { id, title } ] },
+  done:     { count: 1406, recent: [ { id, title, feature: true } ] },   // newest first
+  limits: { features: 12, tasks: 12, plan: 20, items: 10, recent: 5, events: 20, text: 200 }
+}
+```
+
+Lists are capped (`limits`): real boards have thousands of tickets. `…More` and `count` say how many were left out.
+Texts are cut at `limits.text` characters. Use `theme.colors` so the look matches the board in light and dark; a new
+`board` message arrives when the user switches.
+
+**`pictures`**: Claude's animal (the fox, unless the user picked another) in every mood, and each role's colour. Sent
+after `ready`, and again as the 3D loops finish (each one is complete).
+
+```js
+{
+  type: "pictures", kit: 1,
+  claude: { name: "Claude", animal: "fox", tile: "cream", tileColors: { a: "#fbf1e3", b: "#f1dcc0" } },
+  moods: {
+    idle: {
+      flat: "data:image/svg+xml,…",          // always there: the flat animal, 40x40, no background
+      strip: { src: "data:image/png;base64,…", frames: 32, ms: 4000, loop: true, still: 0 } | null
+    },
+    thinking: {…}, working: {…}, waiting: {…}, done: {…}, failed: {…}
+  },
+  roles: { build: { name: "Builder", color: "#6f4fb0" }, fix: {…}, test: {…}, explore: {…}, review: {…}, task: {…} }
+}
+```
+
+A `strip` is the 3D animal as `frames` pictures side by side in one image, played in `ms` milliseconds: show it in a
+square box with `overflow: hidden`, make the image `frames * 100%` wide and move it with
+`animation: play <ms>ms steps(<frames>) <loop ? "infinite" : "1">` from `translateX(0)` to `translateX(-100%)`. Use the
+`still` frame (`translateX(-still / frames * 100%)`) when the user prefers reduced motion. While `strip` is null, show
+`flat`. Draw the role by tinting the tile or a badge with the role's colour, not by drawing another animal.
+
+**`event`**: one moment, for a little animation. Sent as it happens, never for old news.
+
+```js
+{ type: "event", kit: 1, event: "shipped" | "landed" | "question" | "run-started" | "run-ended", id, title, at }
+```
+
+- `shipped`: a ticket reached Done. `landed`: a whole feature did.
+- `question`: a ticket started needing the user.
+- `run-started`, `run-ended`: a ticket's run started or ended.
+
+The next `board` message carries the new state; an event only says something happened.
+
+## Rules for a good look
+
+- Works at phone width (about 390px, touch, taps of at least 44px) and on a computer (1280px and up).
+- Light and dark: colours from `theme.colors`.
+- Respects reduced motion: `@media (prefers-reduced-motion: reduce)` and still frames.
+- Everything tappable is a real `<button>` with a label, so it works with a keyboard and a screen reader.
+- Shows something useful before the first `board` arrives (a short "Loading…"), and an empty board kindly.
+- Never shows more than it was sent, and never guesses at ids.
+
+## A tiny look
+
+`~/.claude-kanban/looks/counts/look.json`:
+
+```json
+{ "name": "Counts", "description": "Big numbers, one per column", "kit": 1 }
+```
+
+`~/.claude-kanban/looks/counts/index.html`:
+
+```html
+<!doctype html>
+<html lang="en">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body { margin: 0; padding: 16px; font: 16px/1.4 system-ui, sans-serif; }
+  .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; }
+  .col { border-radius: 12px; padding: 16px; }
+  .col b { display: block; font-size: 40px; }
+  button { min-height: 44px; padding: 0 16px; border-radius: 8px; border: 1px solid; font: inherit; cursor: pointer; }
+</style>
+<p id="hi">Loading…</p>
+<div class="cols" id="cols"></div>
+<p><button id="inbox" hidden></button></p>
+<script>
+  const $ = (id) => document.getElementById(id);
+  addEventListener("message", (e) => {
+    const m = e.data;
+    if (!m || m.type !== "board") return;            // ignore what we don't use
+    const c = m.theme.colors;
+    document.body.style.background = c.bg;
+    document.body.style.color = c.text;
+    $("hi").textContent = m.board.name;
+    $("cols").replaceChildren(...m.columns.map((col) => {
+      const d = document.createElement("div");
+      d.className = "col";
+      d.style.background = c.surface;
+      d.innerHTML = "<b></b><span></span>";
+      d.querySelector("b").textContent = col.count;
+      d.querySelector("span").textContent = col.name;
+      return d;
+    }));
+    const n = m.needsYou.count;
+    $("inbox").hidden = n === 0;
+    $("inbox").textContent = n + (n === 1 ? " thing needs you" : " things need you");
+  });
+  $("inbox").onclick = () => parent.postMessage({ type: "open", what: "inbox" }, "*");
+  parent.postMessage({ type: "ready" }, "*");
+</script>
+</html>
+```
+
+## The kit only grows
+
+- A field, message or request is added in a new kit version; none is ever removed, renamed or given another meaning.
+- A look written for kit 1 keeps working on every later board. Ignore fields you don't know.
+- Set `kit` in `look.json` to the version whose fields you use.
+
+## What's new for looks
+
+- **Kit 1** (December 2026): the first kit. Messages `board`, `pictures` and `event` (shipped, landed, question,
+  run-started, run-ended); requests `ready` and `open` (ticket, chat, inbox).

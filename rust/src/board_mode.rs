@@ -1616,6 +1616,11 @@ impl BoardMode {
         {
             return self.own(own, req.map(|b| b.boxed()), via, peer.port()).await;
         }
+        // 3a. Looks (looks/): read only, after the gate, so the phone gets them too.
+        if let Some(r) = crate::looks::route_of(req.method(), req.uri().path()) {
+            let root = self.root.clone();
+            return tokio::task::spawn_blocking(move || crate::looks::answer(&root, r)).await.unwrap_or_else(|_| self.error(StatusCode::INTERNAL_SERVER_ERROR, "looks failed"));
+        }
         // 3b. The outside services (P2), on both listeners: the phone is the user after its gate, as in Bun.
         let req = match self.answer_outside(req, peer, via).await {
             Ok(res) => return res,

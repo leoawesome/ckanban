@@ -10,6 +10,7 @@ mod cf_gate;
 mod cli;
 mod guard;
 mod js;
+mod looks;
 mod mask;
 mod mcp;
 mod outside;
@@ -172,6 +173,13 @@ async fn dev(parent: Option<i32>) -> u8 {
     // Up again: a restart is over (the watchdog's marker), and what the watchdog did while the board was down is told.
     cli::watchdog::clear_restart_mark(&root);
     board.send_watchdog_notices();
+    // Looks (looks/): the guide to writing one, kept current in the looks folder.
+    let looks_root = root.clone();
+    tokio::task::spawn_blocking(move || {
+        if let Err(e) = looks::install_guide(&looks_root) {
+            eprintln!("ckanban-rs: couldn't put the looks guide in place: {e}");
+        }
+    });
     // Installs from before the watchdog get it now, without `install` rewriting the daemon's plist (launchd.rs).
     // Only when launchd runs this process; launchctl and plutil calls, so off the async threads.
     if !cli::LINUX {
