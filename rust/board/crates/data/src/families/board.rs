@@ -998,8 +998,13 @@ impl Families {
 
     /// `holdsReview`: the PR poller leaves a ticket in Review while it still waits on the user (questions, a form, a
     /// proposal or tickets to apply, a failed or blocked run), and a main ticket while its steps are open.
+    /// Also a card the user moved into Review by hand (`USER_HELD_REVIEW`).
     pub fn holds_review(&self, slug: &str, id: &str) -> bool {
         let Some(t) = self.get(slug, id) else { return false };
+        // The user put it in Review by hand (a long-running thread whose PR merged long ago): it stays there.
+        if t.status == "review" && t.is(crate::git::pr::USER_HELD_REVIEW) {
+            return true;
+        }
         if t.main && (t.is("doneAt") || self.open_steps(slug, id)) {
             return true;
         }

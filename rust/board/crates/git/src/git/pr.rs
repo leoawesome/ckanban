@@ -45,7 +45,12 @@ pub fn main_pr(prs: &[Value]) -> Option<String> {
     prs.iter().rev().find(|p| !pr_final(state_of(p))).or_else(|| prs.last()).and_then(|p| s(p, "url")).map(str::to_string)
 }
 
-/// `addPrs`: the patch that adds these PRs (new ones at the end, no duplicates); empty when none is new.
+/// `userHeldReview: true`: the user moved the card into Review by hand, so a merged PR leaves it there (see
+/// `holds_review`). Kept through the card's own runs; cleared when it moves to Done, Backlog or Planning, or a new PR is linked.
+pub const USER_HELD_REVIEW: &str = "userHeldReview";
+
+/// `addPrs`: the patch that adds these PRs (new ones at the end, no duplicates); empty when none is new. A new PR
+/// ends the user's hold on Review, so its merge closes the card as usual.
 pub fn add_prs(t: &Value, urls: &[String]) -> Map<String, Value> {
     let mut prs = ticket_prs(t);
     let mut added = false;
@@ -63,6 +68,9 @@ pub fn add_prs(t: &Value, urls: &[String]) -> Map<String, Value> {
     let mut m = Map::new();
     m.insert("prs".into(), Value::Array(prs));
     m.insert("prUrl".into(), json!(main));
+    if t.get(USER_HELD_REVIEW).is_some_and(|v| v.as_bool() == Some(true)) {
+        m.insert(USER_HELD_REVIEW.into(), Value::Null);
+    }
     m
 }
 

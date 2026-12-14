@@ -416,6 +416,10 @@ removes the whole folder (`Store.deleteTicket`).
   (or its stuck plan) moved from Done to Review. The board moves it back to Done and writes `wokeFromDone: null` once
   nothing waits on the user (see api.md, Schedules). Any status move through `updateTicket` (the user, a chat's own
   move) and the user writing in its chat set `wokeFromDone: null`, so it stays where it was put.
+- **Held in Review by the user:** `userHeldReview: true` when the user moved the card into Review by hand (`updateTicket`
+  by the user, never a run). While it is set and the card is in Review, a merged pull request doesn't move it to Done.
+  The board writes `userHeldReview: null` when the card moves to Done, Backlog or Planning (by anyone) or a new pull
+  request is linked; the card's own runs (Ready, In progress, back to Review) keep it.
 - **Package trim:** the board writes `setupPending: true` and `depsTrimmedAt: <iso>` on a Done ticket after removing
   the installed packages (`node_modules`, `.venv`, `__pycache__`...) from its kept copy of the folder
   (`rust/board/crates/git/src/git/trim.rs`); a successful setup run sets `setupPending: false` and `depsTrimmedAt: null`.

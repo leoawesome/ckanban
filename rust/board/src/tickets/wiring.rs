@@ -550,6 +550,59 @@ mod merged_pr_tests {
         assert_eq!(merged_said(&b, &id), 1);
     }
 
+    fn moved(b: &B, id: &str, to: &str, by_user: bool) {
+        // `update` runs the board's hooks with `block`, as a route on the blocking pool does.
+        tokio::task::block_in_place(|| b.core.tickets.update("b", id, json!({ "status": to }).as_object().unwrap(), by_user).unwrap());
+    }
+
+    fn held(b: &B, id: &str) -> bool {
+        b.core.tickets.get("b", id).unwrap().is(crate::git::pr::USER_HELD_REVIEW)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_merged_pr_leaves_a_card_the_user_moved_to_review_until_it_leaves_review() {
+        let b = board();
+        let id = ticket(&b, json!({ "status": "done", "outcome": "done", "prUrl": "u1" }));
+        moved(&b, &id, "review", true);
+        assert!(held(&b, &id));
+        assert!(b.fam.holds_review("b", &id));
+        for _ in 0..3 {
+            poll(&b, &id).await;
+        }
+        assert_eq!(status(&b, &id), "review");
+        // The user moves it on: the hold goes, and a run that later brings it back to Review doesn't set it again.
+        moved(&b, &id, "done", true);
+        assert!(!held(&b, &id));
+        moved(&b, &id, "review", false);
+        assert!(!held(&b, &id));
+        poll(&b, &id).await;
+        assert_eq!(status(&b, &id), "done");
+        // A chat follow-up runs (In progress) and ends back in Review: still held, so the merged PR leaves it there.
+        moved(&b, &id, "review", true);
+        b.core.tickets.patch("b", &id, json!({ "status": "in_progress" }).as_object().unwrap().clone()).unwrap();
+        b.core.tickets.patch("b", &id, json!({ "status": "review" }).as_object().unwrap().clone()).unwrap();
+        assert!(held(&b, &id));
+        poll(&b, &id).await;
+        assert_eq!(status(&b, &id), "review");
+        // Moved to Done by a plain write (not the user's route) ends the hold too.
+        b.core.tickets.patch("b", &id, json!({ "status": "done" }).as_object().unwrap().clone()).unwrap();
+        assert!(!held(&b, &id));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_new_pr_ends_the_users_hold_so_its_merge_closes_the_card() {
+        let b = board();
+        let id = ticket(&b, json!({ "status": "done", "outcome": "done", "prUrl": "u1" }));
+        moved(&b, &id, "review", true);
+        poll(&b, &id).await;
+        assert_eq!(status(&b, &id), "review");
+        let now = Value::Object(b.core.tickets.get("b", &id).unwrap().json.clone());
+        b.core.tickets.patch("b", &id, crate::git::pr::add_prs(&now, &["u2".into()])).unwrap();
+        assert!(!held(&b, &id));
+        poll(&b, &id).await;
+        assert_eq!(status(&b, &id), "done");
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_done_ticket_that_asks_goes_back_to_review() {
         let b = board();

@@ -255,6 +255,15 @@ impl Tickets {
             Err(e) => return Err((500, e.to_string())),
         };
         let mut patch = make(&current)?;
+        // The user's hold on Review (`USER_HELD_REVIEW`) ends when the card moves to Done, Backlog or Planning, whoever
+        // moves it. A run of its own chat (Ready, In progress, then back to Review) keeps it: the user follows up there.
+        let held = crate::git::pr::USER_HELD_REVIEW;
+        if patch.get("status").and_then(Value::as_str).is_some_and(|st| !matches!(st, "review" | "ready" | "in_progress"))
+            && !patch.contains_key(held)
+            && truthy(current.meta.get(held))
+        {
+            patch.insert(held.into(), Value::Null);
+        }
         // New text only, as in store_create; text already on disk is left as it is.
         for k in ["title", "body"] {
             if let Some(Value::String(t)) = patch.get(k) {
@@ -628,6 +637,10 @@ impl Tickets {
             if truthy(current.get(crate::families::plan::WOKE_FROM_DONE)) {
                 clean.insert(crate::families::plan::WOKE_FROM_DONE.into(), Value::Null);
             }
+        }
+        // The user moved it into Review by hand: a merged PR no longer closes it (`holds_review`).
+        if by_user && new_status.as_deref() == Some("review") {
+            clean.insert(crate::git::pr::USER_HELD_REVIEW.into(), Value::Bool(true));
         }
         // Planning to work: the work may start in a fresh chat; decided before the status is written, so the first work
         // run already uses the new session. Every move (the UI, a drag, the CLI, move_ticket, a chat's own move) comes here.
