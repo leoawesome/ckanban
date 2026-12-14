@@ -78,3 +78,76 @@ export interface KeysAsk {
   reason: string;
   replace: boolean;
 }
+
+/** The four AIs a connection can be turned on for (`provider::CLAUDE` etc. on the server). */
+export type AiId = "claude" | "codex" | "gemini" | "grok";
+export type AiSwitches = Record<AiId, boolean>;
+
+/**
+ * One ckanban connection (`GET /api/connections`): a service the board signs in to once, for the AIs and the
+ * automations that are switched on, on all boards or the chosen ones. Kept in automation-passes.json.
+ */
+export interface Connection {
+  id: string;
+  name: string;
+  /** The tool server's name in runs, fixed at creation. */
+  slug: string;
+  /** "mcp": the board's own sign-in; "key": a key for a server; "local": a program on this computer. */
+  kind: "mcp" | "key" | "local";
+  url: string | null;
+  status: "connected" | "pending" | "needs_reconnect";
+  /** Why it needs a sign-in (e.g. moved from an old board tool), in plain words. */
+  error: string | null;
+  /** Signed in for reading only: AIs can't change things until Sign in again. */
+  readOnly: boolean;
+  ais: AiSwitches;
+  automations: boolean;
+  boards: "all" | string[];
+  boardNames: string[];
+  signedInAt: string | null;
+  usedBy: number;
+  usedByNames: string[];
+  /** "claude.ai Notion": Claude runs use this connection instead of that one. */
+  replacesClaude: string | null;
+  /** "<board>/<name>": moved from an old board tool. */
+  movedFrom: string | null;
+  createdAt: string;
+  savedAt: string;
+}
+
+/** One of Claude's own connectors (claude.ai, user, local, project): Claude only, unless shared. */
+export interface ClaudeOwn {
+  name: string;
+  scope: "claude.ai" | "user" | "local" | "project";
+  transport: string;
+  target: string | null;
+  status: string;
+  /** Can become a connection with "Share with every AI". */
+  shareable: boolean;
+  /** Why it can't be shared (Slack: only apps the workspace admin approves). */
+  why: string | null;
+  /** The connection id with the same address: Claude runs use that one. */
+  sharedAs: string | null;
+}
+
+export interface ConnectionsState {
+  connections: Connection[];
+  claude: ClaudeOwn[];
+  boards: { slug: string; name: string }[];
+  ais: { id: AiId; name: string; installed: boolean }[];
+}
+
+/** `POST /api/connections`: a sign-in (url), a key for a server (url + secret), Share with every AI (fromClaude) or a
+ *  program from Claude's settings (claudeName). New ones start on for every AI and all boards unless given. */
+export type ConnectionInput = ({ url: string; name?: string; secret?: string } | { fromClaude: string } | { claudeName: string }) & {
+  ais?: Partial<AiSwitches>;
+  automations?: boolean;
+  boards?: "all" | string[];
+};
+
+export interface ConnectionPatch {
+  name?: string;
+  ais?: Partial<AiSwitches>;
+  automations?: boolean;
+  boards?: "all" | string[];
+}

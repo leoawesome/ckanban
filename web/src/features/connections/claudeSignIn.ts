@@ -1,7 +1,7 @@
 import type { McpServer } from "../../lib/api/types/connections";
 
 /**
- * Signing in to one of Claude's tools, shared by the Connections window's For Claude tab and the chat's connect box
+ * Signing in to one of Claude's tools, shared by the Connections window's Claude's own rows and the chat's connect box
  * (ConnectBox.tsx): which tools the board can sign in to, the claude.ai connectors page and the short name a card shows.
  * The paste fallback for a sign-in finished on another device is PasteRedirect.tsx.
  */
