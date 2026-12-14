@@ -380,9 +380,6 @@ impl Schedules {
             let name = p.get("name").and_then(Value::as_str).unwrap_or("");
             return Err(fail(403, format!("This automation may not use {name}'s {tool}: it can only use the tools its check used when it was saved. Save it again to allow more.")));
         }
-        if let Some(live) = self.grants.lock().get_mut(token) {
-            live.used.insert(key);
-        }
         let body = json!({ "service": service, "tool": tool, "args": args, "passes": g.passes, "allowed": g.allowed, "board": g.board });
         let answer = crate::tickets::writer::block(self.d.satellite.pass_call(body)).map_err(|e| fail(502, self.d.passes.mask(&e)))?;
         let rate = answer.get("rateLimitMs").and_then(Value::as_f64).unwrap_or(0.0);
@@ -394,6 +391,10 @@ impl Schedules {
         let status = answer.get("status").and_then(Value::as_u64).unwrap_or(502) as u16;
         let body = answer.get("body").cloned().unwrap_or(Value::Null);
         if (200..300).contains(&status) {
+            // Only a call that went through counts as used: saving the automation never allows a tool that was refused.
+            if let Some(live) = self.grants.lock().get_mut(token) {
+                live.used.insert(key);
+            }
             Ok(body.get("result").cloned().unwrap_or(Value::Null))
         } else {
             Err(fail(status, body.get("error").and_then(Value::as_str).unwrap_or("the call failed").to_string()))

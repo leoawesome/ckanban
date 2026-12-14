@@ -163,10 +163,21 @@ impl Drop for FileLock {
 }
 
 /// `Passes.write`: `{ version: 1, passes }` as `JSON.stringify(f, null, 2)` writes it, owner-only, by atomic rename.
+/// Top-level fields this daemon doesn't know (written by a newer or older one) are kept as the file has them: every
+/// writer holds the lock, so the file read here is the one being replaced.
 pub(crate) fn write_passes(file: &Path, passes: &[Value]) -> std::io::Result<()> {
     let mut f = Map::new();
     f.insert("version".into(), json!(1));
     f.insert("passes".into(), Value::Array(passes.to_vec()));
+    if let Ok(text) = fs::read(file)
+        && let Ok(Value::Object(old)) = serde_json::from_slice::<Value>(&text)
+    {
+        for (k, v) in old {
+            if k != "version" && k != "passes" {
+                f.insert(k, v);
+            }
+        }
+    }
     let mut text = serde_json::to_string_pretty(&Value::Object(f)).map_err(std::io::Error::other)?;
     text.push('\n');
     let mut tmp = file.as_os_str().to_owned();
@@ -213,7 +224,8 @@ fn view(p: &Value, pass_secrets: &[String]) -> Map<String, Value> {
     copy(&mut v, "kind");
     copy(&mut v, "name");
     copy(&mut v, "claudeName");
-    v.insert("url".into(), or_null("url"));
+    // Runs read this list: a key in the address (`?api_key=`, a password) is hidden.
+    v.insert("url".into(), o.get("url").and_then(Value::as_str).map_or(or_null("url"), |u| Value::String(mask::mask_url(u))));
     v.insert("envName".into(), or_null("envName"));
     v.insert("board".into(), or_null("board"));
     copy(&mut v, "status");
@@ -774,6 +786,21 @@ mod tests {
         assert_eq!(fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
         let _lock = FileLock::take(&f).unwrap();
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_write_keeps_top_level_fields_it_doesnt_know() {
+        let dir = std::env::temp_dir().join(format!("ckrs-passes-{}", new_id()));
+        fs::create_dir_all(&dir).unwrap();
+        let f = dir.join(PASSES_FILE);
+        fs::write(&f, r#"{"version":1,"passes":[],"later":{"x":1},"note":"kept"}"#).unwrap();
+        write_passes(&f, &[json!({ "id": "a" })]).unwrap();
+        let v: Value = serde_json::from_slice(&fs::read(&f).unwrap()).unwrap();
+        assert_eq!(v["later"], json!({ "x": 1 }));
+        assert_eq!(v["note"], "kept");
+        assert_eq!(v["passes"], json!([{ "id": "a" }]));
+        assert_eq!(v["version"], 1);
         let _ = fs::remove_dir_all(dir);
     }
 }

@@ -165,16 +165,27 @@ impl Store {
     /// while the pass's tokens are still these (a renewal for a sign-in that was since signed out or replaced saves
     /// nothing). Ok(None): not written for that reason.
     fn patch(&self, id: &str, fields: Map<String, Value>, same_tokens: Option<&Value>) -> Result<Option<Map<String, Value>>, Fault> {
+        self.update(id, |cur| {
+            if same_tokens.is_some_and(|t| cur.get("tokens").unwrap_or(&Value::Null) != t) {
+                return Ok(false);
+            }
+            for (k, v) in fields {
+                cur.insert(k, v);
+            }
+            Ok(true)
+        })
+    }
+
+    /// Changes the pass as it is now in the file, under the lock. `change` returns false to write nothing (Ok(None)),
+    /// or an error to refuse.
+    fn update(&self, id: &str, change: impl FnOnce(&mut Map<String, Value>) -> Result<bool, Fault>) -> Result<Option<Map<String, Value>>, Fault> {
         let merged = {
             let _lock = FileLock::take(&self.file).map_err(|e| Fault::Other(format!("can't lock {PASSES_FILE}: {e}")))?;
             let mut all = self.read();
             let Some(i) = all.iter().position(|x| x.get("id").and_then(Value::as_str) == Some(id)) else { return Err(gone()) };
             let Some(cur) = all[i].as_object_mut() else { return Err(gone()) };
-            if same_tokens.is_some_and(|t| cur.get("tokens").unwrap_or(&Value::Null) != t) {
+            if !change(cur)? {
                 return Ok(None);
-            }
-            for (k, v) in fields {
-                cur.insert(k, v);
             }
             let merged = cur.clone();
             front::write_passes(&self.file, &all).map_err(|e| Fault::Other(e.to_string()))?;
@@ -207,6 +218,21 @@ impl Store {
     fn mask(&self, text: &str) -> String {
         mask::mask_text(text, &self.secrets())
     }
+}
+
+/// A service's tools as `{name, description?}` (descriptions cut to 300).
+fn tool_summaries(list: Vec<Value>) -> Vec<Value> {
+    list.into_iter()
+        .map(|t| {
+            let mut o = Map::new();
+            o.insert("name".into(), t.get("name").cloned().unwrap_or(Value::Null));
+            if js::truthy(t.get("description")) {
+                let d = js::string(&t["description"]);
+                o.insert("description".into(), json!(ckanban_board::runs::js::head16(&d, 300)));
+            }
+            Value::Object(o)
+        })
+        .collect()
 }
 
 fn gone() -> Fault {
@@ -488,11 +514,7 @@ impl SignIn {
         }
         let pid = p(1).unwrap_or("").to_string();
         if parts.len() == 3 && p(2) == Some("tools") && m == "GET" {
-            return match self.tools(&pid).await {
-                Ok(v) => Ok(Answer::Json(200, Value::Array(v))),
-                Err(f @ Fault::Pass { .. }) => Err(f.answer()),
-                Err(f) => Err(Answer::error(502, self.mask(f.message()).await)),
-            };
+            return self.tools_route(c, &pid).await;
         }
         (c.user)("Changing a service's connection for automations")?;
         if parts.len() == 2 && m == "PATCH" {
@@ -962,7 +984,7 @@ impl SignIn {
                     close_later(h);
                     self.mark_needs_reconnect(id, m).await;
                 }
-                Err(Fault::Other(m)) if had_session && !reopened && m == "The service answered 404" => {
+                Err(Fault::Other(m)) if had_session && !reopened && m == client::SESSION_GONE => {
                     reopened = true;
                     continue;
                 }
@@ -1036,19 +1058,7 @@ impl SignIn {
 
     /// `tools(id)`: the pass's tools as `{name, description?}` (descriptions cut to 300).
     async fn tools(self: &Arc<Self>, id: &str) -> Result<Vec<Value>, Fault> {
-        let list = self.tools_raw(id).await?;
-        Ok(list
-            .into_iter()
-            .map(|t| {
-                let mut o = Map::new();
-                o.insert("name".into(), t.get("name").cloned().unwrap_or(Value::Null));
-                if js::truthy(t.get("description")) {
-                    let d = js::string(&t["description"]);
-                    o.insert("description".into(), json!(ckanban_board::runs::js::head16(&d, 300)));
-                }
-                Value::Object(o)
-            })
-            .collect())
+        Ok(tool_summaries(self.tools_raw(id).await?))
     }
 
     /// `call(id, tool, args)`.

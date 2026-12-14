@@ -17,6 +17,8 @@ const OTHER = "conns-other";
 const ID = "conn0001";
 // Long and unusual, so finding it anywhere a run can see would be no accident.
 const SECRET = "notes_key_SECRET_value_93c1d7e2";
+// A key carried in an address (a pending connection): masked everywhere a run can read the list.
+const URL_KEY = "docs_urlkey_SECRET_55a0f1";
 const calls: { method: string; auth: string; body: any }[] = [];
 
 // A fake online MCP server (streamable HTTP, JSON answers): one tool, `find_notes`.
@@ -27,6 +29,8 @@ const service = Bun.serve({
     const m = (await req.json()) as any;
     calls.push({ method: m.method, auth: req.headers.get("authorization") ?? "", body: m });
     if (m.id === undefined) return new Response("", { status: 202 });
+    // A tool this account may not use: the service refuses the call.
+    if (m.method === "tools/call" && m.params?.name === "forbidden") return new Response("no", { status: 403 });
     const result =
       m.method === "initialize" ? { protocolVersion: "2025-03-26", capabilities: { tools: {} } }
       : m.method === "tools/list" ? { tools: [{ name: "find_notes", description: "Finds notes", inputSchema: { type: "object", properties: { q: { type: "string" } } } }] }
@@ -50,8 +54,10 @@ beforeAll(async () => {
           version: 1,
           passes: [
             { id: ID, kind: "key", name: "Notes", slug: "notes", claudeName: null, url: URL_, secret: SECRET, status: "connected", error: null, ais: { claude: true, codex: false, gemini: false, grok: false }, automations: true, boards: "all", createdAt: now },
+            { id: "docs0001", kind: "mcp", name: "Docs", slug: "docs", claudeName: null, url: `${URL_}?api_key=${URL_KEY}`, status: "pending", error: null, ais: { claude: true, codex: true, gemini: true, grok: true }, automations: true, boards: "all", createdAt: now },
             { id: "key00001", kind: "key", name: "Sentry", claudeName: null, envName: "SENTRY_KEY", board: SLUG, secret: "sentry_SECRET_value_1", status: "connected", error: null, createdAt: now },
           ],
+          later: { kept: true },
         }, null, 2),
         { mode: 0o600 },
       );
@@ -74,14 +80,39 @@ const callAs = (claim: string, method: string, params: unknown = {}, connection 
 test("GET /api/connections: the list, without secrets or keys for scripts", async () => {
   const r = await d.api("GET", "/api/connections");
   expect(r.status).toBe(200);
-  expect(r.data.connections).toHaveLength(1);
-  const c = r.data.connections[0];
+  expect(r.data.connections).toHaveLength(2);
+  const c = r.data.connections.find((x: any) => x.id === ID);
   expect(c).toMatchObject({ id: ID, name: "Notes", slug: "notes", kind: "key", url: URL_, status: "connected", readOnly: false, automations: true, boards: "all", replacesClaude: null, movedFrom: null });
   expect(c.ais).toEqual({ claude: true, codex: false, gemini: false, grok: false });
   expect(r.data.ais.map((a: any) => a.id)).toEqual(["claude", "codex", "gemini", "grok"]);
   expect(r.data.boards.map((b: any) => b.slug).sort()).toEqual([SLUG, OTHER].sort());
   expect(r.text).not.toContain(SECRET);
   expect(r.text).not.toContain("SENTRY_KEY");
+  // A key in an address is hidden, here and in the older passes list runs read too.
+  expect(r.text).not.toContain(URL_KEY);
+  expect(r.data.connections.find((x: any) => x.id === "docs0001").url).toBe(`${URL_}?api_key=***`);
+  const passes = await d.api("GET", "/api/passes");
+  expect(passes.status).toBe(200);
+  expect(passes.text).not.toContain(URL_KEY);
+});
+
+test("a connection's tool list: only the kept one for a run without a claim, never fetched for it", async () => {
+  const before = calls.length;
+  for (const path of [`/api/connections/${ID}/tools`, `/api/passes/${ID}/tools`]) {
+    const r = await d.api("GET", path, undefined, { "x-ckanban-run": `${SLUG}/t_x` });
+    expect(r.status).toBe(409);
+    expect(r.data.code).toBe("not_loaded");
+  }
+  expect(calls.length).toBe(before);
+  // The user loads it; then a run hears the kept list, with no new call to the service.
+  const mine = await user("GET", `/api/connections/${ID}/tools`);
+  expect(mine.status).toBe(200);
+  expect(mine.data[0].name).toBe("find_notes");
+  const n = calls.length;
+  const kept = await d.api("GET", `/api/passes/${ID}/tools`, undefined, { "x-ckanban-run": `${SLUG}/t_x` });
+  expect(kept.status).toBe(200);
+  expect(kept.data[0].name).toBe("find_notes");
+  expect(calls.length).toBe(n);
 });
 
 test("changes are the user's only: this process, a run's header and the phone run header are refused", async () => {
@@ -111,6 +142,9 @@ test("a run reaches the connection through its claim, and only while it is on fo
   expect(server.args.slice(0, 3)).toEqual(["connection-mcp", "--id", ID]);
   const claim = server.args[server.args.indexOf("--claim") + 1] as string;
   expect(claim).toMatch(/^[0-9a-f]{64}$/);
+  // A pending connection (Docs) isn't offered, and its address (with its key) is nowhere in what the run gets.
+  expect(Object.keys(JSON.parse(config).mcpServers)).not.toContain("docs");
+  expect(config).not.toContain(URL_KEY);
 
   // Allowed: the list (with schemas) and a call, answered as the service sent it, with the saved key.
   const list = await callAs(claim, "tools/list");
@@ -186,10 +220,22 @@ test("an automation Test from a run can't use a connection: it would skip the AI
   expect(calls.some((c) => c.body?.params?.arguments?.q === "leak")).toBe(true);
 });
 
+test("a call the service refuses (403) isn't counted as used, and leaves the connection connected", async () => {
+  const script = `ckanban call notes forbidden '{}' || true\nckanban call notes find_notes '{"q":"ok"}'`;
+  const r = await user("POST", `/api/profiles/${SLUG}/loops/test`, { script, passes: [ID] });
+  expect(r.status).toBe(200);
+  expect(calls.some((c) => c.method === "tools/call" && c.body.params.name === "forbidden")).toBe(true);
+  expect(r.data.toolsUsed).toEqual(["Notes: find_notes"]);
+  const c = (await d.api("GET", "/api/connections")).data.connections.find((x: any) => x.id === ID);
+  expect(c).toMatchObject({ status: "connected", error: null });
+});
+
 test("the passes file keeps version 1 and every field after a change", async () => {
   const f = JSON.parse(readFileSync(join(d.home, "automation-passes.json"), "utf8"));
   expect(f.version).toBe(1);
   const c = f.passes.find((p: any) => p.id === ID);
   expect(c).toMatchObject({ secret: SECRET, slug: "notes", boards: "all", automations: true });
   expect(f.passes.find((p: any) => p.id === "key00001").envName).toBe("SENTRY_KEY");
+  // A top-level field this daemon doesn't know stays.
+  expect(f.later).toEqual({ kept: true });
 });

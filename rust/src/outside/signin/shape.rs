@@ -154,6 +154,45 @@ pub fn unique_slug(base: &str, all: &[Value], except_id: Option<&str>) -> String
     (2..).map(|i| format!("{base}-{i}")).find(|s| !taken.contains(s)).expect("a free slug")
 }
 
+/// Each connection's slug, unique in the file: a stored clean slug is kept by the first entry that has it; every
+/// other entry gets one made from its name (or its taken slug) with `-2`, `-3`... in file order. PATCH stores it, so
+/// it stays fixed from then on. Small file: read whole.
+pub fn slugs(all: &[Value]) -> Vec<(String, String)> {
+    let conns: Vec<&Map<String, Value>> = all.iter().filter_map(Value::as_object).filter(|p| is_connection(p)).collect();
+    let mut taken: Vec<String> = Vec::new();
+    let mut fixed: Vec<Option<String>> = Vec::new();
+    for p in &conns {
+        let own = text(p, "slug").filter(|s| SLUG.is_match(s) && !taken.iter().any(|t| t == s)).map(str::to_string);
+        if let Some(s) = &own {
+            taken.push(s.clone());
+        }
+        fixed.push(own);
+    }
+    let mut out = Vec::new();
+    for (p, own) in conns.iter().zip(fixed) {
+        let slug = own.unwrap_or_else(|| {
+            let base = slug_of(p);
+            let s = if taken.contains(&base) { (2..).map(|i| format!("{base}-{i}")).find(|s| !taken.contains(s)).expect("a free slug") } else { base };
+            taken.push(s.clone());
+            s
+        });
+        out.push((text(p, "id").unwrap_or("").to_string(), slug));
+    }
+    out
+}
+
+/// The slug of the connection with `id` among `all` (`slugs`); its own `slug_of` when it isn't in `all`.
+pub fn slug_in(p: &Map<String, Value>, all: &[Value]) -> String {
+    let id = text(p, "id").unwrap_or("");
+    slugs(all).into_iter().find(|(i, _)| !id.is_empty() && i == id).map(|(_, s)| s).unwrap_or_else(|| slug_of(p))
+}
+
+/// Whether it may be offered to runs (and stands in for a claude.ai connector): signed in and working. A pending or
+/// "needs sign-in again" one is left out, so a Claude run keeps the claude.ai connector at the same address.
+pub fn connected(p: &Map<String, Value>) -> bool {
+    text(p, "status") == Some("connected")
+}
+
 static READ_SCOPE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^read$|[:.]read$|^read[:.]").unwrap());
 
 /// A sign-in made when the board asked only for read scopes (before the connection list): AIs can't change things
@@ -233,6 +272,23 @@ mod tests {
         assert_eq!(unique_slug("notion", &all, None), "notion-3");
         assert_eq!(unique_slug("notion", &all, Some("1")), "notion");
         assert_eq!(slug_of(&p(json!({ "slug": "Bad Slug", "name": "Good" }))), "good");
+    }
+
+    #[test]
+    fn slugs_are_unique_in_the_file() {
+        // Two old entries with the same name and no stored slug, one with a taken stored slug, a key for scripts.
+        let all = vec![
+            json!({ "id": "1", "kind": "mcp", "name": "Linear" }),
+            json!({ "id": "2", "kind": "mcp", "name": "Linear" }),
+            json!({ "id": "3", "kind": "key", "url": "https://x", "slug": "linear-2", "name": "x" }),
+            json!({ "id": "4", "kind": "key", "url": "https://y", "slug": "linear-2", "name": "y" }),
+            json!({ "id": "5", "kind": "key", "envName": "LINEAR", "name": "linear" }),
+        ];
+        let got: Vec<(String, String)> = super::slugs(&all);
+        let want: Vec<(String, String)> = [("1", "linear"), ("2", "linear-3"), ("3", "linear-2"), ("4", "linear-2-2")].iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        assert_eq!(got, want);
+        assert_eq!(slug_in(&p(json!({ "id": "2", "name": "Linear" })), &all), "linear-3");
+        assert_eq!(slug_in(&p(json!({ "id": "9", "name": "New one" })), &all), "new-one");
     }
 
     #[test]

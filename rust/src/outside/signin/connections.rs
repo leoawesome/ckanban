@@ -37,11 +37,7 @@ impl SignIn {
         let id = p(1).unwrap_or("").to_string();
         if parts.len() == 3 && p(2) == Some("tools") && m == "GET" {
             self.connection(&id).await.map_err(|f| f.answer())?;
-            return match self.tools(&id).await {
-                Ok(v) => Ok(Answer::Json(200, Value::Array(v))),
-                Err(f @ Fault::Pass { .. }) => Err(f.answer()),
-                Err(f) => Err(Answer::error(502, self.mask(f.message()).await)),
-            };
+            return self.tools_route(c, &id).await;
         }
         // Every change is the user's: a run (or any program on this Mac) can't turn on its own access.
         (c.user)("Changing a connection")?;
@@ -83,6 +79,45 @@ impl SignIn {
         Err(Answer::error(404, "not found"))
     }
 
+    /// `GET /api/connections/:id/tools` and `GET /api/passes/:id/tools`. The user, or a run with a live claim that was
+    /// offered this connection (`?claim=`) while it is on for that run's AI and board, gets the service's list (it may
+    /// use and renew the saved sign-in). Anyone else (a run's `ckanban` tools, any program on this Mac) gets only the
+    /// list kept from before, without touching the sign-in.
+    pub(super) async fn tools_route(self: &Arc<Self>, c: &Call<'_>, id: &str) -> Result<Answer, Answer> {
+        let live = (c.user)("Loading a connection's tools").is_ok() || self.claim_allows(c, id).await;
+        if !live {
+            let kept = self.tool_cache.lock().get(id).map(|(_, l)| l.clone());
+            return match kept {
+                Some(list) => Ok(Answer::Json(200, Value::Array(super::tool_summaries(list)))),
+                None => {
+                    let name = self.get(id).await.map(|p| field(&p, "name")).unwrap_or_else(|| "This connection".into());
+                    Err(Answer::Json(
+                        409,
+                        json!({ "error": format!("{name}'s tools aren't loaded yet. Ask the user to open {name} in Connections (that loads them), then try again."), "code": "not_loaded" }),
+                    ))
+                }
+            };
+        }
+        match self.tools(id).await {
+            Ok(v) => Ok(Answer::Json(200, Value::Array(v))),
+            Err(f @ Fault::Pass { .. }) => Err(f.answer()),
+            Err(f) => Err(Answer::error(502, self.mask(f.message()).await)),
+        }
+    }
+
+    /// A `?claim=` on this Mac's listener: live, offered `id`, and the connection on for its AI and board now.
+    async fn claim_allows(&self, c: &Call<'_>, id: &str) -> bool {
+        if !c.local {
+            return false;
+        }
+        let Some(secret) = url::form_urlencoded::parse(c.query.as_bytes()).find(|(k, _)| k == "claim").map(|(_, v)| v.into_owned()) else { return false };
+        let Some(claim) = self.claims.get().and_then(|cl| cl.check(&secret)) else { return false };
+        if !claim.ids.iter().any(|i| i == id) {
+            return false;
+        }
+        self.get(id).await.is_some_and(|p| shape::is_connection(&p) && shape::ai_on(&p, &claim.ai) && shape::on_board(&p, &claim.board))
+    }
+
     /// A pass that is a connection (a key for scripts is not one: 404).
     async fn connection(&self, id: &str) -> Result<Map<String, Value>, Fault> {
         self.get(id).await.filter(shape::is_connection).ok_or_else(gone)
@@ -109,7 +144,7 @@ impl SignIn {
         let secrets = mask::pass_secrets(&all);
         let unshareable = read_unshareable(&self.root);
         let connections: Vec<Value> =
-            all.iter().filter_map(Value::as_object).filter(|p| shape::is_connection(p)).map(|p| view(p, &secrets, &used, &boards, &claude)).collect();
+            all.iter().filter_map(Value::as_object).filter(|p| shape::is_connection(p)).map(|p| view(p, &all, &secrets, &used, &boards, &claude)).collect();
         let claude_own: Vec<Value> = claude.iter().filter_map(Value::as_object).map(|s| claude_view(s, &all, &unshareable)).collect();
         let ais: Vec<Value> = {
             let known = self.ai_list.get().map(|f| f()).unwrap_or_default();
@@ -144,7 +179,7 @@ impl SignIn {
                         .collect()
                 })
                 .unwrap_or_default();
-            view(&p, &mask::pass_secrets(&all), &used, &boards, &me.claude_servers())
+            view(&p, &all, &mask::pass_secrets(&all), &used, &boards, &me.claude_servers())
         })
         .await
         .unwrap_or(Value::Null)
@@ -260,10 +295,11 @@ impl SignIn {
             let Some(i) = all.iter().position(|x| x.get("id").and_then(Value::as_str) == Some(id.as_str()) && x.as_object().is_some_and(shape::is_connection)) else {
                 return Err(gone());
             };
+            // Unique in the file (two old entries with one name, or a stored slug another entry has).
+            let slug = shape::slug_in(all[i].as_object().expect("a connection is an object"), &all);
             let p = all[i].as_object_mut().expect("a connection is an object");
-            if !p.get("slug").and_then(Value::as_str).is_some_and(|x| x == shape::slug_of(p)) {
+            if p.get("slug").and_then(Value::as_str) != Some(slug.as_str()) {
                 // Fixed from now on (before a rename), so renaming never changes a run's tool names.
-                let slug = shape::slug_of(p);
                 p.insert("slug".into(), json!(slug));
             }
             if let Some(n) = name {
@@ -294,16 +330,27 @@ impl SignIn {
 
     /// `POST /api/connections/:id/sign-out`: its tokens go, its switches stay.
     async fn sign_out(&self, id: &str) -> Result<Map<String, Value>, Fault> {
-        let mut p = self.connection(id).await?;
-        if text_of(p.get("kind")) != Some("mcp") {
-            return Err(Fault::pass(400, "This connection has no sign-in step"));
-        }
-        p.remove("tokens");
-        p.insert("status".into(), json!("pending"));
-        p.insert("error".into(), Value::Null);
-        p.insert("signedInAt".into(), Value::Null);
-        p.insert("savedAt".into(), json!(ckanban_core::time::iso(now_ms())));
-        self.save(p.clone()).await?;
+        // Only its own fields, on the entry as it is in the file under the lock: a switch changed meanwhile stays.
+        let pid = id.to_string();
+        let p = self
+            .blocking(move |s| {
+                s.update(&pid, |p| {
+                    if !shape::is_connection(p) {
+                        return Err(gone());
+                    }
+                    if text_of(p.get("kind")) != Some("mcp") {
+                        return Err(Fault::pass(400, "This connection has no sign-in step"));
+                    }
+                    p.remove("tokens");
+                    p.insert("status".into(), json!("pending"));
+                    p.insert("error".into(), Value::Null);
+                    p.insert("signedInAt".into(), Value::Null);
+                    p.insert("savedAt".into(), json!(ckanban_core::time::iso(now_ms())));
+                    Ok(true)
+                })
+            })
+            .await?
+            .ok_or_else(gone)?;
         self.forget_sessions(id);
         self.tool_cache.lock().remove(id);
         Ok(p)
@@ -441,7 +488,7 @@ fn twin_of(p: &Map<String, Value>, claude: &[Value]) -> Option<String> {
 }
 
 /// `Connection` (contracts/api.md): what the window may see of one; no secrets, its error masked.
-fn view(p: &Map<String, Value>, secrets: &[String], used: &[front::Used], boards: &[(String, String)], claude: &[Value]) -> Value {
+fn view(p: &Map<String, Value>, all: &[Value], secrets: &[String], used: &[front::Used], boards: &[(String, String)], claude: &[Value]) -> Value {
     let s = |k: &str| p.get(k).filter(|v| !v.is_null()).cloned().unwrap_or(Value::Null);
     let id = text_of(p.get("id")).unwrap_or("").to_string();
     let u = used.iter().find(|u| u.0 == id);
@@ -458,13 +505,15 @@ fn view(p: &Map<String, Value>, secrets: &[String], used: &[front::Used], boards
         Some(Value::String(e)) if !e.is_empty() => json!(mask::mask_text(e, secrets)),
         _ => Value::Null,
     };
-    let replaces = if shape::ai_on(p, "claude") { twin_of(p, claude) } else { None };
+    // As runs get it (`runs::pick`): only a connected one on for Claude stands in for its claude.ai twin.
+    let replaces = if shape::ai_on(p, "claude") && shape::connected(p) { twin_of(p, claude) } else { None };
     json!({
         "id": id,
         "name": s("name"),
-        "slug": shape::slug_of(p),
+        "slug": shape::slug_in(p, all),
         "kind": s("kind"),
-        "url": s("url"),
+        // Runs read this list too: a key in the address (`?api_key=`, a password) is hidden.
+        "url": p.get("url").and_then(Value::as_str).map_or(Value::Null, |u| json!(mask::mask_url(u))),
         "status": status,
         "error": err,
         "readOnly": shape::read_only(p),
@@ -513,7 +562,7 @@ fn claude_view(sv: &Map<String, Value>, all: &[Value], found: &[String]) -> Valu
         "name": name,
         "scope": if scope.is_empty() { "user" } else { scope },
         "transport": transport,
-        "target": if target.is_empty() { Value::Null } else { json!(target) },
+        "target": if target.is_empty() { Value::Null } else { json!(mask::mask_url(target)) },
         "status": t("status"),
         "shareable": why.is_none(),
         "why": why,
@@ -554,7 +603,7 @@ mod tests {
         let p = json!({ "id": "a", "kind": "mcp", "name": "Linear", "url": "https://mcp.linear.app/mcp", "status": "connected", "error": null, "oauth": { "scope": "read" }, "tokens": { "access": "secret-token-123" }, "createdAt": "x" });
         let claude = vec![json!({ "name": "claude.ai Linear", "scope": "claude.ai", "target": "https://mcp.linear.app/mcp" })];
         let used = vec![("a".to_string(), 2u64, vec![json!("Watch"), json!("Other")])];
-        let v = view(p.as_object().unwrap(), &[], &used, &[], &claude);
+        let v = view(p.as_object().unwrap(), &[], &[], &used, &[], &claude);
         let keys: Vec<&String> = v.as_object().unwrap().keys().collect();
         assert_eq!(keys.len(), 19);
         assert_eq!(v["readOnly"], true);
@@ -566,6 +615,14 @@ mod tests {
         assert!(v.get("tokens").is_none());
         let mut on = p.as_object().unwrap().clone();
         on.insert("ais".into(), json!({ "claude": true }));
-        assert_eq!(view(&on, &[], &used, &[], &claude)["replacesClaude"], "claude.ai Linear");
+        assert_eq!(view(&on, &[], &[], &used, &[], &claude)["replacesClaude"], "claude.ai Linear");
+        // Not connected (pending, needs sign-in again): Claude keeps the claude.ai connector.
+        for st in ["pending", "needs_reconnect"] {
+            on.insert("status".into(), json!(st));
+            assert_eq!(view(&on, &[], &[], &used, &[], &claude)["replacesClaude"], Value::Null);
+        }
+        // A key in the address is hidden.
+        on.insert("url".into(), json!("https://x.example/mcp?api_key=k3y-in-the-url&team=1"));
+        assert_eq!(view(&on, &[], &[], &used, &[], &claude)["url"], "https://x.example/mcp?api_key=***&team=1");
     }
 }

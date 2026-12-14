@@ -19,6 +19,18 @@ use crate::js;
 
 const PROTOCOL: &str = "2025-03-26";
 
+/// What a kept session hears when the service no longer knows it: `with_client` opens a new one once.
+pub const SESSION_GONE: &str = "The service no longer knows this session";
+
+/// A session the service dropped: a 404 (the protocol's answer), or a 400 whose text says the session is unknown,
+/// expired or missing (servers built on the TypeScript SDK say "Bad Request: No valid session ID provided").
+fn session_gone(status: u16, text: &str) -> bool {
+    static SAYS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)session[^\n]{0,40}(unknown|expired|invalid|not found|no longer|terminated)|(unknown|expired|invalid|no valid|missing)[^\n]{0,40}session").unwrap()
+    });
+    status == 404 || (status == 400 && SAYS.is_match(text))
+}
+
 fn init_params() -> Value {
     json!({ "protocolVersion": PROTOCOL, "capabilities": {}, "clientInfo": { "name": "ckanban", "version": "1" } })
 }
@@ -141,8 +153,16 @@ impl HttpMcp {
             headers.push(("mcp-session-id", s.as_str()));
         }
         let res = self.http.send("POST", &self.url, &headers, Some(body.to_string())).await.map_err(Fault::Other)?;
-        if res.status == 401 || res.status == 403 {
+        // Only a 401 means the sign-in itself is no good (renewed once, then "needs sign-in again"). A 403 is this call
+        // refused (a tool the account may not use, a missing permission): the caller hears it, the sign-in stays.
+        if res.status == 401 {
             return Err(Fault::Auth("The service no longer accepts this connection".into()));
+        }
+        if res.status == 403 {
+            return Err(Fault::Other("The service refused this call (403): the account may not do this".into()));
+        }
+        if self.session.is_some() && session_gone(res.status, &res.text) {
+            return Err(Fault::Other(SESSION_GONE.into()));
         }
         if res.status == 429 {
             let retry = res.header("retry-after").map(|r| ckanban_board::runs::js::number_of_str(&r)).unwrap_or(0.0);
@@ -419,6 +439,16 @@ mod tests {
         assert_eq!(tool_answer("t", &json!({})).unwrap(), json!(""));
         assert_eq!(tool_answer("t", &json!({ "isError": true })).unwrap_err(), Fault::Other("t failed".into()));
         assert_eq!(tool_answer("t", &json!({ "isError": true, "content": [{ "type": "text", "text": "no" }] })).unwrap_err(), Fault::Other("no".into()));
+    }
+
+    #[test]
+    fn a_dropped_session_is_a_404_or_a_400_that_says_so() {
+        assert!(session_gone(404, ""));
+        assert!(session_gone(400, r#"{"jsonrpc":"2.0","error":{"code":-32000,"message":"Bad Request: No valid session ID provided"},"id":null}"#));
+        assert!(session_gone(400, "Session not found"));
+        assert!(session_gone(400, "mcp-session-id expired"));
+        assert!(!session_gone(400, "Bad Request: arguments must be an object"));
+        assert!(!session_gone(500, "session expired"));
     }
 
     fn script(body: &str) -> StdioServer {

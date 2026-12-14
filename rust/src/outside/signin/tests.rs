@@ -28,6 +28,8 @@ struct FakeState {
     /// The token endpoint is down for renewals (503).
     token_down: Mutex<bool>,
     tokens: AtomicUsize,
+    /// Answer the next request on a session with 400 "No valid session ID provided" (the service dropped it).
+    drop_session: Mutex<bool>,
     /// The Authorization and X-API-Key headers each /mcp request came with.
     auths: Mutex<Vec<(String, String)>>,
 }
@@ -63,6 +65,7 @@ async fn fake(req: Request<Incoming>, st: &FakeState, base: &str) -> Response<Fu
     let (method, path) = (req.method().to_string(), req.uri().path().to_string());
     let auth = req.headers().get("authorization").map(|v| v.to_str().unwrap().to_string()).unwrap_or_default();
     let api_key = req.headers().get("x-api-key").map(|v| v.to_str().unwrap().to_string()).unwrap_or_default();
+    let on_session = req.headers().contains_key("mcp-session-id");
     if path == "/mcp" {
         st.auths.lock().push((auth.clone(), api_key.clone()));
     }
@@ -101,6 +104,12 @@ async fn fake(req: Request<Incoming>, st: &FakeState, base: &str) -> Response<Fu
             let msg: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
             let id = msg.get("id").cloned().unwrap_or(Value::Null);
             let m = msg["method"].as_str().unwrap_or("");
+            if on_session && m != "initialize" && std::mem::take(&mut *st.drop_session.lock()) {
+                return reply(400, "application/json", json!({ "jsonrpc": "2.0", "error": { "code": -32000, "message": "Bad Request: No valid session ID provided" }, "id": null }).to_string());
+            }
+            if m == "tools/call" && msg["params"]["name"] == "forbidden" {
+                return reply(403, "text/plain", "this account may not".into());
+            }
             if (m == "tools/list" || m == "tools/call") && *st.revoked.lock() {
                 return reply(401, "text/plain", "revoked".into());
             }
@@ -660,4 +669,107 @@ async fn a_key_with_only_fixed_headers() {
     let auths = st.auths.lock().clone();
     assert!(!auths.is_empty() && auths.iter().all(|(a, k)| a.is_empty() && k == "api-key-value-123"), "{auths:?}");
     server.abort();
+}
+
+/// A 403 is that call refused: the caller hears it and the sign-in stays connected (no renewal). A 401 still renews.
+#[tokio::test]
+async fn a_403_is_a_refused_call_not_a_broken_sign_in() {
+    let e = env();
+    let st = Arc::new(FakeState::default());
+    let (base, server) = serve(st.clone()).await;
+    let id = signed_in(&e, &base, json!({})).await;
+    let ask = |tool: &str| json!({ "service": "Notes", "tool": tool, "passes": [id], "board": "keys" });
+    assert_eq!(e.sign.pass_call(ask("list_items")).await["status"], 200);
+    let tokens = st.tokens.load(Ordering::SeqCst);
+    let r = e.sign.pass_call(ask("forbidden")).await;
+    assert_ne!(r["status"], 200);
+    assert!(r["body"]["error"].as_str().unwrap().contains("403"), "{r}");
+    assert_eq!(st.tokens.load(Ordering::SeqCst), tokens, "no renewal for a 403");
+    let p = stored(&e)["passes"][0].clone();
+    assert_eq!((p["status"].clone(), p["error"].clone()), (json!("connected"), Value::Null));
+    assert_eq!(e.sign.pass_call(ask("list_items")).await["status"], 200);
+    server.abort();
+}
+
+/// A kept session the service dropped with a 400 that says so is opened again once, and the call goes through.
+#[tokio::test]
+async fn a_session_dropped_with_a_400_is_opened_again() {
+    let e = env();
+    let st = Arc::new(FakeState::default());
+    let (base, server) = serve(st.clone()).await;
+    let id = signed_in(&e, &base, json!({})).await;
+    let ask = json!({ "service": "Notes", "tool": "list_items", "passes": [id], "board": "keys" });
+    assert_eq!(e.sign.pass_call(ask.clone()).await["status"], 200);
+    let inits = || st.seen.lock().iter().filter(|(r, b)| r == "POST /mcp" && b.contains("\"initialize\"")).count();
+    let before = inits();
+    *st.drop_session.lock() = true;
+    let r = e.sign.pass_call(ask).await;
+    assert_eq!(r["status"], 200, "{r}");
+    assert_eq!(inits(), before + 1, "one new session");
+    assert_eq!(stored(&e)["passes"][0]["status"], "connected");
+    server.abort();
+}
+
+/// The tool list route: the user (or a run's live claim for that connection) loads it from the service; anyone else
+/// gets only the list kept from before, and nothing touches the sign-in for them.
+#[tokio::test]
+async fn the_tool_list_needs_the_user_or_a_claim() {
+    let e = env();
+    let st = Arc::new(FakeState::default());
+    let (base, server) = serve(st.clone()).await;
+    let claims = claimed(&e);
+    let id = signed_in(&e, &base, json!({ "ais": { "codex": true }, "boards": ["keys"] })).await;
+    // signed_in loaded the list once; forget it, as after a restart.
+    e.sign.tool_cache.lock().clear();
+    let requests = || st.seen.lock().len();
+    let before = requests();
+    for path in [format!("/api/connections/{id}/tools"), format!("/api/passes/{id}/tools")] {
+        let (s, v) = json_of(&call_as(&e, "GET", &path, Value::Null, true, &refuse).await);
+        assert_eq!((s, v["code"].clone()), (409, json!("not_loaded")), "{path}: {v}");
+        // A claim that isn't live, or from the phone listener: the same.
+        let (s, _) = json_of(&call_as(&e, "GET", &format!("{path}?claim={}", "f".repeat(64)), Value::Null, true, &refuse).await);
+        assert_eq!(s, 409);
+    }
+    assert_eq!(requests(), before, "nothing reached the service");
+    // A run's live claim for this connection loads it.
+    let secret = claims.for_run("keys", "codex", "keys/t1").servers["notes"]["args"][4].as_str().unwrap().to_string();
+    let path = format!("/api/connections/{id}/tools?claim={secret}");
+    assert_eq!(json_of(&call_as(&e, "GET", &path, Value::Null, false, &refuse).await).0, 409, "not from the phone listener");
+    let (s, v) = json_of(&call_as(&e, "GET", &path, Value::Null, true, &refuse).await);
+    assert_eq!((s, v[0]["name"].clone()), (200, json!("list_items")));
+    // Off for Codex now: the claim no longer loads it (the kept list still answers).
+    e.sign.tool_cache.lock().clear();
+    call(&e, "PATCH", &format!("/api/connections/{id}"), json!({ "ais": { "codex": false } })).await;
+    assert_eq!(json_of(&call_as(&e, "GET", &path, Value::Null, true, &refuse).await).0, 409);
+    // The user loads it; then the kept list answers anyone, without a new request.
+    let (s, v) = json_of(&call(&e, "GET", &format!("/api/connections/{id}/tools"), Value::Null).await);
+    assert_eq!((s, v.as_array().unwrap().len()), (200, 2));
+    let n = requests();
+    let (s, v) = json_of(&call_as(&e, "GET", &format!("/api/passes/{id}/tools"), Value::Null, true, &refuse).await);
+    assert_eq!((s, v[0]["name"].clone()), (200, json!("list_items")));
+    assert_eq!(requests(), n);
+    server.abort();
+}
+
+/// PATCH keeps slugs unique: two old entries with the same name get "linear" and "linear-2".
+#[tokio::test]
+async fn a_patch_keeps_slugs_unique() {
+    let e = env();
+    front::write_passes(
+        &e.dir.join(PASSES_FILE),
+        &[
+            json!({ "id": "a", "kind": "key", "name": "Linear", "url": "https://a.example/mcp", "secret": "secret-value-a", "status": "connected" }),
+            json!({ "id": "b", "kind": "key", "name": "Linear", "url": "https://b.example/mcp", "secret": "secret-value-b", "status": "connected" }),
+        ],
+    )
+    .unwrap();
+    let list = json_of(&call(&e, "GET", "/api/connections", Value::Null).await).1;
+    let slugs: Vec<Value> = list["connections"].as_array().unwrap().iter().map(|c| c["slug"].clone()).collect();
+    assert_eq!(slugs, vec![json!("linear"), json!("linear-2")]);
+    let (s, v) = json_of(&call(&e, "PATCH", "/api/connections/b", json!({ "automations": false })).await);
+    assert_eq!((s, v["slug"].clone()), (200, json!("linear-2")));
+    let (_, v) = json_of(&call(&e, "PATCH", "/api/connections/a", json!({ "automations": false })).await);
+    assert_eq!(v["slug"], "linear");
+    let raw: Vec<Value> = stored(&e)["passes"].as_array().unwrap().iter().map(|p| p["slug"].clone()).collect();
+    assert_eq!(raw, vec![json!("linear"), json!("linear-2")]);
 }

@@ -107,6 +107,18 @@ pub fn mask_secrets(s: &str) -> String {
         .into_owned()
 }
 
+/// An address as runs may see it: secret-looking query values (`?api_key=`, `token=`...) and a password in it hidden.
+pub fn mask_url(url: &str) -> String {
+    let s = mask_secrets(url);
+    match url::Url::parse(&s) {
+        Ok(mut u) if u.password().is_some() => {
+            let _ = u.set_password(Some("***"));
+            u.to_string()
+        }
+        _ => s,
+    }
+}
+
 /// `/(^|\s)(--?[\w-]+)(=|\s+)(?!-)(\S+)/g` without look-ahead: a match whose value starts with `-` is no match at
 /// that start (no shorter flag or gap can match there either), so the search goes on one character later.
 fn mask_flags(s: &str) -> String {
@@ -137,6 +149,14 @@ fn mask_flags(s: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn addresses_hide_their_keys() {
+        assert_eq!(mask_url("https://x.example/mcp?api_key=abc123&team=1"), "https://x.example/mcp?api_key=***&team=1");
+        assert_eq!(mask_url("https://x.example/mcp?token=abc"), "https://x.example/mcp?token=***");
+        assert_eq!(mask_url("https://me:hunter2pass@x.example/mcp"), "https://me:***@x.example/mcp");
+        assert_eq!(mask_url("https://mcp.notion.com/mcp"), "https://mcp.notion.com/mcp");
+    }
 
     #[test]
     fn saved_secrets_are_unique_long_enough_and_longest_first() {
