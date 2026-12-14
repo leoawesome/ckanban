@@ -137,3 +137,17 @@ test("step durations in short words", () => {
   expect(stepDuration(65 * 60_000)).toBe("1h 5m");
   expect(stepDuration(-5)).toBe("0s");
 });
+
+test("steps ticked done together with an earlier one show no time (it is counted in that step)", () => {
+  const p = {
+    at: T(9),
+    items: [
+      { text: "a", state: "done", startedAt: T(0), endedAt: T(9) },
+      { text: "b", state: "done", startedAt: T(9), endedAt: T(9) },
+      { text: "c", state: "doing", startedAt: T(9) },
+    ],
+  };
+  const [a, b] = stepTimes(p, true, Date.parse(T(10)));
+  expect(a!.ms).toBe(540_000);
+  expect(b).toBeNull();
+});

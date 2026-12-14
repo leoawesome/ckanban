@@ -98,7 +98,8 @@ export interface StepTime { ms: number; live: boolean; parts: TimePart[]; slowes
 export const SPLIT_MIN_MS = 60_000;
 
 /**
- * Each step's time, in list order (null for a step with none: not started, or dropped before it started). A step on
+ * Each step's time, in list order (null for a step with none: not started, dropped before it started, or ticked done
+ * together with the step before it). A step on
  * now ticks up to `now` while live; after the run, a step left on counts to `endedAt` (when the run ended) if known.
  * The split takes the step's tool time by kind and gives the rest to the model; `tools` (the ticket's runTools) adds
  * the live step's calls so far. "slowest" marks the longest step when two or more have a time.
@@ -112,6 +113,8 @@ export function stepTimes(plan: PlanLike, live: boolean, now: number, tools?: Ru
     let used: ToolMs | undefined;
     const on = !i.endedAt;
     if (i.endedAt) {
+      // Ticked done in the same call as the step before it: its time can't be told apart, it is in that step's.
+      if (i.endedAt === i.startedAt) return null;
       end = Date.parse(i.endedAt);
       used = i.tools;
     } else if (i.state === "doing" && live) {
