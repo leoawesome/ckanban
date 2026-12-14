@@ -60,6 +60,13 @@ pub fn user_gate(method: &str, parts: &[String]) -> Option<(&'static str, bool)>
     }
 }
 
+/// A read that loads a connection's tools from the service (`GET /api/connections/:id/tools`, `/api/passes/:id/tools`):
+/// the user's own browser may (a same-origin GET carries no Origin, so `guard::user_reads`); anyone else gets only
+/// the kept list.
+pub fn tools_read(method: &str, parts: &[String]) -> bool {
+    method == "GET" && parts.len() == 3 && parts[2] == "tools" && matches!(parts[0].as_str(), "passes" | "connections")
+}
+
 impl Outside {
     pub async fn answer(&self, c: &Call<'_>) -> Option<Answer> {
         if let Some((what, _)) = user_gate(c.method, c.parts)
@@ -108,6 +115,8 @@ mod tests {
         assert!(may_ask_user("POST", &p("remote/cloudflare/setup")));
         assert!(!may_ask_user("GET", &p("remote/cloudflare")));
         assert!(!may_ask_user("POST", &p("remote")));
+        assert!(tools_read("GET", &p("connections/abc/tools")) && tools_read("GET", &p("passes/abc/tools")));
+        assert!(!tools_read("POST", &p("connections/abc/tools")) && !tools_read("GET", &p("mcp/abc/tools")) && !tools_read("GET", &p("connections/abc")));
         assert!(claims("POST", &p("bug-report/draft"), true));
         assert!(!claims("GET", &p("bug-report"), true));
         assert!(!claims("POST", &p("bug-report/a/b"), true));

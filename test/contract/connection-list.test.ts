@@ -105,7 +105,8 @@ test("a connection's tool list: only the kept one for a run without a claim, nev
   }
   expect(calls.length).toBe(before);
   // The user loads it; then a run hears the kept list, with no new call to the service.
-  const mine = await user("GET", `/api/connections/${ID}/tools`);
+  // As the board page sends it: a same-origin GET, with no Origin header.
+  const mine = await asUser(d.url, "GET", `/api/connections/${ID}/tools`, undefined, { noOrigin: true });
   expect(mine.status).toBe(200);
   expect(mine.data[0].name).toBe("find_notes");
   const n = calls.length;

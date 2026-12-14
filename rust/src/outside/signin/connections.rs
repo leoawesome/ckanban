@@ -86,11 +86,16 @@ impl SignIn {
     pub(super) async fn tools_route(self: &Arc<Self>, c: &Call<'_>, id: &str) -> Result<Answer, Answer> {
         let live = (c.user)("Loading a connection's tools").is_ok() || self.claim_allows(c, id).await;
         if !live {
+            // The same answers as a load for an unknown pass or a key for scripts (no service to call).
+            let Some(p) = self.get(id).await else { return Err(gone().answer()) };
+            if !shape::is_connection(&p) {
+                return Err(Fault::pass(400, format!("{} is a key for scripts ({}), not a service the board can call", field(&p, "name"), field(&p, "envName"))).answer());
+            }
             let kept = self.tool_cache.lock().get(id).map(|(_, l)| l.clone());
             return match kept {
                 Some(list) => Ok(Answer::Json(200, Value::Array(super::tool_summaries(list)))),
                 None => {
-                    let name = self.get(id).await.map(|p| field(&p, "name")).unwrap_or_else(|| "This connection".into());
+                    let name = field(&p, "name");
                     Err(Answer::Json(
                         409,
                         json!({ "error": format!("{name}'s tools aren't loaded yet. Ask the user to open {name} in Connections (that loads them), then try again."), "code": "not_loaded" }),

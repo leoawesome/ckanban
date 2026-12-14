@@ -1890,7 +1890,7 @@ impl BoardMode {
         }
         // `userOnly`: the phone that passed its gate and came through Tailscale from another device; on this Mac, the
         // user's own browser. Asked only where a route may need it (the check runs lsof or netstat).
-        let is_user = if let Some((_, true)) = routes::user_gate(&method, &parts) {
+        let is_user = if matches!(routes::user_gate(&method, &parts), Some((_, true))) || routes::tools_read(&method, &parts) {
             crate::guard::user_reads(via, h, peer.port(), self.remote_port).await
         } else if routes::may_ask_user(&method, &parts) || routes::user_gate(&method, &parts).is_some() {
             match via {

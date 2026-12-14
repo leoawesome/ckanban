@@ -144,8 +144,12 @@ test("an online service (mcp pass): pending until signed in; tools and sign-in e
     expect(r.status).toBe(201);
     expect(r.data).toMatchObject({ kind: "mcp", name: `127.0.0.1:${svc.port}`, status: "pending", url: `http://127.0.0.1:${svc.port}/mcp` });
     const id = r.data.id;
-    // Not signed in yet: its tools can't be listed (502 with a masked message).
-    const tools = await d.api("GET", `/api/passes/${id}/tools`);
+    // Not signed in yet: its tools can't be listed (502 with a masked message) for the user; anyone else gets only a
+    // kept list, and none is kept yet.
+    const notMine = await d.api("GET", `/api/passes/${id}/tools`);
+    expect(notMine.status).toBe(409);
+    expect(notMine.data.code).toBe("not_loaded");
+    const tools = await asUser(d.url, "GET", `/api/passes/${id}/tools`, undefined, { noOrigin: true });
     expect(tools.status).toBe(502);
     expect(tools.data.error).toMatch(/isn't signed in yet/);
     const auth = await phone(d, "POST", `/api/passes/${id}/authorize`, {});
