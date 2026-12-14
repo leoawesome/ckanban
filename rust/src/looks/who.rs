@@ -107,8 +107,9 @@ mod tests {
 
     #[test]
     fn a_run_installs_only_its_own_look() {
-        let tmp = tempfile::tempdir().unwrap();
-        let r = tmp.path();
+        let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let tmp = std::env::temp_dir().join(format!("ck-who-{}-{n}", std::process::id()));
+        let r = tmp.as_path();
         let tag = "tags:\n  - look\n";
         ticket(r, "make", tag, "Make a new look for this board:\n\n> x\n\nLook folder: `mine`\n");
         ticket(r, "change", tag, "Change the look `mine` as the user asks:\n\n> x\n\nLook folder: `mine`\n");
@@ -127,5 +128,6 @@ mod tests {
         assert!(run_look(r, "b", "quoted", "mine", false).is_ok());
         assert!(run_look(r, "b", "missing", "mine", false).is_err());
         assert!(run_look(r, "../b", "make", "mine", false).is_err());
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
