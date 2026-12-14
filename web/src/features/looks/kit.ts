@@ -7,12 +7,25 @@
 // Every list in a message is capped (LIMITS): real boards have thousands of tickets. The snapshot is built only from
 // what the page already holds (the board's loaded tickets and the Inbox), never by asking the server for more.
 import { BOARD_COLUMNS, familyBusy, waitsForSlot, type Status } from "../board/columns";
-import { featureRows, featureTasks, familyState, onBoard, settled, type FamilyState } from "../family/family";
+import { featureRows, featureTasks, familyState, onBoard, settled, type FamilyState, type FeatureTicket } from "../family/family";
 import { liveLine, runMood } from "../avatar/avatarMood";
 import type { AvatarMood } from "../avatar/avatarLook";
 import { isFeatureCard } from "../ship/shipEvents";
 import type { InboxItem } from "../../lib/api/types/helper";
-import type { Ticket } from "../../lib/api/types/ticket";
+
+/**
+ * The ticket fields the kit reads (a board Ticket has them all). Written out here, not imported from lib/api, so the
+ * kit and its test stay free of the page's request code (the root type check has no DOM).
+ */
+export type KitTicket = FeatureTicket & Parameters<typeof onBoard>[0] & {
+  title: string; status: Status; order: number; pinnedAt?: string | null; slotWait?: { at: string } | null;
+  running?: boolean; familyWorking?: number; stepsRunning?: number;
+  provider?: string | null; conversationProvider?: string | null; claudeAccount?: { name: string } | null;
+  lastActivity?: string | null; lastActivityAt?: string | null; runNote?: string | null; runStartedAt?: string | null;
+  attention?: unknown; runPlan?: { items: { text: string; state: "todo" | "doing" | "done" | "dropped" }[] } | null;
+  familyCard?: { tools: number; tasks?: number; needsYou?: unknown[] } | null;
+};
+type Ticket = KitTicket;
 
 /** The kit version this board speaks. A look whose manifest asks for more shows a note instead of loading. */
 export const KIT_VERSION = 1;

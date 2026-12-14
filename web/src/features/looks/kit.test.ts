@@ -1,18 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import { buildSnapshot, diffEvents, KIT_VERSION, LIMITS, readRequest, type KitTheme } from "./kit";
+import { buildSnapshot, diffEvents, KIT_VERSION, LIMITS, readRequest, type KitTheme, type KitTicket as Ticket } from "./kit";
 import { hostDocument, LOOK_CSP, lookDocument } from "./frame";
 import type { InboxItem } from "../../lib/api/types/helper";
-import type { Ticket } from "../../lib/api/types/ticket";
 
 const theme: KitTheme = { mode: "light", colors: { bg: "#fff" }, font: "system-ui" };
 let n = 0;
-function t(p: Partial<Ticket>): Ticket {
+// Real board tickets carry more fields than the kit reads (body, a full claudeAccount...): the builder takes them too.
+function t(p: Record<string, unknown>): Ticket {
   n++;
   return {
     id: `t_${n}`, title: `Ticket ${n}`, status: "backlog", order: n, sessionId: null, worktree: null, branch: null, prUrl: null,
     outcome: null, lastActivity: null, lastRunAt: null, runCount: 0, error: null, createdAt: "2026-12-01T00:00:00Z",
     updatedAt: "2026-12-01T00:00:00Z", body: "", ...p,
-  } as Ticket;
+  } as unknown as Ticket;
 }
 const inboxOf = (board: string, ids: string[]): InboxItem[] =>
   ids.map((id) => ({ profile: board, profileName: board, id, title: `Q ${id}`, attention: { kind: "questions", label: "Questions for you", since: "2026-12-01T00:00:00Z" } }));

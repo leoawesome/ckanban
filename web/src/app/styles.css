@@ -7672,3 +7672,7 @@ ul.family-tab-tree { list-style: none; margin: 0; }
   .banner.look-note .btn { min-height: var(--tap); }
   .look-row-text small { font-size: var(--fs-sm); }
 }
+@media (prefers-reduced-motion: reduce) {
+  .look-wait { animation: none; opacity: 1; }
+  .look-row.skeleton .look-row-text b, .look-row.skeleton .look-row-text small { animation: none; }
+}
