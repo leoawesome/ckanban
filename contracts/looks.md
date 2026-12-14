@@ -67,8 +67,8 @@ A look runs in a locked-down frame. It can:
 
 It can't, and trying fails quietly or with an error in the look's own console:
 - reach the network: no `fetch`, XHR, WebSocket, EventSource, `sendBeacon`, WebRTC, images, fonts, scripts or styles
-  from any address (only `data:` and `blob:` URLs it makes itself), no forms, no frames, no workers, no navigating
-  away, no new windows;
+  from any address (only `data:` and `blob:` URLs it makes itself), no forms, no frames, no workers, no new windows,
+  and no leaving its page (see below for what Chrome still does when a look tries);
 - call the board's API, start, move, stop or delete anything, or read keys, cookies or the board's storage;
 - use `localStorage`, `sessionStorage`, IndexedDB or cookies (the frame has no origin of its own); keep any state you
   need in memory: the board sends everything again when the look loads;
@@ -76,11 +76,17 @@ It can't, and trying fails quietly or with an error in the look's own console:
   `x-link`, `x-iframe`... elements; adding one made some other way throws), extend them with
   `customElements.define`, use `document.write`, or parse anything but `text/html` with `DOMParser`.
 
-How sure is the network block? The frame's sandbox and content security policy are the browser's own, and hold.
-One gap is the browser's: Chrome fetches the address of a `<link rel="prerender">` without asking the policy, so
-the board also keeps every `<link>` out of a look's page, with code that runs before the look's own. That part is
-best effort: a look's script runs in the same window, so a new browser feature could open another way round it. Use
-looks you or your Claude wrote, and read a look someone sends you before you put it in the looks folder.
+How sure is the network block? A look can't change anything on the board, but in Chrome it can still send what it
+shows to the internet. Only use looks you or your Claude made, or that you have read before putting them in the
+looks folder. The known gaps are Chrome's:
+- Leaving the page. When a look tries to go to another address (`location.href = …`, a link's `click()`, a meta
+  refresh, `navigation.navigate`), Chrome looks up that address and opens a connection to it before the policy
+  blocks the navigation. Data spelled into the host name gets out that way, and nothing inside the page can stop it.
+  The board then switches the look off ("switched off because it tried to leave its page") and doesn't start it
+  again until the user picks it in the Looks list. Don't navigate, ever: a look that does is switched off.
+- Preloading. Chrome fetches the address of a `<link rel="prerender">` without asking the policy, so the board keeps
+  every `<link>` out of a look's page, with code that runs before the look's own. That part is best effort: a look's
+  script runs in the same window, so a new browser feature could open another way round it.
 
 A look draws only the board area. The top bar, the ticket window, chats, the Inbox and settings stay the board's own.
 
@@ -98,10 +104,11 @@ Messages are plain objects sent with `postMessage`. Listen with `window.addEvent
 | `{ "type": "open", "what": "chat", "id": "<ticket id>" }` | Open a ticket's window (kit 1 opens it like `ticket`; a later board may open it on its chat). |
 | `{ "type": "open", "what": "inbox" }` | Open the Inbox (what needs the user). |
 
-`open` works only right after the user taps or clicks in your look, once per tap: send it from the tap's handler.
-An `open` sent on its own (on a timer, on a new snapshot) is ignored, so a look can never pop a window up by itself
-or reopen one the user just closed. After one `open`, the next needs a new tap a moment later (the browser decides
-how long a tap counts, up to about 5 seconds). Only ids the board holds open (the ids it sent you); anything else is
+`open` works only right after the user taps or clicks in your look, and only the first `open` of that tap: send it
+once, from the tap's handler. An `open` sent on its own (on a timer, on a new snapshot) is ignored, so a look can
+never pop a window up by itself or reopen one the user just closed. After one `open`, the next needs a new tap once
+the first has stopped counting (the browser decides how long a tap counts, up to about 5 seconds); a second tap
+inside that time is ignored, even if focus moved back into your look. Only ids the board holds open (the ids it sent you); anything else is
 ignored, and so is more than one request a second.
 
 ### Board to look

@@ -1,6 +1,7 @@
 // LookView and the per-device look choice in a browser-like page (happy-dom): Board is the default, a removed look
-// falls back to the board, a look that isn't ready in time, throws, navigates or needs a newer kit falls back with
-// a note, the phone search shows again after a fallback, and a look that hung the page last time isn't started again.
+// falls back to the board, a look that isn't ready in time, throws or needs a newer kit falls back with a note, one
+// that navigates is switched off, one tap gives one open, the phone search shows again after a fallback, and a look
+// that hung the page last time isn't started again.
 // React and the components load after the page exists (react-dom reads `window` when it loads), so they are imported
 // below, not at the top.
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
@@ -35,7 +36,9 @@ const choice = await import("./lookChoice");
 const { BOARD, boardShowing, builtinKey, forgetLook, pickLook, useBoardShowing, useLookChoice, userKey } = choice;
 
 let unmount: (() => void) | null = null;
-beforeEach(() => localStorage.clear());
+/** How many times the look got the Inbox opened. */
+let inboxOpens = 0;
+beforeEach(() => { localStorage.clear(); inboxOpens = 0; });
 afterEach(() => {
   unmount?.();
   unmount = null;
@@ -52,7 +55,7 @@ function Area() {
     createElement("span", { id: "search" }, showing ? "board search" : "command search"),
     createElement(LookArea, {
       lookKey: use, board: "kanban", boardName: "kanban", tickets: [], doneUnloaded: 0, inbox: [],
-      onOpenTicket: () => {}, onOpenInbox: () => {}, onOpenLooks: () => {},
+      onOpenTicket: () => {}, onOpenInbox: () => { inboxOpens++; }, onOpenLooks: () => {},
       fallback: createElement("div", { id: "plain" }, "plain board"),
     }));
 }
@@ -156,6 +159,57 @@ test("a look that navigates away falls back", async () => {
   expect(note()).toContain("tried to leave its page");
 });
 
+test("a look that tries to leave its page is switched off until the user picks it again", async () => {
+  pickLook(builtinKey("office"), "Office");
+  await render();
+  await settle();
+  await fromHost({ kind: "reloaded" });
+  // The choice is forgotten (Board, and the switch drops it), so the next board load doesn't start it again.
+  expect(localStorage.getItem("ckanban.look")).toBe("board");
+  expect(localStorage.getItem("ckanban.lookOther")).toBeNull();
+  // The note stays and says why.
+  expect(plain()).toBe(true);
+  expect(note()).toContain("Office");
+  expect(note()).toContain("switched off");
+  expect(note()).toContain("tried to leave its page");
+  // A reload shows the plain board, with no look started.
+  unmount?.();
+  choice.rereadLookChoice();
+  await render();
+  await settle();
+  expect(document.querySelector("iframe")).toBeNull();
+  expect(plain()).toBe(true);
+  // Picking it again starts it.
+  await act(async () => pickLook(builtinKey("office"), "Office"));
+  await settle();
+  expect(document.querySelector("iframe")).not.toBeNull();
+  expect(note()).toBeNull();
+});
+
+test("one tap gives one open: a later open in the same tap is ignored, even after focus moves into the look", async () => {
+  pickLook(builtinKey("office"), "Office");
+  await render();
+  await settle();
+  await fromLook({ type: "ready" });
+  const f = document.querySelector("iframe")!;
+  const openMsg = (fresh: boolean) => act(async () => {
+    window.dispatchEvent(new MessageEvent("message", { data: { from: "look", data: { type: "open", what: "inbox" }, tap: true, fresh }, source: f.contentWindow }));
+  });
+  await openMsg(true);
+  expect(inboxOpens).toBe(1);
+  // The look focuses itself again (the board window loses focus to the frame) and asks again, still inside the tap.
+  const was = Date.now;
+  Date.now = () => was() + 2000;
+  try {
+    f.focus();
+    await act(async () => { window.dispatchEvent(new Event("blur")); await new Promise((r) => setTimeout(r, 5)); });
+    await openMsg(false);
+    expect(inboxOpens).toBe(1);
+  } finally {
+    Date.now = was;
+  }
+});
+
 test("a look written for a newer kit isn't started; it gets the newer-kit note", async () => {
   pickLook(builtinKey("future"), "Future");
   await render();
@@ -170,7 +224,7 @@ test("Try again starts the look again", async () => {
   pickLook(builtinKey("office"), "Office");
   await render();
   await settle();
-  await fromHost({ kind: "reloaded" });
+  await fromHost({ kind: "error", message: "boom" });
   const again = [...document.querySelectorAll("button")].find((b) => b.textContent === "Try again");
   await act(async () => again!.click());
   await settle();
