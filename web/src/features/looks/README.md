@@ -8,10 +8,13 @@ to open a ticket, its chat or the Inbox.
   and Inbox the page already holds, every list capped by `LIMITS`), `diffEvents` (runs and questions), `shipEvent`,
   and `readRequest`, the only door back in (ready, open ticket / chat / inbox for ids the board holds).
 - `frame.ts`: how a look runs locked down: two nested `sandbox="allow-scripts"` srcdoc frames, a content security
-  policy that blocks every network request, and the host frame whose frame-src stops the look navigating away.
+  policy that blocks every network request, and the host frame whose frame-src stops the look loading another
+  address. Chrome still looks up that address and connects to it first, so a look can send data out in the host name;
+  a look that tries is switched off.
 - `LookView.tsx`: the board area for a look: loads its page, sends `board`, `pictures` and `event` messages, opens
-  what it asks for, and falls back to the plain board with a note when it isn't ready in `READY_MS`, fails, navigates
-  or needs a newer kit. `LookArea` picks the plain board or the look.
+  what it asks for (one open per tap), and falls back to the plain board with a note when it isn't ready in
+  `READY_MS`, fails or needs a newer kit. A look that tries to leave its page is switched off (`switchOffLook` in
+  lookChoice.ts) until the user picks it again. `LookArea` picks the plain board or the look, and shows that note.
 - `useLookPictures.ts`: Claude's animal in every mood (flat SVG and the baked 3D loops, as data: URLs).
 - `LookSwitch.tsx`: the Board / look switch and the Looks button (top bar on a computer; a row over the board and
   the More sheet on a phone), and `useLooksList` for the dialog. `LooksDialog.tsx`: the Looks list; `top` and

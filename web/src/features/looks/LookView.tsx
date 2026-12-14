@@ -1,8 +1,9 @@
 // The board area drawn by a look (contracts/looks.md). The look runs in the locked-down frames of frame.ts; this
 // component loads its page, feeds it the kit's messages (kit.ts) and does what it asks (open a ticket, its chat, the
-// Inbox). A look that doesn't say "ready" in time, fails before that, or navigates away gives the plain board back,
-// with a short note over it; so does a look that needs a newer kit, and one that hung the page the last time it
-// started (lookChoice's starting mark), until the user taps Try again.
+// Inbox). A look that doesn't say "ready" in time or fails before that gives the plain board back, with a short note
+// over it; so does a look that needs a newer kit, and one that hung the page the last time it started (lookChoice's
+// starting mark), until the user taps Try again. A look that tries to leave its page is switched off (switchOffLook):
+// in Chrome it may already have sent something out, so it only starts again when the user picks it in Looks.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { onShip } from "../ship/shipEvents";
 import { useClaudeName } from "../avatar/AvatarFace";
@@ -10,7 +11,7 @@ import type { InboxItem, Ticket } from "../../lib/api";
 import { BUILTIN_LOOKS } from "./builtin";
 import { hostDocument, LOOK_ALLOW, LOOK_SANDBOX } from "./frame";
 import { buildSnapshot, diffEvents, KIT_VERSION, readRequest, shipEvent, THEME_TOKENS, type EventMemory, type KitEvent, type KitTheme } from "./kit";
-import { BOARD, hungLastTime, markFellBack, markStarted, markStarting, parseKey, type LookKey } from "./lookChoice";
+import { BOARD, dismissSwitchedOff, hungLastTime, markFellBack, markStarted, markStarting, parseKey, switchOffLook, useSwitchedOff, type LookKey } from "./lookChoice";
 import { readLook } from "./looksApi";
 import { useLookPictures } from "./useLookPictures";
 
@@ -141,15 +142,6 @@ export function LookView(p: LookViewProps) {
   const open = useRef(p);
   open.current = p;
   const lastOpen = useRef(0);
-  // Focus moved into the look since its last open: the board window loses focus to the frame when the user taps or
-  // tabs into the look. The look can't cause it on its own.
-  const tappedIn = useRef(false);
-  useEffect(() => {
-    if (state.kind !== "running") return;
-    const onBlur = () => setTimeout(() => { if (frame.current && document.activeElement === frame.current) tappedIn.current = true; }, 0);
-    window.addEventListener("blur", onBlur);
-    return () => window.removeEventListener("blur", onBlur);
-  }, [state.kind]);
   const post = (m: unknown) => frame.current?.contentWindow?.postMessage(m, "*");
 
   // Messages from the frame: the look's requests (checked by readRequest), and the host's notes about the look.
@@ -161,7 +153,8 @@ export function LookView(p: LookViewProps) {
       const d = e.data as { from?: string; kind?: string; message?: string; data?: unknown; tap?: boolean; fresh?: boolean } | null;
       if (!d || typeof d !== "object") return;
       if (d.from === "host") {
-        if (d.kind === "reloaded") setState({ kind: "failed", name, why: "It tried to leave its page." });
+        // Switched off for good (until picked again): this unmounts the look, and LookArea shows the note.
+        if (d.kind === "reloaded") switchOffLook(open.current.lookKey, name);
         else if (d.kind === "error") setState((s) => (s.kind === "running" && !s.ready ? { kind: "failed", name, why: `It stopped with an error: ${String(d.message ?? "").slice(0, 160)}` } : s));
         return;
       }
@@ -172,16 +165,15 @@ export function LookView(p: LookViewProps) {
         setState((s) => (s.kind === "running" && !s.ready ? { ...s, ready: true } : s));
         return;
       }
-      // Only right after the user tapped in the look (the host frame's mark), and only once per tap: the first since
-      // the tap began (fresh), or after focus moved into the look again (the user tapped it after closing what it
-      // opened). So a look can't open windows on its own, nor reopen a ticket the user just closed.
-      if (d.tap !== true || (d.fresh !== true && !tappedIn.current)) return;
+      // Only right after the user tapped in the look (the host frame's mark), and only once per tap: the first request
+      // since the tap began (fresh). A look that focuses itself again can't make more opens out of the same tap, so it
+      // can't open windows on its own, reopen a ticket the user just closed, or mark several tickets seen. The cost: a
+      // second real tap while the browser still counts the first (up to about 5 seconds) is ignored.
+      if (d.tap !== true || d.fresh !== true) return;
       const now = Date.now();
       if (now - lastOpen.current < OPEN_GAP_MS) return;
       lastOpen.current = now;
-      tappedIn.current = false;
-      // Take focus off the look first: a window that opens remembers what had focus and gives it back on close, and
-      // focus coming back into the look must not count as the user tapping it again.
+      // Take focus off the look first: a window that opens remembers what had focus and gives it back on close.
       if (document.activeElement === frame.current) frame.current?.blur();
       if (r.what === "inbox") open.current.onOpenInbox();
       else open.current.onOpenTicket(r.id);
@@ -270,5 +262,20 @@ export function LookView(p: LookViewProps) {
 
 /** The board area: the plain board, or the look in use (a fresh view per look, so nothing carries over). */
 export function LookArea(p: LookViewProps) {
-  return p.lookKey === BOARD ? <>{p.fallback}</> : <LookView key={`${p.lookKey} ${p.board}`} {...p} />;
+  const off = useSwitchedOff();
+  if (p.lookKey !== BOARD) return <LookView key={`${p.lookKey} ${p.board}`} {...p} />;
+  if (!off) return <>{p.fallback}</>;
+  return (
+    <>
+      <div className="banner warn look-note" role="status">
+        <span>
+          <b>{off.name}</b> was switched off because it tried to leave its page. In Chrome that can send what it shows
+          to the internet. Use it again only if you or your Claude made it, or you have read it.
+        </span>
+        <button className="btn small ghost" onClick={p.onOpenLooks}>Looks</button>
+        <button className="btn small ghost" onClick={dismissSwitchedOff}>OK</button>
+      </div>
+      {p.fallback}
+    </>
+  );
 }

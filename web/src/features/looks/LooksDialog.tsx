@@ -219,8 +219,9 @@ export function LooksDialog({ current, onClose, board, tickets, onOpenTicket, to
       {actions}
       <p className="looks-foot muted small">
         A look only draws the board. Tickets, chats, the Inbox and settings stay the board's own windows, so every new
-        feature reaches every look. A look can read the board and open things; it can't start, move or delete anything,
-        or reach the internet.
+        feature reaches every look. A look can read the board and open things; it can't change anything on the board.
+        In Chrome it can still send what it shows to the internet, so only use looks you or your Claude made, or that
+        you have read.
       </p>
       </div>
     </Modal>

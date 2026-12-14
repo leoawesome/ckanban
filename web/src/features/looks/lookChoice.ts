@@ -57,6 +57,7 @@ function subscribe(f: () => void) {
 
 /** Shows `k` on this device (a look other than Board also becomes the switch's other side). */
 export function pickLook(k: LookKey, name?: string) {
+  switchedOff = null;
   try {
     localStorage.setItem(USE, k);
     if (k !== BOARD) {
@@ -77,6 +78,29 @@ export function forgetLook(k: LookKey) {
     }
   } catch {}
   changed();
+}
+
+// A look switched off because it tried to leave its page (kept in memory: the note shows until the user picks a look
+// or reloads; the choice itself is forgotten in localStorage, so the look isn't started again on the next load).
+export type SwitchedOff = { key: LookKey; name: string };
+let switchedOff: SwitchedOff | null = null;
+/** Switches look `k` off for good: forgets it (Board shows, the switch drops it) and keeps a note of why. In Chrome a
+ *  look that tries to leave may already have sent something out (contracts/looks.md), so it must not start again on
+ *  every board load; only the user picking it again starts it. */
+export function switchOffLook(k: LookKey, name: string) {
+  switchedOff = { key: k, name };
+  forgetLook(k);
+}
+/** Hides the switched-off note. */
+export function dismissSwitchedOff() {
+  if (!switchedOff) return;
+  switchedOff = null;
+  changed();
+}
+const readSwitchedOff = () => switchedOff;
+/** The look switched off on this page, if any, for its note. */
+export function useSwitchedOff(): SwitchedOff | null {
+  return useSyncExternalStore(subscribe, readSwitchedOff);
 }
 
 /** The look in use on this device and the switch's other look (null: none picked yet) with its name. */
@@ -130,6 +154,7 @@ export function hungLastTime(k: LookKey): boolean {
 /** Reads the stored choice again, as a fresh page load would (for tests, which clear localStorage between cases). */
 export function rereadLookChoice() {
   fellBack = null;
+  switchedOff = null;
   startingAtLoad = read(STARTING);
   changed();
 }

@@ -5,8 +5,11 @@
 // 1. The host frame (built here, the same for every look): its first element is a <meta> content security policy that
 //    blocks every network request (fetch, sockets, images and scripts from anywhere, forms, frames, workers). A srcdoc
 //    frame inherits its parent's policy, so the look frame inside it gets the same policy and can't loosen it.
-//    The host's frame-src also stops the look frame from navigating itself to any address (a frame's own policy can't
-//    do that: a navigation is checked against the policy of the page that holds the frame).
+//    The host's frame-src also stops the look frame from loading another address (a frame's own policy can't do that:
+//    a navigation is checked against the policy of the page that holds the frame). Chrome still looks up the address
+//    and opens a connection to it before the policy blocks the navigation, so a look can spell data into a host name
+//    and send it out that way; nothing inside the page can stop it. The board switches off a look that tries
+//    (LookView.tsx), and the guide tells users to use only looks they trust.
 // 2. The look frame: the look's index.html, after a short prelude (the same policy again, and an error reporter).
 //
 // The host relays messages: the board's to the look, the look's to the board. The board checks every message the
@@ -141,8 +144,8 @@ export function lookDocument(html: string): string {
  * have stopped, or reloaded): { from: "host", kind: "reloaded" }, and of an error in the look: kind "error".
  * A look's "open" request carries `tap: true` only when the user just tapped in the look (the browser's user
  * activation, which a tap in the look gives this frame too and a tap on the board doesn't), and `fresh: true` on the
- * first such request since the activation last ended. The board takes an open only with tap, and fresh or a new move
- * of focus into the look since its last open (LookView.tsx). The look can't set either (it only fills `data`).
+ * first such request since the activation last ended. The board takes an open only with both, so one tap gives one open
+ * (LookView.tsx). The look can't set either (it only fills `data`).
  */
 export function hostDocument(lookHtml: string): string {
   return `<!doctype html><meta charset="utf-8">${meta}`
