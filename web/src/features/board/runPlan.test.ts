@@ -1,6 +1,6 @@
 // The run plan's progress line and list (web/src/features/board/runPlan.ts).
 import { expect, test } from "bun:test";
-import { planAge, planFoot, planLive, planRows, progressLine, shortAge } from "./runPlan";
+import { planAge, planFoot, planLive, planRows, progressLine, shortAge, stepDuration, stepTimes } from "./runPlan";
 
 const plan = (states: string[], extra: { runStartedAt?: string | null; at?: string } = {}) => ({
   items: states.map((state, i) => ({ text: `step ${i + 1}`, state })),
@@ -86,4 +86,54 @@ test("dropdown footer and short ages", () => {
   expect(shortAge("2026-12-13T10:05:00.000Z", now)).toBe("now");
   expect(shortAge("2026-12-13T10:03:00.000Z", now)).toBe("2m");
   expect(shortAge("2026-12-13T07:00:00.000Z", now)).toBe("3h");
+});
+
+const T = (m: number, s = 0) => `2026-12-13T10:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.000Z`;
+
+test("step times: done steps, the live one ticking with its tool split, and the slowest", () => {
+  const p = {
+    runStartedAt: T(0), at: T(20),
+    items: [
+      { text: "a", state: "done", startedAt: T(0), endedAt: T(2), tools: { shell: 30_000 } },
+      { text: "b", state: "done", startedAt: T(2), endedAt: T(16), tools: { tests: 540_000, shell: 20_000 } },
+      { text: "c", state: "doing", startedAt: T(16), toolsAt: { tests: 540_000, shell: 50_000 } },
+      { text: "d", state: "todo" },
+      { text: "e", state: "dropped" },
+    ],
+  };
+  const tools = { run: T(0), ms: { tests: 540_000, shell: 50_000, build: 60_000 }, open: { kind: "build", since: T(18) } };
+  const now = Date.parse(T(19));
+  const [a, b, c, d, e] = stepTimes(p, true, now, tools);
+  expect(a!.ms).toBe(120_000);
+  expect(a!.parts.map((x) => [x.label, x.ms])).toEqual([["Thinking", 90_000], ["Commands", 30_000]]);
+  expect(b!.slowest).toBe(true);
+  expect(b!.parts[0]).toEqual({ kind: "tests", label: "Tests", ms: 540_000 });
+  expect(b!.parts[1].label).toBe("Thinking");
+  // The live step: 3 min so far, 1 min of builds done plus the build on now since 10:18.
+  expect(c!.live).toBe(true);
+  expect(c!.ms).toBe(180_000);
+  expect(c!.parts.map((x) => [x.kind, x.ms])).toEqual([["build", 120_000], ["thinking", 60_000]]);
+  expect(d).toBeNull();
+  expect(e).toBeNull();
+  // Tool counts of another run don't split the live step; after the run, a step left on counts to the run's end.
+  expect(stepTimes(p, true, now, { ...tools, run: "other" })[2]!.parts).toEqual([]);
+  const after = stepTimes(p, false, now, tools, T(17));
+  expect(after[2]!.ms).toBe(60_000);
+  expect(after[2]!.live).toBe(false);
+  expect(stepTimes(p, false, now, tools)[2]).toBeNull();
+});
+
+test("one timed step is never the slowest; plans without times show none", () => {
+  const one = stepTimes({ at: T(5), items: [{ text: "a", state: "done", startedAt: T(0), endedAt: T(5) }, { text: "b", state: "todo" }] }, false, 0);
+  expect(one[0]!.slowest).toBe(false);
+  expect(one[0]!.parts).toEqual([]);
+  expect(stepTimes(plan(["done", "doing"]), true, 0)).toEqual([null, null]);
+});
+
+test("step durations in short words", () => {
+  expect(stepDuration(42_400)).toBe("42s");
+  expect(stepDuration(12 * 60_000 + 5_000)).toBe("12m");
+  expect(stepDuration(12 * 60_000 + 5_000, true)).toBe("12m 05s");
+  expect(stepDuration(65 * 60_000)).toBe("1h 5m");
+  expect(stepDuration(-5)).toBe("0s");
 });

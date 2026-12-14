@@ -1,7 +1,12 @@
 //! `POST .../run-plan` (the `set_plan` board tool): a run's short live checklist, saved on its ticket as `runPlan`
-//! `{items: [{text, state, added?}], at, runStartedAt}`. One list per run: a list written in an earlier run moves to
-//! the front of `runPlanHistory` (at most 10, newest first) when the next run writes its own. A list is never cleared
-//! when its run ends; the page greys it.
+//! `{items: [{text, state, added?, startedAt?, endedAt?, toolsAt?, tools?}], at, runStartedAt, mark?}`. One list per
+//! run: a list written in an earlier run moves to the front of `runPlanHistory` (at most 10, newest first) when the
+//! next run writes its own. A list is never cleared when its run ends; the page greys it.
+//!
+//! Step times: a step gets `startedAt` when it first turns doing and `endedAt` when it turns done or dropped. A step
+//! ticked done without ever being doing starts where the previous step ended (`mark.at`), else when the run started.
+//! The run's tool time so far (`runTools.ms`, kept by the run loop) is copied into `toolsAt` when a step starts, and
+//! `tools` holds what the step's tools took once it ends (by kind, in ms); the rest of its time was the model.
 
 use serde_json::{Map, Value, json};
 
@@ -80,19 +85,124 @@ pub fn plan_patch(cur: &Map<String, Value>, items: Vec<(String, String)>, at: &s
             .map(|i| i.get("added").and_then(Value::as_bool).unwrap_or(false))
             .reduce(|a, b| a && b)
     };
-    let list: Vec<Value> = items
-        .into_iter()
-        .map(|(text, state)| {
-            let added = same_run.is_some() && earlier(&text).unwrap_or(true);
-            let mut m = json!({ "text": text, "state": state });
-            if added {
-                m["added"] = Value::Bool(true);
-            }
-            m
-        })
-        .collect();
-    p.insert("runPlan".into(), json!({ "items": list, "at": at, "runStartedAt": started }));
+    let saved_items: Vec<&Map<String, Value>> =
+        same_run.and_then(|s| s.get("items")?.as_array()).map(|a| a.iter().filter_map(Value::as_object).collect()).unwrap_or_default();
+    // The run's tool time so far, when the run loop counts it for this run (Claude runs); None: steps get no split.
+    let snap: Option<Map<String, Value>> = cur
+        .get("runTools")
+        .and_then(Value::as_object)
+        .filter(|r| r.get("run").cloned().unwrap_or(Value::Null) == started)
+        .map(|r| r.get("ms").and_then(Value::as_object).cloned().unwrap_or_default());
+    // Where the previous step ended: the saved mark, else the run's start with no tool time yet.
+    let mut mark = same_run.and_then(|s| s.get("mark")?.as_object().cloned()).unwrap_or_else(|| {
+        let mut m = Map::new();
+        if let Some(s) = started.as_str() {
+            m.insert("at".into(), s.into());
+        }
+        m
+    });
+    let mut used = vec![false; saved_items.len()];
+    let mut list: Vec<Value> = Vec::with_capacity(items.len());
+    for (text, state) in items {
+        let added = same_run.is_some() && earlier(&text).unwrap_or(true);
+        let mut m = json!({ "text": text, "state": state });
+        if added {
+            m["added"] = Value::Bool(true);
+        }
+        // The same step as saved before (first unused one with this text), for its times.
+        let old = saved_items.iter().enumerate().find(|(i, o)| !used[*i] && o.get("text").and_then(Value::as_str) == Some(text.as_str()));
+        let old = old.map(|(i, o)| {
+            used[i] = true;
+            *o
+        });
+        step_times(m.as_object_mut().expect("object"), old, &state, at, snap.as_ref(), &mut mark);
+        list.push(m);
+    }
+    let mut plan = json!({ "items": list, "at": at, "runStartedAt": started });
+    if mark.contains_key("endAt") || mark.contains_key("tools") {
+        plan["mark"] = Value::Object(mark);
+    }
+    p.insert("runPlan".into(), plan);
     p
+}
+
+const TIME_KEYS: [&str; 4] = ["startedAt", "endedAt", "toolsAt", "tools"];
+
+/// One step's times in the new list `m` (state `state`, written at `at`) from the same step saved before (`old`).
+/// `snap` is the run's tool time so far (None when it isn't counted); `mark` where the previous step ended (moved on
+/// when this one ends).
+fn step_times(m: &mut Map<String, Value>, old: Option<&Map<String, Value>>, state: &str, at: &str, snap: Option<&Map<String, Value>>, mark: &mut Map<String, Value>) {
+    let old_state = old.and_then(|o| o.get("state")?.as_str()).unwrap_or("todo");
+    let keep = |m: &mut Map<String, Value>, keys: &[&str]| {
+        for k in keys {
+            if let Some(v) = old.and_then(|o| o.get(*k)).filter(|v| !v.is_null()) {
+                m.insert((*k).into(), v.clone());
+            }
+        }
+    };
+    let ended = |s: &str| matches!(s, "done" | "dropped");
+    match state {
+        "todo" => {}
+        "doing" => {
+            if old_state == "todo" || !old.is_some_and(|o| o.contains_key("startedAt")) {
+                m.insert("startedAt".into(), at.into());
+                if let Some(snap) = snap {
+                    m.insert("toolsAt".into(), Value::Object(snap.clone()));
+                }
+            } else if ended(old_state) {
+                // Back on after being ticked: the time keeps counting from its first start, tool time included.
+                keep(m, &["startedAt"]);
+                let Some(snap) = snap else { return };
+                let took = old.and_then(|o| o.get("tools")?.as_object().cloned()).unwrap_or_default();
+                let mut base = snap.clone();
+                for (k, v) in &took {
+                    let left = base.get(k).and_then(Value::as_f64).unwrap_or(0.0) - v.as_f64().unwrap_or(0.0);
+                    base.insert(k.clone(), json!(left.max(0.0).round() as u64));
+                }
+                m.insert("toolsAt".into(), Value::Object(base));
+            } else {
+                keep(m, &["startedAt", "toolsAt"]);
+            }
+        }
+        _ => {
+            if ended(old_state) {
+                keep(m, &TIME_KEYS);
+                return;
+            }
+            let began = old.filter(|o| old_state == "doing" && o.contains_key("startedAt"));
+            if began.is_none() && state == "dropped" {
+                // Dropped before it ever started: no time.
+                return;
+            }
+            let (from, base) = match began {
+                Some(o) => (o.get("startedAt").cloned(), o.get("toolsAt").and_then(Value::as_object).cloned().unwrap_or_default()),
+                None => (mark.get("at").cloned(), mark.get("tools").and_then(Value::as_object).cloned().unwrap_or_default()),
+            };
+            let Some(from) = from else { return };
+            m.insert("startedAt".into(), from);
+            m.insert("endedAt".into(), at.into());
+            mark.insert("at".into(), at.into());
+            mark.insert("endAt".into(), at.into());
+            if let Some(snap) = snap {
+                m.insert("tools".into(), Value::Object(tools_between(&base, snap)));
+                mark.insert("tools".into(), Value::Object(snap.clone()));
+            } else {
+                mark.remove("tools");
+            }
+        }
+    }
+}
+
+/// The tool time by kind between two counts of the run's tool time (kinds that grew only).
+fn tools_between(from: &Map<String, Value>, to: &Map<String, Value>) -> Map<String, Value> {
+    let mut out = Map::new();
+    for (k, v) in to {
+        let d = v.as_f64().unwrap_or(0.0) - from.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+        if d >= 1.0 {
+            out.insert(k.clone(), json!(d.round() as u64));
+        }
+    }
+    out
 }
 
 /// The line `set_note` adds to its answer when the run's plan looks stale, from the ticket's front matter `cur` as it
@@ -169,20 +279,104 @@ mod tests {
         (t.into(), s.into())
     }
 
+    /// A plan without its step times and mark, for the tests about the list itself.
+    fn bare(plan: &Value) -> Value {
+        let mut p = plan.clone();
+        p.as_object_mut().unwrap().remove("mark");
+        for i in p["items"].as_array_mut().unwrap() {
+            for k in TIME_KEYS {
+                i.as_object_mut().unwrap().remove(k);
+            }
+        }
+        p
+    }
+
+    fn tools(cur: &mut Map<String, Value>, ms: Value) {
+        let run = cur.get("runStartedAt").cloned().unwrap_or(Value::Null);
+        cur.insert("runTools".into(), json!({ "run": run, "ms": ms }));
+    }
+
+    #[test]
+    fn steps_get_their_times_and_tool_time() {
+        let mut cur = Map::new();
+        cur.insert("runStartedAt".into(), "r0".into());
+        tools(&mut cur, json!({ "shell": 1000 }));
+        cur.extend(plan_patch(&cur, vec![pair("A", "doing"), pair("B", "todo"), pair("C", "todo"), pair("D", "todo")], "t1"));
+        assert_eq!(cur["runPlan"]["items"][0], json!({ "text": "A", "state": "doing", "startedAt": "t1", "toolsAt": { "shell": 1000 } }));
+        assert_eq!(cur["runPlan"]["items"][1], json!({ "text": "B", "state": "todo" }));
+        // A still doing: its start stays.
+        tools(&mut cur, json!({ "shell": 3000 }));
+        cur.extend(plan_patch(&cur, vec![pair("A", "doing"), pair("B", "todo"), pair("C", "todo"), pair("D", "todo")], "t2"));
+        assert_eq!(cur["runPlan"]["items"][0]["startedAt"], json!("t1"));
+        // A done, B on: A keeps what its tools took.
+        tools(&mut cur, json!({ "shell": 5000, "tests": 60000 }));
+        cur.extend(plan_patch(&cur, vec![pair("A", "done"), pair("B", "doing"), pair("C", "todo"), pair("D", "todo")], "t3"));
+        assert_eq!(cur["runPlan"]["items"][0], json!({ "text": "A", "state": "done", "startedAt": "t1", "endedAt": "t3", "tools": { "shell": 4000, "tests": 60000 } }));
+        assert_eq!(cur["runPlan"]["items"][1]["startedAt"], json!("t3"));
+        assert_eq!(cur["runPlan"]["mark"], json!({ "at": "t3", "endAt": "t3", "tools": { "shell": 5000, "tests": 60000 } }));
+        // B done, then C ticked done without being doing: it starts where B ended. D dropped unstarted: no time.
+        tools(&mut cur, json!({ "shell": 5000, "tests": 60000, "build": 9000 }));
+        cur.extend(plan_patch(&cur, vec![pair("A", "done"), pair("B", "done"), pair("C", "todo"), pair("D", "todo")], "t4"));
+        tools(&mut cur, json!({ "shell": 7000, "tests": 60000, "build": 9000 }));
+        cur.extend(plan_patch(&cur, vec![pair("A", "done"), pair("B", "done"), pair("C", "done"), pair("D", "dropped")], "t5"));
+        let it = &cur["runPlan"]["items"];
+        assert_eq!(it[1], json!({ "text": "B", "state": "done", "startedAt": "t3", "endedAt": "t4", "tools": { "build": 9000 } }));
+        assert_eq!(it[2], json!({ "text": "C", "state": "done", "startedAt": "t4", "endedAt": "t5", "tools": { "shell": 2000 } }));
+        assert_eq!(it[3], json!({ "text": "D", "state": "dropped" }));
+        // Ticked steps keep their times on later calls.
+        cur.extend(plan_patch(&cur, vec![pair("A", "done"), pair("B", "done"), pair("C", "done"), pair("D", "dropped")], "t6"));
+        assert_eq!(cur["runPlan"]["items"][0]["endedAt"], json!("t3"));
+    }
+
+    #[test]
+    fn a_first_step_ticked_at_once_counts_from_the_run_start() {
+        let mut cur = Map::new();
+        cur.insert("runStartedAt".into(), "r0".into());
+        // Tool counts of an earlier run are not this run's.
+        cur.insert("runTools".into(), json!({ "run": "old", "ms": { "shell": 5000 } }));
+        let p = plan_patch(&cur, vec![pair("A", "done")], "t1");
+        assert_eq!(p["runPlan"]["items"][0], json!({ "text": "A", "state": "done", "startedAt": "r0", "endedAt": "t1" }));
+        tools(&mut cur, json!({}));
+        let p = plan_patch(&cur, vec![pair("A", "done")], "t1");
+        assert_eq!(p["runPlan"]["items"][0]["tools"], json!({}));
+        // With no run, a step ticked at once has nothing to count from.
+        let p = plan_patch(&Map::new(), vec![pair("A", "done")], "t1");
+        assert_eq!(p["runPlan"]["items"][0], json!({ "text": "A", "state": "done" }));
+    }
+
+    #[test]
+    fn a_step_back_on_keeps_counting_from_its_first_start() {
+        let mut cur = Map::new();
+        cur.insert("runStartedAt".into(), "r0".into());
+        tools(&mut cur, json!({ "build": 1000 }));
+        cur.extend(plan_patch(&cur, vec![pair("A", "doing")], "t1"));
+        tools(&mut cur, json!({ "build": 4000 }));
+        cur.extend(plan_patch(&cur, vec![pair("A", "done")], "t2"));
+        tools(&mut cur, json!({ "build": 6000 }));
+        cur.extend(plan_patch(&cur, vec![pair("A", "doing")], "t3"));
+        // Its first 3 s of builds still count: the base is now minus what it took.
+        assert_eq!(cur["runPlan"]["items"][0], json!({ "text": "A", "state": "doing", "startedAt": "t1", "toolsAt": { "build": 3000 } }));
+        cur.extend(plan_patch(&cur, vec![pair("A", "done")], "t4"));
+        assert_eq!(cur["runPlan"]["items"][0]["endedAt"], json!("t4"));
+        // Back to todo: no time.
+        cur.extend(plan_patch(&cur, vec![pair("A", "todo")], "t5"));
+        assert_eq!(cur["runPlan"]["items"][0], json!({ "text": "A", "state": "todo" }));
+    }
+
     #[test]
     fn first_list_then_added_steps() {
         let mut cur = Map::new();
         cur.insert("runStartedAt".into(), "2026-12-13T01:00:00.000Z".into());
         let p = plan_patch(&cur, vec![pair("A", "doing"), pair("B", "todo")], "t1");
         assert!(!p.contains_key("runPlanHistory"));
-        assert_eq!(p["runPlan"], json!({ "items": [{ "text": "A", "state": "doing" }, { "text": "B", "state": "todo" }], "at": "t1", "runStartedAt": "2026-12-13T01:00:00.000Z" }));
+        assert_eq!(bare(&p["runPlan"]), json!({ "items": [{ "text": "A", "state": "doing" }, { "text": "B", "state": "todo" }], "at": "t1", "runStartedAt": "2026-12-13T01:00:00.000Z" }));
         cur.extend(p);
         let p = plan_patch(&cur, vec![pair("A", "done"), pair("C", "doing"), pair("B", "todo")], "t2");
-        assert_eq!(p["runPlan"]["items"], json!([{ "text": "A", "state": "done" }, { "text": "C", "state": "doing", "added": true }, { "text": "B", "state": "todo" }]));
+        assert_eq!(bare(&p["runPlan"])["items"], json!([{ "text": "A", "state": "done" }, { "text": "C", "state": "doing", "added": true }, { "text": "B", "state": "todo" }]));
         cur.extend(p);
         // C stays added in the next call of the same run.
         let p = plan_patch(&cur, vec![pair("A", "done"), pair("C", "done"), pair("B", "dropped")], "t3");
-        assert_eq!(p["runPlan"]["items"][1], json!({ "text": "C", "state": "done", "added": true }));
+        assert_eq!(bare(&p["runPlan"])["items"][1], json!({ "text": "C", "state": "done", "added": true }));
         assert!(!p.contains_key("runPlanHistory"));
     }
 
@@ -195,7 +389,7 @@ mod tests {
         cur.insert("runStartedAt".into(), Value::Null);
         cur.insert("runStartedAt".into(), "r2".into());
         let p = plan_patch(&cur, vec![pair("A", "todo"), pair("B", "todo")], "t2");
-        assert_eq!(p["runPlanHistory"], json!([{ "items": [{ "text": "A", "state": "done" }], "at": "t1", "runStartedAt": "r1" }]));
+        assert_eq!(bare(&p["runPlanHistory"][0]), json!({ "items": [{ "text": "A", "state": "done" }], "at": "t1", "runStartedAt": "r1" }));
         assert_eq!(p["runPlan"]["items"], json!([{ "text": "A", "state": "todo" }, { "text": "B", "state": "todo" }]));
         assert_eq!(p["runPlan"]["runStartedAt"], json!("r2"));
         // History keeps the newest 10.

@@ -236,6 +236,10 @@ fn family(f: &Families, slug: &str, id: &str) -> Result<Reply, Refusal> {
                 m.insert("updatedAt".into(), u.clone());
             }
             m.insert("runPlan".into(), t.json.get("runPlan").cloned().unwrap_or(Value::Null));
+            // Only when the task's runs counted tool time (Claude runs), so rows without it read as they always did.
+            if let Some(r) = t.json.get("runTools").filter(|r| !r.is_null()) {
+                m.insert("runTools".into(), r.clone());
+            }
             let last = f.reads.viewer.comments.last_ai(&f.tickets.ticket_dir(slug, &t.id));
             m.insert("result".into(), last.map(Value::from).unwrap_or(Value::Null));
             Value::Object(m)

@@ -79,7 +79,7 @@ export function RunPlanLine({ ticket, working }: { ticket: Ticket; working: bool
       {!slim && <PlanBar line={line} className="plan-strip-bar" />}
       {open && (
         <div id={dropId} className="plan-drop" style={room ? { "--plan-drop-room": `${room}px` } as CSSProperties : undefined}>
-          <PlanSteps plan={plan} live={live} />
+          <PlanSteps plan={plan} live={live} tools={ticket.runTools} endedAt={ended} />
           <div className="plan-drop-foot">
             <span>{planFoot(plan)}</span>
             {started && <span>Started {started}</span>}

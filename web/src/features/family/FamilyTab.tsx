@@ -63,7 +63,7 @@ function RowPlan({ t, v, open, onToggle }: { t: Ticket; v: FamilyViewRow | undef
         <ChevronRightIcon size={12} className="ft-plan-chev" aria-hidden />
         <PlanLine line={line} className="ft-plan" />
       </button>
-      {open && <PlanSteps id={id} plan={plan} live={live} className="ft-plan-list" />}
+      {open && <PlanSteps id={id} plan={plan} live={live} className="ft-plan-list" tools={v?.runTools ?? t.runTools} endedAt={t.runEndedAt} />}
     </>
   );
 }

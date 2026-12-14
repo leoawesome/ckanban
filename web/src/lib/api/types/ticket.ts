@@ -113,6 +113,8 @@ export interface FamilyViewRow {
   report: boolean;
   /** The task's live plan (null when its runs kept none). */
   runPlan?: RunPlan | null;
+  /** The task's run tool time (its plan's live step split). */
+  runTools?: RunTools | null;
 }
 
 /** One step of a run's live plan (`set_plan`). added: put in after the run's first list. */
@@ -120,6 +122,21 @@ export interface RunPlanItem {
   text: string;
   state: "todo" | "doing" | "done" | "dropped";
   added?: true;
+  /** When the step first turned doing (or, ticked done at once, when the previous step ended). */
+  startedAt?: string;
+  /** When it was ticked done or dropped. */
+  endedAt?: string;
+  /** The run's tool time (runTools.ms) when the step started. */
+  toolsAt?: Record<string, number>;
+  /** What the step's tools took by kind (ms), once it ended; the rest of its time was the model. */
+  tools?: Record<string, number>;
+}
+
+/** The run's tool time so far by kind (ms), kept while a Claude run works, and the call on now. */
+export interface RunTools {
+  run: string | null;
+  ms: Record<string, number>;
+  open: { kind: string; since: string } | null;
 }
 
 /** The live checklist a run keeps: its steps, when it last changed, and which run wrote it. */
@@ -166,6 +183,8 @@ export interface Ticket {
   runPlan?: RunPlan | null;
   /** Older runs' plans, newest first. */
   runPlanHistory?: RunPlan[] | null;
+  /** The run's tool time so far (Claude runs), split into each plan step's time. */
+  runTools?: RunTools | null;
   lastRunAt: string | null;
   /** When the current run or chat reply started (live elapsed time on the card). */
   runStartedAt?: string | null;
