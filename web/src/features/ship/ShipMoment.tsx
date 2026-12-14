@@ -67,10 +67,11 @@ function LandedBanner({ banner, onClose }: { banner: Banner; onClose: () => void
   const ref = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
-  useEffect(() => {
-    const t = setTimeout(() => close.current(), BANNER_MS);
-    return () => clearTimeout(t);
-  }, []);
+  // Closes by itself after 7s; hovering or focusing it holds it open, and the clock starts again on leaving.
+  const timer = useRef<ReturnType<typeof setTimeout>>();
+  const arm = () => { clearTimeout(timer.current); timer.current = setTimeout(() => close.current(), BANNER_MS); };
+  const hold = () => clearTimeout(timer.current);
+  useEffect(() => { arm(); return hold; }, []);
   // A few bursts along its top edge as it arrives.
   useLayoutEffect(() => {
     const r = ref.current?.getBoundingClientRect();
@@ -81,7 +82,8 @@ function LandedBanner({ banner, onClose }: { banner: Banner; onClose: () => void
   const more = banner.more > 0 ? `and ${banner.more} more ${banner.more === 1 ? "feature" : "features"}` : "";
   const line = [banner.line, more].filter(Boolean).join(" · ");
   return (
-    <div ref={ref} className="landed-banner" role="status">
+    <div ref={ref} className="landed-banner" role="status" onMouseEnter={hold} onMouseLeave={arm} onFocus={hold}
+      onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) arm(); }}>
       <span className="landed-check" aria-hidden><CheckIcon size={20} /></span>
       <div className="landed-body">
         <div className="landed-kicker">Feature landed</div>
