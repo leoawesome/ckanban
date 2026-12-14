@@ -17,6 +17,7 @@ import { ChatIcon, CheckIcon, CollapseIcon, PlusIcon, SparkIcon } from "../../co
 import { usePhone } from "../../hooks/usePhone";
 import { toast } from "../../components/toast";
 import { useCardWindow, WINDOW_MIN } from "../../hooks/useCardWindow";
+import { snapLeaving } from "../ship/shipFx";
 
 const COLLAPSED_KEY = "ckanban.collapsedColumns";
 
@@ -120,6 +121,12 @@ const SortableCard = memo(function SortableCard({ ticket, onOpen, queued, held, 
   useLayoutEffect(() => {
     playMove(ticket.id, node.current?.querySelector<HTMLElement>(":scope > .card") ?? null);
   }, [ticket.id, column]);
+  // Leaving for Done (marked by App's live updates and useCardMoves): the shipping moment plays a copy of the card
+  // (ship/shipFx.ts), taken before it is removed.
+  useLayoutEffect(() => {
+    const el = node.current;
+    return () => snapLeaving(ticket.id, el);
+  }, [ticket.id]);
   // Stable for the memoised Card: it redraws only when its ticket or the board's card props change.
   const id = ticket.id;
   const open = useCallback(() => onOpen(id), [onOpen, id]);
@@ -254,12 +261,12 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
   const countRef = useRef<HTMLSpanElement>(null);
   const lastCount = useRef(count);
   useEffect(() => {
-    // One or two more, not a whole board loading in.
-    const grew = count > lastCount.current && count - lastCount.current <= 2;
+    // One or two more, not a whole board loading in. Done's count bumps with the shipping moment instead (ship/).
+    const grew = id !== "done" && count > lastCount.current && count - lastCount.current <= 2;
     lastCount.current = count;
     if (grew && !reducedMotion()) countRef.current?.animate?.([{ transform: "scale(1)" }, { transform: "scale(1.15)" }, { transform: "scale(1)" }], { duration: 200, easing: "ease-out" });
   }, [count]);
-  const countBadge = loading ? null : <span ref={countRef} className={`count${collapsed && needYou > 0 ? " needs-you" : ""}`} role="img" title={collapsed ? countLabel : total} aria-label={collapsed ? countLabel : total}>{count}</span>;
+  const countBadge = loading ? null : <span ref={countRef} data-ship-count={id === "done" || undefined} className={`count${collapsed && needYou > 0 ? " needs-you" : ""}`} role="img" title={collapsed ? countLabel : total} aria-label={collapsed ? countLabel : total}>{count}</span>;
   // Waiting on you gets its own chip in words, not only an amber count (colour alone).
   const needChip = loading || needYou === 0 ? null : <span className="count needs-you">{needYou} need{needYou === 1 ? "s" : ""} you</span>;
   if (collapsed) {
@@ -500,7 +507,7 @@ export function Board({ tickets, ai = "claude", loading = false, onOpen, onMove,
             const n = list.length + (c.id === "done" ? done?.more ?? 0 : 0);
             const needYou = list.some((t) => t.attention);
             return (
-              <button key={c.id} className={`col-tab${i === shownCol ? " on" : ""}`} aria-current={i === shownCol || undefined} title={c.hint}
+              <button key={c.id} data-col={c.id} className={`col-tab${i === shownCol ? " on" : ""}`} aria-current={i === shownCol || undefined} title={c.hint}
                 aria-label={`${c.label}${loading ? "" : `, ${n}`}${needYou ? ", needs you" : ""}${c.claude ? `, ${aiName} starts work here` : ""}`}
                 aria-expanded={i === shownCol ? hintOpen : undefined} onClick={() => (i === shownCol ? setHintOpen((v) => !v) : jumpTo(i))}>
                 <span className="col-tab-count" aria-hidden>

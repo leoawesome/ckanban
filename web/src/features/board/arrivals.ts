@@ -25,8 +25,9 @@ export function noteServerMove(id: string, toColumn: string) {
   const now = Date.now();
   // Moves whose card never showed (filtered out, a folded column) are dropped once stale, so this map doesn't only grow.
   for (const [k, v] of from) if (now - v.at > STALE_MS) from.delete(k);
-  from.set(id, { rect: el ? el.getBoundingClientRect() : null, at: now });
+  // A card reaching Done gets the shipping moment instead (ship/ShipMoment.tsx): no slide of its own there.
   if (toColumn === "done") return queueMicrotask(() => clearArrival(id));
+  from.set(id, { rect: el ? el.getBoundingClientRect() : null, at: now });
   const entry = { at: now, ring: true };
   const next = new Map(arrived);
   next.set(id, entry);

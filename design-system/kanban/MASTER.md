@@ -173,6 +173,9 @@ One set: the line icons in `web/src/components/icons.tsx` (1.75px stroke, round 
 | `--dur-slow` | 240ms | Dialogs, sheets, ticket panel enter |
 | `--ease-out` | `cubic-bezier(0.2, 0.8, 0.2, 1)` | Things arriving |
 | `--ease-in` | `cubic-bezier(0.4, 0, 1, 1)` | Things leaving (exit at about 70% of enter) |
+| `--dur-ship-hold` | 560ms | Shipping moment: how long the "Shipped" stamp shows before the card flies into Done |
+| `--dur-ship-fly` | 480ms | Shipping moment: the card's flight into Done (shrinks and fades, `--ease-in` curve) |
+| `--dur-ship-burst` | 900ms | Shipping moment: one spark's life |
 
 Every transition and one-off animation up to 300ms uses these (≤145ms fast, ≤200ms base, up to 300ms slow; `ease`/`ease-out` became `--ease-out`, `ease-in` `--ease-in`). Loops (`infinite`), longer effects (the 400ms finish flash, the 1.5s arrival ring, 2s attention flash) and `linear` keep their own timing. JS timers that wait for a CSS animation match its token (`PANEL_LEAVE_MS` 120 = `--dur-fast`, `LEAVE_MS` 180 = `--dur-base`).
 Rules: animate only `transform` and `opacity` (no width, height, top, left). Every animation shows a cause (arrived, opened, moved). Loops (spinners, "working" pulses) are the only infinite animations. Reduced motion: keep the global `@media (prefers-reduced-motion: reduce)` rule in `styles.css` (`*, *::before, *::after` durations to 0.001ms, `scroll-behavior: auto`) and its still versions of each loop. Every new loop adds its still version there. JS motion must check it too: `scrollTo({ behavior: "smooth" })` and `scrollIntoView` use `"auto"` when `prefers-reduced-motion: reduce` matches (the global CSS rule doesn't reach them). The 13 small per-component reduced-motion rules elsewhere are now redundant and can go.
@@ -186,6 +189,7 @@ The draft's proposal (modal 80, toast 100) didn't match the real stacking: menus
 | `--z-raised` | 1 | Sticky heads and footers inside a scroller |
 | `--z-badge` | 30 | Key hint badges over nearby controls (under panels and dialogs) |
 | `--z-panel` | 40 | Ticket panel and its scrim; task sheet and Messages screen are `calc(var(--z-panel) + 5/6/8)` |
+| `--z-ship` | 45 | Shipping moment: the flying card, its sparks and the "Feature landed" banner (over the board and ticket panel, under dialogs) |
 | `--z-modal` | 50 | Dialogs (`.overlay`) |
 | `--z-sheet` | 60 | Phone More sheet, key hints bar |
 | `--z-menu` | 80 | Dropdowns, popovers, menus (they open inside dialogs) |
@@ -264,6 +268,8 @@ Small numbers (0 to 7) only order parts inside one component (a resize handle ov
 
 **Board not answering.** A strip under the header (`.banner.down-strip`, `features/offline`), the rest of the page at opacity 0.55. Amber `--warn-soft` with a spinner while the board restarts (shown after a few seconds down, never for a blip); red `--err-soft`/`--err` with Try again after about 5 minutes. Text `--fs-md`, `--fs-lg` on phone, the button 44px on phone. Error toasts are held while it shows, and it replaces the update banner.
 
+**Shipping moment** (`web/src/features/ship/`). A card that reaches Done (a user's move or Claude's) gets a green "Shipped" stamp (check icon and word, `--ship-stamp-h`, tilted 3deg), a burst of about 12 sparks (`--ship-spark`), then shrinks and flies into Done's count (the strip while folded, the Done tab on a phone); the count bumps once and an ok toast says "Shipped: <title>" ("Shipped N tickets" for several). A feature (main ticket) gets "Landed" and the "Feature landed" banner at the top (`--ship-check` check, `--ship-banner-w` wide, title and "N tasks · N days"), three bursts along its top, closes after 7s or with its close button (44px on a phone). Nothing replays on load or reconnect; a hidden tab plays one combined moment when it shows. Reduced motion: no flight, sparks or bump; the stamp and banner only fade in. Other views hear the same moments with `onShip` (shipEvents.ts).
+
 **Toasts.** Bottom centre (desktop) or above the bottom nav (phone). `role="status"` (`role="alert"` for errors), never takes focus. 4s for info, 8s when there is an Undo, errors stay until closed. Max 3 stacked. Close button 32px / 44px phone.
 
 **Empty and loading states.** Empty: what goes here, why it's empty, one action. Loading under 300ms shows nothing; under 1s a quiet spinner; longer shows skeletons; past 10s says what it is waiting for and offers Retry.
@@ -311,6 +317,7 @@ Small numbers (0 to 7) only order parts inside one component (a resize handle ov
 | `--paper`, `--on-color`, `--shade`, `--term-*`, `--file-*`, `--thread-max` | raw values in rules | tokens | Found while replacing every raw colour and width (see section 1 and 3). |
 | `--plan-bar-w`, `--plan-bar-h`, `--plan-seg-gap`, `--plan-seg-w`, `--plan-mark`, `--plan-drop-max` | none | 64px, 4px, 3px, 8px, 18px, 330px | The run plan's segmented bar, step marks and the ticket's plan dropdown (2026-12-13, mockup a of the live plan feature; the bar was a 56px fill bar before). |
 | `--working-max`, `--working-max-phone`, `--working-max-kb`, `--working-row-h` | none | 300px, 330px, 136px, 52px | The feature chat's "Working now" panel: tallest on desktop, phone and phone with the keyboard open; a task row's least height (2026-12-13, mockup c of the live plan feature). |
+| `--ship-spark`, `--ship-stamp-h`, `--ship-check`, `--ship-banner-w`, `--dur-ship-*`, `--z-ship` | none | 6px, 24px, 40px, 560px; 560 / 480 / 900ms; 45 | The shipping moment's spark, stamp, banner check and width, its timings and layer (2026-12-14, idea 2 of mockup a in the gamify feature). |
 | Pinned card palette | about 34 copied hex values | the theme tokens via a second selector | Can't drift from the themes (A22). Its surfaces are now exactly the other theme's (light `#ffffff`, dark `#242320`). |
 
 ## 13. Do / Don't

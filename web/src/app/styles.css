@@ -212,16 +212,27 @@
   --working-max-phone: 330px;
   --working-max-kb: 136px;
   --working-row-h: 52px;
+  /* The shipping moment (features/ship): a spark, the "Shipped" stamp's height, the "Feature landed" banner's check
+     and widest size. */
+  --ship-spark: 6px;
+  --ship-stamp-h: 24px;
+  --ship-check: 40px;
+  --ship-banner-w: 560px;
   /* Motion: hover and exits, menus and chips, dialogs and sheets. Arrivals ease out, exits ease in. */
   --dur-fast: 120ms;
   --dur-base: 180ms;
   --dur-slow: 240ms;
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  /* The shipping moment: how long the stamp shows before the card flies, the flight into Done, a spark's life. */
+  --dur-ship-hold: 560ms;
+  --dur-ship-fly: 480ms;
+  --dur-ship-burst: 900ms;
   /* Layers. Small numbers (0-7) only order things inside one component. */
   --z-raised: 1;
   --z-badge: 30;
   --z-panel: 40;
+  --z-ship: 45;
   --z-modal: 50;
   --z-sheet: 60;
   --z-menu: 80;
@@ -7564,4 +7575,38 @@ ul.family-tab-tree { list-style: none; margin: 0; }
   .sign-in-pause { margin: var(--sp-3) var(--sp-3) 0; }
   .sign-in-pause.sip-chat { margin: var(--sp-3) 0; }
   .sip-actions .btn { flex: 1 1 0; }
+}
+
+/* The shipping moment (features/ship): a card reaching Done gets a stamp and a few sparks, then flies into Done; a
+   feature that lands gets the banner. Only transform and opacity move; reduced motion keeps the stamp and banner. */
+#ship-fx { position: fixed; inset: 0; pointer-events: none; z-index: var(--z-ship); }
+.card.ship-ghost {
+  position: fixed; margin: 0; pointer-events: none; transform-origin: center; border-color: var(--ok);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent), var(--shadow-pop);
+}
+.ship-stamp {
+  position: absolute; top: calc(var(--ship-stamp-h) / -2); right: var(--sp-4); display: inline-flex; align-items: center; gap: var(--sp-2);
+  height: var(--ship-stamp-h); padding: 0 var(--sp-4); border-radius: var(--r-pill); background: var(--ok); color: var(--on-ok);
+  font-size: var(--fs-xs); font-weight: 700; white-space: nowrap; box-shadow: var(--shadow-pop); transform: rotate(-3deg);
+  animation: ship-stamp-in var(--dur-slow) var(--ease-out);
+}
+@keyframes ship-stamp-in { from { opacity: 0; transform: scale(0.6) rotate(-10deg); } }
+.ship-spark { position: fixed; width: var(--ship-spark); height: calc(var(--ship-spark) * 1.6); border-radius: var(--r-sm); will-change: transform, opacity; }
+.landed-banner {
+  position: fixed; left: 50%; translate: -50% 0; top: calc(var(--sp-7) * 2); z-index: var(--z-ship);
+  width: min(calc(100vw - var(--sp-6)), var(--ship-banner-w)); display: flex; align-items: flex-start; gap: var(--sp-4);
+  padding: var(--sp-4) var(--sp-4) var(--sp-4) var(--sp-5); background: var(--surface); color: var(--text);
+  border: 1px solid color-mix(in srgb, var(--ok) 50%, var(--border)); border-radius: var(--r-md); box-shadow: var(--shadow-pop);
+  animation: landed-in var(--dur-slow) var(--ease-out);
+}
+@keyframes landed-in { from { opacity: 0; transform: translateY(-10px); } }
+.landed-check { flex: none; display: grid; place-items: center; width: var(--ship-check); height: var(--ship-check); border-radius: 50%; background: var(--ok); color: var(--on-ok); }
+.landed-body { flex: 1; min-width: 0; }
+.landed-kicker { font-size: var(--fs-xs); font-weight: 600; color: var(--ok); }
+.landed-title { font-size: var(--fs-lg); font-weight: 600; margin: var(--sp-1) 0 var(--sp-2); text-wrap: balance; overflow-wrap: anywhere; }
+.landed-line { font-size: var(--fs-xs); color: var(--muted); }
+.landed-close { flex: none; }
+@media (max-width: 720px) {
+  .landed-banner { top: calc(env(safe-area-inset-top) + var(--sp-4)); }
+  .landed-close { width: var(--tap); height: var(--tap); }
 }

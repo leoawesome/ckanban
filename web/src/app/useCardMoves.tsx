@@ -5,6 +5,7 @@ import { parkNeedsConfirm } from "../features/family/familyActions";
 import { toast } from "../components/toast";
 import { clearArrival } from "../features/board/arrivals";
 import { noteOwnAction } from "../features/helper/sounds";
+import { markLeaving } from "../features/ship/shipFx";
 import { cardGrid, focusedCard, focusCard } from "./hash";
 
 /** Moving, marking done, starring and pinning cards, with the feature park confirm (moved from App.tsx). */
@@ -29,12 +30,15 @@ export function useCardMoves({ live, loadTickets, setError, setTickets, slug, sl
     // You moved it yourself: it isn't "new" where it lands, and plays no sound (finished, or back in the Inbox by Undo).
     clearArrival(id);
     noteOwnAction(`${board}/${id}`);
+    // Into Done: its card is copied as it leaves, for the shipping moment (ship/).
+    if (status === "done") markLeaving([id]);
     setTickets((ts) => ts.map((t) => (t.id === id ? { ...t, status, ...(order === undefined ? {} : { order }) } : t)));
     try {
       await api.updateTicket(board, id, order === undefined ? { status } : { status, order });
       if (undo && before && before.status !== status) {
         const label = COLUMNS.find((c) => c.id === status)?.label ?? status;
-        toast(<>Moved <b>{before.title}</b> to {label}</>, {
+        // Done is a shipping moment (ship/ShipMoment.tsx): this toast is its "Shipped", with Undo.
+        toast(status === "done" ? <>Shipped: <b>{before.title}</b></> : <>Moved <b>{before.title}</b> to {label}</>, {
           action: { label: "Undo", run: () => { if (slugRef.current === board) move(id, before.status, before.order, false); } },
         });
       }
