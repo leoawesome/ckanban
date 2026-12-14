@@ -185,6 +185,9 @@
   /* The header plan usage popup and its two window columns. */
   --usage-pop-w: 452px;
   --usage-cell-w: 112px;
+  /* The desktop Alerts bell popover (AlertsBell.tsx): its width and how tall it grows before it scrolls. */
+  --alerts-pop-w: 380px;
+  --alerts-pop-max-h: 70vh;
   /* Phone touch target (MASTER §10). */
   --tap: 44px;
   /* A photo thumbnail under a question in the question form (QuestionPhotos.tsx). */
@@ -3057,6 +3060,37 @@ button.badge.job-chip:hover { filter: brightness(0.96); text-decoration: underli
   background: var(--err); color: var(--surface); font-size: var(--fs-2xs); font-weight: 700; line-height: 18px; text-align: center;
   font-variant-numeric: tabular-nums; box-shadow: 0 0 0 2px var(--surface); pointer-events: none;
 }
+/* The bell's popover on a computer: right-aligned under the bell, the waiting alert cards as flat rows, then
+   "See all alerts" to the full page. A card's ⋯ menu opens inside it, so using that menu leaves the popover open. */
+.alerts-wrap { position: relative; }
+.alerts-bell[aria-expanded="true"] { background: var(--surface-2); }
+.alerts-bell.ring[aria-expanded="true"] { background: var(--err-soft); }
+.alerts-pop {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: var(--z-menu); width: var(--alerts-pop-w); max-width: calc(100vw - var(--sp-7));
+  max-height: var(--alerts-pop-max-h); overflow-y: auto; display: flex; flex-direction: column;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); box-shadow: var(--shadow-pop);
+  animation: fade-in var(--dur-fast) var(--ease-out);
+}
+.alerts-pop-head { display: flex; align-items: baseline; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5) var(--sp-3); }
+.alerts-pop-head h4 { margin: 0; font-size: var(--fs-md); font-weight: 600; }
+.alerts-pop-head span { margin-left: auto; font-size: var(--fs-xs); color: var(--muted); }
+.alerts-pop-body > .muted, .alerts-pop-body > .form-error { margin: 0 var(--sp-5) var(--sp-4); }
+.alerts-pop .alert-card { flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); padding: var(--sp-4) var(--sp-5); border: 0; border-top: 1px solid var(--border); border-radius: 0; box-shadow: none; }
+.alerts-pop .alert-ic { width: var(--sp-6); height: var(--sp-6); font-size: var(--fs-sm); }
+.alerts-pop .alert-text { font-size: var(--fs-sm); }
+.alerts-pop .alert-meta { font-size: var(--fs-xs); }
+.alerts-pop .alert-acts { position: relative; width: 100%; padding-left: calc(var(--sp-6) + var(--sp-4)); }
+/* A card's ⋯ menu opens above its row of buttons, at the card's right edge, so the popover's scroll box never cuts it off. */
+.alerts-pop .alert-more { position: static; }
+.alerts-pop .alert-menu { top: auto; right: 0; bottom: calc(100% + var(--sp-2h)); }
+.alerts-pop .alerts-empty { padding: var(--sp-5) var(--sp-5) var(--sp-6); border-top: 1px solid var(--border); font-size: var(--fs-sm); }
+.alerts-pop .alerts-empty b { font-size: var(--fs-md); }
+.alerts-pop-foot {
+  display: block; padding: var(--sp-3h) var(--sp-5); border-top: 1px solid var(--border); text-align: center;
+  font-size: var(--fs-sm); color: var(--accent-text); text-decoration: none;
+}
+.alerts-pop-foot:hover, .alerts-pop-foot:focus-visible { background: var(--surface-2); }
+@media (prefers-reduced-motion: reduce) { .alerts-pop { animation: none; } }
 /* The phone's Inbox button (Inbox.tsx, next to the Alerts bell): the "need you" number, in the need-you colour. */
 .inbox-phone-btn { position: relative; flex: none; }
 .inbox-count {

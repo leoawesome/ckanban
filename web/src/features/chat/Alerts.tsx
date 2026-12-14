@@ -48,10 +48,24 @@ export function useAlertsView() {
   return { view, error, load };
 }
 
-/** The urgent alerts still waiting, one card each (the phone's Inbox tab draws them above its tickets). */
-export function AlertCards({ cards, onDone, fromInbox = false }: { cards: AlertCard[]; onDone: () => void; fromInbox?: boolean }) {
+/**
+ * The urgent alerts still waiting, one card each (the phone's Inbox tab draws them above its tickets, the desktop bell's
+ * popover under its header). `onNavigate` runs after Open ticket or Details moved to another page (the popover closes).
+ */
+export function AlertCards({ cards, onDone, fromInbox = false, onNavigate }: { cards: AlertCard[]; onDone: () => void; fromInbox?: boolean; onNavigate?: () => void }) {
   const now = useNow();
-  return <>{cards.map((c) => <WaitingCard key={c.id} card={c} now={now} onDone={onDone} fromInbox={fromInbox} />)}</>;
+  return <>{cards.map((c) => <WaitingCard key={c.id} card={c} now={now} onDone={onDone} fromInbox={fromInbox} onNavigate={onNavigate} />)}</>;
+}
+
+/** No urgent alert waits: the Alerts page's and the bell popover's empty state. */
+export function AlertsEmpty() {
+  return (
+    <div className="alerts-empty" role="status">
+      <span className="alerts-empty-ic" aria-hidden><CheckIcon size={20} /></span>
+      <b>Nothing urgent waits on you</b>
+      <span>When a customer waits too long or something breaks, it shows here and on your phone.</span>
+    </div>
+  );
 }
 
 /**
@@ -83,13 +97,7 @@ export function AlertsPage({ onBack, onSetupPush, backText = "Board" }: { onBack
             <h3 className="alerts-head">Waiting on you · {waiting.length}</h3>
             <AlertCards cards={waiting} onDone={load} />
           </section>
-        ) : (
-          <div className="alerts-empty" role="status">
-            <span className="alerts-empty-ic" aria-hidden><CheckIcon size={20} /></span>
-            <b>Nothing urgent waits on you</b>
-            <span>When a customer waits too long or something breaks, it shows here and on your phone.</span>
-          </div>
-        ))}
+        ) : <AlertsEmpty />)}
         {phone && <PushHint onSetup={onSetupPush} />}
         {handled.length > 0 && (
           <section className="alerts-sec">
@@ -109,7 +117,7 @@ export function AlertsPage({ onBack, onSetupPush, backText = "Board" }: { onBack
  * One alert still waiting: its full text, board, how long it waited (red) and reminders; Open ticket, Got it, ⋯. An
  * alert about no ticket (practice, "Browser logged out") has Got it as its main button and no board in its line.
  */
-function WaitingCard({ card: c, now, onDone, fromInbox }: { card: AlertCard; now: number; onDone: () => void; fromInbox: boolean }) {
+function WaitingCard({ card: c, now, onDone, fromInbox, onNavigate }: { card: AlertCard; now: number; onDone: () => void; fromInbox: boolean; onNavigate?: () => void }) {
   const [busy, setBusy] = useState<"got-it" | "not-urgent" | null>(null);
   const { where, reminded } = alertMeta(c);
   // About no ticket: a practice alert, or one like "Browser logged out". Got it is its main button, no Open.
@@ -133,6 +141,7 @@ function WaitingCard({ card: c, now, onDone, fromInbox }: { card: AlertCard; now
     // Several tickets, or its one ticket is gone: Details lists what it was about.
     if (several || !c.board || !c.ticketId) openDetails(c.id, fromInbox);
     else location.hash = alertTarget(c, ticketHash, { read: true });
+    onNavigate?.();
   };
   const waited = `waiting ${waitedFor(c.at, now)}`;
   return (
@@ -150,7 +159,7 @@ function WaitingCard({ card: c, now, onDone, fromInbox }: { card: AlertCard; now
       <div className="alert-acts">
         {!solo && <button className="btn primary alert-open" onClick={open}>{several ? "Open tickets" : "Open ticket"}</button>}
         <button className={`btn${solo ? " primary alert-open" : ""}`} disabled={!!busy} onClick={() => void stop("got-it")}>{busy === "got-it" ? "Stopping…" : "Got it"}</button>
-        <CardMenu disabled={!!busy} onNotUrgent={() => void stop("not-urgent")} onDetails={() => openDetails(c.id, fromInbox)} />
+        <CardMenu disabled={!!busy} onNotUrgent={() => void stop("not-urgent")} onDetails={() => { openDetails(c.id, fromInbox); onNavigate?.(); }} />
       </div>
     </article>
   );
