@@ -122,7 +122,7 @@ pub fn answer(f: &Arc<Families>, req: &Req, slug: &str, id: &str, rest: &[&str])
                     reminder = super::run_plan::note_reminder(cur, &now);
                 }
                 let mut p = Map::new();
-                p.insert("runNoteAt".into(), if text.is_some() { now.clone().into() } else { Value::Null });
+                p.insert("runNoteAt".into(), if text.is_some() { super::run_plan::note_time(cur, &now).into() } else { Value::Null });
                 p.insert("runNote".into(), text.map(Value::from).unwrap_or(Value::Null));
                 Ok(p)
             })?;
@@ -135,8 +135,8 @@ pub fn answer(f: &Arc<Families>, req: &Req, slug: &str, id: &str, rest: &[&str])
             }
             let b = body_obj(req)?;
             let items = super::run_plan::plan_items(b.get("items")).map_err(|e| (400, e))?;
-            let at = crate::tickets::writer::now();
-            let t = f.tickets.update_with(slug, id, |cur| Ok(super::run_plan::plan_patch(cur, items, &at)))?;
+            let now = crate::tickets::writer::now();
+            let t = f.tickets.update_with(slug, id, |cur| Ok(super::run_plan::plan_patch(cur, items, &super::run_plan::plan_time(cur, &now))))?;
             json_ok(json!({ "runPlan": t.json.get("runPlan").cloned().unwrap_or(Value::Null) }))
         }
         ("POST", ["plan"]) => plan(f, req, slug, id),
@@ -236,6 +236,10 @@ fn family(f: &Families, slug: &str, id: &str) -> Result<Reply, Refusal> {
                 m.insert("updatedAt".into(), u.clone());
             }
             m.insert("runPlan".into(), t.json.get("runPlan").cloned().unwrap_or(Value::Null));
+            // Only when the task's runs counted tool time (a run made a tool call), so rows without it read as they always did.
+            if let Some(r) = t.json.get("runTools").filter(|r| !r.is_null()) {
+                m.insert("runTools".into(), r.clone());
+            }
             let last = f.reads.viewer.comments.last_ai(&f.tickets.ticket_dir(slug, &t.id));
             m.insert("result".into(), last.map(Value::from).unwrap_or(Value::Null));
             Value::Object(m)

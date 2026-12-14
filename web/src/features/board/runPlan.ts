@@ -1,7 +1,17 @@
 // A run's live plan (the `set_plan` tool): the progress line on the card and the Tasks tab, and the list on the ticket.
 // No imports from ./api (plain types only), so tests run without the browser.
-interface PlanItemLike { text: string; state: string; added?: boolean }
+/** Tool time by kind, in ms (see rust/board/crates/runloop/src/runloop/tool_time.rs). */
+export type ToolMs = Partial<Record<string, number>>;
+interface PlanItemLike {
+  text: string; state: string; added?: boolean;
+  /** When the step first turned doing (or the previous step ended), and when it was ticked done or dropped. */
+  startedAt?: string; endedAt?: string;
+  /** The run's tool time when the step started; what its tools took once it ended. */
+  toolsAt?: ToolMs; tools?: ToolMs;
+}
 export interface PlanLike { items: PlanItemLike[]; at: string; runStartedAt?: string | null }
+/** The ticket's `runTools`: the run's tool time so far, and the call on now. */
+export interface RunToolsLike { run: string | null; ms: ToolMs; open: { kind: string; since: string } | null }
 
 /**
  * The plan belongs to a run that works now: the ticket's own run works (the card note's test) and the plan was written
@@ -70,6 +80,86 @@ export function planRows(plan: PlanLike, live: boolean): { text: string; kind: P
       : !live ? "open" : i.state === "doing" ? "doing" : "todo";
     return { text: i.text, kind, added: !!i.added };
   });
+}
+
+/** What each kind of tool time is called on screen. */
+export const TOOL_WORDS: Record<string, string> = {
+  thinking: "Thinking", build: "Builds", tests: "Tests", shell: "Commands", browser: "Browser",
+  device: "Waiting for a device", helpers: "Helpers", other: "Other tools",
+};
+
+/** One part of a step's time: the model ("thinking") or one kind of tool. */
+export interface TimePart { kind: string; label: string; ms: number }
+
+/** A step's time: how long it took (still ticking when live), the biggest parts of it, and whether it was the slowest. */
+export interface StepTime { ms: number; live: boolean; parts: TimePart[]; slowest: boolean }
+
+/** A split is shown only for steps at least this long: a short step's parts say little. */
+export const SPLIT_MIN_MS = 60_000;
+
+/**
+ * Each step's time, in list order (null for a step with none: not started, or dropped before it started). A step on
+ * now ticks up to `now` while live; after the run, a step left on counts to `endedAt` (when the run ended) if known.
+ * The split takes the step's tool time by kind and gives the rest to the model; `tools` (the ticket's runTools) adds
+ * the live step's calls so far. "slowest" marks the longest step when two or more have a time.
+ */
+export function stepTimes(plan: PlanLike, live: boolean, now: number, tools?: RunToolsLike | null, endedAt?: string | null): (StepTime | null)[] {
+  const ownTools = tools && (tools.run ?? null) === (plan.runStartedAt ?? null) ? tools : null;
+  const out = plan.items.map((i): StepTime | null => {
+    if (!i.startedAt) return null;
+    const start = Date.parse(i.startedAt);
+    let end: number;
+    let used: ToolMs | undefined;
+    const on = !i.endedAt;
+    if (i.endedAt) {
+      end = Date.parse(i.endedAt);
+      used = i.tools;
+    } else if (i.state === "doing" && live) {
+      end = now;
+      if (i.toolsAt && ownTools) {
+        used = {};
+        for (const [k, v] of Object.entries(ownTools.ms)) used[k] = (v ?? 0) - (i.toolsAt[k] ?? 0);
+        if (ownTools.open) {
+          const since = Math.max(Date.parse(ownTools.open.since), start);
+          if (Number.isFinite(since)) used[ownTools.open.kind] = (used[ownTools.open.kind] ?? 0) + Math.max(0, now - since);
+        }
+      }
+    } else if (endedAt && i.state === "doing") {
+      end = Date.parse(endedAt);
+    } else return null;
+    const ms = end - start;
+    if (!Number.isFinite(ms) || ms < 0) return null;
+    return { ms, live: on && live, parts: used ? split(ms, used) : [], slowest: false };
+  });
+  const timed = out.filter((t): t is StepTime => !!t);
+  if (timed.length >= 2) {
+    const top = timed.reduce((a, b) => (b.ms > a.ms ? b : a));
+    if (top.ms >= 1000) top.slowest = true;
+  }
+  return out;
+}
+
+/** A step of `ms` split into its tool kinds and the rest (the model), biggest first, parts under a second left out. */
+function split(ms: number, used: ToolMs): TimePart[] {
+  const parts: TimePart[] = [];
+  let toolMs = 0;
+  for (const [k, v] of Object.entries(used)) {
+    const n = Math.min(Math.max(0, v ?? 0), ms);
+    toolMs += n;
+    parts.push({ kind: k, label: TOOL_WORDS[k] ?? TOOL_WORDS.other, ms: n });
+  }
+  parts.push({ kind: "thinking", label: TOOL_WORDS.thinking, ms: Math.max(0, ms - toolMs) });
+  return parts.filter((p) => p.ms >= 1000).sort((a, b) => b.ms - a.ms);
+}
+
+/** A step's time in short words: "42s", "12m", "1h 5m"; `fine` adds the seconds under an hour ("12m 05s"), for the
+ *  step that is still ticking. */
+export function stepDuration(ms: number, fine = false): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return fine ? `${m}m ${String(s % 60).padStart(2, "0")}s` : `${m}m`;
+  return `${Math.floor(m / 60)}h ${m % 60}m`;
 }
 
 /** The dropdown's footer: "2 of 7 done · 1 step added during the run". */

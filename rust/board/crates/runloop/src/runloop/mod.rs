@@ -29,6 +29,7 @@ mod history;
 pub mod undo;
 mod review_size;
 mod run_steps;
+pub mod tool_time;
 pub mod text;
 pub mod wiring;
 

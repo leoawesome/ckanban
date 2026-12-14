@@ -15,6 +15,9 @@ let root: string;
 const SLUG = "runplan";
 const T = `/api/profiles/${SLUG}/tickets`;
 const RUN = "x-ckanban-run";
+/** A plan's steps without their times (startedAt, endedAt, toolsAt, tools), for the tests about the list itself. */
+const bare = (items: Record<string, unknown>[]) =>
+  items.map(({ startedAt: _s, endedAt: _e, toolsAt: _a, tools: _t, ...rest }) => rest);
 const plan = (id: string) => `${T}/${id}/run-plan`;
 const ticket = async (id: string) => (await d.api("GET", `${T}/${id}`)).data;
 const newTicket = async (title: string, extra: Record<string, unknown> = {}): Promise<string> => {
@@ -64,7 +67,10 @@ describe("run plan", () => {
 
     const ok = await d.api("POST", plan(a), { items: [{ text: "  Read the\n code ", state: "doing" }, { text: "Add it" }] }, own);
     expect(ok.status).toBe(200);
-    expect(ok.data.runPlan.items).toEqual([{ text: "Read the code", state: "doing" }, { text: "Add it", state: "todo" }]);
+    expect(bare(ok.data.runPlan.items)).toEqual([{ text: "Read the code", state: "doing" }, { text: "Add it", state: "todo" }]);
+    // A step turned doing gets its start time; a step to do gets none.
+    expect(Date.parse(ok.data.runPlan.items[0].startedAt)).toBeGreaterThan(0);
+    expect(ok.data.runPlan.items[1].startedAt).toBeUndefined();
     expect(ok.data.runPlan.runStartedAt).toBeNull();
     expect(typeof ok.data.runPlan.at).toBe("string");
     expect((await ticket(a)).runPlan).toEqual(ok.data.runPlan);
@@ -90,10 +96,14 @@ describe("run plan", () => {
     expect(out.map((o) => o.status)).toEqual([200, 200]);
     const [one, two] = out.map((o) => o.data.runPlan);
     expect(typeof one.runStartedAt).toBe("string");
-    expect(one.items).toEqual(first);
+    expect(bare(one.items)).toEqual(first);
     expect(two.runStartedAt).toBe(one.runStartedAt);
     expect(Date.parse(two.at)).toBeGreaterThanOrEqual(Date.parse(one.at));
-    expect(two.items).toEqual([{ text: "Read the code", state: "done" }, { text: "Fix the old test", state: "doing", added: true }, { text: "Add the route", state: "todo" }]);
+    expect(bare(two.items)).toEqual([{ text: "Read the code", state: "done" }, { text: "Fix the old test", state: "doing", added: true }, { text: "Add the route", state: "todo" }]);
+    // Step times: the done step ran from its first doing to its tick, the next one starts there.
+    expect(two.items[0].startedAt).toBe(one.items[0].startedAt);
+    expect(two.items[0].endedAt).toBe(two.at);
+    expect(two.items[1].startedAt).toBe(two.at);
     // The run ended: the list stays as it was.
     expect(v.runStartedAt ?? null).toBeNull();
     expect(v.runPlan).toEqual(two);
@@ -103,7 +113,7 @@ describe("run plan", () => {
     await until(() => s.out("plan").length === 3, 30_000, "second run's plan");
     const w = await settled(d, SLUG, id, (x) => x.runCount === 2);
     const three = s.out("plan")[2].data.runPlan;
-    expect(three.items).toEqual(third);
+    expect(bare(three.items)).toEqual(third);
     expect(three.runStartedAt).not.toBe(one.runStartedAt);
     expect(w.runPlan).toEqual(three);
     expect(w.runPlanHistory).toEqual([two]);
@@ -147,6 +157,15 @@ describe("run plan", () => {
     expect((await d.api("POST", plan(id), { items: [items[0], { text: "Add the route", state: "done" }, items[2]] }, own)).status).toBe(200);
     expect(await note("Route done")).toBeNull();
     expect(await note("Tests next")).toBe('Your plan still shows "Write the tests" as the next step (updated just now); call set_plan if a step changed.');
+    // Saved times keep the order of the writes even inside one millisecond: a list is newer than the note before it,
+    // and a note is never older than the list before it.
+    const noteAt = async () => (await ticket(id)).runNoteAt as string;
+    const before = await noteAt();
+    const planned = (await d.api("POST", plan(id), { items }, own)).data.runPlan.at as string;
+    expect(planned > before).toBe(true);
+    expect(await note("Back on the route")).toBeNull();
+    expect((await noteAt()) >= planned).toBe(true);
+    expect(await note("Still the route")).toBe('Your plan still shows "Add the route" as the step on now (updated just now); call set_plan if a step changed.');
     // Clearing the note never reminds.
     expect(await note("")).toBeNull();
     // Every step done or dropped: no reminder.
