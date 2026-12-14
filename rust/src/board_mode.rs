@@ -152,6 +152,8 @@ pub struct BoardMode {
     /// starts them (`connect_outside`).
     outside: OnceLock<Arc<crate::outside::routes::Outside>>,
     outside_sat: Arc<crate::outside::edge::OutsideSatellite>,
+    /// The ckanban connection list for runs: run claims, and the offer the sign-ins plug in (`connect_outside`).
+    connections: Arc<ckanban_board::runs::connections::Connections>,
     publish_run: Arc<OnceLock<ckanban_board::git::publish::PublishRun>>,
     /// P1a, P1b: the helper (what waits on the user, its messages and decisions, and sending them).
     pub helper: Arc<ckanban_board::helper::Helper>,
@@ -318,6 +320,9 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     let json_mask = masker(root);
     opts.mask_json = Arc::new(move |t: &str| json_mask(t));
     opts.tools_version = crate::mcp::tools_version();
+    // Runs (tickets, huddle helpers, quick chats) get the connections on for their AI and board under a claim.
+    let connections = ckanban_board::runs::connections::Connections::new();
+    opts.connections = connections.clone();
     // R7b: Claude Code's bundled skills (learned from a run's init event) are kept in Bun's file.
     ckanban_board::chat::commands::use_bundled_file(Some(root.join("claude-commands.json")));
     let runs = RunLoop::new(RunLoopDeps {
@@ -423,6 +428,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     // Quick chats (not the front desk) get the board's saved keys like ticket runs, and their key boxes save there.
     let chat_key_root = root.to_path_buf();
     chats.set_keys(Arc::new(move |slug: &str| passes::board_key_env(&chat_key_root, slug)), save_keys.clone());
+    chats.set_connections(connections.clone());
     // A board's quick chats get Claude in Chrome only when its browser list has one of the user's own Chromes.
     let chat_browsers = browsers.clone();
     chats.set_chrome_allowed(Arc::new(move |slug: &str| chat_browsers.allowed(slug).any_own_chrome()));
@@ -656,6 +662,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         helper_tell,
         outside: OnceLock::new(),
         outside_sat,
+        connections,
         publish_run,
         _lock: lock,
     }))
@@ -1689,6 +1696,7 @@ impl BoardMode {
         let claude_dir = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| home.clone());
         let claude_config = claude_dir.join(".claude.json");
         let mcp = outside::mcp::Mcp::new(outside::mcp::McpOptions::new(&self.root), emit.clone());
+        let notify_moved = notify.clone();
         let signin = outside::signin::SignIn::new(
             self.root.clone(),
             format!("http://localhost:{}/api/passes/oauth/callback", self.public_port),
@@ -1700,10 +1708,29 @@ impl BoardMode {
         let agents = Some(outside::agents_admin::AgentsAdmin::new(Arc::new(crate::agents::Agents::new(&exe))));
         let bugs = outside::bugreport::BugReports::new(self.root.clone(), None);
         let _ = self.outside_sat.signin.set(signin.clone());
+        // The connection list for runs: claims checked by `/api/connection-call`, Claude's servers from the kept
+        // `/api/mcp` list, the AIs from the kept providers list (nothing probed on a request).
+        signin.set_claims(self.connections.clone());
+        let (m2, cat) = (mcp.clone(), self.catalog.clone());
+        signin.set_lists(Arc::new(move || m2.claude_list()), Arc::new(move || cat.kept().map(|v| (*v).clone()).unwrap_or_default()));
         let claude = outside::claude_signin::ClaudeSignIn::new(outside::claude_signin::Options::new(), self.root.clone(), emit.clone());
         let cloudflare = self.cloudflare_setup();
         let o = Arc::new(Outside { mcp: mcp.clone(), signin, phone: phone.clone(), agents, bugs, claude: claude.clone(), cloudflare });
         if self.outside.set(o).is_ok() {
+            // Boards' own online tools move into the connection list once (before the first MCP list).
+            let (root, n) = (self.root.clone(), notify_moved);
+            let m3 = mcp.clone();
+            tokio::spawn(async move {
+                match tokio::task::spawn_blocking(move || outside::signin::moving::move_board_tools(&root, &n)).await {
+                    Ok(Ok(0)) => {}
+                    Ok(Ok(k)) => {
+                        eprintln!("ckanban-rs: moved {k} board tools into Connections");
+                        m3.refresh();
+                    }
+                    Ok(Err(e)) => eprintln!("ckanban-rs: couldn't move board tools into Connections: {e}"),
+                    Err(e) => eprintln!("ckanban-rs: couldn't move board tools into Connections: {e}"),
+                }
+            });
             mcp.start();
             phone.watch();
             self.watch_claude_signin(claude);
@@ -1863,7 +1890,7 @@ impl BoardMode {
         }
         // `userOnly`: the phone that passed its gate and came through Tailscale from another device; on this Mac, the
         // user's own browser. Asked only where a route may need it (the check runs lsof or netstat).
-        let is_user = if let Some((_, true)) = routes::user_gate(&method, &parts) {
+        let is_user = if matches!(routes::user_gate(&method, &parts), Some((_, true))) || routes::tools_read(&method, &parts) {
             crate::guard::user_reads(via, h, peer.port(), self.remote_port).await
         } else if routes::may_ask_user(&method, &parts) || routes::user_gate(&method, &parts).is_some() {
             match via {

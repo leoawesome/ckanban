@@ -380,10 +380,7 @@ impl Schedules {
             let name = p.get("name").and_then(Value::as_str).unwrap_or("");
             return Err(fail(403, format!("This automation may not use {name}'s {tool}: it can only use the tools its check used when it was saved. Save it again to allow more.")));
         }
-        if let Some(live) = self.grants.lock().get_mut(token) {
-            live.used.insert(key);
-        }
-        let body = json!({ "service": service, "tool": tool, "args": args, "passes": g.passes, "allowed": g.allowed });
+        let body = json!({ "service": service, "tool": tool, "args": args, "passes": g.passes, "allowed": g.allowed, "board": g.board });
         let answer = crate::tickets::writer::block(self.d.satellite.pass_call(body)).map_err(|e| fail(502, self.d.passes.mask(&e)))?;
         let rate = answer.get("rateLimitMs").and_then(Value::as_f64).unwrap_or(0.0);
         if rate > 0.0
@@ -394,6 +391,10 @@ impl Schedules {
         let status = answer.get("status").and_then(Value::as_u64).unwrap_or(502) as u16;
         let body = answer.get("body").cloned().unwrap_or(Value::Null);
         if (200..300).contains(&status) {
+            // Only a call that went through counts as used: saving the automation never allows a tool that was refused.
+            if let Some(live) = self.grants.lock().get_mut(token) {
+                live.used.insert(key);
+            }
             Ok(body.get("result").cloned().unwrap_or(Value::Null))
         } else {
             Err(fail(status, body.get("error").and_then(Value::as_str).unwrap_or("the call failed").to_string()))
@@ -408,7 +409,7 @@ impl Schedules {
             return (run, Grant::default());
         }
         let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(raw);
-        let grant = Grant { passes: passes.to_vec(), allowed, used: BTreeSet::new(), expires: self.now() + 10.0 * 60_000.0, rate_limit_ms: 0.0 };
+        let grant = Grant { board: slug.to_string(), passes: passes.to_vec(), allowed, used: BTreeSet::new(), expires: self.now() + 10.0 * 60_000.0, rate_limit_ms: 0.0 };
         self.grants.lock().insert(token.clone(), grant);
         let shim = self.shim.lock().clone().unwrap_or_else(|| super::script::ckanban_shim(&self.d.root));
         let env = script_env(&shim, self.d.port, &token, &self.d.passes.env_for(passes, slug));
@@ -434,10 +435,11 @@ impl Schedules {
 
     /// `test`: a trial run of a script that isn't saved; makes no tickets.
     ///
-    /// `by_user`: whether the caller is the user (the editor's Test), asked only when a pass would hand the script a
-    /// key. Anyone else (the setup chat, any run) can test with sign-in and program connections, which the script
-    /// reaches only through `ckanban call`, but not with a pasted key: the script would get its value and could print
-    /// it changed (reversed, say), which no masking catches.
+    /// `by_user`: whether the caller is the user (the editor's Test), asked only when the test names passes. Anyone
+    /// else (the setup chat, any run) tests without them. A pasted key would reach the script, which could print it
+    /// changed (reversed, say), which no masking catches. A connection is reached through `ckanban call` with the
+    /// automation's rights (any tool, on the board the caller names), which would get around the connection's switch
+    /// for the caller's AI and board: a run's header is its own word, so only the user's Test may use them.
     pub fn test_script(&self, slug: &str, input: &Obj, by_user: &dyn Fn() -> bool) -> Result<Value, Fail> {
         let Some(profile) = self.files.board(slug) else { return Err(fail(404, format!("board {slug} not found"))) };
         let script = input.get("script").map(js_str).unwrap_or_default();
@@ -451,13 +453,13 @@ impl Schedules {
             None => Vec::new(),
             Some(v) => self.pass_ids(v, slug)?,
         };
-        let keyed: Vec<String> = self.d.passes.env_for(&passes, slug).into_iter().map(|(name, _)| name).collect();
-        if !keyed.is_empty() && !by_user() {
+        if !passes.is_empty() && !by_user() {
+            let names: Vec<String> = passes.iter().map(|id| self.d.passes.get(id).and_then(|p| p.get("name").and_then(Value::as_str).map(str::to_string)).unwrap_or_else(|| id.clone())).collect();
             return Err(fail(
                 403,
                 format!(
-                    "Testing a script with a saved key ({}) is for the user only: a board run or another program can't. Test it without that connection, then propose the automation; the user can press Test in Automations once it is saved.",
-                    keyed.join(", ")
+                    "Testing a script with a connection or saved key ({}) is for the user only: a board run or another program can't. Test what you can without it (connection_tools shows its tools), then propose the automation; the user can press Test in Automations once it is saved.",
+                    names.join(", ")
                 ),
             ));
         }

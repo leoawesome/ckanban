@@ -20,7 +20,7 @@ pub fn js_len(s: &str) -> usize {
 pub fn saved_secrets(passes: &[Value]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for p in passes {
-        for s in [ptr(p, "secret"), ptr(p, "tokens/access"), ptr(p, "tokens/refresh"), ptr(p, "oauth/clientSecret")] {
+        for s in [ptr(p, "secret"), ptr(p, "tokens/access"), ptr(p, "tokens/refresh"), ptr(p, "oauth/clientSecret")].into_iter().chain(header_values(p)) {
             if let Some(s) = s.filter(|s| js_len(s) >= 8)
                 && !out.iter().any(|x| x == s)
             {
@@ -37,13 +37,18 @@ pub fn saved_secrets(passes: &[Value]) -> Vec<String> {
 pub fn pass_secrets(passes: &[Value]) -> Vec<String> {
     let mut out = Vec::new();
     for p in passes {
-        for s in [ptr(p, "secret"), ptr(p, "tokens/access"), ptr(p, "tokens/refresh"), ptr(p, "oauth/clientSecret")] {
+        for s in [ptr(p, "secret"), ptr(p, "tokens/access"), ptr(p, "tokens/refresh"), ptr(p, "oauth/clientSecret")].into_iter().chain(header_values(p)) {
             if let Some(s) = s.filter(|s| js_len(s) >= 6) {
                 out.push(s.to_string());
             }
         }
     }
     out
+}
+
+/// A connection's saved extra headers (moved from a board's own tools): secrets too.
+fn header_values(p: &Value) -> impl Iterator<Item = Option<&str>> {
+    p.get("headers").and_then(Value::as_object).into_iter().flat_map(|m| m.values().map(Value::as_str))
 }
 
 fn ptr<'a>(p: &'a Value, path: &str) -> Option<&'a str> {
@@ -102,6 +107,18 @@ pub fn mask_secrets(s: &str) -> String {
         .into_owned()
 }
 
+/// An address as runs may see it: secret-looking query values (`?api_key=`, `token=`...) and a password in it hidden.
+pub fn mask_url(url: &str) -> String {
+    let s = mask_secrets(url);
+    match url::Url::parse(&s) {
+        Ok(mut u) if u.password().is_some() => {
+            let _ = u.set_password(Some("***"));
+            u.to_string()
+        }
+        _ => s,
+    }
+}
+
 /// `/(^|\s)(--?[\w-]+)(=|\s+)(?!-)(\S+)/g` without look-ahead: a match whose value starts with `-` is no match at
 /// that start (no shorter flag or gap can match there either), so the search goes on one character later.
 fn mask_flags(s: &str) -> String {
@@ -132,6 +149,14 @@ fn mask_flags(s: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn addresses_hide_their_keys() {
+        assert_eq!(mask_url("https://x.example/mcp?api_key=abc123&team=1"), "https://x.example/mcp?api_key=***&team=1");
+        assert_eq!(mask_url("https://x.example/mcp?token=abc"), "https://x.example/mcp?token=***");
+        assert_eq!(mask_url("https://me:hunter2pass@x.example/mcp"), "https://me:***@x.example/mcp");
+        assert_eq!(mask_url("https://mcp.notion.com/mcp"), "https://mcp.notion.com/mcp");
+    }
 
     #[test]
     fn saved_secrets_are_unique_long_enough_and_longest_first() {

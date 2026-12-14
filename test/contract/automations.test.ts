@@ -236,8 +236,13 @@ describe("an automation's life", () => {
     writeFileSync(file, `${JSON.stringify({ id: "f0", title: "Old" })}\n`);
     const script = `#!/bin/bash\nckanban call faketools list_items '{"file":"${file}"}'\n`;
 
-    // A test run: the call goes through, and the tool shows in toolsUsed.
-    const trial = await d.api("POST", `${P}/loops/test`, { script, passes: ["faketools"] });
+    // A test with a connection is the user's (the Automations editor's Test): a run or another program is refused,
+    // since the test would reach any of its tools whatever its switches say.
+    const notUser = await d.api("POST", `${P}/loops/test`, { script, passes: ["faketools"] }, { "x-ckanban-run": "x/t_x" });
+    expect(notUser.status).toBe(403);
+    expect(notUser.data.error).toStartWith("Testing a script with a connection or saved key (faketools) is for the user only");
+    // The user's test run: the call goes through, and the tool shows in toolsUsed.
+    const trial = await asUser("POST", `${P}/loops/test`, { script, passes: ["faketools"] });
     expect(trial.data).toMatchObject({ error: null, found: 1, items: [{ id: "f0", title: "Old" }], toolsUsed: ["faketools: list_items"] });
     // Without the pass the call is refused (the program isn't one of the script's connections).
     const without = await d.api("POST", `${P}/loops/test`, { script });

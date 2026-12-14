@@ -279,6 +279,7 @@ impl Agents {
                 .await;
             }
             me.runs.lock().remove(&Huddles::key(&slug, &hid, &handle));
+            me.board.opts.connections.release(&Self::lease(&slug, &hid, &handle));
             if let Some(b) = &me.board.browsers {
                 b.release_lease(&Self::lease(&slug, &hid, &handle));
             }
@@ -492,6 +493,12 @@ impl Agents {
         if let Some(b) = &browsers {
             servers.extend(b.servers.clone());
         }
+        // The ckanban connections on for this helper's AI and board, under a claim that ends with its run.
+        let conns = {
+            let (c, sl, a, l) = (self.board.opts.connections.clone(), slug.to_string(), ai.to_string(), lease.clone());
+            tokio::task::spawn_blocking(move || c.for_run(&sl, &a, &l)).await.unwrap_or_default()
+        };
+        crate::runs::connections::add_servers(&mut servers, &conns.servers);
         // Claude: the helper's own model, else the board's. Another AI: the board's model and effort for that AI.
         let (model, effort) = if ai == crate::provider::CLAUDE {
             (opt_s(&p, "model").or_else(|| profile.get("model").and_then(Value::as_str)).filter(|m| !m.is_empty()).map(str::to_string), None)
@@ -518,6 +525,7 @@ impl Agents {
             board: profile.clone(),
             features: Features { chrome: !no_chrome, artifacts: crate::provider::artifacts_on(Some(&profile)), ultracode: false },
             keep_open_ms: if keep_open { self.opts.idle_ms } else { 0 },
+            hide_tools: conns.hide_tools,
             ..Default::default()
         };
 

@@ -918,6 +918,13 @@ impl RunLoop {
                 }
             }
         });
+        // The ckanban connections on for this run's AI and board: one tool server each, under a claim that ends with
+        // the run (`release_connections`). Claude leaves out a claude.ai connector one of them replaces.
+        let conns = self.opts.connections.for_run(&slug, prep.provider.id(), &RunLoop::key(&slug, &id));
+        if let Some(tools) = setup.tools.as_mut() {
+            crate::runs::connections::add_servers(&mut tools.servers, &conns.servers);
+        }
+        setup.hide_tools.extend(conns.hide_tools);
         setup.cwd = session.dir.clone();
         setup.prompt = Some(prep.prompt.clone());
         setup.prompt_is_command = slash.as_deref() == Some("local") && !resumed;

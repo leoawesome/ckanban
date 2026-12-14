@@ -291,7 +291,7 @@ This ticket exists to set up proactive check-ins for this board with the user, n
         r#"), and for Message catch-up which sources (multiSelect, recommended: "#,
         CHECKIN_SOURCES,
         r#"), what counts as urgent, and whether Claude may follow up on the tickets it raised (close handled ones, comment on new activity, remind once; recommended: yes). For "Your own", ask what to watch and when it should raise something, or which of their skills to run.
-2. Check what this computer can reach for the picked sources, without changing anything: the tools you have in this session (Slack, Linear, Gmail, Google or Notion Calendar connectors and MCP servers), and `gh auth status` for GitHub. Tell the user in plain words what is missing and how to connect it: a claude.ai connector is switched on and authorised in claude.ai → Settings → Connectors; another MCP server in ⋯ → Connections → For Claude. A source you can't reach stays out of the prompt until it is connected: say so, don't stop.
+2. Check what this computer can reach for the picked sources, without changing anything: the tools you have in this session (Slack, Linear, Gmail, Google or Notion Calendar connectors and MCP servers), and `gh auth status` for GitHub. Tell the user in plain words what is missing and how to connect it: a claude.ai connector is switched on and authorised in claude.ai → Settings → Connectors; another service in ⋯ → Connections. A source you can't reach stays out of the prompt until it is connected: say so, don't stop.
 3. Call `list_schedules`: if a check-in schedule (tag ""#,
         CHECKIN_TAG,
         r#"", or quiet with a check-in prompt) exists, offer to change it with `update_schedule` instead of making a second one.

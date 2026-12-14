@@ -22,7 +22,7 @@ import type { ProviderId } from "../models";
 import type { ClaudeAccountsState } from "./types/claudeAccounts";
 import type { ClaudeSignInState } from "./types/claudeSignin";
 import type { AgentInfo, ChatSearch, ClaudeProject, ClaudeSession, HelpCard, HelpKind, QuickChat, SessionEntry, ToolDetail, WorkflowAgentDetail } from "./types/chat";
-import type { AgentStatus, McpAddInput, McpConfig, McpState } from "./types/connections";
+import type { AgentStatus, Connection, ConnectionInput, ConnectionPatch, ConnectionsState, McpAddInput, McpConfig, McpState } from "./types/connections";
 import type { FileContent, FileEntry, FileRootName, OutputFile, TicketDiff, TicketFile } from "./types/files";
 import type { RecapAnswer } from "./types/recap";
 import type { DroppedPushDevice, InboxItem, NotifyPatch, NotifyState, PushDevice } from "./types/helper";
@@ -590,6 +590,16 @@ export const api = {
   cancelJob: (slug: string, id: string) => req<Job>("POST", `${jb(slug, id)}/cancel`),
   runJobNow: (slug: string, id: string) => req<Job>("POST", `${jb(slug, id)}/run`),
   cronPreview: (expr: string) => req<CronPreview>("GET", `/api/cron/preview?expr=${encodeURIComponent(expr)}`),
+  /** ckanban's connections, Claude's own connectors, the boards and the AIs (installed or not). */
+  connections: () => req<ConnectionsState>("GET", "/api/connections"),
+  addConnection: (input: ConnectionInput) => req<Connection>("POST", "/api/connections", input),
+  updateConnection: (id: string, patch: ConnectionPatch) => req<Connection>("PATCH", `/api/connections/${encodeURIComponent(id)}`, patch),
+  /** Starts (or restarts, with full access) the board's sign-in: open the answer's url in a tab. */
+  connectionSignIn: (id: string) => req<{ url: string }>("POST", `/api/connections/${encodeURIComponent(id)}/sign-in`),
+  connectionSignOut: (id: string) => req<Connection>("POST", `/api/connections/${encodeURIComponent(id)}/sign-out`),
+  /** 409 when automations use it, unless `force` (the window names them in its confirm first). */
+  deleteConnection: (id: string, force = false) => req<void>("DELETE", `/api/connections/${encodeURIComponent(id)}${force ? "?force=1" : ""}`),
+  connectionTools: (id: string) => req<{ name: string; description?: string }[]>("GET", `/api/connections/${encodeURIComponent(id)}/tools`),
   mcp: () => req<McpState>("GET", "/api/mcp"),
   mcpRefresh: () => req<McpState>("POST", "/api/mcp/refresh"),
   mcpAdd: (input: McpAddInput) => req<McpState>("POST", "/api/mcp", input),

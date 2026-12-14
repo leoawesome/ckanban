@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://ckanban.dev/contracts/schemas/automation-passes.schema.json",
   "title": "Automation passes",
-  "description": "automation-passes.json (data folder root): how the board reaches services by itself, shared by every board. File type { version: 1, passes: Pass[] } in src/integrations/passes.ts (interface File; Pass in the same file, Client in src/integrations/oauth.ts, Tokens in src/integrations/types.ts). Written by Passes.write (pretty JSON, 2-space indent, final newline, random automation-passes.json.tmp-<id> then rename, mode 0600 plus chmod). Holds secrets: secret, tokens.access, tokens.refresh, oauth.clientSecret. Passes.read rebuilds the top level as { version: 1, passes }, so other top-level keys are lost on the next write today. Unknown fields inside passes must be kept.",
+  "description": "automation-passes.json (data folder root): how the board reaches services by itself, shared by every board. File type { version: 1, passes: Pass[] } in src/integrations/passes.ts (interface File; Pass in the same file, Client in src/integrations/oauth.ts, Tokens in src/integrations/types.ts). Written by Passes.write (pretty JSON, 2-space indent, final newline, random automation-passes.json.tmp-<id> then rename, mode 0600 plus chmod). Holds secrets: secret, tokens.access, tokens.refresh, oauth.clientSecret, headers values. Since the connection list, the same entries (except keys with envName) are the connections every AI and automation can use: see slug, ais, automations, boards. Passes.read rebuilds the top level as { version: 1, passes }, so other top-level keys are lost on the next write today. Unknown fields inside passes must be kept.",
   "type": "object",
   "additionalProperties": true,
   "required": ["version", "passes"],
@@ -30,7 +30,23 @@
         "tokens": { "$ref": "#/$defs/Tokens" },
         "status": { "enum": ["pending", "connected", "needs_reconnect"] },
         "error": { "type": ["string", "null"] },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "createdAt": { "type": "string", "format": "date-time" },
+        "slug": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,47}$", "description": "Connection list: the tool server's name in runs, fixed at creation (renaming never changes it), unique among connections. Missing: made from name." },
+        "ais": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Connection list: which AIs' runs get it. Missing: every AI off (an old sign-in made for automations only); a missing AI in the object: off.",
+          "properties": { "claude": { "type": "boolean" }, "codex": { "type": "boolean" }, "gemini": { "type": "boolean" }, "grok": { "type": "boolean" } }
+        },
+        "automations": { "type": "boolean", "description": "Connection list: automations may use it. Missing: true." },
+        "boards": {
+          "description": "Connection list: where it may be used, \"all\" or board slugs. Missing: the old one-board field board, else all. Wins over board once written.",
+          "oneOf": [ { "const": "all" }, { "type": "array", "items": { "type": "string" } } ]
+        },
+        "signedInAt": { "type": ["string", "null"], "format": "date-time", "description": "When the last sign-in finished (null after Sign out)." },
+        "fromClaude": { "type": "string", "description": "The Claude server (e.g. \"claude.ai Notion\") it was made from with Share with every AI." },
+        "movedFrom": { "type": "string", "description": "\"<board>/<name>\": moved from that board's board-tools.json (connections-moved.json)." },
+        "headers": { "type": "object", "additionalProperties": { "type": "string" }, "description": "More headers sent to the server (moved from a board's own tools). Secret values." }
       },
       "oneOf": [
         {
@@ -65,7 +81,7 @@
         "authorizationEndpoint": { "type": "string" },
         "tokenEndpoint": { "type": "string" },
         "resource": { "type": "string", "description": "The MCP address the token is for." },
-        "scope": { "type": "string", "description": "The server's read-only scopes, space separated, when it lists any." }
+        "scope": { "type": "string", "description": "Only on sign-ins made before the connection list: the read-only scopes asked for, space separated (the connection shows readOnly; Sign in again registers anew without it). New sign-ins ask for no scope: the service's full default access." }
       }
     },
     "Tokens": {

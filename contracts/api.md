@@ -837,11 +837,53 @@ Each bot (`claude`, `you` or a teammate in handle form: lowercase letters, digit
 | GET | `/api/passes` | | 200 `{passes: (PassView & {usedBy, usedByNames, boardName})[], automations}` | |
 | POST | `/api/passes` | pass fields (`Passes.add`), `board?` slug; user only | 201 `PassView` | 403, 400 unknown board, `PassError` |
 | GET | `/api/passes/oauth/callback` | query `state`, `code`, or `error`, `error_description`; local only | 200 HTML "Connected" page; 400 HTML when the service refused; `PassError` status as HTML | 403 JSON on the remote listener |
-| GET | `/api/passes/:id/tools` | | 200 `Passes.tools()` | `PassError`, else 502 (masked message) |
+| GET | `/api/passes/:id/tools` | | 200 `Passes.tools()`; who may load it from the service: as `/api/connections/:id/tools` | 409 `code: "not_loaded"`, `PassError`, else 502 (masked message) |
 | PATCH | `/api/passes/:id` | `{secret}`; user only | 200 `PassView` | 403, `PassError` |
 | DELETE | `/api/passes/:id` | user only | 204 | 403, `PassError` |
 | POST | `/api/passes/:id/authorize` | user only | 200 `{url}` | 403, `PassError` |
+| GET | `/api/connections` | | 200 `{connections: Connection[], claude: ClaudeOwn[], boards: {slug, name}[], ais: {id, name, installed}[]}` | 500 passes file unreadable |
+| POST | `/api/connections` | `{url, name?}` sign-in; `{url, secret, name?}` key for a server; `{fromClaude: "<Claude server name>"}` Share with every AI; `{claudeName}` a program from Claude's settings. Optional `ais`, `automations`, `boards`. User only | 201 `Connection` (`mcp` starts `pending`) | 403; 400 bad url or fields, unknown AI or board; 404 `fromClaude`/`claudeName` not in Claude's list; 409 same address and name already listed (one entry per account), or the same program; 409 `code: "no_registration"` for a host that stays Claude only (Slack) |
+| PATCH | `/api/connections/:id` | any of `{name, ais: {claude?, codex?, gemini?, grok?}, automations, boards: "all" \| slug[]}`; user only | 200 `Connection` | 403, 400 unknown AI or board or a wrong type, 404 (a key for scripts is no connection) |
+| POST | `/api/connections/:id/sign-in` | user only; also "Sign in again" | 200 `{url}` (open it; `GET /api/passes/oauth/callback` finishes and sets `signedInAt`) | 403, 404, `PassError` (409 `no_registration` also adds the host to `connections-unshareable.json`) |
+| POST | `/api/connections/:id/sign-out` | user only | 200 `Connection` (`status: "pending"`, tokens dropped, switches kept) | 403, 404, 400 not a sign-in |
+| DELETE | `/api/connections/:id` | query `force=1` to delete one automations use; user only | 204 | 403, 404, 409 `code: "in_use"` naming the automations |
+| GET | `/api/connections/:id/tools` | query `claim?` (a run's live claim) | 200 `{name, description?}[]` (as `/api/passes/:id/tools`; kept in memory, fetched again in the background after 10 minutes). Only the user, or a run's live `claim` on the local listener that was offered this connection while it is on for the run's AI and board, gets it from the service (which may renew the sign-in); anyone else (a run's `ckanban` tools, other programs) gets only the list kept from before and never touches the sign-in | 404, 409 `code: "not_loaded"` nothing kept yet for a caller who may not load it ("ask the user to open it in Connections"), `PassError`, else 502 (masked) |
+| POST | `/api/connection-call` | `{claim, connection, method: "tools/list"\|"tools/call", params}`; local listener only; for `ckanban connection-mcp`, never the browser | 200 the JSON-RPC `result` as the service sent it (masked) | 403 with the reason (phone or Cloudflare listener, no or released claim, a connection the run wasn't given, removed, off for the run's AI or board), 400 bad method or tool name, 502 the service's error (masked) |
 
+- Connections (`rust/src/outside/signin/connections.rs`, `runs.rs`, `shape.rs`): the passes file seen as one list
+  for every AI and the automations. A key for scripts (`kind: "key"` with `envName`, no `url`) never shows here (Keys
+  tab, `/api/passes`). Every change route is the user's only (a run can't turn on its own access); each change sends
+  `integration.updated`. `GET` reads only the passes file, the automations' small files, the boards' names, and Claude's
+  servers and the AIs from what the board keeps in memory (no `claude mcp list`, no probing).
+  `Connection` = `{id, name, slug, kind: "mcp"|"key"|"local", url, status: "connected"|"pending"|"needs_reconnect",
+  error, readOnly, ais: {claude, codex, gemini, grok}, automations, boards: "all"|slug[], boardNames, signedInAt,
+  usedBy, usedByNames, replacesClaude, movedFrom, createdAt, savedAt}`. `url` (here, in `/api/passes` and in
+  `ClaudeOwn.target`) has secret-looking query values (`api_key=`, `token=`...) and a password shown as `***`, since runs
+  read these lists. `slug` is unique in the file: an old entry without one, or whose stored slug another entry has,
+  gets `-2`, `-3`... in file order, stored at its first PATCH. `readOnly`: a sign-in made with read scopes
+  only (before the list); Sign in again asks for full access. `replacesClaude`: when on for Claude and `connected`, the claude.ai
+  connector with the same address, which Claude runs then leave out (`--disallowedTools` with its prefix). Old entries
+  read as every AI off, automations on, `boards` from `board` or "all", `slug` from the name; new ones default to every
+  AI, automations and all boards.
+  `ClaudeOwn` = `{name, scope, transport, target, status, shareable, why, sharedAs}`: Claude's own servers; `shareable`
+  for an online server with a web address and no known blocker, or a program in the user's own Claude settings; `why`
+  says why not (Slack: its server only lets in apps a workspace admin approves; a host in
+  `connections-unshareable.json`; a project's `.mcp.json`; the board's own `ckanban`); `sharedAs` the connection with
+  the same address (or made from it).
+- Runs and connections: at a run's start (a ticket's run, a huddle helper, a quick chat that isn't the front desk)
+  the board mints a claim (32 random bytes, in memory only) for the connections on for the run's AI and board that
+  are `connected` (a `pending` or `needs_reconnect` one is left out and doesn't hide its claude.ai twin), and adds one tool server each to the run's tool servers: `ckanban-rs connection-mcp --id <id>
+  --claim <secret>` (cli.md), named by the connection's `slug` (`<slug>-ckanban` when Claude's own settings use that name, then `-2`, `-3`... on
+  a clash among them). A Claude run doesn't get a program made from Claude's own settings (`claudeName`): Claude starts
+  it from its settings already. The claim
+  ends with the run. `/api/connection-call` trusts only the claim and its own files: it re-reads the connection on every
+  call, so a switch turned off mid-run counts from the next call. Sign-ins never reach a run's arguments, environment,
+  settings or prompt. Calls reuse one session per connection (closed after 5 idle minutes or a new token); a token the
+  service refuses (401; a 403 is that call refused, returned to the caller, and marks nothing) is renewed once and the call tried again, and only a second refusal marks `needs_reconnect`; a
+  renewal the sign-in service fails with 5xx/429 is a passing error that marks nothing. A kept session the service
+  dropped (404, or a 400 saying the session is unknown or expired) is opened again once.
+- Automations (`ckanban call`, `pass_call`): a connection that is off for automations, or for the automation's board,
+  is refused (403, "<name> is off for automations on this board. Turn it on in Connections.").
 - Server definition (`McpAddInput`): `{name, transport: "stdio"|"http"|"sse", command?, args?, env?: {key, value}[],
   url?, headers?: {name, value}[], board?}`. Without `board` the daemon runs `claude mcp add --scope user ...` (edit:
   `claude mcp remove` then `add`; move to all: `claude mcp add-json --scope user`); with `board` (a slug, 404 when
@@ -1049,7 +1091,7 @@ everyMinutes, column, autoStart, askClaude, instructions, partOf`.
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
 | GET | `/loops` | | 200 `LoopView[]` | |
-| POST | `/loops/test` | `LoopInput` (script to try); user only when `passes` holds a key the script would get as a variable | 200 `LoopManager.test()` result | 403, `LoopError` |
+| POST | `/loops/test` | `LoopInput` (script to try); user only when `passes` names any pass (a key the script would get as a variable, or a connection it would reach with the automation's rights, past the switches for the caller's AI and board) | 200 `LoopManager.test()` result | 403, `LoopError` |
 | POST | `/loops` | `LoopInput`; user only | 201 `LoopView`; a first check starts in the background | 403, `LoopError` |
 | PATCH | `/loops/:lid` | partial `LoopInput`; user only | 200 `LoopView`; a new script or switching it on starts a first check in the background | 403, `LoopError` |
 | DELETE | `/loops/:lid` | user only | 204 | 403, `LoopError` |

@@ -71,6 +71,8 @@ pub struct Deps {
 /// What one check (or test run) may call through `ckanban call`, and what it called.
 #[derive(Clone, Debug, Default)]
 pub struct Grant {
+    /// The automation's board: a connection off for this board refuses its calls.
+    pub board: String,
     pub passes: Vec<String>,
     /// "<pass id>:<tool>"; None: any tool of its passes (the first check after a save learns the list).
     pub allowed: Option<Vec<String>>,

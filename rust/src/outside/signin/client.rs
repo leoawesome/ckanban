@@ -1,6 +1,6 @@
 //! The tool servers a pass reaches (ports of `src/integrations/mcp-client.ts` and `stdio-client.ts`): an online MCP
-//! server over streamable HTTP, or a program on this computer over stdio (newline-delimited JSON-RPC). One client per
-//! piece of work; nothing is kept between them.
+//! server over streamable HTTP, or a program on this computer over stdio (newline-delimited JSON-RPC). A program gets
+//! one client per piece of work; an online server's session may be kept and used again (`SignIn`'s session pool).
 
 use std::collections::HashMap;
 use std::process::Stdio;
@@ -18,6 +18,18 @@ use super::http::Http;
 use crate::js;
 
 const PROTOCOL: &str = "2025-03-26";
+
+/// What a kept session hears when the service no longer knows it: `with_client` opens a new one once.
+pub const SESSION_GONE: &str = "The service no longer knows this session";
+
+/// A session the service dropped: a 404 (the protocol's answer), or a 400 whose text says the session is unknown,
+/// expired or missing (servers built on the TypeScript SDK say "Bad Request: No valid session ID provided").
+fn session_gone(status: u16, text: &str) -> bool {
+    static SAYS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)session[^\n]{0,40}(unknown|expired|invalid|not found|no longer|terminated)|(unknown|expired|invalid|no valid|missing)[^\n]{0,40}session").unwrap()
+    });
+    status == 404 || (status == 400 && SAYS.is_match(text))
+}
 
 fn init_params() -> Value {
     json!({ "protocolVersion": PROTOCOL, "capabilities": {}, "clientInfo": { "name": "ckanban", "version": "1" } })
@@ -76,6 +88,14 @@ impl Client {
         }
     }
 
+    /// A tools/call result as the server sent it (`content`, `isError`, `structuredContent`): a run's call.
+    pub async fn call_raw(&mut self, name: &str, args: Value) -> Result<Value, Fault> {
+        match self {
+            Client::Http(c) => c.call_raw(name, args).await,
+            Client::Stdio(c) => c.call_raw(name, args).await,
+        }
+    }
+
     pub async fn close(&mut self) {
         match self {
             Client::Http(c) => c.close().await,
@@ -89,6 +109,8 @@ pub struct HttpMcp {
     http: Http,
     url: String,
     token: String,
+    /// More headers the connection was saved with (moved from a board's own tools).
+    extra: Vec<(String, String)>,
     session: Option<String>,
     next_id: u64,
     ready: bool,
@@ -96,23 +118,51 @@ pub struct HttpMcp {
 
 impl HttpMcp {
     pub fn new(http: Http, url: &str, token: &str) -> Self {
-        HttpMcp { http, url: url.to_string(), token: token.to_string(), session: None, next_id: 1, ready: false }
+        HttpMcp { http, url: url.to_string(), token: token.to_string(), extra: Vec::new(), session: None, next_id: 1, ready: false }
+    }
+
+    /// With more headers (never one of the protocol's own: those are set last and win).
+    pub fn with_headers(mut self, extra: Vec<(String, String)>) -> Self {
+        self.extra = extra;
+        self
+    }
+
+    /// The token this session signs its requests with.
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+
+    /// The server gave this client a session (it is worth keeping).
+    pub fn has_session(&self) -> bool {
+        self.session.is_some()
     }
 
     async fn post(&self, body: &Value) -> Result<super::http::Reply, Fault> {
         let auth = format!("Bearer {}", self.token);
-        let mut headers = vec![
-            ("content-type", "application/json"),
-            ("accept", "application/json, text/event-stream"),
-            ("authorization", auth.as_str()),
-            ("mcp-protocol-version", PROTOCOL),
-        ];
+        // No key (a server reached with fixed headers only): no Bearer line, and a fixed Authorization header of
+        // another scheme goes as it is.
+        let keyed = !self.token.is_empty();
+        let own: &[&str] = if keyed { &["content-type", "accept", "authorization", "mcp-protocol-version", "mcp-session-id"] } else { &["content-type", "accept", "mcp-protocol-version", "mcp-session-id"] };
+        let mut headers: Vec<(&str, &str)> =
+            self.extra.iter().filter(|(k, _)| !own.contains(&k.to_ascii_lowercase().as_str())).map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        headers.extend([("content-type", "application/json"), ("accept", "application/json, text/event-stream"), ("mcp-protocol-version", PROTOCOL)]);
+        if keyed {
+            headers.push(("authorization", auth.as_str()));
+        }
         if let Some(s) = &self.session {
             headers.push(("mcp-session-id", s.as_str()));
         }
         let res = self.http.send("POST", &self.url, &headers, Some(body.to_string())).await.map_err(Fault::Other)?;
-        if res.status == 401 || res.status == 403 {
+        // Only a 401 means the sign-in itself is no good (renewed once, then "needs sign-in again"). A 403 is this call
+        // refused (a tool the account may not use, a missing permission): the caller hears it, the sign-in stays.
+        if res.status == 401 {
             return Err(Fault::Auth("The service no longer accepts this connection".into()));
+        }
+        if res.status == 403 {
+            return Err(Fault::Other("The service refused this call (403): the account may not do this".into()));
+        }
+        if self.session.is_some() && session_gone(res.status, &res.text) {
+            return Err(Fault::Other(SESSION_GONE.into()));
         }
         if res.status == 429 {
             let retry = res.header("retry-after").map(|r| ckanban_board::runs::js::number_of_str(&r)).unwrap_or(0.0);
@@ -189,11 +239,21 @@ impl HttpMcp {
         tool_answer(name, &r)
     }
 
+    pub async fn call_raw(&mut self, name: &str, args: Value) -> Result<Value, Fault> {
+        self.init().await?;
+        self.request("tools/call", json!({ "name": name, "arguments": args })).await
+    }
+
     /// Ends the session on the server (best effort).
     pub async fn close(&mut self) {
         let Some(s) = self.session.clone() else { return };
         let auth = format!("Bearer {}", self.token);
-        let _ = self.http.send("DELETE", &self.url, &[("authorization", auth.as_str()), ("mcp-session-id", s.as_str())], None).await;
+        let mut headers: Vec<(&str, &str)> = self.extra.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("mcp-session-id") && (self.token.is_empty() || !k.eq_ignore_ascii_case("authorization"))).map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        if !self.token.is_empty() {
+            headers.push(("authorization", auth.as_str()));
+        }
+        headers.push(("mcp-session-id", s.as_str()));
+        let _ = self.http.send("DELETE", &self.url, &headers, None).await;
     }
 }
 
@@ -344,6 +404,11 @@ impl StdioMcp {
         tool_answer(name, &r)
     }
 
+    pub async fn call_raw(&mut self, name: &str, args: Value) -> Result<Value, Fault> {
+        self.init().await?;
+        self.request("tools/call", json!({ "name": name, "arguments": args })).await
+    }
+
     /// Kills the program's whole process group.
     pub fn close(&mut self) {
         if let Some(pid) = self.pid.take() {
@@ -374,6 +439,16 @@ mod tests {
         assert_eq!(tool_answer("t", &json!({})).unwrap(), json!(""));
         assert_eq!(tool_answer("t", &json!({ "isError": true })).unwrap_err(), Fault::Other("t failed".into()));
         assert_eq!(tool_answer("t", &json!({ "isError": true, "content": [{ "type": "text", "text": "no" }] })).unwrap_err(), Fault::Other("no".into()));
+    }
+
+    #[test]
+    fn a_dropped_session_is_a_404_or_a_400_that_says_so() {
+        assert!(session_gone(404, ""));
+        assert!(session_gone(400, r#"{"jsonrpc":"2.0","error":{"code":-32000,"message":"Bad Request: No valid session ID provided"},"id":null}"#));
+        assert!(session_gone(400, "Session not found"));
+        assert!(session_gone(400, "mcp-session-id expired"));
+        assert!(!session_gone(400, "Bad Request: arguments must be an object"));
+        assert!(!session_gone(500, "session expired"));
     }
 
     fn script(body: &str) -> StdioServer {

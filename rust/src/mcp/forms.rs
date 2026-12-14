@@ -358,57 +358,79 @@ async fn propose_delete(a: &Value, cx: &Ctx) -> R<String> {
     Ok(format!("{SHOWN}{skipped}{jobs}"))
 }
 
-async fn list_connections(a: &Value, cx: &Ctx) -> R<String> {
-    let (passes, claude, slug) = tokio::join!(cx.client.list_passes(), cx.client.claude_servers(), cx.slug(a));
-    let all = passes?;
-    let claude = claude.unwrap_or_else(|_| serde_json::json!({ "servers": [] }));
-    let slug = slug.ok();
-    // Keys saved for another board aren't this board's to use.
-    let passes: Vec<&Value> = arr(&all, "passes").iter().filter(|p| !t(p, "board") || s(p, "board") == slug.as_deref()).collect();
-    let linked: HashSet<String> = passes.iter().filter(|p| t(p, "claudeName")).map(|p| sh(p, "claudeName")).collect();
-    let own: Vec<String> = passes
+/// Whether automations on `slug` may use this connection (from `GET /api/connections`).
+fn for_automations_here(c: &Value, slug: Option<&str>) -> bool {
+    let on_board = match get(c, "boards") {
+        Some(Value::Array(b)) => slug.is_some_and(|sl| b.iter().any(|x| x.as_str() == Some(sl))),
+        _ => true,
+    };
+    c.get("automations") != Some(&Value::Bool(false)) && on_board
+}
+
+/// Which AIs a connection is on for, in words ("Claude, Codex"; "no AI").
+fn ais_words(c: &Value) -> String {
+    let names: Vec<&str> = [("claude", "Claude"), ("codex", "Codex"), ("gemini", "Gemini"), ("grok", "Grok")]
         .iter()
-        .map(|p| {
-            let kind = match s(p, "kind") {
-                Some("local") => "program on this computer".to_string(),
-                Some("mcp") => "signed in".to_string(),
-                _ if t(p, "url") => "key for an MCP server".to_string(),
-                _ => format!("key, scripts read it from ${}", sh(p, "envName")),
+        .filter(|(id, _)| get(c, "ais").and_then(|a| a.get(*id)) == Some(&Value::Bool(true)))
+        .map(|(_, n)| *n)
+        .collect();
+    if names.is_empty() { "no AI".into() } else { names.join(", ") }
+}
+
+async fn list_connections(a: &Value, cx: &Ctx) -> R<String> {
+    let (conns, passes, slug) = tokio::join!(cx.client.list_connections(), cx.client.list_passes(), cx.slug(a));
+    let all = conns?;
+    let passes = passes?;
+    let slug = slug.ok();
+    let here = |c: &Value| match get(c, "boards") {
+        Some(Value::Array(b)) => slug.as_deref().is_some_and(|sl| b.iter().any(|x| x.as_str() == Some(sl))),
+        _ => true,
+    };
+    // This board's connections only (one for other boards isn't this board's to use).
+    let own: Vec<String> = arr(&all, "connections")
+        .iter()
+        .filter(|c| here(c))
+        .map(|c| {
+            let kind = match s(c, "kind") {
+                Some("local") => "program on this computer",
+                Some("mcp") => "signed in",
+                _ => "key for an MCP server",
             };
-            let error = if t(p, "error") { format!(" ({})", sh(p, "error")) } else { String::new() };
-            let from = if t(p, "claudeName") { format!(", from Connections server \"{}\"", sh(p, "claudeName")) } else { String::new() };
-            format!("- {} ({kind}): {}{error}{from}", sh(p, "name"), sh(p, "status"))
+            let error = if t(c, "error") { format!(" ({})", sh(c, "error")) } else { String::new() };
+            let autos = if for_automations_here(c, slug.as_deref()) { "automations can use it" } else { "OFF for automations: the user turns it on in Connections" };
+            let ro = if c.get("readOnly") == Some(&Value::Bool(true)) { ", read only until the user signs in again" } else { "" };
+            format!("- {} ({kind}): {}{error}; {autos}; on for {}{ro}", sh(c, "name"), sh(c, "status"), ais_words(c))
         })
         .collect();
-    let servers = arr(&claude, "servers");
-    let can: Vec<String> = servers
+    // Keys saved for this board (the Keys tab): scripts read them from their environment variable.
+    let keys: Vec<String> = arr(&passes, "passes")
         .iter()
-        .filter(|sv| {
-            let scope = s(sv, "scope");
-            !linked.contains(&sh(sv, "name")) && scope != Some("claude.ai") && (scope == Some("user") || scope == Some("local"))
-        })
+        .filter(|p| s(p, "kind") == Some("key") && !t(p, "url") && t(p, "envName") && (!t(p, "board") || s(p, "board") == slug.as_deref()))
+        .map(|p| format!("- {} (key, scripts read it from ${}): {}", sh(p, "name"), sh(p, "envName"), sh(p, "status")))
+        .collect();
+    let can: Vec<String> = arr(&all, "claude")
+        .iter()
+        .filter(|sv| sv.get("shareable") == Some(&Value::Bool(true)) && !t(sv, "sharedAs"))
         .map(|sv| {
-            let how = if s(sv, "transport") == Some("stdio") {
-                "program on this computer, connects in one click"
-            } else {
-                "online server, the user signs in once (or pastes a key if it can't)"
-            };
+            let how = if s(sv, "transport") == Some("stdio") { "program on this computer, connects in one click" } else { "online server, the user signs in once through the board" };
             format!("- {}: {how}", sh(sv, "name"))
         })
         .collect();
-    let claude_only: Vec<String> = servers
+    let claude_only: Vec<String> = arr(&all, "claude")
         .iter()
-        .filter(|sv| s(sv, "scope") == Some("claude.ai"))
-        .map(|sv| format!("{}{}", sh(sv, "name"), if t(sv, "target") { format!(" ({})", sh(sv, "target")) } else { String::new() }))
+        .filter(|sv| sv.get("shareable") == Some(&Value::Bool(false)) && s(sv, "name") != Some("ckanban"))
+        .map(|sv| format!("{}{}", sh(sv, "name"), if t(sv, "why") { format!(" ({})", sh(sv, "why")) } else { String::new() }))
         .collect();
-    let own = if own.is_empty() { "(none yet)".to_string() } else { own.join("\n") };
-    let can = if can.is_empty() { "(none)".to_string() } else { can.join("\n") };
+    let none = |v: &[String], empty: &str| if v.is_empty() { empty.to_string() } else { v.join("\n") };
     let mut out = format!(
-        "Connected for automations:\n{own}\n\nIn Connections, can be connected for automations (propose them in passes with from: \"<name>\"):\n{can}"
+        "Connections on this board (one list for every AI and the automations):\n{}\n\nKeys for this board:\n{}\n\nClaude-only, can be shared with every AI in Connections (propose them in passes with from: \"<name>\"):\n{}",
+        none(&own, "(none yet)"),
+        none(&keys, "(none)"),
+        none(&can, "(none)")
     );
     if !claude_only.is_empty() {
         out.push_str(&format!(
-            "\n\nclaude.ai connectors (automations can't use Claude's sign-in; for an online server the board can sign in by itself: propose {{name, url}} with its address): {}",
+            "\n\nClaude-only connectors that stay so (automations can't use Claude's sign-in; for an online server the board can sign in by itself: propose {{name, url}} with its address): {}",
             claude_only.join(", ")
         ));
     }
@@ -417,20 +439,27 @@ async fn list_connections(a: &Value, cx: &Ctx) -> R<String> {
 }
 
 async fn connection_tools(a: &Value, cx: &Ctx) -> R<String> {
-    let all = cx.client.list_passes().await?;
+    let (all, slug) = tokio::join!(cx.client.list_connections(), cx.slug(a));
+    let all = all?;
+    let slug = slug.ok();
     let given = match get(a, "name") {
         None | Some(Value::Null) => String::new(),
         v => js::show(v),
     };
     let wanted = trim(&given).to_lowercase();
-    let Some(p) = arr(&all, "passes").iter().find(|x| sh(x, "name").to_lowercase() == wanted || s(x, "claudeName").map(str::to_lowercase).as_deref() == Some(wanted.as_str()))
-    else {
+    let Some(c) = arr(&all, "connections").iter().find(|x| sh(x, "name").to_lowercase() == wanted || sh(x, "slug") == wanted || sh(x, "id") == trim(&given)) else {
         return err(format!(
-            "\"{}\" isn't connected for automations yet: check list_connections, and ask the user to connect it (or propose it with from in propose_automation).",
+            "\"{}\" isn't connected yet: check list_connections, and ask the user to connect it (or propose it with from in propose_automation).",
             js::sh(a, "name")
         ));
     };
-    let tools = cx.client.pass_tools(&sh(p, "id")).await?;
+    if !for_automations_here(c, slug.as_deref()) {
+        return err(format!(
+            "{} is off for automations on this board. Ask the user to turn it on in Connections (the ⋯ menu), then call connection_tools again.",
+            sh(c, "name")
+        ));
+    }
+    let tools = cx.client.pass_tools(&sh(c, "id")).await?;
     let lines: Vec<String> = tools
         .as_array()
         .map_or(&[][..], Vec::as_slice)

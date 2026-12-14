@@ -20,7 +20,7 @@ pub struct SignInServer {
     pub token_endpoint: String,
     /// None: the server doesn't let clients register themselves, so the user pastes a key instead.
     pub registration_endpoint: Option<String>,
-    /// The read-only scopes it offers; empty: ask for none, the server's default.
+    /// The read-only scopes it offers (kept for the record: new sign-ins ask for the server's full default access).
     pub read_scopes: Vec<String>,
 }
 
@@ -142,13 +142,11 @@ pub async fn register(http: &Http, server: &SignInServer, redirect_uri: &str) ->
     let Some(endpoint) = &server.registration_endpoint else {
         return Err(Fault::NoRegistration("This service doesn't let ckanban sign in by itself".into()));
     };
-    let mut body = json!({
+    let body = json!({
         "client_name": "ckanban", "redirect_uris": [redirect_uri], "grant_types": ["authorization_code", "refresh_token"],
         "response_types": ["code"], "token_endpoint_auth_method": "none",
     });
-    if !server.read_scopes.is_empty() {
-        body["scope"] = json!(server.read_scopes.join(" "));
-    }
+    // No scope: the service's full default access, so AIs can read and change things (not only automations' reads).
     let r = http
         .send("POST", endpoint, &[("content-type", "application/json"), ("accept", "application/json")], Some(body.to_string()))
         .await
@@ -233,8 +231,13 @@ async fn token_call(http: &Http, c: &Map<String, Value>, params: &[(&str, &str)]
     let refreshing = params.iter().any(|(k, v)| *k == "grant_type" && *v == "refresh_token");
     if !(200..300).contains(&r.status) || !js::truthy(b.get("access_token")) {
         let why = why(&b).unwrap_or_else(|| format!("status {}", r.status));
-        return Err(if refreshing {
+        // A renewal the service refused (400, 401, 403: `invalid_grant`, `invalid_client`) needs a new sign-in; its own
+        // trouble (5xx, 429, a 2xx without a token) is passing: the connection isn't marked broken.
+        let refused = matches!(r.status, 400 | 401 | 403);
+        return Err(if refreshing && refused {
             Fault::Auth(format!("The service refused to renew the connection: {why}"))
+        } else if refreshing {
+            Fault::Other(format!("The sign-in service had a problem renewing the connection ({why}). Try again in a moment."))
         } else {
             Fault::Other(format!("The service refused the sign-in: {why}"))
         });

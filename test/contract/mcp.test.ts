@@ -489,10 +489,10 @@ describe("forms group", () => {
 describe("connections group", () => {
   test("list_connections, connection_tools, test_automation_script, propose_automation", async () => {
     const list = await user.call("list_connections");
-    expect(list.text).toStartWith("Connected for automations:\n(none yet)");
+    expect(list.text).toStartWith("Connections on this board (one list for every AI and the automations):\n(none yet)");
     const tools = await user.call("connection_tools", { name: "gmail" });
     expect(tools).toMatchObject({ isError: true });
-    expect(tools.text).toStartWith('"gmail" isn\'t connected for automations yet');
+    expect(tools.text).toStartWith('"gmail" isn\'t connected yet');
 
     const trial = await user.call("test_automation_script", { script: `echo '{"id":"a1","title":"First item"}'` });
     expect(trial.isError).toBe(false);

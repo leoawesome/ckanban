@@ -30,7 +30,8 @@ pub struct Outside {
 /// Whether one of the outside services answers this route (`parts`: the path after `/api/`).
 pub fn claims(method: &str, parts: &[String], agents: bool) -> bool {
     match parts.first().map(String::as_str) {
-        Some("mcp") | Some("passes") | Some("claude-signin") => true,
+        Some("mcp") | Some("passes") | Some("claude-signin") | Some("connections") => true,
+        Some("connection-call") => parts.len() == 1,
         Some("agents") => agents,
         Some("remote") if parts.get(1).map(String::as_str) == Some("cloudflare") => matches!(method, "GET" | "POST" | "DELETE"),
         Some("remote") => parts.len() == 1 && (method == "GET" || method == "POST"),
@@ -42,7 +43,7 @@ pub fn claims(method: &str, parts: &[String], agents: bool) -> bool {
 /// Whether the route may ask `userOnly` (so the router checks the caller first; the check runs `lsof`).
 pub fn may_ask_user(method: &str, parts: &[String]) -> bool {
     let cloudflare = parts.first().map(String::as_str) == Some("remote") && parts.get(1).map(String::as_str) == Some("cloudflare");
-    (cloudflare || matches!(parts.first().map(String::as_str), Some("passes") | Some("claude-signin"))) && method != "GET"
+    (cloudflare || matches!(parts.first().map(String::as_str), Some("passes") | Some("claude-signin") | Some("connections"))) && method != "GET"
 }
 
 /// The user-only check of the Connections routes, made before the route is matched (a run gets 403 even for a path
@@ -57,6 +58,13 @@ pub fn user_gate(method: &str, parts: &[String]) -> Option<(&'static str, bool)>
         Some("agents") if method != "GET" => Some(("Connecting the board to Claude Code or Codex", false)),
         _ => None,
     }
+}
+
+/// A read that loads a connection's tools from the service (`GET /api/connections/:id/tools`, `/api/passes/:id/tools`):
+/// the user's own browser may (a same-origin GET carries no Origin, so `guard::user_reads`); anyone else gets only
+/// the kept list.
+pub fn tools_read(method: &str, parts: &[String]) -> bool {
+    method == "GET" && parts.len() == 3 && parts[2] == "tools" && matches!(parts[0].as_str(), "passes" | "connections")
 }
 
 impl Outside {
@@ -75,7 +83,7 @@ impl Outside {
             }
             Some("remote") if c.parts.get(1).map(String::as_str) == Some("cloudflare") => self.cloudflare.answer(c).await,
             Some("remote") => self.phone.answer(c).await,
-            Some("passes") => self.signin.answer(c).await,
+            Some("passes") | Some("connections") | Some("connection-call") => self.signin.answer(c).await,
             Some("bug-report") => self.bugs.answer(c).await,
             Some("claude-signin") => self.claude.answer(c).await,
             _ => None,
@@ -107,10 +115,19 @@ mod tests {
         assert!(may_ask_user("POST", &p("remote/cloudflare/setup")));
         assert!(!may_ask_user("GET", &p("remote/cloudflare")));
         assert!(!may_ask_user("POST", &p("remote")));
+        assert!(tools_read("GET", &p("connections/abc/tools")) && tools_read("GET", &p("passes/abc/tools")));
+        assert!(!tools_read("POST", &p("connections/abc/tools")) && !tools_read("GET", &p("mcp/abc/tools")) && !tools_read("GET", &p("connections/abc")));
         assert!(claims("POST", &p("bug-report/draft"), true));
         assert!(!claims("GET", &p("bug-report"), true));
         assert!(!claims("POST", &p("bug-report/a/b"), true));
         assert!(!claims("POST", &p("automation-call"), true));
+        assert!(claims("GET", &p("connections"), true));
+        assert!(claims("POST", &p("connection-call"), true));
+        assert!(!claims("POST", &p("connection-call/x"), true));
+        assert!(may_ask_user("PATCH", &p("connections/x")));
+        assert!(!may_ask_user("GET", &p("connections")));
+        // The per-call check never runs the user check (it trusts only the claim).
+        assert!(!may_ask_user("POST", &p("connection-call")));
         assert!(may_ask_user("POST", &p("passes")));
         assert!(!may_ask_user("GET", &p("passes/x/tools")));
         assert!(!may_ask_user("POST", &p("mcp")));
