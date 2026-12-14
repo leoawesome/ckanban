@@ -1,4 +1,4 @@
-// "Who works on it" in the New ticket form: one avatar per AI (Claude's fox, Codex's owl, Gemini's panda, Grok's cat, or
+// "Who works on it" in the New ticket form: one avatar per AI (Claude's fox, Codex's owl, Gemini's rabbit, Grok's cat, or
 // the looks the user gave them), in GET /api/providers' order, its name and the model it would run on under it, the picked one with the accent ring. An AI that is installed
 // but not signed in shows faded and can't be picked, with a plain line on how to sign in; one that isn't installed
 // isn't listed (useProviders).

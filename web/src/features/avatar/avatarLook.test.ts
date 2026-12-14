@@ -130,10 +130,10 @@ test("Claude's default is the fox on cream; a saved look still wins", () => {
   }
 });
 
-test("Codex: an owl on black by default, its own name kept like Claude's", async () => {
+test("Codex: an owl on mint by default, its own name kept like Claude's", async () => {
   const { CODEX_LOOK, botName, cleanBotName } = await import("./avatarLook");
-  expect(defaultAvatar("codex")).toEqual({ animal: "owl", tile: "black" });
-  expect(CODEX_LOOK).toEqual({ animal: "owl", tile: "black" });
+  expect(defaultAvatar("codex")).toEqual({ animal: "owl", tile: "mint" });
+  expect(CODEX_LOOK).toEqual({ animal: "owl", tile: "mint" });
   for (const l of Object.values(TEAMMATE_LOOKS)) expect(l).not.toEqual(CODEX_LOOK);
   for (let i = 0; i < 2000; i++) expect(hashedLook(`helper${i}`)).not.toEqual(CODEX_LOOK);
   expect(botName({ codex: { name: "Hoot" } }, "codex")).toBe("Hoot");
@@ -144,11 +144,11 @@ test("Codex: an owl on black by default, its own name kept like Claude's", async
   expect(avatarFor("codex", { codex: { tile: "sky" } })).toEqual({ animal: "owl", tile: "sky" });
 });
 
-test("Gemini and Grok: their own looks (panda on sky, cat on black) and names, never a teammate's or a hashed look", async () => {
+test("Gemini and Grok: their own looks (rabbit on navy, cat on coral) and names, never a teammate's or a hashed look", async () => {
   const { AI_LOOKS, botName, BOT_NAMES } = await import("./avatarLook");
   const { PROVIDERS } = await import("../../lib/models");
-  expect(defaultAvatar("gemini")).toEqual({ animal: "panda", tile: "sky" });
-  expect(defaultAvatar("grok")).toEqual({ animal: "cat", tile: "black" });
+  expect(defaultAvatar("gemini")).toEqual({ animal: "rabbit", tile: "navy" });
+  expect(defaultAvatar("grok")).toEqual({ animal: "cat", tile: "coral" });
   // Every AI the page knows has a bot name and look, and no two AIs share a look.
   for (const id of PROVIDERS) expect(BOT_NAMES[id]).toBeTruthy();
   const looks = PROVIDERS.map((id) => `${AI_LOOKS[id].animal}/${AI_LOOKS[id].tile}`);

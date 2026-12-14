@@ -61,12 +61,12 @@ const look = (animal: AvatarAnimal, tile: AvatarTile): AvatarLook => ({ animal, 
 
 /** The main Claude: a fox on cream (light enough to read as a circle on light and dark pages). */
 export const CLAUDE_LOOK = look("fox", "cream");
-/** Codex, the second AI a ticket can run on: an owl on black. */
-export const CODEX_LOOK = look("owl", "black");
-/** Gemini (Google's agy): a panda on sky. */
-export const GEMINI_LOOK = look("panda", "sky");
-/** Grok: a cat on black. */
-export const GROK_LOOK = look("cat", "black");
+/** Codex, the second AI a ticket can run on: an owl on mint. */
+export const CODEX_LOOK = look("owl", "mint");
+/** Gemini (Google's agy): a rabbit on navy. */
+export const GEMINI_LOOK = look("rabbit", "navy");
+/** Grok: a cat on coral. */
+export const GROK_LOOK = look("cat", "coral");
 /** Each AI's bot look, by its id (models.ts PROVIDERS). */
 export const AI_LOOKS: Record<NamedBot, AvatarLook> = { claude: CLAUDE_LOOK, codex: CODEX_LOOK, gemini: GEMINI_LOOK, grok: GROK_LOOK };
 /** The human user: a penguin on sky. */

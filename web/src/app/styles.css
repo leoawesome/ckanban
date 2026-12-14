@@ -3344,7 +3344,7 @@ button.pill:hover { color: var(--text); }
 /* A face with the account letter in its corner. */
 .plan-face { position: relative; flex: none; display: inline-flex; }
 /* Dark mode: a soft light circle behind every AI face (header meters, popup and phone rows, Claude accounts), so the
-   black tiles of Codex's owl and Grok's cat stand out from the dark header and sheet. Light mode has none. */
+   dark tiles (Gemini's navy, a teammate's black) stand out from the dark header and sheet. Light mode has none. */
 [data-theme="dark"] .plan-face { isolation: isolate; }
 [data-theme="dark"] .plan-face::before {
   content: ""; position: absolute; inset: calc(-1 * var(--sp-1)); z-index: -1; border-radius: var(--r-pill); background: var(--muted);
@@ -5177,7 +5177,7 @@ a.tk-link:hover { text-decoration-style: solid; }
   .ai-pick-opt:hover:not([aria-disabled="true"]):not(:disabled):not([aria-checked="true"]) { background: var(--surface-2); }
 }
 .ai-pick-opt[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); }
-/* A black tile (Codex's owl, Grok's cat) gets a thin edge on the dark sheet, so its circle doesn't melt into it. */
+/* A black tile (a saved or teammate look) gets a thin edge on the dark sheet, so its circle doesn't melt into it. */
 [data-theme="dark"] .ai-pick-opt[data-tile="black"] .av { border-radius: var(--r-pill); box-shadow: 0 0 0 1.5px var(--border-strong); }
 .ai-pick-opt:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ai-pick-opt[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
