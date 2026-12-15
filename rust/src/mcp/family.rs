@@ -51,12 +51,37 @@ async fn land_milestone(a: &Value, cx: &Ctx) -> R<String> {
     Ok(sh(&cx.client.land_milestone(&slug, me, req_str(a, "summary")?, cx.run_env()).await?, "message"))
 }
 
+/// send_file: the Telegram front desk sends to the user's Telegram; a ticket's own run or chat posts into that
+/// ticket's chat (the ticket is the run's own, never an argument); elsewhere it says why and what to do instead.
 async fn send_file(a: &Value, cx: &Ctx) -> R<String> {
+    if !cx.front_desk() {
+        return send_to_ticket_chat(a, cx).await;
+    }
     let r = cx.client.send_telegram_file(req_str(a, "path")?, s(a, "caption").unwrap_or("")).await?;
     let bytes = get(&r, "bytes").and_then(Value::as_f64).unwrap_or(f64::NAN);
     // Math.max(1, Math.round(bytes / 1024)): JS rounds halves up.
     let kb = (bytes / 1024.0 + 0.5).floor().max(1.0);
     Ok(format!("Sent {} ({} KB) to the user's Telegram.", sh(&r, "sent"), js::num_str(kb)))
+}
+
+async fn send_to_ticket_chat(a: &Value, cx: &Ctx) -> R<String> {
+    let path = req_str(a, "path")?;
+    let (Some(slug), Some(id)) = (cx.run_profile(), cx.run_ticket()) else {
+        return err(format!(
+            "send_file works in the Telegram front desk, a ticket's run and a ticket's chat, where the user reads what you send. This session is none of those: tell the user where the file is instead ({path})."
+        ));
+    };
+    if cx.env.get(super::client::HUDDLE_AGENT_ENV).is_some() {
+        return err(format!("huddle helpers don't post files into the ticket chat: tell @main the file is at {path}, and it can send it with send_file."));
+    }
+    let r = cx.client.send_ticket_file(slug, id, path, cx.run_env()).await?;
+    let name = sh(&r, "name");
+    let url = sh(&r, "url");
+    let bytes = get(&r, "bytes").and_then(Value::as_f64).unwrap_or(f64::NAN);
+    let kb = (bytes / 1024.0 + 0.5).floor().max(1.0);
+    // The link line is what the chat shows (`sessions::markers::sent_file_text`): a photo inline, other files as a card.
+    let bang = if t(&r, "image") { "!" } else { "" };
+    Ok(format!("Posted {name} ({} KB) in this ticket's chat, where the user can open it.\n{bang}[{name}]({url})", js::num_str(kb)))
 }
 
 async fn stop_ticket(a: &Value, cx: &Ctx) -> R<String> {

@@ -332,6 +332,10 @@ impl Client {
     pub async fn send_telegram_file(&self, path: &str, caption: &str) -> R<Value> {
         self.req("POST", "/api/telegram/front-desk/file", Some(&json!({ "path": path, "caption": caption })), vec![]).await
     }
+    /// send_file from a ticket's own run or chat: the file goes into that ticket's chat (`runloop/send_file.rs`).
+    pub async fn send_ticket_file(&self, slug: &str, id: &str, path: &str, run: Option<&str>) -> R<Value> {
+        self.req("POST", &format!("{}/send-file", Self::t(slug, Some(id))), Some(&json!({ "path": path })), Self::by(run)).await
+    }
     pub async fn report_bug(&self, input: &Value) -> R<Value> {
         self.req("POST", "/api/bug-report", Some(input), vec![]).await
     }

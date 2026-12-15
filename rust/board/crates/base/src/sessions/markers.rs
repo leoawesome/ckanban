@@ -217,6 +217,28 @@ pub fn with_saved_photos(questions: &mut Value, input: &Value, result: &str) {
     }
 }
 
+/// The board's own send_file tool (`mcp__ckanban__send_file`, or `send_file` as another AI names it).
+pub fn is_send_file(name: &str) -> bool {
+    name == "send_file" || name.ends_with("ckanban__send_file")
+}
+
+static SENT_FILE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(r"(?m)^(!?)\[([^\]\n]+)\]\(/api/attachments/([0-9a-f]{{32}}\.(?:{}))\)$", crate::tickets::photos::ext_alt())).unwrap()
+});
+
+/// What the ticket chat shows for a send_file call that posted a file (its answer ends with the board link line):
+/// the caption, then the file as a photo or a file card. None for the front desk's answer, a refusal or another tool.
+pub fn sent_file_text(name: &str, input: &Value, result: &str) -> Option<String> {
+    if !is_send_file(name) {
+        return None;
+    }
+    let m = SENT_FILE.captures_iter(result).last()?;
+    let link = format!("{}[{}](/api/attachments/{})", &m[1], &m[2], &m[3]);
+    let caption = str_trim(get(input, "caption")).split_whitespace().collect::<Vec<_>>().join(" ");
+    let caption = js::cut16(&caption, 1000);
+    Some(if caption.is_empty() { link } else { format!("{caption}\n\n{link}") })
+}
+
 /// A ticket proposal (title, description, ⭐ important, partOf), or None when it has neither title nor description.
 pub fn parse_proposal(v: &Value) -> Option<Value> {
     let (star_title, starred) = text::starred_title(str_trim(get(v, "title")));

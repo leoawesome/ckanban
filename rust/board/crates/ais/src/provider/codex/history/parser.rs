@@ -432,6 +432,10 @@ impl RolloutParser {
         if markers::is_publisher(&block) {
             self.publish(&c.output, at);
         }
+        // A file send_file posted shows in the chat as a photo or a file card, as in Claude's chat.
+        if let Some(shown) = markers::sent_file_text(&c.name, &c.input, &c.output) {
+            self.push(base(&format!("{}:file", c.id), at, "assistant", "text", &shown));
+        }
         if c.name == "Bash"
             && markers::is_setup_helper(&js::string_or_empty(c.input.get("command")))
             && let Some(setup) = parse_setup_block(&c.output)

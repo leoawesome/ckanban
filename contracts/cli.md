@@ -776,7 +776,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `notify_user` | GET `{t}/{own}`, POST `{t}/{own}/notify` | message the user (phone, browser, webhook, Mac banner or helper) |
 | `take_devices` | POST `{t}/{own}/devices` `{action:"take"}` (long) | take shared devices, waits up to about 4 min |
 | `release_devices` | POST `{t}/{own}/devices` `{action:"release"}` | let go of devices |
-| `send_file` | POST `/api/telegram/front-desk/file` (long) | Telegram front desk only: send a file to the user's Telegram |
+| `send_file` | in a ticket's run or chat POST `{t}/{own}/send-file` `{path}`; in the Telegram front desk POST `/api/telegram/front-desk/file` (long) | show the user a file: in a ticket's run or chat it posts into that ticket's own chat (answer ends with the board link line `[name](/api/attachments/<file>)`, `![name](...)` for a photo, which the chat shows with the call's `caption`); in the front desk it goes to the user's Telegram; elsewhere refused with the reason and the file's path |
 | `report_bug` | POST `/api/bug-report` | file a ckanban bug on GitHub (source `ai`) |
 | `list_schedules` | GET `{p}/schedules` | list schedules |
 | `create_schedule` | POST `{p}/schedules`, GET `/api/cron/preview?expr=` | create a cron schedule and show its next runs |

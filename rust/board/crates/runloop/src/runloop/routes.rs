@@ -273,6 +273,15 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
             let out = block(runs.git.run_setup(slug, id)).map_err(|e| (500, e))?;
             Ok(Reply::Json(200, out))
         }
+        ["send-file"] => {
+            // Only this ticket's own run or chat posts into its chat: never the user's call (they attach files
+            // themselves), another ticket's run, a huddle helper or a remote agent.
+            if req.agent.is_some() || req.huddle || req.run.as_deref() != Some(format!("{slug}/{id}").as_str()) {
+                return Err((403, "send_file posts only into the chat of the ticket whose own run or chat calls it".into()));
+            }
+            let b = body_obj(req)?;
+            Ok(Reply::Json(201, runs.send_file(slug, id, &s(b.get("path")))?))
+        }
         ["follow-up", rest2 @ ..] => {
             if req.agent.is_some() {
                 return Err((403, "follow-ups are set by a ticket's own run or the user, not a remote agent".into()));

@@ -62,6 +62,8 @@ pub struct SessionParser {
     /// ask_questions cards with photos by tool_use id: the entry's index and the call's input, so the tool result's
     /// `Photo saved:` lines can turn local paths into the saved copies.
     photo_forms: HashMap<String, (usize, Value)>,
+    /// send_file calls by tool_use id: the call's input, so its answer can show the file with the caption.
+    sent_files: HashMap<String, Value>,
     hide_output: bool,
     cache: ChatCacheTracker,
     tail: Vec<u8>,
@@ -410,6 +412,13 @@ impl SessionParser {
                     {
                         markers::with_saved_photos(q, &input, &text());
                     }
+                    if has_id && !is_error
+                        && let Some(input) = self.sent_files.remove(&id)
+                        && let Some(shown) = markers::sent_file_text("send_file", &input, &text())
+                    {
+                        let e = Self::base(&format!("{id}:file"), &at, "assistant", "text", &shown);
+                        self.push(e);
+                    }
                     if has_id && self.setups.contains(&id)
                         && let Some(setup) = parse_setup_block(&text())
                     {
@@ -457,6 +466,9 @@ impl SessionParser {
             if let Some(id) = bid {
                 if markers::is_publisher(b) {
                     self.publishers.insert(id.to_string());
+                }
+                if markers::is_send_file(str_at(b, "name").unwrap_or("")) {
+                    self.sent_files.insert(id.to_string(), b.get("input").cloned().unwrap_or(Value::Null));
                 }
                 if str_at(b, "name") == Some("Bash") {
                     let cmd = js::string_or_empty(b.get("input").and_then(|x| x.get("command")));
@@ -766,6 +778,46 @@ mod tests {
         assert_eq!(p.artifacts.len(), 1, "{:?}", p.artifacts);
         assert_eq!(p.artifacts[0]["url"], json!(url));
         assert_eq!(p.artifacts[0]["label"], json!("ckanban artifact test"));
+    }
+
+    #[test]
+    fn a_file_send_file_posted_shows_in_the_chat_after_the_call() {
+        let pdf = format!("{}.pdf", "e".repeat(32));
+        let png = format!("{}.png", "f".repeat(32));
+        let call = |id: &str, path: &str, caption: Option<&str>| {
+            let mut input = json!({ "path": path });
+            if let Some(c) = caption {
+                input["caption"] = json!(c);
+            }
+            json!({ "type": "assistant", "uuid": format!("a-{id}"), "timestamp": "2026-12-15T10:00:00Z", "message": { "role": "assistant", "content": [{ "type": "tool_use", "id": id, "name": "mcp__ckanban__send_file", "input": input }] } })
+        };
+        let result = |id: &str, text: &str, error: bool| {
+            json!({ "type": "user", "uuid": format!("u-{id}"), "timestamp": "2026-12-15T10:00:01Z", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": id, "is_error": error, "content": [{ "type": "text", "text": text }] }] } })
+        };
+        let lines = [
+            call("f1", "/x/outputs/quote.pdf", Some("Quotation for\n Mrs Tan")),
+            result("f1", &format!("Posted quote.pdf (1 KB) in this ticket's chat, where the user can open it.\n[quote.pdf](/api/attachments/{pdf})"), false),
+            call("f2", "/x/plan.png", None),
+            result("f2", &format!("Posted plan.png (1 KB) in this ticket's chat, where the user can open it.\n![plan.png](/api/attachments/{png})"), false),
+            // A refusal and the front desk's answer show no file.
+            call("f3", "/etc/hosts", None),
+            result("f3", "send_file only posts files from this ticket's own folders", true),
+            call("f4", "/x/a.pdf", None),
+            result("f4", "Sent a.pdf (1 KB) to the user's Telegram.", false),
+        ];
+        let raw: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        let p = parse_session(&raw);
+        let files: Vec<&Value> = p.entries.iter().filter(|e| e["uuid"].as_str().is_some_and(|u| u.ends_with(":file"))).collect();
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0]["role"], "assistant");
+        assert_eq!(files[0]["kind"], "text");
+        assert_eq!(files[0]["text"], format!("Quotation for Mrs Tan\n\n[quote.pdf](/api/attachments/{pdf})"));
+        assert_eq!(files[1]["text"], format!("![plan.png](/api/attachments/{png})"));
+        // It sits right after its own tool row, in the order of the conversation.
+        let at = |u: &str| p.entries.iter().position(|e| e["uuid"] == u).unwrap();
+        assert!(at("f1:file") < at("f2:file"));
+        // A same-named tool of another server is not the board's.
+        assert!(markers::sent_file_text("mcp__other__send_file", &json!({}), &format!("[a.pdf](/api/attachments/{pdf})")).is_none());
     }
 
     #[test]

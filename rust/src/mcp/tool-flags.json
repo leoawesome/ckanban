@@ -24,7 +24,7 @@
 {"name":"ask_ticket","changes":true,"allowInRun":true,"plannerScope":false},
 {"name":"merge_into_main","changes":true,"allowInRun":true,"plannerScope":false},
 {"name":"land_milestone","changes":true,"allowInRun":true,"plannerScope":false},
-{"name":"send_file","changes":true,"allowInRun":false,"plannerScope":false},
+{"name":"send_file","changes":true,"allowInRun":true,"plannerScope":false},
 {"name":"stop_ticket","changes":true,"allowInRun":false,"plannerScope":true},
 {"name":"comment_ticket","changes":true,"allowInRun":false,"plannerScope":true},
 {"name":"delete_ticket","changes":true,"allowInRun":false,"plannerScope":false},

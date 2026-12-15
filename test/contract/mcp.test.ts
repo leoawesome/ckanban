@@ -390,7 +390,7 @@ describe("family group", () => {
     expect((await user.call("ask_ticket", { id: host, question: "q" })).text).toBe("ask_ticket works inside a board run (the answer comes back to that run's ticket)");
     expect((await user.call("merge_into_main")).text).toBe("merge_into_main works inside a tool ticket's board run");
     expect((await user.call("land_milestone", { summary: "s" })).text).toBe("land_milestone works inside the main ticket's board run");
-    expect((await user.call("send_file", { path: "/etc/hosts" })).text).toBe("send_file only works in the Telegram front desk's chat");
+    expect((await user.call("send_file", { path: "/etc/hosts" })).text).toBe("send_file works in the Telegram front desk, a ticket's run and a ticket's chat, where the user reads what you send. This session is none of those: tell the user where the file is instead (/etc/hosts).");
     // A main ticket's run has no main ticket to merge into.
     expect((await run.call("merge_into_main")).text).toBe("only a tool ticket merges into its main ticket's copy");
   });
