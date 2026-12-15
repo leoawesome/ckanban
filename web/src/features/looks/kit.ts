@@ -10,7 +10,7 @@ import { BOARD_COLUMNS, familyBusy, groupByColumn, waitsForSlot, type Status } f
 import { featureRows, featureTasks, familyState, onBoard, settled, type FamilyState, type FeatureTicket } from "../family/family";
 import { liveLine, runMood } from "../avatar/avatarMood";
 import type { AvatarMood } from "../avatar/avatarLook";
-import { isFeatureCard } from "../ship/shipEvents";
+import { isFeatureCard, type ShipTicket } from "../ship/shipEvents";
 import type { InboxItem } from "../../lib/api/types/helper";
 
 /**
@@ -28,7 +28,7 @@ export type KitTicket = FeatureTicket & Parameters<typeof onBoard>[0] & {
 type Ticket = KitTicket;
 
 /** The kit version this board speaks. A look whose manifest asks for more shows a note instead of loading. */
-export const KIT_VERSION = 4;
+export const KIT_VERSION = 5;
 
 /** The caps on every list the kit sends (also sent in each snapshot as `limits`, so a look can say "and 4 more"). */
 export const LIMITS = {
@@ -42,8 +42,10 @@ export const LIMITS = {
   items: 10,
   /** Kit 4: single tickets (not features, not tasks) per column: Planning, Queued and In progress each. */
   solo: 12,
-  /** The last few done. */
-  recent: 5,
+  /** The last few done (kit 5: 10, was 5). */
+  recent: 10,
+  /** Kit 5: Done tickets in one `paged` answer (built-in looks only). */
+  page: 10,
   /** Events in one message burst (a board that reloads may see many changes at once). */
   events: 20,
   /** Characters of any text field (titles, lines). */
@@ -218,11 +220,57 @@ export type LookRequest =
   | { type: "new" }
   /** Kit 3, built-in looks only for now: move a Backlog ticket, as a drag on the board would. `before`: in Backlog,
    *  the ticket it lands above (null: the end); ignored for the other targets, where it joins the end. */
-  | { type: "move"; id: string; to: KitMoveTarget; before: string | null };
+  | { type: "move"; id: string; to: KitMoveTarget; before: string | null }
+  /** Kit 5, built-in looks only: a page of this board's Done column, `page` 1 the newest (LIMITS.page a page, the
+   *  same cards and order as the board's Done column). The board answers with `paged`. */
+  | { type: "page"; what: "done"; page: number };
 // Kit 4: a look also says { type: "drag" } when a drag starts. Only the host frame reads it (frame.ts: a long mouse
 // drag still counts); it never reaches the board.
 
 const cut = (s: string | null | undefined): string => (s ?? "").slice(0, LIMITS.text);
+
+/** Kit 5: the highest Done page a look may ask for (a page past the end comes back empty). */
+export const MAX_PAGE = 10_000;
+/** Kit 5: the most ids from `paged` answers the board keeps as openable (the newest pages' ids; older ones drop). */
+export const PAGED_IDS = 50;
+
+/** Kit 5, board to look: the answer to every `page` a look asks for. ok: `items` is that page of Done (newest first),
+ *  `total` the Done column's size and `more` whether older pages follow; otherwise `why` says in a short line why not
+ *  (another page is still on its way, the look isn't built in, the board couldn't get it), with no items. */
+export interface KitPaged {
+  type: "paged";
+  kit: number;
+  what: "done";
+  /** The page asked for, when it was a whole number from 1 to MAX_PAGE; null otherwise. */
+  page: number | null;
+  ok: boolean;
+  why: string | null;
+  items: (KitItem & { feature: boolean })[];
+  total: number;
+  more: boolean;
+}
+
+/** Whether a look's message asks for a page at all (readRequest may still turn it down). */
+export const isPageAsk = (data: unknown): boolean => !!data && typeof data === "object" && (data as { type?: unknown }).type === "page";
+
+/** The page number a look asked for, when it is a whole number from 1 to MAX_PAGE. */
+export const pageOf = (data: unknown): number | null => {
+  const n = (data as { page?: unknown } | null)?.page;
+  return typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= MAX_PAGE ? n : null;
+};
+
+/** Where page n starts in the Done column. */
+export const pageOffset = (page: number): number => (page - 1) * LIMITS.page;
+
+/** A page the board can't give (why), or a page of Done tickets in the column's order as the server sent them. */
+export const pagedRefused = (page: number | null, why: string): KitPaged =>
+  ({ type: "paged", kit: KIT_VERSION, what: "done", page, ok: false, why: cut(why), items: [], total: 0, more: false });
+
+export function pagedAnswer(page: number, tickets: (ShipTicket & { title: string })[], total: number): KitPaged {
+  const items = tickets.slice(0, LIMITS.page).map((t) => ({ id: t.id, title: cut(t.title), feature: isFeatureCard(t) }));
+  const all = Math.max(0, total);
+  return { type: "paged", kit: KIT_VERSION, what: "done", page, ok: true, why: null, items, total: all, more: pageOffset(page) + items.length < all };
+}
 const cutOrNull = (s: string | null | undefined): string | null => (s ? cut(s) : null);
 
 /** The column a ticket's card shows in (queued and folder-waiting tickets in In progress, a busy feature too). */
@@ -430,6 +478,10 @@ export function readRequest(data: unknown, exists: (id: string) => boolean): Loo
     const before = d.before === undefined || d.before === null ? null : d.before;
     if (before !== null && (!ok(before) || before === d.id)) return null;
     return { type: "move", id: d.id, to: d.to as KitMoveTarget, before };
+  }
+  if (d.type === "page") {
+    const page = pageOf(d);
+    return d.what === "done" && page !== null ? { type: "page", what: "done", page } : null;
   }
   if (d.type !== "open") return null;
   if (d.what === "inbox") return { type: "open", what: "inbox" };

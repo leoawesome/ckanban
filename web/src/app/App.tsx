@@ -412,6 +412,9 @@ export function App() {
 
   // The board's cards open their ticket (stable, so the memoised cards don't redraw on every render).
   const openCard = useCallback((id: string) => openTicket(id), [openTicket]);
+  // Kit 5: a built-in look's page of Done (LookView.tsx), one server page per ask, never the whole column.
+  const donePage = useCallback((offset: number, limit: number) =>
+    slug ? api.doneTickets(slug, offset, null, limit) : Promise.reject(new Error("no board")), [slug]);
 
   // Prev/next in the drawer: replace the history entry, so one Close or Back still returns to the board.
   // fresh: start a new prev/next order from the ticket's column as the board shows it now (after Done).
@@ -1195,7 +1198,7 @@ export function App() {
           {/* A look draws only this area; the plain board below is also what a look that can't run falls back to. */}
           <LookArea lookKey={lookUse} board={profile.slug} boardName={profile.name} tickets={tickets} doneUnloaded={doneUnseen} inbox={inbox}
             onOpenTicket={openCard} onOpenInbox={() => (phone ? showPhoneTab("inbox") : setInboxRequest(Date.now()))} onOpenLooks={looks.openList}
-            onNewTicket={() => setNewTicket(true)} onMove={move} windowOpen={!!openId || newTicket}
+            onNewTicket={() => setNewTicket(true)} onMove={move} donePage={donePage} windowOpen={!!openId || newTicket}
             fallback={<>
           <div className={`board-bar${phone && !phoneSearch ? " folded" : ""}`}>
             {/* A phone puts Done beside the field; a computer lays the row out as before (display: contents). */}

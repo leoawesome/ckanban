@@ -219,8 +219,8 @@ export const api = {
   boardTickets: (slug: string, opts: { done?: number; ids?: string[]; after?: string | null } = {}) => req<TicketPage>("GET",
     `${t(slug)}?scope=board${opts.done ? `&done=${opts.done}` : ""}${opts.ids?.length ? `&ids=${opts.ids.map(encodeURIComponent).join(",")}` : ""}${opts.after ? `&after=${encodeURIComponent(opts.after)}` : ""}`),
   /** A page of the Done column, right after the card `after` (offset: cards in, if the daemon can't find it). */
-  doneTickets: (slug: string, offset: number, after?: string | null) =>
-    req<TicketPage>("GET", `${t(slug)}?scope=done&offset=${offset}${after ? `&after=${encodeURIComponent(after)}` : ""}`),
+  doneTickets: (slug: string, offset: number, after?: string | null, limit?: number) =>
+    req<TicketPage>("GET", `${t(slug)}?scope=done&offset=${offset}${after ? `&after=${encodeURIComponent(after)}` : ""}${limit ? `&limit=${limit}` : ""}`),
   /** These tickets with their families. */
   ticketsByIds: (slug: string, ids: string[]) => req<TicketPage>("GET", `${t(slug)}?scope=ids&ids=${ids.map(encodeURIComponent).join(",")}`),
   /** Finished tickets matching the board search (text and/or tags). */

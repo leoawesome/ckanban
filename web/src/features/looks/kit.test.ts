@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { buildSnapshot, diffEvents, KIT_VERSION, LIMITS, readRequest, type KitTheme, type KitTicket as Ticket } from "./kit";
+import { buildSnapshot, diffEvents, KIT_VERSION, LIMITS, pagedAnswer, pagedRefused, pageOffset, readRequest, type KitTheme, type KitTicket as Ticket } from "./kit";
 import { cleanHtml, hostDocument, LOOK_CSP, lookDocument } from "./frame";
 import type { InboxItem } from "../../lib/api/types/helper";
 
@@ -158,6 +158,30 @@ describe("what a look may ask", () => {
       { type: "move", id: "t_1", to: "backlog", before: 3 }, { type: "move", to: "ready" }, { type: "move", id: "t_1", to: "toString" }]) {
       expect(readRequest(m, two)).toBeNull();
     }
+  });
+  test("kit 5: a page of Done, a whole number from 1; recent holds 10", () => {
+    expect(KIT_VERSION).toBe(5);
+    expect(LIMITS.recent).toBe(10);
+    expect(LIMITS.page).toBe(10);
+    expect(readRequest({ type: "page", what: "done", page: 1 }, exists)).toEqual({ type: "page", what: "done", page: 1 });
+    expect(readRequest({ type: "page", what: "done", page: 140, extra: "x" }, exists)).toEqual({ type: "page", what: "done", page: 140 });
+    for (const m of [{ type: "page", what: "done" }, { type: "page", what: "done", page: 0 }, { type: "page", what: "done", page: -1 },
+      { type: "page", what: "done", page: 2.5 }, { type: "page", what: "done", page: "2" }, { type: "page", what: "done", page: 1e9 },
+      { type: "page", what: "done", page: Infinity }, { type: "page", what: "review", page: 1 }, { type: "page", page: 1 }]) {
+      expect(readRequest(m, exists)).toBeNull();
+    }
+    expect(pageOffset(1)).toBe(0);
+    expect(pageOffset(3)).toBe(20);
+  });
+  test("kit 5: the paged answer: items cut to a page, titles cut, feature marked, more when older pages follow", () => {
+    const many = Array.from({ length: 12 }, (_, i) => t({ status: "done", title: "y".repeat(300), ...(i === 0 ? { main: true, statusAt: "2026-12-01T00:00:00Z" } : {}) }));
+    const a = pagedAnswer(2, many, 35);
+    expect(a).toMatchObject({ type: "paged", kit: KIT_VERSION, what: "done", page: 2, ok: true, why: null, total: 35, more: true });
+    expect(a.items.length).toBe(LIMITS.page);
+    expect(a.items[0]).toEqual({ id: many[0].id, title: "y".repeat(LIMITS.text), feature: true });
+    expect(a.items[1].feature).toBe(false);
+    expect(pagedAnswer(4, many.slice(0, 5), 35).more).toBe(false);
+    expect(pagedRefused(null, "z".repeat(300))).toEqual({ type: "paged", kit: KIT_VERSION, what: "done", page: null, ok: false, why: "z".repeat(LIMITS.text), items: [], total: 0, more: false });
   });
   test("anything else is ignored", () => {
     for (const m of [null, "ready", [], { type: "open", what: "ticket", id: "t_2" }, { type: "open", what: "ticket", id: "../x" },

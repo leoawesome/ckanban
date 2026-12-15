@@ -76,6 +76,8 @@ A look runs in a locked-down frame. It can:
   the look;
 - built-in looks only, for now: move a Backlog ticket (reorder the Backlog, or move it to Planning or Queued), right
   after the user drags in the look. The board ignores `move` from any other look.
+- built-in looks only, for now: page through this board's whole Done column, 10 tickets at a time (`page`). The board
+  refuses `page` from any other look, so an outside look sees only the snapshot's newest Done tickets.
 
 It can't, and trying fails quietly or with an error in the look's own console:
 - reach the network: no `fetch`, XHR, WebSocket, EventSource, `sendBeacon`, WebRTC, images, fonts, scripts or styles
@@ -123,6 +125,7 @@ Messages are plain objects sent with `postMessage`. Listen with `window.addEvent
 | `{ "type": "open", "what": "inbox" }` | Open the Inbox (what needs the user, on every board). |
 | `{ "type": "new" }` | Kit 3: open the board's New ticket window. The user types the ticket there; nothing is made without them. |
 | `{ "type": "move", "id": "<ticket id>", "to": "backlog" \| "planning" \| "ready", "before": "<ticket id>" \| null }` | Kit 3, **built-in looks only** for now: move a Backlog ticket as a drag on the board would. `ready` is the Queued column: Claude starts it right away. In `backlog`, it lands above `before` (null: at the end); in `planning` and `ready` it joins the end. Kit 4: the board answers every `move` with `moved`. |
+| `{ "type": "page", "what": "done", "page": 2 }` | Kit 5, **built-in looks only** for now: a page of this board's Done column, newest first, `limits.page` (10) tickets a page: page 1 is the newest 10, page 2 the next 10, and so on (a whole number from 1 to 10000). The same cards in the same order as the board's Done column. The board answers every `page` with `paged`. |
 | `{ "type": "drag" }` | Kit 4: a drag just started in your look (send it from the press that starts it). Then the drag's one `move` still counts when the user held the mouse down for longer than a tap counts. It goes no further than the board's frame. |
 
 `open` and `new` work only right after the user taps or clicks in your look: send each once, from the tap's handler.
@@ -138,6 +141,13 @@ what a drag on the board does, with its Undo and any confirm it shows; anything 
 happened only once the board's `moved` answer comes (not when the note is dropped), and put the note back when it
 says no. A mouse gives the tap mark when it is pressed, and the browser stops counting it about 5 seconds later
 (letting go gives none): send `drag` from the press, so a longer drag still gets its one move.
+
+`page` is taken only from looks that ship with ckanban; any other look gets `paged` with `ok: false` and no items. It
+needs no tap. Ask for one page at a time: a `page` sent while the last one hasn't been answered gets `ok: false`
+("Still getting the last page"); ask again once the answer comes. Each page is one request to the board's server,
+never the whole column. The ids in a `paged` answer open like the snapshot's (`open` with what "ticket" or "chat",
+after a tap), even for a ticket the board hasn't loaded: the board keeps the ids of the last 50 it paged to the look
+(about the 5 newest pages asked), and an older one is ignored until its page is asked again.
 
 ### Board to look
 
@@ -193,7 +203,7 @@ second). Each one is complete: draw from the newest and forget the last.
   needsYou: { count: 2, items: [ { id, title, why: "Questions for you" } ] },
   review:   { count: 3, items: [ { id, title } ] },
   backlog:  { count: 12, items: [ { id, title } ] },          // kit 2: in board order
-  done:     { count: 1406, recent: [ { id, title, feature: true } ] },   // newest first
+  done:     { count: 1406, recent: [ { id, title, feature: true } ] },   // newest first, at most limits.recent (kit 5: 10)
   solo: {                          // kit 4: single tickets (not features, not tasks) in Planning, Queued and In progress
     count: 3,                      // all of them
     counts: { planning: 1, queued: 0, in_progress: 2 },   // all of them, per column
@@ -210,7 +220,7 @@ second). Each one is complete: draw from the newest and forget the last.
       }
     ]
   },
-  limits: { features: 12, tasks: 12, plan: 20, items: 10, solo: 12, recent: 5, events: 20, text: 200 }
+  limits: { features: 12, tasks: 12, plan: 20, items: 10, solo: 12, recent: 10, page: 10, events: 20, text: 200 }
 }
 ```
 
@@ -265,6 +275,20 @@ The next `board` message carries the new state; an event only says something hap
 
 `ok: true`: the board moved it, and the next `board` message shows it there. `ok: false`: nothing moved; show `why`
 and put the note back where it was.
+
+**`paged`** (kit 5): the board's answer to each `page` your look asked for.
+
+```js
+{ type: "paged", kit: 5, what: "done", page: 2, ok: true, why: null,
+  items: [ { id, title, feature: true } ],   // that page of Done, newest first, at most limits.page
+  total: 1406,                               // every card in Done
+  more: true }                               // older pages follow
+{ type: "paged", kit: 5, what: "done", page: 2 | null, ok: false, why: "Still getting the last page. Ask again when it comes.",
+  items: [], total: 0, more: false }          // a short line to show; page null when it wasn't a whole number from 1
+```
+
+A page past the end comes back `ok: true` with no items. Done changes while the user pages (a ticket ships, one is
+deleted), so a ticket can show on two pages or none: ask for page 1 again when the user goes back to the top.
 
 ## Rules for a good look
 
@@ -350,3 +374,7 @@ and put the note back where it was.
   needs_you ones as waiting on the user's answer, open the ticket with `open` on a tap, and say "+N more" when
   `counts.planning` is more than you drew. The board answers each `move` with `moved` (ok, or why not), and a look
   sends `drag` when a drag starts so a long mouse drag still counts.
+- **Kit 5** (December 2026): `done.recent` holds the newest 10 (was 5). Request `page` (built-in looks only for now):
+  a page of this board's whole Done column, 10 at a time, answered with `paged` (the items, `total`, and `more` when
+  older pages follow); its ids open with `open`. For example, a Shipped shelf with Older and Newer: ask for page 2 on
+  Older, draw the answer's items as books, and open one with `open` on a tap.

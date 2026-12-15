@@ -1,6 +1,6 @@
 // The board area drawn by a look (contracts/looks.md). The look runs in the locked-down frames of frame.ts; this
 // component loads its page, feeds it the kit's messages (kit.ts) and does what it asks (open a ticket, its chat, the
-// Inbox, the New ticket window; a built-in look may also move a Backlog ticket, lookMove.ts). A look that doesn't say "ready" in time or fails before that gives the plain board back, with a short note
+// Inbox, the New ticket window; a built-in look may also move a Backlog ticket, lookMove.ts, and page through Done). A look that doesn't say "ready" in time or fails before that gives the plain board back, with a short note
 // over it; so does a look that needs a newer kit, and one that hung the page the last time it started (lookChoice's
 // starting mark), until the user taps Try again. A look that tries to leave its page is switched off (switchOffLook):
 // in Chrome it may already have sent something out, so it only starts again when the user picks it in Looks.
@@ -13,7 +13,7 @@ import type { InboxItem, Status, Ticket } from "../../lib/api";
 import { BUILTIN_LOOKS } from "./builtin";
 import { hostDocument, LOOK_ALLOW, LOOK_SANDBOX } from "./frame";
 import { planLookMove } from "./lookMove";
-import { buildSnapshot, diffEvents, isMoveAsk, KIT_VERSION, movedAnswer, readRequest, shipEvent, THEME_TOKENS, type EventMemory, type KitEvent, type KitTheme } from "./kit";
+import { buildSnapshot, diffEvents, isMoveAsk, isPageAsk, KIT_VERSION, LIMITS, movedAnswer, PAGED_IDS, pageOf, pageOffset, pagedAnswer, pagedRefused, readRequest, shipEvent, THEME_TOKENS, type EventMemory, type KitEvent, type KitTheme } from "./kit";
 import { BOARD, dismissSwitchedOff, hungLastTime, markFellBack, markStarted, markStarting, parseKey, pickLook, switchOffLook, useSwitchedOff, type LookKey } from "./lookChoice";
 import { readLook } from "./looksApi";
 import { allowedState, allowLook, hashPage } from "./lookTrust";
@@ -87,6 +87,8 @@ export interface LookViewProps {
   onNewTicket?: () => void;
   /** Kit 3, built-in looks only: the board's own move (useCardMoves.tsx), with its undo and confirm. */
   onMove?: (id: string, status: Status, order: number) => void;
+  /** Kit 5, built-in looks only: a page of this board's Done column from the server (one request per page asked). */
+  donePage?: (offset: number, limit: number) => Promise<{ tickets: Ticket[]; doneTotal: number }>;
   /** A board window (a ticket, New ticket) is open over the look. When one the look opened closes, a look that isn't
    *  built in may open again on its next tap. */
   windowOpen?: boolean;
@@ -161,9 +163,14 @@ export function LookView(p: LookViewProps) {
     return () => clearTimeout(t);
   }, [state]);
 
-  // What the page holds now, for the look. Ids it may open: tickets the page holds, and this board's Inbox items.
-  const known = useRef<(id: string) => boolean>(() => false);
-  known.current = (id) => p.tickets.some((t) => t.id === id) || p.inbox.some((x) => x.profile === p.board && x.id === id);
+  // What the page holds now, for the look. Ids it may open: tickets the page holds, this board's Inbox items, and
+  // (kit 5) the ids of the last Done pages the board sent this look (at most PAGED_IDS). A move takes held tickets only.
+  const pagedIds = useRef<string[]>([]);
+  const held = useRef<(id: string) => boolean>(() => false);
+  held.current = (id) => p.tickets.some((t) => t.id === id) || p.inbox.some((x) => x.profile === p.board && x.id === id);
+  const known = (id: string) => held.current(id) || pagedIds.current.includes(id);
+  /** A Done page is on its way: a look asks for one page at a time. */
+  const paging = useRef<object | null>(null);
   const open = useRef(p);
   open.current = p;
   const lastOpen = useRef(0);
@@ -177,6 +184,7 @@ export function LookView(p: LookViewProps) {
   useEffect(() => {
     if (state.kind !== "running") return;
     const name = state.look.name;
+    let live = true;
     const onMessage = (e: MessageEvent) => {
       if (!frame.current || e.source !== frame.current.contentWindow) return;
       const d = e.data as { from?: string; kind?: string; message?: string; data?: unknown; tap?: boolean; fresh?: boolean } | null;
@@ -200,20 +208,43 @@ export function LookView(p: LookViewProps) {
         if (!builtin || !open.current.onMove) return answer("Only the looks that come with the app can move tickets.");
         if (d.tap !== true) return answer("Drag the note again: the board moves it only right after a tap or drag.");
         if (now - lastMove.current < MOVE_GAP_MS) return answer("That was too soon after the last move. Try again.");
-        const r = readRequest(d.data, known.current);
+        const r = readRequest(d.data, held.current);
         const m = r?.type === "move" ? planLookMove(r, open.current.tickets) : null;
         if (!m) return answer("The board can't move it there now.");
         lastMove.current = now;
         open.current.onMove(m.id, m.status, m.order);
         return answer(null);
       }
-      const r = readRequest(d.data, known.current);
+      if (isPageAsk(d.data)) {
+        // Kit 5: every page ask gets an answer. Built-in looks only (an outside look sees no more of Done than the
+        // snapshot's recent ones), one page at a time; each page is one server request, never the whole column.
+        const page = pageOf(d.data);
+        const get = open.current.donePage;
+        if (!builtin || !get) return post(pagedRefused(page, "Only the looks that come with the app can page through Done."));
+        const r = readRequest(d.data, held.current);
+        if (r?.type !== "page") return post(pagedRefused(page, "That isn't a page of Done: ask for page 1 or later."));
+        if (paging.current) return post(pagedRefused(r.page, "Still getting the last page. Ask again when it comes."));
+        const mine = {};
+        paging.current = mine;
+        get(pageOffset(r.page), LIMITS.page).then((res) => {
+          if (!live) return;
+          const tickets = res.tickets.filter((t) => ID_LIKE.test(t.id) && t.status === "done").slice(0, LIMITS.page);
+          // Their ids open like the snapshot's: newest page's last, the oldest dropped past PAGED_IDS.
+          const ids = tickets.map((t) => t.id);
+          pagedIds.current = [...pagedIds.current.filter((id) => !ids.includes(id)), ...ids].slice(-PAGED_IDS);
+          post(pagedAnswer(r.page, tickets, res.doneTotal));
+        }).catch(() => {
+          if (live) post(pagedRefused(r.page, "The board couldn't get that page. Try again."));
+        }).finally(() => { if (paging.current === mine) paging.current = null; });
+        return;
+      }
+      const r = readRequest(d.data, known);
       if (!r) return;
       if (r.type === "ready") {
         setState((s) => (s.kind === "running" && !s.ready ? { ...s, ready: true } : s));
         return;
       }
-      if (r.type === "move") return;
+      if (r.type === "move" || r.type === "page") return;
       // Every other request that acts needs the user's tap in the look just now (the host frame's mark).
       if (d.tap !== true) return;
       // A look that isn't built in: only once per tap, the first request since the tap began or since the window it
@@ -232,7 +263,7 @@ export function LookView(p: LookViewProps) {
       else open.current.onOpenTicket(r.id);
     };
     window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
+    return () => { live = false; window.removeEventListener("message", onMessage); };
   }, [state.kind === "running" ? state.look : null]);
 
   // A window the look opened was closed: the host frame may pass the look's next tapped open as fresh (frame.ts).

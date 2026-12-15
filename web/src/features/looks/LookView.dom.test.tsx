@@ -51,7 +51,10 @@ let moved: [string, string, number][] = [];
 /** Whether a board window is open over the look (App: a ticket or New ticket). */
 let windowOpen = false;
 let rerender: () => Promise<void> = async () => {};
-beforeEach(() => { localStorage.clear(); inboxOpens = 0; opened = []; moved = []; pageTickets = []; windowOpen = false; userPages.clear(); });
+/** Kit 5: the Done pages the board asked the server for ([offset, limit]), and the server's answer to the next one. */
+let doneAsks: [number, number][] = [];
+let doneAnswer: () => Promise<{ tickets: unknown[]; doneTotal: number }> = async () => ({ tickets: [], doneTotal: 0 });
+beforeEach(() => { localStorage.clear(); inboxOpens = 0; opened = []; moved = []; pageTickets = []; windowOpen = false; userPages.clear(); doneAsks = []; });
 afterEach(() => {
   unmount?.();
   unmount = null;
@@ -70,6 +73,7 @@ function Area() {
       lookKey: use, board: "kanban", boardName: "kanban", tickets: pageTickets as never, doneUnloaded: 0, inbox: [],
       onOpenTicket: (id: string) => { opened.push(id); }, onNewTicket: () => { opened.push("new"); },
       onMove: (id: string, status: string, order: number) => { moved.push([id, status, order]); }, windowOpen, onOpenInbox: () => { inboxOpens++; }, onOpenLooks: () => {},
+      donePage: (offset: number, limit: number) => { doneAsks.push([offset, limit]); return doneAnswer() as never; },
       fallback: createElement("div", { id: "plain" }, "plain board"),
     }));
 }
@@ -546,14 +550,125 @@ test("the board answers every move, so a look says Queued only after the board d
   // Without the tap or drag mark: refused, and the look hears it (it puts the note back).
   await asked({ type: "move", id: "a", to: "ready", before: null }, false, false);
   expect(moved).toEqual([]);
-  expect(answers()).toEqual([{ type: "moved", kit: 4, id: "a", to: "ready", ok: false, why: expect.any(String) }]);
+  expect(answers()).toEqual([{ type: "moved", kit: 5, id: "a", to: "ready", ok: false, why: expect.any(String) }]);
   // Taken: the board moved it.
   await asked({ type: "move", id: "a", to: "ready", before: null }, true, false);
   expect(moved).toEqual([["a", "ready", 1]]);
-  expect(answers()[1]).toEqual({ type: "moved", kit: 4, id: "a", to: "ready", ok: true, why: null });
+  expect(answers()[1]).toEqual({ type: "moved", kit: 5, id: "a", to: "ready", ok: true, why: null });
   // A card that isn't in Backlog, and an id the page doesn't hold: refused, answered.
   await later(1000, () => asked({ type: "move", id: "r", to: "planning", before: null }, true, false));
   await later(2000, () => asked({ type: "move", id: "zz", to: "ready", before: null }, true, false));
   expect(answers().slice(2).map((m) => [(m as { id: unknown }).id, (m as { ok: boolean }).ok])).toEqual([["r", false], ["zz", false]]);
   expect(moved.length).toBe(1);
+});
+
+// Kit 5: a built-in look pages through Done; the board asks the server for that one page.
+const doneTicket = (id: string) => ({ ...ticket(id, "done", 1), title: `Shipped ${id}` });
+const pagedOf = (sent: unknown[]) => sent.filter((m) => (m as { type?: string }).type === "paged") as Record<string, unknown>[];
+
+test("a built-in look gets page 2 of Done: one server page of 10, the items, the total and whether more follow", async () => {
+  pickLook(builtinKey("office"), "Office");
+  await render();
+  await settle();
+  await fromLook({ type: "ready" });
+  const sent = sentToFrame();
+  doneAnswer = async () => ({ tickets: Array.from({ length: 10 }, (_, i) => doneTicket(`d${10 + i}`)), doneTotal: 25 });
+  await fromLook({ type: "page", what: "done", page: 2 });
+  await settle();
+  expect(doneAsks).toEqual([[10, 10]]);
+  const [a] = pagedOf(sent);
+  expect(a).toMatchObject({ type: "paged", kit: 5, what: "done", page: 2, ok: true, why: null, total: 25, more: true });
+  expect((a.items as unknown[]).length).toBe(10);
+  expect((a.items as unknown[])[0]).toEqual({ id: "d10", title: "Shipped d10", feature: false });
+  // The last page: no more.
+  doneAnswer = async () => ({ tickets: [doneTicket("d20")], doneTotal: 21 });
+  await fromLook({ type: "page", what: "done", page: 3 });
+  await settle();
+  expect(pagedOf(sent)[1]).toMatchObject({ page: 3, ok: true, total: 21, more: false });
+  // Not a page: refused without asking the server.
+  await fromLook({ type: "page", what: "done", page: 0 });
+  await fromLook({ type: "page", what: "done", page: 1.5 });
+  await fromLook({ type: "page", what: "review", page: 1 });
+  await settle();
+  expect(doneAsks.length).toBe(2);
+  expect(pagedOf(sent).slice(2).map((m) => [m.page, m.ok])).toEqual([[null, false], [null, false], [1, false]]);
+});
+
+test("a look that isn't built in can't page through Done: refused, and the server isn't asked", async () => {
+  userPages.set("night", "<p>night</p>");
+  pickLook(userKey("night"), "Night shift");
+  await render();
+  await settle();
+  await tap("Use it");
+  await settle();
+  await fromLook({ type: "ready" });
+  const sent = sentToFrame();
+  doneAnswer = async () => ({ tickets: [doneTicket("d1")], doneTotal: 1 });
+  await asked({ type: "page", what: "done", page: 1 }, true, true);
+  await settle();
+  expect(doneAsks).toEqual([]);
+  expect(pagedOf(sent)).toEqual([{ type: "paged", kit: 5, what: "done", page: 1, ok: false, why: expect.any(String), items: [], total: 0, more: false }]);
+  // So a Done ticket the board doesn't hold doesn't open for it either.
+  await asked({ type: "open", what: "ticket", id: "d1" }, true, true);
+  expect(opened).toEqual([]);
+});
+
+test("a ticket from a Done page opens even though the board hasn't loaded it; an id never sent doesn't", async () => {
+  pickLook(builtinKey("office"), "Office");
+  await render();
+  await settle();
+  await fromLook({ type: "ready" });
+  await asked({ type: "open", what: "ticket", id: "old1" }, true, true);
+  expect(opened).toEqual([]);
+  doneAnswer = async () => ({ tickets: [doneTicket("old1"), doneTicket("old2")], doneTotal: 1402 });
+  await fromLook({ type: "page", what: "done", page: 140 });
+  await settle();
+  await later(1000, () => asked({ type: "open", what: "ticket", id: "old1" }, true, true));
+  await later(2000, () => asked({ type: "open", what: "chat", id: "old2" }, true, true));
+  await later(3000, () => asked({ type: "open", what: "ticket", id: "old3" }, true, true));
+  expect(opened).toEqual(["old1", "old2"]);
+  // A paged id isn't one the look can move.
+  await later(4000, () => asked({ type: "move", id: "old1", to: "ready", before: null }, true, false));
+  expect(moved).toEqual([]);
+});
+
+test("the board keeps only the last 50 paged ids: an id from a page asked long ago no longer opens", async () => {
+  pickLook(builtinKey("office"), "Office");
+  await render();
+  await settle();
+  await fromLook({ type: "ready" });
+  for (let p = 1; p <= 6; p++) {
+    doneAnswer = async () => ({ tickets: Array.from({ length: 10 }, (_, i) => doneTicket(`p${p}_${i}`)), doneTotal: 60 });
+    await fromLook({ type: "page", what: "done", page: p });
+    await settle();
+  }
+  await later(1000, () => asked({ type: "open", what: "ticket", id: "p1_0" }, true, true));
+  await later(2000, () => asked({ type: "open", what: "ticket", id: "p2_0" }, true, true));
+  expect(opened).toEqual(["p2_0"]);
+});
+
+test("one page at a time: a second ask while one is out is answered busy, and works once the first comes back", async () => {
+  pickLook(builtinKey("office"), "Office");
+  await render();
+  await settle();
+  await fromLook({ type: "ready" });
+  const sent = sentToFrame();
+  let release: () => void = () => {};
+  doneAnswer = () => new Promise((res) => { release = () => res({ tickets: [doneTicket("d1")], doneTotal: 1 }); });
+  await fromLook({ type: "page", what: "done", page: 1 });
+  await fromLook({ type: "page", what: "done", page: 2 });
+  expect(doneAsks).toEqual([[0, 10]]);
+  expect(pagedOf(sent)).toEqual([expect.objectContaining({ page: 2, ok: false, why: expect.stringContaining("Still getting") })]);
+  await act(async () => { release(); });
+  await settle();
+  expect(pagedOf(sent)[1]).toMatchObject({ page: 1, ok: true, items: [{ id: "d1", title: "Shipped d1", feature: false }] });
+  // A failed page is answered too, and frees the next ask.
+  doneAnswer = async () => { throw new Error("offline"); };
+  await fromLook({ type: "page", what: "done", page: 2 });
+  await settle();
+  expect(pagedOf(sent)[2]).toMatchObject({ page: 2, ok: false, items: [] });
+  doneAnswer = async () => ({ tickets: [], doneTotal: 1 });
+  await fromLook({ type: "page", what: "done", page: 2 });
+  await settle();
+  expect(pagedOf(sent)[3]).toMatchObject({ page: 2, ok: true, items: [], more: false });
 });

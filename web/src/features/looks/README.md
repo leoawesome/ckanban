@@ -4,7 +4,7 @@ Looks: other ways to draw the board area (contracts/looks.md is the guide and th
 header, ticket window, chats, Inbox and settings stay the board's own; a look can only read what the kit sends and ask
 to open a ticket, its chat or the Inbox.
 
-- `kit.ts`: the kit, version 4 (pure, tested in `kit.test.ts`): the message types, `buildSnapshot` (from the tickets
+- `kit.ts`: the kit, version 5 (pure, tested in `kit.test.ts`): the message types, `buildSnapshot` (from the tickets
   and Inbox the page already holds, every list capped by `LIMITS`), `diffEvents` (runs and questions), `shipEvent`,
   and `readRequest`, the only door back in (ready, open ticket / chat / inbox for ids the board holds).
 - `frame.ts`: how a look runs locked down: two nested `sandbox="allow-scripts"` srcdoc frames, a content security
@@ -13,7 +13,9 @@ to open a ticket, its chat or the Inbox.
   a look that tries is switched off. Kit 4: a look's `drag` note (kept in the host frame, `DRAG_MS`) lets a long mouse
   drag still give its one move; `frame.test.ts` runs the host's script on its own.
 - `LookView.tsx`: the board area for a look: loads its page, sends `board`, `pictures` and `event` messages, opens
-  what it asks for (one open per tap), answers every `move` with `moved` (kit 4: ok, or a short why), and falls back to the plain board with a note when it isn't ready in
+  what it asks for (one open per tap), answers every `move` with `moved` (kit 4: ok, or a short why) and every `page` with `paged` (kit 5, built-in
+  looks only: one Done page from the server per ask via App's `donePage`, one at a time; the last `PAGED_IDS` paged ids
+  open like held ones), and falls back to the plain board with a note when it isn't ready in
   `READY_MS`, fails or needs a newer kit. A look that tries to leave its page is switched off (`switchOffLook` in
   lookChoice.ts) until the user picks it again. `LookArea` picks the plain board or the look, and shows that note.
 - `lookTrust.ts` (tested in `lookTrust.test.ts`): looks this device allowed. A look that isn't built in (`user:<id>`)
