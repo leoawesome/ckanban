@@ -596,12 +596,24 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         let mut hooks = bb.pause_hooks();
         let w = helper.watch.clone();
         hooks.waiting = Some(Arc::new(move |p: &browsers::board_browsers::Pause| {
-            let (w, slug, id, name, site) = (w.clone(), p.holder.slug.clone(), p.holder.id.clone(), p.browser_name.clone(), p.site_name());
+            let (w, slug, id, bid, name, site) = (w.clone(), p.holder.slug.clone(), p.holder.id.clone(), p.browser.clone(), p.browser_name.clone(), p.site_name());
             tokio::spawn(async move {
-                if let Some(e) = w.sign_in_waiting(&slug, &id, &name, &site).await {
+                if let Some(e) = w.sign_in_waiting(&slug, &id, &bid, &name, &site).await {
                     eprintln!("[browsers] sign-in reminder for {slug}/{id}: one channel failed: {e}");
                 }
             });
+        }));
+        // The pause ended (Done, carry on; the 30-minute stop; its run ended): its sign-in alert moves to Handled.
+        // Weak: the hook lives inside the browsers it asks.
+        let before = hooks.changed.take();
+        let (hc, weak) = (helper.core.clone(), Arc::downgrade(bb));
+        hooks.changed = Some(Arc::new(move |p: &browsers::board_browsers::Pause| {
+            if let Some(f) = &before {
+                f(p);
+            }
+            if weak.upgrade().is_some_and(|bb| bb.sign_in_pause_view(&p.holder.slug, &p.holder.id).is_none()) {
+                hc.sign_in_ended(&p.holder.slug, &p.holder.id);
+            }
         }));
         let r = runs.clone();
         hooks.expired = Some(Arc::new(move |p: &browsers::board_browsers::Pause| {

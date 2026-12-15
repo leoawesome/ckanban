@@ -692,7 +692,7 @@ a ticket's list, by `browsers` or by `chrome` (both 403 for a run, a huddle help
 | POST | `/api/board-browsers/:id/tab` | `{token, target}`: the run's secret and the id of the tab its tools work in now (sent by `browser-mcp` when it selects a tab: on a shared browser only a tab it opened) | 200 `{ok: true}`; kept in memory until the run ends | 400 not a tab id, 403 no live run has that secret or its run didn't pick this browser |
 | POST | `/api/board-browsers/:id/sign-in-pause` | `{token, site?, url?, waitMs?}`: the run's secret from its `browser-mcp --claim`; `url` an http(s) sign-in page | 200 `{state: "waiting" \| "done" \| "expired", site, siteName, browser, waitedMs, url}` | 403 no live run has that secret or its run didn't pick this browser, 404 unknown browser |
 | POST | `/api/board-browsers/:id/sign-in-pause/open` | `{slug, ticket}`; user only | 200 `{ok: true, opened, message}` (`openWindow()` at the pause's page) | 400 bad slug or ticket, 403, 404 no pause of that ticket on this browser, `BrowserError` |
-| POST | `/api/board-browsers/:id/sign-in-pause/done` | `{slug, ticket}`; user only | 200 `{ok: true}`: the run's waiting call answers `done` | 400, 403, 404 no pause of that ticket on this browser |
+| POST | `/api/board-browsers/:id/sign-in-pause/done` | `{slug, ticket}`; user only | 200 `{ok: true}`: the run's waiting call answers `done` | 400, 403, 404 no pause of that ticket on this browser (`error`: "This task isn't waiting for a sign-in any more."); the end settles the ticket's sign-in alert |
 | POST | `/api/board-browsers` | `{name, note?, sharing?}`; user only | 200 `BrowsersView` plus `added` (new id) | 403, `BrowserError` status |
 | PATCH | `/api/board-browsers` | `{ownChrome: boolean}`; user only | 200 `BrowsersView` | 403, 400 |
 | PATCH | `/api/board-browsers/:id` | `{name?, keepRunning?, startUrl?, note?, sharing?, default?}`; user only | 200 `BrowsersView` | 403, `BrowserError` |
@@ -776,18 +776,22 @@ from a board sets `frontDesk` to that board.
 Alerts (`GET /api/messages/alerts`, `rust/board/crates/helper/src/helper/alerts.rs`): an alert is a non-held `urgent` message or a
 practice alert; reminders fold into their alert (by wait record, else by item `key`) and an urgent message sent again
 for the same wait records joins it. Summaries, digests, held rows, pause notes, fallbacks, direct messages and tests
-are never alerts. An alert is open (in `waiting`, counted in `open`) while no Got it or Not urgent was tapped on any of
+are never alerts. An alert is open (in `waiting`, counted in `open`) while no Stop reminders or Not urgent was tapped on any of
 its messages and one of its tickets still waits: the ticket exists, its wait record is open and it wasn't opened after
 the newest urgent message. A practice alert is open until its tap, a newer practice alert or a day after it was sent.
 An urgent alert about no ticket (no items, like "Browser logged out") is open until its tap or a day after its newest
 message; another one with exactly the same `oneLine` while it is open joins its card as a reminder. A ticket's own
 `notify` with `urgent: true` while the helper is off opens a wait record too (kind `message`, told `direct`, its key on
 the message item), so it waits like any alert about one ticket: until the ticket is opened, a tap, or the ticket is
-deleted (`removed`).
+deleted (`removed`). A sign-in alert (a task waited 2 minutes in a sign-in pause) is one too: wait record
+`<board>/<ticket>|signin` (kind `message`, told `direct`), message item `{key, board, boardName, ticketId, title}` and
+a top-level `signIn: {browserId, browserName, site}` on the message (and on its card); it settles as `opened` when the
+pause ends (Done, carry on; the 30-minute stop; its run ends) or the ticket is opened. Older sign-in alerts have
+`items: []` and no `signIn`, and stay alerts about no ticket.
 - card, newest first: `{id (newest message), firstId, key (null unless one ticket), at (first message), lastAt,
   oneLine (newest urgent message, not clipped), board, boardName, ticketId, title (null unless one ticket), reminders,
   tickets (0 for practice and for an alert about no ticket, whose key, board, boardName, ticketId and title are null),
-  practice?: true}`.
+  practice?: true, signIn?: {browserId, browserName, site}}`.
 - handled row (stopped waiting in the last 7 days, newest first, at most 50): `{id, key, oneLine, board, boardName,
   ticketId, title, how, at, practice?}`. `how`: `got-it`, `not-urgent`, `opened` (ticket opened or its message wait
   closed by opening), `stopped` (answered, moved, done, cleared, or its wait record gone), `expired` (a practice

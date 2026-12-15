@@ -164,12 +164,12 @@ pub fn label(c: &str) -> String {
     }
 }
 
-/// Why an item's reminders had stopped before a Got it, in plain words.
+/// Why an item's reminders had stopped before a Stop reminders tap, in plain words.
 pub fn stopped_why(why: &str) -> String {
     match why {
         "opened" => "you opened it",
         "answered" => "it was answered",
-        "got-it" => "you tapped Got it",
+        "got-it" => "you tapped Stop reminders",
         "not-urgent" => "you tapped Not urgent",
         "expired" => "their time ran out",
         "off" => "the helper was turned off",

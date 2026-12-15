@@ -351,3 +351,33 @@ async fn the_same_words_after_the_backup_went_get_a_backup_of_their_own() {
     let r = rig.say("Server down", true).await.unwrap();
     assert_eq!(r["telegramBackup"]["inMin"], json!(10), "{r}");
 }
+
+/// A sign-in alert names its task (15 Dec: stored with `items: []`, so the Alerts card couldn't tell which task waits)
+/// and the browser it waits in; it waits on the Alerts page until the pause ends, then moves to Handled.
+#[tokio::test]
+async fn a_sign_in_alert_carries_its_task_and_settles_when_the_pause_ends() {
+    let rig = Rig::new("sign-in", true, None);
+    assert!(rig.h.watch.sign_in_waiting("p", "t2", "b_1", "Work", "notion.so").await.is_none());
+    let m = rig.h.core.lock().messages.list_newest(false).into_iter().next().expect("the stored alert");
+    assert_eq!(m["level"], json!("urgent"));
+    assert_eq!(m["items"], json!([{ "key": "p/t2|signin", "board": "p", "boardName": "Product", "ticketId": "t2", "title": "Kitchen quote" }]), "{m:?}");
+    assert_eq!(m["signIn"], json!({ "browserId": "b_1", "browserName": "Work", "site": "notion.so" }), "{m:?}");
+    let a = rig.h.core.alerts();
+    assert_eq!(a.open, 1, "{:?}", a.to_json());
+    assert_eq!(a.waiting[0]["ticketId"], json!("t2"));
+    assert_eq!(a.waiting[0]["key"], json!("p/t2|signin"));
+    assert_eq!(a.waiting[0]["signIn"]["browserId"], json!("b_1"), "{:?}", a.to_json());
+
+    rig.advance(MIN);
+    rig.h.core.sign_in_ended("p", "t2");
+    let a = rig.h.core.alerts();
+    assert_eq!(a.open, 0, "{:?}", a.to_json());
+    assert_eq!(a.handled[0]["ticketId"], json!("t2"));
+    assert_eq!(a.handled[0]["how"], json!("opened"));
+    // No reminder after it settled.
+    for _ in 0..4 {
+        rig.advance(5 * MIN);
+        rig.tick().await;
+    }
+    assert!(rig.sends("reminder").is_empty(), "{:?}", rig.log.lock());
+}

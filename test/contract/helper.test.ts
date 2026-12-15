@@ -751,7 +751,7 @@ describe("Telegram (a local fake Bot API)", () => {
     expect(alert.body.chat_id).toBe(CHAT);
     expect(String(alert.body.text)).toContain("Your phone didn't get this urgent alert, so it comes here.");
     alertId = msgIdOf(alert.body);
-    // Got it / Not urgent buttons on an urgent alert, with the stored message's id.
+    // Stop reminders / Not urgent buttons on an urgent alert, with the stored message's id.
     const gotIt = buttons(alert.body).find((x) => /^g:m_/.test(x))!;
     expect(buttons(alert.body)).toContain(`n:${gotIt.slice(2)}`);
 

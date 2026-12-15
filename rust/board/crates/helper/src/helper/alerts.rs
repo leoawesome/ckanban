@@ -6,7 +6,7 @@
 //! same wait records joins the same alert. Summaries, digests, held rows, pause notes, fallbacks, direct messages and
 //! tests are never alerts.
 //!
-//! An alert is open while the user hasn't tapped Got it or Not urgent on any of its messages and at least one of its
+//! An alert is open while the user hasn't tapped Stop reminders or Not urgent on any of its messages and at least one of its
 //! tickets still waits: the ticket exists, its wait record is open, and it wasn't opened after the newest urgent
 //! message. A practice alert is open until its tap, a newer practice alert, or a day after it was sent. An urgent
 //! alert about no ticket (like "Browser logged out") is open until its tap or a day after its newest message; the same
@@ -185,7 +185,7 @@ fn groups<'a>(newest: &'a [Msg], recs: &Records) -> Vec<Group<'a>> {
     out
 }
 
-/// The first Got it or Not urgent tapped on any of the alert's messages.
+/// The first Stop reminders or Not urgent tapped on any of the alert's messages.
 fn tap(g: &Group) -> Option<(&'static str, f64)> {
     g.msgs
         .iter()
@@ -368,6 +368,10 @@ fn pass(newest: &[Msg], recs: &[Rec], now: f64, title: &dyn Fn(&str, &str) -> Op
                 row.insert("tickets".into(), n.into());
                 if g.practice {
                     row.insert("practice".into(), true.into());
+                }
+                // A sign-in alert: its browser, for the card's Open window and Signed in, carry on.
+                if let Some(s) = g.alert.get("signIn").filter(|s| s.is_object()) {
+                    row.insert("signIn".into(), s.clone());
                 }
                 out.waiting.push(Value::Object(row));
             }
@@ -622,7 +626,7 @@ mod tests {
         set(&mut late, "oneLine", "line b1".into());
         let out = run(vec![a.clone(), a2.clone(), late.clone()], Vec::new(), 26 * 60 + 1, &[]);
         assert_eq!((out.open, out.waiting[0]["firstId"].clone(), out.handled.len()), (1, json!("b3"), 1));
-        // Got it ends it; the same line after the tap is a new alert.
+        // Stop reminders ends it; the same line after the tap is a new alert.
         let mut tapped = a.clone();
         set(&mut tapped, "tapped", json!({ "how": "got-it", "at": t(10) }));
         let out = run(vec![tapped.clone()], Vec::new(), 20, &[]);

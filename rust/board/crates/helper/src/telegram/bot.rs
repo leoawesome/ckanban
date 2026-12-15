@@ -491,7 +491,7 @@ impl Telegram {
         out.say(text, Say::default()).await;
     }
 
-    /// After Got it / Not urgent: the tapped message keeps only its Open link (and Mark done, Retry, Stop), and a
+    /// After Stop reminders / Not urgent: the tapped message keeps only its Open link (and Mark done, Retry, Stop), and a
     /// silent reply says what happened.
     async fn tapped(&self, chat_id: i64, msg: &Value, text: &str, buttons: Option<Value>) {
         let Some(message_id) = safe_i64(msg.get("message_id")) else { return };
@@ -545,7 +545,7 @@ impl Telegram {
         a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
     }
 
-    /// A helper action (Got it, Not urgent, the night answer, /waiting): its short reply.
+    /// A helper action (Stop reminders, Not urgent, the night answer, /waiting): its short reply.
     fn action(&self, v: Value) -> String {
         let r = self.helper.action(&v);
         r.get("text").and_then(Value::as_str).unwrap_or("").to_string()
@@ -569,7 +569,7 @@ impl Telegram {
             match &tap {
                 Tap::Alert(k, id) => {
                     text = self.action(json!({ "action": if *k == 'g' { "got-it" } else { "not-urgent" }, "messageId": id }));
-                    eprintln!("telegram: {} on {id}: {}", if *k == 'g' { "Got it" } else { "Not urgent" }, scrub(&text, &self.token()));
+                    eprintln!("telegram: {} on {id}: {}", if *k == 'g' { "Stop reminders" } else { "Not urgent" }, scrub(&text, &self.token()));
                 }
                 Tap::Night(k, id) => {
                     text = self.action(json!({ "action": "night", "messageId": id, "allow": *k == 'y' }));
@@ -597,7 +597,7 @@ impl Telegram {
             let msg = cq.get("message").cloned().unwrap_or(Value::Null);
             match &tap {
                 Tap::Alert(_, id) => {
-                    // After Got it on a practice alert: offer the night question next.
+                    // After Stop reminders on a practice alert: offer the night question next.
                     let ask = self.helper.action(&json!({ "action": "night-after", "messageId": id })).get("text").and_then(Value::as_str).map(str::to_string);
                     match ask {
                         Some(a) => self.tapped(chat_id, &msg, &format!("{text}\n\n{a}"), Some(night_buttons(id))).await,
@@ -758,7 +758,7 @@ impl Telegram {
         self.reply(chat, &text::briefing(false)).await;
     }
 
-    /// The channel's send (`TelegramBot.send`): plain text, sound only when urgent, Got it / Not urgent on messages
+    /// The channel's send (`TelegramBot.send`): plain text, sound only when urgent, Stop reminders / Not urgent on messages
     /// that remind. `m` is the helper's `OutMessage`.
     pub async fn send(&self, m: &Map<String, Value>) -> Value {
         let t = self.tg_settings();
@@ -781,7 +781,7 @@ impl Telegram {
         let mut rows: Vec<Value> = Vec::new();
         if let Some(id) = &message_id {
             if level == "urgent" || level == "reminder" || js::truthy(m.get("practice")) {
-                rows.push(json!([{ "text": "Got it", "callback_data": format!("g:{id}") }, { "text": "Not urgent", "callback_data": format!("n:{id}") }]));
+                rows.push(json!([{ "text": "Stop reminders", "callback_data": format!("g:{id}") }, { "text": "Not urgent", "callback_data": format!("n:{id}") }]));
             }
             rows.extend(ticket_rows);
             if js::truthy(m.get("nightAsk")) {
@@ -865,7 +865,7 @@ impl Telegram {
 
 /// What a button's callback_data asks.
 enum Tap {
-    /// `g:` Got it or `n:` Not urgent on a stored message.
+    /// `g:` Stop reminders (once "Got it"; the data stays `g:` so old buttons still work) or `n:` Not urgent on a stored message.
     Alert(char, String),
     /// `y:` / `x:` the night question.
     Night(char, String),

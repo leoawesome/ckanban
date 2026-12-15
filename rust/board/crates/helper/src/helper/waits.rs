@@ -121,6 +121,9 @@ pub fn question_hash(text: &str) -> String {
 }
 
 /// What makes a wait "the same wait" for a ticket.
+/// The identity of a sign-in alert's wait record (`<slug>/<id>|signin`): a `message` record the board told itself.
+pub const SIGN_IN_IDENTITY: &str = "signin";
+
 pub fn wait_identity(kind: &str, question: Option<&str>) -> String {
     match question.filter(|q| !q.is_empty()) {
         Some(q) if kind == "questions" => format!("q:{}", question_hash(q)),

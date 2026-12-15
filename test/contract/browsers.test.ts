@@ -481,7 +481,10 @@ describe("board browsers (/api/board-browsers)", () => {
     const answer = await waiting;
     expect(answer.data.state).toBe("done");
     expect((await getTicket(t)).signInPause).toBe(null);
-    expect((await user("POST", done, { slug: SLUG, ticket: t })).status).toBe(404);
+    // Done again (from an old alert): a plain-words error the page can show.
+    const again = await user("POST", done, { slug: SLUG, ticket: t });
+    expect(again.status).toBe(404);
+    expect(again.data.error).toBe("This task isn't waiting for a sign-in any more.");
 
     // A new pause ends with the run.
     expect((await d.api("POST", url, { token, site: "x.com", waitMs: 0 })).data).toMatchObject({ state: "waiting", site: "x.com" });
