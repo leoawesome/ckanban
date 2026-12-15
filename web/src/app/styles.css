@@ -3087,6 +3087,14 @@ button.badge.job-chip:hover { filter: brightness(0.96); text-decoration: underli
 .mcp-add label.check-row input { width: auto; flex: none; margin: 0; }
 .field-help-tight { margin-top: calc(-1 * var(--sp-2h)); }
 .badge.sched { background: var(--info-soft); color: var(--info); }
+/* A teammate's schedule made the ticket: its face and "@name" (team/TeammateChip.tsx) on the card and the ticket's header. */
+.badge.tm-chip { background: var(--surface-2); color: var(--text); padding-left: var(--sp-1); max-width: 100%; }
+.badge.tm-chip .tm-face, .badge.tm-chip .av-ai-wrap { flex: none; }
+/* On a phone's title line: the face and name only, no pill. */
+.badge.tm-chip.bare { background: none; padding: 0; font-size: inherit; color: var(--text); flex: none; }
+/* A schedule's ticket waiting in Ready for its AI or Claude account: why, in plain words. */
+.card-ai-wait { display: flex; align-items: flex-start; gap: var(--sp-2); margin-top: var(--sp-1); font-size: var(--fs-xs); color: var(--warn); }
+.card-ai-wait svg { flex: none; margin-top: var(--sp-1); }
 
 /* top bar: icon + label buttons, overflow menu */
 .btn.ghost.icon-label { color: var(--text); }
@@ -3951,6 +3959,17 @@ button.ro-card:hover { background: var(--surface-2); }
 .ro-card-k { font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
 .ro-card-v { font-size: var(--fs-md); overflow-wrap: anywhere; }
 .ro-card-warn { font-size: var(--fs-sm); color: var(--warn); }
+.ro-card-sub { font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
+.ro-card.warn .ro-card-sub { color: var(--text); }
+/* A schedule's sheet: "A teammate" above "An AI"; Claude's account choice under its name. */
+.ro-section { display: flex; flex-direction: column; gap: var(--sp-2); }
+.ro-section + .ro-section { border-top: 1px solid var(--border); padding-top: var(--sp-4); }
+.ro-mate { min-height: calc(var(--tap) + var(--sp-2)); }
+.ro-mate-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
+.ro-mate-text small { font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
+.ro-acct { margin: 0 var(--sp-3) var(--sp-2); }
+/* The schedules list: who runs it, with the face, at the start of the muted line. */
+.sched-who { display: inline-flex; align-items: center; gap: var(--sp-2); vertical-align: middle; }
 .tme-runs.open .ro-card { border-color: var(--accent); border-radius: var(--r-md) var(--r-md) 0 0; }
 .tme-runs-pick { border: 1px solid var(--accent); border-top: 0; border-radius: 0 0 var(--r-md) var(--r-md); padding: var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-3); }
 .ro-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-5); }

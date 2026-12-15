@@ -652,8 +652,11 @@ chat.
 - **Format:** JSON object, pretty +nl. **Type:** `Schedule` (`types.ts`). Schema: `schemas/schedule.schema.json`.
 - **Writer:** `Store.saveSchedule` (atomic), from `Scheduler.create/update/...` (`scheduler.ts`).
 - **Created** with, in this order: `id, name, title, cron, mode, body, enabled, skipIfRunning, tags, quiet, model,
-  partOf, browsers, createdAt, updatedAt, lastFiredAt: null, lastError: null, nextRunAt` (null when disabled). Older files may
+  teammate?, provider?, effort?, account?, partOf, browsers, createdAt, updatedAt, lastFiredAt: null, lastError: null, nextRunAt` (null when disabled). Older files may
   lack `tags`, `quiet`, `model`, `partOf`, `browsers` (the browser pick its tickets get, a ticket's `browsers` list, or null). `cron` has its whitespace collapsed to single spaces.
+- **Runs on** (`teammate`, `provider`, `effort`, `account`): written only when set, and removed again when cleared, so a
+  schedule that never set them keeps its bytes on every save and fire. `teammate` set: `provider`, `model`, `effort`
+  and `account` are cleared. `account` is a Claude account id (`claude-accounts.json`; `default` is A).
 - **Reader:** `JsonDir` (`json-dir.ts`): files matching `^[a-z0-9]+\.json$`, parsed once and kept by mtime/size; the
   folder's mtime is checked on every list, and every file is re-stat'ed every 5 min (`JSON_DIR_RECHECK_MS`) in the
   background. `getSchedule` reads the file every call. An unparseable file is left out of the list.

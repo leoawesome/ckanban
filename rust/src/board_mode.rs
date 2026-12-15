@@ -356,6 +356,12 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         port: public_port,
     });
     runs.set_schedules(schedules.clone());
+    // Schedules that run as a teammate: they read the team, and a teammate's rename rewrites them.
+    schedules.set_team(team.clone());
+    {
+        let weak = Arc::downgrade(&schedules);
+        team.set_rename_hook(Arc::new(move |old: &str, new: &str, boards: &[String]| weak.upgrade().map(|s| s.rename_teammate(old, new, boards)).unwrap_or_default()));
+    }
     let helper_runner: Arc<OnceLock<Arc<ckanban_board::helper::runner::HelperRunner>>> = Arc::new(OnceLock::new());
     core.tickets.set_hooks(Arc::new(Wired {
         git: Some(landing.clone()),

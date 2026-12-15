@@ -267,6 +267,10 @@ impl RunLoop {
             if self.folder_busy(slug, &t) {
                 continue;
             }
+            // Waits for its own AI or Claude account (`ai_wait`): the limit watcher's pass frees it.
+            if super::ai_wait::waits_for_ai(&t) {
+                continue;
+            }
             self.start(slug, &t.id, None, None);
         }
     }

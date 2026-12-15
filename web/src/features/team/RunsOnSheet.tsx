@@ -15,12 +15,13 @@ import { TeammateAvatar } from "./Team";
 import {
   aiOf, aiStateText, choiceProblem, defaultModel, effortsFor, goneModel, modelName, pickModel, runsOnText, runsOnWarning, standInFor, switchAi,
   type RunsOn, type RunsOnAi,
+  accountName, teammateRuns, type AccountName, type TeammateOption,
 } from "./runsOn";
 
 const clock = (iso: string) => clockTime(iso);
 
 /** The Runs on row: the AI's face, "Codex · GPT-6.3 Astra · high effort", and what happens when it can't run. */
-export function RunsOnCard({ ais, value, open, onOpen, label = "Runs on", action }: {
+export function RunsOnCard({ ais, value, open, onOpen, label = "Runs on", action, who, warning }: {
   ais: RunsOnAi[] | null;
   value: RunsOn;
   /** The picker is open in place under it (desktop). */
@@ -29,17 +30,27 @@ export function RunsOnCard({ ais, value, open, onOpen, label = "Runs on", action
   label?: string;
   /** Shown instead of the chevron (e.g. the in-place picker's Done). */
   action?: ReactNode;
+  /** Two lines, as a schedule shows it: a teammate ("@reviewer", its AI under it, `value` being the teammate's own) or the
+   *  AI with words after its name ("Claude · either account", the model and effort under it). */
+  who?: { teammate?: string | null; account?: string | null };
+  /** The line under it when it can't run as set; leave out for the teammate editor's (huddle stand-in) words. */
+  warning?: string | null;
 }) {
   const ai = aiOf(ais, value.provider);
   const standIn = standInFor(ais, value.provider);
-  const warn = runsOnWarning(ai, value, standIn ? AI_NAMES[standIn] : null, clock);
+  const warn = warning !== undefined ? warning : runsOnWarning(ai, value, standIn ? AI_NAMES[standIn] : null, clock);
   const [lead, ...rest] = runsOnText(ai, value).split(" · ");
+  const mate = who?.teammate;
   const body = (
     <>
-      <TeammateAvatar name={value.provider} size={40} />
+      {mate ? <TeammateAvatar name={mate} ai={value.provider} size={40} /> : <TeammateAvatar name={value.provider} size={40} />}
       <span className="ro-card-text">
         <span className="ro-card-k">{label}</span>
-        <span className="ro-card-v"><b>{lead}</b>{rest.length > 0 && <span className="muted"> · {rest.join(" · ")}</span>}</span>
+        {!who && <span className="ro-card-v"><b>{lead}</b>{rest.length > 0 && <span className="muted"> · {rest.join(" · ")}</span>}</span>}
+        {who && (mate
+          ? <><span className="ro-card-v"><b>@{mate}</b></span><span className="ro-card-sub">{lead} · {rest.join(" · ")}</span></>
+          : <><span className="ro-card-v"><b>{lead}</b>{who.account && <span className="muted"> · {who.account}</span>}</span>
+            <span className="ro-card-sub">{rest.join(" · ")}</span></>)}
         {warn && <span className="ro-card-warn">{warn}</span>}
       </span>
     </>
@@ -55,11 +66,15 @@ export function RunsOnCard({ ais, value, open, onOpen, label = "Runs on", action
 
 /** The choice: on a phone one list (each AI, its models under it: one tap picks both), on a desktop three columns
  *  (AI, that AI's models, efforts). Effort uses the picked AI's own names. */
-export function RunsOnPicker({ ais, value, onChange, columns }: {
+export function RunsOnPicker({ ais, value, onChange, columns, unpicked, aiExtra }: {
   ais: RunsOnAi[] | null;
   value: RunsOn;
   onChange: (v: RunsOn) => void;
   columns?: boolean;
+  /** Something else is picked (a schedule's teammate): no model is marked and effort is hidden until one is tapped. */
+  unpicked?: boolean;
+  /** One list only: a row under an AI's name (a schedule's Claude account choice). */
+  aiExtra?: Partial<Record<ProviderId, ReactNode>>;
 }) {
   const list = ais ?? [];
   const ai = aiOf(list, value.provider);
@@ -98,11 +113,12 @@ export function RunsOnPicker({ ais, value, onChange, columns }: {
         {list.map((a) => (
           <div key={a.id} className="ro-group">
             <AiHead ai={a} />
-            {(a.ready || a.id === value.provider) && <ModelRows ai={a} value={value} onChange={onChange} />}
+            {aiExtra?.[a.id]}
+            {(a.ready || a.id === value.provider) && <ModelRows ai={a} value={value} onChange={onChange} unpicked={unpicked} />}
           </div>
         ))}
       </div>
-      {effort}
+      {!unpicked && effort}
     </div>
   );
 }
@@ -140,8 +156,8 @@ function AiRow({ ai, on, onPick }: { ai: RunsOnAi; on: boolean; onPick: () => vo
 }
 
 /** The AI's models as radio rows; its default marked. An AI that marks no default (or lists none) gets a "default" row. */
-function ModelRows({ ai, value, onChange }: { ai: RunsOnAi; value: RunsOn; onChange: (v: RunsOn) => void }) {
-  const here = value.provider === ai.id;
+function ModelRows({ ai, value, onChange, unpicked }: { ai: RunsOnAi; value: RunsOn; onChange: (v: RunsOn) => void; unpicked?: boolean }) {
+  const here = !unpicked && value.provider === ai.id;
   const def = defaultModel(ai);
   const gone = here && goneModel(ai, value.model);
   const picked = here ? (gone ? null : value.model ?? def?.id ?? null) : undefined;
@@ -171,12 +187,14 @@ function ModelRows({ ai, value, onChange }: { ai: RunsOnAi; value: RunsOn; onCha
  * The Runs on sheet: a Modal (bottom sheet on a phone) with the picker and Done. `note`: a line above it (the
  * start-huddle screen: "Changes @qa on every board it's used on"). `doneLabel` (default "Done") and `secondary` (e.g.
  * "Open teammate") set the foot. A choice the AI would refuse can't be confirmed.
+ * A schedule adds `teammates` (an "A teammate" list above "An AI"; picking one wins over the AI) and `accounts` (under
+ * Claude: either account, only A, only B); Done then also passes which teammate and account were picked.
  */
-export function RunsOnSheet({ title, ais, value, onDone, onClose, note, doneLabel = "Done", secondary, busy, head, remove, error }: {
+export function RunsOnSheet({ title, ais, value, onDone, onClose, note, doneLabel = "Done", secondary, busy, head, remove, error, teammates, accounts }: {
   title: string;
   ais: RunsOnAi[] | null;
   value: RunsOn;
-  onDone: (v: RunsOn) => void;
+  onDone: (v: RunsOn, more: { teammate: string | null; account: string | null }) => void;
   onClose: () => void;
   note?: ReactNode;
   doneLabel?: string;
@@ -189,24 +207,85 @@ export function RunsOnSheet({ title, ais, value, onDone, onClose, note, doneLabe
   remove?: { label: string; onClick: () => void };
   /** The parent's save failed. */
   error?: string | null;
+  /** The teammates to pick from (null while loading) and the one picked (null: the AI below). */
+  teammates?: { list: TeammateOption[] | null; value: string | null; note?: ReactNode };
+  /** Claude's accounts and the one picked (null: either account); shown only with two or more. */
+  accounts?: { list: AccountName[] | null; value: string | null };
 }) {
   const [v, setV] = useState(value);
-  const problem = choiceProblem(aiOf(ais, v.provider), v);
-  const same = v.provider === value.provider && v.model === value.model && v.effort === value.effort;
+  const [mate, setMate] = useState(teammates?.value ?? null);
+  const [account, setAccount] = useState(accounts?.value ?? null);
+  const problem = mate ? null : choiceProblem(aiOf(ais, v.provider), v);
+  const same = v.provider === value.provider && v.model === value.model && v.effort === value.effort
+    && mate === (teammates?.value ?? null) && account === (accounts?.value ?? null);
+  const pickAi = (x: RunsOn) => { setMate(null); setV(x); };
+  const claude = aiOf(ais, "claude");
+  const accountList = accounts?.list ?? [];
+  const accountRow = accounts && accountList.length > 1 && (
+    <div className="segmented ro-seg ro-acct" role="radiogroup" aria-label="Claude account">
+      {[null, ...accountList.map((a) => a.id)].map((id) => {
+        const on = !mate && v.provider === "claude" && account === id;
+        const label = id ? `Only ${accountName(id, accountList)}` : "Either account";
+        return (
+          <button key={id ?? "either"} type="button" role="radio" aria-checked={on} className={on ? "on" : undefined}
+            onClick={() => { setAccount(id); if (mate || v.provider !== "claude") pickAi(claude ? switchAi(claude, v.effort) : { provider: "claude", model: null, effort: v.effort }); }}>
+            {label}
+          </button>
+        );
+      })}
+    </div>
+  );
   return (
     <Modal title={title} onClose={onClose} className="ro-sheet" guard={!same} guardKind="changes">
       <div className="ro-body">
         {head}
         {note && <p className="ro-note">{note}</p>}
-        <RunsOnPicker ais={ais} value={v} onChange={setV} />
+        {teammates && (
+          <section className="ro-section" aria-labelledby="ro-mates">
+            <div className="ro-step" id="ro-mates">A teammate</div>
+            <TeammateRows ais={ais} list={teammates.list} value={mate} onPick={setMate} />
+            {teammates.note && <p className="ro-note">{teammates.note}</p>}
+          </section>
+        )}
+        {teammates ? (
+          <section className="ro-section" aria-labelledby="ro-ais">
+            <div className="ro-step" id="ro-ais">An AI</div>
+            <RunsOnPicker ais={ais} value={v} onChange={pickAi} unpicked={!!mate} aiExtra={accountRow ? { claude: accountRow } : undefined} />
+          </section>
+        ) : <RunsOnPicker ais={ais} value={v} onChange={pickAi} aiExtra={accountRow ? { claude: accountRow } : undefined} />}
         {(problem || error) && <p className="form-error" role="alert">{problem || error}</p>}
       </div>
       <div className="ro-foot">
         {remove && <button type="button" className="btn ghost danger ro-remove" onClick={remove.onClick} disabled={busy}>{remove.label}</button>}
         {secondary && <button type="button" className="btn" onClick={secondary.onClick} disabled={busy}>{secondary.label}</button>}
-        <button type="button" className="btn primary" disabled={!!problem || busy} onClick={() => onDone(v)}>{busy ? "Saving…" : doneLabel}</button>
+        <button type="button" className="btn primary" disabled={!!problem || busy}
+          onClick={() => onDone(v, { teammate: mate, account: mate || v.provider !== "claude" ? null : account })}>{busy ? "Saving…" : doneLabel}</button>
       </div>
     </Modal>
+  );
+}
+
+/** The teammates as radio rows: face with its AI's badge, @handle, what it does and what it runs on. */
+function TeammateRows({ ais, list, value, onPick }: { ais: RunsOnAi[] | null; list: TeammateOption[] | null; value: string | null; onPick: (name: string) => void }) {
+  if (!list) return <p className="muted small">Loading the teammates…</p>;
+  if (!list.length) return <p className="muted small">No teammates yet. Make one on the Team tab.</p>;
+  return (
+    <div role="radiogroup" aria-label="Teammate">
+      {list.map((t) => {
+        const runs = teammateRuns(t);
+        const on = value === t.name;
+        return (
+          <button key={t.name} type="button" role="radio" aria-checked={on} className={`ro-model ro-mate${on ? " on" : ""}`} onClick={() => onPick(t.name)}>
+            <TeammateAvatar name={t.name} ai={runs.provider} size={36} />
+            <span className="ro-mate-text">
+              <b>@{t.name}</b>
+              <small>{[t.about, runsOnText(aiOf(ais, runs.provider), runs, true)].filter(Boolean).join(" · ")}</small>
+            </span>
+            <span className="ro-dot" aria-hidden />
+          </button>
+        );
+      })}
+    </div>
   );
 }
 

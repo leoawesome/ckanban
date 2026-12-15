@@ -1057,8 +1057,49 @@ fixed variables win) and their names in the run note; the Telegram front desk's 
 Prefix `/api/profiles/:slug/schedules`. A request with `x-ckanban-run` whose ticket id matches `t_...` is credited to
 that ticket (`ScheduleEditor`: `{ticketId}`, plus `board` when the run's board, the header's first part, is another
 known board), else to the user. History and `pausedBy` look that ticket up on its own board. Input fields (`ScheduleInput`): `name, title, body, mode, cron,
-enabled, skipIfRunning, tags, quiet, model, partOf, browsers`. The view is `Schedule` plus `summary` (cron in words), `active`,
+enabled, skipIfRunning, tags, quiet, model, teammate, provider, effort, account, partOf, browsers`. The view is `Schedule` plus `summary` (cron in words), `active`,
 `partOfTitle?`.
+
+**Runs on.** A schedule runs on a teammate or on an AI. `teammate` (a name, `@` optional) sets the others to null; else
+`provider` (`claude|codex|gemini|grok`, null = the board's AI), `model`, `effort` (null = the AI's default) and, for
+Claude only, `account` (a Claude account id, `default` is A; null = either account, which switches by itself). Each is
+optional, null or `""` clears it, and missing means today's behaviour; a cleared or unset one isn't written to the file.
+Refusals (400, `{"error"}`): `There is no teammate @x on this board. Pick one from the Team tab, or leave teammate empty
+to pick an AI.`; `"x" is not an AI. Use ...`; `There is no Claude account "z". Use default (A), b (B), or leave account
+empty for either account.`; `An account can only be picked for Claude: leave account empty for Codex.`; a model or
+effort the AI doesn't offer gets the teammate save's words (`Codex has no model "x". Pick one of: ...`, `Codex's
+gpt-6.1-sol offers the efforts low, medium, high; "max" isn't one of them.`). Claude still takes any model id the old
+check took. Picking another `provider` without a `model`/`effort` drops ones the new AI doesn't offer. A teammate is
+checked only when the request sets it, so a schedule whose teammate went away can still be edited or paused.
+
+List rows of a teammate schedule add `teammateAi: {provider, model, effort}` (the teammate's AI now), or
+`teammateGone: true` when it no longer exists (no `teammateAi` then).
+
+```json
+{ "id": "q8w3n2xk", "name": "Weekly design check", "model": null, "teammate": "designer", "summary": "...",
+  "teammateAi": { "provider": "codex", "model": "gpt-6.3-astra", "effort": "high" } }
+{ "id": "p2m9x0aa", "name": "Inbox", "model": "sonnet", "provider": "claude", "effort": "high", "account": "b" }
+```
+
+What a fire does with it:
+- The ticket gets `provider`, `model` and `effort` (a teammate's as it is then; an `account` alone makes `provider`
+  `claude`). A teammate ticket also gets `teammate` (the name, for the card's face) and `teammatePrompt`; every run of
+  it gets that prompt as its instructions ("You work this ticket as the teammate @x. Your instructions as @x: ...").
+- `account` set: the ticket gets `accountPin`. Every run uses that account (Claude in Chrome only when it is Chrome's
+  account); a run cut off by its limit waits for that account's reset and never carries on with another account. The
+  user's "Run on B" tap clears the pin. Other tickets keep switching as before.
+- A pinned account at its limit or signed out, or another AI (`provider` not Claude, a teammate's too) at its limit,
+  signed out or not installed: the ticket is still made, waits in Ready with `waitsForAi`
+  (`{provider, account?, why, limit, resetAt, since}`, `lastActivity` = `why`), and starts once that AI or account can
+  run (checked every 30 s; a limit with a known reset counts as over at that time). It never moves to another AI or
+  account. The `fired` History entry's `note` says which and why, e.g. `Claude B is at its limit until 14:00, the run
+  waits for it.`, `Codex isn't signed in, the run waits.` (after the partOf note when there is one); when it starts, the
+  ticket gets the note `Codex can run now: the run starts.` Claude on either account: today's rule, no wait.
+- A teammate that no longer exists: no ticket; an `error` History entry `Didn't run: @x no longer exists` and
+  `lastError` with the same words.
+- Renaming a teammate (`POST /huddle-presets/:name/rename`) rewrites `teammate` on every schedule that names it, on the
+  boards whose squads it rewrites (an `updated` History entry by the user, `fields: ["teammate"]`,
+  `previous.teammate`); the rename answer adds `schedules: ["<board>:<id>"]`.
 
 `browsers` is the browser pick every ticket it creates gets as its own, in a ticket's shape (`[{kind: "any"|"board"|"chrome"|"ask",
 id?, note?}]`, see "Browser picks", checked as a ticket's: a Chrome or board browser the Browsers window doesn't know is 400 `browsers: ...`,
@@ -1179,7 +1220,7 @@ Prefix `/api/profiles/:slug`. Writes here refuse `x-ckanban-run` and `x-ckanban-
 | GET | `/huddle-presets` | | 200 the Team list: `@main` and the user's teammates (global and board), each with its AI settled (see "Teammates: AI, model and effort") and `about`; built-ins the user never changed are not in it (they are the gallery) | |
 | POST | `/huddle-presets` | preset fields plus `scope?` | 201 saved teammate (as the list shows it) | 403, 400 bad field or a model or effort its AI would refuse |
 | PUT | `/huddle-presets/:name` | preset fields plus `scope?` (name from the path) | 200 saved teammate | 403, 400 as POST |
-| POST | `/huddle-presets/:name/rename` | `{name, scope?}` (the new name) | 200 `{teammate, squads}`: renamed at its level (the one asked, else the one in effect); every squad seat naming it (`preset` or `teammate`) follows: a board teammate's squads on this board, an all-boards teammate's squads for all boards and on every board without its own teammate of that name. `squads` lists `<scope>:<squad>` changed. Its notes files move with it, every line kept (onto a file under the new name, the lines it lacks are added; the all-boards file is copied, not moved, while a board keeps its own teammate of the old name); `notesNotMoved` (only when some file couldn't be written) lists the files left whole under the old name | 403 run/huddle header, 400 no name or `main`, 404 no such teammate, 409 the new name is taken (any teammate here or for all boards, `main`, a reserved handle) |
+| POST | `/huddle-presets/:name/rename` | `{name, scope?}` (the new name) | 200 `{teammate, squads, schedules}`: renamed at its level (the one asked, else the one in effect); every squad seat naming it (`preset` or `teammate`) follows: a board teammate's squads on this board, an all-boards teammate's squads for all boards and on every board without its own teammate of that name. `squads` lists `<scope>:<squad>` changed; schedules on those boards that run as it follow too, `schedules` lists `<board>:<id>` changed. Its notes files move with it, every line kept (onto a file under the new name, the lines it lacks are added; the all-boards file is copied, not moved, while a board keeps its own teammate of the old name); `notesNotMoved` (only when some file couldn't be written) lists the files left whole under the old name | 403 run/huddle header, 400 no name or `main`, 404 no such teammate, 409 the new name is taken (any teammate here or for all boards, `main`, a reserved handle) |
 | DELETE | `/huddle-presets/:name` | query `scope?` | 200 `{reset, presets}` (`presets`: the Team list; `reset: true` when the user's own one for all boards shows again) | 403, 404 not at this level, 409 a built-in |
 | GET | `/teammate-gallery` | | 200 `{default, ais, entries}` (below) | 404 board |
 | POST | `/teammate-gallery/:name` | `{scope?}` or no body | 201 `{teammate, scope, where}`: the teammate made from entry `:name` | 403 run/huddle header, 404 no such entry (`main` included), 400 bad scope |

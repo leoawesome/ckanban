@@ -21,6 +21,9 @@ pub mod history;
 pub mod jobs;
 pub mod loops;
 pub mod passbook;
+pub mod runs_on;
+#[cfg(test)]
+mod runs_on_tests;
 pub mod routes;
 pub mod scheduler;
 pub mod script;
@@ -88,6 +91,8 @@ pub type Alert = Arc<dyn Fn(&str, &str, &str) + Send + Sync>;
 pub struct Schedules {
     pub d: Deps,
     alert: std::sync::OnceLock<Alert>,
+    /// The teammates, for schedules that run as one (set once the team exists; without it no teammate is known).
+    team: std::sync::OnceLock<Arc<crate::team::Team>>,
     pub files: Arc<Files>,
     /// Ticket spend, for a schedule's spend over 7 days.
     spend: ckanban_core::spend::SpendIndex,
@@ -158,6 +163,7 @@ impl Schedules {
         let s = Arc::new(Schedules {
             d,
             alert: std::sync::OnceLock::new(),
+            team: std::sync::OnceLock::new(),
             files,
             spend,
             fire_lock: Mutex::new(()),
@@ -180,6 +186,18 @@ impl Schedules {
 
     pub fn now(&self) -> f64 {
         ckanban_core::time::now_ms()
+    }
+
+    /// The board's teammates, for schedules that run as one (`runs_on`).
+    pub fn set_team(&self, t: Arc<crate::team::Team>) {
+        let _ = self.team.set(t);
+    }
+
+    /// The user's teammates on board `slug` with their AI settled (`Team::teammates`, without @main); none before
+    /// `set_team`. A few small files.
+    pub fn teammates(&self, slug: &str) -> Vec<Obj> {
+        let Some(t) = self.team.get() else { return Vec::new() };
+        t.teammates(slug).into_iter().filter(|p| p.get("name").and_then(Value::as_str).is_some_and(|n| n != "main")).collect()
     }
 
     fn emit(&self, body: Value) {

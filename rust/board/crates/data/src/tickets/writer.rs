@@ -19,6 +19,10 @@ use ckanban_core::time::{iso, now_ms};
 use parking_lot::{Mutex, RwLock};
 use serde_json::{Map, Value, json};
 
+/// The key of `create`'s input holding fields written onto the new ticket as they are (`NewTicket::extra`): set only
+/// by in-process callers such as a schedule's fire.
+pub const EXTRA_FIELDS: &str = "_extraFields";
+
 use super::hooks::{BoardHooks, NoHooks};
 use super::norm::{normalize_needs, normalize_tags, starred_title};
 use crate::api::RunControl;
@@ -466,6 +470,8 @@ impl Tickets {
             chrome: s("chrome"),
             browsers: input.get("browsers").filter(|b| b.is_array()).cloned(),
             remote_agent: s("remoteAgent"),
+            // Only in-process callers set this key (a schedule's fire); the ticket routes build their own input.
+            extra: input.get(EXTRA_FIELDS).and_then(Value::as_object).cloned(),
         };
         let parent_id = nt.parent_id.clone();
         let t = {

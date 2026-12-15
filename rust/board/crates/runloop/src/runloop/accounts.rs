@@ -83,12 +83,15 @@ impl RunLoop {
         }
         let now = self.now();
         let root = self.root.clone();
+        // Pinned to its account ("only B", `accountPin`): it marks the account out like any run, then waits for that
+        // account's reset instead of carrying on with another.
+        let pinned = super::ai_wait::account_pin(&t).is_some();
         let (switch, to) = accounts::update(&root, |a| {
             if a.list.len() < 2 {
                 return (false, (None, None));
             }
             let s = a.ran_out(&root, &acct, reset, now);
-            let to = a.carry_on_with(&root, &acct, chrome, now).map(|x| x.name.clone());
+            let to = if pinned { None } else { a.carry_on_with(&root, &acct, chrome, now).map(|x| x.name.clone()) };
             (true, (s, to))
         })
         .map_err(|e| eprintln!("[board] Claude accounts: could not save: {e}"))
@@ -146,6 +149,7 @@ impl RunLoop {
         t.s("outcome") == Some("limit")
             && t.status != "done"
             && !chrome
+            && super::ai_wait::account_pin(t).is_none()
             && t.get("autoContinue") != Some(&Value::Bool(false))
             && waits_on.is_some_and(|w| w != to.active && to.out.contains_key(w))
     }
@@ -211,7 +215,8 @@ impl RunLoop {
             return Err(RunError { status: 409, message: "no other Claude account has usage left and is signed in".into() });
         };
         let name = to.name.clone();
-        self.patch(slug, id, obj(json!({ "noChromeRun": { "account": to.id, "at": ckanban_core::time::iso(self.now()), "chrome": chrome } })))?;
+        // The user's own tap: a schedule's account pin (`accountPin`) gives way to it.
+        self.patch(slug, id, obj(json!({ "noChromeRun": { "account": to.id, "at": ckanban_core::time::iso(self.now()), "chrome": chrome }, "accountPin": null })))?;
         let a_name = a.get(&a.chrome).map(|c| c.name.clone()).unwrap_or_else(|| "A".into());
         if chrome {
             self.note(slug, id, &format!("Running on {name} from now on, without Claude in Chrome. Tap Use {a_name} again to switch back."));
@@ -283,6 +288,10 @@ impl RunLoop {
             return false;
         }
         if t.get("limit").and_then(|l| l.get("provider")).is_some_and(|p| !p.is_null()) {
+            return false;
+        }
+        // Pinned to its account: only that account's reset carries it on.
+        if super::ai_wait::account_pin(t).is_some() {
             return false;
         }
         let Some(c) = self.no_chrome_choice(slug, t) else { return false };

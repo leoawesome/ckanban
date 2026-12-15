@@ -177,6 +177,9 @@ pub struct NewTicket {
     pub browsers: Option<Value>,
     /// The remote agent that made it (its name), when one did through the board's `/mcp` address.
     pub remote_agent: Option<String>,
+    /// Fields a trusted caller writes as they are, after all the others (a schedule's `teammate`, `teammatePrompt`,
+    /// `accountPin`, `waitsForAi`, `lastActivity`); null values are left out. Never filled from a user's request.
+    pub extra: Option<Map<String, Value>>,
 }
 
 /// `createTicket`'s ticket (not written): `id`, `order` (the column's entry order) and `at` (now) come from the caller.
@@ -241,6 +244,12 @@ pub fn new_ticket(input: NewTicket, id: &str, order: f64, at: &str) -> Ticket {
     for (k, v) in fields {
         if let Some(v) = v {
             put(k, v);
+        }
+    }
+    for (k, v) in input.extra.into_iter().flatten() {
+        // Over a field the ticket starts with as null (`lastActivity`), never over one it was given.
+        if !v.is_null() && m.get(&k).is_none_or(Value::is_null) {
+            m.insert(k, v);
         }
     }
     Ticket { meta: m, body: input.body }

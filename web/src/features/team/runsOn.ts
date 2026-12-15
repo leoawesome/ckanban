@@ -143,3 +143,25 @@ export function runsOnWarning(ai: RunsOnAi | null, v: RunsOn, standIn: string | 
 export function standInFor(ais: RunsOnAi[] | null | undefined, ai: ProviderId): ProviderId | null {
   return ais?.find((a) => a.id !== ai && a.canRun)?.id ?? null;
 }
+
+/** An account as the choice needs it (GET /api/claude-signin/accounts: id and "A"/"B"). */
+export interface AccountName {
+  id: string;
+  name: string;
+}
+
+/** A teammate as the sheet lists it (the fields of a HuddlePreset it needs; not imported here, so tests stay DOM-free). */
+export interface TeammateOption {
+  name: string;
+  provider?: ProviderId | null;
+  model: string | null;
+  effort?: string | null;
+  about?: string;
+}
+
+/** "A" for "default"; the id itself when the list doesn't have it (an account removed since). */
+export const accountName = (id: string, accounts: AccountName[] | null | undefined) => accounts?.find((a) => a.id === id)?.name ?? id;
+
+/** The teammate's own AI, model and effort (a teammate with no AI set runs on Claude). */
+export const teammateRuns = (t: Pick<TeammateOption, "provider" | "model" | "effort">): RunsOn =>
+  ({ provider: t.provider ?? "claude", model: t.model ?? null, effort: t.effort ?? null });

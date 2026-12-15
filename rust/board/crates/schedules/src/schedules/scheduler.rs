@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use super::cron;
 use super::files::Obj;
+use super::runs_on;
 use super::text::{fill_title, links_in, quiet_days, schedule_spend};
 use super::{Fail, Schedules, fail, js_str, now_iso, obj, st};
 use crate::runs::js;
@@ -20,7 +21,7 @@ const MISSED_AFTER_MS: f64 = 90_000.0;
 const HISTORY_LIMIT: usize = 100;
 /// Old prompt, title or cron kept in an "updated" history entry, cut to this many characters.
 const PREVIOUS_MAX: usize = 2000;
-const EDITABLE: [&str; 12] = ["name", "title", "body", "mode", "cron", "enabled", "skipIfRunning", "tags", "quiet", "model", "partOf", "browsers"];
+const EDITABLE: [&str; 16] = ["name", "title", "body", "mode", "cron", "enabled", "skipIfRunning", "tags", "quiet", "model", "teammate", "provider", "effort", "account", "partOf", "browsers"];
 
 static MODEL_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._\-\[\]]{0,79}$").unwrap());
 pub(crate) static ID_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_-]{1,80}$").unwrap());
@@ -109,6 +110,20 @@ impl Schedules {
                 v.insert("modelGone".into(), g.into());
             }
         }
+        // A teammate schedule: the teammate's AI now (`teammateAi`), or `teammateGone` when it no longer exists (it
+        // doesn't fire then). The team's small files are read only for such a row.
+        if let Some(tm) = s.get("teammate").and_then(Value::as_str).filter(|t| !t.is_empty()) {
+            let team = self.teammates(slug);
+            match runs_on::find(&team, tm) {
+                Some(p) => {
+                    let (provider, model, effort) = runs_on::teammate_ai(p);
+                    v.insert("teammateAi".into(), json!({ "provider": provider, "model": model, "effort": effort }));
+                }
+                None => {
+                    v.insert("teammateGone".into(), Value::Bool(true));
+                }
+            }
+        }
         if !js::truthy(s.get("enabled"))
             && let Some((at, by)) = h.last_pause
         {
@@ -164,6 +179,18 @@ impl Schedules {
             }
             model = if m.is_empty() { Value::Null } else { m.into() };
         }
+        // Runs on: a teammate, or an AI with its model, effort and (Claude) account (`runs_on`).
+        let runs_on = {
+            let ai_touched = ["provider", "model", "effort"].iter().any(|k| input.contains_key(*k));
+            let ais = if ai_touched { self.d.runs.ai_infos() } else { Vec::new() };
+            let names: Vec<String> = if js::truthy(input.get("teammate")) {
+                self.teammates(slug).iter().filter_map(|p| p.get("name").and_then(Value::as_str).map(str::to_string)).collect()
+            } else {
+                Vec::new()
+            };
+            let accounts = ckanban_core::claude_accounts::Accounts::load(&self.d.root);
+            runs_on::check(input, base, model.as_str().map(str::to_string), &ais, &accounts, &names).map_err(|e| fail(400, e))?
+        };
         let mut part_of = base_or("partOf", Value::Null);
         if let Some(v) = input.get("partOf") {
             let p = if v.is_null() { String::new() } else { js::trim(&js_str(v)).to_string() };
@@ -199,7 +226,7 @@ impl Schedules {
         };
         out.insert("tags".into(), tags);
         out.insert("quiet".into(), flag("quiet", false));
-        out.insert("model".into(), model);
+        runs_on::put(&mut out, &runs_on);
         out.insert("partOf".into(), part_of);
         out.insert("browsers".into(), browsers);
         Ok(out)
@@ -240,6 +267,7 @@ impl Schedules {
         let mut s = Obj::new();
         s.insert("id".into(), ckanban_core::atomic::new_id().into());
         s.extend(fields);
+        runs_on::strip_unset(&mut s);
         s.insert("createdAt".into(), at.clone().into());
         s.insert("updatedAt".into(), at.into());
         s.insert("lastFiredAt".into(), Value::Null);
@@ -261,6 +289,8 @@ impl Schedules {
         for (k, v) in fields {
             next.insert(k, v);
         }
+        // A schedule that never had them keeps its file as it was.
+        runs_on::strip_unset(&mut next);
         next.insert("updatedAt".into(), now_iso().into());
         let on = |o: &Obj| o.get("enabled") == Some(&Value::Bool(true));
         // Resuming starts from now (no backfill); edits that keep the timing keep the pending slot.
@@ -280,7 +310,7 @@ impl Schedules {
                     j(&next) != j(&current)
                 }
                 "quiet" => js::truthy(next.get("quiet")) != js::truthy(current.get("quiet")),
-                "model" | "partOf" | "browsers" => nul(&next, k) != nul(&current, k),
+                "model" | "teammate" | "provider" | "effort" | "account" | "partOf" | "browsers" => nul(&next, k) != nul(&current, k),
                 k => match (next.get(k), current.get(k)) {
                     (Some(a), Some(b)) => !js::strict_eq(a, b),
                     (None, None) => false,
@@ -306,6 +336,38 @@ impl Schedules {
         }
         self.emit_schedule(slug, id, Some(&next));
         Ok(next)
+    }
+
+    /// A teammate was renamed: every schedule on `boards` that runs as `old` runs as `new` now (one "updated" History
+    /// entry each, by the user). Answers what changed as `<board>:<id>`. Reads each board's schedule list (small,
+    /// kept by mtime).
+    pub fn rename_teammate(&self, old: &str, new: &str, boards: &[String]) -> Vec<String> {
+        let _g = self.fire_lock.lock();
+        let mut changed = Vec::new();
+        for slug in boards {
+            for listed in self.files.list_schedules(slug) {
+                if listed.get("teammate").and_then(Value::as_str) != Some(old) {
+                    continue;
+                }
+                let Some(mut s) = self.files.get_schedule(slug, st(&listed, "id")) else { continue };
+                if s.get("teammate").and_then(Value::as_str) != Some(old) {
+                    continue;
+                }
+                let id = st(&s, "id").to_string();
+                s.insert("teammate".into(), new.into());
+                s.insert("updatedAt".into(), now_iso().into());
+                if let Err(e) = self.files.save_schedule(slug, &s) {
+                    eprintln!("[schedules] can't save {slug}/{id} after a teammate rename: {e}");
+                    continue;
+                }
+                let mut previous = Obj::new();
+                previous.insert("teammate".into(), old.into());
+                self.log_edit(slug, &id, "updated", vec!["teammate".into()], &Value::from("user"), Some(previous));
+                self.emit_schedule(slug, &id, Some(&s));
+                changed.push(format!("{slug}:{id}"));
+            }
+        }
+        changed
     }
 
     /// `remove`: the schedule and its history go (the server's log is the only trace).
@@ -425,17 +487,59 @@ impl Schedules {
             Err((true, p)) => return Err(format!("board folder {p} does not exist")),
             Ok(_) => {}
         }
+        // Who runs it (`runs_on`): a teammate as it is now, else the schedule's AI, model, effort and account.
+        let mut extra = Obj::new();
+        let (provider, model, effort, account) = match s.get("teammate").and_then(Value::as_str).filter(|t| !t.is_empty()) {
+            Some(tm) => {
+                let team = self.teammates(slug);
+                let p = runs_on::find(&team, tm).ok_or_else(|| format!("Didn't run: @{tm} no longer exists"))?;
+                let (provider, model, effort) = runs_on::teammate_ai(p);
+                extra.insert("teammate".into(), tm.into());
+                extra.insert("teammatePrompt".into(), p.get("prompt").cloned().unwrap_or(Value::Null));
+                (Some(provider), model, effort, None)
+            }
+            None => {
+                let text = |k: &str| s.get(k).and_then(Value::as_str).filter(|v| !v.is_empty()).map(str::to_string);
+                let account = text("account");
+                // An account is Claude's: the ticket says Claude even on a board whose default AI is another.
+                let provider = text("provider").or_else(|| account.as_ref().map(|_| crate::provider::CLAUDE.to_string()));
+                (provider, text("model"), text("effort"), account)
+            }
+        };
+        if let Some(a) = &account {
+            // A pin on an account removed since: never run on another one in its place.
+            if ckanban_core::claude_accounts::Accounts::load(&self.d.root).get(a).is_none() {
+                return Err(format!("Didn't run: Claude account {a} no longer exists"));
+            }
+            extra.insert("accountPin".into(), a.clone().into());
+        }
+        // A pinned account or another AI that can't run now: the ticket waits for it (never another AI or account).
+        let wait = provider.as_deref().and_then(|p| self.d.runs.wait_for_ai(p, account.as_deref()));
+        if let Some((w, why)) = &wait {
+            extra.insert("waitsForAi".into(), w.clone());
+            extra.insert("lastActivity".into(), why.clone().into());
+        }
         let place = js::truthy(s.get("partOf")).then(|| self.task_place_for(slug, st(s, "partOf")));
         let note = match &place {
             Some(Err(p)) => Some(format!("{p}, so this run got its own card.")),
             _ => None,
         };
+        let note = match (note, &wait) {
+            (Some(n), Some((_, why))) => Some(format!("{n} {why}.")),
+            (None, Some((_, why))) => Some(format!("{why}.")),
+            (n, None) => n,
+        };
         let mut input = obj(json!({
             "title": fill_title(st(s, "title"), now), "body": s.get("body").cloned().unwrap_or(Value::Null), "status": "in_progress",
             "mode": s.get("mode").cloned().unwrap_or(Value::Null), "scheduleId": st(s, "id"), "tags": s.get("tags").cloned().unwrap_or(json!([])),
         }));
-        if js::truthy(s.get("model")) {
-            input.insert("model".into(), s.get("model").cloned().unwrap_or(Value::Null));
+        for (k, v) in [("provider", provider), ("model", model), ("effort", effort)] {
+            if let Some(v) = v {
+                input.insert(k.into(), v.into());
+            }
+        }
+        if !extra.is_empty() {
+            input.insert(crate::tickets::writer::EXTRA_FIELDS.into(), Value::Object(extra));
         }
         // The schedule's browser pick is the ticket's own (checked when the schedule was saved), so its runs use that
         // Chrome and the run's Claude account follows it.

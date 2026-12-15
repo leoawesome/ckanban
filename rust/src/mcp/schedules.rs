@@ -46,7 +46,17 @@ fn schedule_line(sc: &Value) -> String {
     if t(sc, "quiet") {
         bits.push("quiet when nothing needs the user".into());
     }
-    if t(sc, "model") {
+    if t(sc, "teammate") {
+        let gone = if t(sc, "teammateGone") { " (no longer exists: it doesn't run)".to_string() } else { String::new() };
+        let ai = get(sc, "teammateAi").filter(|x| js::truthy(Some(x))).map(runs_on_words).map(|w| format!(" on {w}")).unwrap_or_default();
+        bits.push(format!("runs as @{}{gone}{ai}", sh(sc, "teammate")));
+    } else if t(sc, "provider") || t(sc, "effort") || t(sc, "account") {
+        let mut w = runs_on_words(sc);
+        if t(sc, "account") {
+            w.push_str(&format!(", only account {}", sh(sc, "account")));
+        }
+        bits.push(format!("runs on {w}"));
+    } else if t(sc, "model") {
         bits.push(format!("model {}", sh(sc, "model")));
     }
     if js::len(sc, "browsers") > 0 {
@@ -66,6 +76,18 @@ fn schedule_line(sc: &Value) -> String {
         bits.push(format!("each run is a task of {}{title}", sh(sc, "partOf")));
     }
     bits.join("; ")
+}
+
+/// "codex gpt-6.1-sol, effort high": an AI, its model and effort as a schedule or its teammate names them.
+fn runs_on_words(v: &Value) -> String {
+    let mut w = s(v, "provider").filter(|p| !p.is_empty()).unwrap_or("claude").to_string();
+    if t(v, "model") {
+        w.push_str(&format!(" {}", sh(v, "model")));
+    }
+    if t(v, "effort") {
+        w.push_str(&format!(", effort {}", sh(v, "effort")));
+    }
+    w
 }
 
 /// scheduleText.
@@ -153,10 +175,14 @@ fn schedule_input(a: &Value, partial: bool) -> R<Map<String, Value>> {
     if js::has(a, "mode") {
         out.insert("mode".into(), json!(parse_mode(get(a, "mode"))?));
     }
-    if let Some(m) = get(a, "model") {
-        let Some(m) = m.as_str() else { return err("model must be a string") };
-        let m = js::trim(m);
-        out.insert("model".into(), if m.is_empty() { Value::Null } else { json!(m) });
+    // Who runs it: model, then a teammate or an AI with its effort and Claude account ("" clears one).
+    for k in ["model", "teammate", "provider", "effort", "account"] {
+        if let Some(m) = get(a, k) {
+            let Some(m) = m.as_str() else { return err(format!("{k} must be a string")) };
+            let m = js::trim(m);
+            let m = if k == "teammate" { m.trim_start_matches('@') } else { m };
+            out.insert(k.into(), if m.is_empty() { Value::Null } else { json!(m) });
+        }
     }
     if let Some(p) = get(a, "partOf") {
         if !p.is_null() && !p.is_string() {

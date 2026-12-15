@@ -37,6 +37,14 @@ pub fn no_chrome_run(t: &Tk) -> Option<String> {
     t.get("noChromeRun").and_then(|o| o.get("account")).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)
 }
 
+/// A ticket made by a schedule that runs as a teammate (`teammate`, `teammatePrompt`): the teammate's prompt as the
+/// run's instructions. None for every other ticket.
+pub fn teammate_instructions(t: &Tk) -> Option<String> {
+    let name = t.get("teammate").and_then(Value::as_str).filter(|s| !s.is_empty())?;
+    let prompt = t.get("teammatePrompt").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())?;
+    Some(format!("You work this ticket as the teammate @{name}. Your instructions as @{name}:\n\n{prompt}"))
+}
+
 pub fn board_note(text: &str) -> bool {
     BOARD_NOTES.iter().any(|n| text.starts_with(n))
 }
@@ -731,6 +739,11 @@ impl RunLoop {
         // "Run on B" (`noChromeRun`, the ticket's own or its main ticket's): on the account it names, without Claude
         // in Chrome, until the user switches back or that account runs out.
         let once = self.no_chrome_choice(slug, t);
+        // A schedule's "only A" / "only B" (`accountPin`): every run on that account, Claude in Chrome only when it is
+        // Chrome's account. It wins over a "Run on B" choice inherited from the main ticket.
+        let pin = super::ai_wait::account_pin(t).filter(|_| ai == crate::provider::CLAUDE);
+        let pin_chrome = pin.as_deref().is_none_or(|p| ckanban_core::claude_accounts::Accounts::load(&self.root).chrome == p);
+        let once = if pin.is_some() { None } else { once };
         crate::provider::RunSetup {
             conversation: Some(conversation),
             instructions: system_prompt,
@@ -742,11 +755,11 @@ impl RunLoop {
             identity: Identity { ticket: Some(format!("{slug}/{}", t.id)), output_dir: Some(output_dir.into()), ..Default::default() },
             env: (self.opts.key_env)(slug),
             board: profile.clone(),
-            features: Features { chrome: once.is_none() && !browsers.is_some_and(|b| b.no_chrome), ultracode, ..Default::default() },
+            features: Features { chrome: once.is_none() && pin_chrome && !browsers.is_some_and(|b| b.no_chrome), ultracode, ..Default::default() },
             cap_usd: cap,
             // A run without Claude in Chrome (board browsers only) isn't tied to Chrome's Claude account.
-            needs_chrome: once.is_none() && !browsers.is_some_and(|b| b.no_chrome) && ckanban_core::claude_accounts::needs_chrome(&t.json),
-            account: once,
+            needs_chrome: pin.is_none() && once.is_none() && !browsers.is_some_and(|b| b.no_chrome) && ckanban_core::claude_accounts::needs_chrome(&t.json),
+            account: pin.or(once),
             ..Default::default()
         }
     }

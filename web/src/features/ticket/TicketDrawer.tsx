@@ -13,6 +13,7 @@ import { boardColumnOf, columnHint, menuPick, STATUS_MENU } from "../board/colum
 import { StatusPill } from "../../components/StatusPill";
 import { PANEL_LEAVE_MS, reducedMotion } from "../../lib/motion";
 import { Elapsed, finishBadge, huddleBadge, outcomeBadge, useFinishMark } from "../board/Card";
+import { TeammateChip } from "../team/TeammateChip";
 import { cardNote, featureBusy } from "../board/cardState";
 import { JobChip } from "../schedules/Jobs";
 import { CapActions } from "../../components/CapActions";
@@ -790,9 +791,9 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const showTurn = headerShowsTurn({ phone, tab, turnBarShown });
   const phoneWho = (
     <button type="button" className={`phone-who tone-${ps.tone}`} onClick={() => setSheet("open")} aria-haspopup="dialog"
-      aria-label={`${title || ticket.title}. ${colLabel}${sameAsCol ? "" : `, ${shortStatus}`}${reason ? `: ${reason}` : ""}. Ticket details and move to a column`}>
+      aria-label={`${title || ticket.title}.${ticket.teammate ? ` Runs as @${ticket.teammate}.` : ""} ${colLabel}${sameAsCol ? "" : `, ${shortStatus}`}${reason ? `: ${reason}` : ""}. Ticket details and move to a column`}>
       <b className="pw-title">{title || ticket.title}</b>
-      <span className="pw-status">{statusMark}<span className="pw-col">{colLabel}</span>
+      <span className="pw-status">{ticket.teammate && <><TeammateChip name={ticket.teammate} ai={ai.id} className="bare" /><span aria-hidden>·</span></>}{statusMark}<span className="pw-col">{colLabel}</span>
         {!sameAsCol && (showTurn || !att) && <span className="pw-word">· {shortStatus}{runTime && <> {runTime}</>}</span>}
         {reason && showTurn && <span className="pw-reason">: {reason}</span>}<span className="pw-chev" aria-hidden>▾</span></span>
     </button>
@@ -912,6 +913,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                   )}
                   {!finish && !att && !featureBusy(ticket) && (ticket.huddleBusy ? huddleBadge(ticket) : outcomeBadge(ticket, false))}
                   {costChip}
+                  {ticket.teammate && <TeammateChip name={ticket.teammate} ai={ai.id} />}
                   {aiTag && <span className="ai-tag" title={`This ticket runs on ${aiTag}`}>{aiTag}</span>}
                   <SameFilesChip ticket={ticket} onOpenTicket={onOpenTicket} />
                   {!phone && <BigChangeChip slug={slug} ticket={ticket} onError={onError} />}

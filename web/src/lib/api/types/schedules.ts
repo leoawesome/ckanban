@@ -4,6 +4,7 @@ import type { JobState } from "../../../features/schedules/jobText";
 import type { Outcome, TicketMode } from "./ticket";
 import type { PlanUsed } from "./usage";
 import type { BrowserPick } from "./browsers";
+import type { ProviderId } from "../../models";
 
 /** What the user did with a teammate card. */
 export interface ScheduleDeleteCardState {
@@ -39,8 +40,18 @@ export interface Schedule {
   active: boolean;
   /** Quiet when nothing needs the user: runs that find nothing are removed, leaving a line in the history. */
   quiet?: boolean;
-  /** Model for its runs (e.g. "sonnet"); null: the board's. */
+  /** The teammate (its @handle without @) that runs it, with its own prompt, AI, model and effort; null: an AI below. */
+  teammate?: string | null;
+  /** The AI its runs use when no teammate is set; null: Claude. */
+  provider?: ProviderId | null;
+  /** Model for its runs, in its AI's names (e.g. "sonnet"); null: the AI's (for Claude the board's) default. */
   model?: string | null;
+  /** That AI's effort; null: the AI's default. */
+  effort?: string | null;
+  /** Claude only: the account id its runs must use ("default" = A, "b" = B); null: either account (switches by itself). */
+  account?: string | null;
+  /** The teammate it names no longer exists, so it doesn't run (list only). */
+  teammateGone?: boolean;
   /** The newest run's model: the full version it really used. */
   lastModel?: string;
   /** Set when the newest run failed because Claude no longer offers this schedule's model. */
@@ -99,7 +110,8 @@ export interface Job {
   result: JobResult | null;
 }
 
-export type ScheduleInput = Pick<Schedule, "name" | "title" | "body" | "mode" | "cron" | "skipIfRunning" | "tags" | "quiet" | "model" | "partOf" | "browsers">;
+export type ScheduleInput = Pick<Schedule, "name" | "title" | "body" | "mode" | "cron" | "skipIfRunning" | "tags" | "quiet" | "model" | "partOf" | "browsers"
+  | "teammate" | "provider" | "effort" | "account">;
 
 export type ScheduleTrigger = "schedule" | "missed" | "manual";
 

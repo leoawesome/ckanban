@@ -40,3 +40,4 @@ pub mod routes;
 pub mod branch;
 pub mod followwork;
 pub mod handoff;
+pub mod ai_wait;

@@ -229,6 +229,16 @@ export const TRY_MISSING = "No way to try this given. Check the work before you 
  * The card's "Try this" line: the last run's thing to try, or the warning when it changed files and named none.
  * Hidden while the ticket works (its activity line shows then) and where the preview is hidden (Backlog, Done).
  */
+/**
+ * A schedule's ticket waiting in Ready for its AI or "only A/B" Claude account: the server's plain reason
+ * ("Codex isn't signed in, the run waits."), else null. lastActivity holds the same words, but the card shows that
+ * line only while a run works.
+ */
+export function aiWaitLine(t: { status: string; waitsForAi?: { why?: string | null } | null }, working: boolean): string | null {
+  if (working || t.status !== "ready") return null;
+  return t.waitsForAi?.why?.trim() || null;
+}
+
 export function tryLine(t: { tryIt?: { at: string; text: string } | null }, working: boolean, column: string): { text: string; warn: boolean } | null {
   if (!t.tryIt || working || !previewShown(column)) return null;
   const text = t.tryIt.text.trim();

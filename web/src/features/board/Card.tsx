@@ -28,7 +28,7 @@ import { bigChangeOf } from "./bigChange";
 import { sameFilesOthers } from "./sameFiles";
 import { IdeasChip } from "../ideas/IdeasChip";
 import { openIdeas } from "../ideas/ideasText";
-import { attentionLabel, cardFamily, cardNote, folderShareText, folderWaitPill, familyLineText, partChip, cardHuddleLine, HUDDLE_WORKING, huddleLineText, familyWorkingNames, finishMark, foldChips, openedAt, overCap, previewShown, shouldPulse, tryLine, signInError, stepAge, stepsShown, stepsText, type FinishMark } from "./cardState";
+import { aiWaitLine, attentionLabel, cardFamily, cardNote, folderShareText, folderWaitPill, familyLineText, partChip, cardHuddleLine, HUDDLE_WORKING, huddleLineText, familyWorkingNames, finishMark, foldChips, openedAt, overCap, previewShown, shouldPulse, tryLine, signInError, stepAge, stepsShown, stepsText, type FinishMark } from "./cardState";
 import { boardColumnOf } from "./columns";
 import { PlanLine } from "./PlanLine";
 import { planLive, progressLine } from "./runPlan";
@@ -41,6 +41,7 @@ import { useBotName } from "../avatar/AvatarFace";
 import { ticketProvider } from "../../hooks/useProviders";
 import { machine } from "../../lib/host";
 import { ModelWarningChip, ticketModelWarning } from "../ticket/ModelWarning";
+import { TeammateChip } from "../team/TeammateChip";
 
 /**
  * The card's 📌 button: Pin to top, or Unpin on a pinned card. Desktop shows it on hover and focus (always on a pinned
@@ -265,6 +266,8 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   const ai = ticketProvider(ticket);
   const claudeName = useBotName(ai);
   const done = ticket.status === "done";
+  // Made by a schedule while its AI or "only A/B" account couldn't run: it waits in Ready, and its card says why.
+  const aiWait = aiWaitLine(ticket, ownWorking);
   // 📌 Pinned: the dark card at the top of its column (Done unpins it).
   const pinned = !!ticket.pinnedAt && !done;
   // A phone shows the button only on pinned cards (Unpin); pinning is in the ticket's ⋯ menu there.
@@ -424,6 +427,10 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
           {plainPreview(last.from === "huddle" ? digestPreview(last.text) : last.text)}
         </div>
       )}
+      {/* A schedule's ticket waiting in Ready for its AI or pinned Claude account: the server's plain reason. */}
+      {aiWait && (
+        <div className="card-ai-wait" title={aiWait}><ClockIcon size={12} strokeWidth={1.8} /><span>{aiWait}</span></div>
+      )}
       {/* With several Claude accounts: which one this run uses ("Runs on B", "Uses your Chrome · runs on A"). */}
       {/* Claude's accounts only: another AI's run isn't on one (the server still notes the board's Claude account). */}
       {ai !== "claude" ? null : ownWorking && accountSwapText(ticket) ? <div className="card-acct swap">{accountSwapText(ticket)}</div>
@@ -433,9 +440,10 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
           {tryIt.warn ? tryIt.text : <><span className="card-try-label">Try this:</span> {tryIt.text}</>}
         </div>
       )}
-      {(pill || facts.length > 0 || modelWarn || ticket.scheduleId || ticket.needs?.length || ticket.devices || ticket.signInPause || ticket.followUp || shape || sameFiles || bigChange || ideas || hasJobs || ticket.terminalOpen || extras.length > 0) && (
+      {(pill || facts.length > 0 || modelWarn || ticket.scheduleId || ticket.teammate || ticket.needs?.length || ticket.devices || ticket.signInPause || ticket.followUp || shape || sameFiles || bigChange || ideas || hasJobs || ticket.terminalOpen || extras.length > 0) && (
         <div className="card-meta" id={a11yId && `${a11yId}-meta`}>
           {pill}
+          {ticket.teammate && <TeammateChip name={ticket.teammate} ai={ai} />}
           {ticket.scheduleId && (
             <span className="badge sched" title="Created by a schedule" aria-label="Scheduled">
               <ClockIcon size={12} strokeWidth={1.8} />

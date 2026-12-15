@@ -790,6 +790,11 @@ impl RunLoop {
         {
             add(&mut prep.system_prompt, crate::prompts::main_role::main_ticket_rules(m));
         }
+        // A schedule that runs as a teammate: the teammate's prompt is the run's instructions (saved on the ticket
+        // when the schedule fired).
+        if let Some(n) = super::prompt::teammate_instructions(&prep.ticket) {
+            add(&mut prep.system_prompt, n);
+        }
         if !chat.as_ref().is_some_and(|c| c.nudge) && !prep.quiet {
             if let Some(n) = self.feature_note(&slug, &prep.ticket) {
                 add(&mut prep.system_prompt, n);

@@ -1,6 +1,6 @@
 // Card state rules (web/src/features/board/cardState.ts): which "Your turn" dots pulse, sign-in errors, finish marks, chip folding.
 import { expect, test } from "bun:test";
-import { cardHuddleLine, cardNote, finishMark, folderShareText, folderWaitPill, foldChips, huddleLineText, overCap, previewShown, shouldPulse, TRY_MISSING, tryLine, signInError, stepAge, stepsShown } from "./cardState";
+import { aiWaitLine, cardHuddleLine, cardNote, finishMark, folderShareText, folderWaitPill, foldChips, huddleLineText, overCap, previewShown, shouldPulse, TRY_MISSING, tryLine, signInError, stepAge, stepsShown } from "./cardState";
 
 const now = Date.parse("2026-11-01T12:00:00Z");
 const ago = (min: number) => new Date(now - min * 60_000).toISOString();
@@ -147,4 +147,14 @@ test("cardNote: Claude's note, bright in its own run, muted after it and hidden 
   expect(cardNote({ ...base, runStartedAt: "2026-12-10T11:00:00.000Z" }, true)?.fresh).toBe(false);
   expect(cardNote({ ...base, status: "done" }, false)).toBeNull();
   expect(cardNote({ ...base, runNote: null }, true)).toBeNull();
+});
+
+test("a schedule's ticket waiting for its AI shows why, only while it waits in Ready", () => {
+  const why = "Claude B is at its limit until 14:00, the run waits for it.";
+  expect(aiWaitLine({ status: "ready", waitsForAi: { why } }, false)).toBe(why);
+  expect(aiWaitLine({ status: "ready", waitsForAi: { why } }, true)).toBeNull();
+  expect(aiWaitLine({ status: "in_progress", waitsForAi: { why } }, false)).toBeNull();
+  expect(aiWaitLine({ status: "ready", waitsForAi: null }, false)).toBeNull();
+  expect(aiWaitLine({ status: "ready", waitsForAi: { why: "  " } }, false)).toBeNull();
+  expect(aiWaitLine({ status: "ready" }, false)).toBeNull();
 });

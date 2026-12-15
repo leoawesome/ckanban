@@ -233,6 +233,8 @@ impl RunLoop {
                 }
             }
         }
+        // Tickets that wait for their own AI or Claude account before their first run (a schedule's pick).
+        self.ai_waits_tick();
     }
 
     /// The boards (folders under `profiles/`).

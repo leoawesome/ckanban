@@ -173,6 +173,10 @@ export interface Ticket {
   prAutoFix?: PrAutoFix | null;
   outcome: Outcome;
   lastActivity: string | null;
+  /** A schedule that runs as a teammate made it: the teammate's name (no @); the card and header show its face. */
+  teammate?: string | null;
+  /** Made by a schedule while its AI or pinned Claude account couldn't run: it waits in Ready; `why` in plain words. */
+  waitsForAi?: { provider: string; account?: string | null; why: string; resetAt?: string | null; since?: string } | null;
   /** When lastActivity last changed (the run's latest step). */
   lastActivityAt?: string | null;
   /** Claude's own short note for the card ("did X, next is Y"), written with the `set_note` tool; kept after the run. */

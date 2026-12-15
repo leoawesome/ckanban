@@ -61,8 +61,13 @@ const NOT_YET: &str = "not in the Rust board yet";
 /// One change at a time to the team's files, across every `Team` of this process.
 static WRITES: Mutex<()> = Mutex::new(());
 
+/// Called after a teammate is renamed: (old name, new name, the boards whose schedules may name it). Answers what it
+/// changed ("<board>:<schedule id>"). The schedules crate sits above this one, so it hooks in here.
+pub type RenameHook = Arc<dyn Fn(&str, &str, &[String]) -> Vec<String> + Send + Sync>;
+
 pub struct Team {
     dir: DataDir,
+    rename_hook: RwLock<Option<RenameHook>>,
     tickets: RwLock<Option<Arc<dyn TicketCards>>>,
     learnings: RwLock<Option<Arc<dyn LearningCards>>>,
     ais: RwLock<Option<Arc<dyn AiSource>>>,
@@ -80,11 +85,16 @@ fn safe_part(s: &str) -> bool {
 
 impl Team {
     pub fn new(root: &Path) -> Self {
-        Team { dir: DataDir::new(root.to_path_buf()), tickets: RwLock::new(None), learnings: RwLock::new(None), ais: RwLock::new(None) }
+        Team { dir: DataDir::new(root.to_path_buf()), rename_hook: RwLock::new(None), tickets: RwLock::new(None), learnings: RwLock::new(None), ais: RwLock::new(None) }
     }
 
     pub fn set_ticket_cards(&self, t: Arc<dyn TicketCards>) {
         *self.tickets.write() = Some(t);
+    }
+
+    /// What else a rename rewrites (a board's schedules that run as the teammate).
+    pub fn set_rename_hook(&self, h: RenameHook) {
+        *self.rename_hook.write() = Some(h);
     }
 
     pub fn set_learning_cards(&self, l: Arc<dyn LearningCards>) {
@@ -331,8 +341,9 @@ impl Team {
     /// `POST /huddle-presets/:name/rename` `{ name, scope? }`: renames a teammate at its level (the one asked for,
     /// else the one in effect) and every squad seat that names it: a board teammate's squads on this board; an
     /// all-boards teammate's squads for all boards and on every board. The new name must be free (no teammate of it at
-    /// any level here, not @main or a reserved handle). Answers `{ teammate, squads }` (`squads`: the squads changed,
-    /// as `<scope>:<name>`).
+    /// any level here, not @main or a reserved handle). Answers `{ teammate, squads, schedules }` (`squads`: the squads changed,
+    /// as `<scope>:<name>`; `schedules`: the schedules that ran as it, rewritten through the rename hook, as
+    /// `<board>:<id>`).
     pub fn rename_preset(&self, slug: &str, old: &str, new_in: Option<&Value>, level: Option<&str>) -> Result<Value, Fail> {
         let _w = WRITES.lock();
         self.need_board(slug)?;
@@ -389,6 +400,8 @@ impl Team {
             levels.push((slug.to_string(), Some(slug.to_string())));
         }
         let mut squads: Vec<Value> = Vec::new();
+        // The boards whose schedules see it: the same boards as the squads (not one with its own teammate of the name).
+        let mut boards: Vec<String> = Vec::new();
         for (label, board) in levels {
             // A board with its own teammate of the old name keeps its squads pointing at that one.
             if let Some(b) = board.as_deref()
@@ -396,6 +409,9 @@ impl Team {
                 && layers::find(&self.level_presets(Some(b)), &old).is_some()
             {
                 continue;
+            }
+            if let Some(b) = &board {
+                boards.push(b.clone());
             }
             let file = self.level_file(board.as_deref(), "huddle-templates.json");
             let ts = self.level_templates(board.as_deref());
@@ -417,10 +433,12 @@ impl Team {
             }
         }
         let not_moved = self.move_role_notes(slug, lvl, &old, &new);
+        let hook = self.rename_hook.read().clone();
+        let schedules: Vec<String> = hook.map(|h| h(&old, &new, &boards)).unwrap_or_default();
         let t = self.presets(slug).into_iter().find(|p| p["name"] == new.as_str()).ok_or_else(|| Fail::new(500, "the renamed teammate is missing"))?;
         let mut t = Self::shown(t, &self.ais());
         t.insert("builtin".into(), Value::Bool(false));
-        let mut out = json!({ "teammate": t, "squads": squads });
+        let mut out = json!({ "teammate": t, "squads": squads, "schedules": schedules });
         if !not_moved.is_empty() {
             // The teammate and its squads are saved already; the notes files listed stay under the old name, whole.
             eprintln!("[team] renaming {old} to {new}: notes files not moved: {}", not_moved.join("; "));
