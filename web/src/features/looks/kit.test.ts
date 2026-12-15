@@ -1,0 +1,163 @@
+import { describe, expect, test } from "bun:test";
+import { buildSnapshot, diffEvents, KIT_VERSION, LIMITS, readRequest, type KitTheme, type KitTicket as Ticket } from "./kit";
+import { cleanHtml, hostDocument, LOOK_CSP, lookDocument } from "./frame";
+import type { InboxItem } from "../../lib/api/types/helper";
+
+const theme: KitTheme = { mode: "light", colors: { bg: "#fff" }, font: "system-ui" };
+let n = 0;
+// Real board tickets carry more fields than the kit reads (body, a full claudeAccount...): the builder takes them too.
+function t(p: Record<string, unknown>): Ticket {
+  n++;
+  return {
+    id: `t_${n}`, title: `Ticket ${n}`, status: "backlog", order: n, sessionId: null, worktree: null, branch: null, prUrl: null,
+    outcome: null, lastActivity: null, lastRunAt: null, runCount: 0, error: null, createdAt: "2026-12-01T00:00:00Z",
+    updatedAt: "2026-12-01T00:00:00Z", body: "", ...p,
+  } as unknown as Ticket;
+}
+const inboxOf = (board: string, ids: string[]): InboxItem[] =>
+  ids.map((id) => ({ profile: board, profileName: board, id, title: `Q ${id}`, attention: { kind: "questions", label: "Questions for you", since: "2026-12-01T00:00:00Z" } }));
+const snap = (tickets: Ticket[], inbox: InboxItem[] = [], doneUnloaded = 0) =>
+  buildSnapshot({ boardName: "kanban", tickets, doneUnloaded, inbox, board: "kanban", theme, claudeName: "Claude", now: new Date("2026-12-14T10:00:00Z") });
+
+describe("the kit's board snapshot", () => {
+  test("columns count the cards the board shows; Done adds the unloaded ones; queued counts as In progress", () => {
+    const s = snap([t({ status: "backlog" }), t({ status: "ready" }), t({ status: "in_progress", running: true }), t({ status: "review" }), t({ status: "done" }),
+      t({ status: "in_progress", tool: true })], [], 40);
+    expect(s.type).toBe("board");
+    expect(s.kit).toBe(KIT_VERSION);
+    expect(Object.fromEntries(s.columns.map((c) => [c.id, c.count]))).toEqual({ backlog: 1, planning: 0, in_progress: 2, review: 1, done: 41 });
+    expect(s.done.count).toBe(41);
+    expect(s.running).toBe(1);
+    expect(s.review.count).toBe(1);
+  });
+
+  test("features are main tickets with tasks or a status; each lists its tasks with role, account, mood and what it does", () => {
+    const top = t({ main: true, status: "in_progress", title: "Gamify", familyCard: { tools: 2, running: [], costUsd: 0, line: null, waiting: null }, familyWorking: 1,
+      runPlan: { items: [{ text: "Kit", state: "done" }, { text: "Switch", state: "doing" }], at: "", runStartedAt: null } });
+    const plain = t({ main: true, status: "in_progress", title: "Just a ticket" });
+    const build = t({ tool: true, partOf: top.id, kind: "build", status: "in_progress", running: true, lastActivity: "Running bun test", claudeAccount: { name: "B", chrome: false }, runStartedAt: "2026-12-14T09:00:00Z" });
+    const test2 = t({ tool: true, partOf: top.id, kind: "test", status: "done" });
+    const s = snap([top, plain, build, test2]);
+    expect(s.features.map((f) => f.title)).toEqual(["Gamify"]);
+    const f = s.features[0];
+    expect(f).toMatchObject({ step: "Switch", working: true, tasksDone: 1, tasksTotal: 2, column: "in_progress" });
+    expect(f.tasks[0]).toMatchObject({ id: build.id, role: "build", roleName: "Builder", account: "B", mood: "working", doing: "Running bun test", state: "working", ai: "claude" });
+    expect(f.tasks[1]).toMatchObject({ id: test2.id, role: "test", state: "passed", mood: "done", doing: null });
+  });
+
+  test("kit 2: the lead's own account, face and line, and the Backlog in board order", () => {
+    const top = t({ main: true, status: "planning", statusAt: "2026-12-01T00:00:00Z", running: true, lastActivity: "Drawing mockups", claudeAccount: { name: "A", chrome: false } });
+    const b2 = t({ status: "backlog", order: 900, title: "Later" });
+    const b1 = t({ status: "backlog", order: 100, title: "Sooner" });
+    const s = snap([top, b2, b1]);
+    expect(s.features[0]).toMatchObject({ id: top.id, column: "planning", account: "A", mood: "working", doing: "Drawing mockups" });
+    expect(s.backlog).toEqual({ count: 2, items: [{ id: b1.id, title: "Sooner" }, { id: b2.id, title: "Later" }] });
+    const idle = snap([t({ main: true, status: "in_progress", statusAt: "2026-12-01T00:00:00Z" })]).features[0];
+    expect(idle).toMatchObject({ account: null, doing: null });
+  });
+
+  test("needs you counts only this board's unsnoozed Inbox items", () => {
+    const a = t({});
+    const inbox = [...inboxOf("kanban", [a.id]), ...inboxOf("other", ["t_x"]), { ...inboxOf("kanban", ["t_s"])[0], snoozedUntil: "2026-12-15T00:00:00Z" }];
+    const s = snap([a], inbox);
+    expect(s.needsYou).toEqual({ count: 1, items: [{ id: a.id, title: `Q ${a.id}`, why: "Questions for you" }] });
+  });
+
+  test("every list is capped, and texts are cut", () => {
+    const many = Array.from({ length: 40 }, () => t({ main: true, status: "in_progress", statusAt: "2026-12-01T00:00:00Z", title: "x".repeat(500) }));
+    const tasks = Array.from({ length: 30 }, () => t({ tool: true, partOf: many[0].id, kind: "fix", status: "in_progress" }));
+    const review = Array.from({ length: 30 }, () => t({ status: "review" }));
+    const done = Array.from({ length: 30 }, () => t({ status: "done" }));
+    const s = snap([...many, ...tasks, ...review, ...done], inboxOf("kanban", Array.from({ length: 30 }, (_, i) => `q${i}`)));
+    expect(s.features.length).toBe(LIMITS.features);
+    expect(s.featuresMore).toBe(40 - LIMITS.features);
+    const withTasks = s.features.find((f) => f.id === many[0].id)!;
+    expect(withTasks.tasks.length).toBe(LIMITS.tasks);
+    expect(withTasks.tasksMore).toBe(30 - LIMITS.tasks);
+    expect(s.review.items.length).toBe(LIMITS.items);
+    expect(s.needsYou.items.length).toBe(LIMITS.items);
+    expect(s.needsYou.count).toBe(30);
+    expect(s.done.recent.length).toBe(LIMITS.recent);
+    expect(s.features[0].title.length).toBe(LIMITS.text);
+  });
+
+  test("the snapshot carries only the kit's fields (no bodies, paths, sessions, costs or keys)", () => {
+    const secret = t({ status: "in_progress", main: true, statusAt: "x", body: "BODY", worktree: "/w", sessionId: "S", costUsd: 3, resumeCommand: "claude -r S", prUrl: "https://x" });
+    const text = JSON.stringify(snap([secret]));
+    for (const s of ["BODY", "/w", "\"S\"", "claude -r", "https://x", "costUsd"]) expect(text).not.toContain(s);
+    expect(Object.keys(snap([secret])).sort()).toEqual(["backlog", "board", "columns", "done", "features", "featuresMore", "kit", "limits", "needsYou", "review", "running", "sentAt", "theme", "type"]);
+  });
+});
+
+describe("events", () => {
+  test("none the first time; then runs starting and ending and new questions", () => {
+    const a = t({ running: true }), b = t({});
+    const first = diffEvents(null, [a, b], [], "kanban");
+    expect(first.events).toEqual([]);
+    const next = diffEvents(first.memory, [{ ...a, running: false }, { ...b, running: true }], inboxOf("kanban", [a.id]), "kanban", new Date("2026-12-14T10:00:00Z"));
+    expect(next.events.map((e) => [e.event, e.id])).toEqual([["run-started", b.id], ["run-ended", a.id], ["question", a.id]]);
+    expect(next.events[0]).toMatchObject({ type: "event", kit: KIT_VERSION, at: "2026-12-14T10:00:00.000Z" });
+  });
+});
+
+describe("what a look may ask", () => {
+  const exists = (id: string) => id === "t_1";
+  test("ready, and open for ids that exist", () => {
+    expect(readRequest({ type: "ready" }, exists)).toEqual({ type: "ready" });
+    expect(readRequest({ type: "open", what: "ticket", id: "t_1" }, exists)).toEqual({ type: "open", what: "ticket", id: "t_1" });
+    expect(readRequest({ type: "open", what: "chat", id: "t_1" }, exists)).toEqual({ type: "open", what: "chat", id: "t_1" });
+    expect(readRequest({ type: "open", what: "inbox" }, exists)).toEqual({ type: "open", what: "inbox" });
+  });
+  test("anything else is ignored", () => {
+    for (const m of [null, "ready", [], { type: "open", what: "ticket", id: "t_2" }, { type: "open", what: "ticket", id: "../x" },
+      { type: "open", what: "settings" }, { type: "move", id: "t_1", to: "done" }, { type: "delete", id: "t_1" }, { type: "start", id: "t_1" },
+      { type: "fetch", url: "/api/tickets" }, { type: "open", what: "ticket" }]) {
+      expect(readRequest(m, exists)).toBeNull();
+    }
+  });
+});
+
+describe("the locked-down frame", () => {
+  test("the policy shuts every network door", () => {
+    for (const d of ["default-src 'none'", "connect-src 'none'", "frame-src 'none'", "child-src 'none'", "worker-src 'none'", "form-action 'none'",
+      "img-src data: blob:", "object-src 'none'", "base-uri 'none'"]) expect(LOOK_CSP).toContain(d);
+    expect(LOOK_CSP).not.toMatch(/https?:|\*|'self'/);
+  });
+  test("the policy comes first, before anything of the look's", () => {
+    const doc = lookDocument("<!DOCTYPE html><script>evil()</script>");
+    expect(doc.startsWith("<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\"")).toBe(true);
+    expect(doc.indexOf("evil()")).toBeGreaterThan(doc.indexOf("Content-Security-Policy"));
+    expect(doc.match(/<!doctype/gi)!.length).toBe(1);
+  });
+  test("the host frame holds the look in a sandboxed frame, its page escaped into one attribute", () => {
+    const host = hostDocument(`"><script>parent.alert(1)</script><iframe src="https://x">`);
+    expect(host.indexOf("Content-Security-Policy")).toBeLessThan(host.indexOf("<iframe"));
+    expect(host).toContain(`<iframe id="look" sandbox="allow-scripts" allow="attribution-reporting 'none';`);
+    expect(host).toContain(`title="Look" srcdoc="`);
+    // The look's markup stays inside the attribute: no raw quote or tag of its own ends up in the host page.
+    expect(host).not.toContain(`"><script>parent.alert`);
+    expect(host.match(/<iframe/g)!.length).toBe(1);
+    expect(host).not.toContain("allow-same-origin");
+  });
+  test("links and frames are renamed in a look's page text, whatever their case or prefix", () => {
+    expect(cleanHtml(`<LINK rel=prerender href=x><link\nrel=prefetch><x:link/><iframe srcdoc=a></iframe><object></object><embed>`))
+      .toBe(`<x-LINK rel=prerender href=x><x-link\nrel=prefetch><x:x-link/><x-iframe srcdoc=a></x-iframe><x-object></x-object><x-embed>`);
+    expect(cleanHtml(`<linkx><p>link</p><a href="/link">`)).toBe(`<linkx><p>link</p><a href="/link">`);
+    const doc = lookDocument(`<head><link rel="prerender" href="http://out/?d"></head><script>x.innerHTML='<link rel=prerender>'</script>`);
+    expect(doc).not.toMatch(/<link[\s>]/i);
+  });
+  test("the prelude is valid script that hooks every way to make a link or a frame", () => {
+    const script = lookDocument("").match(/<script>([\s\S]*?)<\/script>/)![1];
+    expect(() => new Function(script)).not.toThrow();
+    for (const hook of ['"createElement"', '"createElementNS"', '"innerHTML"', '"outerHTML"', '"insertAdjacentHTML"', '"setHTMLUnsafe"',
+      '"parseFromString"', '"createContextualFragment"', '"execCommand"', '"write"', '"writeln"', '"XSLTProcessor"', "MutationObserver", '"define"', "RA=Reflect.apply", '"appendChild"', '"insertBefore"', '"replaceWith"', '"insertNode"', '"text/html"']) {
+      expect(script).toContain(hook);
+    }
+    expect(lookDocument("")).toContain(`<meta http-equiv="x-dns-prefetch-control" content="off">`);
+  });
+  test("an open request is marked as a tap only by the host, once per tap", () => {
+    const host = hostDocument("<p>look</p>");
+    expect(host).toContain("navigator.userActivation");
+    expect(host).toContain(`parent.postMessage({from:"look",data:d,tap:t,fresh:n},"*")`);
+  });
+});

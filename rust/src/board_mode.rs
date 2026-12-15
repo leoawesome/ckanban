@@ -1623,6 +1623,22 @@ impl BoardMode {
         {
             return self.own(own, req.map(|b| b.boxed()), via, peer.port()).await;
         }
+        // 3a. Looks (looks/): read only, after the gate, so the phone gets them too.
+        if let Some(r) = crate::looks::route_of(req.method(), req.uri().path()) {
+            let root = self.root.clone();
+            // "Make a copy to change" (POST /api/looks): the user's own page only, never a run or another program.
+            if r == crate::looks::Route::Add {
+                if !crate::guard::user_on(via, req.headers(), peer.port(), self.remote_port).await {
+                    return self.error(StatusCode::FORBIDDEN, &crate::guard::refusal("Adding a look"));
+                }
+                let body = match read_body(req.into_body().boxed()).await {
+                    Ok(b) => b,
+                    Err(e) => return self.error(StatusCode::PAYLOAD_TOO_LARGE, &e),
+                };
+                return tokio::task::spawn_blocking(move || crate::looks::answer_add(&root, &body)).await.unwrap_or_else(|_| self.error(StatusCode::INTERNAL_SERVER_ERROR, "looks failed"));
+            }
+            return tokio::task::spawn_blocking(move || crate::looks::answer(&root, r)).await.unwrap_or_else(|_| self.error(StatusCode::INTERNAL_SERVER_ERROR, "looks failed"));
+        }
         // 3b. The outside services (P2), on both listeners: the phone is the user after its gate, as in Bun.
         let req = match self.answer_outside(req, peer, via).await {
             Ok(res) => return res,

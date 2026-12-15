@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg: #f6f5f1; --surface: #fff; --text: #1f1e1b; --muted: #65625c; --border: #e2dfd6; --accent: #c96442; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, sans-serif; }
+  h1 { font-size: 18px; margin: 0 0 12px; }
+  .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; margin-bottom: 16px; }
+  .col { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+  .col b { display: block; font-size: 28px; }
+  .col span { color: var(--muted); font-size: 13px; }
+  .feat { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 10px; }
+  .feat h2 { font-size: 15px; margin: 0 0 4px; }
+  .feat p { margin: 0 0 8px; color: var(--muted); font-size: 13px; }
+  .crew { display: flex; flex-wrap: wrap; gap: 8px; }
+  .mate { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 10px 4px 4px; border-radius: 99px; border: 2px solid var(--border); background: var(--bg); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+  .face { width: 36px; height: 36px; border-radius: 50%; overflow: hidden; flex: none; position: relative; }
+  .face img { position: absolute; top: 0; left: 0; height: 100%; }
+  .face img.strip { animation-name: play; animation-timing-function: steps(var(--frames)); }
+  @keyframes play { to { transform: translateX(-100%); } }
+  @media (prefers-reduced-motion: reduce) { .face img.strip { animation: none !important; } }
+  .needs { min-height: 44px; padding: 0 16px; border-radius: 8px; border: 0; background: var(--accent); color: #fff; font: inherit; font-weight: 600; cursor: pointer; margin-bottom: 12px; }
+  #last { color: var(--muted); font-size: 13px; }
+</style>
+<h1 id="title">Loading…</h1>
+<button class="needs" id="needs" hidden></button>
+<div class="cols" id="cols"></div>
+<div id="feats"></div>
+<p id="last"></p>
+<script>
+  const $ = (id) => document.getElementById(id);
+  let pics = null, board = null;
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  function face(mood, color) {
+    const f = el("span", "face");
+    f.style.background = color;
+    const p = pics && pics.moods[mood];
+    const img = el("img");
+    img.alt = "";
+    if (p && p.strip) {
+      img.src = p.strip.src; img.className = "strip";
+      img.style.width = p.strip.frames * 100 + "%";
+      img.style.setProperty("--frames", p.strip.frames);
+      img.style.animationDuration = p.strip.ms + "ms";
+      img.style.animationIterationCount = p.strip.loop ? "infinite" : "1";
+    } else if (p) { img.src = p.flat; img.style.width = "100%"; }
+    f.append(img);
+    return f;
+  }
+  function draw() {
+    if (!board) return;
+    const c = board.theme.colors;
+    for (const k of ["bg", "surface", "text", "muted", "border", "accent"]) document.documentElement.style.setProperty("--" + k, c[k]);
+    $("title").textContent = board.board.name + " · " + board.running + " running";
+    $("cols").replaceChildren(...board.columns.map((col) => { const d = el("div", "col"); d.append(el("b", "", col.count), el("span", "", col.name)); return d; }));
+    const n = board.needsYou.count;
+    $("needs").hidden = n === 0;
+    $("needs").textContent = n + (n === 1 ? " thing needs you" : " things need you");
+    $("feats").replaceChildren(...board.features.map((f) => {
+      const d = el("section", "feat");
+      d.append(el("h2", "", f.title), el("p", "", (f.step ? "Now: " + f.step + " · " : "") + f.tasksDone + " of " + f.tasksTotal + " tasks done"));
+      const crew = el("div", "crew");
+      for (const t of f.tasks) {
+        const b = el("button", "mate");
+        const color = (pics && pics.roles[t.role] && pics.roles[t.role].color) || c.muted;
+        b.style.borderColor = color;
+        b.append(face(t.mood, color), el("span", "", t.roleName + (t.account ? " · " + t.account : "") + ": " + (t.doing || t.title)));
+        b.setAttribute("aria-label", "Open " + t.title);
+        b.onclick = () => parent.postMessage({ type: "open", what: "ticket", id: t.id }, "*");
+        crew.append(b);
+      }
+      d.append(crew);
+      return d;
+    }));
+  }
+  addEventListener("message", (e) => {
+    const m = e.data;
+    if (!m || typeof m !== "object") return;
+    if (m.type === "board") { board = m; draw(); }
+    else if (m.type === "pictures") { pics = m; draw(); }
+    else if (m.type === "event") $("last").textContent = "Last: " + m.event + " · " + m.title;
+  });
+  $("needs").onclick = () => parent.postMessage({ type: "open", what: "inbox" }, "*");
+  parent.postMessage({ type: "ready" }, "*");
+</script>
+</html>
