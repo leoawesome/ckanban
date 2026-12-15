@@ -817,50 +817,82 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) tick
 // ---- The Shipped shelf ---------------------------------------------------------------------------------------
 
 const COVERS = ["var(--book-1)", "var(--book-2)", "var(--book-3)", "var(--book-4)", "var(--book-5)"];
-/** Books a page (kit 5 `limits.page`); page 1 is the snapshot's newest, so it needs no ask. */
+/** Books a page (kit 5 `limits.page`). */
 const PAGE = 10;
-/** Paging the shelf: the page shown (1 = the snapshot's newest) with its books, total and whether older ones follow;
- *  the page asked for and which way (`want`, `dir`), and why the last ask failed (`why`, kept for Try again). */
-const shelfAt = { page: 1, items: [], total: 0, more: false, want: 0, dir: "older", why: null, timer: 0 };
+/** Paging the shelf: the page shown (1 = the newest) with its books, total and whether older ones follow; the page the
+ *  user asked for and which way (`want`, `dir`), and why the last ask failed (`why`, kept for Try again). `first` is
+ *  the board's own page 1, asked quietly (see refreshFirst); `firstFor` the Done count it was asked for. */
+const shelfAt = { page: 1, items: [], total: 0, more: false, want: 0, dir: "older", why: null, first: null, firstFor: -1 };
+/** The one ask out to the board (the kit takes one at a time): { page, quiet, timer }. */
+let pageOut = null;
 
-/** Ask the board for a page of shipped tickets (kit 5 `page`); page 1 comes from the snapshot at once. */
+function sendPage(n, quiet) {
+  // No answer in time: say so, with Try again (an older board, or the answer got lost).
+  const timer = setTimeout(() => paged({ what: "done", page: n, ok: false, why: "The board didn't answer." }), 8000);
+  pageOut = { page: n, quiet, timer };
+  parent.postMessage({ type: "page", what: "done", page: n }, "*");
+}
+/** The snapshot's `done.recent` holds the newest of the Done tickets the board page has loaded, which on a board
+ *  whose Done column isn't opened can miss the newest ones. So page 1 is also asked from the board, quietly (no
+ *  dimming, no words): the snapshot's books show until it comes, and stay if the board says no. Asked again when the
+ *  Done count changes and when the user goes back to the newest. */
+function refreshFirst() {
+  if (!board || !board.done || shelfAt.firstFor === board.done.count) return;
+  if (pageOut) return; // asked again when that answer comes
+  shelfAt.firstFor = board.done.count;
+  sendPage(1, true);
+}
+/** Ask the board for a page of shipped tickets (kit 5 `page`). */
 function askPage(n, dir) {
   if (shelfAt.want) return;
   shelfAt.dir = dir;
   shelfAt.why = null;
   if (n <= 1) {
-    Object.assign(shelfAt, { page: 1, items: [], total: 0, more: false });
+    Object.assign(shelfAt, { page: 1, items: [], total: 0, more: false, firstFor: -1 });
     redrawShelf(dir);
     say(shelfWords());
+    refreshFirst();
     return;
   }
   shelfAt.want = n;
-  // No answer in time: say so, with Try again (an older board, or the answer got lost).
-  shelfAt.timer = setTimeout(() => paged({ what: "done", page: n, ok: false, why: "The board didn't answer." }), 8000);
   redrawShelf(dir);
-  parent.postMessage({ type: "page", what: "done", page: n }, "*");
+  // A quiet page 1 still out: this one goes once it is answered.
+  if (!pageOut) sendPage(n, false);
 }
 /** The board's answer to a page ask (kit 5 `paged`): show that page, or say plainly why not. */
 function paged(m) {
-  if (m.what !== "done" || !shelfAt.want || (m.page !== shelfAt.want && m.page != null)) return;
-  clearTimeout(shelfAt.timer);
-  const n = shelfAt.want;
-  shelfAt.want = 0;
-  if (m.ok && Array.isArray(m.items)) {
-    Object.assign(shelfAt, { page: n, items: m.items, total: Number(m.total) || 0, more: !!m.more, why: null });
-    say(shelfWords());
+  if (m.what !== "done" || !pageOut || (m.page !== pageOut.page && m.page != null)) return;
+  clearTimeout(pageOut.timer);
+  const o = pageOut;
+  pageOut = null;
+  const ok = m.ok && Array.isArray(m.items);
+  if (o.quiet) {
+    if (ok && m.items.length) {
+      shelfAt.first = { items: m.items, more: !!m.more };
+      if (shelfAt.page === 1 && !shelfAt.want) redrawShelf(shelfAt.dir);
+    }
   } else {
-    shelfAt.why = { page: n, text: typeof m.why === "string" && m.why ? m.why : "The board couldn't get them." };
-    say(`Couldn't get these books. ${shelfAt.why.text}`);
+    shelfAt.want = 0;
+    if (ok) {
+      Object.assign(shelfAt, { page: o.page, items: m.items, total: Number(m.total) || 0, more: !!m.more, why: null });
+      say(shelfWords());
+    } else {
+      shelfAt.why = { page: o.page, text: typeof m.why === "string" && m.why ? m.why : "The board couldn't get them." };
+      say(`Couldn't get these books. ${shelfAt.why.text}`);
+    }
+    redrawShelf(shelfAt.dir);
   }
-  redrawShelf(shelfAt.dir);
+  if (shelfAt.want) sendPage(shelfAt.want, false);
+  else refreshFirst();
 }
-/** The books and count on show: page 1 from the snapshot, an older page from the board's answer. */
+/** The books and count on show: page 1 from the board's own page 1 (the snapshot's newest until it comes), an older
+ *  page from the board's answer. */
 function shelfNow() {
   const done = board.done || {};
-  return shelfAt.page === 1
-    ? { books: done.recent || [], total: done.count || 0, more: (done.count || 0) > (done.recent || []).length }
-    : { books: shelfAt.items, total: shelfAt.total, more: shelfAt.more };
+  const count = done.count || 0;
+  if (shelfAt.page > 1) return { books: shelfAt.items, total: shelfAt.total, more: shelfAt.more };
+  if (shelfAt.first) return { books: shelfAt.first.items, total: count, more: shelfAt.first.more || count > shelfAt.first.items.length };
+  return { books: done.recent || [], total: count, more: count > (done.recent || []).length };
 }
 /** "Newest 10 · 465 in all" on the first page, then "21 to 30 of 465". */
 function shelfWords() {
@@ -874,10 +906,12 @@ function shelfWords() {
 function redrawShelf(dir) {
   const old = $("shelf");
   if (!old || !board) return;
-  const had = old.contains(document.activeElement);
+  const was = old.contains(document.activeElement) ? document.activeElement : null;
+  const sel = was && (was.dataset.id ? `[data-id="${CSS.escape(was.dataset.id)}"]` : null);
   old.replaceWith(shelf());
-  if (had) {
-    const b = $(dir === "newer" ? "shelf-newer" : "shelf-older") || $("shelf-older") || $("shelf-newer");
+  if (was) {
+    // A book keeps focus if it is still on the shelf; otherwise the button that was used (or its partner).
+    const b = (sel && $("shelf").querySelector(sel)) || $(dir === "newer" ? "shelf-newer" : "shelf-older") || $("shelf-older") || $("shelf-newer");
     if (b) b.focus({ preventScroll: true });
   }
 }
@@ -1349,7 +1383,7 @@ addEventListener("message", (e) => {
   if (e.source !== parent) return;
   const m = e.data;
   if (!m || typeof m !== "object") return;
-  if (m.type === "board") { board = m; render(); }
+  if (m.type === "board") { board = m; render(); refreshFirst(); }
   else if (m.type === "pictures") { pics = m; cancelAnimationFrame(drawSoon); drawSoon = requestAnimationFrame(render); }
   else if (m.type === "event") onEvent(m);
   else if (m.type === "moved") answered(m);
