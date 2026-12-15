@@ -84,6 +84,23 @@ describe("the kit's board snapshot", () => {
     expect(s.features[0].title.length).toBe(LIMITS.text);
   });
 
+  test("the newest shipped come from Done's first page: not the stray held ones, with live changes on top", () => {
+    const at = (id: string, order: number, p: Record<string, unknown> = {}) => t({ id, order, status: "done", title: id, ...p });
+    const page = Array.from({ length: 10 }, (_, i) => at(`d${i}`, i + 1));
+    const recent = (held: Ticket[], newestDone: Ticket[] | null) =>
+      buildSnapshot({ boardName: "kanban", tickets: held, doneUnloaded: 90, newestDone, inbox: [], board: "kanban", theme, claudeName: "Claude" }).done.recent.map((x) => x.title);
+    const ids = page.map((x) => x.id);
+    const stray = at("stray", 500);
+    expect(recent([stray], null)).toEqual(["stray"]);
+    expect(recent([stray], page)).toEqual(ids);
+    // Just shipped, not in the page yet: on top. The held copy's title wins. Hidden tasks stay out.
+    expect(recent([stray, at("new", 0), at("d1", 2, { title: "Renamed" }), at("task", 0.5, { tool: true })], page)).toEqual(["new", "d0", "Renamed", ...ids.slice(2, 9)]);
+    // Left Done (or busy again): gone, and no stray ticket takes its place.
+    expect(recent([stray, at("d9", 10, { status: "backlog" }), at("d3", 4, { main: true, stepsRunning: 1 })], page)).toEqual(ids.filter((x) => x !== "d9" && x !== "d3"));
+    // A short page is the whole column; a pinned card comes first, as the column shows it.
+    expect(recent([at("low", 50), at("pin", 60, { pinnedAt: "2026-12-14T00:00:00Z" })], page.slice(0, 2))).toEqual(["pin", "d0", "d1", "low"]);
+  });
+
   test("kit 4: single tickets per column in board order (In progress, Queued, Planning), with counts; not features, tasks, hidden or other columns", () => {
     const feature = t({ main: true, status: "in_progress", statusAt: "2026-12-01T00:00:00Z" });
     const task = t({ tool: true, partOf: feature.id, status: "in_progress", running: true });

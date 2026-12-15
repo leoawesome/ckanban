@@ -641,15 +641,7 @@ describe.skipIf(!chromeBin)("Office Shipped shelf pages through every shipped ti
       test(`${w}x${h} ${mode}: Older and Newer, loading, refused and Try again, one height throughout`, async () => {
         const p = page!;
         await show(w, h, busyBoard(mode), `shelf-first-${mode}`);
-        // The snapshot's newest show at once; the board's own page 1 is asked quietly (no dimming, no words) and
-        // takes their place when it comes.
-        expect(await asks()).toEqual([{ type: "page", what: "done", page: 1 }]);
-        expect(await has(".shelfnote")).toBe(false);
-        expect(await has(".books.dim")).toBe(false);
-        expect(await text('[data-id="done-d1"]')).toBe("Office tables keep one size");
-        await answer({ page: 1, ok: true, why: null, items: books(1, 10), total: 1464, more: true });
-        await p.waitFor("!!document.querySelector('[data-id=\"done-old1\"]')");
-        expect(await has('[data-id="done-d1"]')).toBe(false);
+        await asks();
         await shelfShot(`shelf-first-${mode}`, w, h);
         const first = await shelfBox();
         expect(await text("#shelf-count")).toBe("Newest 10 · 1,464 in all");
@@ -722,15 +714,11 @@ describe.skipIf(!chromeBin)("Office Shipped shelf pages through every shipped ti
         await answer({ page: 2, ok: true, why: null, items: books(11, 10), total: 1464, more: true });
         await p.waitFor("document.getElementById('shelf-count').textContent === '11 to 20 of 1,464'");
         expect(await focused()).toBe("shelf-newer");
-        // Back at the newest, page 1 is asked again quietly (Done may have changed); its books show meanwhile.
         await press("shelf-newer");
-        expect(await asks()).toEqual([{ type: "page", what: "done", page: 1 }]);
+        expect(await asks()).toEqual([]);
         expect(await text("#shelf-count")).toBe("Newest 10 · 1,464 in all");
         expect(await focused()).toBe("shelf-newer");
         expect(await shelfBox()).toEqual(first);
-        await answer({ page: 1, ok: true, why: null, items: books(1, 10), total: 1464, more: true });
-        await frames();
-        expect(await focused()).toBe("shelf-newer");
 
         // No answer at all: after a while it says so, with Try again.
         await press("shelf-older");
@@ -749,39 +737,6 @@ describe.skipIf(!chromeBin)("Office Shipped shelf pages through every shipped ti
       }, 30_000);
     }
   }
-
-  test("the quiet page 1: refused keeps the snapshot's books with no note; Older waits for it, then asks", async () => {
-    const p = page!;
-    await show(1280, 800, busyBoard("light"), "shelf-quiet");
-    expect(await asks()).toEqual([{ type: "page", what: "done", page: 1 }]);
-    // Older while the quiet ask is out: it shows it is getting them, and asks once that answer comes.
-    await press("shelf-older");
-    expect(await asks()).toEqual([]);
-    expect(await text(".shelfnote.wait")).toBe("Getting 11 to 20…");
-    await answer({ page: 1, ok: false, why: "Still getting the last page. Ask again when it comes.", items: [], total: 0, more: false });
-    await p.waitFor("window.asks.length > 0", 400);
-    expect(await asks()).toEqual([{ type: "page", what: "done", page: 2 }]);
-    expect(await has(".shelfnote.fail")).toBe(false);
-    await answer({ page: 2, ok: true, why: null, items: books(11, 10), total: 1464, more: true });
-    await p.waitFor("document.getElementById('shelf-count').textContent === '11 to 20 of 1,464'");
-    // Back to the newest: the board says no to page 1, so the snapshot's books stay, with no note.
-    await press("shelf-newer");
-    expect(await asks()).toEqual([{ type: "page", what: "done", page: 1 }]);
-    await answer({ page: 1, ok: false, why: "No", items: [], total: 0, more: false });
-    await frames();
-    expect(await text('[data-id="done-d1"]')).toBe("Office tables keep one size");
-    expect(await has(".shelfnote")).toBe(false);
-    // A snapshot with the same Done count asks nothing; one with a new count asks page 1 again.
-    await p.eval(`postMessage(${JSON.stringify(busyBoard("light"))}, "*")`);
-    await frames();
-    expect(await asks()).toEqual([]);
-    const more = busyBoard("light");
-    more.done.count = 1465;
-    await p.eval(`postMessage(${JSON.stringify(more)}, "*")`);
-    await p.waitFor("window.asks.length > 0", 400);
-    expect(await asks()).toEqual([{ type: "page", what: "done", page: 1 }]);
-    expect(p.takeErrors()).toEqual([]);
-  }, 30_000);
 
   test("a board with fewer than 10 shipped shows no Newer or Older", async () => {
     await show(1280, 800, snapshot("light", "quiet"), "shelf-few");

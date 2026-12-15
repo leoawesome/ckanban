@@ -5,7 +5,7 @@
 // doesn't know. KIT_VERSION goes up when something is added, and contracts/looks.md gets a line under "What's new".
 //
 // Every list in a message is capped (LIMITS): real boards have thousands of tickets. The snapshot is built only from
-// what the page already holds (the board's loaded tickets and the Inbox), never by asking the server for more.
+// what it is given: the board's loaded tickets, the Inbox and Done's first page (useNewestDone.ts asks for that one).
 import { BOARD_COLUMNS, familyBusy, groupByColumn, waitsForSlot, type Status } from "../board/columns";
 import { featureRows, featureTasks, familyState, onBoard, settled, type FamilyState, type FeatureTicket } from "../family/family";
 import { liveLine, runMood } from "../avatar/avatarMood";
@@ -387,12 +387,30 @@ export interface SnapshotInput {
   tickets: Ticket[];
   /** Finished tickets not loaded yet (the Done column's "N more"). */
   doneUnloaded: number;
+  /** The server's first Done page (useNewestDone.ts): the true newest shipped. Null until it came: the loaded ones. */
+  newestDone?: Ticket[] | null;
   /** The Inbox (every board's): only this board's items count. */
   inbox: InboxItem[];
   board: string;
   theme: KitTheme;
   claudeName: string;
   now?: Date;
+}
+
+/**
+ * The newest shipped, top to bottom as the Done column shows them: the server's first Done page (`page`), with the held
+ * copies, which get every live update, in place of its own. So a ticket that just shipped is on top and one that left
+ * Done is gone before the next page comes. Held Done tickets below the page's last one stay out: the column may have
+ * others between that the board hasn't loaded.
+ */
+export function newestShipped(page: Ticket[], held: Ticket[]): Ticket[] {
+  const ids = new Set(page.map((t) => t.id));
+  const mine = new Map(held.filter((t) => ids.has(t.id)).map((t) => [t.id, t]));
+  const all = [...page.map((t) => mine.get(t.id) ?? t), ...held.filter((t) => t.status === "done" && !ids.has(t.id))];
+  const column = groupByColumn(all.filter((t) => onBoard(t))).get("done") ?? [];
+  // A page that isn't full is the whole column.
+  const end = page.length < LIMITS.recent ? column.length : column.reduce((at, t, i) => (ids.has(t.id) ? i + 1 : at), 0);
+  return column.slice(0, Math.min(end, LIMITS.recent));
 }
 
 /** The snapshot a look gets ("board" message). */
@@ -430,7 +448,7 @@ export function buildSnapshot(i: SnapshotInput): KitBoard {
     backlog: { count: backlog.length, items: backlog.slice(0, LIMITS.items).map((t) => ({ id: t.id, title: cut(t.title) })) },
     done: {
       count: done.length + Math.max(0, i.doneUnloaded),
-      recent: done.slice(0, LIMITS.recent).map((t) => ({ id: t.id, title: cut(t.title), feature: isFeatureCard(t) })),
+      recent: (i.newestDone ? newestShipped(i.newestDone, i.tickets) : done.slice(0, LIMITS.recent)).map((t) => ({ id: t.id, title: cut(t.title), feature: isFeatureCard(t) })),
     },
     solo: kitSolo(shown, needs, i.claudeName),
     limits: LIMITS,

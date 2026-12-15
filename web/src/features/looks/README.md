@@ -5,7 +5,7 @@ header, ticket window, chats, Inbox and settings stay the board's own; a look ca
 to open a ticket, its chat or the Inbox.
 
 - `kit.ts`: the kit, version 5 (pure, tested in `kit.test.ts`): the message types, `buildSnapshot` (from the tickets
-  and Inbox the page already holds, every list capped by `LIMITS`), `diffEvents` (runs and questions), `shipEvent`,
+  and Inbox the page already holds plus Done's first page, every list capped by `LIMITS`), `diffEvents` (runs and questions), `shipEvent`,
   and `readRequest`, the only door back in (ready, open ticket / chat / inbox for ids the board holds).
 - `frame.ts`: how a look runs locked down: two nested `sandbox="allow-scripts"` srcdoc frames, a content security
   policy that blocks every network request, and the host frame whose frame-src stops the look loading another
@@ -18,6 +18,9 @@ to open a ticket, its chat or the Inbox.
   open like held ones), and falls back to the plain board with a note when it isn't ready in
   `READY_MS`, fails or needs a newer kit. A look that tries to leave its page is switched off (`switchOffLook` in
   lookChoice.ts) until the user picks it again. `LookArea` picks the plain board or the look, and shows that note.
+- `useNewestDone.ts`: the newest shipped for every look's `done.recent`: Done's first page from the server (App's
+  `donePage`), asked when a look runs and when Done changes, one at a time; a failed ask keeps the last list.
+  `newestShipped` in kit.ts puts the page's live changes over it.
 - `lookTrust.ts` (tested in `lookTrust.test.ts`): looks this device allowed. A look that isn't built in (`user:<id>`)
   runs only after Use it in a note over the plain board, and only for the exact page allowed: localStorage
   `ckanban.lookAllowed`, a list of { key, hash } with a SHA-256 of the page's html, at most `MAX_ALLOWED` (20; the

@@ -53,8 +53,9 @@ let windowOpen = false;
 let rerender: () => Promise<void> = async () => {};
 /** Kit 5: the Done pages the board asked the server for ([offset, limit]), and the server's answer to the next one. */
 let doneAsks: [number, number][] = [];
+let doneUnloaded = 0;
 let doneAnswer: () => Promise<{ tickets: unknown[]; doneTotal: number }> = async () => ({ tickets: [], doneTotal: 0 });
-beforeEach(() => { localStorage.clear(); inboxOpens = 0; opened = []; moved = []; pageTickets = []; windowOpen = false; userPages.clear(); doneAsks = []; });
+beforeEach(() => { localStorage.clear(); inboxOpens = 0; opened = []; moved = []; pageTickets = []; windowOpen = false; userPages.clear(); doneAsks = []; doneUnloaded = 0; doneAnswer = async () => ({ tickets: [], doneTotal: 0 }); });
 afterEach(() => {
   unmount?.();
   unmount = null;
@@ -70,7 +71,7 @@ function Area() {
   return createElement("div", null,
     createElement("span", { id: "search" }, showing ? "board search" : "command search"),
     createElement(LookArea, {
-      lookKey: use, board: "kanban", boardName: "kanban", tickets: pageTickets as never, doneUnloaded: 0, inbox: [],
+      lookKey: use, board: "kanban", boardName: "kanban", tickets: pageTickets as never, doneUnloaded, inbox: [],
       onOpenTicket: (id: string) => { opened.push(id); }, onNewTicket: () => { opened.push("new"); },
       onMove: (id: string, status: string, order: number) => { moved.push([id, status, order]); }, windowOpen, onOpenInbox: () => { inboxOpens++; }, onOpenLooks: () => {},
       donePage: (offset: number, limit: number) => { doneAsks.push([offset, limit]); return doneAnswer() as never; },
@@ -571,6 +572,7 @@ test("a built-in look gets page 2 of Done: one server page of 10, the items, the
   await render();
   await settle();
   await fromLook({ type: "ready" });
+  doneAsks = []; // the board's own ask for the snapshot's newest shipped
   const sent = sentToFrame();
   doneAnswer = async () => ({ tickets: Array.from({ length: 10 }, (_, i) => doneTicket(`d${10 + i}`)), doneTotal: 25 });
   await fromLook({ type: "page", what: "done", page: 2 });
@@ -594,7 +596,7 @@ test("a built-in look gets page 2 of Done: one server page of 10, the items, the
   expect(pagedOf(sent).slice(2).map((m) => [m.page, m.ok])).toEqual([[null, false], [null, false], [1, false]]);
 });
 
-test("a look that isn't built in can't page through Done: refused, and the server isn't asked", async () => {
+test("a look that isn't built in can't page through Done: refused, and the server isn't asked for it", async () => {
   userPages.set("night", "<p>night</p>");
   pickLook(userKey("night"), "Night shift");
   await render();
@@ -602,6 +604,7 @@ test("a look that isn't built in can't page through Done: refused, and the serve
   await tap("Use it");
   await settle();
   await fromLook({ type: "ready" });
+  doneAsks = []; // the board's own ask for the snapshot's newest shipped
   const sent = sentToFrame();
   doneAnswer = async () => ({ tickets: [doneTicket("d1")], doneTotal: 1 });
   await asked({ type: "page", what: "done", page: 1 }, true, true);
@@ -652,6 +655,7 @@ test("one page at a time: a second ask while one is out is answered busy, and wo
   await render();
   await settle();
   await fromLook({ type: "ready" });
+  doneAsks = []; // the board's own ask for the snapshot's newest shipped
   const sent = sentToFrame();
   let release: () => void = () => {};
   doneAnswer = () => new Promise((res) => { release = () => res({ tickets: [doneTicket("d1")], doneTotal: 1 }); });
@@ -671,4 +675,102 @@ test("one page at a time: a second ask while one is out is answered busy, and wo
   await fromLook({ type: "page", what: "done", page: 2 });
   await settle();
   expect(pagedOf(sent)[3]).toMatchObject({ page: 2, ok: true, items: [], more: false });
+});
+
+// The snapshot's newest shipped: the server's first Done page, also while the board's Done column is folded.
+const recentOf = (sent: unknown[]) => {
+  const boards = sent.filter((m) => (m as { type?: string }).type === "board") as { done: { count: number; recent: { id: string }[] } }[];
+  return boards[boards.length - 1]?.done;
+};
+/** Past the gap between two snapshots (SEND_GAP_MS). */
+const nextSend = () => act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+const shipped = (id: string, order: number) => ({ ...ticket(id, "done", order), title: `Shipped ${id}` });
+const serverPage = (ids: number[], doneTotal: number) => async () => ({ tickets: ids.map((i) => shipped(`d${i}`, i)), doneTotal });
+
+test("Done folded: the snapshot's newest shipped are the server's first Done page, in its order, not the stray ones held", async () => {
+  // The page holds two old finished tickets (a family's); the server has ten newer ones above them.
+  pageTickets = [shipped("old1", 500), shipped("old2", 600), ticket("t1", "review")];
+  doneUnloaded = 1400;
+  doneAnswer = serverPage([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 1402);
+  userPages.set("night", "<p>night</p>");
+  pickLook(userKey("night"), "Night shift");
+  await render();
+  await settle();
+  expect(doneAsks).toEqual([]); // no look is shown yet
+  await tap("Use it");
+  await settle();
+  const sent = sentToFrame();
+  await fromLook({ type: "ready" });
+  await nextSend();
+  expect(recentOf(sent)!.recent.map((x) => x.id)).toEqual(["d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "d9", "d10"]);
+  expect(doneAsks).toEqual([[0, 10]]);
+  expect(recentOf(sent)!.count).toBe(1402);
+  // What the snapshot shows opens, though the page doesn't hold it.
+  await asked({ type: "open", what: "ticket", id: "d3" }, true, true);
+  expect(opened).toEqual(["d3"]);
+});
+
+test("the newest shipped are asked again when a ticket ships, one ask at a time, and not on other updates", async () => {
+  pageTickets = [shipped("old1", 500), ticket("t1", "review", 0)];
+  doneUnloaded = 1400;
+  doneAnswer = serverPage([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 1401);
+  pickLook(builtinKey("office"), "Office");
+  await render();
+  await settle();
+  const sent = sentToFrame();
+  await fromLook({ type: "ready" });
+  await nextSend();
+  expect(doneAsks.length).toBe(1);
+  // Another ticket changes: no ask.
+  pageTickets = [...pageTickets, ticket("t2", "in_progress")];
+  await rerender();
+  await settle();
+  expect(doneAsks.length).toBe(1);
+  // t1 ships: it is on top at once, while the board asks again.
+  let release: () => void = () => {};
+  doneAnswer = () => new Promise((res) => { release = () => res({ tickets: [shipped("t1", 0), ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => shipped(`d${i}`, i))], doneTotal: 1402 }); });
+  pageTickets = pageTickets.map((x) => (x.id === "t1" ? shipped("t1", 0) : x));
+  await rerender();
+  await nextSend();
+  expect(doneAsks.length).toBe(2);
+  expect(recentOf(sent)!.recent.map((x) => x.id).slice(0, 3)).toEqual(["t1", "d1", "d2"]);
+  // Two more finish elsewhere while that ask is out: one more ask, after it.
+  doneUnloaded = 1401;
+  await rerender();
+  doneUnloaded = 1402;
+  await rerender();
+  await settle();
+  expect(doneAsks.length).toBe(2);
+  const free = release;
+  doneAnswer = serverPage([-2, -1, 1, 2, 3, 4, 5, 6, 7, 8], 1404);
+  await act(async () => { free(); });
+  await nextSend();
+  expect(doneAsks.length).toBe(3);
+  expect(recentOf(sent)!.recent.map((x) => x.id).slice(0, 4)).toEqual(["d-2", "d-1", "t1", "d1"]);
+});
+
+test("a failed ask for the newest shipped keeps the last good list", async () => {
+  pageTickets = [shipped("old1", 500)];
+  doneUnloaded = 1400;
+  // The first ask fails: the snapshot shows what the page holds.
+  doneAnswer = async () => { throw new Error("offline"); };
+  pickLook(builtinKey("office"), "Office");
+  await render();
+  await settle();
+  const sent = sentToFrame();
+  await fromLook({ type: "ready" });
+  await nextSend();
+  expect(recentOf(sent)!.recent.map((x) => x.id)).toEqual(["old1"]);
+  doneAnswer = serverPage([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 1402);
+  doneUnloaded = 1401;
+  await rerender();
+  await nextSend();
+  expect(recentOf(sent)!.recent[0].id).toBe("d1");
+  doneAnswer = async () => { throw new Error("offline"); };
+  doneUnloaded = 1402;
+  await rerender();
+  await nextSend();
+  expect(doneAsks.length).toBe(3);
+  expect(recentOf(sent)!.count).toBe(1403);
+  expect(recentOf(sent)!.recent.map((x) => x.id)).toEqual(["d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "d9", "d10"]);
 });

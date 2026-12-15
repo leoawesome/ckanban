@@ -17,6 +17,7 @@ import { buildSnapshot, diffEvents, isMoveAsk, isPageAsk, KIT_VERSION, LIMITS, m
 import { BOARD, dismissSwitchedOff, hungLastTime, markFellBack, markStarted, markStarting, parseKey, pickLook, switchOffLook, useSwitchedOff, type LookKey } from "./lookChoice";
 import { readLook } from "./looksApi";
 import { allowedState, allowLook, hashPage } from "./lookTrust";
+import { useNewestDone } from "./useNewestDone";
 import { useLookPictures } from "./useLookPictures";
 
 /** How long a look has to say "ready" before the plain board comes back. */
@@ -77,7 +78,7 @@ export interface LookViewProps {
   lookKey: LookKey;
   board: string;
   boardName: string;
-  /** The board's loaded tickets (the page's list: never fetched again for the look). */
+  /** The board's loaded tickets (the page's list; only Done's first page is asked for on top: useNewestDone.ts). */
   tickets: Ticket[];
   doneUnloaded: number;
   inbox: InboxItem[];
@@ -87,7 +88,8 @@ export interface LookViewProps {
   onNewTicket?: () => void;
   /** Kit 3, built-in looks only: the board's own move (useCardMoves.tsx), with its undo and confirm. */
   onMove?: (id: string, status: Status, order: number) => void;
-  /** Kit 5, built-in looks only: a page of this board's Done column from the server (one request per page asked). */
+  /** A page of this board's Done column from the server: the first one for every look's newest shipped
+   *  (useNewestDone.ts), and kit 5's `page`, built-in looks only (one request per page asked). */
   donePage?: (offset: number, limit: number) => Promise<{ tickets: Ticket[]; doneTotal: number }>;
   /** A board window (a ticket, New ticket) is open over the look. When one the look opened closes, a look that isn't
    *  built in may open again on its next tap. */
@@ -163,12 +165,14 @@ export function LookView(p: LookViewProps) {
     return () => clearTimeout(t);
   }, [state]);
 
-  // What the page holds now, for the look. Ids it may open: tickets the page holds, this board's Inbox items, and
-  // (kit 5) the ids of the last Done pages the board sent this look (at most PAGED_IDS). A move takes held tickets only.
+  // What the page holds now, for the look. Ids it may open: tickets the page holds, this board's Inbox items, the
+  // snapshot's newest shipped (the page may not hold them), and (kit 5) the ids of the last Done pages the board sent
+  // this look (at most PAGED_IDS). A move takes held tickets only.
   const pagedIds = useRef<string[]>([]);
   const held = useRef<(id: string) => boolean>(() => false);
   held.current = (id) => p.tickets.some((t) => t.id === id) || p.inbox.some((x) => x.profile === p.board && x.id === id);
-  const known = (id: string) => held.current(id) || pagedIds.current.includes(id);
+  const recentIds = useRef<string[]>([]);
+  const known = (id: string) => held.current(id) || recentIds.current.includes(id) || pagedIds.current.includes(id);
   /** A Done page is on its way: a look asks for one page at a time. */
   const paging = useRef<object | null>(null);
   const open = useRef(p);
@@ -274,9 +278,11 @@ export function LookView(p: LookViewProps) {
   }, [p.windowOpen, running]);
 
   // The snapshot, sent after "ready" and whenever it changes (at most every SEND_GAP_MS).
+  const newestDone = useNewestDone(running, p.tickets, p.doneUnloaded, p.donePage);
   const snapshot = useMemo(() => buildSnapshot({
-    boardName: p.boardName, tickets: p.tickets, doneUnloaded: p.doneUnloaded, inbox: p.inbox, board: p.board, theme, claudeName,
-  }), [p.boardName, p.tickets, p.doneUnloaded, p.inbox, p.board, theme, claudeName]);
+    boardName: p.boardName, tickets: p.tickets, doneUnloaded: p.doneUnloaded, newestDone, inbox: p.inbox, board: p.board, theme, claudeName,
+  }), [p.boardName, p.tickets, p.doneUnloaded, newestDone, p.inbox, p.board, theme, claudeName]);
+  recentIds.current = snapshot.done.recent.map((t) => t.id);
   const sent = useRef<string>("");
   const sentAt = useRef(0);
   useEffect(() => {
