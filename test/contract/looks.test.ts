@@ -232,7 +232,7 @@ describe("looks: installing one (ckanban look install, install_look)", () => {
       await run.close();
     }
   });
-  test("a run installs only its own look: the look tag, its Look folder id, replace only when changing it", async () => {
+  test("a run installs only its own look: the look tag, its Look folder id, replace only when changing it or its own unchanged look", async () => {
     const plain = await lookTicket("plain", "no-tag", "No tag");
     const notLook = await startMcp(d, { env: { CKANBAN_TICKET: `looks/${plain}` } });
     try {
@@ -259,11 +259,31 @@ describe("looks: installing one (ckanban look install, install_look)", () => {
       expect(sample.isError).toBe(true);
       expect(readFileSync(join(d.home, "looks", "sample", "look.json"), "utf8")).not.toContain("Mine");
       expect((await run.call("install_look", { id: "mine" })).isError ?? false).toBe(false);
+      // The ticket that made the look may improve it while it is still exactly what it installed.
+      writeFileSync(join(d.home, "profiles", "looks", "tickets", make, "outputs", "look", "index.html"), "<p>run v2</p>");
       const again = await run.call("install_look", { id: "mine", replace: true });
-      expect(again.isError).toBe(true);
-      expect(again.text).toContain("can't replace");
+      expect(again.isError ?? false).toBe(false);
+      expect(again.text).toContain("Replaced");
+      expect(readFileSync(join(d.home, "looks", "mine", "index.html"), "utf8")).toBe("<p>run v2</p>");
+      // Once someone else changed it, never: the change stays.
+      writeFileSync(join(d.home, "looks", "mine", "index.html"), "<p>changed by the user</p>");
+      const changed = await run.call("install_look", { id: "mine", replace: true });
+      expect(changed.isError).toBe(true);
+      expect(changed.text).toContain("only the look it installed itself");
+      expect(readFileSync(join(d.home, "looks", "mine", "index.html"), "utf8")).toBe("<p>changed by the user</p>");
     } finally {
       await run.close();
+    }
+    // Another new-look ticket naming the same folder didn't make it: no replace.
+    const second = await lookTicket("make", "mine", "Mine again");
+    const sr = await startMcp(d, { env: { CKANBAN_TICKET: `looks/${second}` } });
+    try {
+      const r = await sr.call("install_look", { id: "mine", replace: true });
+      expect(r.isError).toBe(true);
+      expect(r.text).toContain("only the look it installed itself");
+      expect(readFileSync(join(d.home, "looks", "mine", "index.html"), "utf8")).toBe("<p>changed by the user</p>");
+    } finally {
+      await sr.close();
     }
     for (const kind of ["change", "update"] as const) {
       const id = `mine-${kind}`;
@@ -324,7 +344,13 @@ describe("looks: installing one (ckanban look install, install_look)", () => {
     expect(other.code).toBe(1);
     expect(other.stderr).toContain("only its own look, `cli-mine`");
     expect((await cliIn(env, ["look", "install", own, "--id", "cli-mine"])).code).toBe(0);
-    expect((await cliIn(env, ["look", "install", own, "--id", "cli-mine", "--replace"])).stderr).toContain("can't replace");
+    // The ticket that made the look may replace it while unchanged since, not after someone changed it.
+    expect((await cliIn(env, ["look", "install", own, "--id", "cli-mine", "--replace"])).code).toBe(0);
+    writeFileSync(join(d.home, "looks", "cli-mine", "index.html"), "<p>changed by the user</p>");
+    const changed = await cliIn(env, ["look", "install", own, "--id", "cli-mine", "--replace"]);
+    expect(changed.code).toBe(1);
+    expect(changed.stderr).toContain("only the look it installed itself");
+    expect(readFileSync(join(d.home, "looks", "cli-mine", "index.html"), "utf8")).toBe("<p>changed by the user</p>");
     const plain = await lookTicket("plain", "cli-plain", "Cli plain");
     const pr = await cliIn({ CKANBAN_TICKET: `looks/${plain}` }, ["look", "install", join(d.home, "profiles", "looks", "tickets", plain, "outputs", "look"), "--id", "cli-plain"]);
     expect(pr.stderr).toContain("only a look ticket's run");
