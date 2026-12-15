@@ -7691,6 +7691,8 @@ ul.family-tab-tree { list-style: none; margin: 0; }
   .look-row .btn.small { min-height: var(--tap); padding: 0 var(--sp-5); font-size: var(--fs-md); }
   .looks-hint .link-btn { min-height: var(--tap); }
   .banner.look-note .btn { min-height: var(--tap); }
+  /* On a phone the words take the whole row and the buttons sit together under them. */
+  .banner.look-note > span { flex-basis: 100%; }
   .look-row-text small { font-size: var(--fs-sm); }
 }
 @media (prefers-reduced-motion: reduce) {
