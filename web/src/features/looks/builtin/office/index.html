@@ -25,6 +25,10 @@
     --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px;
     --r-sm: 6px; --r-md: 10px; --r-pill: 999px;
     --tap: 44px; --face: 46px; --badge: 22px;
+    /* A fox's seat: its width never follows its words, and the bubble (and a single ticket's sign) has a fixed two-line
+       slot, so a table keeps one size while lines change. A table holds the lead and up to 3 task foxes (SEATS) in two
+       rows of two, and its head has room for a two-line title and two small lines, whatever is in it now. */
+    --seat: 100px; --seat-h: 128px; --say-h: 42px; --head-h: 84px; --crew-gap: var(--sp-3);
     --fs-xs: 12px; --fs-sm: 13px; --fs-md: 14px; --fs-lg: 16px;
     --dur-fast: 120ms; --dur-base: 180ms; --dur-fly: 700ms; --dur-jump: 450ms; --hold: 350ms;
     --ease-out: cubic-bezier(.2, .8, .2, 1);
@@ -52,22 +56,29 @@
   .zone-head:hover h2 { text-decoration: underline; }
   .zone h2 { margin: 0; font-size: var(--fs-sm); font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
   .zone small { display: block; color: var(--muted); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .crew { flex: 1; display: flex; flex-wrap: wrap; gap: var(--sp-3); align-items: flex-end; justify-content: center; padding-top: var(--sp-2); }
-  .table { height: 18px; border-radius: var(--r-pill); background: var(--wood); margin: var(--sp-1) 8% 0; }
+  /* The crew fills from the table up (first two seats on the bottom row), two to a row, always two rows tall. */
+  .crew { flex: 1; display: flex; flex-wrap: wrap-reverse; align-content: flex-start; gap: var(--crew-gap); align-items: flex-end; justify-content: center; padding-top: var(--sp-2); min-height: calc(var(--seat-h) * 2 + var(--crew-gap) + var(--sp-2)); }
+  .crew .fox { width: min(var(--seat), calc((100% - var(--crew-gap)) / 2)); }
+  .tables > .zone:not(.solos):not(.more-tile) > .zone-head { min-height: var(--head-h); display: flex; flex-direction: column; justify-content: flex-start; }
+  .table { height: 18px; border-radius: var(--r-pill); background: var(--wood); margin: var(--sp-1) 8% 0; display: flex; align-items: center; justify-content: center; }
+  /* "+N more" sits on the table, so it never takes a seat's room. */
+  .table > .more { line-height: 1.2; }
   .draft { height: 14px; background: var(--wood); border-radius: 3px; transform: skewX(-24deg); margin: var(--sp-1) 20% 0; }
   .more { font-size: var(--fs-xs); color: var(--muted); align-self: center; padding: var(--sp-1) var(--sp-2); background: var(--surface); border-radius: var(--r-pill); }
   .free h2 { color: var(--muted); }
-  .free .crew { color: var(--muted); font-size: var(--fs-sm); align-items: center; text-align: center; }
+  .free .crew { color: var(--muted); font-size: var(--fs-sm); flex-wrap: wrap; align-content: center; align-items: center; text-align: center; }
   /* Single tickets: a small desk each, the title on a sign over Claude. */
   .solos { grid-column: 1 / -1; min-height: 0; }
   .desks { display: flex; flex-wrap: wrap; gap: var(--sp-3); align-items: flex-end; padding-top: var(--sp-1); }
   .solo-desk { display: flex; flex-direction: column; align-items: center; width: 132px; }
   .solo-desk .table { width: 100%; height: 10px; margin: 0; }
+  .solo-desk .fox { width: 100%; }
   .sign { font-size: var(--fs-xs); font-weight: 600; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-sm); padding: 2px var(--sp-2); max-width: 124px; text-align: center; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
   .more-tile { display: grid; place-items: center; min-height: 120px; color: var(--muted); font-size: var(--fs-sm); text-align: center; }
 
   /* A fox: the bubble (what it does), the face in its ring with the role badge and the account, the name tag. */
-  .fox { display: flex; flex-direction: column; align-items: center; gap: var(--sp-1); border: 0; background: none; padding: var(--sp-1); border-radius: var(--r-md); min-width: var(--tap); max-width: 124px; }
+  .fox { flex: none; display: flex; flex-direction: column; align-items: center; gap: var(--sp-1); border: 0; background: none; padding: var(--sp-1); border-radius: var(--r-md); min-width: var(--tap); width: var(--seat); max-width: 100%; }
+  .slot { flex: none; height: var(--say-h); width: 100%; display: flex; align-items: flex-end; justify-content: center; }
   .fox:hover .tag { background: var(--surface-2); }
   .face { position: relative; width: var(--face); height: var(--face); border-radius: 50%; background: linear-gradient(160deg, var(--tile-a), var(--tile-b)); box-shadow: 0 0 0 3px var(--c); flex: none; }
   .pic { position: absolute; inset: 0; border-radius: 50%; overflow: hidden; }
@@ -79,7 +90,7 @@
   .badge svg { width: 12px; height: 12px; }
   .acct { left: -9px; top: -7px; min-width: 18px; height: 18px; padding: 0 var(--sp-1); background: var(--surface); border: 1px solid var(--border); font-size: 10px; font-weight: 700; color: var(--muted); }
   .tag { font-size: var(--fs-xs); font-weight: 600; background: var(--surface); border-radius: var(--r-pill); padding: 1px var(--sp-2); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--c-text, var(--text)); }
-  .bubble { background: var(--surface); border: 1px solid var(--border); border-radius: var(--sp-3); padding: 2px var(--sp-2); font-size: var(--fs-xs); font-weight: 600; text-align: center; max-width: 124px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+  .bubble { background: var(--surface); border: 1px solid var(--border); border-radius: var(--sp-3); padding: 2px var(--sp-2); font-size: var(--fs-xs); font-weight: 600; text-align: center; max-width: 100%; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
   .asks .bubble { background: var(--warn); border-color: var(--warn); color: var(--surface); }
   .flat.working .face { animation: bob .6s ease-in-out infinite alternate; }
   @keyframes bob { to { transform: translateY(-3px); } }
@@ -117,6 +128,7 @@
 
   /* Planning corner. */
   .planners { flex: 1; display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: flex-end; justify-content: center; padding-top: var(--sp-2); }
+  .planners .fox { width: min(var(--seat), calc((100% - var(--sp-2)) / 2)); }
 
   /* Your desk: the letters (what waits on you here) as a list, then the props. */
   .desk { gap: var(--sp-2); }
@@ -152,12 +164,11 @@
     .lower { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2); }
     .lower .desk { grid-column: 1 / -1; }
     .zone { padding: var(--sp-2); min-height: 180px; }
-    .crew { gap: var(--sp-2); }
-    .fox { max-width: 84px; }
+    :root { --seat: 84px; --crew-gap: var(--sp-2); }
+    .fox { padding: var(--sp-1) 0; }
     .desks { gap: var(--sp-2); justify-content: space-around; }
     .solo-desk { width: 104px; }
     .sign { max-width: 100px; }
-    .bubble { max-width: 84px; }
     .pile, .tray, .shelfb { width: 92px; }
     .top p { font-size: var(--fs-xs); }
     .mail button, .mail-empty { font-size: var(--fs-lg); }
@@ -274,6 +285,8 @@ function picture(mood) {
     img.style.setProperty("--still", String(p.strip.still / p.strip.frames));
     img.style.animationDuration = p.strip.ms + "ms";
     img.style.animationIterationCount = p.strip.loop ? "infinite" : "1";
+    // A loop picks up where the clock is, so a redraw on the next snapshot doesn't restart every fox's motion.
+    if (p.strip.loop && p.strip.ms > 0) img.style.animationDelay = `-${Math.round(performance.now() % p.strip.ms)}ms`;
   } else {
     img.src = p.flat;
     img.style.width = "100%";
@@ -301,8 +314,9 @@ function fox(who, onTap) {
     class: ["fox", who.mood === "working" && "working", who.needsYou && "asks", pic.flat && "flat"].filter(Boolean).join(" "),
     "data-id": who.id, "aria-label": label, style: { "--c": role.color }, onclick: onTap,
   },
-    who.sign ? h("span", { class: "sign", "aria-hidden": "true" }, who.sign) : null,
-    bubbleText ? h("span", { class: "bubble", "aria-hidden": "true" }, bubbleText) : null,
+    // Fixed slots: a line or sign that comes, goes or grows never changes the fox's size.
+    who.sign ? h("span", { class: "slot" }, h("span", { class: "sign", "aria-hidden": "true" }, who.sign)) : null,
+    h("span", { class: "slot" }, bubbleText ? h("span", { class: "bubble", "aria-hidden": "true" }, bubbleText) : null),
     face,
     h("span", { class: "tag", "aria-hidden": "true" }, who.tag || (who.lead ? claudeName() : role.name)));
 }
@@ -351,9 +365,8 @@ function tableFor(f) {
       h("h2", {}, f.title), line.map((l) => h("small", {}, l))),
     h("div", { class: "crew" },
       fox(leadOf(f), () => open("chat", f.id)),
-      shown.map((t) => fox(taskWho(t), () => open("chat", t.id))),
-      more > 0 ? h("span", { class: "more" }, `+${more} more`) : null),
-    h("span", { class: "table" }));
+      shown.map((t) => fox(taskWho(t), () => open("chat", t.id)))),
+    h("span", { class: "table" }, more > 0 ? h("span", { class: "more" }, `+${more} more`) : null));
 }
 
 function render() {
