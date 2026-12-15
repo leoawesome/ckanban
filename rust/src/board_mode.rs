@@ -595,13 +595,36 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         let bb = &browsers.board_browsers;
         let mut hooks = bb.pause_hooks();
         let w = helper.watch.clone();
+        let (hc, weak) = (helper.core.clone(), Arc::downgrade(bb));
+        let waits_still = move |weak: &std::sync::Weak<browsers::board_browsers::BoardBrowsers>, slug: &str, id: &str, bid: Option<&str>| weak.upgrade().is_some_and(|bb| bb.sign_in_waits(slug, id, bid));
+        let weak2 = weak.clone();
         hooks.waiting = Some(Arc::new(move |p: &browsers::board_browsers::Pause| {
-            let (w, slug, id, name, site) = (w.clone(), p.holder.slug.clone(), p.holder.id.clone(), p.browser_name.clone(), p.site_name());
+            let (w, weak, slug, id, bid, name, site) = (w.clone(), weak2.clone(), p.holder.slug.clone(), p.holder.id.clone(), p.browser.clone(), p.browser_name.clone(), p.site_name());
             tokio::spawn(async move {
-                if let Some(e) = w.sign_in_waiting(&slug, &id, &name, &site).await {
+                // Sent only while the pause still waits, and settled at once if it ended meanwhile.
+                let still = || waits_still(&weak, &slug, &id, Some(&bid));
+                if let Some(e) = w.sign_in_waiting(&slug, &id, &bid, &name, &site, &still).await {
                     eprintln!("[browsers] sign-in reminder for {slug}/{id}: one channel failed: {e}");
                 }
             });
+        }));
+        // The pause ended (Done, carry on; the 30-minute stop; its run ended): its sign-in alert moves to Handled, and
+        // once the ticket waits on no browser, any older alert of it too. Weak: the hook lives inside the browsers it asks.
+        let before = hooks.changed.take();
+        hooks.changed = Some(Arc::new(move |p: &browsers::board_browsers::Pause| {
+            if let Some(f) = &before {
+                f(p);
+            }
+            let (slug, id) = (p.holder.slug.as_str(), p.holder.id.as_str());
+            if weak.upgrade().is_none() {
+                return;
+            }
+            if !waits_still(&weak, slug, id, Some(&p.browser)) {
+                hc.sign_in_ended(slug, id, Some(&p.browser));
+            }
+            if !waits_still(&weak, slug, id, None) {
+                hc.sign_in_ended(slug, id, None);
+            }
         }));
         let r = runs.clone();
         hooks.expired = Some(Arc::new(move |p: &browsers::board_browsers::Pause| {

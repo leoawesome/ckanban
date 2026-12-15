@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
-import { alertMeta, alertTarget, handledWord, hashMoved, helperApi, messageHash, setUnread, useHelper, waitedFor, whenLine } from "../helper/helper";
+import { alertMeta, alertTarget, handledWord, isSignInCard, hashMoved, helperApi, messageHash, setUnread, useHelper, waitedFor, whenLine } from "../helper/helper";
 import type { AlertCard, AlertsView, HandledAlert } from "../../lib/api";
-import { CheckIcon, MoreIcon } from "../../components/icons";
-import { MenuSheet } from "../../components/MenuSheet";
+import { CheckIcon } from "../../components/icons";
 import { PushHint } from "../helper/PushHint";
 import { HelperStatusLine } from "./Messages";
 import { openFromInbox, openFromList } from "./msgNav";
 import { hashFor } from "../../app/hash";
-import { useLayer } from "../../lib/layers";
 import { useNow } from "../../hooks/useNow";
 import { usePhone } from "../../hooks/usePhone";
 import { toast } from "../../components/toast";
+import { useCardSignIn, useSignInActions } from "./signInAlert";
+import { CardMenu } from "./AlertMenu";
 
 const ticketHash = (board: string, ticketId: string) => hashFor(board, ticketId);
 
@@ -107,22 +107,27 @@ export function AlertsPage({ onBack, onSetupPush, backText = "Board" }: { onBack
             </div>
           </section>
         )}
-        {view && <p className="alerts-foot">Only urgent things show here. An alert clears itself when you open its ticket, tap Got it, or the ticket stops waiting.</p>}
+        {view && <p className="alerts-foot">Only urgent things show here. An alert clears itself when you open its ticket, carry on after signing in, tap Stop reminders, or the ticket stops waiting.</p>}
       </div>
     </main>
   );
 }
 
 /**
- * One alert still waiting: its full text, board, how long it waited (red) and reminders; Open ticket, Got it, ⋯. An
- * alert about no ticket (practice, "Browser logged out") has Got it as its main button and no board in its line.
+ * One alert still waiting: its full text, board, how long it waited (red) and reminders; Open ticket and ⋯ (Stop
+ * reminders, Not urgent, Details). An alert about no ticket (practice, "Browser logged out") has Stop reminders as its
+ * main button and no board in its line. A sign-in alert names its task and has Open window, Open task and Signed in,
+ * carry on (after which the server moves it to Handled).
  */
 function WaitingCard({ card: c, now, onDone, fromInbox, onNavigate }: { card: AlertCard; now: number; onDone: () => void; fromInbox: boolean; onNavigate?: () => void }) {
   const [busy, setBusy] = useState<"got-it" | "not-urgent" | null>(null);
   const { where, reminded } = alertMeta(c);
-  // About no ticket: a practice alert, or one like "Browser logged out". Got it is its main button, no Open.
+  // About no ticket: a practice alert, or one like "Browser logged out". Stop reminders is its main button, no Open.
   const solo = !!c.practice || c.tickets === 0;
   const several = c.tickets > 1;
+  const signInCard = !solo && !several && isSignInCard(c);
+  const signIn = useCardSignIn(c, signInCard);
+  const sign = useSignInActions(signIn, c.board, c.ticketId, onDone);
   const stop = async (how: "got-it" | "not-urgent") => {
     if (busy) return;
     setBusy(how);
@@ -143,9 +148,11 @@ function WaitingCard({ card: c, now, onDone, fromInbox, onNavigate }: { card: Al
     else location.hash = alertTarget(c, ticketHash, { read: true });
     onNavigate?.();
   };
+  const details = () => { openDetails(c.id, fromInbox); onNavigate?.(); };
   const waited = `waiting ${waitedFor(c.at, now)}`;
+  const off = !!busy || !!sign.busy;
   return (
-    <article className={`alert-card${c.practice ? " practice" : ""}`}>
+    <article className={`alert-card${c.practice ? " practice" : ""}${signInCard ? " signin" : ""}`}>
       <span className="alert-ic" aria-hidden>!</span>
       <div className="alert-main">
         {c.practice && <span className="msg-badge b-urgent alert-practice">Practice</span>}
@@ -155,62 +162,28 @@ function WaitingCard({ card: c, now, onDone, fromInbox, onNavigate }: { card: Al
           <span className="alert-wait">{waited}</span>
           {reminded && <> · {reminded}</>}
         </p>
+        {signInCard && c.title && <p className="alert-task"><span>Task:</span> {c.title}</p>}
+        {(sign.gone ?? sign.failed) && <p className="alert-gone" role="alert">{sign.gone ?? sign.failed}</p>}
       </div>
       <div className="alert-acts">
-        {!solo && <button className="btn primary alert-open" onClick={open}>{several ? "Open tickets" : "Open ticket"}</button>}
-        <button className={`btn${solo ? " primary alert-open" : ""}`} disabled={!!busy} onClick={() => void stop("got-it")}>{busy === "got-it" ? "Stopping…" : "Got it"}</button>
-        <CardMenu disabled={!!busy} onNotUrgent={() => void stop("not-urgent")} onDetails={() => { openDetails(c.id, fromInbox); onNavigate?.(); }} />
+        {signInCard ? (
+          <>
+            {!sign.gone && <button className="btn" disabled={off || !signIn} onClick={() => void sign.openWindow()}>{sign.busy === "window" ? "Opening…" : "Open window"}</button>}
+            <button className={`btn${sign.gone ? " primary alert-open" : ""}`} onClick={open}>Open task</button>
+            {!sign.gone && <button className="btn primary alert-open" disabled={off || !signIn} onClick={() => void sign.carryOn()}>{sign.busy === "carry" ? "Carrying on…" : "Signed in, carry on"}</button>}
+          </>
+        ) : solo ? (
+          <button className="btn primary alert-open" disabled={off} onClick={() => void stop("got-it")}>{busy === "got-it" ? "Stopping…" : "Stop reminders"}</button>
+        ) : (
+          <button className="btn primary alert-open" onClick={open}>{several ? "Open tickets" : "Open ticket"}</button>
+        )}
+        <CardMenu disabled={off} onStop={solo ? undefined : () => void stop("got-it")} onNotUrgent={() => void stop("not-urgent")} onDetails={details} />
       </div>
     </article>
   );
 }
 
-/** The card's ⋯: Not urgent and Details (a bottom sheet on a phone). */
-function CardMenu({ disabled, onNotUrgent, onDetails }: { disabled: boolean; onNotUrgent: () => void; onDetails: () => void }) {
-  const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
-  useLayer(() => {
-    setOpen(false);
-    button.current?.focus();
-  }, { active: open });
-  useEffect(() => {
-    if (!open) return;
-    requestAnimationFrame(() => menu.current?.querySelector<HTMLButtonElement>("[role=menuitem]")?.focus());
-    const onDown = (e: MouseEvent) => {
-      if (!root.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [open]);
-  const pick = (f: () => void) => () => { setOpen(false); f(); };
-  const onKey = (e: React.KeyboardEvent) => {
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    e.preventDefault();
-    const list = [...(menu.current?.querySelectorAll<HTMLButtonElement>("[role=menuitem]") ?? [])];
-    const at = list.indexOf(document.activeElement as HTMLButtonElement);
-    list[(at + (e.key === "ArrowDown" ? 1 : -1) + list.length) % list.length]?.focus();
-  };
-  return (
-    <div className="alert-more" ref={root}>
-      <button ref={button} className="btn alert-more-btn" aria-label="More for this alert" aria-haspopup="menu" aria-expanded={open} disabled={disabled}
-        onClick={() => setOpen((v) => !v)}>
-        <MoreIcon size={16} />
-      </button>
-      {open && (
-        <MenuSheet onClose={() => setOpen(false)}>
-          <div className="inbox-menu alert-menu" role="menu" ref={menu} onKeyDown={onKey}>
-            <button role="menuitem" className="menu-item" onClick={pick(onNotUrgent)}><span className="menu-label">Not urgent</span></button>
-            <button role="menuitem" className="menu-item" onClick={pick(onDetails)}><span className="menu-label">Details</span></button>
-          </div>
-        </MenuSheet>
-      )}
-    </div>
-  );
-}
-
-/** A handled alert: its text and "You tapped Got it · Fri 15:31"; a tap opens its ticket (Details when there is none). */
+/** A handled alert: its text and "You tapped Stop reminders · Fri 15:31"; a tap opens its ticket (Details when there is none). */
 function HandledRow({ row: h, now }: { row: HandledAlert; now: number }) {
   const href = alertTarget(h, ticketHash, { removed: h.how === "removed" });
   const details = href === messageHash(h.id);

@@ -40,6 +40,8 @@ pub struct NewMessage {
     pub practice: bool,
     pub night_ask: bool,
     pub held_overnight: Option<String>,
+    /// A sign-in alert's `{browserId, browserName, site}` (`signIn`); messages without it are any other kind.
+    pub sign_in: Option<Value>,
 }
 
 impl NewMessage {
@@ -158,6 +160,9 @@ impl MessageStore {
         }
         if let Some(h) = m.held_overnight.filter(|h| !h.is_empty()) {
             msg.insert("heldOvernight".into(), h.into());
+        }
+        if let Some(s) = m.sign_in {
+            msg.insert("signIn".into(), s);
         }
         let list = std::mem::take(self.items());
         let mut list = list;

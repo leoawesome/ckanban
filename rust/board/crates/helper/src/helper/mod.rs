@@ -197,7 +197,7 @@ impl Helper {
 
 impl Helper {
     /// The satellite's calls about the helper (`/api/internal/<name>`); None when the name isn't one of them.
-    /// - `helper-action`: Got it, Not urgent, the night answer, /waiting from Telegram.
+    /// - `helper-action`: Stop reminders, Not urgent, the night answer, /waiting from Telegram.
     /// - `notify-write`: the satellite's Telegram fields (pairing, /lock, the briefing), merged into notify.json here;
     ///   switching the helper off or on does what Bun's `switched` does.
     /// - `wait-seen`: the front desk showed these waits in its chat (`seenInChatAt`).

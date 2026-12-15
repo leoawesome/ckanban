@@ -271,6 +271,12 @@ impl BoardBrowsers {
         v.first().map(|p| (*p).clone())
     }
 
+    /// Whether the ticket still waits on a sign-in (in this browser, or in any with None): the sign-in alert is sent
+    /// and kept only while it does.
+    pub fn sign_in_waits(&self, slug: &str, ticket: &str, id: Option<&str>) -> bool {
+        self.pause_for(slug, ticket, id).is_some()
+    }
+
     /// The ticket view's `signInPause`: `{browser, browserName, site, siteName, url, since, endsAt}`, None without one.
     pub fn sign_in_pause_view(&self, slug: &str, ticket: &str) -> Option<Value> {
         let p = self.pause_for(slug, ticket, None)?;

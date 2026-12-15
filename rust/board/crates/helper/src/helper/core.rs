@@ -23,7 +23,7 @@ use super::waits::{self, NewWait, Rec, WaitStore, WaitsStart, is_open, pending, 
 pub const URGENT_RECENT_MS: f64 = 24.0 * 3_600_000.0;
 pub const LIMIT_BATCH_MS: f64 = 60_000.0;
 /// Telegram is a backup for urgent alerts: one message this long after the alert when the user hasn't opened its
-/// ticket or tapped Got it / Not urgent by then (at once when phone push didn't reach a phone).
+/// ticket or tapped Stop reminders / Not urgent by then (at once when phone push didn't reach a phone).
 pub const TELEGRAM_BACKUP_MS: f64 = 10.0 * 60_000.0;
 /// Reminders the board plans for an urgent notify_user it sent itself (helper on): minutes after the alert, by day.
 /// At night (when the user allowed night alerts) each gap is six times longer (30 and 90 minutes).
@@ -428,6 +428,23 @@ impl HelperCore {
         pending
     }
 
+    /// The task's sign-in pause in this browser ended ("Done, carry on" from the banner or the alert, the 30-minute
+    /// stop, or its run ended): its sign-in alert moves to Handled and its reminders stop. It closes "cleared", which
+    /// every place shows as "No longer waiting" (not "opened": the user didn't open the ticket). `browser` None: the
+    /// ticket waits on no sign-in at all, so every sign-in alert of the ticket settles, old `|signin` ones included.
+    /// Nothing when there is no open sign-in alert.
+    pub fn sign_in_ended(&self, board: &str, ticket: &str, browser: Option<&str>) {
+        let mut st = self.lock();
+        let keys: Vec<String> = match browser {
+            Some(b) => vec![waits::record_key(board, ticket, &waits::sign_in_identity(b))],
+            None => st.waits.open_for(board, Some(ticket)).iter().map(|r| rs(r, "key").to_string()).filter(|k| waits::is_sign_in_key(k)).collect(),
+        };
+        let keys: Vec<String> = keys.into_iter().filter(|k| st.waits.get(k).is_some_and(is_open)).collect();
+        if !keys.is_empty() {
+            st.waits.close(&keys, "cleared");
+        }
+    }
+
     /// Night and the user didn't allow urgent alerts at night (helper.json `nightOptIn`): when the morning starts.
     /// None by day, when night alerts are allowed, or when the helper isn't on (no night hours then, as before).
     pub fn night_hold(&self, settings: &Value) -> Option<f64> {
@@ -440,7 +457,7 @@ impl HelperCore {
 
     /// An urgent notify_user the board sent itself, with the helper on: the send is the alert's first step (sent,
     /// so the helper counts it as alerted and never sends it again), then two reminders the helper fires unless the
-    /// user opens the ticket or taps Got it / Not urgent first.
+    /// user opens the ticket or taps Stop reminders / Not urgent first.
     pub fn plan_direct_reminders(&self, key: &str, message_id: &str, used: &str, settings: &Value) {
         let on: Vec<String> = enabled(settings).into_iter().filter(|c| c != "telegram").collect();
         let Some(first) = on.first() else { return };
@@ -604,7 +621,7 @@ impl HelperCore {
     }
 
     /// Sends the Telegram backups that are due: one message per alert, only for wait records still open whose ticket
-    /// the user hasn't opened since the alert and whose alert (or a reminder of it) got no Got it / Not urgent tap.
+    /// the user hasn't opened since the alert and whose alert (or a reminder of it) got no Stop reminders / Not urgent tap.
     /// Each record's backup is marked sent before the send, so it goes out once.
     pub async fn telegram_backups(&self) {
         let now = self.now();

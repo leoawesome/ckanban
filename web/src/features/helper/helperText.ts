@@ -1,5 +1,5 @@
 // Words and routes for the helper screens (no browser APIs here, so tests can load it).
-import type { AlertCard, AlertHow } from "../../lib/api/types/helper";
+import type { AlertCard, AlertHow, SignInInfo } from "../../lib/api/types/helper";
 import { aboutPct } from "../../lib/plan";
 import { machine } from "../../lib/host";
 
@@ -60,7 +60,9 @@ export interface Message {
   items: MessageItem[];
   sends: MessageSend[];
   readAt: string | null;
-  /** Got it or Not urgent was tapped on this alert. */
+  /** A sign-in alert: the task waits for the user to sign in to this site in this board browser (items holds the task). */
+  signIn?: SignInInfo | null;
+  /** Stop reminders ("got-it") or Not urgent was tapped on this alert. */
   tapped?: { how: "got-it" | "not-urgent"; at: string } | null;
   held?: boolean;
   summary?: SummaryView;
@@ -94,7 +96,7 @@ export function itemStateLabel(st: ItemState | undefined, time: (iso: string) =>
   return st.how === "seen" ? `Seen${at}` : st.how === "done" ? `No longer waiting${at}` : `Answered${at}`;
 }
 
-/** Got it / Not urgent show while some ticket of the alert is still open (or the page doesn't know: no states, no tickets). */
+/** The alert's buttons show while some ticket of the alert is still open (or the page doesn't know: no states, no tickets). */
 export function anyItemOpen(m: Pick<Message, "items" | "itemState">): boolean {
   if (!m.itemState || !m.items.length) return true;
   return m.items.some((i) => (m.itemState![itemStateKey(i)]?.state ?? "open") === "open");
@@ -205,12 +207,22 @@ export function dayLabel(iso: string, now = Date.now()): string {
   return d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
 }
 
-/** "Got it" or "Not urgent": the button the user tapped. */
-export const tapWord = (how: "got-it" | "not-urgent") => (how === "got-it" ? "Got it" : "Not urgent");
+/** "Stop reminders" or "Not urgent": the button the user tapped ("got-it" is Stop reminders, once called Got it). */
+export const tapWord = (how: "got-it" | "not-urgent") => (how === "got-it" ? "Stop reminders" : "Not urgent");
+
+/** Stop reminders' hint in a ⋯ menu, where it goes on an alert that has a real action. */
+export const STOP_HINT = "Seen it, I'll do it later";
+
+/** A sign-in alert's item key: the server's "<board>/<ticketId>|signin:<browserId>", or "…|signin" before 15 Dec. */
+const SIGN_IN_KEY = /\|signin(:[^|]*)?$/;
+
+/** Whether an alert card is a sign-in alert: it carries signIn, or (older card rows) its key says so. */
+export const isSignInCard = (c: Pick<AlertCard, "key" | "signIn" | "board" | "ticketId">) =>
+  !!c.board && !!c.ticketId && (!!c.signIn || SIGN_IN_KEY.test(c.key ?? ""));
 
 /**
  * What the user did with a message, oldest first: "You opened it" (left out when it was only read by the tap itself)
- * and "You tapped Got it" / "You tapped Not urgent".
+ * and "You tapped Stop reminders" / "You tapped Not urgent".
  */
 export function userTrail(m: Pick<Message, "readAt" | "tapped">): { at: string; text: string }[] {
   const out: { at: string; text: string }[] = [];
@@ -295,13 +307,14 @@ export function alertMeta(c: Pick<AlertCard, "boardName" | "tickets" | "reminder
 /** How a handled alert was settled, as its row says it. */
 export function handledWord(how: AlertHow, practice?: boolean): string {
   switch (how) {
-    case "got-it": return "You tapped Got it";
+    case "got-it": return "You tapped Stop reminders";
     case "not-urgent": return "You marked it not urgent";
     case "opened": return "You opened the ticket";
     case "removed": return "Ticket removed";
     // A ticketless alert (like "Browser logged out") or a practice alert that timed out.
     case "expired": return practice ? "Practice ended" : "Ended after a day";
-    default: return practice ? "Practice ended" : "Ticket stopped waiting";
+    // The ticket stopped waiting by itself (a sign-in pause ended, a question was answered): as Details and Telegram say.
+    default: return practice ? "Practice ended" : "No longer waiting";
   }
 }
 

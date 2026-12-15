@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { alertMeta, alertTarget, asOpenedHistory, asksNight, handledWord, openedLine, isHeldLine, levelLabel, levelTone, messageHash, messagesRoute, nightQuestion, waitedFor, whenLine, type Message } from "./helperText";
+import { alertMeta, alertTarget, asOpenedHistory, asksNight, handledWord, isSignInCard, tapWord, openedLine, isHeldLine, levelLabel, levelTone, messageHash, messagesRoute, nightQuestion, waitedFor, whenLine, type Message } from "./helperText";
 
 const msg = (over: Partial<Message>): Message => ({
   id: "m_1", at: "2026-11-09T14:10:00", level: "urgent", oneLine: "Stop the old webhook?", text: "full", why: null, items: [], sends: [], readAt: null, ...over,
@@ -36,10 +36,11 @@ test("Alerts cards: how long it waited, the board and reminders in plain words",
 });
 
 test("Alerts: handled rows say how each alert was settled; taps go to the ticket, else Details", () => {
-  expect(handledWord("got-it")).toBe("You tapped Got it");
+  expect(handledWord("got-it")).toBe("You tapped Stop reminders");
   expect(handledWord("not-urgent")).toBe("You marked it not urgent");
   expect(handledWord("opened")).toBe("You opened the ticket");
-  expect(handledWord("stopped")).toBe("Ticket stopped waiting");
+  // A sign-in alert whose pause ended, or a ticket that stopped waiting: the same words as Details and Telegram.
+  expect(handledWord("stopped")).toBe("No longer waiting");
   expect(handledWord("stopped", true)).toBe("Practice ended");
   expect(handledWord("removed")).toBe("Ticket removed");
   expect(handledWord("expired")).toBe("Ended after a day");
@@ -123,4 +124,17 @@ test("an alert settled by opening its ticket says when, and its reminder text re
     .toBe("Reminder 1 of 2, sent before you opened it.\n\nBody text");
   expect(asOpenedHistory("Reminder 1 of 1, not opened yet.\n\nBody\n\nThis is the last reminder.")).toBe("Reminder 1 of 1, sent before you opened it.\n\nBody");
   expect(asOpenedHistory("Plain urgent text")).toBe("Plain urgent text");
+});
+
+test("a sign-in alert card: signIn on the card or a |signin key, always about one ticket; Stop reminders is the tap word", () => {
+  const card = { key: "kanban/t_1|signin", board: "kanban", ticketId: "t_1", signIn: null };
+  expect(isSignInCard(card)).toBe(true);
+  // Each browser's pause has its own alert: "<board>/<ticketId>|signin:<browserId>".
+  expect(isSignInCard({ ...card, key: "kanban/t_1|signin:b_1" })).toBe(true);
+  expect(isSignInCard({ ...card, key: "kanban/t_1", signIn: { browserId: "b1", browserName: "Kanban", site: "x.com" } })).toBe(true);
+  // An old alert (items: [], no signIn) or an ordinary one stays as it was.
+  expect(isSignInCard({ key: null, board: null, ticketId: null, signIn: null })).toBe(false);
+  expect(isSignInCard({ ...card, key: "kanban/t_1|review" })).toBe(false);
+  expect(isSignInCard({ ...card, board: null })).toBe(false);
+  expect(tapWord("got-it")).toBe("Stop reminders");
 });

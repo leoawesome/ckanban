@@ -868,7 +868,7 @@ impl HelperRunner {
             None => NO_REMINDERS.to_string(),
         };
         let first_asked = crate::runs::js::truthy(Some(&self.st_get("firstUrgentAsked")));
-        let ask = (!first_asked).then(|| format!("{ASK_PREFIX} Tap Got it if this was worth interrupting you, or Not urgent if it wasn't."));
+        let ask = (!first_asked).then(|| format!("{ASK_PREFIX} Tap Stop reminders if this was worth interrupting you, or Not urgent if it wasn't."));
         let boards = self.boards(&items);
         let overnight = self.core.held_overnight_line(&recs);
         let mut parts: Vec<String> = Vec::new();
@@ -1417,7 +1417,7 @@ impl HelperRunner {
         Ok(night_answer_text(allow, &s.night))
     }
 
-    /// After Got it / Not urgent on a practice alert: the night question next while the user hasn't chosen.
+    /// After Stop reminders / Not urgent on a practice alert: the night question next while the user hasn't chosen.
     pub fn night_after(&self, message_id: &str) -> Option<String> {
         let m = self.core.message(message_id)?;
         let s = self.settings.get();
@@ -1433,13 +1433,13 @@ impl HelperRunner {
         }
         let now = self.now();
         let due = iso(now + PRACTICE_REMIND_MS);
-        let one_line = "Practice alert: tap Got it to stop the reminder";
+        let one_line = "Practice alert: tap Stop reminders to end it";
         let why = "Nothing is wrong: you asked to see what an urgent alert looks like.";
         let text = [
             one_line.to_string(),
             format!("Why: {why}"),
-            "A real alert names the ticket and what waiting costs, like customers billed twice, and keeps reminding you until you open it or tap Got it or Not urgent.".into(),
-            format!("{NEXT_PREFIX} once at {}, unless you tap Got it or Not urgent.", clock_time(&due)),
+            "A real alert names the ticket and what waiting costs, like customers billed twice, and keeps reminding you until you open it or tap Stop reminders or Not urgent.".into(),
+            format!("{NEXT_PREFIX} once at {}, unless you tap Stop reminders or Not urgent.", clock_time(&due)),
         ]
         .join("\n\n");
         let mut m = NewMessage::new("test", one_line, text.clone());
@@ -1599,7 +1599,7 @@ impl HelperRunner {
         }
     }
 
-    /// Got it: reminders for this message's items stop, and don't come back.
+    /// Stop reminders (stored as "got-it"): reminders for this message's items stop, and don't come back.
     pub fn got_it(&self, message_id: &str, key: Option<&str>) -> Result<Value, HelperError> {
         if let Some(p) = self.core.message(message_id).filter(|m| crate::runs::js::truthy(m.get("practice"))) {
             return Ok(self.practice_tap(&p, "got-it"));
@@ -1631,14 +1631,14 @@ impl HelperRunner {
             }
         }
         let names = self.names(&recs);
-        self.react(&format!("Got it on \"{names}\" at {}", clock_ms(self.now())));
+        self.react(&format!("Stop reminders on \"{names}\" at {}", clock_ms(self.now())));
         self.changed();
         if stopped > 0 {
-            return Ok(json!({ "stopped": stopped, "text": format!("Got it: no more reminders for {names}") }));
+            return Ok(json!({ "stopped": stopped, "text": format!("Reminders stopped for {names}") }));
         }
         let text = match before.into_iter().flatten().find(|w| !w.is_empty()) {
-            Some(why) => format!("Got it: reminders for {names} had already stopped ({})", stopped_why(&why)),
-            None => format!("Got it: {names}"),
+            Some(why) => format!("Reminders for {names} had already stopped ({})", stopped_why(&why)),
+            None => format!("No more reminders for {names}"),
         };
         Ok(json!({ "stopped": stopped, "text": text }))
     }
@@ -1746,7 +1746,7 @@ impl HelperRunner {
                 .collect::<Vec<_>>()
                 .join(", ");
             return Some(match ro(r, "remindersStopped") {
-                Some("got-it") => format!("Urgent: {trail}; you tapped Got it"),
+                Some("got-it") => format!("Urgent: {trail}; you tapped Stop reminders"),
                 Some("not-urgent") => format!("Urgent: {trail}; you said not urgent"),
                 Some("opened") => format!("Urgent: {trail}; reminders stopped when you opened this"),
                 Some("expired") => format!("Urgent: {trail}; reminders stopped"),

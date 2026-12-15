@@ -121,6 +121,22 @@ pub fn question_hash(text: &str) -> String {
 }
 
 /// What makes a wait "the same wait" for a ticket.
+/// The identity of a sign-in alert's wait record: a `message` record the board told itself. Each browser's pause has
+/// its own (`<slug>/<id>|signin:<browserId>`, `sign_in_identity`); alerts stored before 15 Dec have the bare
+/// `<slug>/<id>|signin`.
+pub const SIGN_IN_IDENTITY: &str = "signin";
+
+/// A sign-in alert's identity for the pause in this browser (two pauses on one ticket, the run's and a huddle
+/// helper's, are two alerts, each carrying on in its own browser).
+pub fn sign_in_identity(browser_id: &str) -> String {
+    if browser_id.is_empty() { SIGN_IN_IDENTITY.to_string() } else { format!("{SIGN_IN_IDENTITY}:{browser_id}") }
+}
+
+/// A record key of a sign-in alert, of any browser or an old one.
+pub fn is_sign_in_key(key: &str) -> bool {
+    key.split('#').next().unwrap_or(key).rsplit_once('|').is_some_and(|(_, i)| i == SIGN_IN_IDENTITY || i.starts_with(&format!("{SIGN_IN_IDENTITY}:")))
+}
+
 pub fn wait_identity(kind: &str, question: Option<&str>) -> String {
     match question.filter(|q| !q.is_empty()) {
         Some(q) if kind == "questions" => format!("q:{}", question_hash(q)),

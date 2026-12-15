@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use super::core::{HelperCore, OutBody};
 use super::messages::NewMessage;
 use super::notify_settings::kind_on;
-use super::waits::{NewWait, rs, wait_identity};
+use super::waits::{NewWait, rs, sign_in_identity, wait_identity};
 use crate::bus::BusEvent;
 use crate::index::attention::{step_wait, ticket_attention};
 use crate::index::family::feature_rows;
@@ -501,7 +501,7 @@ impl Watcher {
         let notify = json!({ "board": slug, "boardName": board_name, "ticketId": target.id, "title": target.title, "kind": "message", "label": label, "url": url });
         let mut item = json!({ "board": slug, "boardName": board_name, "ticketId": target.id, "title": target.title, "question": label });
         // An urgent one is an alert about its ticket: it gets a wait record (already told, so no fallback or digest),
-        // which keeps it on the bell until the user opens the ticket, taps Got it or Not urgent, or the ticket goes.
+        // which keeps it on the bell until the user opens the ticket, taps Stop reminders or Not urgent, or the ticket goes.
         // The board sends it itself, helper on or off: the record is told ("direct") before the send, so the helper
         // never sends it again, and `from` is the ticket whose history gets the "opened" line.
         let rec_key = urgent.then(|| {
@@ -614,14 +614,52 @@ impl Watcher {
     /// A task has waited 2 minutes in a sign-in pause: its tab in a board browser reached a site's sign-in page and it
     /// waits for the user (every channel that is on, Telegram included). A click opens the ticket, where the banner has
     /// "Open window" and "Done, carry on". None: sent; Some: the first channel error.
-    pub async fn sign_in_waiting(&self, slug: &str, id: &str, browser: &str, site: &str) -> Option<String> {
+    ///
+    /// It is an alert about its task, like an urgent notify_user: a wait record `<slug>/<id>|signin:<browserId>` (one
+    /// per browser, so two pauses on one ticket are two alerts; already told, so
+    /// no fallback, digest or helper send) names the task on the message's item, and the message carries
+    /// `signIn: {browserId, browserName, site}` for the Alerts card's buttons. It waits on the Alerts page until the
+    /// pause ends (`HelperCore::sign_in_ended`) or the user opens the task or taps Stop reminders / Not urgent.
+    ///
+    /// `still` says whether the pause still waits: the 2-minute tick and this call are apart, so a pause that ended
+    /// in between sends nothing, and one that ends while the alert is made (its end found no record yet) settles it.
+    pub async fn sign_in_waiting(&self, slug: &str, id: &str, browser_id: &str, browser: &str, site: &str, still: &(dyn Fn() -> bool + Sync)) -> Option<String> {
+        if !still() {
+            return None;
+        }
         let title = self.core.board.ticket(slug, id).map(|t| t.title.clone()).unwrap_or_default();
+        let board_name = self.core.board.board_name(slug);
         let body = format!("A task is waiting for you: sign in to {site} in the board browser \"{browser}\".");
         let task = if title.is_empty() { String::new() } else { format!("\n\nTask: {title}") };
         let text = format!("{body}{task}\n\nOpen the task and press Open window, sign in there, then press Done, carry on. It stops by itself after 30 minutes.");
-        let m = NewMessage::new("urgent", body.clone(), text.clone());
+        let wait = NewWait {
+            board: slug.into(),
+            ticket_id: id.into(),
+            kind: "message".into(),
+            identity: sign_in_identity(browser_id),
+            question: body.clone(),
+            label: body.clone(),
+            since: iso((self.core.now)()),
+            urgent: true,
+            why: None,
+        };
+        let key = {
+            let mut st = self.core.lock();
+            let rec = st.waits.add(&wait, false, Some("direct"));
+            let key = rs(&rec, "key").to_string();
+            st.waits.mark_told(std::slice::from_ref(&key), "direct", None);
+            st.waits.update(&key, vec![("from", Value::from(id))]);
+            key
+        };
+        let mut m = NewMessage::new("urgent", body.clone(), text.clone());
+        m.items = vec![json!({ "key": key, "board": slug, "boardName": board_name, "ticketId": id, "title": title })];
+        m.sign_in = Some(json!({ "browserId": browser_id, "browserName": browser, "site": site }));
         let out = OutBody::new("urgent", "Sign-in needed", &body, &text, Some(self.core.link(slug, Some(id)))).with("urgent", true).with("tag", format!("sign-in-{slug}-{id}"));
-        let (_, results) = self.core.send(m, out, None).await;
+        let (message, results) = self.core.send(m, out, None).await;
+        self.core.lock().waits.update(&key, vec![("messageId", message.get("id").cloned().unwrap_or(Value::Null))]);
+        if !still() {
+            self.core.sign_in_ended(slug, id, Some(browser_id));
+        }
         first_error(&results)
     }
 
