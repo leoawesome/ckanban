@@ -126,7 +126,8 @@ function busyBoard(mode: Mode) {
       { id: "x9", title: "Sign in to X again in the Kanban browser", why: "Sign-in needed" },
     ] },
     review: { count: 2, items: [{ id: "b-b", title: "Alerts: open and resume the waiting task; Got it becomes Stop reminders" }, { id: "rv2", title: "Look tickets show on every board" }] },
-    done: { count: 1464, recent: [{ id: "d1", title: "Office tables keep one size", feature: true }, { id: "d2", title: "Shipping moment", feature: true }, { id: "d3", title: "Delete a look you made from the Looks list, with Undo", feature: false }, { id: "d4", title: "The Board / Office switch keeps its words in a full header", feature: false }, { id: "d5", title: "Alert bell opens a small popover", feature: false }] },
+    done: { count: 1464, recent: [{ id: "d1", title: "Office tables keep one size", feature: true }, { id: "d2", title: "Shipping moment", feature: true }, { id: "d3", title: "Delete a look you made from the Looks list, with Undo", feature: false }, { id: "d4", title: "The Board / Office switch keeps its words in a full header", feature: false }, { id: "d5", title: "Alert bell opens a small popover", feature: false },
+      { id: "d6", title: "Looks: a Board / look switch", feature: true }, { id: "d7", title: "Kit 5: page through Done", feature: false }, { id: "d8", title: "Phone search shows after a look falls back", feature: false }, { id: "d9", title: "Ask before a look that isn't built in runs", feature: false }, { id: "d10", title: "Weekly backup of the board folder", feature: false }] },
   };
 }
 
@@ -235,7 +236,7 @@ async function show(width: number, height: number, snap: object, name: string, n
   await p.size(width, height, width < 720);
   await p.goto(`file://${join(dir, "office.html")}?load=${++loads}#now=${at}`);
   await p.waitFor(`document.readyState === 'complete' && document.getElementById('stage') && location.search === '?load=${loads}'`);
-  await p.eval(`window.asks = []; addEventListener("message", (e) => { if (e.data && ["open", "new", "move", "drag"].includes(e.data.type)) asks.push(e.data); });
+  await p.eval(`window.asks = []; addEventListener("message", (e) => { if (e.data && ["open", "new", "move", "drag", "page"].includes(e.data.type)) asks.push(e.data); });
     postMessage(${JSON.stringify(PICTURES)}, "*"); postMessage(${JSON.stringify(snap)}, "*")`);
   await p.waitFor("!document.getElementById('stage').hidden && document.querySelector('.room')");
   // Two frames, so the pictures' redraw and the fonts are in.
@@ -333,9 +334,11 @@ describe.skipIf(!chromeBin)("Office layout", () => {
         expect(await text('[data-table="solo-1"] small')).toBe("2 at work · 1 queued");
         expect(await has('.seat.queued[data-id="so3"]')).toBe(true);
         // The shelf: every book the board sent, with how many shipped in all.
-        expect(await count(".books .book")).toBe(5);
-        expect(await text("#shelf-count")).toBe("Newest 5 · 1,464 in all");
-        expect(await text(".shelf .rest")).toBe("The rest are in Done on the Board");
+        expect(await count(".books .book")).toBe(10);
+        expect(await text("#shelf-count")).toBe("Newest 10 · 1,464 in all");
+        expect(await page!.eval<boolean>("document.body.textContent.includes('in Done on the Board')")).toBe(false);
+        expect(await has("#shelf-newer[aria-disabled]")).toBe(true);
+        expect(await has("#shelf-older:not([aria-disabled])")).toBe(true);
         // No Inbox in this look.
         expect(await page!.eval<boolean>("/inbox/i.test(document.body.textContent)")).toBe(false);
         if (w >= 720) {
@@ -618,5 +621,131 @@ describe.skipIf(!chromeBin)("Office actions ask the board as before", () => {
     await shot("drawer-menu-dark", 390, 844, false);
     expect(await count(".menu button")).toBe(4);
     expect(page!.takeErrors()).toEqual([]);
+  }, 30_000);
+});
+
+describe.skipIf(!chromeBin)("Office Shipped shelf pages through every shipped ticket", () => {
+  const asks = () => page!.eval<any[]>("window.asks.splice(0)");
+  const shelfBox = () => page!.eval<{ shelf: number; box: number }>("({ shelf: Math.round(document.querySelector('.shelf').getBoundingClientRect().height), box: Math.round(document.querySelector('.shelfbox').getBoundingClientRect().height) })");
+  const books = (from: number, n: number) => Array.from({ length: n }, (_, i) => ({ id: `old${from + i}`, title: `Shipped ticket number ${from + i}`, feature: i % 3 === 0 }));
+  const answer = (m: object) => page!.eval(`postMessage(${JSON.stringify({ type: "paged", kit: 5, what: "done", ...m })}, "*")`);
+  /** Press a shelf button from the keyboard (focus, then Enter, which the page's `key` sends without the text that
+   *  presses a button), as a keyboard user would. */
+  const press = async (id: string) => { await page!.eval(`document.getElementById(${JSON.stringify(id)}).focus()`); for (const type of ["keyDown", "keyUp"]) await page!.send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: type === "keyDown" ? "\r" : undefined }); await page!.waitFor("window.asks.length > 0", 200); await frames(); };
+  const focused = () => page!.eval<string>("document.activeElement.id");
+  const scrollShelf = () => page!.eval("document.getElementById('shelf').scrollIntoView({ block: 'end' })");
+  const shelfShot = async (name: string, w: number, h: number) => { await scrollShelf(); await shot(name, w, h, false); };
+
+  for (const [w, h] of [[390, 844], [1280, 800]] as [number, number][]) {
+    for (const mode of ["light", "dark"] as const) {
+      test(`${w}x${h} ${mode}: Older and Newer, loading, refused and Try again, one height throughout`, async () => {
+        const p = page!;
+        await show(w, h, busyBoard(mode), `shelf-first-${mode}`);
+        await asks();
+        await shelfShot(`shelf-first-${mode}`, w, h);
+        const first = await shelfBox();
+        expect(await text("#shelf-count")).toBe("Newest 10 · 1,464 in all");
+        // Buttons are real buttons with a whole finger's room.
+        for (const id of ["shelf-newer", "shelf-older"]) {
+          const r = await p.eval<{ tag: string; h: number; w: number }>(`(() => { const b = document.getElementById("${id}").getBoundingClientRect(); return { tag: document.getElementById("${id}").tagName, h: b.height, w: b.width }; })()`);
+          expect(r.tag).toBe("BUTTON");
+          expect(r.h).toBeGreaterThanOrEqual(44);
+          expect(r.w).toBeGreaterThanOrEqual(44);
+        }
+        // Newer on the first page asks nothing.
+        await press("shelf-newer");
+        expect(await asks()).toEqual([]);
+
+        // Older asks the board for page 2; while it is out the shelf dims and says so, at the same height.
+        await press("shelf-older");
+        expect(await asks()).toEqual([{ type: "page", what: "done", page: 2 }]);
+        expect(await text(".shelfnote.wait")).toBe("Getting 11 to 20…");
+        expect(await has(".books.dim")).toBe(true);
+        expect(await has(".shelfbox[aria-busy]")).toBe(true);
+        expect(await shelfBox()).toEqual(first);
+        expect(await focused()).toBe("shelf-older");
+        // A second tap while it is out asks nothing more.
+        await press("shelf-older");
+        expect(await asks()).toEqual([]);
+        await shelfShot(`shelf-loading-${mode}`, w, h);
+
+        await answer({ page: 2, ok: true, why: null, items: books(11, 10), total: 1464, more: true });
+        await p.waitFor("document.getElementById('shelf-count').textContent === '11 to 20 of 1,464'");
+        expect(await count(".books .book")).toBe(10);
+        expect(await has(".shelfnote")).toBe(false);
+        expect(await shelfBox()).toEqual(first);
+        expect(await focused()).toBe("shelf-older");
+        expect(await p.eval<string>("document.getElementById('said').textContent")).toBe("11 to 20 of 1,464");
+        await shelfShot(`shelf-older-${mode}`, w, h);
+        // A book on an older page opens its ticket with one tap.
+        const r = await p.rect(`document.querySelector('[data-id="done-old13"]')`);
+        await p.click(r!);
+        await p.waitFor("window.asks.length > 0", 400);
+        expect(await asks()).toEqual([{ type: "open", what: "ticket", id: "old13" }]);
+        // A new snapshot keeps the page on show.
+        await p.eval(`postMessage(${JSON.stringify(busyBoard(mode))}, "*")`);
+        await frames();
+        expect(await text("#shelf-count")).toBe("11 to 20 of 1,464");
+
+        // The board refuses page 3: say so plainly, with Try again; the shelf keeps its height.
+        await press("shelf-older");
+        expect(await asks()).toEqual([{ type: "page", what: "done", page: 3 }]);
+        await answer({ page: 3, ok: false, why: "Only looks that ship with ckanban can page through Done.", items: [], total: 0, more: false });
+        await p.waitFor("!!document.querySelector('.shelfnote.fail')");
+        expect(await text(".shelfnote.fail p")).toBe("Couldn't get these books. Only looks that ship with ckanban can page through Done.");
+        expect(await text("#shelf-count")).toBe("11 to 20 of 1,464");
+        expect(await shelfBox()).toEqual(first);
+        expect(await focused()).toBe("shelf-older");
+        await shelfShot(`shelf-refused-${mode}`, w, h);
+        // Try again asks for the same page; the last page has 4 books and no Older; still one height.
+        await press("shelf-retry");
+        expect(await asks()).toEqual([{ type: "page", what: "done", page: 3 }]);
+        expect(await focused()).toBe("shelf-older");
+        await answer({ page: 3, ok: true, why: null, items: books(21, 4), total: 24, more: false });
+        await p.waitFor("document.getElementById('shelf-count').textContent === '21 to 24 of 24'");
+        expect(await has("#shelf-older[aria-disabled]")).toBe(true);
+        expect(await shelfBox()).toEqual(first);
+        await press("shelf-older");
+        expect(await asks()).toEqual([]);
+
+        // Newer goes back a page (asked again: Done may have changed), then to the newest with no ask.
+        await press("shelf-newer");
+        expect(await asks()).toEqual([{ type: "page", what: "done", page: 2 }]);
+        await answer({ page: 2, ok: true, why: null, items: books(11, 10), total: 1464, more: true });
+        await p.waitFor("document.getElementById('shelf-count').textContent === '11 to 20 of 1,464'");
+        expect(await focused()).toBe("shelf-newer");
+        await press("shelf-newer");
+        expect(await asks()).toEqual([]);
+        expect(await text("#shelf-count")).toBe("Newest 10 · 1,464 in all");
+        expect(await focused()).toBe("shelf-newer");
+        expect(await shelfBox()).toEqual(first);
+
+        // No answer at all: after a while it says so, with Try again.
+        await press("shelf-older");
+        expect(await asks()).toEqual([{ type: "page", what: "done", page: 2 }]);
+        await p.waitFor("!!document.querySelector('.shelfnote.fail')", 10_000);
+        expect(await text(".shelfnote.fail p")).toBe("Couldn't get these books. The board didn't answer.");
+        expect(await shelfBox()).toEqual(first);
+        // An answer that comes too late is ignored.
+        await answer({ page: 2, ok: true, why: null, items: books(11, 10), total: 1464, more: true });
+        await frames();
+        expect(await text("#shelf-count")).toBe("Newest 10 · 1,464 in all");
+        const m = await p.eval<Measure>(MEASURE);
+        expect(m.scrollW).toBeLessThanOrEqual(w);
+        expect(m.smallText).toEqual([]);
+        expect(p.takeErrors()).toEqual([]);
+      }, 30_000);
+    }
+  }
+
+  test("a board with fewer than 10 shipped shows no Newer or Older", async () => {
+    await show(1280, 800, snapshot("light", "quiet"), "shelf-few");
+    expect(await text("#shelf-count")).toBe("Newest 1 · 12 in all");
+    expect(await has("#shelf-older")).toBe(true);
+    const few = { ...snapshot("light", "quiet"), done: { count: 1, recent: [{ id: "d1", title: "Only one" }] } };
+    await page!.eval(`postMessage(${JSON.stringify(few)}, "*")`);
+    await frames();
+    expect(await has(".pager")).toBe(false);
+    expect(await text("#shelf-count")).toBe("Newest 1 · 1 in all");
   }, 30_000);
 });
