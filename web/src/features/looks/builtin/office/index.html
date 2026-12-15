@@ -975,6 +975,7 @@ function render() {
   noteItems = (board.backlog && board.backlog.items) || [];
   const scene = h("section", { class: "scene", "aria-label": "Work floor" }, wall(), floor, shelf(board.done.recent || [], board.done.count || 0));
   const onPhone = phone.matches;
+  drawnPhone = onPhone;
   if (!onPhone) { drawerOpen = false; menuFor = null; }
   document.documentElement.classList.toggle("drawer-open", onPhone && drawerOpen);
 
@@ -995,11 +996,15 @@ function render() {
   if (!clockOn) { clockOn = true; tick(); everyMinute(); }
   layoutSky();
 }
-let clockOn = false;
-// The room changes shape at the phone width (Next up becomes a drawer), and the sky follows the wall's width.
-phone.addEventListener("change", () => render());
-addEventListener("resize", () => { cancelAnimationFrame(skySoon); skySoon = requestAnimationFrame(layoutSky); });
-let skySoon = 0;
+let clockOn = false, drawnPhone = null, skySoon = 0;
+// The room changes shape at the phone width (Next up becomes a drawer), and the sky follows the wall's width. A frame
+// first drawn before it had its size (a tab opened in the background) may miss the width's change event, so any
+// change of size checks the shape drawn too.
+const shapeCheck = () => { if (board && phone.matches !== drawnPhone) render(); };
+phone.addEventListener("change", shapeCheck);
+addEventListener("resize", () => { shapeCheck(); cancelAnimationFrame(skySoon); skySoon = requestAnimationFrame(layoutSky); });
+new ResizeObserver(shapeCheck).observe(document.documentElement);
+document.addEventListener("visibilitychange", shapeCheck);
 
 // ---- Notes: tap to open, drag to move -------------------------------------------------------------------------
 

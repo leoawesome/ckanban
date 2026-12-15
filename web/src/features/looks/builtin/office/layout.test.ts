@@ -411,6 +411,21 @@ describe.skipIf(!chromeBin)("Office clock", () => {
     }
   }, 30_000);
 
+  test("a frame that starts narrow (or hidden) and then widens draws the computer's room", async () => {
+    const p = page!;
+    // As when the look starts in a frame that isn't laid out yet: drawn at no width, then given the board's width.
+    await p.send("Emulation.setDeviceMetricsOverride", { width: 1, height: 800, deviceScaleFactor: 1, mobile: false });
+    await p.goto(`file://${join(dir, "office.html")}?load=${++loads}#now=${clockFor("light")}`);
+    await p.waitFor(`document.readyState === 'complete' && location.search === '?load=${loads}'`);
+    await p.eval(`postMessage(${JSON.stringify(PICTURES)}, "*"); postMessage(${JSON.stringify(busyBoard("light"))}, "*")`);
+    await p.waitFor("document.querySelector('.room')");
+    expect(await has(".handle")).toBe(true);
+    await p.size(1280, 800, false);
+    await p.waitFor("document.querySelector('.side')", 1000);
+    expect(await has(".side")).toBe(true);
+    expect(await has(".handle")).toBe(false);
+  }, 30_000);
+
   test("the look never opens the Inbox", () => {
     const html = readFileSync(PAGE, "utf8");
     expect(html).not.toMatch(/open\(\s*["']inbox["']/);
