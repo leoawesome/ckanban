@@ -151,12 +151,19 @@ export function lookDocument(html: string): string {
  * one open. The look can't set either mark (it only fills `data`). Known and accepted: a re-arm while the browser still
  * counts the first tap (about 5 seconds) lets a look that isn't built in open once more without a new tap, after the
  * user closed the window it opened (only opens a held ticket again; never a move).
+ * Kit 4, a long mouse drag: a mouse press gives the tap mark, letting go of the mouse gives none, and the browser drops
+ * the mark about 5 seconds after the press. So a look says { type: "drag" } when a drag starts; if the mark is on then,
+ * this frame notes the time (the note goes no further), and the next "move" within DRAG_MS carries the tap mark even
+ * after the browser dropped it. Any move uses the note up: one move per drag. Only built-in looks may move at all.
  */
+/** How long after a drag started (with the tap mark on) its one move still counts. */
+export const DRAG_MS = 30_000;
+
 export function hostDocument(lookHtml: string): string {
   return `<!doctype html><meta charset="utf-8">${meta}`
     + `<style>html,body{margin:0;height:100%;overflow:hidden;background:transparent}iframe{display:block;border:0;width:100%;height:100%}</style>`
     + `<iframe id="look" sandbox="${LOOK_SANDBOX}" allow="${LOOK_ALLOW}" title="Look" srcdoc="${escapeAttr(lookDocument(lookHtml))}"></iframe>`
-    + `<script>(function(){var f=document.getElementById("look"),w=f.contentWindow,loads=0,armed=true,poll=0;
+    + `<script>(function(){var f=document.getElementById("look"),w=f.contentWindow,loads=0,armed=true,poll=0,dragAt=0;
 function fresh(){if(!armed)return false;armed=false;
 poll=setInterval(function(){if(!navigator.userActivation.isActive){armed=true;clearInterval(poll)}},200);return true}
 f.addEventListener("load",function(){loads++;if(loads>1)parent.postMessage({from:"host",kind:"reloaded"},"*")});
@@ -165,7 +172,10 @@ if(e.source===parent){var b=e.data;if(b&&typeof b==="object"&&b.type==="ck-host-
 if(e.source!==w)return;
 var d=e.data;
 if(d&&typeof d==="object"&&d.type==="ck-host-error"){parent.postMessage({from:"host",kind:"error",message:String(d.message).slice(0,300)},"*");return}
-var y=d&&typeof d==="object"?d.type:"",u=navigator.userActivation,t=!!((y==="open"||y==="new"||y==="move")&&u&&u.isActive),n=t&&y!=="move"&&fresh();
+var y=d&&typeof d==="object"?d.type:"",u=navigator.userActivation,on=!!(u&&u.isActive);
+if(y==="drag"){dragAt=on?Date.now():0;return}
+var t=!!((y==="open"||y==="new"||y==="move")&&on),n=t&&y!=="move"&&fresh();
+if(y==="move"){if(!t&&dragAt&&Date.now()-dragAt<${DRAG_MS})t=true;dragAt=0}
 parent.postMessage({from:"look",data:d,tap:t,fresh:n},"*");
 });
 addEventListener("focus",function(){try{f.focus()}catch(x){}});

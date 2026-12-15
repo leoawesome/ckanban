@@ -6,12 +6,15 @@ import { Modal, ModalCancel } from "../../components/Modal";
 import { FormError } from "../../components/formParts";
 import { api, type Ticket } from "../../lib/api";
 import { LOOK_TAG, lookTicketBody, lookTicketTitle, type LookTicketInput } from "./lookTicket";
+import { keepLookTicket } from "./lookTicketsKept";
 
 const EXAMPLES = ["A pixel-art office", "A space station crew", "A garden where features grow"];
 
-/** Starts a look ticket: made in Backlog, then started as a small job (one session, no tasks). */
-export async function startLookTicket(board: string, t: LookTicketInput): Promise<Ticket> {
+/** Starts a look ticket: made in Backlog, then started as a small job (one session, no tasks). This browser keeps it
+ *  (lookTicketsKept.ts), so the Looks list shows it on every board. */
+export async function startLookTicket(board: string, t: LookTicketInput, boardName = board): Promise<Ticket> {
   const made = await api.createTicket(board, { title: lookTicketTitle(t), body: lookTicketBody(t), status: "backlog", mode: "auto", tags: [LOOK_TAG] });
+  keepLookTicket({ board, boardName, id: made.id, title: made.title, look: t.id, kind: t.kind, at: new Date().toISOString() });
   try {
     return await api.updateTicket(board, made.id, { status: "ready", oneSession: true });
   } catch {
@@ -20,8 +23,10 @@ export async function startLookTicket(board: string, t: LookTicketInput): Promis
   }
 }
 
-export function NewLookDialog({ board, base, look, onClose, onStarted, idFor }: {
+export function NewLookDialog({ board, boardName, base, look, onClose, onStarted, idFor }: {
   board: string;
+  /** The board's name, kept with the ticket for the Looks list on other boards. */
+  boardName?: string;
   /** Guide, folder and kit from `GET /api/looks`; `id` is the new look's folder name (make) or the look to change. */
   base: Omit<LookTicketInput, "kind" | "words">;
   /** The look to change; left out: a new look. */
@@ -42,7 +47,7 @@ export function NewLookDialog({ board, base, look, onClose, onStarted, idFor }: 
     setBusy(true);
     setError(null);
     try {
-      const ticket = await startLookTicket(board, { ...base, id: !change && idFor ? idFor(w) : base.id, kind: change ? "change" : "make", words: w, name: look?.name });
+      const ticket = await startLookTicket(board, { ...base, id: !change && idFor ? idFor(w) : base.id, kind: change ? "change" : "make", words: w, name: look?.name }, boardName);
       onStarted(ticket, w);
     } catch (err) {
       setError((err as Error).message || "The board didn't take it. Try again.");

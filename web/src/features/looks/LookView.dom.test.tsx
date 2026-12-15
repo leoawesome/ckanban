@@ -534,3 +534,26 @@ test("a look that isn't built in can't move anything", async () => {
   await asked({ type: "move", id: "a", to: "ready" }, true, true);
   expect(moved).toEqual([]);
 });
+
+test("the board answers every move, so a look says Queued only after the board did it", async () => {
+  pageTickets = [ticket("a", "backlog", 1), ticket("b", "backlog", 2), ticket("r", "review", 1)];
+  pickLook(builtinKey("office"), "Office");
+  await render();
+  await settle();
+  await fromLook({ type: "ready" });
+  const sent = sentToFrame();
+  const answers = () => sent.filter((m) => (m as { type?: string }).type === "moved");
+  // Without the tap or drag mark: refused, and the look hears it (it puts the note back).
+  await asked({ type: "move", id: "a", to: "ready", before: null }, false, false);
+  expect(moved).toEqual([]);
+  expect(answers()).toEqual([{ type: "moved", kit: 4, id: "a", to: "ready", ok: false, why: expect.any(String) }]);
+  // Taken: the board moved it.
+  await asked({ type: "move", id: "a", to: "ready", before: null }, true, false);
+  expect(moved).toEqual([["a", "ready", 1]]);
+  expect(answers()[1]).toEqual({ type: "moved", kit: 4, id: "a", to: "ready", ok: true, why: null });
+  // A card that isn't in Backlog, and an id the page doesn't hold: refused, answered.
+  await later(1000, () => asked({ type: "move", id: "r", to: "planning", before: null }, true, false));
+  await later(2000, () => asked({ type: "move", id: "zz", to: "ready", before: null }, true, false));
+  expect(answers().slice(2).map((m) => [(m as { id: unknown }).id, (m as { ok: boolean }).ok])).toEqual([["r", false], ["zz", false]]);
+  expect(moved.length).toBe(1);
+});

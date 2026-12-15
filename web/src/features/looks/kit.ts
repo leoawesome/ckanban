@@ -28,7 +28,7 @@ export type KitTicket = FeatureTicket & Parameters<typeof onBoard>[0] & {
 type Ticket = KitTicket;
 
 /** The kit version this board speaks. A look whose manifest asks for more shows a note instead of loading. */
-export const KIT_VERSION = 3;
+export const KIT_VERSION = 4;
 
 /** The caps on every list the kit sends (also sent in each snapshot as `limits`, so a look can say "and 4 more"). */
 export const LIMITS = {
@@ -40,6 +40,8 @@ export const LIMITS = {
   plan: 20,
   /** Tickets that need the user, and tickets in Review. */
   items: 10,
+  /** Kit 4: single tickets (not features, not tasks) per column: Planning, Queued and In progress each. */
+  solo: 12,
   /** The last few done. */
   recent: 5,
   /** Events in one message burst (a board that reloads may see many changes at once). */
@@ -99,6 +101,24 @@ export interface KitFeature {
 
 export interface KitItem { id: string; title: string }
 
+/** Kit 4: a single ticket (not a feature, not a task inside one) that the board shows in Planning, Queued or In
+ *  progress: one Claude on it, no tasks. */
+export interface KitSolo {
+  id: string;
+  title: string;
+  /** Where its card is: "planning", "queued" (waiting to start) or "in_progress". */
+  place: "planning" | "queued" | "in_progress";
+  /** working: a run is on it now; needs_you: it waits on the user; waiting: neither (queued, or planning between runs). */
+  state: "working" | "waiting" | "needs_you";
+  /** The face to show: idle, thinking, working, waiting, done, failed. */
+  mood: AvatarMood;
+  /** What it does right now (its live line or Claude's note), or null when it isn't running. */
+  doing: string | null;
+  needsYou: boolean;
+  /** With several Claude accounts, the account its last run used ("A", "B"); null otherwise. */
+  account: string | null;
+}
+
 /** Board to look: what the board shows now. Sent after "ready" and again whenever it changes. */
 export interface KitBoard {
   type: "board";
@@ -116,6 +136,9 @@ export interface KitBoard {
   /** Kit 2: the Backlog column, in board order. */
   backlog: { count: number; items: KitItem[] };
   done: { count: number; recent: (KitItem & { feature: boolean })[] };
+  /** Kit 4: single tickets in Planning, Queued and In progress: In progress first, then Queued, then Planning, each
+   *  column in the board's own order (pins first) and capped at `limits.solo`; `counts` has every one per column. */
+  solo: { count: number; counts: { planning: number; queued: number; in_progress: number }; items: KitSolo[] };
   limits: typeof LIMITS;
 }
 
@@ -167,6 +190,25 @@ export interface KitPictures {
 export const MOVE_TARGETS = ["backlog", "planning", "ready"] as const;
 export type KitMoveTarget = typeof MOVE_TARGETS[number];
 
+/** Kit 4, board to look: the answer to every `move` a look asks for. ok: the board moved it (its next snapshot shows
+ *  it there); otherwise `why` says in a short line why not, and the look puts the note back. `id` echoes the look's
+ *  own id when it is id-shaped (null otherwise), whether or not the board holds it; `to` null when it isn't a move target. */
+export interface KitMoved {
+  type: "moved";
+  kit: number;
+  id: string | null;
+  to: KitMoveTarget | null;
+  ok: boolean;
+  why: string | null;
+}
+
+export const movedAnswer = (id: string | null, to: unknown, why: string | null): KitMoved => ({
+  type: "moved", kit: KIT_VERSION, id, to: (MOVE_TARGETS as readonly unknown[]).includes(to) ? to as KitMoveTarget : null, ok: why === null, why: why === null ? null : cut(why),
+});
+
+/** Whether a look's message is a move request at all (readRequest may still turn it down). */
+export const isMoveAsk = (data: unknown): boolean => !!data && typeof data === "object" && (data as { type?: unknown }).type === "move";
+
 /** Look to board: the only things a look may say. Anything else is ignored. */
 export type LookRequest =
   | { type: "ready" }
@@ -177,6 +219,8 @@ export type LookRequest =
   /** Kit 3, built-in looks only for now: move a Backlog ticket, as a drag on the board would. `before`: in Backlog,
    *  the ticket it lands above (null: the end); ignored for the other targets, where it joins the end. */
   | { type: "move"; id: string; to: KitMoveTarget; before: string | null };
+// Kit 4: a look also says { type: "drag" } when a drag starts. Only the host frame reads it (frame.ts: a long mouse
+// drag still counts); it never reaches the board.
 
 const cut = (s: string | null | undefined): string => (s ?? "").slice(0, LIMITS.text);
 const cutOrNull = (s: string | null | undefined): string | null => (s ? cut(s) : null);
@@ -262,6 +306,33 @@ function kitFeatures(tickets: Ticket[], needs: ReadonlySet<string>, claudeName: 
   return { list, more: Math.max(0, open.length - list.length) };
 }
 
+/** The single tickets the board shows as cards in Planning, Queued and In progress. */
+function kitSolo(shown: Ticket[], needs: ReadonlySet<string>, claudeName: string): KitBoard["solo"] {
+  const byColumn = groupByColumn(shown);
+  const items: KitSolo[] = [];
+  const counts = { planning: 0, queued: 0, in_progress: 0 };
+  // Column by column, in the board's own order; tasks (their feature's table has them) and features are left out.
+  for (const [col, place] of [["in_progress", "in_progress"], ["ready", "queued"], ["planning", "planning"]] as const) {
+    const list = (byColumn.get(col) ?? []).filter((t) => !t.tool && !t.partOf && !t.parentId && !isFeatureCard(t));
+    counts[place] = list.length;
+    for (const t of list.slice(0, LIMITS.solo)) {
+      const needsYou = needs.has(t.id) || !!t.attention;
+      items.push({
+        id: t.id,
+        title: cut(t.title),
+        place,
+        state: t.running ? "working" : needsYou ? "needs_you" : "waiting",
+        // Its face: at work while a run is on it, waiting while it waits on the user, idle otherwise (queued, planning).
+        mood: t.running ? runMood(t.lastActivity) : needsYou ? "waiting" : "idle",
+        doing: t.running ? cutOrNull(liveLine(t.lastActivity, claudeName) ?? t.runNote) : null,
+        needsYou,
+        account: t.claudeAccount?.name ?? null,
+      });
+    }
+  }
+  return { count: counts.planning + counts.queued + counts.in_progress, counts, items };
+}
+
 export interface SnapshotInput {
   boardName: string;
   /** The board's loaded tickets (what the page holds: open work, its families, the loaded part of Done). */
@@ -313,6 +384,7 @@ export function buildSnapshot(i: SnapshotInput): KitBoard {
       count: done.length + Math.max(0, i.doneUnloaded),
       recent: done.slice(0, LIMITS.recent).map((t) => ({ id: t.id, title: cut(t.title), feature: isFeatureCard(t) })),
     },
+    solo: kitSolo(shown, needs, i.claudeName),
     limits: LIMITS,
   };
 }

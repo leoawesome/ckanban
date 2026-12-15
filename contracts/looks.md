@@ -117,7 +117,8 @@ Messages are plain objects sent with `postMessage`. Listen with `window.addEvent
 | `{ "type": "open", "what": "chat", "id": "<ticket id>" }` | Open a ticket's window (kit 1 opens it like `ticket`; a later board may open it on its chat). |
 | `{ "type": "open", "what": "inbox" }` | Open the Inbox (what needs the user, on every board). |
 | `{ "type": "new" }` | Kit 3: open the board's New ticket window. The user types the ticket there; nothing is made without them. |
-| `{ "type": "move", "id": "<ticket id>", "to": "backlog" \| "planning" \| "ready", "before": "<ticket id>" \| null }` | Kit 3, **built-in looks only** for now: move a Backlog ticket as a drag on the board would. `ready` is the Queued column: Claude starts it right away. In `backlog`, it lands above `before` (null: at the end); in `planning` and `ready` it joins the end. |
+| `{ "type": "move", "id": "<ticket id>", "to": "backlog" \| "planning" \| "ready", "before": "<ticket id>" \| null }` | Kit 3, **built-in looks only** for now: move a Backlog ticket as a drag on the board would. `ready` is the Queued column: Claude starts it right away. In `backlog`, it lands above `before` (null: at the end); in `planning` and `ready` it joins the end. Kit 4: the board answers every `move` with `moved`. |
+| `{ "type": "drag" }` | Kit 4: a drag just started in your look (send it from the press that starts it). Then the drag's one `move` still counts when the user held the mouse down for longer than a tap counts. It goes no further than the board's frame. |
 
 `open` and `new` work only right after the user taps or clicks in your look: send each once, from the tap's handler.
 One sent on its own (on a timer, on a new snapshot) is ignored, so a look can never pop a window up by itself. A look
@@ -128,7 +129,10 @@ sent you); anything else is ignored, and so is more than one request a second.
 
 `move` is taken only from looks that ship with ckanban, right after a tap or drag in the look, for a ticket whose card
 sits in Backlog, to Backlog, Planning or Queued, with a `before` that sits in Backlog. The board then does exactly
-what a drag on the board does, with its Undo and any confirm it shows; anything else is ignored.
+what a drag on the board does, with its Undo and any confirm it shows; anything else is refused. Kit 4: say what
+happened only once the board's `moved` answer comes (not when the note is dropped), and put the note back when it
+says no. A mouse gives the tap mark when it is pressed, and the browser stops counting it about 5 seconds later
+(letting go gives none): send `drag` from the press, so a longer drag still gets its one move.
 
 ### Board to look
 
@@ -185,7 +189,23 @@ second). Each one is complete: draw from the newest and forget the last.
   review:   { count: 3, items: [ { id, title } ] },
   backlog:  { count: 12, items: [ { id, title } ] },          // kit 2: in board order
   done:     { count: 1406, recent: [ { id, title, feature: true } ] },   // newest first
-  limits: { features: 12, tasks: 12, plan: 20, items: 10, recent: 5, events: 20, text: 200 }
+  solo: {                          // kit 4: single tickets (not features, not tasks) in Planning, Queued and In progress
+    count: 3,                      // all of them
+    counts: { planning: 1, queued: 0, in_progress: 2 },   // all of them, per column
+    items: [                       // In progress, then Queued, then Planning; each column in board order (pinned first),
+                                   // at most limits.solo per column
+      {
+        id, title,
+        place: "planning" | "queued" | "in_progress",   // where its card is (queued: waiting to start)
+        state: "working" | "waiting" | "needs_you",   // needs_you: it waits on the user's answer
+        mood: "idle" | "thinking" | "working" | "waiting" | "done" | "failed",   // the face to show
+        doing: "Running bun test" | null,   // what it does right now, while it runs
+        needsYou: false,
+        account: "A" | null      // which Claude account, when there are several
+      }
+    ]
+  },
+  limits: { features: 12, tasks: 12, plan: 20, items: 10, solo: 12, recent: 5, events: 20, text: 200 }
 }
 ```
 
@@ -230,6 +250,16 @@ magnifier, a tick for other tasks) as a whole `<svg>`, stroked in `currentColor`
 - `run-started`, `run-ended`: a ticket's run started or ended.
 
 The next `board` message carries the new state; an event only says something happened.
+
+**`moved`** (kit 4): the board's answer to each `move` your look asked for.
+
+```js
+{ type: "moved", kit: 4, id: "<the id you sent>" | null, to: "backlog" | "planning" | "ready" | null, ok: true, why: null }
+{ type: "moved", kit: 4, id, to, ok: false, why: "The board can't move it there now." }   // a short line to show
+```
+
+`ok: true`: the board moved it, and the next `board` message shows it there. `ok: false`: nothing moved; show `why`
+and put the note back where it was.
 
 ## Rules for a good look
 
@@ -308,3 +338,10 @@ The next `board` message carries the new state; an event only says something hap
 - **Kit 3** (December 2026): request `new` (opens the board's New ticket window after a tap); request `move` (reorder
   the Backlog, or move a Backlog ticket to Planning or Queued), which works only for built-in looks for now. A look
   that isn't built in may open again as soon as the window it opened is closed.
+- **Kit 4** (December 2026): `solo` in `board`: the single tickets (not features or their tasks) in Planning, Queued
+  and In progress, each with its title and id, `place` (planning, queued, in_progress), `state` (working, waiting,
+  needs_you), face, what it does now and its Claude account; in board order within each column, with `counts` per
+  column. For example, a Planning whiteboard: draw each item whose `place` is "planning" by its title, mark the
+  needs_you ones as waiting on the user's answer, open the ticket with `open` on a tap, and say "+N more" when
+  `counts.planning` is more than you drew. The board answers each `move` with `moved` (ok, or why not), and a look
+  sends `drag` when a drag starts so a long mouse drag still counts.
