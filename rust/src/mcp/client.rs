@@ -460,6 +460,9 @@ impl Client {
     pub async fn save_huddle_preset(&self, slug: &str, preset: &Value, c: &Caller) -> R<Value> {
         self.req("POST", &Self::hp(slug, None), Some(preset), Self::as_caller(c)).await
     }
+    pub async fn teammate_gallery(&self, slug: &str) -> R<Value> {
+        self.get(&format!("{}/teammate-gallery", Self::p(slug)), vec![]).await
+    }
     pub async fn list_huddle_templates(&self, slug: &str) -> R<Value> {
         self.get(&format!("{}/huddle-templates", Self::p(slug)), vec![]).await
     }

@@ -23,12 +23,9 @@ const TAKEN: [&str; 5] = ["you", "all", "system", "current", "main"];
 const MAIN_HANDLE: &str = "main";
 const USER_HANDLE: &str = "you";
 
-/// `GENERIC_SQUAD_SYSTEM`, `GENERIC_SQUAD_MODEL`, `GENERIC_SQUAD_TIMEOUT_MS`.
+/// `GENERIC_SQUAD_SYSTEM`, `GENERIC_SQUAD_TIMEOUT_MS` (no model of its own: the side call uses the board's).
 pub fn generic_squad_system() -> &'static str {
     &super::builtins().texts.generic_squad_system
-}
-pub fn generic_squad_model() -> &'static str {
-    &super::builtins().texts.generic_squad_model
 }
 pub fn generic_squad_timeout_ms() -> u64 {
     super::builtins().texts.generic_squad_timeout_ms
@@ -136,7 +133,7 @@ pub fn squad_save_plan(input: Option<&Value>, presets: &[String], taken: Option<
             }
         } else {
             // The same person twice (same role and prompt) shares one new teammate; anyone else gets a free name.
-            let same = create.iter().any(|p| p["name"] == name.as_str() && p["prompt"] == job.as_str() && p["role"] == label.as_str());
+            let same = create.iter().any(|p| p["name"] == name.as_str() && p["prompt"] == job.as_str());
             if !same {
                 let mut n = 2;
                 while used.contains(name.as_str()) || create.iter().any(|p| p["name"] == name.as_str()) {
@@ -145,9 +142,8 @@ pub fn squad_save_plan(input: Option<&Value>, presets: &[String], taken: Option<
                 }
                 let mut p = Obj::new();
                 p.insert("name".into(), Value::from(name.clone()));
-                p.insert("role".into(), Value::from(label.clone()));
                 p.insert("prompt".into(), Value::from(job.clone()));
-                p.insert("model".into(), jsv::or(e.get("model"), None).cloned().unwrap_or(Value::Null));
+                // No model from the seat: squads name teammates only, and a new teammate gets its AI on save.
                 if jsv::truthy(e.get("mode")) {
                     p.insert("mode".into(), e["mode"].clone());
                 }
@@ -238,9 +234,7 @@ pub fn squad_setup(h: &Value, presets: &[Obj], template: Option<&Obj>) -> Obj {
             if let Some(v) = get("mode") {
                 e.insert("mode".into(), v.clone());
             }
-            if jsv::truthy(get("model")) {
-                e.insert("model".into(), get("model").cloned().unwrap_or(Value::Null));
-            }
+            // No model: a squad names teammates only, each runs on its own AI, model and effort.
             if jsv::truthy(get("lead")) {
                 e.insert("lead".into(), Value::Bool(true));
             }

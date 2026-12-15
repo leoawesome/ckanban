@@ -535,6 +535,27 @@
     {
       "fn": "parseTeammateProposal",
       "input": {
+        "name": "Designer",
+        "prompt": "Draw screens.",
+        "why": "no designer yet",
+        "provider": "codex",
+        "model": " gpt-6.3-astra ",
+        "effort": "high"
+      },
+      "expect": {
+        "value": {
+          "name": "designer",
+          "prompt": "Draw screens.",
+          "why": "no designer yet",
+          "provider": "codex",
+          "model": "gpt-6.3-astra",
+          "effort": "high"
+        }
+      }
+    },
+    {
+      "fn": "parseTeammateProposal",
+      "input": {
         "name": "QA Lead",
         "prompt": " Test it ",
         "why": " none fits ",

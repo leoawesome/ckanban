@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use super::board::{RunError, RunLoop, now_iso, obj, ts, uuid};
 use super::types::ChatOptions;
 use crate::index::ticket::Tk;
+use crate::provider::choice::{self, AiInfo};
 use crate::provider::{CLAUDE, CODEX, PROVIDER_IDS, conversation_provider, known_provider, provider_name};
 
 /// The most words a hand-off summary has (the whole text, its sections capped first).
@@ -137,6 +138,11 @@ impl RunLoop {
         let _ = self.catalog.set(c);
     }
 
+    /// Claude's sign-in as the board's check last saw it (None: no check in this process).
+    pub fn claude_login(&self) -> Option<Arc<dyn crate::provider::catalog::ClaudeLogin>> {
+        self.catalog.get()?.claude_login().cloned()
+    }
+
     /// Every AI's state for a hand-off, Codex first. Blocking (waits for the first probe if none is kept yet).
     pub fn ai_states(&self) -> Vec<AiState> {
         let setups: Option<Arc<Vec<Value>>> = self.catalog.get().and_then(|c| c.kept().or_else(|| self.rt.block_on(c.probed())));
@@ -154,6 +160,45 @@ impl RunLoop {
                 AiState { id, ready, why, at_limit, reset_at }
             })
             .collect()
+    }
+
+    /// Every AI for teammates and the gallery, in the order Claude, Codex, Gemini, Grok: its state as `ai_states` sees
+    /// it (one readiness check for the hand-off, huddles and teammates) with the models the kept probe lists. Can run =
+    /// installed, signed in and not at its usage limit (`AiInfo::can_run`). Blocking, like `ai_states`.
+    pub fn ai_infos(&self) -> Vec<AiInfo> {
+        let states = self.ai_states();
+        let setups: Option<Arc<Vec<Value>>> = self.catalog.get().and_then(|c| c.kept());
+        PROVIDER_IDS
+            .iter()
+            .filter_map(|id| states.iter().find(|s| s.id == *id))
+            .map(|s| {
+                let entry = setups.as_ref().and_then(|l| l.iter().find(|e| e.get("id").and_then(Value::as_str) == Some(s.id)));
+                let models = match entry {
+                    Some(_) => choice::models_of(entry),
+                    // Not probed yet: Claude's own list needs no probe.
+                    None if s.id == CLAUDE => crate::provider::catalog::claude_model_choices(None),
+                    None => Vec::new(),
+                };
+                AiInfo { id: s.id, ready: s.ready, why: s.why.clone(), at_limit: s.at_limit, reset_at: s.reset_at.clone(), models }
+            })
+            .collect()
+    }
+
+    /// Whether AI `id` can run now: installed, signed in and not at its usage limit.
+    pub fn can_run(&self, id: &str) -> bool {
+        choice::can_run(&self.ai_infos(), id)
+    }
+
+    /// The first AI that can run, in the order Claude, Codex, Gemini, Grok (None when none can).
+    pub fn first_ai_that_can_run(&self) -> Option<&'static str> {
+        choice::first_can_run(&self.ai_infos())
+    }
+
+    /// The AI a board's huddle helpers use: its `huddleProvider` setting, or when that is empty the first AI that can
+    /// run (Claude when none can). `board_pick(.., HUDDLE_AI)` still says Claude for an empty setting: huddle code
+    /// asks here instead.
+    pub fn huddle_ai(&self, slug: &str) -> &'static str {
+        choice::huddle_ai(self.profile(slug).as_ref(), &self.ai_infos())
     }
 
     /// Claude is at its limit when every Claude account is out of usage; it resets when the first one does. Reads the
@@ -515,6 +560,13 @@ pub fn calls_connection(ev: &Value) -> bool {
 }
 
 pub use super::handoff_summary::handoff_view;
+
+/// Teammates and the gallery read the AIs' states from the run loop.
+impl crate::team::ai::AiSource for RunLoop {
+    fn ais(&self) -> Vec<AiInfo> {
+        self.ai_infos()
+    }
+}
 
 #[cfg(test)]
 mod tests {

@@ -29,3 +29,20 @@ export const botMatches = (q: string, id: string, name: string, role: string): b
 
 /** The heading over the bot rows: "AI" over both, else the one bot's own name. */
 export const botGroupTitle = (claude: boolean, codex: boolean): string => (claude && codex ? "AI" : codex ? "Codex" : "Claude");
+
+/** The longest prompt the server saves (MAX_PROMPT in rust/board/crates/prompts/src/team/presets.rs, UTF-16 units). */
+export const MAX_PROMPT = 8000;
+
+/** A typed name as the server saves it (`preset_name` in presets.rs): small letters, digits and dashes, at most 24. */
+export const savedNameOf = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24);
+
+/** Why the teammate editor can't save yet, or null. `from`: its name when it opened (a rename keeps its own name
+ *  free); `taken`: the names the user's teammates (and @main) have; `problem`: the AI's refusal of the Runs on choice. */
+export function editorBlocker(d: { name: string; prompt: string }, o: { isNew: boolean; from: string; taken: string[]; problem: string | null }): string | null {
+  const name = savedNameOf(d.name);
+  if (!name) return "Add a name to save.";
+  if (!d.prompt.trim()) return "Say who it is and what it does to save.";
+  if ((o.isNew || name !== o.from) && o.taken.includes(name)) return `You already have @${name}. Pick another name.`;
+  if (d.prompt.length > MAX_PROMPT) return `Keep "Who it is and what it does" under ${MAX_PROMPT.toLocaleString("en-US")} characters (now ${d.prompt.length.toLocaleString("en-US")}).`;
+  return o.problem;
+}

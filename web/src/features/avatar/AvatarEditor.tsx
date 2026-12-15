@@ -14,8 +14,8 @@ import { providerInfo, useProviders } from "../../hooks/useProviders";
 import { PROVIDERS } from "../../lib/models";
 import { editorPeople, lookLine, pickAnimal, sameLook, type AvatarPerson } from "./avatarEditorText";
 import {
-  AVATAR_ANIMALS, AVATAR_MOODS, AVATAR_TILES, avatarFor, avatarKey, BOT_NAMES, botName, cleanBotName, defaultAvatar, isNamedBot, MAX_CLAUDE_NAME,
-  type AvatarLook, type AvatarMood, type NamedBot, type SavedAvatars,
+  aiAnimals, AVATAR_ANIMALS, AVATAR_MOODS, AVATAR_TILES, avatarFor, avatarKey, BOT_NAMES, botName, cleanBotName, defaultAvatar, isNamedBot, MAX_CLAUDE_NAME,
+  usedByText, type AvatarLook, type FaceMood, type NamedBot, type SavedAvatars,
 } from "./avatarLook";
 
 export type { AvatarPerson } from "./avatarEditorText";
@@ -38,7 +38,9 @@ export function AvatarEditorHost({ slug }: { slug?: string | null }) {
   return <AvatarEditor slug={slug ?? null} initial={open.initial} extra={open.people ?? []} onClose={closeAvatarEditor} />;
 }
 
-const MOOD_LABELS: Record<AvatarMood, string> = { idle: "Idle", thinking: "Thinking", working: "Working", waiting: "Waiting", done: "Done", failed: "Failed" };
+const MOOD_LABELS: Record<FaceMood, string> = { idle: "Idle", thinking: "Thinking", working: "Working", waiting: "Waiting", done: "Done", failed: "Failed", paused: "Paused" };
+/** The moods to try on the preview: every mood, then paused. */
+const TRY_MOODS: FaceMood[] = [...AVATAR_MOODS, "paused"];
 /** How long the name waits after the last key before it saves. */
 const NAME_SAVE_MS = 600;
 
@@ -69,7 +71,7 @@ export function AvatarEditor({ slug, initial, extra, onClose }: { slug: string |
   const [cur, setCur] = useState(() => avatarKey(initial) || "claude");
   // On a phone the editor opens on the bot that was tapped; "‹ All bots" goes to the list.
   const [view, setView] = useState<"list" | "detail">("detail");
-  const [mood, setMood] = useState<AvatarMood>("working");
+  const [mood, setMood] = useState<FaceMood>("working");
   const person = people.find((p) => p.who === cur) ?? { who: cur, label: cur };
   const look = avatarFor(cur, saved);
 
@@ -114,6 +116,10 @@ export function AvatarEditor({ slug, initial, extra, onClose }: { slug: string |
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(flushName, NAME_SAVE_MS);
   };
+
+  // The animals an AI wears now (its own left out), marked "Codex uses this" in the list; still free to pick.
+  const worn = aiAnimals(saved);
+  const usedBy = (a: (typeof AVATAR_ANIMALS)[number]) => usedByText((worn.get(a) ?? []).filter((ai) => ai !== cur).map((ai) => botName(saved, ai)));
 
   const def = defaultAvatar(cur);
   const isDefault = sameLook(look, def) && (!nameBot || botName(saved, nameBot) === BOT_NAMES[nameBot]);
@@ -180,7 +186,7 @@ export function AvatarEditor({ slug, initial, extra, onClose }: { slug: string |
               <div className="ave-pv-side">
                 <div className="ave-pv-name">{labelOf(person)}</div>
                 <div className="ave-moods" role="group" aria-label="Try a mood">
-                  {AVATAR_MOODS.map((m) => (
+                  {TRY_MOODS.map((m) => (
                     <button key={m} type="button" aria-pressed={mood === m} onClick={() => setMood(m)}>{MOOD_LABELS[m]}</button>
                   ))}
                 </div>
@@ -201,10 +207,12 @@ export function AvatarEditor({ slug, initial, extra, onClose }: { slug: string |
               <div className="ave-animals" role="radiogroup" aria-labelledby={`${ids}-animal`}>
                 {AVATAR_ANIMALS.map((a) => {
                   const on = look.animal === a;
+                  const used = usedBy(a);
                   return (
                     <button key={a} type="button" role="radio" aria-checked={on} className="ave-opt" onClick={() => pick(pickAnimal(a))}>
                       <AvatarFace look={{ animal: a, tile: on ? look.tile : ANIMALS[a].tile }} size={48} />
                       <span>{ANIMALS[a].name}</span>
+                      {used && <small className="ave-used">{used}</small>}
                     </button>
                   );
                 })}

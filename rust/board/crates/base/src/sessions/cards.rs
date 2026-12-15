@@ -269,8 +269,10 @@ fn check_preset(input: &Value) -> Res<()> {
         return Err("workspace".into());
     }
     flag("canEdit")?;
-    if f("model").is_some() {
-        text("model")?;
+    for k in ["provider", "model", "effort"] {
+        if f(k).is_some() {
+            text(k)?;
+        }
     }
     text("role")?;
     Ok(())
@@ -291,9 +293,12 @@ pub fn parse_teammate_proposal(input: &Value) -> Option<Value> {
     if is_text(f("role")) {
         out.insert("role".into(), str_trim(f("role")).into());
     }
-    if f("model").is_some() {
-        let m = str_trim(f("model"));
-        out.insert("model".into(), if m.is_empty() { Value::Null } else { m.into() });
+    // The AI, model and effort it runs on (left out: the gallery's when the user saves it), as team/proposal.rs keeps them.
+    for k in ["provider", "model", "effort"] {
+        if f(k).is_some() {
+            let m = str_trim(f(k));
+            out.insert(k.into(), if m.is_empty() { Value::Null } else { m.into() });
+        }
     }
     for k in ["mode", "workspace", "canEdit", "lead"] {
         if let Some(v) = f(k) {

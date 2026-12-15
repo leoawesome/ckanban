@@ -763,7 +763,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
                   answered={ticket.helperRuleCards?.[e.uuid]} onError={onError} />
               )}
               {e.teammate && (
-                <TeammateCard proposal={e.teammate} presets={presets} answered={ticket.teammateCards?.[e.uuid]}
+                <TeammateCard slug={slug} proposal={e.teammate} presets={presets} answered={ticket.teammateCards?.[e.uuid]}
                   onSave={(scope) => saveTeammate(e.uuid, e.teammate!, scope)}
                   onEdit={onOpenTeam && ((scope, draft, isNew) => onOpenTeam({ action: "edit", draft, isNew, scope, card: { ticketId: ticket.id, uuid: e.uuid } }))}
                   onDismiss={() => dismissTeammate(e.uuid)}

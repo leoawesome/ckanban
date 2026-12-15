@@ -2,7 +2,7 @@
 // running with no tool in progress is thinking, running a tool is working, waiting on the user's answer is waiting,
 // finished is done, failed (or stopped with an error) is failed, anything else idle. Where a screen can't tell thinking
 // from working, it says working.
-import { BOT_NAMES, type AvatarMood } from "./avatarLook";
+import { BOT_NAMES, type AvatarMood, type FaceMood } from "./avatarLook";
 import type { FamilyState } from "../family/family";
 import type { FinishMark } from "../board/cardState";
 
@@ -49,14 +49,16 @@ export function finishMood(m: Pick<FinishMark, "tone">): AvatarMood {
   return m.tone === "ok" ? "done" : m.tone === "failed" ? "failed" : "waiting";
 }
 
-/** A huddle participant. The user is always idle (their face is a person, not a state). */
-export function participantMood(p: { kind?: string | null; status?: string | null; lastActivity?: string | null; error?: string | null }, closed = false): AvatarMood {
+/** A huddle participant. The user is always idle (their face is a person, not a state). Paused: waiting for its AI
+ * to come back from a usage limit (grey face with a clock). */
+export function participantMood(p: { kind?: string | null; status?: string | null; lastActivity?: string | null; error?: string | null }, closed = false): FaceMood {
   if (p.kind === "human") return "idle";
   switch (p.status) {
     case "working": return closed ? "idle" : p.lastActivity ? "working" : "thinking";
     case "failed": return "failed";
     case "stopped": return p.error ? "failed" : "idle";
     case "blocked": return closed ? "idle" : "waiting";
+    case "paused": return closed ? "idle" : "paused";
     case "done": return "done";
     default: return "idle";
   }

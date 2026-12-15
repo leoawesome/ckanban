@@ -1,5 +1,6 @@
-//! R11b parity: every case of the team fixture table (`tests/fixtures/team.json`, written by Bun's
-//! `test/rust-team-fixtures.test.ts`) gives Bun's answer in Rust: the same JSON, or the same error text. One
+//! R11b parity: every case of the team fixture table (`tests/fixtures/team.json`, first written by Bun's
+//! `test/rust-team-fixtures.test.ts`; since teammates got their own AI it is rewritten with `rewrite` below) gives
+//! the recorded answer in Rust: the same JSON, or the same error text. One
 //! exception: a JSON syntax error in "Save as squad…"'s answer is worded by each side's parser, so only the start of
 //! that message is compared.
 
@@ -61,7 +62,7 @@ fn run(f: &str, a: &[Value]) -> Result<Value, String> {
         "presetFromInput" => presets::preset_from_input(a0, arg(a, 1).map(obj).as_ref()).map(Value::Object),
         "savePreset" => {
             let lower = arg(a, 2).map(objs).unwrap_or_else(|| presets::builtins().to_vec());
-            presets::save_preset(&objs(&a[0]), arg(a, 1), &lower).map(|(l, p)| json!({ "list": of_objs(l), "preset": p }))
+            presets::save_preset(&objs(&a[0]), arg(a, 1), &lower, &ckanban_board_prompts::provider::choice::offline_ais()).map(|(l, p)| json!({ "list": of_objs(l), "preset": p }))
         }
         "deletePreset" => list_reset(presets::delete_preset(&objs(&a[0]), a[1].as_str().unwrap(), presets::builtins())),
         "cleanPresets" => Ok(of_objs(presets::clean_presets(a0))),
@@ -151,7 +152,38 @@ fn every_case_matches_bun() {
             bad.push(format!("case {i} {f} {}\n  bun:  {want:?}\n  rust: {got:?}", c["args"]));
         }
     }
+    if std::env::var("CKANBAN_REWRITE_TEAM_FIXTURE").is_ok_and(|v| v == "1") {
+        rewrite(&cases, &bad);
+        return;
+    }
     assert!(bad.is_empty(), "{} of {} cases differ:\n{}", bad.len(), cases.len(), bad.join("\n"));
+}
+
+/// `CKANBAN_REWRITE_TEAM_FIXTURE=1 cargo test -p ckanban-board-prompts every_case`: writes each case's answer as Rust
+/// gives it now, one case per line as before. For a deliberate change of the teammate rules (Bun's generator is gone):
+/// read the diff of `team.json` before committing it.
+fn rewrite(cases: &[Value], bad: &[String]) {
+    let mut out = String::from("[\n");
+    for (i, c) in cases.iter().enumerate() {
+        let f = c["fn"].as_str().unwrap();
+        // A case that still passes keeps its recorded answer (a parser's own wording of an error included).
+        if !bad.iter().any(|b| b.starts_with(&format!("case {i} "))) {
+            out.push_str(&to_text(c, Layout::Compact));
+            out.push_str(if i + 1 < cases.len() { ",\n" } else { "\n" });
+            continue;
+        }
+        let mut n = serde_json::Map::new();
+        n.insert("fn".into(), c["fn"].clone());
+        n.insert("args".into(), c["args"].clone());
+        match run(f, c["args"].as_array().unwrap()) {
+            Ok(v) => n.insert("json".into(), v),
+            Err(e) => n.insert("error".into(), Value::from(e)),
+        };
+        out.push_str(&to_text(&Value::Object(n), Layout::Compact));
+        out.push_str(if i + 1 < cases.len() { ",\n" } else { "\n" });
+    }
+    out.push_str("]\n");
+    std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/team.json"), out).unwrap();
 }
 
 #[test]

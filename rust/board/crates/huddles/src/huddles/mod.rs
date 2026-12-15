@@ -11,6 +11,8 @@
 //!   left in outputs; report-only with `CKANBAN_RUST_DELETE=0`).
 //! - `closing`: a finished huddle closes itself after its grace (`closeAt`), Keep open, the close line in the ticket's
 //!   chat.
+//! - `seat_ai`: a helper seat's AI, model and effort: saved against now, fallback, waits and pauses (pure rules); `seats`
+//!   applies them to helper runs (wait and pause timers).
 //! - `start`: how far each live huddle is when its host ticket's work starts (`live_for_start`).
 //! - `routes`: `/api/profiles/:p/huddles...`.
 
@@ -22,6 +24,8 @@ pub mod files;
 pub mod model;
 pub mod output_copies;
 pub mod routes;
+pub mod seat_ai;
+mod seats;
 pub mod service;
 pub mod session;
 pub mod start;

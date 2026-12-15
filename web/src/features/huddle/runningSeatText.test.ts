@@ -1,0 +1,110 @@
+import { describe, expect, test } from "bun:test";
+import type { ProviderInfo } from "../../lib/api/types/providers";
+import { aiBylines, aiNote, aiSplit, choiceText, lookFirst, seatView, sheetText, type SeatAiLike as SeatAi, type SeatPerson as HuddleParticipant } from "./runningSeatText";
+
+const providers = [
+  { id: "claude", name: "Claude", models: [] },
+  { id: "codex", name: "Codex", models: [{ id: "gpt-6.3-astra", label: "GPT-6.3 Astra", efforts: [], default: false }, { id: "gpt-6.1-sol", label: "GPT-6.1 Sol", efforts: [], default: true }] },
+] as unknown as ProviderInfo[];
+const clock = () => "14:20";
+const ai = (x: Partial<SeatAi> = {}): SeatAi => ({
+  saved: { provider: "codex", model: "gpt-6.3-astra", effort: "high", picked: false, from: "teammate" },
+  now: { provider: "codex", model: "gpt-6.3-astra", effort: "high" }, state: "saved", until: null, reason: null, line: null, onPlan: true, newFromGallery: false, ...x,
+});
+const p = (x: Partial<HuddleParticipant>): HuddleParticipant => ({ handle: "qa", kind: "agent", status: "idle", mode: "tagged", preset: "qa", ...x } as HuddleParticipant);
+const fellBack = ai({ state: "fallback", now: { provider: "claude", model: "opus", effort: "high" }, reason: "Codex hit its usage limit", onPlan: false });
+const paused = ai({ state: "paused", until: "2026-12-16T06:20:00Z", reason: "Codex and Claude hit their usage limit" });
+
+describe("seatView", () => {
+  test("idle seat sleeps till called; no look needed", () => {
+    expect(seatView(p({ ai: ai() }), { closed: false, waitingOnYou: false })).toMatchObject({ flag: null, status: "asleep till called", tone: "muted" });
+  });
+  test("paused seat waits till its time, warn, limit tag", () => {
+    expect(seatView(p({ status: "paused", ai: paused }), { closed: false, waitingOnYou: false, clock }))
+      .toMatchObject({ flag: "paused", status: "waits till 14:20", short: "till 14:20", tone: "warn", tag: { kind: "warn" } });
+  });
+  test("fallen-back seat keeps its work line and says the AI it is on in the strip", () => {
+    expect(seatView(p({ status: "working", lastActivity: "Running tests", ai: fellBack }), { closed: false, waitingOnYou: false }))
+      .toMatchObject({ flag: "fallback", status: "Running tests", short: "on Claude" });
+  });
+  test("new from the gallery and waiting on you", () => {
+    expect(seatView(p({ ai: ai({ newFromGallery: true }) }), { closed: false, waitingOnYou: false })).toMatchObject({ flag: "new", tag: { kind: "new", label: "new" } });
+    expect(seatView(p({ handle: "main", kind: "ticket-main" }), { closed: false, waitingOnYou: true })).toMatchObject({ flag: "you", status: "waiting on you" });
+  });
+  test("a closed huddle flags nothing", () => {
+    expect(seatView(p({ status: "paused", ai: paused }), { closed: true, waitingOnYou: false }).flag).toBeNull();
+  });
+});
+
+test("lookFirst puts you, paused, waiting, fallback, new first and keeps the rest in order", () => {
+  const s = [null, "new", "fallback", null, "paused", "you"].map((flag, i) => ({ i, flag: flag as never }));
+  expect(lookFirst(s).map((x) => x.i)).toEqual([5, 4, 2, 1, 0, 3]);
+});
+
+test("choiceText names the model, the AI's default when none is saved", () => {
+  expect(choiceText({ provider: "codex", model: "gpt-6.3-astra", effort: "high" }, providers)).toBe("Codex · GPT-6.3 Astra · high");
+  expect(choiceText({ provider: "codex", model: null, effort: "medium" }, providers, true)).toBe("Codex · GPT-6.1 Sol");
+  expect(choiceText({ provider: "claude", model: "opus", effort: null }, providers)).toBe("Claude · Opus");
+});
+
+describe("sheetText", () => {
+  test("fallback: Saved against Now and why, next huddle back on the saved AI", () => {
+    const t = sheetText(p({ ai: fellBack }), providers);
+    expect(t.rows).toEqual([["Saved", "Codex · GPT-6.3 Astra · high"], ["Now", "Claude · Opus · high"]]);
+    expect(t.why).toBe("Codex hit its usage limit, so @qa is on Claude for the rest of this huddle. Its next huddle starts on Codex again.");
+  });
+  test("paused: when it carries on", () => {
+    const t = sheetText(p({ ai: paused }), providers, clock);
+    expect(t.rows[1]).toEqual(["Waits", "till 14:20"]);
+    expect(t.why).toContain("waits till 14:20 and then picks up by itself");
+  });
+  test("on its saved AI: one Runs on row; on Codex it is on your plan", () => {
+    const t = sheetText(p({ ai: ai() }), providers);
+    expect(t.rows[0]).toEqual(["Runs on", "Codex · GPT-6.3 Astra · high"]);
+    expect(t.plan).toContain("On your Codex plan");
+    expect(sheetText(p({ ai: ai({ newFromGallery: true }) }), providers).why).toContain("Added from the gallery");
+  });
+});
+
+test("aiSplit counts helpers per AI; all on Claude gives null", () => {
+  expect(aiSplit([p({ ai: ai() }), p({ handle: "r", provider: "claude" }), p({ handle: "main", kind: "ticket-main" })])).toEqual({ claude: 2, others: [["codex", 1]] });
+  expect(aiSplit([p({ provider: "claude" })])).toBeNull();
+});
+
+describe("aiBylines", () => {
+  const msgs = [
+    { seq: 1, from: "qa", kind: "message" as const, provider: "codex", model: "gpt-6.3-astra" },
+    { seq: 2, from: "system", kind: "system" as const },
+    { seq: 3, from: "qa", kind: "message" as const, provider: "claude", model: "opus" },
+    { seq: 4, from: "designer", kind: "message" as const, provider: "claude", model: null },
+    { seq: 5, from: "main", kind: "message" as const },
+  ];
+  const seats = [p({ ai: fellBack }), p({ handle: "designer", ai: ai({ saved: { provider: "claude", model: null, effort: null, picked: false, from: "teammate" } }) })];
+  test("only messages written on another AI than the seat's saved one name it", () => {
+    expect([...aiBylines(msgs, seats, providers)]).toEqual([[3, "on Claude Opus"]]);
+  });
+  test("the message's own AI counts, not the fallback notes: a note on an earlier page changes nothing", () => {
+    // Seat fell back, its note not loaded: a message it wrote on Codex before the fallback names no AI.
+    expect([...aiBylines(msgs.filter((m) => m.seq === 1), seats, providers)]).toEqual([]);
+    // Back on Codex later: a Codex message names none, an older Claude one still does.
+    expect([...aiBylines([...msgs, { seq: 6, from: "qa", kind: "message", provider: "codex", model: null }], [p({ ai: ai() })], providers).keys()]).toEqual([3]);
+  });
+  test("a model left to the AI names its default", () => {
+    expect(aiBylines([{ seq: 7, from: "designer", kind: "message", provider: "codex", model: null }], seats, providers).get(7)).toBe("on Codex GPT-6.1 Sol");
+  });
+});
+
+test("aiNote tints limit, pause, back-on and gallery lines and names their faces", () => {
+  const hs = ["main", "qa", "qa-lead", "you"];
+  expect(aiNote("@qa is paused (Codex hit its usage limit). It reads this at 14:20.", hs)).toEqual({ tone: "warn", who: ["qa"] });
+  expect(aiNote("Added @qa and @qa-lead from the gallery, on Codex.", hs)).toEqual({ tone: "info", who: ["qa", "qa-lead"] });
+  expect(aiNote("@qa: Codex can run again. Back on Codex GPT-6.1 Sol.", hs)).toEqual({ tone: "ok", who: ["qa"] });
+  // Signed out, not installed or Claude's budget spent: the same notes with another reason.
+  for (const text of [
+    "@qa: Codex isn't signed in. On Claude Opus 5.5 for the rest of this huddle.",
+    "@qa: This huddle's budget for Claude is spent, and no other AI can run. Paused until 14:20; it carries on by itself then.",
+    "@qa: Codex isn't signed in, and no other AI can run. Paused; it carries on by itself once one can (set one up in Settings).",
+    "@qa: Codex isn't ready. Waiting for it until 14:20 (you picked Codex for @qa); if nothing else is going on meanwhile, it carries on with another AI.",
+  ]) expect(aiNote(text, hs)).toEqual({ tone: "warn", who: ["qa"] });
+  expect(aiNote("@qa joined", hs)).toBeNull();
+});

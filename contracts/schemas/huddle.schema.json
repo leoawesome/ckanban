@@ -15,7 +15,8 @@
     "findings": { "type": "array", "items": { "$ref": "#/$defs/finding" } },
     "invited": { "type": "array", "items": { "type": "string" }, "description": "Other tickets (same board) whose main session was invited." },
     "seq": { "type": "integer", "minimum": 0, "description": "Highest message seq so far." },
-    "maxCostUsd": { "type": "number", "description": "Spending limit over all participants' costUsd (default 20). Missing: the default." },
+    "maxCostUsd": { "type": "number", "description": "Spending limit over all participants' costUsd (default 20), which counts Claude runs only (helpers on another AI add no dollars). Missing: the default." },
+    "claudeCapped": { "type": "boolean", "description": "Claude reached maxCostUsd while helpers on another AI were still at work: the Claude helpers were stopped and the huddle went on. Cleared by resume." },
     "maxMessages": { "type": "integer", "description": "Non-system messages before the huddle stops. Missing: 150." },
     "posts": { "type": "integer", "minimum": 0, "description": "Non-system messages so far." },
     "sinceUser": { "type": "integer", "minimum": 0, "description": "Non-system messages since the user last posted or resumed." },
@@ -111,7 +112,46 @@
         },
         "sessionId": { "type": ["string", "null"] },
         "sessionStarted": { "type": "boolean" },
-        "status": { "enum": ["working", "idle", "stopped", "failed", "done", "blocked"] },
+        "status": { "enum": ["working", "idle", "stopped", "failed", "done", "blocked", "paused"], "description": "paused: an agent waiting for its AI or paused because no AI can run (aiState says which and until when)." },
+        "provider": { "type": ["string", "null"], "description": "Agents: the AI its conversation is on (claude, codex, gemini, grok), set when its run starts." },
+        "model": { "type": ["string", "null"], "description": "Agents: the teammate's model when it joined (savedAi.model is what runs use)." },
+        "savedAi": {
+          "type": "object",
+          "additionalProperties": true,
+          "required": ["provider", "picked", "from"],
+          "properties": {
+            "provider": { "enum": ["claude", "codex", "gemini", "grok"] },
+            "model": { "type": ["string", "null"] },
+            "effort": { "type": ["string", "null"] },
+            "picked": { "type": "boolean", "description": "The user picked the AI by hand (the teammate's providerPicked)." },
+            "from": { "enum": ["teammate", "gallery"] }
+          },
+          "description": "Agents: the AI, model and effort it was saved with when it joined (the teammate's; a one-off seat: the gallery's AI). Older agents lack it."
+        },
+        "runsOn": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": { "provider": { "type": "string" }, "model": { "type": ["string", "null"] }, "effort": { "type": ["string", "null"] } },
+          "description": "Agents: the AI, model and effort its latest run started on."
+        },
+        "aiState": {
+          "type": ["object", "null"],
+          "additionalProperties": true,
+          "required": ["state", "reason", "from"],
+          "properties": {
+            "state": { "enum": ["fallback", "waiting", "paused"] },
+            "since": { "type": "string", "format": "date-time" },
+            "until": { "type": ["string", "null"], "format": "date-time" },
+            "reason": { "type": "string" },
+            "from": { "type": "string", "description": "The AI that couldn't run." },
+            "to": { "type": ["string", "null"], "description": "fallback: the AI it runs on for the rest of the huddle." },
+            "told": { "type": "array", "items": { "type": "string" }, "description": "Senders already told when it reads their message." }
+          },
+          "description": "Agents: null, or why it isn't on its saved AI now."
+        },
+        "aiAlerted": { "type": "boolean", "description": "Its one alert to the user in this huddle went out." },
+        "modelNoted": { "type": "boolean", "description": "The note that its saved model is gone went out." },
+        "galleryNew": { "type": "boolean", "description": "Its teammate was added from the gallery by itself just before it joined." },
         "statusReason": { "type": ["string", "null"] },
         "kind": { "enum": ["agent", "ticket-main", "human"] },
         "ticketId": { "type": ["string", "null"], "description": "ticket-main only: the ticket whose session this is." },

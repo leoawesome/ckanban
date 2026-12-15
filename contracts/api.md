@@ -221,8 +221,8 @@ The upgrade needs an `Origin` equal to the board's own origin (local) or the tai
 | POST | `/api/restart/now` | body ignored; the user only | 200 `{running}`: holds new work and restarts at once (a moment after answering); wins over a quiet wait. Runs cut off carry on after the restart | 403 `{error}` not the user (a run, script or other program) |
 | GET | `/api/claude/projects` | | 200 list of Claude Code projects (`listClaudeProjects`) each with `hasProfile` | |
 | GET | `/api/claude/defaults` | | 200 `claudeDefaults()` plus `versions` (learned model versions) and `versionsSince` (family → when its current version was first seen in a run) | |
-| GET | `/api/providers` | | 200 `ProviderInfo[]`, one per AI in the order claude, codex, gemini, grok: `{id, name, installed, signedIn: boolean \| null, account: null, plan: string \| null, models: {id, label, efforts: string[], default: boolean, defaultEffort?: string \| null}[], capabilities: {contextPanel, rewind, branch, terminal, connections, usageMeter, artifacts, slashCommands, contextTotal, browser, steer}, usage}` (`rewind`: Rewind and Fork from here, Claude and Codex; `branch`: Branch, every AI). Never an email. Setup is probed at start and kept; an answer older than 5 minutes is refreshed in the background (the request gets the kept one), so the route never waits on the tools except before the first probe ends. `usage` is Claude's plan usage as `GET /api/usage` last kept (no request to Anthropic). Codex's is its plan windows as last kept (from its runs' reports, else a background poll of `account/rateLimits/read` every 5 minutes while signed in; never asked on the request): `{kind: "plan", plan, windows: {id: "primary" \| "secondary", label: "5 hour" \| "weekly" \| ..., windowMinutes, usedPercent, resetsAt: ISO \| null, warn: usedPercent >= warnAt, full}[], warnAt: 80, warn, limitReached, limitType: string \| null, checkedAt: ISO, from: "run" \| "poll"}` (a window whose reset has passed shows 0%); signed in with an API key: `{kind: "apiKey", windows: [], ...}`; null when not found, signed out or not asked yet. The dollar cap (`runCapUsd`) never applies to Codex runs; a Codex run that hits its limit waits with `outcome: "limit"` and `limit.resetAt` from its full window (`limit.provider: "codex"`, no `limit.account`), and continues like Claude's. Codex's models and efforts come from its own `model/list` (`ultra` left out), `plan` from its `account/read`; not found: `installed: false` with no models; found but signed out: `signedIn: false`. Gemini (agy over ACP): models from `agy models`, one per model with the efforts its ids carry (`gemini-4-hydrogen` with low..xhigh, default effort high), `plan: null`, `usage` its weekly buckets from `agy usage --json` in Codex's shape (`id` the bucket's id such as "gemini-weekly", `label: "weekly"` (with more than one model group, the group's name first), `windowMinutes: 10080`, `usedPercent` = 100 x (1 - remaining_fraction), `plan: null`, `from: "poll"`, `limitType: null`), polled in the background every 5 minutes (30 when it fails or is signed out) and right away when a run hits the quota, null until the first answer or when signed out; no dollar cap; a run that hits its quota waits with `limit.provider: "gemini"` and the reset agy names ("Resets in 2h30m0s"). Grok (`grok agent stdio` over ACP): signed in from `grok whoami`, models from `grok models` (only Grok's own `grok-*`, each with efforts low..xhigh, default high), `plan: null`, `usage` its monthly window from `grok usage --json` in Codex's shape (`id`/`label` the period, "monthly", `windowMinutes: null`, `usedPercent` as Grok gives it, `plan` Grok's plan name such as "Team", `from: "poll"`), polled like Gemini's; no dollar cap; a run signs in with Grok's cached sign-in (`authenticate`, `cached_token`) and a run that hits its plan limit waits with `limit.provider: "grok"` | |
-| POST | `/api/providers/refresh` | `{}` | 200, the same list after probing every AI again now ("Check again" after installing or signing in); waits for the probe | |
+| GET | `/api/providers` | | 200 `ProviderInfo[]`, one per AI in the order claude, codex, gemini, grok: `{id, name, installed, signedIn: boolean \| null, account: null, plan: string \| null, models: {id, label, efforts: string[], default: boolean, defaultEffort?: string \| null}[], capabilities: {contextPanel, rewind, branch, terminal, connections, usageMeter, artifacts, slashCommands, contextTotal, browser, steer}, usage}` (`rewind`: Rewind and Fork from here, Claude and Codex; `branch`: Branch, every AI). Never an email. Claude's `signedIn` is the board's own sign-in check (see "Claude's sign-in") as last seen, read at each request: `false` only when every account Claude could use said it is signed out (the one new runs use; with "switch by itself" on, any other one signed in is enough), `null` while that isn't known (not checked yet, or the last check failed or timed out), which counts as able to run. The hand-off, the teammate gallery and huddle seats use the same state. Setup is probed at start and kept; an answer older than 5 minutes is refreshed in the background (the request gets the kept one), so the route never waits on the tools except before the first probe ends. `usage` is Claude's plan usage as `GET /api/usage` last kept (no request to Anthropic). Codex's is its plan windows as last kept (from its runs' reports, else a background poll of `account/rateLimits/read` every 5 minutes while signed in; never asked on the request): `{kind: "plan", plan, windows: {id: "primary" \| "secondary", label: "5 hour" \| "weekly" \| ..., windowMinutes, usedPercent, resetsAt: ISO \| null, warn: usedPercent >= warnAt, full}[], warnAt: 80, warn, limitReached, limitType: string \| null, checkedAt: ISO, from: "run" \| "poll"}` (a window whose reset has passed shows 0%); signed in with an API key: `{kind: "apiKey", windows: [], ...}`; null when not found, signed out or not asked yet. The dollar cap (`runCapUsd`) never applies to Codex runs; a Codex run that hits its limit waits with `outcome: "limit"` and `limit.resetAt` from its full window (`limit.provider: "codex"`, no `limit.account`), and continues like Claude's. Codex's models and efforts come from its own `model/list` (`ultra` left out), `plan` from its `account/read`; not found: `installed: false` with no models; found but signed out: `signedIn: false`. Gemini (agy over ACP): models from `agy models`, one per model with the efforts its ids carry (`gemini-4-hydrogen` with low..xhigh, default effort high), `plan: null`, `usage` its weekly buckets from `agy usage --json` in Codex's shape (`id` the bucket's id such as "gemini-weekly", `label: "weekly"` (with more than one model group, the group's name first), `windowMinutes: 10080`, `usedPercent` = 100 x (1 - remaining_fraction), `plan: null`, `from: "poll"`, `limitType: null`), polled in the background every 5 minutes (30 when it fails or is signed out) and right away when a run hits the quota, null until the first answer or when signed out; no dollar cap; a run that hits its quota waits with `limit.provider: "gemini"` and the reset agy names ("Resets in 2h30m0s"). Grok (`grok agent stdio` over ACP): signed in from `grok whoami`, models from `grok models` (only Grok's own `grok-*`, each with efforts low..xhigh, default high), `plan: null`, `usage` its monthly window from `grok usage --json` in Codex's shape (`id`/`label` the period, "monthly", `windowMinutes: null`, `usedPercent` as Grok gives it, `plan` Grok's plan name such as "Team", `from: "poll"`), polled like Gemini's; no dollar cap; a run signs in with Grok's cached sign-in (`authenticate`, `cached_token`) and a run that hits its plan limit waits with `limit.provider: "grok"` | |
+| POST | `/api/providers/refresh` | `{}` | 200, the same list after probing every AI again now ("Check again" after installing or signing in); waits for the probe and for a new check of every Claude account's sign-in | |
 | POST | `/api/pick-folder` | body ignored | 200 `{path, error?}` from the native folder picker: `path` null on Cancel; `error` (osascript's message) only when the picker couldn't open | |
 | GET | `/api/version-history` | query `path` (absolute) | 200 `{git, repo}`: `git` true when git is installed (else false); `repo` is `repoKind()` (`plain`, `empty`, `local` or `remote`) or null when git is missing or the folder doesn't exist | 400 path missing or not absolute |
 | POST | `/api/version-history` | `{path}` (absolute), or `{path, cancel: true}` | 200 `enableVersionHistory()` result plus `repo`; 202 `{pending: true}` while runs edit that folder in place: the request is saved in `version-history-pending.json` and the board turns it on by itself (same checks again) once the last of them ends, then drops it (a failure is a comment on the newest of those tickets); `cancel: true` drops the request, 200 `{pending: false}`. From the hold until it is on, tickets that would edit that folder in place wait (a direct start is refused with a plain message) | 400 path, 400 git not installed, 404 folder missing, 409 version history is being turned on there right now, 500 git failed |
@@ -912,7 +912,8 @@ The user's looks: folders in `<data>/looks/<id>/`, each with `look.json` (`{name
 - `GET /api/mcp/:name/config` returns the saved settings unmasked (env values, headers), for the edit form.
 - Claude's sign-in (`/api/claude-signin*`): Claude Code's own sign-in on the Mac. `status` is `{checked, checkedAt,
   loggedIn, authMethod, expiresAt, daysLeft, warning}` from `claude auth status`, run in the background (at start, every
-  10 minutes, after a sign-in, and soon after a `session.updated` whose last message is a sign-in error); `warning` is
+  10 minutes (every minute while Claude can't run because it is signed out), after a sign-in, and soon after a
+  `session.updated` whose last message is a sign-in error or a helper's Claude run that ended on one); `warning` is
   `missing` (no `claude` found), `signed-out`, `expiring` (3 days or less) or null. `expiresAt`, `daysLeft` and the two
   expiry warnings are only for a Claude account (`authMethod` "claude.ai" or absent): an API key, token or cloud
   provider has no strip while `loggedIn`. With `missing`, `ckanbanPath` is the daemon's own program (the help sheet's
@@ -1175,11 +1176,14 @@ Prefix `/api/profiles/:slug`. Writes here refuse `x-ckanban-run` and `x-ckanban-
 
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
-| GET | `/huddle-presets` | | 200 `Huddles.presets()` (built-in, global and board teammates) | |
-| POST | `/huddle-presets` | preset fields plus `scope?` | 201 saved preset | 403, `HuddleError` |
-| PUT | `/huddle-presets/:name` | preset fields plus `scope?` (name from the path) | 200 saved preset | 403, `HuddleError` |
-| DELETE | `/huddle-presets/:name` | query `scope?` | 200 `{reset, presets}` (`reset: true` when a lower level still has it) | 403, 404 not at this level, 409 a built-in |
-| GET | `/huddle-templates` | | 200 `Huddles.templates()` (squads) | |
+| GET | `/huddle-presets` | | 200 the Team list: `@main` and the user's teammates (global and board), each with its AI settled (see "Teammates: AI, model and effort") and `about`; built-ins the user never changed are not in it (they are the gallery) | |
+| POST | `/huddle-presets` | preset fields plus `scope?` | 201 saved teammate (as the list shows it) | 403, 400 bad field or a model or effort its AI would refuse |
+| PUT | `/huddle-presets/:name` | preset fields plus `scope?` (name from the path) | 200 saved teammate | 403, 400 as POST |
+| POST | `/huddle-presets/:name/rename` | `{name, scope?}` (the new name) | 200 `{teammate, squads}`: renamed at its level (the one asked, else the one in effect); every squad seat naming it (`preset` or `teammate`) follows: a board teammate's squads on this board, an all-boards teammate's squads for all boards and on every board without its own teammate of that name. `squads` lists `<scope>:<squad>` changed | 403 run/huddle header, 400 no name or `main`, 404 no such teammate, 409 the new name is taken (any teammate here or for all boards, `main`, a reserved handle) |
+| DELETE | `/huddle-presets/:name` | query `scope?` | 200 `{reset, presets}` (`presets`: the Team list; `reset: true` when the user's own one for all boards shows again) | 403, 404 not at this level, 409 a built-in |
+| GET | `/teammate-gallery` | | 200 `{default, ais, entries}` (below) | 404 board |
+| POST | `/teammate-gallery/:name` | `{scope?}` or no body | 201 `{teammate, scope, where}`: the teammate made from entry `:name` | 403 run/huddle header, 404 no such entry (`main` included), 400 bad scope |
+| GET | `/huddle-templates` | | 200 the squads; each roster seat has a computed `fill` (see "Squads: seats name teammates") | |
 | POST | `/huddle-templates` | template fields plus `scope?` | 201 | 403, `HuddleError` |
 | PUT | `/huddle-templates/:name` | same | 200 | 403, `HuddleError` |
 | DELETE | `/huddle-templates/:name` | query `scope?` | 200 `{reset, templates}` | 403, 404 not at this level, 409 a built-in |
@@ -1193,6 +1197,112 @@ Prefix `/api/profiles/:slug`. Writes here refuse `x-ckanban-run` and `x-ckanban-
 | POST | `/learned/lessons/:id/keep` | | 200 result | 403, `LearnError` |
 | GET | `/huddle-notes` | | 200 `{notes, cap}` | |
 | PUT | `/huddle-notes/:role/:scope` | `{notes: [{text, by?, date?, huddle?}]}`; `scope` `general` (root `huddle-notes/<role>.md`) or `repo` (`profiles/<slug>/huddle-notes/<role>.md`) | 200 the saved list `{text, by, date, huddle}` (`by` defaults to `you`; a bad date or huddle id becomes null) | 403, 400 bad role, scope, empty note or notes not a list |
+
+### Teammates: AI, model and effort, and the gallery
+
+Each teammate has its own AI (`provider`: `claude`, `codex`, `gemini` or `grok`), `model` and `effort` (null: that AI's
+default), `providerPicked` (the user picked the AI by hand; false when it came from the gallery default), `gallery`
+(the gallery entry it was made from, e.g. `designer`; null for one made from scratch), `addedBy` (`review` or `squad`
+when an automatic review or squad added it, with `addedAt`; null when the user did). There is no separate label: the
+@handle (`name`) is the only name, and lists show `about`, the first sentence of the prompt (at most 140 characters,
+computed on read, never stored). `role` in a request is ignored and an old file's `role` is dropped. File fields:
+`schemas/huddle-presets.schema.json`.
+
+- **Can run**: installed, signed in (the kept `/api/providers` probe) and not at its usage limit (Claude: every Claude
+  account out; the others: their plan meters). The same readiness as the hand-off (`RunLoop::ai_states`). **First AI that
+  can run**: in the order Claude, Codex, Gemini, Grok (`provider::choice::first_can_run`).
+- **Saving** (POST and PUT here, the MCP save tool, squads that make teammates; all through `Team::save_preset`): a
+  model must be one its AI lists and an effort one it offers with that model (or with its default model), in that AI's
+  own names; otherwise 400 with a plain message ("Codex has no model \"opus\". Pick one of: ...") and nothing is
+  written. A teammate saved with no AI gets the gallery's (below). A save that names another AI than the teammate had and
+  no model sets the model to that AI's default and keeps the closest effort it offers (Claude `max` becomes Codex
+  `xhigh`, Codex `ultra` becomes Claude `max`; a tie goes to the lower level), and marks `providerPicked` unless the
+  request says otherwise. `@main` keeps no AI: it is the host ticket's own session. A save that keeps the AI while it
+  lists no models (signed out, not probed yet) keeps the stored model and checks only a model the save changes. Claude
+  also takes a full `claude-...` model id.
+- **Gallery prompt**: a teammate saved with its gallery entry's prompt word for word keeps `galleryPrompt` (that
+  prompt's fingerprint) and, on read, gets the entry's prompt as this version of the board has it; a save with words
+  of the user's own drops it. Renaming an old changed built-in sets its `gallery` to the old name.
+- **Older files**: entries load as before (an unknown `provider` or `addedBy` reads as none). A teammate with no AI is
+  read as Claude when its model is a Claude one (`opus`, `sonnet`, `claude-...`) and Claude can run, otherwise it follows
+  the gallery rule with that AI's default model and the closest effort; nothing is written back. A built-in the user
+  changed (an override at board or global level) is the user's own teammate: it shows in the list with `builtin: false`
+  and `gallery` set to its name.
+- **`huddleProvider`** (board setting): empty or missing now means the first AI that can run (Claude when none can);
+  `provider::choice::huddle_ai`, `RunLoop::huddle_ai`.
+
+`GET /teammate-gallery`: every built-in teammate except `main` (QA lead and Blast radius included), with this board's
+default AI: Claude when Claude can run, else the first AI that can (Claude when none can); its default model (the one
+the AI marks as its default, null when it marks none) and that model's default effort. `reason` says why in one line
+("because Claude is signed in", "because this board only has Codex", "because Claude is at its usage limit");
+`standIn`/`standInText` say which AI is used in huddles when that AI can't run (the board's `huddleProvider` when it is
+another AI that can run, else the next AI that can; null and "no other AI here can stand in" when none). `have` is the
+user's teammate made from that entry (`{name, scope}`, so the screen opens it), else null. `ais` lists every AI with
+`canRun`, `why`, `atLimit`, `resetAt`, its `models` (`{id, label, efforts, default, defaultEffort}`) and `efforts` (its
+effort names for a model it doesn't list), so the editor can mirror the save rules.
+
+```json
+{ "default": { "provider": "claude", "model": null, "effort": null, "reason": "because Claude is signed in",
+               "standIn": "codex", "standInText": "When Claude can't run, uses Codex in huddles." },
+  "ais": [ { "id": "claude", "name": "Claude", "canRun": true, "ready": true, "why": null, "atLimit": false, "resetAt": null,
+             "models": [ { "id": "opus", "label": "Opus 5.5", "efforts": ["low", "medium", "high", "xhigh", "max"], "default": false, "defaultEffort": null } ],
+             "efforts": ["low", "medium", "high", "xhigh", "max"] } ],
+  "entries": [ { "name": "designer", "prompt": "Make the design changes ...", "about": "Make the design changes ...",
+                 "avatar": { "animal": "panda", "tile": "violet" }, "mode": "tagged", "workspace": "own", "lead": false, "canEdit": true,
+                 "provider": "claude", "model": null, "effort": null, "reason": "because Claude is signed in",
+                 "standIn": "codex", "standInText": "When Claude can't run, uses Codex in huddles.", "have": null } ] }
+```
+
+`POST /teammate-gallery/:name` adds a teammate from that entry: name, prompt, mode, workspace, lead and canEdit from
+the entry, the default AI, model and effort above, `providerPicked: false`, `gallery: <entry>`. It goes to this board
+unless `scope` is `global`. A taken name (any teammate the user has, `main`, `you`, `all`, `system`, `current`) gets a
+suffix: `designer-2`, `designer-3`. The reply says where it went for the Undo toast; Undo is a plain
+`DELETE /huddle-presets/:name?scope=<scope>`. The entry's `avatar` is a suggested look; the screen saves it with
+`PUT /api/avatars/:name` if it wants it.
+
+```json
+{ "teammate": { "name": "designer-2", "prompt": "...", "provider": "codex", "model": "gpt-6.1-sol", "effort": "medium",
+                "providerPicked": false, "gallery": "designer", "mode": "tagged", "workspace": "own", "lead": false,
+                "canEdit": true, "addedBy": null, "addedAt": null, "source": "board", "base": "builtin", "builtin": false,
+                "about": "Make the design changes ..." },
+  "scope": "board", "where": "this board" }
+```
+
+### Squads: seats name teammates
+
+A squad's roster names teammates only: `preset` is a teammate name or a gallery entry, plus how the seat joins
+(`handle`, `count`, `focus`, `mode`, `lead`, `host`, `canEdit`, `workspace`, `prompt`). No model, AI or effort per
+seat: each teammate runs on its own. An old seat `model` is dropped when a squad is saved and ignored when a huddle
+starts (start_huddle, propose_huddle, propose_squad and huddle_add_participant accept it and do nothing with it).
+`teammate` (optional) pins the teammate that fills the seat.
+
+Who fills a seat (`Team::fill_roster`, `team/seats.rs`), when a huddle starts or a participant is added:
+1. the `teammate` pin, when the user still has that teammate;
+2. a gallery entry (e.g. `designer`): the user's teammate made from it (`gallery` link, or its own name when it has
+   none); with several, the one edited last (`updatedAt`, stamped by every save and rename);
+3. any other name: the user's teammate of that name.
+A gallery entry the board has no teammate for is **added from the gallery** first: saved to this board with the
+gallery's AI rule (Claude when it can run, else the first AI that can) and that AI's default model and effort,
+`gallery: <entry>`, `addedBy: "review"` for an auto huddle (start_huddle, a `## Review huddle` section, its single
+`Reviewer:` seat) and `"squad"` otherwise. The huddle gets one system line per AI, e.g. `Added @reviewer, @qa and
+@qa-lead from the gallery, on Codex.`, and the host ticket one note with the same words plus where it went. The
+participant's `preset` is the teammate that fills the seat and its handle comes from that name unless the seat gives
+a `handle`. A seat with a role and a prompt and no teammate is a one-off seat (it runs on the gallery's AI); a
+`Reviewer:` name that is neither a teammate nor a gallery entry runs as such a one-off seat of that role.
+
+`GET /huddle-templates` adds `fill` to every seat, for the start form:
+
+```json
+{ "preset": "designer",
+  "fill": { "state": "teammate", "teammate": "pixel", "inPlaceOf": "designer", "choices": ["pixel", "designer"] } }
+```
+
+`state`: `teammate` (filled by `teammate`), `gallery` (added from the gallery at start; `gallery` names the entry),
+`missing` (no teammate or entry of that name; a start refuses it) or `one-off`. `inPlaceOf`: the gallery entry when a
+teammate of another name fills it ("in place of Designer"), else null. `choices`: the user's teammates made from that
+entry, edited last first. **Swap**: the start form sends the squad's roster back in `POST /huddles` (`squad` plus
+`roster`) with `teammate` set on the swapped seat; the squad itself is unchanged. `fill` is never saved (it is
+dropped from a squad PUT or POST).
 
 ## Huddles
 
@@ -1279,6 +1389,93 @@ Details the contract tests check (`test/contract/huddle.test.ts`, `huddle-team.t
   201 learning `{id: "l<n>", from, status: "pending", scope: "general", target: "new", teammate}`. Learnings PATCH and
   save: 400 bad scope or a `target` on a teammate or squad proposal; 404 unknown; 409 already saved or discarded;
   saving a teammate with scope `repo` writes the board's presets, `general` the global ones.
+
+### Huddles: a helper's AI (saved, now, fallback, waits and pauses)
+
+Each helper (kind `agent`) in a `HuddleView` has `ai`: what it was saved with, what it runs on now, and its state, so
+the running-huddle screen can show "Saved" against "Now" and a status line. The rules (`huddles/seat_ai.rs`, applied in
+`huddles/seats.rs` before every helper run):
+- **Saved** (`ai.saved`, the participant's `savedAi`, set when it joins): the teammate's `provider`, `model`, `effort`
+  and `providerPicked` (`from: "teammate"`; seats name teammates only, so a roster entry's own model is ignored); a
+  one-off seat gets the gallery's AI (Claude when it can run, else the first AI that can), its model and effort left
+  to the board (`from: "gallery"`). A model or
+  effort left empty is the board's for that AI (Claude: the board's `model`; Codex: `codexModel`/`codexEffort`...).
+  Claude helpers get their effort too (`--effort`).
+- **A saved model the AI no longer lists** runs on that AI's default model, with one note: "@qa: Codex no longer lists
+  the model "gpt-5", so it runs on Codex GPT-6.1 Sol (its default)."
+- **Can't run** = not installed, signed out, at its usage limit (the AI's own meter, or a limit a helper's run hit, until
+  its reset), or Claude once the huddle's Claude budget is spent (`claudeCapped`). Then:
+  - a gallery default (`saved.picked` false) falls back at once to the board's `huddleProvider` when that can run,
+    else the first other AI that can, and stays on it for the rest of the huddle (`state: "fallback"`); its model is
+    the board's for that AI, its effort the closest to the saved one. The next huddle starts on the saved AI again.
+  - an AI the user picked by hand waits only when it is back within 30 minutes (a known reset): `state: "waiting"`
+    until then; otherwise it falls back at once. Either way the huddle gets one alert for @you per seat per huddle
+    (`aiAlerted`). A waiting seat falls back as soon as nothing else in the huddle is going on (checked every 30 s), so
+    the huddle never stalls on it.
+  - no other AI can run: `state: "paused"` until the earliest reset any AI names (none known: it looks again every 15
+    minutes); its timer wakes it by itself (a background task; a restart arms it again).
+  - a helper whose run hits its limit midway follows the same rules once that run ends; the messages of that turn are
+    read again. So does one whose Claude run ends because Claude isn't signed in ("Not logged in · Please run /login"),
+    even when the sign-in check still says it is: helper seats then count Claude as signed out for a minute (15
+    minutes the second time, doubling to 4 hours while it keeps failing), or until the check sees a change or the user signs in on the board.
+  - With several Claude accounts and the one new runs use signed out, a helper's Claude run uses another account that is
+    signed in ("switch by itself" on). Ticket runs don't: they keep to the one new runs use.
+  - One note line per change, for example "@qa: Codex hit its usage limit. On Claude Opus for the rest of this
+    huddle.", "@qa: Codex hit its usage limit. Waiting for it until 14:20 (you picked Codex for @qa); if nothing else
+    is going on meanwhile, it carries on with another AI.", "@qa: Claude hit its usage limit, and no other AI can run.
+    Paused until 14:20; it carries on by itself then.", "@qa: Codex can run again. Back on Codex GPT-6.1 Sol.". The
+    alert adds " @you: heads-up, you picked Codex for @qa by hand." and tags @you. A fallen-back seat never goes back
+    to its saved AI in the same huddle; a run never starts on an AI that can't run.
+- **While waiting or paused** the helper's `status` is `paused` (`statusReason` "Codex hit its usage limit; paused
+  until 14:20"). Messages to it wait until it carries on; the first tag from each sender gets "@qa is paused (Codex hit
+  its usage limit). It reads this at 14:20.". A paused host hands the huddle to @main ("@qa (the host) is paused: ...
+  @main runs the huddle again"), and gets it back when it carries on; a paused lead that isn't the host gets "@main:
+  @qa (a lead) is paused, so collect the findings until it is back.". The idle watchdog skips a huddle with a waiting
+  or paused seat, the huddle isn't `quiet`, and the seat's `idleAt` is set when it carries on (paused time doesn't count).
+- **Dollars:** `costUsd`, the ledger and `maxCostUsd` count Claude runs only; a helper on another AI is "on your plan"
+  (`ai.onPlan`) and adds none. When Claude reaches the cap while a helper on another AI is still at work (not stopped,
+  done or failed), the Claude helpers stop (`status: "stopped"`, `statusReason` "the huddle's budget for Claude is
+  spent"), the huddle stays live with `claudeCapped: true` and one note tags @you ("■ Claude reached the $5.00 budget
+  ($5.02 spent); stopped @reviewer. @gptqa run on your plan and carry on. @you: resume it with more budget to bring
+  the Claude helpers back."); resume clears it. With no such helper the huddle stops at the cap as before.
+- The run's AI, model and effort are written to the daemon log ("[huddle] board/h_x @qa runs on codex, model
+  gpt-6.1-sol, effort high") and to the participant's `runsOn`.
+- **Each helper message keeps its AI:** a message (not a system line) from a seat with a `runsOn` carries `provider`
+  and `model` (null: that AI's default model) from it, as they were when it was posted, so the screen's byline ("on
+  Claude Opus") is right on any page of the feed. Messages from before this, and from @main and @you, have neither.
+
+`participants[i].ai` (agents only): `{saved: {provider, model, effort, picked, from}, now: {provider, model, effort},
+state: "saved"|"fallback"|"waiting"|"paused", until, reason, line, onPlan, newFromGallery}`. `now` is `runsOn` (before
+the first run: the saved choice); `line` is the status line for the screen (null when on its saved AI);
+`newFromGallery` is true when its teammate was added from the gallery by itself just before it joined (`galleryNew`).
+A running huddle with one fallen-back, one waiting and one paused seat (other fields left out):
+
+```json
+{
+  "status": "live", "maxCostUsd": 20, "claudeCapped": false,
+  "participants": [
+    { "handle": "qa", "kind": "agent", "status": "working", "provider": "claude",
+      "ai": { "saved": { "provider": "codex", "model": "gpt-6.1-sol", "effort": "high", "picked": false, "from": "teammate" },
+              "now": { "provider": "claude", "model": "opus", "effort": "high" },
+              "state": "fallback", "until": null, "reason": "Codex hit its usage limit",
+              "line": "Codex hit its usage limit. On Claude for the rest of this huddle.", "onPlan": false, "newFromGallery": true } },
+    { "handle": "security", "kind": "agent", "status": "paused", "statusReason": "Codex hit its usage limit; waiting for it until 14:20",
+      "ai": { "saved": { "provider": "codex", "model": null, "effort": "xhigh", "picked": true, "from": "teammate" },
+              "now": { "provider": "codex", "model": null, "effort": "xhigh" },
+              "state": "waiting", "until": "2026-12-16T06:20:00.000Z", "reason": "Codex hit its usage limit",
+              "line": "Codex hit its usage limit. Waiting for it until 14:20.", "onPlan": true, "newFromGallery": false } },
+    { "handle": "qa-lead", "kind": "agent", "status": "paused", "statusReason": "Claude hit its usage limit; paused until 14:45",
+      "ai": { "saved": { "provider": "claude", "model": null, "effort": "high", "picked": false, "from": "gallery" },
+              "now": { "provider": "claude", "model": null, "effort": "high" },
+              "state": "paused", "until": "2026-12-16T06:45:00.000Z", "reason": "Claude hit its usage limit",
+              "line": "Claude hit its usage limit. Paused until 14:45.", "onPlan": false, "newFromGallery": false } }
+  ]
+}
+```
+
+Checked by `test/contract/huddle-seat-ai.test.ts` (a Codex helper on its GPT model and effort, a Claude helper's
+effort, the Claude-only cap, a gallery default and a hand-picked seat falling back, a paused host with @main, the
+wake after the reset) and the unit tests in `seat_ai.rs` (waits, the stall rule, pauses, model notes).
 
 ## Tickets: list, create, read, change, delete
 
@@ -1373,8 +1570,10 @@ for an AI other than Claude; a note `Handed off from Claude to Codex (Claude's u
 
 **The board's helpers.** The board settings `huddleProvider`, `frontDeskProvider` and `helperProvider` pick the AI
 of its huddle helpers, its Telegram front desk and its short helper answers (side calls); each is an AI id or
-null/`""` (Claude, saved as null; anything else 400 as above). A huddle helper saves its AI as the participant's
-`provider` when its run starts and keeps it once its conversation started. A front desk chat on another AI than its
+null/`""` (saved as null; anything else 400 as above). Null means Claude, except for `huddleProvider`, where it means
+the first AI that can run (Claude, Codex, Gemini, Grok; see "Teammates: AI, model and effort"). A huddle helper runs on
+its teammate's own AI, model and effort and saves the AI it runs on as the participant's `provider` (see "Huddles: a
+helper's AI"); `huddleProvider` is the AI a helper falls back to when its own can't run. A front desk chat on another AI than its
 saved one (chat field `provider`, missing for Claude) carries on in a new conversation; on Gemini it runs read only
 (no file changes, no commands, no web fetch, no secret files) with only the board's tools and never
 `test_automation_script`. Changing `frontDeskProvider` is user only (403 from a run, a huddle or a script, in create
@@ -1382,7 +1581,7 @@ and PATCH; sending the saved value again is fine). `frontDeskProvider` and `help
 `"grok"` (400: both take outside text, and Codex runs shell commands with the network on even read only, Grok runs
 commands without asking); a saved one reads as Claude. A side call on Gemini is one short read-only run with no tools,
 on the board's model and effort for it, costing nothing on the board's dollar ledgers. A huddle helper on another AI
-shows `stepsNote` in its session view instead of steps, and the board's model for that AI.
+shows `stepsNote` in its session view instead of steps, and the model it runs on.
 
 **PATCH body.** Any of: `status`, `title`, `body`, `expectedBody`, `mode`, `order`, `notice: null`, `dependsOn`,
 `needs`, `tags`, `suggestedTags`, `parentId: null` (only clearing; lets a task go from its plan: also clears `planKey` and `dependsOn`; unless it still has a `partOf`, it becomes its own work as an unlink does: `tool` and `showOnBoard` null, and `main: true` when it has tasks of its own), `partOf` (id or null), `parentSuggestion: null`,

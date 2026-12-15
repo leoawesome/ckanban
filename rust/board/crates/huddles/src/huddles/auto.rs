@@ -26,10 +26,13 @@ fn fail<T>(status: u16, msg: impl Into<String>) -> R<T> {
     Err(Fail::new(status, msg))
 }
 
-/// The one-person roster a `Reviewer: <teammate>` line asks for: that teammate, reporting to @main (no lead).
-pub fn one_reviewer(preset: &str) -> Value {
+/// The one-person roster a `Reviewer: <teammate>` line asks for: that teammate, reporting to @main (no lead). A
+/// teammate the board lacks comes from the gallery when the huddle starts (`Team::fill_roster`); a name that is neither
+/// (`known` false) runs as a one-off seat of that role, on the gallery's AI.
+pub fn one_reviewer(preset: &str, known: bool) -> Value {
+    let who = if known { "preset" } else { "role" };
     json!({
-        "preset": preset,
+        who: preset,
         "prompt": format!("{} You are the only reviewer: report to @main directly. Review the change (the diff and the files it touches) for what this ticket's \"{}\" section asks; one finding per line: [MUST|SHOULD|COULD] file:line - problem - concrete fix.", crate::prompts::deps::AUTO_REVIEW_READ_ONLY, &REVIEW_HUDDLE_HEADING[3..]),
     })
 }
@@ -152,7 +155,8 @@ impl Agents {
             && trigger == "asked"
             && let Some(r) = requested.as_ref().and_then(|r| r.reviewer.clone())
         {
-            roster = Some(vec![one_reviewer(&r)]);
+            let known = h.team.presets(slug).iter().any(|p| s(p, "name") == r);
+            roster = Some(vec![one_reviewer(&r, known)]);
         }
         if roster.is_none() && template.is_empty() {
             return fail(

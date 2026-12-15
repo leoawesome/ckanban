@@ -13,19 +13,21 @@ test("the topic box starts with the ticket's title and the start of its descript
 test("people chips mark the host and the people saved as new teammates", () => {
   const roster = [
     { preset: "facilitator", host: true },
-    { role: "Visionary", handle: "visionary", mode: "monitor" as const, model: "opus" },
+    // An old squad's seat model is ignored: a squad names teammates only.
+    { role: "Visionary", handle: "visionary", mode: "monitor" as const, model: "opus" } as Parameters<typeof personChips>[0][number],
     { role: "Skeptic", count: 2 },
   ];
   const fresh = [{ index: 1, name: "visionary" }, { index: 2, name: "skeptic" }];
   const chips = personChips(roster, fresh, null);
   expect(chips.map((c) => [c.handle, c.host, c.isNew, c.extra])).toEqual([
     ["facilitator", true, false, "joins when tagged"],
-    ["visionary", false, true, "reads everything · opus"],
+    ["visionary", false, true, "reads everything"],
     ["skeptic", false, true, "×2 · joins when tagged"],
   ]);
   // Without its own mode, a person takes its teammate's.
   expect(personChips(roster, fresh, null, (n) => (n === "facilitator" ? "monitor" : undefined))[0].extra).toBe("reads everything");
   expect(chips[2].title).toContain("wakes when @mentioned");
+  expect(chips.map((c) => c.title).join(" ")).not.toMatch(/model/);
   // The board already has a skeptic: it is used as is, not new.
   expect(personChips(roster, fresh, new Set(["facilitator", "skeptic"])).map((c) => c.isNew)).toEqual([false, true, false]);
 });

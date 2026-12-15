@@ -5,7 +5,9 @@
 use serde_json::{Map, Value, json};
 
 use ckanban_board::sessions::{cards, js as sjs};
-use ckanban_board::team::{presets, proposal, roster, squad, templates};
+use ckanban_board::provider::choice::AiInfo;
+use ckanban_board::provider::provider_name;
+use ckanban_board::team::{ai, gallery, presets, proposal, roster, squad, templates};
 
 use super::SHOWN;
 use super::client::{HUDDLE_AGENT_ENV, R, RUN_ENV, err};
@@ -413,6 +415,23 @@ fn names_of(list: &Value) -> Vec<String> {
     list.as_array().map(|l| l.iter().map(|p| sh(p, "name")).collect()).unwrap_or_default()
 }
 
+/// The teammate names a roster may use: the board's Team list, then every gallery entry it doesn't have (a huddle still
+/// finds a built-in by its name).
+fn teammate_names(list: &Value) -> Vec<String> {
+    let mut names = names_of(list);
+    for g in gallery_names() {
+        if !names.contains(&g) {
+            names.push(g);
+        }
+    }
+    names
+}
+
+/// The gallery's entry names, in their usual order.
+fn gallery_names() -> Vec<String> {
+    gallery::entries().iter().filter_map(|e| e.get("name").and_then(Value::as_str).map(str::to_string)).collect()
+}
+
 /// `args?.squad ?? args?.template`, and the trimmed name when it is non-blank text.
 fn squad_arg(a: &Value) -> (Option<&Value>, Option<String>) {
     let given = match get(a, "squad") {
@@ -475,7 +494,7 @@ async fn propose_huddle(a: &Value, cx: &Ctx) -> R<String> {
         return err("maxCostUsd must be a positive amount in USD. Fix it and call propose_huddle again.");
     }
     let names = match slug.as_deref() {
-        Some(slug) => cx.client.list_huddle_presets(slug).await.ok().map(|ps| names_of(&ps)),
+        Some(slug) => cx.client.list_huddle_presets(slug).await.ok().map(|ps| teammate_names(&ps)),
         None => None,
     };
     let (given, template) = squad_arg(a);
@@ -582,9 +601,74 @@ fn obj(v: &Value) -> Map<String, Value> {
     v.as_object().cloned().unwrap_or_default()
 }
 
+/// What propose_teammate can check when the board's AIs can't be read: the AI is one the board knows and the effort
+/// one of that AI's effort names (the model waits for the user's save, which checks it).
+fn offline_choice_check(input: &Value) -> Result<(), String> {
+    let p = presets::preset_from_input(Some(input), None)?;
+    let Some(ai) = p.get("provider").and_then(Value::as_str) else { return Ok(()) };
+    ckanban_board::provider::choice::check_choice(None, ai, None, p.get("effort").and_then(Value::as_str))
+}
+
+/// The AIs a gallery answer lists (`GET /teammate-gallery` `ais`).
+fn ais_of(g: &Value) -> Vec<AiInfo> {
+    arr(g, "ais").iter().filter_map(AiInfo::from_json).collect()
+}
+
+/// "Codex gpt-6.1-sol, effort medium": an AI, model and effort in words (no model: "its default model").
+fn runs_on(ai: &str, model: Option<&str>, effort: Option<&str>) -> String {
+    let mut out = format!("{} {}", provider_name(ai), model.unwrap_or("(its default model)"));
+    if let Some(e) = effort {
+        out.push_str(&format!(", effort {e}"));
+    }
+    out
+}
+
+/// The gallery and the AIs for list_huddle_presets: each entry with the teammate the user made from it, the AI a new one
+/// runs on and why, and each AI's models and efforts (what save_huddle_preset and propose_teammate accept).
+fn gallery_text(g: &Value) -> String {
+    let d = get(g, "default").cloned().unwrap_or(Value::Null);
+    let ai = s(&d, "provider").unwrap_or("claude");
+    let new_on = runs_on(ai, s(&d, "model"), s(&d, "effort"));
+    let entries = arr(g, "entries")
+        .iter()
+        .map(|e| {
+            let have = get(e, "have").filter(|h| !h.is_null()).map(|h| format!(" (the user's @{} fills it)", sh(h, "name"))).unwrap_or_default();
+            format!("- {}: {}{have}", sh(e, "name"), sh(e, "about"))
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let ais = ais_of(g)
+        .iter()
+        .map(|i| {
+            let state = if i.can_run() {
+                "can run".to_string()
+            } else if i.at_limit {
+                format!("at its usage limit{}", i.reset_at.as_ref().map(|r| format!(" until {r}")).unwrap_or_default())
+            } else {
+                i.why.clone().unwrap_or_else(|| "can't run here".into())
+            };
+            let models = if i.models.is_empty() {
+                "no models listed".to_string()
+            } else {
+                i.models
+                    .iter()
+                    .map(|m| format!("{}{} [{}]", m.id, if m.default { " (default)" } else { "" }, m.efforts.join(", ")))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            };
+            format!("- {} ({}): {state}. Models: {models}", provider_name(i.id), i.id)
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        "\n\nGallery (built-in teammates; a roster or squad may name them: a teammate the user made from one fills its seat, and the board adds one it doesn't have when the huddle starts). New ones run on {new_on} {}:\n{entries}\n\nAIs on this board (provider, model and effort for save_huddle_preset and propose_teammate, in each AI's own names):\n{ais}",
+        sh(&d, "reason")
+    )
+}
+
 async fn list_huddle_presets(a: &Value, cx: &Ctx) -> R<String> {
     let slug = cx.slug(a).await?;
-    let (ps, ts) = tokio::join!(cx.client.list_huddle_presets(&slug), cx.client.list_huddle_templates(&slug));
+    let (ps, ts, g) = tokio::join!(cx.client.list_huddle_presets(&slug), cx.client.list_huddle_templates(&slug), cx.client.teammate_gallery(&slug));
     let ps = ps?;
     let ts = ts.ok().and_then(|t| t.as_array().cloned()).unwrap_or_default();
     let lines = ps.as_array().map(|l| l.iter().map(|p| presets::preset_line(&obj(p))).collect::<Vec<_>>().join("\n")).unwrap_or_default();
@@ -596,7 +680,11 @@ async fn list_huddle_presets(a: &Value, cx: &Ctx) -> R<String> {
             ts.iter().map(|t| templates::template_line(&obj(t))).collect::<Vec<_>>().join("\n")
         )
     };
-    Ok(format!("Teammates (huddle presets) on board {slug}:\n{lines}{squads}"))
+    let shelf = match g {
+        Ok(g) => gallery_text(&g),
+        Err(_) => format!("\n\nGallery (built-in teammates; a roster may name them too): {}", gallery_names().join(", ")),
+    };
+    Ok(format!("Teammates (huddle presets) on board {slug}:\n{lines}{shelf}{squads}"))
 }
 
 async fn save_huddle_preset(a: &Value, cx: &Ctx) -> R<String> {
@@ -608,11 +696,9 @@ async fn save_huddle_preset(a: &Value, cx: &Ctx) -> R<String> {
     let slug = cx.slug(a).await?;
     let p = cx.client.save_huddle_preset(&slug, &input, &cx.caller()).await?;
     let place = if s(&p, "source") == Some("global") { "for all boards".to_string() } else { format!("on board {slug}") };
-    let base = if t(&p, "base") {
-        format!(" (overrides the {})", if s(&p, "base") == Some("builtin") { "built-in" } else { "all-boards version" })
-    } else {
-        String::new()
-    };
+    // A built-in's name makes the user's own teammate (built-ins are the gallery); only a board one over an all-boards
+    // one overrides anything.
+    let base = if s(&p, "base") == Some("global") { " (overrides the all-boards version)".to_string() } else { String::new() };
     Ok(format!("Saved preset \"{}\" {place}{base}:\n{}", sh(&p, "name"), presets::preset_line(&obj(&p))))
 }
 
@@ -620,6 +706,23 @@ async fn propose_teammate(a: &Value, cx: &Ctx) -> R<String> {
     let input = without(a, &["profile"]);
     if let Err(e) = proposal::teammate_proposal(Some(&input)) {
         return err(format!("{e}. Fix it and call propose_teammate again."));
+    }
+    // The AI, model and effort are checked against what this board's AIs have now, as the save will check them.
+    if ["provider", "model", "effort"].iter().any(|k| get(&input, k).is_some_and(|v| !v.is_null())) {
+        let g = match cx.slug(a).await {
+            Ok(slug) => cx.client.teammate_gallery(&slug).await.ok(),
+            Err(_) => None,
+        };
+        let checked = match g {
+            Some(g) => {
+                let given = obj(&input);
+                presets::preset_from_input(Some(&input), None).and_then(|mut p| ai::settle(&mut p, None, &given, &ais_of(&g)))
+            }
+            None => offline_choice_check(&input),
+        };
+        if let Err(e) = checked {
+            return err(format!("{} Fix it and call propose_teammate again.", if e.ends_with('.') { e } else { format!("{e}.") }));
+        }
     }
     if cx.env.get(HUDDLE_AGENT_ENV).is_none() {
         return Ok(SHOWN.into());
@@ -641,7 +744,7 @@ async fn propose_squad(a: &Value, cx: &Ctx) -> R<String> {
     let slug = cx.slug(a).await.ok();
     // The board's presets when the daemon is reachable; otherwise only the shape is checked here.
     let names = match slug.as_deref() {
-        Some(slug) => cx.client.list_huddle_presets(slug).await.ok().map(|ps| names_of(&ps)),
+        Some(slug) => cx.client.list_huddle_presets(slug).await.ok().map(|ps| teammate_names(&ps)),
         None => None,
     };
     if let Err(e) = squad::squad_proposal(Some(&input), names.as_deref()) {
@@ -692,6 +795,14 @@ mod tests {
         let a = json!({"squad": 3});
         let (g, n) = squad_arg(&a);
         assert_eq!((g, n), (Some(&json!(3)), None));
+    }
+
+    #[test]
+    fn an_offline_proposal_check_still_refuses_an_unknown_ai_or_effort() {
+        let t = |v: Value| offline_choice_check(&v);
+        assert!(t(json!({ "name": "t", "prompt": "x", "provider": "codex", "effort": "xhigh", "model": "gpt-anything" })).is_ok());
+        assert!(t(json!({ "name": "t", "prompt": "x", "provider": "openai" })).is_err());
+        assert!(t(json!({ "name": "t", "prompt": "x", "provider": "claude", "effort": "ultra" })).unwrap_err().contains("\"ultra\" isn't one of them"));
     }
 
     #[test]

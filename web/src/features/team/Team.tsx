@@ -1,28 +1,33 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
-import { api, subscribe, type Huddle, type HuddleNote, type HuddleNotes, type HuddlePreset, type HuddleTemplate, type LearnedView, type Level, type SquadCardRef, type SquadDraft, type TeamUsage } from "../../lib/api";
+import { useEffect, useMemo, useState } from "react";
+import { api, subscribe, type Huddle, type HuddleNote, type HuddleNotes, type HuddlePreset, type HuddleTemplate, type LearnedView, type Level, type SquadCardRef, type SquadDraft, type TeamUsage, type TeammateGallery } from "../../lib/api";
 import { LearnedPane } from "../settings/Learned";
-import { AvatarFace, saveBotName, useAvatar, useBotName, useClaudeName, useSavedAvatars } from "../avatar/AvatarFace";
-import { BOT_NAMES, cleanBotName, MAX_CLAUDE_NAME, type NamedBot } from "../avatar/avatarLook";
+import { saveBotName, useAvatar, useBotName, useClaudeName, useSavedAvatars } from "../avatar/AvatarFace";
+import { BOT_NAMES, cleanBotName, MAX_CLAUDE_NAME, type FaceMood, type NamedBot } from "../avatar/avatarLook";
+import { FaceWithAi } from "../avatar/AiBadge";
 import { providerInfo, useProviders } from "../../hooks/useProviders";
 import { openAvatarEditor } from "../avatar/AvatarEditor";
-import { Select } from "../../components/Select";
 import { TeamSquads } from "../huddle/HuddleTemplates";
 import { HuddleList } from "../huddle/HuddleList";
 import { fullTime, timeAgo } from "../../lib/time";
-import { botGroupTitle, botMatches, codexListed, plural, resetTitle, scopeChip, usageText } from "./teamText";
-import type { TeammateEditRequest } from "./teammateText";
+import { botGroupTitle, botMatches, codexListed, plural, resetTitle, usageText } from "./teamText";
+import { firstSentence, type TeammateEditRequest } from "./teammateText";
 import { aboutPct } from "../../lib/plan";
 import { usePlanRate } from "../../hooks/usePlanTotals";
 import { liveHuddleCount, useAllHuddles } from "../huddle/huddle";
-import { modelOptions } from "../../lib/models";
 import { useEdgeFade } from "../../hooks/useEdgeFade";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { PhoneBar } from "../schedules/AutomationsDialog";
-import { FormError, LoadState } from "../../components/formParts";
+import { LoadState } from "../../components/formParts";
 import { useDiscardAsk } from "../../hooks/useDiscardAsk";
 import { useBackEntry } from "../../app/backEntry";
 import { usePhone } from "../../hooks/usePhone";
 import { toast } from "../../components/toast";
+import { TeammateEditor, draftFromProposal, draftOf, type EditorDraft } from "./TeammateEditor";
+import { TeamGallery } from "./TeamGallery";
+import { aiOf, runsOnText, runsOnWarning, standInFor } from "./runsOn";
+import { addedByText, isNew as addedLately } from "./galleryText";
+import { clockTime } from "../usage/limitText";
+import { AI_NAMES, type ProviderId } from "../../lib/models";
 
 const ALL_ROLES = "_all";
 const MAIN = "main";
@@ -31,10 +36,15 @@ const CLAUDE_ROW = ":claude";
 /** The list's Codex row, shown once Codex is installed here or has a saved look or name. */
 const CODEX_ROW = ":codex";
 const VIEW_KEY = "ckanban.team.view";
+/** Below this width the Team panel shows the list, then one teammate (as on a phone). */
+const STACK_BELOW = 760;
 
 type View = "teammates" | "templates" | "huddles" | "notes" | "learned";
-type Draft = Pick<HuddlePreset, "name" | "role" | "prompt" | "model" | "mode" | "lead" | "canEdit" | "workspace">;
-const EMPTY: Draft = { name: "", role: "", prompt: "", model: null, mode: "tagged", lead: false, canEdit: false, workspace: "shared" };
+/** A new teammate from scratch, on the board's default AI for new teammates (the gallery's). */
+const emptyDraft = (g: TeammateGallery | null): EditorDraft => ({
+  name: "", prompt: "", provider: g?.default.provider ?? "claude", model: g?.default.model ?? null, effort: g?.default.effort ?? null,
+  mode: "tagged", lead: false, canEdit: false, workspace: "shared",
+});
 
 /** What Start huddle opens: a roster with one teammate, or a squad (`template`: its name). */
 export type HuddleSeed = { preset: string } | { template: string };
@@ -49,28 +59,13 @@ export type UsageMap = Record<string, TeamUsage>;
 export type TeamRequest = { action: "new" } | ({ action: "edit" } & TeammateEditRequest) | { action: "open"; name: string } | { action: "huddles" } | { action: "learned" }
   | { action: "squads" } | { action: "squad"; draft: SquadDraft; card?: SquadCardRef };
 
-/** Enter in these inputs must not submit anything around them. */
-const noSubmit = (e: KeyboardEvent) => {
-  if (e.key === "Enter" && !(e.target instanceof HTMLTextAreaElement)) e.preventDefault();
-};
-
-/** A teammate's settings in plain words: "Wakes when @mentioned · reads only · sonnet · built-in". */
-function metaText(p: HuddlePreset): string {
-  const where = p.builtin ? "built-in" : p.source === "board" && !p.base ? "this board only" : "all boards";
-  const changed = p.source === "board" && p.base ? "changed on this board" : p.source === "global" && p.builtin ? "changed for all boards" : null;
-  if (p.name === MAIN) return ["The ticket's own session (@main)", p.mode === "tagged" ? "wakes when @mentioned" : "reads every message", where, changed].filter(Boolean).join(" · ");
-  return [
-    p.mode === "tagged" ? "Wakes when @mentioned" : "Reads every message",
-    p.canEdit ? "changes files (own copy, hands them in)" : "reads only",
-    p.lead && "lead: can add teammates",
-    p.model ?? "board's model",
-    where, changed,
-  ].filter(Boolean).join(" · ");
-}
-
-/** A teammate's (or Claude's: "claude") face, as saved in the avatar editor or its default. */
-export function TeammateAvatar({ name, big }: { name: string; big?: boolean }) {
-  return <AvatarFace look={useAvatar(name)} size={big ? 36 : 22} className="tm-face" />;
+/**
+ * A teammate's (or Claude's: "claude") face, as saved in the avatar editor or its default. `ai`: the AI it runs on, drawn
+ * as a badge at the bottom left with that AI's current look (none when left out). `size` wins over `big` (36, else 22).
+ * `mood` "paused" greys it with a clock. Decorative: say the AI and the state in words next to it.
+ */
+export function TeammateAvatar({ name, big, size, ai, mood, live }: { name: string; big?: boolean; size?: number; ai?: string | null; mood?: FaceMood; live?: boolean }) {
+  return <FaceWithAi look={useAvatar(name)} ai={ai} mood={mood} size={size ?? (big ? 36 : 22)} live={live} className="tm-face" />;
 }
 
 /**
@@ -111,7 +106,10 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
   const [usage, setUsage] = useState<{ teammates: UsageMap; templates: UsageMap } | null>(null);
   const [learned, setLearned] = useState<LearnedView | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  const [editing, setEditing] = useState<{ draft: Draft; isNew: boolean; scope: Level; card?: TeammateEditRequest["card"] } | null>(null);
+  const [editing, setEditing] = useState<{ draft: EditorDraft; isNew: boolean; scope: Level; card?: TeammateEditRequest["card"] } | null>(null);
+  /** The gallery of built-in teammates, with every AI's state and models (the Runs on sheet's list). */
+  const [gallery, setGallery] = useState<TeammateGallery | null>(null);
+  const [galleryOpen, setGalleryOpen] = useState(false);
   /** Squads view: open the new-squad editor, or the editor filled in from a card; n changes per request. */
   const [newTemplate, setNewTemplate] = useState(0);
   const [squadEdit, setSquadEdit] = useState<{ draft: SquadDraft; card?: SquadCardRef; n: number } | null>(null);
@@ -122,6 +120,16 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
   /** Phone: the picked teammate (or the editor) fills the screen, with a back arrow to the list. */
   const phone = usePhone();
   const [phoneOpen, setPhoneOpen] = useState(false);
+  // A narrow Team panel (a side panel on a desktop) works like the phone: the list, then the teammate on its own.
+  const [root, setRoot] = useState<HTMLDivElement | null>(null);
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    if (!root) return;
+    const ro = new ResizeObserver(([e]) => setNarrow(e.contentRect.width < STACK_BELOW));
+    ro.observe(root);
+    return () => ro.disconnect();
+  }, [root]);
+  const stacked = phone || narrow;
   const [confirmDelete, setConfirmDelete] = useState<HuddlePreset | null>(null);
   const fail = (e: unknown) => setErr((e as Error).message);
 
@@ -133,9 +141,11 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
 
   const loadPresets = () => api.huddlePresets(slug).then(setPresets).catch(fail);
   const loadTemplates = () => api.huddleTemplates(slug).then(setTemplates).catch(fail);
+  const loadGallery = () => api.teammateGallery(slug).then(setGallery).catch(fail);
   useEffect(() => {
     if (!active) return;
     loadPresets();
+    loadGallery();
     loadTemplates();
     api.huddleNotes(slug).then(setNotes).catch(fail);
     api.teamUsage().then(setUsage).catch(() => setUsage((u) => u ?? { teammates: {}, templates: {} }));
@@ -154,10 +164,13 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
     if (active && view === "learned" && learned?.newCount) api.learnedSeen(slug).then(setLearned).catch(() => {});
   }, [slug, active, view, learned?.newCount]);
 
+  /** "Add teammate": the gallery, with Start from scratch at its foot. */
+  const addTeammate = () => ask.leave(() => { setErr(null); setView("teammates"); setGalleryOpen(true); });
   const newTeammate = () => ask.leave(() => {
     setErr(null);
     setView("teammates");
-    setEditing({ draft: { ...EMPTY }, isNew: true, scope: "global" });
+    setGalleryOpen(false);
+    setEditing({ draft: emptyDraft(gallery), isNew: true, scope: "global" });
     setEditDirty(false);
     setPhoneOpen(true);
   });
@@ -167,7 +180,7 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
   useEffect(() => {
     if (!request) return;
     setErr(null);
-    if (request.action === "new") return newTeammate();
+    if (request.action === "new") return addTeammate();
     if (request.action === "huddles") return setView("huddles");
     if (request.action === "learned") return setView("learned");
     if (request.action === "squads" || request.action === "squad") {
@@ -181,14 +194,17 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
     setFilter("");
     setPhoneOpen(true);
     setEditDirty(false);
-    if (request.action === "edit") return setEditing({ draft: { ...request.draft }, isNew: request.isNew, scope: request.scope, card: request.card });
+    if (request.action === "edit") {
+      const fallback = { provider: gallery?.default.provider ?? "claude", model: gallery?.default.model ?? null, effort: gallery?.default.effort ?? null } as const;
+      return setEditing({ draft: draftFromProposal(request.draft, fallback), isNew: request.isNew, scope: request.scope, card: request.card });
+    }
     setEditing(null);
     setSelected(request.name);
     loadPresets();
   }, [request?.n]);
 
   const q = filter.trim().toLowerCase();
-  const shown = useMemo(() => (presets ?? []).filter((p) => !q || [p.name, p.role, p.prompt].some((s) => s.toLowerCase().includes(q))), [presets, q]);
+  const shown = useMemo(() => (presets ?? []).filter((p) => !q || [p.name, p.prompt].some((s) => s.toLowerCase().includes(q))), [presets, q]);
   const shownTemplates = useMemo(() => (templates ?? []).filter((t) => !q || [t.name, t.label, t.description].some((s) => s.toLowerCase().includes(q))), [templates, q]);
   const claudeName = useClaudeName();
   const codexName = useBotName("codex");
@@ -202,7 +218,7 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
   const botOn: NamedBot | null = claudeOn ? "claude" : codexOn ? "codex" : null;
   const cur = botOn ? null : presets?.find((p) => p.name === selected) ?? shown[0] ?? null;
   const editAvatar = (who: string) =>
-    openAvatarEditor(who, [{ who: "claude", label: claudeName }, ...(codexHere ? [{ who: "codex", label: codexName }] : []), ...(presets ?? []).map((p) => ({ who: p.name, label: p.role || p.name }))]);
+    openAvatarEditor(who, [{ who: "claude", label: claudeName }, ...(codexHere ? [{ who: "codex", label: codexName }] : []), ...(presets ?? []).map((p) => ({ who: p.name, label: `@${p.name}` }))]);
   const pick = (name: string) => ask.leave(() => { setSelected(name); setEditing(null); setEditDirty(false); setErr(null); setPhoneOpen(true); });
   const noteCount = (role: string) => (notes?.notes[role]?.general.length ?? 0) + (notes?.notes[role]?.repo.length ?? 0);
   const setRoleNotes = (role: string, scope: "general" | "repo", list: HuddleNote[]) =>
@@ -239,7 +255,7 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
   const startHint = openTicket ? `Starts on the open ticket “${openTicket.title}”.` : "No ticket open: a new one is created in Planning.";
 
   return (
-    <div className="team">
+    <div className="team" ref={setRoot}>
       <div className="team-bar">
         <div className="segmented" role="tablist" aria-label="Team" {...viewsFade}>
           {([["teammates", "Teammates", presets?.length], ["templates", "Squads", templates?.length], ["huddles", "Huddles", undefined], ["notes", "Notes for all", noteCount(ALL_ROLES)], ["learned", "Learned", undefined]] as const).map(([id, label, n]) => (
@@ -256,19 +272,19 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
         )}
         <span className="spacer" />
         {err && <span className="team-err" role="alert" title={err}>{err}</span>}
-        {view === "teammates" && !(phone && phoneOpen) && <button className="btn small ghost" onClick={newTeammate}>+ New teammate</button>}
+        {view === "teammates" && !(stacked && phoneOpen) && <button className="btn small ghost" onClick={addTeammate}>+ Add teammate</button>}
         {view === "templates" && <button className="btn small ghost" onClick={() => setNewTemplate(Date.now())}>+ New squad</button>}
       </div>
 
       {view === "teammates" && (
-        <div className={`team-body${phone ? (phoneOpen ? " phone-detail" : " phone-list") : ""}`}>
-          {!(phone && phoneOpen) && <div className="tm-list" role="listbox" aria-label="Teammates">
+        <div className={`team-body${stacked ? ` team-stacked${phoneOpen ? " phone-detail" : " phone-list"}` : ""}`}>
+          {!(stacked && phoneOpen) && <div className="tm-list" role="listbox" aria-label="Teammates">
             {presets === null && <LoadState error={err} onRetry={() => { setErr(null); loadPresets(); }} rows={4} className="tm-loading" />}
             {(showClaude || showCodex) && (
               <div role="group" aria-label={botGroupTitle(showClaude, showCodex)}>
                 <div className="tm-grp">{botGroupTitle(showClaude, showCodex)}</div>
                 {([["claude", CLAUDE_ROW, claudeName, showClaude, claudeOn], ["codex", CODEX_ROW, codexName, showCodex, codexOn]] as const).map(([bot, row, name, show, on]) => show && (
-                  <div key={bot} role="option" aria-selected={!phone && on && !editing} tabIndex={0} className={`tm-row${!phone && on && !editing ? " sel" : ""}`}
+                  <div key={bot} role="option" aria-selected={!stacked && on && !editing} tabIndex={0} className={`tm-row${!stacked && on && !editing ? " sel" : ""}`}
                     onClick={() => pick(row)}
                     onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(row); } }}>
                     <TeammateAvatar name={bot} />
@@ -282,56 +298,74 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
               </div>
             )}
             {presets && !shown.length && !showClaude && !showCodex && <div className="muted small tm-empty">{q ? `No teammate matches “${filter.trim()}”.` : "No teammates yet."}</div>}
-            {([["Built-in", shown.filter((p) => p.builtin)], ["Yours", shown.filter((p) => !p.builtin)]] as const).map(([title, list]) => list.length > 0 && (
+            {([["Host", shown.filter((p) => p.name === MAIN)], ["Teammates", shown.filter((p) => p.name !== MAIN)]] as const).map(([title, list]) => list.length > 0 && (
               <div key={title} role="group" aria-label={title}>
                 <div className="tm-grp">{title}</div>
                 {list.map((p) => {
-                  const chip = scopeChip(p);
+                  // Built-ins aren't teammates any more (they are the gallery's), so only "this board only" is worth a chip.
+                  const chip = p.source === "board" ? { text: "this board only", tone: "" } : null;
                   const u = usage?.teammates[p.name];
                   const n = p.name === MAIN ? 0 : noteCount(p.name);
-                  const on = !phone && cur?.name === p.name && !editing?.isNew;
+                  const on = !stacked && cur?.name === p.name && !editing?.isNew;
                   return (
-                    <div key={p.name} role="option" aria-selected={on} tabIndex={0} className={`tm-row${on ? " sel" : ""}`}
+                    <div key={p.name} role="option" aria-selected={on} tabIndex={0} className={`tm-row mate${on ? " sel" : ""}`}
                       onClick={() => pick(p.name)}
                       onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(p.name); } }}>
-                      <TeammateAvatar name={p.name} />
+                      <TeammateAvatar name={p.name} size={36} ai={p.name === MAIN ? null : p.provider} />
                       <span className="tm-names">
-                        <span className="tm-name mono">{p.name}</span>
-                        <span className="tm-role">{p.role}</span>
-                        {chip && <span className={`tm-chip ${chip.tone}`}>{chip.text}</span>}
+                        <span className="tm-line">
+                          <span className="tm-name mono">@{p.name}</span>
+                          {addedLately(p) && <span className="tm-chip new">New</span>}
+                          {chip && <span className={`tm-chip ${chip.tone}`}>{chip.text}</span>}
+                        </span>
+                        {(p.about ?? firstSentence(p.prompt)) && <span className="tm-about">{p.about ?? firstSentence(p.prompt)}</span>}
+                        <RunsOnLine p={p} gallery={gallery} />
                       </span>
-                      <span className="tm-stats" title={u?.lastUsed ? `Last used ${fullTime(u.lastUsed)} · counted on every board` : "Counted on every board"}>
-                        {usage ? usageText(u) : ""}{n ? ` · ${plural(n, "note")}` : ""}
-                      </span>
+                      {!phone && (
+                        <span className="tm-stats" title={u?.lastUsed ? `Last used ${fullTime(u.lastUsed)} · counted on every board` : "Counted on every board"}>
+                          {usage ? usageText(u) : ""}{n ? ` · ${plural(n, "note")}` : ""}
+                        </span>
+                      )}
                     </div>
                   );
                 })}
               </div>
             ))}
           </div>}
-          {(!phone || phoneOpen) && <div className="tm-detail">
-            {phone && <PhoneBar title={editing ? (editing.isNew ? "New teammate" : `Edit @${editing.draft.name}`) : claudeOn ? claudeName : codexOn ? codexName : cur ? `@${cur.name}` : "Teammate"} onBack={back} />}
+          {(!stacked || phoneOpen) && <div className="tm-detail">
+            {stacked && <PhoneBar title={editing ? (editing.isNew ? "New teammate" : `Edit @${editing.draft.name}`) : claudeOn ? claudeName : codexOn ? codexName : cur ? `@${cur.name}` : "Teammate"} onBack={back} />}
             {editing ? (
-              <TeammateEditor key={editing.isNew ? "new" : editing.draft.name} slug={slug} boardName={boardName} {...editing}
-                current={presets?.find((p) => p.name === editing.draft.name) ?? null}
-                onCancel={closeEditor} onDirty={setEditDirty}
+              <TeammateEditor key={editing.isNew ? "new" : editing.draft.name} slug={slug} boardName={boardName} initial={editing.draft} isNew={editing.isNew}
+                scope={editing.scope} ais={gallery?.ais ?? null} current={presets?.find((p) => p.name === editing.draft.name) ?? null}
+                taken={presets?.map((p) => p.name) ?? []}
+                saveLabel={(d) => (editing.isNew ? (d.name ? `Add @${d.name}` : "Add teammate") : "Save")}
+                onAvatar={editing.draft.name ? () => editAvatar(editing.draft.name) : undefined} onDirty={setEditDirty}
                 onSaved={(p, scope) => {
                   // Saved from a proposal's Edit first: the chat card says so.
                   if (editing.card) api.answerTeammateCard(slug, editing.card.ticketId, editing.card.uuid, { state: "saved", name: p.name, scope }).catch(fail);
+                  toast(editing.isNew ? `Added @${p.name} to ${scope === "global" ? "all boards" : "this board"}` : `Saved @${p.name}`, { tone: "ok" });
                   setEditing(null);
                   setEditDirty(false);
                   setSelected(p.name);
                   loadPresets();
-                }} />
+                  loadGallery();
+                }}>
+                <div className="tme-cancel"><button type="button" className="btn ghost small" onClick={closeEditor}>Cancel</button></div>
+              </TeammateEditor>
             ) : botOn ? (
               <BotDetail key={botOn} bot={botOn} onAvatar={() => editAvatar(botOn)} />
             ) : cur ? (
-              <TeammateDetail key={cur.name} onAvatar={() => editAvatar(cur.name)} slug={slug} p={cur} usage={usage?.teammates[cur.name]} notes={notes} startHint={startHint}
-                onEdit={() => { setErr(null); setEditDirty(false); setEditing({ draft: draftOf(cur), isNew: false, scope: cur.source === "board" ? "board" : "global" }); }}
-                onDelete={() => { setErr(null); setConfirmDelete(cur); }}
-                onStart={() => onStartHuddle({ preset: cur.name })}
-                onSaveNotes={(scope, list) => saveNotes(cur.name, scope, list)}
-                onOpenHuddle={onOpenHuddle} />
+              <TeammateEditor key={`${cur.name}/${cur.source}/${cur.provider}/${cur.model}/${cur.effort}`} slug={slug} boardName={boardName} initial={draftOf(cur)} isNew={false}
+                scope={cur.source === "board" ? "board" : "global"} current={cur} ais={gallery?.ais ?? null} taken={presets?.map((p) => p.name) ?? []}
+                from={cur.gallery && cur.gallery !== cur.name ? `Made from the gallery's ${cur.gallery}` : undefined}
+                onAvatar={() => editAvatar(cur.name)} onDirty={setEditDirty}
+                onDelete={cur.source !== "builtin" ? () => { setErr(null); setConfirmDelete(cur); } : undefined}
+                onSaved={(p) => { toast(`Saved @${p.name}`, { tone: "ok" }); setEditDirty(false); setSelected(p.name); loadPresets(); }}>
+                <TeammateExtras slug={slug} p={cur} usage={usage?.teammates[cur.name]} notes={notes} startHint={startHint}
+                  onStart={() => onStartHuddle({ preset: cur.name })}
+                  onSaveNotes={(scope, list) => saveNotes(cur.name, scope, list)}
+                  onOpenHuddle={onOpenHuddle} />
+              </TeammateEditor>
             ) : (
               presets && <div className="muted small tm-empty">Pick a teammate.</div>
             )}
@@ -339,19 +373,30 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
         </div>
       )}
       {ask.dialog}
-      {confirmDelete && (
-        <ConfirmDialog title={confirmDelete.base ? `Reset @${confirmDelete.name}?` : `Delete @${confirmDelete.name}?`}
-          confirmLabel={confirmDelete.base ? "Reset" : "Delete"} busyLabel={confirmDelete.base ? "Resetting…" : "Deleting…"}
-          onCancel={() => setConfirmDelete(null)}
-          onConfirm={async () => {
-            const p = confirmDelete;
-            setPresets((await api.deleteHuddlePreset(slug, p.name, p.source === "global" ? "global" : "board")).presets);
-            setConfirmDelete(null);
-            if (!p.base) setPhoneOpen(false);
-          }}>
-          <p>{confirmDelete.base ? resetTitle(confirmDelete) : "Huddles that already used it keep their transcript. Its notes stay saved."}</p>
-        </ConfirmDialog>
+      {galleryOpen && (
+        <TeamGallery slug={slug} boardName={boardName} gallery={gallery} presets={presets} onClose={() => setGalleryOpen(false)}
+          onOpen={(name) => { setGalleryOpen(false); setView("teammates"); setEditing(null); setEditDirty(false); setSelected(name); setPhoneOpen(true); }}
+          onAdded={() => { loadPresets(); loadGallery(); }}
+          onScratch={newTeammate} onError={setErr} />
       )}
+      {confirmDelete && (() => {
+        // Only @main goes back to a built-in version; any other teammate (one made from the gallery too) goes away.
+        const reset = confirmDelete.name === MAIN;
+        return (
+          <ConfirmDialog title={reset ? `Reset @${confirmDelete.name}?` : `Delete @${confirmDelete.name}?`}
+            confirmLabel={reset ? "Reset" : "Delete"} busyLabel={reset ? "Resetting…" : "Deleting…"}
+            onCancel={() => setConfirmDelete(null)}
+            onConfirm={async () => {
+              const p = confirmDelete;
+              setPresets((await api.deleteHuddlePreset(slug, p.name, p.source === "global" ? "global" : "board")).presets);
+              setConfirmDelete(null);
+              loadGallery();
+              if (!reset) setPhoneOpen(false);
+            }}>
+            <p>{reset ? resetTitle(confirmDelete) : `Huddles that already used it keep their transcript. Its notes stay saved.${confirmDelete.gallery ? " You can add it again from the gallery." : ""}`}</p>
+          </ConfirmDialog>
+        );
+      })()}
 
       {view === "templates" && (
         <div className="team-body single">
@@ -478,18 +523,29 @@ function BotNameForm({ bot, saved }: { bot: NamedBot; saved: string }) {
   );
 }
 
-const draftOf = (p: HuddlePreset): Draft => ({ name: p.name, role: p.role, prompt: p.prompt, model: p.model, mode: p.mode, lead: p.lead, canEdit: p.canEdit, workspace: p.workspace });
+/** A list row's third line: "Codex · GPT-6.3 Astra · high", or why its AI can't run, or who added it. */
+function RunsOnLine({ p, gallery }: { p: HuddlePreset; gallery: TeammateGallery | null }) {
+  if (p.name === MAIN) return <span className="tm-runs">Runs on the ticket's own AI</span>;
+  const provider = (p.provider ?? "claude") as ProviderId;
+  const ai = aiOf(gallery?.ais, provider);
+  const v = { provider, model: p.model, effort: p.effort ?? null };
+  const by = addedByText(p.addedBy);
+  const stand = standInFor(gallery?.ais, provider);
+  const warn = ai && !ai.canRun ? runsOnWarning(ai, v, stand ? AI_NAMES[stand] : null, (iso) => clockTime(iso))?.split(". ")[0] : null;
+  return (
+    <span className={`tm-runs${warn ? " warn" : ""}`}>
+      {by && `${by} · `}{warn ?? runsOnText(ai, v, true)}
+    </span>
+  );
+}
 
-function TeammateDetail({ slug, p, usage, notes, startHint, onEdit, onDelete, onStart, onSaveNotes, onOpenHuddle, onAvatar }: {
+/** Under a teammate's editor: Start huddle, its notes and the huddles it was in. */
+function TeammateExtras({ slug, p, usage, notes, startHint, onStart, onSaveNotes, onOpenHuddle }: {
   slug: string;
-  /** Open the avatar editor on this teammate. */
-  onAvatar: () => void;
   p: HuddlePreset;
   usage: TeamUsage | undefined;
   notes: { notes: HuddleNotes; cap: number } | null;
   startHint: string;
-  onEdit: () => void;
-  onDelete: () => void;
   onStart: () => void;
   onSaveNotes: (scope: "general" | "repo", list: HuddleNote[]) => Promise<boolean>;
   onOpenHuddle?: (ticketId: string, huddleId?: string) => void;
@@ -497,29 +553,14 @@ function TeammateDetail({ slug, p, usage, notes, startHint, onEdit, onDelete, on
   const main = p.name === MAIN;
   const rate = usePlanRate();
   const own = notes?.notes[p.name] ?? { general: [], repo: [] };
-  const changed = p.source !== "builtin" || !!p.base;
   return (
-    <div className="tm-pane">
-      <div className="tm-head">
-        <button type="button" className="tm-face-btn" onClick={onAvatar} aria-label={`Change @${p.name}'s avatar`} title="Change avatar"><TeammateAvatar name={p.name} big /></button>
-        <h3>{p.role} <span className="tm-handle mono">@{p.name}</span></h3>
-        <span className="spacer" />
-        <button className="btn small" onClick={onAvatar}>Change avatar</button>
-        {p.source === "builtin" ? (
-          <button className="btn small" onClick={onEdit} title="Make your own version of this built-in, for all boards or this board">Copy to customise</button>
-        ) : (
-          <button className="btn small" onClick={onEdit}>Edit</button>
-        )}
-        {changed && p.base && <button className="btn small ghost" onClick={onDelete} title={resetTitle(p)}>Reset</button>}
-        {changed && !p.base && <button className="btn small ghost danger" onClick={onDelete}>Delete</button>}
-        {!main && <button className="btn small primary" onClick={onStart} title={startHint}>Start huddle with @{p.name}</button>}
-      </div>
-      {!main && <div className="tm-hint">{startHint}</div>}
-      <div className="tm-meta">{metaText(p)}</div>
-      <div>
-        <div className="tm-fld">Prompt</div>
-        <div className="tm-prompt">{p.prompt}</div>
-      </div>
+    <div className="tm-extras">
+      {!main && (
+        <div className="tm-start">
+          <button className="btn" onClick={onStart} title={startHint}>Start huddle with @{p.name}</button>
+          <span className="tm-hint">{startHint}</span>
+        </div>
+      )}
       {!main && (
         <div>
           <div className="tm-fld">Notes <span className="tm-hint">(added to every new @{p.name}, past the first {notes?.cap ?? 30} per column they stop)</span></div>
@@ -549,117 +590,6 @@ function TeammateDetail({ slug, p, usage, notes, startHint, onEdit, onDelete, on
             })}
           </ul>
         )}
-      </div>
-    </div>
-  );
-}
-
-/** Add a teammate or change one; saved for all boards (default) or this board only. */
-function TeammateEditor({ slug, boardName, draft: initial, isNew, scope: initialScope, current, onCancel, onSaved, onDirty }: {
-  slug: string;
-  boardName: string;
-  draft: Draft;
-  isNew: boolean;
-  scope: Level;
-  /** The teammate as it is now (null: a new one). */
-  current: HuddlePreset | null;
-  onCancel: () => void;
-  onSaved: (p: HuddlePreset, scope: Level) => void;
-  /** Whether the form differs from what it opened with. */
-  onDirty?: (dirty: boolean) => void;
-}) {
-  const [draft, setDraft] = useState(initial);
-  const [scope, setScope] = useState<Level>(initialScope);
-  const dirty = scope !== initialScope || JSON.stringify(draft) !== JSON.stringify(initial);
-  useEffect(() => { onDirty?.(dirty); }, [dirty]);
-  const blocker = !draft.name.trim() ? "Add a handle to save." : !draft.prompt.trim() ? "Add a prompt to save." : null;
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
-  const main = draft.name === MAIN;
-  const save = async () => {
-    setBusy(true);
-    setErr(null);
-    try {
-      onSaved(await api.saveHuddlePreset(slug, draft, scope), scope);
-    } catch (e) {
-      setErr((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  const scopeNote = scope === "global" && current?.source === "board"
-    ? `Replaces this board's own version; other boards keep theirs.`
-    : scope === "board" ? `Only ${boardName} uses this version.` : "Every board uses it unless a board has its own version.";
-  return (
-    <div className="tm-pane tm-edit form" onKeyDown={noSubmit}>
-      <div className="tm-head">
-        {draft.name ? <TeammateAvatar name={draft.name} big /> : <span className="tm-av big" aria-hidden>+</span>}
-        <h3>{isNew ? "New teammate" : current?.source === "builtin" ? `Customise @${draft.name}` : `Edit @${draft.name}`}</h3>
-      </div>
-      <div className="row two">
-        <label>
-          <span>Handle<span className="req" aria-hidden>*</span></span>
-          <input className="mono" value={draft.name} onChange={(e) => set({ name: e.target.value })} disabled={!isNew} placeholder="a11y" spellCheck={false} autoFocus={isNew}
-            aria-required="true" autoCapitalize="off" autoCorrect="off" autoComplete="off" />
-        </label>
-        <label>
-          Label
-          <input value={draft.role} onChange={(e) => set({ role: e.target.value })} placeholder="Accessibility tester" />
-        </label>
-      </div>
-      <label>
-        <span>Prompt<span className="req" aria-hidden>*</span></span>
-        <textarea aria-required="true" rows={4} value={draft.prompt} onChange={(e) => set({ prompt: e.target.value })} placeholder="What this teammate does in a huddle: what to look at, how to report." />
-      </label>
-      {main ? (
-        <span className="muted small">@main is the ticket's own Claude: only its label, mode and prompt apply.</span>
-      ) : (
-        <div className="row two">
-          <label>
-            Model
-            <Select ariaLabel="Model" value={draft.model ?? ""} onChange={(v) => set({ model: v || null })}
-              options={[{ value: "", label: "Board default" }, ...modelOptions(draft.model)]} />
-          </label>
-          <label>
-            Files
-            <Select ariaLabel="Files" value={draft.canEdit ? "change" : "read"}
-              onChange={(v) => set(v === "change" ? { canEdit: true, workspace: "own" } : { canEdit: false, workspace: "shared" })}
-              options={[
-                { value: "read", label: "Reads only", hint: "for reviews: looks, doesn't change" },
-                { value: "change", label: "Changes files", hint: "in its own copy of the folder; hands the changes in" },
-              ]} />
-          </label>
-        </div>
-      )}
-      <div className="row two">
-        <label>
-          Wakes
-          <Select ariaLabel="Mode" value={draft.mode} onChange={(v) => set({ mode: v })}
-            options={[{ value: "tagged", label: "When @mentioned", hint: "sleeps until tagged" }, { value: "monitor", label: "On every message", hint: "reads everything" }]} />
-        </label>
-        {!main && (
-          <div className="hp-checks">
-            <label className="check-row"><input type="checkbox" checked={draft.lead} onChange={(e) => set({ lead: e.target.checked })} /> Lead (can add teammates)</label>
-          </div>
-        )}
-      </div>
-      <div className="tm-scope">
-        <span className="small">Use on</span>
-        <div className="segmented" role="radiogroup" aria-label="Use on">
-          {([["global", "All boards"], ["board", "This board"]] as const).map(([v, label]) => (
-            <button key={v} type="button" role="radio" aria-checked={scope === v} className={scope === v ? "on" : undefined} onClick={() => setScope(v)}>{label}</button>
-          ))}
-        </div>
-        <span className="muted small">{scopeNote}</span>
-      </div>
-      <FormError>{err}</FormError>
-      <div className="form-actions">
-        {blocker && !busy ? <span className="why-off tm-why">{blocker}</span> : <div className="spacer" />}
-        <button type="button" className="btn ghost small" onClick={onCancel}>Cancel</button>
-        <button type="button" className="btn primary small" onClick={save} disabled={busy || !!blocker} title={blocker ?? undefined}>
-          {busy ? "Saving…" : isNew ? "Add teammate" : "Save teammate"}
-        </button>
       </div>
     </div>
   );

@@ -11,7 +11,6 @@ export interface SquadPerson {
   handle?: string;
   count?: number;
   focus?: string;
-  model?: string | null;
   mode?: "tagged" | "monitor";
   host?: boolean;
 }
@@ -43,7 +42,7 @@ export interface PersonChip {
   host: boolean;
   /** Saved as a new teammate when the squad is saved. */
   isNew: boolean;
-  /** "×2" when set, the mode (always) and the model when set. */
+  /** "×2" when set and the mode (always). A squad names teammates only: what each runs on is its teammate's. */
   extra: string;
   /** Everything in one line, for the chip's tooltip. */
   title: string;
@@ -63,13 +62,12 @@ export function personChips(roster: SquadPerson[], newTeammates: { index: number
     const isNew = !e.preset && (teammates ? !teammates.has(name ?? handle) : proposed.has(i));
     const count = e.count && e.count > 1 ? `×${e.count}` : "";
     const mode = e.mode ?? (e.preset ? presetMode(e.preset) : undefined) ?? "tagged";
-    const extra = [count, personModeLabel(mode), e.model ?? ""].filter(Boolean).join(" · ");
+    const extra = [count, personModeLabel(mode)].filter(Boolean).join(" · ");
     const title = [
       `@${handle}${e.host ? " hosts the huddle" : ""}`,
       e.role && !e.preset ? e.role : e.preset ? `teammate ${e.preset}` : "",
       isNew ? "saved as a new teammate" : "",
       mode === "monitor" ? "reads every message" : mode === "tagged" ? "wakes when @mentioned" : personModeLabel(mode),
-      e.model ? `model ${e.model}` : "board's model",
       e.focus ? `focus: ${e.focus}` : "",
     ].filter(Boolean).join(" · ");
     return { key: `${i}-${handle}`, handle, host: !!e.host, isNew, extra, title };

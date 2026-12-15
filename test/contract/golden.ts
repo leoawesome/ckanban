@@ -4,7 +4,7 @@
 // `CKANBAN_GOLDEN_RECORD=1` on the commit "wip: P4 the Rust server runs without Bun..." (4f3447eb), the last one with
 // both Bun's server and the recording code; to record again, check that commit out.
 import { expect } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export class Golden {
@@ -22,8 +22,14 @@ export class Golden {
     this.kept = JSON.parse(readFileSync(this.file, "utf8"));
   }
 
-  /** The server's `value` must be the one Bun gave at this point. */
+  /** The server's `value` must be the one Bun gave at this point. With `CKANBAN_GOLDEN_UPDATE=1` (a deliberate change
+   * of an answer; read the file's diff before committing it) it is written instead, for golden files with no
+   * `recordedOn` day. */
   match(label: string, value: unknown) {
+    if (process.env.CKANBAN_GOLDEN_UPDATE === "1" && !this.recordedOn) {
+      this.kept[this.next++] = { label, value };
+      return;
+    }
     let want: { label: string; value: unknown } | undefined = this.kept[this.next++];
     if (this.recordedOn) {
       const d = new Date();
@@ -38,6 +44,10 @@ export class Golden {
 
   /** Every recorded value was checked. */
   done() {
+    if (process.env.CKANBAN_GOLDEN_UPDATE === "1" && !this.recordedOn) {
+      writeFileSync(this.file, JSON.stringify(this.kept.slice(0, this.next), null, 1) + "\n");
+      return;
+    }
     expect(this.next).toBe(this.kept.length);
   }
 }

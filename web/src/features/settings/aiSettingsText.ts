@@ -82,7 +82,7 @@ export function aiState(info: ProviderInfo | null, name: string, mac: boolean): 
   if (info.signedIn === false) {
     return { tone: "warn", label: "Not signed in", hint: `${step.text}${step.command ? `, run ${step.command}` : ""}, then tap Check again.` };
   }
-  // Claude can't tell before a run (signedIn null): its usage numbers come from its account, so they mean signed in.
+  // Not known yet for Claude (signedIn null: not checked, or its check failed): its usage numbers come from its account, so they mean signed in.
   if (info.signedIn === null && !claudeWindows(info).length) return { tone: "ok", label: "Installed", hint: null };
   return { tone: "ok", label: "Signed in", hint: null };
 }

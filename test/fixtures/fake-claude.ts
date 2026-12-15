@@ -40,11 +40,18 @@ const args = process.argv.slice(2);
 // never see these calls. FAKE_AUTH_STATE_FILE=<path> holds "ok" (default: runs out in 30 days), "soon" (in 3 days) or
 // "out" (signed out); a successful login writes "ok". `auth login` prints the link and the prompt like Claude Code
 // 2.1.328, then reads one line: a code with "good" in it succeeds, any other code is refused; one without "#" is asked again.
+// A `.fake-auth` file in the run's CLAUDE_CONFIG_DIR wins over it (one account's own state, with several accounts).
+// "bad" makes the status check itself fail (no JSON, exit 1).
 if (args[0] === "auth") {
   const { readFileSync, writeFileSync } = await import("node:fs");
-  const file = process.env.FAKE_AUTH_STATE_FILE;
+  const own = process.env.CLAUDE_CONFIG_DIR ? `${process.env.CLAUDE_CONFIG_DIR}/.fake-auth` : "";
+  const file = own && existsSync(own) ? own : process.env.FAKE_AUTH_STATE_FILE;
   let state = "ok";
   try { if (file) state = readFileSync(file, "utf8").trim() || "ok"; } catch { /* no file: signed in */ }
+  if (args[1] === "status" && state === "bad") {
+    process.stderr.write("something went wrong\n");
+    process.exit(1);
+  }
   if (args[1] === "status") {
     const days = state === "soon" ? 2.5 : 30;
     const out = state === "out" ? { loggedIn: false, authMethod: "none" } : { loggedIn: true, authMethod: "claude.ai", loginExpiresAt: new Date(Date.now() + days * 86_400_000).toISOString() };
@@ -203,7 +210,21 @@ function planTools() {
 // FAKE_BLOCK_MATCH: runs whose first prompt contains this text end "blocked" (per-ticket behaviour in one test).
 // FAKE_CALL_MATCH: only runs whose first prompt contains this text are in "call" mode; the others are "ok" (so the
 // tickets a call creates don't replay the calls when the board starts them). A script step's mode wins over both.
-const mode = step?.mode ?? (process.env.FAKE_BLOCK_MATCH && first?.includes(process.env.FAKE_BLOCK_MATCH) ? "blocked"
+// FAKE_LIMIT_AGENT=<handle>: a huddle helper run of that handle (CKANBAN_HUDDLE_AGENT) hits the usage limit, only its
+// first time when FAKE_LIMIT_ONCE_FILE=<path> is set (the file marks it); FAKE_LIMIT_TEXT or FAKE_LIMIT_RESET_IN_S
+// says when it resets.
+const limitAgent = (() => {
+  const want = process.env.FAKE_LIMIT_AGENT;
+  if (!want || process.env.CKANBAN_HUDDLE_AGENT?.split("/")[1] !== want) return false;
+  const once = process.env.FAKE_LIMIT_ONCE_FILE;
+  if (!once) return true;
+  if (existsSync(once)) return false;
+  appendFileSync(once, "1");
+  return true;
+})();
+// FAKE_SIGNED_OUT_AGENT=<handle>: that huddle helper's runs end as a signed-out Claude's do, whatever `auth status` says.
+const signedOutAgent = !!process.env.FAKE_SIGNED_OUT_AGENT && process.env.CKANBAN_HUDDLE_AGENT?.split("/")[1] === process.env.FAKE_SIGNED_OUT_AGENT;
+const mode = signedOutAgent ? "signedout" : limitAgent ? "limit" : step?.mode ?? (process.env.FAKE_BLOCK_MATCH && first?.includes(process.env.FAKE_BLOCK_MATCH) ? "blocked"
   : process.env.FAKE_CALL_MATCH ? (first?.includes(process.env.FAKE_CALL_MATCH) ? "call" : "ok")
   : process.env.FAKE_MODE ?? "ok");
 const idx = Math.max(args.indexOf("--session-id"), args.indexOf("--resume"));
@@ -317,9 +338,21 @@ if (step) {
 
 // The real CLI when the account's spend limit is hit: a synthetic API-error message, an is_error result, exit 1.
 if (mode === "limit") {
-  const text = process.env.FAKE_LIMIT_TEXT ?? "You've hit your individual spend limit · run /usage-credits to raise it, or visit claude.ai/admin-settings/usage · your session limit resets 4am (Asia/Kuala_Lumpur)";
+  // FAKE_LIMIT_RESET_IN_S=<n>: the limit resets n seconds from now ("resets |<epoch seconds>").
+  const resetIn = process.env.FAKE_LIMIT_RESET_IN_S;
+  const text = resetIn ? `You've hit your session limit · resets |${Math.floor(Date.now() / 1000) + Number(resetIn)}` : process.env.FAKE_LIMIT_TEXT ?? "You've hit your individual spend limit · run /usage-credits to raise it, or visit claude.ai/admin-settings/usage · your session limit resets 4am (Asia/Kuala_Lumpur)";
   emit({ type: "assistant", message: { model: "<synthetic>", role: "assistant", content: [{ type: "text", text }] }, error: "rate_limit", is_api_error_message: true });
   emit({ type: "result", subtype: "success", is_error: true, api_error_status: 429, result: text, session_id: sessionId });
+  process.exit(1);
+}
+
+// The real CLI when it is signed out (2.1.346): a synthetic message, an is_error result and exit 1, but only once its
+// input closes: a run kept open (--input-format stream-json) sits there until then.
+if (mode === "signedout") {
+  const text = "Not logged in · Please run /login";
+  emit({ type: "assistant", message: { model: "<synthetic>", role: "assistant", content: [{ type: "text", text }] }, error: "authentication_failed", is_api_error_message: true });
+  emit({ type: "result", subtype: "success", is_error: true, result: text, total_cost_usd: 0, session_id: sessionId });
+  while (streamIn && (await nextMessage()) !== null) { /* until the board closes it */ }
   process.exit(1);
 }
 

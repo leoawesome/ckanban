@@ -26,7 +26,7 @@ import type { AgentStatus, Connection, ConnectionInput, ConnectionPatch, Connect
 import type { FileContent, FileEntry, FileRootName, OutputFile, TicketDiff, TicketFile } from "./types/files";
 import type { RecapAnswer } from "./types/recap";
 import type { DroppedPushDevice, InboxItem, NotifyPatch, NotifyState, PushDevice } from "./types/helper";
-import type { GenericSquadResult, HandIn, Huddle, HuddleFinding, HuddleLearning, HuddleMessage, HuddleMode, HuddleNote, HuddleNotes, HuddleParticipant, HuddlePreset, HuddleTemplate, LayerInfo, Level, ParticipantSession, RosterEntry, SquadCardRef, SquadCardState, SquadDraft, TeammateCardState } from "./types/huddle";
+import type { GenericSquadResult, HandIn, Huddle, HuddleFinding, HuddleLearning, HuddleMessage, HuddleMode, HuddleNote, HuddleNotes, HuddleParticipant, HuddlePreset, HuddleTemplate, LayerInfo, TeammateGallery, Level, ParticipantSession, RosterEntry, SquadCardRef, SquadCardState, SquadDraft, TeammateCardState } from "./types/huddle";
 import type { CronPreview, Job, Schedule, ScheduleHistoryItem, ScheduleInput } from "./types/schedules";
 import type { BugBlock, BugBlockId, BugReportResult, LearnCandidate, LearnChange, LearnedView, RemoteState, CfState, RemoteAgentsState, RemoteAgent, RemoteAgentLog } from "./types/settings";
 import type { RunStepsEntry } from "../../features/board/runSteps";
@@ -230,9 +230,17 @@ export const api = {
   /** scope: global (every board) or this board. */
   saveHuddlePreset: (slug: string, p: Partial<Omit<HuddlePreset, keyof LayerInfo>> & { name: string }, scope: Level) =>
     req<HuddlePreset>("POST", `/api/profiles/${encodeURIComponent(slug)}/huddle-presets`, { ...p, scope }),
+  /** Renames a teammate at its level (scope: the one asked, else the one in effect); the squads naming it follow. 409 when taken. */
+  renameHuddlePreset: (slug: string, name: string, to: string, scope?: Level) =>
+    req<{ teammate: HuddlePreset; squads: string[] }>("POST", `/api/profiles/${encodeURIComponent(slug)}/huddle-presets/${encodeURIComponent(name)}/rename`, { name: to, ...(scope ? { scope } : {}) }),
   /** Deletes a teammate at one level: it falls back to the level below (all boards, then built-in), or goes away. */
   deleteHuddlePreset: (slug: string, name: string, scope: Level) =>
     req<{ reset: boolean; presets: HuddlePreset[] }>("DELETE", `/api/profiles/${encodeURIComponent(slug)}/huddle-presets/${encodeURIComponent(name)}?scope=${scope}`),
+  /** The gallery of built-in teammates, with this board's default AI and every AI's state and models (Runs on sheet). */
+  teammateGallery: (slug: string) => req<TeammateGallery>("GET", `/api/profiles/${encodeURIComponent(slug)}/teammate-gallery`),
+  /** Adds the gallery entry with its defaults (this board unless scope is global); a taken name gets -2, -3. Undo: deleteHuddlePreset. */
+  addFromGallery: (slug: string, name: string, scope?: Level) =>
+    req<{ teammate: HuddlePreset; scope: Level; where: string }>("POST", `/api/profiles/${encodeURIComponent(slug)}/teammate-gallery/${encodeURIComponent(name)}`, scope ? { scope } : {}),
   /** How every teammate and template was used, from the huddles on every board. */
   teamUsage: () => req<{ teammates: Record<string, TeamUsage>; templates: Record<string, TeamUsage> }>("GET", "/api/team-usage"),
   /** Every huddle on the board (live, stopped and closed). */

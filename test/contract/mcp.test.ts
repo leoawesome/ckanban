@@ -508,7 +508,9 @@ describe("huddles group", () => {
   test("presets: list, save, delete; a run is told to propose instead", async () => {
     const list = await user.call("list_huddle_presets");
     expect(list.text).toStartWith(`Teammates (huddle presets) on board ${SLUG}:`);
-    expect(list.text).toContain("- reviewer: Code reviewer");
+    // @main and the user's own teammates; built-ins are gallery entries now.
+    expect(list.text).toContain("- main: Coordinate the huddle");
+    expect(list.text.split("\n\nGallery")[0]).not.toContain("- reviewer:");
 
     const saved = await user.call("save_huddle_preset", { name: "contract-role", prompt: "Check the contract." });
     expect(saved.text).toStartWith(`Saved preset "contract-role" on board ${SLUG}:`);
@@ -521,6 +523,40 @@ describe("huddles group", () => {
 
     expect((await user.call("delete_huddle_preset", { name: "contract-role" })).text).toBe('Deleted preset "contract-role".');
     expect(JSON.stringify((await d.api("GET", `${P}/huddle-presets`)).data)).not.toContain("Check the contract.");
+  });
+
+  test("teammates take an AI, model and effort; a wrong one is refused; the list shows them and the gallery", async () => {
+    // The fake Codex lists gpt-fake-1 (default; low, medium, high as the board offers them) and gpt-fake-mini (low only).
+    const wrongModel = await user.call("save_huddle_preset", { name: "codex-helper", prompt: "Check on Codex.", provider: "codex", model: "opus" });
+    expect(wrongModel.isError).toBe(true);
+    expect(wrongModel.text).toContain('Codex has no model "opus". Pick one of: gpt-fake-1, gpt-fake-mini');
+    const wrongEffort = await user.call("save_huddle_preset", { name: "codex-helper", prompt: "Check on Codex.", provider: "codex", model: "gpt-fake-mini", effort: "high" });
+    expect(wrongEffort.isError).toBe(true);
+    expect(wrongEffort.text).toContain("Codex's gpt-fake-mini offers the efforts low; \"high\" isn't one of them.");
+    expect(JSON.stringify((await d.api("GET", `${P}/huddle-presets`)).data)).not.toContain("codex-helper");
+
+    const saved = await user.call("save_huddle_preset", { name: "codex-helper", prompt: "Check on Codex.", provider: "codex", model: "gpt-fake-1", effort: "high" });
+    expect(saved.isError).toBe(false);
+    expect(saved.text).toContain("- codex-helper: Check on Codex. (tagged, reads only, Codex, model gpt-fake-1, effort high; this board only)");
+    expect((await d.api("GET", `${P}/huddle-presets`)).data.find((p: any) => p.name === "codex-helper")).toMatchObject({ provider: "codex", model: "gpt-fake-1", effort: "high", providerPicked: true });
+
+    const list = (await user.call("list_huddle_presets")).text;
+    expect(list).toContain("- codex-helper: Check on Codex. (tagged, reads only, Codex, model gpt-fake-1, effort high; this board only)");
+    expect(list).toContain("\n\nGallery (built-in teammates;");
+    expect(list).toContain("- qa-lead: ");
+    expect(list).toContain("- Codex (codex): can run. Models: gpt-fake-1 (default) [low, medium, high]; gpt-fake-mini [low]");
+
+    // A run proposes one instead; a model its AI doesn't have is refused there too, before any card shows.
+    const bad = await run.call("propose_teammate", { name: "codex-two", prompt: "x", provider: "codex", model: "sonnet", why: "No one checks on Codex." });
+    expect(bad.isError).toBe(true);
+    expect(bad.text).toStartWith('Codex has no model "sonnet". Pick one of: gpt-fake-1, gpt-fake-mini; or leave it empty for its default. Fix it and call propose_teammate again.');
+    const good = await run.call("propose_teammate", { name: "codex-two", prompt: "x", provider: "codex", model: "gpt-fake-mini", effort: "low", why: "No one checks on Codex." });
+    expect(good.isError).toBe(false);
+    // An old caller that still sends a model per seat is ignored, not refused.
+    const card = await run.call("propose_squad", { name: "old-style", roster: [{ preset: "reviewer", model: "sonnet" }], why: "Kept from an old huddle." });
+    expect(card.isError).toBe(false);
+
+    expect((await user.call("delete_huddle_preset", { name: "codex-helper" })).text).toBe('Deleted preset "codex-helper".');
   });
 
   test("read, post, findings and brief in a huddle the user started", async () => {
@@ -547,7 +583,7 @@ describe("huddles group", () => {
     expect((await user.call("huddle_review_changes", { huddle, id: "reviewer", accept: true })).text).toBe(`no hand-in reviewer in huddle ${huddle}`);
 
     const added = await user.call("huddle_add_participant", { huddle, preset: "reviewer", focus: "a second look" });
-    expect(added.text).toBe("Added @reviewer-1 (Code reviewer, tagged); they start now. 3/8 participants.");
+    expect(added.text).toBe("Added @reviewer-1 (reviewer, tagged); they start now. 3/8 participants.");
     expect((await user.call("huddle_allow_changes", { huddle, handle: "reviewer-1" })).text).toBe("@reviewer-1 can change files now; it was tagged and works in its own copy of the folder from its next turn.");
     const people = (await d.api("GET", `${P}/huddles/${huddle}?limit=1`)).data.huddle.participants;
     expect(people.find((p: any) => p.handle === "reviewer-1")).toMatchObject({ mode: "tagged", canEdit: true });

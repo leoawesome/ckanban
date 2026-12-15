@@ -1,6 +1,7 @@
 //! The team routes in board mode, as `huddleConfigRoutes` in `src/api/huddle-config.ts` answers them (the
 //! `/learned` part is R12's): `/api/profiles/:p/huddle-presets[/:name]`, `/huddle-templates[/:name]`, `POST /squads`
-//! and `/huddle-notes[/:role/:scope]`. Anyone reads; only the user changes them (a board run or huddle helper, which
+//! and `/huddle-notes[/:role/:scope]`; and the teammate gallery, `GET /teammate-gallery` and
+//! `POST /teammate-gallery/:name` (add a teammate from an entry). Anyone reads; only the user changes them (a board run or huddle helper, which
 //! sends `x-ckanban-run` or `x-ckanban-huddle-agent`, gets 403 and proposes instead).
 //!
 //! HTTP stays in the server (`rust/src/board_mode.rs`: the Host, Origin and JSON type checks, the body, masking);
@@ -9,6 +10,7 @@
 use serde_json::{Value, json};
 
 use super::jsv;
+use super::layers::Level;
 use super::notes::NOTES_CAP;
 use super::store::{Fail, Team};
 use ckanban_core::datafile::parse_json;
@@ -49,7 +51,7 @@ fn err(status: u16, msg: &str) -> Answer {
 pub fn claims(method: &str, parts: &[String]) -> bool {
     parts.len() >= 3
         && parts[0] == "profiles"
-        && (matches!(parts[2].as_str(), "huddle-presets" | "huddle-templates" | "huddle-notes") || (parts[2] == "squads" && parts.len() == 3 && method == "POST"))
+        && (matches!(parts[2].as_str(), "huddle-presets" | "huddle-templates" | "huddle-notes" | "teammate-gallery") || (parts[2] == "squads" && parts.len() == 3 && method == "POST"))
 }
 
 /// `body(req)`: the JSON body, or 400 "invalid JSON body" (an empty body too).
@@ -89,7 +91,7 @@ pub fn answer(team: &Team, call: &Call) -> Answer {
     match p[2].as_str() {
         "huddle-presets" => {
             if p.len() == 3 && m == "GET" {
-                return ok(200, objs(team.presets(slug)));
+                return ok(200, objs(team.teammates(slug)));
             }
             if call.from_run {
                 return err(
@@ -118,11 +120,19 @@ pub fn answer(team: &Team, call: &Call) -> Answer {
             if p.len() == 4 && m == "DELETE" {
                 return done(200, team.delete_preset(slug, &p[3], call.scope.as_deref()));
             }
+            if p.len() == 5 && p[4] == "rename" && m == "POST" {
+                let b = match body(call) {
+                    Ok(b) => b,
+                    Err(a) => return a,
+                };
+                let scope = get(&b, "scope").and_then(Value::as_str);
+                return done(200, team.rename_preset(slug, &p[3], get(&b, "name"), scope));
+            }
             err(404, "not found")
         }
         "huddle-templates" => {
             if p.len() == 3 && m == "GET" {
-                return ok(200, objs(team.templates(slug)));
+                return ok(200, objs(team.templates_view(slug)));
             }
             if call.from_run {
                 return err(403, "only the user changes squads (the Team tab); propose one with propose_squad and the user saves it with one click");
@@ -147,6 +157,28 @@ pub fn answer(team: &Team, call: &Call) -> Answer {
             err(404, "not found")
         }
         "squads" => squads(team, call, slug),
+        "teammate-gallery" => {
+            if p.len() == 3 && m == "GET" {
+                return done(200, team.gallery(slug));
+            }
+            if call.from_run {
+                return err(403, "a board or huddle run can't add teammates; propose one with propose_teammate and the user saves it with one click");
+            }
+            if p.len() == 4 && m == "POST" {
+                // The body is optional: `{ scope? }`, "board" (the default) or "global".
+                let b = if call.body.iter().all(u8::is_ascii_whitespace) {
+                    json!({})
+                } else {
+                    match body(call) {
+                        Ok(b) => b,
+                        Err(a) => return a,
+                    }
+                };
+                let Some(level) = Level::of(Some(&scope_of(&b))) else { return err(400, "scope must be board or global") };
+                return done(201, team.add_from_gallery(slug, &p[3], Some(level), None));
+            }
+            err(404, "not found")
+        }
         "huddle-notes" => {
             if p.len() == 3 && m == "GET" {
                 return match team.notes(slug) {

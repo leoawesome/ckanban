@@ -94,14 +94,14 @@ export function HuddleCard({ slug, ticket, tickets, uuid, at, roster, reason, te
   }
   // Who would join (the draft: Claude's roster, or its squad's once loaded, plus any edits).
   const who = draft.rows.length ? rosterNames(draft.rows) : template ? `squad ${template}` : "no one yet";
-  const words = <><b>{started ? "Review started" : "Proposed review"}:</b> a few Claudes check the work together · {who}
+  const words = <><b>{started ? "Review started" : "Proposed review"}:</b> a few AI helpers check the work together · {who}
     {started ? (budget != null ? ` · budget ${budgetText(budget, rate)}` : "") : ` · up to ${budgetText(old ? budget ?? draft.maxCostUsd : draft.maxCostUsd, rate)}`}</>;
   const note = started || old ? null : otherOpen ? "This ticket already has an open huddle. Only one runs at a time." : err;
   return (
     <div className={`huddle-card huddle-line${started ? " started" : ""}`}>
       <div className="huddle-line-row">
         <HuddleIcon />
-        {reason ? <TapTip className="huddle-line-text" tip={reason} label="Why Claude proposes it">{words}</TapTip> : <span className="huddle-line-text">{words}</span>}
+        {reason ? <TapTip className="huddle-line-text" tip={reason} label="Why it's proposed">{words}</TapTip> : <span className="huddle-line-text">{words}</span>}
         <span className="huddle-line-acts">
           {started ? (
             <>

@@ -31,11 +31,11 @@
         { "required": ["role"] }
       ],
       "properties": {
-        "preset": { "type": "string", "minLength": 1, "description": "Preset name; never \"main\"." },
+        "preset": { "type": "string", "minLength": 1, "description": "Teammate name or gallery entry; never \"main\". A gallery entry is filled by the user's teammate made from it (the one edited last), or added from the gallery when a huddle starts." },
+        "teammate": { "type": "string", "minLength": 1, "description": "Pins the teammate that fills this seat (the start form's swap); one the user no longer has is ignored." },
         "role": { "type": "string", "minLength": 1 },
         "count": { "type": "integer", "minimum": 1, "maximum": 8 },
         "focus": { "type": ["string", "null"] },
-        "model": { "type": ["string", "null"] },
         "mode": { "enum": ["tagged", "monitor"] },
         "workspace": { "enum": ["shared", "own"] },
         "lead": { "type": "boolean" },

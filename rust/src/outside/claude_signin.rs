@@ -5,6 +5,9 @@
 //!   answer is cached and requests only read the cache. The expiry warnings are only for a Claude account sign-in
 //!   (`authMethod` "claude.ai"): with an API key, a token or a cloud provider runs work without one, so no strip. No
 //!   `claude` at all is its own red strip ("missing").
+//! - The answer also says whether Claude can run at all (`CanRun`, the board's `ClaudeLogin`), with the added accounts'
+//!   (`ClaudeAccounts::settle`): only a clear "signed out" counts; a check that failed or timed out doesn't. While
+//!   Claude is signed out the check runs every minute, so a sign-in in a terminal is seen soon.
 //! - The sign-in: `claude auth login --claudeai` on plain pipes. It prints `visit: <link>` and `Paste code here if
 //!   prompted >`, reads one `CODE#STATE` line, then prints `Login successful.` (exit 0) or `Couldn't log in: ...`
 //!   (exit 1). One at a time: a new start, Cancel or 10 minutes kill the old one, with its whole process group. The
@@ -39,6 +42,8 @@ use super::{Answer, Call, Emit};
 pub type Tell = Arc<dyn Fn(String, String) + Send + Sync>;
 
 const DAY_MS: f64 = 86_400_000.0;
+/// How often the status is checked while Claude is signed out.
+const SIGNED_OUT_EVERY: Duration = Duration::from_secs(60);
 const TERMINAL: &str = if ckanban_core::host::MAC { "Open Terminal on the Mac and run: claude auth login" } else { "Open a terminal on the computer and run: claude auth login" };
 
 fn missing() -> String {
@@ -367,7 +372,8 @@ impl ClaudeSignIn {
             tokio::time::sleep(Duration::from_secs(3)).await;
             loop {
                 me.check().await;
-                tokio::time::sleep(me.o.every).await;
+                let out = me.accounts.signed_in() == Some(false);
+                tokio::time::sleep(if out { me.o.every.min(SIGNED_OUT_EVERY) } else { me.o.every }).await;
             }
         });
     }
@@ -382,6 +388,11 @@ impl ClaudeSignIn {
         if last["role"].as_str() == Some("user") || !last["text"].as_str().is_some_and(|t| SIGN_IN_ERROR.is_match(t)) {
             return;
         }
+        self.check_soon();
+    }
+
+    /// A run ended on a sign-in error: checks in the background, at most once a minute.
+    fn check_soon(self: &Arc<Self>) {
         let now = now_ms();
         {
             let mut at = self.asked_at.lock();
@@ -436,6 +447,25 @@ impl ClaudeSignIn {
         (self.emit)(json!({ "type": "claude-signin.updated", "state": self.state(false) }));
     }
 
+    /// "Check again" (Settings): every account's sign-in asked now, and waited for.
+    pub async fn check_now(self: &Arc<Self>) {
+        let _ = tokio::time::timeout(Duration::from_secs(45), async {
+            self.accounts.check_added(true).await;
+            self.check().await;
+            // One was running already: it looks once more for this call.
+            while self.checking.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await;
+    }
+
+    /// `ClaudeAccounts::settle` off the async threads (small files).
+    async fn settle(&self) {
+        let a = self.accounts.clone();
+        let _ = tokio::task::spawn_blocking(move || a.settle()).await;
+    }
+
     /// Runs `claude auth status` once (one at a time) and keeps the answer.
     pub async fn check(self: &Arc<Self>) {
         if self.checking.swap(true, Ordering::SeqCst) {
@@ -444,7 +474,13 @@ impl ClaudeSignIn {
         }
         loop {
             self.again.store(false, Ordering::SeqCst);
-            if let Some(read) = self.read_status().await {
+            let read = self.read_status().await;
+            match &read {
+                Some(Read::Answer { logged_in, expires_at, auth_method }) => self.accounts.set_own(Some(*logged_in), format!("{auth_method:?} {expires_at:?}")),
+                _ => self.accounts.set_own(None, String::new()),
+            }
+            self.settle().await;
+            if let Some(read) = read {
                 let checked_at = Some(now_ms());
                 *self.status.lock() = match read {
                     Read::Answer { logged_in, expires_at, auth_method } => Status { checked_at, logged_in: Some(logged_in), expires_at, auth_method, missing: false },
@@ -453,6 +489,9 @@ impl ClaudeSignIn {
                 self.changed();
                 self.maybe_tell().await;
             }
+            // The added accounts' answers, when they are old (all of them while Claude can't run); none with one account.
+            self.accounts.check_added(self.accounts.signed_in() == Some(false)).await;
+            self.settle().await;
             if !self.again.load(Ordering::SeqCst) {
                 break;
             }
@@ -738,12 +777,17 @@ impl ClaudeSignIn {
         }
         let out = ANSI.replace_all(&text.lock(), "").into_owned();
         if code == 0 && out.contains("Login successful") {
+            let added = self.login.lock().as_ref().is_some_and(|l| l.id == id && l.config_dir.is_some());
             self.update(id, |l| {
                 l.state = "done";
                 l.error = None;
                 l.stdin = None;
                 l.stop = None;
             });
+            self.accounts.signed_in_again();
+            if added {
+                self.accounts.check_added(true).await;
+            }
             self.check().await;
         } else if out.contains("Couldn't log in") {
             self.fail(id, REJECTED.into());
@@ -848,10 +892,86 @@ impl ClaudeSignIn {
     }
 }
 
+/// The sign-in state the board's AI list reads (`Catalog::set_claude_login`).
+pub struct CanRun(pub Arc<ClaudeSignIn>);
+
+impl ckanban_board::provider::catalog::ClaudeLogin for CanRun {
+    fn signed_in(&self) -> Option<bool> {
+        self.0.accounts.signed_in()
+    }
+    fn account(&self) -> Option<String> {
+        self.0.accounts.account()
+    }
+    fn changes(&self) -> u64 {
+        self.0.accounts.changes()
+    }
+    fn check_soon(&self) {
+        self.0.check_soon();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[tokio::test]
+    async fn only_a_clear_signed_out_counts_and_one_signed_in_account_is_enough() {
+        let d = tmp("can-run");
+        // Each account's answer is a file: A's next to the script, B's in its own folder. "slow" hangs, "bad" breaks.
+        let script = r#"#!/bin/sh
+[ "$1" = auth ] || exit 1
+case "$CLAUDE_CONFIG_DIR" in "$(dirname "$0")"/*) dir=$CLAUDE_CONFIG_DIR;; *) dir=$(dirname "$0");; esac
+s=$(cat "$dir/state" 2>/dev/null)
+case "$s" in
+  in) echo '{"loggedIn": true, "authMethod": "claude.ai"}';;
+  out) echo '{"loggedIn": false, "authMethod": "none"}'; exit 1;;
+  slow) exec sleep 30;;
+  *) echo oops >&2; exit 1;;
+esac
+"#;
+        let o = Options { bin: fake(&d, script), status_timeout: SHORT_TIMEOUT, ..Options::new() };
+        let s = ClaudeSignIn::new(o, d.clone(), Arc::new(|_| {}));
+        let set = |who: &str, st: &str| std::fs::write(d.join(who).join("state"), st).unwrap();
+        // Nothing checked yet: not known, so Claude counts as able to run.
+        assert_eq!(s.accounts.signed_in(), None);
+        set("", "in");
+        s.check_now().await;
+        assert_eq!(s.accounts.signed_in(), Some(true));
+        let before = s.accounts.changes();
+        for hiccup in ["bad", "slow"] {
+            set("", hiccup);
+            s.check_now().await;
+            assert_eq!(s.accounts.signed_in(), None, "{hiccup}");
+        }
+        assert_eq!(s.accounts.changes(), before, "a failed check is no news");
+        set("", "out");
+        s.check_now().await;
+        assert_eq!(s.accounts.signed_in(), Some(false));
+        assert!(s.accounts.changes() > before);
+        // A failed check after "signed out": not sure any more.
+        set("", "bad");
+        s.check_now().await;
+        assert_eq!(s.accounts.signed_in(), None);
+
+        // B added, A still the one new runs use, switching by itself on.
+        let b = d.join(ckanban_core::claude_accounts::DIR).join("b");
+        std::fs::create_dir_all(&b).unwrap();
+        let list = |auto: bool| std::fs::write(d.join("claude-accounts.json"), json!({ "accounts": [{ "id": "default", "name": "A" }, { "id": "b", "name": "B" }], "active": "default", "auto": auto }).to_string()).unwrap();
+        list(true);
+        set("", "out");
+        for (st, can, account) in [("in", Some(true), Some("b")), ("bad", None, None), ("out", Some(false), None)] {
+            std::fs::write(b.join("state"), st).unwrap();
+            s.check_now().await;
+            assert_eq!((s.accounts.signed_in(), s.accounts.account().as_deref()), (can, account), "B {st}");
+        }
+        // Switching by itself off: new runs only ever use A.
+        std::fs::write(b.join("state"), "in").unwrap();
+        list(false);
+        s.check_now().await;
+        assert_eq!(s.accounts.signed_in(), Some(false));
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     fn fake(dir: &std::path::Path, script: &str) -> String {
         let bin = dir.join("claude");

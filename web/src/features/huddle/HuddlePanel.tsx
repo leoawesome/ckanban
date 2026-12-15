@@ -12,8 +12,8 @@ import {
   type HuddleState,
   huddleIdle, keepHuddleOpen, keptOpenAt, useHuddleIdleTick,
 } from "./huddle";
-import { DEFAULT_MAX, draftError, RosterEditor, rosterDraft, SquadPeople, SquadPicker, startFromDraft, TopicBox, usePresets, useTemplates, type RosterDraft } from "./HuddleRoster";
-import { ticketTopicText } from "../team/squadText";
+import { DEFAULT_MAX, draftError, RosterEditor, rosterDraft, usePresets, type RosterDraft } from "./HuddleRoster";
+import { StartHuddle } from "./HuddleStart";
 import { autoGrow } from "../../lib/autoGrow";
 import { reducedMotion } from "../../lib/motion";
 import { limitText, planPct } from "../../lib/plan";
@@ -37,16 +37,21 @@ import { usePersistentState } from "../../hooks/usePersistentState";
 import { TapTip } from "../../components/TapTip";
 import type { HuddleSeed, TeamRequest } from "../team/Team";
 import { TeammateProposalView } from "../team/TeammateCard";
+import { useTeammateGallery } from "../team/useTeammateGallery";
 import { savedText } from "../team/teammateText";
 import { FaceStack, HelperFace } from "../helper/HelperFace";
 import { participantMood } from "../avatar/avatarMood";
 import { enterSends } from "../../lib/enterSends";
+import { FaceStrip, HuddleTable, NeedsLook, SeatFace, SeatSheet, TABLE_MIN_W, useSeats, useWidth } from "./HuddleTable";
+import { aiBylines, aiName, aiNote, aiSplit } from "./runningSeatText";
+import { useProviders } from "../../hooks/useProviders";
 
 const clock = (iso: string) => {
   const d = new Date(iso);
   const sameDay = d.toDateString() === new Date().toDateString();
   return d.toLocaleString(undefined, sameDay ? { hour: "2-digit", minute: "2-digit" } : { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 };
+const TABLE_KEY = "ckanban.huddleTable";
 const STATE_LABEL = { live: "● Live", stopped: "■ Stopped", closed: "Closed" } as const;
 const STOP_AGENTS_TIP = "Stops huddle agents only. The ticket's own run keeps going.";
 /** The budget step a single Resume button adds (the dock's unfolded part offers every step). */
@@ -172,81 +177,10 @@ export function HuddlePanel({ slug, ticket, tickets, state, onError, onOpenChat,
   }
   if (!h || fresh) {
     return <StartHuddle slug={slug} ticket={ticket} tickets={tickets} onError={onError} onBack={h ? () => setFresh(false) : undefined}
-      onStarted={() => { onSelect(null); state.reload(); }} seed={seed} />;
+      onStarted={() => { onSelect(null); state.reload(); }} seed={seed} onOpenTeam={onOpenTeam} />;
   }
   return <HuddleRoom slug={slug} ticket={ticket} tickets={tickets} huddle={h} state={state} onError={onError} onNew={() => setFresh(true)}
     onOpenChat={onOpenChat} onOpenTicket={onOpenTicket} onOpenTeam={onOpenTeam} onSelect={onSelect} onOpenOutput={onOpenOutput} seed={seed} />;
-}
-
-/** No huddle yet: pick a roster and start one by hand. */
-function StartHuddle({ slug, ticket, tickets, onError, onBack, onStarted, seed }: {
-  slug: string;
-  ticket: Ticket;
-  tickets: Ticket[];
-  onError: (m: string) => void;
-  onBack?: () => void;
-  onStarted: () => void;
-  seed: { seed: HuddleSeed; n: number } | null;
-}) {
-  const presets = usePresets(slug);
-  const templates = useTemplates(slug);
-  const [draft, setDraft] = useState<RosterDraft>(() => rosterDraft(seed && "preset" in seed.seed ? [{ preset: seed.seed.preset }] : [{ preset: "reviewer" }, { preset: "qa" }]));
-  // Start huddle from the Team tab: that teammate alone, or the squad's people and rules (once they load).
-  const seeded = useRef(0);
-  useEffect(() => {
-    if (!seed || seeded.current === seed.n) return;
-    if ("preset" in seed.seed) {
-      seeded.current = seed.n;
-      setDraft(rosterDraft([{ preset: seed.seed.preset }]));
-      return;
-    }
-    if (!templates) return;
-    seeded.current = seed.n;
-    const name = seed.seed.template;
-    const t = templates.find((x) => x.name === name);
-    if (t) setDraft((d) => applyTemplate(d, t));
-    else onError(`No squad "${name}" on this board.`);
-  }, [seed?.n, templates]);
-  const [busy, setBusy] = useState(false);
-  // A squad picked: its people as chips and the topic box (filled in from the ticket); Edit people opens the table.
-  const [topic, setTopic] = useState(() => ticketTopicText(ticket));
-  const [editPeople, setEditPeople] = useState(false);
-  const squad = !!draft.template;
-  const err = draftError(draft);
-  // Built-ins renamed or removed on this board: drop rows whose preset doesn't exist.
-  useEffect(() => {
-    if (!presets?.length) return;
-    const names = new Set(presets.map((p) => p.name));
-    setDraft((d) => ({ ...d, rows: d.rows.filter((r) => !r.preset || names.has(r.preset)) }));
-  }, [presets]);
-  const start = async () => {
-    if (busy || err) return;
-    setBusy(true);
-    try {
-      await startFromDraft(slug, ticket.id, draft, squad ? topic : undefined);
-      onStarted();
-    } catch (e) {
-      onError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="panel-scroll panel-huddle-start">
-      <p className="huddle-intro"><HuddleIcon /> A few Claudes look at this together and agree on a list.</p>
-      <SquadPicker templates={templates} draft={draft} setDraft={setDraft} disabled={busy} quiet={squad && !editPeople} />
-      {squad && !editPeople && <SquadPeople draft={draft} presets={presets} />}
-      {(!squad || editPeople) && <RosterEditor presets={presets} draft={draft} setDraft={setDraft} tickets={tickets} hostId={ticket.id} onEnter={start} disabled={busy} />}
-      {squad && <TopicBox value={topic} onChange={setTopic} filled="ticket" disabled={busy} />}
-      <div className="huddle-card-actions">
-        <span className="muted small">{err ?? "Agents start as soon as you press Start."}</span>
-        <span className="spacer" />
-        {onBack && <button className="btn small" onClick={onBack}>Back to the huddle</button>}
-        {squad && <button className="btn small" aria-expanded={editPeople} onClick={() => setEditPeople((e) => !e)}>{editPeople ? "Hide people" : "Edit people"}</button>}
-        <button className="btn primary small" onClick={start} disabled={busy || !!err || presets === null}>{busy ? "Starting…" : "Start huddle"}</button>
-      </div>
-    </div>
-  );
 }
 
 function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, onOpenChat, onOpenTicket, onOpenTeam, onSelect, onOpenOutput, seed }: {
@@ -274,6 +208,17 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
   const [askOpen, setAskOpen] = useState(false);
   const [sheet, setSheet] = useState<"actions" | "invite" | "rounds" | null>(null);
   useEffect(() => setViewing(null), [h.id]);
+  // The face sheet of one seat (a tap on the table, the strip or Needs a look).
+  const [seatOpen, setSeatOpen] = useState<string | null>(null);
+  useEffect(() => setSeatOpen(null), [h.id]);
+  const seats = useSeats(h, state.messages);
+  const seatP = seatOpen ? h.participants.find((p) => p.handle === seatOpen) ?? null : null;
+  // Desktop: the table above the chat when the feed is wide enough (else the face strip); it can fold to the strip.
+  const feedRef = useRef<HTMLDivElement>(null);
+  const feedW = useWidth(feedRef);
+  const [tableOn, setTableOn] = useState(() => { try { return localStorage.getItem(TABLE_KEY) !== "off"; } catch { return true; } });
+  const toggleTable = () => setTableOn((on) => { try { localStorage.setItem(TABLE_KEY, on ? "off" : "on"); } catch { /* private mode */ } return !on; });
+  const [everyone, setEveryone] = useState(false);
   const viewable = members(h);
   const viewed = viewable.find((p) => p.handle === viewing) ?? null;
   const stepViewing = (delta: 1 | -1) => {
@@ -357,10 +302,14 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
   // Desktop: round · status · plan % used of its budget on one line; when it started, the message count and what the
   // number covers open on hover or a tap.
   const budgetShortText = budgetShort(plan.used, plan.budget, max);
+  // A mixed huddle: "5 on Claude · 3% of about 9% · 3 on Codex, your plan" (only Claude counts against the budget).
+  const split = aiSplit(members(h));
   const barTip = [
     `${closed && h.closedAt ? `Closed ${clock(h.closedAt)} · read-only` : `Started ${clock(h.createdAt)}`} · ${h.seq} message${h.seq === 1 ? "" : "s"}`,
     quiet && h.idleSince ? `All quiet: nobody is working, no tag is unanswered and no finding is open, idle ${idleFor(h.idleSince, now)}.` : null,
     `${budgetSentence(plan.used, plan.budget, max)} The budget counts its agents' work and @main's huddle replies. The agents' part also shows on the ticket card and its Usage tab.`,
+    split ? `It counts Claude only: helpers on ${split.others.map(([a]) => aiName(a)).join(" or ")} run on your plan and add nothing to it.` : null,
+    h.claudeCapped ? "Claude reached the budget: the Claude helpers stopped, the others carry on. Resume with more budget to bring them back." : null,
   ].filter(Boolean).join("\n");
   const budget = (
     <TapTip className={`hd-budget${overBudget ? " hd-over" : ""}`} tip={barTip} label={`${budgetShortText}; more about this huddle`}>
@@ -372,7 +321,13 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
     <>
       <FaceStack people={members(h)} size={phone ? 26 : 24} closed={closed} />
       <span className="hd-head-meta">
-        {stateLabel}<span aria-hidden> · </span>{count} {count === 1 ? "helper" : "helpers"}<span aria-hidden> · </span>{budget}
+        {stateLabel}<span aria-hidden> · </span>
+        {split ? (
+          <>
+            {split.claude} on Claude<span aria-hidden> · </span>{budget}
+            <span className="hd-onplan">{split.others.map(([a, n]) => <span key={a}><span aria-hidden> · </span>{n} on {aiName(a)}{phone ? " (plan)" : ", your plan"}</span>)}</span>
+          </>
+        ) : <>{count} {count === 1 ? "helper" : "helpers"}<span aria-hidden> · </span>{budget}</>}
       </span>
     </>
   );
@@ -515,7 +470,18 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
       )}
       {adding && !closed && <AddAgent key={seed?.n} slug={slug} huddle={h} preset={addSeed ?? undefined} onDone={() => setAdding(false)} onError={onError} />}
       <div className={`huddle-body${side.dragging ? " resizing" : ""}`} ref={body} style={{ "--hd-side-w": `${side.width}px` } as React.CSSProperties}>
-        {(!phone || pane === "chat") && <div className="huddle-feed">
+        {(!phone || pane === "chat") && <div className="huddle-feed" ref={feedRef}>
+          {!phone && tableOn && feedW >= TABLE_MIN_W ? (
+            <div className="hd-table-wrap">
+              <HuddleTable h={h} seats={seats} messages={state.messages} open={seatOpen} onOpen={setSeatOpen} onAll={() => setEveryone(true)} />
+              <button className="btn small ghost hd-table-fold" onClick={toggleTable} title="Show the people as one line of faces">Fold table</button>
+            </div>
+          ) : (
+            <div className="hd-strip-wrap">
+              <FaceStrip h={h} seats={seats} open={seatOpen} onOpen={setSeatOpen} />
+              {!phone && feedW >= TABLE_MIN_W && <button className="btn small ghost hd-table-fold" onClick={toggleTable} title="Show the people round the table">Table</button>}
+            </div>
+          )}
           <Feed slug={slug} huddle={h} state={state} handles={handles} scroller={log} onSeen={(seq) => run(api.huddleSeen(slug, h.id, seq))} onError={onError} />
           {brake && !closed ? (
             // A brake stopped it: the dock takes the message box's place (its unfolded part can still open the box).
@@ -543,8 +509,18 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
           <aside className="huddle-side">
             {(!phone || pane === "people") && (
               <>
+                <NeedsLook h={h} seats={seats} open={seatOpen} onOpen={setSeatOpen} />
                 <Brief slug={slug} huddle={h} handles={handles} onError={onError} />
-                <Roster slug={slug} huddle={h} onError={onError} viewing={viewing} onView={(handle) => setViewing((v) => (v === handle ? null : handle))} />
+                {/* The table shows everyone; on a desktop the full list (mode, stop, restart) folds under Everyone. */}
+                {phone || everyone ? (
+                  <Roster slug={slug} huddle={h} onError={onError} viewing={viewing} onView={(handle) => setViewing((v) => (v === handle ? null : handle))}
+                    onFold={phone ? undefined : () => setEveryone(false)} />
+                ) : (
+                  <button className="hd-everyone" onClick={() => setEveryone(true)} aria-expanded={false}>
+                    <ChevronRightIcon size={12} /> Everyone <span className="hd-cap">{count}/{h.maxParticipants}</span>
+                    <span className="muted small">mode, stop, restart</span>
+                  </button>
+                )}
               </>
             )}
             {(!phone || pane === "findings") && <Findings slug={slug} huddle={h} handles={handles} onError={onError} />}
@@ -552,6 +528,12 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
         )}
         {showLearnings && <Learnings slug={slug} huddle={h} onClose={() => setLearningsOpen(false)} onError={onError} onOpenTeam={onOpenTeam} />}
       </div>
+      {seatP && (
+        <SeatSheet h={h} p={seatP} onClose={() => setSeatOpen(null)}
+          onMessage={(handle) => { setPrefill((x) => ({ handle, n: (x?.n ?? 0) + 1 })); if (phone) setPane("chat"); }}
+          onOpenTeammate={onOpenTeam ? (name) => onOpenTeam({ action: "open", name }) : undefined}
+          onWork={(handle) => setViewing(handle)} onOpenChat={onOpenChat} />
+      )}
       {savingSquad && <SaveAsSquad slug={slug} huddle={h} onClose={() => setSavingSquad(false)} onOpenTeam={onOpenTeam} />}
       {confirm === "stop" && (
         <ConfirmDialog title="Stop agents?" confirmLabel="Stop agents" busyLabel="Stopping…" onCancel={() => setConfirm(null)}
@@ -627,7 +609,7 @@ function SquadLearning({ slug, huddle: h, l, squad, presets, onError, onOpenTeam
   const [discarding, setDiscarding] = useState(false);
   return (
     <div className={`hd-learning ${l.status}`}>
-      <div className="hd-learning-who"><b>@{l.from}</b> · {l.role}</div>
+      <div className="hd-learning-who"><b>@{l.from}</b>{participantRole({ handle: l.from, role: l.role, kind: "agent" }) ? ` · ${l.role}` : ""}</div>
       <div className="hd-learning-main">
         {l.status === "saved" ? (
           <SquadSavedView label={squad.squad.label || l.target} scope={l.scope === "general" ? "global" : "board"}
@@ -647,12 +629,12 @@ function SquadLearning({ slug, huddle: h, l, squad, presets, onError, onOpenTeam
   );
 }
 
-const SAVE_SQUAD_TIP = "Claude writes this huddle up as a squad (its people, their focus, how the host ran it, the budget) that you can start on any ticket. Nothing is saved until you choose.";
+const SAVE_SQUAD_TIP = "The AI writes this huddle up as a squad (its people, their focus, how the host ran it, the budget) that you can start on any ticket. Nothing is saved until you choose.";
 
 /** The huddle's setup as it is, for the editor when Claude couldn't write the squad and the daemon sent none. */
 function setupOf(h: Huddle): SquadDraft {
   const roster = members(h).filter((p) => p.kind === "agent").map((p) => ({
-    ...(p.preset ? { preset: p.preset } : { role: p.role }), handle: p.handle, focus: p.focus || undefined, model: p.model, mode: p.mode,
+    ...(p.preset ? { preset: p.preset } : { role: p.role }), handle: p.handle, focus: p.focus || undefined, mode: p.mode,
     ...(h.host === p.handle ? { host: true } : {}),
   }));
   return { name: "", label: "", description: "", roster, rounds: null, maxCostUsd: h.maxCostUsd ?? null, report: "", hostRules: h.hostRules ?? "" };
@@ -682,7 +664,7 @@ function SaveAsSquad({ slug, huddle: h, onClose, onOpenTeam }: { slug: string; h
     setErr(null);
     setStep({ kind: "writing" });
     api.genericSquad(slug, h.id).then(
-      (r) => live.current && setStep(r.proposal ? { kind: "card", proposal: r.proposal } : { kind: "failed", error: r.error ?? "Claude didn't write a squad.", setup: r.setup }),
+      (r) => live.current && setStep(r.proposal ? { kind: "card", proposal: r.proposal } : { kind: "failed", error: r.error ?? "The AI didn't write a squad.", setup: r.setup }),
       (e) => live.current && setStep({ kind: "failed", error: (e as Error).message, setup: setupOf(h) }),
     );
   };
@@ -701,7 +683,7 @@ function SaveAsSquad({ slug, huddle: h, onClose, onOpenTeam }: { slug: string; h
         {step.kind === "writing" && (
           <div className="save-squad-writing">
             <div><span className="spinner" /> <b>Writing the squad…</b></div>
-            <p className="muted small">Claude turns this huddle into a squad you can start on any ticket: its people and their focus, how the host ran it, and the budget, without this ticket's details. It takes up to a few minutes. Nothing is saved until you choose.</p>
+            <p className="muted small">The AI turns this huddle into a squad you can start on any ticket: its people and their focus, how the host ran it, and the budget, without this ticket's details. It takes up to a few minutes. Nothing is saved until you choose.</p>
           </div>
         )}
         {step.kind === "failed" && (
@@ -744,6 +726,7 @@ function TeammateLearning({ slug, huddle: h, l, teammate, presets, onError, onOp
   onOpenTeam?: (r: TeamRequest) => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const gallery = useTeammateGallery(l.status === "saved" ? "" : slug);
   const act = async (p: Promise<unknown>) => {
     setBusy(true);
     try {
@@ -757,7 +740,7 @@ function TeammateLearning({ slug, huddle: h, l, teammate, presets, onError, onOp
   const scope = (s: Level) => (s === "global" ? "general" as const : "repo" as const);
   return (
     <div className={`hd-learning ${l.status}`}>
-      <div className="hd-learning-who"><b>@{l.from}</b> · {l.role}</div>
+      <div className="hd-learning-who"><b>@{l.from}</b>{participantRole({ handle: l.from, role: l.role, kind: "agent" }) ? ` · ${l.role}` : ""}</div>
       <div className="hd-learning-main">
         {l.status === "saved" ? (
           <div className="proposal teammate-card applied">
@@ -768,7 +751,7 @@ function TeammateLearning({ slug, huddle: h, l, teammate, presets, onError, onOp
             </div>
           </div>
         ) : (
-          <TeammateProposalView proposal={teammate} presets={presets} busy={busy} initialScope={l.scope === "general" ? "global" : "board"} dismissLabel="Discard"
+          <TeammateProposalView proposal={teammate} presets={presets} gallery={gallery} busy={busy} initialScope={l.scope === "general" ? "global" : "board"} dismissLabel="Discard"
             onScope={(s) => act(api.editLearning(slug, h.id, l.id, { scope: scope(s) }))}
             onSave={(s) => act(api.saveLearning(slug, h.id, l.id, { scope: scope(s) }))}
             onDismiss={() => act(api.discardLearning(slug, h.id, l.id))} />
@@ -788,6 +771,9 @@ function Feed({ slug, huddle: h, state, handles, scroller, onSeen, onError }: {
   const [loading, setLoading] = useState(false);
   const byHandle = new Map(h.participants.map((p) => [p.handle, p]));
   const last = state.messages.at(-1)?.seq;
+  const providers = useProviders();
+  // "on Claude Opus" after a name: only for messages written while the seat ran on another AI than its saved one.
+  const bylines = aiBylines(state.messages, h.participants, providers);
 
   // Viewing the latest message (at the bottom, in a visible window) counts as seeing what tagged you: "for you" clears.
   const seen = () => {
@@ -834,7 +820,8 @@ function Feed({ slug, huddle: h, state, handles, scroller, onSeen, onError }: {
         m.kind === "handin" ? (
           <HandInCard key={m.seq} slug={slug} huddle={h} m={m} p={byHandle.get(m.from)} handles={handles} onError={onError} />
         ) : (
-          <Message key={m.seq} m={m} p={byHandle.get(m.from)} handles={handles} forYou={h.status !== "closed" && isForYou(m, h.forYouSince ?? 0)} />
+          <Message key={m.seq} m={m} p={byHandle.get(m.from)} handles={handles} forYou={h.status !== "closed" && isForYou(m, h.forYouSince ?? 0)}
+            byline={bylines.get(m.seq)} byHandle={byHandle} closed={h.status === "closed"} />
         )
       ))}
     </div>
@@ -842,7 +829,20 @@ function Feed({ slug, huddle: h, state, handles, scroller, onSeen, onError }: {
 }
 
 /** forYou: it tags the user since their last post, action or view of the latest message (outlined, and a stop for "next for you"). */
-function Message({ m, p, handles, forYou }: { m: HuddleMessage; p: HuddleParticipant | undefined; handles: string[]; forYou: boolean }) {
+function Message({ m, p, handles, forYou, byline, byHandle, closed }: {
+  m: HuddleMessage; p: HuddleParticipant | undefined; handles: string[]; forYou: boolean; byline?: string; byHandle: Map<string, HuddleParticipant>; closed: boolean;
+}) {
+  // A note about a seat's AI (limit, pause, back on, added from the gallery): a tinted pill with the faces it is about.
+  const note = m.kind === "system" ? aiNote(m.text, handles) : null;
+  if (note) {
+    const faces = note.who.map((x) => byHandle.get(x)).filter((x): x is HuddleParticipant => !!x).slice(0, 4);
+    return (
+      <div className={`hd-note ${note.tone}${forYou ? " for-you" : ""}`} title={fullTime(m.ts)}>
+        {faces.length > 0 && <span className="hd-note-faces" aria-hidden>{faces.map((x) => <SeatFace key={x.handle} p={x} size={22} closed={closed} />)}</span>}
+        <span><MentionText text={m.text} handles={handles} /></span>
+      </div>
+    );
+  }
   if (m.kind === "system") {
     // One line of small grey text; roster churn (joined, mode switched) hides on a phone unless it tags you.
     return <div className={`hd-sys${forYou ? " for-you" : rosterNoise(m.text) ? " roster" : ""}`} title={fullTime(m.ts)}><MentionText text={m.text} handles={handles} /></div>;
@@ -854,6 +854,7 @@ function Message({ m, p, handles, forYou }: { m: HuddleMessage; p: HuddlePartici
       <div className="hd-msg-body">
         <div className="hd-msg-head">
           <b>{mine ? "You" : `@${m.from}`}</b>
+          {byline && <span className="hd-byline-ai">· {byline}</span>}
           {/* Role, mode and "for you" are for the wide screen; a phone shows the name and time only. */}
           {!mine && p && p.kind !== "human" && participantRole(p) && <span className="muted hd-wide">{participantRole(p)}</span>}
           <time className="muted" dateTime={m.ts} title={[fullTime(m.ts), sourceLabel(m.source)].filter(Boolean).join(" · ")}>· {clock(m.ts)}</time>
@@ -1224,8 +1225,8 @@ function Brief({ slug, huddle: h, handles, onError }: { slug: string; huddle: Hu
 
 /** Participants: status (restart the failed and stopped), mode, what each spent; the cap counter. */
 /** Clicking a participant opens its session beside the feed (onView); `viewing` is the one open. */
-function Roster({ slug, huddle: h, onError, viewing, onView }: {
-  slug: string; huddle: Huddle; onError: (m: string) => void; viewing: string | null; onView: (handle: string) => void;
+function Roster({ slug, huddle: h, onError, viewing, onView, onFold }: {
+  slug: string; huddle: Huddle; onError: (m: string) => void; viewing: string | null; onView: (handle: string) => void; onFold?: () => void;
 }) {
   const closed = h.status === "closed";
   const rate = huddlePlan(h, 0, h.maxCostUsd ?? DEFAULT_BUDGET, usePlanRate()).rate;
@@ -1241,10 +1242,14 @@ function Roster({ slug, huddle: h, onError, viewing, onView }: {
   });
   return (
     <section>
-      <h3>Participants <span className="hd-cap">{members(h).length}/{h.maxParticipants}</span></h3>
+      {onFold ? (
+        <button className="hd-everyone open" onClick={onFold} aria-expanded>
+          <ChevronDownIcon size={12} /> Everyone <span className="hd-cap">{members(h).length}/{h.maxParticipants}</span>
+        </button>
+      ) : <h3>Participants <span className="hd-cap">{members(h).length}/{h.maxParticipants}</span></h3>}
       {ps.map((p) => {
         const human = p.kind === "human";
-        const st = ["working", "failed", "stopped", "done", "blocked"].includes(p.status) ? p.status : "idle";
+        const st = ["working", "failed", "stopped", "done", "blocked", "paused"].includes(p.status) ? p.status : "idle";
         const restartable = !closed && !human && (p.status === "failed" || p.status === "stopped");
         // An agent mid-turn: its cost climbs with every step until the turn's result settles it.
         const climbing = p.kind === "agent" && p.status === "working" && !closed;
@@ -1288,7 +1293,7 @@ function Roster({ slug, huddle: h, onError, viewing, onView }: {
                 {(role || p.handle === "main" || h.host === p.handle || p.lead || (p.kind === "agent" && p.canEdit)) && (
                   <div className="hd-p-pills">
                     {role && <span className="hd-p-role">{role}</span>}
-                    {p.handle === "main" && <span className="pill lead">{h.host ? "this ticket's Claude" : "in charge"}</span>}
+                    {p.handle === "main" && <span className="pill lead">{h.host ? "this ticket's AI" : "in charge"}</span>}
                     {h.host === p.handle && <span className="pill host" title={`Runs the huddle: hands out the tasks, accepts the hand-ins and tags @main only for decisions and the final report`}>host</span>}
                     {p.lead && p.handle !== "main" && h.host !== p.handle && <span className="pill lead">lead</span>}
                     {p.kind === "agent" && p.canEdit && <span className="pill" title="Works in its own copy of the folder and hands its changes in">changes files</span>}
@@ -1312,7 +1317,7 @@ function Roster({ slug, huddle: h, onError, viewing, onView }: {
                   </span>
                   {!!p.contextTokens && (
                     <span className={`hd-ctx${big ? " big" : ""}`}
-                      title={`Conversation size Claude re-reads every step. Bigger = each step costs more.${big ? " This one is large." : ""}`}>
+                      title={`Conversation size the AI re-reads every step. Bigger = each step costs more.${big ? " This one is large." : ""}`}>
                       {contextText(p.contextTokens)}
                     </span>
                   )}

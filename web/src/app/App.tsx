@@ -966,7 +966,7 @@ export function App() {
     ...(profile ? [
       { id: "team", label: "Open Team", keys: ["T"], icon: <TeamIcon size={14} />, hint: "teammates, squads, huddles", run: () => openPanel("team") },
       { id: "huddles", label: liveHuddles ? `Huddles (${liveHuddles} live)` : "Huddles", icon: <TeamIcon size={14} />, hint: "in Team", run: () => openPanel("team", { action: "huddles" }) },
-      { id: "new-teammate", label: "New teammate…", icon: <PlusIcon size={14} />, run: () => openPanel("team", { action: "new" }) },
+      { id: "new-teammate", label: "Add teammate…", icon: <PlusIcon size={14} />, run: () => openPanel("team", { action: "new" }) },
     ] : []),
     ...(inbox.length || snoozed.length ? [{
       id: "inbox", label: inbox.length ? `Open inbox (${inbox.length} need you)` : `Open inbox (${snoozed.length} snoozed)`, keys: ["I"],

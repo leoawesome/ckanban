@@ -86,7 +86,8 @@ pub fn roster_entry_error(e: &Value, at: &str, presets: Option<&[String]>) -> Op
     {
         return Some(format!("{at}workspace must be shared or own"));
     }
-    for k in ["focus", "model", "handle", "prompt"] {
+    // `model`: an old seat model, ignored (squads name teammates only). `teammate`: the teammate that fills the seat.
+    for k in ["focus", "handle", "prompt", "teammate"] {
         if matches!(m.get(k), Some(v) if !v.is_null() && !v.is_string()) {
             return Some(format!("{at}{k} must be text"));
         }

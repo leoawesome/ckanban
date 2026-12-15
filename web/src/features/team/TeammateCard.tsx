@@ -1,14 +1,16 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import type { HuddlePreset, Level, TeammateCardState, TeammateProposal } from "../../lib/api";
+import type { HuddlePreset, Level, TeammateCardState, TeammateGallery, TeammateProposal } from "../../lib/api";
 import { TeammateAvatar } from "./Team";
-import { proposedTeammate, savedText, teammateDiff, teammateMeta, type TeammateDraft } from "./teammateText";
+import { useTeammateGallery } from "./useTeammateGallery";
+import { firstSentence, proposedRunsOnText, proposedTeammate, savedText, teammateDiff, teammateMeta, type TeammateDraft } from "./teammateText";
 
 /**
  * Claude proposed a teammate (propose_teammate). The user saves it with one click for all boards (default) or this board,
  * opens it in the Team tab's editor first, or dismisses it. A proposal for an existing handle shows what it changes.
  * answered: what the user did (the ticket's teammateCards); presets: the board's teammates (null while loading).
  */
-export function TeammateCard({ proposal, presets, answered, onSave, onEdit, onDismiss, onOpenTeam }: {
+export function TeammateCard({ slug, proposal, presets, answered, onSave, onEdit, onDismiss, onOpenTeam }: {
+  slug: string;
   proposal: TeammateProposal;
   presets: HuddlePreset[] | null;
   answered?: TeammateCardState;
@@ -18,6 +20,8 @@ export function TeammateCard({ proposal, presets, answered, onSave, onEdit, onDi
   onOpenTeam?: (name: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
+  // Its AIs (model names, what each offers) and the AI a new teammate gets; only an open card needs it.
+  const gallery = useTeammateGallery(answered ? "" : slug);
   if (answered?.state === "saved") {
     const name = answered.name ?? proposal.name;
     return (
@@ -35,17 +39,20 @@ export function TeammateCard({ proposal, presets, answered, onSave, onEdit, onDi
     p.finally(() => setBusy(false));
   };
   return (
-    <TeammateProposalView proposal={proposal} presets={presets} dismissed={answered?.state === "dismissed"} busy={busy}
+    <TeammateProposalView proposal={proposal} presets={presets} gallery={gallery} dismissed={answered?.state === "dismissed"} busy={busy}
       onSave={(scope) => run(onSave(scope))}
       onEdit={onEdit && ((scope, draft, isNew) => onEdit(scope, draft, isNew))}
       onDismiss={() => run(onDismiss())} />
   );
 }
 
-/** The proposal itself: avatar, label and handle, plain meta, the prompt (4 lines, expandable), why, and the Save to toggle. */
-export function TeammateProposalView({ proposal, presets, dismissed, busy, initialScope = "global", scopeLocked, saveLabel, dismissLabel = "Dismiss", onSave, onEdit, onDismiss, onScope }: {
+/** The proposal itself: the face with its AI badge, the @handle and the prompt's first sentence, what it runs on, plain
+ *  meta, the prompt (4 lines, expandable), why, and the Save to toggle. A change to an existing teammate shows a diff. */
+export function TeammateProposalView({ proposal, presets, gallery, dismissed, busy, initialScope = "global", scopeLocked, saveLabel, dismissLabel = "Dismiss", onSave, onEdit, onDismiss, onScope }: {
   proposal: TeammateProposal;
   presets: HuddlePreset[] | null;
+  /** GET /teammate-gallery (useTeammateGallery): its AIs and the AI a new teammate gets. Null while loading. */
+  gallery: TeammateGallery | null;
   dismissed?: boolean;
   busy?: boolean;
   initialScope?: Level;
@@ -62,8 +69,11 @@ export function TeammateProposalView({ proposal, presets, dismissed, busy, initi
   const [scope, setScope] = useState<Level>(initialScope);
   const [full, setFull] = useState(false);
   const existing = presets?.find((p) => p.name === proposal.name) ?? null;
-  const next = proposedTeammate(proposal, existing);
-  const diff = existing ? teammateDiff(next, existing) : [];
+  const ais = gallery?.ais ?? null;
+  const next = proposedTeammate(proposal, existing, ais, gallery?.default?.provider ?? null);
+  const diff = existing ? teammateDiff(next, existing, ais) : [];
+  const about = firstSentence(next.prompt);
+  const runsOn = proposedRunsOnText(next, ais);
   // "Show full prompt" only when the 4-line clamp cuts it off.
   const promptRef = useRef<HTMLDivElement>(null);
   const [long, setLong] = useState(false);
@@ -75,12 +85,13 @@ export function TeammateProposalView({ proposal, presets, dismissed, busy, initi
     <div className={`proposal teammate-card${dismissed ? " done" : ""}`}>
       <span className="proposal-tag">{existing ? "Proposed change" : "Proposed teammate"}</span>
       <div className="tmc-top">
-        <TeammateAvatar name={next.name} big />
-        <div>
-          <div className="proposal-title">{next.role}</div>
-          <div className="tmc-handle mono">@{next.name}</div>
+        <TeammateAvatar name={next.name} big ai={next.provider ?? undefined} />
+        <div className="tmc-who">
+          <div className="proposal-title mono">@{next.name}</div>
+          {about && <div className="tmc-about">{about}</div>}
         </div>
       </div>
+      {runsOn && <div className="tmc-runs">Runs on {runsOn}</div>}
       {existing && <div className="tmc-warn">Changes existing @{existing.name}{diff.length ? "" : " (nothing differs)"}</div>}
       {existing ? (
         diff.length > 0 && (

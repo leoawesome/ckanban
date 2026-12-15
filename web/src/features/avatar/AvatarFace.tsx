@@ -9,8 +9,8 @@
 import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import { req } from "../../lib/api";
 import { animalMarkup } from "./animals";
-import { AvatarOverlay, AvatarTileSvg, MoodRing, TileFill } from "./AvatarFrame";
-import { avatarFor, avatarKey, botName, claudeName, cleanAvatarLook, isNamedBot, type NamedBot, type AvatarLook, type AvatarMood, type AvatarWho, type SavedAvatars } from "./avatarLook";
+import { AvatarOverlay, AvatarTileSvg, MoodRing, PausedFilter, TileFill } from "./AvatarFrame";
+import { avatarFor, avatarKey, botName, claudeName, cleanAvatarLook, isNamedBot, type NamedBot, type AvatarLook, type AvatarMood, type AvatarWho, type FaceMood, type SavedAvatars, galleryLook } from "./avatarLook";
 import { startEngine, usePicture, useSupport3D } from "./face3d";
 import { faceShow, stripStyle } from "./face3dPlan";
 import type { LiveView } from "./three/avatar3d";
@@ -18,48 +18,67 @@ import type { LiveView } from "./three/avatar3d";
 export interface AvatarFaceProps {
   /** The animal and tile (avatarFor / useAvatar give it for a name). */
   look: AvatarLook;
-  mood?: AvatarMood;
+  /** "paused" draws the idle animal greyed with a clock badge. */
+  mood?: FaceMood;
   /** Square, in px. Below 24 the corner badge is left out. */
   size?: number;
   className?: string;
   /** Draw the 3D animal live (it follows the pointer, blinks, hops when done). Only for one or two big faces on a
    *  screen: every other face plays its baked loop. */
   live?: boolean;
+  /** Always the flat animal, no 3D loop (the AI badge: a tiny face isn't worth a baked strip). */
+  flat?: boolean;
 }
 
 /** One avatar. Decorative: put the state in words next to it. */
-export function AvatarFace({ look: raw, mood = "idle", size = 40, className, live = false }: AvatarFaceProps) {
+export function AvatarFace({ look: raw, mood: shown = "idle", size = 40, className, live = false, flat = false }: AvatarFaceProps) {
   // A look from anywhere (an old cache, a hand-made object) still draws: unknown fields fall back to Claude's default.
   const look: AvatarLook = { ...avatarFor("claude"), ...cleanAvatarLook(raw) };
+  // Paused plays the idle animal (there is no paused loop): the grey and the clock are drawn over it.
+  const paused = shown === "paused";
+  const mood: AvatarMood = paused ? "idle" : shown;
+  const p = { look, mood, paused, size, className };
   const support = useSupport3D();
   // A live face shows the flat animal for the moment before its first live picture, rather than baking a big strip.
-  const strip = usePicture(look.animal, mood, size, !live);
+  const strip = usePicture(look.animal, mood, size, !live && !flat);
+  if (flat) return <FlatFace {...p} />;
   if (live && faceShow({ support, live, liveOn: true, hasStrip: false }) === "live") {
-    return <LiveFace look={look} mood={mood} size={size} className={className} strip={strip} />;
+    return <LiveFace {...p} strip={strip} />;
   }
   return faceShow({ support, live: false, liveOn: false, hasStrip: !!strip }) === "strip"
-    ? <StripFace look={look} mood={mood} size={size} className={className} strip={strip!} />
-    : <FlatFace look={look} mood={mood} size={size} className={className} />;
+    ? <StripFace {...p} strip={strip!} />
+    : <FlatFace {...p} />;
 }
 
 interface FaceProps {
   look: AvatarLook;
+  /** The animal's mood (idle when paused). */
   mood: AvatarMood;
+  paused: boolean;
   size: number;
   className?: string;
 }
 
+/** The classes of a face: "av <mood>", "paused" when paused, then the caller's. */
+const faceClass = (base: string, mood: AvatarMood, paused: boolean, className?: string) =>
+  `${base} ${mood}${paused ? " paused" : ""}${className ? ` ${className}` : ""}`;
+/** The mood the ring and badge show. */
+const markMood = (mood: AvatarMood, paused: boolean): FaceMood => (paused ? "paused" : mood);
+
 /** The flat animal: inline SVG with CSS motion. */
-function FlatFace({ look, mood, size, className }: FaceProps) {
+function FlatFace({ look, mood, paused, size, className }: FaceProps) {
   // The gradient id is this face's own: a shared one would resolve to the first copy on the page, which may sit in a
   // hidden panel and then draws nothing.
   const id = `avg${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   return (
-    <svg className={`av ${mood}${className ? ` ${className}` : ""}`} width={size} height={size} viewBox="0 0 40 40" aria-hidden="true" focusable="false">
-      <TileFill tile={look.tile} id={id} />
-      {/* Fixed artwork built in animals.ts from the known animal and mood only (no text from anywhere else). */}
-      <g className="head" dangerouslySetInnerHTML={{ __html: animalMarkup(look.animal, mood) }} />
-      <MoodRing mood={mood} size={size} />
+    <svg className={faceClass("av", mood, paused, className)} width={size} height={size} viewBox="0 0 40 40" aria-hidden="true" focusable="false">
+      {paused && <PausedFilter id={`${id}p`} />}
+      <g className="av-body" filter={paused ? `url(#${id}p)` : undefined}>
+        <TileFill tile={look.tile} id={id} />
+        {/* Fixed artwork built in animals.ts from the known animal and mood only (no text from anywhere else). */}
+        <g className="head" dangerouslySetInnerHTML={{ __html: animalMarkup(look.animal, mood) }} />
+      </g>
+      <MoodRing mood={markMood(mood, paused)} size={size} />
     </svg>
   );
 }
@@ -69,12 +88,12 @@ function FlatFace({ look, mood, size, className }: FaceProps) {
 const sizeVar = (size: number) => ({ "--av": `${size}px` }) as CSSProperties;
 
 /** The 3D animal from a baked strip: the tile, the strip in the round clip, the ring and badge. */
-function StripFace({ look, mood, size, className, strip }: FaceProps & { strip: string }) {
+function StripFace({ look, mood, paused, size, className, strip }: FaceProps & { strip: string }) {
   return (
-    <span className={`av av3 ${mood}${className ? ` ${className}` : ""}`} style={sizeVar(size)} aria-hidden="true">
-      <AvatarTileSvg tile={look.tile} size={size} />
-      <span className="av3-clip"><StripImg mood={mood} strip={strip} /></span>
-      <AvatarOverlay mood={mood} size={size} />
+    <span className={faceClass("av av3", mood, paused, className)} style={sizeVar(size)} aria-hidden="true">
+      <AvatarTileSvg tile={look.tile} size={size} className="av-body" />
+      <span className="av3-clip av-body"><StripImg mood={mood} strip={strip} /></span>
+      <AvatarOverlay mood={markMood(mood, paused)} size={size} />
     </span>
   );
 }
@@ -86,7 +105,7 @@ function StripImg({ mood, strip }: { mood: AvatarMood; strip: string }) {
 
 /** The live 3D animal: the shared 3D context draws into this face's canvas every frame while it is on screen. Until
  *  the first live picture is drawn the strip (or the flat animal) shows; if 3D can't run, the flat face replaces it. */
-function LiveFace({ look, mood, size, className, strip }: FaceProps & { strip: string | null }) {
+function LiveFace({ look, mood, paused, size, className, strip }: FaceProps & { strip: string | null }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const view = useRef<LiveView | null>(null);
   const latest = useRef({ animal: look.animal, mood });
@@ -107,15 +126,16 @@ function LiveFace({ look, mood, size, className, strip }: FaceProps & { strip: s
     };
   }, []);
   useEffect(() => view.current?.set({ animal: look.animal, mood }), [look.animal, mood, on]);
-  if (on === false) return strip ? <StripFace look={look} mood={mood} size={size} className={className} strip={strip} /> : <FlatFace look={look} mood={mood} size={size} className={className} />;
+  const p = { look, mood, paused, size };
+  if (on === false) return strip ? <StripFace {...p} className={className} strip={strip} /> : <FlatFace {...p} className={className} />;
   return (
-    <span className={`av av3 live ${mood}${className ? ` ${className}` : ""}`} style={sizeVar(size)} aria-hidden="true">
-      <AvatarTileSvg tile={look.tile} size={size} />
-      <span className="av3-clip">
+    <span className={faceClass("av av3 live", mood, paused, className)} style={sizeVar(size)} aria-hidden="true">
+      <AvatarTileSvg tile={look.tile} size={size} className="av-body" />
+      <span className="av3-clip av-body">
         <canvas ref={canvas} className="av3-live" />
-        {!on && (strip ? <StripImg mood={mood} strip={strip} /> : <FlatFace look={look} mood={mood} size={size} className="av3-wait" />)}
+        {!on && (strip ? <StripImg mood={mood} strip={strip} /> : <FlatFace {...p} paused={false} className="av3-wait" />)}
       </span>
-      <AvatarOverlay mood={mood} size={size} />
+      <AvatarOverlay mood={markMood(mood, paused)} size={size} />
     </span>
   );
 }
@@ -178,6 +198,33 @@ export function saveBotName(bot: NamedBot, name: string): Promise<SavedAvatars> 
   const cur = saved ?? {};
   const { name: _, ...rest } = cur[bot] ?? {};
   return change({ ...cur, [bot]: name ? { ...rest, name } : rest }, () => req<SavedAvatars>("PUT", `/api/avatars/${bot}/name`, { name }));
+}
+
+/**
+ * Gives a teammate added from the gallery its look and saves it (every board), so it never changes by itself later:
+ * the look it already has saved, else galleryLook (its default, moved off any animal an AI wears now). Waits for the
+ * saved choices first. Returns the look; a failed save throws (the look still shows until the page reloads).
+ */
+export async function giveGalleryLook(handle: string): Promise<AvatarLook> {
+  await loadAvatars();
+  const cur = saved ?? {};
+  const look = galleryLook(handle, cur);
+  const e = cur[avatarKey(handle)];
+  if (e && typeof e === "object" && cleanAvatarLook(e).animal) return look;
+  await saveAvatar(handle, look);
+  return look;
+}
+
+/**
+ * A teammate was renamed: its saved look (if any) moves to the new name, so the face stays the same. The server's
+ * rename doesn't move looks. Waits for the saved choices first; a failed save throws.
+ */
+export async function moveLook(from: string, to: string): Promise<void> {
+  await loadAvatars();
+  const e = cleanAvatarLook((saved ?? {})[avatarKey(from)]);
+  if (!e.animal && !e.tile) return;
+  await saveAvatar(to, { ...avatarFor(from, saved), ...e });
+  await resetAvatar(from);
 }
 
 /** Drops the saved choice: the default look comes back (a named bot's name stays). */

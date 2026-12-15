@@ -487,6 +487,8 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     let stop = schedules.start();
     core.on_stop("schedules", stop);
     team.set_ticket_cards(Arc::new(ckanban_board::tickets::wiring::SquadCards { tickets: core.tickets.clone() }));
+    // Teammates and the gallery: which AI can run, and each AI's models and efforts, from the hand-off's readiness.
+    team.set_ais(runs.clone());
     // R12: the learner watches tickets settle; new tickets get a parent suggestion.
     let extras = ckanban_board::extras::Extras::new(&core, ckanban_board::extras::side_caller());
     extras.start();
@@ -1761,6 +1763,8 @@ impl BoardMode {
         let (m2, cat) = (mcp.clone(), self.catalog.clone());
         signin.set_lists(Arc::new(move || m2.claude_list()), Arc::new(move || cat.kept().map(|v| (*v).clone()).unwrap_or_default()));
         let claude = outside::claude_signin::ClaudeSignIn::new(outside::claude_signin::Options::new(), self.root.clone(), emit.clone());
+        // Whether Claude is signed in, for the AI list, the hand-off, the gallery and huddles.
+        self.catalog.set_claude_login(Arc::new(outside::claude_signin::CanRun(claude.clone())));
         let cloudflare = self.cloudflare_setup();
         let o = Arc::new(Outside { mcp: mcp.clone(), signin, phone: phone.clone(), agents, bugs, claude: claude.clone(), cloudflare });
         if self.outside.set(o).is_ok() {
@@ -2044,6 +2048,11 @@ impl BoardMode {
                 // poll only while someone wants them.
                 if matches!(own, Own::ProvidersRefresh) || query_value(query, "usage").as_deref() == Some("1") {
                     self.catalog.want_usage();
+                }
+                if matches!(own, Own::ProvidersRefresh)
+                    && let Some(o) = self.outside.get()
+                {
+                    o.claude.check_now().await;
                 }
                 let v = if matches!(own, Own::ProvidersRefresh) { self.catalog.refresh(usage).await } else { self.catalog.list(usage).await };
                 self.json_at(StatusCode::OK, &v)

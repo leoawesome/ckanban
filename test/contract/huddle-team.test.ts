@@ -82,10 +82,10 @@ describe("huddle room", () => {
     expect((await d.api("POST", `${base}/huddles/${h.id}/participants`, { preset: "no-such" })).status).toBe(400);
     const added = await d.api("POST", `${base}/huddles/${h.id}/participants`, { preset: "qa", focus: "the form" });
     expect(added.status).toBe(201);
-    expect(added.data.added).toEqual([expect.objectContaining({ handle: "qa", role: "QA tester", focus: "the form", kind: "agent", mode: "monitor" })]);
+    expect(added.data.added).toEqual([expect.objectContaining({ handle: "qa", role: "qa", focus: "the form", kind: "agent", mode: "monitor" })]);
     expect(added.text).not.toContain("token");
     expect(added.data.huddle.participants.map((p: any) => p.handle)).toEqual(["you", "main", "reviewer", "qa"]);
-    expect(messages(h.id).some((m: any) => m.text === "@you added @qa (QA tester: the form).")).toBe(true);
+    expect(messages(h.id).some((m: any) => m.text === "@you added @qa (qa: the form).")).toBe(true);
     // Room for 4 non-human participants: main, reviewer, qa and one more.
     expect((await d.api("POST", `${base}/huddles/${h.id}/participants`, { preset: "security", count: 2 })).status).toBe(409);
 
@@ -209,9 +209,14 @@ describe("huddle room", () => {
     const saved = await d.api("POST", `${base}/huddles/${h.id}/learnings/l1/save`, {});
     expect(saved.status).toBe(200);
     expect(saved.data).toMatchObject({ id: "l1", status: "saved", target: "phone-walker" });
-    expect(readJson(join(d.home, "profiles", SLUG, "huddle-presets.json"))).toEqual([
-      { name: "phone-walker", role: "Phone walker", prompt: "Walk the app on a phone.", model: null, mode: "tagged", workspace: "shared", lead: false, canEdit: false },
+    // Saved as a teammate with its own AI (the gallery's), no label.
+    // (The board file also holds the teammates earlier huddles here added from the gallery.)
+    const savedFile = readJson(join(d.home, "profiles", SLUG, "huddle-presets.json")).filter((p: any) => p.name === "phone-walker");
+    expect(savedFile).toEqual([
+      expect.objectContaining({ name: "phone-walker", prompt: "Walk the app on a phone.", mode: "tagged", workspace: "shared", lead: false, canEdit: false, providerPicked: false, gallery: null }),
     ]);
+    expect(["claude", "codex", "gemini", "grok"]).toContain(savedFile[0].provider);
+    expect(savedFile[0].role).toBeUndefined();
     expect((await d.api("POST", `${base}/huddles/${h.id}/learnings/l1/save`, {})).status).toBe(409);
     const dropped = await d.api("POST", `${base}/huddles/${h.id}/learnings/l2/discard`, {});
     expect(dropped.status).toBe(200);
@@ -392,6 +397,13 @@ describe("auto huddle", () => {
     expect(h1.participants.map((p: any) => p.handle)).toEqual(["you", "main", "security"]);
     // No lead among the helpers: the one reviewer reports to @main, which hosts.
     expect(h1.participants.filter((p: any) => p.lead && p.handle !== "main" && p.handle !== "you")).toEqual([]);
+    // The board had no @security: it came from the gallery, with one huddle line and one ticket note.
+    const added1 = /^Added @security from the gallery, on (Claude|Codex)\.$/;
+    const msgs1 = readJsonl(join(a.home, "profiles", A, "huddles", `${h1.id}.messages.jsonl`)).map((m: any) => m.text);
+    expect(msgs1.filter((t: string) => added1.test(t)).length).toBe(1);
+    const notes1 = (await a.api("GET", `/api/profiles/${A}/tickets/${small.id}/comments`)).data.map((c: any) => c.text);
+    expect(notes1.filter((t: string) => /^Added @security from the gallery, on (Claude|Codex)\. /.test(t)).length).toBe(1);
+    expect(readJson(join(a.home, "profiles", A, "huddle-presets.json")).find((p: any) => p.name === "security")).toMatchObject({ gallery: "security", addedBy: "review" });
     expect((await a.api("POST", `/api/profiles/${A}/huddles/${h1.id}/close`, {})).data.status).toBe("closed");
 
     const star = (await a.api("POST", `/api/profiles/${A}/tickets`, { title: "Billing", body: "Build it." })).data;
@@ -401,6 +413,9 @@ describe("auto huddle", () => {
     const h2 = JSON.parse(big.text).huddle;
     expect(h2.template).toBe("auto-review-important");
     expect(h2.participants.map((p: any) => p.handle)).toContain("blast-radius");
+    // @security is the board's now; the others come from the gallery the same way.
+    const msgs2 = readJsonl(join(a.home, "profiles", A, "huddles", `${h2.id}.messages.jsonl`)).map((m: any) => m.text);
+    expect(msgs2.filter((t: string) => /^Added @reviewer, @blast-radius, @qa and @qa-lead from the gallery, on (Claude|Codex)\.$/.test(t)).length).toBe(1);
     expect((await a.api("POST", `/api/profiles/${A}/huddles/${h2.id}/close`, {})).data.status).toBe("closed");
   }, 90_000);
 });

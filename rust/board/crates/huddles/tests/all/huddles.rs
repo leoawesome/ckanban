@@ -208,7 +208,8 @@ fn learnings_wait_for_the_user_and_save_as_teammates() {
     assert_eq!(st, 200, "{saved}");
     assert_eq!(saved["target"], "phone-walker");
     let presets: Value = serde_json::from_str(&fs::read_to_string(b.root.join("profiles/b/huddle-presets.json")).unwrap()).unwrap();
-    assert_eq!(presets[0]["name"], "phone-walker");
+    // (The @reviewer the huddle's start added from the gallery is in the file too.)
+    assert!(presets.as_array().unwrap().iter().any(|p| p["name"] == "phone-walker"), "{presets}");
     assert_eq!(call(&b, "POST", &format!("/{hid}/learnings/l1/save"), Value::Null, None, None).0, 409);
 }
 
@@ -292,7 +293,8 @@ fn reads_while_changing_never_look_like_an_outside_edit() {
         r.join().unwrap();
     }
     assert!(!messages(&b, &hid).iter().any(|m| m["text"].as_str().unwrap().contains("edited outside")));
-    assert_eq!(on_disk(&b, &hid)["seq"], 61);
+    // The start line, the gallery line for the @reviewer it added, and the 60 messages.
+    assert_eq!(on_disk(&b, &hid)["seq"], 62);
 }
 
 #[test]
@@ -580,4 +582,33 @@ fn the_ticket_is_woken_only_when_idle_in_planning_or_review() {
             assert!(asks[0].contains(&format!("huddles/{hid}/summary.md")), "{asks:?}");
         }
     }
+}
+
+#[test]
+fn a_held_seat_holds_back_no_idle_nudge_and_one_paused_for_good_lets_the_huddle_go_quiet() {
+    use ckanban_board_huddles::huddles::service::obj;
+    use ckanban_board_huddles::huddles::start::QUIET;
+    let b = board();
+    let t = ticket(&b, "Held host");
+    let (st, h) = call(&b, "POST", "", json!({ "ticketId": t, "roster": [{ "preset": "reviewer" }, { "preset": "qa" }] }), None, None);
+    assert_eq!(st, 201, "{h}");
+    let hid = h["id"].as_str().unwrap().to_string();
+    // @qa asks @reviewer something; @reviewer is paused (no AI can run, no known reset) and can't answer.
+    let agent = format!("{hid}/qa/{}", token(&b, &hid, "qa"));
+    let (st, _) = call(&b, "POST", &format!("/{hid}/messages"), json!({ "text": "@reviewer can you check the login?" }), Some(&format!("b/{t}")), Some(&agent));
+    assert_eq!(st, 201);
+    let paused = json!({ "state": "paused", "since": "2026-12-01T00:00:00.000Z", "until": null, "reason": "Claude isn't signed in", "from": "claude", "to": null });
+    b.hs.op(|hs| {
+        for p in ["main", "qa"] {
+            hs.update_p("b", &hid, p, obj([("cursor", json!(999)), ("status", json!("idle"))])).unwrap();
+        }
+        hs.update_p("b", &hid, "reviewer", obj([("status", json!("paused")), ("aiState", paused.clone())])).unwrap();
+    });
+    // Nothing else goes on: the host is nudged after the idle time, the held seat doesn't switch that off.
+    let later = ckanban_core::time::now_ms() + 3_600_000.0;
+    b.hs.op(|hs| hs.idle_check("b", &hid, later)).unwrap();
+    assert!(messages(&b, &hid).iter().any(|m| m["text"].as_str().unwrap_or("").starts_with("Huddle idle for ")), "no idle nudge");
+    // Paused with no time to come back, it doesn't keep the huddle from going quiet either.
+    b.hs.op(|hs| hs.update_p("b", &hid, "main", obj([("cursor", json!(999))]))).unwrap();
+    assert_eq!(b.hs.live_for_start("b", &t)[0].state, QUIET);
 }

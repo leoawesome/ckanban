@@ -7,6 +7,7 @@
 //! share of a plan's window.
 
 pub mod catalog;
+pub mod choice;
 pub mod clean;
 pub mod claude;
 pub mod history;
@@ -92,7 +93,7 @@ pub fn conversation_provider(t: &Map<String, Value>) -> Option<&str> {
 
 /// The board settings that pick the AI of the board's own helpers (Settings, AI): huddle helpers, the Telegram front
 /// desk and short helper answers (side calls: naming, linker, learner, Say it simpler, Help me understand...). Missing,
-/// null or unknown: Claude.
+/// null or unknown: Claude, except `huddleProvider`, where it means the first AI that can run (`choice::huddle_ai`).
 pub const HUDDLE_AI: &str = "huddleProvider";
 pub const FRONT_DESK_AI: &str = "frontDeskProvider";
 pub const HELPER_AI: &str = "helperProvider";

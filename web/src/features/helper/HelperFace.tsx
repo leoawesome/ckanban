@@ -2,7 +2,7 @@
 // a mood. One place draws it, so the huddle chat, People pane, session view, header stack and the Huddles list all
 // match. The user (@you) keeps a person face.
 import { AvatarFace, useAvatar } from "../avatar/AvatarFace";
-import type { AvatarMood } from "../avatar/avatarLook";
+import type { FaceMood } from "../avatar/avatarLook";
 import { participantMood } from "../avatar/avatarMood";
 
 export interface FacePerson {
@@ -12,7 +12,7 @@ export interface FacePerson {
 }
 
 /** One face, `size` px square. Corner marks show from 24px up (smaller, they are a speck). */
-export function HelperFace({ p, size = 20, mood = "idle", className }: { p: FacePerson; size?: number; mood?: AvatarMood; className?: string }) {
+export function HelperFace({ p, size = 20, mood = "idle", className }: { p: FacePerson; size?: number; mood?: FaceMood; className?: string }) {
   const look = useAvatar(p);
   return <AvatarFace look={look} mood={mood} size={size} className={`helper-face${className ? ` ${className}` : ""}`} />;
 }

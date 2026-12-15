@@ -16,20 +16,48 @@ pub fn session_missing(error: &str, events: &[Value]) -> bool {
         })
 }
 
+/// Claude Code's words when it isn't signed in (any more).
+fn login_re() -> &'static Regex {
+    static LOGIN: OnceLock<Regex> = OnceLock::new();
+    LOGIN.get_or_init(|| Regex::new(r"(?i-u:Please run /login)").expect("login regex"))
+}
+
+/// A run's event says Claude isn't signed in: its error result ("Not logged in · Please run /login"). Claude's own
+/// answers that only quote those words are no error results.
+pub fn signed_out(ev: &Value) -> bool {
+    ev.get("type").and_then(Value::as_str) == Some("result")
+        && ev.get("is_error") == Some(&Value::Bool(true))
+        && ev.get("result").and_then(Value::as_str).is_some_and(|t| login_re().is_match(t))
+}
+
 /// `claudeSetupHint`: a run that failed because Claude Code isn't installed or signed in, in plain words; None for
 /// any other failure.
 pub fn claude_setup_hint(error: &str) -> Option<&'static str> {
     static MISSING: OnceLock<Regex> = OnceLock::new();
-    static LOGIN: OnceLock<Regex> = OnceLock::new();
     let missing = MISSING.get_or_init(|| {
         Regex::new(r#"(?i-u:failed to start )[^\n\r\u{2028}\u{2029}]*(?i-u:claude)|(?i-u:Executable not found in \$PATH: "?claude"?)"#).expect("setup regex")
     });
-    let login = LOGIN.get_or_init(|| Regex::new(r"(?i-u:Please run /login)").expect("login regex"));
     if missing.is_match(error) {
         return Some("Claude Code isn't installed, or the board can't find it. Install it from https://claude.com/claude-code and sign in, then start the ticket again. If it still fails, run `ckanban install` in Terminal so the board finds Claude Code.");
     }
-    if login.is_match(error) {
+    if login_re().is_match(error) {
         return Some("Claude Code isn't signed in. Open Terminal, type `claude`, sign in, then start the ticket again.");
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_an_error_result_means_signed_out() {
+        let out = json!({ "type": "result", "subtype": "success", "is_error": true, "result": "Not logged in · Please run /login" });
+        assert!(signed_out(&out));
+        assert!(signed_out(&json!({ "type": "result", "is_error": true, "result": "OAuth token has expired · Please run /login" })));
+        assert!(!signed_out(&json!({ "type": "result", "is_error": false, "result": "The docs say: Please run /login" })));
+        assert!(!signed_out(&json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": "Please run /login" }] } })));
+        assert!(!signed_out(&json!({ "type": "result", "is_error": true, "result": "API Error: 529 overloaded" })));
+    }
 }

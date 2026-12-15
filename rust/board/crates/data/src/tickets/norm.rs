@@ -106,7 +106,7 @@ pub fn kind_pick(provider: &str, kind: Option<&str>, profile: Option<&serde_json
 pub const OTHER_AIS: [&str; 3] = [crate::provider::CODEX, crate::provider::GEMINI, crate::provider::GROK];
 
 /// Codex's reasoning levels (its `model/list` gives each model's own; these are every name it uses).
-pub const CODEX_EFFORTS: [&str; 8] = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+pub const CODEX_EFFORTS: [&str; 8] = crate::provider::catalog::CODEX_EFFORTS;
 
 /// Gemini's thinking levels (agy's model ids end with one of them).
 pub const GEMINI_EFFORTS: [&str; 4] = crate::provider::catalog::ID_EFFORTS;

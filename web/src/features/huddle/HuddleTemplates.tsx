@@ -7,6 +7,7 @@ import { usePlanRate } from "../../hooks/usePlanTotals";
 import { useSquadSave } from "../team/SquadCard";
 import { personHandle } from "../team/squadText";
 import { resetTitle, scopeChip, usageText } from "../team/teamText";
+import { TeammateAvatar } from "../team/Team";
 
 type Draft = { name: string; label: string; description: string; rounds: string; budget: string; report: string; hostRules: string; roster: RosterDraft };
 
@@ -212,6 +213,8 @@ export function TeamSquads({ slug, squads, loading, filtered, presets, usage, st
             <div className="tt-people">
               {t.roster.map((e, i) => (
                 <span key={i} className={e.host ? "tt-person host" : "tt-person"}>
+                  {/* The teammate's face with its AI's badge (a seat the board doesn't have yet: its face alone). */}
+                  <TeammateAvatar name={e.preset ?? e.handle ?? e.role ?? "agent"} size={22} ai={presets?.find((p) => p.name === (e.preset ?? e.handle))?.provider ?? null} />
                   @{e.handle ?? e.preset ?? e.role}{e.count && e.count > 1 ? ` ×${e.count}` : ""}{e.host ? " · host" : ""}
                 </span>
               ))}

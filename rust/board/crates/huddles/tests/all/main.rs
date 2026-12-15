@@ -4,3 +4,4 @@
 //! environment variable other tests read) stays a file of its own in `tests/`.
 
 mod huddles;
+mod seats;

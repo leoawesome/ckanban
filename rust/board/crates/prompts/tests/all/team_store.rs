@@ -27,6 +27,24 @@ fn read(p: &Path) -> Value {
     serde_json::from_str(&fs::read_to_string(p).unwrap()).unwrap()
 }
 
+/// The file's text without each teammate's `updatedAt` line (the save stamps the time; a squad seat naming a gallery
+/// entry picks the teammate edited last).
+fn without_saved_at(text: &str) -> String {
+    let mut out = String::new();
+    for l in text.split_inclusive('\n') {
+        if l.trim_start().starts_with("\"updatedAt\": \"20") {
+            // The line before it ends with a comma it no longer needs.
+            if out.ends_with(",\n") {
+                out.truncate(out.len() - 2);
+                out.push('\n');
+            }
+            continue;
+        }
+        out.push_str(l);
+    }
+    out
+}
+
 #[test]
 fn squads_make_teammates_refuse_a_taken_name_and_wait_for_their_cards() {
     let tmp = tempfile::tempdir().unwrap();
@@ -40,10 +58,10 @@ fn squads_make_teammates_refuse_a_taken_name_and_wait_for_their_cards() {
     assert_eq!(v["teammates"], json!({ "created": ["walker"], "reused": [] }));
     assert_eq!(v["squad"]["roster"], json!([{ "handle": "walker", "preset": "walker" }]));
     assert_eq!(v["squad"]["source"], "board");
-    let presets = fs::read_to_string(root.join("profiles/b/huddle-presets.json")).unwrap();
+    let presets = without_saved_at(&fs::read_to_string(root.join("profiles/b/huddle-presets.json")).unwrap());
     assert_eq!(
         presets,
-        "[\n  {\n    \"name\": \"walker\",\n    \"role\": \"Walker\",\n    \"prompt\": \"Walk.\",\n    \"model\": null,\n    \"mode\": \"tagged\",\n    \"workspace\": \"shared\",\n    \"lead\": false,\n    \"canEdit\": false\n  }\n]\n"
+        "[\n  {\n    \"name\": \"walker\",\n    \"prompt\": \"Walk.\",\n    \"provider\": \"claude\",\n    \"model\": null,\n    \"effort\": null,\n    \"providerPicked\": false,\n    \"gallery\": null,\n    \"mode\": \"tagged\",\n    \"workspace\": \"shared\",\n    \"lead\": false,\n    \"canEdit\": false,\n    \"addedBy\": null,\n    \"addedAt\": null\n  }\n]\n"
     );
     assert!(read(&root.join("profiles/b/huddle-templates.json"))[0]["name"] == "walk-squad");
 
@@ -139,8 +157,10 @@ fn teammates_move_between_levels_and_reset() {
     assert_eq!(call(&team, "DELETE", "profiles/b/huddle-presets/built-in", Value::Null, false).0, 409);
     let (_, v) = call(&team, "PUT", "profiles/b/huddle-presets/reviewer", json!({ "prompt": "Mine." }), false);
     assert_eq!((v["source"].clone(), v["base"].clone()), (json!("board"), json!("builtin")));
+    // Built-ins are gallery entries now, not teammates: nothing shows again in its place.
     let (_, v) = call(&team, "DELETE", "profiles/b/huddle-presets/reviewer", Value::Null, false);
-    assert_eq!(v["reset"], true);
+    assert_eq!(v["reset"], false);
+    assert!(v["presets"].as_array().unwrap().iter().all(|p| p["name"] != "reviewer"));
     // The body is required where Bun reads one; other methods and lengths are 404.
     assert_eq!(call(&team, "POST", "profiles/b/huddle-presets", Value::Null, false), (400, json!({ "error": "invalid JSON body" })));
     assert_eq!(call(&team, "GET", "profiles/b/huddle-presets/x", Value::Null, false).0, 404);
@@ -182,4 +202,248 @@ fn role_notes_are_markdown_files_by_scope() {
     assert_eq!(call(&team, "PUT", "profiles/b/huddle-notes/reviewer/general", json!({ "notes": [] }), true).0, 403);
     // A board name can't walk out of profiles/.
     assert_eq!(call(&team, "GET", "profiles/../huddle-notes", Value::Null, false).0, 404);
+}
+
+/// The AIs as a test board sees them: Claude ready or not, Codex ready with two models.
+struct Ais {
+    claude: bool,
+}
+
+impl ckanban_board_prompts::team::ai::AiSource for Ais {
+    fn ais(&self) -> Vec<AiInfo> {
+        let mut list = choice::offline_ais();
+        list[0].ready = self.claude;
+        list[0].why = (!self.claude).then(|| "Claude isn't signed in.".to_string());
+        list[1] = AiInfo {
+            id: "codex",
+            ready: true,
+            why: None,
+            at_limit: false,
+            reset_at: None,
+            models: vec![
+                ModelChoice { id: "gpt-6.1-sol".into(), label: "GPT-6.1 Sol".into(), efforts: ["low", "medium", "high", "xhigh"].map(String::from).to_vec(), default: true, default_effort: Some("medium".into()) },
+                ModelChoice { id: "gpt-6.1-mini".into(), label: "GPT-6.1 Mini".into(), efforts: ["low", "medium"].map(String::from).to_vec(), default: false, default_effort: None },
+            ],
+        };
+        list
+    }
+}
+
+use ckanban_board_prompts::provider::ModelChoice;
+use ckanban_board_prompts::provider::choice::{self, AiInfo};
+
+#[test]
+fn old_teammate_and_squad_files_load_and_changed_builtins_stay_the_users() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    board(root, "b");
+    let team = Team::new(root);
+    // As older boards wrote them: a label, a Claude model and no AI; a changed built-in; fields this board can't read.
+    let old = json!([
+        { "name": "old-helper", "role": "Old helper", "prompt": "Help out. Then stop.", "model": "sonnet", "mode": "tagged", "workspace": "shared", "lead": false, "canEdit": false },
+        { "name": "reviewer", "role": "My reviewer", "prompt": "Review my way.", "model": null, "mode": "tagged", "workspace": "shared", "lead": false, "canEdit": false },
+        { "name": "odd", "prompt": "Odd one.", "provider": "openai", "addedBy": 5, "effort": 3, "providerPicked": "yes" },
+    ]);
+    fs::write(root.join("profiles/b/huddle-presets.json"), old.to_string()).unwrap();
+    fs::write(root.join("profiles/b/huddle-templates.json"), json!([{ "name": "pair", "label": "Pair", "roster": [{ "preset": "old-helper", "model": "sonnet" }] }]).to_string()).unwrap();
+
+    let (s, list) = call(&team, "GET", "profiles/b/huddle-presets", Value::Null, false);
+    assert_eq!(s, 200);
+    let names: Vec<&str> = list.as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap()).collect();
+    // @main and the user's own; the built-ins the user never changed are gallery entries, not teammates.
+    assert_eq!(names, ["main", "reviewer", "odd", "old-helper"]);
+    let get = |n: &str| list.as_array().unwrap().iter().find(|p| p["name"] == n).unwrap().clone();
+    let reviewer = get("reviewer");
+    assert_eq!((reviewer["builtin"].clone(), reviewer["gallery"].clone(), reviewer["prompt"].clone()), (json!(false), json!("reviewer"), json!("Review my way.")));
+    assert!(reviewer.get("role").is_none());
+    let old_helper = get("old-helper");
+    assert_eq!((old_helper["provider"].clone(), old_helper["model"].clone(), old_helper["about"].clone()), (json!("claude"), json!("sonnet"), json!("Help out.")));
+    assert_eq!(get("odd")["provider"], "claude");
+    assert_eq!(get("main")["builtin"], true);
+    // The squad file still loads.
+    let (s, squads) = call(&team, "GET", "profiles/b/huddle-templates", Value::Null, false);
+    assert_eq!(s, 200);
+    assert!(squads.as_array().unwrap().iter().any(|t| t["name"] == "pair"));
+
+    // Claude can't run: the old Claude teammate follows the gallery rule (Codex, its default model, closest effort).
+    team.set_ais(Arc::new(Ais { claude: false }));
+    let (_, list) = call(&team, "GET", "profiles/b/huddle-presets", Value::Null, false);
+    let old_helper = list.as_array().unwrap().iter().find(|p| p["name"] == "old-helper").unwrap().clone();
+    assert_eq!((old_helper["provider"].clone(), old_helper["model"].clone(), old_helper["providerPicked"].clone()), (json!("codex"), json!("gpt-6.1-sol"), json!(false)));
+    // Nothing was written back.
+    assert_eq!(read(&root.join("profiles/b/huddle-presets.json")), old);
+}
+
+#[test]
+fn saving_checks_the_ai_model_and_effort_and_switching_ai_resets_the_model() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    board(root, "b");
+    let team = Team::new(root);
+    team.set_ais(Arc::new(Ais { claude: true }));
+    let (s, v) = call(&team, "POST", "profiles/b/huddle-presets", json!({ "name": "t", "prompt": "Test.", "provider": "claude", "model": "opus", "effort": "max" }), false);
+    assert_eq!(s, 201, "{v}");
+    assert_eq!((v["provider"].clone(), v["model"].clone(), v["effort"].clone(), v["providerPicked"].clone()), (json!("claude"), json!("opus"), json!("max"), json!(true)));
+    // To Codex with no model named: its default model, and Claude's max becomes Codex's closest, xhigh.
+    let (s, v) = call(&team, "PUT", "profiles/b/huddle-presets/t", json!({ "provider": "codex" }), false);
+    assert_eq!(s, 200, "{v}");
+    assert_eq!((v["provider"].clone(), v["model"].clone(), v["effort"].clone()), (json!("codex"), json!("gpt-6.1-sol"), json!("xhigh")));
+    // A choice the AI would refuse is never saved.
+    let before = fs::read_to_string(root.join("profiles/b/huddle-presets.json")).unwrap();
+    let (s, v) = call(&team, "PUT", "profiles/b/huddle-presets/t", json!({ "model": "opus" }), false);
+    assert_eq!(s, 400);
+    assert!(v["error"].as_str().unwrap().starts_with("Codex has no model \"opus\""), "{v}");
+    let (s, v) = call(&team, "PUT", "profiles/b/huddle-presets/t", json!({ "model": "gpt-6.1-mini", "effort": "high" }), false);
+    assert_eq!(s, 400);
+    assert!(v["error"].as_str().unwrap().contains("offers the efforts low, medium"), "{v}");
+    assert_eq!(call(&team, "PUT", "profiles/b/huddle-presets/t", json!({ "provider": "openai" }), false).0, 400);
+    assert_eq!(fs::read_to_string(root.join("profiles/b/huddle-presets.json")).unwrap(), before);
+}
+
+#[test]
+fn the_gallery_lists_entries_with_this_boards_ai_and_adds_teammates_from_them() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    board(root, "b");
+    let team = Team::new(root);
+    team.set_ais(Arc::new(Ais { claude: true }));
+    let (s, g) = call(&team, "GET", "profiles/b/teammate-gallery", Value::Null, false);
+    assert_eq!(s, 200);
+    let entries = g["entries"].as_array().unwrap();
+    let names: Vec<&str> = entries.iter().map(|e| e["name"].as_str().unwrap()).collect();
+    assert!(!names.contains(&"main") && names.contains(&"qa-lead") && names.contains(&"blast-radius"));
+    let designer = entries.iter().find(|e| e["name"] == "designer").unwrap();
+    assert_eq!((designer["provider"].clone(), designer["reason"].clone(), designer["have"].clone()), (json!("claude"), json!("because Claude is signed in"), Value::Null));
+    assert_eq!(designer["standInText"], "When Claude can't run, uses Codex in huddles.");
+    assert!(designer["avatar"]["animal"].is_string());
+    assert_eq!(g["ais"].as_array().unwrap().len(), 4);
+
+    // Added to this board by default; a taken name gets a suffix; the reply says where it went.
+    let (s, v) = call(&team, "POST", "profiles/b/teammate-gallery/designer", Value::Null, false);
+    assert_eq!(s, 201, "{v}");
+    assert_eq!((v["teammate"]["name"].clone(), v["scope"].clone(), v["where"].clone()), (json!("designer"), json!("board"), json!("this board")));
+    assert_eq!((v["teammate"]["gallery"].clone(), v["teammate"]["providerPicked"].clone(), v["teammate"]["provider"].clone()), (json!("designer"), json!(false), json!("claude")));
+    let (s, v) = call(&team, "POST", "profiles/b/teammate-gallery/designer", json!({ "scope": "global" }), false);
+    assert_eq!(s, 201, "{v}");
+    assert_eq!((v["teammate"]["name"].clone(), v["where"].clone()), (json!("designer-2"), json!("all boards")));
+    let (_, g) = call(&team, "GET", "profiles/b/teammate-gallery", Value::Null, false);
+    let designer = g["entries"].as_array().unwrap().iter().find(|e| e["name"] == "designer").unwrap().clone();
+    assert_eq!(designer["have"], json!({ "name": "designer", "scope": "board" }));
+    // Undo is a plain delete.
+    let parts: Vec<String> = ["profiles", "b", "huddle-presets", "designer-2"].map(String::from).to_vec();
+    let a = routes::answer(&team, &Call { method: "DELETE", parts: &parts, scope: Some("global".into()), from_run: false, body: b"" });
+    assert_eq!(a.status, 200, "{}", a.value);
+    assert_eq!(read(&root.join("huddle-presets.json")), json!([]));
+
+    // Only Codex can run: the gallery says so, and adds on Codex with its default model and effort.
+    team.set_ais(Arc::new(Ais { claude: false }));
+    let (_, g) = call(&team, "GET", "profiles/b/teammate-gallery", Value::Null, false);
+    assert_eq!(g["default"]["provider"], "codex");
+    assert_eq!(g["default"]["reason"], "because this board only has Codex");
+    assert_eq!(g["default"]["standInText"], "When Codex can't run, no other AI here can stand in.");
+    let (_, v) = call(&team, "POST", "profiles/b/teammate-gallery/qa-lead", Value::Null, false);
+    assert_eq!((v["teammate"]["provider"].clone(), v["teammate"]["model"].clone(), v["teammate"]["effort"].clone()), (json!("codex"), json!("gpt-6.1-sol"), json!("medium")));
+    // Auto-add (a review or squad) marks who added it.
+    let v = team.add_from_gallery("b", "security", None, Some("review")).unwrap();
+    assert_eq!(v["teammate"]["addedBy"], "review");
+    assert!(v["teammate"]["addedAt"].as_str().unwrap().ends_with('Z'));
+
+    assert_eq!(call(&team, "POST", "profiles/b/teammate-gallery/main", Value::Null, false).0, 404);
+    assert_eq!(call(&team, "POST", "profiles/b/teammate-gallery/nope", Value::Null, false).0, 404);
+    assert_eq!(call(&team, "POST", "profiles/b/teammate-gallery/qa", Value::Null, true).0, 403);
+    assert_eq!(call(&team, "POST", "profiles/b/teammate-gallery/qa", json!({ "scope": "everywhere" }), false).0, 400);
+    assert_eq!(call(&team, "GET", "profiles/nope/teammate-gallery", Value::Null, false).0, 404);
+}
+
+#[test]
+fn renaming_a_teammate_updates_the_squads_that_name_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    board(root, "b");
+    fs::create_dir_all(root.join("profiles/c")).unwrap();
+    fs::write(root.join("profiles/c/profile.json"), r#"{"name":"C","slug":"c","path":"/tmp/y","createdAt":"2026-11-02T00:00:00.000Z"}"#).unwrap();
+    let team = Team::new(root);
+    let save = |name: &str, scope: &str| assert_eq!(call(&team, "POST", "profiles/b/huddle-presets", json!({ "name": name, "prompt": "Help.", "scope": scope }), false).0, 201);
+    save("pixel", "board");
+    save("wide", "global");
+    let squad = |slug: &str, name: &str, roster: Value, scope: &str| {
+        let (s, v) = call(&team, "POST", &format!("profiles/{slug}/huddle-templates"), json!({ "name": name, "roster": roster, "scope": scope }), false);
+        assert_eq!(s, 201, "{v}");
+    };
+    squad("b", "looks", json!([{ "preset": "designer", "teammate": "pixel" }, { "preset": "pixel", "handle": "px" }, { "preset": "qa" }]), "board");
+    squad("b", "all-hands", json!([{ "preset": "wide" }]), "global");
+    squad("c", "c-squad", json!([{ "preset": "wide" }]), "board");
+
+    // A board teammate: this board's squads follow it (the pin and the seat), the handle stays.
+    assert_eq!(call(&team, "POST", "profiles/b/huddle-presets/pixel/rename", json!({ "name": "brush" }), true).0, 403);
+    let (s, v) = call(&team, "POST", "profiles/b/huddle-presets/pixel/rename", json!({ "name": "Brush" }), false);
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["teammate"]["name"], "brush");
+    assert_eq!(v["squads"], json!(["b:looks"]));
+    let looks = &read(&root.join("profiles/b/huddle-templates.json"))[0];
+    assert_eq!(looks["roster"], json!([{ "preset": "designer", "teammate": "brush" }, { "preset": "brush", "handle": "px" }, { "preset": "qa" }]));
+    assert!(read(&root.join("profiles/b/huddle-presets.json")).as_array().unwrap().iter().all(|p| p["name"] != "pixel"));
+
+    // An all-boards teammate: the all-boards squads and every board's.
+    let (s, v) = call(&team, "POST", "profiles/b/huddle-presets/wide/rename", json!({ "name": "everyone" }), false);
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["squads"], json!(["global:all-hands", "c:c-squad"]));
+    assert_eq!(read(&root.join("huddle-templates.json"))[0]["roster"], json!([{ "preset": "everyone" }]));
+    assert_eq!(read(&root.join("profiles/c/huddle-templates.json"))[0]["roster"], json!([{ "preset": "everyone" }]));
+
+    // Refused: a taken name, @main, a teammate the board doesn't have, no name.
+    assert_eq!(call(&team, "POST", "profiles/b/huddle-presets/brush/rename", json!({ "name": "everyone" }), false).0, 409);
+    assert_eq!(call(&team, "POST", "profiles/b/huddle-presets/brush/rename", json!({ "name": "main" }), false).0, 409);
+    assert_eq!(call(&team, "POST", "profiles/b/huddle-presets/main/rename", json!({ "name": "boss" }), false).0, 400);
+    assert_eq!(call(&team, "POST", "profiles/b/huddle-presets/nobody/rename", json!({ "name": "x" }), false).0, 404);
+    assert_eq!(call(&team, "POST", "profiles/b/huddle-presets/brush/rename", json!({}), false).0, 400);
+
+    // The squads list shows who fills each seat.
+    let (_, list) = call(&team, "GET", "profiles/b/huddle-templates", Value::Null, false);
+    let looks = list.as_array().unwrap().iter().find(|t| t["name"] == "looks").unwrap();
+    assert_eq!(looks["roster"][0]["fill"], json!({ "state": "teammate", "teammate": "brush", "inPlaceOf": "designer", "choices": [] }));
+    assert_eq!(looks["roster"][2]["fill"]["state"], "gallery");
+}
+
+#[test]
+fn a_gallery_teammate_follows_the_gallerys_prompt_until_the_user_edits_it() {
+    use ckanban_board_prompts::team::presets::prompt_hash;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    board(root, "b");
+    let team = Team::new(root);
+    team.set_ais(Arc::new(Ais { claude: true }));
+    team.add_from_gallery("b", "security", None, Some("review")).unwrap();
+    let live = call(&team, "GET", "profiles/b/teammate-gallery", Value::Null, false).1["entries"].as_array().unwrap().iter().find(|e| e["name"] == "security").unwrap()["prompt"].clone();
+    // The gallery's prompt changed since it was added (a later version of the board): it shows the new one.
+    let file = root.join("profiles/b/huddle-presets.json");
+    let mut saved = read(&file);
+    saved[0]["prompt"] = json!("An older security prompt.");
+    saved[0]["galleryPrompt"] = json!(prompt_hash("An older security prompt."));
+    fs::write(&file, saved.to_string()).unwrap();
+    let get = |team: &Team| call(team, "GET", "profiles/b/huddle-presets", Value::Null, false).1.as_array().unwrap().iter().find(|p| p["name"] == "security").unwrap().clone();
+    assert_eq!(get(&team)["prompt"], live);
+    // A save that leaves the prompt alone keeps following it.
+    assert_eq!(call(&team, "PUT", "profiles/b/huddle-presets/security", json!({ "effort": "high" }), false).0, 200);
+    assert_eq!(read(&file)[0]["galleryPrompt"], json!(prompt_hash(live.as_str().unwrap())));
+    // Edited by the user: it keeps the user's words from then on.
+    assert_eq!(call(&team, "PUT", "profiles/b/huddle-presets/security", json!({ "prompt": "My own security check." }), false).0, 200);
+    assert!(read(&file)[0].get("galleryPrompt").is_none_or(Value::is_null));
+    assert_eq!(get(&team)["prompt"], "My own security check.");
+}
+
+#[test]
+fn renaming_an_old_changed_builtin_keeps_its_gallery_link_and_a_builtin_name_is_free() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    board(root, "b");
+    let team = Team::new(root);
+    fs::write(root.join("profiles/b/huddle-presets.json"), json!([{ "name": "reviewer", "prompt": "Review my way." }]).to_string()).unwrap();
+    let (s, v) = call(&team, "POST", "profiles/b/huddle-presets/reviewer/rename", json!({ "name": "my-rev" }), false);
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["teammate"]["gallery"], "reviewer");
+    assert_eq!(read(&root.join("profiles/b/huddle-presets.json"))[0]["gallery"], "reviewer");
+    // A gallery entry's name the user has no teammate of is free, as it is for a new teammate.
+    let (s, v) = call(&team, "POST", "profiles/b/huddle-presets/my-rev/rename", json!({ "name": "designer" }), false);
+    assert_eq!(s, 200, "{v}");
 }

@@ -3,6 +3,8 @@
 //! of board mode.
 //!
 //! - `presets`, `templates`, `layers`: the three levels (built-in, global, board) and their checks.
+//! - `ai`: a teammate's AI, model and effort, settled on save and read; `gallery`: the built-ins as a gallery the board
+//!   adds teammates from.
 //! - `roster`: roster checks shared with the huddle start (R11a).
 //! - `notes`: role notes files and lessons.
 //! - `proposal`, `squad`: propose_teammate and propose_squad cards, saving a squad, "Save as squad…".
@@ -14,6 +16,8 @@
 //! fails when Bun's change and the file differ. `tests/fixtures/team.json` is the fixture table of every pure helper.
 
 pub use ckanban_board_base::team::jsv;
+pub mod ai;
+pub mod gallery;
 pub mod layers;
 pub mod notes;
 pub mod plan_review;
@@ -21,6 +25,7 @@ pub mod presets;
 pub mod proposal;
 pub mod roster;
 pub mod routes;
+pub mod seats;
 pub mod squad;
 pub mod store;
 pub mod templates;
@@ -38,7 +43,6 @@ use jsv::Obj;
 #[serde(rename_all = "camelCase")]
 pub struct Texts {
     pub generic_squad_system: String,
-    pub generic_squad_model: String,
     pub generic_squad_timeout_ms: u64,
     pub auto_review_findings: String,
     pub auto_review_read_only: String,

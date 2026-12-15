@@ -8,6 +8,12 @@ use serde_json::Value;
 use super::jsv::{self, Obj};
 use super::layers;
 use crate::prompts::js;
+use crate::provider::PROVIDER_IDS;
+use crate::provider::choice::{AiInfo, ai_id};
+
+/// Who added a teammate by itself (`addedBy`): an automatic review, or a squad that named a teammate the board lacked.
+/// Missing or null: the user did.
+pub const ADDED_BY: [&str; 2] = ["review", "squad"];
 
 /// The coordinator's preset: the host ticket's own session.
 pub const MAIN_PRESET: &str = "main";
@@ -152,24 +158,48 @@ pub fn preset_from_input(input: Option<&Value>, base: Option<&Obj>) -> Result<Ob
     };
     // One that changes files always works in its own copy of the folder.
     let workspace = if can_edit && name != MAIN_PRESET { Value::from("own") } else { asked };
-    // Omitted: keep the base's model; null or "": the board's.
-    let model = if m.contains_key("model") {
-        some_text(text_field(&m, "model", None)?).map(Value::from).unwrap_or(Value::Null)
-    } else {
-        jsv::or(base.and_then(|b| b.get("model")), None).cloned().unwrap_or(Value::Null)
+    // Omitted: keep the base's; null or "": none (the AI's default, or the board's AI).
+    let kept = |k: &str| -> Result<Value, String> {
+        if m.contains_key(k) {
+            Ok(some_text(text_field(&m, k, None)?).map(Value::from).unwrap_or(Value::Null))
+        } else {
+            Ok(jsv::or(base.and_then(|b| b.get(k)), None).cloned().unwrap_or(Value::Null))
+        }
     };
-    let role = some_text(text_field(&m, "role", None)?)
-        .or_else(|| base_str(base, "role").filter(|s| !s.is_empty()).map(String::from))
-        .unwrap_or_else(|| label_of(&name));
+    let provider = kept("provider")?;
+    if let Some(p) = provider.as_str()
+        && ai_id(p).is_none()
+    {
+        return Err(format!("provider must be one of {}", PROVIDER_IDS.join(", ")));
+    }
+    let model = kept("model")?;
+    let effort = kept("effort")?;
+    let gallery = kept("gallery")?.as_str().map(preset_name).filter(|g| !g.is_empty()).map(Value::from).unwrap_or(Value::Null);
+    let provider_picked = match flag(&m, "providerPicked")? {
+        Some(b) => b,
+        None => jsv::is_true(base.and_then(|b| b.get("providerPicked"))),
+    };
+    let added_by = kept("addedBy")?;
+    if let Some(a) = added_by.as_str()
+        && !ADDED_BY.contains(&a)
+    {
+        return Err(format!("addedBy must be one of {}, or null", ADDED_BY.join(", ")));
+    }
+    let added_at = if added_by.is_null() { Value::Null } else { kept("addedAt")? };
     let mut out = Obj::new();
     out.insert("name".into(), Value::from(name));
-    out.insert("role".into(), Value::from(role));
     out.insert("prompt".into(), Value::from(prompt));
+    out.insert("provider".into(), provider);
     out.insert("model".into(), model);
+    out.insert("effort".into(), effort);
+    out.insert("providerPicked".into(), Value::Bool(provider_picked));
+    out.insert("gallery".into(), gallery);
     out.insert("mode".into(), mode);
     out.insert("workspace".into(), workspace);
     out.insert("lead".into(), Value::Bool(lead));
     out.insert("canEdit".into(), Value::Bool(can_edit));
+    out.insert("addedBy".into(), added_by);
+    out.insert("addedAt".into(), added_at);
     Ok(out)
 }
 
@@ -178,13 +208,48 @@ pub fn input_name(input: Option<&Value>) -> String {
     preset_name(jsv::str_of(jsv::field(input, "name")).unwrap_or(""))
 }
 
-/// `savePreset`: one level's presets after saving `input` (replaces its preset of that name, or adds an override or a
-/// new one). `lower`: the presets under this level, which an edit starts from.
-pub fn save_preset(list: &[Obj], input: Option<&Value>, lower: &[Obj]) -> Result<(Vec<Obj>, Obj), String> {
+/// `savePreset`: one level's presets after saving `input` (replaces its preset of that name, or adds a new one).
+/// `lower`: the presets under this level, which an edit starts from. `ais`: the AIs as the board sees them now: the
+/// teammate's AI, model and effort are settled and checked against them (`ai::settle`), so a choice its AI would
+/// refuse is never saved.
+pub fn save_preset(list: &[Obj], input: Option<&Value>, lower: &[Obj], ais: &[AiInfo]) -> Result<(Vec<Obj>, Obj), String> {
     let name = input_name(input);
     let base = layers::find(list, &name).or_else(|| layers::find(lower, &name));
-    let preset = preset_from_input(input, base)?;
+    let mut preset = preset_from_input(input, base)?;
+    let given = jsv::obj_like(input).unwrap_or_default();
+    super::ai::settle(&mut preset, base, &given, ais)?;
+    mark_gallery_prompt(&mut preset);
     Ok((layers::with_item(list, preset.clone()), preset))
+}
+
+/// The prompt of the gallery entry a teammate was made from (`gallery`), as this version of the board has it.
+fn gallery_prompt(p: &Obj) -> Option<&'static str> {
+    let g = p.get("gallery").and_then(Value::as_str)?;
+    super::gallery::entry(g)?.get("prompt").and_then(Value::as_str)
+}
+
+/// A teammate saved with its gallery entry's prompt word for word keeps following that prompt (`galleryPrompt`:
+/// its fingerprint); one with words of the user's own doesn't.
+fn mark_gallery_prompt(p: &mut Obj) {
+    let prompt = p.get("prompt").and_then(Value::as_str).unwrap_or("");
+    if gallery_prompt(p) == Some(prompt) {
+        let h = prompt_hash(prompt);
+        p.insert("galleryPrompt".into(), Value::from(h));
+    } else {
+        p.remove("galleryPrompt");
+    }
+}
+
+/// On read: a teammate still on its gallery prompt (`galleryPrompt` matches its prompt) gets the gallery's prompt as
+/// this version has it, so a fix to a built-in prompt reaches teammates added from it before.
+fn follow_gallery_prompt(p: &mut Obj, stored: &str) {
+    let prompt = p.get("prompt").and_then(Value::as_str).unwrap_or("");
+    if stored != prompt_hash(prompt) {
+        return;
+    }
+    let live = gallery_prompt(p).unwrap_or(prompt).to_string();
+    p.insert("galleryPrompt".into(), Value::from(prompt_hash(&live)));
+    p.insert("prompt".into(), Value::from(live));
 }
 
 /// `deletePreset`: one level's presets after deleting `name`; `reset`: a lower level has it, so it falls back to that.
@@ -201,17 +266,55 @@ pub fn delete_preset(list: &[Obj], name: &str, lower: &[Obj]) -> Result<(Vec<Obj
 }
 
 /// `cleanPresets`: only the well-formed entries of a hand-edited or old `huddle-presets.json`, first of each name.
+/// Old files load too: a field this board no longer reads (`role`) is dropped, and an AI or marker it doesn't know is
+/// read as none, so the teammate itself stays.
 pub fn clean_presets(v: Option<&Value>) -> Vec<Obj> {
     let Some(Value::Array(items)) = v else { return Vec::new() };
     let mut out: Vec<Obj> = Vec::new();
     for x in items {
-        if let Ok(p) = preset_from_input(Some(x), None)
+        let mut x = x.clone();
+        if let Some(o) = x.as_object_mut() {
+            if !o.get("provider").and_then(Value::as_str).is_some_and(|p| ai_id(p).is_some()) {
+                o.remove("provider");
+            }
+            if !o.get("addedBy").and_then(Value::as_str).is_some_and(|a| ADDED_BY.contains(&a)) {
+                o.remove("addedBy");
+            }
+            for k in ["model", "effort", "gallery", "addedAt"] {
+                if o.get(k).is_some_and(|v| !v.is_string()) {
+                    o.remove(k);
+                }
+            }
+            if o.get("providerPicked").is_some_and(|v| !v.is_boolean()) {
+                o.remove("providerPicked");
+            }
+        }
+        if let Ok(mut p) = preset_from_input(Some(&x), None)
             && layers::find(&out, p["name"].as_str().unwrap_or("")).is_none()
         {
+            // When the user last saved it (`Team::save_preset` stamps it): a squad seat that names a gallery entry is
+            // filled by the teammate made from it that was edited last.
+            if let Some(at) = x.get("updatedAt").and_then(Value::as_str).filter(|a| !a.is_empty()) {
+                p.insert("updatedAt".into(), Value::from(at));
+            }
+            if let Some(h) = x.get("galleryPrompt").and_then(Value::as_str) {
+                follow_gallery_prompt(&mut p, h);
+            }
             out.push(p);
         }
     }
     out
+}
+
+/// A short, stable fingerprint of a prompt (FNV-1a, 64 bits, hex): `galleryPrompt` keeps the one of the gallery
+/// prompt a teammate was saved with, so it follows later versions of that prompt until the user edits it.
+pub fn prompt_hash(prompt: &str) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in prompt.as_bytes() {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{h:016x}")
 }
 
 /// `mergePresets`.
@@ -230,6 +333,8 @@ pub fn source_text(p: &Obj) -> String {
     } else {
         "this board only"
     };
+    // A teammate with a built-in's name is the user's own (built-ins are gallery entries): nothing to say it changed.
+    let base = base.filter(|b| !(b.as_str() == Some("builtin") && !jsv::truthy(p.get("builtin"))));
     if source == Some("board") && jsv::truthy(base) {
         return format!("{kind}, changed on this board");
     }
@@ -259,9 +364,40 @@ pub fn preset_line(p: &Obj) -> String {
     if jsv::truthy(p.get("lead")) {
         tags.push("lead".into());
     }
+    if let Some(ai) = p.get("provider").and_then(Value::as_str).filter(|_| name != MAIN_PRESET) {
+        tags.push(crate::provider::provider_name(ai).to_string());
+    }
     if jsv::truthy(p.get("model")) {
         tags.push(format!("model {}", jsv::js_string(p.get("model"))));
     }
+    if jsv::truthy(p.get("effort")) {
+        tags.push(format!("effort {}", jsv::js_string(p.get("effort"))));
+    }
+    if let Some(g) = p.get("gallery").and_then(Value::as_str).filter(|g| !g.is_empty() && name != MAIN_PRESET) {
+        tags.push(format!("from the gallery's {g}"));
+    }
     let main = if name == MAIN_PRESET { " [the coordinator, @main; not for rosters]" } else { "" };
-    format!("- {name}: {} ({}; {}){main}\n  {}", jsv::js_string(p.get("role")), tags.join(", "), source_text(p), jsv::js_string(p.get("prompt")))
+    let prompt = jsv::js_string(p.get("prompt"));
+    format!("- {name}: {} ({}; {}){main}\n  {prompt}", first_sentence(&prompt), tags.join(", "), source_text(p))
+}
+
+/// What a list shows under a teammate's @handle: its prompt's first sentence (at most 140 characters).
+pub fn first_sentence(prompt: &str) -> String {
+    let t = js::trim(prompt);
+    let mut end = t.len();
+    for (i, c) in t.char_indices() {
+        if c == '\n' {
+            end = i;
+            break;
+        }
+        if matches!(c, '.' | '!' | '?') && t[i + c.len_utf8()..].chars().next().is_none_or(char::is_whitespace) {
+            end = i + c.len_utf8();
+            break;
+        }
+    }
+    let first = js::trim(&t[..end]);
+    match first.char_indices().nth(140) {
+        Some((i, _)) => format!("{}…", first[..i].trim_end()),
+        None => first.to_string(),
+    }
 }

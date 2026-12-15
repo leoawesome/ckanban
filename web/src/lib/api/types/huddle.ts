@@ -1,5 +1,7 @@
 import { copy } from "../request";
 import type { PlanUsed } from "./usage";
+import type { ProviderModel } from "./providers";
+import type { ProviderId } from "../../models";
 
 /** Where a teammate or template is saved (src/core/layers.ts): built-in, for every board (global) or this board. */
 export type LayerSource = "builtin" | "global" | "board";
@@ -17,18 +19,82 @@ export interface LayerInfo {
 
 /** A huddle role preset, a "teammate" in the UI (src/huddle/huddle-presets.ts). */
 export interface HuddlePreset extends LayerInfo {
+  /** The @handle: the teammate's only name. */
   name: string;
-  role: string;
+  /** Gone from the server (the handle is the only name); older daemons and proposal cards may still send it. */
+  role?: string;
   prompt: string;
+  /** The AI it runs on (null only for @main, the host ticket's own session). */
+  provider?: ProviderId | null;
+  /** That AI's model and effort, in its own names; null: the AI's default. */
   model: string | null;
+  effort?: string | null;
+  /** The user picked the AI by hand (false: it came from the gallery's default). */
+  providerPicked?: boolean;
+  /** The gallery entry it was made from (e.g. "designer"); null: made from scratch. */
+  gallery?: string | null;
+  /** An automatic review or a squad added it by itself (with when); null: the user did. */
+  addedBy?: "review" | "squad" | null;
+  addedAt?: string | null;
+  /** When it was last saved or renamed. */
+  updatedAt?: string | null;
+  /** The first sentence of the prompt (computed by the server for lists). */
+  about?: string;
   mode: "tagged" | "monitor";
   lead: boolean;
   canEdit: boolean;
   workspace: "shared" | "own";
 }
 
+/** One AI as GET /teammate-gallery gives it: whether it can run now and its models, for the Runs on sheet. */
+export interface TeamAi {
+  id: ProviderId;
+  name: string;
+  /** Installed, signed in and not at its usage limit. */
+  canRun: boolean;
+  /** Installed and signed in. */
+  ready: boolean;
+  /** Plain words when it isn't ready ("Codex isn't signed in."). */
+  why: string | null;
+  atLimit: boolean;
+  resetAt: string | null;
+  models: ProviderModel[];
+  /** Its effort names for a model it doesn't list. */
+  efforts: string[];
+}
+
+/** The AI, model and effort a new teammate from the gallery starts on, and why. */
+export interface GalleryDefault {
+  provider: ProviderId;
+  model: string | null;
+  effort: string | null;
+  /** "because Claude is signed in", "because this board only has Codex". */
+  reason: string;
+  standIn: ProviderId | null;
+  standInText: string;
+}
+
+/** A built-in teammate in the gallery. `have`: the user's teammate made from it (open it instead of adding). */
+export interface GalleryEntry extends GalleryDefault {
+  name: string;
+  prompt: string;
+  about: string;
+  avatar: { animal: string; tile: string } | null;
+  mode: "tagged" | "monitor";
+  workspace: "shared" | "own";
+  lead: boolean;
+  canEdit: boolean;
+  have: { name: string; scope: Level } | null;
+}
+
+export interface TeammateGallery {
+  default: GalleryDefault;
+  ais: TeamAi[];
+  entries: GalleryEntry[];
+}
+
 /** A teammate Claude proposed (src/huddle/teammate-proposal.ts): fields it left out keep an existing teammate's values. */
-export type TeammateProposal = Pick<HuddlePreset, "name" | "prompt"> & Partial<Pick<HuddlePreset, "role" | "model" | "mode" | "lead" | "canEdit" | "workspace">> & { why: string };
+export type TeammateProposal = Pick<HuddlePreset, "name" | "prompt"> & Partial<Pick<HuddlePreset, "provider" | "model" | "effort" | "mode" | "lead" | "canEdit" | "workspace">> & { why: string };
 
 export interface TeammateCardState {
   state: "saved" | "dismissed";
@@ -105,6 +171,21 @@ export interface RosterEntry {
   /** Runs the huddle instead of @main (one entry, count 1; made a lead). */
   host?: boolean;
   prompt?: string;
+  /** Pins the teammate that fills this seat (the start form's swap). */
+  teammate?: string;
+  /** Who fills the seat (GET /huddle-templates only; never saved or sent). */
+  fill?: SeatFill;
+}
+
+/** A squad seat's filling (contracts/api.md "Squads: seats name teammates"). */
+export interface SeatFill {
+  state: "teammate" | "gallery" | "missing" | "one-off";
+  teammate: string | null;
+  /** The gallery entry when a teammate of another name fills it ("in place of Designer"). */
+  inPlaceOf: string | null;
+  /** The user's teammates made from that entry, edited last first. */
+  choices: string[];
+  gallery?: string | null;
 }
 
 export type HuddleMode = "tagged" | "monitor";
@@ -120,8 +201,9 @@ export interface HuddleParticipant {
   lead: boolean;
   canEdit: boolean;
   workspace: "shared" | "own";
-  /** done: finished its job (only a lead, @main or the user wakes it). blocked: waiting on something (statusReason). */
-  status: "working" | "idle" | "stopped" | "failed" | "done" | "blocked";
+  /** done: finished its job (only a lead, @main or the user wakes it). blocked: waiting on something (statusReason).
+   *  paused: its AI can't run now; it waits or is paused until `ai.until` (statusReason says why). */
+  status: "working" | "idle" | "stopped" | "failed" | "done" | "blocked" | "paused";
   statusReason?: string | null;
   kind: "agent" | "ticket-main" | "human";
   ticketId?: string | null;
@@ -141,6 +223,36 @@ export interface HuddleParticipant {
   sessionId?: string | null;
   /** May change files: its own copy of the ticket's folder, once made. */
   copy?: { kind: "git" | "folder"; dir: string; at: string } | null;
+  /** The AI its conversation runs on (agents). */
+  provider?: ProviderId | null;
+  /** A helper's AI: saved against now, and why they differ (agents only; contracts/api.md "Huddles: a helper's AI"). */
+  ai?: SeatAi | null;
+}
+
+/** What a helper runs on (null model or effort: the board's for that AI). */
+export interface SeatChoice {
+  provider: ProviderId;
+  model: string | null;
+  effort: string | null;
+}
+
+/** A helper's AI in a running huddle (the server's `seat_ai::view`). */
+export interface SeatAi {
+  /** Its teammate's pick (`picked`: chosen by hand), or the gallery's AI for a one-off seat. */
+  saved: SeatChoice & { picked: boolean; from: "teammate" | "gallery" };
+  /** What it runs on now (before its first run: the saved choice). */
+  now: SeatChoice;
+  /** fallback: on another AI for the rest of the huddle; waiting/paused: until `until`. */
+  state: "saved" | "fallback" | "waiting" | "paused";
+  until: string | null;
+  /** "Codex hit its usage limit". */
+  reason: string | null;
+  /** The status line for the screen; null when on its saved AI. */
+  line: string | null;
+  /** Runs on an AI other than Claude: on the user's plan, no dollars. */
+  onPlan: boolean;
+  /** Its teammate was added from the gallery by itself just before it joined. */
+  newFromGallery: boolean;
 }
 
 /** Changes a helper handed in from its copy (src/core/types.ts HandIn). */
@@ -212,8 +324,10 @@ export interface Huddle {
   invited: string[];
   /** Highest message seq so far (the message count). */
   seq: number;
-  /** Spending limit; the huddle stops when it is spent (default 20). */
+  /** Spending limit; the huddle stops when it is spent (default 20). Counts Claude runs only. */
   maxCostUsd?: number;
+  /** Claude reached the cap while a helper on another AI was still at work: the Claude helpers stopped, the huddle runs on. */
+  claudeCapped?: boolean;
   /** What its helper agents used, in plan %. */
   planUsed?: PlanUsed;
   /** maxCostUsd as plan % at the recent rate; null: no window history (show dollars). */
@@ -296,4 +410,8 @@ export interface HuddleMessage {
   source?: "ui" | "mcp" | "none";
   /** kind handin: the hand-in it shows. */
   handIn?: string;
+  /** A helper's message: the AI and model its run was on when it posted (null model: that AI's default). Older
+   *  messages, @main's and yours have none. */
+  provider?: string;
+  model?: string | null;
 }

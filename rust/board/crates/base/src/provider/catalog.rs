@@ -3,8 +3,11 @@
 //! Finding a tool and asking it about its account (`Provider::setup`) starts processes and reads files, so it never
 //! runs on a request: the answer is kept, probed once at start (`warm`) and again in the background when it is older
 //! than `FRESH_FOR` (a request then gets the kept one). Only a request before the first probe ends waits for it.
+//!
+//! Claude's `setup` can't tell whether it is signed in. The board's own sign-in check can (`ClaudeLogin`), so every
+//! answer gets its state at the moment it is read: `/api/providers`, the hand-off, the gallery and huddle seats agree.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -19,16 +22,50 @@ pub const FRESH_FOR: Duration = Duration::from_secs(5 * 60);
 /// Claude's model aliases as the pickers show them (`MODELS` in `web/src/lib/models.ts`).
 const CLAUDE_MODELS: [&str; 4] = ["opus", "fable", "sonnet", "haiku"];
 
+/// Claude's sign-in as the board's background check last saw it (`outside/claude_accounts.rs` in the server). Every
+/// method answers from memory.
+pub trait ClaudeLogin: Send + Sync {
+    /// Some(false) only when every account Claude could use said it is signed out at its last check; None while that
+    /// isn't known (not checked yet, a check that failed or timed out), which counts as able to run.
+    fn signed_in(&self) -> Option<bool>;
+    /// The account (its id) a huddle helper runs on when the one new runs use is signed out and another is signed in.
+    fn account(&self) -> Option<String>;
+    /// Counts up when a check sees something else than the one before, and after each sign-in on the board.
+    fn changes(&self) -> u64;
+    /// A run ended on a sign-in error: check now, in the background (at most once a minute).
+    fn check_soon(&self);
+}
+
 /// The kept answer: one entry per AI, without `usage` (added per request from what is already kept elsewhere).
 pub struct Catalog {
     providers: Providers,
     kept: Mutex<Option<(Instant, Arc<Vec<Value>>)>>,
     probing: AtomicBool,
+    claude: OnceLock<Arc<dyn ClaudeLogin>>,
 }
 
 impl Catalog {
     pub fn new(providers: Providers) -> Arc<Catalog> {
-        Arc::new(Catalog { providers, kept: Mutex::new(None), probing: AtomicBool::new(false) })
+        Arc::new(Catalog { providers, kept: Mutex::new(None), probing: AtomicBool::new(false), claude: OnceLock::new() })
+    }
+
+    /// Where Claude's sign-in state comes from (set once by board mode; without it Claude's stays unknown).
+    pub fn set_claude_login(&self, c: Arc<dyn ClaudeLogin>) {
+        let _ = self.claude.set(c);
+    }
+
+    pub fn claude_login(&self) -> Option<&Arc<dyn ClaudeLogin>> {
+        self.claude.get()
+    }
+
+    /// The probe's answer with Claude's sign-in as known now.
+    fn with_login(&self, list: Arc<Vec<Value>>) -> Arc<Vec<Value>> {
+        let Some(signed_in) = self.claude.get().and_then(|c| c.signed_in()) else { return list };
+        let mut list = (*list).clone();
+        for e in list.iter_mut().filter(|e| e["id"] == CLAUDE && e["installed"] == true) {
+            e["signedIn"] = signed_in.into();
+        }
+        Arc::new(list)
     }
 
     /// Starts the first probe in the background (board start).
@@ -49,6 +86,7 @@ impl Catalog {
             }
             None => self.probe().await,
         };
+        let list = self.with_login(list);
         Value::Array(
             list.iter()
                 .map(|e| {
@@ -84,12 +122,12 @@ impl Catalog {
         if at.elapsed() > FRESH_FOR {
             self.refresh_soon();
         }
-        Some(list)
+        Some(self.with_login(list))
     }
 
     /// The first probe's answer, waiting for it (each AI's own timeout bounds it).
     pub async fn probed(&self) -> Option<Arc<Vec<Value>>> {
-        Some(self.probe().await)
+        Some(self.with_login(self.probe().await))
     }
 
     fn refresh_soon(self: &Arc<Self>) {
@@ -142,15 +180,22 @@ pub fn entry(id: &str, setup: Option<&Setup>, caps: Capabilities) -> Value {
 /// Claude's pickers: the aliases with today's version ("Opus 5.5"), every effort, the user's Claude Code default
 /// marked (a full id there marks nothing).
 fn claude_models(s: &Setup) -> Vec<Value> {
-    let efforts = EFFORTS;
-    let default = s.default_model.as_deref().map(|m| m.to_lowercase());
+    claude_model_choices(s.default_model.as_deref())
+        .into_iter()
+        .map(|m| json!({ "id": m.id, "label": m.label, "efforts": m.efforts, "default": m.default }))
+        .collect()
+}
+
+/// Claude's models as `claude_models` lists them, `default` the user's Claude Code default model (if an alias).
+pub fn claude_model_choices(default: Option<&str>) -> Vec<super::ModelChoice> {
+    let default = default.map(|m| m.to_lowercase());
     CLAUDE_MODELS
         .iter()
         .map(|m| {
             let version = crate::runs::model_versions::KNOWN_VERSIONS.iter().find(|(k, _)| k == m).map(|(_, v)| *v);
             let name = format!("{}{}", m[..1].to_uppercase(), &m[1..]);
             let label = version.map(|v| format!("{name} {v}")).unwrap_or(name);
-            json!({ "id": m, "label": label, "efforts": efforts, "default": default.as_deref() == Some(*m) })
+            super::ModelChoice { id: m.to_string(), label, efforts: EFFORTS.iter().map(|e| e.to_string()).collect(), default: default.as_deref() == Some(*m), default_effort: None }
         })
         .collect()
 }
@@ -178,6 +223,9 @@ pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 /// The thinking levels Gemini's and Grok's model ids can end with (agy's `gemini-4-hydrogen-low`, Grok's
 /// `grok-4.7-low`), lowest first (`acp/dialect.rs` in the AI crate uses them; here so `tickets/norm.rs` needs no AI crate).
 pub const ID_EFFORTS: [&str; 4] = ["low", "medium", "high", "xhigh"];
+
+/// Codex's reasoning levels (its `model/list` gives each model's own; these are every name it uses).
+pub const CODEX_EFFORTS: [&str; 8] = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
 
 /// The board settings that hold an AI's model and effort: Claude's `model`/`effort`, Codex's `codexModel`/`codexEffort`,
 /// Gemini's `geminiModel`/`geminiEffort`, Grok's `grokModel`/`grokEffort`.

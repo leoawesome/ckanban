@@ -156,7 +156,7 @@ pub fn huddle_agent_system_prompt(
         p.handle,
         " (",
         p.role,
-        ") in a huddle: a shared message room where several Claude sessions work together on ticket ",
+        ") in a huddle: a shared message room where several AI sessions work together on ticket ",
         host.id,
         " \"",
         host.title,

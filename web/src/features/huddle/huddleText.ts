@@ -117,6 +117,7 @@ export function participantActivity(p: ParticipantLike, closed = false): string 
   if (p.status === "failed") return p.error ? `failed: ${p.error.split("\n")[0]}` : "failed";
   if (p.status === "done" || p.status === "blocked") return p.statusReason ? `${p.status}: ${p.statusReason}` : p.status;
   if (p.status === "working") return p.lastActivity || "working…";
+  if (p.status === "paused") return p.statusReason ? `paused: ${p.statusReason}` : "paused";
   return p.mode === "monitor" && !closed ? "watching" : "idle";
 }
 

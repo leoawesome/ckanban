@@ -62,7 +62,21 @@ pub fn template_from_input(input: Option<&Value>, base: Option<&Obj>, presets: O
         };
         rest.push(v);
     }
-    let roster: Vec<Value> = roster.as_array().cloned().unwrap_or_default();
+    // Seats name teammates only: an old seat model and the computed `fill` are never saved.
+    let roster: Vec<Value> = roster
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|mut e| {
+            if let Some(o) = e.as_object_mut() {
+                for k in super::seats::NOT_SAVED {
+                    o.shift_remove(k);
+                }
+            }
+            e
+        })
+        .collect();
     let mut out = Obj::new();
     out.insert("name".into(), Value::from(name));
     out.insert("label".into(), Value::from(label));

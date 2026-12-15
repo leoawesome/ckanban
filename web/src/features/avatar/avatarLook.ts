@@ -12,6 +12,9 @@ export const AVATAR_MOODS = ["idle", "thinking", "working", "waiting", "done", "
 export type AvatarAnimal = (typeof AVATAR_ANIMALS)[number];
 export type AvatarTile = (typeof AVATAR_TILES)[number];
 export type AvatarMood = (typeof AVATAR_MOODS)[number];
+/** What a face can show: a mood, or paused (a teammate waiting for its AI to come back: the idle animal greyed, with a
+ * clock badge). Paused has no 3D loop of its own; it plays the idle one. */
+export type FaceMood = AvatarMood | "paused";
 
 /** One avatar: which animal, on which tile. */
 export interface AvatarLook {
@@ -69,6 +72,8 @@ export const GEMINI_LOOK = look("rabbit", "navy");
 export const GROK_LOOK = look("cat", "coral");
 /** Each AI's bot look, by its id (models.ts PROVIDERS). */
 export const AI_LOOKS: Record<NamedBot, AvatarLook> = { claude: CLAUDE_LOOK, codex: CODEX_LOOK, gemini: GEMINI_LOOK, grok: GROK_LOOK };
+/** The AIs, in the order the board lists them. */
+export const AI_IDS = Object.keys(BOT_NAMES) as NamedBot[];
 /** The human user: a penguin on sky. */
 export const YOU_LOOK = look("penguin", "sky");
 
@@ -159,3 +164,48 @@ export function avatarFor(who: AvatarWho, saved?: SavedAvatars | null): AvatarLo
 
 /** The name a choice is saved under: "claude", "codex", "you" or the teammate's name in handle form. */
 export const avatarKey = (who: AvatarWho): string => savedKeys(who)[0];
+
+// ---- The AI badge and gallery looks ----
+
+/** The AI badge's size (px) on a face `size` px wide: about 42% of it (the mockups), never under 12 px so the animal
+ * still reads on a phone's small list rows, never over 40 px on the editor's big face. */
+export function aiBadgeSize(size: number): number {
+  return Math.min(40, Math.max(12, Math.round(size * 0.42)));
+}
+
+/** Which AIs wear each animal right now (their saved look, else their default), in AI_IDS order. */
+export function aiAnimals(saved?: SavedAvatars | null): Map<AvatarAnimal, NamedBot[]> {
+  const out = new Map<AvatarAnimal, NamedBot[]>();
+  for (const ai of AI_IDS) {
+    const a = avatarFor(ai, saved).animal;
+    out.set(a, [...(out.get(a) ?? []), ai]);
+  }
+  return out;
+}
+
+/** The look sheet's mark under an animal some AI wears: "Codex uses this", "Claude and Codex use this"; "" for none.
+ * `names` are the names the board shows (botName). */
+export function usedByText(names: string[]): string {
+  if (!names.length) return "";
+  const who = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  return `${who} ${names.length === 1 ? "uses" : "use"} this`;
+}
+
+/**
+ * The look a teammate added from the gallery gets: its saved look if it has one (a look once given never changes by
+ * itself), else its default (built-in or hashed), moved to the next animal in AVATAR_ANIMALS order when an AI wears that
+ * animal now, so its face and its AI badge never look alike. The tile stays the default's. Pure: giveGalleryLook
+ * (AvatarFace.tsx) saves it.
+ */
+export function galleryLook(handle: string, saved?: SavedAvatars | null): AvatarLook {
+  const e = saved && typeof saved === "object" && Object.prototype.hasOwnProperty.call(saved, avatarKey(handle)) ? cleanAvatarLook(saved[avatarKey(handle)]) : {};
+  if (e.animal) return avatarFor(handle, saved);
+  const base = defaultAvatar(handle);
+  const taken = aiAnimals(saved);
+  const start = AVATAR_ANIMALS.indexOf(base.animal);
+  for (let i = 0; i < AVATAR_ANIMALS.length; i++) {
+    const animal = AVATAR_ANIMALS[(start + i) % AVATAR_ANIMALS.length];
+    if (!taken.has(animal)) return { animal, tile: e.tile ?? base.tile };
+  }
+  return base; // every animal worn by an AI: can't happen with 12 animals and 4 AIs
+}

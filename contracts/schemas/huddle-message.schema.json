@@ -15,6 +15,8 @@
     "mentions": { "type": "array", "items": { "type": "string" }, "description": "Handles mentioned with @handle; \"all\" for @all. Older lines may lack it." },
     "kind": { "enum": ["message", "finding", "system", "handin"] },
     "source": { "enum": ["ui", "mcp", "none"], "description": "Posts only; system messages have none." },
-    "handIn": { "type": "string", "description": "kind handin: the hand-in's id." }
+    "handIn": { "type": "string", "description": "kind handin: the hand-in's id." },
+    "provider": { "enum": ["claude", "codex", "gemini", "grok"], "description": "A helper's message: the AI its run was on when it posted (the participant's runsOn.provider). Missing on system lines, @main, @you and older lines." },
+    "model": { "type": ["string", "null"], "description": "With provider: the model its run was on; null is that AI's default model." }
   }
 }

@@ -28,9 +28,12 @@ pub fn teammate_proposal(input: Option<&Value>) -> Result<Obj, String> {
     if let Some(role) = jsv::str_of(f("role")).map(js::trim).filter(|r| !r.is_empty()) {
         out.insert("role".into(), Value::from(role));
     }
-    if let Some(m) = f("model") {
-        let model = m.as_str().map(js::trim).filter(|s| !s.is_empty());
-        out.insert("model".into(), model.map(Value::from).unwrap_or(Value::Null));
+    // The AI, model and effort it runs on (left out: the gallery's when the user saves it).
+    for k in ["provider", "model", "effort"] {
+        if let Some(m) = f(k) {
+            let v = m.as_str().map(js::trim).filter(|s| !s.is_empty());
+            out.insert(k.into(), v.map(Value::from).unwrap_or(Value::Null));
+        }
     }
     for k in ["mode", "workspace", "canEdit", "lead"] {
         if let Some(v) = f(k) {

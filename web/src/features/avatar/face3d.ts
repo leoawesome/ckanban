@@ -194,7 +194,9 @@ export function usePicture(animal: string, mood: AvatarMood, size: number, enabl
       if (!set!.size) keyListeners.delete(key);
     };
   }, [key]);
-  const url = useSyncExternalStore(subscribe, () => (!enabled || flatOnly(support) ? null : ready.get(key) ?? null));
+  const get = () => (!enabled || flatOnly(support) ? null : ready.get(key) ?? null);
+  // The same answer drawn to markup (the tests): there is no server.
+  const url = useSyncExternalStore(subscribe, get, get);
   useEffect(() => {
     if (enabled && !flatOnly(support)) want(key, animal, mood, px);
   }, [key, animal, mood, px, enabled]);
@@ -203,7 +205,8 @@ export function usePicture(animal: string, mood: AvatarMood, size: number, enabl
 
 /** Whether 3D works on this page as far as is known ("unknown" until the module has been loaded and started). */
 export function useSupport3D(): Support3D {
-  return useSyncExternalStore(subscribeAll, () => support);
+  const get = () => support;
+  return useSyncExternalStore(subscribeAll, get, get);
 }
 function subscribeAll(f: () => void) {
   allListeners.add(f);

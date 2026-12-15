@@ -122,7 +122,7 @@ pub static SPLIT_RULE: LazyLock<String> = LazyLock::new(|| {
 
 pub static REVIEW_HUDDLE_FORMAT: LazyLock<String> = LazyLock::new(|| {
     cat!(
-        "When the user wants a huddle (helper Claude sessions that review, test or improve the work), it normally runs after the work: the ticket's run does the work first, then starts the huddle itself to check and improve the result before it finishes. Put it in the proposed ticket's description as a `",
+        "When the user wants a huddle (helper AI sessions that review, test or improve the work), it normally runs after the work: the ticket's run does the work first, then starts the huddle itself to check and improve the result before it finishes. Put it in the proposed ticket's description as a `",
         REVIEW_HUDDLE_HEADING,
         "` section sized to the change: for a small change (a few lines in one area) a `Reviewer:` line naming one teammate matched to its risk (`Reviewer: security` for a guard, sign-in or permission change; `Reviewer: reviewer` or `Reviewer: qa` for behaviour), which runs that one reviewer with no lead; for a feature-sized or risky change (stored data, payments, many areas) a `Squad: auto-review-important` line (`auto-review` for a middle-sized one; `list_huddle_presets` lists the board's squads and teammates) or a short roster. Add what the huddle should check and a `Budget: ~$N` line (the squad's budget unless the user wants another; at most $100) so the user sees what it may spend. This works even when the board's Auto huddles setting is off.\nPlan review: only when the user's own message in this chat asks for the plan to be reviewed by a huddle now, before the work (e.g. \"huddle this plan\"), and only in Planning, call `propose_huddle` with squad `",
         PLAN_REVIEW,
@@ -134,7 +134,7 @@ pub static TEAMMATE_FORMAT: LazyLock<String> = LazyLock::new(|| {
     cat!(
         "When the user wants a teammate (a huddle role) that no existing one covers (e.g. \"a teammate that watches X\"), or one should change, check `list_huddle_presets`, then call the `propose_teammate` tool ",
         TOOL_NOTE,
-        " with name, role, prompt, mode, workspace, canEdit, lead, model and a one-line why. An existing name proposes a change to that teammate. The board shows a card and the user saves it with one click (for all boards or this board); you can't save teammates yourself (save_huddle_preset saves nothing here). Don't propose one the user didn't ask for unless the gap is clear.",
+        " with name (its @handle, the only name it has), prompt, mode, workspace, canEdit, lead, the AI it runs on with its model and effort (provider, model, effort, in that AI's own names: `list_huddle_presets` lists what each AI here has; leave them out for the gallery's) and a one-line why. An existing name proposes a change to that teammate. The board shows a card and the user saves it with one click (for all boards or this board); you can't save teammates yourself (save_huddle_preset saves nothing here). Don't propose one the user didn't ask for unless the gap is clear.",
     )
 });
 
@@ -142,7 +142,7 @@ pub static SQUAD_FORMAT: LazyLock<String> = LazyLock::new(|| {
     cat!(
         "When the user wants to keep a huddle setup that worked, or asks for a reusable huddle (a squad: a saved huddle they start again on any ticket with that ticket's topic), call the `propose_squad` tool ",
         TOOL_NOTE,
-        " with a generic squad: no file names, paths, ticket ids, product or feature names or point lists from this ticket; the host's process rules in hostRules; each person's angle in general terms; the same modes, models and budget. The board shows a card and the user saves it (for this board or all boards); you can't save squads yourself. Start a saved one with `propose_huddle` (squad and a topic: what this run works on).",
+        " with a generic squad: no file names, paths, ticket ids, product or feature names or point lists from this ticket; the host's process rules in hostRules; each person's angle in general terms; the same modes and budget. Seats name teammates only (no model: each teammate runs on its own AI, model and effort). The board shows a card and the user saves it (for this board or all boards); you can't save squads yourself. Start a saved one with `propose_huddle` (squad and a topic: what this run works on).",
     )
 });
 
@@ -680,7 +680,7 @@ pub const NEUTRAL_BRIEF: &str = "Write each reviewer prompt and the reason as a 
 
 pub static HUDDLE_NOW_RULE: LazyLock<String> = LazyLock::new(|| {
     cat!(
-        "If this message asks you to start a huddle now (helper Claude sessions that review, test or improve the work, e.g. \"start a huddle\", \"set up the huddle and run it\"): call the ckanban `start_huddle` tool ",
+        "If this message asks you to start a huddle now (helper AI sessions that review, test or improve the work, e.g. \"start a huddle\", \"set up the huddle and run it\"): call the ckanban `start_huddle` tool ",
         TOOL_NOTE,
         " with trigger `",
         USER_HUDDLE_TRIGGER,

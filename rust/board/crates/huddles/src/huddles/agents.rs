@@ -64,6 +64,12 @@ pub struct RunSt {
     /// The turn in progress: estimated cost by assistant message id.
     pub turn: Option<HashMap<String, f64>>,
     pub ctx: f64,
+    /// The cursor before the messages the run is working on now, put back when its AI hits its usage limit or is signed out.
+    pub last_prev: Option<f64>,
+    /// Claude's answer was that it isn't signed in: the run is being ended.
+    pub signed_out: bool,
+    /// The run ended on its AI's usage limit, or signed out: the seat goes on (another AI, a wait or a pause) once it is gone.
+    pub retry: bool,
 }
 
 pub struct AgentRun {
@@ -116,6 +122,13 @@ pub struct Agents {
     /// Ticket -> the doneAt its outputs were last cleaned for; oldest dropped past 2000.
     pub(super) done_cleaned: Mutex<(HashMap<String, String>, std::collections::VecDeque<String>)>,
     pub(super) session_cache: super::session::SessionCache,
+    /// Usage limits helpers' runs hit, by AI: (when it resets, counted as at the limit until) in ms (`seat_ai::limit_hold`),
+    /// also when the AI's own meter hasn't caught up. A run on that AI that ends well clears it.
+    pub(super) limits: Mutex<HashMap<&'static str, (f64, f64)>>,
+    /// A helper's Claude run ended because Claude isn't signed in. A Claude run that ends well clears it.
+    pub(super) signed_out: Mutex<Option<super::seat_ai::SignedOut>>,
+    /// The wait and pause timers of held seats, by "<slug>/<huddle>/<handle>" (`seat_ai`).
+    pub(super) timers: Mutex<HashMap<String, tokio::task::AbortHandle>>,
 }
 
 fn now_iso() -> String {
@@ -197,6 +210,9 @@ impl Agents {
             cleaning: Mutex::new(HashMap::new()),
             done_cleaned: Mutex::new((HashMap::new(), std::collections::VecDeque::new())),
             session_cache: super::session::SessionCache::default(),
+            limits: Mutex::new(HashMap::new()),
+            signed_out: Mutex::new(None),
+            timers: Mutex::new(HashMap::new()),
         })
     }
 
@@ -204,7 +220,7 @@ impl Agents {
         self.me.upgrade().expect("the board holds its huddle runner")
     }
 
-    fn shutting_down(h: &Huddles) -> bool {
+    pub(super) fn shutting_down(h: &Huddles) -> bool {
         h.shutting_down.load(Ordering::Relaxed)
     }
 
@@ -228,7 +244,7 @@ impl Agents {
         });
     }
 
-    fn run(&self, slug: &str, hid: &str, handle: &str) -> Option<Arc<AgentRun>> {
+    pub(super) fn run(&self, slug: &str, hid: &str, handle: &str) -> Option<Arc<AgentRun>> {
         self.runs.lock().get(&Huddles::key(slug, hid, handle)).cloned()
     }
 
@@ -238,7 +254,7 @@ impl Agents {
     }
 
     /// `holdForRestart`: a restart is pending, so no new helper run starts; recover() starts it after the restart.
-    fn hold_for_restart(&self, h: &Huddles, slug: &str, hid: &str, handle: &str) -> bool {
+    pub(super) fn hold_for_restart(&self, h: &Huddles, slug: &str, hid: &str, handle: &str) -> bool {
         if !self.board.restart_pending() {
             return false;
         }
@@ -247,13 +263,13 @@ impl Agents {
     }
 
     /// `runAgent`: a new run of the helper with `input` as its first message.
-    pub(super) fn run_agent(&self, h: &Huddles, slug: &str, hid: &str, handle: &str, input: String) {
+    pub(super) fn run_agent(&self, h: &Huddles, slug: &str, hid: &str, handle: &str, input: String, prev: Option<f64>) {
         let key = Huddles::key(slug, hid, handle);
         if self.runs.lock().contains_key(&key) || Self::shutting_down(h) || self.hold_for_restart(h, slug, hid, handle) {
             return;
         }
         let (tx, _) = watch::channel(false);
-        let run = Arc::new(AgentRun { st: Mutex::new(RunSt::default()), done: tx });
+        let run = Arc::new(AgentRun { st: Mutex::new(RunSt { last_prev: prev, ..Default::default() }), done: tx });
         {
             let mut runs = self.runs.lock();
             if runs.contains_key(&key) {
@@ -284,9 +300,9 @@ impl Agents {
                 b.release_lease(&Self::lease(&slug, &hid, &handle));
             }
             let _ = run.done.send(true);
-            let (again, stop) = {
+            let (again, stop, retry) = {
                 let st = run.st.lock();
-                (st.again || st.pending, st.stop_requested)
+                (st.again || st.pending, st.stop_requested, st.retry)
             };
             let m2 = me.clone();
             me.op(move |h| {
@@ -298,7 +314,9 @@ impl Agents {
                 if h.load(&slug, &hid).is_some() {
                     let _ = h.update(&slug, &hid, |_| {});
                 }
-                if again && !stop {
+                if retry && !stop {
+                    m2.resume_seat(h, &slug, &hid, &handle);
+                } else if again && !stop {
                     h.deliver_now(&slug, &hid, &handle);
                 }
             })
@@ -337,7 +355,7 @@ impl Agents {
     }
 
     /// The huddle and one participant, read under the room's lock.
-    async fn op_read(&self, slug: &str, hid: &str, handle: &str) -> Option<(Obj, Obj)> {
+    pub(super) async fn op_read(&self, slug: &str, hid: &str, handle: &str) -> Option<(Obj, Obj)> {
         let (slug, hid, handle) = (slug.to_string(), hid.to_string(), handle.to_string());
         self.op(move |h| {
             let x = h.load(&slug, &hid)?;
@@ -439,6 +457,16 @@ impl Agents {
                 return Err(format!("host ticket {host} not found"));
             }
         }
+        // The seat's AI first (`seat_ai`): one that waits or pauses makes no copy and starts nothing; the messages this
+        // run was given stay unread until it carries on.
+        let Some(on) = self.settle_ai(slug, hid, handle).await? else {
+            let prev = run.st.lock().last_prev;
+            if let Some(prev) = prev {
+                let (sl, hi, ha) = (slug.to_string(), hid.to_string(), handle.to_string());
+                self.op(move |h| h.undo_unread(&sl, &hi, &ha, prev)).await;
+            }
+            return Ok(());
+        };
         let dir = self.workspace(slug, hid, handle).await?;
         if run.st.lock().stop_requested || Self::shutting_down(&hs) {
             return Ok(());
@@ -447,19 +475,37 @@ impl Agents {
         let host_id = s(&h, "hostTicket").to_string();
         let host = hs.ticket(slug, &host_id).ok_or_else(|| format!("host ticket {host_id} not found"))?;
         let profile = self.board.profile(slug).ok_or_else(|| format!("board {slug} not found"))?;
-        // The AI: the one the helper's conversation is on, else the board's pick for huddle helpers (Settings).
-        // A helper that started before this field existed is on Claude.
-        let saved_ai = opt_s(&p, "provider").filter(|x| crate::provider::known_provider(x)).or_else(|| b(&p, "sessionStarted").then_some(crate::provider::CLAUDE));
-        let ai = match saved_ai {
-            Some(x) if b(&p, "sessionStarted") => x.to_string(),
-            _ => crate::provider::board_pick(Some(&profile), crate::provider::HUDDLE_AI).to_string(),
-        };
+        // The AI `settle_ai` picked: the teammate's own, or the one it fell back to. A helper whose conversation is on
+        // another AI (a fallback) starts a new conversation there that reads the huddle so far. A helper that started
+        // before `provider` existed is on Claude.
+        let conv_ai = opt_s(&p, "provider").filter(|x| crate::provider::known_provider(x)).or_else(|| b(&p, "sessionStarted").then_some(crate::provider::CLAUDE));
+        let ai = on.ai.to_string();
+        let switched = b(&p, "sessionStarted") && conv_ai.is_some_and(|c| c != ai);
         let provider = self.board.providers.get(&ai).unwrap_or_else(|| self.board.provider.clone());
-        let session_id = opt_s(&p, "sessionId").map(str::to_string).unwrap_or_else(crate::git::landing::random_uuid);
-        let resume = b(&p, "sessionStarted") && provider.history().transcript(&session_id).is_some();
-        if opt_s(&p, "sessionId").is_none() || saved_ai != Some(ai.as_str()) {
-            self.update_p(slug, hid, handle, obj([("sessionId", session_id.clone().into()), ("provider", ai.clone().into())])).await;
+        let session_id = opt_s(&p, "sessionId").filter(|_| !switched).map(str::to_string).unwrap_or_else(crate::git::landing::random_uuid);
+        let resume = !switched && b(&p, "sessionStarted") && provider.history().transcript(&session_id).is_some();
+        if opt_s(&p, "sessionId") != Some(session_id.as_str()) || conv_ai != Some(ai.as_str()) {
+            let mut patch = obj([("sessionId", session_id.clone().into()), ("provider", ai.clone().into())]);
+            if switched {
+                patch.insert("sessionStarted".into(), false.into());
+            }
+            self.update_p(slug, hid, handle, patch).await;
         }
+        let input = if switched {
+            let (sl, hi, ha) = (slug.to_string(), hid.to_string(), handle.to_string());
+            self.op(move |h| {
+                let x = h.load(&sl, &hi)?;
+                let p = participant(&x, &ha)?.clone();
+                let all: Vec<Value> = h.files.messages(&sl, &hi).iter().filter(|m| m.get("from").and_then(Value::as_str) != Some(ha.as_str())).cloned().collect();
+                Some(hp::huddle_agent_prompt("start", &typed_p(&p), &digest(&x, &all), false, None))
+            })
+            .await
+            .flatten()
+            .unwrap_or(input)
+        } else {
+            input
+        };
+        eprintln!("[huddle] {slug}/{hid} @{handle} runs on {ai}, model {}, effort {}", on.model.as_deref().unwrap_or("(its default)"), on.effort.as_deref().unwrap_or("(its default)"));
         let outputs = hs.files.outputs_path(slug, &host_id);
         let output_dir = outputs.join(handle);
         let _ = std::fs::create_dir_all(&output_dir);
@@ -499,12 +545,10 @@ impl Agents {
             tokio::task::spawn_blocking(move || c.for_run(&sl, &a, &l)).await.unwrap_or_default()
         };
         crate::runs::connections::add_servers(&mut servers, &conns.servers);
-        // Claude: the helper's own model, else the board's. Another AI: the board's model and effort for that AI.
-        let (model, effort) = if ai == crate::provider::CLAUDE {
-            (opt_s(&p, "model").or_else(|| profile.get("model").and_then(Value::as_str)).filter(|m| !m.is_empty()).map(str::to_string), None)
-        } else {
-            crate::provider::board_model(Some(&profile), &ai)
-        };
+        // The seat's model and effort on that AI (`seat_ai::run_on`), Claude's effort included.
+        let (model, effort) = (on.model.clone(), on.effort.clone());
+        // Only Claude's spend counts toward the huddle's dollar cap; other AIs run on the user's plan.
+        let claude_run = ai == crate::provider::CLAUDE;
         let keep_open = s(&p, "mode") == "monitor";
         let setup = RunSetup {
             cwd: dir,
@@ -525,6 +569,8 @@ impl Agents {
             board: profile.clone(),
             features: Features { chrome: !no_chrome, artifacts: crate::provider::artifacts_on(Some(&profile)), ultracode: false },
             keep_open_ms: if keep_open { self.opts.idle_ms } else { 0 },
+            // Several Claude accounts and the one new runs use is signed out: one that is signed in.
+            account: if claude_run { self.board.claude_login().and_then(|c| c.account()) } else { None },
             hide_tools: conns.hide_tools,
             ..Default::default()
         };
@@ -557,16 +603,35 @@ impl Agents {
                 }
                 let (sl, hi, ha) = (slug.clone(), hid.clone(), handle.clone());
                 if ty == "result" {
+                    let signed_out = claude_run && crate::provider::claude::hints::signed_out(ev);
                     let (pending, ctx) = {
                         let mut st = run.st.lock();
                         st.idle = true;
                         st.turn = None;
-                        (st.pending, st.ctx)
+                        st.signed_out = signed_out;
+                        // Claude would stay open for more messages (a monitor's run): it can't answer any.
+                        if signed_out && let Some(hd) = &st.handle {
+                            hd.end_when_idle();
+                        }
+                        (st.pending && !signed_out, st.ctx)
                     };
                     let total = ev.get("total_cost_usd").and_then(Value::as_f64).filter(|x| x.is_finite()).unwrap_or(0.0);
                     let me = me.clone();
                     let _ = wtx.send(Box::new(move |h: &Huddles| {
                         let cur = h.get(&sl, &hi).ok().and_then(|x| participant(&x, &ha).cloned());
+                        if !claude_run {
+                            // On the user's plan: no dollars on the roster, the ledger or the cap.
+                            let mut patch = obj([("status", status_after(cur.as_ref(), "idle")), ("idleAt", now_iso().into())]);
+                            if ctx > 0.0 {
+                                patch.insert("contextTokens".into(), num(ctx));
+                            }
+                            let _ = h.update_p(&sl, &hi, &ha, patch);
+                            me.board.restart_work_changed();
+                            if pending {
+                                h.deliver_now(&sl, &hi, &ha);
+                            }
+                            return;
+                        }
                         let (cost, session_cost) = cost_after(cur.as_ref(), total);
                         let mut patch = obj([("status", status_after(cur.as_ref(), "idle")), ("idleAt", now_iso().into()), ("costUsd", num(cost)), ("sessionCostUsd", num(session_cost))]);
                         if ctx > 0.0 {
@@ -622,9 +687,11 @@ impl Agents {
                     && let (Some(id), Some(usage)) = (msg.and_then(|m| m.get("id")).and_then(Value::as_str), msg.and_then(|m| m.get("usage")))
                 {
                     let model = msg.and_then(|m| m.get("model")).and_then(Value::as_str).filter(|m| !m.is_empty()).unwrap_or(&default_model);
-                    let cost = crate::provider::claude::prices::message_cost(model, usage);
                     let mut st = run.st.lock();
-                    st.turn.get_or_insert_with(HashMap::new).insert(id.to_string(), cost);
+                    if claude_run {
+                        let cost = crate::provider::claude::prices::message_cost(model, usage);
+                        st.turn.get_or_insert_with(HashMap::new).insert(id.to_string(), cost);
+                    }
                     if ev.get("parent_tool_use_id").is_none_or(Value::is_null) {
                         let c = context_tokens(Some(usage));
                         if c > 0.0 {
@@ -655,6 +722,9 @@ impl Agents {
         let stop_now = {
             let mut st = run.st.lock();
             st.handle = Some(handle_.clone());
+            if st.signed_out {
+                handle_.end_when_idle();
+            }
             st.stop_requested
         };
         if stop_now {
@@ -678,7 +748,49 @@ impl Agents {
         let started = *started.lock() || self.board.session_exists(&session_id);
         let stopped = run.st.lock().stop_requested || handle_.stopped();
         let (sl, hi, ha) = (slug.to_string(), hid.to_string(), handle.to_string());
+        // Its AI's usage limit in the run's last turn: the seat goes on by the same rules as before a run (another AI,
+        // a wait or a pause), once this run is gone; the messages of that turn are read again then.
+        let hit = if stopped {
+            None
+        } else {
+            let from = out.events.iter().rposition(|e| e.get("type").and_then(Value::as_str) == Some("result") && e.get("is_error") != Some(&Value::Bool(true))).map_or(0, |i| i + 1);
+            provider.limit(&out.events[from..], if out.code != 0 { &out.stderr } else { "" })
+        };
+        // Claude not signed in goes the same way.
+        let signed_out = !stopped && run.st.lock().signed_out;
+        if hit.is_some() || signed_out {
+            let name = crate::provider::provider_name(on.ai);
+            let words = if let Some(hit) = hit {
+                let reset = hit.resets_at_ms.unwrap_or_else(|| crate::runloop::limit::parse_reset(&hit.message, now_ms()));
+                self.limits.lock().insert(on.ai, super::seat_ai::limit_hold(reset, now_ms()));
+                format!("{name} hit its usage limit")
+            } else {
+                self.claude_signed_out();
+                format!("{name} isn't signed in")
+            };
+            let prev = {
+                let mut st = run.st.lock();
+                st.retry = true;
+                st.last_prev
+            };
+            self.op(move |h| {
+                let cur = h.get(&sl, &hi).ok().and_then(|x| participant(&x, &ha).cloned());
+                let _ = h.update_p(&sl, &hi, &ha, obj([("sessionStarted", started.into()), ("status", status_after(cur.as_ref(), "idle")), ("lastActivity", words.into())]));
+                if let Some(prev) = prev {
+                    h.undo_unread(&sl, &hi, &ha, prev);
+                }
+            })
+            .await;
+            return Ok(());
+        }
         let (code, stderr) = (out.code, out.stderr.clone());
+        if !stopped && code == 0 {
+            // It ran: whatever limit a run on this AI hit before is over.
+            self.limits.lock().remove(on.ai);
+            if claude_run {
+                *self.signed_out.lock() = None;
+            }
+        }
         self.op(move |h| {
             if h.load(&sl, &hi).is_none() {
                 return;
@@ -717,10 +829,19 @@ impl Agents {
         if s(&x, "status") != "live" || matches!(s(&p, "status"), "stopped" | "done") || Self::shutting_down(h) {
             return;
         }
+        // Waiting for its AI or paused: messages wait until it carries on (its timer, `seat_ai`).
+        if super::seat_ai::held(&p) {
+            return;
+        }
         if let Some(run) = self.run(slug, hid, handle) {
             let (idle, handle_) = {
                 let mut st = run.st.lock();
                 if st.stop_requested {
+                    return;
+                }
+                // Ending because Claude isn't signed in: the seat reads them, with this turn's own, once it goes on.
+                if st.signed_out {
+                    st.again = true;
                     return;
                 }
                 // Still starting (its folder, setup): it gets them at its first turn boundary.
@@ -768,7 +889,9 @@ impl Agents {
                 if idle && !settled(&p) {
                     let _ = h.update_p(slug, hid, handle, obj([("status", "working".into())]));
                 }
-                run.st.lock().idle = false;
+                let mut st = run.st.lock();
+                st.idle = false;
+                st.last_prev = Some(prev);
             } else {
                 // Input is closing (the run is finishing): a new run picks them up.
                 h.undo_unread(slug, hid, handle, prev);
@@ -780,9 +903,9 @@ impl Agents {
         if self.hold_for_restart(h, slug, hid, handle) {
             return;
         }
-        if let Ok(Some((unread, tagged, _))) = h.take_unread(slug, hid, handle, false) {
+        if let Ok(Some((unread, tagged, prev))) = h.take_unread(slug, hid, handle, false) {
             let text = hp::huddle_agent_prompt("wake", &typed_p(&p), &digest(&x, &unread), tagged, None);
-            self.run_agent(h, slug, hid, handle, text);
+            self.run_agent(h, slug, hid, handle, text, Some(prev));
         }
     }
 
@@ -1192,11 +1315,14 @@ impl HuddleRunner for Agents {
         }
         let Ok(x) = h.get(slug, hid) else { return };
         let Some(p) = participant(&x, handle).cloned() else { return };
-        let d = match h.take_unread(slug, hid, handle, true) {
-            Ok(Some((unread, _, _))) => digest(&x, &unread),
-            _ => String::new(),
+        if super::seat_ai::held(&p) {
+            return;
+        }
+        let (d, prev) = match h.take_unread(slug, hid, handle, true) {
+            Ok(Some((unread, _, prev))) => (digest(&x, &unread), Some(prev)),
+            _ => (String::new(), None),
         };
-        self.run_agent(h, slug, hid, handle, hp::huddle_agent_prompt("start", &typed_p(&p), &d, false, None));
+        self.run_agent(h, slug, hid, handle, hp::huddle_agent_prompt("start", &typed_p(&p), &d, false, None), prev);
     }
 
     fn deliver_agent(&self, h: &Huddles, slug: &str, hid: &str, handle: &str, mentioned: bool) {
@@ -1267,6 +1393,15 @@ impl HuddleRunner for Agents {
     }
 
     fn after_close(&self, h: &Huddles, slug: &str, hid: &str) {
+        // Its seats' wait and pause timers end with it.
+        let prefix = format!("{slug}/{hid}/");
+        self.timers.lock().retain(|k, t| {
+            let mine = k.starts_with(&prefix);
+            if mine {
+                t.abort();
+            }
+            !mine
+        });
         let Some(x) = h.load(slug, hid) else { return };
         let me = self.arc();
         if participants(&x).iter().any(|p| s(p, "kind") == "agent" && (opt_s(p, "worktree").is_some() || p.get("copy").is_some_and(Value::is_object))) {
@@ -1296,12 +1431,16 @@ impl HuddleRunner for Agents {
     fn recover_agent(&self, h: &Huddles, slug: &str, hid: &str, handle: &str) -> bool {
         let Ok(x) = h.get(slug, hid) else { return false };
         let Some(p) = participant(&x, handle).cloned() else { return false };
-        let d = match h.take_unread(slug, hid, handle, true) {
-            Ok(Some((unread, _, _))) => digest(&x, &unread),
-            _ => String::new(),
+        // Held: its timer (armed again in `after_recover`) carries it on.
+        if super::seat_ai::held(&p) {
+            return true;
+        }
+        let (d, prev) = match h.take_unread(slug, hid, handle, true) {
+            Ok(Some((unread, _, prev))) => (digest(&x, &unread), Some(prev)),
+            _ => (String::new(), None),
         };
         let kind = if b(&p, "sessionStarted") { "interrupted" } else { "start" };
-        self.run_agent(h, slug, hid, handle, hp::huddle_agent_prompt(kind, &typed_p(&p), &d, false, None));
+        self.run_agent(h, slug, hid, handle, hp::huddle_agent_prompt(kind, &typed_p(&p), &d, false, None), prev);
         true
     }
 
@@ -1313,8 +1452,13 @@ impl HuddleRunner for Agents {
         self.auto_ended_now(h, slug, hid, how, why);
     }
 
+    fn recheck_held(&self, h: &Huddles, slug: &str, hid: &str) {
+        self.recheck_held_now(h, slug, hid);
+    }
+
     fn after_recover(&self, h: &Huddles, slug: &str) {
         self.recover_auto(h, slug);
+        self.rearm_timers(h, slug);
     }
 
     fn wants_ticket(&self, slug: &str, t: &Obj) -> bool {

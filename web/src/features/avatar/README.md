@@ -9,6 +9,7 @@ The avatars of Claude, the user and every teammate: a 3D animal on a coloured ti
 - `three/`: the 3D engine and artwork (its own README).
 - Motion only where someone can see it: loops pause through `data-still` (board `cardMotion.ts`, chat `stillOffscreen.ts`) and stop with reduce motion (the strip rests on its still frame); hidden tabs draw no frames. Live views stop drawing off screen, in hidden tabs and under reduce motion.
 - `AvatarEditor.tsx`, `avatarEditorText.ts`: the editor (bots list, preview, name, animal, tile colour, reset) and its helpers.
+- `AiBadge.tsx`: a teammate's face with the AI it runs on as a small badge (that AI's current look), sized for the face (`aiBadgeSize`). `FaceMood` adds "paused" to the moods: the idle animal greyed with a clock badge (no 3D loop of its own). `galleryLook` / `giveGalleryLook`: the look a teammate added from the gallery gets and keeps (off the animals the AIs wear then).
 - `avatarMood.ts`: which mood a screen shows; `avatar.ts`: the letter avatars of boards.
 
 Components are PascalCase `.tsx`, the rest camelCase. Unit tests sit next to their source (`*.test.ts`).

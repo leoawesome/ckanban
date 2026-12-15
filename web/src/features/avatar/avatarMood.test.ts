@@ -57,3 +57,8 @@ test("the thinking line: a fixed marker from the server, shown with Claude's nam
   expect(isQuietLine("Starting…")).toBe(true);
   expect(isQuietLine("Running gh")).toBe(false);
 });
+
+test("a paused helper shows the paused face until the huddle closes", () => {
+  expect(participantMood({ kind: "agent", status: "paused" })).toBe("paused");
+  expect(participantMood({ kind: "agent", status: "paused" }, true)).toBe("idle");
+});

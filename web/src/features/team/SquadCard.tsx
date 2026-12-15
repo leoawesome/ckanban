@@ -38,14 +38,14 @@ export function useSquadSave(slug: string, card: SquadCardRef | undefined, onSav
 
 /**
  * A squad card (the mockup d-claude-card): name, what it's for and the budget, the people as chips (host marked, new
- * teammates marked, mode and model), a fold-out with the host rules and each person's focus, and Save for this board,
+ * teammates marked, and mode), a fold-out with the host rules and each person's focus, and Save for this board,
  * Save for all boards, Edit first and Dismiss. The same card for Claude's propose_squad and for "Save as squad…".
  */
 export function SquadCardView({ proposal, presets, kicker, busy, dismissed, dismissLabel = "Dismiss", onSave, onEdit, onDismiss }: {
   proposal: SquadProposal;
   /** The board's teammates (null while loading): which people would be new. */
   presets: HuddlePreset[] | null;
-  /** The small line on top ("Squad proposed by Claude"). */
+  /** The small line on top ("Proposed squad"). */
   kicker: string;
   busy?: boolean;
   dismissed?: boolean;
@@ -148,7 +148,7 @@ export function SquadCard({ slug, ticketId, uuid, proposal, presets, answered, o
   };
   return (
     <>
-      <SquadCardView proposal={proposal} presets={presets} kicker="Squad proposed by Claude" busy={busy || dismissing || old}
+      <SquadCardView proposal={proposal} presets={presets} kicker="Proposed squad" busy={busy || dismissing || old}
         dismissed={answered?.state === "dismissed"}
         onSave={(scope) => save(proposal.squad, scope)}
         onEdit={onEdit && !old ? () => onEdit(proposal.squad, card) : undefined}

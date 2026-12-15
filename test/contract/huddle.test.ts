@@ -70,34 +70,52 @@ async function events() {
 }
 
 describe("teammates (huddle presets)", () => {
-  test("built-ins, a board teammate, moving it to every board, and delete", async () => {
+  test("the Team list, a board teammate, moving it to every board, and delete", async () => {
     const list = await d.api("GET", `${base}/huddle-presets`);
     expect(list.status).toBe(200);
-    expect(list.data.find((p: any) => p.name === "reviewer")).toMatchObject({ name: "reviewer", builtin: true, source: "builtin", base: null });
+    // Built-ins the user never changed are gallery entries, not teammates; @main stays.
+    expect(list.data.some((p: any) => p.name === "reviewer")).toBe(false);
+    expect(list.data.find((p: any) => p.name === "main")).toMatchObject({ builtin: true, source: "builtin" });
+    const gallery = await d.api("GET", `${base}/teammate-gallery`);
+    const ai = gallery.data.default.provider;
+    expect(["claude", "codex", "gemini", "grok"]).toContain(ai);
 
+    // The label is gone (role is ignored); a teammate saved with no AI gets the gallery's.
     const made = await d.api("POST", `${base}/huddle-presets`, { name: "Walker", role: "Walker", prompt: "Walk the app." });
     expect(made.status).toBe(201);
-    const walker = { name: "walker", role: "Walker", prompt: "Walk the app.", model: null, mode: "tagged", workspace: "shared", lead: false, canEdit: false };
-    expect(made.data).toEqual({ ...walker, source: "board", base: null, builtin: false });
+    const walker = {
+      name: "walker", prompt: "Walk the app.", provider: ai, model: made.data.model, effort: made.data.effort, providerPicked: false, gallery: null,
+      mode: "tagged", workspace: "shared", lead: false, canEdit: false, addedBy: null, addedAt: null,
+    };
+    // Every save stamps updatedAt (a squad seat naming a gallery entry picks the teammate edited last).
+    const stamped = { ...walker, updatedAt: expect.any(String) };
+    expect(made.data).toEqual({ ...stamped, source: "board", base: null, builtin: false, about: "Walk the app." });
     // profiles/<slug>/huddle-presets.json: a pretty JSON array ending with a newline.
     const text = readFileSync(boardFile("huddle-presets.json"), "utf8");
-    expect(JSON.parse(text)).toEqual([walker]);
-    expect(text).toBe(JSON.stringify([walker], null, 2) + "\n");
+    expect(JSON.parse(text)).toEqual([stamped]);
+    expect(text).toBe(JSON.stringify([{ ...walker, updatedAt: JSON.parse(text)[0].updatedAt }], null, 2) + "\n");
 
     // Saved for every board: the global file gets it and the board's own copy goes.
     const moved = await d.api("PUT", `${base}/huddle-presets/walker`, { prompt: "Walk it again.", scope: "global" });
     expect(moved.status).toBe(200);
     expect(moved.data).toMatchObject({ name: "walker", prompt: "Walk it again.", source: "global" });
-    expect(readJson(join(d.home, "huddle-presets.json"))).toEqual([{ ...walker, prompt: "Walk it again." }]);
+    expect(readJson(join(d.home, "huddle-presets.json"))).toEqual([{ ...stamped, prompt: "Walk it again." }]);
     expect(readJson(boardFile("huddle-presets.json"))).toEqual([]);
 
     // A lead without a mode starts in monitor mode; canEdit puts it in its own copy of the folder.
     const lead = await d.api("POST", `${base}/huddle-presets`, { name: "fixer-lead", prompt: "Fix and lead.", lead: true, canEdit: true });
-    expect(lead.data).toMatchObject({ name: "fixer-lead", role: "Fixer lead", mode: "monitor", lead: true, canEdit: true, workspace: "own" });
+    expect(lead.data).toMatchObject({ name: "fixer-lead", mode: "monitor", lead: true, canEdit: true, workspace: "own" });
+    expect(lead.data.role).toBeUndefined();
 
     expect((await d.api("POST", `${base}/huddle-presets`, { name: "nope" })).status).toBe(400);
     expect((await d.api("POST", `${base}/huddle-presets`, { name: "you", prompt: "x" })).status).toBe(400);
     expect((await d.api("POST", `${base}/huddle-presets`, { name: "x", prompt: "x", scope: "everywhere" })).status).toBe(400);
+    // A model or effort its AI would refuse is never saved.
+    const refused = await d.api("POST", `${base}/huddle-presets`, { name: "x", prompt: "x", provider: "claude", model: "gpt-6.1-sol" });
+    expect(refused.status).toBe(400);
+    expect(refused.data.error).toContain("Claude");
+    expect((await d.api("POST", `${base}/huddle-presets`, { name: "x", prompt: "x", provider: "claude", effort: "ultra" })).status).toBe(400);
+    expect((await d.api("POST", `${base}/huddle-presets`, { name: "x", prompt: "x", provider: "openai" })).status).toBe(400);
     // Runs and huddle agents can't save or delete teammates.
     expect((await d.api("POST", `${base}/huddle-presets`, { name: "x", prompt: "x" }, { [RUN]: `${SLUG}/t_1` })).status).toBe(403);
     expect((await d.api("DELETE", `${base}/huddle-presets/walker`, undefined, { [AGENT]: "h_x/qa/tok" })).status).toBe(403);
@@ -108,13 +126,44 @@ describe("teammates (huddle presets)", () => {
     expect(del.data.presets.some((p: any) => p.name === "walker")).toBe(false);
     expect(readJson(join(d.home, "huddle-presets.json"))).toEqual([]);
     expect((await d.api("DELETE", `${base}/huddle-presets/walker`)).status).toBe(404);
-    // A built-in can only be changed: deleting it is 409; deleting its board override resets it.
+    // Deleting a built-in nobody changed is 409; a changed built-in is the user's own teammate, linked to its entry.
     expect((await d.api("DELETE", `${base}/huddle-presets/reviewer`)).status).toBe(409);
-    expect((await d.api("PUT", `${base}/huddle-presets/reviewer`, { prompt: "Review my way." })).data).toMatchObject({ source: "board", base: "builtin", builtin: true });
-    const reset = await d.api("DELETE", `${base}/huddle-presets/reviewer`);
-    expect(reset.data.reset).toBe(true);
-    expect(reset.data.presets.find((p: any) => p.name === "reviewer").source).toBe("builtin");
+    expect((await d.api("PUT", `${base}/huddle-presets/reviewer`, { prompt: "Review my way." })).data).toMatchObject({ source: "board", base: "builtin", builtin: false, gallery: "reviewer" });
+    const gone = await d.api("DELETE", `${base}/huddle-presets/reviewer`);
+    expect(gone.data.reset).toBe(false);
+    expect(gone.data.presets.some((p: any) => p.name === "reviewer")).toBe(false);
     expect((await d.api("DELETE", `${base}/huddle-presets/fixer-lead`)).status).toBe(200);
+  });
+
+  test("the gallery: every built-in but main, with this board's AI; adding one, a taken name, and Undo", async () => {
+    const g = await d.api("GET", `${base}/teammate-gallery`);
+    expect(g.status).toBe(200);
+    const names = g.data.entries.map((e: any) => e.name);
+    expect(names).not.toContain("main");
+    for (const n of ["reviewer", "qa", "qa-lead", "security", "blast-radius", "designer"]) expect(names).toContain(n);
+    expect(g.data.ais.map((a: any) => a.id)).toEqual(["claude", "codex", "gemini", "grok"]);
+    const designer = g.data.entries.find((e: any) => e.name === "designer");
+    expect(designer).toMatchObject({ provider: g.data.default.provider, reason: g.data.default.reason, have: null, canEdit: true, workspace: "own" });
+    expect(designer.reason).toStartWith("because ");
+    expect(designer.avatar).toEqual({ animal: expect.any(String), tile: expect.any(String) });
+
+    const added = await d.api("POST", `${base}/teammate-gallery/designer`, {});
+    expect(added.status).toBe(201);
+    expect(added.data).toMatchObject({ scope: "board", where: "this board", teammate: { name: "designer", gallery: "designer", providerPicked: false, provider: g.data.default.provider } });
+    const second = await d.api("POST", `${base}/teammate-gallery/designer`, { scope: "global" });
+    expect(second.data).toMatchObject({ scope: "global", where: "all boards", teammate: { name: "designer-2", gallery: "designer" } });
+    const after = await d.api("GET", `${base}/teammate-gallery`);
+    expect(after.data.entries.find((e: any) => e.name === "designer").have).toEqual({ name: "designer", scope: "board" });
+    expect((await d.api("GET", `${base}/huddle-presets`)).data.map((p: any) => p.name)).toEqual(expect.arrayContaining(["designer", "designer-2"]));
+
+    // Undo is a plain delete at the scope the reply named.
+    expect((await d.api("DELETE", `${base}/huddle-presets/designer-2?scope=global`)).status).toBe(200);
+    expect((await d.api("DELETE", `${base}/huddle-presets/designer?scope=board`)).status).toBe(200);
+    expect(readJson(boardFile("huddle-presets.json"))).toEqual([]);
+
+    expect((await d.api("POST", `${base}/teammate-gallery/main`, {})).status).toBe(404);
+    expect((await d.api("POST", `${base}/teammate-gallery/qa`, {}, { [RUN]: `${SLUG}/t_1` })).status).toBe(403);
+    expect((await d.api("POST", `${base}/teammate-gallery/qa`, { scope: "everywhere" })).status).toBe(400);
   });
 });
 
@@ -146,7 +195,7 @@ describe("squads (huddle templates)", () => {
     expect(saved.status).toBe(201);
     expect(saved.data.teammates).toEqual({ created: ["walker"], reused: [] });
     expect(saved.data.squad).toMatchObject({ name: "walk-squad", roster: [{ handle: "walker", preset: "walker" }] });
-    expect(readJson(boardFile("huddle-presets.json")).find((p: any) => p.name === "walker")).toMatchObject({ role: "Walker", prompt: "Walk." });
+    expect(readJson(boardFile("huddle-presets.json")).find((p: any) => p.name === "walker")).toMatchObject({ prompt: "Walk." });
     expect(readJson(boardFile("huddle-templates.json")).some((t: any) => t.name === "walk-squad")).toBe(true);
     const again = await d.api("POST", `${base}/squads`, { squad, scope: "board" });
     expect(again.status).toBe(409);

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://ckanban.dev/contracts/schemas/huddle-presets.schema.json",
   "title": "Huddle presets (teammates)",
-  "description": "huddle-presets.json (global, in the data folder root) and profiles/<slug>/huddle-presets.json (one board): a JSON array of huddle role presets, shown as teammates in the UI. Type HuddlePreset in src/huddle/huddle-presets.ts; written by Store.saveHuddlePresets (pretty JSON, 2-space indent, final newline, atomic temp+rename). Merged built-in -> global -> board by name. Read with cleanPresets, which keeps only entries presetFromInput accepts (a name and a prompt are enough; the rest gets defaults), drops repeated names, and rebuilds each entry, so the Bun daemon drops unknown fields on the next save. Every entry it writes has all eight fields. A port may drop unknown fields here too, as the Bun daemon does.",
+  "description": "huddle-presets.json (global, in the data folder root) and profiles/<slug>/huddle-presets.json (one board): a JSON array of the user's teammates (huddle role presets). Written by the Team store's savePreset (pretty JSON, 2-space indent, final newline, atomic temp+rename). Merged built-in -> global -> board by name; built-ins are gallery entries the board adds teammates from, not teammates of their own. Read with cleanPresets, which keeps only entries presetFromInput accepts (a name and a prompt are enough; the rest gets defaults), drops repeated names, and rebuilds each entry: the old label (role) and unknown fields are dropped on the next save, and an unknown provider or addedBy reads as none. Every entry it writes has all thirteen fields.",
   "type": "array",
   "items": { "$ref": "#/$defs/preset" },
   "$defs": {
@@ -10,16 +10,23 @@
       "title": "HuddlePreset",
       "type": "object",
       "additionalProperties": true,
-      "required": ["name", "role", "prompt", "model", "mode", "lead", "canEdit", "workspace"],
+      "required": ["name", "prompt", "provider", "model", "effort", "providerPicked", "gallery", "mode", "workspace", "lead", "canEdit", "addedBy", "addedAt"],
       "properties": {
         "name": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "minLength": 1, "description": "presetName(): lowercase letters, digits and dashes, at most 24 chars; not you, all, system or current. Unique in the file." },
-        "role": { "type": "string", "minLength": 1, "description": "Label shown in the huddle, e.g. \"QA lead\"." },
         "prompt": { "type": "string", "minLength": 1, "description": "At most 8000 characters." },
-        "model": { "type": ["string", "null"], "description": "Default model; null: the board's." },
+        "provider": { "enum": ["claude", "codex", "gemini", "grok", null], "description": "The teammate's AI. Saved by every save since teammates got their own AI; null only for @main and in older files (read as Claude when its model is a Claude one and Claude can run, else the gallery's AI)." },
+        "model": { "type": ["string", "null"], "description": "One of the models its AI lists (GET /api/providers); null: the AI's own default." },
+        "effort": { "type": ["string", "null"], "description": "One of the efforts its AI offers with that model, in that AI's own names (Codex has none, minimal ... ultra); null: the AI's default." },
+        "providerPicked": { "type": "boolean", "description": "The user picked the AI by hand; false when it came from the gallery default (or the board's pick for an older teammate)." },
+        "gallery": { "type": ["string", "null"], "description": "The gallery entry (built-in name, e.g. designer) it was made from; null for one made from scratch." },
         "mode": { "enum": ["tagged", "monitor"] },
+        "workspace": { "enum": ["shared", "own"] },
         "lead": { "type": "boolean" },
         "canEdit": { "type": "boolean", "description": "May change files; then workspace is own (except the main preset)." },
-        "workspace": { "enum": ["shared", "own"] }
+        "addedBy": { "enum": ["review", "squad", null], "description": "An automatic review or a squad added it by itself (Team shows New, Added by a review); null: the user did." },
+        "addedAt": { "type": ["string", "null"], "description": "ISO time it was added by a review or squad; null otherwise." },
+        "galleryPrompt": { "type": "string", "description": "Fingerprint (FNV-1a, 16 hex digits) of the gallery prompt it was saved with, while its prompt is that one word for word. On read, a teammate whose prompt still matches it gets the gallery entry's prompt as this version has it; a save with other words drops it." },
+        "updatedAt": { "type": "string", "description": "ISO time of its last save or rename (missing in older files). A squad seat naming a gallery entry is filled by the teammate made from it that was edited last." }
       }
     }
   }
