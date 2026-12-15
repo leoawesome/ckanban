@@ -353,31 +353,99 @@ async fn the_same_words_after_the_backup_went_get_a_backup_of_their_own() {
 }
 
 /// A sign-in alert names its task (15 Dec: stored with `items: []`, so the Alerts card couldn't tell which task waits)
-/// and the browser it waits in; it waits on the Alerts page until the pause ends, then moves to Handled.
+/// and the browser it waits in; it waits on the Alerts page until the pause ends, then moves to Handled as "no longer
+/// waiting" (QA 15 Dec: it closed as "opened", so Alerts said "You opened the ticket" and Telegram "Seen on the Mac").
 #[tokio::test]
 async fn a_sign_in_alert_carries_its_task_and_settles_when_the_pause_ends() {
     let rig = Rig::new("sign-in", true, None);
-    assert!(rig.h.watch.sign_in_waiting("p", "t2", "b_1", "Work", "notion.so").await.is_none());
+    assert!(rig.h.watch.sign_in_waiting("p", "t2", "b_1", "Work", "notion.so", &|| true).await.is_none());
     let m = rig.h.core.lock().messages.list_newest(false).into_iter().next().expect("the stored alert");
     assert_eq!(m["level"], json!("urgent"));
-    assert_eq!(m["items"], json!([{ "key": "p/t2|signin", "board": "p", "boardName": "Product", "ticketId": "t2", "title": "Kitchen quote" }]), "{m:?}");
+    assert_eq!(m["items"], json!([{ "key": "p/t2|signin:b_1", "board": "p", "boardName": "Product", "ticketId": "t2", "title": "Kitchen quote" }]), "{m:?}");
     assert_eq!(m["signIn"], json!({ "browserId": "b_1", "browserName": "Work", "site": "notion.so" }), "{m:?}");
     let a = rig.h.core.alerts();
     assert_eq!(a.open, 1, "{:?}", a.to_json());
     assert_eq!(a.waiting[0]["ticketId"], json!("t2"));
-    assert_eq!(a.waiting[0]["key"], json!("p/t2|signin"));
+    assert_eq!(a.waiting[0]["key"], json!("p/t2|signin:b_1"));
     assert_eq!(a.waiting[0]["signIn"]["browserId"], json!("b_1"), "{:?}", a.to_json());
 
     rig.advance(MIN);
-    rig.h.core.sign_in_ended("p", "t2");
+    rig.h.core.sign_in_ended("p", "t2", Some("b_1"));
     let a = rig.h.core.alerts();
     assert_eq!(a.open, 0, "{:?}", a.to_json());
     assert_eq!(a.handled[0]["ticketId"], json!("t2"));
-    assert_eq!(a.handled[0]["how"], json!("opened"));
+    // Not "opened": the user didn't open the ticket. Alerts reads "No longer waiting", and so do Details and Telegram.
+    assert_eq!(a.handled[0]["how"], json!("stopped"), "{:?}", a.to_json());
+    let rec = rig.h.core.lock().waits.get("p/t2|signin:b_1").cloned().expect("the record");
+    assert_eq!(rec.get("closedWhy"), Some(&json!("cleared")), "Telegram's edit reads closedWhy: {rec:?}");
+    let states = rig.h.core.item_states(&m);
+    assert_eq!(states["p/t2|signin:b_1"]["how"], json!("done"), "Details reads \"No longer waiting\": {states:?}");
     // No reminder after it settled.
     for _ in 0..4 {
         rig.advance(5 * MIN);
         rig.tick().await;
     }
     assert!(rig.sends("reminder").is_empty(), "{:?}", rig.log.lock());
+}
+
+/// The pause ended between the 2-minute tick and the alert (QA 15 Dec: the alert stayed under "Waiting on you"):
+/// nothing is sent; and one that ends while the alert is made settles it at once.
+#[tokio::test]
+async fn a_sign_in_alert_for_a_pause_that_already_ended_does_not_wait() {
+    let rig = Rig::new("sign-in-race", true, None);
+    assert!(rig.h.watch.sign_in_waiting("p", "t2", "b_1", "Work", "notion.so", &|| false).await.is_none());
+    assert_eq!(rig.h.core.alerts().open, 0, "{:?}", rig.h.core.alerts().to_json());
+    assert!(rig.h.core.lock().waits.get("p/t2|signin:b_1").is_none(), "no record for a pause that ended");
+
+    let calls = AtomicU64::new(0);
+    let still = || calls.fetch_add(1, Ordering::SeqCst) == 0;
+    assert!(rig.h.watch.sign_in_waiting("p", "t2", "b_1", "Work", "notion.so", &still).await.is_none());
+    let a = rig.h.core.alerts();
+    assert_eq!(a.open, 0, "{:?}", a.to_json());
+    assert_eq!(a.handled[0]["how"], json!("stopped"), "{:?}", a.to_json());
+}
+
+/// Two pauses on one ticket at once (its run and a huddle helper, each in its own browser) are two alerts, each
+/// naming its own browser, so carry on reaches the browser that really waits; one pause ending settles only its own.
+#[tokio::test]
+async fn two_sign_in_pauses_on_one_ticket_are_two_alerts_each_with_its_browser() {
+    let rig = Rig::new("sign-in-two", true, None);
+    assert!(rig.h.watch.sign_in_waiting("p", "t2", "b_1", "Work", "notion.so", &|| true).await.is_none());
+    rig.advance(MIN);
+    assert!(rig.h.watch.sign_in_waiting("p", "t2", "b_2", "Home", "github.com", &|| true).await.is_none());
+    let a = rig.h.core.alerts();
+    assert_eq!(a.open, 2, "{:?}", a.to_json());
+    let by_key: HashMap<String, String> = a.waiting.iter().map(|w| (w["key"].as_str().unwrap_or("").to_string(), w["signIn"]["browserId"].as_str().unwrap_or("").to_string())).collect();
+    assert_eq!(by_key.get("p/t2|signin:b_1").map(String::as_str), Some("b_1"), "{by_key:?}");
+    assert_eq!(by_key.get("p/t2|signin:b_2").map(String::as_str), Some("b_2"), "{by_key:?}");
+
+    rig.h.core.sign_in_ended("p", "t2", Some("b_2"));
+    let a = rig.h.core.alerts();
+    assert_eq!(a.open, 1, "{:?}", a.to_json());
+    assert_eq!(a.waiting[0]["signIn"]["browserId"], json!("b_1"));
+}
+
+/// An alert stored before each pause got its own (`<slug>/<id>|signin`) still settles once the ticket waits on no
+/// sign-in at all.
+#[tokio::test]
+async fn an_old_sign_in_alert_settles_when_no_pause_is_left() {
+    let rig = Rig::new("sign-in-old", true, None);
+    let wait = ckanban_board_helper::helper::waits::NewWait {
+        board: "p".into(),
+        ticket_id: "t2".into(),
+        kind: "message".into(),
+        identity: "signin".into(),
+        question: "sign in".into(),
+        label: "sign in".into(),
+        since: "2026-12-15T09:00:00.000Z".into(),
+        urgent: true,
+        why: None,
+    };
+    rig.h.core.lock().waits.add(&wait, false, Some("direct"));
+    assert!(rig.h.watch.sign_in_waiting("p", "t2", "b_1", "Work", "notion.so", &|| true).await.is_none());
+    rig.h.core.sign_in_ended("p", "t2", Some("b_1"));
+    assert!(rig.h.core.lock().waits.get("p/t2|signin").is_some_and(|r| r.get("closedAt").is_none_or(Value::is_null)), "one browser's end leaves the old record");
+    rig.h.core.sign_in_ended("p", "t2", None);
+    let rec = rig.h.core.lock().waits.get("p/t2|signin").cloned().expect("the old record");
+    assert_eq!(rec.get("closedWhy"), Some(&json!("cleared")), "{rec:?}");
 }

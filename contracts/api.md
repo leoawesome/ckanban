@@ -784,10 +784,13 @@ message; another one with exactly the same `oneLine` while it is open joins its 
 `notify` with `urgent: true` while the helper is off opens a wait record too (kind `message`, told `direct`, its key on
 the message item), so it waits like any alert about one ticket: until the ticket is opened, a tap, or the ticket is
 deleted (`removed`). A sign-in alert (a task waited 2 minutes in a sign-in pause) is one too: wait record
-`<board>/<ticket>|signin` (kind `message`, told `direct`), message item `{key, board, boardName, ticketId, title}` and
-a top-level `signIn: {browserId, browserName, site}` on the message (and on its card); it settles as `opened` when the
-pause ends (Done, carry on; the 30-minute stop; its run ends) or the ticket is opened. Older sign-in alerts have
-`items: []` and no `signIn`, and stay alerts about no ticket.
+`<board>/<ticket>|signin:<browserId>`, one per browser, so two pauses on one ticket (its run and a huddle helper) are
+two alerts (kind `message`, told `direct`), message item `{key, board, boardName, ticketId, title}` and a top-level
+`signIn: {browserId, browserName, site}` on the message (and on its card). It is sent only while the pause still waits.
+When that browser's pause ends (Done, carry on; the 30-minute stop; its run ends) it settles as `stopped` (record
+closed `cleared`: "No longer waiting" on Alerts, Details and Telegram), or `opened` when the ticket is opened. Alerts
+from before per-browser keys (`<board>/<ticket>|signin`) settle once the ticket waits on no sign-in. Older sign-in
+alerts still have `items: []` and no `signIn`, and stay alerts about no ticket.
 - card, newest first: `{id (newest message), firstId, key (null unless one ticket), at (first message), lastAt,
   oneLine (newest urgent message, not clipped), board, boardName, ticketId, title (null unless one ticket), reminders,
   tickets (0 for practice and for an alert about no ticket, whose key, board, boardName, ticketId and title are null),

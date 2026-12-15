@@ -428,14 +428,20 @@ impl HelperCore {
         pending
     }
 
-    /// The task's sign-in pause ended ("Done, carry on" from the banner or the alert, the 30-minute stop, or its run
-    /// ended): its sign-in alert settles the way opening the ticket settles an urgent notify (closed "opened", so it
-    /// moves to Handled and its reminders stop). Nothing when there is no open sign-in alert.
-    pub fn sign_in_ended(&self, board: &str, ticket: &str) {
-        let key = waits::record_key(board, ticket, waits::SIGN_IN_IDENTITY);
+    /// The task's sign-in pause in this browser ended ("Done, carry on" from the banner or the alert, the 30-minute
+    /// stop, or its run ended): its sign-in alert moves to Handled and its reminders stop. It closes "cleared", which
+    /// every place shows as "No longer waiting" (not "opened": the user didn't open the ticket). `browser` None: the
+    /// ticket waits on no sign-in at all, so every sign-in alert of the ticket settles, old `|signin` ones included.
+    /// Nothing when there is no open sign-in alert.
+    pub fn sign_in_ended(&self, board: &str, ticket: &str, browser: Option<&str>) {
         let mut st = self.lock();
-        if st.waits.get(&key).is_some_and(is_open) {
-            st.waits.close(&[key], "opened");
+        let keys: Vec<String> = match browser {
+            Some(b) => vec![waits::record_key(board, ticket, &waits::sign_in_identity(b))],
+            None => st.waits.open_for(board, Some(ticket)).iter().map(|r| rs(r, "key").to_string()).filter(|k| waits::is_sign_in_key(k)).collect(),
+        };
+        let keys: Vec<String> = keys.into_iter().filter(|k| st.waits.get(k).is_some_and(is_open)).collect();
+        if !keys.is_empty() {
+            st.waits.close(&keys, "cleared");
         }
     }
 

@@ -163,7 +163,7 @@ function WaitingCard({ card: c, now, onDone, fromInbox, onNavigate }: { card: Al
           {reminded && <> · {reminded}</>}
         </p>
         {signInCard && c.title && <p className="alert-task"><span>Task:</span> {c.title}</p>}
-        {sign.gone && <p className="alert-gone" role="alert">{sign.gone}</p>}
+        {(sign.gone ?? sign.failed) && <p className="alert-gone" role="alert">{sign.gone ?? sign.failed}</p>}
       </div>
       <div className="alert-acts">
         {signInCard ? (

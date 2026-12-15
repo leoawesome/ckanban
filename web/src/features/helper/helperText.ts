@@ -213,12 +213,12 @@ export const tapWord = (how: "got-it" | "not-urgent") => (how === "got-it" ? "St
 /** Stop reminders' hint in a ⋯ menu, where it goes on an alert that has a real action. */
 export const STOP_HINT = "Seen it, I'll do it later";
 
-/** A sign-in alert's item key ends with this (the server's "<board>/<ticketId>|signin"). */
-const SIGN_IN_KEY = "|signin";
+/** A sign-in alert's item key: the server's "<board>/<ticketId>|signin:<browserId>", or "…|signin" before 15 Dec. */
+const SIGN_IN_KEY = /\|signin(:[^|]*)?$/;
 
 /** Whether an alert card is a sign-in alert: it carries signIn, or (older card rows) its key says so. */
 export const isSignInCard = (c: Pick<AlertCard, "key" | "signIn" | "board" | "ticketId">) =>
-  !!c.board && !!c.ticketId && (!!c.signIn || !!c.key?.endsWith(SIGN_IN_KEY));
+  !!c.board && !!c.ticketId && (!!c.signIn || SIGN_IN_KEY.test(c.key ?? ""));
 
 /**
  * What the user did with a message, oldest first: "You opened it" (left out when it was only read by the tap itself)
@@ -313,7 +313,8 @@ export function handledWord(how: AlertHow, practice?: boolean): string {
     case "removed": return "Ticket removed";
     // A ticketless alert (like "Browser logged out") or a practice alert that timed out.
     case "expired": return practice ? "Practice ended" : "Ended after a day";
-    default: return practice ? "Practice ended" : "Ticket stopped waiting";
+    // The ticket stopped waiting by itself (a sign-in pause ended, a question was answered): as Details and Telegram say.
+    default: return practice ? "Practice ended" : "No longer waiting";
   }
 }
 

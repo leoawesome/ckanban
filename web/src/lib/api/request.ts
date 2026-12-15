@@ -35,7 +35,8 @@ export async function req<T>(method: string, url: string, body?: unknown): Promi
     if (asked) return asked.value;
   }
   if (!r.ok) {
-    const e = new Error((data as any).error ?? `${r.status} ${r.statusText}`) as Error & { code?: string };
+    const e = new Error((data as any).error ?? `${r.status} ${r.statusText}`) as Error & { code?: string; status?: number };
+    e.status = r.status;
     if (typeof (data as any).code === "string") e.code = (data as any).code;
     throw e;
   }

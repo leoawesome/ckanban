@@ -6,12 +6,14 @@ import { toast } from "../../components/toast";
 /**
  * A sign-in alert's buttons (the alert card and its Details page): Open window brings the board browser's window up,
  * Signed in, carry on tells the waiting task to go on (the server then moves the alert to Handled). Both go through the
- * sign-in pause routes the task's own banner uses. When carry on fails (the pause is already over), `gone` holds the
- * server's words and the page offers Open task instead.
+ * sign-in pause routes the task's own banner uses. When carry on fails because the pause is already over (404), `gone`
+ * holds the server's words and the page offers Open task instead; any other failure (the board not answering) puts its
+ * words in `failed` and keeps the buttons, so the user can try again.
  */
 export function useSignInActions(signIn: SignInInfo | null, board: string | null, ticketId: string | null, onCarriedOn: () => void) {
   const [busy, setBusy] = useState<"window" | "carry" | null>(null);
   const [gone, setGone] = useState<string | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
   const ready = !!signIn && !!board && !!ticketId;
   const openWindow = async () => {
     if (!ready || busy) return;
@@ -28,17 +30,29 @@ export function useSignInActions(signIn: SignInInfo | null, board: string | null
   const carryOn = async () => {
     if (!ready || busy) return;
     setBusy("carry");
+    setFailed(null);
     try {
       await api.signInPauseDone(signIn!.browserId, board!, ticketId!);
       toast("Carrying on: the task picks up where it stopped.", { tone: "ok" });
       onCarriedOn();
     } catch (e) {
-      setGone(plainError(e));
+      const f = carryOnFailure(e);
+      (f.gone ? setGone : setFailed)(f.text);
     } finally {
       setBusy(null);
     }
   };
-  return { busy, gone, openWindow, carryOn };
+  return { busy, gone, failed, openWindow, carryOn };
+}
+
+/** What a failed carry on shows: its words, and whether the task no longer waits (then Open task replaces the buttons). */
+export function carryOnFailure(e: unknown): { text: string; gone: boolean } {
+  const status = (e as { status?: number })?.status;
+  if (status === 404) return { text: plainError(e), gone: true };
+  const text = ((e as Error)?.message ?? "").replace(/^error:\s*/i, "").trim();
+  // A bare status line ("500 Internal Server Error"): no words from the server.
+  const bare = !text || /^\d{3}\b/.test(text);
+  return { text: bare ? `The board couldn't do that${status ? ` (${status})` : ""}. Try again.` : text, gone: false };
 }
 
 /** The server's message; a bare status line ("409 Conflict", no words from the server) becomes plain words. */

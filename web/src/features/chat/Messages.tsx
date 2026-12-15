@@ -256,7 +256,7 @@ export function MessagePage({ id, onBack, onOpenTicket }: { id: string; onBack: 
             {done && <p className="msg-done small" role="status">{done}</p>}
             {signItem ? (
               <>
-                {sign.gone && <p className="alert-gone" role="alert">{sign.gone}</p>}
+                {(sign.gone ?? sign.failed) && <p className="alert-gone" role="alert">{sign.gone ?? sign.failed}</p>}
                 {!sign.gone && <button className="btn primary big" disabled={off} onClick={() => void sign.carryOn()}>{sign.busy === "carry" ? "Carrying on…" : "Signed in, carry on"}</button>}
                 <div className="msg-actions-row">
                   {!sign.gone && <button className="btn big" disabled={off} onClick={() => void sign.openWindow()}>{sign.busy === "window" ? "Opening…" : "Open window"}</button>}
