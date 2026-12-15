@@ -64,8 +64,8 @@ describe("GET /api/providers", () => {
     // The fake agy: signed in, one model per base id with the efforts its ids carry (agy's own default effort: high).
     expect(gemini).toMatchObject({ id: "gemini", name: "Gemini", installed: true, signedIn: true, plan: null, account: null, usage: null });
     expect(gemini.models).toEqual([
-      { id: "gemini-fake", label: "Gemini high", efforts: ["low", "medium", "high", "xhigh"], default: true, defaultEffort: "high" },
-      { id: "gemini-mini", label: "Gemini low", efforts: ["low"], default: false, defaultEffort: null },
+      { id: "gemini-fake", label: "Gemini High", efforts: ["low", "medium", "high", "xhigh"], default: true, defaultEffort: "high" },
+      { id: "gemini-mini", label: "Gemini Low", efforts: ["low"], default: false, defaultEffort: null },
     ]);
     // Branch, opens in a terminal; the plan meter (`agy usage --json`, polled in the background, so not asked yet at start) and the total context use.
     expect(Object.entries(gemini.capabilities).filter(([, v]) => v).map(([k]) => k).sort()).toEqual(["branch", "contextTotal", "terminal", "usageMeter"]);
@@ -103,7 +103,7 @@ describe("Codex default", () => {
     try {
       const codex = (await d.api("POST", "/api/providers/refresh", {})).data.find((p: any) => p.id === "codex");
       expect(codex.models.filter((m: any) => m.default).map((m: any) => m.id)).toEqual(["gpt-fake-config"]);
-      expect(codex.models[0]).toEqual({ id: "gpt-fake-config", label: "gpt-fake-config", efforts: ["low", "medium", "high"], default: true, defaultEffort: "high" });
+      expect(codex.models[0]).toEqual({ id: "gpt-fake-config", label: "GPT Fake Config", efforts: ["low", "medium", "high"], default: true, defaultEffort: "high" });
       expect(codex.models.map((m: any) => m.id)).toEqual(["gpt-fake-config", "gpt-fake-1", "gpt-fake-mini"]);
     } finally {
       rmSync(d.env.FAKE_CODEX_STATE, { force: true });

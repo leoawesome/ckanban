@@ -69,7 +69,11 @@ pub fn settle(preset: &mut Obj, base: Option<&Obj>, given: &Obj, ais: &[AiInfo])
     let ai = match text(preset, "provider").and_then(choice::ai_id) {
         Some(ai) => {
             // Picked by hand when this save names another AI than the one it had, unless it says otherwise.
-            if has("provider") && !has("providerPicked") && base_ai != Some(ai) {
+            // A new teammate from a gallery entry counts against the AI the gallery gives new ones, so adding one
+            // (under any name) with its AI left as shown stays a gallery default.
+            let from_gallery = text(preset, "gallery").is_some();
+            let had = base_ai.or_else(|| (base.is_none() && from_gallery).then(|| choice::gallery_ai(ais)));
+            if has("provider") && !has("providerPicked") && had != Some(ai) {
                 preset.insert("providerPicked".into(), Value::Bool(true));
             }
             ai
@@ -199,6 +203,20 @@ mod tests {
         let mut p = obj(json!({ "name": "old", "prompt": "y", "provider": "claude", "model": "sonnet" }));
         settle(&mut p, Some(&base), &given, &ais(true)).unwrap();
         assert_ne!(p.get("providerPicked"), Some(&json!(true)));
+    }
+
+    #[test]
+    fn a_new_teammate_on_the_default_ai_is_not_a_hand_pick() {
+        // Added from the gallery under another name, its AI left as the gallery gave it.
+        let given = obj(json!({ "name": "pixel", "prompt": "x", "provider": "codex", "model": null, "effort": null, "gallery": "designer" }));
+        let mut p = given.clone();
+        settle(&mut p, None, &given, &ais(false)).unwrap();
+        assert_ne!(p.get("providerPicked"), Some(&json!(true)));
+        // Another AI than the default is still a hand pick.
+        let given = obj(json!({ "name": "pixel", "prompt": "x", "provider": "codex", "gallery": "designer" }));
+        let mut p = given.clone();
+        settle(&mut p, None, &given, &ais(true)).unwrap();
+        assert_eq!(p["providerPicked"], json!(true));
     }
 
     #[test]

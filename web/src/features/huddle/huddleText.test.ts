@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { resetTitle, scopeChip, usageText } from "../team/teamText";
 import {
-  applyProposedTemplate, huddleIdle, IDLE_HUDDLE_MS, applyTemplate, brakeLabel, brakeHeadline, budgetRaise, budgetSentence, budgetShort, budgetText, huddlePlan, stepLabel, clause, closeCountdown, stoppedWhenDone, digestPreview, digestSenders, parseDigest, draftError, draftTags, idleFor, isForYou, untaggedHint, draftSize, guestTickets, handleInitials, mentionCandidates, mentionQuery, mergeMessages, participantActivity, pickHuddle, huddleRound, huddleTitle, ticketHuddles, rosterDraft, rowHandle, sortHuddles, sourceLabel, upsertHuddle, withActivity, contextText, BIG_CONTEXT_TOKENS, participantRole, clampSideWidth, SIDE_DEFAULT, handInGroups, handInStatus,
+  applyProposedTemplate, huddleIdle, IDLE_HUDDLE_MS, applyTemplate, brakeLabel, brakeHeadline, budgetRaise, budgetSentence, budgetShort, budgetText, onPlanText, huddlePlan, stepLabel, clause, closeCountdown, stoppedWhenDone, digestPreview, digestSenders, parseDigest, draftError, draftTags, idleFor, isForYou, untaggedHint, draftSize, guestTickets, handleInitials, mentionCandidates, mentionQuery, mergeMessages, participantActivity, pickHuddle, huddleRound, huddleTitle, ticketHuddles, rosterDraft, rowHandle, sortHuddles, sourceLabel, upsertHuddle, withActivity, contextText, BIG_CONTEXT_TOKENS, participantRole, clampSideWidth, SIDE_DEFAULT, handInGroups, handInStatus,
 } from "./huddleText";
 import { mergeSteps, modelLabel, sessionMeta, sessionState, shortSession, toolIcon } from "../chat/sessionText";
 
@@ -126,8 +126,12 @@ test("huddlePlan, budgetShort, budgetSentence, stepLabel: plan % with dollars on
   expect(huddlePlan({}, 4, 20, 0.5)).toEqual({ rate: 0.5, used: 2, budget: 10 });
   expect(huddlePlan({}, 4, 20, null)).toEqual({ rate: null, used: null, budget: null });
   expect(huddlePlan({ planUsed: { claude: { fiveHour: 3, week: 1 } } }, 4, 20, null)).toEqual({ rate: null, used: 3, budget: null });
-  expect(budgetShort(3, 9, 20)).toBe("3% of about 9%");
+  expect(budgetShort(3, 9, 20)).toBe("3% used of a 9% budget");
+  expect(budgetShort(null, 9, 20)).toBe("a 9% budget");
+  expect(budgetShort(3, null, 20)).toBe("3% used · $20 budget");
   expect(budgetShort(null, null, 20)).toBe("$20 budget");
+  // Helpers on another AI read the same on a phone and a desktop.
+  expect(onPlanText(1, "Codex")).toBe("1 on Codex, your plan");
   expect(budgetSentence(3, 9, 20)).toBe("Used 3% of your 5-hour window so far. It stops at its budget, about 9% (a $20 budget).");
   expect(budgetSentence(null, null, 20)).toBe("It stops at its budget, $20.");
   expect(stepLabel(10, 0.45)).toBe("About 4.5% more");

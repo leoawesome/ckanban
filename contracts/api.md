@@ -1280,7 +1280,10 @@ the AI marks as its default, null when it marks none) and that model's default e
 another AI that can run, else the next AI that can; null and "no other AI here can stand in" when none). `have` is the
 user's teammate made from that entry (`{name, scope}`, so the screen opens it), else null. `ais` lists every AI with
 `canRun`, `why`, `atLimit`, `resetAt`, its `models` (`{id, label, efforts, default, defaultEffort}`) and `efforts` (its
-effort names for a model it doesn't list), so the editor can mirror the save rules.
+effort names for a model it doesn't list), so the editor can mirror the save rules. A model's `label` is in one plain
+form for every AI ("GPT-6.3 Astra", whatever the AI's own list wrote). An entry's `about` is its short plain line for
+lists; a teammate whose prompt is still its gallery entry's shows the same line in the Team list (else the first
+sentence of its prompt). A new teammate saved with the AI new ones get (the gallery's) is not picked by hand.
 
 ```json
 { "default": { "provider": "claude", "model": null, "effort": null, "reason": "because Claude is signed in",
@@ -1288,7 +1291,7 @@ effort names for a model it doesn't list), so the editor can mirror the save rul
   "ais": [ { "id": "claude", "name": "Claude", "canRun": true, "ready": true, "why": null, "atLimit": false, "resetAt": null,
              "models": [ { "id": "opus", "label": "Opus 5.5", "efforts": ["low", "medium", "high", "xhigh", "max"], "default": false, "defaultEffort": null } ],
              "efforts": ["low", "medium", "high", "xhigh", "max"] } ],
-  "entries": [ { "name": "designer", "prompt": "Make the design changes ...", "about": "Make the design changes ...",
+  "entries": [ { "name": "designer", "prompt": "Make the design changes ...", "about": "Makes the screen changes and checks them",
                  "avatar": { "animal": "panda", "tile": "violet" }, "mode": "tagged", "workspace": "own", "lead": false, "canEdit": true,
                  "provider": "claude", "model": null, "effort": null, "reason": "because Claude is signed in",
                  "standIn": "codex", "standInText": "When Claude can't run, uses Codex in huddles.", "have": null } ] }
@@ -1305,7 +1308,7 @@ suffix: `designer-2`, `designer-3`. The reply says where it went for the Undo to
 { "teammate": { "name": "designer-2", "prompt": "...", "provider": "codex", "model": "gpt-6.1-sol", "effort": "medium",
                 "providerPicked": false, "gallery": "designer", "mode": "tagged", "workspace": "own", "lead": false,
                 "canEdit": true, "addedBy": null, "addedAt": null, "source": "board", "base": "builtin", "builtin": false,
-                "about": "Make the design changes ..." },
+                "about": "Makes the screen changes and checks them" },
   "scope": "board", "where": "this board" }
 ```
 

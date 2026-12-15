@@ -3,7 +3,7 @@
 // Plain helpers, no React, so tests can import them. The AI list is GET /teammate-gallery's `ais`.
 import type { ProviderModel } from "../../lib/api/types/providers";
 import { AI_NAMES, type ProviderId } from "../../lib/models";
-import { aiModelLabel } from "../../lib/aiModels";
+import { aiModelLabel, plainModelName } from "../../lib/aiModels";
 
 /** One AI as the sheet needs it (TeamAi in the API types). */
 export interface RunsOnAi {
@@ -95,7 +95,8 @@ export function modelName(ai: RunsOnAi | null, model: string | null, provider?: 
   const id = provider ?? ai?.id ?? "claude";
   const m = model ?? defaultModel(ai)?.id ?? null;
   if (!m) return `${AI_NAMES[id]}'s default`;
-  return ai?.models.find((x) => x.id === m)?.label || aiModelLabel(id, m, null);
+  const label = ai?.models.find((x) => x.id === m)?.label;
+  return label ? (id === "claude" ? label : plainModelName(label)) : aiModelLabel(id, m, null);
 }
 
 /** The effort in words: "high effort"; null: the model's default effort, else "default effort". */

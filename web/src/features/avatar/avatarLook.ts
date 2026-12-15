@@ -165,6 +165,17 @@ export function avatarFor(who: AvatarWho, saved?: SavedAvatars | null): AvatarLo
 /** The name a choice is saved under: "claude", "codex", "you" or the teammate's name in handle form. */
 export const avatarKey = (who: AvatarWho): string => savedKeys(who)[0];
 
+/**
+ * After teammate `name` was deleted (or a gallery add undone): true when its saved look should go too. `left`: the
+ * teammates still there (this board and every board); a name one of them still has, an AI's, "you" and @main keep theirs.
+ */
+export function lookLeftBehind(name: string, left: { name: string }[], saved: SavedAvatars | null | undefined): boolean {
+  const key = avatarKey(name);
+  if (isNamedBot(key) || key === "you" || key === "main" || left.some((p) => avatarKey(p.name) === key)) return false;
+  const e = cleanAvatarLook(saved?.[key]);
+  return !!(e.animal || e.tile);
+}
+
 // ---- The AI badge and gallery looks ----
 
 /** The AI badge's size (px) on a face `size` px wide: about 42% of it (the mockups), never under 12 px so the animal

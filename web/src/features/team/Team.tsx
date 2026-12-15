@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, subscribe, type Huddle, type HuddleNote, type HuddleNotes, type HuddlePreset, type HuddleTemplate, type LearnedView, type Level, type SquadCardRef, type SquadDraft, type TeamUsage, type TeammateGallery } from "../../lib/api";
 import { LearnedPane } from "../settings/Learned";
-import { saveBotName, useAvatar, useBotName, useClaudeName, useSavedAvatars } from "../avatar/AvatarFace";
+import { dropLook, saveBotName, useAvatar, useBotName, useClaudeName, useSavedAvatars } from "../avatar/AvatarFace";
 import { BOT_NAMES, cleanBotName, MAX_CLAUDE_NAME, type FaceMood, type NamedBot } from "../avatar/avatarLook";
 import { FaceWithAi } from "../avatar/AiBadge";
 import { providerInfo, useProviders } from "../../hooks/useProviders";
@@ -408,7 +408,9 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
             onCancel={() => setConfirmDelete(null)}
             onConfirm={async () => {
               const p = confirmDelete;
-              setPresets((await api.deleteHuddlePreset(slug, p.name, p.source === "global" ? "global" : "board")).presets);
+              const left = (await api.deleteHuddlePreset(slug, p.name, p.source === "global" ? "global" : "board")).presets;
+              setPresets(left);
+              if (!reset) void dropLook(p.name, left).catch(() => {});
               setConfirmDelete(null);
               loadGallery();
               if (!reset) setPhoneOpen(false);

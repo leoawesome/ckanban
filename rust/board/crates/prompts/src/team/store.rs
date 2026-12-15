@@ -174,7 +174,10 @@ impl Team {
             let g = g.to_string();
             p.insert("gallery".into(), Value::from(g));
         }
-        let about = presets::first_sentence(p.get("prompt").and_then(Value::as_str).unwrap_or(""));
+        // A teammate that still has its gallery entry's prompt reads as the entry's short line.
+        let prompt = p.get("prompt").and_then(Value::as_str).unwrap_or("");
+        let entry = gallery::made_from(&p).and_then(gallery::entry).filter(|e| e.get("prompt").and_then(Value::as_str) == Some(prompt));
+        let about = entry.map(gallery::line).unwrap_or_else(|| presets::first_sentence(prompt));
         p.insert("about".into(), Value::from(about));
         p
     }

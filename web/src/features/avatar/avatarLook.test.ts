@@ -1,7 +1,7 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { ANIMALS, animalMarkup, tileOf } from "./animals";
 import {
-  aiAnimals, aiBadgeSize, AVATAR_ANIMALS, AVATAR_MOODS, AVATAR_TILES, avatarFor, avatarKey, CLAUDE_LOOK, galleryLook, usedByText, claudeName, cleanAvatarLook, cleanClaudeName, defaultAvatar, hashedLook, TEAMMATE_LOOKS, YOU_LOOK,
+  aiAnimals, aiBadgeSize, AVATAR_ANIMALS, AVATAR_MOODS, AVATAR_TILES, avatarFor, avatarKey, CLAUDE_LOOK, galleryLook, usedByText, claudeName, cleanAvatarLook, cleanClaudeName, defaultAvatar, hashedLook, lookLeftBehind, TEAMMATE_LOOKS, YOU_LOOK,
 } from "./avatarLook";
 
 test("the lists, in the order the server has them", () => {
@@ -200,4 +200,18 @@ test("a gallery teammate's look avoids the animals the AIs wear, and a saved one
   expect(galleryLook("reviewer", { reviewer: { animal: "bear", tile: "violet" }, claude: { animal: "bear" } })).toEqual({ animal: "bear", tile: "violet" });
   // A saved tile alone is kept under the moved animal.
   expect(galleryLook("reviewer", { reviewer: { tile: "sand" } })).toEqual({ animal: "bear", tile: "sand" });
+});
+
+describe("lookLeftBehind", () => {
+  test("a deleted teammate's saved look goes with it", () => {
+    const saved = { designer: { animal: "lion" as const, tile: "sand" as const } };
+    expect(lookLeftBehind("designer", [{ name: "main" }], saved)).toBe(true);
+  });
+  test("a name another teammate still uses, an AI's look, @main or nothing saved keep theirs", () => {
+    const saved = { designer: { animal: "lion" as const, tile: "sand" as const }, codex: { animal: "owl" as const }, main: { animal: "dog" as const } };
+    expect(lookLeftBehind("designer", [{ name: "designer" }], saved)).toBe(false);
+    expect(lookLeftBehind("codex", [], saved)).toBe(false);
+    expect(lookLeftBehind("main", [], saved)).toBe(false);
+    expect(lookLeftBehind("qa", [], saved)).toBe(false);
+  });
 });

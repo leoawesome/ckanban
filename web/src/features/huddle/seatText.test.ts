@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { capCounts, costSplit, entryTitle, resolveSeat, seatChoices } from "./seatText";
+import { capCounts, costSplit, entryTitle, resolveSeat, seatChoices, seatSheetNote } from "./seatText";
 import type { RunsOnAi } from "../team/runsOn";
 
 const ai = (id: RunsOnAi["id"], over: Partial<RunsOnAi> = {}): RunsOnAi => ({
@@ -68,4 +68,10 @@ describe("costSplit", () => {
     expect(capCounts(split)).toBe(true);
     expect(capCounts(costSplit([{ now: "codex" }]))).toBe(false);
   });
+});
+
+test("the seat window says where a change to the teammate applies", () => {
+  expect(seatSheetNote("qa", "global", false)).toBe("Changes @qa on every board it's used on. A seat that can't run falls back by itself.");
+  expect(seatSheetNote("qa", "board", false)).toBe("Changes @qa on this board. A seat that can't run falls back by itself.");
+  expect(seatSheetNote("qa", "board", true)).toBe("Creates @qa on this board with this AI. A seat that can't run falls back by itself.");
 });

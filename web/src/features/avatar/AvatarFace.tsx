@@ -10,7 +10,7 @@ import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import { req } from "../../lib/api";
 import { animalMarkup } from "./animals";
 import { AvatarOverlay, AvatarTileSvg, MoodRing, PausedFilter, TileFill } from "./AvatarFrame";
-import { avatarFor, avatarKey, botName, claudeName, cleanAvatarLook, isNamedBot, type NamedBot, type AvatarLook, type AvatarMood, type AvatarWho, type FaceMood, type SavedAvatars, galleryLook } from "./avatarLook";
+import { avatarFor, avatarKey, botName, claudeName, cleanAvatarLook, isNamedBot, type NamedBot, type AvatarLook, type AvatarMood, type AvatarWho, type FaceMood, type SavedAvatars, galleryLook, lookLeftBehind } from "./avatarLook";
 import { startEngine, usePicture, useSupport3D } from "./face3d";
 import { faceShow, stripStyle } from "./face3dPlan";
 import type { LiveView } from "./three/avatar3d";
@@ -225,6 +225,15 @@ export async function moveLook(from: string, to: string): Promise<void> {
   if (!e.animal && !e.tile) return;
   await saveAvatar(to, { ...avatarFor(from, saved), ...e });
   await resetAvatar(from);
+}
+
+/**
+ * A teammate was deleted (or its gallery add undone): its saved look goes too, unless a teammate in `left` (the list
+ * the delete answered with) still has the name. Waits for the saved choices first; a failed delete throws.
+ */
+export async function dropLook(name: string, left: { name: string }[]): Promise<void> {
+  await loadAvatars();
+  if (lookLeftBehind(name, left, saved)) await resetAvatar(name);
 }
 
 /** Drops the saved choice: the default look comes back (a named bot's name stays). */

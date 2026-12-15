@@ -10,6 +10,11 @@ test("the topic box starts with the ticket's title and the start of its descript
   expect(ticketTopicText({ title: "y".repeat(3000) }).length).toBe(TOPIC_MAX);
 });
 
+test("the topic box starts with plain text: no markdown headings or bold marks", () => {
+  const body = "## Objective\nFix the **login** page.\n\n## Limits\n- Keep it small.\n";
+  expect(ticketTopicText({ title: "Fix login", body })).toBe("Fix login\n\nFix the login page.\n\n- Keep it small.");
+});
+
 test("people chips mark the host and the people saved as new teammates", () => {
   const roster = [
     { preset: "facilitator", host: true },

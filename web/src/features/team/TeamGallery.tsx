@@ -8,7 +8,7 @@ import { Modal } from "../../components/Modal";
 import { ChevronLeftIcon, PlusIcon } from "../../components/icons";
 import { toast } from "../../components/toast";
 import { usePhone } from "../../hooks/usePhone";
-import { giveGalleryLook } from "../avatar/AvatarFace";
+import { dropLook, giveGalleryLook } from "../avatar/AvatarFace";
 import { TeammateAvatar } from "./Team";
 import { TeammateEditor, type EditorDraft } from "./TeammateEditor";
 import { aiOf, modelName } from "./runsOn";
@@ -56,7 +56,7 @@ export function TeamGallery({ slug, boardName, gallery, presets, notes, onClose,
       tone: "ok",
       action: {
         label: "Undo",
-        run: () => { api.deleteHuddlePreset(slug, p.name, scope).then(onAdded, (e) => onError((e as Error).message)); },
+        run: () => { api.deleteHuddlePreset(slug, p.name, scope).then((r) => { void dropLook(p.name, r.presets).catch(() => {}); onAdded(); }, (e) => onError((e as Error).message)); },
       },
     });
   };

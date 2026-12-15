@@ -20,9 +20,20 @@ export const TOPIC_MAX = 2000;
 /** How much of the ticket's description the topic box starts with (TICKET_TOPIC_MAX in src/huddle/squad.ts). */
 const TICKET_TOPIC_MAX = 600;
 
+/** A ticket description as plain text: heading lines ("## Objective") and bold marks left out, blank lines kept single. */
+function plainText(md: string): string {
+  return md
+    .split("\n")
+    .filter((l) => !/^\s{0,3}#{1,6}(\s|$)/.test(l))
+    .map((l) => l.replace(/(\*\*|__)(.+?)\1/g, "$2"))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 /** The topic box's starting text: the ticket's title, then the start of its description. */
 export function ticketTopicText(t: { title: string; body?: string | null }): string {
-  const body = (t.body ?? "").trim();
+  const body = plainText(t.body ?? "");
   const cut = body.length > TICKET_TOPIC_MAX ? `${body.slice(0, TICKET_TOPIC_MAX).trimEnd()}…` : body;
   return [t.title.trim(), cut].filter(Boolean).join("\n\n").slice(0, TOPIC_MAX);
 }

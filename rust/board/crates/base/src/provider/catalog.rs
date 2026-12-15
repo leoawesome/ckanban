@@ -160,8 +160,8 @@ impl Catalog {
 pub fn entry(id: &str, setup: Option<&Setup>, caps: Capabilities) -> Value {
     let models: Vec<Value> = match (id, setup) {
         (CLAUDE, Some(s)) => claude_models(s),
-        (_, Some(s)) if !s.model_choices.is_empty() => s.model_choices.iter().map(|m| json!({ "id": m.id, "label": m.label, "efforts": m.efforts, "default": m.default, "defaultEffort": m.default_effort })).collect(),
-        (_, Some(s)) => s.models.iter().map(|m| json!({ "id": m, "label": m, "efforts": [], "default": s.default_model.as_deref() == Some(m.as_str()) })).collect(),
+        (_, Some(s)) if !s.model_choices.is_empty() => s.model_choices.iter().map(|m| json!({ "id": m.id, "label": plain_model_name(if m.label.is_empty() { &m.id } else { &m.label }), "efforts": m.efforts, "default": m.default, "defaultEffort": m.default_effort })).collect(),
+        (_, Some(s)) => s.models.iter().map(|m| json!({ "id": m, "label": plain_model_name(m), "efforts": [], "default": s.default_model.as_deref() == Some(m.as_str()) })).collect(),
         _ => Vec::new(),
     };
     json!({
@@ -175,6 +175,30 @@ pub fn entry(id: &str, setup: Option<&Setup>, caps: Capabilities) -> Value {
         "capabilities": capabilities_json(caps),
         "usage": Value::Null,
     })
+}
+
+/// A model's name in one plain form, whatever the AI's own list wrote: words split on dashes, spaces and underscores,
+/// "GPT" in capitals joined to its version, other words capitalised, version numbers kept ("gpt-5.6-sol" and
+/// "GPT-6.3-Astra" read "GPT-5.6 Sol" and "GPT-6.3 Astra"; "gemini-4-hydrogen" reads "Gemini 4 Hydrogen").
+pub fn plain_model_name(name: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for w in name.split(['-', ' ', '_']).filter(|w| !w.is_empty()) {
+        let gpt_version = out.last().is_some_and(|l| l == "GPT") && w.starts_with(|c: char| c.is_ascii_digit());
+        if gpt_version {
+            let last = out.last_mut().expect("checked");
+            last.push('-');
+            last.push_str(w);
+        } else if w.eq_ignore_ascii_case("gpt") {
+            out.push("GPT".into());
+        } else if w.chars().all(char::is_alphabetic) {
+            let mut c = w.chars();
+            let first = c.next().map(|f| f.to_uppercase().collect::<String>()).unwrap_or_default();
+            out.push(first + c.as_str());
+        } else {
+            out.push(w.to_string());
+        }
+    }
+    out.join(" ")
 }
 
 /// Claude's pickers: the aliases with today's version ("Opus 5.5"), every effort, the user's Claude Code default
@@ -250,6 +274,25 @@ mod tests {
         assert_eq!(e["models"], json!([]));
         assert_eq!(e["capabilities"]["rewind"], false);
         assert_eq!(e["name"], "Codex");
+    }
+
+    #[test]
+    fn model_names_read_one_plain_way() {
+        for (given, want) in [
+            ("gpt-5.6-sol", "GPT-5.6 Sol"),
+            ("GPT-6.3-Astra", "GPT-6.3 Astra"),
+            ("GPT-6.1 Terra", "GPT-6.1 Terra"),
+            ("gpt-5-codex", "GPT-5 Codex"),
+            ("gemini-4-hydrogen", "Gemini 4 Hydrogen"),
+            ("grok-4.7", "Grok 4.7"),
+            ("Opus 5.5", "Opus 5.5"),
+            ("o3-mini", "o3 Mini"),
+            ("", ""),
+        ] {
+            assert_eq!(plain_model_name(given), want, "{given}");
+        }
+        let s = Setup { found: true, models: vec!["gpt-5.6-sol".into()], ..Default::default() };
+        assert_eq!(entry("codex", Some(&s), Capabilities::default())["models"][0]["label"], "GPT-5.6 Sol");
     }
 
     #[test]

@@ -19,7 +19,7 @@ import { reducedMotion } from "../../lib/motion";
 import { limitText, planPct } from "../../lib/plan";
 import { usePlanRate } from "../../hooks/usePlanTotals";
 import {
-  applyTemplate, brakeHeadline, BRIEF_MAX, handInLine, rosterNoise, budgetRaise, budgetSentence, budgetShort, BUDGET_STEPS, clampSideWidth, huddlePlan, memberPlan, stepLabel, clause, closeCountdown, DEFAULT_BUDGET, handInGroups, handInStatus, participantRole, POST_MAX, SIDE_DEFAULT, stoppedWhenDone,
+  applyTemplate, brakeHeadline, BRIEF_MAX, handInLine, rosterNoise, budgetRaise, budgetSentence, budgetShort, onPlanText, BUDGET_STEPS, clampSideWidth, huddlePlan, memberPlan, stepLabel, clause, closeCountdown, DEFAULT_BUDGET, handInGroups, handInStatus, participantRole, POST_MAX, SIDE_DEFAULT, stoppedWhenDone,
 } from "./huddleText";
 import { ChevronDownIcon, ChevronRightIcon, CloseIcon, MoreIcon, HuddleIcon, CapIcon, WarnIcon, StopIcon } from "../../components/icons";
 import { KeyHint } from "../../components/KeyHint";
@@ -302,7 +302,7 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
   // Desktop: round · status · plan % used of its budget on one line; when it started, the message count and what the
   // number covers open on hover or a tap.
   const budgetShortText = budgetShort(plan.used, plan.budget, max);
-  // A mixed huddle: "5 on Claude · 3% of about 9% · 3 on Codex, your plan" (only Claude counts against the budget).
+  // A mixed huddle: "5 on Claude · 3% used of a 9% budget · 3 on Codex, your plan" (only Claude counts against the budget).
   const split = aiSplit(members(h));
   const barTip = [
     `${closed && h.closedAt ? `Closed ${clock(h.closedAt)} · read-only` : `Started ${clock(h.createdAt)}`} · ${h.seq} message${h.seq === 1 ? "" : "s"}`,
@@ -316,7 +316,7 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
       {budgetShortText}
     </TapTip>
   );
-  // The bar's head: the helpers' faces, then "● Live · 3 helpers · 3% of about 9%".
+  // The bar's head: the helpers' faces, then "● Live · 3 helpers · 3% of a 9% budget".
   const head = (
     <>
       <FaceStack people={members(h)} size={phone ? 26 : 24} closed={closed} />
@@ -325,7 +325,7 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
         {split ? (
           <>
             {split.claude} on Claude<span aria-hidden> · </span>{budget}
-            <span className="hd-onplan">{split.others.map(([a, n]) => <span key={a}><span aria-hidden> · </span>{n} on {aiName(a)}{phone ? " (plan)" : ", your plan"}</span>)}</span>
+            <span className="hd-onplan">{split.others.map(([a, n]) => <span key={a}><span aria-hidden> · </span>{onPlanText(n, aiName(a))}</span>)}</span>
           </>
         ) : <>{count} {count === 1 ? "helper" : "helpers"}<span aria-hidden> · </span>{budget}</>}
       </span>
@@ -1036,6 +1036,16 @@ function Composer({ slug, ticket, huddle: h, onError, prefill, onPrefilled, onOp
   const hint = tooLong ? `${draft.trim().length} / ${POST_MAX} characters: too long to post. Shorten it or split it.` : h.status === "live" ? untaggedHint(draft, h) : null;
   useEffect(() => setActive(0), [q?.query, q?.start]);
   useLayoutEffect(() => autoGrow(ref.current), [draft, phone, writing]);
+  // The column narrows or widens after the first paint (side panels open, the window resizes): fit the box again, so an
+  // empty box measured while narrow doesn't stay several lines tall.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let w = el.clientWidth;
+    const ro = new ResizeObserver(() => { if (el.clientWidth !== w) { w = el.clientWidth; autoGrow(el); } });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   // Message @handle (session viewer): the draft starts with the tag, and the box gets the focus.
   useEffect(() => {
     if (!prefill) return;
@@ -1135,7 +1145,7 @@ function Composer({ slug, ticket, huddle: h, onError, prefill, onPrefilled, onOp
       {/* A rounded box with a round send button; the hint line shows on a wide screen, warnings everywhere. */}
       <div className="hd-comp-row">
         <textarea ref={ref} rows={1} value={draft} disabled={sending}
-          placeholder={h.status === "stopped" ? "Stopped: nobody wakes until you resume…" : phone ? "Message @main, @all or @handle…" : "Message the huddle: @main, @all or @handle to wake someone…"}
+          placeholder={h.status === "stopped" ? "Stopped: nobody wakes until you resume…" : "Message @main, @all or @handle…"}
           onChange={(e) => { setDraft(e.target.value); setCaret(e.target.selectionStart); setClosedPopup(false); }}
           onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
           onBlur={() => setClosedPopup(true)} onFocus={() => setClosedPopup(false)}

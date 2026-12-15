@@ -163,7 +163,7 @@ function ModelRows({ ai, value, onChange, unpicked }: { ai: RunsOnAi; value: Run
   const picked = here ? (gone ? null : value.model ?? def?.id ?? null) : undefined;
   const rows: { id: string | null; label: string; hint?: string }[] = [
     ...(!def ? [{ id: null, label: `${AI_NAMES[ai.id]}'s default`, hint: "it picks" }] : []),
-    ...ai.models.map((m) => ({ id: m.id, label: m.label || m.id, hint: m.default ? `${AI_NAMES[ai.id]}'s default` : undefined })),
+    ...ai.models.map((m) => ({ id: m.id, label: modelName(ai, m.id), hint: m.default ? `${AI_NAMES[ai.id]}'s default` : undefined })),
   ];
   return (
     <>
@@ -173,8 +173,10 @@ function ModelRows({ ai, value, onChange, unpicked }: { ai: RunsOnAi; value: Run
           <button key={r.id ?? "default"} type="button" role="radio" aria-checked={on} className={`ro-model${on ? " on" : ""}`}
             onClick={() => onChange(pickModel(value, ai, r.id))}>
             <span className="ro-dot" aria-hidden />
-            <span className="ro-model-name">{r.label}</span>
-            {r.hint && <span className="ro-model-hint">{r.hint}</span>}
+            <span className="ro-model-text">
+              <span className="ro-model-name">{r.label}</span>
+              {r.hint && <span className="ro-model-hint">{r.hint}</span>}
+            </span>
           </button>
         );
       })}

@@ -242,7 +242,7 @@ export const dollars = limitDollars;
 
 /**
  * A huddle's plan numbers, in % of the 5-hour window: what it used and its budget, both at the same recent rate so
- * "3% of about 9%" moves exactly as the dollar budget that stops it does (measured only when there is no rate).
+ * "3% used of a 9% budget" moves exactly as the dollar budget that stops it does (measured only when there is no rate).
  * `rate`: % per dollar (the huddle's own, else the board's); null without history.
  */
 export function huddlePlan(h: { planUsed?: PlanUsed; planBudget?: PlanUsed | null }, spent: number, max: number, boardRate: number | null):
@@ -260,11 +260,14 @@ export function memberPlan(p: { planUsed?: PlanUsed; costUsd?: number; liveCostU
   return planOf(p.planUsed, "fiveHour") ?? usdToPlanPct((p.costUsd ?? 0) + (p.liveCostUsd ?? 0), rate);
 }
 
-/** The bar's short budget: "3% of about 9%"; "3% · $20 budget" or "$20 budget" without a rate. */
+/** The bar's short budget: "3% used of a 9% budget"; "3% used · $20 budget" or "$20 budget" without a rate. */
 export function budgetShort(used: number | null, budget: number | null, max: number): string {
-  if (budget !== null) return used !== null ? `${planPct(used)} of about ${planPct(budget)}` : `budget about ${planPct(budget)}`;
-  return used !== null ? `${planPct(used)} · ${dollars(max)} budget` : `${dollars(max)} budget`;
+  if (budget !== null) return used !== null ? `${planPct(used)} used of a ${planPct(budget)} budget` : `a ${planPct(budget)} budget`;
+  return used !== null ? `${planPct(used)} used · ${dollars(max)} budget` : `${dollars(max)} budget`;
 }
+
+/** The bar's part for helpers on an AI the budget doesn't count, the same on a phone and a desktop: "1 on Codex, your plan". */
+export const onPlanText = (n: number, ai: string): string => `${n} on ${ai}, your plan`;
 
 /** The long form: "Used 3% of your 5-hour window so far. It stops at its budget, about 9% (a $20 budget)." */
 export function budgetSentence(used: number | null, budget: number | null, max: number): string {

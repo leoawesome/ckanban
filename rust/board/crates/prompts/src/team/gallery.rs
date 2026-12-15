@@ -23,6 +23,33 @@ pub fn entry(name: &str) -> Option<&'static Obj> {
     entries().into_iter().find(|p| p.get("name").and_then(Value::as_str) == Some(name))
 }
 
+/// Each entry's short plain line for lists (mockup h-final-editor-gallery). Kept here, not in `builtins.json`, so the
+/// built-in teammates' own fields stay as they were.
+const LINES: [(&str, &str); 13] = [
+    ("reviewer", "Finds bugs, risky edges, missing tests"),
+    ("qa", "Runs the tests, tries every screen"),
+    ("qa-lead", "Runs a test team and sends one summary"),
+    ("engineer", "Builds a part of the work, with tests"),
+    ("designer", "Makes the screen changes and checks them"),
+    ("security", "Looks for holes: sign-in, secrets, input"),
+    ("blast-radius", "Finds what else a change can break"),
+    ("breaker", "Tries odd inputs and half-done states"),
+    ("researcher", "Looks things up and brings back sources"),
+    ("ux-critic", "Finds clicks, words and steps to cut"),
+    ("visionary", "Proposes bold ideas nobody asked for"),
+    ("journey", "Walks every step a real user takes"),
+    ("facilitator", "Keeps a study moving and settles debates"),
+];
+
+/// The entry's short plain line for lists ("Finds bugs, risky edges, missing tests"), else its prompt's first sentence.
+pub fn line(e: &Obj) -> String {
+    let name = e.get("name").and_then(Value::as_str).unwrap_or("");
+    match LINES.iter().find(|(n, _)| *n == name) {
+        Some((_, l)) => l.to_string(),
+        None => first_sentence(e.get("prompt").and_then(Value::as_str).unwrap_or("")),
+    }
+}
+
 /// `base`, or `base-2`, `base-3`... : the first name not in `taken` (cut so the suffix fits in 24 characters).
 pub fn free_name(base: &str, taken: &[String]) -> String {
     if !taken.iter().any(|t| t == base) {
@@ -59,7 +86,7 @@ pub fn list(teammates: &[Obj], ais: &[AiInfo], profile: Option<&Map<String, Valu
             json!({
                 "name": name,
                 "prompt": prompt,
-                "about": first_sentence(prompt),
+                "about": line(e),
                 "avatar": e.get("avatar").cloned().unwrap_or(Value::Null),
                 "mode": e.get("mode").cloned().unwrap_or(Value::Null),
                 "workspace": e.get("workspace").cloned().unwrap_or(Value::Null),
@@ -129,6 +156,18 @@ mod tests {
             let animal = e["avatar"]["animal"].as_str().unwrap();
             assert!(!["fox", "owl", "rabbit", "cat"].contains(&animal), "{animal}");
         }
+    }
+
+    #[test]
+    fn every_entry_has_a_short_plain_line() {
+        let g = list(&[], &[], None);
+        for e in g["entries"].as_array().unwrap() {
+            let about = e["about"].as_str().unwrap();
+            assert!(!about.is_empty() && about.chars().count() <= 48, "{}: {about}", e["name"]);
+            assert!(!about.contains("git") && !about.contains('(') && !about.ends_with('.'), "{}: {about}", e["name"]);
+        }
+        let reviewer = g["entries"].as_array().unwrap().iter().find(|e| e["name"] == "reviewer").unwrap();
+        assert_eq!(reviewer["about"], "Finds bugs, risky edges, missing tests");
     }
 
     #[test]

@@ -38,7 +38,22 @@ const claudeWord = (m: string) => {
 /** A model id as its AI's list names it ("gpt-5.5-codex" → "GPT-5.5 Codex"); the id itself when the list doesn't know it. */
 export function aiModelLabel(provider: ProviderId, id: string, info: ProviderInfo | null | undefined): string {
   if (provider === "claude") return claudeWord(id);
-  return info?.models.find((m) => m.id === id)?.label ?? id;
+  return plainModelName(info?.models.find((m) => m.id === id)?.label || id);
+}
+
+/**
+ * A non-Claude model's name in one plain form, whatever its AI's list wrote ("gpt-5.6-sol" and "GPT-6.3-Astra" read
+ * "GPT-5.6 Sol" and "GPT-6.3 Astra"). The server's `plain_model_name` (provider/catalog.rs) does the same.
+ */
+export function plainModelName(name: string): string {
+  const out: string[] = [];
+  for (const w of name.split(/[-\s_]+/).filter(Boolean)) {
+    if (out.at(-1) === "GPT" && /^\d/.test(w)) out[out.length - 1] += `-${w}`;
+    else if (w.toLowerCase() === "gpt") out.push("GPT");
+    else if (/^\p{L}+$/u.test(w)) out.push(w[0].toUpperCase() + w.slice(1));
+    else out.push(w);
+  }
+  return out.join(" ");
 }
 
 /** The model a non-Claude AI uses when nothing picks one: its list's default, else its first. */
@@ -49,7 +64,7 @@ export function defaultAiModel(info: ProviderInfo | null | undefined): string | 
 /** Picker options for the AI's models; a saved id the list doesn't have stays shown. */
 export function aiModelOptions(provider: ProviderId, info: ProviderInfo | null | undefined, current?: string | null): { value: string; label: string }[] {
   if (provider === "claude") return modelOptions(current);
-  const list = (info?.models ?? []).map((m) => ({ value: m.id, label: m.label || m.id }));
+  const list = (info?.models ?? []).map((m) => ({ value: m.id, label: plainModelName(m.label || m.id) }));
   return current && !list.some((o) => o.value === current) ? [...list, { value: current, label: current }] : list;
 }
 

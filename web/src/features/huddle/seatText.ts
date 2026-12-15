@@ -110,3 +110,12 @@ export function costSplit(seats: { now: ProviderId | null; count?: number }[]): 
 
 /** The dollar cap counts Claude seats only: the other AIs use their own plans. */
 export const capCounts = (split: { provider: ProviderId }[]) => split.some((s) => s.provider === "claude");
+
+/**
+ * The seat window's line above the AI list: a teammate saved for every board changes everywhere, one saved for this
+ * board changes here only; a gallery seat creates the teammate on this board.
+ */
+export function seatSheetNote(name: string, scope: "global" | "board", creating: boolean): string {
+  const what = creating ? `Creates @${name} on this board with this AI.` : scope === "global" ? `Changes @${name} on every board it's used on.` : `Changes @${name} on this board.`;
+  return `${what} A seat that can't run falls back by itself.`;
+}

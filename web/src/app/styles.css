@@ -3994,7 +3994,9 @@ button.ro-card:hover { background: var(--surface-2); }
 .ro-airow-text { display: flex; flex-direction: column; font-weight: 500; }
 .ro-dot { flex: none; width: var(--plan-mark); height: var(--plan-mark); border-radius: 50%; border: 2px solid var(--border-strong); }
 .ro-model.on .ro-dot { border: 5px solid var(--accent-strong); }
-.ro-model-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+/* Name and hint side by side when there is room, the hint under the name in a narrow column (a word never breaks). */
+.ro-model-text { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: var(--sp-3); }
+.ro-model-name { overflow-wrap: break-word; }
 .ro-model-hint { font-size: var(--fs-xs); color: var(--muted); }
 .ro-gone { margin: var(--sp-2) var(--sp-3); font-size: var(--fs-sm); color: var(--warn); }
 .ro-seg { display: flex; flex-wrap: wrap; }
@@ -4295,6 +4297,9 @@ button.pill.host-off { background: transparent; border: 1px dashed var(--border)
   .hs-stepper b { font-size: var(--fs-lg); }
   .hs-dock:has(.hs-err) { flex-wrap: wrap; }
   .ro-foot .ro-remove { flex: none; }
+  /* Three buttons don't fit a phone's width: the main one takes its own row under Remove and the other. */
+  .ro-foot:has(.ro-remove) { flex-wrap: wrap; justify-content: space-between; }
+  .ro-foot:has(.ro-remove) .btn.primary { flex: 1 0 100%; order: 1; }
   .hs-swap-seg button { min-height: 40px; }
   /* Typing the topic: the keyboard takes half the screen, so the seats fold into one faces line above the dock. */
   .kb-open .hs-seats, .kb-open .hs-cost, .kb-open .hs-squad, .kb-open .hs-body .huddle-intro { display: none; }
@@ -4457,8 +4462,10 @@ div.huddle { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .composer.huddle-composer:focus-within { box-shadow: none; }
 .hd-comp-row { display: flex; align-items: flex-end; gap: var(--sp-3); }
 .composer.huddle-composer .hd-comp-row textarea {
-  flex: 1; min-height: 42px; padding: var(--sp-3h) var(--sp-5); border: 1px solid var(--border); border-radius: var(--r-pill); background: var(--surface); line-height: 22px;
+  flex: 1; min-height: 42px; padding: var(--sp-3h) var(--sp-5); border: 1px solid var(--border); border-radius: var(--r-bubble); background: var(--surface); line-height: 22px;
 }
+/* A pill radius turns a box that wraps to several lines in a narrow column into a circle that clips its text: the
+   bubble radius keeps one line round-ended and several lines a rounded box. */
 .composer.huddle-composer .hd-comp-row textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) !important; outline: none; }
 .hd-send { flex: none; width: 42px; height: 42px; border-radius: 50%; border: 0; display: grid; place-items: center; background: var(--accent-strong); color: var(--on-accent); cursor: pointer; }
 .hd-send:hover:not(:disabled) { filter: brightness(1.06); }

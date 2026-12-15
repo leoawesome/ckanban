@@ -236,7 +236,7 @@ export function SeatSheet({ h, p, onClose, onMessage, onOpenTeammate, onWork, on
         </div>
         {t.why && <p className={`hd-fs-why ${t.tone ?? ""}`}>{t.why}</p>}
         {t.plan && <p className="hd-fs-plan muted small">{t.plan}</p>}
-        {p.kind === "agent" && !closed && <p className="muted small hd-fs-hint">To change its AI, open the teammate. A running seat keeps the AI it started on.</p>}
+        {p.kind === "agent" && !closed && <p className="muted small hd-fs-hint">To change its AI, open the teammate. A seat already at work keeps the AI it started on.</p>}
         <div className="hd-fs-actions">
           {teammate && onOpenTeammate && <button className="btn" onClick={() => { onClose(); onOpenTeammate(teammate); }}>Open teammate</button>}
           {p.kind === "ticket-main" && onOpenChat && <button className="btn" onClick={() => { onClose(); onOpenChat(); }}>Open chat</button>}

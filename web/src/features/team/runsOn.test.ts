@@ -49,7 +49,7 @@ test("a saved model the AI no longer lists says what runs instead", () => {
   const v = { provider: "codex" as const, model: "gpt-6.0-nova", effort: "high" };
   expect(goneModel(codex, v.model)).toBe(true);
   expect(goneModel(gemini, "x")).toBe(false);
-  expect(runsOnWarning(codex, v, null, () => "")).toBe("gpt-6.0-nova is gone, runs on GPT-6.1 Sol until you pick one.");
+  expect(runsOnWarning(codex, v, null, () => "")).toBe("GPT-6.0 Nova is gone, runs on GPT-6.1 Sol until you pick one.");
   expect(runsOnText(codex, v)).toBe("Codex · GPT-6.1 Sol · high effort");
 });
 

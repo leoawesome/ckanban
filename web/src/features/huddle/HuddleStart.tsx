@@ -17,7 +17,7 @@ import { aiOf, runsOnText, type RunsOn } from "../team/runsOn";
 import { TOPIC_MAX, ticketTopicText } from "../team/squadText";
 import { draftError, rosterDraft, SquadPicker, startFromDraft, useBoardLoad, usePresetsState, useTemplates, type RosterDraft, type RosterRow } from "./HuddleRoster";
 import { applyTemplate, handleBase } from "./huddleText";
-import { capCounts, costSplit, entryTitle, resolveSeat, type Seat } from "./seatText";
+import { capCounts, costSplit, entryTitle, resolveSeat, seatSheetNote, type Seat } from "./seatText";
 
 const STEP = 5;
 const sameRuns = (a: RunsOn, b: RunsOn) => a.provider === b.provider && (a.model ?? null) === (b.model ?? null) && (a.effort ?? null) === (b.effort ?? null);
@@ -311,9 +311,7 @@ function SeatSheet({ slug, row, seat, gallery, onClose, onRemove, onSwap, onSave
   return (
     <RunsOnSheet title={`@${name} runs on`} ais={gallery?.ais ?? null} value={saved} onClose={onClose} onDone={save} busy={busy} error={error}
       head={swap}
-      note={creating
-        ? `Creates @${name} on this board with this AI. A seat that can't run falls back by itself.`
-        : `Changes @${name} on every board it's used on. A seat that can't run falls back by itself.`}
+      note={seatSheetNote(name, (seat.teammate as HuddlePreset | null)?.source === "global" ? "global" : "board", creating)}
       doneLabel={creating ? `Create @${name}` : `Save to @${name}`}
       secondary={onOpenTeam ? { label: "Open teammate", onClick: onOpenTeam } : undefined}
       remove={remove} />

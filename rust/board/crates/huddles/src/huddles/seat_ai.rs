@@ -159,6 +159,8 @@ pub fn ai_label(ais: &[AiInfo], ai: &str, model: Option<&str>) -> String {
     let name = provider_name(ai);
     let Some(m) = model.or_else(|| info(ais, ai).and_then(AiInfo::default_model).map(|d| d.id.as_str())) else { return name.to_string() };
     let label = info(ais, ai).and_then(|i| i.model(m)).map(|x| x.label.clone()).unwrap_or_else(|| m.to_string());
+    // One plain form for every AI's model ("GPT-6.1 Sol"); a Claude id is left as Claude names it.
+    let label = if ai == CLAUDE { label } else { crate::provider::catalog::plain_model_name(&label) };
     if label.to_lowercase().starts_with(&name.to_lowercase()) { label } else { format!("{name} {label}") }
 }
 
