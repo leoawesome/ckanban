@@ -41,9 +41,17 @@ const choice = await import("./lookChoice");
 const { BOARD, boardShowing, builtinKey, forgetLook, pickLook, useBoardShowing, useLookChoice, userKey } = choice;
 
 let unmount: (() => void) | null = null;
-/** How many times the look got the Inbox opened. */
+/** How many times the look got the Inbox opened, and the tickets it opened, in order. */
 let inboxOpens = 0;
-beforeEach(() => { localStorage.clear(); inboxOpens = 0; userPages.clear(); });
+let opened: string[] = [];
+/** The tickets the page holds (App's list), for the look's opens. */
+let pageTickets: Record<string, unknown>[] = [];
+/** The moves the look got the board to make. */
+let moved: [string, string, number][] = [];
+/** Whether a board window is open over the look (App: a ticket or New ticket). */
+let windowOpen = false;
+let rerender: () => Promise<void> = async () => {};
+beforeEach(() => { localStorage.clear(); inboxOpens = 0; opened = []; moved = []; pageTickets = []; windowOpen = false; userPages.clear(); });
 afterEach(() => {
   unmount?.();
   unmount = null;
@@ -59,8 +67,9 @@ function Area() {
   return createElement("div", null,
     createElement("span", { id: "search" }, showing ? "board search" : "command search"),
     createElement(LookArea, {
-      lookKey: use, board: "kanban", boardName: "kanban", tickets: [], doneUnloaded: 0, inbox: [],
-      onOpenTicket: () => {}, onOpenInbox: () => { inboxOpens++; }, onOpenLooks: () => {},
+      lookKey: use, board: "kanban", boardName: "kanban", tickets: pageTickets as never, doneUnloaded: 0, inbox: [],
+      onOpenTicket: (id: string) => { opened.push(id); }, onNewTicket: () => { opened.push("new"); },
+      onMove: (id: string, status: string, order: number) => { moved.push([id, status, order]); }, windowOpen, onOpenInbox: () => { inboxOpens++; }, onOpenLooks: () => {},
       fallback: createElement("div", { id: "plain" }, "plain board"),
     }));
 }
@@ -69,6 +78,7 @@ async function render() {
   document.body.appendChild(host);
   const root = createRoot(host);
   await act(async () => root.render(createElement(Area)));
+  rerender = () => act(async () => root.render(createElement(Area)));
   unmount = () => act(() => root.unmount());
   return host;
 }
@@ -191,9 +201,12 @@ test("a look that tries to leave its page is switched off until the user picks i
   expect(note()).toBeNull();
 });
 
-test("one tap gives one open: a later open in the same tap is ignored, even after focus moves into the look", async () => {
-  pickLook(builtinKey("office"), "Office");
+test("a look that isn't built in gets one open per tap: a later open in the same tap is ignored, even after focus moves into the look", async () => {
+  userPages.set("night", "<p>night</p>");
+  pickLook(userKey("night"), "Night shift");
   await render();
+  await settle();
+  await act(async () => { button("Use it")!.click(); });
   await settle();
   await fromLook({ type: "ready" });
   const f = document.querySelector("iframe")!;
@@ -243,6 +256,37 @@ async function fromLook(data: unknown) {
   await act(async () => { window.dispatchEvent(new MessageEvent("message", { data: { from: "look", data }, source: f!.contentWindow })); });
 }
 const starting = () => localStorage.getItem("ckanban.lookStarting");
+
+/** A request from the look as the host frame passes it on, with the host's marks (tap: the user just tapped in the
+ *  look; fresh: the first request since that tap began). */
+async function asked(data: unknown, tap: boolean, fresh: boolean) {
+  const f = document.querySelector("iframe");
+  await act(async () => { window.dispatchEvent(new MessageEvent("message", { data: { from: "look", data, tap, fresh }, source: f!.contentWindow })); });
+}
+/** Lets time pass for the board's one-open-a-second gap. */
+async function later(ms: number, run: () => Promise<void>) {
+  const was = Date.now;
+  Date.now = () => was() + ms;
+  try { await run(); } finally { Date.now = was; }
+}
+const ticket = (id: string, status = "backlog", order = 1) => ({ id, title: id, status, order, main: true, tags: [] });
+
+test("a built-in look opens on every tap: a second tap while the browser still counts the first one opens too", async () => {
+  pageTickets = [ticket("t1"), ticket("t2")];
+  pickLook(builtinKey("office"), "Office");
+  await render();
+  await settle();
+  await fromLook({ type: "ready" });
+  await asked({ type: "open", what: "ticket", id: "t1" }, true, true);
+  expect(opened).toEqual(["t1"]);
+  // The user closed it and taps the next fox two seconds later: the browser's tap mark is still on, so not fresh.
+  await later(2000, () => asked({ type: "open", what: "ticket", id: "t2" }, true, false));
+  expect(opened).toEqual(["t1", "t2"]);
+  // Still no open without a tap, and none for an id the page doesn't hold.
+  await later(4000, () => asked({ type: "open", what: "ticket", id: "t1" }, false, false));
+  await later(6000, () => asked({ type: "open", what: "ticket", id: "nope" }, true, false));
+  expect(opened).toEqual(["t1", "t2"]);
+});
 
 test("a starting look leaves a mark until it says ready", async () => {
   pickLook(builtinKey("office"), "Office");
@@ -408,4 +452,85 @@ test("a look that isn't built in and tries to leave is switched off and asks aga
   await settle();
   expect(frame()).toBeNull();
   expect(note()).toContain("isn't built in");
+});
+
+/** Messages the board sent into the frame (snapshots, pictures, the host's re-arm). */
+function sentToFrame(): unknown[] {
+  const got: unknown[] = [];
+  const w = frame()!.contentWindow!;
+  w.postMessage = ((m: unknown) => { got.push(m); }) as typeof w.postMessage;
+  return got;
+}
+
+test("a look that isn't built in may open again once the window it opened is closed: the board re-arms the host frame", async () => {
+  pageTickets = [ticket("t1"), ticket("t2")];
+  userPages.set("night", "<p>night</p>");
+  pickLook(userKey("night"), "Night shift");
+  await render();
+  await settle();
+  await tap("Use it");
+  await settle();
+  await fromLook({ type: "ready" });
+  const sent = sentToFrame();
+  await asked({ type: "open", what: "ticket", id: "t1" }, true, true);
+  expect(opened).toEqual(["t1"]);
+  windowOpen = true;
+  await rerender();
+  expect(sent.some((m) => (m as { type?: string }).type === "ck-host-rearm")).toBe(false);
+  windowOpen = false;
+  await rerender();
+  expect(sent.filter((m) => (m as { type?: string }).type === "ck-host-rearm").length).toBe(1);
+  // A window closing that the look didn't open re-arms nothing.
+  windowOpen = true;
+  await rerender();
+  windowOpen = false;
+  await rerender();
+  expect(sent.filter((m) => (m as { type?: string }).type === "ck-host-rearm").length).toBe(1);
+});
+
+test("New ticket: any look may open the New ticket window on a tap, under the open rule", async () => {
+  pickLook(builtinKey("office"), "Office");
+  await render();
+  await settle();
+  await fromLook({ type: "ready" });
+  await asked({ type: "new" }, false, false);
+  expect(opened).toEqual([]);
+  await asked({ type: "new" }, true, false);
+  expect(opened).toEqual(["new"]);
+});
+
+test("a built-in look moves a Backlog ticket like a drag on the board: reorder, Planning, Queued", async () => {
+  pageTickets = [ticket("a", "backlog", 1), ticket("b", "backlog", 2), ticket("c", "backlog", 3), ticket("p", "planning", 5), ticket("r", "review", 1)];
+  pickLook(builtinKey("office"), "Office");
+  await render();
+  await settle();
+  await fromLook({ type: "ready" });
+  // Without a tap: nothing.
+  await asked({ type: "move", id: "c", to: "backlog", before: "a" }, false, false);
+  expect(moved).toEqual([]);
+  await asked({ type: "move", id: "c", to: "backlog", before: "a" }, true, false);
+  expect(moved).toEqual([["c", "backlog", 0]]);
+  await later(1000, () => asked({ type: "move", id: "a", to: "planning", before: null }, true, false));
+  await later(2000, () => asked({ type: "move", id: "b", to: "ready" }, true, false));
+  expect(moved.slice(1)).toEqual([["a", "planning", 6], ["b", "ready", 1]]);
+  // Refused: a card that isn't in Backlog, another column, an id the page doesn't hold, a `before` outside Backlog.
+  await later(3000, () => asked({ type: "move", id: "r", to: "planning" }, true, false));
+  await later(4000, () => asked({ type: "move", id: "a", to: "done" }, true, false));
+  await later(5000, () => asked({ type: "move", id: "a", to: "in_progress" }, true, false));
+  await later(6000, () => asked({ type: "move", id: "zz", to: "ready" }, true, false));
+  await later(7000, () => asked({ type: "move", id: "a", to: "backlog", before: "p" }, true, false));
+  expect(moved.length).toBe(3);
+});
+
+test("a look that isn't built in can't move anything", async () => {
+  pageTickets = [ticket("a", "backlog", 1)];
+  userPages.set("night", "<p>night</p>");
+  pickLook(userKey("night"), "Night shift");
+  await render();
+  await settle();
+  await tap("Use it");
+  await settle();
+  await fromLook({ type: "ready" });
+  await asked({ type: "move", id: "a", to: "ready" }, true, true);
+  expect(moved).toEqual([]);
 });

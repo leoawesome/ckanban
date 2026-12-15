@@ -142,10 +142,15 @@ export function lookDocument(html: string): string {
  * The host frame's page. Messages from the board (its parent) go to the look; messages from the look go to the board
  * as { from: "look", data }. It tells the board when the look frame loads again (it navigated, which the policy should
  * have stopped, or reloaded): { from: "host", kind: "reloaded" }, and of an error in the look: kind "error".
- * A look's "open" request carries `tap: true` only when the user just tapped in the look (the browser's user
- * activation, which a tap in the look gives this frame too and a tap on the board doesn't), and `fresh: true` on the
- * first such request since the activation last ended. The board takes an open only with both, so one tap gives one open
- * (LookView.tsx). The look can't set either (it only fills `data`).
+ * A look's "open", "new" or "move" request carries `tap: true` only when the user just tapped in the look (the
+ * browser's user activation, which a tap or drag in the look gives this frame too and a tap on the board doesn't).
+ * An "open" or "new" with the tap also carries `fresh: true` if it is the first since the activation last ended, or
+ * since the board said the window the look opened was closed (the board's { type: "ck-host-rearm" }, which this frame
+ * keeps and never passes to the look; the look can't send it, as only the board is this frame's parent). LookView.tsx
+ * decides what the marks allow: a built-in look's open needs the tap, any other look's needs both, so one tap gives it
+ * one open. The look can't set either mark (it only fills `data`). Known and accepted: a re-arm while the browser still
+ * counts the first tap (about 5 seconds) lets a look that isn't built in open once more without a new tap, after the
+ * user closed the window it opened (only opens a held ticket again; never a move).
  */
 export function hostDocument(lookHtml: string): string {
   return `<!doctype html><meta charset="utf-8">${meta}`
@@ -156,11 +161,11 @@ function fresh(){if(!armed)return false;armed=false;
 poll=setInterval(function(){if(!navigator.userActivation.isActive){armed=true;clearInterval(poll)}},200);return true}
 f.addEventListener("load",function(){loads++;if(loads>1)parent.postMessage({from:"host",kind:"reloaded"},"*")});
 addEventListener("message",function(e){
-if(e.source===parent){w.postMessage(e.data,"*");return}
+if(e.source===parent){var b=e.data;if(b&&typeof b==="object"&&b.type==="ck-host-rearm"){armed=true;clearInterval(poll);return}w.postMessage(b,"*");return}
 if(e.source!==w)return;
 var d=e.data;
 if(d&&typeof d==="object"&&d.type==="ck-host-error"){parent.postMessage({from:"host",kind:"error",message:String(d.message).slice(0,300)},"*");return}
-var u=navigator.userActivation,t=!!(d&&typeof d==="object"&&d.type==="open"&&u&&u.isActive),n=t&&fresh();
+var y=d&&typeof d==="object"?d.type:"",u=navigator.userActivation,t=!!((y==="open"||y==="new"||y==="move")&&u&&u.isActive),n=t&&y!=="move"&&fresh();
 parent.postMessage({from:"look",data:d,tap:t,fresh:n},"*");
 });
 addEventListener("focus",function(){try{f.focus()}catch(x){}});

@@ -52,6 +52,9 @@ describe("the kit's board snapshot", () => {
     const s = snap([top, b2, b1]);
     expect(s.features[0]).toMatchObject({ id: top.id, column: "planning", account: "A", mood: "working", doing: "Drawing mockups" });
     expect(s.backlog).toEqual({ count: 2, items: [{ id: b1.id, title: "Sooner" }, { id: b2.id, title: "Later" }] });
+    // Pinned cards first, as the board shows them (a look's `move` before a note means the place it shows).
+    const pin = t({ status: "backlog", order: 5000, title: "Pinned", pinnedAt: "2026-12-14T00:00:00Z" });
+    expect(snap([b2, b1, pin]).backlog.items.map((x) => x.title)).toEqual(["Pinned", "Sooner", "Later"]);
     const idle = snap([t({ main: true, status: "in_progress", statusAt: "2026-12-01T00:00:00Z" })]).features[0];
     expect(idle).toMatchObject({ account: null, doing: null });
   });
@@ -108,9 +111,21 @@ describe("what a look may ask", () => {
     expect(readRequest({ type: "open", what: "chat", id: "t_1" }, exists)).toEqual({ type: "open", what: "chat", id: "t_1" });
     expect(readRequest({ type: "open", what: "inbox" }, exists)).toEqual({ type: "open", what: "inbox" });
   });
+  test("kit 3: new, and move to Backlog, Planning or Queued for ids that exist", () => {
+    const two = (id: string) => id === "t_1" || id === "t_2";
+    expect(readRequest({ type: "new", title: "ignored" }, exists)).toEqual({ type: "new" });
+    expect(readRequest({ type: "move", id: "t_1", to: "ready" }, two)).toEqual({ type: "move", id: "t_1", to: "ready", before: null });
+    expect(readRequest({ type: "move", id: "t_1", to: "backlog", before: "t_2" }, two)).toEqual({ type: "move", id: "t_1", to: "backlog", before: "t_2" });
+    expect(readRequest({ type: "move", id: "t_1", to: "planning", before: null }, two)).toEqual({ type: "move", id: "t_1", to: "planning", before: null });
+    for (const m of [{ type: "move", id: "t_1", to: "in_progress" }, { type: "move", id: "t_1", to: "review" }, { type: "move", id: "t_1", to: "done" },
+      { type: "move", id: "t_3", to: "ready" }, { type: "move", id: "t_1", to: "backlog", before: "t_3" }, { type: "move", id: "t_1", to: "backlog", before: "t_1" },
+      { type: "move", id: "t_1", to: "backlog", before: 3 }, { type: "move", to: "ready" }, { type: "move", id: "t_1", to: "toString" }]) {
+      expect(readRequest(m, two)).toBeNull();
+    }
+  });
   test("anything else is ignored", () => {
     for (const m of [null, "ready", [], { type: "open", what: "ticket", id: "t_2" }, { type: "open", what: "ticket", id: "../x" },
-      { type: "open", what: "settings" }, { type: "move", id: "t_1", to: "done" }, { type: "delete", id: "t_1" }, { type: "start", id: "t_1" },
+      { type: "open", what: "settings" }, { type: "move", id: "t_1", to: "done" }, { type: "move", id: "t_2", to: "ready" }, { type: "delete", id: "t_1" }, { type: "start", id: "t_1" },
       { type: "fetch", url: "/api/tickets" }, { type: "open", what: "ticket" }]) {
       expect(readRequest(m, exists)).toBeNull();
     }

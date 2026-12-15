@@ -6,10 +6,16 @@
 <title>Office</title>
 <!--
   Office: the board as an office where Claude's crew works. One table per feature in progress (its lead Claude with an
-  orange ring, its open tasks with a ring and badge in their role colour), a planning corner, a backlog shelf, and your
-  desk (the letters that need you, the Review tray, the Done shelf).
+  orange ring, its open tasks with a ring and badge in their role colour), a planning corner, a backlog shelf with a
+  Start work mat, and your desk (the letters that wait on you, the Review tray, the Done shelf).
 
-  Written only against the look kit (contracts/looks.md, kit 2), exactly like a user's look: plain file, no imports.
+  What you can do here, as on the board: one tap on a fox, a table, a note or a letter opens that ticket; "+ New ticket"
+  opens the board's New ticket window; drag a note on the shelf to reorder it, onto Start work to queue it (Claude
+  starts it right away), or onto the planning corner to plan it. On a phone you press and hold a note to pick it up,
+  so a plain swipe still scrolls. Without dragging: a note's Start button, and Alt+Up/Down on a focused note.
+
+  Written only against the look kit (contracts/looks.md, kit 3), exactly like a user's look: plain file, no imports.
+  `move` works only because this look is built in. Board text (titles, lines) only ever goes in as text (h() below).
   Colours come from the board's theme; the sizes below are this look's own small scale.
 -->
 <style>
@@ -18,7 +24,7 @@
     --r-sm: 6px; --r-md: 10px; --r-pill: 999px;
     --tap: 44px; --face: 46px; --badge: 22px;
     --fs-xs: 12px; --fs-sm: 13px; --fs-md: 14px; --fs-lg: 16px;
-    --dur-fast: 120ms; --dur-base: 180ms; --dur-fly: 700ms; --dur-jump: 450ms;
+    --dur-fast: 120ms; --dur-base: 180ms; --dur-fly: 700ms; --dur-jump: 450ms; --hold: 350ms;
     --ease-out: cubic-bezier(.2, .8, .2, 1);
     /* Office materials, mixed from the board's own colours so light and dark both hold. */
     --floor: color-mix(in srgb, var(--warn) 14%, var(--surface-2));
@@ -34,6 +40,7 @@
   button { font: inherit; color: inherit; cursor: pointer; }
   button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .loading { padding: var(--sp-5); color: var(--muted); }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: 0; }
 
   .stage { padding: var(--sp-4); background: var(--floor); min-height: 100vh; display: flex; flex-direction: column; gap: var(--sp-4); padding-bottom: calc(var(--sp-5) * 4); }
   .tables { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--sp-4); }
@@ -69,19 +76,51 @@
   .flat.working .face { animation: bob .6s ease-in-out infinite alternate; }
   @keyframes bob { to { transform: translateY(-3px); } }
 
-  /* Backlog shelf: sticky notes. */
+  /* The top row: what the scene is, and New ticket. */
+  .top { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }
+  .top p { margin: 0; color: var(--muted); font-size: var(--fs-sm); min-width: 0; }
+  .btn { min-height: var(--tap); padding: 0 var(--sp-4); border-radius: var(--r-sm); border: 1px solid var(--border-strong); background: var(--surface); font-weight: 600; white-space: nowrap; transition: opacity var(--dur-fast) var(--ease-out); }
+  .btn.p { background: var(--accent-strong); border-color: var(--accent-strong); color: var(--on-accent); }
+  .btn:active { opacity: .8; }
+
+  /* Backlog shelf: sticky notes you can drag, and the Start work mat. */
   .notes { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: var(--sp-1); padding-top: var(--sp-2); }
-  .note { text-align: left; background: var(--paper); color: var(--text); border: 0; border-radius: 3px; padding: var(--sp-1) var(--sp-2); font-size: var(--fs-xs); min-height: 36px; box-shadow: 0 1px 2px color-mix(in srgb, var(--text) 16%, transparent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .note { position: relative; display: flex; align-items: stretch; background: var(--paper); color: var(--text); border-radius: 3px; min-height: var(--tap); box-shadow: 0 1px 2px color-mix(in srgb, var(--text) 16%, transparent); -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; transition: opacity var(--dur-fast) var(--ease-out); }
+  .note > button { border: 0; background: none; }
+  .note .open { flex: 1; min-width: 0; text-align: left; padding: var(--sp-1) var(--sp-2); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: grab; touch-action: pan-y; }
+  .note .go { flex: none; width: var(--tap); display: grid; place-items: center; color: var(--muted); border-left: 1px dashed color-mix(in srgb, var(--text) 20%, transparent); }
+  .note .go:hover { color: var(--accent-strong); }
+  .note .go svg { width: 14px; height: 14px; }
+  .note.lifted { z-index: 25; box-shadow: var(--shadow); opacity: .96; }
+  .note.lifted .open { cursor: grabbing; }
+  .note.gone { opacity: .35; }
+  .note.above::before, .note.below::after { content: ""; position: absolute; left: 0; right: 0; height: 3px; border-radius: 2px; background: var(--accent-strong); }
+  .note.above::before { top: -3px; }
+  .note.below::after { bottom: -3px; }
   .shelf { height: 8px; background: var(--wood); border-radius: 2px; }
+  .mat { margin-top: var(--sp-2); border: 2px dashed var(--border-strong); border-radius: var(--r-sm); padding: var(--sp-2); text-align: center; color: var(--muted); font-size: var(--fs-xs); background: color-mix(in srgb, var(--surface) 60%, transparent); transition: opacity var(--dur-base) var(--ease-out); }
+  .mat b { display: block; color: var(--text); font-size: var(--fs-sm); }
+  .dragging .mat, .dragging [data-drop="planning"] { outline: 2px dashed color-mix(in srgb, var(--accent-strong) 45%, transparent); outline-offset: -4px; }
+  .over, .dragging .over { outline: 3px solid var(--accent-strong); outline-offset: -4px; }
+  .dragging .notes .note:not(.lifted) { opacity: .9; }
 
   /* Planning corner. */
   .planners { flex: 1; display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: flex-end; justify-content: center; padding-top: var(--sp-2); }
 
-  /* Your desk. */
-  .desk { flex-direction: row; flex-wrap: wrap; align-items: flex-end; justify-content: space-around; gap: var(--sp-3); padding-top: calc(var(--sp-5) + var(--sp-3)); }
-  .desk h2 { position: absolute; top: var(--sp-3); left: var(--sp-3); }
+  /* Your desk: the letters (what waits on you here) as a list, then the props. */
+  .desk { gap: var(--sp-2); }
+  .props { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-around; gap: var(--sp-3); }
+  .mail { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
+  .mail button { width: 100%; display: flex; align-items: center; gap: var(--sp-2); min-height: var(--tap); padding: var(--sp-1) var(--sp-2); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); text-align: left; font-size: var(--fs-sm); }
+  .mail button:hover { border-color: var(--border-strong); }
+  .mail .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mail .why { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); font-weight: 600; border-radius: var(--r-pill); padding: 1px var(--sp-2); background: var(--warn-soft); color: var(--warn); }
+  .mail .why.check { background: var(--surface-2); color: var(--muted); }
+  .mail-empty { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
+  .mail-more { margin: 0; color: var(--muted); font-size: var(--fs-xs); }
   .spot { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); border: 0; background: none; padding: var(--sp-1); border-radius: var(--r-md); min-height: var(--tap); }
   .spot:disabled { cursor: default; }
+  .spot[aria-expanded="true"] .tag { background: var(--surface-2); }
   .pile, .tray, .shelfb { width: 112px; height: 46px; display: flex; align-items: flex-end; justify-content: center; gap: 3px; padding: 5px 5px 5px 19px; border-radius: var(--r-sm); }
   .tray, .shelfb { background: var(--wood); padding-left: 5px; }
   .letter { display: block; width: 26px; height: 18px; background: var(--surface); border: 1.5px solid var(--warn); border-radius: 3px; margin-left: -14px; }
@@ -93,17 +132,8 @@
   .fly { position: fixed; z-index: 20; pointer-events: none; margin: 0; }
   .bit { position: fixed; width: 7px; height: 7px; border-radius: 1px; z-index: 21; pointer-events: none; }
 
-  /* The small card a tap opens. */
-  .card { position: fixed; right: var(--sp-4); bottom: var(--sp-4); width: 340px; max-width: calc(100vw - var(--sp-4) * 2); max-height: calc(100vh - var(--sp-4) * 2); overflow-y: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); box-shadow: var(--shadow); padding: var(--sp-4); z-index: 30; }
-  .card h3 { margin: 0 0 var(--sp-1); font-size: var(--fs-md); }
-  .card p { margin: 0 0 var(--sp-2); color: var(--muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
-  .card p b { color: var(--text); font-weight: 600; }
-  .card ul { list-style: none; margin: 0 0 var(--sp-3); padding: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
-  .card li button { width: 100%; text-align: left; min-height: 36px; padding: var(--sp-1) var(--sp-2); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .card li button:hover { border-color: var(--border-strong); }
-  .acts { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
-  .btn { min-height: 36px; padding: 0 var(--sp-3); border-radius: var(--r-sm); border: 1px solid var(--border-strong); background: var(--surface); font-weight: 600; }
-  .btn.p { background: var(--accent-strong); border-color: var(--accent-strong); color: var(--on-accent); }
+  /* A fox, table or note answers a tap at once (the board's window opens over the scene). */
+  .fox:active .face, .note .open:active, .mail button:active, .zone-head:active { opacity: .75; }
 
   @media (max-width: 720px) {
     .stage { padding: var(--sp-2); gap: var(--sp-2); }
@@ -115,9 +145,8 @@
     .fox { max-width: 84px; }
     .bubble { max-width: 84px; }
     .pile, .tray, .shelfb { width: 92px; }
-    .card { left: var(--sp-2); right: var(--sp-2); bottom: var(--sp-2); width: auto; max-width: none; }
-    .btn, .card li button, .note { min-height: var(--tap); }
-    .acts .btn { flex: 1; }
+    .top p { font-size: var(--fs-xs); }
+    .mail button, .mail-empty { font-size: var(--fs-lg); }
   }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; }
@@ -128,7 +157,8 @@
 <body>
 <p class="loading" id="loading">Opening the office…</p>
 <main class="stage" id="stage" hidden aria-label="Office"></main>
-<aside class="card" id="card" hidden role="dialog" aria-modal="false" aria-labelledby="card-title"></aside>
+<p id="drag-help" hidden>Tap to open. Drag onto Start work or the planning corner, or along the shelf to reorder; on a phone, press and hold first. Alt+Up or Alt+Down moves it on the shelf.</p>
+<p id="said" class="sr" aria-live="polite"></p>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
@@ -150,6 +180,10 @@ function h(tag, attrs, ...kids) {
 }
 const plural = (n, one, many) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 const open = (what, id) => parent.postMessage(id ? { type: "open", what, id } : { type: "open", what }, "*");
+/** Kit 3: the board's New ticket window, and a move (the board takes it only from built-in looks, after a tap or drag). */
+const newTicket = () => parent.postMessage({ type: "new" }, "*");
+const move = (id, to, before) => parent.postMessage({ type: "move", id, to, before: before || null }, "*");
+const say = (text) => { $("said").textContent = text; };
 
 // ---- Who sits where --------------------------------------------------------------------------------------------
 
@@ -160,7 +194,8 @@ const STATE_WORDS = {
 };
 /** Foxes per table besides the lead (more say "+N more"). */
 const SEATS = 3;
-const PLANNERS = 3, NOTES = 4;
+const PLANNERS = 3, NOTES = 6;
+const PLAY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4l12 8-12 8z"/></svg>';
 
 function roleOf(r) {
   const fallback = { build: "Builder", fix: "Fixer", test: "Tester", explore: "Explorer", review: "Reviewer", task: "Task" };
@@ -206,7 +241,7 @@ function fox(who, onTap) {
   if (who.account) face.append(h("i", { class: "acct", "aria-hidden": "true" }, who.account));
   const bubbleText = who.needsYou ? "?" : who.doing;
   const name = who.lead ? `${claudeName()}, lead` : role.name;
-  const label = [name, who.account && `Claude account ${who.account}`, who.needsYou ? "needs you" : who.doing, who.label].filter(Boolean).join(", ");
+  const label = [name, who.account && `Claude account ${who.account}`, who.needsYou ? "needs you" : who.doing, who.label, "Open"].filter(Boolean).join(", ");
   return h("button", {
     class: ["fox", who.mood === "working" && "working", who.needsYou && "asks", pic.flat && "flat"].filter(Boolean).join(" "),
     "data-id": who.id, "aria-label": label, style: { "--c": role.color }, onclick: onTap,
@@ -246,17 +281,19 @@ function tableFor(f) {
   const more = openTasks.length - shown.length + (lastOpen ? f.tasksMore : 0);
   const line = [f.step ? `Step: ${f.step}` : f.note, f.tasksTotal ? `${f.tasksDone} of ${f.tasksTotal} tasks done` : null].filter(Boolean);
   return h("section", { class: "zone", "data-feature": f.id },
-    h("button", { class: "zone-head", "aria-label": `${f.title}. ${line.join(". ")}`, onclick: () => showFeature(f) },
+    h("button", { class: "zone-head", "aria-label": `${f.title}. ${line.join(". ")}. Open`, onclick: () => open("chat", f.id) },
       h("h2", {}, f.title), line.map((l) => h("small", {}, l))),
     h("div", { class: "crew" },
-      fox(leadOf(f), () => showFeature(f)),
-      shown.map((t) => fox(taskWho(t), () => showTask(t, f))),
+      fox(leadOf(f), () => open("chat", f.id)),
+      shown.map((t) => fox(taskWho(t), () => open("chat", t.id))),
       more > 0 ? h("span", { class: "more" }, `+${more} more`) : null),
     h("span", { class: "table" }));
 }
 
 function render() {
   if (!board) return;
+  // Never redraw under a note being dragged: the next snapshot draws when it is dropped.
+  if (drag) { redrawAfterDrag = true; return; }
   if (partyUntil > Date.now()) { setTimeout(render, partyUntil - Date.now() + 20); return; }
   const c = board.theme.colors;
   const root = document.documentElement.style;
@@ -291,40 +328,66 @@ function render() {
 
   const planners = planning.slice(0, PLANNERS);
   const planMore = planning.length - planners.length;
-  const corner = h("section", { class: "zone", "aria-label": "Planning corner" },
+  const corner = h("section", { class: "zone", "aria-label": "Planning corner", "data-drop": "planning" },
     h("div", { class: "zone-head" }, h("h2", {}, "Planning corner"),
       h("small", {}, planning.length ? plural(planning.length, "feature in planning", "features in planning") : "Nothing in planning")),
     h("div", { class: "planners" },
-      planners.map((f) => fox(leadOf(f), () => showFeature(f))),
+      planners.map((f) => fox(leadOf(f), () => open("chat", f.id))),
       planMore > 0 ? h("span", { class: "more" }, `+${planMore} more`) : null),
     h("span", { class: "draft" }));
 
   const bl = board.backlog || { count: (board.columns.find((x) => x.id === "backlog") || { count: 0 }).count, items: [] };
   const notes = bl.items.slice(0, NOTES);
-  const shelf = h("section", { class: "zone", "aria-label": "Backlog shelf" },
+  shelfItems = bl.items;
+  const shelf = h("section", { class: "zone", "aria-label": "Backlog shelf", "data-drop": "backlog" },
     h("div", { class: "zone-head" }, h("h2", {}, "Backlog shelf"), h("small", {}, bl.count ? plural(bl.count, "waiting to start", "waiting to start") : "Nothing waiting")),
-    h("div", { class: "notes" },
-      notes.map((x) => h("button", { class: "note", title: x.title, onclick: () => showItem(x, "In Backlog, waiting to start") }, x.title)),
+    h("div", { class: "notes", id: "notes" },
+      notes.map(note),
       bl.count > notes.length ? h("span", { class: "more" }, `+${(bl.count - notes.length).toLocaleString()} more`) : null),
-    h("span", { class: "shelf" }));
+    h("span", { class: "shelf" }),
+    h("div", { class: "mat", "data-drop": "ready" }, h("b", {}, "Start work"), "Drop a note here: Claude starts it right away"));
 
   const need = board.needsYou.count, check = board.review.count, done = board.done.count;
+  // The letters: this board's tickets that wait on you (questions first, then Review), one tap opens each.
+  const mail = [];
+  const listed = new Set();
+  for (const x of board.needsYou.items) if (!listed.has(x.id)) { listed.add(x.id); mail.push({ id: x.id, title: x.title, why: x.why || "Needs you", check: false }); }
+  for (const x of board.review.items) if (!listed.has(x.id)) { listed.add(x.id); mail.push({ id: x.id, title: x.title, why: "To check", check: true }); }
+  const mailMore = Math.max(0, need - board.needsYou.items.length) + Math.max(0, check - board.review.items.length);
   const desk = h("section", { class: "zone desk", "aria-label": "Your desk" },
-    h("h2", {}, "Your desk"),
-    h("button", { class: "spot", id: "letters-spot", onclick: () => open("inbox"), "aria-label": `${plural(need, "thing needs", "things need")} you. Open the Inbox` },
-      h("span", { class: "pile", id: "letters" }, Array.from({ length: Math.min(need, 7) }, () => h("i", { class: "letter" }))),
-      h("span", { class: `tag${need ? " warn" : ""}` }, need ? `${need.toLocaleString()} need you` : "Nothing needs you")),
-    h("button", { class: "spot", id: "tray-spot", disabled: !check, onclick: () => showList("Review tray", `${plural(check, "ticket", "tickets")} to check`, board.review.items, check, "In Review: ready for you to check"), "aria-label": `${plural(check, "ticket", "tickets")} to check in Review` },
-      h("span", { class: "tray", id: "tray" }, Array.from({ length: Math.min(check, 6) }, () => h("i", { class: "box" }))),
-      h("span", { class: "tag" }, `${check.toLocaleString()} to check (Review)`)),
-    h("button", { class: "spot", id: "shelf-spot", disabled: !board.done.recent.length, onclick: () => showList("Done shelf", `${plural(done, "ticket", "tickets")} shipped. The newest:`, board.done.recent, board.done.recent.length, "Done"), "aria-label": `${plural(done, "ticket", "tickets")} shipped (Done)` },
-      h("span", { class: "shelfb", id: "shelf" }, Array.from({ length: Math.min(done, 5) }, () => h("i", { class: "box" }))),
-      h("span", { class: "tag", id: "done-count" }, `${done.toLocaleString()} shipped (Done)`)));
+    h("div", { class: "zone-head" }, h("h2", {}, "Your desk"),
+      h("small", {}, mail.length ? `${plural(mail.length + mailMore, "letter waits", "letters wait")} for you here` : "No letters for you")),
+    mail.length
+      ? h("ul", { class: "mail", "aria-label": "Waiting on you" }, mail.map((x) => h("li", {},
+        h("button", { "data-id": `mail-${x.id}`, title: x.title, "aria-label": `${x.title}. ${x.why}. Open`, onclick: () => open("ticket", x.id) },
+          h("span", { class: "t" }, x.title), h("span", { class: `why${x.check ? " check" : ""}` }, x.why)))))
+      : h("p", { class: "mail-empty" }, "Nothing waits on you on this board."),
+    mailMore > 0 ? h("p", { class: "mail-more" }, `+${mailMore.toLocaleString()} more on the board`) : null,
+    doneOpen && board.done.recent.length
+      ? h("ul", { class: "mail", id: "done-list", "aria-label": "Shipped lately" }, board.done.recent.map((x) => h("li", {},
+        h("button", { "data-id": `done-${x.id}`, title: x.title, "aria-label": `${x.title}. Done. Open`, onclick: () => open("ticket", x.id) },
+          h("span", { class: "t" }, x.title), h("span", { class: "why check" }, "Done")))))
+      : null,
+    h("div", { class: "props" },
+      h("span", { class: "spot", id: "letters-spot", "aria-hidden": "true" },
+        h("span", { class: "pile", id: "letters" }, Array.from({ length: Math.min(need, 7) }, () => h("i", { class: "letter" }))),
+        h("span", { class: `tag${need ? " warn" : ""}` }, need ? `${need.toLocaleString()} need you` : "Nothing needs you")),
+      h("span", { class: "spot", id: "tray-spot", "aria-hidden": "true" },
+        h("span", { class: "tray", id: "tray" }, Array.from({ length: Math.min(check, 6) }, () => h("i", { class: "box" }))),
+        h("span", { class: "tag" }, `${check.toLocaleString()} to check (Review)`)),
+      h("button", { class: "spot", id: "shelf-spot", disabled: !board.done.recent.length, "aria-expanded": String(doneOpen), "aria-controls": "done-list",
+        onclick: () => { doneOpen = !doneOpen; render(); }, "aria-label": `${plural(done, "ticket", "tickets")} shipped (Done). ${doneOpen ? "Hide" : "Show"} the newest` },
+        h("span", { class: "shelfb", id: "shelf" }, Array.from({ length: Math.min(done, 5) }, () => h("i", { class: "box" }))),
+        h("span", { class: "tag", id: "done-count" }, `${done.toLocaleString()} shipped (Done)`))));
+
+  const top = h("div", { class: "top" },
+    h("p", {}, "Tap anyone to open their ticket. Drag a note onto Start work to begin it."),
+    h("button", { class: "btn p", id: "new-ticket", onclick: newTicket }, "+ New ticket"));
 
   const stage = $("stage");
   const focusId = document.activeElement && document.activeElement.closest && document.activeElement.closest("[data-id],[id]");
   const focusKey = focusId ? (focusId.dataset.id ? `[data-id="${focusId.dataset.id}"]` : `#${focusId.id}`) : null;
-  stage.replaceChildren(h("div", { class: "tables" }, tables), h("div", { class: "lower" }, corner, shelf, desk));
+  stage.replaceChildren(top, h("div", { class: "tables" }, tables), h("div", { class: "lower" }, corner, shelf, desk));
   stage.hidden = false;
   $("loading").hidden = true;
   if (focusKey && stage.contains(document.activeElement) === false) {
@@ -333,56 +396,119 @@ function render() {
   }
 }
 
-// ---- The card a tap opens --------------------------------------------------------------------------------------
+// ---- Notes: tap to open, drag to move -------------------------------------------------------------------------
 
-let cardFrom = null;
-function showCard(title, lines, actions, about) {
-  const card = $("card");
-  if (card.hidden) cardFrom = document.activeElement;
-  card.dataset.about = about || "";
-  card.replaceChildren(
-    h("h3", { id: "card-title" }, title),
-    ...[lines].flat().filter(Boolean),
-    h("div", { class: "acts" }, actions, h("button", { class: "btn", onclick: closeCard }, "Close")));
-  card.hidden = false;
-  const first = card.querySelector("li button, .btn");
-  if (first) first.focus({ preventScroll: true });
-}
-function closeCard() {
-  $("card").hidden = true;
-  if (cardFrom && document.contains(cardFrom)) cardFrom.focus({ preventScroll: true });
-  cardFrom = null;
-}
-addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("card").hidden) closeCard(); });
+/** The Backlog items the last snapshot sent (in board order), for where a dropped note lands. */
+let shelfItems = [];
+/** The Done shelf's list is open. */
+let doneOpen = false;
+/** The note being dragged: { id, el, x, y, lifted, pointer } or null. */
+let drag = null, redrawAfterDrag = false, holdTimer = 0, eatClick = false;
 
-function showTask(t, f) {
-  const role = roleOf(t.role);
-  showCard(`${role.name}${t.account ? ` · Claude account ${t.account}` : ""}`, [
-    h("p", {}, h("b", {}, f.title)),
-    h("p", {}, t.title),
-    h("p", {}, t.doing ? `${STATE_WORDS[t.state] || t.state}: ${t.doing}` : STATE_WORDS[t.state] || t.state),
-  ], h("button", { class: "btn p", onclick: () => { open("chat", t.id); closeCard(); } }, t.needsYou ? "Answer" : "Open chat"), t.id);
+/** A sticky note: its title opens the ticket; drag it, or its Start button queues it. */
+function note(x) {
+  return h("div", { class: "note", "data-note": x.id },
+    h("button", { class: "open", "data-id": `note-${x.id}`, title: x.title, "aria-label": `${x.title}. In Backlog. Open`, "aria-describedby": "drag-help",
+      onclick: () => { if (eatClick) return; open("ticket", x.id); },
+      onkeydown: (e) => keyMove(e, x.id),
+      onpointerdown: (e) => grab(e, x.id) },
+      x.title),
+    h("button", { class: "go", "data-id": `go-${x.id}`, title: "Start work", "aria-label": `Start work on ${x.title}`, onclick: () => { move(x.id, "ready"); say(`Queued: ${x.title}`); } },
+      svg(PLAY)));
 }
-function showFeature(f) {
-  const lines = [h("p", {}, h("b", {}, f.title))];
-  if (f.step) lines.push(h("p", {}, `Step: ${f.step}`));
-  if (f.doing) lines.push(h("p", {}, f.doing));
-  else if (f.note) lines.push(h("p", {}, f.note));
-  if (f.tasksTotal) lines.push(h("p", {}, `${f.tasksDone} of ${f.tasksTotal} tasks done`));
-  showCard(`${claudeName()} (lead)${f.account ? ` · Claude account ${f.account}` : ""}`, lines,
-    h("button", { class: "btn p", onclick: () => { open("chat", f.id); closeCard(); } }, f.needsYou ? "Answer" : "Open chat"), f.id);
+function svg(markup) { const i = h("i", { "aria-hidden": "true" }); i.innerHTML = markup; return i; } // this file's own icon, never board text
+
+/** Alt+Up / Alt+Down on a focused note moves it one place on the shelf. */
+function keyMove(e, id) {
+  if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+  e.preventDefault();
+  const ids = shelfItems.map((x) => x.id), at = ids.indexOf(id);
+  if (at < 0) return;
+  if (e.key === "ArrowUp" && at > 0) move(id, "backlog", ids[at - 1]);
+  else if (e.key === "ArrowDown" && at < ids.length - 1) move(id, "backlog", ids[at + 2] || null);
 }
-function showItem(x, where) {
-  showCard(x.title, [h("p", {}, where)], h("button", { class: "btn p", onclick: () => { open("ticket", x.id); closeCard(); } }, "Open"));
+
+/** A mouse or pen drags once it moves a few pixels. A finger first presses and holds (--hold), so a swipe scrolls. */
+function grab(e, id) {
+  if (e.button !== 0 || drag) return;
+  const el = e.currentTarget.closest(".note");
+  drag = { id, el, x: e.clientX, y: e.clientY, lifted: false, moved: false, pointer: e.pointerId, touch: e.pointerType === "touch" };
+  if (drag.touch) {
+    clearTimeout(holdTimer);
+    holdTimer = setTimeout(() => { if (drag && !drag.lifted) lift(); }, 350);
+  }
 }
-function showList(title, line, items, count, where) {
-  const more = count - items.length;
-  showCard(title, [
-    h("p", {}, line),
-    h("ul", {}, items.map((x) => h("li", {}, h("button", { title: x.title, onclick: () => { open("ticket", x.id); closeCard(); } }, x.title)))),
-    more > 0 ? h("p", {}, `+${more.toLocaleString()} more on the board`) : null,
-  ], null);
+function lift() {
+  drag.lifted = true;
+  drag.el.classList.add("lifted");
+  document.body.classList.add("dragging");
+  drag.el.style.transform = "scale(1.04)";
 }
+function dropOff() {
+  clearTimeout(holdTimer);
+  for (const e of document.querySelectorAll(".over,.above,.below")) e.classList.remove("over", "above", "below");
+  document.body.classList.remove("dragging");
+  if (drag) { drag.el.classList.remove("lifted"); drag.el.style.transform = ""; }
+  drag = null;
+  if (redrawAfterDrag) { redrawAfterDrag = false; render(); }
+}
+
+/** Where a note held at (x, y) would land: { to, before, el, side } or null. On the shelf it goes above the first
+ *  note whose middle is below the finger, or after the last note drawn (before the first one not drawn, if any). */
+function target(x, y) {
+  drag.el.style.visibility = "hidden";
+  const under = document.elementFromPoint(x, y);
+  drag.el.style.visibility = "";
+  const zone = under && under.closest("[data-drop]");
+  if (!zone) return null;
+  const to = zone.dataset.drop;
+  if (to !== "backlog") return { to, before: null, el: zone, side: "over" };
+  const ids = shelfItems.map((i) => i.id).filter((i) => i !== drag.id);
+  const drawn = [...document.querySelectorAll("#notes .note")].filter((e) => e.dataset.note !== drag.id);
+  const next = drawn.find((e) => { const r = e.getBoundingClientRect(); return y < r.top + r.height / 2; });
+  if (next) return { to, before: next.dataset.note, el: next, side: "above" };
+  const last = drawn[drawn.length - 1];
+  return { to, before: ids[drawn.length] || null, el: last || zone, side: last ? "below" : "over" };
+}
+
+addEventListener("pointermove", (e) => {
+  if (!drag || e.pointerId !== drag.pointer) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (!drag.moved && Math.hypot(dx, dy) >= 6) drag.moved = true;
+  if (!drag.lifted) {
+    if (!drag.moved) return;
+    // A finger that moves before the hold is a scroll: let it go.
+    if (drag.touch) { dropOff(); return; }
+    lift();
+  }
+  drag.el.style.transform = `translate(${dx}px, ${dy}px) scale(1.04)`;
+  for (const x of document.querySelectorAll(".over,.above,.below")) x.classList.remove("over", "above", "below");
+  const t = target(e.clientX, e.clientY);
+  if (t) t.el.classList.add(t.side);
+  // Near the top or bottom edge the scene scrolls along.
+  const edge = 56;
+  if (e.clientY < edge) scrollBy(0, -12); else if (e.clientY > innerHeight - edge) scrollBy(0, 12);
+});
+// While a note is held, a finger's move drags it instead of scrolling the scene (a passive listener couldn't stop that).
+addEventListener("touchmove", (e) => { if (drag && drag.lifted) e.preventDefault(); }, { passive: false });
+addEventListener("pointerup", (e) => {
+  if (!drag || e.pointerId !== drag.pointer) return;
+  if (!drag.lifted) { dropOff(); return; }
+  // Held but not moved: nothing moves (and it isn't a tap either).
+  if (!drag.moved) { eatClick = true; setTimeout(() => { eatClick = false; }, 0); dropOff(); return; }
+  const t = target(e.clientX, e.clientY), id = drag.id, title = (shelfItems.find((i) => i.id === id) || {}).title || "";
+  // The drop isn't also a tap on the note.
+  eatClick = true; setTimeout(() => { eatClick = false; }, 0);
+  dropOff();
+  if (!t) return;
+  move(id, t.to, t.before);
+  say(t.to === "ready" ? `Queued: ${title}` : t.to === "planning" ? `To planning: ${title}` : `Moved on the shelf: ${title}`);
+  if (t.to !== "backlog") pop(t.el);
+});
+addEventListener("pointercancel", (e) => { if (drag && e.pointerId === drag.pointer) dropOff(); });
+// A long press on a phone shouldn't also bring up the page's own menu.
+addEventListener("contextmenu", (e) => { if (drag || e.target.closest(".note")) e.preventDefault(); });
+addEventListener("keydown", (e) => { if (e.key === "Escape" && drag) dropOff(); });
 
 // ---- Moments ---------------------------------------------------------------------------------------------------
 
@@ -440,7 +566,6 @@ async function landed(id) {
   const f = seen.get(id);
   if (!f) return shipped(id);
   landing.set(id, { feature: f, free: false });
-  closeCardIfAbout(id);
   if (!still()) {
     partyUntil = Date.now() + 1500;
     const table = at(`[data-feature="${CSS.escape(id)}"]`);
@@ -456,9 +581,6 @@ async function landed(id) {
   landing.set(id, { feature: f, free: true });
   render();
   setTimeout(() => { landing.delete(id); render(); }, 4000);
-}
-function closeCardIfAbout(id) {
-  if (!$("card").hidden && $("card").dataset.about === id) closeCard();
 }
 
 async function question(id) {
@@ -486,6 +608,8 @@ function onEvent(m) {
 
 let drawSoon = 0;
 addEventListener("message", (e) => {
+  // Only the board speaks to the look (through the host frame, its parent).
+  if (e.source !== parent) return;
   const m = e.data;
   if (!m || typeof m !== "object") return;
   if (m.type === "board") { board = m; render(); }

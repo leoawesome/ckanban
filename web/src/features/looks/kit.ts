@@ -1,4 +1,4 @@
-// The look kit, version 1: the messages between the board page and a look (contracts/looks.md is the written
+// The look kit (version KIT_VERSION): the messages between the board page and a look (contracts/looks.md is the written
 // contract; this file is the code that keeps it). Pure: no DOM, no React, so it is tested on its own (kit.test.ts).
 //
 // The kit only grows. A field is added, never removed, renamed or given another meaning; a look ignores fields it
@@ -6,7 +6,7 @@
 //
 // Every list in a message is capped (LIMITS): real boards have thousands of tickets. The snapshot is built only from
 // what the page already holds (the board's loaded tickets and the Inbox), never by asking the server for more.
-import { BOARD_COLUMNS, familyBusy, waitsForSlot, type Status } from "../board/columns";
+import { BOARD_COLUMNS, familyBusy, groupByColumn, waitsForSlot, type Status } from "../board/columns";
 import { featureRows, featureTasks, familyState, onBoard, settled, type FamilyState, type FeatureTicket } from "../family/family";
 import { liveLine, runMood } from "../avatar/avatarMood";
 import type { AvatarMood } from "../avatar/avatarLook";
@@ -28,7 +28,7 @@ export type KitTicket = FeatureTicket & Parameters<typeof onBoard>[0] & {
 type Ticket = KitTicket;
 
 /** The kit version this board speaks. A look whose manifest asks for more shows a note instead of loading. */
-export const KIT_VERSION = 2;
+export const KIT_VERSION = 3;
 
 /** The caps on every list the kit sends (also sent in each snapshot as `limits`, so a look can say "and 4 more"). */
 export const LIMITS = {
@@ -163,11 +163,20 @@ export interface KitPictures {
   roles: Record<KitRole, { name: string; color: string; icon: string }>;
 }
 
+/** Kit 3: the columns a look may move a ticket to (`ready` is the board's Queued column: Claude starts it right away). */
+export const MOVE_TARGETS = ["backlog", "planning", "ready"] as const;
+export type KitMoveTarget = typeof MOVE_TARGETS[number];
+
 /** Look to board: the only things a look may say. Anything else is ignored. */
 export type LookRequest =
   | { type: "ready" }
   | { type: "open"; what: "ticket" | "chat"; id: string }
-  | { type: "open"; what: "inbox" };
+  | { type: "open"; what: "inbox" }
+  /** Kit 3: open the board's New ticket window (the user types it; nothing is made without them). */
+  | { type: "new" }
+  /** Kit 3, built-in looks only for now: move a Backlog ticket, as a drag on the board would. `before`: in Backlog,
+   *  the ticket it lands above (null: the end); ignored for the other targets, where it joins the end. */
+  | { type: "move"; id: string; to: KitMoveTarget; before: string | null };
 
 const cut = (s: string | null | undefined): string => (s ?? "").slice(0, LIMITS.text);
 const cutOrNull = (s: string | null | undefined): string | null => (s ? cut(s) : null);
@@ -277,7 +286,8 @@ export function buildSnapshot(i: SnapshotInput): KitBoard {
   const byPlace = (a: Ticket, b: Ticket) => a.order - b.order;
   const review = shown.filter((t) => kitColumn(t) === "review").sort(byPlace);
   const done = shown.filter((t) => kitColumn(t) === "done").sort(byPlace);
-  const backlog = shown.filter((t) => kitColumn(t) === "backlog").sort(byPlace);
+  // In the board's own order (columns.ts): pinned cards first, so a look's `move` before a note means what it shows.
+  const backlog = groupByColumn(shown).get("backlog") ?? [];
   const features = kitFeatures(i.tickets, needs, i.claudeName);
   return {
     type: "board",
@@ -341,6 +351,14 @@ export function readRequest(data: unknown, exists: (id: string) => boolean): Loo
   if (!data || typeof data !== "object" || Array.isArray(data)) return null;
   const d = data as Record<string, unknown>;
   if (d.type === "ready") return { type: "ready" };
+  if (d.type === "new") return { type: "new" };
+  if (d.type === "move") {
+    const ok = (x: unknown): x is string => typeof x === "string" && ID.test(x) && exists(x);
+    if (!ok(d.id) || !(MOVE_TARGETS as readonly unknown[]).includes(d.to)) return null;
+    const before = d.before === undefined || d.before === null ? null : d.before;
+    if (before !== null && (!ok(before) || before === d.id)) return null;
+    return { type: "move", id: d.id, to: d.to as KitMoveTarget, before };
+  }
   if (d.type !== "open") return null;
   if (d.what === "inbox") return { type: "open", what: "inbox" };
   if ((d.what === "ticket" || d.what === "chat") && typeof d.id === "string" && ID.test(d.id) && exists(d.id)) {

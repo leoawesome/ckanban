@@ -1,6 +1,6 @@
 // The board area drawn by a look (contracts/looks.md). The look runs in the locked-down frames of frame.ts; this
 // component loads its page, feeds it the kit's messages (kit.ts) and does what it asks (open a ticket, its chat, the
-// Inbox). A look that doesn't say "ready" in time or fails before that gives the plain board back, with a short note
+// Inbox, the New ticket window; a built-in look may also move a Backlog ticket, lookMove.ts). A look that doesn't say "ready" in time or fails before that gives the plain board back, with a short note
 // over it; so does a look that needs a newer kit, and one that hung the page the last time it started (lookChoice's
 // starting mark), until the user taps Try again. A look that tries to leave its page is switched off (switchOffLook):
 // in Chrome it may already have sent something out, so it only starts again when the user picks it in Looks.
@@ -9,9 +9,10 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { onShip } from "../ship/shipEvents";
 import { useClaudeName } from "../avatar/AvatarFace";
-import type { InboxItem, Ticket } from "../../lib/api";
+import type { InboxItem, Status, Ticket } from "../../lib/api";
 import { BUILTIN_LOOKS } from "./builtin";
 import { hostDocument, LOOK_ALLOW, LOOK_SANDBOX } from "./frame";
+import { planLookMove } from "./lookMove";
 import { buildSnapshot, diffEvents, KIT_VERSION, readRequest, shipEvent, THEME_TOKENS, type EventMemory, type KitEvent, type KitTheme } from "./kit";
 import { BOARD, dismissSwitchedOff, hungLastTime, markFellBack, markStarted, markStarting, parseKey, pickLook, switchOffLook, useSwitchedOff, type LookKey } from "./lookChoice";
 import { readLook } from "./looksApi";
@@ -22,6 +23,8 @@ import { useLookPictures } from "./useLookPictures";
 export const READY_MS = 5000;
 /** At most one open request a second (a look can't flood the board with windows). */
 const OPEN_GAP_MS = 1000;
+/** At most one move this often (a drag ends in one move; a look can't fire a burst of them). */
+const MOVE_GAP_MS = 300;
 /** Board messages are sent at most this often (a burst of live updates becomes one). */
 const SEND_GAP_MS = 250;
 
@@ -78,6 +81,13 @@ export interface LookViewProps {
   inbox: InboxItem[];
   onOpenTicket: (id: string) => void;
   onOpenInbox: () => void;
+  /** Kit 3: the board's New ticket window. */
+  onNewTicket?: () => void;
+  /** Kit 3, built-in looks only: the board's own move (useCardMoves.tsx), with its undo and confirm. */
+  onMove?: (id: string, status: Status, order: number) => void;
+  /** A board window (a ticket, New ticket) is open over the look. When one the look opened closes, a look that isn't
+   *  built in may open again on its next tap. */
+  windowOpen?: boolean;
   onOpenLooks: () => void;
   /** The plain board, shown when the look can't run. */
   fallback: ReactNode;
@@ -155,7 +165,11 @@ export function LookView(p: LookViewProps) {
   const open = useRef(p);
   open.current = p;
   const lastOpen = useRef(0);
+  const lastMove = useRef(0);
+  /** The look opened a window that is still open (or about to): its close lets the look open again (frame.ts). */
+  const lookOpened = useRef(false);
   const post = (m: unknown) => frame.current?.contentWindow?.postMessage(m, "*");
+  const builtin = parseKey(p.lookKey).source === "builtin";
 
   // Messages from the frame: the look's requests (checked by readRequest), and the host's notes about the look.
   useEffect(() => {
@@ -178,22 +192,45 @@ export function LookView(p: LookViewProps) {
         setState((s) => (s.kind === "running" && !s.ready ? { ...s, ready: true } : s));
         return;
       }
-      // Only right after the user tapped in the look (the host frame's mark), and only once per tap: the first request
-      // since the tap began (fresh). A look that focuses itself again can't make more opens out of the same tap, so it
-      // can't open windows on its own, reopen a ticket the user just closed, or mark several tickets seen. The cost: a
-      // second real tap while the browser still counts the first (up to about 5 seconds) is ignored.
-      if (d.tap !== true || d.fresh !== true) return;
+      // Every request that acts needs the user's tap or drag in the look just now (the host frame's mark).
+      if (d.tap !== true) return;
       const now = Date.now();
+      if (r.type === "move") {
+        // Built-in looks only (they come with the app): the board does what a drag on the board does, for a Backlog
+        // ticket the page holds, into Backlog, Planning or Queued (lookMove.ts).
+        if (!builtin || !open.current.onMove) return;
+        if (now - lastMove.current < MOVE_GAP_MS) return;
+        const m = planLookMove(r, open.current.tickets);
+        if (!m) return;
+        lastMove.current = now;
+        open.current.onMove(m.id, m.status, m.order);
+        return;
+      }
+      // A look that isn't built in: only once per tap, the first request since the tap began or since the window it
+      // opened was closed (fresh). Focusing itself again can't make more opens out of the same tap, so it can't open
+      // windows on its own or mark several tickets seen. A built-in look opens on every tap (it comes with the app).
+      if (!builtin && d.fresh !== true) return;
       if (now - lastOpen.current < OPEN_GAP_MS) return;
+      if (r.type === "new" && !open.current.onNewTicket) return;
       lastOpen.current = now;
+      // Only a ticket or New ticket window closing re-arms the look (windowOpen); the Inbox isn't one of them.
+      lookOpened.current = r.type === "new" || r.what !== "inbox";
       // Take focus off the look first: a window that opens remembers what had focus and gives it back on close.
       if (document.activeElement === frame.current) frame.current?.blur();
-      if (r.what === "inbox") open.current.onOpenInbox();
+      if (r.type === "new") open.current.onNewTicket?.();
+      else if (r.what === "inbox") open.current.onOpenInbox();
       else open.current.onOpenTicket(r.id);
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, [state.kind === "running" ? state.look : null]);
+
+  // A window the look opened was closed: the host frame may pass the look's next tapped open as fresh (frame.ts).
+  useEffect(() => {
+    if (p.windowOpen || !lookOpened.current) return;
+    lookOpened.current = false;
+    if (running) post({ type: "ck-host-rearm" });
+  }, [p.windowOpen, running]);
 
   // The snapshot, sent after "ready" and whenever it changes (at most every SEND_GAP_MS).
   const snapshot = useMemo(() => buildSnapshot({

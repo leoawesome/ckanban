@@ -2,7 +2,8 @@
 
 A look is another way to draw the board: an office where Claude's foxes sit at one table per feature, a departures
 board, a garden. You (or Claude) write it as plain files. Board updates never touch it, and every new board feature
-still reaches it, because tapping anything in a look opens the board's own windows (the ticket, its chat, the Inbox).
+still reaches it, because tapping anything in a look opens the board's own windows (the ticket, its chat, the Inbox,
+New ticket).
 
 This guide is all you need to make one. It is the look kit's written contract: the board keeps to it, and the kit only
 grows (see "The kit only grows").
@@ -66,13 +67,17 @@ to <look>", which starts a job to change that look. The look keeps working as it
 
 A look runs in a locked-down frame. It can:
 - read what the board sends it (the messages below);
-- ask the board to open a ticket, a ticket's chat, or the Inbox, right after the user taps in the look.
+- ask the board to open a ticket, a ticket's chat, the Inbox or the New ticket window, right after the user taps in
+  the look;
+- built-in looks only, for now: move a Backlog ticket (reorder the Backlog, or move it to Planning or Queued), right
+  after the user drags in the look. The board ignores `move` from any other look.
 
 It can't, and trying fails quietly or with an error in the look's own console:
 - reach the network: no `fetch`, XHR, WebSocket, EventSource, `sendBeacon`, WebRTC, images, fonts, scripts or styles
   from any address (only `data:` and `blob:` URLs it makes itself), no forms, no frames, no workers, no new windows,
   and no leaving its page (see below for what Chrome still does when a look tries);
-- call the board's API, start, move, stop or delete anything, or read keys, cookies or the board's storage;
+- call the board's API, create, start, stop or delete anything (or move anything, unless it is built in), or read
+  keys, cookies or the board's storage;
 - use `localStorage`, `sessionStorage`, IndexedDB or cookies (the frame has no origin of its own); keep any state you
   need in memory: the board sends everything again when the look loads;
 - make `<link>`, `<iframe>`, `<frame>`, `<object>` or `<embed>` elements, in its page or from script (they become plain
@@ -110,14 +115,20 @@ Messages are plain objects sent with `postMessage`. Listen with `window.addEvent
 | `{ "type": "ready" }` | Once your look is set up and listening. Send it within 5 seconds of loading, or the board shows the plain board again with a short note. The board answers with `pictures` and `board`. |
 | `{ "type": "open", "what": "ticket", "id": "<ticket id>" }` | Open a ticket's window (for example when a desk or card is tapped). |
 | `{ "type": "open", "what": "chat", "id": "<ticket id>" }` | Open a ticket's window (kit 1 opens it like `ticket`; a later board may open it on its chat). |
-| `{ "type": "open", "what": "inbox" }` | Open the Inbox (what needs the user). |
+| `{ "type": "open", "what": "inbox" }` | Open the Inbox (what needs the user, on every board). |
+| `{ "type": "new" }` | Kit 3: open the board's New ticket window. The user types the ticket there; nothing is made without them. |
+| `{ "type": "move", "id": "<ticket id>", "to": "backlog" \| "planning" \| "ready", "before": "<ticket id>" \| null }` | Kit 3, **built-in looks only** for now: move a Backlog ticket as a drag on the board would. `ready` is the Queued column: Claude starts it right away. In `backlog`, it lands above `before` (null: at the end); in `planning` and `ready` it joins the end. |
 
-`open` works only right after the user taps or clicks in your look, and only the first `open` of that tap: send it
-once, from the tap's handler. An `open` sent on its own (on a timer, on a new snapshot) is ignored, so a look can
-never pop a window up by itself or reopen one the user just closed. After one `open`, the next needs a new tap once
-the first has stopped counting (the browser decides how long a tap counts, up to about 5 seconds); a second tap
-inside that time is ignored, even if focus moved back into your look. Only ids the board holds open (the ids it sent you); anything else is
-ignored, and so is more than one request a second.
+`open` and `new` work only right after the user taps or clicks in your look: send each once, from the tap's handler.
+One sent on its own (on a timer, on a new snapshot) is ignored, so a look can never pop a window up by itself. A look
+that isn't built in gets one per tap: after one, the next needs a new tap once the first has stopped counting (the
+browser decides how long a tap counts, up to about 5 seconds), or once the user closed the window it opened; a second
+tap inside that time is ignored, even if focus moved back into your look. Only ids the board holds open (the ids it
+sent you); anything else is ignored, and so is more than one request a second.
+
+`move` is taken only from looks that ship with ckanban, right after a tap or drag in the look, for a ticket whose card
+sits in Backlog, to Backlog, Planning or Queued, with a `before` that sits in Backlog. The board then does exactly
+what a drag on the board does, with its Undo and any confirm it shows; anything else is ignored.
 
 ### Board to look
 
@@ -294,3 +305,6 @@ The next `board` message carries the new state; an event only says something hap
   `<link>` elements are removed.
 - **Kit 2** (December 2026): `backlog` (count and the first items, in board order); each feature's own `account`,
   `mood` and `doing`, like a task's; each role's `icon` in `pictures`.
+- **Kit 3** (December 2026): request `new` (opens the board's New ticket window after a tap); request `move` (reorder
+  the Backlog, or move a Backlog ticket to Planning or Queued), which works only for built-in looks for now. A look
+  that isn't built in may open again as soon as the window it opened is closed.

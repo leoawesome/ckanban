@@ -1190,6 +1190,7 @@ export function App() {
           {/* A look draws only this area; the plain board below is also what a look that can't run falls back to. */}
           <LookArea lookKey={lookUse} board={profile.slug} boardName={profile.name} tickets={tickets} doneUnloaded={doneUnseen} inbox={inbox}
             onOpenTicket={openCard} onOpenInbox={() => (phone ? showPhoneTab("inbox") : setInboxRequest(Date.now()))} onOpenLooks={looks.openList}
+            onNewTicket={() => setNewTicket(true)} onMove={move} windowOpen={!!openId || newTicket}
             fallback={<>
           <div className={`board-bar${phone && !phoneSearch ? " folded" : ""}`}>
             {/* A phone puts Done beside the field; a computer lays the row out as before (display: contents). */}
