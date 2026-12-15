@@ -182,7 +182,7 @@ export function NotificationsDialog({ profile, onClose, start }: {
               <div className="ch-head hs-sep hs-stack">
                 <div className="grow">
                   <div className="ch-ttl">See what an urgent alert looks like</div>
-                  <div className="muted small">Sends a pretend alert now and one reminder a minute later, like a real one. Tap Got it to stop it.</div>
+                  <div className="muted small">Sends a pretend alert now and one reminder a minute later, like a real one. Tap Stop reminders to stop it.</div>
                 </div>
                 <PracticeAlert compact />
               </div>
@@ -229,7 +229,7 @@ export function NotificationsDialog({ profile, onClose, start }: {
       case "telegram":
         return (
           <section className="hs-card ch-list">
-            <ChannelRow ch={ch("telegram")} title="Telegram" detail={`${TELEGRAM_URGENT_ONLY} ${state.telegram.paired ? ch("telegram")?.detail ?? "" : "It comes with Got it and Not urgent buttons. Reply to it to answer that ticket."}`.trim()}
+            <ChannelRow ch={ch("telegram")} title="Telegram" detail={`${TELEGRAM_URGENT_ONLY} ${state.telegram.paired ? ch("telegram")?.detail ?? "" : "It comes with Stop reminders and Not urgent buttons. Reply to it to answer that ticket."}`.trim()}
               onToggle={(on) => void save({ telegram: { on } })}>
               {state.telegram.on && <TelegramSetup state={state} profile={profile} onState={setState} onError={setError} />}
               {state.telegram.on && (

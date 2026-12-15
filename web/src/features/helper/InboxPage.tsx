@@ -8,7 +8,7 @@ import { MESSAGES_HASH } from "./helper";
 
 /**
  * The phone's Inbox tab: everything that waits on the user in one screen. Urgent alerts first (the cards of the Alerts
- * page, with the same Open ticket, Got it and ⋯), then the tickets that need you on every board (InboxList, with Mark
+ * page, with the same Open ticket and ⋯ (Stop reminders, Not urgent, Details)), then the tickets that need you on every board (InboxList, with Mark
  * done, Snooze and swipes). Desktop keeps the top bar's Inbox pill and Alerts bell instead.
  */
 export function InboxPage({ items, snoozed, onPick, onMarkDone, onSnooze, onSnoozeAll, helper, onSetupPush }: {

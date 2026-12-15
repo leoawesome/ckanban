@@ -11,6 +11,8 @@ import { useNow } from "../../hooks/useNow";
 import { toast } from "../../components/toast";
 import { machine } from "../../lib/host";
 import { TicketText } from "../../components/TicketText";
+import { CardMenu } from "./AlertMenu";
+import { useSignInActions } from "./signInAlert";
 
 /**
  * The helper's status line: "Helper on, checked 2:41, nothing waits on you", red when it is paused or failing, and
@@ -99,7 +101,9 @@ const isAlertMessage = (m: Message) => m.level === "urgent" || m.level === "remi
 
 /**
  * #/~messages/<id>: the full text in large type, why, each ticket with Open, what was sent where (the reminder trail),
- * a "Tell the helper" box and, on urgent ones, Got it / Not urgent. Opening the page only marks the message read.
+ * a "Tell the helper" box and, on urgent ones, its buttons: Open ticket and ⋯ (Stop reminders, Not urgent) for an alert
+ * about one ticket; Signed in, carry on, Open window, Open task and ⋯ for a sign-in alert; Stop reminders and Not urgent
+ * for one with nothing else to tap. Opening the page only marks the message read.
  */
 export function MessagePage({ id, onBack, onOpenTicket }: { id: string; onBack: (alert: boolean) => void; onOpenTicket: (board: string, ticketId: string) => void }) {
   const { status } = useHelper();
@@ -131,6 +135,12 @@ export function MessagePage({ id, onBack, onOpenTicket }: { id: string; onBack: 
     return () => { live = false; };
   }, [id]);
 
+  // A sign-in alert: its one item is the task waiting on the sign-in. After carry on the server settles it: reload.
+  const signItem = m?.signIn && m.items.length === 1 ? m.items[0] : null;
+  const sign = useSignInActions(m?.signIn ?? null, signItem?.board ?? null, signItem?.ticketId ?? null, () => {
+    helperApi.message(id).then((msg) => setM(msg), () => {});
+  });
+
   const stop = async (how: "got-it" | "not-urgent") => {
     if (busy) return;
     setBusy(how);
@@ -161,13 +171,17 @@ export function MessagePage({ id, onBack, onOpenTicket }: { id: string; onBack: 
   const raw = withoutLinks(m.text);
   const text = m.heldOvernight && raw.startsWith(m.heldOvernight) ? raw.slice(m.heldOvernight.length).trim() : raw;
   const alert = isAlertMessage(m);
-  // Settled by the user opening the ticket: a green line in place of Got it / Not urgent, the reminder text as history.
+  // Settled by the user opening the ticket: a green line in place of the alert's buttons, the reminder text as history.
   const opened = alert && !m.tapped ? openedLine(m) : null;
   const plain = text.startsWith(m.oneLine) ? text.slice(m.oneLine.length).trim() : text;
   const body = opened ? asOpenedHistory(plain) : plain;
   const view = m.level === "summary" ? m.summary ?? null : null;
   const open = (r: SummaryRow) => onOpenTicket(r.board, r.ticketId);
   const boards = [...new Set(m.items.map((i) => i.boardName))];
+  const off = !!busy || !!sign.busy;
+  // An alert about one ticket (still there): Open ticket is its main button, Stop reminders goes in ⋯.
+  const one = !m.practice && new Set(m.items.map((i) => `${i.board}/${i.ticketId}`)).size === 1 ? m.items[0] : null;
+  const oneTicket = one && m.itemState?.[itemStateKey(one)]?.state !== "removed" ? one : null;
   return (
     <main className="messages-page message-page" ref={pageRef} {...swipe}>
       <div className="messages-top">
@@ -240,8 +254,27 @@ export function MessagePage({ id, onBack, onOpenTicket }: { id: string; onBack: 
         {alert && !m.tapped && anyItemOpen(m) && (
           <div className="msg-actions">
             {done && <p className="msg-done small" role="status">{done}</p>}
-            <button className="btn primary big" disabled={!!busy} onClick={() => void stop("got-it")}>{busy === "got-it" ? "Stopping…" : "Got it"}</button>
-            <button className="btn big" disabled={!!busy} onClick={() => void stop("not-urgent")}>{busy === "not-urgent" ? "Stopping…" : "Not urgent"}</button>
+            {signItem ? (
+              <>
+                {sign.gone && <p className="alert-gone" role="alert">{sign.gone}</p>}
+                {!sign.gone && <button className="btn primary big" disabled={off} onClick={() => void sign.carryOn()}>{sign.busy === "carry" ? "Carrying on…" : "Signed in, carry on"}</button>}
+                <div className="msg-actions-row">
+                  {!sign.gone && <button className="btn big" disabled={off} onClick={() => void sign.openWindow()}>{sign.busy === "window" ? "Opening…" : "Open window"}</button>}
+                  <button className={`btn big${sign.gone ? " primary" : ""}`} onClick={() => onOpenTicket(signItem.board, signItem.ticketId)}>Open task</button>
+                  <CardMenu disabled={off} onStop={() => void stop("got-it")} onNotUrgent={() => void stop("not-urgent")} />
+                </div>
+              </>
+            ) : oneTicket ? (
+              <div className="msg-actions-row">
+                <button className="btn primary big" onClick={() => onOpenTicket(oneTicket.board, oneTicket.ticketId)}>Open ticket</button>
+                <CardMenu disabled={off} onStop={() => void stop("got-it")} onNotUrgent={() => void stop("not-urgent")} />
+              </div>
+            ) : (
+              <>
+                <button className="btn primary big" disabled={off} onClick={() => void stop("got-it")}>{busy === "got-it" ? "Stopping…" : "Stop reminders"}</button>
+                <button className="btn big" disabled={off} onClick={() => void stop("not-urgent")}>{busy === "not-urgent" ? "Stopping…" : "Not urgent"}</button>
+              </>
+            )}
           </div>
         )}
       </div>
@@ -277,7 +310,7 @@ export function NightQuestion({ night }: { night: { start: string; end: string }
   );
 }
 
-/** "Try a pretend urgent alert": one alert now, one reminder a minute later, stopped by Got it (Settings, the hello page). */
+/** "Try a pretend urgent alert": one alert now, one reminder a minute later, stopped by Stop reminders (Settings, the hello page). */
 export function PracticeAlert({ compact }: { compact?: boolean }) {
   const [busy, setBusy] = useState(false);
   const run = async () => {
@@ -285,7 +318,7 @@ export function PracticeAlert({ compact }: { compact?: boolean }) {
     setBusy(true);
     try {
       const r = await helperApi.practice();
-      toast("Pretend alert sent. Leave it unanswered for a minute to get its reminder, then tap Got it.", { tone: "ok" });
+      toast("Pretend alert sent. Leave it unanswered for a minute to get its reminder, then tap Stop reminders.", { tone: "ok" });
       location.hash = messageHash(r.messageId);
     } catch (e) {
       toast((e as Error).message, { tone: "error" });
@@ -298,7 +331,7 @@ export function PracticeAlert({ compact }: { compact?: boolean }) {
   return (
     <div className="msg-card">
       <div className="msg-ttl">See what an urgent alert looks like</div>
-      <div className="muted small">Sends a pretend alert now and one reminder a minute later, like a real one. Tap Got it to stop it. Nothing real changes.</div>
+      <div className="muted small">Sends a pretend alert now and one reminder a minute later, like a real one. Tap Stop reminders to stop it. Nothing real changes.</div>
       <div>{button}</div>
     </div>
   );
