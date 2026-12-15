@@ -40,42 +40,128 @@ impl RunLoop {
         if !Path::new(path).is_absolute() {
             return Err((400, format!("path must be an absolute path, like {}", outputs.join("quote.pdf").display())));
         }
-        let Ok(real) = std::fs::canonicalize(path) else {
-            return Err((404, format!("send_file found no such file: {path}. Check the path; files you made for the user belong in {}.", outputs.display())));
+        let roots: Vec<PathBuf> = [Some(outputs.clone()), self.work_folder(slug, id)].into_iter().flatten().collect();
+        copy_checked(path, &roots, &outputs, &files::attachments_dir(&self.root), &|| {})
+    }
+}
+
+/// The checks and the copy of `send_file`; `between` runs after the checks and before the read (tests swap the
+/// file there).
+fn copy_checked(path: &str, roots: &[PathBuf], outputs: &Path, attach: &Path, between: &dyn Fn()) -> Result<Value, Refusal> {
+    let outputs = outputs.to_path_buf();
+    let Ok(real) = std::fs::canonicalize(path) else {
+        return Err((404, format!("send_file found no such file: {path}. Check the path; files you made for the user belong in {}.", outputs.display())));
+    };
+    let roots: Vec<PathBuf> = roots.iter().filter_map(|r| std::fs::canonicalize(r).ok()).collect();
+    let Some(inside) = roots.iter().find(|r| real.starts_with(r) && real != **r) else {
+        return Err((
+            403,
+            format!(
+                "send_file only posts files from this ticket's own folders (its outputs folder {} or its working folder), and {path} is outside them. Copy the file into {} and call send_file again, or {}",
+                outputs.display(),
+                outputs.display(),
+                fallback(path, &outputs).replacen("Tell", "tell", 1)
+            ),
+        ));
+    };
+    let rest = real.strip_prefix(inside).unwrap_or(&real);
+    if rest.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) {
+        return Err((403, format!("Hidden files (like .env) and files in hidden folders aren't posted to the chat: {path}.")));
+    }
+    let Ok(meta) = std::fs::metadata(&real) else { return Err((404, format!("send_file found no such file: {path}"))) };
+    if !meta.is_file() {
+        return Err((400, format!("{path} is a folder, not a file: pass the path of one file.")));
+    }
+    let name = files::clean_file_name(&real.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+    let Some(ext) = files::upload_ext("application/octet-stream", Some(&name)) else {
+        return Err((415, format!("The chat can't show this kind of file (images, PDF, Word, Excel, PowerPoint, text and code files can). {}", fallback(path, &outputs))));
+    };
+    if meta.len() as usize > files::MAX_ATTACHMENT_BYTES {
+        return Err((
+            413,
+            format!("The file is {:.1} MB; the chat takes 25 MB at most. {}", meta.len() as f64 / 1_048_576.0, fallback(path, &outputs)),
+        ));
+    }
+    between();
+    let bytes = read_same_file(&real, &meta, path, &outputs)?;
+    let stored = files::save_attachment(attach, Some(&ext), &bytes).map_err(|(s, m)| (s, format!("{m}. {}", fallback(path, &outputs))))?;
+    let image = files::IMAGE_TYPES.iter().any(|(_, e)| *e == ext);
+    Ok(json!({ "name": name, "url": format!("/api/attachments/{stored}"), "bytes": bytes.len(), "image": image }))
+}
+
+/// Reads the file that was checked, through one open handle: the file a run may have swapped in since the check (a
+/// link out of its folders, a pipe, a device, another file) is refused, and at most the cap plus one byte is read.
+fn read_same_file(real: &Path, checked: &std::fs::Metadata, path: &str, outputs: &Path) -> Result<Vec<u8>, Refusal> {
+    use std::io::Read;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let changed = || (409, format!("{path} changed while send_file was copying it; call send_file again once the file is finished."));
+    // No following a link at the last step and no waiting on a pipe; the handle is what gets checked and read.
+    let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(real).map_err(|_| changed())?;
+    let now = file.metadata().map_err(|_| changed())?;
+    // The same file as checked (a folder on the way swapped for a link would open another one).
+    if !now.is_file() || now.dev() != checked.dev() || now.ino() != checked.ino() {
+        return Err(changed());
+    }
+    let mut bytes = Vec::new();
+    file.take(files::MAX_ATTACHMENT_BYTES as u64 + 1).read_to_end(&mut bytes).map_err(|e| (500, format!("couldn't read {path}: {e}")))?;
+    if bytes.len() > files::MAX_ATTACHMENT_BYTES {
+        return Err((413, format!("The file is over 25 MB; the chat takes 25 MB at most. {}", fallback(path, outputs))));
+    }
+    Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PDF: &[u8] = b"%PDF-1.4\nours\n%%EOF\n";
+    const SECRET: &[u8] = b"%PDF-1.4\nsomeone else's\n%%EOF\n";
+
+    /// A run swaps its checked file for a link to a file outside its folders after the check: nothing is copied.
+    #[test]
+    fn a_file_swapped_after_the_check_is_not_copied() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (outputs, outside, attach) = (tmp.path().join("outputs"), tmp.path().join("other"), tmp.path().join("attachments"));
+        std::fs::create_dir_all(&outputs).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let file = outputs.join("quote.pdf");
+        std::fs::write(&file, PDF).unwrap();
+        std::fs::write(outside.join("secret.pdf"), SECRET).unwrap();
+        let swap = || {
+            std::fs::remove_file(&file).unwrap();
+            std::os::unix::fs::symlink(outside.join("secret.pdf"), &file).unwrap();
         };
-        let roots: Vec<PathBuf> = [Some(outputs.clone()), self.work_folder(slug, id)].into_iter().flatten().filter_map(|r| std::fs::canonicalize(r).ok()).collect();
-        let Some(inside) = roots.iter().find(|r| real.starts_with(r) && real != **r) else {
-            return Err((
-                403,
-                format!(
-                    "send_file only posts files from this ticket's own folders (its outputs folder {} or its working folder), and {path} is outside them. Copy the file into {} and call send_file again, or {}",
-                    outputs.display(),
-                    outputs.display(),
-                    fallback(path, &outputs).replacen("Tell", "tell", 1)
-                ),
-            ));
+        let r = copy_checked(&file.to_string_lossy(), &[outputs.clone()], &outputs, &attach, &swap);
+        let copied: Vec<Vec<u8>> = std::fs::read_dir(&attach).map(|d| d.flatten().map(|e| std::fs::read(e.path()).unwrap()).collect()).unwrap_or_default();
+        assert!(!copied.iter().any(|b| b == SECRET), "the outside file was copied: {r:?}");
+        assert!(r.is_err(), "a swapped file must be refused: {r:?}");
+    }
+
+    /// A file that grows past the cap after the check is refused, and at most the cap plus one byte is read.
+    #[test]
+    fn a_file_that_grows_after_the_check_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (outputs, attach) = (tmp.path().join("outputs"), tmp.path().join("attachments"));
+        std::fs::create_dir_all(&outputs).unwrap();
+        let file = outputs.join("quote.pdf");
+        std::fs::write(&file, PDF).unwrap();
+        let grow = || {
+            let mut big = PDF.to_vec();
+            big.resize(files::MAX_ATTACHMENT_BYTES + 10, b'x');
+            std::fs::write(&file, big).unwrap();
         };
-        let rest = real.strip_prefix(inside).unwrap_or(&real);
-        if rest.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) {
-            return Err((403, format!("Hidden files (like .env) and files in hidden folders aren't posted to the chat: {path}.")));
-        }
-        let Ok(meta) = std::fs::metadata(&real) else { return Err((404, format!("send_file found no such file: {path}"))) };
-        if !meta.is_file() {
-            return Err((400, format!("{path} is a folder, not a file: pass the path of one file.")));
-        }
-        let name = files::clean_file_name(&real.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
-        let Some(ext) = files::upload_ext("application/octet-stream", Some(&name)) else {
-            return Err((415, format!("The chat can't show this kind of file (images, PDF, Word, Excel, PowerPoint, text and code files can). {}", fallback(path, &outputs))));
-        };
-        if meta.len() as usize > files::MAX_ATTACHMENT_BYTES {
-            return Err((
-                413,
-                format!("The file is {:.1} MB; the chat takes 25 MB at most. {}", meta.len() as f64 / 1_048_576.0, fallback(path, &outputs)),
-            ));
-        }
-        let bytes = std::fs::read(&real).map_err(|e| (500, format!("couldn't read {path}: {e}")))?;
-        let stored = files::save_attachment(&files::attachments_dir(&self.root), Some(&ext), &bytes).map_err(|(s, m)| (s, format!("{m}. {}", fallback(path, &outputs))))?;
-        let image = files::IMAGE_TYPES.iter().any(|(_, e)| *e == ext);
-        Ok(json!({ "name": name, "url": format!("/api/attachments/{stored}"), "bytes": bytes.len(), "image": image }))
+        let r = copy_checked(&file.to_string_lossy(), &[outputs.clone()], &outputs, &attach, &grow);
+        assert_eq!(r.map_err(|e| e.0), Err(413));
+    }
+
+    #[test]
+    fn a_plain_file_inside_is_copied() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (outputs, attach) = (tmp.path().join("outputs"), tmp.path().join("attachments"));
+        std::fs::create_dir_all(&outputs).unwrap();
+        std::fs::write(outputs.join("quote.pdf"), PDF).unwrap();
+        let r = copy_checked(&outputs.join("quote.pdf").to_string_lossy(), &[outputs.clone()], &outputs, &attach, &|| {}).unwrap();
+        assert_eq!(r["name"], "quote.pdf");
+        assert_eq!(r["bytes"], PDF.len());
     }
 }
