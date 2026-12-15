@@ -5,173 +5,279 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Office</title>
 <!--
-  Office: the board as an office where Claude's crew works. One table per feature in progress (its lead Claude with an
-  orange ring, its open tasks with a ring and badge in their role colour), a small desk for each single ticket at work
-  or queued (its title on a sign), a planning corner (features and single tickets in Planning), a backlog shelf with a
-  Start work mat, and your desk (the letters that wait on you, the Review tray, the Done shelf).
+  Office: the board as an office where Claude's crew works. Your desk is a strip along the top (the letters that wait
+  on you on this board, the Done shelf, + New ticket). Below it the work floor: a wall with windows, a plank floor and
+  one desk per feature in progress (its lead Claude with an orange ring, up to 3 open tasks beside it in their role
+  colour, a monitor in front of each), and a small desk for each single ticket at work or queued. On the side wall: the
+  Backlog shelf with its notes, the Start work mat and the planning corner. On a phone it is one column, desk first.
 
   What you can do here, as on the board: one tap on a fox, a table, a note or a letter opens that ticket; "+ New ticket"
-  opens the board's New ticket window; drag a note on the shelf to reorder it, onto Start work to queue it (Claude
-  starts it right away), or onto the planning corner to plan it. On a phone you press and hold a note to pick it up,
-  so a plain swipe still scrolls. Without dragging: a note's Start button, and Alt+Up/Down on a focused note.
+  opens the board's New ticket window; "Inbox, all boards" opens the Inbox; drag a note on the shelf to reorder it, onto
+  Start work to queue it (Claude starts it right away), or onto the planning corner to plan it. On a phone you press
+  and hold a note to pick it up, so a plain swipe still scrolls. Without dragging: a note's Start button, and
+  Alt+Up/Down on a focused note.
 
   Written only against the look kit (contracts/looks.md, kit 4), exactly like a user's look: plain file, no imports.
   `move` works only because this look is built in. A dropped note says where it went only once the board's `moved`
-  answer comes; a refused one goes back with a short line. Board text (titles, lines) only ever goes in as text (h() below).
+  answer comes; a refused one goes back with a short line. Board text (titles, lines) only ever goes in as text (h()
+  below); innerHTML takes only this file's own icons and the board's role icons.
   Colours come from the board's theme; the sizes below are this look's own small scale.
 -->
 <style>
   :root {
     --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px;
-    --r-sm: 6px; --r-md: 10px; --r-pill: 999px;
-    --tap: 44px; --face: 46px; --badge: 22px;
-    /* A fox's seat: its width never follows its words, and the bubble (and a single ticket's sign) has a fixed two-line
-       slot, so a table keeps one size while lines change. A table holds the lead and up to 3 task foxes (SEATS) in two
-       rows of two, and its head has room for a two-line title and two small lines, whatever is in it now. */
-    --seat: 100px; --seat-h: 128px; --say-h: 42px; --head-h: 84px; --crew-gap: var(--sp-3);
+    --r-sm: 6px; --r-md: 10px; --r-lg: 14px; --r-pill: 999px;
+    --tap: 44px; --face: 46px; --badge: 22px; --coin: 22px;
+    /* One row of seats per table: the lead and up to 3 tasks, each seat at most --seat wide and shrinking with the
+       table. A bubble is a fixed two-line slot and every part of a table (title, lines, chip, legs) keeps its room
+       whether it is filled or not, so every table has one height whatever comes or goes. */
+    --seat: 92px; --seat-gap: var(--sp-2); --say-h: 36px; --legs-h: 28px; --chip-h: 22px; --screen-h: 12px;
+    --side-w: 300px; --letter-h: 52px; --note-h: 48px; --edge: 6px; --wall-h: 56px;
     --fs-xs: 12px; --fs-sm: 13px; --fs-md: 14px; --fs-lg: 16px;
     --dur-fast: 120ms; --dur-base: 180ms; --dur-fly: 700ms; --dur-jump: 450ms; --hold: 350ms;
     --ease-out: cubic-bezier(.2, .8, .2, 1);
-    /* Office materials, mixed from the board's own colours so light and dark both hold. */
-    --floor: color-mix(in srgb, var(--warn) 14%, var(--surface-2));
-    --wall: color-mix(in srgb, var(--surface) 82%, var(--warn-soft));
-    --wood: color-mix(in srgb, var(--warn) 45%, var(--surface-2));
+    /* Room materials, mixed from the board's own colours. Light: warm planks and wood. */
+    --floor: color-mix(in srgb, var(--warn) 12%, var(--surface-2));
+    --plank: color-mix(in srgb, var(--warn) 22%, var(--surface-2));
+    --wood: color-mix(in srgb, var(--warn) 42%, var(--surface-2));
+    --wood-edge: color-mix(in srgb, var(--warn) 60%, var(--surface-2));
+    --wallc: color-mix(in srgb, var(--surface) 70%, var(--warn-soft));
+    --rug: color-mix(in srgb, var(--surface) 78%, transparent);
     --paper: color-mix(in srgb, var(--warn-soft) 70%, var(--surface));
-    --shadow: 0 10px 28px color-mix(in srgb, var(--text) 22%, transparent);
+    --glass: color-mix(in srgb, var(--info-soft) 80%, var(--surface));
+    --screen: color-mix(in srgb, var(--text) 70%, var(--surface));
+    --ink: var(--text);
+    --shadow: 0 10px 28px color-mix(in srgb, var(--ink) 18%, transparent);
+    --lift: 0 4px 10px color-mix(in srgb, var(--ink) 14%, transparent);
+  }
+  /* Dark: the board's greys warmed by the accent, never olive (no --warn in the room). */
+  :root[data-theme="dark"] {
+    --floor: color-mix(in srgb, var(--accent) 7%, var(--surface));
+    --plank: color-mix(in srgb, var(--accent) 11%, var(--surface));
+    --wood: color-mix(in srgb, var(--accent) 30%, var(--surface-2));
+    --wood-edge: color-mix(in srgb, var(--accent) 45%, var(--surface-2));
+    --wallc: var(--surface-2);
+    --rug: color-mix(in srgb, var(--surface-2) 70%, transparent);
+    --paper: color-mix(in srgb, var(--accent) 12%, var(--surface-2));
+    --glass: color-mix(in srgb, var(--info) 18%, var(--surface));
+    --screen: color-mix(in srgb, var(--bg) 80%, var(--text));
+    --ink: var(--bg);
   }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
   html, body { margin: 0; }
   body { background: var(--bg); color: var(--text); font: var(--fs-md)/1.45 system-ui, -apple-system, sans-serif; overflow-x: hidden; -webkit-tap-highlight-color: transparent; }
-  button { font: inherit; color: inherit; cursor: pointer; }
+  button { font: inherit; color: inherit; cursor: pointer; background: none; border: 0; padding: 0; }
   button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .loading { padding: var(--sp-5); color: var(--muted); }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: 0; }
+  .stage { display: flex; flex-direction: column; min-height: 100vh; }
+  .more { font-size: var(--fs-xs); font-weight: 600; color: var(--muted); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-pill); padding: 0 var(--sp-3); min-height: 28px; display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; }
+  button.more { position: relative; }
+  /* A small pill still takes a whole finger: its hit area reaches 44px. */
+  button.more::before { content: ""; position: absolute; inset: -8px 0; }
+  button.more.tall { min-height: var(--tap); }
 
-  .stage { padding: var(--sp-4); background: var(--floor); min-height: 100vh; display: flex; flex-direction: column; gap: var(--sp-4); padding-bottom: calc(var(--sp-5) * 4); }
-  .tables { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--sp-4); }
-  .lower { display: grid; grid-template-columns: 1fr 1fr 2fr; gap: var(--sp-4); }
-  .zone { position: relative; background: var(--wall); border: 1px solid color-mix(in srgb, var(--border) 70%, transparent); border-radius: var(--r-md); padding: var(--sp-2) var(--sp-3) var(--sp-3); min-height: 200px; display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
-  .zone-head { display: block; width: 100%; text-align: left; background: none; border: 0; padding: var(--sp-1) 0; border-radius: var(--r-sm); min-height: var(--tap); }
-  .zone-head:hover h2 { text-decoration: underline; }
-  .zone h2 { margin: 0; font-size: var(--fs-sm); font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-  .zone small { display: block; color: var(--muted); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  /* The crew fills from the table up (first two seats on the bottom row), two to a row, always two rows tall. */
-  .crew { flex: 1; display: flex; flex-wrap: wrap-reverse; align-content: flex-start; gap: var(--crew-gap); align-items: flex-end; justify-content: center; padding-top: var(--sp-2); min-height: calc(var(--seat-h) * 2 + var(--crew-gap) + var(--sp-2)); }
-  .crew .fox { width: min(var(--seat), calc((100% - var(--crew-gap)) / 2)); }
-  .tables > .zone:not(.solos):not(.more-tile) > .zone-head { min-height: var(--head-h); display: flex; flex-direction: column; justify-content: flex-start; }
-  .table { height: 18px; border-radius: var(--r-pill); background: var(--wood); margin: var(--sp-1) 8% 0; display: flex; align-items: center; justify-content: center; }
-  /* "+N more" sits on the table, so it never takes a seat's room. */
-  .table > .more { line-height: 1.2; }
-  .draft { height: 14px; background: var(--wood); border-radius: 3px; transform: skewX(-24deg); margin: var(--sp-1) 20% 0; }
-  .more { font-size: var(--fs-xs); color: var(--muted); align-self: center; padding: var(--sp-1) var(--sp-2); background: var(--surface); border-radius: var(--r-pill); }
-  .free h2 { color: var(--muted); }
-  .free .crew { color: var(--muted); font-size: var(--fs-sm); flex-wrap: wrap; align-content: center; align-items: center; text-align: center; }
-  /* Single tickets: a small desk each, the title on a sign over Claude. */
-  .solos { grid-column: 1 / -1; min-height: 0; }
-  .desks { display: flex; flex-wrap: wrap; gap: var(--sp-3); align-items: flex-end; padding-top: var(--sp-1); }
-  .solo-desk { display: flex; flex-direction: column; align-items: center; width: 132px; }
-  .solo-desk .table { width: 100%; height: 10px; margin: 0; }
-  .solo-desk .fox { width: 100%; }
-  .sign { font-size: var(--fs-xs); font-weight: 600; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-sm); padding: 2px var(--sp-2); max-width: 124px; text-align: center; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-  .more-tile { display: grid; place-items: center; min-height: 120px; color: var(--muted); font-size: var(--fs-sm); text-align: center; }
+  /* 1. Your desk: a strip along the top with the letters, the Done shelf and New ticket. */
+  .desk { position: sticky; top: 0; z-index: 5; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--sp-4); align-items: center; padding: var(--sp-3) var(--sp-4); background: var(--wallc); border-bottom: var(--edge) solid var(--wood-edge); }
+  .desk h2 { margin: 0; font-size: var(--fs-md); font-weight: 700; }
+  .desk-head small { display: block; color: var(--muted); font-size: var(--fs-xs); }
+  .link { color: var(--accent-text); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; position: relative; }
+  .link::before { content: ""; position: absolute; inset: -14px -4px; }
+  .letters { list-style: none; margin: 0; padding: 0; display: flex; gap: var(--sp-2); min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .letters.all { flex-wrap: wrap; }
+  .letters > li { flex: 0 1 340px; min-width: 160px; display: flex; }
+  .letters > li.more-li { flex: none; min-width: 0; align-items: center; }
+  .letter { display: flex; align-items: center; gap: var(--sp-2); width: 100%; min-height: var(--tap); padding: var(--sp-1) var(--sp-3) var(--sp-1) var(--sp-2); border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--border); text-align: left; box-shadow: 0 1px 0 color-mix(in srgb, var(--ink) 8%, transparent); transition: transform var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out); }
+  .letter .env { flex: none; width: 30px; height: 22px; color: var(--warn); display: grid; }
+  .letter .env svg { width: 30px; height: 22px; }
+  .letter.check .env { color: var(--ok); }
+  .letter .t { flex: 1; min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: break-word; font-size: var(--fs-sm); font-weight: 600; line-height: 1.3; }
+  .why { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); font-weight: 600; border-radius: var(--r-pill); padding: 1px var(--sp-2); background: var(--warn-soft); color: var(--warn); }
+  .why.check { background: var(--ok-soft); color: var(--ok); }
+  .calm { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
+  .desk-side { display: flex; align-items: center; gap: var(--sp-3); }
+  .shipped { display: flex; align-items: center; gap: var(--sp-2); min-height: var(--tap); padding: 0 var(--sp-2); border-radius: var(--r-md); transition: background var(--dur-fast) var(--ease-out); }
+  .shipped:disabled { cursor: default; }
+  .shelfb { display: flex; align-items: flex-end; gap: 2px; height: 26px; min-width: 64px; padding: 3px var(--sp-1); border-bottom: 4px solid var(--wood-edge); }
+  .shelfb .box:nth-child(2) { height: 14px; }
+  .shelfb .box:nth-child(4) { height: 12px; }
+  .shipped b { font-size: var(--fs-sm); white-space: nowrap; }
+  .box { display: block; width: 10px; height: 10px; border-radius: 2px; background: var(--accent); }
+  .btn { min-height: var(--tap); padding: 0 var(--sp-4); border-radius: var(--r-sm); font-weight: 600; white-space: nowrap; border: 1px solid var(--accent-strong); background: var(--accent-strong); color: var(--on-accent); transition: opacity var(--dur-fast) var(--ease-out); }
+  .recent { grid-column: 1 / -1; list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+  .recent > li { flex: 1 1 240px; min-width: 0; display: flex; }
+  .recent button { width: 100%; min-height: var(--tap); display: flex; align-items: center; gap: var(--sp-2); padding: 0 var(--sp-2); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); text-align: left; font-size: var(--fs-sm); }
+  .recent .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-  /* A fox: the bubble (what it does), the face in its ring with the role badge and the account, the name tag. */
-  .fox { flex: none; display: flex; flex-direction: column; align-items: center; gap: var(--sp-1); border: 0; background: none; padding: var(--sp-1); border-radius: var(--r-md); min-width: var(--tap); width: var(--seat); max-width: 100%; }
+  /* 3 and 6. The room: the work floor (wall band, planks, desks) and the side wall (shelf, Start work, planning). */
+  .room { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) var(--side-w); }
+  .floor { position: relative; min-width: 0; padding: 0 var(--sp-4) var(--sp-5); background: repeating-linear-gradient(90deg, var(--floor) 0 58px, var(--plank) 58px 60px); }
+  .wall { height: var(--wall-h); margin: 0 calc(-1 * var(--sp-4)) var(--sp-4); background: var(--wallc); border-bottom: 4px solid var(--wood-edge); display: flex; align-items: center; gap: 40px; padding: 0 var(--sp-5); overflow: hidden; }
+  .win { flex: none; width: 84px; height: 34px; border-radius: 4px; background: var(--glass); border: 3px solid var(--wood-edge); position: relative; }
+  .win::after { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 3px; margin-left: -1px; background: var(--wood-edge); }
+  .clock { flex: none; width: 30px; height: 30px; border-radius: 50%; border: 3px solid var(--wood-edge); background: var(--surface); position: relative; margin-left: auto; }
+  .clock::before, .clock::after { content: ""; position: absolute; left: 50%; bottom: 50%; width: 2px; margin-left: -1px; background: var(--text); transform-origin: bottom; }
+  .clock::before { height: 9px; transform: rotate(60deg); }
+  .clock::after { height: 11px; transform: rotate(-20deg); }
+  .plant { flex: none; width: 22px; height: 30px; position: relative; }
+  .plant::before { content: ""; position: absolute; bottom: 0; left: 3px; width: 16px; height: 11px; background: var(--wood-edge); border-radius: 2px 2px 5px 5px; }
+  .plant::after { content: ""; position: absolute; bottom: 10px; left: 0; width: 22px; height: 20px; border-radius: 50% 50% 40% 40%; background: color-mix(in srgb, var(--agent-test) 75%, var(--wallc)); }
+  .tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: var(--sp-4); }
+
+  /* A table: a rug under a desk. Its head opens the feature; one row of seats; the desk top with a monitor per seat;
+     the desk's legs, with "+N more" between them. */
+  .zone { position: relative; min-width: 0; border-radius: var(--r-lg); background: var(--rug); border: 1px solid color-mix(in srgb, var(--border) 80%, transparent); padding: var(--sp-2) var(--sp-3) var(--sp-2); display: flex; flex-direction: column; }
+  /* A frame that never changes the table's size (an outline, not a border). */
+  .zone.asks { outline: 2px solid var(--warn); outline-offset: -1px; box-shadow: 0 0 0 5px color-mix(in srgb, var(--warn) 14%, transparent); }
+  .plate { display: block; width: 100%; text-align: left; border-radius: var(--r-sm); padding: var(--sp-1); min-height: var(--tap); }
+  .plate h3 { margin: 0; font-size: var(--fs-md); font-weight: 700; line-height: 1.35; min-height: calc(2em * 1.35); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: break-word; }
+  .plate small { display: block; min-height: calc(1em * 1.45); color: var(--muted); font-size: var(--fs-xs); line-height: 1.45; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .prog { display: flex; align-items: center; gap: var(--sp-2); min-height: calc(var(--fs-xs) * 1.45); }
+  .segs { display: flex; gap: 2px; flex: none; }
+  .segs i { width: 14px; height: 4px; border-radius: 2px; background: var(--border); }
+  .segs i.d { background: var(--ok); }
+  .segs i.n { background: var(--st-running); }
+  .prog small { min-width: 0; }
+  .chips { height: var(--chip-h); margin-top: var(--sp-1); display: flex; align-items: center; }
+  .chip { display: inline-flex; align-items: center; gap: var(--sp-1); font-size: var(--fs-xs); font-weight: 600; border-radius: var(--r-pill); padding: 1px var(--sp-2) 1px var(--sp-1); white-space: nowrap; }
+  .chip svg { width: 12px; height: 12px; }
+  .chip .qm { width: 14px; height: 14px; border-radius: 50%; display: grid; place-items: center; font-size: var(--fs-xs); line-height: 1; font-weight: 700; background: var(--warn); color: var(--surface); }
+  .chip.q { background: var(--warn-soft); color: var(--warn); }
+  .chip.c { background: var(--ok-soft); color: var(--ok); }
+  .zone-head { display: block; text-align: left; padding: var(--sp-1); }
+  .zone-head h2 { margin: 0; font-size: var(--fs-md); font-weight: 700; }
+  .zone-head small { display: block; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .free .plate { cursor: default; }
+  .free h3 { color: var(--muted); }
+
+  .seats { display: grid; grid-template-columns: repeat(var(--n), minmax(0, var(--seat))); justify-content: center; gap: var(--seat-gap); margin-top: var(--sp-2); }
+  .top { position: relative; height: 16px; margin: calc(var(--screen-h) + 2px) 2% 0; display: grid; grid-template-columns: repeat(var(--n), minmax(0, var(--seat))); justify-content: center; column-gap: var(--seat-gap); border-radius: 6px 6px 3px 3px; background: var(--wood); border-bottom: 4px solid var(--wood-edge); }
+  .top i { position: relative; }
+  /* A monitor in front of each seat (its back to us). */
+  .top i::after { content: ""; position: absolute; left: 50%; top: calc(-1 * var(--screen-h)); width: 30px; height: var(--screen-h); margin-left: -15px; border-radius: 2px 2px 0 0; background: var(--screen); }
+  .legs { position: relative; height: var(--legs-h); margin: 0 6%; display: flex; align-items: center; justify-content: center; }
+  .legs::before, .legs::after { content: ""; position: absolute; top: 0; width: 6px; height: 14px; border-radius: 0 0 2px 2px; background: var(--wood-edge); }
+  .legs::before { left: 0; }
+  .legs::after { right: 0; }
+
+  /* A fox: its bubble (what the task is for), the face in its ring with the role badge, the account and a coin, the
+     name tag. Its width is its seat's, never its words'. */
+  .fox { display: flex; flex-direction: column; align-items: center; gap: var(--sp-1); width: 100%; min-width: 0; border-radius: var(--r-md); padding: var(--sp-1) 0; transition: transform var(--dur-fast) var(--ease-out); }
   .slot { flex: none; height: var(--say-h); width: 100%; display: flex; align-items: flex-end; justify-content: center; }
-  .fox:hover .tag { background: var(--surface-2); }
+  .bubble { background: var(--surface); border: 1px solid var(--border); border-radius: var(--sp-3); padding: 2px var(--sp-2); font-size: var(--fs-xs); font-weight: 600; line-height: 1.25; text-align: center; max-width: 100%; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: break-word; }
+  .asks > .slot .bubble { background: var(--warn); border-color: var(--warn); color: var(--surface); }
   .face { position: relative; width: var(--face); height: var(--face); border-radius: 50%; background: linear-gradient(160deg, var(--tile-a), var(--tile-b)); box-shadow: 0 0 0 3px var(--c); flex: none; }
+  .done-look .face { box-shadow: 0 0 0 3px var(--c), 0 0 0 6px color-mix(in srgb, var(--ok) 25%, transparent); }
   .pic { position: absolute; inset: 0; border-radius: 50%; overflow: hidden; }
   .pic img { position: absolute; top: 0; left: 0; height: 100%; display: block; }
   .pic img.strip { animation-name: play; animation-timing-function: steps(var(--frames)); }
   @keyframes play { to { transform: translateX(-100%); } }
-  .badge, .acct { position: absolute; border-radius: var(--r-pill); display: grid; place-items: center; }
-  .badge { right: -7px; bottom: -5px; width: var(--badge); height: var(--badge); background: var(--c); color: var(--surface); border: 2px solid var(--wall); }
+  .badge, .acct, .coin { position: absolute; border-radius: var(--r-pill); display: grid; place-items: center; }
+  .badge { right: -7px; bottom: -5px; width: var(--badge); height: var(--badge); background: var(--c); color: var(--surface); border: 2px solid var(--surface); }
   .badge svg { width: 12px; height: 12px; }
-  .acct { left: -9px; top: -7px; min-width: 18px; height: 18px; padding: 0 var(--sp-1); background: var(--surface); border: 1px solid var(--border); font-size: 10px; font-weight: 700; color: var(--muted); }
-  .tag { font-size: var(--fs-xs); font-weight: 600; background: var(--surface); border-radius: var(--r-pill); padding: 1px var(--sp-2); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--c-text, var(--text)); }
-  .bubble { background: var(--surface); border: 1px solid var(--border); border-radius: var(--sp-3); padding: 2px var(--sp-2); font-size: var(--fs-xs); font-weight: 600; text-align: center; max-width: 100%; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-  .asks .bubble { background: var(--warn); border-color: var(--warn); color: var(--surface); }
+  .acct { left: -9px; top: -7px; min-width: 20px; height: 20px; padding: 0 var(--sp-1); background: var(--surface); border: 1px solid var(--border); font-size: var(--fs-xs); font-weight: 700; color: var(--muted); }
+  .coin { right: -6px; top: -8px; width: var(--coin); height: var(--coin); font-size: var(--fs-xs); font-weight: 700; border: 2px solid var(--surface); }
+  .coin svg { width: 12px; height: 12px; }
+  .coin.q { background: var(--warn); color: var(--surface); }
+  .coin.c { background: var(--ok); color: var(--surface); }
+  .tag { font-size: var(--fs-xs); font-weight: 600; background: var(--surface); border-radius: var(--r-pill); padding: 1px var(--sp-2); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; transition: background var(--dur-fast) var(--ease-out); }
   .flat.working .face { animation: bob .6s ease-in-out infinite alternate; }
   @keyframes bob { to { transform: translateY(-3px); } }
 
-  /* The top row: what the scene is, and New ticket. */
-  .top { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }
-  .top p { margin: 0; color: var(--muted); font-size: var(--fs-sm); min-width: 0; }
-  .btn { min-height: var(--tap); padding: 0 var(--sp-4); border-radius: var(--r-sm); border: 1px solid var(--border-strong); background: var(--surface); font-weight: 600; white-space: nowrap; transition: opacity var(--dur-fast) var(--ease-out); }
-  .btn.p { background: var(--accent-strong); border-color: var(--accent-strong); color: var(--on-accent); }
-  .btn:active { opacity: .8; }
+  /* Single tickets: a small desk each, the same seat as at a table. */
+  .solos { grid-column: 1 / -1; }
+  .desks { display: flex; flex-wrap: wrap; gap: var(--sp-3); align-items: flex-end; padding-top: var(--sp-1); }
+  .solo-desk { display: flex; flex-direction: column; width: var(--seat); --n: 1; }
+  .solo-desk .top { margin-left: 0; margin-right: 0; }
+  .more-tile { display: grid; place-items: center; color: var(--muted); font-size: var(--fs-sm); text-align: center; padding: var(--sp-4); }
 
-  /* Backlog shelf: sticky notes you can drag, and the Start work mat. */
-  .notes { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: var(--sp-1); padding-top: var(--sp-2); }
-  .note { position: relative; display: flex; align-items: stretch; background: var(--paper); color: var(--text); border-radius: 3px; min-height: var(--tap); box-shadow: 0 1px 2px color-mix(in srgb, var(--text) 16%, transparent); -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; transition: opacity var(--dur-fast) var(--ease-out); }
-  .note > button { border: 0; background: none; }
-  .note .open { flex: 1; min-width: 0; text-align: left; padding: var(--sp-1) var(--sp-2); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: grab; touch-action: pan-y; }
-  .note .go { flex: none; width: var(--tap); display: grid; place-items: center; color: var(--muted); border-left: 1px dashed color-mix(in srgb, var(--text) 20%, transparent); }
-  .note .go:hover { color: var(--accent-strong); }
+  /* The side wall: the Backlog shelf (each note has room for a two-line title, so a longer one moves nothing) with its notes, the Start work mat, the planning corner. */
+  .side { min-width: 0; background: var(--wallc); border-left: var(--edge) solid var(--wood-edge); padding: var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-4); }
+  .side h2 { margin: 0; font-size: var(--fs-md); font-weight: 700; }
+  .side small { display: block; color: var(--muted); font-size: var(--fs-xs); }
+  .shelf { border-radius: var(--r-md); }
+  .notes { display: flex; flex-direction: column; gap: 6px; margin-top: var(--sp-2); }
+  .notes > .more { align-self: flex-start; }
+  .note { position: relative; display: flex; align-items: stretch; background: var(--paper); color: var(--text); border-radius: 3px; min-height: var(--note-h); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 16%, transparent); -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; transform: rotate(-.6deg); transition: transform var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out); }
+  .note:nth-child(even) { transform: rotate(.5deg); }
+  .note .open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 2px; text-align: left; padding: 6px var(--sp-2) 6px 0; font-size: var(--fs-sm); font-weight: 600; line-height: 1.3; cursor: grab; touch-action: pan-y; }
+  .grip { flex: none; width: 22px; align-self: stretch; display: grid; place-items: center; color: var(--muted); }
+  .grip svg { width: 10px; height: 16px; }
+  .note .open .t { min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: break-word; }
+  .note .go { flex: none; width: var(--tap); display: grid; place-items: center; color: var(--accent-text); border-left: 1px dashed color-mix(in srgb, var(--text) 20%, transparent); transition: background var(--dur-fast) var(--ease-out); }
   .note .go svg { width: 14px; height: 14px; }
   .note.lifted { z-index: 25; box-shadow: var(--shadow); opacity: .96; }
   .note.lifted .open { cursor: grabbing; }
-  .note.gone { opacity: .35; }
   .note.waits { opacity: .55; }
-  /* A short line when the board didn't take a move (the note went back). */
-  .said-line { position: fixed; left: 50%; bottom: var(--sp-4); transform: translateX(-50%); z-index: 30; max-width: calc(100% - var(--sp-5)); margin: 0; padding: var(--sp-2) var(--sp-4); border-radius: var(--r-md); background: var(--text); color: var(--bg); font-size: var(--fs-sm); box-shadow: var(--shadow); transition: opacity var(--dur-base) var(--ease-out); }
   .note.above::before, .note.below::after { content: ""; position: absolute; left: 0; right: 0; height: 3px; border-radius: 2px; background: var(--accent-strong); }
-  .note.above::before { top: -3px; }
-  .note.below::after { bottom: -3px; }
-  .shelf { height: 8px; background: var(--wood); border-radius: 2px; }
-  .mat { margin-top: var(--sp-2); border: 2px dashed var(--border-strong); border-radius: var(--r-sm); padding: var(--sp-2); text-align: center; color: var(--muted); font-size: var(--fs-xs); background: color-mix(in srgb, var(--surface) 60%, transparent); transition: opacity var(--dur-base) var(--ease-out); }
-  .mat b { display: block; color: var(--text); font-size: var(--fs-sm); }
-  .dragging .mat, .dragging [data-drop="planning"] { outline: 2px dashed color-mix(in srgb, var(--accent-strong) 45%, transparent); outline-offset: -4px; }
-  .over, .dragging .over { outline: 3px solid var(--accent-strong); outline-offset: -4px; }
-  .dragging .notes .note:not(.lifted) { opacity: .9; }
-
-  /* Planning corner. */
-  .planners { flex: 1; display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: flex-end; justify-content: center; padding-top: var(--sp-2); }
-  .planners .fox { width: min(var(--seat), calc((100% - var(--sp-2)) / 2)); }
-
-  /* Your desk: the letters (what waits on you here) as a list, then the props. */
-  .desk { gap: var(--sp-2); }
-  .props { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-around; gap: var(--sp-3); }
-  .mail { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
-  .mail button { width: 100%; display: flex; align-items: center; gap: var(--sp-2); min-height: var(--tap); padding: var(--sp-1) var(--sp-2); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); text-align: left; font-size: var(--fs-sm); }
-  .mail button:hover { border-color: var(--border-strong); }
-  .mail .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .mail .why { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); font-weight: 600; border-radius: var(--r-pill); padding: 1px var(--sp-2); background: var(--warn-soft); color: var(--warn); }
-  .mail .why.check { background: var(--surface-2); color: var(--muted); }
-  .mail-empty { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
-  .mail-more { margin: 0; color: var(--muted); font-size: var(--fs-xs); }
-  .spot { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); border: 0; background: none; padding: var(--sp-1); border-radius: var(--r-md); min-height: var(--tap); }
-  .spot:disabled { cursor: default; }
-  .spot[aria-expanded="true"] .tag { background: var(--surface-2); }
-  .pile, .tray, .shelfb { width: 112px; height: 46px; display: flex; align-items: flex-end; justify-content: center; gap: 3px; padding: 5px 5px 5px 19px; border-radius: var(--r-sm); }
-  .tray, .shelfb { background: var(--wood); padding-left: 5px; }
-  .letter { display: block; width: 26px; height: 18px; background: var(--surface); border: 1.5px solid var(--warn); border-radius: 3px; margin-left: -14px; }
-  .letter:nth-child(odd) { transform: rotate(-7deg); }
-  .box { display: block; width: 18px; height: 14px; background: var(--accent); border-radius: 2px; }
-  .spot .tag.warn { background: var(--warn-soft); color: var(--warn); }
+  .note.above::before { top: -4px; }
+  .note.below::after { bottom: -4px; }
+  .ledge { height: 8px; margin-top: var(--sp-2); border-radius: 2px; background: var(--wood); border-bottom: 3px solid var(--wood-edge); }
+  .mat { display: flex; align-items: center; gap: var(--sp-3); border: 2px dashed color-mix(in srgb, var(--accent-strong) 55%, transparent); border-radius: var(--r-md); padding: var(--sp-3); background: color-mix(in srgb, var(--accent) 7%, var(--surface)); transition: box-shadow var(--dur-base) var(--ease-out); }
+  .play { flex: none; width: 36px; height: 36px; border-radius: 50%; background: var(--accent-strong); color: var(--on-accent); display: grid; place-items: center; transition: box-shadow var(--dur-base) var(--ease-out); }
+  .play svg { width: 14px; height: 14px; }
+  .mat b, .plan b { display: block; font-size: var(--fs-sm); }
+  .mat span.t { display: block; font-size: var(--fs-xs); color: var(--muted); }
+  /* While a note is held, Start work lights up (its play button glows) and the planning corner shows it takes one. */
+  .dragging .mat { border-style: solid; box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 20%, transparent); }
+  .dragging .play { box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 30%, transparent); }
+  .dragging .plan { border-color: color-mix(in srgb, var(--accent-strong) 55%, transparent); }
+  .over, .dragging .over { outline: 3px solid var(--accent-strong); outline-offset: 2px; }
+  .plan { border: 2px dashed var(--border-strong); border-radius: var(--r-md); padding: var(--sp-2) var(--sp-3); min-height: 56px; }
+  .plan-head { display: flex; align-items: center; gap: var(--sp-3); min-height: 36px; }
+  .board-pic { flex: none; width: 40px; height: 30px; border-radius: 3px; background: var(--surface); border: 3px solid var(--wood-edge); position: relative; }
+  .board-pic::before { content: ""; position: absolute; left: 5px; right: 12px; top: 6px; height: 2px; background: var(--muted); box-shadow: 0 6px 0 var(--muted); }
+  .planners { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: var(--sp-1); margin-top: var(--sp-2); }
+  .planners > .more { align-self: center; justify-self: center; }
 
   /* Moments. */
   .fly { position: fixed; z-index: 20; pointer-events: none; margin: 0; }
+  .fly-letter { display: block; width: 26px; height: 18px; background: var(--surface); border: 1.5px solid var(--warn); border-radius: 3px; }
   .bit { position: fixed; width: 7px; height: 7px; border-radius: 1px; z-index: 21; pointer-events: none; }
+  .said-line { position: fixed; left: 50%; bottom: var(--sp-4); transform: translateX(-50%); z-index: 30; max-width: calc(100% - var(--sp-5)); margin: 0; padding: var(--sp-2) var(--sp-4); border-radius: var(--r-md); background: var(--text); color: var(--bg); font-size: var(--fs-sm); box-shadow: var(--shadow); }
 
-  /* A fox, table or note answers a tap at once (the board's window opens over the scene). */
-  .fox:active .face, .note .open:active, .mail button:active, .zone-head:active { opacity: .75; }
+  /* 9. What you can tap lifts under the mouse; everything answers a press at once. */
+  @media (hover: hover) {
+    button.fox:hover { transform: translateY(-3px); }
+    button.fox:hover .tag { background: var(--surface-2); }
+    .letter:hover { transform: translateY(-2px); box-shadow: var(--lift); }
+    .note:not(.lifted):hover { transform: translateY(-2px); }
+    .note .go:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .plate:hover h3, .zone-head:hover h2 { text-decoration: underline; }
+    .shipped:not(:disabled):hover { background: var(--surface); }
+    button.more:hover { color: var(--text); border-color: var(--border-strong); }
+  }
+  .fox:active, .letter:active, .note .open:active, .plate:active, .shipped:active, .btn:active, button.more:active, .recent button:active { opacity: .75; }
+  .fox:active, .letter:active { transform: none; }
 
+  /* 5. Phone: the desk first, one table per row with four seats, the side wall under the floor. */
   @media (max-width: 720px) {
-    .stage { padding: var(--sp-2); gap: var(--sp-2); }
-    .tables { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2); }
-    .lower { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2); }
-    .lower .desk { grid-column: 1 / -1; }
-    .zone { padding: var(--sp-2); min-height: 180px; }
-    :root { --seat: 84px; --crew-gap: var(--sp-2); }
-    .fox { padding: var(--sp-1) 0; }
+    :root { --seat: 80px; --seat-gap: var(--sp-1); --wall-h: 44px; --note-h: 56px; }
+    .desk { position: static; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-2) var(--sp-3); padding: var(--sp-3); }
+    .desk-head { grid-column: 1; }
+    .desk-side { grid-column: 2; grid-row: 1; gap: var(--sp-2); }
+    .letters { grid-column: 1 / -1; flex-direction: column; overflow: visible; }
+    .letters > li { flex: none; min-width: 0; }
+    .letters > li.more-li { align-self: flex-start; }
+    /* Room for two lines of a 16px title in every letter, so a longer title never moves the scene. */
+    .letter { min-height: var(--letter-h); }
+    .letter .t { font-size: var(--fs-lg); }
+    .calm { grid-column: 1 / -1; }
+    .shipped b { display: none; }
+    .shelfb { min-width: 40px; }
+    .desk .btn { padding: 0 var(--sp-3); }
+    .room { grid-template-columns: minmax(0, 1fr); }
+    .floor { padding: 0 var(--sp-3) var(--sp-4); }
+    .wall { margin: 0 calc(-1 * var(--sp-3)) var(--sp-3); gap: var(--sp-5); padding: 0 var(--sp-4); }
+    .win { width: 60px; height: 26px; }
+    .tables { grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); }
+    .zone { padding: var(--sp-2); }
     .desks { gap: var(--sp-2); justify-content: space-around; }
-    .solo-desk { width: 104px; }
-    .sign { max-width: 100px; }
-    .pile, .tray, .shelfb { width: 92px; }
-    .top p { font-size: var(--fs-xs); }
-    .mail button, .mail-empty { font-size: var(--fs-lg); }
+    .side { border-left: 0; border-top: var(--edge) solid var(--wood-edge); padding: var(--sp-3) var(--sp-3) calc(var(--sp-5) * 2); gap: var(--sp-3); }
+    .note .open { font-size: var(--fs-lg); }
+    .mat { padding: var(--sp-2) var(--sp-3); }
+    .plan { min-height: 0; }
   }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; }
@@ -189,6 +295,10 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+const phone = matchMedia("(max-width: 720px)");
+/** How many letters fit on the desk strip beside the count, the shelf and New ticket: up to 3 (stacked on a phone). */
+const roomy = matchMedia("(min-width: 1680px)"), midWide = matchMedia("(min-width: 1080px)");
+const letterRoom = () => (phone.matches || roomy.matches ? LETTERS : midWide.matches ? 2 : 1);
 let board = null, pics = null;
 
 /** Make an element: h("div", { class: "x", onclick }, child, "text", ...). Text always goes in as text. */
@@ -204,6 +314,8 @@ function h(tag, attrs, ...kids) {
   for (const c of kids.flat()) if (c != null && c !== false) e.append(c instanceof Node ? c : String(c));
   return e;
 }
+/** One of this file's own icons (below), never board text. */
+function icon(markup, cls) { const i = h("i", { class: cls || null, "aria-hidden": "true" }); i.innerHTML = markup; return i; }
 const plural = (n, one, many) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 const open = (what, id) => parent.postMessage(id ? { type: "open", what, id } : { type: "open", what }, "*");
 /** Kit 3: the board's New ticket window, and a move (the board takes it only from built-in looks, after a tap or drag). */
@@ -254,13 +366,16 @@ function show(text) {
 
 const OPEN_STATES = new Set(["working", "waiting", "needs_you", "in_review", "paused"]);
 const STATE_WORDS = {
-  working: "Working on it", waiting: "Waiting for a free spot", needs_you: "Needs you", in_review: "Ready for you to check",
+  working: "Working on it", waiting: "Waiting for a free spot", needs_you: "Has a question for you", in_review: "Ready for you to check",
   paused: "Paused", done: "Done", passed: "Passed its checks", problem: "Found a problem", failed: "Stopped with an error",
 };
-/** Foxes per table besides the lead (more say "+N more"). */
-const SEATS = 3;
+/** Foxes per table besides the lead (more say "+N more" on the desk), letters on the desk strip, and the rest. */
+const SEATS = 3, LETTERS = 3;
 const PLANNERS = 4, NOTES = 6, DESKS = 8;
-const PLAY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4l12 8-12 8z"/></svg>';
+const PLAY = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg>';
+const CHECK = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>';
+const ENV = '<svg viewBox="0 0 30 22" aria-hidden="true"><rect x="1.5" y="1.5" width="27" height="19" rx="3" fill="var(--surface)" stroke="currentColor" stroke-width="2"/><path d="M2 3l13 10L28 3" fill="none" stroke="currentColor" stroke-width="2"/></svg>';
+const GRIP = '<svg viewBox="0 0 10 16" fill="currentColor" aria-hidden="true"><circle cx="2.5" cy="3" r="1.5"/><circle cx="7.5" cy="3" r="1.5"/><circle cx="2.5" cy="8" r="1.5"/><circle cx="7.5" cy="8" r="1.5"/><circle cx="2.5" cy="13" r="1.5"/><circle cx="7.5" cy="13" r="1.5"/></svg>';
 
 function roleOf(r) {
   const fallback = { build: "Builder", fix: "Fixer", test: "Tester", explore: "Explorer", review: "Reviewer", task: "Task" };
@@ -270,6 +385,17 @@ function roleOf(r) {
   return { name: (p && p.name) || fallback[r] || "Task", color: (p && p.color) || (c && c[token]) || "", icon: (p && p.icon) || "" };
 }
 const claudeName = () => (pics && pics.claude && pics.claude.name) || "Claude";
+
+/** What a ticket is for, in a few plain words from its own title ("Office: tables keep one size, no more jumping" ->
+ *  "Tables keep one size"): a short "Area:" in front is dropped, a longer lead-in is kept, and the title stops at its
+ *  first comma, semicolon, bracket or dash. */
+function gist(title) {
+  let t = String(title || "").trim();
+  const m = t.match(/^([^:]{1,40}):\s*(.+)$/);
+  if (m) t = m[1].trim().split(/\s+/).length <= 2 ? m[2] : m[1];
+  t = t.split(/[,;(]|\s[–—-]\s/)[0].trim() || String(title || "").trim();
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
 
 /** The animal's face in a mood: the baked 3D loop when there is one, the flat drawing until then. */
 function picture(mood) {
@@ -295,8 +421,9 @@ function picture(mood) {
   return { box, flat: !p.strip };
 }
 
-/** A fox button. who: { id, lead, role, account, mood, doing, needsYou, label, sign } (sign: a single ticket's title,
- *  shown over its head; its tag then says where it is). */
+/** A fox button. who: { id, lead, role, account, mood, say, live, asks, check, label, tag }: `say` goes in its bubble
+ *  (what it is for), `live` (what it does right now) in its hover title and label, `asks` = it has a question for you
+ *  (a "?" coin, the bubble in warn), `check` = done and ready for you to check (a check coin). */
 function fox(who, onTap) {
   const role = who.lead ? { name: claudeName(), color: board.theme.colors.accent, icon: "" } : roleOf(who.role);
   const pic = picture(who.mood);
@@ -307,35 +434,52 @@ function fox(who, onTap) {
     face.append(b);
   }
   if (who.account) face.append(h("i", { class: "acct", "aria-hidden": "true" }, who.account));
-  const bubbleText = who.needsYou ? "?" : who.doing;
+  if (who.asks) face.append(h("i", { class: "coin q", "aria-hidden": "true" }, "?"));
+  else if (who.check) face.append(icon(CHECK, "coin c"));
   const name = who.lead ? `${claudeName()}, lead` : role.name;
-  const label = [name, who.account && `Claude account ${who.account}`, who.needsYou ? "needs you" : who.doing, who.label, "Open"].filter(Boolean).join(", ");
+  const label = [name, who.account && `Claude account ${who.account}`, who.say, who.live, who.label, "Open"].filter(Boolean).join(". ");
   return h("button", {
-    class: ["fox", who.mood === "working" && "working", who.needsYou && "asks", pic.flat && "flat"].filter(Boolean).join(" "),
-    "data-id": who.id, "aria-label": label, style: { "--c": role.color }, onclick: onTap,
+    class: ["fox", who.mood === "working" && "working", who.asks && "asks", who.check && "done-look", pic.flat && "flat"].filter(Boolean).join(" "),
+    "data-id": who.id, "aria-label": label, title: who.live || null, style: { "--c": role.color }, onclick: onTap,
   },
-    // Fixed slots: a line or sign that comes, goes or grows never changes the fox's size.
-    who.sign ? h("span", { class: "slot" }, h("span", { class: "sign", "aria-hidden": "true" }, who.sign)) : null,
-    h("span", { class: "slot" }, bubbleText ? h("span", { class: "bubble", "aria-hidden": "true" }, bubbleText) : null),
+    // A fixed slot: words that come, go or grow never change the fox's size.
+    h("span", { class: "slot" }, who.say ? h("span", { class: "bubble", "aria-hidden": "true" }, who.say) : null),
     face,
     h("span", { class: "tag", "aria-hidden": "true" }, who.tag || (who.lead ? claudeName() : role.name)));
 }
 
-function leadOf(f) {
-  return { id: f.id, lead: true, account: f.account || null, mood: f.mood || (f.working ? "working" : "idle"), doing: f.doing || null, needsYou: f.needsYou, label: f.title };
+/** A feature's lead: done in Review ("Done, your turn"), a question of its own, or leading its crew. */
+function leadOf(f, crewAsks, crewWorks) {
+  const review = f.column === "review";
+  const asks = !!f.needsYou && !review && !crewAsks;
+  const say = review ? "Done, your turn" : asks ? "Has a question" : crewWorks ? "Leading the crew" : f.working ? "Working on it" : null;
+  return {
+    id: f.id, lead: true, account: f.account || null, mood: review ? "done" : f.mood || (f.working ? "working" : "idle"),
+    say, live: f.doing || (f.step ? `Step: ${f.step}` : null), asks, check: review, label: f.title,
+  };
 }
-/** A single ticket (kit 4 `solo`): Claude alone, its title on a sign. */
+/** A single ticket (kit 4 `solo`): Claude alone at a small desk; its bubble says what it is for. */
 function soloWho(s) {
   const queued = s.place === "queued";
   return {
-    id: s.id, lead: true, account: s.account || null, mood: s.mood || "idle", needsYou: !!s.needsYou, sign: s.title, label: s.title,
-    doing: s.doing || (queued && !s.needsYou ? "Waiting to start" : null),
+    id: s.id, lead: true, account: s.account || null, mood: s.mood || "idle", asks: !!s.needsYou, label: s.title,
+    say: s.needsYou ? "Has a question" : gist(s.title),
+    live: s.doing || (queued ? "Waiting to start" : s.place === "planning" ? "Being planned" : null),
     tag: s.needsYou ? "Needs you" : queued ? "Queued" : s.place === "planning" ? "Planning" : claudeName(),
   };
 }
-const soloDesk = (s) => h("div", { class: "solo-desk" }, fox(soloWho(s), () => open("ticket", s.id)), h("span", { class: "table" }));
 function taskWho(t) {
-  return { id: t.id, role: t.role, account: t.account, mood: t.mood, doing: t.doing, needsYou: t.needsYou, label: t.title };
+  return {
+    id: t.id, role: t.role, account: t.account, mood: t.mood, asks: !!t.needsYou, label: t.title,
+    say: t.needsYou ? "Has a question" : gist(t.title), live: t.doing || STATE_WORDS[t.state] || null,
+  };
+}
+/** The desk top with a monitor in front of each seat, and its legs (with "+N more" between them when there is one). */
+function deskTop(n, more) {
+  return [
+    h("div", { class: "top", "aria-hidden": "true", style: { "--n": String(n) } }, Array.from({ length: n }, () => h("i"))),
+    h("div", { class: "legs" }, more || null),
+  ];
 }
 
 // ---- Drawing ---------------------------------------------------------------------------------------------------
@@ -347,26 +491,94 @@ const seen = new Map();
 /** The tables' order last time, so a freed table stays where it stood. */
 let tableOrder = [];
 
+/** A table with nobody at it: same parts as a busy one, so it keeps the same height. */
+function freeTable(title, line, feature) {
+  return h("section", { class: "zone free", "data-feature": feature || null },
+    h("div", { class: "plate" }, h("h3", {}, title), h("small", {}, line), h("span", { class: "prog" }), h("span", { class: "chips" })),
+    h("div", { class: "seats", style: { "--n": "1" } },
+      h("span", { class: "fox" }, h("span", { class: "slot" }), h("span", { class: "face", style: { "--c": board.theme.colors.border } }, picture("idle").box), h("span", { class: "tag" }, claudeName()))),
+    deskTop(1, null));
+}
+
 function tableFor(f) {
   const land = landing.get(f.id);
-  if (land && land.free) {
-    return h("section", { class: "zone free", "data-feature": f.id },
-      h("div", { class: "zone-head" }, h("h2", {}, "Free table"), h("small", {}, `Landed: ${f.title}`)),
-      h("div", { class: "crew" }, "Ready for the next feature"),
-      h("span", { class: "table" }));
-  }
+  if (land && land.free) return freeTable("Free table", `Landed: ${f.title}`, f.id);
+  const review = f.column === "review";
   const openTasks = f.tasks.filter((t) => OPEN_STATES.has(t.state));
   const shown = openTasks.slice(0, SEATS);
   const lastOpen = f.tasks.length && OPEN_STATES.has(f.tasks[f.tasks.length - 1].state);
   const more = openTasks.length - shown.length + (lastOpen ? f.tasksMore : 0);
-  const line = [f.step ? `Step: ${f.step}` : f.note, f.tasksTotal ? `${f.tasksDone} of ${f.tasksTotal} tasks done` : null].filter(Boolean);
-  return h("section", { class: "zone", "data-feature": f.id },
-    h("button", { class: "zone-head", "aria-label": `${f.title}. ${line.join(". ")}. Open`, onclick: () => open("chat", f.id) },
-      h("h2", {}, f.title), line.map((l) => h("small", {}, l))),
-    h("div", { class: "crew" },
-      fox(leadOf(f), () => open("chat", f.id)),
+  const crewAsks = openTasks.some((t) => t.needsYou);
+  const asks = !review && (!!f.needsYou || crewAsks);
+  const lead = leadOf(f, crewAsks, openTasks.some((t) => t.state === "working"));
+  const line = review ? f.note : f.step ? `Now: ${f.step}` : f.note;
+  const done = f.tasksTotal ? `${f.tasksDone} of ${f.tasksTotal} tasks done` : "";
+  const plan = (f.plan || []).filter((p) => p.state !== "dropped").slice(0, 10);
+  const chip = review ? h("span", { class: "chip c" }, icon(CHECK), "Ready for you to check")
+    : asks ? h("span", { class: "chip q" }, h("i", { class: "qm", "aria-hidden": "true" }, "?"), "Has a question for you") : null;
+  const n = 1 + shown.length;
+  return h("section", { class: `zone${asks ? " asks" : ""}${review ? " in-review" : ""}`, "data-feature": f.id },
+    h("button", { class: "plate", "data-id": `table-${f.id}`, "aria-label": [f.title, review ? "Ready for you to check" : asks ? "Has a question for you" : null, line, done, "Open"].filter(Boolean).join(". "), onclick: () => open("chat", f.id) },
+      h("h3", {}, f.title),
+      h("small", {}, line || ""),
+      h("span", { class: "prog" },
+        plan.length ? h("span", { class: "segs", "aria-hidden": "true" }, plan.map((p) => h("i", { class: p.state === "done" ? "d" : p.state === "doing" ? "n" : "" }))) : null,
+        h("small", {}, done)),
+      h("span", { class: "chips" }, chip)),
+    h("div", { class: "seats", style: { "--n": String(n) } },
+      fox(lead, () => open("chat", f.id)),
       shown.map((t) => fox(taskWho(t), () => open("chat", t.id)))),
-    h("span", { class: "table" }, more > 0 ? h("span", { class: "more" }, `+${more} more`) : null));
+    deskTop(n, more > 0
+      ? h("button", { class: "more", "data-id": `more-${f.id}`, "aria-label": `${more} more tasks on ${f.title}. Open the feature`, onclick: () => open("chat", f.id) }, `+${more} more`)
+      : null));
+}
+
+/** The letters: this board's tickets that wait on you (questions first, then Review), one tap opens each. */
+function letters() {
+  const mail = [];
+  const listed = new Set();
+  for (const x of board.needsYou.items) {
+    if (listed.has(x.id)) continue;
+    listed.add(x.id);
+    const check = /review|check/i.test(x.why || "");
+    mail.push({ id: x.id, title: x.title, why: check ? "To check" : x.why || "Needs you", check });
+  }
+  for (const x of board.review.items) if (!listed.has(x.id)) { listed.add(x.id); mail.push({ id: x.id, title: x.title, why: "To check", check: true }); }
+  const unlisted = Math.max(0, board.needsYou.count - board.needsYou.items.length) + Math.max(0, board.review.count - board.review.items.length);
+  return { mail, total: mail.length + unlisted, unlisted };
+}
+
+function deskStrip() {
+  const { mail, total, unlisted } = letters();
+  const shown = mailOpen ? mail : mail.slice(0, letterRoom());
+  const hidden = mail.length - shown.length;
+  const done = board.done.count;
+  const letterBtn = (x) => h("li", {},
+    h("button", { class: `letter${x.check ? " check" : ""}`, "data-id": `mail-${x.id}`, title: x.title, "aria-label": `${x.title}. ${x.why}. Open`, onclick: () => open("ticket", x.id) },
+      icon(ENV, "env"), h("span", { class: "t" }, x.title), h("span", { class: `why${x.check ? " check" : ""}` }, x.why)));
+  return h("header", { class: "desk", "aria-label": "Your desk" },
+    h("div", { class: "desk-head", id: "letters-spot" }, h("h2", {}, "Your desk"),
+      // 10. One count: what waits on you on this board; the Inbox has every board's.
+      h("small", {}, total ? `${plural(total, "waits", "wait")} on you on this board · ` : "Nothing waits on you on this board · ",
+        h("button", { class: "link", id: "inbox", onclick: () => open("inbox") }, "Inbox, all boards"))),
+    mail.length
+      ? h("ul", { class: `letters${mailOpen ? " all" : ""}`, id: "letters", "aria-label": "Waiting on you" },
+        shown.map(letterBtn),
+        hidden > 0 ? h("li", { class: "more-li" }, h("button", { class: "more tall", id: "letters-more", "aria-expanded": "false", onclick: () => { mailOpen = true; render(); } }, `+${hidden} more`)) : null,
+        mailOpen && mail.length > letterRoom() ? h("li", { class: "more-li" }, h("button", { class: "more tall", id: "letters-more", "aria-expanded": "true", onclick: () => { mailOpen = false; render(); } }, "Show fewer")) : null,
+        mailOpen && unlisted ? h("li", { class: "more-li" }, h("button", { class: "more tall", "data-id": "letters-inbox", onclick: () => open("inbox") }, `+${unlisted} more in the Inbox`)) : null)
+      : h("p", { class: "calm", id: "letters" }, "Calm desk. Claude drops a letter here when it needs you."),
+    h("div", { class: "desk-side" },
+      h("button", { class: "shipped", id: "shelf-spot", disabled: !board.done.recent.length, "aria-expanded": String(doneOpen), "aria-controls": "done-list",
+        onclick: () => { doneOpen = !doneOpen; render(); }, "aria-label": `${plural(done, "ticket", "tickets")} shipped (Done). ${doneOpen ? "Hide" : "Show"} the newest` },
+        h("span", { class: "shelfb", id: "shelf", "aria-hidden": "true" }, Array.from({ length: Math.min(done, 5) }, () => h("i", { class: "box" }))),
+        h("b", { id: "done-count" }, `${done.toLocaleString()} shipped`)),
+      h("button", { class: "btn", id: "new-ticket", "aria-label": "New ticket", onclick: newTicket }, phone.matches ? "+ New" : "+ New ticket")),
+    doneOpen && board.done.recent.length
+      ? h("ul", { class: "recent", id: "done-list", "aria-label": "Shipped lately" }, board.done.recent.map((x) => h("li", {},
+        h("button", { "data-id": `done-${x.id}`, title: x.title, "aria-label": `${x.title}. Done. Open`, onclick: () => open("ticket", x.id) },
+          h("span", { class: "t" }, x.title), h("span", { class: "why check" }, "Done")))))
+      : null);
 }
 
 function render() {
@@ -375,9 +587,11 @@ function render() {
   if (drag) { redrawAfterDrag = true; return; }
   if (partyUntil > Date.now()) { setTimeout(render, partyUntil - Date.now() + 20); return; }
   const c = board.theme.colors;
-  const root = document.documentElement.style;
+  const rootEl = document.documentElement;
+  const root = rootEl.style;
   for (const [k, v] of Object.entries(c)) root.setProperty(`--${k}`, v);
   root.colorScheme = board.theme.mode;
+  rootEl.dataset.theme = board.theme.mode === "dark" ? "dark" : "light";
   if (board.theme.font) document.body.style.fontFamily = board.theme.font;
   if (pics && pics.claude && pics.claude.tileColors) {
     root.setProperty("--tile-a", pics.claude.tileColors.a);
@@ -409,17 +623,35 @@ function render() {
   // Left out: the ones past this scene's desks, and the ones the board didn't send (its list is capped).
   const atWorkCount = Math.max(soloAtWork.length, solo.counts.in_progress + solo.counts.queued);
   const desksMore = atWorkCount - desks.length;
+  if (!atWork.length) tables.unshift(freeTable("Free table", "A table fills up when a feature starts. Drop a note on Start work."));
   if (desks.length) {
     const working = soloAtWork.filter((s) => s.state === "working").length;
     tables.push(h("section", { class: "zone solos", "aria-label": "Desks for single tickets" },
       h("div", { class: "zone-head" }, h("h2", {}, "Desks"),
         h("small", {}, [plural(atWorkCount, "single ticket", "single tickets"), working ? `${working.toLocaleString()} at work` : null,
           atWorkCount - working ? `${(atWorkCount - working).toLocaleString()} waiting` : null].filter(Boolean).join(", "))),
-      h("div", { class: "desks" }, desks.map(soloDesk), desksMore > 0 ? h("span", { class: "more" }, `+${desksMore.toLocaleString()} more`) : null)));
+      h("div", { class: "desks" },
+        desks.map((s) => h("div", { class: "solo-desk" }, fox(soloWho(s), () => open("ticket", s.id)), deskTop(1, null))),
+        desksMore > 0 ? h("span", { class: "more" }, `+${desksMore.toLocaleString()} more`) : null)));
   }
-  if (!atWork.length && !desks.length) tables.push(h("section", { class: "zone free" },
-    h("div", { class: "zone-head" }, h("h2", {}, "Free table"), h("small", {}, "No feature in progress")),
-    h("div", { class: "crew" }, "A table fills up when a feature starts"), h("span", { class: "table" })));
+  const floor = h("section", { class: "floor", "aria-label": "Work floor" },
+    h("div", { class: "wall", "aria-hidden": "true" }, h("span", { class: "win" }), h("span", { class: "win" }), h("span", { class: "plant" }), h("span", { class: "clock" })),
+    h("div", { class: "tables" }, tables));
+
+  // The side wall: the Backlog shelf, Start work, the planning corner.
+  const bl = board.backlog || { count: (board.columns.find((x) => x.id === "backlog") || { count: 0 }).count, items: [] };
+  const notes = bl.items.slice(0, NOTES);
+  shelfItems = bl.items;
+  const shelf = h("section", { class: "shelf", "aria-label": "Backlog shelf", "data-drop": "backlog" },
+    h("h2", {}, "Backlog shelf"),
+    h("small", {}, bl.count ? `${bl.count.toLocaleString()} waiting to start · drag to reorder` : "Nothing waiting. + New ticket puts a note here."),
+    h("div", { class: "notes", id: "notes" },
+      notes.map(note),
+      bl.count > notes.length ? h("span", { class: "more" }, `+${(bl.count - notes.length).toLocaleString()} more`) : null),
+    h("div", { class: "ledge", "aria-hidden": "true" }));
+  const mat = h("div", { class: "mat", "data-drop": "ready" },
+    h("span", { class: "play" }, icon(PLAY)),
+    h("div", {}, h("b", {}, "Start work"), h("span", { class: "t" }, "Drop a note here, or press its play button. Claude starts at once.")));
 
   const planners = planning.slice(0, PLANNERS);
   const soloPlanners = soloPlanning.slice(0, Math.max(0, PLANNERS - planners.length));
@@ -427,96 +659,56 @@ function render() {
   const planMore = planning.length + planningSolo - planners.length - soloPlanners.length;
   const inPlanning = [planning.length ? plural(planning.length, "feature", "features") : null,
     planningSolo ? plural(planningSolo, "ticket", "tickets") : null].filter(Boolean).join(", ");
-  const corner = h("section", { class: "zone", "aria-label": "Planning corner", "data-drop": "planning" },
-    h("div", { class: "zone-head" }, h("h2", {}, "Planning corner"),
-      h("small", {}, inPlanning ? `${inPlanning} in planning` : "Nothing in planning")),
-    h("div", { class: "planners" },
-      planners.map((f) => fox(leadOf(f), () => open("chat", f.id))),
+  const someone = planners.length + soloPlanners.length > 0;
+  const corner = h("section", { class: "plan", "aria-label": "Planning corner", "data-drop": "planning" },
+    h("div", { class: "plan-head" }, h("span", { class: "board-pic", "aria-hidden": "true" }),
+      h("div", {}, h("b", {}, "Planning corner"), h("small", {}, inPlanning ? `${inPlanning} in planning` : "Nothing in planning. Drop a note here to plan it first."))),
+    someone ? h("div", { class: "planners" },
+      planners.map((f) => fox({ id: f.id, lead: true, account: f.account || null, mood: f.mood || "idle", asks: !!f.needsYou, label: f.title,
+        say: f.needsYou ? "Has a question" : gist(f.title), live: f.doing || "Being planned", tag: "Planning" }, () => open("chat", f.id))),
       soloPlanners.map((s) => fox(soloWho(s), () => open("ticket", s.id))),
-      planMore > 0 ? h("span", { class: "more" }, `+${planMore} more`) : null),
-    h("span", { class: "draft" }));
-
-  const bl = board.backlog || { count: (board.columns.find((x) => x.id === "backlog") || { count: 0 }).count, items: [] };
-  const notes = bl.items.slice(0, NOTES);
-  shelfItems = bl.items;
-  const shelf = h("section", { class: "zone", "aria-label": "Backlog shelf", "data-drop": "backlog" },
-    h("div", { class: "zone-head" }, h("h2", {}, "Backlog shelf"), h("small", {}, bl.count ? plural(bl.count, "waiting to start", "waiting to start") : "Nothing waiting")),
-    h("div", { class: "notes", id: "notes" },
-      notes.map(note),
-      bl.count > notes.length ? h("span", { class: "more" }, `+${(bl.count - notes.length).toLocaleString()} more`) : null),
-    h("span", { class: "shelf" }),
-    h("div", { class: "mat", "data-drop": "ready" }, h("b", {}, "Start work"), "Drop a note here: Claude starts it right away"));
-
-  const need = board.needsYou.count, check = board.review.count, done = board.done.count;
-  // The letters: this board's tickets that wait on you (questions first, then Review), one tap opens each.
-  const mail = [];
-  const listed = new Set();
-  for (const x of board.needsYou.items) if (!listed.has(x.id)) { listed.add(x.id); mail.push({ id: x.id, title: x.title, why: x.why || "Needs you", check: false }); }
-  for (const x of board.review.items) if (!listed.has(x.id)) { listed.add(x.id); mail.push({ id: x.id, title: x.title, why: "To check", check: true }); }
-  const mailMore = Math.max(0, need - board.needsYou.items.length) + Math.max(0, check - board.review.items.length);
-  const desk = h("section", { class: "zone desk", "aria-label": "Your desk" },
-    h("div", { class: "zone-head" }, h("h2", {}, "Your desk"),
-      h("small", {}, mail.length ? `${plural(mail.length + mailMore, "letter waits", "letters wait")} for you here` : "No letters for you")),
-    mail.length
-      ? h("ul", { class: "mail", "aria-label": "Waiting on you" }, mail.map((x) => h("li", {},
-        h("button", { "data-id": `mail-${x.id}`, title: x.title, "aria-label": `${x.title}. ${x.why}. Open`, onclick: () => open("ticket", x.id) },
-          h("span", { class: "t" }, x.title), h("span", { class: `why${x.check ? " check" : ""}` }, x.why)))))
-      : h("p", { class: "mail-empty" }, "Nothing waits on you on this board."),
-    mailMore > 0 ? h("p", { class: "mail-more" }, `+${mailMore.toLocaleString()} more on the board`) : null,
-    doneOpen && board.done.recent.length
-      ? h("ul", { class: "mail", id: "done-list", "aria-label": "Shipped lately" }, board.done.recent.map((x) => h("li", {},
-        h("button", { "data-id": `done-${x.id}`, title: x.title, "aria-label": `${x.title}. Done. Open`, onclick: () => open("ticket", x.id) },
-          h("span", { class: "t" }, x.title), h("span", { class: "why check" }, "Done")))))
-      : null,
-    h("div", { class: "props" },
-      h("span", { class: "spot", id: "letters-spot", "aria-hidden": "true" },
-        h("span", { class: "pile", id: "letters" }, Array.from({ length: Math.min(need, 7) }, () => h("i", { class: "letter" }))),
-        h("span", { class: `tag${need ? " warn" : ""}` }, need ? `${need.toLocaleString()} need you` : "Nothing needs you")),
-      h("span", { class: "spot", id: "tray-spot", "aria-hidden": "true" },
-        h("span", { class: "tray", id: "tray" }, Array.from({ length: Math.min(check, 6) }, () => h("i", { class: "box" }))),
-        h("span", { class: "tag" }, `${check.toLocaleString()} to check (Review)`)),
-      h("button", { class: "spot", id: "shelf-spot", disabled: !board.done.recent.length, "aria-expanded": String(doneOpen), "aria-controls": "done-list",
-        onclick: () => { doneOpen = !doneOpen; render(); }, "aria-label": `${plural(done, "ticket", "tickets")} shipped (Done). ${doneOpen ? "Hide" : "Show"} the newest` },
-        h("span", { class: "shelfb", id: "shelf" }, Array.from({ length: Math.min(done, 5) }, () => h("i", { class: "box" }))),
-        h("span", { class: "tag", id: "done-count" }, `${done.toLocaleString()} shipped (Done)`))));
-
-  const top = h("div", { class: "top" },
-    h("p", {}, "Tap anyone to open their ticket. Drag a note onto Start work to begin it."),
-    h("button", { class: "btn p", id: "new-ticket", onclick: newTicket }, "+ New ticket"));
+      planMore > 0 ? h("span", { class: "more" }, `+${planMore} more`) : null) : null);
+  const side = h("aside", { class: "side", "aria-label": "Side wall" }, shelf, mat, corner);
 
   const stage = $("stage");
-  const focusId = document.activeElement && document.activeElement.closest && document.activeElement.closest("[data-id],[id]");
-  const focusKey = focusId ? (focusId.dataset.id ? `[data-id="${focusId.dataset.id}"]` : `#${focusId.id}`) : null;
-  stage.replaceChildren(top, h("div", { class: "tables" }, tables), h("div", { class: "lower" }, corner, shelf, desk));
+  const focusEl = document.activeElement && document.activeElement.closest && document.activeElement.closest("[data-id],[id]");
+  const focusKey = focusEl && stage.contains(focusEl) ? (focusEl.dataset.id ? `[data-id="${CSS.escape(focusEl.dataset.id)}"]` : `#${CSS.escape(focusEl.id)}`) : null;
+  const desk = deskStrip();
+  stage.replaceChildren(desk, h("div", { class: "room" }, floor, side));
   stage.hidden = false;
   $("loading").hidden = true;
+  // The desk strip stays on top while the scene scrolls (on a computer): what scrolls into view (a focused note, a
+  // fox) stops below it, never under it.
+  rootEl.style.scrollPaddingTop = phone.matches ? "" : `${desk.offsetHeight + 8}px`;
   if (focusKey && stage.contains(document.activeElement) === false) {
     const again = stage.querySelector(focusKey);
     if (again) again.focus({ preventScroll: true });
   }
 }
+// The desk's New ticket button says less on a phone, and fewer letters fit on a narrower strip: redraw when the width
+// crosses over.
+for (const q of [phone, roomy, midWide]) q.addEventListener("change", () => render());
 
 // ---- Notes: tap to open, drag to move -------------------------------------------------------------------------
 
 /** The Backlog items the last snapshot sent (in board order), for where a dropped note lands. */
 let shelfItems = [];
-/** The Done shelf's list is open. */
-let doneOpen = false;
+/** The Done shelf's list is open; every letter is shown (past the first three). */
+let doneOpen = false, mailOpen = false;
 /** The note being dragged: { id, el, x, y, lifted, pointer } or null. */
 let drag = null, redrawAfterDrag = false, holdTimer = 0, eatClick = false;
 
-/** A sticky note: its title opens the ticket; drag it, or its Start button queues it. */
+/** A sticky note: its title (with the grip) opens the ticket and drags; its play button queues it. */
 function note(x) {
   return h("div", { class: asked.has(x.id) ? "note waits" : "note", "data-note": x.id },
     h("button", { class: "open", "data-id": `note-${x.id}`, title: x.title, "aria-label": `${x.title}. In Backlog. Open`, "aria-describedby": "drag-help",
       onclick: () => { if (eatClick) return; open("ticket", x.id); },
       onkeydown: (e) => keyMove(e, x.id),
       onpointerdown: (e) => grab(e, x.id) },
-      x.title),
+      icon(GRIP, "grip"), h("span", { class: "t" }, x.title)),
     h("button", { class: "go", "data-id": `go-${x.id}`, title: "Start work", "aria-label": `Start work on ${x.title}`, onclick: (e) => move(x.id, "ready", null, e.currentTarget.closest(".note")) },
-      svg(PLAY)));
+      icon(PLAY)));
 }
-function svg(markup) { const i = h("i", { "aria-hidden": "true" }); i.innerHTML = markup; return i; } // this file's own icon, never board text
 
 /** Alt+Up / Alt+Down on a focused note moves it one place on the shelf. */
 function keyMove(e, id) {
@@ -616,7 +808,7 @@ addEventListener("keydown", (e) => { if (e.key === "Escape" && drag) dropOff(); 
 let partyUntil = 0;
 const still = () => reduce.matches;
 const at = (sel) => document.querySelector(sel);
-const sourceOf = (id) => at(`.fox[data-id="${CSS.escape(id)}"]`) || at(`[data-feature="${CSS.escape(id)}"]`);
+const sourceOf = (id) => at(`.fox[data-id="${CSS.escape(id)}"]`) || at(`[data-feature="${CSS.escape(id)}"]`) || at(`[data-id="mail-${CSS.escape(id)}"]`);
 
 /** A box or letter flies from one place to another (none with reduced motion). */
 function fly(from, to, cls) {
@@ -625,7 +817,7 @@ function fly(from, to, cls) {
     const a = from.getBoundingClientRect(), b = to.getBoundingClientRect();
     const e = h("i", { class: `${cls} fly`, style: { left: `${a.left + a.width / 2 - 10}px`, top: `${a.top + a.height / 3}px` } });
     document.body.append(e);
-    // A shelf out of view (scrolled away): the box heads for the screen's edge on its way there and fades.
+    // A target out of view (scrolled away): the box heads for the screen's edge on its way there and fades.
     const ty = Math.min(Math.max(b.top + b.height / 2, 0), innerHeight - 8);
     const away = ty !== b.top + b.height / 2;
     const dx = b.left + b.width / 2 - a.left - a.width / 2, dy = ty - a.top - a.height / 3;
@@ -645,9 +837,10 @@ function burst(el) {
   const c = board.theme.colors;
   const colours = [c.accent, c["agent-build"], c["agent-test"], c["agent-explore"], c["agent-fix"]];
   for (let i = 0; i < 10; i++) {
-    const e = h("i", { class: "bit", style: { left: `${b.left + b.width / 2}px`, top: `${b.top}px`, background: colours[i % colours.length] } });
+    const e = h("i", { class: "bit", style: { left: `${b.left + b.width / 2}px`, top: `${b.top + b.height}px`, background: colours[i % colours.length] } });
     document.body.append(e);
-    const x = (Math.random() - 0.5) * 200, y = -50 - Math.random() * 70;
+    // The shelf sits at the top: the bits fall down from it.
+    const x = (Math.random() - 0.5) * 200, y = 30 + Math.random() * 60;
     e.animate([
       { transform: "none", opacity: 1 },
       { transform: `translate(${x}px, ${y}px) rotate(${i * 40}deg)`, opacity: 1, offset: 0.6 },
@@ -657,9 +850,8 @@ function burst(el) {
 }
 
 async function shipped(id) {
-  const from = sourceOf(id) || (board.review.items.some((x) => x.id === id) ? $("tray") : null);
-  await fly(from, $("shelf"), "box");
-  pop($("shelf-spot"));
+  await fly(sourceOf(id), $("shelf"), "box");
+  pop($("shelf"));
   pop($("done-count"));
 }
 
@@ -675,7 +867,7 @@ async function landed(id) {
     await new Promise((r) => setTimeout(r, 400));
     await fly(table, $("shelf"), "box");
     burst($("shelf"));
-    pop($("shelf-spot"));
+    pop($("shelf"));
     pop($("done-count"));
     partyUntil = 0;
   }
@@ -685,7 +877,7 @@ async function landed(id) {
 }
 
 async function question(id) {
-  await fly(sourceOf(id), $("letters"), "letter");
+  await fly(sourceOf(id), $("letters"), "fly-letter");
   pop($("letters-spot"));
 }
 
