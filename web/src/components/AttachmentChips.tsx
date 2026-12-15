@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
-import { draftFiles, fileKind, formatSize, type DraftFile } from "../lib/attachText";
+import { draftAttachments, fileKind, formatSize, type DraftFile, type DraftPhoto } from "../lib/attachText";
+import { ImageIcon } from "./icons";
+import { PhotoViewer } from "./PhotoViewer";
 import type { useImagePaste } from "../lib/imagePaste";
 
 /** "PDF · 2.4 MB" once the size is known, else just the type. */
@@ -32,13 +34,62 @@ function Chip({ file, onRemove }: { file: DraftFile; onRemove: () => void }) {
   );
 }
 
-/** One chip per attached file (not images) under a message box; ✕ removes its line from the text or cancels the upload. */
+/**
+ * A photo in the box (mockup a): a square tile that opens the viewer, and a ✕ (44px to tap, a small dot to see) that
+ * drops its line from the text. While it uploads the tile is dimmed with a moving bar and its ✕ cancels the upload.
+ */
+function PhotoTile({ photo, n, broken, onOpen, onRemove, onBroken }: {
+  photo: DraftPhoto;
+  n: number;
+  broken: boolean;
+  onOpen: () => void;
+  onRemove: () => void;
+  onBroken: (src: string) => void;
+}) {
+  const uploading = photo.state === "uploading";
+  return (
+    <div className={`draft-photo${uploading ? " uploading" : ""}`}>
+      {photo.state === "uploading"
+        ? <div className="qthumb draft-thumb" role="img" aria-label={`Photo ${n}, uploading`}>
+            <span className="qthumb-broken" aria-hidden><ImageIcon size={20} /></span>
+            <span className="file-bar" aria-hidden><i /></span>
+          </div>
+        : <button type="button" className="qthumb draft-thumb" onClick={onOpen}
+            aria-label={`Open photo ${n}${broken ? " (couldn't load)" : ""}`} title="Show full size">
+            {broken
+              ? <span className="qthumb-broken" aria-hidden><ImageIcon size={20} /></span>
+              : <img src={photo.src} alt="" decoding="async" onError={() => onBroken(photo.src)} />}
+          </button>}
+      <button type="button" className="draft-photo-x" title={uploading ? "Cancel upload" : "Remove photo"}
+        aria-label={uploading ? `Cancel uploading photo ${n}` : `Remove photo ${n}`}
+        onMouseDown={(e) => e.preventDefault()} onClick={onRemove}><span aria-hidden>✕</span></button>
+    </div>
+  );
+}
+
+/**
+ * Under a message box, in the order their lines appear in the text: a square tile for each photo (a tap opens the
+ * viewer with the box's photos) and a chip for each other file. ✕ removes the line from the text or cancels the upload.
+ */
 export function AttachmentChips({ text, images }: { text: string; images: ReturnType<typeof useImagePaste> }) {
-  const files = draftFiles(text);
-  if (!files.length) return null;
+  const [open, setOpen] = useState<number | null>(null);
+  const [broken, setBroken] = useState<ReadonlySet<string>>(() => new Set());
+  const fail = (src: string) => setBroken((s) => (s.has(src) ? s : new Set(s).add(src)));
+  const items = draftAttachments(text);
+  if (!items.length) return null;
+  // The viewer steps through the photos that are uploaded; a tile's number counts every photo in the box.
+  const ready = items.flatMap((a) => (a.kind === "photo" && a.photo.state === "done" ? [a.photo.src] : []));
+  let photoN = 0;
   return (
     <div className="file-cards draft-files">
-      {files.map((f, i) => <Chip key={`${f.token}-${i}`} file={f} onRemove={() => images.remove(f.token)} />)}
+      {items.map((a, i) => {
+        if (a.kind === "file") return <Chip key={`${a.file.token}-${i}`} file={a.file} onRemove={() => images.remove(a.file.token)} />;
+        const p = a.photo;
+        const n = ++photoN;
+        return <PhotoTile key={`${p.token}-${i}`} photo={p} n={n} broken={p.state === "done" && broken.has(p.src)} onBroken={fail}
+          onOpen={() => p.state === "done" && setOpen(ready.indexOf(p.src))} onRemove={() => images.remove(p.token)} />;
+      })}
+      {open !== null && ready.length > 0 && <PhotoViewer photos={ready} start={Math.min(open, ready.length - 1)} broken={broken} onBroken={fail} onClose={() => setOpen(null)} />}
     </div>
   );
 }

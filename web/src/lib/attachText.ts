@@ -86,11 +86,46 @@ const UPLOADING_RE = /\[Uploading ([^\]\n]*)…\]\(#upload-\d+\)/g;
 
 /** The non-image files in a draft, in order: uploaded links and ones still uploading. `token` is their markdown. */
 export function draftFiles(text: string): DraftFile[] {
+  return filesAt(text).map((x) => x.f);
+}
+
+function filesAt(text: string): { at: number; f: DraftFile }[] {
   const out: { at: number; f: DraftFile }[] = [];
   for (const m of text.matchAll(DONE_RE)) {
     if (m.index! > 0 && text[m.index! - 1] === "!") continue; // an image
     out.push({ at: m.index!, f: { state: "done", name: m[1] || m[2], stored: m[2], token: m[0] } });
   }
   for (const m of text.matchAll(UPLOADING_RE)) out.push({ at: m.index!, f: { state: "uploading", name: m[1], token: m[0] } });
-  return out.sort((a, b) => a.at - b.at).map((x) => x.f);
+  return out.sort((a, b) => a.at - b.at);
+}
+
+export type DraftPhoto =
+  | { state: "done"; src: string; token: string }
+  | { state: "uploading"; token: string };
+
+const PHOTO_DONE_RE = new RegExp(`!\\[[^\\]\\n]*\\]\\((/api/attachments/${NAME})\\)`, "g");
+/** useImagePaste's placeholder for a photo while it uploads (`![uploading image 3…]()`). */
+const PHOTO_UPLOADING_RE = /!\[uploading image \d+…\]\(\)/g;
+
+function photosAt(text: string): { at: number; p: DraftPhoto }[] {
+  const out: { at: number; p: DraftPhoto }[] = [];
+  for (const m of text.matchAll(PHOTO_DONE_RE)) out.push({ at: m.index!, p: { state: "done", src: m[1], token: m[0] } });
+  for (const m of text.matchAll(PHOTO_UPLOADING_RE)) out.push({ at: m.index!, p: { state: "uploading", token: m[0] } });
+  return out.sort((a, b) => a.at - b.at);
+}
+
+/** The photos in a draft, in text order: uploaded ones (`![…](/api/attachments/…)`) and ones still uploading. `token` is their markdown. */
+export function draftPhotos(text: string): DraftPhoto[] {
+  return photosAt(text).map((x) => x.p);
+}
+
+export type DraftAttachment = { kind: "photo"; photo: DraftPhoto } | { kind: "file"; file: DraftFile };
+
+/** Everything attached to a draft, photos and files, in the order their lines appear in the text. */
+export function draftAttachments(text: string): DraftAttachment[] {
+  const all = [
+    ...photosAt(text).map(({ at, p }) => ({ at, a: { kind: "photo", photo: p } as DraftAttachment })),
+    ...filesAt(text).map(({ at, f }) => ({ at, a: { kind: "file", file: f } as DraftAttachment })),
+  ];
+  return all.sort((x, y) => x.at - y.at).map((x) => x.a);
 }

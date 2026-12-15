@@ -9,6 +9,7 @@ import { ticketIdsIn } from "../board/ticketLinks";
 import { ticketChips } from "./ticketChips";
 import { diagramBlocks, drawDiagrams, endsInOpenFence, redrawOnTheme, toggleSource } from "./diagrams";
 import { DiagramZoom } from "./DiagramZoom";
+import { PhotoViewer } from "../../components/PhotoViewer";
 import { draftText } from "./draftText";
 import { codePath, textPaths } from "./filePaths";
 import { opensNewTab } from "../../lib/links";
@@ -381,6 +382,8 @@ export function Markdown({ text, commands, handles, drafts }: { text: string; co
   const writing = useMemo(() => endsInOpenFence(text), [text]);
   const html = useMemo(() => thumbnails(clean, commands, handles, files, drafts, writing, shown), [clean, commands, handles?.join(" "), files, drafts, writing, shown]);
   const [zoomed, setZoomed] = useState<HTMLElement | null>(null);
+  // A photo opened from this text: the viewer steps through this message's photos.
+  const [photos, setPhotos] = useState<{ srcs: string[]; at: number } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => fillSizes(ref.current), [html]);
   useEffect(() => {
@@ -445,9 +448,16 @@ export function Markdown({ text, commands, handles, drafts }: { text: string; co
           return;
         }
         const img = e.target as HTMLElement;
-        if (img.tagName === "IMG" && img.classList.contains("attachment")) window.open(img.getAttribute("src")!, "_blank", "noopener");
+        if (img.tagName === "IMG" && img.classList.contains("attachment")) {
+          e.stopPropagation(); // e.g. a click on the ticket description opens its editor
+          // Cmd/Ctrl/Shift-click keeps opening the photo in a new tab.
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return void window.open(img.getAttribute("src")!, "_blank", "noopener");
+          const all = Array.from(e.currentTarget.querySelectorAll<HTMLImageElement>("img.attachment"));
+          setPhotos({ srcs: all.map((i) => i.getAttribute("src")!), at: Math.max(0, all.indexOf(img as HTMLImageElement)) });
+        }
       }} />
     {zoomed && <DiagramZoom view={zoomed} onClose={() => setZoomed(null)} />}
+    {photos && <PhotoViewer photos={photos.srcs} start={photos.at} onClose={() => setPhotos(null)} />}
     </>
   );
 }

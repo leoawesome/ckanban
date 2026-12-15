@@ -198,6 +198,8 @@
   --photo-thumb: 72px;
   /* The same in an answered form, so four fit in a row on a phone. */
   --photo-thumb-sm: 56px;
+  /* The dot of a photo tile's ✕ under a message box (its tap area stays --tap). */
+  --photo-x: 22px;
   /* The live picture of a task's browser tab at the top of its chat (LiveTabCard.tsx): desktop and phone width. */
   --live-thumb-w: 176px;
   --live-thumb-w-sm: 120px;
@@ -2811,6 +2813,21 @@ textarea.drop-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--
 .file-bar i { display: block; height: 100%; width: 40%; background: var(--accent); border-radius: var(--r-sm); animation: file-bar 1.2s ease-in-out infinite; }
 @keyframes file-bar { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
 @media (prefers-reduced-motion: reduce) { .file-bar i { animation: none; width: 60%; } }
+/* Photos under a message box (AttachmentChips.tsx, mockup a): square .qthumb tiles in text order with the file chips;
+   a tap opens .photo-modal, the ✕ is a small dark dot in a --tap corner area. Uploading: dimmed, with a moving bar. */
+.draft-files { align-items: center; }
+/* The ✕ area hangs off the corner (centred on its dot), so the middle of the tile always opens the photo; the margin keeps it off the neighbour. */
+.draft-photo { position: relative; flex: none; margin: var(--sp-2) var(--sp-2) 0 0; }
+.draft-photo .draft-thumb { display: block; width: var(--photo-thumb); height: var(--photo-thumb); max-width: none; min-width: 0; flex: none; border-radius: var(--r-md); }
+.draft-photo.uploading .draft-thumb { cursor: default; }
+.draft-photo.uploading .qthumb-broken { opacity: 0.45; }
+.draft-thumb .file-bar { position: absolute; left: var(--sp-3); right: var(--sp-3); bottom: var(--sp-3); margin: 0; background: var(--border); }
+.draft-photo-x { position: absolute; top: calc(-1 * var(--sp-4)); right: calc(-1 * var(--sp-4)); width: var(--tap); height: var(--tap);
+  display: flex; align-items: center; justify-content: center; padding: 0; border: 0; background: none; cursor: pointer; }
+.draft-photo-x span { display: grid; place-items: center; width: var(--photo-x); height: var(--photo-x); border-radius: 50%;
+  background: color-mix(in srgb, var(--shade) 72%, transparent); color: var(--on-color); font-size: var(--fs-xs); line-height: 1;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--on-color) 40%, transparent); transition: background-color var(--dur-fast) var(--ease-out); }
+.draft-photo-x:hover span, .draft-photo-x:focus-visible span { background: var(--shade); }
 .composer:has(textarea.drop-target) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 
 .btn.ghost.on { background: var(--surface-2); }
