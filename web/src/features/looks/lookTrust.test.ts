@@ -11,11 +11,10 @@ const store = new Map<string, string>();
 };
 const { allowedState, allowLook, disallowLook, hashKind, hashPage, MAX_ALLOWED } = await import("./lookTrust");
 const { sha256Hex } = await import("./sha256");
-const { switchOffLook } = await import("./lookChoice");
 
 beforeEach(() => store.clear());
 const enc = (s: string) => new TextEncoder().encode(s);
-const subtleHex = async (b: Uint8Array) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", b)), (x) => x.toString(16).padStart(2, "0")).join("");
+const subtleHex = async (b: Uint8Array) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", b as Uint8Array<ArrayBuffer>)), (x) => x.toString(16).padStart(2, "0")).join("");
 
 test("the built-in SHA-256 matches the standard vectors and the browser's own for many lengths", async () => {
   expect(sha256Hex(enc(""))).toBe("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
@@ -84,13 +83,11 @@ test("the list keeps at most MAX_ALLOWED looks, dropping the oldest", async () =
   expect(allowedState("user:l5", h)).toBe("yes");
 });
 
-test("disallowLook, and switching a look off for trying to leave, take its allowed mark away", async () => {
+test("disallowLook takes a look's allowed mark away (switchOffLook calls it: LookView.dom.test.tsx)", async () => {
   const h = await hashPage("x");
   allowLook("user:a", h);
   allowLook("user:b", h);
   disallowLook("user:a");
   expect(allowedState("user:a", h)).toBe("new");
   expect(allowedState("user:b", h)).toBe("yes");
-  switchOffLook("user:b", "B");
-  expect(allowedState("user:b", h)).toBe("new");
 });
