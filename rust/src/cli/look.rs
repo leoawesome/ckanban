@@ -44,6 +44,10 @@ pub fn run(rest: &[String]) -> u8 {
         }
     };
     let done = crate::looks::install::read_source(&from).and_then(|files| crate::looks::install::put(&root, id, &files, replace));
+    // A board run's ticket notes what it put in place, so it may improve its own look later (who::MARK).
+    if let (Ok(i), crate::looks::who::Caller::Run { board, ticket }) = (&done, crate::looks::who::caller(|k| std::env::var(k).ok())) {
+        crate::looks::who::remember(&root, &board, &ticket, &i.id);
+    }
     match done {
         Ok(i) => {
             super::out(&format!(
