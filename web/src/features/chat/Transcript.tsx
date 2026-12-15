@@ -450,6 +450,7 @@ export function Markdown({ text, commands, handles, drafts }: { text: string; co
         const img = e.target as HTMLElement;
         if (img.tagName === "IMG" && img.classList.contains("attachment")) {
           e.stopPropagation(); // e.g. a click on the ticket description opens its editor
+          e.preventDefault(); // a photo inside a link: the viewer only, not the link too
           // Cmd/Ctrl/Shift-click keeps opening the photo in a new tab.
           if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return void window.open(img.getAttribute("src")!, "_blank", "noopener");
           const all = Array.from(e.currentTarget.querySelectorAll<HTMLImageElement>("img.attachment"));

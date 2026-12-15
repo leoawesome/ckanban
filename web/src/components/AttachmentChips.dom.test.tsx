@@ -80,3 +80,19 @@ test("✕ removes that photo's line, or cancels the upload", () => {
 test("no photos and no files: nothing shows", () => {
   expect(render("just words").innerHTML).toBe("");
 });
+
+test("the same photo twice: each tile opens at its own place", () => {
+  const host = render(`![image](${a})\n![image](${a})`);
+  click(host.querySelectorAll<HTMLButtonElement>("button.draft-thumb")[1]);
+  expect(title()).toBe("Photo 2 of 2");
+});
+
+test("a tap that doesn't focus the tile (iPhone Safari) still brings focus back to it on close", () => {
+  const host = render(TEXT);
+  const tile = host.querySelectorAll<HTMLButtonElement>("button.draft-thumb")[0];
+  (document.activeElement as HTMLElement | null)?.blur?.();
+  click(tile);
+  expect(dialog()).not.toBeNull();
+  key(document.activeElement ?? document.body, "Escape");
+  expect(document.activeElement).toBe(tile);
+});

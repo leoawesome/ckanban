@@ -54,7 +54,9 @@ function PhotoTile({ photo, n, broken, onOpen, onRemove, onBroken }: {
             <span className="qthumb-broken" aria-hidden><ImageIcon size={20} /></span>
             <span className="file-bar" aria-hidden><i /></span>
           </div>
-        : <button type="button" className="qthumb draft-thumb" onClick={onOpen}
+        : <button type="button" className="qthumb draft-thumb"
+            // iPhone Safari doesn't focus a tapped button: focus it, so closing the viewer brings focus back here.
+            onClick={(e) => { e.currentTarget.focus(); onOpen(); }}
             aria-label={`Open photo ${n}${broken ? " (couldn't load)" : ""}`} title="Show full size">
             {broken
               ? <span className="qthumb-broken" aria-hidden><ImageIcon size={20} /></span>
@@ -80,14 +82,17 @@ export function AttachmentChips({ text, images }: { text: string; images: Return
   // The viewer steps through the photos that are uploaded; a tile's number counts every photo in the box.
   const ready = items.flatMap((a) => (a.kind === "photo" && a.photo.state === "done" ? [a.photo.src] : []));
   let photoN = 0;
+  let readyN = 0;
   return (
     <div className="file-cards draft-files">
       {items.map((a, i) => {
         if (a.kind === "file") return <Chip key={`${a.file.token}-${i}`} file={a.file} onRemove={() => images.remove(a.file.token)} />;
         const p = a.photo;
         const n = ++photoN;
+        // Its own place among the uploaded photos (the same photo can be in the text twice).
+        const at = p.state === "done" ? readyN++ : -1;
         return <PhotoTile key={`${p.token}-${i}`} photo={p} n={n} broken={p.state === "done" && broken.has(p.src)} onBroken={fail}
-          onOpen={() => p.state === "done" && setOpen(ready.indexOf(p.src))} onRemove={() => images.remove(p.token)} />;
+          onOpen={() => at >= 0 && setOpen(at)} onRemove={() => images.remove(p.token)} />;
       })}
       {open !== null && ready.length > 0 && <PhotoViewer photos={ready} start={Math.min(open, ready.length - 1)} broken={broken} onBroken={fail} onClose={() => setOpen(null)} />}
     </div>
