@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { api, type SignInInfo } from "../../lib/api";
 import { helperApi } from "../helper/helper";
 import { toast } from "../../components/toast";
+import { carryOnFailure, plainError } from "./signInAlertText";
+
 
 /**
  * A sign-in alert's buttons (the alert card and its Details page): Open window brings the board browser's window up,
@@ -43,22 +45,6 @@ export function useSignInActions(signIn: SignInInfo | null, board: string | null
     }
   };
   return { busy, gone, failed, openWindow, carryOn };
-}
-
-/** What a failed carry on shows: its words, and whether the task no longer waits (then Open task replaces the buttons). */
-export function carryOnFailure(e: unknown): { text: string; gone: boolean } {
-  const status = (e as { status?: number })?.status;
-  if (status === 404) return { text: plainError(e), gone: true };
-  const text = ((e as Error)?.message ?? "").replace(/^error:\s*/i, "").trim();
-  // A bare status line ("500 Internal Server Error"): no words from the server.
-  const bare = !text || /^\d{3}\b/.test(text);
-  return { text: bare ? `The board couldn't do that${status ? ` (${status})` : ""}. Try again.` : text, gone: false };
-}
-
-/** The server's message; a bare status line ("409 Conflict", no words from the server) becomes plain words. */
-export function plainError(e: unknown): string {
-  const text = ((e as Error)?.message ?? "").replace(/^error:\s*/i, "").trim();
-  return !text || /^\d{3}\b/.test(text) ? "This task isn't waiting for a sign-in any more." : text;
 }
 
 /**

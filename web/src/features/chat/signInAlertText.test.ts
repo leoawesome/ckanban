@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { carryOnFailure } from "./signInAlert";
+import { carryOnFailure } from "./signInAlertText";
 
 const fail = (message: string, status?: number) => Object.assign(new Error(message), { status });
 
