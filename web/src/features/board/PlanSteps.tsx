@@ -2,7 +2,7 @@
 // "now", "added" (put in during the run) and "left open" (unticked once the run is over), and how long each step took
 // (ticking on the step on now), with "slowest" on the longest one and, for a step of a minute or more, where its time
 // went: the model thinking and writing or its tools (builds, tests, commands...), biggest first. The ticket's plan
-// dropdown shows it; the feature chat's "Working now" panel and the unfolding Tasks rows reuse it.
+// dropdown shows it; the Progress box's task rows and the unfolding Tasks rows reuse it.
 import { CheckIcon } from "../../components/icons";
 import { useNow } from "../../hooks/useNow";
 import { planRows, SPLIT_MIN_MS, stepDuration, stepTimes, type PlanLike, type RunToolsLike, type StepTime } from "./runPlan";

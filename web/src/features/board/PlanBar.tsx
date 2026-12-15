@@ -1,6 +1,6 @@
 // A run plan's segmented bar: one piece per step (dropped steps left out), green when done, blue for the step on now,
 // grey to do; done pieces turn grey once the run is over. Shared by the board card, the Tasks tab rows, the ticket's
-// folded plan line and the feature chat's "Working now" panel.
+// Progress box at the top of its chat (its own row and its task rows).
 import type { CSSProperties } from "react";
 import type { ProgressLine } from "./runPlan";
 

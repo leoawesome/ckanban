@@ -1,4 +1,4 @@
-import { RunPlanLine } from "./RunPlanLine";
+import { ProgressBox } from "./ProgressBox";
 import { LiveTabCard } from "./LiveTabCard";
 import { shapeAllowed } from "../chat/shapeText";
 import { useKeyboardFit } from "../../lib/sheet";
@@ -1024,7 +1024,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
               <div className="panel-scroll panel-outputs"><Outputs slug={slug} ticket={ticket} onCount={setOutputCount} focus={outputFocus} from={outputFrom} onBackToChat={backToChat} onOpenFile={(name) => setLinkFile({ id: ticket.id, name })} /></div>
             ) : (
               <>
-              <RunPlanLine key={ticket.id} ticket={ticket} working={working} />
+              <ProgressBox key={ticket.id} ticket={ticket} tickets={tickets} working={working} ai={ai.id} onOpenTicket={onOpenTicket}
+                onOpenTasks={tabs.includes("family") ? () => openTab("family") : undefined} />
               <LiveTabCard key={`live-${ticket.id}`} slug={slug} ticketId={ticket.id} running={!!ticket.running} />
               <Chat slug={slug} ticket={ticket} tickets={tickets} contextRequest={contextRequest} boardAi={profile.provider} onOpenTicket={onOpenTicket} onError={onError} onPendingProposal={onPendingProposal} onFilesChanged={diffState.reload}
                 onOpenTasks={tabs.includes("family") ? () => openTab("family") : undefined}

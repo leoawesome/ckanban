@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { workingInFamily } from "../family/family";
-import { stepsLine, stepsLineText, stepsWorking, workingHead, workingLine, workingSum } from "./stepsLive";
+import { stepsLine, stepsLineText, stepsWorking, taskName, workingHead, workingLine, workingSum } from "./stepsLive";
 
 const at = (n: number) => `2026-11-07T00:00:0${n}Z`;
 const t = (id: string, extra: Record<string, unknown> = {}) => ({ id, title: `T ${id}`, status: "backlog", createdAt: at(0), running: false, ...extra });
@@ -44,7 +44,7 @@ describe("which tickets of a feature are working", () => {
   });
 });
 
-describe("the Working now panel", () => {
+describe("the Progress box's task rows", () => {
   const plan = (states: string[], at = "2026-12-13T06:10:00Z", runStartedAt = "2026-12-13T06:00:00Z") =>
     ({ items: states.map((state, i) => ({ text: `S${i + 1}`, state })), at, runStartedAt });
   test("a running task's plan of this run gives its line: step on now and the bar", () => {
@@ -58,15 +58,20 @@ describe("the Working now panel", () => {
     expect(workingLine({ status: "in_progress", running: true, runStartedAt: "2026-12-13T07:00:00Z", runPlan: plan(["done"]) })).toBeNull();
     expect(workingLine({ status: "ready", running: false, runPlan: plan(["done", "todo"]) })).toBeNull();
   });
-  test("the folded line counts tasks and the steps done in the plans shown", () => {
+  test("the fold button counts tasks and the steps done in the plans shown", () => {
     const a = workingLine({ status: "in_progress", running: true, runPlan: plan(["done", "done", "doing", "todo", "todo", "todo", "todo"]) });
     const b = workingLine({ status: "in_progress", running: true, runPlan: plan(["done", "doing", "todo", "todo", "todo", "dropped", "todo"]) });
     const sum = workingSum([a, b, null]);
     expect(sum).toEqual({ tasks: 3, done: 3, total: 13 });
-    expect(workingHead(sum, false)).toEqual({ count: "· 3 tasks", steps: "3 of 13 steps done" });
-    expect(workingHead(sum, true)).toEqual({ count: "· 3", steps: "3 of 13" });
+    expect(workingHead(sum, false)).toEqual({ count: "3 tasks", steps: "3 of 13 steps done" });
+    expect(workingHead(sum, true)).toEqual({ count: "3", steps: "3 of 13" });
   });
   test("one task without a plan: no steps part", () => {
-    expect(workingHead(workingSum([null]), false)).toEqual({ count: "· 1 task", steps: "" });
+    expect(workingHead(workingSum([null]), false)).toEqual({ count: "1 task", steps: "" });
+  });
+  test("a row's name is its kind and title, the kind once", () => {
+    expect(taskName({ title: "Rework the Plan line", kind: "build" })).toBe("Build: Rework the Plan line");
+    expect(taskName({ title: "Build: Rework the Plan line", kind: "build" })).toBe("Build: Rework the Plan line");
+    expect(taskName({ title: "Screenshots" })).toBe("Screenshots");
   });
 });
