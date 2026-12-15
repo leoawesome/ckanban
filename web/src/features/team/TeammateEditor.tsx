@@ -1,5 +1,5 @@
 // The teammate editor: the big face (tap for its look), one name (the @handle), the Runs on card, "Who it is and what it
-// does" (the prompt) and plain rows for files, when it joins, lead and where it is used. Save sits in the dock at the
+// does" (the prompt) and plain rows for files, when it joins, lead, where it is used and what it learned (LearnedSheet). Save sits in the dock at the
 // bottom. The Team tab opens it for a teammate, for a new one, and filled in from the gallery (TeamGallery.tsx).
 // On a phone Runs on opens a sheet (RunsOnSheet); on a desktop it opens in place as three columns.
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -55,7 +55,7 @@ const noSubmit = (e: KeyboardEvent) => {
 const runsOf = (d: EditorDraft): RunsOn | null => (d.provider ? { provider: d.provider, model: d.model, effort: d.effort } : null);
 const sameRuns = (a: EditorDraft, b: EditorDraft) => a.provider === b.provider && a.model === b.model && a.effort === b.effort;
 
-export function TeammateEditor({ slug, boardName, initial, isNew, scope: initialScope, current, ais, taken = [], from, saveLabel, onSaved, onDelete, onDirty, onAvatar, children }: {
+export function TeammateEditor({ slug, boardName, initial, isNew, scope: initialScope, current, ais, taken = [], from, saveLabel, onSaved, onDelete, onDirty, onAvatar, learned, children }: {
   slug: string;
   boardName: string;
   initial: EditorDraft;
@@ -77,6 +77,8 @@ export function TeammateEditor({ slug, boardName, initial, isNew, scope: initial
   /** Whether the form differs from what it opened with. */
   onDirty?: (dirty: boolean) => void;
   onAvatar?: () => void;
+  /** The last plain row: what it has learned (LearnedSheet's LearnedRow); a saved teammate only. */
+  learned?: ReactNode;
   /** More under the fields (notes, recent huddles), above the dock. */
   children?: ReactNode;
 }) {
@@ -159,6 +161,7 @@ export function TeammateEditor({ slug, boardName, initial, isNew, scope: initial
           { value: "global", label: "All boards", hint: current?.source === "board" ? "replaces this board's own version" : "unless a board has its own version" },
           { value: "board", label: "This board", hint: `only ${boardName}` },
         ]} />
+      {learned}
     </div>
   );
 

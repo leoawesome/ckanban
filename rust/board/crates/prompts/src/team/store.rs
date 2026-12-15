@@ -416,10 +416,99 @@ impl Team {
                 self.write_list(&file, &next)?;
             }
         }
+        let not_moved = self.move_role_notes(slug, lvl, &old, &new);
         let t = self.presets(slug).into_iter().find(|p| p["name"] == new.as_str()).ok_or_else(|| Fail::new(500, "the renamed teammate is missing"))?;
         let mut t = Self::shown(t, &self.ais());
         t.insert("builtin".into(), Value::Bool(false));
-        Ok(json!({ "teammate": t, "squads": squads }))
+        let mut out = json!({ "teammate": t, "squads": squads });
+        if !not_moved.is_empty() {
+            // The teammate and its squads are saved already; the notes files listed stay under the old name, whole.
+            eprintln!("[team] renaming {old} to {new}: notes files not moved: {}", not_moved.join("; "));
+            out["notesNotMoved"] = json!(not_moved);
+        }
+        Ok(out)
+    }
+
+    /// A renamed teammate's notes go with it (helpers are told the notes of their teammate's name, `lessons_for`).
+    /// An all-boards teammate: its all-boards notes and every board's, except a board with its own teammate of the old
+    /// name (those are that teammate's, as its squads stay); while such a board teammate is left, the all-boards notes
+    /// are copied, not moved, as it is still told them. A board teammate: this board's notes, and the all-boards ones
+    /// under the old name only when no teammate of that name is left (none for all boards, none on another board): they
+    /// were told to this teammate alone. Called after the teammate files are written, under `WRITES`. Goes on file by
+    /// file; returns the files it couldn't move (each still whole under the old name).
+    fn move_role_notes(&self, slug: &str, lvl: Level, old: &str, new: &str) -> Vec<String> {
+        let boards = self.dir.list_profiles().map(|ps| ps.iter().filter_map(|p| p.slug().map(str::to_string)).collect::<Vec<_>>()).unwrap_or_default();
+        let has_own = |b: &str| layers::find(&self.level_presets(Some(b)), old).is_some();
+        // (move the all-boards file, keep a copy under the old name, boards whose file moves)
+        let (general, keep_general, repo_boards): (bool, bool, Vec<String>) = if lvl == Level::Global {
+            let (own, rest): (Vec<String>, Vec<String>) = boards.into_iter().partition(|b| has_own(b));
+            (true, !own.is_empty(), rest)
+        } else {
+            let left = layers::find(&self.level_presets(None), old).is_some() || boards.iter().any(|b| b != slug && has_own(b));
+            (!left, false, vec![slug.to_string()])
+        };
+        let mut not_moved = Vec::new();
+        if general && let Err(e) = self.move_notes_file(slug, Scope::General, old, new, keep_general) {
+            not_moved.push(format!("all boards' notes of {old}: {e}"));
+        }
+        for b in repo_boards {
+            if let Err(e) = self.move_notes_file(&b, Scope::Repo, old, new, false) {
+                not_moved.push(format!("board {b}'s notes of {old}: {e}"));
+            }
+        }
+        not_moved
+    }
+
+    /// One scope's notes file from `old` to `new`, every line kept. No file under `new`: the file goes as it is (its
+    /// header names the new teammate). A file there: its text stays and each line of the moved file it doesn't have
+    /// yet is added after it (a note line is a duplicate when its note text matches; a line that isn't a note when it
+    /// is the same line). The old file is removed only after the new one is written, and kept when `keep_old`. Never
+    /// `_all` (not a teammate's name).
+    fn move_notes_file(&self, slug: &str, scope: Scope, old: &str, new: &str, keep_old: bool) -> Result<(), String> {
+        if old == notes::ALL_ROLES || new == notes::ALL_ROLES {
+            return Ok(());
+        }
+        let from = self.notes_file(slug, old, scope);
+        let text = match std::fs::read_to_string(&from) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e.to_string()),
+        };
+        let to = self.notes_file(slug, new, scope);
+        let old_head = notes::serialize_notes(old, scope, &[]);
+        let old_head: Vec<&str> = old_head.lines().filter(|l| !l.is_empty()).collect();
+        let out = match std::fs::read_to_string(&to) {
+            Ok(mut target) => {
+                let have: std::collections::HashSet<String> = target.lines().map(line_key).collect();
+                for l in text.lines() {
+                    if l.trim().is_empty() || old_head.contains(&l) {
+                        continue;
+                    }
+                    if !have.contains(&line_key(l)) {
+                        if !target.is_empty() && !target.ends_with('\n') {
+                            target.push('\n');
+                        }
+                        target.push_str(l);
+                        target.push('\n');
+                    }
+                }
+                target
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let new_head = notes::serialize_notes(new, scope, &[]);
+                match (text.split_once('\n'), new_head.lines().next()) {
+                    (Some((first, rest)), Some(h)) if Some(&first) == old_head.first() => format!("{h}\n{rest}"),
+                    _ => text,
+                }
+            }
+            Err(e) => return Err(e.to_string()),
+        };
+        write_text(&to, out.as_bytes(), Replace::Atomic, false).map_err(|e| e.to_string())?;
+        if keep_old {
+            return Ok(());
+        }
+        // The lines are under the new name now: a failed remove leaves them in both, never in neither.
+        std::fs::remove_file(&from).map_err(|e| format!("written under {new}, old file left: {e}"))
     }
 
     /// `levelOf`: the level a delete goes to: the one asked for, else the one in effect.
@@ -637,5 +726,13 @@ impl Team {
         let text = notes::serialize_notes(&r, scope, &ns);
         write_text(&self.notes_file(slug, &r, scope), text.as_bytes(), Replace::Atomic, false).map_err(|e| Fail::new(500, e.to_string()))?;
         Ok(self.read_notes(slug, &r, scope))
+    }
+}
+
+/// What makes a notes file's line a duplicate: a note's text as `note_text` writes it, else the line itself.
+fn line_key(line: &str) -> String {
+    match notes::parse_notes(line).into_iter().next() {
+        Some(n) => format!("note:{}", notes::note_text(&n.text)),
+        None => format!("line:{}", line.trim()),
     }
 }

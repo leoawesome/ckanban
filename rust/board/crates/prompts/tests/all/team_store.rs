@@ -447,3 +447,163 @@ fn renaming_an_old_changed_builtin_keeps_its_gallery_link_and_a_builtin_name_is_
     let (s, v) = call(&team, "POST", "profiles/b/huddle-presets/my-rev/rename", json!({ "name": "designer" }), false);
     assert_eq!(s, 200, "{v}");
 }
+
+/// The lines of a notes file (each note with its source comment), or none when there is no file.
+fn note_lines(p: &Path) -> Vec<String> {
+    fs::read_to_string(p).map(|t| t.lines().filter(|l| l.starts_with("- ")).map(String::from).collect()).unwrap_or_default()
+}
+
+#[test]
+fn renaming_a_teammate_moves_its_notes_in_both_scopes_and_merges_onto_existing_ones() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    board(root, "b");
+    for (slug, at) in [("c", "02"), ("d", "03")] {
+        fs::create_dir_all(root.join(format!("profiles/{slug}"))).unwrap();
+        fs::write(root.join(format!("profiles/{slug}/profile.json")), format!(r#"{{"name":"{slug}","slug":"{slug}","path":"/tmp/{slug}","createdAt":"2026-11-{at}T00:00:00.000Z"}}"#)).unwrap();
+    }
+    let team = Team::new(root);
+    let save = |slug: &str, name: &str, scope: &str| assert_eq!(call(&team, "POST", &format!("profiles/{slug}/huddle-presets"), json!({ "name": name, "prompt": "Help.", "scope": scope }), false).0, 201);
+    let notes = |slug: &str, role: &str, scope: &str, texts: &[&str]| {
+        let ns: Vec<Value> = texts.iter().map(|t| json!({ "text": t })).collect();
+        assert_eq!(call(&team, "PUT", &format!("profiles/{slug}/huddle-notes/{role}/{scope}"), json!({ "notes": ns }), false).0, 200);
+    };
+    let g = |name: &str| root.join(format!("huddle-notes/{name}.md"));
+    let at = |slug: &str, name: &str| root.join(format!("profiles/{slug}/huddle-notes/{name}.md"));
+    let all_before = {
+        notes("b", "_all", "general", &["For everyone."]);
+        notes("b", "_all", "repo", &["For everyone here."]);
+        (fs::read_to_string(g("_all")).unwrap(), fs::read_to_string(at("b", "_all")).unwrap())
+    };
+
+    // An all-boards teammate: its all-boards notes and every board's move, except a board with its own teammate of
+    // that name (that board's notes are its own teammate's).
+    save("b", "wide", "global");
+    save("d", "wide", "board");
+    notes("b", "wide", "general", &["Global one."]);
+    notes("b", "wide", "repo", &["Board b one."]);
+    notes("c", "wide", "repo", &["Board c one."]);
+    notes("d", "wide", "repo", &["Board d's own teammate."]);
+    // A notes file left under the new name (an old teammate's): merged, identical text once.
+    notes("c", "everyone", "repo", &["Board c one.", "Left from before."]);
+    let (s, v) = call(&team, "POST", "profiles/b/huddle-presets/wide/rename", json!({ "name": "everyone" }), false);
+    assert_eq!(s, 200, "{v}");
+    assert!(!at("b", "wide").exists() && !at("c", "wide").exists());
+    assert_eq!(note_lines(&g("everyone")), ["- Global one. <!-- by you -->"]);
+    // Board d's own "wide" is still told the all-boards "wide" notes: copied, not moved.
+    assert_eq!(note_lines(&g("wide")), ["- Global one. <!-- by you -->"]);
+    assert!(fs::read_to_string(g("everyone")).unwrap().starts_with("# Huddle notes: role everyone, all repos\n"));
+    assert_eq!(note_lines(&at("b", "everyone")), ["- Board b one. <!-- by you -->"]);
+    assert_eq!(note_lines(&at("c", "everyone")), ["- Board c one. <!-- by you -->", "- Left from before. <!-- by you -->"]);
+    assert_eq!(note_lines(&at("d", "wide")), ["- Board d's own teammate. <!-- by you -->"]);
+    assert!(!at("d", "everyone").exists());
+
+    // A board teammate: this board's notes, and the all-boards ones under its name when no other teammate has that
+    // name; another board's file under that name isn't its own.
+    save("b", "pixel", "board");
+    notes("b", "pixel", "repo", &["Pixel here."]);
+    notes("b", "pixel", "general", &["Pixel everywhere.", "Shared line."]);
+    notes("c", "pixel", "repo", &["Not b's pixel."]);
+    notes("b", "brush", "general", &["Shared line.", "Brush before."]);
+    let (s, v) = call(&team, "POST", "profiles/b/huddle-presets/pixel/rename", json!({ "name": "brush" }), false);
+    assert_eq!(s, 200, "{v}");
+    assert!(!at("b", "pixel").exists() && !g("pixel").exists());
+    assert_eq!(note_lines(&at("b", "brush")), ["- Pixel here. <!-- by you -->"]);
+    assert_eq!(note_lines(&g("brush")), ["- Shared line. <!-- by you -->", "- Brush before. <!-- by you -->", "- Pixel everywhere. <!-- by you -->"]);
+    assert_eq!(note_lines(&at("c", "pixel")), ["- Not b's pixel. <!-- by you -->"]);
+
+    // A board teammate in place of an all-boards one of the same name: the all-boards notes stay with that one.
+    save("b", "twin", "global");
+    save("b", "twin", "board");
+    notes("b", "twin", "general", &["The all-boards twin's."]);
+    notes("b", "twin", "repo", &["The board twin's."]);
+    let (s, v) = call(&team, "POST", "profiles/b/huddle-presets/twin/rename", json!({ "name": "solo", "scope": "board" }), false);
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(note_lines(&g("twin")), ["- The all-boards twin's. <!-- by you -->"]);
+    assert!(!g("solo").exists());
+    assert_eq!(note_lines(&at("b", "solo")), ["- The board twin's. <!-- by you -->"]);
+
+    // Every teammate's notes are never moved; removing a teammate keeps its notes.
+    assert_eq!((fs::read_to_string(g("_all")).unwrap(), fs::read_to_string(at("b", "_all")).unwrap()), all_before);
+    assert_eq!(call(&team, "DELETE", "profiles/b/huddle-presets/brush", Value::Null, false).0, 200);
+    assert_eq!(note_lines(&at("b", "brush")), ["- Pixel here. <!-- by you -->"]);
+}
+
+#[test]
+fn renaming_with_no_file_under_the_new_name_keeps_every_raw_line() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    board(root, "b");
+    let team = Team::new(root);
+    let save = |name: &str, scope: &str| assert_eq!(call(&team, "POST", "profiles/b/huddle-presets", json!({ "name": name, "prompt": "Help.", "scope": scope }), false).0, 201);
+    let at = |name: &str| root.join(format!("profiles/b/huddle-notes/{name}.md"));
+    let lines = |p: &Path| fs::read_to_string(p).unwrap().lines().map(String::from).collect::<Vec<_>>();
+    fs::create_dir_all(root.join("huddle-notes")).unwrap();
+    fs::create_dir_all(root.join("profiles/b/huddle-notes")).unwrap();
+
+    // No file under the new name: the file moves as it is, hand-written lines that aren't "- text" included.
+    save("scribe", "board");
+    let hand = "# Huddle notes: role scribe, this repo\n\n- Parsed one. <!-- by you -->\n* A star bullet.\nFree text Leo typed.\n-no space dash\n";
+    fs::write(at("scribe"), hand).unwrap();
+    let (s, v) = call(&team, "POST", "profiles/b/huddle-presets/scribe/rename", json!({ "name": "writer" }), false);
+    assert_eq!(s, 200, "{v}");
+    assert!(!at("scribe").exists());
+    let got = lines(&at("writer"));
+    assert_eq!(got[0], "# Huddle notes: role writer, this repo");
+    for l in ["- Parsed one. <!-- by you -->", "* A star bullet.", "Free text Leo typed.", "-no space dash"] {
+        assert!(got.iter().any(|g| g == l), "{l:?} kept in {got:?}");
+    }
+}
+
+#[test]
+fn renaming_onto_existing_notes_merges_every_new_line_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    board(root, "b");
+    let team = Team::new(root);
+    let save = |name: &str, scope: &str| assert_eq!(call(&team, "POST", "profiles/b/huddle-presets", json!({ "name": name, "prompt": "Help.", "scope": scope }), false).0, 201);
+    let at = |name: &str| root.join(format!("profiles/b/huddle-notes/{name}.md"));
+    let lines = |p: &Path| fs::read_to_string(p).unwrap().lines().map(String::from).collect::<Vec<_>>();
+    fs::create_dir_all(root.join("huddle-notes")).unwrap();
+    fs::create_dir_all(root.join("profiles/b/huddle-notes")).unwrap();
+
+    // Merging onto a file already there: every moved line the target doesn't have yet is added, raw lines too, and a
+    // line is a duplicate when its note text matches (spaces and source aside).
+    save("inker", "board");
+    fs::write(at("inker"), "# Huddle notes: role inker, this repo\n\n- Two   spaces here. <!-- from @qa, 2026-12-01 -->\nRaw shared line.\nOnly inker raw.\n- Inker only. <!-- by you -->\n").unwrap();
+    fs::write(at("pen"), "# Huddle notes: role pen, this repo\n\n- Pen first. <!-- by you -->\n- Two spaces here. <!-- by you -->\nRaw shared line.\n").unwrap();
+    let (s, v) = call(&team, "POST", "profiles/b/huddle-presets/inker/rename", json!({ "name": "pen" }), false);
+    assert_eq!(s, 200, "{v}");
+    assert!(!at("inker").exists());
+    let got = lines(&at("pen"));
+    for l in ["- Pen first. <!-- by you -->", "- Two spaces here. <!-- by you -->", "Raw shared line.", "- Inker only. <!-- by you -->", "Only inker raw."] {
+        assert_eq!(got.iter().filter(|g| *g == l).count(), 1, "{l:?} once in {got:?}");
+    }
+    assert!(!got.iter().any(|g| g.contains("Two   spaces")), "{got:?}");
+}
+
+#[test]
+fn a_notes_file_that_cant_be_written_keeps_its_old_file_and_the_rest_move() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    board(root, "b");
+    let team = Team::new(root);
+    let save = |name: &str, scope: &str| assert_eq!(call(&team, "POST", "profiles/b/huddle-presets", json!({ "name": name, "prompt": "Help.", "scope": scope }), false).0, 201);
+    let g = |name: &str| root.join(format!("huddle-notes/{name}.md"));
+    let at = |name: &str| root.join(format!("profiles/b/huddle-notes/{name}.md"));
+    let lines = |p: &Path| fs::read_to_string(p).unwrap().lines().map(String::from).collect::<Vec<_>>();
+    fs::create_dir_all(root.join("huddle-notes")).unwrap();
+    fs::create_dir_all(root.join("profiles/b/huddle-notes")).unwrap();
+
+    // A notes file that can't be written doesn't stop the rest, and its old file stays with every line.
+    save("wide", "global");
+    fs::write(g("wide"), "- Global wide. <!-- by you -->\n").unwrap();
+    fs::write(at("wide"), "- Board wide. <!-- by you -->\n").unwrap();
+    fs::create_dir_all(g("broad")).unwrap(); // the new all-boards file's place is taken by a folder
+    let (s, v) = call(&team, "POST", "profiles/b/huddle-presets/wide/rename", json!({ "name": "broad" }), false);
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(lines(&g("wide")), ["- Global wide. <!-- by you -->"]);
+    assert!(!at("wide").exists());
+    assert_eq!(lines(&at("broad")), ["- Board wide. <!-- by you -->"]);
+    assert_eq!(v["notesNotMoved"].as_array().map(Vec::len), Some(1), "{v}");
+}

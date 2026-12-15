@@ -3,7 +3,7 @@
 // opens the editor filled in (phone: in the sheet, with a back to the gallery; desktop: on the right). A row already
 // on the team opens that teammate. "Start from scratch" opens an empty editor.
 import { useEffect, useMemo, useState } from "react";
-import { api, type GalleryEntry, type HuddlePreset, type Level, type TeammateGallery } from "../../lib/api";
+import { api, type GalleryEntry, type HuddleNotes, type HuddlePreset, type Level, type TeammateGallery } from "../../lib/api";
 import { Modal } from "../../components/Modal";
 import { ChevronLeftIcon, PlusIcon } from "../../components/icons";
 import { toast } from "../../components/toast";
@@ -14,13 +14,16 @@ import { TeammateEditor, type EditorDraft } from "./TeammateEditor";
 import { aiOf, modelName } from "./runsOn";
 import { addedByText, addedText, aiAndModel, entryTitle, freeName, groupEntries, standInLine } from "./galleryText";
 import { AI_NAMES } from "../../lib/models";
+import { learnedCount, learnedTag } from "./learnedText";
 
-export function TeamGallery({ slug, boardName, gallery, presets, onClose, onOpen, onAdded, onScratch, onError }: {
+export function TeamGallery({ slug, boardName, gallery, presets, notes, onClose, onOpen, onAdded, onScratch, onError }: {
   slug: string;
   boardName: string;
   gallery: TeammateGallery | null;
   /** The user's teammates (taken names, who added what). */
   presets: HuddlePreset[] | null;
+  /** Every teammate's notes (GET /huddle-notes): an owned row shows "Learned N". */
+  notes?: { notes: HuddleNotes; cap: number } | null;
   onClose: () => void;
   /** Open one of the user's teammates (a row already on the team, or one just added). */
   onOpen: (name: string) => void;
@@ -107,6 +110,7 @@ export function TeamGallery({ slug, boardName, gallery, presets, onClose, onOpen
             const by = addedByText(mine?.addedBy);
             const ai = aiOf(ais, e.provider);
             const stand = standInLine(!!ai?.canRun, e.standIn);
+            const learned = e.have && notes ? learnedTag(learnedCount(notes.notes[e.have.name], notes.cap)) : null;
             return (
               <div key={e.name} className={`gal-row${!phone && picked === e.name ? " sel" : ""}`}>
                 <button type="button" className="gal-open" onClick={() => open(e)} aria-label={e.have ? `Open @${e.have.name}` : `${entryTitle(e.name)}: see it filled in`}>
@@ -117,7 +121,12 @@ export function TeamGallery({ slug, boardName, gallery, presets, onClose, onOpen
                     {!e.have && stand && <small className="gal-warn">{stand}</small>}
                   </span>
                 </button>
-                {e.have ? <span className="gal-tag">On your team</span> : (
+                {e.have ? (
+                  <span className="gal-tags">
+                    <span className="gal-tag">On your team</span>
+                    {learned && <span className="gal-tag learned">{learned}</span>}
+                  </span>
+                ) : (
                   <button type="button" className="icon-btn gal-add" onClick={() => quickAdd(e)} disabled={!!adding} aria-label={`Add @${freeName(e.name, taken)}`} title="Add with these defaults">
                     {adding === e.name ? <span className="spinner" aria-hidden /> : <PlusIcon size={20} />}
                   </button>

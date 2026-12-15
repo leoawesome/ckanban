@@ -192,6 +192,9 @@ fn a_gallery_seat_runs_as_the_users_teammate_made_from_it_and_a_swap_picks_anoth
     let h = b.hs.create("b", &t, vec![], None, None, Some("looks"), None).unwrap();
     let handles: Vec<&str> = h["participants"].as_array().unwrap().iter().filter(|p| p["kind"] == "agent").map(|p| p["handle"].as_str().unwrap()).collect();
     assert_eq!(handles, ["pixel", "qa"]);
+    // The helper's preset is the teammate seated, not the gallery entry: its notes are the ones it is told.
+    let presets: Vec<&str> = h["participants"].as_array().unwrap().iter().filter(|p| p["kind"] == "agent").map(|p| p["preset"].as_str().unwrap()).collect();
+    assert_eq!(presets, ["pixel", "qa"]);
     // A squad a user started marks the teammate it added as added by a squad.
     assert_eq!(saved_teammates(&b).iter().find(|p| p["name"] == "qa").unwrap()["addedBy"], "squad");
     b.hs.close("b", h["id"].as_str().unwrap(), None, false).unwrap();

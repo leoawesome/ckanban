@@ -3903,6 +3903,33 @@ label.acct-srow { cursor: pointer; }
 .tme-row-k { flex: none; font-size: var(--fs-sm); color: var(--muted); }
 .tme-select { flex: 1; min-width: 0; display: flex; justify-content: flex-end; }
 .tme-select .select-trigger { border-color: transparent; background: transparent; min-height: var(--tap); max-width: 100%; }
+/* The Learned row (LearnedSheet.tsx): one tap opens the list. */
+.tme-row-btn { width: 100%; border: 0; border-top: 1px solid var(--border); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; padding-right: var(--sp-4); border-radius: 0 0 var(--r-md) var(--r-md); }
+.tme-row-btn:first-child { border-top: 0; }
+.tme-row-btn:hover:not(:disabled) { background: var(--surface-2); }
+.tme-row-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tme-row-v { flex: 1; text-align: right; font-size: var(--fs-md); }
+.tme-row-v.learned { color: var(--ok); font-weight: 600; }
+.tme-row-chev { display: inline-flex; color: var(--muted); }
+/* The Learned list: a sheet on a phone, a dialog on a desktop. */
+.ln-body { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-2) var(--sp-5) var(--sp-5); }
+.ln-lead { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
+.ln-grp-h { margin: var(--sp-3) 0 var(--sp-2); font-size: var(--fs-xs); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.ln-none { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
+.ln-list { list-style: none; margin: 0; padding: 0; }
+.ln-line { display: flex; align-items: flex-start; gap: var(--sp-3); padding: var(--sp-3h) 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.ln-line:first-child { border-top: 0; }
+.ln-text { flex: 1; min-width: 0; font-size: var(--fs-md); }
+.ln-text small { display: block; margin-top: var(--sp-1); color: var(--muted); font-size: var(--fs-xs); }
+.ln-text small .link-btn { font-size: var(--fs-xs); color: var(--accent); }
+.ln-line.unsent .ln-text { color: var(--muted); }
+.ln-unsent { color: var(--warn); }
+.icon-btn.ln-x { width: var(--tap); height: var(--tap); border-radius: var(--r-md); }
+.icon-btn.ln-x:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+.ln-add { display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; margin-top: var(--sp-3); }
+.ln-add input { flex: 1 1 220px; min-width: 0; min-height: var(--tap); }
+.ln-add .btn { min-height: var(--tap); }
+.ln-scope .select-trigger { min-height: var(--tap); }
 .tme-dock { position: sticky; bottom: 0; z-index: var(--z-raised); display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-3); margin-top: auto;
   padding: var(--sp-3h) var(--sp-5) calc(var(--sp-3h) + env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--border); }
 .tme-dock .form-error { flex-basis: 100%; }
@@ -3988,7 +4015,10 @@ button.ro-card:hover { background: var(--surface-2); }
 .gal-text b { font-size: var(--fs-md); font-weight: 600; }
 .gal-text small { font-size: var(--fs-xs); color: var(--muted); }
 .gal-text small.gal-warn { color: var(--warn); }
-.gal-tag { flex: none; font-size: var(--fs-xs); color: var(--ok); background: var(--ok-soft); border-radius: var(--r-pill); padding: var(--sp-1) var(--sp-3); margin-right: var(--sp-2); }
+.gal-tag { flex: none; font-size: var(--fs-xs); color: var(--muted); background: var(--surface-2); border-radius: var(--r-pill); padding: var(--sp-1) var(--sp-3); margin-right: var(--sp-2); }
+.gal-tag.learned { color: var(--ok); background: var(--ok-soft); }
+.gal-tags { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-2); margin-right: var(--sp-2); }
+.gal-tags .gal-tag { margin-right: 0; }
 .icon-btn.gal-add { width: var(--tap); height: var(--tap); border-radius: 50%; color: var(--accent-text); border: 1px solid var(--border-strong); margin-right: var(--sp-2); }
 .icon-btn.gal-add:hover:not(:disabled) { background: var(--accent-soft); }
 .gal-phone-head { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-4) var(--sp-4) 0; }
@@ -4001,6 +4031,9 @@ button.ro-card:hover { background: var(--surface-2); }
   .tme-dock .btn.ghost.danger { flex: none; }
   .tme-field textarea { font-size: var(--fs-lg); }
   .tme-select .select-trigger { font-size: var(--fs-md); }
+  .ln-add input { font-size: var(--fs-lg); flex-basis: 100%; }
+  .ln-add .btn { flex: 1; }
+  .gal-tags { flex-direction: column; align-items: flex-end; }
   .tm-start .btn { min-height: var(--tap); }
 }
 /* The Team panel can be a narrow side panel: the list and the editor follow their own width, not the screen's. */

@@ -24,6 +24,8 @@ import { usePhone } from "../../hooks/usePhone";
 import { toast } from "../../components/toast";
 import { TeammateEditor, draftFromProposal, draftOf, type EditorDraft } from "./TeammateEditor";
 import { TeamGallery } from "./TeamGallery";
+import { LearnedRow } from "./LearnedSheet";
+import { huddleTicket, learnedCount } from "./learnedText";
 import { aiOf, runsOnText, runsOnWarning, standInFor } from "./runsOn";
 import { addedByText, isNew as addedLately } from "./galleryText";
 import { clockTime } from "../usage/limitText";
@@ -142,12 +144,13 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
   const loadPresets = () => api.huddlePresets(slug).then(setPresets).catch(fail);
   const loadTemplates = () => api.huddleTemplates(slug).then(setTemplates).catch(fail);
   const loadGallery = () => api.teammateGallery(slug).then(setGallery).catch(fail);
+  const loadNotes = () => api.huddleNotes(slug).then(setNotes).catch(fail);
   useEffect(() => {
     if (!active) return;
     loadPresets();
     loadGallery();
     loadTemplates();
-    api.huddleNotes(slug).then(setNotes).catch(fail);
+    loadNotes();
     api.teamUsage().then(setUsage).catch(() => setUsage((u) => u ?? { teammates: {}, templates: {} }));
   }, [slug, active]);
 
@@ -223,6 +226,17 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
   const noteCount = (role: string) => (notes?.notes[role]?.general.length ?? 0) + (notes?.notes[role]?.repo.length ?? 0);
   const setRoleNotes = (role: string, scope: "general" | "repo", list: HuddleNote[]) =>
     setNotes((n) => n && { ...n, notes: { ...n.notes, [role]: { ...(n.notes[role] ?? { general: [], repo: [] }), [scope]: list } } });
+  /** Read every teammate's notes again and return one's (the Learned list, before it changes them); null if that failed. */
+  const reloadNotes = async (role: string) => {
+    try {
+      const n = await api.huddleNotes(slug);
+      setNotes(n);
+      return n.notes[role] ?? { general: [], repo: [] };
+    } catch (e) {
+      fail(e);
+      return null;
+    }
+  };
   const saveNotes = async (role: string, scope: "general" | "repo", list: HuddleNote[]) => {
     setErr(null);
     try {
@@ -305,7 +319,7 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
                   // Built-ins aren't teammates any more (they are the gallery's), so only "this board only" is worth a chip.
                   const chip = p.source === "board" ? { text: "this board only", tone: "" } : null;
                   const u = usage?.teammates[p.name];
-                  const n = p.name === MAIN ? 0 : noteCount(p.name);
+                  const n = p.name === MAIN || !notes ? 0 : learnedCount(notes.notes[p.name], notes.cap);
                   const on = !stacked && cur?.name === p.name && !editing?.isNew;
                   return (
                     <div key={p.name} role="option" aria-selected={on} tabIndex={0} className={`tm-row mate${on ? " sel" : ""}`}
@@ -360,10 +374,16 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
                 from={cur.gallery && cur.gallery !== cur.name ? `Made from the gallery's ${cur.gallery}` : undefined}
                 onAvatar={() => editAvatar(cur.name)} onDirty={setEditDirty}
                 onDelete={cur.source !== "builtin" ? () => { setErr(null); setConfirmDelete(cur); } : undefined}
-                onSaved={(p) => { toast(`Saved @${p.name}`, { tone: "ok" }); setEditDirty(false); setSelected(p.name); loadPresets(); }}>
-                <TeammateExtras slug={slug} p={cur} usage={usage?.teammates[cur.name]} notes={notes} startHint={startHint}
+                // A rename moves its notes on the server: reload them so the Learned row follows.
+                onSaved={(p) => { toast(`Saved @${p.name}`, { tone: "ok" }); setEditDirty(false); setSelected(p.name); loadPresets(); if (p.name !== cur.name) loadNotes(); }}
+                learned={cur.name !== MAIN && (
+                  <LearnedRow name={cur.name} notes={notes ? notes.notes[cur.name] ?? { general: [], repo: [] } : null} cap={notes?.cap ?? 30}
+                    defaultScope={cur.source === "board" ? "repo" : "general"} onSave={(scope, list) => saveNotes(cur.name, scope, list)}
+                    onReload={() => reloadNotes(cur.name)}
+                    ticketOf={(id) => huddleTicket(id, huddles, usage?.teammates[cur.name]?.recent ?? [], slug)} onOpenHuddle={onOpenHuddle} />
+                )}>
+                <TeammateExtras slug={slug} p={cur} usage={usage?.teammates[cur.name]} startHint={startHint}
                   onStart={() => onStartHuddle({ preset: cur.name })}
-                  onSaveNotes={(scope, list) => saveNotes(cur.name, scope, list)}
                   onOpenHuddle={onOpenHuddle} />
               </TeammateEditor>
             ) : (
@@ -374,7 +394,7 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
       )}
       {ask.dialog}
       {galleryOpen && (
-        <TeamGallery slug={slug} boardName={boardName} gallery={gallery} presets={presets} onClose={() => setGalleryOpen(false)}
+        <TeamGallery slug={slug} boardName={boardName} gallery={gallery} presets={presets} notes={notes} onClose={() => setGalleryOpen(false)}
           onOpen={(name) => { setGalleryOpen(false); setView("teammates"); setEditing(null); setEditDirty(false); setSelected(name); setPhoneOpen(true); }}
           onAdded={() => { loadPresets(); loadGallery(); }}
           onScratch={newTeammate} onError={setErr} />
@@ -539,38 +559,23 @@ function RunsOnLine({ p, gallery }: { p: HuddlePreset; gallery: TeammateGallery 
   );
 }
 
-/** Under a teammate's editor: Start huddle, its notes and the huddles it was in. */
-function TeammateExtras({ slug, p, usage, notes, startHint, onStart, onSaveNotes, onOpenHuddle }: {
+/** Under a teammate's editor: Start huddle and the huddles it was in (its notes are the editor's Learned row). */
+function TeammateExtras({ slug, p, usage, startHint, onStart, onOpenHuddle }: {
   slug: string;
   p: HuddlePreset;
   usage: TeamUsage | undefined;
-  notes: { notes: HuddleNotes; cap: number } | null;
   startHint: string;
   onStart: () => void;
-  onSaveNotes: (scope: "general" | "repo", list: HuddleNote[]) => Promise<boolean>;
   onOpenHuddle?: (ticketId: string, huddleId?: string) => void;
 }) {
   const main = p.name === MAIN;
   const rate = usePlanRate();
-  const own = notes?.notes[p.name] ?? { general: [], repo: [] };
   return (
     <div className="tm-extras">
       {!main && (
         <div className="tm-start">
           <button className="btn" onClick={onStart} title={startHint}>Start huddle with @{p.name}</button>
           <span className="tm-hint">{startHint}</span>
-        </div>
-      )}
-      {!main && (
-        <div>
-          <div className="tm-fld">Notes <span className="tm-hint">(added to every new @{p.name}, past the first {notes?.cap ?? 30} per column they stop)</span></div>
-          {!notes ? <span className="muted small">Loading…</span> : (
-            <div className="hn-cols">
-              {(["general", "repo"] as const).map((scope) => (
-                <NotesColumn key={scope} title={scope === "general" ? "All repos" : `This repo · ${slug}`} notes={own[scope]} cap={notes.cap} onSave={(list) => onSaveNotes(scope, list)} />
-              ))}
-            </div>
-          )}
         </div>
       )}
       <div>
