@@ -6306,6 +6306,11 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
 .msg-actions { position: sticky; bottom: 0; background: var(--bg); padding: var(--sp-3h) 0 var(--sp-2); display: flex; flex-direction: column; gap: var(--sp-3); }
 .btn.big { padding: var(--sp-4) var(--sp-5); font-size: var(--fs-md); border-radius: var(--r-md); justify-content: center; }
 .msg-done { margin: 0; color: var(--ok); font-weight: 600; }
+/* A row of the Details page's alert buttons: they share the width, ⋯ keeps its size and opens upward (the bar is at the bottom). */
+.msg-actions-row { display: flex; gap: var(--sp-3); align-items: stretch; }
+.msg-actions-row > .btn { flex: 1; }
+.msg-actions-row .alert-more-btn { height: 100%; min-width: var(--tap); }
+.msg-actions .alert-menu { top: auto; bottom: calc(100% + var(--sp-2h)); }
 /* An alert the user settled by opening its ticket: "✓ You opened the ticket at 11:52. No more reminders." */
 .msg-opened { display: flex; align-items: center; gap: var(--sp-3h); padding: var(--sp-4); border-radius: var(--r-md); background: var(--ok-soft); color: var(--ok); font-size: var(--fs-md); font-weight: 600; line-height: 1.4; }
 .msg-opened svg { flex: none; }
@@ -6321,7 +6326,13 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
 .alert-acts { flex: none; display: flex; align-items: center; gap: var(--sp-3); }
 .alert-more { position: relative; }
 .alert-more-btn { display: inline-grid; place-items: center; padding: var(--sp-2h); }
-.alert-menu { width: 200px; }
+.alert-menu { width: 220px; }
+/* A sign-in alert: its task under the text, and its four buttons on their own row (right-aligned, wrapping). */
+.alert-card.signin { flex-wrap: wrap; }
+.alert-card.signin .alert-acts { width: 100%; justify-content: flex-end; flex-wrap: wrap; }
+.alert-task { margin: 0; align-self: stretch; font-size: var(--fs-sm); line-height: 1.45; padding: var(--sp-3) var(--sp-4); background: var(--surface-2); border-radius: var(--r-sm); overflow-wrap: anywhere; }
+.alert-task span { color: var(--muted); }
+.alert-gone { margin: 0; font-size: var(--fs-sm); color: var(--err); }
 .alerts-done { padding: 0; gap: 0; overflow: hidden; }
 .alert-row { display: flex; align-items: flex-start; gap: var(--sp-3h); min-height: var(--tap); padding: var(--sp-3h) var(--sp-5); border-bottom: 1px solid var(--border); color: var(--text); text-decoration: none; }
 .alert-row:last-child { border-bottom: 0; }

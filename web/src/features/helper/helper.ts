@@ -52,7 +52,7 @@ export const helperApi = {
   removeFeedback: (id: string) => req<{ lines: FeedbackLine[] }>("DELETE", `/api/helper/feedback/${encodeURIComponent(id)}`),
   shouldHavePinged: (profile: string, ticketId: string) => req<{ text: string }>("POST", "/api/helper/should-have-pinged", { profile, ticketId }),
   noticeSeen: () => req<HelperStatus>("POST", "/api/helper/notice-seen", {}),
-  /** A pretend urgent alert: one now, one reminder a minute later unless Got it stops it. */
+  /** A pretend urgent alert: one now, one reminder a minute later unless Stop reminders stops it. */
   practice: () => req<{ messageId: string }>("POST", "/api/helper/practice", {}),
   /** Urgent alerts still waiting on the user, then the ones handled in the last 7 days (the Alerts page). */
   alerts: () => req<AlertsView>("GET", "/api/messages/alerts"),
@@ -116,7 +116,7 @@ export function takeReadFromHash() {
   window.dispatchEvent(new CustomEvent(READ_TAKEN, { detail: r.hash }));
 }
 
-/** The server said how many messages are unread now (mark read, Got it). */
+/** The server said how many messages are unread now (mark read, Stop reminders). */
 export function setUnread(unread: number) {
   set({ unread });
 }

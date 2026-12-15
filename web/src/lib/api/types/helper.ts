@@ -143,10 +143,19 @@ export interface AlertCard {
   /** How many tickets it is about (0 for a practice alert or one about no ticket, like "Browser logged out"). */
   tickets: number;
   practice?: boolean;
+  /** A task waits for the user to sign in to a site in a board browser (newer servers; else read the message). */
+  signIn?: SignInInfo | null;
+}
+
+/** A sign-in alert's browser and site: its buttons open that window and let the task carry on. */
+export interface SignInInfo {
+  browserId: string;
+  browserName: string;
+  site: string;
 }
 
 /**
- * How an alert stopped waiting: Got it, Not urgent, the user opened the ticket, the ticket stopped waiting, it was
+ * How an alert stopped waiting: Stop reminders ("got-it"), Not urgent, the user opened the ticket, the ticket stopped waiting, it was
  * removed, or it timed out (a ticketless alert 24 h after its newest message; a practice alert that ended).
  */
 export type AlertHow = "got-it" | "not-urgent" | "opened" | "stopped" | "removed" | "expired";
