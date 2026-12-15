@@ -3,15 +3,19 @@
 // Making looks (NewLookDialog.tsx, lookTicket.ts): New look, "Ask Claude to change it" on your own looks, "Make a copy
 // to change" on built-in ones, rows for looks Claude is making (linked to their ticket), and the "New in this update"
 // notice when the board's kit is newer than one of your looks.
+// Delete on your own looks (never built-in ones): asks first, moves the folder to the looks folder's `.old/`, and its
+// toast's Undo puts it back. Deleting the look in use here shows Board again and forgets the look's allowed mark.
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Modal } from "../../components/Modal";
-import { CopyIcon, PlusIcon } from "../../components/icons";
+import { CopyIcon, PlusIcon, TrashIcon } from "../../components/icons";
 import { toast } from "../../components/toast";
 import { api, copy, type Ticket } from "../../lib/api";
 import { BOARD_LOOK, BUILTIN_LOOKS } from "./builtin";
 import { KIT_VERSION } from "./kit";
-import { BOARD, builtinKey, pickLook, userKey, type LookKey } from "./lookChoice";
-import { addLook, listLooks, type LooksList } from "./looksApi";
+import { BOARD, builtinKey, forgetLook, pickLook, userKey, type LookKey } from "./lookChoice";
+import { disallowLook } from "./lookTrust";
+import { addLook, deleteLook, listLooks, restoreLook, type LooksList } from "./looksApi";
 import { lookIdFrom, lookOfTicket, newsFor, newsLine, type LookTicketKind } from "./lookTicket";
 import { NewLookDialog, startLookTicket } from "./NewLookDialog";
 import { dropLookTickets, finished, keptLookTickets, type KeptLookTicket } from "./lookTicketsKept";
@@ -24,6 +28,8 @@ interface Row {
   ticket?: { id: string; kind: LookTicketKind; board?: string; boardName?: string };
   /** Claude is making it: no folder yet. */
   making?: boolean;
+  /** A folder of the user's with a look's id: it can be deleted (not while Claude works on it). */
+  deletable?: boolean;
 }
 
 /** A small picture of the look: the plain board as columns, any other look as a framed tile with its first letter. */
@@ -33,9 +39,11 @@ function Thumb({ kind, name, making }: { kind: Row["thumb"]; name: string; makin
     : <span className={`look-thumb${making ? " making" : ""}`} aria-hidden>{(name.trim()[0] ?? "?").toUpperCase()}</span>;
 }
 
-function LookRow({ row, inUse, onUse, onChange, onCopy, onOpenTicket }: {
-  row: Row; inUse: boolean; onUse: (r: Row) => void; onChange: (r: Row) => void; onCopy: (r: Row) => void; onOpenTicket: (t: NonNullable<Row["ticket"]>) => void;
+function LookRow({ row, inUse, onUse, onChange, onCopy, onDelete, onOpenTicket }: {
+  row: Row; inUse: boolean; onUse: (r: Row) => void; onChange: (r: Row) => void; onCopy: (r: Row) => void; onDelete: (r: Row) => void;
+  onOpenTicket: (t: NonNullable<Row["ticket"]>) => void;
 }) {
+  const canChange = row.source === "user" && !!row.id && !row.problem;
   const busyWords = (row.making ? "Claude is making it" : row.ticket?.kind === "update" ? "Claude is adding what's new" : "Claude is changing it")
     + (row.ticket?.boardName ? ` on the board ${row.ticket.boardName}` : "");
   return (
@@ -48,8 +56,15 @@ function LookRow({ row, inUse, onUse, onChange, onCopy, onOpenTicket }: {
           <small className="look-row-busy">
             {busyWords}. <button type="button" className="link-btn small" onClick={() => onOpenTicket(row.ticket!)}>Open its ticket</button>
           </small>
-        ) : row.source === "user" && row.id && !row.problem ? (
-          <button type="button" className="link-btn small look-row-act" onClick={() => onChange(row)}>Ask Claude to change it</button>
+        ) : canChange || row.deletable ? (
+          <span className="look-row-acts">
+            {canChange && <button type="button" className="link-btn small look-row-act" onClick={() => onChange(row)}>Ask Claude to change it</button>}
+            {row.deletable && (
+              <button type="button" className="link-btn small look-row-act danger" onClick={() => onDelete(row)} aria-label={`Delete ${row.name}`}>
+                <TrashIcon size={12} /> Delete
+              </button>
+            )}
+          </span>
         ) : row.source === "builtin" && row.id ? (
           <button type="button" className="link-btn small look-row-act" onClick={() => onCopy(row)}>Make a copy to change</button>
         ) : null}
@@ -98,6 +113,7 @@ export function LooksDialog({ current, onClose, board, boardName, tickets, onOpe
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState<Form>(null);
   const [copying, setCopying] = useState(false);
+  const [deleting, setDeleting] = useState<Row | null>(null);
   const reload = () => listLooks().then(setMine, (e: Error) => setError(e.message));
 
   // Look tickets on this board that are still being worked on (the board holds every open ticket), by look id. One in
@@ -164,11 +180,11 @@ export function LooksDialog({ current, onClose, board, boardName, tickets, onOpe
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mine, elsewhere]);
   const awayTicket = (e: KeptLookTicket) => ({ id: e.id, kind: e.kind, board: e.board, boardName: e.boardName });
-  const yours: Row[] = listed.map((l) => ({
+  const yours: Row[] = listed.map((l): Row => ({
     key: l.id ? userKey(l.id) : null, name: l.name, description: l.description, thumb: "look", id: l.id ?? undefined, source: "user",
     problem: !l.ok ? l.problem ?? "Can't be used" : (l.kit ?? 1) > KIT_VERSION ? `Needs a newer board (look kit ${l.kit}; this board has kit ${KIT_VERSION})` : null,
     ticket: l.id ? lookTickets.get(l.id) ?? (away.has(l.id) ? awayTicket(away.get(l.id)!) : undefined) : undefined,
-  }));
+  })).map((r) => ({ ...r, deletable: !!r.id && !r.ticket }));
   const making: Row[] = mine ? [...lookTickets.entries()].filter(([id, t]) => !ids.has(id) && t.kind === "make").map(([id, t]) => ({
     key: null, name: t.title.replace(/^Make a look:\s*/, ""), description: "", thumb: "look", problem: null, id, making: true, ticket: { id: t.id, kind: t.kind },
   })) : [];
@@ -222,8 +238,31 @@ export function LooksDialog({ current, onClose, board, boardName, tickets, onOpe
       setCopying(false);
     }
   };
+  // Delete: the folder moves to .old/ on the server. The look in use here goes back to Board and its allowed mark is
+  // forgotten (a look of that name made later asks again). Undo puts the newest kept copy back; it isn't chosen again.
+  const removeLook = async (r: Row) => {
+    if (!r.id) return;
+    const id = r.id;
+    await deleteLook(id);
+    setDeleting(null);
+    const k = userKey(id);
+    disallowLook(k);
+    forgetLook(k);
+    await reload();
+    toast(`Deleted ${r.name}`, {
+      tone: "ok",
+      action: {
+        label: "Undo",
+        run: () => void restoreLook(id).then(
+          () => { void reload(); toast(`${r.name} is back under Yours`, { tone: "ok" }); },
+          (e: Error) => toast(`Couldn't put ${r.name} back: ${e.message}`, { tone: "error" }),
+        ),
+      },
+    });
+  };
   const row = (r: Row, i: number) => (
     <LookRow key={r.key ?? `${r.making ? "making" : "odd"}-${r.id ?? i}`} row={r} inUse={!!r.key && r.key === current} onUse={use}
+      onDelete={setDeleting}
       onChange={(x) => board && x.id && setForm({ kind: "change", id: x.id, name: x.name })} onCopy={(x) => void copyBuiltin(x)}
       onOpenTicket={(t) => { onClose(); if (t.board && t.board !== board) onOpenTicketOn?.(t.board, t.id); else onOpenTicket?.(t.id); }} />
   );
@@ -274,6 +313,15 @@ export function LooksDialog({ current, onClose, board, boardName, tickets, onOpe
       </p>
       </div>
     </Modal>
+    {deleting && (
+      <ConfirmDialog title={`Delete ${deleting.name}?`} confirmLabel="Delete" busyLabel="Deleting…"
+        onConfirm={() => removeLook(deleting)} onCancel={() => setDeleting(null)}>
+        <p>
+          It leaves your looks{deleting.key === current ? " and the board shows Board again" : ""}. A copy is kept
+          in your looks folder, in <code>.old</code>, so you can undo it right after.
+        </p>
+      </ConfirmDialog>
+    )}
     {form && board && (
       <NewLookDialog board={board} boardName={boardName} look={form.kind === "change" ? { name: form.name } : undefined}
         base={base(form.kind === "change" ? form.id : form.id || "my-look")}

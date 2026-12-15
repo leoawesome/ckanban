@@ -7746,6 +7746,8 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 /* Making looks (NewLookDialog.tsx): change and copy links under a look's line, looks Claude is making, the update
    notice, New look, and the New look form. */
 .look-row-text .look-row-act { align-self: flex-start; margin-top: var(--sp-1); font-size: var(--fs-xs); }
+.look-row-acts { display: flex; flex-wrap: wrap; column-gap: var(--sp-4); align-self: flex-start; }
+.look-row-text .look-row-act.danger { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--err); }
 .look-row-text small.look-row-busy { color: var(--info); }
 .look-row-busy .link-btn { font-size: inherit; }
 .look-thumb.making { animation: skeleton-pulse 1.4s ease-in-out infinite; }

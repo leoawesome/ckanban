@@ -827,6 +827,9 @@ look: `<id>/look.json` (`{ name, description, kit }`) and `<id>/index.html`. The
 `GET /api/looks` and `GET /api/looks/<id>` (no links, at most 50 looks, page at most 2 MB). The one file the board
 writes is `looks/GUIDE.md`: a copy of `contracts/looks.md`, written at start-up (temp file and rename) only when it
 differs, so an edit to it is replaced. Deleting the folder loses only the user's looks; the board makes it again.
+The install (`ckanban look install`, `install_look`, `POST /api/looks`) and the Looks list's Delete
+(`DELETE /api/looks/<id>`, the user only) move a replaced or deleted look's folder to `looks/.old/<id>-<millis>`
+(the newest three per look are kept; Undo, `POST /api/looks/<id>/restore`, renames the newest back).
 Which look is in use is kept in each browser (localStorage), not here.
 
 ## Core: spend history (root)

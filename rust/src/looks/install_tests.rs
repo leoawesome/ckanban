@@ -207,3 +207,70 @@ fn caps_the_number_of_looks() {
     }
     assert!(err_of(install(&d, &from, "one-more", false)).contains("already holds"));
 }
+
+#[test]
+fn delete_moves_a_look_to_old_and_restore_puts_it_back() {
+    let d = temp();
+    install(&d, &source(&d), "pixel", false).unwrap();
+    let v = remove(&d, "pixel").unwrap();
+    assert_eq!(v["id"], "pixel");
+    let kept = v["kept"].as_str().unwrap().to_string();
+    assert!(kept.starts_with(".old/pixel-"), "{kept}");
+    assert_eq!(looks_in(&d), vec![".old"]);
+    assert_eq!(std::fs::read_to_string(folder(&d).join(&kept).join(PAGE)).unwrap(), "<p>hi</p>");
+    assert_eq!(super::super::list(&d)["looks"].as_array().unwrap().len(), 0);
+    // Deleting again: there is nothing left to delete.
+    assert_eq!(remove(&d, "pixel").unwrap_err().status, StatusCode::NOT_FOUND);
+    // Undo puts the newest kept copy back.
+    assert_eq!(restore(&d, "pixel").unwrap()["id"], "pixel");
+    assert_eq!(std::fs::read_to_string(folder(&d).join("pixel").join(PAGE)).unwrap(), "<p>hi</p>");
+    assert_eq!(looks_in(&d), vec![".old", "pixel"]);
+    // Nothing kept any more: restore says so; a look of that name there again is never overwritten.
+    remove(&d, "pixel").unwrap();
+    install(&d, &source(&d), "pixel", false).unwrap();
+    assert_eq!(restore(&d, "pixel").unwrap_err().status, StatusCode::CONFLICT);
+    remove(&d, "pixel").unwrap();
+    restore(&d, "pixel").unwrap();
+    assert_eq!(restore(&d, "pixel").unwrap_err().status, StatusCode::CONFLICT);
+    assert_eq!(restore(&d, "nothere").unwrap_err().status, StatusCode::NOT_FOUND);
+}
+
+#[test]
+fn delete_keeps_the_newest_three_copies() {
+    let d = temp();
+    for _ in 0..5 {
+        install(&d, &source(&d), "pixel", false).unwrap();
+        remove(&d, "pixel").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(3));
+    }
+    let old: Vec<_> = std::fs::read_dir(folder(&d).join(OLD)).unwrap().flatten().collect();
+    assert_eq!(old.len(), 3);
+}
+
+#[test]
+fn delete_refuses_anything_but_a_look_folder_in_the_looks_folder() {
+    let d = temp();
+    install(&d, &source(&d), "pixel", false).unwrap();
+    std::fs::write(folder(&d).join("GUIDE.md"), "guide").unwrap();
+    std::fs::write(folder(&d).join("notes"), "a file with a look's name").unwrap();
+    let outside = d.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("keep"), "x").unwrap();
+    for id in ["", ".", "..", ".old", "GUIDE.md", "../outside", "pixel/index.html", "a/b", "Pixel", "office", "board", "nothere", "notes", ".new-x"] {
+        assert_eq!(remove(&d, id).unwrap_err().status, StatusCode::NOT_FOUND, "{id}");
+    }
+    assert!(folder(&d).join("pixel").join(PAGE).exists());
+    assert!(folder(&d).join("GUIDE.md").exists() && folder(&d).join("notes").exists());
+    // A link with a look's name is moved aside itself; what it points at stays.
+    symlink(&outside, folder(&d).join("linked")).unwrap();
+    remove(&d, "linked").unwrap();
+    assert!(outside.join("keep").exists());
+    assert!(!folder(&d).join("linked").exists());
+    // A `.old` that is a link is refused: nothing is moved through it.
+    let d2 = temp();
+    install(&d2, &source(&d2), "pixel", false).unwrap();
+    symlink(&outside, folder(&d2).join(OLD)).unwrap();
+    assert_eq!(remove(&d2, "pixel").unwrap_err().status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(folder(&d2).join("pixel").join(PAGE).exists());
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 1);
+}

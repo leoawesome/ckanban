@@ -109,14 +109,25 @@ describe("looks: list and read, never outside the looks folder", () => {
     expect(await raw.text()).not.toContain(SECRET);
   });
 
-  test("looks are read only: every other method is 404, and adding one is for the user only", async () => {
+  test("looks are read only: every other method is 404, and adding, deleting and Undo are for the user only", async () => {
     const add = await d.api("POST", "/api/looks", { id: "sneaky", name: "x", kit: 1, html: "x" });
     expect(add.status).toBe(403);
     expect(existsSync(join(d.home, "looks", "sneaky"))).toBe(false);
-    for (const m of ["POST", "PUT", "PATCH", "DELETE"]) {
-      const r = await d.api(m, "/api/looks/sample", m === "DELETE" ? undefined : { html: "x" });
+    for (const m of ["POST", "PUT", "PATCH"]) {
+      const r = await d.api(m, "/api/looks/sample", { html: "x" });
       expect({ m, status: r.status }).toEqual({ m, status: 404 });
     }
+    // Delete and its Undo: a program (this test, a run) gets the user-only refusal and nothing moves.
+    const del = await d.api("DELETE", "/api/looks/sample");
+    expect(del.status).toBe(403);
+    expect(del.text).toContain("Deleting a look is for the user only");
+    expect((await d.api("POST", "/api/looks/sample/restore")).status).toBe(403);
+    // Paths that can't be a look are 404 before anything else.
+    for (const p of ["/api/looks", "/api/looks/..%2Foutside", "/api/looks/%2e%2e", "/api/looks/.old", "/api/looks/GUIDE.md", "/api/looks/sample/index.html", "/api/looks/Bad%20Name"]) {
+      const r = await d.api("DELETE", p);
+      expect({ p, status: r.status }).toEqual({ p, status: 404 });
+    }
+    expect(readdirSync(join(d.home, "looks")).includes(".old")).toBe(false);
     expect((await d.api("GET", "/api/looks/sample")).status).toBe(200);
   });
 
@@ -126,6 +137,20 @@ describe("looks: list and read, never outside the looks folder", () => {
     expect(r.data.id).toBe("sample");
     expect((await phone(d, "GET", "/api/looks/..%2Foutside")).status).toBe(404);
     expect((await phone(d, "GET", "/api/looks/linked")).text).not.toContain(SECRET);
+    // Delete on the phone link gets what adding gets: the owner's phone page is the user (its look goes to .old/),
+    // a program on that link without the page's Origin is refused and nothing moves.
+    expect((await phone(d, "POST", "/api/looks", { id: "phoneadd", name: "Phone", kit: 1, html: "x" })).status).toBe(201);
+    const gone = await phone(d, "DELETE", "/api/looks/phoneadd");
+    expect(gone.status).toBe(200);
+    expect(gone.data.kept).toMatch(/^\.old\/phoneadd-\d+$/);
+    expect(existsSync(join(d.home, "looks", gone.data.kept, "index.html"))).toBe(true);
+    expect((await phone(d, "POST", "/api/looks/phoneadd/restore")).status).toBe(200);
+    expect(existsSync(join(d.home, "looks", "phoneadd", "index.html"))).toBe(true);
+    expect((await phone(d, "POST", "/api/looks", { id: "phoneadd2", name: "x", kit: 1, html: "x" }, { origin: "" })).status).toBe(403);
+    expect((await phone(d, "DELETE", "/api/looks/sample", undefined, { origin: "" })).status).toBe(403);
+    expect(existsSync(join(d.home, "looks", "sample", "index.html"))).toBe(true);
+    rmSync(join(d.home, "looks", "phoneadd"), { recursive: true });
+    rmSync(join(d.home, "looks", ".old"), { recursive: true });
     // Without the owner's login the gate refuses before any look is read.
     const no = await phone(d, "GET", "/api/looks/sample", undefined, { "tailscale-user-login": "" });
     expect(no.status).toBe(403);

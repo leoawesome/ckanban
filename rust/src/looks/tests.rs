@@ -38,7 +38,17 @@ fn routes_take_only_get_and_plain_ids() {
     assert_eq!(route_of(&Method::POST, "/api/looks"), Some(Route::Add));
     assert_eq!(route_of(&Method::POST, "/api/looks/pixel"), Some(Route::NotFound));
     assert_eq!(route_of(&Method::PUT, "/api/looks"), Some(Route::NotFound));
-    assert_eq!(route_of(&Method::DELETE, "/api/looks/pixel"), Some(Route::NotFound));
+    // Delete and its Undo: plain ids only (the server lets only the user reach them).
+    assert_eq!(route_of(&Method::DELETE, "/api/looks/pixel"), Some(Route::Delete("pixel".into())));
+    assert_eq!(route_of(&Method::DELETE, "/api/looks/pixel/"), Some(Route::Delete("pixel".into())));
+    assert_eq!(route_of(&Method::POST, "/api/looks/pixel/restore"), Some(Route::Restore("pixel".into())));
+    for p in ["/api/looks", "/api/looks/", "/api/looks/..", "/api/looks/.old", "/api/looks/GUIDE.md", "/api/looks/%2e%2e", "/api/looks/a%2fb", "/api/looks/a/index.html", "/api/looks//etc"] {
+        assert_eq!(route_of(&Method::DELETE, p), Some(Route::NotFound), "{p}");
+    }
+    for p in ["/api/looks/restore", "/api/looks//restore", "/api/looks/../restore", "/api/looks/.old/restore", "/api/looks/a/b/restore", "/api/looks/pixel/restore/"] {
+        assert_eq!(route_of(&Method::POST, p), Some(Route::NotFound), "{p}");
+    }
+    assert_eq!(answer(&std::env::temp_dir(), Route::Delete("pixel".into())).status(), StatusCode::NOT_FOUND);
     assert_eq!(route_of(&Method::GET, "/api/looksy"), None);
     assert_eq!(route_of(&Method::GET, "/api/tickets"), None);
 }

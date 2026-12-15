@@ -29,3 +29,7 @@ export const readLook = (id: string) => req<LookPage>("GET", `/api/looks/${encod
 /** "Make a copy to change": adds a look to the looks folder (the board checks it as `ckanban look install` does). */
 export const addLook = (look: { id: string; name: string; description: string; kit: number; html: string }) =>
   req<{ id: string; name: string; kit: number; replaced: boolean }>("POST", "/api/looks", look);
+/** Delete (the user only): the look's folder moves to `.old/<id>-<time>` in the looks folder (`kept`). */
+export const deleteLook = (id: string) => req<{ id: string; kept: string }>("DELETE", `/api/looks/${encodeURIComponent(id)}`);
+/** Undo a delete (the user only): puts the newest kept copy of the look back. */
+export const restoreLook = (id: string) => req<{ id: string }>("POST", `/api/looks/${encodeURIComponent(id)}/restore`);

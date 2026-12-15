@@ -61,6 +61,10 @@ How a run puts a look in place (the looks folder is outside the project folder a
    place in one step. A replaced look's old folder is kept in `looks/.old/` (the newest three per look), so a change
    can be undone by moving it back.
 
+Only the user deletes a look: Delete in the Looks list moves its folder to `looks/.old/` the same way, and the toast's
+Undo puts it back. A run never deletes a look (there is no tool or command for it); installing a look with the same
+id later simply makes it again.
+
 When the board gets a newer kit, the Looks list says what's new (from "What's new for looks" below) and offers "Add it
 to <look>", which starts a job to change that look. The look keeps working as it was until then.
 

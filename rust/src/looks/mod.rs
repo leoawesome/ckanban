@@ -6,6 +6,8 @@
 //! - `GET /api/looks/<id>`: one look's manifest and its index.html as text.
 //! - `POST /api/looks`: the page's "Make a copy to change" adds a look (the user only; install.rs, which also holds the
 //!   install that `ckanban look install` and the MCP tool `install_look` use).
+//! - `DELETE /api/looks/<id>`: the Looks list's Delete moves a look of the user's to `.old/` (the user only; no MCP
+//!   tool or command deletes looks), and `POST /api/looks/<id>/restore` (its Undo) puts the newest kept copy back.
 //!
 //! The page is handed over as JSON data, never served as a page of the board's own address, so a look can't run with
 //! the board's origin even if someone opens the address in a tab. Files are read safely: the id is a plain folder name
@@ -71,6 +73,10 @@ pub enum Route {
     /// `POST /api/looks`: add a look (the caller must be the user, checked by the server first).
     Add,
     One(String),
+    /// `DELETE /api/looks/<id>`: move a look of the user's to `.old/` (the user only, checked by the server first).
+    Delete(String),
+    /// `POST /api/looks/<id>/restore`: put the newest kept copy back (the user only, the Looks list's Undo).
+    Restore(String),
     NotFound,
 }
 
@@ -81,6 +87,18 @@ pub fn route_of(method: &Method, path: &str) -> Option<Route> {
     }
     if method == Method::POST && matches!(rest, "" | "/") {
         return Some(Route::Add);
+    }
+    if method == Method::DELETE {
+        return Some(match rest.get(1..).map(|r| r.strip_suffix('/').unwrap_or(r)) {
+            Some(id) if valid_id(id) => Route::Delete(id.to_string()),
+            _ => Route::NotFound,
+        });
+    }
+    if method == Method::POST {
+        return Some(match rest.get(1..).and_then(|r| r.strip_suffix("/restore")) {
+            Some(id) if valid_id(id) => Route::Restore(id.to_string()),
+            _ => Route::NotFound,
+        });
     }
     if method != Method::GET {
         return Some(Route::NotFound);
@@ -103,7 +121,22 @@ pub fn answer(root: &Path, route: Route) -> Response<Body> {
             Err(Problem { status, text }) => respond(status, &json!({ "error": text })),
         },
         Route::NotFound => respond(StatusCode::NOT_FOUND, &json!({ "error": "not found" })),
-        Route::Add => respond(StatusCode::NOT_FOUND, &json!({ "error": "not found" })),
+        // The user-only routes are answered by `answer_add` and `answer_user` once the server checked the caller.
+        Route::Add | Route::Delete(_) | Route::Restore(_) => respond(StatusCode::NOT_FOUND, &json!({ "error": "not found" })),
+    }
+}
+
+/// The answer to `DELETE /api/looks/<id>` or `POST /api/looks/<id>/restore` from the user (blocking file work: call it
+/// on the blocking pool). Any other route is 404.
+pub fn answer_user(root: &Path, route: Route) -> Response<Body> {
+    let done = match route {
+        Route::Delete(id) => install::remove(root, &id),
+        Route::Restore(id) => install::restore(root, &id),
+        _ => Err(problem(StatusCode::NOT_FOUND, "not found")),
+    };
+    match done {
+        Ok(v) => respond(StatusCode::OK, &v),
+        Err(Problem { status, text }) => respond(status, &json!({ "error": text })),
     }
 }
 

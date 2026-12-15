@@ -50,6 +50,11 @@ to open a ticket, its chat or the Inbox.
   built-in looks (`POST /api/looks`, `addLook` in looksApi.ts) and the "New in this update" notice when the board's kit
   (`boardKit`, `whatsNew` from the guide) is newer than a look's. The install and its checks: `rust/src/looks/install.rs`
   (`ckanban look install`, `rust/src/cli/look.rs`; the MCP tool `install_look`, `rust/src/mcp/looks.rs`).
+- Delete (LooksDialog.tsx, tested in `LooksDialog.dom.test.tsx`): your own looks only, not while Claude works on one.
+  It asks first; `deleteLook` (`DELETE /api/looks/:id`, the user only) moves the folder to the looks folder's `.old/`;
+  the look in use here goes back to Board (`forgetLook`) and loses its allowed mark (`disallowLook`); the toast's Undo
+  (`restoreLook`, `POST /api/looks/:id/restore`) puts the newest kept copy back. Another device with it chosen shows
+  the plain board with a note once the look is gone (LookView).
 - `lookTicketsKept.ts` (tested in `lookTicketsKept.test.ts`): the look tickets this browser started (localStorage
   `ckanban.lookTickets`, at most 10), so the Looks list shows them on every board with the board's name and "Open its
   ticket". While the list is open it checks each one on another board with one `GET` of that ticket, and drops it

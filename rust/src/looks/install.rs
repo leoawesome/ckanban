@@ -341,6 +341,88 @@ fn prune_old(old: &Path, id: &str) {
     }
 }
 
+/// The newest kept copy of `id` in `.old/` (`<id>-<millis>`), if any.
+fn newest_old(old: &Path, id: &str) -> Option<String> {
+    let entries = std::fs::read_dir(old).ok()?;
+    let prefix = format!("{id}-");
+    entries
+        .take(1000)
+        .flatten()
+        .filter_map(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            let t = n.strip_prefix(&prefix)?.parse::<u128>().ok()?;
+            Some((t, n))
+        })
+        .max()
+        .map(|(_, n)| n)
+}
+
+/// `DELETE /api/looks/<id>` (the user only): moves the look's folder to `.old/<id>-<time>`, as a replace does, so
+/// nothing is lost at once and `restore` can put it back (the newest three kept copies per look stay). Only a folder
+/// (or a link with a look's name) directly in the looks folder whose name is a look's id can go: anything else
+/// (built-in looks, which have no folder there, `.old`, the guide, dots, slashes) is 404. The folder is renamed
+/// relative to the opened looks folder, never through a link.
+pub fn remove(root: &Path, id: &str) -> Result<Value, Problem> {
+    let gone = || problem(StatusCode::NOT_FOUND, "There is no look of yours with that name.");
+    if !valid_id(id) {
+        return Err(gone());
+    }
+    let dir = folder(root);
+    let base = open_dir(&dir, None).map_err(|_| gone())?;
+    let io = |what: &str, e: std::io::Error| problem(StatusCode::INTERNAL_SERVER_ERROR, format!("{what} ({e})."));
+    let p = cpath(id).map_err(|_| gone())?;
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: fstatat on an owned descriptor, a NUL-terminated name and a stat buffer of the right size.
+    if unsafe { libc::fstatat(base.as_raw_fd(), p.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW) } != 0 {
+        return Err(gone());
+    }
+    let kind = st.st_mode & libc::S_IFMT;
+    if kind != libc::S_IFDIR && kind != libc::S_IFLNK {
+        return Err(gone());
+    }
+    match mkdir_in(&base, OLD) {
+        Ok(()) => {}
+        Err(e) if e.raw_os_error() == Some(libc::EEXIST) => {}
+        Err(e) => return Err(io("The looks folder's .old folder can't be made", e)),
+    }
+    // Opened without following a link: a `.old` link is refused (ELOOP / ENOTDIR).
+    let old = open_dir(&dir, Some((&base, OLD))).map_err(|e| io("The looks folder's .old folder can't be opened", e))?;
+    let kept = format!("{id}-{}", stamp());
+    rename_in(&base, id, &old, &kept).map_err(|e| match e.raw_os_error() {
+        Some(libc::ENOENT) => gone(),
+        _ => io("The look can't be moved aside", e),
+    })?;
+    prune_old(&dir.join(OLD), id);
+    Ok(json!({ "id": id, "kept": format!("{OLD}/{kept}") }))
+}
+
+/// `POST /api/looks/<id>/restore` (the user only, the Looks list's Undo after a delete): puts the newest kept copy of
+/// `id` from `.old/` back in place. 404 when there is none; 409 when a look of that name is there again, or the folder
+/// already holds the most looks the list shows. The rename is one step, relative to the opened folders.
+pub fn restore(root: &Path, id: &str) -> Result<Value, Problem> {
+    let none = || problem(StatusCode::NOT_FOUND, "There is no kept copy of that look to put back.");
+    if !valid_id(id) {
+        return Err(none());
+    }
+    let dir = folder(root);
+    let base = open_dir(&dir, None).map_err(|_| none())?;
+    let old = open_dir(&dir, Some((&base, OLD))).map_err(|_| none())?;
+    let io = |what: &str, e: std::io::Error| problem(StatusCode::INTERNAL_SERVER_ERROR, format!("{what} ({e})."));
+    if exists_in(&base, id).map_err(|e| io("The looks folder can't be read", e))? {
+        return Err(problem(StatusCode::CONFLICT, format!("There is a look named \"{id}\" again; its kept copy stays in the looks folder's .old folder.")));
+    }
+    if count_looks(&dir) >= MAX_LOOKS {
+        return Err(problem(StatusCode::CONFLICT, format!("The looks folder already holds {MAX_LOOKS} looks, the most the Looks list shows. Remove one first.")));
+    }
+    let kept = newest_old(&dir.join(OLD), id).ok_or_else(none)?;
+    rename_in(&old, &kept, &base, id).map_err(|e| match e.raw_os_error() {
+        Some(libc::ENOENT) => none(),
+        Some(libc::EEXIST) | Some(libc::ENOTEMPTY) => problem(StatusCode::CONFLICT, format!("A look named \"{id}\" appeared meanwhile; try again.")),
+        _ => io("The kept copy can't be put back", e),
+    })?;
+    Ok(json!({ "id": id }))
+}
+
 /// `POST /api/looks` body (the page's "Make a copy to change"): `{id, name, description?, kit, html}`.
 pub fn add_from_page(root: &Path, body: &[u8]) -> Result<Installed, Problem> {
     let v: Value = serde_json::from_slice(body).map_err(|_| problem(StatusCode::BAD_REQUEST, "The body must be JSON: {id, name, description, kit, html}."))?;
