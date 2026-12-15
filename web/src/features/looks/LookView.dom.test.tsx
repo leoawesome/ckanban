@@ -1,7 +1,7 @@
 // LookView and the per-device look choice in a browser-like page (happy-dom): Board is the default, a removed look
 // falls back to the board, a look that isn't ready in time, throws or needs a newer kit falls back with a note, one
 // that navigates is switched off, one tap gives one open, the phone search shows again after a fallback, and a look
-// that hung the page last time isn't started again.
+// that hung the page last time isn't started again. A look that isn't built in asks first (lookTrust.ts).
 // React and the components load after the page exists (react-dom reads `window` when it loads), so they are imported
 // below, not at the top.
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
@@ -23,10 +23,15 @@ mock.module("./builtin", () => ({
 }));
 // Pictures bake 3D loops (WebGL): not needed to start or stop a look.
 mock.module("./useLookPictures", () => ({ useLookPictures: () => null }));
-// The board's API: a user's look that the server no longer has.
+// The board's API: the user's looks in `userPages` (id -> page); any other is one the server no longer has.
+const userPages = new Map<string, string>();
 mock.module("./looksApi", () => ({
   listLooks: async () => ({ folder: "", guide: "", looks: [], more: 0 }),
-  readLook: async () => { throw new Error("not found"); },
+  readLook: async (id: string) => {
+    const html = userPages.get(id);
+    if (html === undefined) throw new Error("not found");
+    return { id, name: id === "night" ? "Night shift" : id, description: "", kit: 1, html };
+  },
 }));
 
 const { act, createElement } = await import("react");
@@ -38,7 +43,7 @@ const { BOARD, boardShowing, builtinKey, forgetLook, pickLook, useBoardShowing, 
 let unmount: (() => void) | null = null;
 /** How many times the look got the Inbox opened. */
 let inboxOpens = 0;
-beforeEach(() => { localStorage.clear(); inboxOpens = 0; });
+beforeEach(() => { localStorage.clear(); inboxOpens = 0; userPages.clear(); });
 afterEach(() => {
   unmount?.();
   unmount = null;
@@ -303,3 +308,104 @@ function useLookChoiceNow() {
   act(() => root.unmount());
   return got!;
 }
+
+// Looks that aren't built in: the note over the plain board, Use it and Not now (lookTrust.ts).
+const frame = () => document.querySelector("iframe");
+const button = (label: string) => [...document.querySelectorAll(".look-note button")].find((b) => b.textContent === label) as HTMLButtonElement | undefined;
+const tap = (label: string) => act(async () => { button(label)!.click(); });
+
+test("a look that isn't built in gets no frame until Use it; then it runs", async () => {
+  userPages.set("night", "<p>night v1</p>");
+  pickLook(userKey("night"), "Night shift");
+  await render();
+  await settle();
+  expect(frame()).toBeNull();
+  expect(plain()).toBe(true);
+  expect(search()).toBe("board search");
+  expect(note()).toContain("Night shift isn't built in. A look can't change your board, but in Chrome it could send what it shows, like ticket titles, to the internet. Use it only if you or your Claude made it, or you have read it.");
+  expect(document.querySelector(".look-note")!.getAttribute("role")).toBe("status");
+  await tap("Use it");
+  await settle();
+  expect(frame()).not.toBeNull();
+  expect(plain()).toBe(false);
+  expect(note()).toBeNull();
+});
+
+test("Not now keeps the plain board, picks Board, and the look asks again when picked", async () => {
+  userPages.set("night", "<p>night v1</p>");
+  pickLook(userKey("night"), "Night shift");
+  await render();
+  await settle();
+  await tap("Not now");
+  await settle();
+  expect(frame()).toBeNull();
+  expect(plain()).toBe(true);
+  expect(note()).toBeNull();
+  expect(useLookChoiceNow()).toEqual({ use: BOARD, other: "user:night", otherName: "Night shift" });
+  await act(async () => pickLook(userKey("night")));
+  await settle();
+  expect(frame()).toBeNull();
+  expect(note()).toContain("isn't built in");
+});
+
+test("a built-in look never asks", async () => {
+  pickLook(builtinKey("office"), "Office");
+  await render();
+  await settle();
+  expect(frame()).not.toBeNull();
+  expect(button("Use it")).toBeUndefined();
+});
+
+test("a remembered look asks first after a reload until it is allowed, then runs straight away", async () => {
+  userPages.set("night", "<p>night v1</p>");
+  localStorage.setItem("ckanban.look", "user:night");
+  choice.rereadLookChoice();
+  await render();
+  await settle();
+  expect(frame()).toBeNull();
+  expect(note()).toContain("isn't built in");
+  await tap("Use it");
+  await settle();
+  expect(frame()).not.toBeNull();
+  // Reload: the same page was allowed, so it starts with no note.
+  unmount!();
+  document.body.innerHTML = "";
+  choice.rereadLookChoice();
+  await render();
+  await settle();
+  expect(frame()).not.toBeNull();
+  expect(note()).toBeNull();
+});
+
+test("a changed page asks again with the changed words", async () => {
+  userPages.set("night", "<p>night v1</p>");
+  pickLook(userKey("night"), "Night shift");
+  await render();
+  await settle();
+  await tap("Use it");
+  await settle();
+  expect(frame()).not.toBeNull();
+  await act(async () => pickLook(BOARD));
+  userPages.set("night", "<p>night v2, now sends titles out</p>");
+  await act(async () => pickLook(userKey("night")));
+  await settle();
+  expect(frame()).toBeNull();
+  expect(note()).toContain("Night shift changed since you last used it. A look can't change your board");
+  expect(note()).not.toContain("isn't built in");
+});
+
+test("a look that isn't built in and tries to leave is switched off and asks again when picked", async () => {
+  userPages.set("night", "<p>night v1</p>");
+  pickLook(userKey("night"), "Night shift");
+  await render();
+  await settle();
+  await tap("Use it");
+  await settle();
+  await fromHost({ kind: "reloaded" });
+  expect(note()).toContain("tried to leave its page");
+  expect(localStorage.getItem("ckanban.lookAllowed")).toBe("[]");
+  await act(async () => pickLook(userKey("night"), "Night shift"));
+  await settle();
+  expect(frame()).toBeNull();
+  expect(note()).toContain("isn't built in");
+});

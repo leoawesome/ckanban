@@ -15,6 +15,16 @@ to open a ticket, its chat or the Inbox.
   what it asks for (one open per tap), and falls back to the plain board with a note when it isn't ready in
   `READY_MS`, fails or needs a newer kit. A look that tries to leave its page is switched off (`switchOffLook` in
   lookChoice.ts) until the user picks it again. `LookArea` picks the plain board or the look, and shows that note.
+- `lookTrust.ts` (tested in `lookTrust.test.ts`): looks this device allowed. A look that isn't built in (`user:<id>`)
+  runs only after Use it in a note over the plain board, and only for the exact page allowed: localStorage
+  `ckanban.lookAllowed`, a list of { key, hash } with a SHA-256 of the page's html, at most `MAX_ALLOWED` (20; the
+  oldest drops and just asks again). The hash is the browser's `crypto.subtle` on https and localhost, and
+  `sha256.ts` (the same SHA-256 in plain code) on plain http, as on a phone opening the Mac's address. The check sits
+  in LookView's load, the one place a look's frame is made, so the switch, Use in the Looks list, the remembered
+  choice on load, the phone row and Try again all go through it. Not now picks Board; the switch keeps the look on
+  its other side, and picking it there asks again. Touch points, to take it out: LookView.tsx (the `ask` state, its
+  note, the check in the load effect), lookChoice.ts (`switchOffLook` calls `disallowLook`), the guide's paragraph in
+  contracts/looks.md, and the tests in `LookView.dom.test.tsx`.
 - `useLookPictures.ts`: Claude's animal in every mood (flat SVG and the baked 3D loops, as data: URLs).
 - `LookSwitch.tsx`: the Board / look switch and the Looks button (top bar on a computer; a row over the board and
   the More sheet on a phone), and `useLooksList` for the dialog. `LooksDialog.tsx`: the Looks list; `top` and

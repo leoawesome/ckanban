@@ -2,6 +2,7 @@
 // looks out of ckanban leaves nothing behind that matters. Two keys: the look in use, and the last other look (the
 // switch shows Board and that one).
 import { useSyncExternalStore } from "react";
+import { disallowLook } from "./lookTrust";
 
 /** A look's key: "board", "builtin:<id>" or "user:<id>". */
 export type LookKey = string;
@@ -89,6 +90,8 @@ let switchedOff: SwitchedOff | null = null;
  *  every board load; only the user picking it again starts it. */
 export function switchOffLook(k: LookKey, name: string) {
   switchedOff = { key: k, name };
+  // It loses its allowed mark too (lookTrust.ts), so picking it again asks first.
+  disallowLook(k);
   forgetLook(k);
 }
 /** Hides the switched-off note. */

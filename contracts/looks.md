@@ -91,6 +91,11 @@ looks folder. The known gaps are Chrome's:
   every `<link>` out of a look's page, with code that runs before the look's own. That part is best effort: a look's
   script runs in the same window, so a new browser feature could open another way round it.
 
+So a look that isn't built in asks first. Before it runs on a device, the plain board shows a note ("<name> isn't
+built in…") with Use it and Not now, and the look starts only after Use it. That answer is kept in that browser only,
+for that exact page: when the look's `index.html` changes, the note shows again ("<name> changed since you last used
+it"). A look that was switched off for trying to leave asks again too. Looks that ship with ckanban never ask.
+
 A look draws only the board area. The top bar, the ticket window, chats, the Inbox and settings stay the board's own.
 
 ## Messages

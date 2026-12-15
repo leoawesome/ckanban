@@ -4,6 +4,8 @@
 // over it; so does a look that needs a newer kit, and one that hung the page the last time it started (lookChoice's
 // starting mark), until the user taps Try again. A look that tries to leave its page is switched off (switchOffLook):
 // in Chrome it may already have sent something out, so it only starts again when the user picks it in Looks.
+// A look that isn't built in runs only after the user allowed its exact page on this device (lookTrust.ts): until
+// then the plain board shows with a note, Use it and Not now, and no frame is made.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { onShip } from "../ship/shipEvents";
 import { useClaudeName } from "../avatar/AvatarFace";
@@ -11,8 +13,9 @@ import type { InboxItem, Ticket } from "../../lib/api";
 import { BUILTIN_LOOKS } from "./builtin";
 import { hostDocument, LOOK_ALLOW, LOOK_SANDBOX } from "./frame";
 import { buildSnapshot, diffEvents, KIT_VERSION, readRequest, shipEvent, THEME_TOKENS, type EventMemory, type KitEvent, type KitTheme } from "./kit";
-import { BOARD, dismissSwitchedOff, hungLastTime, markFellBack, markStarted, markStarting, parseKey, switchOffLook, useSwitchedOff, type LookKey } from "./lookChoice";
+import { BOARD, dismissSwitchedOff, hungLastTime, markFellBack, markStarted, markStarting, parseKey, pickLook, switchOffLook, useSwitchedOff, type LookKey } from "./lookChoice";
 import { readLook } from "./looksApi";
+import { allowedState, allowLook, hashPage } from "./lookTrust";
 import { useLookPictures } from "./useLookPictures";
 
 /** How long a look has to say "ready" before the plain board comes back. */
@@ -26,6 +29,8 @@ type Loaded = { name: string; kit: number; html: string };
 type State =
   | { kind: "loading" }
   | { kind: "running"; look: Loaded; ready: boolean }
+  /** A look that isn't built in, not allowed on this device for this page yet: no frame until Use it. */
+  | { kind: "ask"; look: Loaded; hash: string; changed: boolean }
   | { kind: "failed"; name: string; why: string; hung?: boolean }
   | { kind: "newer"; name: string; kit: number };
 
@@ -92,14 +97,22 @@ export function LookView(p: LookViewProps) {
   useEffect(() => {
     let live = true;
     setState({ kind: "loading" });
-    loadLook(p.lookKey).then((l) => {
+    const key = p.lookKey;
+    loadLook(key).then(async (l) => {
       if (!live) return;
-      if (attempt === 0 && hungLastTime(p.lookKey)) {
+      if (attempt === 0 && hungLastTime(key)) {
         setState({ kind: "failed", name: l.name, why: "It stopped answering the last time the board opened, so it wasn't started again.", hung: true });
       } else if (!l.found) setState({ kind: "failed", name: l.name, why: "This look isn't here any more." });
       else if (l.kit > KIT_VERSION) setState({ kind: "newer", name: l.name, kit: l.kit });
-      else setState({ kind: "running", look: l, ready: false });
-    }, (e: Error) => {
+      else if (parseKey(key).source !== "builtin") {
+        // Not built in: it runs only if this device allowed this exact page (the hash is of the html the frame gets).
+        const hash = await hashPage(l.html);
+        if (!live) return;
+        const allowed = allowedState(key, hash);
+        if (allowed === "yes") setState({ kind: "running", look: l, ready: false });
+        else setState({ kind: "ask", look: l, hash, changed: allowed === "changed" });
+      } else setState({ kind: "running", look: l, ready: false });
+    }).catch((e: Error) => {
       if (live) setState({ kind: "failed", name: parseKey(p.lookKey).source === "user" ? (parseKey(p.lookKey) as { id: string }).id : "This look", why: e.message });
     });
     return () => { live = false; };
@@ -122,7 +135,7 @@ export function LookView(p: LookViewProps) {
   }, [state, p.lookKey]);
 
   // The plain board showing in its place: the header shows the board's own search again (App.tsx).
-  const fell = state.kind === "failed" || state.kind === "newer";
+  const fell = state.kind === "failed" || state.kind === "newer" || state.kind === "ask";
   useEffect(() => {
     markFellBack(p.lookKey, fell);
     return () => markFellBack(p.lookKey, false);
@@ -233,6 +246,29 @@ export function LookView(p: LookViewProps) {
     });
   }, [ready]);
 
+  if (state.kind === "ask") {
+    const { look, hash } = state;
+    const useIt = () => {
+      allowLook(p.lookKey, hash);
+      setState({ kind: "running", look, ready: false });
+    };
+    return (
+      <>
+        <div className="banner warn look-note" role="status">
+          <span>
+            <b>{look.name}</b> {state.changed ? "changed since you last used it." : "isn't built in."} A look can't change
+            your board, but in Chrome it could send what it shows, like ticket titles, to the internet. Use it only if you
+            or your Claude made it, or you have read it.
+          </span>
+          <button className="btn small primary" onClick={useIt}>Use it</button>
+          {/* Not now: Board shows and stays the choice; the switch keeps this look on its other side, so picking it
+              there asks again. */}
+          <button className="btn small ghost" onClick={() => pickLook(BOARD)}>Not now</button>
+        </div>
+        {p.fallback}
+      </>
+    );
+  }
   if (state.kind === "failed" || state.kind === "newer") {
     return (
       <>
