@@ -5569,6 +5569,8 @@ label.bset-row.disabled { cursor: default; }
 .cx-own > summary > * { flex: none; }
 .badge.cx-only { background: var(--info-soft); color: var(--info); }
 .cx-own > summary::-webkit-details-marker { display: none; }
+/* Folded: only the summary line (Chrome keeps the hidden content box in the flex layout, which left a band). */
+.cx-own:not([open]) { gap: 0; padding-bottom: var(--sp-1); }
 .cx-own > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-sm); }
 .cx-own-chev { color: var(--muted); transition: transform var(--dur-base); }
 .cx-own[open] .cx-own-chev { transform: rotate(90deg); }

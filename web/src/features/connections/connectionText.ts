@@ -38,6 +38,15 @@ export function connectionSub(c: Connection, ago: (iso: string) => string): stri
   return parts.join(" · ");
 }
 
+/** The grey line at the top of a connection's page: how the board reaches it and when it was signed in. */
+export function pageStatus(c: Connection, ago: (iso: string) => string): string {
+  if (c.kind === "key") return "Uses a key you pasted";
+  if (c.kind === "local") return "A program on this computer";
+  if (c.status !== "connected") return "The board keeps the sign-in once you sign in";
+  // One moved from an old automation sign-in has no sign-in time, but it is signed in.
+  return c.signedInAt ? `Signed in ${ago(c.signedInAt)}` : "Signed in";
+}
+
 /** The hint shown under a row and at the top of its page: why to sign in again, or that AIs can only read. */
 export function connectionHint(c: Connection): string | null {
   if (c.status !== "connected") return c.error;
@@ -55,6 +64,8 @@ export function claudeOwnLine(own: ClaudeOwn | undefined, connections: Connectio
     // only for one that is connected and on for Claude); otherwise they keep this one.
     if (!c || c.replacesClaude === own.name) return { kind: "shared", text: `${above}, so Claude runs use that one.` };
     const why = !c.ais.claude ? "It's off for Claude there" : "It isn't signed in yet";
+    // Claude runs keep this one only while it is signed in on claude.ai.
+    if (own.status !== "connected") return { kind: "shared", text: `${above}. ${why}.` };
     return { kind: "shared", text: `${above}. ${why}, so Claude runs keep this one.` };
   }
   if (!own.shareable && own.why) return { kind: "why", text: `Can't share with other AIs yet: ${own.why}` };

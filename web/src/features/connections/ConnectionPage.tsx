@@ -5,7 +5,7 @@ import { ChevronLeftIcon, CloseIcon, WarnIcon } from "../../components/icons";
 import { FormError } from "../../components/formParts";
 import { useFormDirty, useModalClose } from "../../components/Modal";
 import { timeAgo } from "../../lib/time";
-import { AI_IDS, AI_NAMES, aiOffReason, changeWarning, connectionBadge, connectionHint, removeText, signInLabel } from "./connectionText";
+import { AI_IDS, AI_NAMES, aiOffReason, changeWarning, connectionBadge, connectionHint, pageStatus, removeText, signInLabel } from "./connectionText";
 
 /**
  * One connection's page (mockup c): which AIs and automations may use it, on which boards, and its sign-in.
@@ -51,6 +51,13 @@ export function ConnectionPage({ c, state, onBack, onChanged, onSignIn, signingI
   }, [shown]);
   useEffect(() => { if (dirty) setSaved(false); }, [dirty]);
 
+  // A connected one's tools load as the user, in the background, so the board keeps the list for runs and scripts
+  // (they can't load it themselves). Nothing on the page waits on it, and a failed load changes nothing here.
+  const connected = c.status === "connected";
+  useEffect(() => {
+    if (connected) api.connectionTools(c.id).catch(() => {});
+  }, [c.id, connected]);
+
   const [badge, tone] = connectionBadge(c);
   const hint = connectionHint(c);
   const again = signInLabel(c);
@@ -74,9 +81,7 @@ export function ConnectionPage({ c, state, onBack, onChanged, onSignIn, signingI
     }
   };
 
-  const status = c.kind === "key" ? "Uses a key you pasted"
-    : c.kind === "local" ? "A program on this computer"
-      : c.status === "connected" && c.signedInAt ? `Signed in ${timeAgo(c.signedInAt)}` : "The board keeps the sign-in once you sign in";
+  const status = pageStatus(c, timeAgo);
 
   return (
     <div className="cx-page" ref={top}>
@@ -106,15 +111,15 @@ export function ConnectionPage({ c, state, onBack, onChanged, onSignIn, signingI
             const why = aiOffReason(state, id);
             return (
               <label key={id} className={`cx-switch${why ? " off" : ""}`}>
-                <span className="cx-switch-text">{AI_NAMES[id]}{why && <small>{why}</small>}</span>
-                <input type="checkbox" role="switch" className="switch" checked={ais[id] && !why} disabled={!!why || busy}
+                <span className="cx-switch-text">{AI_NAMES[id]}{why && <small id={`${ids}-${id}-why`}>{why}</small>}</span>
+                <input type="checkbox" role="switch" className="switch" aria-label={AI_NAMES[id]} aria-describedby={why ? `${ids}-${id}-why` : undefined} checked={ais[id] && !why} disabled={!!why || busy}
                   onChange={(e) => setAis((a) => ({ ...a, [id]: e.target.checked }))} />
               </label>
             );
           })}
           <label className="cx-switch">
             <span className="cx-switch-text">Automations<small>The board's checks on a timer, without AI</small></span>
-            <input type="checkbox" role="switch" className="switch" checked={automations} disabled={busy} onChange={(e) => setAutomations(e.target.checked)} />
+            <input type="checkbox" role="switch" className="switch" aria-label="Automations" checked={automations} disabled={busy} onChange={(e) => setAutomations(e.target.checked)} />
           </label>
         </section>
 

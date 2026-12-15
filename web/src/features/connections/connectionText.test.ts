@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ClaudeOwn, Connection } from "../../lib/api/types/connections";
-import { aiOffReason, boardsText, changeWarning, claudeOwnLine, connectionBadge, connectionHint, connectionSub, removeText, signInLabel, whoText } from "./connectionText";
+import { aiOffReason, boardsText, changeWarning, claudeOwnLine, connectionBadge, connectionHint, connectionSub, pageStatus, removeText, signInLabel, whoText } from "./connectionText";
 
 /** A fake connection as GET /api/connections sends it (design section 6). */
 export const conn = (over: Partial<Connection> = {}): Connection => ({
@@ -79,4 +79,23 @@ test("no technical words on screen", () => {
 test("the chips in words", () => {
   expect(whoText(conn({ ais: { claude: true, codex: true, gemini: false, grok: false } }))).toBe("On for Claude, Codex and automations. Off for Gemini and Grok.");
   expect(whoText(conn({ automations: false }))).toBe("On for Claude, Codex, Gemini and Grok. Off for automations.");
+});
+
+test("the page header reads as signed in when connected, with or without a time", () => {
+  expect(pageStatus(conn(), ago)).toBe("Signed in 2 min ago");
+  // Moved from an old automation sign-in (the live Linear): connected, no sign-in time.
+  expect(pageStatus(conn({ signedInAt: null }), ago)).toBe("Signed in");
+  expect(pageStatus(conn({ status: "pending", signedInAt: null }), ago)).toBe("The board keeps the sign-in once you sign in");
+  expect(pageStatus(conn({ kind: "key" }), ago)).toBe("Uses a key you pasted");
+  expect(pageStatus(conn({ kind: "local" }), ago)).toBe("A program on this computer");
+});
+
+test("a Claude-only row that isn't signed in never says Claude runs keep it", () => {
+  // The live claude.ai Linear: needs a sign-in, and the board's Linear is off for Claude.
+  const offForClaude = conn({ name: "Linear", ais: { claude: false, codex: false, gemini: false, grok: false } });
+  const line = claudeOwnLine(own({ name: "claude.ai Linear", status: "needs_auth", sharedAs: "k1" }), [offForClaude]);
+  expect(line).toEqual({ kind: "shared", text: "Also in your connections above as Linear. It's off for Claude there." });
+  expect(claudeOwnLine(own({ status: "failed", sharedAs: "k1" }), [conn({ status: "pending" })])?.text).not.toMatch(/keep this one/);
+  // When the board's copy stands in for it, Claude runs use that one whatever this row says.
+  expect(claudeOwnLine(own({ status: "needs_auth", sharedAs: "k1" }), [conn({ replacesClaude: "claude.ai Gmail" })])?.text).toMatch(/so Claude runs use that one\.$/);
 });
