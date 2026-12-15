@@ -7,20 +7,21 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Modal } from "../../components/Modal";
 import { CopyIcon, PlusIcon } from "../../components/icons";
 import { toast } from "../../components/toast";
-import { copy, type Ticket } from "../../lib/api";
+import { api, copy, type Ticket } from "../../lib/api";
 import { BOARD_LOOK, BUILTIN_LOOKS } from "./builtin";
 import { KIT_VERSION } from "./kit";
 import { BOARD, builtinKey, pickLook, userKey, type LookKey } from "./lookChoice";
 import { addLook, listLooks, type LooksList } from "./looksApi";
 import { lookIdFrom, lookOfTicket, newsFor, newsLine, type LookTicketKind } from "./lookTicket";
 import { NewLookDialog, startLookTicket } from "./NewLookDialog";
+import { dropLookTickets, finished, keptLookTickets, type KeptLookTicket } from "./lookTicketsKept";
 
 interface Row {
   key: LookKey | null; name: string; description: string; thumb: "board" | "look"; problem: string | null;
   /** A user look's id (its folder), or a built-in look's id for "Make a copy to change". */
   id?: string; source?: "builtin" | "user";
-  /** A look ticket still open for this look. */
-  ticket?: { id: string; kind: LookTicketKind };
+  /** A look ticket still open for this look; `board` and `boardName` when it runs on another board. */
+  ticket?: { id: string; kind: LookTicketKind; board?: string; boardName?: string };
   /** Claude is making it: no folder yet. */
   making?: boolean;
 }
@@ -33,9 +34,10 @@ function Thumb({ kind, name, making }: { kind: Row["thumb"]; name: string; makin
 }
 
 function LookRow({ row, inUse, onUse, onChange, onCopy, onOpenTicket }: {
-  row: Row; inUse: boolean; onUse: (r: Row) => void; onChange: (r: Row) => void; onCopy: (r: Row) => void; onOpenTicket: (id: string) => void;
+  row: Row; inUse: boolean; onUse: (r: Row) => void; onChange: (r: Row) => void; onCopy: (r: Row) => void; onOpenTicket: (t: NonNullable<Row["ticket"]>) => void;
 }) {
-  const busyWords = row.making ? "Claude is making it" : row.ticket?.kind === "update" ? "Claude is adding what's new" : "Claude is changing it";
+  const busyWords = (row.making ? "Claude is making it" : row.ticket?.kind === "update" ? "Claude is adding what's new" : "Claude is changing it")
+    + (row.ticket?.boardName ? ` on the board ${row.ticket.boardName}` : "");
   return (
     <li className={`look-row${row.making ? " making" : ""}`}>
       <Thumb kind={row.thumb} name={row.name} making={row.making} />
@@ -44,7 +46,7 @@ function LookRow({ row, inUse, onUse, onChange, onCopy, onOpenTicket }: {
         {row.problem ? <small className="look-row-problem">{row.problem}</small> : row.description && !row.making && <small>{row.description}</small>}
         {row.ticket ? (
           <small className="look-row-busy">
-            {busyWords}. <button type="button" className="link-btn small" onClick={() => onOpenTicket(row.ticket!.id)}>Open its ticket</button>
+            {busyWords}. <button type="button" className="link-btn small" onClick={() => onOpenTicket(row.ticket!)}>Open its ticket</button>
           </small>
         ) : row.source === "user" && row.id && !row.problem ? (
           <button type="button" className="link-btn small look-row-act" onClick={() => onChange(row)}>Ask Claude to change it</button>
@@ -76,7 +78,7 @@ function UpdateNotice({ name, news, onAdd }: { name: string; news: { kit: number
 /** The making-a-look state the dialog holds: which form is open. */
 type Form = { kind: "make"; id: string } | { kind: "change"; id: string; name: string } | null;
 
-export function LooksDialog({ current, onClose, board, tickets, onOpenTicket, top, actions }: {
+export function LooksDialog({ current, onClose, board, boardName, tickets, onOpenTicket, onOpenTicketOn, top, actions }: {
   /** The look in use on this device. */
   current: LookKey;
   onClose: () => void;
@@ -84,6 +86,9 @@ export function LooksDialog({ current, onClose, board, tickets, onOpenTicket, to
   board?: string;
   tickets?: Ticket[];
   onOpenTicket?: (id: string) => void;
+  /** The board's name (kept with look tickets started here), and opening a ticket on another board (the Inbox's way). */
+  boardName?: string;
+  onOpenTicketOn?: (board: string, id: string) => void;
   /** Above the lists (after the update notice). */
   top?: ReactNode;
   /** Under the lists (after New look). */
@@ -106,6 +111,32 @@ export function LooksDialog({ current, onClose, board, tickets, onOpenTicket, to
     }
     return m;
   }, [tickets]);
+  // Look tickets this browser started on other boards (lookTicketsKept.ts): each is checked with one small request,
+  // only while this list is open (never by loading another board's tickets). One in Review or Done, or gone, is
+  // dropped; so is one whose new look is in the folder (below, once the list of looks is in).
+  const [elsewhere, setElsewhere] = useState<KeptLookTicket[]>([]);
+  useEffect(() => {
+    let live = true;
+    const kept = keptLookTickets();
+    // This board's: the page holds its open tickets. A finished one is dropped; one not in the page is left alone
+    // (the list is capped, so it ages out).
+    const here = kept.filter((e) => e.board === board);
+    dropLookTickets(here.filter((e) => finished(e, tickets?.find((t) => t.id === e.id), null)));
+    const others = kept.filter((e) => e.board !== board);
+    void Promise.all(others.map((e) => api.ticket(e.board, e.id).then(
+      (t) => ({ e, t: { status: t.status } as { status: string } | null | undefined }),
+      // The board answers "ticket … not found" or "board … not found" for one that is gone; any other error (the
+      // board isn't answering) keeps it, unshown.
+      (err: Error) => ({ e, t: /not found/i.test(err.message) ? null : undefined }),
+    ))).then((rs) => {
+      if (!live) return;
+      dropLookTickets(rs.filter((r) => finished(r.e, r.t, null)).map((r) => r.e));
+      setElsewhere(rs.filter((r) => r.t && !finished(r.e, r.t, null)).map((r) => r.e));
+    });
+    return () => { live = false; };
+    // Once per opening of the list (and per board): the checks don't repeat on every board update.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [board]);
   // The list is read again when a look ticket finishes (its look is in the folder now).
   const workingIds = [...lookTickets.values()].map((t) => t.id).sort().join(",");
   useEffect(() => { void reload(); }, [workingIds]);
@@ -118,19 +149,37 @@ export function LooksDialog({ current, onClose, board, tickets, onOpenTicket, to
     })),
   ];
   const listed = mine?.looks ?? [];
+  const ids = new Set(listed.map((l) => l.id).filter((x): x is string => !!x));
+  // Kept look tickets on other boards, by look id (a ticket on this board wins), minus new looks already in the folder.
+  const away = useMemo(() => {
+    const m = new Map<string, KeptLookTicket>();
+    for (const e of elsewhere) if (!lookTickets.has(e.look) && !m.has(e.look) && !(mine && finished(e, undefined, ids))) m.set(e.look, e);
+    return m;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [elsewhere, lookTickets, mine]);
+  useEffect(() => {
+    if (!mine) return;
+    const done = elsewhere.filter((e) => finished(e, undefined, ids));
+    if (done.length) { dropLookTickets(done); setElsewhere((l) => l.filter((e) => !done.includes(e))); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mine, elsewhere]);
+  const awayTicket = (e: KeptLookTicket) => ({ id: e.id, kind: e.kind, board: e.board, boardName: e.boardName });
   const yours: Row[] = listed.map((l) => ({
     key: l.id ? userKey(l.id) : null, name: l.name, description: l.description, thumb: "look", id: l.id ?? undefined, source: "user",
     problem: !l.ok ? l.problem ?? "Can't be used" : (l.kit ?? 1) > KIT_VERSION ? `Needs a newer board (look kit ${l.kit}; this board has kit ${KIT_VERSION})` : null,
-    ticket: l.id ? lookTickets.get(l.id) : undefined,
+    ticket: l.id ? lookTickets.get(l.id) ?? (away.has(l.id) ? awayTicket(away.get(l.id)!) : undefined) : undefined,
   }));
-  const ids = new Set(listed.map((l) => l.id).filter((x): x is string => !!x));
   const making: Row[] = mine ? [...lookTickets.entries()].filter(([id, t]) => !ids.has(id) && t.kind === "make").map(([id, t]) => ({
     key: null, name: t.title.replace(/^Make a look:\s*/, ""), description: "", thumb: "look", problem: null, id, making: true, ticket: { id: t.id, kind: t.kind },
   })) : [];
+  // New looks Claude is making on other boards.
+  if (mine) for (const [id, e] of away) if (!ids.has(id) && e.kind === "make") {
+    making.push({ key: null, name: e.title.replace(/^Make a look:\s*/, ""), description: "", thumb: "look", problem: null, id, making: true, ticket: awayTicket(e) });
+  }
   const boardKit = mine?.boardKit ?? KIT_VERSION;
   const news = mine?.whatsNew ?? [];
   // Looks written for an older kit, with nothing open for them yet: at most two notices.
-  const behind = mine ? listed.filter((l) => l.ok && l.id && (l.kit ?? 1) < boardKit && !lookTickets.has(l.id) && newsFor(l.kit, news).length).slice(0, 2) : [];
+  const behind = mine ? listed.filter((l) => l.ok && l.id && (l.kit ?? 1) < boardKit && !lookTickets.has(l.id) && !away.has(l.id) && newsFor(l.kit, news).length).slice(0, 2) : [];
 
   const use = (r: Row) => {
     if (!r.key) return;
@@ -142,7 +191,7 @@ export function LooksDialog({ current, onClose, board, tickets, onOpenTicket, to
     void copy(mine.guide).then((ok) => { if (ok) toast("Copied the guide's path", { tone: "ok" }); });
   };
   const base = (id: string) => ({ id, guide: mine?.guide ?? "~/.claude-kanban/looks/GUIDE.md", folder: mine?.folder ?? "~/.claude-kanban/looks", kit: boardKit });
-  const takenIds = () => [...ids, ...lookTickets.keys()];
+  const takenIds = () => [...ids, ...lookTickets.keys(), ...away.keys()];
   const started = (t: Ticket) => {
     setForm(null);
     toast(`Started "${t.title}". It shows here when it's ready.`, { tone: "ok", action: onOpenTicket ? { label: "Open", run: () => onOpenTicket(t.id) } : undefined });
@@ -150,7 +199,7 @@ export function LooksDialog({ current, onClose, board, tickets, onOpenTicket, to
   const addNews = async (l: { id: string | null; name: string; kit: number | null }) => {
     if (!board || !l.id) return;
     try {
-      const t = await startLookTicket(board, { ...base(l.id), kind: "update", name: l.name, lookKit: l.kit ?? 1, news: newsFor(l.kit, news) });
+      const t = await startLookTicket(board, { ...base(l.id), kind: "update", name: l.name, lookKit: l.kit ?? 1, news: newsFor(l.kit, news) }, boardName);
       started(t);
     } catch (e) {
       toast(`Couldn't start it: ${(e as Error).message}`, { tone: "error" });
@@ -176,7 +225,7 @@ export function LooksDialog({ current, onClose, board, tickets, onOpenTicket, to
   const row = (r: Row, i: number) => (
     <LookRow key={r.key ?? `${r.making ? "making" : "odd"}-${r.id ?? i}`} row={r} inUse={!!r.key && r.key === current} onUse={use}
       onChange={(x) => board && x.id && setForm({ kind: "change", id: x.id, name: x.name })} onCopy={(x) => void copyBuiltin(x)}
-      onOpenTicket={(id) => { onClose(); onOpenTicket?.(id); }} />
+      onOpenTicket={(t) => { onClose(); if (t.board && t.board !== board) onOpenTicketOn?.(t.board, t.id); else onOpenTicket?.(t.id); }} />
   );
 
   return (
@@ -226,7 +275,7 @@ export function LooksDialog({ current, onClose, board, tickets, onOpenTicket, to
       </div>
     </Modal>
     {form && board && (
-      <NewLookDialog board={board} look={form.kind === "change" ? { name: form.name } : undefined}
+      <NewLookDialog board={board} boardName={boardName} look={form.kind === "change" ? { name: form.name } : undefined}
         base={base(form.kind === "change" ? form.id : form.id || "my-look")}
         onClose={() => setForm(null)}
         onStarted={(t) => started(t)}

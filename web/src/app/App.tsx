@@ -645,7 +645,12 @@ export function App() {
 
   const profile = useMemo(() => profiles?.find((p) => p.slug === slug) ?? null, [profiles, slug]);
   // The Looks list, with New look on this board and its open look tickets.
-  const looks = useLooksList(profile?.slug, tickets, openCard);
+  // A look ticket this browser started on another board opens there, the Inbox's way.
+  const openLookTicketOn = useCallback((board: string, id: string) => {
+    if (board !== slug) switchBoard(board);
+    openTicket(id, board);
+  }, [slug, switchBoard, openTicket]);
+  const looks = useLooksList(profile?.slug, tickets, openCard, profile?.name, openLookTicketOn);
   const ticketsLoaded = !!slug && loadedSlug === slug;
   const open = tickets.find((t) => t.id === openId) ?? null;
   // The side panel column (computers): the board gets narrower; an open ticket sits between the board and the column

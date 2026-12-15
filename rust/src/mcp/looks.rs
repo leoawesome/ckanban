@@ -23,7 +23,8 @@ async fn install_look(a: &Value, cx: &Ctx) -> R<String> {
     let id = req_str(a, "id")?.trim().to_string();
     let replace = matches!(a.get("replace"), Some(Value::Bool(true)));
     let root = crate::settings::data_root();
-    let from = if let (Some(board), Some(ticket)) = (cx.run_profile(), cx.run_ticket()) {
+    let run = cx.run_profile().zip(cx.run_ticket()).map(|(b, t)| (b.to_string(), t.to_string()));
+    let from = if let Some((board, ticket)) = &run {
         if opt_str(a, "from").is_some() {
             return err("inside a board run the look comes only from your own outputs folder: write look.json and index.html into <your outputs folder>/look/ and call install_look without from");
         }
@@ -43,7 +44,12 @@ async fn install_look(a: &Value, cx: &Ctx) -> R<String> {
     };
     let done = tokio::task::spawn_blocking(move || {
         let files = crate::looks::install::read_source(&from)?;
-        crate::looks::install::put(&root, &id, &files, replace)
+        let done = crate::looks::install::put(&root, &id, &files, replace)?;
+        // The run's ticket notes what it put in place, so it may improve its own look later (who::MARK).
+        if let Some((board, ticket)) = &run {
+            who::remember(&root, board, ticket, &done.id);
+        }
+        Ok::<_, crate::looks::Problem>(done)
     })
     .await
     .map_err(|_| super::client::Fail::Msg("the install stopped unexpectedly".into()))?;

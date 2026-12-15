@@ -13,7 +13,7 @@ import type { InboxItem, Status, Ticket } from "../../lib/api";
 import { BUILTIN_LOOKS } from "./builtin";
 import { hostDocument, LOOK_ALLOW, LOOK_SANDBOX } from "./frame";
 import { planLookMove } from "./lookMove";
-import { buildSnapshot, diffEvents, KIT_VERSION, readRequest, shipEvent, THEME_TOKENS, type EventMemory, type KitEvent, type KitTheme } from "./kit";
+import { buildSnapshot, diffEvents, isMoveAsk, KIT_VERSION, movedAnswer, readRequest, shipEvent, THEME_TOKENS, type EventMemory, type KitEvent, type KitTheme } from "./kit";
 import { BOARD, dismissSwitchedOff, hungLastTime, markFellBack, markStarted, markStarting, parseKey, pickLook, switchOffLook, useSwitchedOff, type LookKey } from "./lookChoice";
 import { readLook } from "./looksApi";
 import { allowedState, allowLook, hashPage } from "./lookTrust";
@@ -25,6 +25,8 @@ export const READY_MS = 5000;
 const OPEN_GAP_MS = 1000;
 /** At most one move this often (a drag ends in one move; a look can't fire a burst of them). */
 const MOVE_GAP_MS = 300;
+/** The shape of a ticket id (kit.ts readRequest checks the same). */
+const ID_LIKE = /^[A-Za-z0-9_-]{1,64}$/;
 /** Board messages are sent at most this often (a burst of live updates becomes one). */
 const SEND_GAP_MS = 250;
 
@@ -186,26 +188,34 @@ export function LookView(p: LookViewProps) {
         return;
       }
       if (d.from !== "look") return;
+      const now = Date.now();
+      if (isMoveAsk(d.data)) {
+        // Kit 4: every move gets an answer, so a look says what the board did (and puts a refused note back). The
+        // answer echoes the look's own id and says the same for a ticket the board doesn't hold as for one it can't
+        // move, so a look learns nothing new about the board from it.
+        const ask = d.data as { id?: unknown; to?: unknown };
+        const answer = (why: string | null) => post(movedAnswer(typeof ask.id === "string" && ID_LIKE.test(ask.id) ? ask.id : null, ask.to, why));
+        // Built-in looks only (they come with the app): the board does what a drag on the board does, for a Backlog
+        // ticket the page holds, into Backlog, Planning or Queued (lookMove.ts). It needs the tap or drag mark too.
+        if (!builtin || !open.current.onMove) return answer("Only the looks that come with the app can move tickets.");
+        if (d.tap !== true) return answer("Drag the note again: the board moves it only right after a tap or drag.");
+        if (now - lastMove.current < MOVE_GAP_MS) return answer("That was too soon after the last move. Try again.");
+        const r = readRequest(d.data, known.current);
+        const m = r?.type === "move" ? planLookMove(r, open.current.tickets) : null;
+        if (!m) return answer("The board can't move it there now.");
+        lastMove.current = now;
+        open.current.onMove(m.id, m.status, m.order);
+        return answer(null);
+      }
       const r = readRequest(d.data, known.current);
       if (!r) return;
       if (r.type === "ready") {
         setState((s) => (s.kind === "running" && !s.ready ? { ...s, ready: true } : s));
         return;
       }
-      // Every request that acts needs the user's tap or drag in the look just now (the host frame's mark).
+      if (r.type === "move") return;
+      // Every other request that acts needs the user's tap in the look just now (the host frame's mark).
       if (d.tap !== true) return;
-      const now = Date.now();
-      if (r.type === "move") {
-        // Built-in looks only (they come with the app): the board does what a drag on the board does, for a Backlog
-        // ticket the page holds, into Backlog, Planning or Queued (lookMove.ts).
-        if (!builtin || !open.current.onMove) return;
-        if (now - lastMove.current < MOVE_GAP_MS) return;
-        const m = planLookMove(r, open.current.tickets);
-        if (!m) return;
-        lastMove.current = now;
-        open.current.onMove(m.id, m.status, m.order);
-        return;
-      }
       // A look that isn't built in: only once per tap, the first request since the tap began or since the window it
       // opened was closed (fresh). Focusing itself again can't make more opens out of the same tap, so it can't open
       // windows on its own or mark several tickets seen. A built-in look opens on every tap (it comes with the app).

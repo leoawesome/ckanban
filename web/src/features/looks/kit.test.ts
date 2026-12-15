@@ -84,11 +84,47 @@ describe("the kit's board snapshot", () => {
     expect(s.features[0].title.length).toBe(LIMITS.text);
   });
 
+  test("kit 4: single tickets per column in board order (In progress, Queued, Planning), with counts; not features, tasks, hidden or other columns", () => {
+    const feature = t({ main: true, status: "in_progress", statusAt: "2026-12-01T00:00:00Z" });
+    const task = t({ tool: true, partOf: feature.id, status: "in_progress", running: true });
+    const shownTask = t({ tool: true, showOnBoard: true, partOf: feature.id, status: "in_progress", running: true });
+    const gathered = t({ main: false, partOf: feature.id, status: "planning" });
+    const plan2 = t({ main: true, status: "planning", title: "Plan two", order: 9 });
+    const plan = t({ main: true, status: "planning", title: "Plan it", order: 1, attention: { kind: "questions" } });
+    const pinned = t({ main: true, status: "planning", title: "Pinned", order: 50, pinnedAt: "2026-12-01T00:00:00Z" });
+    const queued = t({ main: true, status: "ready", title: "Queued one" });
+    const asks = t({ main: true, status: "in_progress", title: "Asks" });
+    const runs = t({ main: true, status: "in_progress", running: true, lastActivity: "Running bun test", claudeAccount: { name: "B", chrome: false }, title: "Runs" });
+    const other = [t({ main: true, status: "backlog" }), t({ main: true, status: "review" }), t({ main: true, status: "done" })];
+    const s = snap([feature, task, shownTask, gathered, plan2, plan, pinned, queued, asks, runs, ...other], inboxOf("kanban", [asks.id]));
+    expect(s.solo.count).toBe(6);
+    expect(s.solo.counts).toEqual({ planning: 3, queued: 1, in_progress: 2 });
+    expect(s.solo.items.map((x) => [x.title, x.place, x.state, x.needsYou])).toEqual([
+      ["Asks", "in_progress", "needs_you", true],
+      ["Runs", "in_progress", "working", false],
+      ["Queued one", "queued", "waiting", false],
+      ["Pinned", "planning", "waiting", false],
+      ["Plan it", "planning", "needs_you", true],
+      ["Plan two", "planning", "waiting", false],
+    ]);
+    expect(s.solo.items[1]).toMatchObject({ account: "B", mood: "working", doing: "Running bun test" });
+    expect(s.solo.items[0]).toMatchObject({ account: null, mood: "waiting", doing: null });
+    // Capped per column, with the full counts: a full In progress doesn't push Planning out.
+    const many = Array.from({ length: 30 }, (_, i) => t({ main: true, status: "in_progress", title: "y".repeat(500), order: i }));
+    const m = snap([...many, t({ main: true, status: "planning", title: "Still here" })]).solo;
+    expect(m.items.length).toBe(LIMITS.solo + 1);
+    expect(m.counts.in_progress).toBe(30);
+    expect(m.count).toBe(31);
+    expect(m.items.at(-1)!.title).toBe("Still here");
+    expect(m.items[0].title.length).toBe(LIMITS.text);
+    expect(Object.keys(m.items[0]).sort()).toEqual(["account", "doing", "id", "mood", "needsYou", "place", "state", "title"]);
+  });
+
   test("the snapshot carries only the kit's fields (no bodies, paths, sessions, costs or keys)", () => {
     const secret = t({ status: "in_progress", main: true, statusAt: "x", body: "BODY", worktree: "/w", sessionId: "S", costUsd: 3, resumeCommand: "claude -r S", prUrl: "https://x" });
     const text = JSON.stringify(snap([secret]));
     for (const s of ["BODY", "/w", "\"S\"", "claude -r", "https://x", "costUsd"]) expect(text).not.toContain(s);
-    expect(Object.keys(snap([secret])).sort()).toEqual(["backlog", "board", "columns", "done", "features", "featuresMore", "kit", "limits", "needsYou", "review", "running", "sentAt", "theme", "type"]);
+    expect(Object.keys(snap([secret])).sort()).toEqual(["backlog", "board", "columns", "done", "features", "featuresMore", "kit", "limits", "needsYou", "review", "running", "sentAt", "solo", "theme", "type"]);
   });
 });
 
