@@ -99,7 +99,7 @@ fn notes(b: &Board, id: &str) -> Vec<String> {
 fn the_important_squad_starts_on_a_codex_only_board_and_adds_its_teammates_from_the_gallery() {
     let b = board();
     let t = ticket(&b, "Billing");
-    let h = b.hs.create_by("b", &t, vec![], None, None, Some("auto-review-important"), None, &auto()).unwrap();
+    let h = b.hs.create_by("b", &t, vec![], None, None, Some("auto-review-important"), None, &auto(), &CodexOnly.ais()).unwrap();
     let hid = h["id"].as_str().unwrap().to_string();
 
     // Every seat named a gallery entry the board didn't have: each is now a teammate of this board, on Codex with its
@@ -139,7 +139,7 @@ fn the_important_squad_starts_on_a_codex_only_board_and_adds_its_teammates_from_
     // A second start finds them: nothing is added twice and no new line is posted.
     b.hs.close("b", &hid, None, false).unwrap();
     let t2 = ticket(&b, "Billing 2");
-    let h2 = b.hs.create_by("b", &t2, vec![], None, None, Some("auto-review-important"), None, &auto()).unwrap();
+    let h2 = b.hs.create_by("b", &t2, vec![], None, None, Some("auto-review-important"), None, &auto(), &CodexOnly.ais()).unwrap();
     assert_eq!(saved_teammates(&b).len(), 5);
     assert!(!messages(&b, h2["id"].as_str().unwrap()).iter().any(|l| l.starts_with("Added @")));
     assert!(notes(&b, &t2).is_empty());
@@ -150,7 +150,7 @@ fn a_reviewer_security_line_adds_security_from_the_gallery_on_codex() {
     let b = board();
     let t = ticket(&b, "Origin guard");
     // What auto.rs builds for a "Reviewer: security" section: that teammate alone, no lead.
-    let h = b.hs.create_by("b", &t, vec![one_reviewer("security", true)], None, None, None, None, &auto()).unwrap();
+    let h = b.hs.create_by("b", &t, vec![one_reviewer("security", true)], None, None, None, None, &auto(), &CodexOnly.ais()).unwrap();
     let hid = h["id"].as_str().unwrap();
     let saved = saved_teammates(&b);
     assert_eq!(saved.len(), 1);
@@ -164,7 +164,7 @@ fn a_reviewer_security_line_adds_security_from_the_gallery_on_codex() {
 
     // A name that is neither a teammate nor a gallery entry runs as a one-off seat of that role (nothing is saved).
     let t2 = ticket(&b, "Other");
-    let h2 = b.hs.create_by("b", &t2, vec![one_reviewer("perf-checker", false)], None, None, None, None, &auto()).unwrap();
+    let h2 = b.hs.create_by("b", &t2, vec![one_reviewer("perf-checker", false)], None, None, None, None, &auto(), &CodexOnly.ais()).unwrap();
     let p = h2["participants"].as_array().unwrap().iter().find(|p| p["kind"] == "agent").unwrap().clone();
     assert_eq!((p["handle"].as_str(), p["preset"].clone()), (Some("perf-checker"), Value::Null));
     assert_eq!(saved_teammates(&b).len(), 1);
@@ -202,4 +202,64 @@ fn a_gallery_seat_runs_as_the_users_teammate_made_from_it_and_a_swap_picks_anoth
     let h2 = b.hs.create("b", &t2, roster, None, None, Some("looks"), None).unwrap();
     let first = h2["participants"].as_array().unwrap().iter().find(|p| p["kind"] == "agent").unwrap().clone();
     assert_eq!((first["handle"].as_str(), first["preset"].as_str()), (Some("designer"), Some("designer")));
+}
+
+/// An AI source whose read waits until it is let go (like the first probe of each AI's program).
+struct SlowAis {
+    gate: std::sync::Mutex<bool>,
+    open: std::sync::Condvar,
+    entered: std::sync::mpsc::SyncSender<()>,
+}
+
+impl AiSource for SlowAis {
+    fn ais(&self) -> Vec<AiInfo> {
+        let _ = self.entered.try_send(());
+        let mut shut = self.gate.lock().unwrap();
+        while *shut {
+            shut = self.open.wait(shut).unwrap();
+        }
+        CodexOnly.ais()
+    }
+}
+
+fn call(hs: &Huddles, method: &str, path: &str, body: Value) -> (u16, Value) {
+    let parts: Vec<String> = path.split('/').map(String::from).collect();
+    let bytes = body.to_string().into_bytes();
+    let r = ckanban_board_huddles::huddles::routes::Req { method, parts: &parts, query: "", run: None, agent: None, source: Some("ui".into()), body: &bytes, user: None };
+    ckanban_board_huddles::huddles::routes::answer(hs, &r)
+}
+
+#[test]
+fn starting_a_huddle_while_the_ais_are_read_doesnt_hold_up_other_huddles() {
+    let b = board();
+    let t1 = ticket(&b, "Running");
+    let h1 = b.hs.create("b", &t1, vec![json!({ "preset": "security" })], None, None, None, None).unwrap();
+    let hid1 = h1["id"].as_str().unwrap().to_string();
+
+    // From now on reading the AIs waits until the test lets it go.
+    let (entered_tx, entered) = std::sync::mpsc::sync_channel(8);
+    let slow = Arc::new(SlowAis { gate: std::sync::Mutex::new(true), open: std::sync::Condvar::new(), entered: entered_tx });
+    b.team.set_ais(slow.clone());
+    let t2 = ticket(&b, "Starting");
+    let hs = b.hs.clone();
+    let starting = std::thread::spawn(move || call(&hs, "POST", "profiles/b/huddles", json!({ "ticketId": t2, "roster": [{ "preset": "security" }] })));
+    entered.recv_timeout(std::time::Duration::from_secs(10)).expect("the start reads the AIs");
+
+    // Meanwhile the user writes in the other huddle: it goes through at once.
+    let (done_tx, done) = std::sync::mpsc::channel();
+    let hs = b.hs.clone();
+    let path = format!("profiles/b/huddles/{hid1}/messages");
+    let posting = std::thread::spawn(move || {
+        let out = call(&hs, "POST", &path, json!({ "text": "Still here?" }));
+        let _ = done_tx.send(out.0);
+    });
+    let posted = done.recv_timeout(std::time::Duration::from_secs(3));
+
+    *slow.gate.lock().unwrap() = false;
+    slow.open.notify_all();
+    let (status, started) = starting.join().unwrap();
+    posting.join().unwrap();
+    assert_eq!(posted, Ok(201), "a message to another huddle waited for the AIs to be read");
+    assert_eq!(status, 201, "{started}");
+    assert_eq!(started["participants"].as_array().unwrap().iter().filter(|p| p["kind"] == "agent").count(), 1);
 }

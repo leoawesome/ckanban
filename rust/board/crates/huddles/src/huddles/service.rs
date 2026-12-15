@@ -180,6 +180,8 @@ pub struct AutoInput {
     pub roster: Option<Vec<Value>>,
     pub max_cost_usd: Option<f64>,
     pub topic: Option<String>,
+    /// The board's AI states, read before the huddles lock (`Huddles::create_by`).
+    pub ais: Vec<crate::provider::choice::AiInfo>,
 }
 
 /// The session viewer's paging (`before`, `since`, `limit`).
@@ -936,7 +938,7 @@ impl Huddles {
     }
 
     /// `expand`: participants made from one roster entry, with handles not in `taken`.
-    fn expand(&self, e: &Obj, taken: &[String], presets: &[Obj], grant: bool, read_only: bool) -> Vec<Obj> {
+    fn expand(&self, e: &Obj, taken: &[String], presets: &[Obj], grant: bool, read_only: bool, ais: &[crate::provider::choice::AiInfo]) -> Vec<Obj> {
         let t = |k: &str| e.get(k).and_then(Value::as_str).map(js::trim).filter(|x| !x.is_empty());
         let preset = t("preset").and_then(|n| presets.iter().find(|p| s(p, "name") == n));
         let count = e.get("count").and_then(Value::as_f64).unwrap_or(1.0) as usize;
@@ -945,7 +947,6 @@ impl Huddles {
         used.extend(roster::RESERVED_HANDLES.iter().map(|x| x.to_string()));
         let mut out = Vec::new();
         let mut n = 1;
-        let mut ais: Option<Vec<crate::provider::choice::AiInfo>> = None;
         for _ in 0..count {
             let mut handle = base.clone();
             if count > 1 || used.contains(&handle) {
@@ -984,7 +985,6 @@ impl Huddles {
             // Seats name teammates only: the model is the teammate's (an old seat model is ignored).
             p.insert("model".into(), pstr("model").filter(|m| !m.is_empty()).map(Value::from).unwrap_or(Value::Null));
             // The AI, model and effort it runs on: the teammate's, else (a one-off seat) the gallery's AI.
-            let ais = ais.get_or_insert_with(|| self.team.ais());
             let resolved = preset.map(|x| {
                 let mut x = x.clone();
                 crate::team::ai::resolve(&mut x, ais);
@@ -1009,15 +1009,20 @@ impl Huddles {
         out
     }
 
-    /// `create`: start a huddle on a ticket from a roster or a squad (`template`).
+    /// `create`: start a huddle on a ticket from a roster or a squad (`template`). Reads the AIs' states itself: never
+    /// call it under the huddles lock (`op`); the routes read them first and call `create_by`.
     #[allow(clippy::too_many_arguments)]
     pub fn create(&self, slug: &str, host_id: &str, roster_in: Vec<Value>, max_participants: Option<f64>, max_cost: Option<f64>, template: Option<&str>, topic: Option<&Value>) -> R<Obj> {
-        self.create_by(slug, host_id, roster_in, max_participants, max_cost, template, topic, &Origin::default())
+        let ais = self.team.ais();
+        self.create_by(slug, host_id, roster_in, max_participants, max_cost, template, topic, &Origin::default(), &ais)
     }
 
     /// `create` with who started it: an auto huddle (the host's own run) or the host's run because the user asked.
+    /// `ais`: the board's AI states (`Team::ais`), read before the huddles lock: the first read waits for each AI's
+    /// probe, and every other huddle would wait with it. A state that changes after the read is decided again before
+    /// each helper run (`Agents::settle_ai`).
     #[allow(clippy::too_many_arguments)]
-    pub fn create_by(&self, slug: &str, host_id: &str, roster_in: Vec<Value>, max_participants: Option<f64>, max_cost: Option<f64>, template: Option<&str>, topic: Option<&Value>, origin: &Origin) -> R<Obj> {
+    pub fn create_by(&self, slug: &str, host_id: &str, roster_in: Vec<Value>, max_participants: Option<f64>, max_cost: Option<f64>, template: Option<&str>, topic: Option<&Value>, origin: &Origin, ais: &[crate::provider::choice::AiInfo]) -> R<Obj> {
         let Some(host) = self.ticket(slug, host_id) else { return fail(404, format!("ticket {host_id} not found")) };
         if host.json.get("error").and_then(Value::as_str).is_some_and(|e| e.starts_with("corrupt")) {
             return fail(409, format!("ticket {host_id} file is corrupt"));
@@ -1072,7 +1077,7 @@ impl Huddles {
         let topic = templates::topic_input(topic).map_err(|e| Fail::new(400, e))?;
         // Each seat runs as the user's teammate that fills it; a gallery entry the board has no teammate for is added
         // from the gallery first (marked as added by a review or a squad).
-        let (roster_in, added) = self.team.fill_roster(slug, &roster_in, if origin.auto.is_some() { "review" } else { "squad" })?;
+        let (roster_in, added) = self.team.fill_roster(slug, &roster_in, if origin.auto.is_some() { "review" } else { "squad" }, ais)?;
         let presets = self.preset_map(slug);
         let at = now();
         let host_rules = tpl.as_ref().map(|t| js::trim(s(t, "hostRules")).to_string()).filter(|x| !x.is_empty());
@@ -1161,7 +1166,7 @@ impl Huddles {
         for e in &roster_in {
             let e = e.as_object().cloned().unwrap_or_default();
             let taken = Self::handles(&h);
-            let ps = self.expand(&e, &taken, &presets, true, planning);
+            let ps = self.expand(&e, &taken, &presets, true, planning, ais);
             if b(&e, "host")
                 && let Some(first) = ps.first()
             {
@@ -1863,8 +1868,9 @@ impl Huddles {
 
     // ---- participants, findings ----
 
-    /// `addParticipants`: the user, the coordinator or a lead.
-    pub fn add_participants(&self, slug: &str, hid: &str, by: &Obj, e: &Value) -> R<Vec<Obj>> {
+    /// `addParticipants`: the user, the coordinator or a lead. `ais`: the board's AI states, read before the huddles lock
+    /// (as for `create_by`).
+    pub fn add_participants(&self, slug: &str, hid: &str, by: &Obj, e: &Value, ais: &[crate::provider::choice::AiInfo]) -> R<Vec<Obj>> {
         let h = self.get(slug, hid)?;
         Self::assert_open(&h)?;
         if !can_manage(&h, by) {
@@ -1891,12 +1897,12 @@ impl Huddles {
             );
         }
         // The seat runs as the user's teammate that fills it; one the board lacks is added from the gallery first.
-        let (filled, new) = self.team.fill_roster(slug, &[Value::Object(entry)], if is_auto(&h) { "review" } else { "squad" })?;
+        let (filled, new) = self.team.fill_roster(slug, &[Value::Object(entry)], if is_auto(&h) { "review" } else { "squad" }, ais)?;
         let mut entry = filled.into_iter().next().and_then(|v| v.as_object().cloned()).unwrap_or_default();
         let presets = if new.is_empty() { presets } else { self.preset_map(slug) };
         entry.shift_remove("host");
         let planning = self.ticket(slug, s(&h, "hostTicket")).is_some_and(|t| t.status == "planning");
-        let added = self.expand(&entry, &Self::handles(&h), &presets, s(by, "kind") == "human", planning);
+        let added = self.expand(&entry, &Self::handles(&h), &presets, s(by, "kind") == "human", planning, ais);
         let add = added.clone();
         self.update(slug, hid, |x| list_mut(x, "participants").extend(add.into_iter().map(Value::Object)))?;
         let who = added

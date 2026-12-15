@@ -206,6 +206,24 @@ impl Agents {
     }
 }
 
+/// A helper's turn or run worked: the "can run again" note its seat kept (`aiBack`) goes out now, and a later wait or pause
+/// gets its note again. Under the room's lock.
+pub(super) fn ran_ok(h: &Huddles, slug: &str, hid: &str, handle: &str) {
+    let Some(x) = h.load(slug, hid) else { return };
+    let Some(p) = participant(&x, handle) else { return };
+    if p.get("aiHeld").is_none_or(Value::is_null) && p.get("aiBack").is_none_or(Value::is_null) {
+        return;
+    }
+    let back = opt_s(p, "aiBack").map(str::to_string);
+    let mut patch = Map::new();
+    patch.insert("aiHeld".into(), Value::Null);
+    patch.insert("aiBack".into(), Value::Null);
+    let _ = h.update_p(slug, hid, handle, patch);
+    if let Some(n) = back {
+        let _ = h.system(slug, hid, &n, &[]);
+    }
+}
+
 /// Writes a decision on the seat: `aiState`, `runsOn`, its status ("paused" while held), the one alert, the notes.
 fn apply(h: &Huddles, slug: &str, hid: &str, handle: &str, d: &Decision, saved: &str) {
     let Some(x) = h.load(slug, hid) else { return };
@@ -243,6 +261,13 @@ fn apply(h: &Huddles, slug: &str, hid: &str, handle: &str, d: &Decision, saved: 
     if let Step::Run(on) = &d.step {
         patch.insert("runsOn".into(), on.to_json());
     }
+    // The reason whose note is out stays until a run works (`ran_ok`); the "can run again" note waits for that run.
+    if held.is_some() && d.note.is_some() {
+        patch.insert("aiHeld".into(), reason.clone().into());
+    }
+    if let Some(back) = &d.back {
+        patch.insert("aiBack".into(), back.clone().into());
+    }
     let model_note = d.model_note.clone().filter(|_| !b(&p, "modelNoted"));
     if model_note.is_some() {
         patch.insert("modelNoted".into(), true.into());
@@ -265,5 +290,207 @@ fn apply(h: &Huddles, slug: &str, hid: &str, handle: &str, d: &Decision, saved: 
     // A lead that isn't the host: @main collects the findings meanwhile (the host's own move is `host_moved`'s).
     if held.is_some() && !was_held && b(&p, "lead") && opt_s(&x, "host") != Some(handle) && participant(&x, MAIN_HANDLE).is_some() {
         let _ = h.system(slug, hid, &format!("@{MAIN_HANDLE}: @{handle} (a lead) is paused, so collect the findings until it is back."), &[MAIN_HANDLE]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use serde_json::{Map, Value, json};
+
+    use super::apply;
+    use crate::huddles::model::{participant, s};
+    use crate::huddles::seat_ai::{self, Ctx, Step};
+    use crate::huddles::service::Huddles;
+    use crate::provider::choice::{self, AiInfo};
+    use crate::provider::{CLAUDE, CODEX, ModelChoice};
+    use crate::team::Team;
+    use crate::team::ai::AiSource;
+
+    const NOW: f64 = 1_800_000_000_000.0;
+
+    /// Claude ready; Codex ready or at its usage limit for two hours.
+    fn ais(codex_ok: bool) -> Vec<AiInfo> {
+        let mut list = choice::offline_ais();
+        list[0].ready = true;
+        list[1] = AiInfo {
+            id: CODEX,
+            ready: true,
+            why: None,
+            at_limit: !codex_ok,
+            reset_at: (!codex_ok).then(|| ckanban_core::time::iso(NOW + 2.0 * 3_600_000.0)),
+            models: vec![ModelChoice { id: "gpt-6.1-sol".into(), label: "GPT-6.1 Sol".into(), efforts: vec!["medium".into()], default: true, default_effort: None }],
+        };
+        list
+    }
+
+    struct Ready;
+    impl AiSource for Ready {
+        fn ais(&self) -> Vec<AiInfo> {
+            ais(true)
+        }
+    }
+
+    fn clock(_: f64) -> String {
+        "later".into()
+    }
+
+    struct Board {
+        _d: tempfile::TempDir,
+        root: std::path::PathBuf,
+        tickets: Arc<crate::tickets::writer::Tickets>,
+        hs: Arc<Huddles>,
+    }
+
+    /// A board with a teammate @picky the user put on Codex by hand.
+    fn board() -> Board {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("data");
+        let project = d.path().join("project");
+        std::fs::create_dir_all(root.join("profiles/b/tickets")).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        let profile = json!({ "name": "B", "slug": "b", "path": project, "createdAt": "2026-11-01T00:00:00.000Z" });
+        std::fs::write(root.join("profiles/b/profile.json"), profile.to_string()).unwrap();
+        let tickets = crate::tickets::writer::Tickets::new(
+            crate::index::Index::new(&root),
+            Arc::new(crate::bus::Bus::new()),
+            Arc::new(crate::api::StandIn),
+            Arc::new(|s: &str| s.to_string()),
+        );
+        let team = Arc::new(Team::new(&root));
+        team.set_ais(Arc::new(Ready));
+        team.save_preset("b", Some(&json!({ "name": "picky", "prompt": "Check.", "provider": "codex", "providerPicked": true })), Some(&json!("board"))).unwrap();
+        let hs = Huddles::new(&root, team);
+        hs.attach(tickets.clone(), Arc::new(crate::api::StandIn));
+        Board { _d: d, root, tickets, hs }
+    }
+
+    fn huddle(b: &Board, title: &str) -> String {
+        let mut m = Map::new();
+        m.insert("title".into(), title.into());
+        m.insert("body".into(), "Host.".into());
+        let t = b.tickets.create("b", m).unwrap().id.clone();
+        let h = b.hs.create("b", &t, vec![json!({ "preset": "picky" })], None, None, None, None).unwrap();
+        h["id"].as_str().unwrap().to_string()
+    }
+
+    fn picky(b: &Board, hid: &str) -> crate::huddles::model::Obj {
+        participant(&b.hs.get("b", hid).unwrap(), "picky").cloned().unwrap()
+    }
+
+    fn heads_ups(b: &Board, hid: &str) -> usize {
+        std::fs::read_to_string(b.root.join(format!("profiles/b/huddles/{hid}.messages.jsonl")))
+            .unwrap()
+            .lines()
+            .filter(|l| serde_json::from_str::<Value>(l).unwrap()["text"].as_str().unwrap_or("").contains("heads-up"))
+            .count()
+    }
+
+    /// A board with only Claude: signed out, or (its check says) signed in.
+    fn claude_only(signed_in: bool) -> Vec<AiInfo> {
+        let mut list = choice::offline_ais();
+        for a in list.iter_mut() {
+            a.ready = a.id == CLAUDE && signed_in;
+            a.why = (!a.ready).then(|| if a.id == CLAUDE { "Claude isn't signed in.".to_string() } else { "Not installed.".to_string() });
+        }
+        list
+    }
+
+    fn seat_notes(b: &Board, hid: &str, handle: &str) -> Vec<String> {
+        std::fs::read_to_string(b.root.join(format!("profiles/b/huddles/{hid}.messages.jsonl")))
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap()["text"].as_str().unwrap_or("").to_string())
+            .filter(|t| t.starts_with(&format!("@{handle}: ")))
+            .collect()
+    }
+
+    #[test]
+    fn a_claude_only_seat_whose_runs_end_signed_out_says_so_once_across_retries() {
+        let b = board();
+        b.hs.team.save_preset("b", Some(&json!({ "name": "solo", "prompt": "Check.", "provider": "claude", "providerPicked": false })), Some(&json!("board"))).unwrap();
+        let mut m = Map::new();
+        m.insert("title".into(), "Signed out".into());
+        m.insert("body".into(), "Host.".into());
+        let t = b.tickets.create("b", m).unwrap().id.clone();
+        let hid = b.hs.create("b", &t, vec![json!({ "preset": "solo" })], None, None, None, None).unwrap()["id"].as_str().unwrap().to_string();
+        let settle = |signed_in: bool, at: f64| {
+            let p = participant(&b.hs.get("b", &hid).unwrap(), "solo").cloned().unwrap();
+            let d = seat_ai::decide(&p, &Ctx { profile: None, ais: &claude_only(signed_in), now: at, stalled: false, clock: &clock });
+            apply(&b.hs, "b", &hid, "solo", &d, CLAUDE);
+            d
+        };
+        // Its run ended signed out: paused. Then each retry: the check says signed in, the run ends signed out again.
+        assert!(matches!(settle(false, NOW).step, Step::Pause(None)));
+        for i in 1..4 {
+            let at = NOW + f64::from(i) * 900_000.0;
+            assert!(matches!(settle(true, at).step, Step::Run(_)));
+            assert!(matches!(settle(false, at + 1_000.0).step, Step::Pause(None)));
+        }
+        let notes = seat_notes(&b, &hid, "solo");
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].starts_with("@solo: Claude isn't signed in, and no other AI can run. Paused"), "{notes:?}");
+
+        // Signed in for real: the next run works, and only then does the huddle say it is back.
+        assert!(matches!(settle(true, NOW + 4_000_000.0).step, Step::Run(_)));
+        assert_eq!(seat_notes(&b, &hid, "solo").len(), 1);
+        super::ran_ok(&b.hs, "b", &hid, "solo");
+        super::ran_ok(&b.hs, "b", &hid, "solo");
+        let notes = seat_notes(&b, &hid, "solo");
+        assert_eq!(notes[1..], ["@solo: Claude can run again. Back on Claude.".to_string()], "{notes:?}");
+        // Something changed since: a later sign-out gets its note again.
+        assert!(matches!(settle(false, NOW + 5_000_000.0).step, Step::Pause(None)));
+        assert_eq!(seat_notes(&b, &hid, "solo").len(), 3);
+    }
+
+    #[test]
+    fn a_seat_that_cant_run_alerts_the_user_once_even_when_two_settles_race() {
+        let b = board();
+        let hid = huddle(&b, "Limit");
+        let out = ais(false);
+        // Two settles close together decide on the same participant read before either wrote.
+        let p = picky(&b, &hid);
+        let d1 = seat_ai::decide(&p, &Ctx { profile: None, ais: &out, now: NOW, stalled: false, clock: &clock });
+        let d2 = seat_ai::decide(&p, &Ctx { profile: None, ais: &out, now: NOW, stalled: false, clock: &clock });
+        assert!(d1.alert && d2.alert);
+        assert!(matches!(d1.step, Step::Run(ref on) if on.ai == CLAUDE));
+        apply(&b.hs, "b", &hid, "picky", &d1, CODEX);
+        apply(&b.hs, "b", &hid, "picky", &d2, CODEX);
+        assert_eq!(heads_ups(&b, &hid), 1);
+        // A later settle reads the seat again: no second alert.
+        let d3 = seat_ai::decide(&picky(&b, &hid), &Ctx { profile: None, ais: &out, now: NOW + 60_000.0, stalled: false, clock: &clock });
+        assert!(!d3.alert);
+        apply(&b.hs, "b", &hid, "picky", &d3, CODEX);
+        assert_eq!(heads_ups(&b, &hid), 1);
+    }
+
+    #[test]
+    fn a_seat_that_fell_back_starts_on_its_teammates_saved_ai_in_the_next_huddle() {
+        let b = board();
+        let hid = huddle(&b, "First");
+        let p = picky(&b, &hid);
+        let d = seat_ai::decide(&p, &Ctx { profile: None, ais: &ais(false), now: NOW, stalled: false, clock: &clock });
+        apply(&b.hs, "b", &hid, "picky", &d, CODEX);
+        let fell = picky(&b, &hid);
+        assert_eq!(fell["aiState"]["state"], "fallback");
+        assert_eq!(seat_ai::now_ai(&fell), CLAUDE);
+        // Codex is back: this huddle stays on Claude.
+        let again = seat_ai::decide(&fell, &Ctx { profile: None, ais: &ais(true), now: NOW + 60_000.0, stalled: false, clock: &clock });
+        assert!(matches!(again.step, Step::Run(ref on) if on.ai == CLAUDE));
+        b.hs.close("b", &hid, None, false).unwrap();
+
+        // The next huddle seats @picky on Codex again, with no fallback, alert or note carried over.
+        let next = huddle(&b, "Second");
+        let p = picky(&b, &next);
+        assert_eq!(p["savedAi"]["provider"], "codex");
+        assert_eq!(p["savedAi"]["picked"], true);
+        for k in ["aiState", "aiAlerted", "runsOn"] {
+            assert!(p.get(k).is_none_or(Value::is_null), "{k}: {p:?}");
+        }
+        let d = seat_ai::decide(&p, &Ctx { profile: None, ais: &ais(true), now: NOW + 120_000.0, stalled: false, clock: &clock });
+        assert!(matches!(d.step, Step::Run(ref on) if on.ai == CODEX), "{:?}", d.step);
+        assert!(d.note.is_none() && !d.alert);
+        assert_eq!(s(&p, "status"), "idle");
     }
 }

@@ -196,7 +196,7 @@ impl Agents {
         let origin = Origin { auto: Some(AutoStart { reason: reason.clone(), asked, trigger: Some(trigger.clone()) }), by_user: None };
         let topic_v = topic.clone().map(Value::from);
         let tpl = (!template.is_empty()).then_some(template.as_str());
-        let huddle = match h.create_by(slug, host_id, roster.unwrap_or_default(), None, max_cost, tpl, topic_v.as_ref(), &origin) {
+        let huddle = match h.create_by(slug, host_id, roster.unwrap_or_default(), None, max_cost, tpl, topic_v.as_ref(), &origin, &input.ais) {
             Ok(x) => x,
             Err(e) => {
                 // Nothing started: the run may try again with a corrected roster.
@@ -237,7 +237,7 @@ impl Agents {
         let max_cost = input.max_cost_usd.map(|m| m.min(AUTO_MAX_COST_USD));
         let origin = Origin { auto: None, by_user: Some(UserStart { reason: reason.to_string(), asked: input.max_cost_usd }) };
         let topic = input.topic.as_ref().map(|t| Value::from(t.clone()));
-        let huddle = h.create_by(slug, host_id, roster, None, max_cost, template.as_deref(), topic.as_ref(), &origin)?;
+        let huddle = h.create_by(slug, host_id, roster, None, max_cost, template.as_deref(), topic.as_ref(), &origin, &input.ais)?;
         let what = template.unwrap_or_else(|| "custom roster".into());
         self.board.note(slug, host_id, &format!("Huddle started because the user asked in the chat ({what}): {reason}"));
         Ok(huddle)

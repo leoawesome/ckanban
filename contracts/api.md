@@ -1424,7 +1424,9 @@ the running-huddle screen can show "Saved" against "Now" and a status line. The 
     huddle.", "@qa: Codex hit its usage limit. Waiting for it until 14:20 (you picked Codex for @qa); if nothing else
     is going on meanwhile, it carries on with another AI.", "@qa: Claude hit its usage limit, and no other AI can run.
     Paused until 14:20; it carries on by itself then.", "@qa: Codex can run again. Back on Codex GPT-6.1 Sol.". The
-    alert adds " @you: heads-up, you picked Codex for @qa by hand." and tags @you. A fallen-back seat never goes back
+    alert adds " @you: heads-up, you picked Codex for @qa by hand." and tags @you. The "can run again" line goes out
+    once a run on that AI has worked, and a wait or pause for the same reason says nothing new until then (a Claude
+    that keeps ending signed out at each retry gets one note). A fallen-back seat never goes back
     to its saved AI in the same huddle; a run never starts on an AI that can't run.
 - **While waiting or paused** the helper's `status` is `paused` (`statusReason` "Codex hit its usage limit; paused
   until 14:20"). Messages to it wait until it carries on; the first tag from each sender gets "@qa is paused (Codex hit

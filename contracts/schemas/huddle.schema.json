@@ -150,6 +150,8 @@
           "description": "Agents: null, or why it isn't on its saved AI now."
         },
         "aiAlerted": { "type": "boolean", "description": "Its one alert to the user in this huddle went out." },
+        "aiHeld": { "type": ["string", "null"], "description": "The reason whose wait or pause note went out; no new note for it until a run works." },
+        "aiBack": { "type": ["string", "null"], "description": "The \"can run again\" note, posted once a run on that AI works." },
         "modelNoted": { "type": "boolean", "description": "The note that its saved model is gone went out." },
         "galleryNew": { "type": "boolean", "description": "Its teammate was added from the gallery by itself just before it joined." },
         "statusReason": { "type": ["string", "null"] },

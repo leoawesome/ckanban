@@ -85,7 +85,14 @@ const NOT_YET: &str = "not in the Rust board yet";
 /// The answer: (status, JSON); errors as `{ error }`.
 pub fn answer(hs: &Huddles, r: &Req) -> (u16, Value) {
     // Reads go without the lock (a list of every huddle takes a while); changes one at a time.
-    let out = if r.method == "GET" { route(hs, r) } else { hs.op(|hs| route(hs, r)) };
+    let out = if r.method == "GET" {
+        route(hs, r, &[])
+    } else {
+        // Starting a huddle or adding a helper needs the AIs' states, and the first read waits for each AI's probe:
+        // read them before the lock, so other huddles don't wait with it.
+        let ais = if needs_ais(r) { hs.team.ais() } else { Vec::new() };
+        hs.op(|hs| route(hs, r, &ais))
+    };
     match out {
         Ok(x) => x,
         Err(e) => {
@@ -98,7 +105,13 @@ pub fn answer(hs: &Huddles, r: &Req) -> (u16, Value) {
     }
 }
 
-fn route(hs: &Huddles, r: &Req) -> Out {
+/// Whether the request may start a huddle or add a helper: `POST /huddles`, `/huddles/auto`, `/huddles/:id/participants`.
+fn needs_ais(r: &Req) -> bool {
+    let rest = r.parts.get(3..).unwrap_or(&[]);
+    r.method == "POST" && (rest.is_empty() || rest == ["auto"] || (rest.len() == 2 && rest[1] == "participants"))
+}
+
+fn route(hs: &Huddles, r: &Req, ais: &[crate::provider::choice::AiInfo]) -> Out {
     let slug = r.parts[1].as_str();
     if !hs.team.has_board(slug) {
         return Err(Fail::new(404, format!("board {slug} not found")));
@@ -132,6 +145,7 @@ fn route(hs: &Huddles, r: &Req) -> Out {
                 v => Some(number(v).unwrap_or(f64::NAN)),
             },
             topic: str_of("topic"),
+            ais: ais.to_vec(),
         };
         let (h, waiting, template) = hs.runner.read().clone().start_auto(hs, slug, ticket, &input)?;
         let huddle = h.map(|h| hs.view(slug, &h)).unwrap_or(Value::Null);
@@ -164,7 +178,7 @@ fn route(hs: &Huddles, r: &Req) -> Out {
             let roster = get(&b, "roster").and_then(Value::as_array).cloned().unwrap_or_default();
             let max_p = number(get(&b, "maxParticipants")).filter(|x| *x != 0.0 && !x.is_nan());
             let max_c = number(get(&b, "maxCostUsd"));
-            let h = hs.create(slug, &ticket, roster, max_p, max_c, squad.as_deref(), get(&b, "topic"))?;
+            let h = hs.create_by(slug, &ticket, roster, max_p, max_c, squad.as_deref(), get(&b, "topic"), &super::service::Origin::default(), ais)?;
             return Ok((201, hs.view(slug, &h)));
         }
         return Err(Fail::new(404, "not found"));
@@ -221,7 +235,7 @@ fn route(hs: &Huddles, r: &Req) -> Out {
         if m == "POST" && handle.is_none() {
             let b = body(r)?;
             let e = if b.is_null() { json!({}) } else { b };
-            let added = hs.add_participants(slug, &hid, &me, &e)?;
+            let added = hs.add_participants(slug, &hid, &me, &e, ais)?;
             return Ok((201, json!({ "added": added.iter().map(no_token).collect::<Vec<_>>(), "huddle": view(hs)? })));
         }
         if let Some(handle) = handle {

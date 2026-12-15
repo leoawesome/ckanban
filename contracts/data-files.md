@@ -762,7 +762,8 @@ chat.
   or the gallery's AI for a one-off seat; older helpers lack it and read as their
   `provider`), `runsOn {provider, model, effort}` (its latest run), `provider` (its conversation's AI), `aiState` (null,
   or `{state: "fallback"|"waiting"|"paused", since, until, reason, from, to, told?}`), `aiAlerted`, `modelNoted`,
-  `galleryNew`; status `paused` while it waits or is paused. The huddle's `claudeCapped` is true once Claude reached
+  `aiHeld` (the reason whose wait or pause note went out, until a run works), `aiBack` (the "can run again" note,
+  posted once a run works), `galleryNew`; status `paused` while it waits or is paused. The huddle's `claudeCapped` is true once Claude reached
   `maxCostUsd` while helpers on another AI carried on. CORE.
 - `huddles/<h_id>.messages.jsonl`: append-only JSONL of `HuddleMessage` `{ id, seq, ts, from, text, mentions, kind,
   source?, handIn?, provider?, model? }` (`provider`/`model`: the AI and model a helper's run was on when it posted,

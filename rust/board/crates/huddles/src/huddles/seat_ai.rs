@@ -120,6 +120,9 @@ pub struct Decision {
     pub note: Option<String>,
     pub alert: bool,
     pub model_note: Option<String>,
+    /// "@qa: Codex can run again. Back on …": posted once a run on that AI has worked (`aiBack` on the participant
+    /// until then), so a retry that fails the same way again says nothing new.
+    pub back: Option<String>,
 }
 
 /// What `decide` reads besides the participant.
@@ -224,14 +227,17 @@ pub fn decide(p: &Obj, c: &Ctx) -> Decision {
     let on_saved = fell_to.is_none();
     if choice::can_run(c.ais, cur) {
         let (run, model_note) = run_on(cur, &saved, c.profile, c.ais, handle);
-        let note = match kind {
+        let back = match kind {
             "waiting" | "paused" => Some(format!("@{handle}: {} can run again. Back on {}.", provider_name(cur), ai_label(c.ais, cur, run.model.as_deref()))),
             _ => None,
         };
         let keep = (kind == "fallback").then(|| st.map(|s| Value::Object(s.clone()))).flatten();
-        return Decision { step: Step::Run(run), state: keep, note, alert: false, model_note };
+        return Decision { step: Step::Run(run), state: keep, note: None, alert: false, model_note, back };
     }
     let reason = why_not(c.ais, cur);
+    // This reason's wait or pause note is out and no run has worked since (`aiHeld`): a retry that ends the same way
+    // says nothing new.
+    let told = text(p, "aiHeld") == Some(reason.as_str());
     let picked = on_saved && saved.picked;
     let alert = picked && !b(p, "aiAlerted");
     let reset = reset_ms(info(c.ais, cur));
@@ -242,16 +248,16 @@ pub fn decide(p: &Obj, c: &Ctx) -> Decision {
     {
         // A reset that already passed while the AI still says it is out: look again a minute later.
         let until = if r > c.now { r } else { c.now + MIN_RECHECK_MS };
-        let note = (kind != "waiting").then(|| {
+        let note = (kind != "waiting" && !told).then(|| {
             format!("@{handle}: {reason}. Waiting for it until {} (you picked {} for @{handle}); if nothing else is going on meanwhile, it carries on with another AI.", (c.clock)(until), provider_name(cur))
         });
-        return Decision { step: Step::Wait(until), state: Some(state("waiting", &since, Some(until), &reason, cur, None)), note, alert, model_note: None };
+        return Decision { step: Step::Wait(until), state: Some(state("waiting", &since, Some(until), &reason, cur, None)), note, alert, model_note: None, back: None };
     }
     if let Some(next) = choice::stand_in(c.profile, c.ais, cur) {
         let (run, model_note) = run_on(next, &saved, c.profile, c.ais, handle);
         let note = format!("@{handle}: {reason}. On {} for the rest of this huddle.", ai_label(c.ais, next, run.model.as_deref()));
         let since = ckanban_core::time::iso(c.now);
-        return Decision { step: Step::Run(run), state: Some(state("fallback", &since, None, &reason, saved.provider, Some(next))), note: Some(note), alert, model_note };
+        return Decision { step: Step::Run(run), state: Some(state("fallback", &since, None, &reason, saved.provider, Some(next))), note: Some(note), alert, model_note, back: None };
     }
     // No AI can run: until the earliest reset any AI names.
     let earliest = c.ais.iter().filter_map(|i| reset_ms(Some(i))).fold(None, |m: Option<f64>, r| Some(m.map_or(r, |m| m.min(r))));
@@ -260,11 +266,11 @@ pub fn decide(p: &Obj, c: &Ctx) -> Decision {
         Some(_) => Some(c.now + MIN_RECHECK_MS),
         None => None,
     };
-    let note = (kind != "paused").then(|| match until.filter(|_| earliest.is_some_and(|r| r > c.now)) {
+    let note = (kind != "paused" && !told).then(|| match until.filter(|_| earliest.is_some_and(|r| r > c.now)) {
         Some(u) => format!("@{handle}: {reason}, and no other AI can run. Paused until {}; it carries on by itself then.", (c.clock)(u)),
         None => format!("@{handle}: {reason}, and no other AI can run. Paused; it carries on by itself once one can (set one up in Settings)."),
     });
-    Decision { step: Step::Pause(until), state: Some(state("paused", &since, until, &reason, cur, None)), note, alert, model_note: None }
+    Decision { step: Step::Pause(until), state: Some(state("paused", &since, until, &reason, cur, None)), note, alert, model_note: None, back: None }
 }
 
 /// When a paused or waiting seat is due to look again (ms): its `until`, else a check `RECHECK_MS` after it paused.
@@ -549,7 +555,8 @@ mod tests {
         let back = [claude(true, None), codex(true, None)];
         let d = decide(&p, &ctx(&back, false));
         assert!(matches!(d.step, Step::Run(RunOn { ai: CODEX, .. })));
-        assert_eq!(d.note.as_deref(), Some("@qa: Codex can run again. Back on Codex GPT-6.1 Sol."));
+        assert_eq!(d.back.as_deref(), Some("@qa: Codex can run again. Back on Codex GPT-6.1 Sol."));
+        assert_eq!(d.note, None);
         assert_eq!(d.state, None);
     }
 
@@ -589,7 +596,7 @@ mod tests {
         let d = decide(&p2, &ctx(&own, false));
         assert!(matches!(d.step, Step::Run(RunOn { ai: CLAUDE, .. })));
         assert_eq!(d.state, None);
-        assert!(d.note.unwrap().contains("can run again"));
+        assert!(d.back.unwrap().contains("can run again"));
     }
 
     #[test]

@@ -21,15 +21,25 @@ export function usePresets(slug: string, reload: unknown = 0): HuddlePreset[] | 
 
 /** `usePresets` for a form that says when they couldn't load: `presets` stays null then, so nobody is taken for gone. */
 export function usePresetsState(slug: string, reload: unknown = 0): { presets: HuddlePreset[] | null; failed: boolean } {
-  const [s, setS] = useState<{ presets: HuddlePreset[] | null; failed: boolean }>({ presets: null, failed: false });
+  const { value, failed } = useBoardLoad(slug, reload, api.huddlePresets);
+  return { presets: value, failed };
+}
+
+/** One board's data for a form (`load(slug)`; null while it loads). A reload that fails keeps what this board showed;
+ * another board never shows this one's. */
+export function useBoardLoad<T>(slug: string, reload: unknown, load: (slug: string) => Promise<T>): { value: T | null; failed: boolean } {
+  const [s, setS] = useState<{ slug: string; value: T | null; failed: boolean }>({ slug, value: null, failed: false });
   useEffect(() => {
     let live = true;
-    api.huddlePresets(slug).then((presets) => live && setS({ presets, failed: false }), () => live && setS((x) => ({ ...x, failed: true })));
+    load(slug).then(
+      (value) => live && setS({ slug, value, failed: false }),
+      () => live && setS((x) => ({ slug, value: x.slug === slug ? x.value : null, failed: true })),
+    );
     return () => {
       live = false;
     };
   }, [slug, reload]);
-  return s;
+  return s.slug === slug ? { value: s.value, failed: s.failed } : { value: null, failed: false };
 }
 
 /** The board's squads (saved huddles; null while loading). */

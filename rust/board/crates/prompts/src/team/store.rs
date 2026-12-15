@@ -289,9 +289,9 @@ impl Team {
     /// `addedBy`). Seats without a name (a role and a prompt) stay one-off seats. A name with neither stays as it is
     /// (the roster check refuses it). Answers the roster with `preset` set to the filling teammate (`teammate` dropped)
     /// and the teammates added, as saved.
-    pub fn fill_roster(&self, slug: &str, roster: &[Value], added_by: &str) -> Result<(Vec<Value>, Vec<Obj>), Fail> {
-        // A gallery seat needs the AIs: read them before the lock (the first read waits for their probe).
-        let ais = roster.iter().any(|e| e.get("preset").is_some()).then(|| self.ais()).unwrap_or_default();
+    /// `ais`: the board's AI states (`ais`), read by the caller before any lock it holds (the first read waits for each
+    /// AI's probe); a gallery seat is added on them.
+    pub fn fill_roster(&self, slug: &str, roster: &[Value], added_by: &str, ais: &[AiInfo]) -> Result<(Vec<Value>, Vec<Obj>), Fail> {
         let _w = WRITES.lock();
         self.need_board(slug)?;
         let mut own = self.own_teammates(slug);
@@ -311,7 +311,7 @@ impl Team {
             let name = match seats::fill(&own, &seat, pick.as_ref().and_then(Value::as_str).map(str::trim)) {
                 seats::Fill::Teammate(n) => Some(n),
                 seats::Fill::Gallery(g) => {
-                    let r = self.add_from_gallery_locked(slug, &g, Some(Level::Board), Some(added_by), &ais)?;
+                    let r = self.add_from_gallery_locked(slug, &g, Some(Level::Board), Some(added_by), ais)?;
                     let t = r["teammate"].as_object().cloned().unwrap_or_default();
                     let n = t.get("name").and_then(Value::as_str).unwrap_or(&g).to_string();
                     added.push(t);

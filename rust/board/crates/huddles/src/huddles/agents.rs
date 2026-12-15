@@ -616,8 +616,13 @@ impl Agents {
                         (st.pending && !signed_out, st.ctx)
                     };
                     let total = ev.get("total_cost_usd").and_then(Value::as_f64).filter(|x| x.is_finite()).unwrap_or(0.0);
+                    // A turn that worked: its AI can run (a monitor's run stays open long after).
+                    let worked = !signed_out && ev.get("is_error") != Some(&Value::Bool(true));
                     let me = me.clone();
                     let _ = wtx.send(Box::new(move |h: &Huddles| {
+                        if worked {
+                            super::seats::ran_ok(h, &sl, &hi, &ha);
+                        }
                         let cur = h.get(&sl, &hi).ok().and_then(|x| participant(&x, &ha).cloned());
                         if !claude_run {
                             // On the user's plan: no dollars on the roster, the ledger or the cap.
@@ -809,6 +814,7 @@ impl Agents {
             }
             let cur = h.get(&sl, &hi).ok().and_then(|x| participant(&x, &ha).cloned());
             let _ = h.update_p(&sl, &hi, &ha, obj([("sessionStarted", started.into()), ("status", status_after(cur.as_ref(), "idle")), ("idleAt", now_iso().into())]));
+            super::seats::ran_ok(h, &sl, &hi, &ha);
         })
         .await;
         Ok(())

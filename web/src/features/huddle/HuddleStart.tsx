@@ -15,7 +15,7 @@ import { TeammateAvatar, type HuddleSeed, type TeamRequest } from "../team/Team"
 import { RunsOnSheet } from "../team/RunsOnSheet";
 import { aiOf, runsOnText, type RunsOn } from "../team/runsOn";
 import { TOPIC_MAX, ticketTopicText } from "../team/squadText";
-import { draftError, rosterDraft, SquadPicker, startFromDraft, usePresetsState, useTemplates, type RosterDraft, type RosterRow } from "./HuddleRoster";
+import { draftError, rosterDraft, SquadPicker, startFromDraft, useBoardLoad, usePresetsState, useTemplates, type RosterDraft, type RosterRow } from "./HuddleRoster";
 import { applyTemplate, handleBase } from "./huddleText";
 import { capCounts, costSplit, entryTitle, resolveSeat, type Seat } from "./seatText";
 
@@ -24,15 +24,8 @@ const sameRuns = (a: RunsOn, b: RunsOn) => a.provider === b.provider && (a.model
 
 /** The board's teammate gallery (its AIs, entries and default); `reload` fetches it again. `failed`: the last try did. */
 function useGallery(slug: string, reload: unknown): { gallery: TeammateGallery | null; failed: boolean } {
-  const [g, setG] = useState<{ gallery: TeammateGallery | null; failed: boolean }>({ gallery: null, failed: false });
-  useEffect(() => {
-    let live = true;
-    api.teammateGallery(slug).then((gallery) => live && setG({ gallery, failed: false }), () => live && setG((x) => ({ ...x, failed: true })));
-    return () => {
-      live = false;
-    };
-  }, [slug, reload]);
-  return g;
+  const { value, failed } = useBoardLoad(slug, reload, api.teammateGallery);
+  return { gallery: value, failed };
 }
 
 /** No huddle yet: pick who joins and start one by hand. */
