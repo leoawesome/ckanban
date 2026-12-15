@@ -210,12 +210,11 @@
   --plan-seg-w: 8px;
   --plan-mark: 18px;
   --plan-drop-max: 330px;
-  /* A feature chat's "Working now" panel (WorkingNow.tsx): its tallest on a desktop, on a phone, and on a phone with the
-     keyboard open (head plus about one row, the rest scrolls); a task row's least height. */
+  /* The Progress box at the top of a ticket's chat (ProgressBox.tsx): its tallest on a desktop, on a phone, and on a
+     phone with the keyboard open (top row plus about one task row, the rest scrolls). */
   --working-max: 300px;
   --working-max-phone: 330px;
   --working-max-kb: 136px;
-  --working-row-h: 52px;
   /* The shipping moment (features/ship): a spark, the "Shipped" stamp's height, the "Feature landed" banner's check
      and widest size. */
   --ship-spark: 6px;
@@ -1704,39 +1703,77 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 }
 .head-note.fresh { color: var(--text); animation: activity-in var(--dur-base) var(--ease-out); }
 .field-row > .head-note { margin-top: 0; }
-/* The opened ticket's run plan folded to one line at the top of the chat (RunPlanLine.tsx): chevron, "Plan", "Step 3 of
-   7", the step on now, its age, and the bar under them. The list opens as a dropdown floating over the chat. */
-.plan-strip-wrap {
-  position: relative; z-index: var(--z-raised); flex: none; background: var(--chat-bg);
+/* The opened ticket's Progress box at the top of the chat (ProgressBox.tsx). Its top row is this chat's Claude: chevron,
+   face, "Progress", the compact bar (desktop), "Step 3 of 7", the step on now, its time and age; the step list opens as a
+   dropdown floating over the chat. While the feature's tasks run or wait, each is an indented row under it, joined by a
+   line on the left; they scroll inside the box, which never grows past --working-max (less on a phone and with its
+   keyboard open), so the messages and the message box stay in view. The fold button on the right hides the task rows. */
+.progress-wrap {
+  position: relative; z-index: var(--z-raised); flex: none; background: var(--chat-bg); container: progress / inline-size;
   padding: var(--sp-4) max(var(--sp-6), calc((100% - var(--read-max)) / 2)) var(--sp-1);
 }
 /* Above the chat only while its list is open: on the menu layer all the time, it drew over the phone's title sheet. */
-.plan-strip-wrap:has(> .plan-strip.open) { z-index: var(--z-menu); }
-.plan-strip {
-  position: relative;
+.progress-wrap:has(.progress.open) { z-index: var(--z-menu); }
+.progress {
+  position: relative; display: flex; flex-direction: column; max-height: var(--working-max);
   border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface);
 }
-.plan-strip-head {
-  display: flex; align-items: center; gap: var(--sp-3h); width: 100%; min-height: var(--tap); padding: var(--sp-3) var(--sp-4) var(--sp-2h);
-  border: 0; background: none; color: var(--text); font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer;
-  border-radius: var(--r-md) var(--r-md) 0 0;
+/* Its own layer, so the step list dropping from it covers the task rows under it. */
+.pg-top { position: relative; z-index: var(--z-raised); flex: none; display: flex; align-items: stretch; }
+.pg-head {
+  flex: 1; min-width: 0; overflow: hidden; display: flex; align-items: center; gap: var(--sp-3h); min-height: var(--tap); padding: var(--sp-2h) var(--sp-4);
+  border: 0; border-radius: var(--r-md); background: none; color: var(--text); font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer;
 }
-.plan-strip-head:hover { background: var(--surface-2); }
-.plan-strip-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.plan-strip-chev { flex: none; color: var(--muted); transition: transform var(--dur-fast) var(--ease-out); }
-.plan-strip.open .plan-strip-chev { transform: rotate(90deg); }
-.plan-strip-lbl { flex: none; font-weight: 600; }
-.plan-strip-cnt { flex: none; font-weight: 600; color: var(--info); white-space: nowrap; }
-.plan-strip-cur { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.plan-strip-time { flex: none; color: var(--info); font-size: var(--fs-xs); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.plan-strip-age { flex: none; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
-.plan-strip-bar { margin: 0 var(--sp-4) var(--sp-3h); }
-/* Phones, a finished plan with nothing left open: one plain 44px row across the chat, no box and no bar (RunPlanLine.tsx). */
-.plan-strip-wrap.slim { padding: 0; border-bottom: 1px solid var(--border); }
-.plan-strip.slim { border: 0; border-radius: 0; background: none; }
-.plan-strip.slim .plan-strip-head { min-height: var(--tap); padding: 0 var(--sp-5); border-radius: 0; }
-.plan-strip.slim .plan-drop { left: var(--sp-4); right: var(--sp-4); }
-.plan-strip.ended .plan-strip-lbl, .plan-strip.ended .plan-strip-cnt, .plan-strip.ended .plan-strip-cur { color: var(--muted); }
+.progress.has-tasks .pg-head { border-radius: var(--r-md) 0 0 0; }
+.pg-head.static { cursor: default; }
+button.pg-head:hover, .pg-fold:hover, .pg-kid-btn:hover { background: var(--surface-2); }
+.pg-head:focus-visible, .pg-fold:focus-visible, .pg-kid-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.pg-chev, .pg-kid-chev, .pg-fold-chev { flex: none; color: var(--muted); transition: transform var(--dur-fast) var(--ease-out); }
+.progress.open .pg-chev, .pg-kid.open .pg-kid-chev { transform: rotate(90deg); }
+.pg-chev.none, .pg-kid-chev.none { visibility: hidden; }
+.pg-face, .pg-kid-face { flex: none; display: inline-flex; }
+.pg-lbl { flex: none; font-weight: 600; }
+.pg-bar, .pg-kid-bar { flex: none; }
+.pg-cnt { flex: none; font-weight: 600; color: var(--info); white-space: nowrap; }
+.pg-cur { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pg-cur.muted { color: var(--muted); }
+.pg-cur .plan-tag { margin-left: 0; }
+.pg-time { flex: none; color: var(--info); font-size: var(--fs-xs); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pg-age { flex: none; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* A narrow chat column (the desktop split view): the step on now keeps its room; "updated N min ago" gives way while
+   the step's own time shows. */
+@container progress (max-width: 640px) { .pg-top .pg-age.with-time { display: none; } }
+.progress.ended .pg-top .pg-lbl, .progress.ended .pg-top .pg-cnt, .progress.ended .pg-top .pg-cur { color: var(--muted); }
+/* The fold button: "2 tasks" and a chevron that points up while the rows show. */
+.pg-fold {
+  flex: none; display: inline-flex; align-items: center; gap: var(--sp-2); min-width: var(--tap); min-height: var(--tap); padding: 0 var(--sp-4);
+  border: 0; border-radius: 0 var(--r-md) 0 0; background: none; color: var(--muted); font: inherit; font-size: var(--fs-xs); white-space: nowrap; cursor: pointer;
+}
+.pg-fold[aria-expanded="false"] { border-radius: 0 var(--r-md) var(--r-md) 0; }
+.pg-fold[aria-expanded="true"] .pg-fold-chev { transform: rotate(180deg); }
+/* The task rows: the line on the left starts under Claude's face; the rows scroll while the top row stays. */
+.pg-tasks { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 var(--sp-4) var(--sp-2h); }
+.pg-kids { margin-left: calc(var(--sp-4) + 2 * var(--sp-3h)); padding-left: var(--sp-3); border-left: 2px solid var(--border); }
+.pg-kid-btn {
+  display: flex; align-items: center; gap: var(--sp-3); width: 100%; min-height: var(--sp-7); padding: var(--sp-1) var(--sp-2);
+  border: 0; border-radius: var(--r-sm); background: none; color: var(--text); font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer;
+}
+.pg-kid-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pg-kid-btn .pg-cnt { font-size: var(--fs-xs); }
+.pg-kid-wait { flex: none; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
+/* A task's unfolded plan lines up under its name. */
+.pg-kid-body { padding: var(--sp-1) var(--sp-2) var(--sp-3) var(--sp-7); }
+.pg-kid-body .plan-step-row { font-size: var(--fs-sm); padding: var(--sp-2) 0; }
+.pg-kid-body .plan-step-row:not(:last-child)::before { top: calc(var(--sp-2) + var(--plan-mark) + var(--sp-1)); bottom: calc(-1 * var(--sp-2)); }
+.pg-kid-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 0 var(--sp-4); margin-top: var(--sp-2h); font-size: var(--fs-xs); color: var(--muted); }
+.pg-open, .pg-all { display: inline-flex; align-items: center; gap: var(--sp-1); min-height: var(--sp-7); padding: 0; font-size: var(--fs-xs); font-weight: 600; color: var(--accent-text); }
+.pg-all { margin: var(--sp-1) 0 0 calc(var(--sp-7) + var(--sp-4) + var(--sp-1)); }
+/* Phones, a finished plan with nothing left open and no task: one plain 44px row across the chat, no box (ProgressBox.tsx). */
+.progress-wrap.slim { padding: 0; border-bottom: 1px solid var(--border); }
+.progress.slim { border: 0; border-radius: 0; background: none; }
+.progress.slim .pg-head { min-height: var(--tap); padding: 0 var(--sp-5); border-radius: 0; }
+.progress.slim .plan-drop { left: var(--sp-4); right: var(--sp-4); }
+@media (pointer: coarse) { .pg-kid-btn, .pg-open, .pg-all, .ft-plan-btn { min-height: var(--tap); } }
 .plan-drop {
   position: absolute; left: -1px; right: -1px; top: calc(100% + var(--sp-2h)); max-height: min(var(--plan-drop-max), var(--plan-drop-room, 60vh)); overflow-y: auto;
   padding: var(--sp-3) var(--sp-5) var(--sp-3h); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow-pop);
@@ -1779,12 +1816,18 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .plan-tag.added { background: var(--accent-soft); color: var(--accent-text); }
 .plan-tag.open { background: var(--warn-soft); color: var(--warn); }
 .plan-tag.slow { background: var(--surface-2); color: var(--text); }
-.plan-strip-cur .plan-tag { margin-left: 0; }
-@media (prefers-reduced-motion: reduce) { .plan-bar i.doing { animation: none; } .plan-strip-chev { transition: none; } .plan-drop { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .plan-bar i.doing { animation: none; } .pg-chev, .pg-kid-chev, .pg-fold-chev { transition: none; } .plan-drop { animation: none; } }
 @media (max-width: 720px) {
-  .plan-strip-wrap { padding: var(--sp-3h) var(--sp-4) var(--sp-1); }
-  .plan-strip-head { font-size: var(--fs-md); min-height: calc(var(--tap) + var(--sp-2)); }
-  .plan-strip-lbl { display: none; }
+  .progress-wrap { padding: var(--sp-3h) var(--sp-4) var(--sp-1); }
+  .progress { max-height: var(--working-max-phone); }
+  .pg-head { font-size: var(--fs-md); min-height: calc(var(--tap) + var(--sp-2)); gap: var(--sp-3); }
+  .pg-fold { font-size: var(--fs-sm); }
+  .pg-kid-btn { min-height: var(--tap); font-size: var(--fs-md); }
+  .pg-kid-btn .pg-cnt, .pg-kid-wait { font-size: var(--fs-sm); }
+  .pg-kid-body .plan-step-row { font-size: var(--fs-md); }
+  .pg-open, .pg-all { min-height: var(--tap); font-size: var(--fs-md); }
+  /* Keyboard open: the box keeps its top row and about one task row, the rest scrolls, so the message box stays in view. */
+  .kb-open .progress { max-height: var(--working-max-kb); }
   .plan-step-row { font-size: var(--fs-lg); padding: var(--sp-3) 0; }
   .plan-step-row:not(:last-child)::before { top: calc(var(--sp-3) + var(--plan-mark) + var(--sp-2)); bottom: calc(-1 * var(--sp-3)); }
   .plan-step-row .plan-mark { margin-top: var(--sp-2); }
@@ -2173,63 +2216,6 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .live-action { min-width: 0; overflow-wrap: anywhere; color: var(--text); }
 .live-meta, .working-time { flex: none; font-variant-numeric: tabular-nums; }
 .turn.working .stall-actions, .turn.working .btn { align-self: flex-start; }
-/* A main ticket's "Working now" panel above the message box (WorkingNow.tsx): a head that folds it to one line, then one
-   row per task working (chevron, face, name, then bar · "Step 2 of 6" · step on now · age); a row unfolds its plan. */
-/* It gives way first when the chat is short (phone keyboard, a tall header): it shrinks down to its head and its list
-   scrolls, so the message box always stays in view. */
-.working-now {
-  flex: 0 1 auto; display: flex; flex-direction: column; max-height: var(--working-max); min-height: calc(var(--tap) + 2 * var(--sp-1));
-  border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface);
-}
-.panel-main .working-now { margin: 0 max(var(--sp-6), calc((100% - var(--read-max)) / 2)) var(--sp-3); }
-.wn-head {
-  flex: none; display: flex; align-items: center; gap: var(--sp-3); width: 100%; min-height: var(--tap); padding: var(--sp-2h) var(--sp-4);
-  border: 0; border-radius: var(--r-md); background: none; color: var(--text); font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer;
-}
-.working-now.open .wn-head { border-radius: var(--r-md) var(--r-md) 0 0; }
-.wn-head:hover, .wn-btn:hover { background: var(--surface-2); }
-.wn-head:focus-visible, .wn-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.wn-count { color: var(--muted); }
-.wn-sum { margin-left: auto; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
-.wn-chev { flex: none; color: var(--muted); transition: transform var(--dur-fast) var(--ease-out); }
-.working-now.open > .wn-head .wn-chev, .wn-row.open > .wn-btn .wn-chev { transform: rotate(90deg); }
-.wn-chev.none { visibility: hidden; }
-.wn-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-top: 1px solid var(--border); }
-.wn-row + .wn-row { border-top: 1px solid var(--border); }
-.wn-btn {
-  display: grid; grid-template-columns: var(--sp-4) var(--sp-6) minmax(0, 1fr); column-gap: var(--sp-3h); row-gap: var(--sp-1); align-items: center;
-  width: 100%; min-height: var(--working-row-h); padding: var(--sp-3) var(--sp-4);
-  border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer;
-}
-.wn-btn > .wn-chev, .wn-face { grid-row: span 2; }
-.wn-face { display: inline-flex; }
-.wn-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); font-weight: 600; }
-.wn-line { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; font-size: var(--fs-xs); }
-.wn-step-no { flex: none; font-weight: 600; color: var(--info); white-space: nowrap; }
-.wn-cur { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wn-age { flex: none; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
-/* The unfolded plan lines up under the task's name. */
-.wn-body { padding: var(--sp-1) var(--sp-4) var(--sp-3h) calc(var(--sp-4) + var(--sp-4) + var(--sp-6) + 2 * var(--sp-3h)); }
-.wn-body .plan-step-row { font-size: var(--fs-sm); padding: var(--sp-2) 0; }
-.wn-body .plan-step-row:not(:last-child)::before { top: calc(var(--sp-2) + var(--plan-mark) + var(--sp-1)); bottom: calc(-1 * var(--sp-2)); }
-.wn-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 0 var(--sp-4); margin-top: var(--sp-2h); font-size: var(--fs-xs); color: var(--muted); }
-.wn-open { display: inline-flex; align-items: center; gap: var(--sp-1); min-height: var(--sp-7); padding: 0; font-size: var(--fs-xs); font-weight: 600; color: var(--accent-text); }
-@media (prefers-reduced-motion: reduce) { .wn-chev { transition: none; } }
-@media (pointer: coarse) { .wn-open, .ft-plan-btn { min-height: var(--tap); } }
-@media (max-width: 720px) {
-  .working-now { max-height: var(--working-max-phone); }
-  .panel-main .working-now { margin: 0 var(--sp-3) var(--sp-3); }
-  .wn-head { font-size: var(--fs-lg); min-height: calc(var(--tap) + var(--sp-1)); }
-  .wn-sum { font-size: var(--fs-sm); }
-  .wn-name { font-size: var(--fs-lg); }
-  .wn-line { font-size: var(--fs-md); }
-  .wn-btn { min-height: calc(var(--working-row-h) + var(--sp-3)); }
-  .wn-body { padding-left: calc(var(--sp-4) + var(--sp-4) + var(--sp-6)); }
-  .wn-body .plan-step-row { font-size: var(--fs-md); }
-  .wn-open { min-height: var(--tap); font-size: var(--fs-md); }
-  /* Keyboard open: the panel keeps a short list that scrolls, so the message box and some chat stay in view. */
-  .kb-open .working-now { max-height: var(--working-max-kb); }
-}
 @media (prefers-reduced-motion: reduce) { .reply-text.writing .md > :last-child::after { animation: none; } }
 
 /* A run that ended with an error */

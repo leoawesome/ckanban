@@ -39,7 +39,7 @@ export interface ProgressLine {
   step: number;
   /** "Step 3 of 7" while the run works, "5 of 7 done" after it. */
   label: string;
-  /** "3 of 7": the label's short form for a phone ("5 of 7 done" after the run). */
+  /** "3/7": the label's short form for a phone ("5 of 7 done" after the run). */
   short: string;
   /** The bar's pieces, one per step not dropped; no piece is "doing" once the run is over. */
   segs: PlanSeg[];
@@ -67,7 +67,7 @@ export function progressLine(plan: PlanLike | null | undefined, live: boolean): 
   const segs: PlanSeg[] = kept.map((i) => i.state === "done" ? "done" : live && i === current ? "doing" : "todo");
   return {
     done, total, pct: Math.round((done / total) * 100), count: `${done} of ${total}`,
-    step, label: live ? `Step ${step} of ${total}` : `${done} of ${total} done`, short: live ? `${step} of ${total}` : `${done} of ${total} done`,
+    step, label: live ? `Step ${step} of ${total}` : `${done} of ${total} done`, short: live ? `${step}/${total}` : `${done} of ${total} done`,
     segs, alt: `${done} of ${total} steps done`, text, live, left: live ? 0 : open,
   };
 }

@@ -89,7 +89,6 @@ import { keepSame, MemoBlock } from "./chatMemo";
 import { recentOutputs } from "../files/outputsOnce";
 import { useStop } from "./useStop";
 import { WaitingCard, UserText, WakeNote, type Block, speaker, OLD_LINE_MIN_TOKENS, before, CARDS, group, HANDOFF_RETRY_MS, SENDING_RECHECK_MS, UNREADABLE, RESEND, RETRY, REFINE, ChatFiles, delivered, OPEN_REUSE_MS, SIDE_WAIT_MS } from "./ChatParts";
-import { WorkingNow } from "./WorkingNow";
 import { useChatForms, type CardActions } from "./useChatForms";
 import { useChatSend } from "./useChatSend";
 import { QuickReplies } from "./QuickReplies";
@@ -1418,9 +1417,6 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           undo={(files) => api.undoRewind(slug, ticket.id, files)} />
       )}
       {undone && !undo && <UndoneNote line={undone} onClose={() => setUndone(null)} />}
-      {/* Tasks of this feature working now, each with its plan: live state, gone when none runs (results and questions
-          come as their own blocks in the conversation). */}
-      <WorkingNow ticket={ticket} tickets={tickets} onOpenTicket={onOpenTicket} />
       {waiting.length > 0 && <WaitingButton items={waiting} onPick={pickWaiting} />}
       {turnBarShown && turnBar?.render(barForForm ? () => showOpenForm("start") : null)}
       {need && (

@@ -67,7 +67,7 @@ test("the bar's pieces, the step label and its text alternative", () => {
   const l = progressLine(plan(["done", "done", "doing", "todo", "dropped", "todo", "todo", "todo"]), true)!;
   expect(l.segs).toEqual(["done", "done", "doing", "todo", "todo", "todo", "todo"]);
   expect(l.label).toBe("Step 3 of 7");
-  expect(l.short).toBe("3 of 7");
+  expect(l.short).toBe("3/7");
   expect(l.alt).toBe("2 of 7 steps done");
   // No doing step: the first to-do is the one on now.
   expect(progressLine(plan(["done", "todo", "todo"]), true)!.segs).toEqual(["done", "doing", "todo"]);
