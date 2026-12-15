@@ -333,6 +333,13 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
 /* The status pill gives way first, cut at its end (the run count comes first), so New ticket stays on screen. */
 .topbar > .pill { flex-shrink: 1; min-width: 60px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .topbar > .usage { flex-shrink: 1; min-width: 64px; }
+/* In a full header the meter track gives way: it is cut at the usage strip's end (every meter is also in the usage
+   popup) instead of spilling over the pill beside it. A meter's tip hangs from .usage (its wrap is not positioned and
+   sits under the meter in its static place), so the cut never cuts a tip. */
+.topbar .usage > .plan-meters { flex-shrink: 1; min-width: 0; overflow-x: clip; }
+.topbar .plan-meter-wrap { position: static; display: block; }
+.topbar .plan-meter-wrap > .plan-meter { display: flex; }
+.topbar .plan-tip { left: auto; top: auto; margin-top: var(--sp-3); }
 .topbar .usage-pill { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .brand { display: flex; align-items: center; gap: var(--sp-3); font-weight: 700; letter-spacing: -0.01em; }
 .logo { flex: none; display: block; }
@@ -7699,8 +7706,9 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 /* ============ Looks (features/looks/): the switch, the Looks list and the board area a look draws ============
    Remove this block with the folder to take looks out. */
 .look-switch { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
-.topbar > .look-switch { flex-shrink: 1; }
-.look-seg { flex-shrink: 1; min-width: 0; border-radius: var(--r-pill); }
+/* The switch keeps its natural width in the top bar (its words are short; a long name of the user's own look stops at
+   --look-switch-max with "…"): the usage strip and the Restart pill give way first (.topbar rules at the top). */
+.look-seg { flex-shrink: 0; border-radius: var(--r-pill); }
 .look-seg button { border-radius: var(--r-pill); max-width: var(--look-switch-max); overflow: hidden; text-overflow: ellipsis; touch-action: manipulation; }
 .look-seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .look-area { flex: 1; min-height: 0; position: relative; display: flex; }
