@@ -289,13 +289,12 @@ fn answer(fun: &str, a: &[Value]) -> Value {
         },
         "normalizeUpdate" => {
             let base = notify_settings::normalize_from_file(&a[1]).unwrap();
-            match notify_settings::normalize(&a[0], &base, false) {
+            match notify_settings::normalize(&a[0], &base) {
                 Ok(v) => v,
                 Err(e) => json!({ "threw": e }),
             }
         }
         "isNtfy" => notify_settings::is_ntfy(&a[0]).into(),
-        "maskToken" => notify_settings::mask_token(&s(&a[0])).into(),
         "headerValue" => channels::header_value(&s(&a[0])).into(),
         "cutBytes" => channels::cut_bytes(&s(&a[0]), f(&a[1]) as usize).into(),
         "ntfyRequest" => {

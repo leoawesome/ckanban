@@ -171,7 +171,7 @@ function GalleryEditor({ slug, boardName, entry, gallery, taken, showFrom, onAdd
 }) {
   const name = freeName(entry.name, taken);
   const draft: EditorDraft = {
-    name, prompt: entry.prompt, provider: entry.provider, model: entry.model, effort: entry.effort,
+    name, prompt: entry.prompt, provider: entry.provider, model: entry.model, effort: entry.effort, account: null,
     mode: entry.mode, lead: entry.lead, canEdit: entry.canEdit, workspace: entry.workspace, gallery: entry.name,
   };
   return (

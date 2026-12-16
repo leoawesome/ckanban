@@ -44,7 +44,7 @@ const STACK_BELOW = 760;
 type View = "teammates" | "templates" | "huddles" | "notes" | "learned";
 /** A new teammate from scratch, on the board's default AI for new teammates (the gallery's). */
 const emptyDraft = (g: TeammateGallery | null): EditorDraft => ({
-  name: "", prompt: "", provider: g?.default.provider ?? "claude", model: g?.default.model ?? null, effort: g?.default.effort ?? null,
+  name: "", prompt: "", provider: g?.default.provider ?? "claude", model: g?.default.model ?? null, effort: g?.default.effort ?? null, account: null,
   mode: "tagged", lead: false, canEdit: false, workspace: "shared",
 });
 

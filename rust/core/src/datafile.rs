@@ -91,15 +91,11 @@ pub mod formats {
     pub const BOARD_BROWSERS: Format = f(PRETTY, false, FixedTmp, false);
     // Spend history
     pub const SPEND_DAYS: Format = f(COMPACT, true, Atomic, false);
-    pub const TELEGRAM_SPEND: Format = f(COMPACT, true, Atomic, false);
     pub const USAGE_WINDOWS: Format = f(COMPACT, false, Atomic, false);
     // State
     pub const MESSAGES: Format = f(COMPACT, true, FixedTmp, false);
     pub const WAITS: Format = f(Layout::Indent(1), true, FixedTmp, false);
     pub const HELPER_STATE: Format = f(Layout::Indent(1), true, Atomic, false);
-    pub const TELEGRAM_STORE: Format = f(COMPACT, true, FixedTmp, true);
-    pub const TELEGRAM_OFFSET: Format = f(COMPACT, true, FixedTmp, false);
-    pub const TELEGRAM_FRONTDESK: Format = f(COMPACT, true, Atomic, false);
     // Caches
     pub const SESSION_SUMMARIES: Format = f(COMPACT, false, Atomic, false);
     pub const USAGE_LAST: Format = f(COMPACT, false, Atomic, false);

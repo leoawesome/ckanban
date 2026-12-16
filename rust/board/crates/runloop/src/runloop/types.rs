@@ -86,8 +86,6 @@ pub struct ChatOptions {
     pub fresh: bool,
     /// "Send anyway" on an old chat: keep the chat as it is (no automatic fresh chat for this message).
     pub keep: bool,
-    /// From Telegram: `{updateId, tg}`.
-    pub telegram: Option<Value>,
     /// Start a new run for it rather than steering one already going.
     pub next_run: bool,
     /// A later item of an automation's thread: `{loopId, name}`.
@@ -119,9 +117,6 @@ impl ChatOptions {
         }
         if let Some(f) = &self.from {
             m.insert("from".into(), f.clone());
-        }
-        if let Some(t) = &self.telegram {
-            m.insert("telegram".into(), t.clone());
         }
         if let Some(o) = &self.outside {
             m.insert("outside".into(), o.clone());

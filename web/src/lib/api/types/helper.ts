@@ -41,15 +41,12 @@ export interface NotifyState {
   lastError: string | null;
   /** A browser on this Mac gets notifications: they replace the macOS banner. */
   macBrowser: boolean;
-  /** This request came from this Mac, not phone access: only the Mac turns Telegram messages back on or pairs. */
-  local?: boolean;
   /** The helper groups routine waits and interrupts only for urgent ones (Settings → Helper). */
   helper: boolean;
   /** The phone push channel. */
   push: boolean;
   /** The web address channel (ntfy or JSON); the address is kept while it is off. */
   webhookOn: boolean;
-  telegram: TelegramState;
   channels: ChannelState[];
   phoneReady: boolean;
   /** "I can only reach you on this Mac" until a phone channel works. */
@@ -61,45 +58,15 @@ export interface NotifyState {
 
 /** One channel as Settings lists it (src/helper/notify.ts ChannelState). */
 export interface ChannelState {
-  name: "mac" | "push" | "webhook" | "telegram";
+  name: "mac" | "push" | "webhook";
   label: string;
   on: boolean;
   ready: boolean;
   detail: string;
 }
 
-/** Telegram, never the token itself. status: off | no-token | connecting | ok | error. */
-export interface TelegramState {
-  on: boolean;
-  tokenSet: boolean;
-  tokenMasked: string;
-  paired: boolean;
-  chatName: string | null;
-  pairedAt: string | null;
-  status: string;
-  error: string | null;
-  botName: string | null;
-  pairing: { expiresAt: string } | null;
-  pairError: string | null;
-  /** A typed reply that answers a ticket's question is shown back with Send and Cancel first. */
-  askTyped: boolean;
-  /** "Take messages from Telegram" (off: Pause here, or /lock in Telegram; only this Mac turns it back on). */
-  takeMessages: boolean;
-  /** When /lock in Telegram turned it off, or null. */
-  lockedAt: string | null;
-  /** "Spent from Telegram today" in USD. */
-  spentToday: number;
-  /** The front desk's daily limit (USD) and what it spent today. */
-  deskCapUsd: number;
-  deskSpentToday: number;
-  /** "Front desk lives on": the board whose Ask tab holds the Telegram front desk. */
-  frontDesk: string | null;
-  boards: { slug: string; name: string }[];
-}
-
 export type NotifyPatch = Partial<Pick<NotifyState, "webhookUrl" | "format" | "mac" | "helper" | "push" | "webhookOn">> & {
   kinds?: Partial<Record<NotifyKind, boolean>>;
-  telegram?: { on?: boolean; token?: string; askTyped?: boolean; takeMessages?: boolean; frontDesk?: string; deskCapUsd?: number };
 }
 
 export interface InboxItem {

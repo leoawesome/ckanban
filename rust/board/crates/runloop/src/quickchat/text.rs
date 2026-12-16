@@ -60,7 +60,7 @@ pub fn quick_chat_note(name: &Value, slug: &str, path: &Value) -> String {
     .join(" ")
 }
 
-/// What a normal quick chat (never the Telegram front desk) adds to `quick_chat_note`: the board's saved key names
+/// What a quick chat adds to `quick_chat_note`: the board's saved key names
 /// (never a value), the key box and Connect box rules and the plain-words line.
 pub fn quick_chat_keys_note(names: &[String]) -> String {
     let saved = if names.is_empty() {

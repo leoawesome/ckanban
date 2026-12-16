@@ -117,10 +117,6 @@ pub fn create(w: &Writes, req: &Req) -> Result<Reply, Refusal> {
         p.insert("ultracode".into(), true.into());
     }
     let ai = ai_settings(&b)?;
-    // Only the user picks the front desk's AI (as in PATCH).
-    if ai.get(crate::provider::FRONT_DESK_AI).is_some_and(|v| !v.is_null()) && (req.run.is_some() || req.huddle || !(req.user)()) {
-        return Err(super::routes::user_only_refusal("Choosing the AI of the Telegram front desk"));
-    }
     p.extend(ai.into_iter().filter(|(_, v)| !v.is_null()));
     if b.get("folderTurns") == Some(&Value::Bool(true)) {
         p.insert("folderTurns".into(), true.into());
@@ -151,7 +147,7 @@ fn ai_settings(b: &Map<String, Value>) -> Result<Map<String, Value>, Refusal> {
         }
         out.insert("provider".into(), if id.is_empty() { Value::Null } else { id.into() });
     }
-    // Which AI runs the board's huddle helpers, Telegram front desk and short helper answers (null or "": Claude).
+    // Which AI runs the board's huddle helpers and short helper answers (null or "": Claude).
     for k in crate::provider::HELPER_AI_KEYS {
         if let Some(v) = b.get(k) {
             let id = v.as_str().unwrap_or("");
@@ -281,15 +277,6 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
     }
     if let Some(v) = b.get("taskModels") {
         set(&mut next, "taskModels", parse_task_models(v).map_err(bad)?);
-    }
-    // The Telegram front desk answers messages from outside: only the user changes the AI it runs on (the same value
-    // again, as every Save of the settings sends, is fine).
-    let desk_ai = |v: Option<&Value>| v.and_then(Value::as_str).filter(|x| !x.is_empty() && *x != CLAUDE).map(str::to_string);
-    if b.contains_key(crate::provider::FRONT_DESK_AI)
-        && desk_ai(b.get(crate::provider::FRONT_DESK_AI)) != desk_ai(next.get(crate::provider::FRONT_DESK_AI))
-        && (req.run.is_some() || req.huddle || !(req.user)())
-    {
-        return Err(user_only_refusal("Choosing the AI of the Telegram front desk"));
     }
     for (k, v) in ai_settings(&b)? {
         set(&mut next, &k, v);

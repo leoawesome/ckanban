@@ -1,6 +1,6 @@
 //! The helper's routes in board mode (from `src/api/notify.ts` and `ticket-info.ts`): `/api/messages...` (the
 //! messages the board sent the user), `/api/helper...` (status and helper lines, settings, "What the helper knows
-//! about you", taps), `/api/notify...` (notification settings, the test, Telegram pairing asked of the satellite),
+//! about you", taps), `/api/notify...` (notification settings, the test),
 //! `/api/push...` (phone push devices) and a ticket's `POST .../notify` (notify_user).
 
 use std::sync::Arc;
@@ -216,7 +216,7 @@ async fn settings(h: &Helper, r: &Req) -> Answer {
     }
     if p.len() == 1 && m == "POST" {
         let patch = body(r)?;
-        // Where messages go (the web address, ntfy, the Telegram bot and its token) is the user's alone: a run's
+        // Where messages go (the web address, ntfy) is the user's alone: a run's
         // shell or another program could point every message, full text included, at its own address.
         (r.user)("Changing notification settings".into()).await?;
         return n.update(&patch, r.local).await;
@@ -224,19 +224,6 @@ async fn settings(h: &Helper, r: &Req) -> Answer {
     if p.get(1).map(String::as_str) == Some("test") && m == "POST" {
         let b = body(r)?;
         return Ok(n.test(str_of(&b, "profile"), r.local).await);
-    }
-    if p.len() == 3 && p[1] == "telegram" && p[2] == "pair" && m == "POST" {
-        (r.user)("Pairing Telegram".into()).await?;
-        // Whoever pairs gets to answer tickets from that chat: only this Mac, so a lost phone can't pair a new chat.
-        if !r.local {
-            return Err((403, super::notify::TG_PAIR_FROM_MAC.into()));
-        }
-        let b = body(r)?;
-        return n.pair(str_of(&b, "board"), r.local).await;
-    }
-    if p.len() == 3 && p[1] == "telegram" && p[2] == "unpair" && m == "POST" {
-        (r.user)("Unpairing Telegram".into()).await?;
-        return n.unpair(r.local).await;
     }
     Err(not_found())
 }

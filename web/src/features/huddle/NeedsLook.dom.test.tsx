@@ -6,6 +6,8 @@ import { afterAll, afterEach, expect, test } from "bun:test";
 GlobalRegistrator.register({ url: "http://localhost:4000/" });
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 afterAll(() => GlobalRegistrator.unregister());
+// The board's live events (the Claude accounts list subscribes to them): a quiet stream.
+(globalThis as { EventSource?: unknown }).EventSource ??= class { onmessage = null; onerror = null; onopen = null; addEventListener() {} close() {} };
 
 // Providers and avatars ask the server; an empty answer is enough here.
 globalThis.fetch = (async () => new Response("[]", { headers: { "content-type": "application/json" } })) as unknown as typeof fetch;

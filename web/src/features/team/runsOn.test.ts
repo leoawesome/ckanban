@@ -65,3 +65,18 @@ test("the card and rows say what runs, and what happens when the AI can't", () =
   expect(aiStateText({ ...gemini, ready: false }, { installed: true, signedIn: false }, () => "")).toEqual({ tone: "warn", label: "Not signed in" });
   expect(aiStateText(codex, null, () => "")).toEqual({ tone: "ok", label: "Signed in" });
 });
+
+test("a teammate's account: words and hint only with two or more accounts; Chrome sentence only off Chrome's account", async () => {
+  const { teammateAccountHint, teammateAccountWords } = await import("./runsOn");
+  const two = [{ id: "default", name: "A" }, { id: "b", name: "B" }];
+  expect(teammateAccountWords("b", two)).toBe("only B");
+  expect(teammateAccountWords(null, two)).toBeNull();
+  expect(teammateAccountWords("b", [two[0]])).toBeNull();
+  expect(teammateAccountHint("reviewer", "b", two, "default"))
+    .toBe("If B runs out, @reviewer waits when B is back within 30 minutes, else moves to A with one note. On B it can't use Claude in Chrome.");
+  expect(teammateAccountHint("reviewer", "default", two, "default"))
+    .toBe("If A runs out, @reviewer waits when A is back within 30 minutes, else moves to B with one note.");
+  expect(teammateAccountHint("reviewer", null, two, "default")).toBeNull();
+  expect(teammateAccountHint("reviewer", "b", [two[1]], "default")).toBeNull();
+  expect(teammateAccountHint("qa", "b", [...two, { id: "c", name: "C" }], "default")).toContain("else moves to another account");
+});

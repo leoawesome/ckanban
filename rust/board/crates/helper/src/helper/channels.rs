@@ -1,7 +1,6 @@
 //! The channels a message goes out on (`src/helper/channels.ts`). Built in: "mac" (the Mac banner, or this Mac's
 //! browser when it gets notifications), "push" (phones and other browsers that turned phone push on), "webhook"
-//! (ntfy or JSON), sent here since P1b; "telegram" still goes through the satellite until P1c (`helper-send` with
-//! only that channel).
+//! (ntfy or JSON).
 
 use std::sync::Arc;
 
@@ -11,7 +10,7 @@ use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
 use super::board::Facts;
-use super::notify_settings::{channel_enabled, enabled, is_ntfy, telegram_takes};
+use super::notify_settings::{channel_enabled, enabled, is_ntfy};
 use super::push::{Http, PushService, SendTo};
 use crate::runs::js::{head16, squash_ws, trim, truthy};
 use crate::tickets::files::encode_uri_component as enc;
@@ -35,14 +34,13 @@ impl Sender for NoSender {
     }
 }
 
-/// `Channels.sendAll`: to the named channels (default: every one that is on), a channel that doesn't take the message
-/// left out. A sender that can't be reached fails each target.
+/// `Channels.sendAll`: to the named channels (default: every one that is on). A sender that can't be reached fails each target.
 pub async fn send_all(sender: &Arc<dyn Sender>, out: &Map<String, Value>, settings: &Value, only: Option<&[String]>) -> Vec<Value> {
     let on: Vec<String> = match only {
         Some(names) => names.iter().filter(|n| channel_enabled(settings, n)).cloned().collect(),
         None => enabled(settings),
     };
-    let targets: Vec<String> = on.into_iter().filter(|c| c != "telegram" || telegram_takes(out)).collect();
+    let targets = on;
     if targets.is_empty() {
         return Vec::new();
     }
@@ -125,7 +123,7 @@ fn sm<'a>(m: &'a Map<String, Value>, k: &str) -> &'a str {
     m.get(k).and_then(Value::as_str).unwrap_or("")
 }
 
-/// What a tap opens (phone push, ntfy Click, Telegram Open): the one ticket an urgent alert or reminder is about,
+/// What a tap opens (phone push, ntfy Click): the one ticket an urgent alert or reminder is about,
 /// a summary's board, else the message's page when it is stored, else the link.
 pub fn tap_url(m: &Map<String, Value>) -> String {
     let id = sm(m, "messageId");
@@ -272,14 +270,13 @@ pub struct LastSend {
     pub error: Option<String>,
 }
 
-/// The board's own channels, and Telegram through the satellite.
+/// The board's own channels.
 pub struct Channels {
     root: std::path::PathBuf,
     pub push: Arc<PushService>,
     http: Arc<dyn Http>,
     banner: Banner,
     base_url: Arc<dyn Fn() -> String + Send + Sync>,
-    telegram: Arc<dyn Sender>,
     now: Arc<dyn Fn() -> f64 + Send + Sync>,
     last: Mutex<LastSend>,
     /// Some MCP server is connected (the helper's check-in offer); set by the board.
@@ -294,7 +291,6 @@ impl Channels {
         http: Arc<dyn Http>,
         banner: Banner,
         base_url: Arc<dyn Fn() -> String + Send + Sync>,
-        telegram: Arc<dyn Sender>,
         now: Arc<dyn Fn() -> f64 + Send + Sync>,
     ) -> Arc<Self> {
         let me = Arc::new(Channels {
@@ -303,7 +299,6 @@ impl Channels {
             http,
             banner,
             base_url,
-            telegram,
             now,
             last: Mutex::new(LastSend::default()),
             connected: std::sync::atomic::AtomicBool::new(false),
@@ -343,7 +338,7 @@ impl Channels {
         }
         let n = legacy(m);
         let stored = truthy(m.get("messageId"));
-        // A summary or digest opens the board like its push and Telegram taps do (`tap_page`).
+        // A summary or digest opens the board like its push taps do (`tap_page`).
         let hint = banner_hint(m);
         if truthy(m.get("notify")) && s(&n, "kind") != "message" {
             let body = if stored { format!("{} · {hint}", s(&n, "boardName")) } else { s(&n, "boardName").to_string() };
@@ -387,11 +382,6 @@ impl Channels {
             "mac" => self.mac(m).await,
             "push" => self.phone(m).await,
             "webhook" => self.webhook(m, settings).await,
-            "telegram" => match self.telegram.send(Value::Object(m.clone()), vec!["telegram".into()]).await {
-                Ok(mut r) if !r.is_empty() => r.remove(0),
-                Ok(_) => json!({ "channel": "telegram", "ok": false, "error": "telegram failed: no answer" }),
-                Err(e) => json!({ "channel": "telegram", "ok": false, "error": format!("telegram failed: {e}") }),
-            },
             other => json!({ "channel": other, "ok": false, "error": format!("{other} failed: unknown channel") }),
         }
     }
@@ -400,18 +390,17 @@ impl Channels {
     pub async fn send_to(&self, m: Map<String, Value>, targets: Vec<String>) -> Vec<Value> {
         let settings = self.settings();
         let results = futures_util::future::join_all(targets.iter().map(|t| self.one(t, &m, &settings))).await;
-        self.note(&results, &settings);
+        self.note(&results);
         results
     }
 
     /// lastSentAt / lastError from a send's channel results (the banner can't tell).
-    fn note(&self, results: &[Value], settings: &Value) {
+    fn note(&self, results: &[Value]) {
         let counted: Vec<&Value> = results.iter().filter(|r| s(r, "channel") != "mac" && !truthy(r.get("skipped")) && !truthy(r.get("empty"))).collect();
         let error = counted.iter().find_map(|r| r.get("error").and_then(Value::as_str).filter(|e| !e.is_empty())).map(str::to_string);
         let sent = counted.iter().any(|r| r.get("ok") == Some(&Value::Bool(true)));
         if let Some(e) = &error {
-            let token = settings.get("telegram").map(|t| s(t, "token")).unwrap_or("");
-            eprintln!("notify: {}", scrub(e, token));
+            eprintln!("notify: {e}");
         }
         let mut l = self.last.lock();
         if sent || error.is_some() {
@@ -468,13 +457,6 @@ impl Channels {
     }
 }
 
-/// Takes the Telegram token out of any text that may hold it (`scrub`).
-pub fn scrub(text: &str, token: &str) -> String {
-    static BOT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"bot\d{5,15}:[A-Za-z0-9_-]{20,}").expect("bot"));
-    let out = if token.is_empty() { text.to_string() } else { text.replace(token, "<token>") };
-    BOT.replace_all(&out, "bot<token>").into_owned()
-}
-
 impl Sender for Arc<Channels> {
     fn send(&self, out: Value, targets: Vec<String>) -> BoxFuture<'static, Result<Vec<Value>, String>> {
         let me = self.clone();
@@ -505,7 +487,6 @@ mod tests {
         assert_eq!(header_value("Café"), "=?UTF-8?B?Q2Fmw6k=?=");
         assert_eq!(cut_bytes("abc", 10), "abc");
         assert_eq!(cut_bytes("aéééé", 7), "aé…");
-        assert_eq!(scrub("GET /bot12345:AAAAAAAAAAAAAAAAAAAAAAAA/x failed (tok)", "tok"), "GET /bot<token>/x failed (<token>)");
     }
 
     #[test]

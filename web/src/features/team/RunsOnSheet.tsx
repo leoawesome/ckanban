@@ -21,7 +21,7 @@ import {
 const clock = (iso: string) => clockTime(iso);
 
 /** The Runs on row: the AI's face, "Codex · GPT-6.3 Astra · high effort", and what happens when it can't run. */
-export function RunsOnCard({ ais, value, open, onOpen, label = "Runs on", action, who, warning }: {
+export function RunsOnCard({ ais, value, open, onOpen, label = "Runs on", action, who, warning, account }: {
   ais: RunsOnAi[] | null;
   value: RunsOn;
   /** The picker is open in place under it (desktop). */
@@ -35,11 +35,14 @@ export function RunsOnCard({ ais, value, open, onOpen, label = "Runs on", action
   who?: { teammate?: string | null; account?: string | null };
   /** The line under it when it can't run as set; leave out for the teammate editor's (huddle stand-in) words. */
   warning?: string | null;
+  /** Words after the AI's name ("only B": the teammate's Claude account); null: none. */
+  account?: string | null;
 }) {
   const ai = aiOf(ais, value.provider);
   const standIn = standInFor(ais, value.provider);
   const warn = warning !== undefined ? warning : runsOnWarning(ai, value, standIn ? AI_NAMES[standIn] : null, clock);
-  const [lead, ...rest] = runsOnText(ai, value).split(" · ");
+  const [lead, ...words] = runsOnText(ai, value).split(" · ");
+  const rest = account && !who ? [account, ...words] : words;
   const mate = who?.teammate;
   const body = (
     <>
@@ -73,7 +76,7 @@ export function RunsOnPicker({ ais, value, onChange, columns, unpicked, aiExtra 
   columns?: boolean;
   /** Something else is picked (a schedule's teammate): no model is marked and effort is hidden until one is tapped. */
   unpicked?: boolean;
-  /** One list only: a row under an AI's name (a schedule's Claude account choice). */
+  /** A row under an AI's name (the Claude account choice); in columns, on top of the picked AI's model column. */
   aiExtra?: Partial<Record<ProviderId, ReactNode>>;
 }) {
   const list = ais ?? [];
@@ -100,6 +103,7 @@ export function RunsOnPicker({ ais, value, onChange, columns, unpicked, aiExtra 
           {list.map((a) => <AiRow key={a.id} ai={a} on={a.id === value.provider} onPick={() => a.id !== value.provider && onChange(switchAi(a, value.effort))} />)}
         </div>
         <div role="radiogroup" aria-label={`${AI_NAMES[value.provider]} model`}>
+          {aiExtra?.[value.provider]}
           <div className="ro-step">{AI_NAMES[value.provider]} model</div>
           {ai && <ModelRows ai={ai} value={value} onChange={onChange} />}
         </div>
@@ -211,8 +215,9 @@ export function RunsOnSheet({ title, ais, value, onDone, onClose, note, doneLabe
   error?: string | null;
   /** The teammates to pick from (null while loading) and the one picked (null: the AI below). */
   teammates?: { list: TeammateOption[] | null; value: string | null; note?: ReactNode };
-  /** Claude's accounts and the one picked (null: either account); shown only with two or more. */
-  accounts?: { list: AccountName[] | null; value: string | null };
+  /** Claude's accounts and the one picked (null: either account); shown only with two or more. A teammate names the
+   *  "any" choice "Any with usage left", adds the "Account" label and a hint for the picked account. */
+  accounts?: AccountChoice;
 }) {
   const [v, setV] = useState(value);
   const [mate, setMate] = useState(teammates?.value ?? null);
@@ -224,18 +229,8 @@ export function RunsOnSheet({ title, ais, value, onDone, onClose, note, doneLabe
   const claude = aiOf(ais, "claude");
   const accountList = accounts?.list ?? [];
   const accountRow = accounts && accountList.length > 1 && (
-    <div className="segmented ro-seg ro-acct" role="radiogroup" aria-label="Claude account">
-      {[null, ...accountList.map((a) => a.id)].map((id) => {
-        const on = !mate && v.provider === "claude" && account === id;
-        const label = id ? `Only ${accountName(id, accountList)}` : "Either account";
-        return (
-          <button key={id ?? "either"} type="button" role="radio" aria-checked={on} className={on ? "on" : undefined}
-            onClick={() => { setAccount(id); if (mate || v.provider !== "claude") pickAi(claude ? switchAi(claude, v.effort) : { provider: "claude", model: null, effort: v.effort }); }}>
-            {label}
-          </button>
-        );
-      })}
-    </div>
+    <AccountRow choice={accounts} list={accountList} value={!mate && v.provider === "claude" ? account : undefined}
+      onPick={(id) => { setAccount(id); if (mate || v.provider !== "claude") pickAi(claude ? switchAi(claude, v.effort) : { provider: "claude", model: null, effort: v.effort }); }} />
   );
   return (
     <Modal title={title} onClose={onClose} className="ro-sheet" guard={!same} guardKind="changes">
@@ -264,6 +259,45 @@ export function RunsOnSheet({ title, ais, value, onDone, onClose, note, doneLabe
           onClick={() => onDone(v, { teammate: mate, account: mate || v.provider !== "claude" ? null : account })}>{busy ? "Saving…" : doneLabel}</button>
       </div>
     </Modal>
+  );
+}
+
+/** The Claude account choice as the sheet and the teammate editor show it. */
+export interface AccountChoice {
+  list: AccountName[] | null;
+  value: string | null;
+  /** The "any" choice's words (default "Either account", as a schedule says it). */
+  anyLabel?: string;
+  /** "Account" over the row (the teammate editor). */
+  label?: boolean;
+  /** The line under the row for the picked account (null: none). */
+  hint?: (account: string | null) => string | null;
+}
+
+/** "Any with usage left / Only A / Only B" as one segmented row (with two or more accounts; the caller checks).
+ *  `value` undefined: nothing is marked (Claude isn't picked). */
+export function AccountRow({ choice, list, value, onPick }: { choice: AccountChoice; list: AccountName[]; value: string | null | undefined; onPick: (id: string | null) => void }) {
+  const hint = value !== undefined ? choice.hint?.(value) ?? null : null;
+  const row = (
+    <div className="segmented ro-seg ro-acct" role="radiogroup" aria-label="Claude account">
+      {[null, ...list.map((a) => a.id)].map((id) => {
+        const on = value === id;
+        const label = id ? `Only ${accountName(id, list)}` : choice.anyLabel ?? "Either account";
+        return (
+          <button key={id ?? "either"} type="button" role="radio" aria-checked={on} className={on ? "on" : undefined} onClick={() => onPick(id)}>
+            {label}
+          </button>
+        );
+      })}
+    </div>
+  );
+  if (!choice.label && !hint) return row;
+  return (
+    <div className="ro-acct-block">
+      {choice.label && <div className="ro-step ro-acct-k">Account</div>}
+      {row}
+      {hint && <p className="ro-note ro-acct-hint">{hint}</p>}
+    </div>
   );
 }
 

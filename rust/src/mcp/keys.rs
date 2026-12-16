@@ -77,10 +77,7 @@ fn keys_ask(input: &Value) -> Result<(Vec<String>, bool), String> {
 }
 
 /// Where a key box can show: a board ticket's chat (Some(ticket)) or a normal quick chat (None), with its board.
-pub(super) fn box_place(cx: &Ctx, desk_refusal: &str, no_box: &str) -> R<(String, Option<String>)> {
-    if cx.front_desk() {
-        return err(desk_refusal);
-    }
+pub(super) fn box_place(cx: &Ctx, no_box: &str) -> R<(String, Option<String>)> {
     if cx.env.get(HUDDLE_AGENT_ENV).is_some() {
         return err(no_box);
     }
@@ -94,7 +91,7 @@ pub(super) fn box_place(cx: &Ctx, desk_refusal: &str, no_box: &str) -> R<(String
 }
 
 async fn ask_keys(a: &Value, cx: &Ctx) -> R<String> {
-    let (board, ticket) = box_place(cx, DESK_NO_KEYS, NO_BOX)?;
+    let (board, ticket) = box_place(cx, NO_BOX)?;
     let board = board.as_str();
     if let Some(id) = &ticket {
         let me = cx.client.get_ticket(board, id).await.ok();
@@ -150,8 +147,6 @@ async fn ask_keys(a: &Value, cx: &Ctx) -> R<String> {
 
 const NO_BOX: &str = "ask_keys works only in a board ticket's chat or a quick chat, where the user sees the box. Ask the user to add the key in a ticket chat instead, and never ask them to paste it in a message.";
 
-/// ask_keys and backup_file in the Telegram front desk: no box there, and no keys.
-const DESK_NO_KEYS: &str = "The Telegram front desk can't show a key box or use the board's saved keys. Tell the user to open a quick chat or a ticket on the board to add the key there, and never ask them to paste it in a message.";
 
 // ---------- backup_file ----------
 
@@ -167,9 +162,6 @@ static COPY_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\d{8}T\d{9}Z
 static HOME_PREFIX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:~|\$HOME|\$\{HOME\})(/.*)?$").expect("valid regex"));
 
 async fn backup_file(a: &Value, cx: &Ctx) -> R<String> {
-    if cx.front_desk() {
-        return err(DESK_NO_KEYS);
-    }
     // Inside a run or a quick chat, always its own board (like its keys); outside, the board of the folder or `profile`.
     let slug = match cx.run_profile().or_else(|| cx.quick_chat().map(|(b, _)| b)) {
         Some(p) => p.to_string(),

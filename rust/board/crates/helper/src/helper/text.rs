@@ -159,7 +159,6 @@ pub fn label(c: &str) -> String {
         "mac" => "this Mac".into(),
         "push" => "phone".into(),
         "webhook" => "ntfy".into(),
-        "telegram" => "Telegram".into(),
         _ => c.to_string(),
     }
 }
@@ -223,9 +222,9 @@ mod tests {
 
     #[test]
     fn chains_and_counts() {
-        let on = vec!["mac".to_string(), "push".to_string(), "telegram".to_string()];
-        assert_eq!(step_chain("push", &["mac".into()], &on), ["push", "telegram", "mac"]);
-        assert_eq!(step_chain("mac", &[], &on), ["mac", "push", "telegram"]);
+        let on = vec!["mac".to_string(), "push".to_string(), "webhook".to_string()];
+        assert_eq!(step_chain("push", &["mac".into()], &on), ["push", "webhook", "mac"]);
+        assert_eq!(step_chain("mac", &[], &on), ["mac", "push", "webhook"]);
         assert_eq!(reminder_count(&[false, false, true, false], 3), (2, 2));
         assert_eq!(reminder_body("a\n\nNext: I'll remind you x\n\nRight call? y"), "a");
     }

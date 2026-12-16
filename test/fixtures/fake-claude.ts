@@ -161,7 +161,7 @@ if (process.env.FAKE_ARGS_FILE) {
   // FAKE_ENV_KEYS / FAKE_ENV_PREFIXES: also records those environment variables (see recordedEnv).
   const env = recordedEnv();
   appendFileSync(process.env.FAKE_ARGS_FILE, JSON.stringify({
-    args, cwd: process.cwd(), prompt: first, ...(process.env.CKANBAN_FRONTDESK ? { frontDesk: process.env.CKANBAN_FRONTDESK } : {}),
+    args, cwd: process.cwd(), prompt: first,
     ...(env ? { env } : {}),
   }) + "\n");
 }

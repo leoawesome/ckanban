@@ -3,7 +3,7 @@
 // and who may reach which chat. User-only actions go through the phone access listener (phone.ts), as the user's own
 // browser. See contracts/api.md ("Quick chats", "Profiles") and contracts/data-files.md.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Daemon, startDaemon, until } from "./daemon";
 import { readJsonl } from "./files";
@@ -246,6 +246,23 @@ describe("a quick chat", () => {
     expect(f.data.id).not.toBe(id);
     expect(existsSync(join(chatsDir(), `${f.data.id}.json`))).toBe(true);
   }, 40_000);
+
+  test("a chat saved by the old Telegram front desk can't be rewound or forked", async () => {
+    // The same conversation, saved as an older ckanban's Telegram front desk chat (field `frontDesk`).
+    const saved = JSON.parse(readFileSync(join(chatsDir(), `${id}.json`), "utf8"));
+    writeFileSync(join(chatsDir(), "deskfork.json"), JSON.stringify({ ...saved, id: "deskfork", ticketId: null, rewindUndo: null, frontDesk: { chatId: 1 } }, null, 2) + "\n");
+    const first = (await conv(id)).entries[0];
+    const words = "came from Telegram, which ckanban no longer has";
+    const preview = await d.api("GET", `${base}/deskfork/rewind?uuid=${first.uuid}`);
+    expect(preview.status).toBe(200);
+    expect(preview.data.blocked).toContain(words);
+    const f = await user("POST", `${base}/deskfork/fork`, { uuid: first.uuid });
+    expect(f.status).toBe(409);
+    expect(f.data.error).toContain(words);
+    const r = await user("POST", `${base}/deskfork/rewind`, { uuid: first.uuid });
+    expect(r.status).toBe(409);
+    expect(r.data.error).toContain(words);
+  }, 20_000);
 
   test("stop, make ticket (also into a feature), then the chat refuses messages; delete removes its files", async () => {
     expect((await d.api("POST", `${base}/${id}/stop`, {})).status).toBe(403);

@@ -89,7 +89,8 @@ describe("teammates (huddle presets)", () => {
     };
     // Every save stamps updatedAt (a squad seat naming a gallery entry picks the teammate edited last).
     const stamped = { ...walker, updatedAt: expect.any(String) };
-    expect(made.data).toEqual({ ...stamped, source: "board", base: null, builtin: false, about: "Walk the app." });
+    // Lists and the save answer give the Claude account too (null: any); the file has it only when one was picked.
+    expect(made.data).toEqual({ ...stamped, account: null, source: "board", base: null, builtin: false, about: "Walk the app." });
     // profiles/<slug>/huddle-presets.json: a pretty JSON array ending with a newline.
     const text = readFileSync(boardFile("huddle-presets.json"), "utf8");
     expect(JSON.parse(text)).toEqual([stamped]);

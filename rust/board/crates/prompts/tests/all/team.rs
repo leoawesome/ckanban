@@ -62,7 +62,7 @@ fn run(f: &str, a: &[Value]) -> Result<Value, String> {
         "presetFromInput" => presets::preset_from_input(a0, arg(a, 1).map(obj).as_ref()).map(Value::Object),
         "savePreset" => {
             let lower = arg(a, 2).map(objs).unwrap_or_else(|| presets::builtins().to_vec());
-            presets::save_preset(&objs(&a[0]), arg(a, 1), &lower, &ckanban_board_prompts::provider::choice::offline_ais()).map(|(l, p)| json!({ "list": of_objs(l), "preset": p }))
+            presets::save_preset(&objs(&a[0]), arg(a, 1), &lower, &ckanban_board_prompts::provider::choice::offline_ais(), &Default::default()).map(|(l, p)| json!({ "list": of_objs(l), "preset": p }))
         }
         "deletePreset" => list_reset(presets::delete_preset(&objs(&a[0]), a[1].as_str().unwrap(), presets::builtins())),
         "cleanPresets" => Ok(of_objs(presets::clean_presets(a0))),

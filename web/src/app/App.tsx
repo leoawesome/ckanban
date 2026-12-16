@@ -889,7 +889,7 @@ export function App() {
             title: "Urgent things that wait on you",
             badge: alerts > 0 ? <span className="need-chip">{alerts} waiting</span> : null,
           },
-          { label: "Notifications", icon: <BellIcon />, onSelect: () => setNotifications(true), title: `The helper and where it reaches you: this ${machine()}, your phone, ntfy, Telegram` },
+          { label: "Notifications", icon: <BellIcon />, onSelect: () => setNotifications(true), title: `The helper and where it reaches you: this ${machine()}, your phone, ntfy` },
           { label: "Keyboard shortcuts", hint: "?", icon: <KeyboardIcon />, onSelect: () => setShortcuts(true) },
           { label: "Report a bug", icon: <BugIcon />, onSelect: () => setBugReport(true) },
   ];

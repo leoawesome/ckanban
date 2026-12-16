@@ -13,6 +13,7 @@ use super::jsv::Obj;
 use super::presets::MAIN_PRESET;
 use crate::provider::{CLAUDE, provider_name};
 use crate::provider::choice::{self, AiInfo};
+use ckanban_core::claude_accounts::Accounts;
 
 /// Where the board's AI states come from: the run loop's readiness (`RunLoop::ai_infos`) in the server. Blocking.
 pub trait AiSource: Send + Sync {
@@ -94,6 +95,39 @@ pub fn settle(preset: &mut Obj, base: Option<&Obj>, given: &Obj, ais: &[AiInfo])
     let model = text(preset, "model");
     let unchanged = blind && model == base.and_then(|b| text(b, "model"));
     choice::check_choice(info, ai, if unchanged { None } else { model }, text(preset, "effort"))
+}
+
+/// The accounts in words for an error: "default (A), b (B)".
+fn accounts_text(a: &Accounts) -> String {
+    a.list.iter().map(|x| format!("{} ({})", x.id, x.name)).collect::<Vec<_>>().join(", ")
+}
+
+/// Settles the teammate's Claude account (`account`, an id from `claude-accounts.json`; none: any with usage left),
+/// after `settle` settled its AI. Only Claude has accounts: naming one for another AI is an error, and a teammate
+/// switched away from Claude loses the one it had. An id this save names must be a known account (as a schedule's
+/// account, `runs_on::check`); one saved before and removed since is kept until it is changed (its runs use any
+/// account). `@main` has none.
+pub fn settle_account(preset: &mut Obj, given: &Obj, accounts: &Accounts) -> Result<(), String> {
+    let account = text(preset, "account").map(str::to_string);
+    let ai = text(preset, "provider").unwrap_or(CLAUDE);
+    let named = given.get("account").and_then(Value::as_str).is_some_and(|a| !a.trim().is_empty());
+    if preset.get("name").and_then(Value::as_str) == Some(MAIN_PRESET) || account.is_none() {
+        preset.remove("account");
+        return Ok(());
+    }
+    if ai != CLAUDE {
+        if named {
+            return Err(format!("An account can only be picked for Claude: leave account empty for {}.", provider_name(ai)));
+        }
+        preset.remove("account");
+        return Ok(());
+    }
+    if let Some(a) = account.filter(|_| named)
+        && accounts.get(&a).is_none()
+    {
+        return Err(format!("There is no Claude account \"{a}\". Use {}, or leave account empty for either account.", accounts_text(accounts)));
+    }
+    Ok(())
 }
 
 /// An old teammate read with no AI, settled for showing and running (nothing is written). One with an AI is left as
@@ -324,6 +358,31 @@ mod tests {
         let mut p = given.clone();
         settle(&mut p, None, &given, &ais(true)).unwrap();
         assert_eq!(p["providerPicked"], json!(true));
+    }
+
+    #[test]
+    fn a_claude_account_is_checked_and_goes_when_the_ai_moves_off_claude() {
+        let two = Accounts::from_json(&json!({ "accounts": [{ "id": "default", "name": "A" }, { "id": "b", "name": "B" }] }));
+        let given = obj(json!({ "name": "t", "provider": "claude", "account": "b" }));
+        let mut p = obj(json!({ "name": "t", "prompt": "x", "provider": "claude", "account": "b" }));
+        settle_account(&mut p, &given, &two).unwrap();
+        assert_eq!(p["account"], json!("b"));
+        let given = obj(json!({ "name": "t", "provider": "claude", "account": "z" }));
+        let mut p = obj(json!({ "name": "t", "prompt": "x", "provider": "claude", "account": "z" }));
+        assert_eq!(settle_account(&mut p, &given, &two).unwrap_err(), "There is no Claude account \"z\". Use default (A), b (B), or leave account empty for either account.");
+        let given = obj(json!({ "name": "t", "provider": "codex", "account": "b" }));
+        let mut p = obj(json!({ "name": "t", "prompt": "x", "provider": "codex", "account": "b" }));
+        assert_eq!(settle_account(&mut p, &given, &two).unwrap_err(), "An account can only be picked for Claude: leave account empty for Codex.");
+        // Switched to Codex without naming the account: it goes.
+        let given = obj(json!({ "name": "t", "provider": "codex" }));
+        let mut p = obj(json!({ "name": "t", "prompt": "x", "provider": "codex", "account": "b" }));
+        settle_account(&mut p, &given, &two).unwrap();
+        assert!(p.get("account").is_none());
+        // An account removed since stays until the user changes it (its runs use any account).
+        let given = obj(json!({ "name": "t", "prompt": "y" }));
+        let mut p = obj(json!({ "name": "t", "prompt": "y", "provider": "claude", "account": "c" }));
+        settle_account(&mut p, &given, &two).unwrap();
+        assert_eq!(p["account"], json!("c"));
     }
 
     #[test]

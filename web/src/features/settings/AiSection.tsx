@@ -27,18 +27,17 @@ export const OTHER_AIS = PROVIDERS.filter((p): p is OtherAi => p !== "claude");
 export type AiDefaults = Record<OtherAi, { model: string; effort: string }>;
 
 /** Which AI runs the board's own helpers (each null on the server for Claude). */
-export type HelperAis = { huddleProvider: ProviderId; frontDeskProvider: ProviderId; helperProvider: ProviderId };
+export type HelperAis = { huddleProvider: ProviderId; helperProvider: ProviderId };
 export type HelperKey = keyof HelperAis;
 /** The picks in the order Settings shows them, with their labels. */
 export const HELPER_PICKS: { key: HelperKey; label: string }[] = [
   { key: "huddleProvider", label: "Huddle helpers use" },
-  { key: "frontDeskProvider", label: "Telegram front desk uses" },
   { key: "helperProvider", label: "Short answers use" },
 ];
-/** AIs the front desk and short answers can't run on (the server refuses them): both read outside text, and Codex
+/** AIs short answers can't run on (the server refuses them): they read outside text, and Codex
  *  runs shell commands with the network on even when read only, Grok without asking. */
 export const NO_OUTSIDE_TEXT: ProviderId[] = ["codex", "grok"];
-const READS_OUTSIDE_TEXT: HelperKey[] = ["frontDeskProvider", "helperProvider"];
+const READS_OUTSIDE_TEXT: HelperKey[] = ["helperProvider"];
 
 /** "Codex", "Codex or Gemini", "Codex, Gemini or Grok". */
 export const orList = (names: string[]): string => names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names.at(-1)}` : names[0] ?? "";
@@ -242,7 +241,7 @@ export function AiSection({ f, onManageAccounts }: { f: BoardForm; onManageAccou
 
       <Group title="The board's helpers" foot={<>
         Short answers are names for tickets, Say it simpler, Help me understand and the board's other quick checks. Another
-        AI than Claude uses its model above. The front desk and short answers read text from outside, so they run only on
+        AI than Claude uses its model above. Short answers read text from outside, so they run only on
         Claude or Gemini, and on Gemini they can only read (no secret files, no web) and use the board's tools. A huddle
         helper that already started keeps its AI. Changes apply from the next run.
       </>}>

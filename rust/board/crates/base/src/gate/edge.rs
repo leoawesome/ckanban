@@ -1,5 +1,5 @@
 //! What is left of the satellite's edge (plan 3.3) after P4 removed the Bun satellite: the constant-time secret check
-//! the Telegram front desk's header uses (`telegram::desk`).
+//! the ask_ticket pass uses (`runloop::ask_pass`).
 
 /// Whether `got` is the secret (same length and bytes, compared in constant time).
 pub fn secret_matches(got: &[u8], secret: &str) -> bool {

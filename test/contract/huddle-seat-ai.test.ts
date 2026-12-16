@@ -369,3 +369,123 @@ describe("several Claude accounts", () => {
     expect((await gallery(d)).default.provider).toBe("codex");
   }, 90_000);
 });
+
+describe("a teammate pinned to one Claude account", () => {
+  // Two accounts, both signed in (B has its own login file); A is Claude in Chrome's. The tests write B's usage mark
+  // (`out` in claude-accounts.json) as they need it. The script dir holds the host ticket's run for the wait test.
+  let d: Daemon;
+  const scripts = mkdtempSync(join(tmpdir(), "ck-seat-acct-"));
+  const accounts = (out: Record<string, number>) =>
+    writeFileSync(join(d.home, "claude-accounts.json"), JSON.stringify({ accounts: [{ id: "default", name: "A" }, { id: "b", name: "B" }], active: "default", chrome: "default", home: "default", auto: true, out }));
+  beforeAll(async () => {
+    d = await startDaemon({
+      env: { FAKE_ENV_KEYS: "CKANBAN_HUDDLE_AGENT,CLAUDE_CONFIG_DIR", FAKE_SCRIPT_DIR: scripts },
+      before: ({ home }) => {
+        mkdirSync(join(home, "claude-accounts", "b"), { recursive: true });
+        writeFileSync(join(home, "claude-accounts", "b", ".credentials.json"), "{}");
+        writeFileSync(join(home, "claude-accounts.json"), JSON.stringify({ accounts: [{ id: "default", name: "A" }, { id: "b", name: "B" }], active: "default", chrome: "default", home: "default", auto: true, out: {} }));
+      },
+    });
+    await board(d);
+  }, 60_000);
+  afterAll(async () => {
+    await d?.stop();
+  }, 30_000);
+
+  const onB = () => join(d.home, "claude-accounts", "b");
+
+  test("the account is saved with a Claude teammate, checked, and cleared when the AI moves off Claude", async () => {
+    const t = await teammate(d, { name: "onb", provider: "claude", account: "b" });
+    expect(t.account).toBe("b");
+    const list = (await d.api("GET", `${base}/huddle-presets`)).data as any[];
+    expect(list.find((p) => p.name === "onb").account).toBe("b");
+    // A teammate that picked none (and one saved before the field existed) reads as null: any account.
+    await teammate(d, { name: "anyacct", provider: "claude" });
+    expect(((await d.api("GET", `${base}/huddle-presets`)).data as any[]).find((p) => p.name === "anyacct").account).toBeNull();
+    const unknown = await d.api("POST", `${base}/huddle-presets`, { name: "onz", prompt: "x", provider: "claude", account: "z" });
+    expect(unknown.status).toBe(400);
+    expect(unknown.data.error).toBe('There is no Claude account "z". Use default (A), b (B), or leave account empty for either account.');
+    const codex = await d.api("POST", `${base}/huddle-presets`, { name: "cxb", prompt: "x", provider: "codex", account: "b" });
+    expect(codex.status).toBe(400);
+    expect(codex.data.error).toBe("An account can only be picked for Claude: leave account empty for Codex.");
+    // Moved to Codex: the account goes.
+    await teammate(d, { name: "moving", provider: "claude", account: "b" });
+    const moved = await teammate(d, { name: "moving", provider: "codex" });
+    expect(moved.account).toBeNull();
+    const file = JSON.parse(readFileSync(join(d.home, "profiles", SLUG, "huddle-presets.json"), "utf8")) as any[];
+    expect(file.find((p) => p.name === "moving").account).toBeUndefined();
+    expect(file.find((p) => p.name === "onb").account).toBe("b");
+    // The gallery's new teammates pick none.
+    const g = (await d.api("GET", `${base}/teammate-gallery`)).data;
+    expect(g.entries[0].account).toBeNull();
+  }, 30_000);
+
+  test("a helper runs on its teammate's account, without Claude in Chrome off Chrome's account; the people list says which", async () => {
+    const h = await huddle(d, "Pinned to B", [{ preset: "onb" }, { preset: "anyacct" }]);
+    const run = await until(() => claudeRuns(d, h.id, "onb/")[0] ?? null, 30_000, "@onb's run");
+    expect(run.env.CLAUDE_CONFIG_DIR).toBe(onB());
+    const other = await until(() => claudeRuns(d, h.id, "anyacct/")[0] ?? null, 30_000, "@anyacct's run");
+    expect(other.env.CLAUDE_CONFIG_DIR).toBe(d.env.CLAUDE_CONFIG_DIR);
+    // Account B isn't Chrome's: no Claude in Chrome for that run.
+    expect(run.args).toContain("--no-chrome");
+    const p = await until(async () => {
+      const x = await seat(d, h.id, "onb");
+      return x?.account === "b" ? x : null;
+    }, 20_000, "@onb's account on the roster");
+    expect(p.ai.saved.account).toBe("b");
+    expect(p.ai.now.account).toBe("b");
+    const any = await until(async () => {
+      const x = await seat(d, h.id, "anyacct");
+      return x?.account ? x : null;
+    }, 20_000, "@anyacct's account on the roster");
+    expect(any.account).toBe("default");
+    expect(any.ai.saved.account).toBeNull();
+    const main = (await view(d, h.id)).participants.find((x: any) => x.kind === "ticket-main");
+    if (main) expect("account" in main).toBe(true);
+    expect((await d.api("POST", `${base}/huddles/${h.id}/close`, {})).status).toBe(200);
+  }, 60_000);
+
+  test("account B out for hours: on account A at once for the rest of the huddle, with one note", async () => {
+    accounts({ b: Date.now() + 3 * 3_600_000 });
+    const h = await huddle(d, "B is out", [{ preset: "onb" }]);
+    const run = await until(() => claudeRuns(d, h.id, "onb/")[0] ?? null, 30_000, "@onb's run");
+    expect(run.env.CLAUDE_CONFIG_DIR).toBe(d.env.CLAUDE_CONFIG_DIR);
+    const note = await until(() => notes(d, h.id, "@onb: Claude account B hit its usage limit. On account A for the rest of this huddle.")[0], 10_000, "the move note");
+    expect(note).toBeTruthy();
+    const p = await until(async () => {
+      const x = await seat(d, h.id, "onb");
+      return x?.account === "default" && x.status !== "working" ? x : null;
+    }, 20_000, "@onb on A");
+    expect(p.ai).toMatchObject({ state: "fallback", saved: { account: "b" }, now: { account: "default" }, line: "Claude account B hit its usage limit. On account A for the rest of this huddle." });
+    // B is back: the seat stays on A, and says nothing more.
+    accounts({});
+    expect((await d.api("POST", `${base}/huddles/${h.id}/messages`, { text: "@onb one more look please" })).status).toBe(201);
+    const second = await until(() => claudeRuns(d, h.id, "onb/").filter((r) => (r.prompt ?? "").includes("one more look"))[0] ?? null, 30_000, "@onb's next run");
+    expect(second.env.CLAUDE_CONFIG_DIR).toBe(d.env.CLAUDE_CONFIG_DIR);
+    expect(notes(d, h.id, "Claude account B").length).toBe(1);
+    expect((await d.api("POST", `${base}/huddles/${h.id}/close`, {})).status).toBe(200);
+  }, 60_000);
+
+  test("account B back within 30 minutes while the huddle has work going on: the seat waits for it", async () => {
+    // The host ticket's own run keeps going (it waits for a file), so a wait doesn't stall the huddle.
+    const hold = join(scripts, "release");
+    writeFileSync(join(scripts, "hold.json"), JSON.stringify([{ waitFile: hold }]));
+    const t = (await d.api("POST", `${base}/tickets`, { title: "Hold [fake:hold]", body: "Host [fake:hold].", status: "ready", mode: "auto" })).data;
+    await until(async () => ((await d.api("GET", `${base}/tickets/${t.id}`)).data.status === "in_progress" && existsSync(join(scripts, "hold.runs.jsonl")) ? true : null), 30_000, "the host's run");
+    accounts({ b: Date.now() + 10 * 60_000 });
+    const r = await d.api("POST", `${base}/huddles`, { ticketId: t.id, roster: [{ preset: "onb" }] });
+    expect(r.status).toBe(201);
+    const h = r.data;
+    const p = await until(async () => {
+      const x = await seat(d, h.id, "onb");
+      return x?.status === "paused" ? x : null;
+    }, 30_000, "the wait");
+    expect(p.ai).toMatchObject({ state: "waiting", reason: "Claude account B hit its usage limit" });
+    expect(await until(() => notes(d, h.id, "@onb: Claude account B hit its usage limit. Waiting for it until ")[0], 10_000, "the wait note")).toBeTruthy();
+    expect(claudeRuns(d, h.id, "onb/").length).toBe(0);
+    expect(notes(d, h.id, "for the rest of this huddle").length).toBe(0);
+    expect((await d.api("POST", `${base}/huddles/${h.id}/close`, {})).status).toBe(200);
+    writeFileSync(hold, "done");
+    accounts({});
+  }, 60_000);
+});

@@ -1,7 +1,6 @@
 //! A quick chat's AI (`ai` on the chat, the floating AI chats): `claude:<account id>` (one per Claude account,
 //! `ckanban_core::claude_accounts`), `codex`, `gemini` or `grok`. A chat with no `ai` (every chat made before it)
 //! counts as the first Claude account in the list, which is always A (`claude:default`), so listing needs no file read.
-//! Front desk chats keep their own rule (the board's front desk pick, `service::chat_ai`) whatever `ai` says.
 //!
 //! A Claude chat runs on its own account (`RunSetup::account`), never the one new runs use. Before a reply starts on
 //! an account that is out of usage or signed out, the chat refuses with plain words and an offer of another account

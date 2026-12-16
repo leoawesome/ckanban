@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ckanban_core::DataDir;
+use ckanban_core::claude_accounts::Accounts;
 use ckanban_core::datafile::{Replace, formats, parse_json, write_json, write_text};
 use ckanban_core::layout::Level as FileLevel;
 use parking_lot::{Mutex, RwLock};
@@ -168,6 +169,10 @@ impl Team {
     /// prompt (`about`).
     fn shown(mut p: Obj, ais: &[AiInfo]) -> Obj {
         ai::resolve(&mut p, ais);
+        // Its Claude account: null (any with usage left) when it picked none.
+        if !p.contains_key("account") {
+            p.insert("account".into(), Value::Null);
+        }
         if jsv::nullish(p.get("gallery"))
             && let Some(g) = gallery::made_from(&p).filter(|_| p.get("name").and_then(Value::as_str) != Some(presets::MAIN_PRESET))
         {
@@ -219,7 +224,7 @@ impl Team {
         let board = self.level_presets(Some(slug));
         let lower = layers::lower_levels(presets::builtins(), &global, level);
         let (mut list, preset) =
-            presets::save_preset(if level == Level::Global { &global } else { &board }, input, &lower, ais).map_err(|e| Fail::new(400, e))?;
+            presets::save_preset(if level == Level::Global { &global } else { &board }, input, &lower, ais, &Accounts::load(&self.dir.root)).map_err(|e| Fail::new(400, e))?;
         let name = preset["name"].as_str().unwrap_or("").to_string();
         // When it was saved: a squad seat naming a gallery entry is filled by the teammate made from it edited last.
         let now = ckanban_core::time::iso(ckanban_core::time::now_ms());

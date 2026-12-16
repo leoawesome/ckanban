@@ -58,7 +58,7 @@ pub struct BuildArgs {
     pub effort: Option<String>,
     /// Ultracode on for this session.
     pub ultracode: bool,
-    /// Narrower runs (the front desk): more --settings, an allow-list of built-in tools, only the board's MCP servers.
+    /// Narrower runs (ask_ticket's chat reader): more --settings, an allow-list of built-in tools, only the board's MCP servers.
     pub settings: Option<Map<String, Value>>,
     pub tools: Option<Vec<String>>,
     pub strict_mcp: bool,

@@ -62,14 +62,15 @@ test("refusals say what is wrong in plain words", async () => {
   expect(bad.data.error).toStartWith('"nope" is not an AI');
 });
 
-test("a teammate schedule nulls the AI fields, shows the teammate's AI, follows a rename and says when it is gone", async () => {
+test("a teammate schedule nulls the AI fields but keeps its own account, shows the teammate's AI, follows a rename and says when it is gone", async () => {
   const p = (path: string) => `/api/profiles/${SLUG}${path}`;
   expect((await d.api("POST", p("/huddle-presets"), { name: "checker", prompt: "You check things.", scope: "board" })).status).toBe(201);
   const s = await d.api("POST", base, input({ teammate: "@checker", provider: "claude", account: "b", model: "opus" }));
   expect(s.status).toBe(201);
   expect(s.data).toMatchObject({ teammate: "checker", model: null });
   expect(s.data.provider ?? null).toBeNull();
-  expect(s.data.account ?? null).toBeNull();
+  // The schedule's own account ("Only B") wins over the teammate's.
+  expect(s.data.account).toBe("b");
   let row = (await d.api("GET", base)).data.find((x: any) => x.id === s.data.id);
   expect(row.teammateAi.provider).toBe("claude");
   expect(row.teammateGone).toBeUndefined();
@@ -85,6 +86,30 @@ test("a teammate schedule nulls the AI fields, shows the teammate's AI, follows 
   const run = await d.api("POST", `${base}/${s.data.id}/run`, {});
   expect(run.status).toBe(200);
   expect(run.data.entry).toMatchObject({ kind: "error", message: "Didn't run: @auditor no longer exists" });
+});
+
+test("a schedule as a teammate pinned to B: Either account runs on B, Only A runs on A", async () => {
+  const p = (path: string) => `/api/profiles/${SLUG}${path}`;
+  const tm = await d.api("POST", p("/huddle-presets"), { name: "onlyb", prompt: "You check things.", provider: "claude", account: "b", scope: "board" });
+  expect(tm.status).toBe(201);
+  expect(tm.data.account).toBe("b");
+  const either = await d.api("POST", base, input({ teammate: "@onlyb" }));
+  expect(either.status).toBe(201);
+  expect(either.data.account ?? null).toBeNull();
+  const row = (await d.api("GET", base)).data.find((x: any) => x.id === either.data.id);
+  expect(row.teammateAi).toMatchObject({ provider: "claude", account: "b" });
+  const onlyA = await d.api("POST", base, input({ teammate: "@onlyb", account: "default" }));
+  expect(onlyA.status).toBe(201);
+  expect(onlyA.data.account).toBe("default");
+  const pinOf = async (id: string) => {
+    const run = await d.api("POST", `${base}/${id}/run`, {});
+    expect(run.status).toBe(200);
+    const t = await d.api("GET", p(`/tickets/${run.data.entry.ticketId}`));
+    expect(t.status).toBe(200);
+    return t.data.accountPin;
+  };
+  expect(await pinOf(either.data.id)).toBe("b");
+  expect(await pinOf(onlyA.data.id)).toBe("default");
 });
 
 test("an old schedule file keeps its bytes (but the edit time) through an edit and gains no new keys", async () => {

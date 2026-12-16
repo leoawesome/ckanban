@@ -203,8 +203,6 @@ const CHECKS: Check[] = [
   { path: "helper.json", schema: "helper-settings.schema.json", style: "pretty+nl" },
   { path: "devices.json", schema: "devices.schema.json", style: "pretty" },
   { path: "spend-days.json", schema: "spend-days.schema.json", style: "compact+nl" },
-  { path: "telegram-spend.json", schema: "spend-by-day.schema.json", style: "compact+nl", notMade: "needs a Telegram bot" },
-  { path: "telegram-desk-spend.json", schema: "spend-by-day.schema.json", style: "compact+nl", notMade: "needs a Telegram bot" },
   { path: "helper-spend.jsonl", schema: "side-spend-entry.schema.json", style: "jsonl", notMade: "the helper's first check waits a minute and needs a real Claude answer" },
   { path: "usage-windows.json", schema: "usage-windows.schema.json", style: "compact" },
   { path: "usage-last.json", schema: "usage-last.schema.json", style: "compact" },

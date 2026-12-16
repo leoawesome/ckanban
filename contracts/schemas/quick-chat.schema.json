@@ -99,7 +99,7 @@
     "ai": {
       "type": "string",
       "pattern": "^(claude:[A-Za-z0-9_-]{1,32}|codex|gemini|grok)$",
-      "description": "The AI the chat runs on: claude:<account id> (a Claude account; claude:default is A), codex, gemini or grok. Missing on chats made before it, which count as claude:default. Never on a front desk chat."
+      "description": "The AI the chat runs on: claude:<account id> (a Claude account; claude:default is A), codex, gemini or grok. Missing on chats made before it, which count as claude:default."
     },
     "provider": {
       "type": [
@@ -140,20 +140,13 @@
         "null"
       ],
       "additionalProperties": true,
-      "description": "The Telegram front desk's chat (src/helper/frontdesk.ts); it never becomes a ticket.",
-      "required": [
-        "chatId"
-      ],
-      "properties": {
-        "chatId": {
-          "type": "integer",
-          "description": "Telegram chat id."
-        }
-      }
+      "description": "Only on a chat an older version's Telegram front desk saved (ckanban no longer has Telegram): it still loads and shows, but refuses to run, to become a ticket or to show a box.",
+      "required": ["chatId"],
+      "properties": { "chatId": { "type": "integer", "description": "Telegram chat id." } }
     },
     "keyCards": {
       "type": "object",
-      "description": "Key boxes (ask_keys in this chat) the user answered, by the box's entry uuid. Never on a front desk chat. Holds names only, never a value.",
+      "description": "Key boxes (ask_keys in this chat) the user answered, by the box's entry uuid. Never on a chat with frontDesk. Holds names only, never a value.",
       "additionalProperties": {
         "type": "object",
         "additionalProperties": true,
@@ -182,7 +175,7 @@
     },
     "connectCards": {
       "type": "object",
-      "description": "Connect boxes (ask_connection in this chat) the user answered, by the box's entry uuid; carried: the user sent a message while it was open, so it closed and Claude wasn't told. Never on a front desk chat.",
+      "description": "Connect boxes (ask_connection in this chat) the user answered, by the box's entry uuid; carried: the user sent a message while it was open, so it closed and Claude wasn't told. Never on a chat with frontDesk.",
       "additionalProperties": {
         "type": "object",
         "additionalProperties": true,

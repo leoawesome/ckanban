@@ -25,7 +25,7 @@ as `src/runloop/` are module folders: the table says which crate holds each.
 | `ckanban-board-runloop` (`runloop`) | runloop, chat, quickchat | 17.6k | sessions, browsers |
 | `ckanban-board-huddles` (`huddles`) | huddles | 6.2k | runloop |
 | `ckanban-board-schedules` (`schedules`) | schedules | 4.3k | runloop |
-| `ckanban-board-helper` (`helper`) | helper, telegram (with the front desk) | 14.3k | runloop, schedules |
+| `ckanban-board-helper` (`helper`) | helper | 9k | runloop, schedules |
 | `ckanban-board` (`src/`, top) | re-exports; `provider::install_ais` (called first in `rust/src/main.rs`); `tickets/wiring.rs`; `provider/{leak_tests,replay_tests}.rs`; `tests/shared_photos.rs` (needs Codex's chats) | 0.8k | all |
 
 A module split across crates (sessions, prompts, team, index, chat, git, huddles, runloop) has its lower part in a
@@ -68,9 +68,9 @@ satellite, Bun answering a route or board mode being off, that is how it was bef
   - `HuddleInfo` (R11a): each board's huddles by host ticket, what a restart waits for.
   - `DeviceInfo` (R9): a ticket's devices, letting go at a run's end, browser picks.
   - `Landing` (R6): merge into main, land, clean up a copy, the folder's repo state.
-  - `Satellite` (R13; since P4 the server's `outside::edge::OutsideSatellite`, nothing goes to Bun): turn ended,
-    pass calls, the front desk gate, publishing.
-  - `BoardActions` (R2a, R7a): Telegram's chat and marks on the run loop, comments.
+  - `Satellite` (R13; since P4 the server's `outside::edge::OutsideSatellite`, nothing goes to Bun): pass
+    calls, publishing.
+  - `BoardActions` (R2a, R7a): comments.
   - `TicketViews` (R1): a ticket's `TicketView` for events and answers.
   - `ActivityCut` (R3): `liveJson`, run events without their long strings.
 - `src/core.rs`: `Core` (root, bus, services); start steps in Bun's order (load tickets, load lists, recover,
@@ -172,7 +172,7 @@ In board mode every request goes through `BoardMode::handle` (`rust/src/board_mo
 satellite's own calls, then the gate (`gate::request::refusal`, Bun's `requestRefusal`: Host, the Origin of a change;
 on the phone access listener phone access on in `remote.json`, the tailnet host, the owner's login), then the system
 routes (`/api/events`, `health`, `version`, `claude/projects`, `claude/defaults`, `pick-folder`, `cron/preview`,
-`debug/profile`), each after the front desk's gate (P1c: Rust's own, `crate::telegram`) and the JSON-only rule; then the other
+`debug/profile`), each after the JSON-only rule; then the other
 tasks' routes (R1, R5, R8, R6, R9, R11b); then the front's native routes and Bun, which checks the gate again. Before
 any of it the request target is read as Bun's `new URL` reads it (`proxy::normalize_target`: `..`, `.` and their
 `%2e` forms resolved), so a path like `/api/x/../profiles/...` can't reach Bun's stale copy of a Rust-owned route.
@@ -188,8 +188,7 @@ checks); their user-only checks look at the caller (`tailscale serve`) and refus
   link check that puts Tailscale's HTTPS 443 link back at this listener when it goes missing (every 3 minutes while
   phone access is on). The satellite runs no link check in board mode.
 - The satellite's edge (`POST /api/internal/<name>`, `gate/edge.rs`'s client) went with P4; `gate/edge.rs` keeps only
-  the secret check the front desk header uses. A confirmed front desk request runs as the user through the server's
-  own routes.
+  the constant-time secret check the ask_ticket pass uses.
 - Housekeeping (`gate/housekeeping.rs`): the temp file sweep and the daemon.log trim run at start, and delete
   (report-only to `rust-board-dryrun.log` with `CKANBAN_RUST_DELETE=0`).
 - `cron/preview` uses `schedules::cron` (brought in here; R10 builds the scheduler on it).
@@ -214,13 +213,11 @@ in Bun's exact format (key order kept), so Bun and Rust read each other's chats.
   for the floating AI chats. `?ai=` filters the kept list in memory. A Claude chat runs on its own account
   (`RunSetup::account`); a new chat or a message on an account that is out of usage, signed out or gone gets a 409 with
   plain words and an `offer` of another account (`blocked`), before anything is saved. Codex, Gemini and Grok chats get
-  a Claude chat's access; only front desk chats (`frontDesk`, which ignore `ai`) stay read only on another AI
-  (`fit_to_ai` in `service.rs`). PATCH `{ai}` moves a chat: another Claude account keeps the conversation, another kind
+  a Claude chat's access (`fit_to_ai` in `service.rs`). PATCH `{ai}` moves a chat: another Claude account keeps the conversation, another kind
   of AI starts a fresh one with the old one kept in `earlierSessions`.
 
 Stand-ins, each marked `STAND-IN` in the code: the restart gate (`RestartGate`, R7a: never "pending" until then; R7a
-also counts `restart_busy()` among what a restart waits for), board browsers for the runs (R9). The Telegram front
-desk plugs its hooks in (`ChatHooks`, P1c: env, note, narrower rights, result lines, unbilled cost). The Context panel, Say it simpler, Rewind,
+also counts `restart_busy()` among what a restart waits for), board browsers for the runs (R9). The Context panel, Say it simpler, Rewind,
 Undo rewind, Fork and Make ticket are R7b's (`src/chat/`). User actions from the phone come through the phone access port, which Bun still holds
 until R13.
 
@@ -465,7 +462,7 @@ The board's runs in Rust, ported from `src/board/board.ts` and its parts (`board
 `board-limits`, `board-followups`, `board-recovery`, `board-types`), `src/usage/limit.ts`, `src/schedules/followup.ts`,
 and what the loop calls from `board-main.ts`, `board-features.ts`, `board-repo.ts`, `board-tickets.ts` and
 `board-plans.ts` (roles, chat flags and environment, feature notes, status notes and the status nudge, ask_ticket,
-Branch, follow-up work, run rights, Telegram messages). `RunLoop` (`board.rs`) is made in `rust/src/board_mode.rs`
+Branch, follow-up work, run rights). `RunLoop` (`board.rs`) is made in `rust/src/board_mode.rs`
 once the ticket writes, families and R6's `landing::Git` exist.
 - `board.rs`: `chat`, `start`, `begin`, `execute`, `drainQueue`, `endStatus`, `dropRun`, the end of a run (devices and
   board browsers let go, the move asked for in the chat, dispatch, plans, `onRunEnd`). `once.rs`: `executeOnce` (where
@@ -485,7 +482,7 @@ once the ticket writes, families and R6's `landing::Git` exist.
   (written by `test/rust-board-runloop-fixtures.test.ts`, `UPDATE_RUST_FIXTURES=1`; `tests/all/runloop_rules.rs`).
 - `wiring.rs`: `LateRuns` (the `RunControl` the services made before the loop ask), `PlanRuns` for R2b, `RunHooks`
   (the run half of the ticket writes' hooks: run rights, a move asked in the chat, Stop on a move, key cards, Close
-  question), `RunActions` (the satellite's Telegram messages, marks and comments), the run log compressor's board.
+  question), `RunActions` (comments), the run log compressor's board.
 
 Threads: the loop's calls are blocking (ticket writes); `decide` (a reentrant lock) is held while a choice is made and
 acted on, never across a wait for a run or an await; run state locks are never held across a ticket write (its event's
@@ -566,10 +563,9 @@ Only the board's owner fires: the satellite starts none of its timers.
   tick. `ckanban call` reaches `/api/automation-call`: Rust checks the check's token and which tools it may use, and
   the server's `outside::signin` makes the call (`Satellite::pass_call`, P2); the rate limit comes back on the grant.
   `passbook.rs` reads `automation-passes.json` (names, status, keys for scripts); masking uses the server's secrets.
-- `routes.rs`: what board mode answers (`board_mode.rs` `answer_schedules`: Bun's gate, then a front desk request
-  through the satellite's front desk gate, then the route on the blocking pool; a confirmed front desk replay runs here
-  as the user, so a schedule's delete goes ahead). A schedule's delete is the user's (their browser), their own
-  program outside the board (`guard::outside_board`) or a confirmed front desk request; a schedule-delete card goes
+- `routes.rs`: what board mode answers (`board_mode.rs` `answer_schedules`: Bun's gate, then the route on the blocking
+  pool). A schedule's delete is the user's (their browser) or their own program outside the board
+  (`guard::outside_board`); a schedule-delete card goes
   through `tickets::wiring::Wired::remove_schedule`.
 - `text.rs`: the pure parts, unit tested. The check-in guides are in `prompts::deps`, the automation card in
   `sessions::cards`.
@@ -651,48 +647,21 @@ writer of `notify.json`; every file is written in Bun's bytes, so a switch back 
   pause message, the hello, the night question and the morning ask, the practice alert, taps, `wantsAwake` (in the
   board's keep-awake), status.
 - `channels.rs` (P1b): sending. The Mac banner (`osascript`, found on PATH), or this Mac's browser when it gets
-  notifications; phone push; the web address (ntfy or JSON), each as `channels.ts` builds it; Telegram from the Rust
-  Telegram (`wired.rs` `TelegramSender`, P1c). It keeps Settings' last sent / last error, tells the user on this
+  notifications; phone push; the web address (ntfy or JSON), each as `channels.ts` builds it. It keeps Settings' last sent / last error, tells the user on this
   Mac when a device's push service drops it, and is the Mac-only notice of a plan done (`RunLoop::set_mac_only`).
 - `push.rs`, `webpush.rs` (P1b): `push.json` (the VAPID keys and the devices, owner-only, read whole: a handful of
   devices) and Web Push on aws-lc-rs (already in the build for rustls): VAPID's ES256 JWT and the RFC 8291 aes128gcm
   body, checked against the RFC test vector. `NODE_TLS_REJECT_UNAUTHORIZED=0` is honoured as Bun's fetch does (the
   contract tests' self-signed fake push service).
-- `notify.rs` (P1b): Settings' notifications: the view, a change (Bun's rules: a run can't, only the user; from the
-  phone no new bot key and no turning Telegram back on), the test sends. What only Telegram's bot knows comes from the
-  Rust Telegram (`wired.rs` `RustTelegram`, P1c): `telegram-state`, `telegram-pair`, `telegram-unpair`; a change is
-  told to it (`notify-changed`: a new token, stopped taking messages). Before it runs the view shows Telegram from the
-  settings, status "error".
+- `notify.rs` (P1b): Settings' notifications: the view, a change (Bun's rules: a run can't, only the user), the test
+  sends. ckanban no longer has Telegram: an old `telegram` part in `notify.json` is never read into the settings and
+  `notify_settings::write_notify` copies it back unchanged on each save, and the old `telegram-*.json` files stay on
+  disk, unused.
 - `routes.rs`: `/api/messages...`, `/api/helper...`, `/api/notify...` and `/api/push...` (answered by Rust), a
   ticket's `POST .../notify`. The ticket's `seen` route stops its reminders (`Writes::set_opened`). Adding or removing
   a phone push device is the user's own (`userOnly`, in Bun too since P1b): a program that added its own address
   would get every message.
 
-## Telegram and the front desk (P1c, `src/telegram/`)
-
-Bun's `telegram.ts`, `tgreply.ts`, `tgforms.ts`, `tgstores.ts`, `frontdesk.ts` and the Telegram half of `notify.ts`.
-One `Telegram` value (made by `BoardMode::connect_telegram` once the server has its routes) holds it all:
-- `stores.rs`: `telegram-links.json`, `telegram-pending.json`, `telegram-updates.json` in Bun's bytes (0600, `.tmp`
-  then rename); `telegram-offset.json` and `telegram-frontdesk.json` (`bot.rs`, `desk.rs`), the desk's spend ledger.
-- `api.rs`: the Bot API (`CKANBAN_TELEGRAM_URL` points it at a local fake), errors in plain words, the token scrubbed;
-  `sendDocument` as multipart.
-- `bot.rs`: one getUpdates long poll while paired and on or while a pairing goes on; updates saved before the read
-  position moves on; messages one at a time in order, taps and `/lock` at once; pairing (6-digit code, 10 tries);
-  `/waiting`; Got it, Not urgent and the night answer (the helper's runner); the helper's `telegram` channel; the
-  briefing once; forms taken off the chat as tickets change.
-- `replies.rs`: a reply to an alert into its ticket's chat (Send echo or Confirm), "Which one?", "Send anyway", a
-  ticket's answer sent back after its turn (`Satellite::turn_ended` now lands here).
-- `forms.rs`: a ticket's question form answered with buttons.
-- `desk.rs`: the front desk (a quick chat a day, its rights and daily cap through `quickchat::ChatHooks`, answers
-  back, waits it named marked seen), the gate, Confirm cards and their taps (the held request replayed as the user
-  through the server's routes), `send_file`, alerts edited when their waits close.
-- `text.rs`: the pure rules, checked against Bun on `tests/fixtures/telegram.json` (`tests/all/telegram.rs`,
-  `test/rust-board-telegram-fixtures.test.ts`).
-In the server (`rust/src/board_mode/tg.rs`): every request with `x-ckanban-frontdesk` goes through the gate right
-after the request gate; one that may go ahead is sent to this server again without the header, so every route answers
-it as it is. Settings' Telegram part (P1b's `notify.rs`) asks it through `wired.rs` `RustTelegram`; the helper's
-`telegram` channel sends through `TelegramSender`. Left out: a reply cut through an emoji drops the half character
-(as R3).
 - Checked against Bun: `tests/fixtures/helper.json` (about 3,400 cases of the pure rules and two store scripts, in
   America/Los_Angeles; `test/rust-board-helper-fixtures.test.ts`) and `tests/fixtures/helper_runner.json` (six
   scenarios replayed step by step with a fixed clock, fake channels and fake answers; every step's files must be
