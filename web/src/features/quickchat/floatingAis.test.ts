@@ -58,15 +58,37 @@ test("a reply that ends while its AI's chat is closed gives that AI a dot", () =
   expect(replyLanded(new Map(), chat({ running: false }), null)).toBeNull();
 });
 
-test("the chat window sits left of the faces when it fits, else right of them, never off screen", () => {
-  // Board only: beside the faces.
-  expect(chatPlace({ width: 1280, cover: 0, faces: true, big: false })).toEqual({ right: 84, width: 400 });
-  // A 540px ticket: still beside the faces, left of it.
-  expect(chatPlace({ width: 1280, cover: 540, faces: true, big: false })).toEqual({ right: 624, width: 400 });
-  // A 922px ticket leaves no room: right of the faces, over the ticket panel.
-  expect(chatPlace({ width: 1280, cover: 922, faces: true, big: false })).toEqual({ right: 522, width: 400 });
+const place = (over: Partial<Parameters<typeof chatPlace>[0]>) =>
+  chatPlace({ width: 1280, height: 813, cover: 0, faces: true, big: false, box: null, ...over });
+
+test("the chat window sits left of the faces, narrower when the room there is tight", () => {
+  expect(place({})).toEqual({ right: 84, width: 400, bottom: 16 });
+  expect(place({ cover: 540 })).toEqual({ right: 624, width: 400, bottom: 16 });
+  // 1600px wide with the normal 1120px ticket: 380px are left beside the faces.
+  expect(place({ width: 1600, cover: 1120 })).toEqual({ right: 1204, width: 380, bottom: 16 });
   // No faces: at the edge left of what covers it.
-  expect(chatPlace({ width: 1280, cover: 0, faces: false, big: false })).toEqual({ right: 16, width: 400 });
-  // Bigger, never wider than the screen.
-  expect(chatPlace({ width: 600, cover: 0, faces: true, big: true }).width).toBe(568);
+  expect(place({ faces: false })).toEqual({ right: 16, width: 400, bottom: 16 });
+  // Bigger, as far as the room goes.
+  expect(place({ big: true })).toEqual({ right: 84, width: 680, bottom: 16 });
+});
+
+test("the chat window never covers the open ticket's message box", () => {
+  // 1280px with the normal 922px ticket: over its details column, ending before the box.
+  expect(place({ cover: 922, box: { left: 715, top: 677 } })).toEqual({ right: 581, width: 341, bottom: 16 });
+  // The details column is hidden (or narrow): above the box.
+  expect(place({ cover: 922, box: { left: 375, top: 677 } })).toEqual({ right: 522, width: 400, bottom: 152 });
+  // For every ticket width, with and without the details column, at every size of the window.
+  for (const width of [721, 900, 1024, 1280, 1440, 1600, 1920, 2560]) for (const big of [false, true]) for (const faces of [false, true])
+    for (let cover = 320; cover <= width - 64; cover += 37) for (const side of [0, 260, 340, 500]) {
+      // The ticket's chat column keeps at least 420px (drawerLayout.ts).
+      if (side + 420 > cover) continue;
+      const height = 813;
+      const box = { left: width - cover + side + 17, top: 677 };
+      const p = place({ width, height, cover, big, faces, box });
+      expect(p.width).toBeGreaterThanOrEqual(320);
+      expect(width - p.right - p.width).toBeGreaterThanOrEqual(16);
+      expect(p.right).toBeGreaterThanOrEqual(16);
+      const clear = width - p.right <= box.left || height - p.bottom <= box.top;
+      expect({ width, cover, side, big, faces, clear }).toMatchObject({ clear: true });
+    }
 });

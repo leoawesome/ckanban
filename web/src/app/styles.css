@@ -5073,12 +5073,13 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
 
 /* The chat window: beside the faces (at the right edge when none float), the bigger size wider and taller. */
 .ai-chat {
-  position: fixed; z-index: var(--z-ai-float); bottom: var(--sp-5); right: var(--sp-5); width: var(--ai-chat-w);
-  height: min(var(--ai-chat-h), calc(100vh - var(--ai-chat-top)));
+  position: fixed; z-index: var(--z-ai-float); bottom: var(--ai-chat-bottom, var(--sp-5)); right: var(--sp-5); width: var(--ai-chat-w);
+  height: min(var(--ai-chat-h), calc(100vh - var(--ai-chat-top) - var(--ai-chat-bottom, var(--sp-5)) + var(--sp-5)));
   display: flex; flex-direction: column; overflow: hidden; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md);
   box-shadow: var(--shadow-panel); animation: fade-in var(--dur-fast) var(--ease-out); transition: right var(--dur-base) var(--ease-out);
 }
-.ai-chat.big { height: calc(100vh - var(--ai-chat-top)); }
+.ai-chat.slim .composer:focus-within .composer-keys { display: none; }
+.ai-chat.big { height: calc(100vh - var(--ai-chat-top) - var(--ai-chat-bottom, var(--sp-5)) + var(--sp-5)); }
 @media (prefers-reduced-motion: reduce) { .ai-stack, .ai-chat, .ai-fab, .ai-tip, .ai-edit { transition: none; animation: none; } }
 .qc-float { flex-direction: column; flex: 1; min-height: 0; position: relative; }
 .qc-float:focus { outline: none; }

@@ -1351,7 +1351,7 @@ export function App() {
       )}
       {profile && !phone && (
         <FloatingChats profile={profile} ais={floatingAis.ais} open={aiOpen} fresh={replyDots} chooser={aiChooser} switchRequest={aiSwitchRequest} rightCover={rightCover}
-          onOpen={setAiOpen} onChooser={setAiChooser} onSave={floatingAis.save} onOpenTicket={(id) => openTicket(id)} />
+          ticketId={open?.id ?? null} onOpen={setAiOpen} onChooser={setAiChooser} onSave={floatingAis.save} onOpenTicket={(id) => openTicket(id)} />
       )}
       {phone && aiChooser && floatingAis.ais && (
         <FloatChooser ais={floatingAis.ais} phone onSave={floatingAis.save} onClose={() => setAiChooser(false)} />

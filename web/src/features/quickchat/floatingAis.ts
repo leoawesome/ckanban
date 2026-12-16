@@ -91,17 +91,30 @@ const EDGE = 16;
 const FACE = 52;
 const CHAT_W = 400;
 const CHAT_BIG_W = 680;
+/** The narrowest the window gets before it moves over the ticket panel instead. */
+const CHAT_MIN_W = 320;
 
 /**
- * Where the chat window goes, in px from the window's right edge: beside the faces (left of them) when it fits there,
- * else just right of them over the ticket panel (a narrow board with a wide ticket open), never off screen.
+ * Where the chat window goes, in px from the window's right and bottom edges. Beside the faces (left of them), narrower
+ * when the room there is tight. With under CHAT_MIN_W left (a wide ticket on a small screen) it goes right of the faces
+ * over the ticket panel, and stays clear of the ticket's message box (`box`, its top left corner): it ends before the
+ * box when the details column leaves room for that, else it sits above the box.
  */
-export function chatPlace({ width, cover, faces, big }: { width: number; cover: number; faces: boolean; big: boolean }): { right: number; width: number } {
-  const w = Math.min(big ? CHAT_BIG_W : CHAT_W, width - 2 * EDGE);
+export function chatPlace({ width, height, cover, faces, big, box }: {
+  width: number; height: number; cover: number; faces: boolean; big: boolean; box: { left: number; top: number } | null;
+}): { right: number; width: number; bottom: number } {
+  const want = Math.min(big ? CHAT_BIG_W : CHAT_W, width - 2 * EDGE);
   const facesRight = Math.min(cover + EDGE, width - FACE - EDGE);
-  const beside = faces ? facesRight + FACE + EDGE : Math.min(cover + EDGE, width - EDGE);
-  if (width - beside - w >= EDGE) return { right: beside, width: w };
-  // No room on the left: right of the faces (over what covers the edge), or at the left edge.
-  const over = faces ? facesRight - EDGE - w : width - EDGE - w;
-  return { right: Math.max(EDGE, Math.min(over, width - EDGE - w)), width: w };
+  const beside = faces ? facesRight + FACE + EDGE : cover + EDGE;
+  const room = width - beside - EDGE;
+  if (room >= CHAT_MIN_W) return { right: beside, width: Math.min(want, room), bottom: EDGE };
+  const left = Math.max(EDGE, Math.min(faces ? width - facesRight + EDGE : EDGE, width - EDGE - CHAT_MIN_W));
+  const toBox = box ? box.left - EDGE - left : 0;
+  if (toBox >= CHAT_MIN_W) {
+    const w = Math.min(want, toBox);
+    return { right: width - left - w, width: w, bottom: EDGE };
+  }
+  const w = Math.min(want, width - EDGE - left);
+  const over = box && left + w > box.left;
+  return { right: width - left - w, width: w, bottom: over ? Math.max(EDGE, height - box.top + EDGE) : EDGE };
 }
