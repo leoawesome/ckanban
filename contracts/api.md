@@ -313,6 +313,8 @@ Handled before the JSON content-type rule.
 | POST | `/api/attachments` | raw bytes; `content-type` an image type from `IMAGE_TYPES` or `application/octet-stream`; header `x-file-name` | 201 `{url: "/api/attachments/<name>", path}` | 415 other type; `AttachmentError` status (size etc.) |
 | GET | `/api/attachments/:name` | query `download` (present), `name` (shown file name) | 200 file bytes with its type, `nosniff`, `content-security-policy: sandbox`, `cache-control: private, max-age=31536000, immutable`; `content-disposition` attachment for downloads and Office files, inline when only `name` is given | 404 not found |
 | GET | `/api/attachments/:name/info` | | 200 `{size}` | 404 |
+| GET | `/api/screenshot` | | 200 `{available}`: true only on a Mac, on the board's own port, from a loopback caller with no forwarding header (`x-forwarded-for`, `forwarded`, `x-real-ip`, `cf-connecting-ip`, `tailscale-user-login`) | |
+| POST | `/api/screenshot` | no body; same caller rule as `available` | 201 `{url: "/api/attachments/<name>.png"}` after the user drags a region (`screencapture -i -x`); 200 `{cancelled: true}` after Esc, a click without a drag, or 5 minutes open | 403 `{error}` not this Mac (phone access, Cloudflare, forwarded) or not a Mac, before any capture starts; 409 `{error}` another capture is open; 500 `{error}` `screencapture` failed (Screen Recording not allowed) |
 
 Any other method or shape under `/api/attachments`: `404 {"error":"not found"}`; there is no list or delete route. A
 name that isn't a generated one (`<32 hex>.<ext>`, so no `../`) or a missing file: `404 {"error":"attachment not
