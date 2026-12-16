@@ -93,6 +93,11 @@ fn query_get(q: Option<&str>, key: &str) -> Option<String> {
     })
 }
 
+/// An empty message after trimming: `send` refuses it (400) before any account check.
+fn js_trim_empty(text: &str) -> bool {
+    crate::sessions::js::trim(text).is_empty()
+}
+
 /// `String(body?.text ?? "")`.
 fn text_of(body: &Option<Value>) -> String {
     match body.as_ref().and_then(|b| b.get("text")) {
@@ -129,10 +134,12 @@ impl QuickChats {
         let q = req.query.as_deref();
         if parts.len() == 3 && m == "GET" {
             let me = self.clone();
+            // `?ai=`: only the chats on that AI (a chat without one counts as the first Claude account).
+            let on = query_get(q, "ai").filter(|a| !a.is_empty());
             // No limit: every chat, for a page opened before the list came in pages.
             let Some(limit) = query_get(q, "limit") else {
                 return blocking(move || {
-                    let all = me.list(&slug);
+                    let all = me.list_on(&slug, on.as_deref());
                     reply(200, Value::Array(all.iter().map(|c| me.view(&slug, c)).collect()))
                 })
                 .await
@@ -142,7 +149,7 @@ impl QuickChats {
             let n = if n == 0.0 || n.is_nan() { CHAT_PAGE } else { n };
             let before = query_get(q, "before");
             return blocking(move || {
-                let (chats, next) = me.page(&slug, n, before.as_deref());
+                let (chats, next) = me.page_on(&slug, n, before.as_deref(), on.as_deref());
                 reply(200, json!({ "chats": chats.iter().map(|c| me.view(&slug, c)).collect::<Vec<_>>(), "next": next }))
             })
             .await
@@ -157,9 +164,29 @@ impl QuickChats {
                 Ok(b) => b,
                 Err(r) => return r,
             };
+            let ai = match b.as_ref().and_then(|b| b.get("ai")) {
+                None | Some(Value::Null) => None,
+                Some(Value::String(a)) => Some(a.clone()),
+                Some(_) => return err(400, "ai must be an AI id, such as claude:default or codex"),
+            };
             let me = self.clone();
             let text = text_of(&b);
-            return blocking(move || me.send(&slug, None, &text)).await.map_or_else(|| err(500, "send failed"), |r| r.map_or_else(from, |v| reply(201, v)));
+            return blocking(move || {
+                if let Some(a) = &ai
+                    && let Err(e) = me.check_ai(a)
+                {
+                    return from(e);
+                }
+                // Its Claude account is out of usage or signed out: no chat is made, the page offers another account.
+                if !js_trim_empty(&text)
+                    && let Some(block) = me.account_block(ai.as_deref().unwrap_or(&super::ai::default_id()))
+                {
+                    return reply(409, block);
+                }
+                me.send_new_on(&slug, &text, ai).map_or_else(from, |v| reply(201, v))
+            })
+            .await
+            .unwrap_or_else(|| err(500, "send failed"));
         }
         if parts.len() < 4 {
             return err(404, "not found");
@@ -203,9 +230,27 @@ impl QuickChats {
                     Ok(b) => b.unwrap_or(Value::Null),
                     Err(r) => return r,
                 };
+                // `{ai}` changes the AI of the chat's next replies; `{title}` (or a body with neither) renames it.
+                let ai = match b.get("ai") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::String(a)) => Some(a.clone()),
+                    Some(_) => return err(400, "ai must be an AI id, such as claude:default or codex"),
+                };
+                let rename = ai.is_none() || b.get("title").is_some();
                 let title = b.get("title").and_then(Value::as_str).map(str::to_string);
                 let me = self.clone();
-                blocking(move || me.rename(&slug, &cid, title.as_deref())).await.map_or_else(|| err(500, "rename failed"), |r| r.map_or_else(from, |v| reply(200, v)))
+                blocking(move || {
+                    let mut out = None;
+                    if let Some(a) = &ai {
+                        out = Some(me.set_ai(&slug, &cid, a)?);
+                    }
+                    if rename {
+                        out = Some(me.rename(&slug, &cid, title.as_deref())?);
+                    }
+                    Ok(out.unwrap_or(Value::Null))
+                })
+                .await
+                .map_or_else(|| err(500, "rename failed"), |r: Result<Value, ChatError>| r.map_or_else(from, |v| reply(200, v)))
             }
             (4, _, "DELETE") => {
                 if !user().await {
@@ -229,15 +274,24 @@ impl QuickChats {
                 let sessions = sessions.clone();
                 let sid = chat.get("sessionId").and_then(Value::as_str).unwrap_or("").to_string();
                 blocking(move || {
-                    let v = me.send(&slug, Some(&cid), &text)?;
+                    // Its Claude account is out of usage or signed out: nothing is sent, the page offers another account.
+                    if !js_trim_empty(&text)
+                        && let Some(block) = me.chat_block(&slug, &chat)
+                    {
+                        return reply(409, block);
+                    }
+                    let v = match me.send(&slug, Some(&cid), &text) {
+                        Ok(v) => v,
+                        Err(e) => return from(e),
+                    };
                     // The user's own message while a Connect box waits: the box closes, and a sign-in finishing later
                     // tells Claude nothing.
                     let entries = sessions.cache.get(&sid).map(|p| p.entries.clone()).unwrap_or_default();
                     me.carry_on_connect(&slug, &cid, &entries);
-                    Ok(me.get(&slug, &cid).map_or(v, |c| me.view(&slug, &c)))
+                    reply(200, me.get(&slug, &cid).map_or(v, |c| me.view(&slug, &c)))
                 })
                 .await
-                .map_or_else(|| err(500, "send failed"), |r| r.map_or_else(from, |v| reply(200, v)))
+                .unwrap_or_else(|| err(500, "send failed"))
             }
             (5, Some("stop"), "POST") => {
                 if !user().await {

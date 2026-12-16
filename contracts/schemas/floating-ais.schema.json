@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ckanban.dev/contracts/schemas/floating-ais.schema.json",
+  "title": "Floating AIs",
+  "description": "floating-ais.json (data folder root): the user's choice of floating AI chats, the same on every board, browser and phone. Only the user's changes are saved: off lists the AIs switched off, order the user's order (AIs not in it go after, in the default order: Claude accounts in their list order, then codex, gemini, grok). Ids of AIs not on this Mac now are kept, so one that comes back keeps its choice. Written by ckanban_core::floating_ais::put (rust/core/src/floating_ais.rs; PUT /api/floating-ais; pretty JSON, 2-space indent, final newline, atomic temp+rename). Reading drops ids that aren't AI ids and repeats, and keeps at most 64 of each.",
+  "type": "object",
+  "required": [
+    "off",
+    "order"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "off": {
+      "$ref": "#/$defs/ids"
+    },
+    "order": {
+      "$ref": "#/$defs/ids"
+    }
+  },
+  "$defs": {
+    "ids": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "string",
+        "pattern": "^(claude:[A-Za-z0-9_-]{1,32}|codex|gemini|grok)$"
+      },
+      "description": "AI ids, each at most once."
+    }
+  }
+}

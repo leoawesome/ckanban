@@ -3,6 +3,8 @@ import { toast } from "../components/toast";
 import { hasOpenPr } from "../features/board/boardStats";
 
 export const LAST_PROFILE = "ckanban.profile";
+/** The AI the phone's Ask tab last talked to (this browser). */
+export const ASK_AI_KEY = "ckanban.askAi";
 /** Board slug the sample ticket is offered on, until it is started or dismissed. */
 export const SAMPLE_OFFER = "ckanban.sample-offer";
 

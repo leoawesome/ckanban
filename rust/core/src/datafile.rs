@@ -77,6 +77,8 @@ pub mod formats {
     pub const LEARNED_PILE: Format = f(PRETTY, true, Atomic, false);
     pub const LEARNED_CHANGES: Format = f(PRETTY, true, Atomic, false);
     pub const AVATARS: Format = f(PRETTY, true, Atomic, false);
+    /// `floating-ais.json`: the AIs the user switched off as floating chats, and their order.
+    pub const FLOATING_AIS: Format = f(PRETTY, true, Atomic, false);
     pub const SNIPPETS: Format = f(PRETTY, true, Atomic, false);
     // Settings and connections
     pub const NOTIFY: Format = f(PRETTY, true, FixedTmp, true);

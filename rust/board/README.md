@@ -209,6 +209,12 @@ in Bun's exact format (key order kept), so Bun and Rust read each other's chats.
   conversation carried on in a new one, `shutdown` (replies in progress marked `interrupted`) and `recover`.
 - `routes.rs`: in board mode Rust answers every `/api/profiles/:p/chats...` route. User actions use the same caller check
   as the passes routes (`guard::user_only`).
+- `ai.rs`: each chat's AI (`ai`: `claude:<account id>`, `codex`, `gemini`, `grok`; none counts as `claude:default`),
+  for the floating AI chats. `?ai=` filters the kept list in memory. A Claude chat runs on its own account
+  (`RunSetup::account`); a new chat or a message on an account that is out of usage, signed out or gone gets a 409 with
+  plain words and an `offer` of another account (`blocked`), before anything is saved. Codex, Gemini and Grok chats get
+  a Claude chat's access (`fit_to_ai` in `service.rs`). PATCH `{ai}` moves a chat: another Claude account keeps the conversation, another kind
+  of AI starts a fresh one with the old one kept in `earlierSessions`.
 
 Stand-ins, each marked `STAND-IN` in the code: the restart gate (`RestartGate`, R7a: never "pending" until then; R7a
 also counts `restart_busy()` among what a restart waits for), board browsers for the runs (R9). The Context panel, Say it simpler, Rewind,

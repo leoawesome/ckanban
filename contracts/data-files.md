@@ -104,6 +104,7 @@ it listed).
     huddles/<h_id>.json             CORE
     huddles/<h_id>.messages.jsonl   CORE
   attachments/<32 hex>.<ext>        CORE
+  floating-ais.json                                                                               CORE
   avatars.json  snippets.json  snippet-starters.json  huddle-presets.json  huddle-templates.json  huddle-notes/<role>.md   CORE
   learned/pile.json  learned/changes.json                                                         CORE
   learned/scanned-at.json                                                                         CACHE
@@ -170,6 +171,7 @@ profiles/<slug>/huddles/<id>.json
 profiles/<slug>/huddles/<id>.messages.jsonl
 attachments/<name>
 avatars.json
+floating-ais.json
 snippets.json
 snippet-starters.json
 huddle-presets.json
@@ -271,6 +273,7 @@ usage), then checks every one against its schema and its write style (pretty or 
 | `huddle-presets.json`, `huddle-templates.json` (root and per board) | `huddle-presets.schema.json`, `huddle-templates.schema.json` | yes |
 | `learned/pile.json` | `learned-pile.schema.json` | yes |
 | `avatars.json`, `snippets.json`, `devices.json` | `avatars.schema.json`, `snippets.schema.json`, `devices.schema.json` | yes |
+| `floating-ais.json` | `floating-ais.schema.json` | yes |
 | `notify.json`, `push.json`, `remote.json`, `automation-passes.json`, `helper.json` | `notify`, `push`, `remote`, `automation-passes`, `helper-settings` `.schema.json` | yes |
 | `spend-days.json` | `spend-days.schema.json` | yes (a huddle agent's cost) |
 | `usage-windows.json`, `usage-last.json` | `usage-windows.schema.json`, `usage-last.schema.json` | yes (a local fake of Anthropic) |
@@ -616,8 +619,11 @@ Fix it.
 ### `chats/<id>.json`
 
 - **Format:** JSON object, pretty +nl. **Type:** `QuickChat` (`src/chat/quickchat.ts`): `{ id, sessionId, title,
-  firstMessage, createdAt, updatedAt, started, ticketId, error, pending?, interrupted?, frontDesk? (only on a chat an older version's Telegram front desk saved), rewindUndo?,
-  keyCards?, connectCards? }`. `keyCards` and `connectCards` (by box entry uuid) are the key and Connect box answers,
+  firstMessage, createdAt, updatedAt, started, ticketId, error, accountBlock?, ai?, provider?, earlierSessions?, pending?, interrupted?,
+  frontDesk? (only on a chat an older version's Telegram front desk saved), rewindUndo?, keyCards?, connectCards? }`.
+  `ai`: the AI the chat runs on (`claude:<account id>`, `codex`, `gemini`, `grok`; missing on chats made before it, which
+  count as `claude:default`); `provider`: the AI its current conversation is on (missing for Claude).
+  `keyCards` and `connectCards` (by box entry uuid) are the key and Connect box answers,
   shaped like a ticket's (`{saved, self?, at}`, `{state, service, at}`; `state` is `connected`, `skipped` or `carried`, a
   box closed by a message the user sent while it was open), never on a chat with `frontDesk`. ckanban no longer has
   Telegram: such a chat still loads and shows, but refuses to run, to become a ticket or to show a box. The box's resume message waits in
@@ -795,6 +801,7 @@ chat.
 | `profiles/<slug>/learned-rules.md` | Markdown: `# Lessons learned on this board`, a `<!-- ... -->` line, a blank line, then `- <text> <!-- by you, 2026-11-10 -->` lines; a line's comment may end with `, for runs with you` or `, for all runs` (its tag, set when the lesson is learned or by the hourly sort pass). The date is when the lesson was saved or last confirmed (the latest correction that matched it), and the file is newest first by it: a confirmed lesson moves to the top, a merge keeps the newest merged lesson's place and date. Every run on the board gets the first 30 (`RULES_CAP`; a board with more is tidied back under it within the hour), except that an unattended tool ticket skips the `for runs with you` ones. Deleted when empty | `Learner.put` (atomic) | every read |
 | `learned/pile.json` | JSON object, pretty +nl: `Pile` `{ candidates, scanned, since?, tidyAt?, sortTriedAt?, trimTriedAt?, seen? }` (`learn.ts`); a helper's lessons (huddle status done) are added as `watching` candidates even when the side call that sorts them fails. A board lesson's candidate may also have `repeats` (why it was dropped instead of saved: it only repeats what every run reads anyway) and `sharpenedAt` (when a repeat correction from a later ticket last made its rule sharper); a correction that matches a saved rule is added to that rule's `saved` candidate, made for it when there is none | `Learner` (atomic) | every read |
 | `learned/changes.json` | JSON array, pretty +nl, of `LearnChange` (last 500); `kind` is `saved`, `merged`, `rewrote`, `removed` or `sharpened` (a saved rule made sharper after the same mistake came back); what Undo uses | `Learner` (atomic) | every read |
+| `floating-ais.json` | JSON object, pretty +nl: `{off: string[], order: string[]}`, the AIs the user switched off as floating chats and the user's order, app wide; AI ids `claude:<account id>`, `codex`, `gemini`, `grok`; at most 64 each, cleaned on read (bad ids and repeats dropped). Only the user's changes are saved: no file, or an AI not in it, floats in the default order. Ids of AIs not on this Mac now are kept. Schema: `schemas/floating-ais.schema.json` | `ckanban_core::floating_ais::put` (`PUT /api/floating-ais`; atomic, one at a time) | every read |
 | `avatars.json` | JSON object, pretty +nl: name -> `{animal?, tile?, name?}` (a known 3D animal and tile colour, exact lowercase values; `name` only on `claude`), cleaned on read and write (unknown fields and the old cartoon fields dropped, an entry with nothing valid dropped), at most 500. Never rewritten on startup. Schema: `schemas/avatars.schema.json` | `save_avatars` in `rust/board/crates/data/src/tickets/files.rs` (atomic) | every read |
 | `snippets.json` | JSON array, pretty +nl, of `Snippet` `{ id, name, text, scope: "global" \| <slug>, button?, createdAt, updatedAt }`; `button` is the old "Show as button" flag: still read and kept in older files, no longer set or used by the page | `Snippets` (atomic) | every read |
 | `snippet-starters.json` | JSON object, pretty +nl: `{ addedAt }`, written once the starter snippets were added, so deleted ones stay deleted | `add_starter_snippets` in `rust/board/crates/data/src/tickets/files.rs` (atomic) | every snippet list read (exists or not) |

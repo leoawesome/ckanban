@@ -129,6 +129,14 @@ impl ClaudeAccounts {
         self.seen.lock().changes
     }
 
+    /// One account's last clear answer (A's from its own check); None while not known. From memory.
+    pub fn account_signed_in(&self, id: &str) -> Option<bool> {
+        if id == accounts::DEFAULT_ID {
+            return self.own.lock().0;
+        }
+        self.status.lock().get(id).filter(|s| !s.unsure).and_then(|s| s.signed_in)
+    }
+
     /// Asks each added account whether it is signed in (those whose answer is stale or unsure, all with `force`).
     pub async fn check_added(&self, force: bool) {
         let _one = self.checking.lock().await;

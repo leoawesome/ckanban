@@ -17,6 +17,7 @@ export function useAppKeys({
   automationsOpen: boolean;
   connections: boolean;
   newTicket: boolean;
+  /** C: the first floating AI's chat window. */
   openChat: () => void;
   openId: string | null;
   openPanel: (id: PanelId, team?: TeamRequest | undefined) => void;
@@ -36,14 +37,15 @@ export function useAppKeys({
   tickets: Ticket[];
 }) {
   // Latest values for the window key handler below, which is bound once per dialog state.
-  const live = useRef({ profiles, tickets, markDone: (_id: string) => {}, toggleStar: (_id: string) => {}, togglePin: (_id: string) => {}, inboxCount: 0 });
+  const live = useRef({ openChat, profiles, tickets, markDone: (_id: string) => {}, toggleStar: (_id: string) => {}, togglePin: (_id: string) => {}, inboxCount: 0 });
 
-  // Shortcuts: N new ticket, / search, ? cheatsheet, Ctrl+` Terminal, F Files, C Claude, T Team (each opens or focuses its side panel),
+  // Shortcuts: N new ticket, / search, ? cheatsheet, Ctrl+` Terminal, F Files, T Team (each opens or focuses its panel over the board),
+  // C the first floating AI's chat window,
   // ⌘K command bar (tickets on every board, actions, boards), I the Inbox, U the newest toast's Undo,
   // B or ⌘B board picker, [ ] previous / next board, 1…9 board N, J/K/H/L or arrows select a card;
   // on a focused card S stars, P pins or unpins, M moves to a column, D marks a Review card done.
-  // With a ticket panel open (and it has the keyboard) only N, ?, B, F, C, T, U, ⌘K and ⌘B; single keys stay quiet while
-  // typing and inside the side panels. Esc is handled by the panel and dialogs (one layer at a time, see layers.ts).
+  // With a ticket panel open (and it has the keyboard) only N, ?, B, F, T, C, U, ⌘K and ⌘B; single keys stay quiet while
+  // typing and inside the panel. Esc is handled by the panel and dialogs (one layer at a time, see layers.ts).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey && !e.metaKey && !e.altKey && e.key === "`") {
@@ -85,7 +87,7 @@ export function useAppKeys({
         if (k === "new") { if (slug) setNewTicket(true); }
         else if (k === "shortcuts") setShortcuts(true);
         else if (k === "files" || k === "team") { if (slug) openPanel(k); }
-        else if (k === "claude") { if (slug) openChat(); }
+        else if (k === "chat") { if (slug) live.current.openChat(); }
         else if (boards.length) setBoardSwitcher(true);
         return;
       }
@@ -136,9 +138,6 @@ export function useAppKeys({
       } else if (e.key === "?") {
         e.preventDefault();
         setShortcuts(true);
-      } else if (e.key === "c" || e.key === "C") {
-        e.preventDefault();
-        if (slug) openChat();
       } else if (e.key === "f" || e.key === "F") {
         if (!slug) return;
         e.preventDefault();
@@ -146,6 +145,10 @@ export function useAppKeys({
       } else if (e.key === "t" || e.key === "T") {
         e.preventDefault();
         if (slug) openPanel("team");
+      } else if (e.key === "c" || e.key === "C") {
+        if (!slug) return;
+        e.preventDefault();
+        live.current.openChat();
       } else if (e.key === "b" || e.key === "B") {
         e.preventDefault();
         if (boards.length) setBoardSwitcher(true);

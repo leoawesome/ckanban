@@ -1,32 +1,23 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Huddle, Profile, Ticket } from "../../lib/api";
-import { Changes, useTicketDiff } from "../files/Changes";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { FilesView } from "../files/FilesView";
-import {
-  ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ClockIcon, CloseIcon, MaximizeIcon, MoreIcon, PlusIcon, RestoreIcon,
-} from "../../components/icons";
-import { isNewChatKey, isTyping } from "../../app/keynav";
-import { KeyHint } from "../../components/KeyHint";
+import { ChevronLeftIcon, CloseIcon, MoreIcon } from "../../components/icons";
+import { isTyping } from "../../app/keynav";
 import { useLayer } from "../../lib/layers";
 import { MenuSheet } from "../../components/MenuSheet";
-import { QuickChatPane } from "../quickchat/QuickChat";
-import { isMac } from "../../lib/platform";
-import { clampChatWidth, COLUMN_MIN } from "./sideChatLayout";
-import { useClaudeName } from "../avatar/AvatarFace";
-import { PANELS, panelLabel, resizePair, shareOf, whereHint, type PanelId } from "../../app/panelState";
+import { PANEL_MIN, panelLabel, panelPlace, PANELS, whereHint, type PanelId } from "../../app/panelState";
 import { TeamTab, type HuddleSeed, type TeamRequest } from "../team/Team";
 import { TerminalView } from "../browsers/TerminalView";
-import { toast } from "../../components/toast";
 import type { Panels } from "../../hooks/usePanels";
 
-/** What the column and the phone's panel screen need from the App. */
+/** What the floating panel and the phone's panel screen need from the App. */
 export interface PanelsProps {
   profile: Profile;
-  /** The daemon can run a terminal (Bun 1.3.5+). */
+  /** The daemon can run a terminal. */
   pty: boolean;
   panels: Panels;
-  /** The ticket open in the ticket panel: Terminal and Files work in its copy of the folder, Changes shows its changes. */
+  /** The ticket open in the ticket panel: Terminal and Files work in its copy of the folder. */
   ticket: Ticket | null;
   /** Put the keyboard in this panel; `n` changes for each request. */
   focus: { id: PanelId; n: number } | null;
@@ -44,12 +35,8 @@ export interface PanelsProps {
 /** Where the keyboard lands when a panel opens (the Terminal focuses itself): the first match in its body. */
 const FOCUS_ON_OPEN: Record<Exclude<PanelId, "terminal">, string[]> = {
   files: [".tree-row.selected", ".tree-row", ".file-filter input"],
-  changes: [".changes-file.on", ".changes-file", "button"],
   team: ["[role=tablist] [aria-selected=true]", "button"],
-  claude: [".qc-main textarea:not([disabled])", ".qc-main input:not([disabled])", ".qc-main button"],
 };
-/** A panel never gets shorter than its header plus a few lines while dragging a divider. */
-const MIN_PANEL_PX = 90;
 /** Terminals kept connected (hidden) for the folders visited last, so switching back shows the same screen at once. */
 const KEEP_TERMINALS = 4;
 
@@ -84,35 +71,33 @@ function useLandFocus(n: number | null | undefined, root: () => HTMLElement | nu
 }
 
 /**
- * The side panel column on the right (computers): the open panels stacked top to bottom. Drag its left edge to change
- * its width, the line between two panels to share their height; click a header to fold a panel, ⤢ to fill the column
- * with it. App keeps it mounted once shown (hidden, not unmounted, when the Panels button hides it), so shells, drafts
- * and scroll survive. Closing a panel or hiding the column never stops anything: shells and Claude replies keep running.
+ * The one panel (Team, Terminal or Files) floating over the board on computers: on the right, or just left of the
+ * open ticket panel (`ticketWidth`). The board keeps its full width under it, undimmed and clickable. Drag its left
+ * edge to change its width (saved per board). Each panel stays mounted (hidden) once opened, so switching or closing
+ * stops nothing: the shell keeps running, Team and Files keep where they were. Esc in it (not in the Terminal) first
+ * leaves a text box, then closes it; Esc on the board closes it too, after the ticket panel.
  */
-export default function SidePanels(props: PanelsProps & { width: number; ticketOpen: boolean }) {
-  const { panels, width, ticketOpen } = props;
-  const { open, shown, folded } = panels.state;
-  const claude = useClaudeName();
-  const column = useRef<HTMLElement>(null);
-  const [max, setMax] = useState<PanelId | null>(null);
-  // A maximised panel that closed or folded gives the column back to the others.
-  const maxed = max && open.includes(max) && !folded.includes(max) ? max : null;
-  // Opening (or focusing) another panel while one fills the column shows that one instead.
-  useEffect(() => {
-    if (props.focus && maxed && props.focus.id !== maxed) setMax(null);
-  }, [props.focus?.n]);
+export default function SidePanels(props: PanelsProps & { windowWidth: number; ticketWidth: number; top: number }) {
+  const { panels, windowWidth, ticketWidth, top } = props;
+  const { open } = panels.state;
+  const aside = useRef<HTMLElement>(null);
+  // The panels opened so far, kept mounted.
+  const [seen, setSeen] = useState<PanelId[]>(open ? [open] : []);
+  if (open && !seen.includes(open)) setSeen([...seen, open]);
 
+  const place = panelPlace(panels.state.width, windowWidth, ticketWidth);
   // Width: drag the left edge (or ←/→ on it, Shift for bigger steps); double-click resets. Saved when the drag ends.
   const [drag, setDrag] = useState<number | null>(null);
-  const shownWidth = drag ?? width;
+  const width = drag ?? place.width;
+  const fit = (w: number) => panelPlace(w, window.innerWidth, ticketWidth).width;
   const edge = {
     onPointerDown: (e: React.PointerEvent) => {
       e.preventDefault();
       (e.target as HTMLElement).setPointerCapture(e.pointerId);
-      setDrag(width);
+      setDrag(place.width);
     },
     onPointerMove: (e: React.PointerEvent) => {
-      if (drag !== null) setDrag(clampChatWidth(window.innerWidth - e.clientX, window.innerWidth, ticketOpen));
+      if (drag !== null) setDrag(fit(window.innerWidth - place.right - e.clientX));
     },
     onPointerUp: () => {
       if (drag === null) return;
@@ -124,7 +109,7 @@ export default function SidePanels(props: PanelsProps & { width: number; ticketO
       if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
       e.preventDefault();
       const step = e.shiftKey ? 120 : 40;
-      panels.setWidth(clampChatWidth(width + (e.key === "ArrowLeft" ? step : -step), window.innerWidth, ticketOpen));
+      panels.setWidth(fit(place.width + (e.key === "ArrowLeft" ? step : -step)));
     },
   };
   useEffect(() => {
@@ -134,120 +119,63 @@ export default function SidePanels(props: PanelsProps & { width: number; ticketO
     return () => window.removeEventListener("blur", stop);
   }, [drag !== null]);
 
-  // The line between two panels: shares their combined height (panelState.ts resizePair).
-  const sections = useRef<Partial<Record<PanelId, HTMLElement | null>>>({});
-  const pairDrag = useRef<{ a: PanelId; b: PanelId; y: number; aPx: number; bPx: number; aShare: number; bShare: number } | null>(null);
-  const startPair = (a: PanelId, b: PanelId, y: number) => {
-    const aPx = sections.current[a]?.getBoundingClientRect().height ?? 0;
-    const bPx = sections.current[b]?.getBoundingClientRect().height ?? 0;
-    pairDrag.current = { a, b, y, aPx, bPx, aShare: shareOf(panels.state, a), bShare: shareOf(panels.state, b) };
+  // Closing gives the keyboard back to the ticket panel when one is open, else to the panel's top bar icon.
+  const close = () => {
+    const was = open;
+    const inside = !!aside.current?.contains(document.activeElement);
+    panels.close();
+    if (!inside) return;
+    const back = document.querySelector<HTMLElement>(".drawer-wrap .panel") ?? document.querySelector<HTMLElement>(`[data-panel-btn="${was}"]`);
+    back?.focus({ preventScroll: true });
   };
-  const movePair = (delta: number) => {
-    const d = pairDrag.current;
-    if (!d) return;
-    const [sa, sb] = resizePair(d.aShare, d.bShare, d.aPx, d.bPx, delta, MIN_PANEL_PX);
-    panels.setShares({ [d.a]: sa, [d.b]: sb });
-  };
-
-  // Esc in the column (not in the Terminal, where Esc belongs to the shell): first leaves a text box, keeping what was
-  // typed; then hides the column. The keyboard goes back to the ticket panel when one is open.
+  // Esc outside the panel (the board) closes it; the ticket panel, dialogs and menus above it close first.
+  useLayer(close, { active: !!open, base: true, under: true });
+  // Esc in the panel (not in the Terminal, where Esc belongs to the shell): first leaves a text box, keeping what was
+  // typed; then closes the panel.
   const onEsc = (e: React.KeyboardEvent) => {
     if (e.key !== "Escape" || e.defaultPrevented || e.nativeEvent.isComposing || (e.target as HTMLElement).closest(".xterm")) return;
     e.preventDefault();
-    if (isTyping(e)) return column.current?.focus({ preventScroll: true });
-    const panel = document.querySelector<HTMLElement>(".drawer-wrap .panel");
-    panels.hide();
-    panel?.focus({ preventScroll: true });
+    if (isTyping(e)) return aside.current?.focus({ preventScroll: true });
+    close();
   };
 
-  const visible = (id: PanelId) => shown && !folded.includes(id) && (!maxed || maxed === id);
   return (
-    <aside ref={column} className={`side-panels${drag !== null ? " resizing" : ""}`} style={{ width: shownWidth }} hidden={!shown}
-      aria-label="Side panels" tabIndex={-1} onKeyDown={onEsc}>
-      <div className="side-panels-resize" role="separator" aria-orientation="vertical" aria-label="Resize the side panels" tabIndex={0}
-        aria-valuenow={shownWidth} aria-valuemin={COLUMN_MIN} title="Drag (or ←→) to resize · double-click to reset" {...edge}
+    <aside ref={aside} className={`side-panels${drag !== null ? " resizing" : ""}`} style={{ width, right: place.right, top }} hidden={!open}
+      aria-label={open ? `${panelLabel(open)} panel` : "Panel"} tabIndex={-1} onKeyDown={onEsc}>
+      <div className="side-panels-resize" role="separator" aria-orientation="vertical" aria-label="Resize the panel" tabIndex={0}
+        aria-valuenow={width} aria-valuemin={PANEL_MIN} title="Drag (or ←→) to resize · double-click to reset" {...edge}
         onPointerCancel={edge.onPointerUp} />
-      {open.map((id, i) => {
-        const prev = open[i - 1];
-        const divider = !!prev && !maxed && !folded.includes(prev) && !folded.includes(id);
-        return (
-          <Fragment key={id}>
-            {divider && (
-              <div className="sp-divider" role="separator" aria-orientation="horizontal" tabIndex={0}
-                aria-label={`Share the height between ${panelLabel(prev, claude)} and ${panelLabel(id, claude)}`} title="Drag (or ↑↓) to share the height"
-                onPointerDown={(e) => { e.preventDefault(); (e.target as HTMLElement).setPointerCapture(e.pointerId); startPair(prev, id, e.clientY); }}
-                onPointerMove={(e) => pairDrag.current && movePair(e.clientY - pairDrag.current.y)}
-                onPointerUp={() => (pairDrag.current = null)} onPointerCancel={() => (pairDrag.current = null)}
-                onKeyDown={(e) => {
-                  if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
-                  e.preventDefault();
-                  startPair(prev, id, 0);
-                  movePair((e.key === "ArrowDown" ? 1 : -1) * (e.shiftKey ? 120 : 40));
-                  pairDrag.current = null;
-                }} />
-            )}
-            <PanelFrame id={id} props={props} first={i === 0} last={i === open.length - 1} maxed={maxed === id}
-              hidden={!!maxed && maxed !== id} visible={visible(id)}
-              onMax={() => {
-                if (maxed === id) return setMax(null);
-                if (folded.includes(id)) panels.fold(id);
-                setMax(id);
-              }}
-              sectionRef={(el) => { sections.current[id] = el; }} />
-          </Fragment>
-        );
-      })}
+      {PANELS.filter((p) => seen.includes(p.id)).map((p) => (
+        <PanelFrame key={p.id} id={p.id} props={props} visible={open === p.id} onClose={close} />
+      ))}
     </aside>
   );
 }
 
-/** One panel in the column: its header (title, where it works, ⋯, maximise, close) and its content. */
-function PanelFrame({ id, props, first, last, maxed, hidden, visible, onMax, sectionRef }: {
-  id: PanelId;
-  props: PanelsProps;
-  first: boolean;
-  last: boolean;
-  maxed: boolean;
-  hidden: boolean;
-  visible: boolean;
-  onMax: () => void;
-  sectionRef: (el: HTMLElement | null) => void;
-}) {
-  const { panels, ticket } = props;
-  const label = panelLabel(id, useClaudeName());
-  const folded = panels.state.folded.includes(id);
+/** One panel: its header (name, where it works, ⋯, close) and its content; hidden while another one shows. */
+function PanelFrame({ id, props, visible, onClose }: { id: PanelId; props: PanelsProps; visible: boolean; onClose: () => void }) {
+  const { ticket } = props;
+  const label = panelLabel(id);
   const where = whereHint(id, ticket);
   const body = useRef<HTMLDivElement>(null);
   const actions = usePanelActions(id, props);
   const focusN = props.focus?.id === id ? props.focus.n : null;
   useLandFocus(id === "terminal" ? null : focusN, () => body.current, () => (id === "terminal" ? null : FOCUS_ON_OPEN[id]));
-  const bodyId = `sp-body-${id}`;
   return (
-    <section ref={sectionRef} className={`sp-panel${folded ? " folded" : ""}${maxed ? " maxed" : ""}`} hidden={hidden} aria-label={`${label} panel`}
-      style={folded || maxed ? undefined : { flexGrow: shareOf(panels.state, id) }} data-panel={id}>
+    <section className="sp-panel" hidden={!visible} aria-label={`${label} panel`} data-panel={id}>
       <div className="sp-head">
-        <button className="sp-title" aria-expanded={!folded} aria-controls={bodyId} onClick={() => panels.fold(id)}
-          title={`${folded ? "Unfold" : "Fold"} ${label}${where ? ` · works in the ${where}${ticket && where === "ticket copy" ? ` of “${ticket.title}”` : ""}` : ""}`}>
-          {folded ? <ChevronRightIcon size={12} /> : <ChevronDownIcon size={12} />}
+        <h2 className="sp-title" title={where ? `${label} · works in the ${where}${ticket && where === "ticket copy" ? ` of “${ticket.title}”` : ""}` : label}>
           <span className="sp-label">{label}</span>
-          {where && <span className="sp-where">{where}</span>}
-        </button>
-        <PanelMenu label={label} items={[
-          ...actions.menu,
-          ...(!first ? [{ label: "Move up", onSelect: () => panels.move(id, -1) }] : []),
-          ...(!last ? [{ label: "Move down", onSelect: () => panels.move(id, 1) }] : []),
-        ]} />
-        <button className="icon-btn sp-icon" onClick={onMax} aria-pressed={maxed} aria-label={maxed ? `Restore ${label}` : `Maximise ${label}`}
-          title={maxed ? "Show the other panels again" : "Fill the column with this panel"}>
-          {maxed ? <RestoreIcon size={14} /> : <MaximizeIcon size={14} />}
-        </button>
-        <button className="icon-btn sp-icon" onClick={() => panels.close(id)} aria-label={`Close ${label}`}
-          title={`Close ${label}${id === "terminal" ? ". The shell keeps running." : id === "claude" ? `. ${label}'s replies keep running.` : ""}`}>
-          <CloseIcon size={14} />
+          {where && <span className="sp-where">{where}{ticket && where === "ticket copy" ? ` · ${ticket.title}` : ""}</span>}
+        </h2>
+        <PanelMenu label={label} items={actions.menu} />
+        <button className="icon-btn sp-icon" onClick={onClose} aria-label={`Close ${label}`}
+          title={`Close ${label} (Esc)${id === "terminal" ? ". The shell keeps running." : ""}`}>
+          <CloseIcon size={16} />
         </button>
       </div>
-      <div className="sp-body" id={bodyId} ref={body} hidden={folded}>
-        <PanelBody id={id} props={props} visible={visible} phone={false} extra={actions} />
+      <div className="sp-body" ref={body}>
+        <PanelBody id={id} props={props} visible={visible} extra={actions} />
       </div>
       {actions.dialogs}
     </section>
@@ -328,12 +256,11 @@ function PanelMenu({ label, items }: { label: string; items: MenuItem[] }) {
   );
 }
 
-/** A panel's content. `visible`: on screen (not folded, hidden or behind another one). */
-function PanelBody({ id, props, visible, phone, extra }: {
+/** A panel's content. `visible`: on screen (not hidden behind another one or closed). */
+function PanelBody({ id, props, visible, extra }: {
   id: PanelId;
   props: PanelsProps;
   visible: boolean;
-  phone: boolean;
   extra: ReturnType<typeof usePanelActions>;
 }) {
   const { profile, ticket } = props;
@@ -346,21 +273,12 @@ function PanelBody({ id, props, visible, phone, extra }: {
       restart={extra.restart} command={props.command} onCommandSent={props.onCommandSent} />;
   }
   if (id === "files") return <FilesView key={`${slug}:${folder ?? ""}`} slug={slug} ticket={folder} refreshSignal={extra.refresh} narrow />;
-  if (id === "changes") {
-    if (!ticket) return <Empty>Open a ticket to see its changes.</Empty>;
-    return <ChangesPanel key={ticket.id} slug={slug} ticket={ticket} />;
-  }
-  if (id === "team") {
-    const request = extra.team && (!props.teamRequest || extra.team.n > props.teamRequest.n) ? extra.team : props.teamRequest;
-    return (
-      <TeamTab key={slug} slug={slug} boardName={profile.name} active={visible} openTicket={ticket ? { id: ticket.id, title: ticket.title } : null}
-        onOpenHuddle={props.onOpenHuddle} onOpenTicket={props.onOpenTicket} request={request ? { ...request.team, n: request.n } : null}
-        onStartHuddle={props.onStartHuddle} huddles={props.huddles} />
-    );
-  }
-  return phone
-    ? <QuickChatPane key={slug} profile={profile} phone onOpenTicket={props.onOpenTicket} />
-    : <ClaudePanel key={slug} profile={profile} active={visible} onOpenTicket={props.onOpenTicket} />;
+  const request = extra.team && (!props.teamRequest || extra.team.n > props.teamRequest.n) ? extra.team : props.teamRequest;
+  return (
+    <TeamTab key={slug} slug={slug} boardName={profile.name} active={visible} openTicket={ticket ? { id: ticket.id, title: ticket.title } : null}
+      onOpenHuddle={props.onOpenHuddle} onOpenTicket={props.onOpenTicket} request={request ? { ...request.team, n: request.n } : null}
+      onStartHuddle={props.onStartHuddle} huddles={props.huddles} />
+  );
 }
 
 function Empty({ children }: { children: ReactNode }) {
@@ -417,156 +335,30 @@ function TerminalPanel({ slug, folder, active, focus, restart, command, onComman
   );
 }
 
-/** The open ticket's changes, the same view as its Changes tab (one pane at a time in the column). */
-function ChangesPanel({ slug, ticket }: { slug: string; ticket: Ticket }) {
-  const diff = useTicketDiff(slug, ticket);
-  return (
-    <div className="sp-changes">
-      <Changes slug={slug} ticket={ticket} state={diff} compact
-        onSent={() => toast("Comments sent to Claude in the ticket's chat.", { tone: "ok" })}
-        onError={(msg) => toast(msg, { tone: "error" })} />
-    </div>
-  );
-}
-
 /**
- * The quick chats with Claude in the board folder (QuickChatPane, no ticket): what used to be the side chat. Past chats
- * slide in over the conversation when asked; ⌘⇧O starts a new chat while the panel shows. Hiding it never stops Claude.
- */
-function ClaudePanel({ profile, active, onOpenTicket }: { profile: Profile; active: boolean; onOpenTicket: (id: string) => void }) {
-  const root = useRef<HTMLDivElement>(null);
-  const historyBtn = useRef<HTMLButtonElement>(null);
-  const [history, setHistory] = useState(false);
-  const closeHistory = (focusButton = false) => {
-    setHistory(false);
-    if (focusButton) historyBtn.current?.focus({ preventScroll: true });
-  };
-  // Esc closes the list first: a layer on top of everything (ticket panel included) while it is open.
-  useLayer(() => closeHistory(true), { active: history });
-  useEffect(() => {
-    if (!history) return;
-    const list = root.current?.querySelector<HTMLElement>(".qc-list");
-    // The keyboard goes to the open chat's row (or the first one).
-    list?.querySelector<HTMLElement>(".qc-row.cur, .qc-row")?.focus({ preventScroll: true });
-    // Picking a chat (or New chat) in the list closes it; so does a click anywhere outside it but the Chats button.
-    const onClick = (e: MouseEvent) => {
-      if ((e.target as HTMLElement).closest(".qc-row")) setHistory(false);
-    };
-    const onDown = (e: PointerEvent) => {
-      const t = e.target as Node;
-      if (!list?.contains(t) && !historyBtn.current?.contains(t)) setHistory(false);
-    };
-    list?.addEventListener("click", onClick);
-    document.addEventListener("pointerdown", onDown, true);
-    return () => {
-      list?.removeEventListener("click", onClick);
-      document.removeEventListener("pointerdown", onDown, true);
-    };
-  }, [history]);
-  // New chat: the list's own New chat button (the list may be hidden).
-  const newChat = () => {
-    root.current?.querySelector<HTMLElement>(".qc-list .qc-new")?.click();
-    setHistory(false);
-    requestAnimationFrame(() => root.current?.querySelector<HTMLElement>(".qc-main textarea:not([disabled])")?.focus({ preventScroll: true }));
-  };
-  const newChatRef = useRef(newChat);
-  newChatRef.current = newChat;
-  useEffect(() => {
-    if (!active) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || !isNewChatKey(e)) return;
-      e.preventDefault();
-      newChatRef.current();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [active]);
-  return (
-    <div ref={root} className={`claude-panel${history ? " history-open" : ""}`}>
-      <div className="claude-panel-bar">
-        <button ref={historyBtn} className={`btn ghost small icon-label${history ? " on" : ""}`} onClick={() => setHistory((o) => !o)}
-          aria-expanded={history} aria-pressed={history} title="Past chats in this folder" aria-label="Past chats">
-          <ClockIcon size={14} /> Chats
-        </button>
-        <div className="spacer" />
-        <button className="btn ghost small icon-label" onClick={newChat} title={`Start a new chat (${isMac ? "⌘⇧O" : "Ctrl+Shift+O"})`}>
-          <PlusIcon size={14} /> New chat<KeyHint keys="⌘⇧O" />
-        </button>
-      </div>
-      <div className="claude-panel-body">
-        <QuickChatPane profile={profile} phone={false} onOpenTicket={onOpenTicket} />
-      </div>
-    </div>
-  );
-}
-
-/**
- * Phones: no column. The panel shown fills the screen, with Back (to the board, the panels stay open) and Close (this
- * panel), and a row of chips to switch between the open panels plus "+ Add".
+ * Phones: the panel picked in the More sheet fills the screen, one at a time, with Back to the board. Nothing runs on
+ * from here once closed but the shell, which keeps running on the server and shows again when Terminal reopens.
  */
 export function PhonePanels(props: PanelsProps & { shown: PanelId; onShow: (id: PanelId | null) => void }) {
-  const { panels, shown, onShow, ticket } = props;
-  const claude = useClaudeName();
-  const open = panels.state.open.includes(shown) ? panels.state.open : [...panels.state.open, shown];
-  const [adding, setAdding] = useState(false);
-  const addRef = useRef<HTMLDivElement>(null);
-  useLayer(() => (adding ? setAdding(false) : onShow(null)), { skipInInputs: true });
-  useEffect(() => {
-    if (!adding) return;
-    const away = (e: MouseEvent) => {
-      if (!addRef.current?.contains(e.target as Node)) setAdding(false);
-    };
-    document.addEventListener("mousedown", away);
-    return () => document.removeEventListener("mousedown", away);
-  }, [adding]);
-  const close = () => {
-    const rest = open.filter((p) => p !== shown);
-    panels.close(shown);
-    onShow(rest[Math.max(0, open.indexOf(shown) - 1)] ?? null);
-  };
-  const closed = PANELS.filter((p) => !open.includes(p.id));
+  const { shown, onShow, ticket } = props;
+  useLayer(() => onShow(null), { skipInInputs: true });
+  const actions = usePanelActions(shown, props);
+  const label = panelLabel(shown);
   const where = whereHint(shown, ticket);
   return (
-    <div className="phone-panels" role="dialog" aria-modal="true" aria-label={`${panelLabel(shown, claude)} panel`}>
+    <div className="phone-panels" role="dialog" aria-modal="true" aria-label={`${label} panel`}>
       <div className="pp-top">
         <button className="icon-btn pp-btn" onClick={() => onShow(null)} aria-label="Back to the board"><ChevronLeftIcon size={20} /></button>
-        <b className="pp-title">{panelLabel(shown, claude)}</b>
-        <button className="icon-btn pp-btn" onClick={close} aria-label={`Close ${panelLabel(shown, claude)}`}><CloseIcon size={20} /></button>
-      </div>
-      <div className="pp-chips" role="tablist" aria-label="Open panels">
-        {open.map((id) => (
-          <button key={id} role="tab" aria-selected={id === shown} className={`chip${id === shown ? " on" : ""}`} onClick={() => onShow(id)}>{panelLabel(id, claude)}</button>
-        ))}
-        {closed.length > 0 && (
-          <div className="pp-add" ref={addRef}>
-            <button className="chip" aria-haspopup="menu" aria-expanded={adding} onClick={() => setAdding((a) => !a)}>+ Add</button>
-            {adding && (
-              <MenuSheet onClose={() => setAdding(false)}>
-                <div className="sp-menu" role="menu">
-                  {closed.map((p) => (
-                    <button key={p.id} role="menuitem" className="menu-item" onClick={() => { setAdding(false); panels.open(p.id); onShow(p.id); }}>
-                      <span className="menu-label">{panelLabel(p.id, claude)}</span>
-                    </button>
-                  ))}
-                </div>
-              </MenuSheet>
-            )}
-          </div>
-        )}
+        <b className="pp-title">{label}</b>
+        <PanelMenu label={label} items={actions.menu} />
+        {!actions.menu.length && <span className="pp-btn" aria-hidden />}
       </div>
       {where && <div className="pp-where">{where}{ticket && where === "ticket copy" ? ` · ${ticket.title}` : ""}</div>}
       <div className="pp-body">
-        {open.map((id) => <PhonePane key={id} id={id} props={props} visible={id === shown} />)}
+        <div className="pp-pane" key={shown}>
+          <PanelBody id={shown} props={props} visible extra={actions} />
+        </div>
       </div>
-    </div>
-  );
-}
-
-function PhonePane({ id, props, visible }: { id: PanelId; props: PanelsProps; visible: boolean }) {
-  const actions = usePanelActions(id, props);
-  return (
-    <div className="pp-pane" hidden={!visible}>
-      <PanelBody id={id} props={props} visible={visible} phone extra={actions} />
       {actions.dialogs}
     </div>
   );

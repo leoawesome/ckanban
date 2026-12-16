@@ -3,6 +3,7 @@ import type { Status } from "../../../features/board/columns";
 import type { ProviderId, TaskModels } from "../../models";
 import type { BrowserPick } from "./browsers";
 import type { QuickChat, SessionSummary } from "./chat";
+import type { FloatingAi } from "./floatingAis";
 import type { McpState } from "./connections";
 import type { Huddle, HuddleMessage } from "./huddle";
 import type { Job, Schedule } from "./schedules";
@@ -179,6 +180,7 @@ export type BusEvent =
   | { type: "huddle.activity"; profile: string; huddleId: string; handle: string; lastActivity: string | null; liveCostUsd?: number; contextTokens?: number }
   | { type: "huddle.session"; profile: string; huddleId: string; handle: string }
   | { type: "chat.updated"; profile: string; id: string; chat: QuickChat | null }
+  | { type: "floating-ais.updated"; ais: FloatingAi[] }
   | { type: "chat.draft"; profile: string; id: string; text: string; final?: string }
   | { type: "chat.activity"; profile: string; id: string; activity: string | null }
   | { type: "context.updated"; profile: string; kind: "ticket" | "chat"; id: string };

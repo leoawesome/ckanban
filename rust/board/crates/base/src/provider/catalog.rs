@@ -34,6 +34,10 @@ pub trait ClaudeLogin: Send + Sync {
     fn changes(&self) -> u64;
     /// A run ended on a sign-in error: check now, in the background (at most once a minute).
     fn check_soon(&self);
+    /// One Claude account's (its id) last clear answer; None while not known.
+    fn account_signed_in(&self, _id: &str) -> Option<bool> {
+        None
+    }
 }
 
 /// The kept answer: one entry per AI, without `usage` (added per request from what is already kept elsewhere).

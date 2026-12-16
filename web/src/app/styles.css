@@ -227,6 +227,13 @@
   --seat-w: 140px;
   --strip-seat-w: 68px;
   --felt-h: 76px;
+  /* The floating AI chats (FloatingChats.tsx): a face, the chat window and its bigger width, and the room kept above
+     the window (the top bar and the gaps). */
+  --ai-face: 52px;
+  --ai-chat-w: 400px;
+  --ai-chat-h: 620px;
+  --ai-chat-big-w: 680px;
+  --ai-chat-top: 92px;
   /* Motion: hover and exits, menus and chips, dialogs and sheets. Arrivals ease out, exits ease in. */
   --dur-fast: 120ms;
   --dur-base: 180ms;
@@ -241,6 +248,9 @@
   --z-raised: 1;
   --z-badge: 30;
   --z-panel: 40;
+  --z-side-panel: 42;
+  /* The floating AI faces and their chat window: over the panel and the ticket panel, under dialogs and toasts. */
+  --z-ai-float: 44;
   --z-ship: 45;
   --z-modal: 50;
   --z-sheet: 60;
@@ -3173,17 +3183,6 @@ button.badge.job-chip:hover { filter: brightness(0.96); text-decoration: underli
 .sheet .theme-picker { padding: var(--sp-4); }
 .sheet .theme-opt { padding: var(--sp-3) var(--sp-4); font-size: var(--fs-md); }
 @media (max-width: 1280px) { .brand-tagline { display: none; } }
-/* Terminal, Files, Claude and Team: one group. Where only icons show, the name appears under the icon on hover or focus. */
-.tool-group { display: flex; align-items: center; gap: var(--sp-1); padding: var(--sp-1); border-radius: var(--r-md); border: 1px solid var(--border); }
-.tool-group .btn { padding: var(--sp-2) var(--sp-3); }
-/* Browsers (beside Panels, App.tsx): a one-button group in the Panels frame; its name hides with Panels' below 1360px. */
-.browsers-group { position: relative; }
-@media (max-width: 1360px) {
-  .topbar .tool-group .icon-label:is(:hover, :focus-visible) .label {
-    display: block; position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); z-index: var(--z-panel); pointer-events: none;
-    padding: var(--sp-2) var(--sp-3); border-radius: var(--r-sm); background: var(--text); color: var(--surface); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap;
-  }
-}
 @media (max-width: 1360px) { .topbar .icon-label .label { display: none; } }
 @media (max-width: 1180px) { .brand-name { display: none; } }
 @media (max-width: 760px) { .topbar > .pill { display: none; } }
@@ -5033,13 +5032,144 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
 .qc-sheet .qc-row { padding: var(--sp-3h) var(--sp-4); font-size: var(--fs-lg); min-height: 48px; justify-content: center; }
 .qc-sheet .qc-row-meta { font-size: var(--fs-sm); }
 .qc-sheet-new { color: var(--accent-text); font-weight: 600; }
+/* ---- Floating AI chats (features/quickchat/FloatingChats.tsx, AiPick.tsx): a face per floating AI at the bottom
+   right, left of the open panel and ticket panel (--right-cover), and the chat window beside them. Layer --z-ai-float:
+   above the board, the panel and the ticket panel, below dialogs, menus and toasts. ---- */
+.ai-stack {
+  position: fixed; z-index: calc(var(--z-ai-float) + 1); bottom: var(--sp-5);
+  right: min(calc(var(--right-cover, 0px) + var(--sp-5)), calc(100vw - var(--ai-face) - var(--sp-5)));
+  display: flex; flex-direction: column; align-items: center; gap: var(--sp-3h); transition: right var(--dur-base) var(--ease-out);
+}
+.ai-edit {
+  height: 28px; padding: 0 var(--sp-3h); border-radius: var(--r-pill); border: 1px solid var(--border); background: var(--surface); color: var(--muted);
+  font-size: var(--fs-xs); cursor: pointer; box-shadow: var(--shadow-sm); opacity: 0; pointer-events: none; transition: opacity var(--dur-fast);
+}
+.ai-edit:hover { color: var(--text); }
+.ai-edit:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ai-stack:is(:hover, :focus-within, .editing) .ai-edit { opacity: 1; pointer-events: auto; }
+.ai-fab {
+  position: relative; width: var(--ai-face); height: var(--ai-face); padding: 0; border-radius: 50%; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text); box-shadow: var(--shadow-pop); cursor: pointer; display: grid; place-items: center;
+  font-size: var(--fs-md); font-weight: 700; transition: transform var(--dur-fast) var(--ease-out);
+}
+.ai-fab:hover { transform: scale(1.06); }
+.ai-fab:active { transform: scale(0.96); }
+.ai-fab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ai-fab.on { outline: 3px solid var(--accent); outline-offset: 2px; }
+.ai-face-img { position: relative; display: inline-grid; place-items: center; width: var(--av); height: var(--av); flex: none; }
+.ai-face-img > .av { clip-path: circle(50%); }
+.ai-letter {
+  position: absolute; right: -3px; bottom: -3px; min-width: 20px; height: 20px; padding: 0 var(--sp-1); border-radius: var(--r-pill);
+  background: var(--text); color: var(--surface); font-size: var(--fs-2xs); font-weight: 700; line-height: 16px; text-align: center;
+  border: 2px solid var(--bg);
+}
+.ai-menu .ai-letter, .ai-choose .ai-letter, .ai-who .ai-letter, .ai-more-menu .ai-letter { min-width: 16px; height: 16px; line-height: 12px; right: -4px; bottom: -4px; font-size: var(--fs-2xs); }
+.ai-dot { position: absolute; top: 0; right: 0; width: 14px; height: 14px; border-radius: 50%; background: var(--ok); border: 2px solid var(--bg); }
+.ai-tip {
+  position: absolute; right: calc(100% + var(--sp-3)); top: 50%; transform: translateY(-50%); z-index: var(--z-tip); pointer-events: none;
+  padding: var(--sp-2) var(--sp-3); border-radius: var(--r-sm); background: var(--text); color: var(--surface); font-size: var(--fs-xs);
+  font-weight: 600; white-space: nowrap; opacity: 0; visibility: hidden; transition: opacity var(--dur-fast) var(--ease-out), visibility 0s linear var(--dur-fast);
+}
+.ai-fab:is(:hover, :focus-visible) .ai-tip { opacity: 1; visibility: visible; transition: opacity var(--dur-fast) var(--ease-out) var(--dur-base), visibility 0s linear var(--dur-base); }
+.ai-more { background: var(--surface-2); }
+.ai-more-wrap { position: relative; }
+.ai-more-menu { position: absolute; right: calc(100% + var(--sp-3)); bottom: 0; top: auto; left: auto; width: 240px; z-index: var(--z-menu); }
+.ai-menu-row { display: flex; align-items: center; gap: var(--sp-3h); min-height: var(--tap); }
+.ai-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; text-align: left; }
+.ai-row-text b { font-size: var(--fs-md); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ai-row-text small { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* The chat window: beside the faces (at the right edge when none float), the bigger size wider and taller. */
+.ai-chat {
+  position: fixed; z-index: var(--z-ai-float); bottom: var(--ai-chat-bottom, var(--sp-5)); right: var(--sp-5); width: var(--ai-chat-w);
+  height: min(var(--ai-chat-h), calc(100vh - var(--ai-chat-top) - var(--ai-chat-bottom, var(--sp-5)) + var(--sp-5)));
+  display: flex; flex-direction: column; overflow: hidden; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md);
+  box-shadow: var(--shadow-panel); animation: fade-in var(--dur-fast) var(--ease-out); transition: right var(--dur-base) var(--ease-out);
+}
+.ai-chat.slim .composer:focus-within .composer-keys { display: none; }
+.ai-chat.big { height: calc(100vh - var(--ai-chat-top) - var(--ai-chat-bottom, var(--sp-5)) + var(--sp-5)); }
+@media (prefers-reduced-motion: reduce) { .ai-stack, .ai-chat, .ai-fab, .ai-tip, .ai-edit { transition: none; animation: none; } }
+.qc-float { flex-direction: column; flex: 1; min-height: 0; position: relative; }
+.qc-float:focus { outline: none; }
+.qc-float-head { display: flex; align-items: center; gap: var(--sp-1); padding: var(--sp-2) var(--sp-2h) var(--sp-2) var(--sp-2); border-bottom: 1px solid var(--border); flex: none; }
+.qc-hbtn { width: 34px; height: 34px; display: inline-grid; place-items: center; color: var(--muted); border-radius: var(--r-sm); flex: none; }
+.qc-hbtn:hover, .qc-hbtn.on { background: var(--surface-2); color: var(--text); }
+.qc-float-head .header-menu .icon-btn { width: 34px; height: 34px; }
+.ai-switch { position: relative; flex: 1; min-width: 0; }
+.ai-who {
+  display: flex; align-items: center; gap: var(--sp-3); width: 100%; min-width: 0; padding: var(--sp-2) var(--sp-2h); border: 0; border-radius: var(--r-sm);
+  background: none; color: inherit; cursor: pointer; text-align: left;
+}
+.ai-who:hover { background: var(--surface-2); }
+.ai-who:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ai-who > svg { color: var(--muted); flex: none; }
+.ai-who-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ai-who-text b { font-size: var(--fs-md); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ai-who-text small { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ai-menu { position: absolute; top: calc(100% + var(--sp-2)); left: 0; right: auto; width: 300px; z-index: var(--z-menu); }
+.ai-menu-head { padding: var(--sp-2h) var(--sp-3h) var(--sp-2); font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
+.ai-menu-check { width: 16px; flex: none; color: var(--accent-text); display: inline-grid; place-items: center; }
+.qc-where {
+  display: flex; align-items: center; gap: var(--sp-2h); padding: var(--sp-2h) var(--sp-3h); border-bottom: 1px solid var(--border);
+  font-size: var(--fs-xs); color: var(--muted); flex: none; min-width: 0;
+}
+.qc-where span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qc-float-body { flex: 1; min-height: 0; display: flex; position: relative; background: var(--chat-bg); }
+.qc-float .qc-thread .chat-log { padding: var(--sp-4) var(--sp-4) var(--sp-3h); }
+.qc-float .qc-thread .composer { margin: 0 var(--sp-3h) var(--sp-3h); }
+.qc-float .qc-thread .undo-bar, .qc-float .qc-make, .qc-float .qc-block { margin: 0 var(--sp-3h) var(--sp-3); }
+.qc-hist { position: absolute; inset: 0; width: auto; border-right: 0; background: var(--surface); z-index: var(--z-raised); padding: var(--sp-3); }
+.qc-hist-head { padding: var(--sp-2) var(--sp-3h) var(--sp-2h); font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
+.banner.inline.qc-block { display: flex; align-items: center; gap: var(--sp-3); margin: 0 max(var(--sp-5), calc((100% - var(--thread-max)) / 2)) var(--sp-3); background: var(--warn-soft); color: var(--text); }
+.qc-block > span:first-child { flex: 1; min-width: 0; }
+.qc-phone .qc-block { margin: 0 var(--sp-3) var(--sp-3); font-size: var(--fs-md); }
+.qc-phone .qc-where { padding: var(--sp-2h) var(--sp-4); }
+
+/* The phone's Ask tab: a chip per floating AI, then Edit. */
+.ai-chips {
+  display: flex; gap: var(--sp-3); padding: var(--sp-3h) var(--sp-4); overflow-x: auto; flex: none; border-bottom: 1px solid var(--border);
+  background: var(--surface); scrollbar-width: none; overscroll-behavior-x: contain;
+}
+.ai-chips::-webkit-scrollbar { display: none; }
+.ai-chip {
+  position: relative; display: inline-flex; align-items: center; gap: var(--sp-3); height: var(--tap); padding: 0 var(--sp-4) 0 var(--sp-2h);
+  border-radius: var(--r-pill); border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: var(--fs-md); flex: none; cursor: pointer;
+}
+.ai-chip:active { background: var(--surface-2); }
+.ai-chip.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+.ai-chip.edit { padding: 0 var(--sp-4); color: var(--muted); }
+.ai-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ai-chip .ai-dot { top: var(--sp-2); right: var(--sp-2h); width: 10px; height: 10px; border-width: 0; }
+.ai-chip-name { white-space: nowrap; }
+
+/* The chooser: every AI with a handle, its face, name and an on/off switch. Computer: a box above the faces. */
+.ai-choose {
+  position: fixed; z-index: var(--z-menu); bottom: calc(var(--sp-5) + 28px + var(--sp-3h));
+  right: min(calc(var(--right-cover, 0px) + var(--sp-5) + var(--ai-face) + var(--sp-5)), calc(100vw - 340px - var(--sp-5)));
+  width: 340px; max-height: calc(100vh - var(--ai-chat-top)); overflow-y: auto; padding: var(--sp-3);
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); box-shadow: var(--shadow-pop);
+}
+.ai-choose-title { margin: var(--sp-2) var(--sp-3) var(--sp-1); font-size: var(--fs-md); font-weight: 600; }
+.ai-choose-lead { margin: 0 var(--sp-3) var(--sp-3); }
+.ai-choose-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
+.ai-choose-row { display: flex; align-items: center; gap: var(--sp-3h); min-height: 52px; padding: var(--sp-2) var(--sp-3); border-radius: var(--r-sm); background: var(--surface); }
+.ai-choose-row.dragging { background: var(--surface-2); box-shadow: var(--shadow-sm); }
+.ai-grip { width: 28px; height: 40px; display: inline-grid; place-items: center; border: 0; background: none; color: var(--muted); cursor: grab; touch-action: none; border-radius: var(--r-sm); flex: none; }
+.ai-grip:active { cursor: grabbing; }
+.ai-grip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ai-choose-foot { margin: var(--sp-3) var(--sp-3) var(--sp-1); padding-top: var(--sp-3); border-top: 1px solid var(--border); font-size: var(--fs-xs); color: var(--muted); }
+.ai-choose-sheet .ai-choose-row { min-height: 56px; }
+.ai-choose-sheet .ai-grip { width: var(--tap); height: var(--tap); }
+.ai-choose-sheet input.switch::before { content: ""; position: absolute; inset: calc((100% - var(--tap)) / 2); }
+.ai-choose-sheet .ai-choose-lead, .ai-choose-sheet .ai-choose-foot { margin-left: var(--sp-5); margin-right: var(--sp-5); }
+.ai-choose-sheet .ai-choose-row { padding-left: var(--sp-2); padding-right: var(--sp-5); }
 
 /* phone layout (≤720px, usePhone.ts): board home + bottom tab bar, one board column at a time, full-screen ticket */
 .phone-only { display: none !important; }
 .phone-nav, .col-jump { display: none; }
 @media (max-width: 720px) {
   .phone-only { display: inline-flex !important; }
-  .desktop-only, .topbar .pill, .topbar .header-menu, .topbar .tool-group, .topbar .usage, .topbar .key-hint, .hint-legend { display: none !important; }
+  .desktop-only, .topbar .pill, .topbar .header-menu, .topbar .panel-icons, .topbar .usage, .topbar .key-hint, .hint-legend { display: none !important; }
   .app { height: 100dvh; }
   .topbar { gap: var(--sp-3); padding: calc(var(--sp-3) + env(safe-area-inset-top)) max(var(--sp-4), env(safe-area-inset-right)) var(--sp-3) max(var(--sp-4), env(safe-area-inset-left)); }
   .topbar .profile-select { min-width: 0; }
@@ -6636,11 +6766,11 @@ button.fc-chip:hover, button.fc-chip[aria-expanded="true"] { color: var(--text);
   .team-row.open > .result-head:has(.result-chip) .result-title { padding-left: calc(var(--sp-6) + var(--sp-3)); }
 }
 
-/* ---- Side panel column on the right (SidePanels.tsx): Terminal, Files, Changes, Team and Claude stacked top to bottom.
-   It pushes the board narrower; an open ticket sits between the board and the column (.drawer-wrap.beside-panels). ---- */
+/* ---- The floating panel (SidePanels.tsx): Team, Terminal or Files, one at a time, over the board on the right, or just
+   left of the open ticket panel (App sets right and top). The board keeps its full width under it, undimmed. ---- */
 .side-panels {
-  position: relative; flex: none; display: flex; flex-direction: column; min-height: 0; max-width: 100%;
-  background: var(--surface); color: var(--text); border-left: 1px solid var(--border);
+  position: fixed; bottom: 0; z-index: var(--z-side-panel); display: flex; flex-direction: column; min-height: 0; max-width: 100%;
+  background: var(--surface); color: var(--text); border-left: 1px solid var(--border); box-shadow: var(--shadow-panel);
 }
 .side-panels[hidden] { display: none; }
 .side-panels:focus { outline: none; }
@@ -6651,24 +6781,15 @@ button.fc-chip:hover, button.fc-chip[aria-expanded="true"] { color: var(--text);
 .side-panels-resize:hover::after, .side-panels-resize:focus-visible::after, .side-panels.resizing .side-panels-resize::after { background: var(--accent); }
 .side-panels-resize:focus-visible { outline: none; }
 .sp-failed { width: 320px; padding: var(--sp-6); color: var(--muted); font-size: var(--fs-sm); }
-/* A panel: grows by its share of the height (flex-grow set inline); folded, only its header; [hidden] behind a maximised one. */
-.sp-panel { display: flex; flex-direction: column; flex: 1 1 0px; min-height: 36px; border-bottom: 1px solid var(--border); }
-.sp-panel:last-child { border-bottom: 0; }
-.sp-panel.folded { flex: none; }
-.sp-panel.maxed { flex: 1 1 0px; }
+.sp-panel { display: flex; flex-direction: column; flex: 1 1 0px; min-height: 0; }
 .sp-panel[hidden] { display: none; }
-.sp-head { height: 36px; flex: none; display: flex; align-items: center; gap: var(--sp-1); padding: 0 var(--sp-2) 0 var(--sp-1); background: var(--surface-2); }
-.sp-panel:not(.folded) .sp-head { border-bottom: 1px solid var(--border); }
-.sp-title {
-  flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: var(--sp-2h); padding: 0 var(--sp-2h); border: 0; background: none;
-  color: var(--text); font-size: var(--fs-sm); text-align: left; cursor: pointer; border-radius: var(--r-sm);
-}
-.sp-title .icon { color: var(--muted); flex: none; }
-.sp-title:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.sp-head { height: 44px; flex: none; display: flex; align-items: center; gap: var(--sp-1); padding: 0 var(--sp-2) 0 var(--sp-4); border-bottom: 1px solid var(--border); }
+.sp-title { flex: 1; min-width: 0; margin: 0; display: flex; align-items: baseline; gap: var(--sp-2h); font-size: var(--fs-md); font-weight: 600; }
 .sp-label { font-weight: 600; flex: none; }
 .sp-where { color: var(--muted); font-size: var(--fs-xs); font-weight: 400; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sp-icon { width: 26px; height: 26px; display: inline-grid; place-items: center; color: var(--muted); }
-.sp-icon:hover, .sp-icon[aria-expanded="true"], .sp-icon[aria-pressed="true"] { color: var(--text); background: var(--surface); }
+.sp-icon { width: 32px; height: 32px; display: inline-grid; place-items: center; color: var(--muted); }
+.sp-icon:hover, .sp-icon[aria-expanded="true"] { color: var(--text); background: var(--surface-2); }
+.sp-icon:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .sp-more { position: relative; }
 .sp-menu {
   position: absolute; right: 0; top: calc(100% + 4px); z-index: var(--z-menu); width: 200px; padding: var(--sp-2h);
@@ -6676,62 +6797,48 @@ button.fc-chip:hover, button.fc-chip[aria-expanded="true"] { color: var(--text);
 }
 .menu-sheet .sp-menu { position: static; width: auto; }
 .sp-body { flex: 1; min-height: 0; display: flex; position: relative; overflow: hidden; }
-.sp-body[hidden] { display: none; }
 .sp-body > * { flex: 1; min-width: 0; }
-/* Team in the narrow column: its tab bar (Teammates … Learned) is wider than the panel, so the tabs and the filter wrap
+/* Team in the narrow panel: its tab bar (Teammates … Learned) is wider than the panel, so the tabs and the filter wrap
    instead of widening .team past the panel, which let focus scroll the clipped body sideways and cut off every line. */
 .side-panels .team-bar { flex-wrap: wrap; min-width: 0; }
 .side-panels .team-bar .segmented { flex-wrap: wrap; max-width: 100%; }
-/* The line between two panels: drag (or ↑↓) to share their height. */
-.sp-divider { position: relative; height: 0; flex: none; z-index: 5; }
-.sp-divider::before { content: ""; position: absolute; left: 0; right: 0; top: -4px; height: 8px; cursor: row-resize; touch-action: none; }
-.sp-divider:hover::before, .sp-divider:focus-visible::before { background: linear-gradient(transparent 3px, var(--accent) 3px, var(--accent) 5px, transparent 5px); }
-.sp-divider:focus-visible { outline: none; }
 .sp-empty { flex: 1; padding: var(--sp-6) var(--sp-5); color: var(--muted); font-size: var(--fs-sm); line-height: 1.5; }
 .sp-terminals, .sp-terminal { display: flex; flex: 1; min-width: 0; min-height: 0; }
 .sp-terminal[hidden] { display: none; }
-.sp-changes { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
-.sp-changes .changes { flex: 1; min-height: 0; }
-/* One pane at a time in the column (Changes compact), as on a phone. */
-.sp-changes .changes-side { width: auto; flex: 1; border-right: 0; }
-.sp-changes .changes-files { flex: 1; }
-.sp-changes .changes-bar { padding-left: var(--sp-4); padding-right: var(--sp-2); }
-.sp-changes .changes-tray { flex-wrap: wrap; padding: var(--sp-3) var(--sp-4); }
-/* Files in a narrow column: the tree, then the picked file (with ‹ back). */
+/* Files in a narrow panel: the tree, then the picked file (with ‹ back). */
 .files-view [hidden] { display: none !important; }
 .files-view.narrow .file-side { width: auto; flex: 1; border-right: 0; }
-/* The Claude panel: a slim bar (Chats, New chat) over the chat; past chats slide in from the left only when asked. */
-.claude-panel { display: flex; flex-direction: column; min-height: 0; }
-.claude-panel-bar { display: flex; align-items: center; gap: var(--sp-2h); padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--border); }
-.claude-panel-body { flex: 1; min-height: 0; display: flex; overflow: hidden; }
-.claude-panel .qc { position: relative; }
-.claude-panel .qc-list {
-  position: absolute; top: 0; bottom: 0; left: 0; z-index: 5; width: min(300px, 85%);
-  background: var(--surface); border-right: 1px solid var(--border); box-shadow: var(--shadow-pop);
-  transform: translateX(-100%); visibility: hidden; transition: transform var(--dur-base) var(--ease-out), visibility 0s linear var(--dur-base);
-}
-.claude-panel.history-open .qc-list { transform: none; visibility: visible; transition: transform var(--dur-base) var(--ease-out), visibility 0s; }
-@media (prefers-reduced-motion: reduce) { .claude-panel .qc-list, .claude-panel.history-open .qc-list { transition: none; } }
-/* Beside the column the ticket panel starts below the header and ends at the column; the board behind it dims less. */
-.drawer-wrap.beside-panels { background: var(--scrim-soft); }
-.drawer-wrap.beside-panels .panel { border-right: 1px solid var(--border); }
 .board-back { flex: none; margin-right: var(--sp-1); }
-/* The top bar's Panels button: show or hide the column (count of open panels), ▾ picks the panels. */
-.panels-btn { position: relative; }
-.panels-btn .panels-caret { padding: var(--sp-2) var(--sp-2h); color: var(--muted); }
-.panels-count {
-  min-width: 18px; height: 18px; padding: 0 var(--sp-2h); border-radius: var(--r-pill); display: inline-grid; place-items: center;
-  font-size: var(--fs-2xs); font-weight: 700; background: var(--surface-2); color: var(--muted);
+/* While the floating panel shows, the ticket panel starts under the top bar, so the panel icons stay usable. */
+.drawer-wrap.below-top { top: var(--drawer-top); }
+/* The top bar's panel icons (PanelButtons.tsx): Team, Terminal, Files, then Browsers, after a thin line beside Alerts.
+   The open panel's icon is tinted; hover or focus shows the name and key under it. */
+.panel-icons { display: flex; align-items: center; gap: var(--sp-1); padding-left: var(--sp-2h); margin-left: var(--sp-1); border-left: 1px solid var(--border); }
+.panel-icon {
+  position: relative; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--muted);
+  display: inline-grid; place-items: center; cursor: pointer; transition: background var(--dur-fast), color var(--dur-fast);
 }
-.panels-btn .btn.on .panels-count { background: var(--accent-soft); color: var(--accent-text); }
-.panels-menu { width: 240px; }
-.panels-menu .menu-item:disabled { opacity: 0.5; cursor: default; }
-.panels-check {
-  width: 16px; height: 16px; flex: none; border: 1.5px solid var(--border); border-radius: var(--r-sm); display: inline-grid; place-items: center;
+.panel-icon:hover { background: var(--surface-2); color: var(--text); }
+.panel-icon.on { background: var(--accent-soft); color: var(--accent-text); }
+.panel-icon:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.panel-badge {
+  position: absolute; top: -4px; right: -4px; min-width: 16px; height: 16px; padding: 0 var(--sp-1); border-radius: var(--r-pill);
+  background: var(--ok); color: var(--on-ok); font-size: var(--fs-2xs); font-weight: 700; line-height: 16px; text-align: center;
+  font-variant-numeric: tabular-nums; box-shadow: 0 0 0 2px var(--surface); pointer-events: none;
 }
-.panels-check.on { background: var(--accent-strong); border-color: var(--accent-strong); color: var(--on-accent); }
-.panels-menu .menu-item:last-child .panels-check { border: 0; }
-/* Phones: the open panel fills the screen, chips switch between the open ones. Layer 48: above the board, the ticket
+.panel-badge.dot { min-width: 8px; width: 8px; height: 8px; padding: 0; top: 2px; right: 2px; background: var(--accent-strong); }
+.panel-tip {
+  position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); z-index: var(--z-tip); pointer-events: none;
+  display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-radius: var(--r-sm);
+  background: var(--text); color: var(--surface); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap;
+  opacity: 0; visibility: hidden; transition: opacity var(--dur-fast) var(--ease-out), visibility 0s linear var(--dur-fast);
+}
+.panel-tip kbd { font-family: var(--mono); font-size: var(--fs-2xs); font-weight: 400; background: transparent; border-color: color-mix(in srgb, var(--surface) 40%, transparent); color: inherit; opacity: 0.8; }
+.panel-tip-end { left: auto; right: 0; transform: none; }
+.panel-tip-more { display: none; }
+.panel-icon:is(:hover, :focus-visible) .panel-tip { opacity: 1; visibility: visible; transition: opacity var(--dur-fast) var(--ease-out) var(--dur-base), visibility 0s linear var(--dur-base); }
+@media (prefers-reduced-motion: reduce) { .panel-icon, .panel-tip, .panel-icon:is(:hover, :focus-visible) .panel-tip { transition: none; } }
+/* Phones: the panel picked in More fills the screen, one at a time. Layer 48: above the board, the ticket
    (.drawer-wrap 40) and the task sheet (45/46), below dialogs (.overlay 50, which a panel can open on document.body,
    e.g. the avatar editor), menus and toasts. */
 .phone-panels {
@@ -6741,9 +6848,7 @@ button.fc-chip:hover, button.fc-chip[aria-expanded="true"] { color: var(--text);
 .pp-top { height: 52px; flex: none; display: flex; align-items: center; gap: var(--sp-2h); padding: 0 var(--sp-2h); border-bottom: 1px solid var(--border); }
 .pp-title { flex: 1; text-align: center; font-size: var(--fs-md); }
 .pp-btn { width: 44px; height: 44px; display: inline-grid; place-items: center; color: var(--muted); }
-.pp-chips { display: flex; gap: var(--sp-2h); padding: var(--sp-3); border-bottom: 1px solid var(--border); overflow-x: auto; flex: none; }
-.pp-chips .chip { min-height: 36px; white-space: nowrap; }
-.pp-add { position: relative; }
+.phone-panels .sp-icon { width: var(--tap); height: var(--tap); }
 .pp-where { padding: var(--sp-2h) var(--sp-4); font-size: var(--fs-xs); color: var(--muted); border-bottom: 1px solid var(--border); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pp-body { flex: 1; min-height: 0; display: flex; padding-bottom: env(safe-area-inset-bottom); }
 .pp-pane { flex: 1; min-width: 0; display: flex; }

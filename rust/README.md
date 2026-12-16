@@ -21,6 +21,10 @@ and runs the tests. The last commit with Bun's server is fca356b2 (see "Way back
   `ckanban-rs mcp` is registered with Claude Code and Codex; `src/guard.rs`: the user-only caller check (`userOnly`:
   no run headers, an Origin, and every process on the caller's end of the connection is a browser this server didn't
   start); `src/mask.rs`: hiding saved keys in answers; `src/js.rs`: JavaScript string rules the answers copy.
+- `src/floating_ais.rs`: `GET`/`PUT /api/floating-ais` (routed as an own route in `board_mode.rs`): the AIs on this Mac
+  that float as chats, from the kept `/api/providers` probe and Claude account checks, with the user's choice
+  (`ckanban_core::floating_ais`, `floating-ais.json`). Run, huddle and remote agent callers are refused; a PUT needs
+  the user (`guard::user_on`).
 - `src/settings.rs`: the data folder (`CKANBAN_HOME`), the board's port (`CKANBAN_PORT`, else `config.json`, else
   7777), the phone access port, and the source folder whose `web/dist` is served (`CKANBAN_REPO`, else the nearest
   folder above the binary with `web/index.html`).
