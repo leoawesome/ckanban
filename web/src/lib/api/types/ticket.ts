@@ -331,14 +331,10 @@ export interface Ticket {
   plan?: Plan | null;
   /** Messages Claude has not read yet (sent while it worked, or the one that started its reply); "unsent" ones were cut off by Stop. */
   queued?: QueuedMessage[];
-  /** Chat messages that came from Telegram (a reply to an alert): the chat marks them "via Telegram". */
-  telegramIn?: { updateId: number; at: string; text: string }[];
   /** Chat messages a Claude session outside the board sent with chat_ticket (the newest 30): shown on the left with
    *  host ("Claude Code", "Claude desktop" or "Claude"), never as the user's. text: the message's first 2000 characters.
    *  qid: its queued message's id; out: when that message left the queue (read by Claude). */
   outsideIn?: { at: string; text: string; host: string; qid?: string; out?: string }[];
-  /** This ticket's replies sent back to Telegram: the chat marks them "sent to Telegram". text: the reply's start. */
-  telegramOut?: { at: string; text: string }[];
   /** A reply a daemon restart cut off; the board resumes it. partial: what Claude had written so far. */
   interrupted?: { at: string; partial?: string; held?: boolean } | null;
   /** A chat reply waiting for the folder (another ticket edits it in place): shown queued in In Progress. */

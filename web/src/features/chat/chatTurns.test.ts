@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { dividerLabel, heldSteps, labelOutside, layoutTurns, outsideKey, telegramMarks, mergeTurnSteps, placeByTime, plainActivity, splitFolded, plainAction, plainStep, shortStep, stepsSummary, wakeLabel } from "./chatTurns";
+import { dividerLabel, heldSteps, labelOutside, layoutTurns, outsideKey, mergeTurnSteps, placeByTime, plainActivity, splitFolded, plainAction, plainStep, shortStep, stepsSummary, wakeLabel } from "./chatTurns";
 
 const at = (min: number) => new Date(Date.UTC(2026, 9, 25, 6, 0) + min * 60_000).toISOString();
 const NOW = Date.UTC(2026, 9, 25, 8, 0);
@@ -251,12 +251,6 @@ test("outsideKey: same key for a fresh copy of the same marks; changes with a ne
   expect(outsideKey([{ ...marks[0], out: "b" }], [{ id: "q1" }])).not.toBe(k);
   expect(outsideKey([...marks, { at: "c", text: "y", host: "Claude" }], [{ id: "q1" }])).not.toBe(k);
   expect(outsideKey(undefined, [])).toBe("");
-});
-
-test("telegramMarks: an outside message with the same text doesn't take the user's Telegram mark", () => {
-  const e = (uuid: string, min: number, peer?: object) => ({ uuid, at: at(min), role: "user", kind: "text", text: "ok", peer });
-  const marks = telegramMarks([e("out", 0, { dir: "in", ticketId: null, outside: "Claude" }), e("tg", 1)], [{ at: at(1), text: "ok" }]);
-  expect([...marks.in]).toEqual(["tg"]);
 });
 
 test("a handed-off chat's own cards go inside its fold, not loose before it", () => {

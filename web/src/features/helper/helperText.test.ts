@@ -39,7 +39,7 @@ test("Alerts: handled rows say how each alert was settled; taps go to the ticket
   expect(handledWord("got-it")).toBe("You tapped Stop reminders");
   expect(handledWord("not-urgent")).toBe("You marked it not urgent");
   expect(handledWord("opened")).toBe("You opened the ticket");
-  // A sign-in alert whose pause ended, or a ticket that stopped waiting: the same words as Details and Telegram.
+  // A sign-in alert whose pause ended, or a ticket that stopped waiting: the same words as Details.
   expect(handledWord("stopped")).toBe("No longer waiting");
   expect(handledWord("stopped", true)).toBe("Practice ended");
   expect(handledWord("removed")).toBe("Ticket removed");
@@ -71,7 +71,7 @@ test("Should have pinged me only on items the helper held for a summary", () => 
   expect(isHeldLine("In the 16:00 summary: small text change")).toBe(true);
   // A told item's line has no colon after "summary": it went out, so no "Should have pinged me".
   expect(isHeldLine("In the 16:00 summary")).toBe(false);
-  expect(isHeldLine("Urgent: Phone 14:10, Telegram 14:15")).toBe(false);
+  expect(isHeldLine("Urgent: Phone 14:10, ntfy 14:15")).toBe(false);
   expect(isHeldLine("With the helper: it looks within a minute or two")).toBe(false);
   expect(isHeldLine(undefined)).toBe(false);
 });
