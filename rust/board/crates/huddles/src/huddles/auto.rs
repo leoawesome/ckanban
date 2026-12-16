@@ -26,6 +26,20 @@ fn fail<T>(status: u16, msg: impl Into<String>) -> R<T> {
     Err(Fail::new(status, msg))
 }
 
+/// The one reviewer's line in its task (`one_reviewer`); a twin (`twins.rs`) swaps it for `with_twin`'s.
+pub const ONLY_REVIEWER: &str = "You are the only reviewer: report to @main directly.";
+
+/// Task `prompt` with the only-reviewer line swapped for one naming the twin: `twin` is the new twin seat when this is
+/// the copied seat's own task, `of` the copied seat when it is the twin's.
+pub fn with_twin(prompt: &str, of: &str, twin: &str, for_twin: bool) -> String {
+    let line = if for_twin {
+        format!("You are the twin of @{of}: it does the same review on another AI. Report to @main directly.")
+    } else {
+        format!("@{twin} is your twin: it does the same review on another AI. Report to @main directly.")
+    };
+    prompt.replacen(ONLY_REVIEWER, &line, 1)
+}
+
 /// The one-person roster a `Reviewer: <teammate>` line asks for: that teammate, reporting to @main (no lead). A
 /// teammate the board lacks comes from the gallery when the huddle starts (`Team::fill_roster`); a name that is neither
 /// (`known` false) runs as a one-off seat of that role, on the gallery's AI.
@@ -33,7 +47,7 @@ pub fn one_reviewer(preset: &str, known: bool) -> Value {
     let who = if known { "preset" } else { "role" };
     json!({
         who: preset,
-        "prompt": format!("{} You are the only reviewer: report to @main directly. Review the change (the diff and the files it touches) for what this ticket's \"{}\" section asks; one finding per line: [MUST|SHOULD|COULD] file:line - problem - concrete fix.", crate::prompts::deps::AUTO_REVIEW_READ_ONLY, &REVIEW_HUDDLE_HEADING[3..]),
+        "prompt": format!("{} {ONLY_REVIEWER} Review the change (the diff and the files it touches) for what this ticket's \"{}\" section asks; one finding per line: [MUST|SHOULD|COULD] file:line - problem - concrete fix.", crate::prompts::deps::AUTO_REVIEW_READ_ONLY, &REVIEW_HUDDLE_HEADING[3..]),
     })
 }
 

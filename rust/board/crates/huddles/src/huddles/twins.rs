@@ -161,8 +161,17 @@ impl Huddles {
         p.insert("twinOf".into(), Value::from(of.clone()));
         // The same job: the seat's own task (the teammate's prompt plus what this huddle asked of it, such as whom to
         // report to), not only the teammate's saved prompt.
+        // An automatic review's one reviewer is told it is the only one: both seats now hear of the other instead.
         if let Some(task) = opt_s(seat, "prompt") {
-            p.insert("prompt".into(), task.into());
+            p.insert("prompt".into(), super::auto::with_twin(task, &of, name, true).into());
+            if task.contains(super::auto::ONLY_REVIEWER) {
+                let own = super::auto::with_twin(task, &of, name, false);
+                self.update(slug, hid, |x| {
+                    if let Some(q) = list_mut(x, "participants").iter_mut().filter_map(Value::as_object_mut).find(|q| s(q, "handle") == of) {
+                        q.insert("prompt".into(), own.into());
+                    }
+                })?;
+            }
         }
         // Added by the Second opinion switch (`add_auto_twins`), not by a tap: the seat sheet says so.
         if s(by, "handle") == SECOND_OPINION {
@@ -287,10 +296,22 @@ pub fn first_post(msgs: &[Value], handle: &str) -> Option<f64> {
     msgs.iter().filter_map(Value::as_object).find(|m| s(m, "from") == handle && matches!(s(m, "kind"), "message" | "finding")).map(|m| f(m, "seq"))
 }
 
-/// Whether message `m` is held back from seat `handle` now: it comes from a seat kept apart from it (`apart`) and
-/// `handle` hasn't posted its own report yet.
+/// Whether message `m` is held back from seat `handle` now: `handle` has a twin group (`apart`) and hasn't posted its
+/// own report yet, and `m` comes from a seat of that group or is a line about the pinned findings list (which @main may
+/// fill from one side's report).
 pub fn hidden(m: &Value, apart: &[String], first: Option<f64>) -> bool {
-    first.is_none() && m.get("from").and_then(Value::as_str).is_some_and(|from| apart.iter().any(|a| a == from))
+    first.is_none() && !apart.is_empty() && (m.get("from").and_then(Value::as_str).is_some_and(|from| apart.iter().any(|a| a == from)) || pin_line(m))
+}
+
+/// A system line the findings list writes ("@main pinned finding f1: ...", "@main resolved finding f1.").
+fn pin_line(m: &Value) -> bool {
+    let text = m.get("text").and_then(Value::as_str).unwrap_or("");
+    m.get("kind").and_then(Value::as_str) == Some("system") && text.starts_with('@') && (text.contains(" pinned finding f") || text.contains(" resolved finding f"))
+}
+
+/// Whether seat `handle` doesn't see the pinned findings list yet: it has a twin group and hasn't posted its own report.
+pub fn findings_held(h: &Obj, msgs: &[Value], handle: &str) -> bool {
+    !kept_apart(h, handle).is_empty() && first_post(msgs, handle).is_none()
 }
 
 #[cfg(test)]
@@ -487,5 +508,59 @@ mod board_tests {
         assert_eq!(twin.get("addedBy"), Some(&Value::from("second-opinion")));
         post(&b, &hid, "reviewer", "@main #1 MUST: the guard is open");
         assert!(!delivered(&b, &hid, "reviewer-codex").iter().any(|t| t.contains("guard")));
+    }
+
+    /// The texts of the system lines seat `handle` may read now (`huddle_read`).
+    fn read_lines(b: &Board, hid: &str, handle: &str) -> Vec<String> {
+        let page = b.hs.messages_seen_by("b", hid, handle, None, None, None).unwrap();
+        page["messages"].as_array().unwrap().iter().filter(|m| m["kind"] == "system").map(|m| m["text"].as_str().unwrap_or("").to_string()).collect()
+    }
+
+    #[test]
+    fn a_twin_does_not_see_what_main_pinned_until_it_reported() {
+        let b = board(false);
+        let hid = huddle(&b, "Report your findings to @main.");
+        b.hs.add_twin("b", &hid, &you(), "reviewer", Some(CODEX)).unwrap();
+        post(&b, &hid, "reviewer", "@main #1 MUST: the guard is open");
+        let main = seat(&b, &hid, "main");
+        b.hs.findings("b", &hid, &main, "add", Some("the guard is open"), None).unwrap();
+        let pinned = |lines: &[String]| lines.iter().any(|t| t.contains("pinned finding"));
+        // Not in its delivery, its read, nor the findings list or the huddle it reads.
+        let got = match b.hs.take_unread("b", &hid, "reviewer-codex", true).unwrap() {
+            Some((msgs, _, _)) => msgs.iter().map(|m| m["text"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>(),
+            None => Vec::new(),
+        };
+        assert!(!pinned(&got), "{got:?}");
+        assert!(!pinned(&read_lines(&b, &hid, "reviewer-codex")));
+        let twin = seat(&b, &hid, "reviewer-codex");
+        assert_eq!(b.hs.findings("b", &hid, &twin, "list", None, None).unwrap(), json!([]));
+        assert_eq!(b.hs.huddle_seen_by("b", &b.hs.get("b", &hid).unwrap(), "reviewer-codex")["findings"], json!([]));
+        // Others see it.
+        assert!(pinned(&read_lines(&b, &hid, "reviewer")));
+        assert_eq!(b.hs.findings("b", &hid, &seat(&b, &hid, "reviewer"), "list", None, None).unwrap().as_array().unwrap().len(), 1);
+
+        post(&b, &hid, "reviewer-codex", "@main #1 MUST: the guard is open");
+        assert!(pinned(&read_lines(&b, &hid, "reviewer-codex")));
+        assert_eq!(b.hs.findings("b", &hid, &twin, "list", None, None).unwrap().as_array().unwrap().len(), 1);
+        assert_eq!(b.hs.huddle_seen_by("b", &b.hs.get("b", &hid).unwrap(), "reviewer-codex")["findings"].as_array().unwrap().len(), 1);
+        let got = match b.hs.take_unread("b", &hid, "reviewer-codex", true).unwrap() {
+            Some((msgs, _, _)) => msgs.iter().map(|m| m["text"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>(),
+            None => Vec::new(),
+        };
+        assert!(pinned(&got), "{got:?}");
+    }
+
+    #[test]
+    fn an_auto_review_twin_is_not_told_it_is_the_only_reviewer() {
+        let b = board(true);
+        let task = super::super::auto::one_reviewer("reviewer", true)["prompt"].as_str().unwrap().to_string();
+        let hid = huddle(&b, &task);
+        b.hs.add_auto_twins("b", &hid);
+        let twin = s(&seat(&b, &hid, "reviewer-codex"), "prompt").to_string();
+        assert!(!twin.contains("only reviewer"), "{twin}");
+        assert!(twin.contains("You are the twin of @reviewer: it does the same review on another AI. Report to @main directly."), "{twin}");
+        let own = s(&seat(&b, &hid, "reviewer"), "prompt").to_string();
+        assert!(!own.contains("only reviewer"), "{own}");
+        assert!(own.contains("@reviewer-codex is your twin: it does the same review on another AI. Report to @main directly."), "{own}");
     }
 }

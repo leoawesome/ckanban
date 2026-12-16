@@ -1547,15 +1547,21 @@ Code: `huddles/twins.rs` (seat, refusals, the automatic one), `Team::twin` in `t
   `focus`), with `twinOf` = **the copied seat's handle**, and one line in the huddle: "Added @reviewer-codex, a twin of
   @reviewer on Codex." It starts at once in a live huddle. A full huddle grows by one for the user and for an
   automatic review; a helper (lead or @main) is told to ask the user. Its task (`prompt`) is the copied seat's own
-  (the teammate's prompt plus what this huddle asked of that seat, such as whom to report to). A twin the Second
+  (the teammate's prompt plus what this huddle asked of that seat, such as whom to report to). When that task has an
+  automatic review's "You are the only reviewer" line, the twin's says it is the twin of that seat and the seat's own
+  task names its twin instead (both still report to @main). A twin the Second
   opinion switch added has `addedBy: "second-opinion"` (the seat sheet's Chosen row says "added by Second opinion"); one
   added by a tap has none ("picked by you").
 - **On its own first:** a seat and its twins don't get each other's posts until each has posted its own report (its
   first message or finding): their deliveries and `GET /huddles/:hid` as that seat (`huddle_read`) leave them out, and
-  the posts held back come once with its next delivery after its first post (`heldSeen` on the participant). This holds
-  for a twin added at the start, by a tap later or by the switch. Every other seat sees everything as before.
-- **Reports to:** with no host and no helper lead, every helper (a twin too) is told to post its findings to @main,
-  never to @you, so @main's summary counts them.
+  the posts held back come once with its next delivery after its first post (`heldSeen` on the participant). Until
+  then the pinned findings are held back from it too: the "@main pinned finding f1: ..." and "resolved finding" lines,
+  `huddle.findings` in `GET /huddles/:hid` (empty list) and `POST /huddles/:hid/findings {action: "list"}` (`[]`).
+  This holds for a twin added at the start, by a tap later or by the switch. Every other seat, and the user, sees
+  everything as before. @main's prompt asks it not to pin, brief or quote one side's findings before both reported.
+- **Reports to:** in a huddle with twins and no host or helper lead, every helper is told to post its findings to
+  @main and tag @you only to answer what the user asked it, so @main's summary counts them. Other huddles keep their
+  line ("leads collect findings and send @main one consolidated list").
 - **Refused** (plain `error`): the seat is @main, another ticket's session or a person; it is a twin itself; it is a
   one-off seat (no saved teammate); the asked AI is the seat's own, can't run ("Codex can't run now: Codex isn't
   signed in."), or is Claude after the huddle's Claude budget is spent; no other AI can run ("No other AI can run now,

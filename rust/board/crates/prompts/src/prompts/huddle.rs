@@ -113,6 +113,7 @@ pub fn both_found_rule(h: &Huddle) -> String {
         out.push_str(&format!("\n### Both found: @{a} and @{b}\n### Only @{a}\n### Only @{b}"));
     }
     out.push_str("\nPut the same grouping in your report to @main. Other findings go in the summary as usual.");
+    out.push_str("\nEach of a pair forms its own findings first. Until both of a pair have reported, don't pin one side's findings (`huddle_findings`), don't put them in the brief and don't quote them in your posts; tag the other with the job only, never with what one side found.");
     out
 }
 
@@ -178,9 +179,11 @@ pub fn huddle_agent_system_prompt(
     let focus = some_text(&p.focus);
     let report_to = match h.host() {
         Some(hh) if hh != p.handle => format!("@{hh} hosts this huddle: take your tasks from it and report to it, not to @main. Tag @main only when @{hh} asks you to."),
-        // No helper leads (@main is the only lead): nobody collects for @main, so findings go to @main itself.
-        _ if !h.participants.iter().any(|x| x.lead && x.kind == "agent" && x.handle != p.handle) && !p.lead => {
-            "No lead or host collects findings in this huddle: post your findings to @main (tag @main), never to @you.".into()
+        // A review with twins and no helper leads (@main is the only lead): nobody collects for @main, so findings go
+        // to @main itself, for its "Both found" comparison. Other huddles (the user's own, where helpers answer the
+        // user) keep the line below.
+        _ if !twin_pairs(h).is_empty() && !h.participants.iter().any(|x| x.lead && x.kind == "agent" && x.handle != p.handle) && !p.lead => {
+            "No lead or host collects findings in this huddle: post your findings to @main (tag @main); tag @you only to answer what the user asked you.".into()
         }
         _ => "Don't tag @main for small things; leads collect findings and send @main one consolidated list.".into(),
     };
@@ -566,7 +569,8 @@ mod twin_tests {
         }));
         let twin = h.participants[3].clone();
         let text = huddle_agent_system_prompt(&h, &twin, &Ticket::default(), "out", "work", None, "", None, None);
-        assert!(text.contains("No lead or host collects findings in this huddle: post your findings to @main (tag @main), never to @you."), "{text}");
+        assert!(text.contains("No lead or host collects findings in this huddle: post your findings to @main (tag @main); tag @you only to answer what the user asked you."), "{text}");
+        assert!(!text.contains("never to @you"), "{text}");
         assert!(text.contains("Second opinion: @reviewer do the same job on another AI. Form your own findings and post them first"), "{text}");
         // With a lead, the lead collects as before.
         let led = huddle(json!({
@@ -579,6 +583,36 @@ mod twin_tests {
         }));
         let text = huddle_agent_system_prompt(&led, &led.participants[2], &Ticket::default(), "out", "work", None, "", None, None);
         assert!(text.contains("leads collect findings and send @main one consolidated list"), "{text}");
+    }
+
+    #[test]
+    fn a_helper_in_a_huddle_the_user_started_keeps_answering_the_user() {
+        // The user's own huddle, no lead or host, no twins: the helper prompt keeps its old line.
+        let h = huddle(json!({
+            "id": "h_6",
+            "participants": [
+                { "handle": "you", "kind": "human" },
+                { "handle": "main", "kind": "ticket-main", "lead": true, "mode": "monitor" },
+                { "handle": "reviewer", "kind": "agent", "mode": "tagged" }
+            ]
+        }));
+        let text = huddle_agent_system_prompt(&h, &h.participants[2], &Ticket::default(), "out", "work", None, "", None, None);
+        assert!(!text.contains("never to @you"), "{text}");
+        assert!(text.contains("Don't tag @main for small things; leads collect findings and send @main one consolidated list."), "{text}");
+    }
+
+    #[test]
+    fn main_holds_back_one_sides_findings_until_its_twin_reported() {
+        let h = huddle(json!({
+            "id": "h_7",
+            "participants": [
+                { "handle": "main", "kind": "ticket-main", "lead": true },
+                { "handle": "reviewer", "kind": "agent" },
+                { "handle": "reviewer-codex", "kind": "agent", "twinOf": "reviewer" }
+            ]
+        }));
+        let rule = both_found_rule(&h);
+        assert!(rule.contains("Until both of a pair have reported, don't pin one side's findings (`huddle_findings`), don't put them in the brief and don't quote them in your posts"), "{rule}");
     }
 
     #[test]

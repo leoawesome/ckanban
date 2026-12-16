@@ -29,6 +29,12 @@ async function daemon(dir: string, env: Record<string, string> = {}) {
 const presets = (d: Daemon) => JSON.parse(readFileSync(join(d.home, "profiles", SLUG, "huddle-presets.json"), "utf8")) as any[];
 const texts = (d: Daemon, hid: string) => readJsonl(join(d.home, "profiles", SLUG, "huddles", `${hid}.messages.jsonl`)).map((m: any) => m.text as string);
 
+/** Calls the huddle's API as helper `handle` (its token from the huddle file), as its own run would. */
+async function asSeat(d: Daemon, h: any, handle: string, method: string, path: string, body?: unknown) {
+  const token = JSON.parse(readFileSync(join(d.home, "profiles", SLUG, "huddles", `${h.id}.json`), "utf8")).participants.find((p: any) => p.handle === handle).token;
+  return d.api(method, `${base}/huddles/${h.id}${path}`, body, { [RUN]: `${SLUG}/${h.hostTicket}`, "x-ckanban-huddle-agent": `${h.id}/${handle}/${token}` });
+}
+
 /** The host ticket's work run starts its automatic review (the "## Review huddle" section names one reviewer). */
 async function autoReview(d: Daemon, dir: string, title: string) {
   const t = (await d.api("POST", `${base}/tickets`, { title, body: "Fix it.\n\n## Review huddle\nReviewer: security\nCheck the guard." })).data;
@@ -111,6 +117,32 @@ describe("every AI working", () => {
     // A rename moves the twin's link; the twin keeps its own name.
     expect((await d.api("POST", `${base}/huddle-presets/reviewer/rename`, { name: "checker" })).status).toBe(200);
     expect(presets(d).find((p) => p.name === "reviewer-codex").twinOf).toBe("checker");
+  }, 90_000);
+
+  test("a twin reads neither the other's posts nor the pinned findings until it has posted its own report", async () => {
+    const t = (await d.api("POST", `${base}/tickets`, { title: "Twin read host", body: "Host." })).data;
+    const h = (await d.api("POST", `${base}/huddles`, { ticketId: t.id, roster: [{ preset: "security" }] })).data;
+    expect((await d.api("POST", `${base}/huddles/${h.id}/twins`, { handle: "security", provider: "codex" })).status).toBe(201);
+    expect((await asSeat(d, h, "security", "POST", "/messages", { text: "@main MUST: the guard is open" })).status).toBe(201);
+    expect((await d.api("POST", `${base}/huddles/${h.id}/findings`, { action: "add", text: "the guard is open" })).status).toBe(200);
+
+    const read = async (handle: string) => (await asSeat(d, h, handle, "GET", "")).data;
+    const before = await read("security-codex");
+    expect(before.you).toBe("security-codex");
+    expect(before.messages.some((m: any) => m.from === "security")).toBe(false);
+    expect(before.messages.some((m: any) => m.text.includes("pinned finding"))).toBe(false);
+    expect(before.huddle.findings).toEqual([]);
+    expect((await asSeat(d, h, "security-codex", "POST", "/findings", { action: "list" })).data).toEqual([]);
+    // The seat that reported, and the user, see everything.
+    expect((await read("security")).huddle.findings).toHaveLength(1);
+    expect((await d.api("GET", `${base}/huddles/${h.id}`)).data.huddle.findings).toHaveLength(1);
+
+    expect((await asSeat(d, h, "security-codex", "POST", "/messages", { text: "@main MUST: the guard is open" })).status).toBe(201);
+    const after = await read("security-codex");
+    expect(after.messages.some((m: any) => m.from === "security")).toBe(true);
+    expect(after.messages.some((m: any) => m.text.includes("pinned finding f1"))).toBe(true);
+    expect(after.huddle.findings).toHaveLength(1);
+    expect((await d.api("POST", `${base}/huddles/${h.id}/close`, {})).status).toBe(200);
   }, 90_000);
 
   test("Second opinion is off by default; switched on, an automatic one-reviewer review gets a twin on Codex", async () => {

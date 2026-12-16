@@ -473,6 +473,16 @@ impl Huddles {
         self.is_running(slug, h, p)
     }
 
+    /// `view` as seat `handle` may read it (`GET /huddles/:hid` from a helper): without the pinned findings until it
+    /// has posted its own report, when it has a twin group (`twins::findings_held`).
+    pub fn huddle_seen_by(&self, slug: &str, h: &Obj, handle: &str) -> Value {
+        let mut v = self.view(slug, h);
+        if !super::twins::kept_apart(h, handle).is_empty() && super::twins::findings_held(h, &self.files.messages(slug, s(h, "id")), handle) {
+            v["findings"] = json!([]);
+        }
+        v
+    }
+
     /// `view`: the huddle as the API sends it.
     pub fn view(&self, slug: &str, h: &Obj) -> Value {
         let msgs = if s(h, "status") == "closed" { Arc::default() } else { self.files.messages(slug, s(h, "id")) };
@@ -2066,6 +2076,11 @@ impl Huddles {
     pub fn findings(&self, slug: &str, hid: &str, by: &Obj, action: &str, text: Option<&str>, id: Option<&str>) -> R<Value> {
         let h = self.get(slug, hid)?;
         if action == "list" {
+            // A seat of a twin group sees the list only after its own report (`twins::findings_held`).
+            let me = s(by, "handle");
+            if !super::twins::kept_apart(&h, me).is_empty() && super::twins::findings_held(&h, &self.files.messages(slug, hid), me) {
+                return Ok(json!([]));
+            }
             return Ok(h.get("findings").cloned().unwrap_or(json!([])));
         }
         Self::assert_open(&h)?;
