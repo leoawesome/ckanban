@@ -1710,6 +1710,19 @@ impl BoardMode {
             }
             return tokio::task::spawn_blocking(move || crate::looks::answer(&root, r)).await.unwrap_or_else(|_| self.error(StatusCode::INTERNAL_SERVER_ERROR, "looks failed"));
         }
+        // 3a'. The message boxes' screenshot button (screenshot.rs): only from the board opened on this Mac.
+        if let Some(r) = crate::screenshot::route_of(req.method(), req.uri().path()) {
+            return match r {
+                crate::screenshot::Route::Info => self.json(200, &json!({ "available": crate::screenshot::available(via, peer, req.headers()) }), true),
+                crate::screenshot::Route::Capture => {
+                    if let Some(why) = crate::screenshot::refusal(via, peer, req.headers()) {
+                        return self.error(StatusCode::FORBIDDEN, why);
+                    }
+                    let (status, v) = crate::screenshot::capture(self.root.clone()).await;
+                    self.json(status, &v, status < 400)
+                }
+            };
+        }
         // 3b. The outside services (P2), on both listeners: the phone is the user after its gate, as in Bun.
         let req = match self.answer_outside(req, peer, via).await {
             Ok(res) => return res,

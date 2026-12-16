@@ -59,6 +59,8 @@ const chatsUrl = (slug: string, id?: string) =>
   `/api/profiles/${encodeURIComponent(slug)}/chats${id ? `/${encodeURIComponent(id)}` : ""}`;
 
 const sizes = new Map<string, Promise<number | null>>();
+/** `GET /api/screenshot`'s answer; it can't change while the page is open. */
+let shotAvailable: Promise<boolean> | undefined;
 
 /** One live picture of a run's browser tab (`api.liveTab`): `src` is an object URL, `at` when it came. */
 export interface LiveTabShot { src: string; browserId: string; browser: string; url: string; title: string; at: number }
@@ -668,6 +670,20 @@ export const api = {
     const data = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error((data as any).error ?? `${r.status} ${r.statusText}`);
     return data as { url: string; path: string };
+  },
+  /** Whether this page can take a Mac screenshot (only the board opened on the Mac it runs on); asked once per page. */
+  screenshotAvailable: (): Promise<boolean> =>
+    (shotAvailable ??= fetch("/api/screenshot").then((r) => (r.ok ? r.json() : null)).then((d: any) => d?.available === true, () => false)),
+  /**
+   * Shows the Mac's crosshair and keeps the dragged region as an attachment: `{url}`, or `{cancelled}` after Esc. A
+   * screenshot already open (409) counts as cancelled; other refusals throw with the server's words.
+   */
+  captureScreenshot: async (signal?: AbortSignal): Promise<{ url: string } | { cancelled: true }> => {
+    const r = await fetch("/api/screenshot", { method: "POST", signal });
+    const data = await r.json().catch(() => ({}));
+    if (r.status === 409) return { cancelled: true };
+    if (!r.ok) throw new Error((data as any).error ?? `${r.status} ${r.statusText}`);
+    return (data as any).url ? { url: (data as any).url } : { cancelled: true };
   },
   /** Size of a stored attachment, fetched once per file (file cards show it). */
   attachmentSize: (stored: string): Promise<number | null> => {
