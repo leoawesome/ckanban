@@ -1105,6 +1105,13 @@ Mac anymore."); `until` only for `account-out` (null when not known); `offer` th
 left and is signed in, else the first such account in list order, else null. "Continue on A": PATCH `{ai: offer.ai}`,
 then send the message again (for a new chat: POST it again with `ai: offer.ai`).
 
+A reply that starts without that route check (a key box or Connect box answer's reply, a message queued during a reply,
+one held over a restart, or the account changed after the check) is checked again when it starts: no run starts, never
+on another account, and the chat keeps the refusal: `error` is the same words and `accountBlock` the same `AccountBlock`
+body plus `unsent` (the message the reply would have sent). Both are cleared by the next message. "Continue on A": PATCH
+`{ai: accountBlock.offer.ai}`, then send `accountBlock.unsent` again (a box answer's resume message carries its own
+`hidden="resume"` marker).
+
 A key box or Connect box in a quick chat is a conversation entry with `keys` (`{keys: [{envName, label, help?,
 createUrl?}], reason, replace}`) or `connect` (`{service, reason}`), its `uuid` the tool call's id, as in a ticket's
 chat. It is open while its uuid is not in the chat's `keyCards` / `connectCards`; only the newest one of each kind

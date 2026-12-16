@@ -687,6 +687,7 @@ impl QuickChats {
                 }
                 c.insert("updatedAt".into(), Value::String(at));
                 c.insert("error".into(), Value::Null);
+                c.shift_remove("accountBlock");
                 c
             }
         };
@@ -766,6 +767,28 @@ impl QuickChats {
             let list = tokio::task::spawn_blocking(move || Accounts::load(&root)).await.unwrap_or_default();
             let desk_chat = js::truthy(c.get("frontDesk"));
             let (ai, account) = chat_ai(&profile, &c, &list);
+            // A Claude chat's own account is out of usage, signed out or gone (a box answer's reply, a queued message, or
+            // it changed after the route's check): no run starts, and never on another account. The chat keeps the
+            // route's 409 words in `error` and the whole answer (and the message not sent) in `accountBlock`.
+            if !desk_chat && ai == crate::provider::CLAUDE {
+                let me = self.clone();
+                let (sl, cid, ai_id, prompt) = (slug.clone(), id.clone(), ai::chat_ai_id(&c), run.prompt.clone());
+                let blocked = tokio::task::spawn_blocking(move || {
+                    let mut block = me.account_block(&ai_id)?;
+                    let error = block.get("error").cloned().unwrap_or(Value::Null);
+                    if let Some(b) = block.as_object_mut() {
+                        b.insert("unsent".into(), Value::String(prompt));
+                    }
+                    me.patch(&sl, &cid, obj(json!({ "error": error, "accountBlock": block })));
+                    Some(())
+                })
+                .await
+                .ok()
+                .flatten();
+                if blocked.is_some() {
+                    return Ok(());
+                }
+            }
             let mut c = c;
             if c.get("provider").and_then(Value::as_str).unwrap_or(crate::provider::CLAUDE) != ai {
                 let me = self.clone();
@@ -1460,6 +1483,42 @@ mod tests {
             assert!(m.contains(r#"hidden="resume""#), "{m}");
             assert_eq!(crate::sessions::markers::user_text(&json!(m)), None, "{m}");
         }
+    }
+
+    /// A box answer's reply (or a queued message) on a chat whose Claude account is gone or out never runs on another
+    /// account: no run starts, and the chat keeps the route's 409 answer.
+    #[tokio::test]
+    async fn a_box_answer_on_a_chat_whose_account_is_gone_or_out_starts_no_run() {
+        let dir = tempfile::tempdir().unwrap();
+        // Only A and C are on this Mac now; C is the account new runs use, A is out of usage.
+        let now = now_ms();
+        std::fs::write(
+            dir.path().join(claude_accounts::FILE),
+            json!({ "accounts": [{ "id": "default", "name": "A" }, { "id": "c", "name": "C" }], "active": "c", "out": { "default": now + 3_600_000.0 } }).to_string(),
+        )
+        .unwrap();
+        let c = chats(dir.path(), false);
+        c.set_account_signed_in(Arc::new(|_| Some(true)));
+        let e = entries();
+        for (id, ai_id, code) in [("b1", "claude:b", "account-gone"), ("a1", "claude:default", "account-out")] {
+            chat(&c, id, false);
+            c.patch(SLUG, id, obj(json!({ "ai": ai_id })));
+            c.answer_key_box(SLUG, id, "tu_keys", &json!({ "self": true }), &e).unwrap();
+            c.idle().await;
+            let got = c.get(SLUG, id).unwrap();
+            let block = got.get("accountBlock").unwrap_or_else(|| panic!("{id}: a run started anyway, error: {:?}", got.get("error")));
+            assert_eq!(block["code"], code, "{id}");
+            assert_eq!(got["error"], block["error"], "{id}");
+            assert_eq!(block["ai"], ai_id);
+            assert_eq!(block["offer"]["ai"], "claude:c", "{id}: Continue on C is offered, never taken");
+            assert!(block["unsent"].as_str().unwrap().contains(r#"hidden="resume""#), "{id}: the message not sent");
+        }
+        assert_eq!(c.get(SLUG, "b1").unwrap()["error"], "Claude B isn't on this Mac anymore.");
+        // The next message clears it.
+        c.shutting_down.store(true, Ordering::SeqCst);
+        c.send(SLUG, Some("b1"), "again").unwrap();
+        let got = c.get(SLUG, "b1").unwrap();
+        assert!(got.get("accountBlock").is_none() && got["error"].is_null());
     }
 
     #[tokio::test]

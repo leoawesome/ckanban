@@ -82,6 +82,20 @@
       ],
       "description": "Why the last reply failed (cleared by the next message)."
     },
+    "accountBlock": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["error", "code", "ai", "offer", "unsent"],
+      "properties": {
+        "error": { "type": "string" },
+        "code": { "type": "string", "enum": ["account-out", "account-signed-out", "account-gone"] },
+        "ai": { "type": "string" },
+        "until": { "type": ["string", "null"] },
+        "offer": { "type": ["object", "null"], "additionalProperties": true },
+        "unsent": { "type": "string" }
+      },
+      "description": "A reply that didn't start because the chat's Claude account is out of usage, signed out or gone: the 409 AccountBlock body plus the message not sent (cleared by the next message)."
+    },
     "ai": {
       "type": "string",
       "pattern": "^(claude:[A-Za-z0-9_-]{1,32}|codex|gemini|grok)$",
