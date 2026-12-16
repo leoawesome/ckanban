@@ -101,7 +101,7 @@ export function TeammateEditor({ slug, boardName, initial, isNew, scope: initial
     setErr(null);
   };
   const accountsState = useClaudeAccounts();
-  const accountList = accountsState?.accounts.map(({ id, name }) => ({ id, name })) ?? null;
+  const accountList = accountsState?.accounts?.map(({ id, name }) => ({ id, name })) ?? null;
   const dirty = isNew || scope !== initialScope || JSON.stringify(draft) !== JSON.stringify(initial);
   useEffect(() => { onDirty?.(!isNew && dirty); }, [dirty, isNew]);
   const main = !isNew && initial.name === MAIN;

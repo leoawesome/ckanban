@@ -28,7 +28,7 @@ export type Seat = { p: HuddleParticipant; v: SeatView };
 /** The Claude accounts as the seats name them (account words show only with two or more). */
 export function useSeatAccounts(): AccountLike[] | null {
   const s = useClaudeAccounts();
-  return useMemo(() => s?.accounts.map(({ id, name }) => ({ id, name })) ?? null, [s]);
+  return useMemo(() => s?.accounts?.map(({ id, name }) => ({ id, name })) ?? null, [s]);
 }
 
 /** Every seat's view: members in roster order (@main, or the host, first). */
