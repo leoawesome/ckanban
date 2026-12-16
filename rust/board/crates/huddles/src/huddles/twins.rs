@@ -6,6 +6,10 @@
 //! The board setting `twinReviewers` (Automations, off by default) adds a twin of each reviewer seat to automatic
 //! reviews on the first other AI that can run (`add_auto_twins`).
 //!
+//! A twin is a second opinion only when it forms its own: a seat and its twins (`kept_apart`) don't get each other's
+//! posts until each has posted its own first report (`hidden`); the posts held back meanwhile come with its next
+//! delivery after that (`Huddles::take_unread`), and `huddle_read` leaves them out too. Other seats see everything.
+//!
 //! Everything here runs under the room's lock (`Huddles::op`).
 
 use serde_json::{Value, json};
@@ -15,6 +19,9 @@ use super::service::{Huddles, R};
 use crate::provider::choice::AiInfo;
 use crate::provider::{CLAUDE, PROVIDER_IDS, provider_name};
 use crate::team::Fail;
+
+/// Who adds the twins of automatic reviews (`add_auto_twins`), as the seat's `addedBy`.
+const SECOND_OPINION: &str = "second-opinion";
 
 fn fail<T>(status: u16, msg: impl Into<String>) -> R<T> {
     Err(Fail::new(status, msg))
@@ -152,6 +159,15 @@ impl Huddles {
         };
         let of = s(seat, "handle").to_string();
         p.insert("twinOf".into(), Value::from(of.clone()));
+        // The same job: the seat's own task (the teammate's prompt plus what this huddle asked of it, such as whom to
+        // report to), not only the teammate's saved prompt.
+        if let Some(task) = opt_s(seat, "prompt") {
+            p.insert("prompt".into(), task.into());
+        }
+        // Added by the Second opinion switch (`add_auto_twins`), not by a tap: the seat sheet says so.
+        if s(by, "handle") == SECOND_OPINION {
+            p.insert("addedBy".into(), SECOND_OPINION.into());
+        }
         if let Some(fc) = opt_s(seat, "focus") {
             p.insert("focus".into(), fc.into());
         }
@@ -202,7 +218,7 @@ impl Huddles {
             return;
         }
         let ais = self.team.ais();
-        let by = json!({ "handle": "system", "kind": "human" }).as_object().cloned().unwrap_or_default();
+        let by = json!({ "handle": SECOND_OPINION, "kind": "human" }).as_object().cloned().unwrap_or_default();
         let mut none: Vec<String> = Vec::new();
         for seat in &seats {
             let handle = s(seat, "handle");
@@ -250,4 +266,226 @@ fn ai_why(a: &AiInfo) -> String {
 /// The board setting "Second opinion: add a twin of each reviewer on another AI" (`twinReviewers`): off unless set.
 pub fn twin_reviewers_on(profile: &Option<serde_json::Map<String, Value>>) -> bool {
     profile.as_ref().and_then(|p| p.get("twinReviewers")) == Some(&Value::Bool(true))
+}
+
+/// The seats kept apart from seat `handle` until it has posted its own report: the other seats of its twin group (the
+/// teammate's seat and every twin of it). Empty for a seat with no twin.
+pub fn kept_apart(h: &Obj, handle: &str) -> Vec<String> {
+    let Some(me) = participant(h, handle) else { return Vec::new() };
+    let root = opt_s(me, "twinOf").unwrap_or(handle);
+    participants(h)
+        .into_iter()
+        .map(|p| s(p, "handle"))
+        .filter(|x| *x != handle)
+        .filter(|x| *x == root || participant(h, x).and_then(|p| opt_s(p, "twinOf")) == Some(root))
+        .map(str::to_string)
+        .collect()
+}
+
+/// The seq of seat `handle`'s first own post (a message or a finding); None: it hasn't reported yet.
+pub fn first_post(msgs: &[Value], handle: &str) -> Option<f64> {
+    msgs.iter().filter_map(Value::as_object).find(|m| s(m, "from") == handle && matches!(s(m, "kind"), "message" | "finding")).map(|m| f(m, "seq"))
+}
+
+/// Whether message `m` is held back from seat `handle` now: it comes from a seat kept apart from it (`apart`) and
+/// `handle` hasn't posted its own report yet.
+pub fn hidden(m: &Value, apart: &[String], first: Option<f64>) -> bool {
+    first.is_none() && m.get("from").and_then(Value::as_str).is_some_and(|from| apart.iter().any(|a| a == from))
+}
+
+#[cfg(test)]
+mod apart_tests {
+    use super::*;
+
+    fn h() -> Obj {
+        json!({ "participants": [
+            { "handle": "main", "kind": "ticket-main" },
+            { "handle": "reviewer", "kind": "agent" },
+            { "handle": "reviewer-codex", "kind": "agent", "twinOf": "reviewer" },
+            { "handle": "reviewer-gemini", "kind": "agent", "twinOf": "reviewer" },
+            { "handle": "qa", "kind": "agent" }
+        ] })
+        .as_object()
+        .cloned()
+        .unwrap()
+    }
+
+    #[test]
+    fn a_seat_and_its_twins_are_kept_apart_from_each_other_only() {
+        let h = h();
+        assert_eq!(kept_apart(&h, "reviewer"), vec!["reviewer-codex", "reviewer-gemini"]);
+        assert_eq!(kept_apart(&h, "reviewer-codex"), vec!["reviewer", "reviewer-gemini"]);
+        assert!(kept_apart(&h, "qa").is_empty());
+        assert!(kept_apart(&h, "main").is_empty());
+    }
+
+    #[test]
+    fn the_twin_posts_are_hidden_until_the_seat_reports() {
+        let msgs = vec![
+            json!({ "seq": 1, "from": "main", "kind": "message", "text": "go" }),
+            json!({ "seq": 2, "from": "reviewer", "kind": "message", "text": "#1 MUST" }),
+            json!({ "seq": 3, "from": "reviewer-codex", "kind": "system", "text": "note" }),
+        ];
+        let apart = kept_apart(&h(), "reviewer-codex");
+        let first = first_post(&msgs, "reviewer-codex");
+        assert_eq!(first, None);
+        assert!(hidden(&msgs[1], &apart, first));
+        assert!(!hidden(&msgs[0], &apart, first));
+        let mut after = msgs.clone();
+        after.push(json!({ "seq": 4, "from": "reviewer-codex", "kind": "message", "text": "mine" }));
+        assert_eq!(first_post(&after, "reviewer-codex"), Some(4.0));
+        assert!(!hidden(&after[1], &apart, Some(4.0)));
+    }
+}
+
+#[cfg(test)]
+mod board_tests {
+    use std::sync::Arc;
+
+    use serde_json::{Map, Value, json};
+
+    use super::*;
+    use crate::provider::choice::{self, AiInfo};
+    use crate::provider::{CODEX, ModelChoice};
+    use crate::team::Team;
+    use crate::team::ai::AiSource;
+
+    struct Ready;
+    impl AiSource for Ready {
+        fn ais(&self) -> Vec<AiInfo> {
+            let mut list = choice::offline_ais();
+            list[0].ready = true;
+            list[1] = AiInfo {
+                id: CODEX,
+                ready: true,
+                why: None,
+                at_limit: false,
+                reset_at: None,
+                models: vec![ModelChoice { id: "gpt-6.1-sol".into(), label: "GPT-6.1 Sol".into(), efforts: vec!["medium".into()], default: true, default_effort: None }],
+            };
+            list
+        }
+    }
+
+    struct Board {
+        _d: tempfile::TempDir,
+        tickets: Arc<crate::tickets::writer::Tickets>,
+        hs: Arc<Huddles>,
+    }
+
+    /// A board with a teammate @reviewer on Claude; `second_opinion`: the board setting on.
+    fn board(second_opinion: bool) -> Board {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("data");
+        let project = d.path().join("project");
+        std::fs::create_dir_all(root.join("profiles/b/tickets")).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        let profile = json!({ "name": "B", "slug": "b", "path": project, "createdAt": "2026-11-01T00:00:00.000Z", "twinReviewers": second_opinion });
+        std::fs::write(root.join("profiles/b/profile.json"), profile.to_string()).unwrap();
+        let tickets = crate::tickets::writer::Tickets::new(
+            crate::index::Index::new(&root),
+            Arc::new(crate::bus::Bus::new()),
+            Arc::new(crate::api::StandIn),
+            Arc::new(|s: &str| s.to_string()),
+        );
+        let team = Arc::new(Team::new(&root));
+        team.set_ais(Arc::new(Ready));
+        team.save_preset("b", Some(&json!({ "name": "reviewer", "prompt": "Review the change.", "provider": "claude" })), Some(&json!("board"))).unwrap();
+        let hs = Huddles::new(&root, team);
+        hs.attach(tickets.clone(), Arc::new(crate::api::StandIn));
+        Board { _d: d, tickets, hs }
+    }
+
+    /// A huddle with @reviewer (its seat's own task: `task`).
+    fn huddle(b: &Board, task: &str) -> String {
+        let mut m = Map::new();
+        m.insert("title".into(), "Host".into());
+        m.insert("body".into(), "Host.".into());
+        let t = b.tickets.create("b", m).unwrap().id.clone();
+        let h = b.hs.create("b", &t, vec![json!({ "preset": "reviewer", "prompt": task })], None, None, None, None).unwrap();
+        h["id"].as_str().unwrap().to_string()
+    }
+
+    fn you() -> Obj {
+        json!({ "handle": "you", "kind": "human" }).as_object().cloned().unwrap()
+    }
+
+    fn seat(b: &Board, hid: &str, handle: &str) -> Obj {
+        participant(&b.hs.get("b", hid).unwrap(), handle).cloned().unwrap()
+    }
+
+    fn post(b: &Board, hid: &str, handle: &str, text: &str) {
+        let me = seat(b, hid, handle);
+        b.hs.post("b", hid, &me, text, "message", None, "mcp").unwrap();
+    }
+
+    /// The texts seat `handle` gets with its next delivery.
+    fn delivered(b: &Board, hid: &str, handle: &str) -> Vec<String> {
+        match b.hs.take_unread("b", hid, handle, true).unwrap() {
+            Some((msgs, _, _)) => msgs.iter().filter(|m| m["kind"] != "system").map(|m| m["text"].as_str().unwrap_or("").to_string()).collect(),
+            None => Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_twin_and_its_seat_get_each_others_posts_only_after_each_posted_its_own() {
+        let b = board(false);
+        let hid = huddle(&b, "Report your findings to @main.");
+        b.hs.add_twin("b", &hid, &you(), "reviewer", Some(CODEX)).unwrap();
+        post(&b, &hid, "main", "@reviewer @reviewer-codex please review");
+        post(&b, &hid, "reviewer", "@main #1 MUST: the guard is open");
+        // The twin hasn't reported: it gets @main's post, never @reviewer's.
+        assert_eq!(delivered(&b, &hid, "reviewer-codex"), vec!["@reviewer @reviewer-codex please review"]);
+        // Nor through huddle_read.
+        let page = b.hs.messages_seen_by("b", &hid, "reviewer-codex", None, None, None).unwrap();
+        assert!(!page["messages"].as_array().unwrap().iter().any(|m| m["from"] == "reviewer"), "{page}");
+        // Another seat sees everything.
+        let all = b.hs.messages("b", &hid, None, None, None).unwrap();
+        assert!(all["messages"].as_array().unwrap().iter().any(|m| m["from"] == "reviewer"));
+
+        post(&b, &hid, "reviewer-codex", "@main #1 MUST: the guard is open; #2 SHOULD: no test");
+        // Now its next delivery brings what was held back, once.
+        assert_eq!(delivered(&b, &hid, "reviewer-codex"), vec!["@main #1 MUST: the guard is open"]);
+        assert!(delivered(&b, &hid, "reviewer-codex").is_empty());
+        let page = b.hs.messages_seen_by("b", &hid, "reviewer-codex", None, None, None).unwrap();
+        assert!(page["messages"].as_array().unwrap().iter().any(|m| m["from"] == "reviewer"), "{page}");
+        // @reviewer had already reported: it gets the twin's report at once.
+        assert!(delivered(&b, &hid, "reviewer").contains(&"@main #1 MUST: the guard is open; #2 SHOULD: no test".to_string()));
+    }
+
+    #[test]
+    fn a_twin_added_later_does_not_get_the_seats_earlier_report() {
+        let b = board(false);
+        let hid = huddle(&b, "Report your findings to @main.");
+        post(&b, &hid, "reviewer", "@main #1 MUST: the guard is open");
+        b.hs.add_twin("b", &hid, &you(), "reviewer", Some(CODEX)).unwrap();
+        assert!(!delivered(&b, &hid, "reviewer-codex").iter().any(|t| t.contains("guard")));
+        // A held message put back (the delivery never arrived) comes again.
+        post(&b, &hid, "reviewer-codex", "@main mine");
+        let (_, _, prev) = b.hs.take_unread("b", &hid, "reviewer-codex", true).unwrap().unwrap();
+        b.hs.undo_unread("b", &hid, "reviewer-codex", prev);
+        assert!(delivered(&b, &hid, "reviewer-codex").iter().any(|t| t.contains("guard")));
+    }
+
+    #[test]
+    fn a_twin_does_the_seats_own_task() {
+        let b = board(false);
+        let hid = huddle(&b, "Report your findings to @main.");
+        b.hs.add_twin("b", &hid, &you(), "reviewer", Some(CODEX)).unwrap();
+        assert_eq!(s(&seat(&b, &hid, "reviewer-codex"), "prompt"), s(&seat(&b, &hid, "reviewer"), "prompt"));
+        assert!(s(&seat(&b, &hid, "reviewer-codex"), "prompt").contains("Report your findings to @main."));
+        // Added by a tap: no Second opinion mark.
+        assert!(seat(&b, &hid, "reviewer-codex").get("addedBy").is_none());
+    }
+
+    #[test]
+    fn a_twin_the_second_opinion_switch_adds_says_so_and_is_kept_apart_too() {
+        let b = board(true);
+        let hid = huddle(&b, "Report your findings to @main.");
+        b.hs.add_auto_twins("b", &hid);
+        let twin = seat(&b, &hid, "reviewer-codex");
+        assert_eq!(twin.get("addedBy"), Some(&Value::from("second-opinion")));
+        post(&b, &hid, "reviewer", "@main #1 MUST: the guard is open");
+        assert!(!delivered(&b, &hid, "reviewer-codex").iter().any(|t| t.contains("guard")));
+    }
 }

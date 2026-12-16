@@ -76,6 +76,7 @@ describe("every AI working", () => {
     expect(r.data.twin).toMatchObject({ name: "reviewer-codex", twinOf: "reviewer", provider: "codex", model: null, gallery: null, providerPicked: true });
     expect(r.data.added).toMatchObject({ handle: "reviewer-codex", preset: "reviewer-codex", twinOf: "reviewer", kind: "agent" });
     expect(r.data.added.token).toBeUndefined();
+    expect(r.data.added.addedBy).toBeUndefined();
     const twinSeat = r.data.huddle.participants.find((p: any) => p.handle === "reviewer-codex");
     expect(twinSeat.twin).toMatchObject({ of: "reviewer", can: false });
     expect(twinSeat.ai.saved.provider).toBe("codex");
@@ -121,7 +122,7 @@ describe("every AI working", () => {
     expect((await d.api("PATCH", base, { twinReviewers: true })).data.twinReviewers).toBe(true);
     const on = await autoReview(d, dir, "Guard on");
     expect(on.participants.map((p: any) => p.handle)).toEqual(["you", "main", "security", "security-codex"]);
-    expect(on.participants.find((p: any) => p.handle === "security-codex")).toMatchObject({ twinOf: "security", lead: false });
+    expect(on.participants.find((p: any) => p.handle === "security-codex")).toMatchObject({ twinOf: "security", lead: false, addedBy: "second-opinion" });
     expect(texts(d, on.id)).toContain("Added @security-codex, a twin of @security on Codex.");
     expect((await d.api("POST", `${base}/huddles/${on.id}/close`, {})).status).toBe(200);
     expect((await d.api("PATCH", base, { twinReviewers: false })).data.twinReviewers).toBe(false);

@@ -231,6 +231,8 @@ export interface HuddleParticipant {
   ai?: SeatAi | null;
   /** A twin seat: the handle of the seat it copies (contracts/api.md "Huddles: twin reviewers"). */
   twinOf?: string | null;
+  /** "second-opinion": a twin the Second opinion switch added (not a tap on Also ask). */
+  addedBy?: string | null;
   /** Helpers: whether this seat can have a twin (`can`, `why`), the seat it is a twin of (`of`), and the AIs its twins
    *  here already run on (`seated`). Older daemons leave it out. */
   twin?: { of: string | null; can: boolean; why: string | null; seated: string[] } | null;

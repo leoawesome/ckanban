@@ -496,7 +496,10 @@ impl Agents {
             self.op(move |h| {
                 let x = h.load(&sl, &hi)?;
                 let p = participant(&x, &ha)?.clone();
-                let all: Vec<Value> = h.files.messages(&sl, &hi).iter().filter(|m| m.get("from").and_then(Value::as_str) != Some(ha.as_str())).cloned().collect();
+                let msgs = h.files.messages(&sl, &hi);
+                let apart = super::twins::kept_apart(&x, &ha);
+                let first = super::twins::first_post(&msgs, &ha);
+                let all: Vec<Value> = msgs.iter().filter(|m| m.get("from").and_then(Value::as_str) != Some(ha.as_str()) && !super::twins::hidden(m, &apart, first)).cloned().collect();
                 Some(hp::huddle_agent_prompt("start", &typed_p(&p), &digest(&x, &all), false, None))
             })
             .await

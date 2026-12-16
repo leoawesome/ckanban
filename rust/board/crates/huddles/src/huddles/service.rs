@@ -692,6 +692,36 @@ impl Huddles {
         Ok(json!({ "messages": page, "hasMore": more }))
     }
 
+    /// `messages` as seat `handle` may read them (`huddle_read`).
+    /// `messages` as seat `handle` may read them (`huddle_read`): without its twin group's posts until it has posted
+    /// its own report (`twins`).
+    pub fn messages_seen_by(&self, slug: &str, hid: &str, handle: &str, before: Option<f64>, since: Option<f64>, limit: Option<f64>) -> R<Value> {
+        let h = self.get(slug, hid)?;
+        let apart = super::twins::kept_apart(&h, handle);
+        if apart.is_empty() {
+            return self.messages(slug, hid, before, since, limit);
+        }
+        let all = self.files.messages(slug, hid);
+        let first = super::twins::first_post(&all, handle);
+        if first.is_some() {
+            return self.messages(slug, hid, before, since, limit);
+        }
+        let limit = limit.unwrap_or(100.0).clamp(1.0, 500.0) as usize;
+        let seq = |m: &Value| m.get("seq").and_then(Value::as_f64).unwrap_or(0.0);
+        let seen: Vec<&Value> = all.iter().filter(|m| !super::twins::hidden(m, &apart, first)).collect();
+        if let Some(sn) = since {
+            let after: Vec<&Value> = seen.into_iter().filter(|m| seq(m) > sn).collect();
+            let more = after.len() > limit;
+            return Ok(json!({ "messages": after.into_iter().take(limit).collect::<Vec<_>>(), "hasMore": more }));
+        }
+        let seen: Vec<&Value> = match before {
+            Some(bf) => seen.into_iter().filter(|m| seq(m) < bf).collect(),
+            None => seen,
+        };
+        let more = seen.len() > limit;
+        Ok(json!({ "messages": seen[seen.len().saturating_sub(limit)..].to_vec(), "hasMore": more }))
+    }
+
     /// `identify`: the participant a request comes from.
     pub fn identify(&self, slug: &str, hid: &str, who: &Caller) -> R<(Obj, Obj)> {
         if let Some(agent) = &who.agent {
@@ -1715,10 +1745,36 @@ impl Huddles {
         let h = self.get(slug, hid)?;
         let Some(p) = participant(&h, handle) else { return Ok(None) };
         let cursor = f(p, "cursor");
-        let unread: Vec<Value> =
-            self.files.messages(slug, hid).iter().filter(|m| m.get("seq").and_then(Value::as_f64).unwrap_or(0.0) > cursor && m.get("from").and_then(Value::as_str) != Some(handle)).cloned().collect();
-        if cursor != f(&h, "seq") {
-            self.update_p(slug, hid, handle, obj([("cursor", num(f(&h, "seq")))]))?;
+        let all = self.files.messages(slug, hid);
+        // A seat and its twins don't get each other's posts until each has posted its own report (`twins`); the ones
+        // held back meanwhile come once with the first delivery after that (`heldSeen` = the cursor they came at).
+        let apart = super::twins::kept_apart(&h, handle);
+        let first = if apart.is_empty() { None } else { super::twins::first_post(&all, handle) };
+        let held_due = first.is_some() && p.get("heldSeen").is_none_or(Value::is_null);
+        let mut gave_held = false;
+        let unread: Vec<Value> = all
+            .iter()
+            .filter(|m| {
+                let seq = m.get("seq").and_then(Value::as_f64).unwrap_or(0.0);
+                if m.get("from").and_then(Value::as_str) == Some(handle) || super::twins::hidden(m, &apart, first) {
+                    return false;
+                }
+                if seq > cursor {
+                    return true;
+                }
+                // Held back before its first post: every post from its twin group older than that post.
+                let held = held_due && first.is_some_and(|fp| seq < fp) && super::twins::hidden(m, &apart, None);
+                gave_held |= held;
+                held
+            })
+            .cloned()
+            .collect();
+        if cursor != f(&h, "seq") || gave_held {
+            let mut patch = obj([("cursor", num(f(&h, "seq")))]);
+            if gave_held {
+                patch.insert("heldSeen".into(), num(cursor));
+            }
+            self.update_p(slug, hid, handle, patch)?;
         }
         let tags = |m: &Obj| mentions_has(m, handle) || mentions_has(m, "all");
         let ms: Vec<&Obj> = unread.iter().filter_map(Value::as_object).collect();
@@ -1731,7 +1787,12 @@ impl Huddles {
 
     /// Puts a participant's cursor back (the digest never arrived).
     pub fn undo_unread(&self, slug: &str, hid: &str, handle: &str, prev: f64) {
-        let _ = self.update_p(slug, hid, handle, obj([("cursor", num(prev))]));
+        let mut patch = obj([("cursor", num(prev))]);
+        // The posts held back from its twin group came with this delivery: they come again with the next one.
+        if self.load(slug, hid).as_ref().and_then(|h| participant(h, handle)).and_then(|p| p.get("heldSeen")).and_then(Value::as_f64) == Some(prev) {
+            patch.insert("heldSeen".into(), Value::Null);
+        }
+        let _ = self.update_p(slug, hid, handle, patch);
     }
 
     /// `wakeIfOwed`: deliver a wake that was owed but never happened.

@@ -189,7 +189,7 @@ fn route(hs: &Huddles, r: &Req, ais: &[crate::provider::choice::AiInfo]) -> Out 
     let (action, handle, sub, part, part_id) = (at(1), at(2), at(3), at(4), at(5));
     let view = |hs: &Huddles| -> Result<Value, Fail> { Ok(hs.view(slug, &hs.get(slug, &hid)?)) };
     if action.is_none() && m == "GET" {
-        let page = hs.messages(slug, &hid, qnum(r.query, "before"), qnum(r.query, "since"), qnum(r.query, "limit"))?;
+        let page = hs.messages_seen_by(slug, &hid, s(&me, "handle"), qnum(r.query, "before"), qnum(r.query, "since"), qnum(r.query, "limit"))?;
         let mut out = Map::new();
         out.insert("huddle".into(), hs.view(slug, &h));
         out.insert("you".into(), me.get("handle").cloned().unwrap_or(Value::Null));

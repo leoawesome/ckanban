@@ -178,7 +178,19 @@ pub fn huddle_agent_system_prompt(
     let focus = some_text(&p.focus);
     let report_to = match h.host() {
         Some(hh) if hh != p.handle => format!("@{hh} hosts this huddle: take your tasks from it and report to it, not to @main. Tag @main only when @{hh} asks you to."),
+        // No helper leads (@main is the only lead): nobody collects for @main, so findings go to @main itself.
+        _ if !h.participants.iter().any(|x| x.lead && x.kind == "agent" && x.handle != p.handle) && !p.lead => {
+            "No lead or host collects findings in this huddle: post your findings to @main (tag @main), never to @you.".into()
+        }
         _ => "Don't tag @main for small things; leads collect findings and send @main one consolidated list.".into(),
+    };
+    // A seat and its twins form their findings on their own: the board holds back each other's posts until each posted.
+    let root = some_text(&p.twin_of).unwrap_or(p.handle.as_str());
+    let group: Vec<String> = h.participants.iter().filter(|x| x.handle != p.handle && (x.handle == root || some_text(&x.twin_of) == Some(root))).map(|x| format!("@{}", x.handle)).collect();
+    let report_to = if group.is_empty() {
+        report_to
+    } else {
+        format!("{report_to}\n- Second opinion: {} do the same job on another AI. Form your own findings and post them first; you don't see their posts until you have posted yours, then you may discuss.", group.join(" and "))
     };
     cat!(
         "# Huddle\nYou are @",
@@ -539,6 +551,34 @@ mod twin_tests {
         // Without a twin nothing is added.
         let plain = huddle(json!({ "id": "h_2", "auto": { "reason": "x" }, "participants": [{ "handle": "main", "kind": "ticket-main" }, { "handle": "qa", "kind": "agent" }] }));
         assert!(!huddle_main_prompt(&plain, &plain.participants[0], "", true, false).contains("Both found"));
+    }
+
+    #[test]
+    fn with_no_host_or_lead_a_twin_reports_to_main_not_the_user() {
+        let h = huddle(json!({
+            "id": "h_4",
+            "participants": [
+                { "handle": "you", "kind": "human" },
+                { "handle": "main", "kind": "ticket-main", "lead": true, "mode": "monitor" },
+                { "handle": "reviewer", "kind": "agent", "mode": "tagged" },
+                { "handle": "reviewer-codex", "kind": "agent", "mode": "tagged", "twinOf": "reviewer" }
+            ]
+        }));
+        let twin = h.participants[3].clone();
+        let text = huddle_agent_system_prompt(&h, &twin, &Ticket::default(), "out", "work", None, "", None, None);
+        assert!(text.contains("No lead or host collects findings in this huddle: post your findings to @main (tag @main), never to @you."), "{text}");
+        assert!(text.contains("Second opinion: @reviewer do the same job on another AI. Form your own findings and post them first"), "{text}");
+        // With a lead, the lead collects as before.
+        let led = huddle(json!({
+            "id": "h_5",
+            "participants": [
+                { "handle": "main", "kind": "ticket-main", "lead": true },
+                { "handle": "qa-lead", "kind": "agent", "lead": true },
+                { "handle": "reviewer", "kind": "agent" }
+            ]
+        }));
+        let text = huddle_agent_system_prompt(&led, &led.participants[2], &Ticket::default(), "out", "work", None, "", None, None);
+        assert!(text.contains("leads collect findings and send @main one consolidated list"), "{text}");
     }
 
     #[test]

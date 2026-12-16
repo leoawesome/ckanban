@@ -23,6 +23,8 @@ export interface SeatPerson {
   handle: string; kind: string; status: string; mode: string; preset?: string | null;
   statusReason?: string | null; lastActivity?: string | null; error?: string | null;
   ai?: SeatAiLike | null; provider?: ProviderId | null;
+  /** "second-opinion": a twin the Second opinion switch added to an automatic review. */
+  addedBy?: string | null;
 }
 type P = SeatPerson;
 type HuddleMessage = { seq: number; from: string; kind: string; text: string; provider?: string; model?: string | null };
@@ -135,7 +137,7 @@ export function sheetText(p: P, providers: ProviderInfo[] | null, clock: (iso: s
     return { rows: [["Saved", saved], ["Waits", till ? `till ${till}` : "until an AI can run"]], tone: "warn", plan: null,
       why: `${reason}, and no other AI can run, so ${who} waits${till ? ` till ${till}` : ""} and then picks up by itself. Messages to it wait for it.` };
   }
-  const from = ai.saved.from === "gallery" ? "the gallery's pick" : ai.saved.picked ? "picked by you" : "its teammate's default";
+  const from = p.addedBy === "second-opinion" ? "added by Second opinion" : ai.saved.from === "gallery" ? "the gallery's pick" : ai.saved.picked ? "picked by you" : "its teammate's default";
   const rows: [string, string][] = saved === now ? [["Runs on", now], ["Chosen", from]] : [["Saved", saved], ["Now", now]];
   if (ai.newFromGallery) {
     return { rows, tone: "info", plan, why: `Added from the gallery for this huddle, on ${aiName(ai.now.provider)}. It's on your team now (this board).` };
