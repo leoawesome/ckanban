@@ -13,9 +13,9 @@ function onKey(e: KeyboardEvent) {
   const top = stack[stack.length - 1];
   const target = e.target as HTMLElement | null;
   if (top.skipInInputs && target?.closest?.("input, textarea, [contenteditable='true']")) return;
-  // Esc in the side panels belongs to them (SidePanels.tsx), not to the ticket panel; a card picked up on the board
-  // (Space) drops it.
-  if (top.base && target?.closest?.(".side-panels, .sortable-card[aria-pressed='true']")) return;
+  // Esc in the side panels belongs to them (SidePanels.tsx), and in the AI chat window to it (FloatingChats.tsx), not
+  // to the ticket panel; a card picked up on the board (Space) drops it.
+  if (top.base && target?.closest?.(".side-panels, .ai-chat, .sortable-card[aria-pressed='true']")) return;
   e.preventDefault();
   e.stopPropagation();
   top.close();

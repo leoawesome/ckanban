@@ -23,6 +23,7 @@ import type { ProviderId } from "../models";
 import type { ClaudeAccountsState } from "./types/claudeAccounts";
 import type { ClaudeSignInState } from "./types/claudeSignin";
 import type { AgentInfo, ChatSearch, ClaudeProject, ClaudeSession, HelpCard, HelpKind, QuickChat, SessionEntry, ToolDetail, WorkflowAgentDetail } from "./types/chat";
+import type { FloatingAi } from "./types/floatingAis";
 import type { AgentStatus, Connection, ConnectionInput, ConnectionPatch, ConnectionsState, McpAddInput, McpConfig, McpState } from "./types/connections";
 import type { FileContent, FileEntry, FileRootName, OutputFile, TicketDiff, TicketFile } from "./types/files";
 import type { RecapAnswer } from "./types/recap";
@@ -337,12 +338,18 @@ export const api = {
   file: (slug: string, path: string, ticket?: string | null) =>
     req<FileContent>("GET", `/api/profiles/${encodeURIComponent(slug)}/file?path=${encodeURIComponent(path)}${inTicket(ticket)}`),
   ticket: (slug: string, id: string) => req<Ticket>("GET", t(slug, id)),
-  /** A page of the board's chats, latest first; next: pass it as `before` for the older ones (null: none left). */
-  chats: (slug: string, before?: string | null) =>
-    req<{ chats: QuickChat[]; next: string | null }>("GET", `${chatsUrl(slug)}?limit=50${before ? `&before=${encodeURIComponent(before)}` : ""}`),
+  /** A page of the board's chats, latest first; next: pass it as `before` for the older ones (null: none left). ai: only that AI's chats. */
+  chats: (slug: string, before?: string | null, ai?: string) =>
+    req<{ chats: QuickChat[]; next: string | null }>("GET", `${chatsUrl(slug)}?limit=50${before ? `&before=${encodeURIComponent(before)}` : ""}${ai ? `&ai=${encodeURIComponent(ai)}` : ""}`),
   chat1: (slug: string, id: string) => req<QuickChat>("GET", chatsUrl(slug, id)),
   /** A new chat starts with its first message. */
-  newChat: (slug: string, text: string) => req<QuickChat>("POST", chatsUrl(slug), { text }),
+  newChat: (slug: string, text: string, ai?: string) => req<QuickChat>("POST", chatsUrl(slug), ai ? { text, ai } : { text }),
+  /** Moves a chat to another AI (its next replies; another Claude account keeps the conversation). */
+  chatSetAi: (slug: string, id: string, ai: string) => req<QuickChat>("PATCH", chatsUrl(slug, id), { ai }),
+  /** Every AI on this Mac and which float as chats (app wide). */
+  floatingAis: () => req<{ ais: FloatingAi[] }>("GET", "/api/floating-ais"),
+  /** off: the switched-off ids; order: every id in the chosen order. */
+  saveFloatingAis: (choice: { off?: string[]; order?: string[] }) => req<{ ais: FloatingAi[] }>("PUT", "/api/floating-ais", choice),
   chatSend: (slug: string, id: string, text: string) => req<QuickChat>("POST", `${chatsUrl(slug, id)}/messages`, { text }),
   chatStop: (slug: string, id: string) => req<QuickChat>("POST", `${chatsUrl(slug, id)}/stop`, {}),
   chatRename: (slug: string, id: string, title: string) => req<QuickChat>("PATCH", chatsUrl(slug, id), { title }),

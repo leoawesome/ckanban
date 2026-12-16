@@ -190,7 +190,7 @@ test("isBoardPickerKey: ⌘B or Ctrl+B only", () => {
 const key = (k: string, mods: Partial<Record<"metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "isComposing", boolean>> & { code?: string } = {}) =>
   ({ key: k, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, isComposing: false, ...mods });
 
-test("panelBoardKey: plain N, ?, B, and F, T for the panels", () => {
+test("panelBoardKey: plain N, ?, B, F, T for the panels and C for the AI chat", () => {
   expect(panelBoardKey(key("n"))).toBe("new");
   expect(panelBoardKey(key("N", { shiftKey: true }))).toBe("new");
   expect(panelBoardKey(key("?", { shiftKey: true }))).toBe("shortcuts");
@@ -199,7 +199,7 @@ test("panelBoardKey: plain N, ?, B, and F, T for the panels", () => {
   expect(panelBoardKey(key("n", { ctrlKey: true }))).toBeNull();
   expect(panelBoardKey(key("n", { isComposing: true }))).toBeNull();
   expect(panelBoardKey(key("f"))).toBe("files");
-  expect(panelBoardKey(key("C", { shiftKey: true }))).toBeNull();
+  expect(panelBoardKey(key("c"))).toBe("chat");
   expect(panelBoardKey(key("t"))).toBe("team");
   expect(panelBoardKey(key("t", { metaKey: true }))).toBeNull();
   expect(panelBoardKey(key("e"))).toBeNull();
@@ -307,3 +307,4 @@ test("stepChat: walks the list with New chat (null) on top, stopping at the ends
   expect(stepChat(ids, "zz", -1)).toBe("c");
   expect(stepChat([], null, 1)).toBeUndefined();
 });
+
