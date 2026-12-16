@@ -48,11 +48,11 @@ function makeCopy(version = "v1", lock?: string): { dir: string; env: Record<str
   if (lock) writeFileSync(join(dir, "rust", "Cargo.lock"), lock);
   writeFileSync(join(dir, ".gitignore"), "node_modules/\nrust/target/\nfake-cargo\n");
   copyFileSync(join(import.meta.dir, "build-rust.sh"), join(dir, "scripts", "build-rust.sh"));
-  // Release and dev builds both write a script that prints the source's first line.
+  // Release, local (`--profile local`) and dev builds all write a script that prints the source's first line.
   const cargo = join(dir, "fake-cargo");
   writeFileSync(
     cargo,
-    `#!/bin/sh\nout=debug; for a in "$@"; do [ "$a" = --release ] && out=release; done\n` +
+    `#!/bin/sh\nout=debug; p=; for a in "$@"; do [ "$p" = --profile ] && out=$a; [ "$a" = --release ] && out=release; p=$a; done\n` +
       // A dev build notes whether it found a seeded library (build/serde), then leaves a build folder in cargo's
       // layout: a library's unit and our own crates' units, outputs, incremental data and lock.
       `if [ $out = debug ]; then if [ -d target/debug/build/serde ]; then s=seeded; else s=fresh; fi\n` +
@@ -186,6 +186,21 @@ test("build-rust.sh writes no stamp for a dirty rust/", () => {
   run(["/bin/bash", "scripts/build-rust.sh"], dir, env);
   expect(existsSync(join(dir, "rust/target/release/ckanban-rs"))).toBe(true);
   expect(existsSync(join(dir, "rust/target/release/ckanban-rs.stamp"))).toBe(false);
+});
+
+test.skipIf(!haveRustc)("build-rust.sh makes the light build at the release path; --full makes the release build", () => {
+  const { dir, env } = makeCopy("v-light");
+  run(["/bin/bash", "scripts/build-rust.sh"], dir, env);
+  expect(existsSync(join(dir, "rust/target/local/ckanban-rs"))).toBe(true);
+  expect(says(join(dir, "rust/target/release/ckanban-rs"))).toBe("// v-light");
+  expect(existsSync(join(dir, "rust/target/release/ckanban-rs.new"))).toBe(false);
+  expect(existsSync(join(dir, "rust/target/release/ckanban-rs.stamp"))).toBe(true);
+
+  const full = makeCopy("v-full");
+  run(["/bin/bash", "scripts/build-rust.sh", "--full"], full.dir, full.env);
+  expect(existsSync(join(full.dir, "rust/target/local"))).toBe(false);
+  expect(says(join(full.dir, "rust/target/release/ckanban-rs"))).toBe("// v-full");
+  expect(existsSync(join(full.dir, "rust/target/release/ckanban-rs.stamp"))).toBe(true);
 });
 
 test("the seed key and our own crates' units", () => {

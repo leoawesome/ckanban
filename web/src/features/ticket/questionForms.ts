@@ -15,6 +15,8 @@ interface SessionEntry {
   questions?: Question[];
   /** The message's words: a typed reply (not a form's "My answers:" message) closes a form as "replied". */
   text?: string;
+  /** Sent while the run still worked: it never closes that run's form, unless it is the form's answers. */
+  steer?: boolean;
 }
 
 export interface Answer {
@@ -91,6 +93,13 @@ export const isAnswersMessage = (text: string) => ANSWERS_HEAD.test(text);
 const answers = (e: SessionEntry) => e.role === "user" && e.kind === "text" && !e.huddleId && !e.peer?.automation;
 
 /**
+ * Whether a message closes the form above it; the server decides the same (`closes_form` in the Claude chat parser),
+ * so the form the page shows open is the one Claude is told about. A message sent while the run still worked
+ * (steer) closes it only when it is the form's answers: a note mid-reply isn't an answer.
+ */
+const closesForm = (e: SessionEntry) => answers(e) && (!e.steer || (typeof e.text === "string" && ANSWERS_HEAD.test(e.text)));
+
+/**
  * The state of every questions form in the chat, by entry index. A form followed by another one before the user
  * answered is replaced by it; a chain of such forms shares one saved-progress key (the first form's uuid), so what the
  * user typed into the old form shows up in the new one. replying: the user's answer is on its way ("typed": a message
@@ -103,7 +112,7 @@ export function formStates(entries: SessionEntry[], replying: boolean | "typed" 
   let chain = null as { key: string; last: number } | null;
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i];
-    if (answers(e)) {
+    if (closesForm(e)) {
       // A typed message isn't the form's answers: say so instead of "Answered" (an entry without its words, from an
       // older caller, still reads as answered).
       if (chain) out.set(chain.last, typeof e.text === "string" && !ANSWERS_HEAD.test(e.text) ? { state: "replied", by: i } : { state: "answered", by: i });

@@ -100,5 +100,35 @@ export function useImagePaste(setValue: Dispatch<SetStateAction<string>>) {
   /** Add images and files chosen in a file picker. */
   const pick = (el: HTMLTextAreaElement, files: File[]) => insert(el, files, true);
 
-  return { handlers, pick, remove, error, uploading, dragOver, clearError: () => setError(null) };
+  // One screenshot at a time: a second click while the crosshair is open does nothing.
+  const shooting = useRef(false);
+  /**
+   * The screenshot button: the server shows the Mac's crosshair and keeps the region as an attachment. A placeholder
+   * stands in while the user drags, as for a picked image; Esc (cancelled) leaves nothing and says nothing.
+   */
+  const shoot = async (el: HTMLTextAreaElement) => {
+    if (shooting.current) return;
+    shooting.current = true;
+    setError(null);
+    const holder = `![uploading image ${++seq}…]()`;
+    edit(el, (v, start, end) => insertBlock(v, ...pickRange(v.length, start, end, touched.current.has(el)), [holder]), true);
+    touched.current.add(el);
+    const abort = new AbortController();
+    inFlight.current.set(holder, abort);
+    uploads.current++;
+    setUploading(true);
+    try {
+      const r = await api.captureScreenshot(abort.signal);
+      edit(el, (v, start, end) => swapHolder(v, holder, "url" in r ? `![image](${r.url})` : "", start, end));
+    } catch (e: any) {
+      edit(el, (v, start, end) => swapHolder(v, holder, "", start, end));
+      if (!abort.signal.aborted) setError(e.message);
+    } finally {
+      inFlight.current.delete(holder);
+      shooting.current = false;
+      if (--uploads.current === 0) setUploading(false);
+    }
+  };
+
+  return { handlers, pick, shoot, remove, error, uploading, dragOver, clearError: () => setError(null) };
 }

@@ -3875,6 +3875,12 @@ label.acct-srow { cursor: pointer; }
 .btn.image-pick { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--text); }
 .desc-editor-foot { align-items: center; }
 .btn.small.desc-editor-pick { margin-left: auto; flex: none; padding: var(--sp-1) var(--sp-3); font-size: var(--fs-xs); }
+/* The screenshot button (crop icon) sits right after Attach: only Attach is pushed to the right. */
+.btn.small.desc-editor-pick.shot-pick { margin-left: 0; }
+/* A narrow panel: the paste hint gives way first, so Attach and the screenshot button stay whole. */
+.desc-editor-foot .desc-editor-hint { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.desc-editor-foot .btn { flex: none; }
+.btn.image-pick.shot-pick { justify-content: center; }
 .bug-pick { display: flex; align-items: center; gap: var(--sp-3h); margin-top: calc(-1 * var(--sp-2)); }
 /* Phones: Photo (gallery) and a paperclip for files, side by side */
 .image-pick-group { display: inline-flex; align-items: center; gap: var(--sp-2); flex: none; }
@@ -4726,6 +4732,8 @@ button.hd-mode:disabled { cursor: default; }
 .hd-look-name { display: flex; gap: var(--sp-2); align-items: center; font-size: var(--fs-sm); }
 .hd-look-row small { font-size: var(--fs-xs); color: var(--muted); }
 .hd-look-row small.warn { font-weight: 600; }
+.hd-look-empty { display: flex; align-items: center; gap: var(--sp-3); min-height: var(--tap); margin: 0; font-size: var(--fs-xs); color: var(--muted); }
+.hd-look-ok { display: inline-flex; flex: none; color: var(--ok); }
 .hd-new-chip { background: var(--info-soft); color: var(--info); border-radius: var(--r-pill); padding: 0 var(--sp-2h); font-size: var(--fs-2xs); font-weight: 700; }
 .hd-everyone {
   display: flex; align-items: center; gap: var(--sp-2); min-height: var(--tap); width: 100%; padding: 0; border: 0; background: none; font: inherit;
