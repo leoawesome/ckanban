@@ -5,7 +5,7 @@ import { useKeyboardFit } from "../../lib/sheet";
 import { hashIsTicket, readTabLink } from "./tabLink";
 import { useChatJump } from "../chatsearch/chatJump";
 import { READ_TAKEN } from "../helper/helper";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { setCoveredFrom } from "../board/cardMotion";
 import { parkNeedsConfirm, parkText, parkTitle, runningTools, stopTitle } from "../family/familyActions";
 import { api, COLUMNS, NotStarted, safeHref, startWorkTarget, type ClaudeSession, type Job, type Profile, type Status, type Ticket } from "../../lib/api";
@@ -91,7 +91,7 @@ import { SignInPauseBanner } from "../browsers/SignInPause";
 import { useDrawerTabs } from "./useDrawerTabs";
 
 /** Ticket view: details on the left, the chat with Claude filling the right side. */
-export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: closeNow, nav, slideIn = true, beside = null, tabRequest, huddleSeed, onOpenTeam, jobs = [], onOpenJobs, moveTo, onPin }: {
+export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: closeNow, nav, slideIn = true, beside = null, tabRequest, huddleSeed, onOpenTeam, jobs = [], onOpenJobs, moveTo, onPin, onWidth, top }: {
   profile: Profile;
   ticket: Ticket;
   /** The board's tickets, for the planner/child links. */
@@ -106,6 +106,10 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   /** Slide in when opened; off when stepping from the neighbouring ticket. */
   slideIn?: boolean;
   /** The side panel column is open: the panel sits between the board and the column (right: the column's width, top: below the header). */
+  /** Told the panel's width as it changes, and 0 when it closes (computers: the floating panel sits left of it). */
+  onWidth?: (width: number) => void;
+  /** Starts this far down (computers, while the floating panel shows): the top bar and its panel icons stay usable. */
+  top?: number;
   beside?: { right: number; top: number } | null;
   /** Show this tab (e.g. a card's huddle badge); `n` changes for each new request. */
   tabRequest?: { tab: "huddle"; n: number; huddleId?: string } | null;
@@ -368,6 +372,12 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const fitted = beside ? ticketBeside(room.width, wide ? CHANGES_WIDTH : panel.want, panel.custom) : null;
   const width = fitted ? fitted.width : wide ? clampWidth(CHANGES_WIDTH, room) : panel.width;
   const boardHidden = !!fitted?.boardHidden;
+  const onWidthRef = useRef(onWidth);
+  onWidthRef.current = onWidth;
+  useEffect(() => {
+    onWidthRef.current?.(phone ? 0 : width);
+  }, [width, phone]);
+  useEffect(() => () => onWidthRef.current?.(0), []);
   const [descScrolled, setDescScrolled] = useState(false);
   const {
     checkTabs, links, tabsMore, tabsRef,
@@ -850,8 +860,9 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   return (
     <ChatBot.Provider value={ai.id}>
     <FileLinksProvider slug={slug} ticketId={ticket.id} panel={panelRef}>
-    <div ref={wrapRef} className={`drawer-wrap${slideIn ? "" : " no-fade"}${leaving ? " leaving" : ""}${beside ? " beside-panels" : ""}`}
-      style={beside ? { right: beside.right, top: beside.top } : undefined} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div ref={wrapRef} className={`drawer-wrap${slideIn ? "" : " no-fade"}${leaving ? " leaving" : ""}${beside ? " beside-panels" : ""}${!beside && top ? " below-top" : ""}`}
+      // A custom property, not an inline top: useKeyboardFit clears the wrap's inline top when it mounts.
+      style={beside ? { right: beside.right, top: beside.top } : top ? ({ "--drawer-top": `${top}px` } as CSSProperties) : undefined} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <aside ref={panelRef} className={`panel ${dragging ? "resizing" : ""} ${slideIn ? "" : "no-slide"}${slim ? " head-slim" : ""}${leaving ? " leaving" : ""}`} role="dialog" aria-modal="true" aria-label={ticket.title} style={{ width }} tabIndex={-1}>
         <div className="drawer-resize" role="separator" aria-orientation="vertical" aria-label="Resize panel" tabIndex={0}
           title="Drag to resize · double-click to reset" {...handle} />

@@ -190,7 +190,7 @@ test("isBoardPickerKey: ⌘B or Ctrl+B only", () => {
 const key = (k: string, mods: Partial<Record<"metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "isComposing", boolean>> & { code?: string } = {}) =>
   ({ key: k, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, isComposing: false, ...mods });
 
-test("panelBoardKey: plain N, ?, B, and F, C, T for the side panels", () => {
+test("panelBoardKey: plain N, ?, B, and F, T for the panels", () => {
   expect(panelBoardKey(key("n"))).toBe("new");
   expect(panelBoardKey(key("N", { shiftKey: true }))).toBe("new");
   expect(panelBoardKey(key("?", { shiftKey: true }))).toBe("shortcuts");
@@ -199,7 +199,7 @@ test("panelBoardKey: plain N, ?, B, and F, C, T for the side panels", () => {
   expect(panelBoardKey(key("n", { ctrlKey: true }))).toBeNull();
   expect(panelBoardKey(key("n", { isComposing: true }))).toBeNull();
   expect(panelBoardKey(key("f"))).toBe("files");
-  expect(panelBoardKey(key("C", { shiftKey: true }))).toBe("claude");
+  expect(panelBoardKey(key("C", { shiftKey: true }))).toBeNull();
   expect(panelBoardKey(key("t"))).toBe("team");
   expect(panelBoardKey(key("t", { metaKey: true }))).toBeNull();
   expect(panelBoardKey(key("e"))).toBeNull();

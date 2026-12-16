@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import {
-  closePanel, loadPanels, movePanel, NO_PANELS, openPanel, panelsKey, toggleColumn, toggleFold, togglePanel, type PanelId, type PanelsState,
+  closePanel, loadPanels, NO_PANELS, openPanel, panelsKey, savedPanels, togglePanel, type PanelId, type PanelsState,
 } from "../app/panelState";
 
 const browser = {
@@ -24,28 +24,23 @@ const browser = {
 };
 
 /**
- * The side panel column's state for the board shown (panelState.ts), saved per board in this browser: which panels
- * are open, their order, folds and height shares, the column's width and whether it shows.
+ * The floating panel's state for the board shown (panelState.ts): which one panel shows, and its width, which is saved
+ * per board in this browser. The panel starts closed.
  */
 export function usePanels(slug: string | null) {
   const [state, setState] = useState<{ slug: string | null; s: PanelsState }>(() => ({ slug, s: slug ? loadPanels(browser, slug) : NO_PANELS }));
-  // Another board: its own panels (read during render, so the old board's never flash on the new one).
+  // Another board: its own width, closed (read during render, so the old board's panel never flashes on the new one).
   const s = state.slug === slug ? state.s : slug ? loadPanels(browser, slug) : NO_PANELS;
   if (state.slug !== slug) setState({ slug, s });
   useEffect(() => {
-    if (state.slug) browser.set(panelsKey(state.slug), JSON.stringify(state.s));
-  }, [state]);
+    if (state.slug) browser.set(panelsKey(state.slug), savedPanels(state.s));
+  }, [state.slug, state.s.width]);
   const update = (f: (s: PanelsState) => PanelsState) => setState((cur) => ({ slug: cur.slug, s: f(cur.s) }));
   return {
     state: s,
     open: (id: PanelId) => update((x) => openPanel(x, id)),
-    close: (id: PanelId) => update((x) => closePanel(x, id)),
+    close: () => update(closePanel),
     toggle: (id: PanelId) => update((x) => togglePanel(x, id)),
-    fold: (id: PanelId) => update((x) => toggleFold(x, id)),
-    move: (id: PanelId, dir: -1 | 1) => update((x) => movePanel(x, id, dir)),
-    toggleColumn: () => update(toggleColumn),
-    hide: () => update((x) => ({ ...x, shown: false })),
-    setShares: (shares: PanelsState["shares"]) => update((x) => ({ ...x, shares: { ...x.shares, ...shares } })),
     setWidth: (width: number | null) => update((x) => ({ ...x, width })),
   };
 }
