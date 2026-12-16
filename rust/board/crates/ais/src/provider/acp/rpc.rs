@@ -7,13 +7,13 @@
 //! switch (`Dialect::args`), and any ask that still comes is allowed. A Planning chat or a main ticket (no edits) starts
 //! without it, and each ask is answered by `permission`: reading, commands and tool calls are allowed, a file change
 //! only inside the ticket's outputs folder, a huddle never from a Planning chat; a read-only answer (no commands) gets
-//! reads only. A chat guest (`RunSetup::guest`, `Rights::Folder`) starts without the switch too: its edit tools only
-//! inside the run's folder (never its `.git`), commands except the ones that save to version history, push, change
-//! git's settings or use `gh` (`guest::refused_command`); a refusal's reason goes into the run log as a note. Its
-//! commands write outside the folder and use the internet as the wall lets them (`provider::wall`). The agent
-//! does its own file and shell work (the board offers no `fs/*` or `terminal/*`), and asks only when it wants to:
-//! Grok without `--always-approve` asks before edits but not before commands, so for a guest's commands the wall around
-//! the agent (`provider::wall`) and the git guard in the environment (`guest::run_env`) are the layers that hold.
+//! reads only. A chat guest (`RunSetup::guest`) has the rights a run of its ticket has, but starts without the switch
+//! (`answer_as`): each ask is answered as those rights say, and a command that saves to version history, pushes,
+//! changes git's settings or publishes with `gh` is refused (`guest::refused_command`), its reason in the run log as a
+//! note; an ask is allowed once, never "always", so the next one comes too. The agent does its own file and shell work
+//! (the board offers no `fs/*` or `terminal/*`), and asks only when it wants to: Grok without `--always-approve` asks
+//! before edits but not before commands, so for a Grok guest's commands git's guest hooks (`guest::run_env`) are the
+//! layer that holds.
 
 use serde_json::{Value, json};
 
@@ -34,18 +34,12 @@ pub enum Rights {
     Outputs { dir: Option<String>, planning: bool },
     /// Read only (an answer that may not run commands).
     ReadOnly,
-    /// Edit only inside `dir`, run commands except those that save to version history, push or use `gh`: a chat guest.
-    Folder { dir: String },
 }
 
 /// A run's rights.
 pub fn rights(s: &RunSetup) -> Rights {
-    // A guest in a run that may not edit (Planning, Backlog) gets reads only, not the outputs folder.
-    if s.no_commands || (s.guest && (s.planning || s.no_edit)) {
+    if s.no_commands {
         return Rights::ReadOnly;
-    }
-    if s.guest {
-        return Rights::Folder { dir: s.cwd.to_string_lossy().into_owned() };
     }
     if !(s.planning || s.no_edit) {
         return Rights::Full;
@@ -221,54 +215,11 @@ fn command_line(input: &Value) -> Option<String> {
     })
 }
 
-/// `p` as an absolute path without `.` and `..` (a relative one is taken from `dir`).
-fn absolute(p: &str, dir: &str) -> String {
-    let full = if p.starts_with('/') { p.to_string() } else { format!("{}/{p}", dir.trim_end_matches('/')) };
-    let mut parts: Vec<&str> = Vec::new();
-    for seg in full.split('/') {
-        match seg {
-            "" | "." => {}
-            ".." => {
-                parts.pop();
-            }
-            s => parts.push(s),
-        }
-    }
-    format!("/{}", parts.join("/"))
-}
-
-/// Why a chat guest may not do this call (`Rights::Folder`): None when it may.
-fn guest_refusal(call: &Value, kind: &str, input: &Value, dir: &str) -> Option<String> {
-    if let Some(line) = command_line(input) {
-        return crate::provider::guest::refused_command(&line).map(str::to_string);
-    }
-    if matches!(kind, "edit" | "delete" | "move") {
-        let paths = paths_of(call);
-        let dir = absolute(dir, "/");
-        if paths.is_empty() {
-            return Some(format!("A chat guest can change files only inside {dir}, and this change names no file."));
-        }
-        for p in paths.iter().map(|p| absolute(p, &dir)) {
-            if !under(&p, &dir) {
-                return Some(format!("A chat guest can change files only inside {dir}."));
-            }
-            if p.split('/').any(|s| s == ".git") {
-                return Some(crate::provider::guest::NO_SAVING.to_string());
-            }
-        }
-    }
-    None
-}
-
-/// Why the board says no to one `session/request_permission` (`toolCall`), by the run's rights: None for yes. Only a
-/// guest's refusals carry words; other limited runs answer a plain no as before.
-pub fn refusal(call: &Value, r: &Rights) -> Option<String> {
-    if let Rights::Folder { dir } = r {
-        let kind = call.get("kind").and_then(Value::as_str).unwrap_or("other");
-        let input = call.get("rawInput").or_else(|| call.get("args")).cloned().unwrap_or(Value::Null);
-        return guest_refusal(call, kind, &input, dir);
-    }
-    (!permitted(call, r)).then(|| "This run can't do that.".to_string())
+/// Why a chat guest may not do this call: a command that saves, pushes or publishes (`guest::refused_command`). None
+/// when it may, as far as being a guest goes (the run's rights still apply).
+pub fn guest_refusal(call: &Value) -> Option<String> {
+    let input = call.get("rawInput").or_else(|| call.get("args")).cloned().unwrap_or(Value::Null);
+    command_line(&input).and_then(|line| crate::provider::guest::refused_command(&line)).map(str::to_string)
 }
 
 /// The board's yes or no to one `session/request_permission` (`toolCall`), by the run's rights.
@@ -286,7 +237,6 @@ pub fn permitted(call: &Value, r: &Rights) -> bool {
             (matches!(kind, "read" | "search" | "think") && !paths_of(call).iter().any(|p| secret_path(p)))
                 || (server == BOARD_SERVER && tool != "test_automation_script" && !carries_command(&input))
         }
-        Rights::Folder { .. } => refusal(call, r).is_none(),
         Rights::Outputs { dir, planning } => match kind {
             "edit" | "delete" | "move" => {
                 let paths = paths_of(call);
@@ -300,20 +250,22 @@ pub fn permitted(call: &Value, r: &Rights) -> bool {
 /// The board's answer to a request from the agent: a permission ask gets the allow option (or the reject one when the
 /// run's rights say no); anything else is an error, never silence.
 pub fn answer(method: &str, params: &Value, r: &Rights) -> Result<Value, (i64, String)> {
+    answer_as(method, params, r, false)
+}
+
+/// `answer` for a run that may be a chat guest's (`guest`): its commands that save, push or publish are refused too.
+pub fn answer_as(method: &str, params: &Value, r: &Rights, guest: bool) -> Result<Value, (i64, String)> {
     match method {
         "session/request_permission" => {
             let call = params.get("toolCall").cloned().unwrap_or(Value::Null);
             // A guest's refusal carries its reason (`guest_reason` reads it back for the run log).
-            let why = match r {
-                Rights::Folder { .. } => refusal(&call, r),
-                _ => None,
-            };
+            let why = if guest { guest_refusal(&call) } else { None };
             let yes = why.is_none() && permitted(&call, r);
             let options = params.get("options").and_then(Value::as_array).cloned().unwrap_or_default();
             let kind_of = |o: &Value| o.get("kind").and_then(Value::as_str).unwrap_or("").to_string();
-            // A run the board limits picks "allow once" first: an "allow always" (Grok's "allow edits for this
-            // session") would let later asks through without the board seeing them.
-            let once = (yes && *r != Rights::Full).then(|| options.iter().find(|o| kind_of(o) == "allow_once")).flatten();
+            // A run the board limits (a guest too) picks "allow once" first: an "allow always" (Grok's "allow edits
+            // for this session") would let later asks through without the board seeing them.
+            let once = (yes && (guest || *r != Rights::Full)).then(|| options.iter().find(|o| kind_of(o) == "allow_once")).flatten();
             let pick = once
                 .or_else(|| options.iter().find(|o| if yes { kind_of(o).starts_with("allow") } else { kind_of(o).starts_with("reject") }))
                 .and_then(|o| o.get("optionId").cloned());
@@ -436,25 +388,20 @@ mod tests {
     }
 
     #[test]
-    fn a_guest_edits_its_folder_and_never_saves_or_pushes() {
-        let s = RunSetup { guest: true, ..setup() };
-        let g = rights(&s);
-        assert_eq!(g, Rights::Folder { dir: "/w".into() });
-        assert_eq!(rights(&RunSetup { planning: true, ..s.clone() }), Rights::ReadOnly);
-        assert_eq!(rights(&RunSetup { no_edit: true, ..s.clone() }), Rights::ReadOnly);
+    fn a_guest_never_saves_pushes_or_publishes() {
+        let g = rights(&RunSetup { guest: true, ..setup() });
         let opts = json!([{ "optionId": "allow-session", "kind": "allow_always" }, { "optionId": "allow", "kind": "allow_once" }, { "optionId": "deny", "kind": "reject_once" }]);
         let run = |cmd: &str| json!({ "toolCall": { "kind": "execute", "rawInput": { "CommandLine": cmd } }, "options": opts });
         let edit = |path: &str| json!({ "toolCall": { "kind": "edit", "locations": [{ "path": path }] }, "options": opts });
-        let pick = |a: &Value| answer("session/request_permission", a, &g).unwrap();
-        for a in [run("git commit -m x"), run("git push origin HEAD"), run("git -c core.hooksPath=/dev/null commit -m x"), run("gh pr create"), run("cd /w && git branch x"), edit("/other/x.rs"), edit("/w/../other/x"), edit("/w/.git/config"), edit("../x")] {
+        let pick = |a: &Value| answer_as("session/request_permission", a, &g, true).unwrap();
+        for a in [run("git commit -m x"), run("git push origin HEAD"), run("git -c core.hooksPath=/dev/null commit -m x"), run("gh pr create"), run("gh release create v1"), run("cd /w && git branch x")] {
             let out = pick(&a);
             assert_eq!(out["outcome"]["optionId"], "deny", "{a}");
             assert!(guest_reason(&Ok(out.clone())).is_some_and(|w| w.starts_with("A chat guest")), "{out}");
         }
         assert_eq!(guest_reason(&Ok(pick(&run("git commit -m x")))).unwrap(), crate::provider::guest::NO_SAVING);
-        assert!(guest_reason(&Ok(pick(&edit("/other/x.rs")))).unwrap().contains("only inside /w"));
-        // Edits inside, tests, reads of version history, board tools: allowed once (never "allow always").
-        for a in [edit("/w/src/a.rs"), edit("src/b.rs"), run("bun test"), run("git status"), run("git diff"), json!({ "toolCall": { "kind": "read", "locations": [{ "path": "/w/a" }] }, "options": opts })] {
+        // Edits anywhere a normal run edits, installs, fetches, reads with gh: allowed once (never "allow always").
+        for a in [edit("/w/src/a.rs"), edit("/other/x.rs"), run("npm install left-pad"), run("git fetch"), run("gh pr view 3"), json!({ "toolCall": { "kind": "read", "locations": [{ "path": "/w/a" }] }, "options": opts })] {
             let out = pick(&a);
             assert_eq!(out["outcome"]["optionId"], "allow", "{a}");
             assert!(out.get("_meta").is_none());
@@ -462,11 +409,27 @@ mod tests {
         // Grok's list of words for a command.
         let words = json!({ "toolCall": { "kind": "execute", "rawInput": { "command": ["git", "push"] } }, "options": opts });
         assert_eq!(pick(&words)["outcome"]["optionId"], "deny");
-        // Other limited runs keep their plain answers, with no reason attached.
-        let main = Rights::Outputs { dir: Some("/o".into()), planning: false };
-        let out = answer("session/request_permission", &edit("/w/a"), &main).unwrap();
-        assert_eq!(out["outcome"]["optionId"], "deny");
+        // A guest where the ticket's own AI may not edit (a main ticket): the same rights, and its commands are checked.
+        let main = rights(&RunSetup { guest: true, no_edit: true, ..setup() });
+        assert_eq!(answer_as("session/request_permission", &edit("/w/a"), &main, true).unwrap()["outcome"]["optionId"], "deny");
+        assert_eq!(answer_as("session/request_permission", &run("gh pr merge 3"), &main, true).unwrap()["outcome"]["optionId"], "deny");
+        // Other runs keep their plain answers, with no reason attached.
+        let out = answer("session/request_permission", &run("git commit -m x"), &Rights::Full).unwrap();
+        assert_eq!(out["outcome"]["optionId"], "allow-session");
         assert!(out.get("_meta").is_none());
+    }
+
+    /// Leo, 2026-12-16: a chat guest runs as the ticket's own AI would on Gemini or Grok: the same rights in every
+    /// column, edits anywhere a normal run edits; only commands that save, push or publish are refused.
+    #[test]
+    fn a_guest_has_the_rights_of_a_normal_run() {
+        for normal in [setup(), RunSetup { planning: true, ..setup() }, RunSetup { no_edit: true, ..setup() }] {
+            assert_eq!(rights(&RunSetup { guest: true, ..normal.clone() }), rights(&normal), "planning {} no_edit {}", normal.planning, normal.no_edit);
+        }
+        let opts = json!([{ "optionId": "allow-session", "kind": "allow_always" }, { "optionId": "allow", "kind": "allow_once" }, { "optionId": "deny", "kind": "reject_once" }]);
+        let edit = |path: &str| json!({ "toolCall": { "kind": "edit", "locations": [{ "path": path }] }, "options": opts });
+        let g = rights(&RunSetup { guest: true, ..setup() });
+        assert_eq!(answer_as("session/request_permission", &edit("/other/x.rs"), &g, true).unwrap()["outcome"]["optionId"], "allow");
     }
 
     #[test]

@@ -63,9 +63,6 @@ pub struct BuildArgs {
     pub tools: Option<Vec<String>>,
     pub strict_mcp: bool,
     pub no_chrome: bool,
-    /// A chat guest: file tools change only the run's folder by themselves (`acceptEdits`; any other change asks, and
-    /// the board says no) instead of every permission skipped. These tools need no ask.
-    pub folder_only: Option<Vec<String>>,
 }
 
 fn set(s: &Option<String>) -> Option<&str> {
@@ -78,15 +75,12 @@ pub fn build_args(o: &BuildArgs) -> Vec<String> {
     // back when Claude picks it up; --include-partial-messages gives token-level events for live replies.
     let mut a: Vec<String> = [
         "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--replay-user-messages",
-        "--include-partial-messages", "--permission-mode", if o.folder_only.is_some() { "acceptEdits" } else { "bypassPermissions" }, "--disallowedTools",
+        "--include-partial-messages", "--permission-mode", "bypassPermissions", "--disallowedTools",
     ]
     .iter()
     .map(|s| s.to_string())
     .collect();
     a.push(connectors::run_disallowed(&o.disallowed, o.ultracode).join(","));
-    if let Some(t) = &o.folder_only {
-        a.extend(["--allowedTools".into(), t.join(",")]);
-    }
     a.push(if o.resume { "--resume" } else { "--session-id" }.into());
     a.push(o.session_id.clone());
     if let Some(m) = set(&o.model) {
@@ -651,7 +645,8 @@ async fn run(mut opts: RunOptions, ctl: Arc<Ctl>) -> RunOutput {
     }
     let mut cmd = tokio::process::Command::new(&opts.bin);
     // A ticket's process gets a temp folder of its own, removed when it ends (`run_temp.rs`).
-    let temp = match opts.env.get("CKANBAN_TICKET") {
+    let ticket = opts.env.get("CKANBAN_TICKET").cloned().or_else(|| opts.env.get("CKANBAN_ASK").and_then(|a| crate::provider::ask_ticket(a)));
+    let temp = match ticket.as_deref() {
         Some(t) if !opts.env.contains_key("TMPDIR") => crate::runs::run_temp::RunTemp::make(t),
         _ => None,
     };

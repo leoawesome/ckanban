@@ -15,10 +15,11 @@
 //!   else a fresh one with the full context and one status line saying so; a resume the AI no longer has is retried
 //!   once fresh. A guest's conversation is never the ticket's own and never another guest's.
 //! - The run: the named AI's own provider (never the ticket's), the board's model and effort for that AI (a teammate:
-//!   its own AI, model, effort and prompt), board tools only through an Ask pass on this ticket (`ask_gate`), read only
-//!   in Planning, Backlog or on a main ticket, and always `RunSetup.guest` (the provider layer keeps it in its folder
-//!   and away from version history, other tickets and the board's ports; it has the internet). 30 minutes at most. A second mention of the same guest waits and runs next (at
-//!   most `QUEUE_MAX` waiting); different guests run side by side.
+//!   its own AI, model, effort and prompt), otherwise a run of the ticket as its own AI gets it (`guest_setup`: the
+//!   same limits in Planning, Backlog and on a main ticket, tool servers, saved keys), board tools through an Ask pass
+//!   on this ticket (`ask_gate`), and `RunSetup.guest` (git's guest hooks: never saves or pushes, `provider::guest`).
+//!   30 minutes at most. A second mention of the same guest waits and runs next (at most `QUEUE_MAX` waiting);
+//!   different guests run side by side.
 //! - While the ticket's AI is mid-turn, the guest is told which files that turn changed and asked to leave them alone.
 //!   Nothing waits and nothing is locked. A file of those that changed again during the guest's turn is in its list
 //!   with `both: true`, and the chat line and the note say so: neither change may be lost silently.
@@ -34,7 +35,7 @@ use super::ask_pass::{drop_pass, new_pass};
 use super::board::{RunError, RunLoop, obj, ts};
 use crate::index::ticket::Tk;
 use crate::provider::choice::{self, AiInfo};
-use crate::provider::{BoardTools, CLAUDE, Conversation, Features, Identity, Narrow, RunSetup, RunWatch, provider_name};
+use crate::provider::{CLAUDE, Conversation, Features, Identity, RunSetup, RunWatch, provider_name};
 use crate::runs::js;
 use crate::team::ai::{RunOn, Saved, ai_label, run_on, saved_for};
 
@@ -503,6 +504,45 @@ pub fn cant_run_words(ais: &[AiInfo], ai: &str, now: f64) -> String {
     }
 }
 
+/// What makes a guest's run its own, over a run of its ticket (`guest_setup`).
+pub struct GuestRun {
+    pub cwd: PathBuf,
+    pub conversation: Conversation,
+    pub prompt: String,
+    pub instructions: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    /// Its Ask pass (`<board>/<ticket>/<secret>`): its board tools read only this ticket.
+    pub pass: String,
+    pub cap: Option<f64>,
+    pub account: Option<String>,
+}
+
+/// A guest's run (Leo, 2026-12-16): `base`, a run of its ticket as `run_setup` makes it for the ticket's own AI (the
+/// limits of its column, Planning and Backlog, a main ticket's no edits; the board's tool servers, the user's own with
+/// them; the board's saved keys and settings), with the guest's own conversation, prompt, instructions, AI model and
+/// effort, spend cap and account, its Ask pass in place of the ticket's identity (the outputs folder stays, for a run
+/// that may write only there), and `guest` set (git's guest hooks, `provider::guest`). Board browsers and Claude in
+/// Chrome stay out (`base` is made without them): they wait in the board's line for a browser, which a guest's pass
+/// can't use.
+pub fn guest_setup(base: RunSetup, g: GuestRun) -> RunSetup {
+    RunSetup {
+        cwd: g.cwd,
+        conversation: Some(g.conversation),
+        prompt: Some(g.prompt),
+        instructions: Some(g.instructions),
+        model: g.model,
+        effort: g.effort,
+        identity: Identity { ask: Some(g.pass), output_dir: base.identity.output_dir.clone(), ..Default::default() },
+        cap_usd: g.cap,
+        account: g.account,
+        needs_chrome: false,
+        features: Features { chrome: false, ..base.features.clone() },
+        guest: true,
+        ..base
+    }
+}
+
 /// Why a guest may only read here (None: it may change files): Planning, Backlog, or a main ticket.
 pub fn read_only_why(t: &Tk) -> Option<String> {
     match t.status.as_str() {
@@ -528,12 +568,11 @@ pub fn guest_instructions(handle: &str, ticket: (&str, &str), ticket_ai: &str, d
         "You are @{handle}, a guest the user asked into the chat of ticket {id} \"{title}\" on their ckanban board. The ticket has its own AI ({ticket_ai}), which keeps working on it; you are not that AI and you don't take over its work. Your answer goes into the ticket chat as your own message, and {ticket_ai} reads it with the user's next message.\n\n# How to work\n- Answer the user's message in plain words, as long as it needs. Don't write a CKANBAN_RESULT line.\n- Read the ticket with the board tools: get_ticket (id: \"{id}\") for its description, column and comments; search_chat (ticket: \"{id}\") and read_chat for its chat. They only read this one ticket.\n- The ticket's files are in {dir}.\n"
     );
     match read_only {
-        Some(why) => s.push_str(&format!("- You only read here ({why}): read and answer. Don't change any file and don't run commands.\n")),
-        None => s.push_str(
-            "- You may change files in that folder when the user asks for it. List every file you changed in your answer.\n- Commands may use the internet, install packages and run tests; caches and tool folders outside the folder are fine. Other tickets' copies of the folder, the project's own folder (when this ticket works in a copy), the board's data folder and version history (.git) can't be changed, and the board itself can't be reached.\n- Never save to version history or send changes anywhere: no git commit, push, merge, rebase, reset, stash, tag or new branch, and no pull requests. The ticket's own AI saves the work.\n",
-        ),
+        Some(why) => s.push_str(&format!("- You only read here ({why}): read and answer, and don't change the ticket's files; its own AI doesn't change them here either.\n")),
+        None => s.push_str("- You may change files when the user asks for it. List every file you changed in your answer.\n- Commands may use the internet, install packages and run tests, as the ticket's own AI's do.\n"),
     }
-    s.push_str("- Never move, create, start, stop or change tickets, and don't send messages to other tickets. Their files and chats are closed to you.\n");
+    s.push_str("- Never save to version history or send changes anywhere: no git commit, push, merge, rebase, reset, stash, tag or new branch, and no pull requests or releases (git fetch and git clone are fine). The ticket's own AI saves the work.\n");
+    s.push_str("- Never move, create, start, stop or change tickets, and don't send messages to other tickets: your board tools only read this one.\n");
     if let Some(p) = teammate_prompt.map(js::trim).filter(|p| !p.is_empty()) {
         s.push_str(&format!("\n# Your role (@{handle})\n{p}\n"));
     }
@@ -1014,27 +1053,37 @@ impl RunLoop {
         // The run, once more fresh when the AI no longer has the conversation it was asked to resume.
         let mut attempt = (if resume { Conversation::Resume(session_id.clone()) } else { Conversation::New(session_id.clone()) }, prompt);
         let mut retried = false;
+        // A run of this ticket as its own AI gets it (`run_setup`): the guest runs the same way on its AI.
+        let base = {
+            let (me, s, t2, p) = (self.clone(), slug.to_string(), t.clone(), profile.clone().unwrap_or_default());
+            let no_browsers = super::prompt::RunBrowsers { no_chrome: true, ..Default::default() };
+            let out = self.outputs_dir(slug, id).to_string_lossy().into_owned();
+            let refine = super::rules::chat_mode_for(&t.status) == "refine";
+            let ultracode = claude && super::prompt::run_options(Some(&t), profile.as_ref(), !refine).1;
+            match tokio::task::spawn_blocking(move || me.run_setup(&s, &t2, &p, refine, "", false, None, None, Some(&no_browsers), &out)).await {
+                Ok(mut b) => {
+                    b.features.ultracode = ultracode;
+                    b
+                }
+                Err(_) => return,
+            }
+        };
         let (out, timed_out, stopped, conv_id, conv_started) = loop {
             let pass = new_pass(slug, id);
-            let setup = RunSetup {
-                cwd: dirp.clone(),
-                conversation: Some(attempt.0.clone()),
-                prompt: Some(attempt.1.clone()),
-                instructions: Some(instructions.clone()),
-                model: on.model.clone(),
-                effort: on.effort.clone(),
-                no_edit: read_only.is_some(),
-                no_commands: read_only.is_some(),
-                // Only the board's own tool server, and through the Ask pass only reads of this ticket.
-                tools: Some(BoardTools { servers: Default::default(), ckanban: self.opts.mcp_argv.clone() }),
-                narrow: Some(Narrow { only_board_tools: true, ..Default::default() }),
-                identity: Identity { ask: Some(pass.clone()), ..Default::default() },
-                features: Features::default(),
-                cap_usd: cap,
-                account: account.clone(),
-                guest: true,
-                ..Default::default()
-            };
+            let setup = guest_setup(
+                base.clone(),
+                GuestRun {
+                    cwd: dirp.clone(),
+                    conversation: attempt.0.clone(),
+                    prompt: attempt.1.clone(),
+                    instructions: instructions.clone(),
+                    model: on.model.clone(),
+                    effort: on.effort.clone(),
+                    pass: pass.clone(),
+                    cap,
+                    account: account.clone(),
+                },
+            );
             let r = self.clone().guest_run(slug, id, job, &who, provider.clone(), setup, &status).await;
             drop_pass(&pass);
             let Some((out, timed_out, stopped, conv_id, conv_started)) = r else { return };
@@ -1655,7 +1704,52 @@ mod tests {
         let r = guest_instructions("reviewer", ("t_1", "Paging"), "Claude", "/tmp/x", Some("read only in Planning"), Some("Review the work."));
         assert!(r.contains("You only read here (read only in Planning): read and answer"));
         assert!(!r.contains("You may change files"));
+        assert!(r.contains("Never save to version history"), "a guest that only reads never saves either");
+        assert!(!s.contains("can't be changed") && !s.contains("closed to you"), "no fence: {s}");
         assert!(r.ends_with("# Your role (@reviewer)\nReview the work.\n"));
+    }
+
+    /// Leo, 2026-12-16: a guest runs as the ticket's own AI would (its column's limits, tool servers, saved keys and
+    /// board settings), with its own conversation, AI and pass.
+    #[test]
+    fn a_guest_runs_like_a_run_of_its_ticket() {
+        let base = RunSetup {
+            conversation: Some(Conversation::Resume("ticket-session".into())),
+            instructions: Some("The ticket's own rules".into()),
+            model: Some("claude-opus-5-5".into()),
+            planning: true,
+            no_edit: true,
+            tools: Some(crate::provider::BoardTools { servers: Map::from_iter([("mine".to_string(), json!({ "command": "m" }))]), ckanban: vec!["/ck".into(), "mcp".into()] }),
+            identity: Identity { ticket: Some("b/t_1".into()), output_dir: Some("/o".into()), ..Default::default() },
+            env: std::collections::BTreeMap::from([("OPENAI_API_KEY".to_string(), "k".to_string())]),
+            board: Map::from_iter([("claudeAiConnectors".to_string(), json!({}))]),
+            features: Features { chrome: true, ultracode: true, ..Default::default() },
+            needs_chrome: true,
+            ..Default::default()
+        };
+        let g = guest_setup(
+            base.clone(),
+            GuestRun {
+                cwd: "/w".into(),
+                conversation: Conversation::New("g1".into()),
+                prompt: "Hi".into(),
+                instructions: "Guest rules".into(),
+                model: Some("gpt-6.2-sol".into()),
+                effort: Some("high".into()),
+                pass: "b/t_1/secret".into(),
+                cap: Some(2.0),
+                account: None,
+            },
+        );
+        assert!(g.guest);
+        assert_eq!((g.planning, g.no_edit, g.no_commands), (base.planning, base.no_edit, false));
+        assert_eq!(g.tools, base.tools, "the board's tool servers, the user's own with them");
+        assert!(g.narrow.is_none(), "no narrower rights than the ticket's own AI");
+        assert_eq!((&g.env, &g.board), (&base.env, &base.board));
+        assert_eq!(g.identity, Identity { ask: Some("b/t_1/secret".into()), output_dir: Some("/o".into()), ..Default::default() });
+        assert_eq!((g.conversation, g.prompt.as_deref(), g.instructions.as_deref()), (Some(Conversation::New("g1".into())), Some("Hi"), Some("Guest rules")));
+        assert_eq!((g.model.as_deref(), g.effort.as_deref(), g.cap_usd), (Some("gpt-6.2-sol"), Some("high"), Some(2.0)));
+        assert!(!g.features.chrome && g.features.ultracode && !g.needs_chrome);
     }
 
     #[test]

@@ -99,41 +99,31 @@ monitor mode), `Identity::quick_chat`, and `Identity::ask` (`CKANBAN_ASK=<board>
 reader of a non-Claude chat; its board tools list only search_chat, read_chat, get_ticket and get_family, and the
 daemon's gate, `runloop::ask::ask_gate`, lets a request with the pass only read that one ticket, while its run lives).
 
-`guest` (every chat guest, `guest.rs`): the freedom of a normal run on its AI (the internet, installs into home caches
-and tool folders; Leo, 2026-12-16), but it never saves to version history or pushes, never changes other tickets or the
-board (`guest::Fence`), never reaches the board's ports and can't act as the user on the board, in layers. Every AI: `guest::run_env` drops the board's saved keys and adds git settings from the environment
-(`GIT_CONFIG_COUNT`: `core.hooksPath` = `<data folder>/guest-hooks`, whose `reference-transaction` hook refuses any
-update of branches, tags, remote branches, the stash and HEAD; no saved git passwords; `protocol.allow=never`), no
-password prompts and no `gh` token or settings. A guest with `planning` or `no_edit` is read-only. The system's own
-sandbox holds each AI's commands:
+`guest` (every chat guest, `guest.rs`; Leo, 2026-12-16): a guest is a full teammate and runs as its AI would run as
+the ticket's own AI. Its `RunSetup` is the ticket's own (`runloop::guest::guest_setup` over `run_setup`): the same
+limits by column (`planning` in Planning and Backlog, `no_edit` on a main ticket), the board's tool servers (the user's
+own load as in any run), the board's saved keys and settings, and each provider gives it the same rights, sandbox
+setting and network as that run (Claude: bypass permissions; Codex: its full-access or outputs sandbox; Gemini and
+Grok: the same `Rights`). Only board browsers and Claude in Chrome stay out (they wait in the board's line for a
+browser, which a guest's pass can't use). On top, two rules:
 
-- All of them: `guest::hidden` names what a guest can't read: the board's data folder (but its own ticket's folder),
-  every AI's stored conversations and the temp folders of other runs. `guest::fence` names where it can't write: other
-  tickets' copies, the project's folder when it works in a copy (and other boards' projects), the data folder, the
-  board's program, git's and the AIs' own settings, login jobs. No `.git` is written: git runs programs its settings
-  name, and the board runs git there (Codex: only the folder's own and those `fence` closes whole).
-- Codex: a permissions profile of its own (`codex::rpc::guest_profile`, `-c permissions.guest=...`), as its plain sandbox
-  can't keep a folder from being read; the internet through its network proxy (`features.network_proxy`), which
-  refuses this Mac's own addresses. Without plugins, apps and the user's own tool servers (`codex mcp list`). A Codex
-  that doesn't answer with that profile is too old and the guest ends at once.
-- Claude: Claude Code's sandbox for commands (`guest::claude_settings`; the internet through its proxy, every domain
-  but `guest::LOOPBACK`), file tools kept to the folder (`acceptEdits`,
-  `blockFileToolReadsOutsideWorkingDirectories`), `guest::claude_denied` in `--disallowedTools`, `--strict-mcp-config`.
-- Gemini and Grok: `wall.rs`. The whole agent starts under `sandbox-exec`: writes anywhere but `Fence`, any `.git` and
-  the agent's programs, settings or hooks (`Dialect::own`), the internet for everything in it, this Mac's own
-  servers only for the agent's own programs, the board's ports for nothing. The board's tool server reaches the guest port (`rust/src/guest_port.rs`),
-  which answers only requests with an Ask pass. On top, `Rights::Folder` (no skip-permissions switch; commands refused
-  by `guest::refused_command`, the reason noted in the run log). An update that makes an agent start a new helper
-  program of its own needs that program in `Own::programs`, else it can't read the agent's own conversations. A Grok guest has a Grok home of its
-  own in its ticket's folder (`guest-grok`, about 15 MB; only the sign-in and the runtime are shared, so the user's Grok
-  settings don't apply); Gemini has no such setting, so its earlier conversations are closed one by one.
+- Never saves to version history and never pushes, on every AI: `guest::run_env` adds git settings from the
+  environment (`GIT_CONFIG_COUNT`: `core.hooksPath` = `<data folder>/guest-hooks`, whose `reference-transaction` hook
+  refuses a change to a branch, the stash or HEAD, and a tag unless a remote branch already has its commit, in any
+  repository that has a branch (so `git clone`, `git init` and `git fetch` work), and whose `pre-push`
+  hook refuses every push; `url.a-chat-guest-cant-push::.pushInsteadOf` sends every push address, `--no-verify`
+  included, to a transport git doesn't have). Claude also gets `guest::claude_denied` in `--disallowedTools`; Gemini's
+  permission asks are answered by `acp::rpc::answer_as` (`guest::refused_command`: git saves and pushes, git setting
+  switches, `git send-pack`, `gh pr create`, `gh pr merge`, `gh release create`), so a Gemini or Grok guest starts without the
+  skip-permissions switch and gets "allow once" answers; Grok asks only before edits, so for its commands the hooks
+  hold. Codex has the hooks only. `git -c core.hooksPath=...`, `GIT_CONFIG_COUNT=0` or a remote with its own `pushurl`
+  plus `--no-verify`, `git send-pack` on Codex and Grok, and a commit kept under `refs/remotes` slip past; the guest run's check of HEAD after its turn reports a save.
+- Its board tools touch only its own ticket: `Identity::ask` (the Ask pass, as ask_ticket's reader), the daemon
+  refusing a request without the pass from a program a guest started (`rust/src/guard.rs` `from_guest`), and the
+  `ckanban` command refusing a guest.
 
-Behind those, the daemon refuses a request without the pass from a program a guest started (`rust/src/guard.rs`
-`from_guest`), and the guest run checks HEAD and refs after its turn. What isn't walled: without `sandbox-exec` (Linux)
-a Gemini or Grok guest has only the other layers, and Claude Code runs a Claude guest without its sandbox where the
-system has none; a Gemini or Grok guest's command that starts the agent's own program
-(Grok's Node too) uses the internet through it. A guest can still read the project's other copies (the code of other
-tickets) and the saved version history.
+A Grok guest keeps its conversation in a Grok home of its own in its ticket's folder (`guest-grok`, about 15 MB, with
+the shared sign-in; `Dialect::guest_env`), so the user's Grok settings don't apply to it.
 
 ## Which AI works a ticket
 

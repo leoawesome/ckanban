@@ -16,7 +16,6 @@ mod mcp;
 mod outside;
 mod parent_watch;
 mod passes;
-mod guest_port;
 mod phone;
 mod remote_agents;
 mod routes;
@@ -149,17 +148,6 @@ async fn dev(parent: Option<i32>) -> u8 {
         }
     };
 
-    // The guest port (guest_port.rs); without it a Gemini or Grok guest works without its board tools.
-    let guests = match TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)).await {
-        Ok(l) => Some(l),
-        Err(e) => {
-            eprintln!("ckanban-rs: the chat guests' port failed: {e}");
-            None
-        }
-    };
-    let guest_port = guests.as_ref().and_then(|l| l.local_addr().ok()).map_or(0, |a| a.port());
-    ckanban_board::provider::wall::set_ports(ckanban_board::provider::wall::Ports { closed: vec![public_port, remote_port, cf_port], guest: guest_port });
-
     // The UI hears of a change to the passes file (Bun's `integration.updated`).
     let bus = board.core.bus.clone();
     let notify: passes::Notify = Arc::new(move |file: &str| {
@@ -198,7 +186,6 @@ async fn dev(parent: Option<i32>) -> u8 {
         tokio::task::spawn_blocking(cli::launchd::ensure_watchdog_at_start);
     }
     let phone_accept = phone.map(|l| tokio::spawn(phone::serve(l, web.clone(), native.clone(), board.clone())));
-    let guest_accept = guests.map(|l| tokio::spawn(guest_port::serve(l, public_port, web.clone(), native.clone(), board.clone())));
     cf.start(web.clone(), native.clone(), board.clone());
     let accept = tokio::spawn(serve(listener, web, native, board.clone()));
     // A restart the board asked for (`POST /api/restart`, once its work is done) ends this process like a SIGTERM;
@@ -232,9 +219,6 @@ async fn dev(parent: Option<i32>) -> u8 {
     accept.abort();
     if let Some(p) = phone_accept {
         p.abort();
-    }
-    if let Some(g) = guest_accept {
-        g.abort();
     }
     cf.close();
     board.stop(0);

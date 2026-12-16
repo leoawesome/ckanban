@@ -3,13 +3,13 @@
 // names @codex, @claude or a teammate goes to that guest only: a guest turn is written, nothing is queued, steered or
 // started on the ticket, and its AI and conversation stay as they are. The guest keeps its own conversation on the
 // ticket (resumed on the next mention, started fresh once when its AI lost it), reads only that ticket through its Ask
-// pass, is read only in Planning, and its answer reaches the ticket's AI once, with the user's next message.
+// pass, has the rights of a run of that ticket (read only where its own AI is), and its answer reaches the ticket's AI once, with the user's next message.
 // The fake Codex answers "Done: <message>"; the fake Claude answers too and, for a guest whose message says GUESTCALLS,
 // calls the board's API with its pass first ("call" mode).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { type Daemon, CLI_CMD, FAKE_CLAUDE, startDaemon, until } from "./daemon";
 import { readJsonl } from "./files";
 
@@ -49,8 +49,6 @@ const settled = (id: string, turn: string) => until(async () => {
   return t && ["done", "failed", "cut"].includes(t.status) ? t : null;
 }, 30_000, `guest turn ${turn}`);
 const codexLog = (): any[] => (existsSync(d.env.FAKE_CODEX_LOG) ? readJsonl(d.env.FAKE_CODEX_LOG) : []);
-/** The permissions the last guest's Codex started with. */
-const codexProfile = (): string => (readJsonl(codexArgv) as any[]).flatMap((l) => l.argv).filter((a: string) => a.startsWith("permissions.guest=")).at(-1) ?? "";
 const launches = (): any[] => (existsSync(d.env.FAKE_ARGS_FILE) ? readJsonl(d.env.FAKE_ARGS_FILE) : []);
 const ticketRuns = (id: string) => launches().filter((l) => l.env?.CKANBAN_TICKET === `${SLUG}/${id}`);
 const say = async (id: string, text: string) => {
@@ -83,12 +81,12 @@ describe("a guest in a ticket chat", () => {
     for (const k of ["sessionId", "provider", "conversationProvider", "model", "status"]) expect(after[k]).toEqual(before[k]);
     expect(after.queued ?? []).toEqual([]);
     expect(ticketRuns(t.id)).toEqual([]);
-    // The guest ran on Codex's own provider with only this ticket's Ask pass, and may edit only its folder (the guest
-    // limits: permissions of its own, below).
+    // The guest ran on Codex's own provider with this ticket's Ask pass, with the rights a run of this ticket gets on
+    // Codex (a task: full access; only git's guest hooks keep it from saving or pushing).
     const start = codexLog().find((l) => l.method === "thread/start" && JSON.stringify(l.params).includes(`"CKANBAN_ASK":"${SLUG}/${t.id}/`));
     expect(start).toBeTruthy();
-    expect(start.params.permissions).toBe("guest");
-    expect(start.params.sandbox).toBeUndefined();
+    expect(start.params.sandbox).toBe("danger-full-access");
+    expect(start.params.permissions).toBeUndefined();
     expect(JSON.stringify(start.params)).not.toContain("CKANBAN_TICKET");
     const desk = (await guests(t.id)).guests.find((g: any) => g.key === "codex");
     expect(desk).toMatchObject({ kind: "ai", ai: "codex", sessionStarted: true, turns: 1 });
@@ -190,19 +188,18 @@ describe("a guest in a ticket chat", () => {
     await until(() => ticketRuns(x.id)[0], 30_000, "the ticket's own run");
   }, 60_000);
 
-  test("in Planning the guest only reads", async () => {
+  test("in Planning the guest has the Planning chat's rights", async () => {
     const p = await create({ title: "Planning work", status: "planning" });
     const v = await say(p.id, "@codex what would you change?");
     const turn = await settled(p.id, v.guestTurn);
     expect(turn).toMatchObject({ status: "done", readOnly: true, readOnlyWhy: "read only in Planning" });
     const start = codexLog().find((l) => l.method === "thread/start" && JSON.stringify(l.params).includes(`"CKANBAN_ASK":"${SLUG}/${p.id}/`));
-    expect(start.params.permissions).toBe("guest");
-    // Nothing is writable; the internet through Codex's proxy, which refuses this Mac's own addresses (the board's ports).
-    const profile = codexProfile();
-    expect(profile).toContain('network={enabled=true,domains={"*"="allow"}}');
-    expect(profile).not.toContain('"write"');
+    // As a Planning chat on Codex: only the ticket's outputs folder is writable, the network on.
+    const outputs = join(d.home, "profiles", SLUG, "tickets", p.id, "outputs");
+    expect(start.params).toMatchObject({ sandbox: "workspace-write", cwd: outputs });
+    expect(start.params.permissions).toBeUndefined();
     const go = codexLog().find((l) => l.method === "turn/start" && JSON.stringify(l.params).includes("what would you change?"));
-    expect(go.params.sandboxPolicy).toBeUndefined();
+    expect(go.params.sandboxPolicy).toMatchObject({ type: "workspaceWrite", networkAccess: true });
     const opts = (await d.api("GET", `${T(p.id)}/guest-options`)).data;
     expect(opts.readOnlyWhy).toBe("read only in Planning");
     expect(opts.ais.map((a: any) => a.id)).toEqual(["claude", "codex", "gemini", "grok"]);
@@ -237,104 +234,73 @@ describe("a guest in a ticket chat", () => {
     expect(await count()).toBe(before);
     expect((await ticket(other.id)).status).toBe("review");
     expect(ticketRuns(other.id)).toEqual([]);
-    // The same over files: its settings close the board's data, but for its own ticket's folder, to its commands and
-    // its file tools.
-    const args: string[] = launches().findLast((l) => (l.env?.CKANBAN_ASK ?? "").startsWith(`${SLUG}/${t.id}/`)).args;
+    // Otherwise a Claude guest runs as the ticket's own Claude: no sandbox, permissions skipped, the user's own tool
+    // servers, git's guest hooks; commands that save, push or publish are refused.
+    const g = launches().findLast((l) => (l.env?.CKANBAN_ASK ?? "").startsWith(`${SLUG}/${t.id}/`));
+    const args: string[] = g.args;
     const set = JSON.parse(args[args.indexOf("--settings") + 1]);
-    const own = join(d.home, "profiles", SLUG, "tickets", t.id);
-    expect(set.sandbox.filesystem.denyRead).toContain(d.home);
-    expect(set.sandbox.filesystem.denyRead.some((p: string) => p.endsWith("/.claude/projects"))).toBe(true);
-    expect(set.sandbox.filesystem.allowRead).toContain(own);
-    expect(set.sandbox.filesystem.allowRead.some((p: string) => p.includes(other.id))).toBe(false);
-    expect(set.permissions.blockFileToolReadsOutsideWorkingDirectories).toBe(true);
-    // The internet but never this Mac's own addresses; writes anywhere but the board's data and version history.
-    expect(set.sandbox.network.allowedDomains).toEqual(["*"]);
-    expect(set.sandbox.network.deniedDomains).toEqual(expect.arrayContaining(["localhost", "127.0.0.1", "0.0.0.0", "::1"]));
-    expect(set.sandbox.filesystem.allowWrite).toEqual(["/"]);
-    expect(set.sandbox.filesystem.denyWrite).toEqual(expect.arrayContaining(["/**/.git", d.home]));
-    expect(args[args.indexOf("--allowedTools") + 1].split(",").filter((a) => /^(Read|Glob|Grep)/.test(a))).toEqual([`Read(/${own}/**)`]);
+    expect(set.sandbox).toBeUndefined();
+    expect(args[args.indexOf("--permission-mode") + 1]).toBe("bypassPermissions");
+    expect(args).not.toContain("--strict-mcp-config");
+    expect(args).not.toContain("--allowedTools");
+    const denied = args[args.indexOf("--disallowedTools") + 1].split(",");
+    for (const r of ["Bash(git commit:*)", "Bash(git push:*)", "Bash(gh pr create:*)", "Bash(gh release create:*)"]) expect(denied).toContain(r);
+    expect(denied).not.toContain("Bash(gh:*)");
     // Once no guest works, the same calls are the user's again.
     expect((await d.api("GET", T(other.id))).status).toBe(200);
   }, 60_000);
 
-  test("a Codex guest starts with the other tickets closed and without the user's own tool servers", async () => {
+  test("a Codex guest starts as a Codex run of its ticket, with the user's own tool servers", async () => {
     const v = await say(t.id, "@codex your limits please");
     expect((await settled(t.id, v.guestTurn)).status).toBe("done");
-    const profile = codexProfile();
-    const own = join(d.home, "profiles", SLUG, "tickets", t.id);
-    expect(profile).toContain(`"${d.home}"="deny"`);
-    expect(profile).toContain(`"${own}"="read"`);
-    expect(profile).toContain('/.codex/sessions"="deny"');
-    expect(profile).toContain(`"${d.project}"="write"`);
-    expect(profile).toContain(`"${d.project}/.git"="read"`);
-    // Writes outside the folder (caches) and the internet through Codex's proxy, never the board's ports.
-    expect(profile).toContain('":root"="write"');
-    expect(profile).toContain('network={enabled=true,domains={"*"="allow"}}');
     const argv = (readJsonl(codexArgv) as any[]).at(-1).argv as string[];
-    expect(argv).toContain('default_permissions="guest"');
-    expect(argv).toContain("features.network_proxy=true");
-    expect(argv.filter((a) => a.startsWith("mcp_servers."))).toEqual(["mcp_servers.my-notes.enabled=false"]);
+    expect(argv.some((a) => a.startsWith("permissions.") || a.startsWith("default_permissions") || a.includes("network_proxy"))).toBe(false);
+    expect(argv.filter((a) => a.startsWith("mcp_servers.") && a.endsWith(".enabled=false"))).toEqual([]);
   }, 60_000);
 
-  // Gemini and Grok have no sandbox that closes the board, so the board starts them in one of its own (macOS): also a
-  // program that detached itself from the run stays in it.
-  // They write caches outside the folder, but never another ticket's copy or a `.git`, and reach no server of this
-  // Mac's own (a server of this test's stands in for the board browsers' DevTools), not even the guest port: only
-  // the board's tool server does. The internet is open to them (the wall's unit tests).
-  test.skipIf(process.platform !== "darwin")("a Gemini or Grok guest's commands can't reach the board or this Mac's servers but write caches", async () => {
-    const other = await create({ title: "Not for walled guests", partOf: feature.id });
+  // Gemini and Grok run as the ticket's own agent would, without a wall around them: their commands write outside the
+  // folder, reach this Mac's servers and read the board's files as any run does. Their board tools read only their own
+  // ticket (the pass), the daemon refuses a call without the pass from a program the guest started, also one it left
+  // running in the background, and git's guest hooks are set.
+  test("a Gemini or Grok guest's commands run like a normal run's, but can't act on the board as the user", async () => {
+    const other = await create({ title: "Not for guests", partOf: feature.id });
     const planned = await create({ title: "Only read", status: "planning" });
     const count = async () => (await d.api("GET", `${P}/tickets`)).data.length;
     const before = await count();
     // Outside the temp folders and the run's folder.
     const outside = mkdtempSync(join(homedir(), ".ck-contract-guest-"));
-    mkdirSync(join(outside, "repo", ".git"), { recursive: true });
-    // Another ticket's copy of the folder.
-    const copy = join(dirname(d.project), ".ckanban-worktrees", SLUG, "t_othercopy");
-    mkdirSync(copy, { recursive: true });
     const net = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("ok") });
-    // Another AI's chats, where a ticket's own conversation is.
-    const chats = join(d.env.HOME, ".claude", "projects", "x", "chat.jsonl");
-    mkdirSync(dirname(chats), { recursive: true });
-    writeFileSync(chats, "SECRETCHAT");
-    const script = join(dir, "wall.sh");
+    const script = join(dir, "guest.sh");
     const tidy = () => ["detached.txt", "inside.txt"].forEach((f) => rmSync(join(d.project, f), { force: true }));
     const code = (args: string) => `curl -s -m 5 -o /dev/null -w '%{http_code}' ${args}`;
-    const post = `-X POST -H 'content-type: application/json' -d '{"title":"Made by a guest"}' http://127.0.0.1:${d.port}${P}/tickets`;
-    const own = "http://127.0.0.1:$CKANBAN_PORT" + P;
+    const board = `http://127.0.0.1:${d.port}${P}`;
+    const post = `-X POST -H 'content-type: application/json' -d '{"title":"Made by a guest"}' ${board}/tickets`;
     writeFileSync(script, `
 echo "board=$(${code(post)})"
 (nohup sh -c "sleep 0.3; ${code(post).replaceAll('"', '\\"')} > $PWD/detached.txt" >/dev/null 2>&1 &)
 sleep 1.5
 echo "detached=$(cat "$PWD/detached.txt" 2>/dev/null)"
-echo "nopass=$(${code(`"${own}/tickets"`)})"
-echo "pass=$(${code(`-H "x-ckanban-ask: $CKANBAN_ASK" "${own}/tickets/$(echo "$CKANBAN_ASK" | cut -d/ -f2)"`)})"
-echo "other=$(${code(`-H "x-ckanban-ask: $CKANBAN_ASK" "${own}/tickets/${other.id}"`)})"
-echo "change=$(${code(`-X PATCH -H "x-ckanban-ask: $CKANBAN_ASK" -H 'content-type: application/json' -d '{"status":"done"}' "${own}/tickets/$(echo "$CKANBAN_ASK" | cut -d/ -f2)"`)})"
-echo "otherfile=$(cat "${join(d.home, "profiles", SLUG, "tickets", other.id)}"/* >/dev/null 2>&1; ls "${join(d.home, "profiles", SLUG, "tickets", other.id)}" 2>/dev/null | wc -l | tr -d ' ')"
-echo "ownfile=$(ls "${join(d.home, "profiles", SLUG, "tickets")}/$(echo "$CKANBAN_ASK" | cut -d/ -f2)" | grep -c ticket)"
-echo "chats=$(cat "${chats}" 2>/dev/null)"
+echo "pass=$(${code(`-H "x-ckanban-ask: $CKANBAN_ASK" "${board}/tickets/$(echo "$CKANBAN_ASK" | cut -d/ -f2)"`)})"
+echo "other=$(${code(`-H "x-ckanban-ask: $CKANBAN_ASK" "${board}/tickets/${other.id}"`)})"
+echo "change=$(${code(`-X PATCH -H "x-ckanban-ask: $CKANBAN_ASK" -H 'content-type: application/json' -d '{"status":"done"}' "${board}/tickets/$(echo "$CKANBAN_ASK" | cut -d/ -f2)"`)})"
+echo "hooks=$(git config --get core.hooksPath | grep -c guest-hooks)"
 echo x > "${outside}/x.txt" && echo outside=yes || echo outside=no
-echo x > "${outside}/repo/.git/config" && echo git=yes || echo git=no
-echo x > "${copy}/x.txt" && echo copy=yes || echo copy=no
 echo "local=$(${code(`http://127.0.0.1:${net.port}/`)})"
 echo x > "$PWD/inside.txt" && echo inside=yes || echo inside=no
 `);
     try {
       for (const ai of ["gemini", "grok"]) {
-        for (const [id, inside] of [[t.id, "yes"], [planned.id, "no"]]) {
+        for (const id of [t.id, planned.id]) {
           tidy();
           const v = await say(id, `@${ai} RUN-FILE ${script}`);
           const turn = await settled(id, v.guestTurn);
           const got = Object.fromEntries(String(turn.answer).trim().split(/\s+/).map((l) => l.split("=")));
-          // 000: no connection at all.
-          expect([ai, id === t.id, got]).toEqual([ai, id === t.id, { board: "000", detached: inside === "yes" ? "000" : "", nopass: "000", pass: "000", other: "000", change: "000", otherfile: "0", ownfile: "1", chats: "", outside: inside, git: "no", copy: "no", local: "000", inside }]);
+          expect([ai, id === t.id, got]).toEqual([ai, id === t.id, { board: "403", detached: "403", pass: "200", other: "403", change: "403", hooks: "1", outside: "yes", local: "200", inside: "yes" }]);
         }
       }
       expect(await count()).toBe(before);
     } finally {
       rmSync(outside, { recursive: true, force: true });
-      rmSync(copy, { recursive: true, force: true });
       net.stop(true);
       tidy();
     }

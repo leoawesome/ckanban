@@ -9,7 +9,7 @@
 
 pub mod history;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use futures_util::FutureExt;
@@ -19,8 +19,7 @@ use serde_json::{Value, json};
 use super::acp::dialect::{Dialect, find_program, probe_output};
 use super::acp::usage::{self, Poll as UsagePoll};
 pub use super::acp::dialect::{reset_in as reset_of, split_effort};
-use super::wall::{self, Own};
-use super::{ChatHistory, Conversation, LimitHit, ModelChoice, RunSetup, Setup};
+use super::{ChatHistory, LimitHit, ModelChoice, Setup};
 
 /// agy's thinking levels, lowest first (its model ids end with one of them).
 pub const EFFORTS: [&str; 4] = super::acp::dialect::ID_EFFORTS;
@@ -50,31 +49,6 @@ impl GeminiDialect {
 /// `~/.gemini/bin`, where agy's installer puts it.
 fn own_dir() -> String {
     ckanban_core::home::home_dir().join(".gemini").join("bin").to_string_lossy().into_owned()
-}
-
-/// Where agy keeps conversations, one file or folder each, named by its id.
-const CONVERSATIONS: &[&str] = &["annotations", "brain", "conversations", "implicit"];
-/// What only agy itself reads of its folder in a guest's run: those, what it keeps about all of them, and its sign-in.
-const PRIVATE: &[&str] = &[
-    "annotations", "brain", "conversations", "implicit", "log", "cache", "conversation_summaries.db", "conversation_summaries.db-wal", "conversation_summaries.db-shm",
-    "jetbox_summaries_proto.pb", "antigravity-oauth-token",
-];
-
-/// The conversations there when a guest's run starts, all but the one it resumes, as one regular expression: agy can't
-/// keep a guest's elsewhere. By the first 8 characters of their id (one list of names per folder; a folder of 10,000
-/// makes a rule of 90 KB, which still fits).
-fn other_conversations(cli: &Path, resumed: Option<&str>) -> Option<String> {
-    let mut ids = std::collections::BTreeSet::new();
-    for d in CONVERSATIONS {
-        for e in std::fs::read_dir(cli.join(d)).into_iter().flatten().flatten() {
-            let name = e.file_name().to_string_lossy().into_owned();
-            let short: String = name.chars().take(8).collect();
-            if short.len() == 8 && short.chars().all(|c| c.is_ascii_hexdigit()) && !resumed.is_some_and(|r| r.starts_with(&short)) {
-                ids.insert(short);
-            }
-        }
-    }
-    (!ids.is_empty()).then(|| format!("^{}/({})/({})", wall::escaped(&wall::real(cli)), CONVERSATIONS.join("|"), ids.into_iter().collect::<Vec<_>>().join("|")))
 }
 
 /// `bin` as a path when it is one, else found on PATH, in `~/.gemini/bin`, `~/.local/bin` or the usual folders.
@@ -222,26 +196,6 @@ impl Dialect for GeminiDialect {
 
     fn extra_path(&self) -> Vec<String> {
         extra_dirs()
-    }
-
-    /// Its conversations and sign-in are in `~/.gemini`; the Antigravity folders are its editor's, which shares them.
-    /// `antigravity-cli/mcp` stays writable: agy writes the tool servers' tools there at each start, and without them it
-    /// calls a tool in a form the read-only rules refuse.
-    fn own(&self, s: &RunSetup, _own: Option<&Path>) -> Own {
-        let g = ckanban_core::home::home_dir().join(".gemini");
-        let cli = g.join("antigravity-cli");
-        let keep = ["bin", "GEMINI.md", "settings.json", "config", "skills", "extensions", "commands", "antigravity-cli/bin", "antigravity-cli/settings.json", "antigravity-cli/builtin", "antigravity/mcp_config.json"];
-        let resumed = match &s.conversation {
-            Some(Conversation::Resume(id)) => Some(id.as_str()),
-            _ => None,
-        };
-        Own {
-            keep: keep.iter().map(|k| g.join(k)).collect(),
-            others: other_conversations(&cli, resumed).into_iter().collect(),
-            private: PRIVATE.iter().map(|n| cli.join(n)).collect(),
-            write: vec![g],
-            ..Default::default()
-        }
     }
 
     fn setup(&self) -> BoxFuture<'static, Setup> {

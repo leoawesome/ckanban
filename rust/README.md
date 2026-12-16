@@ -26,8 +26,6 @@ and runs the tests. The last commit with Bun's server is fca356b2 (see "Way back
   folder above the binary with `web/index.html`).
 - `src/phone.rs`: the phone access listener (CKANBAN_REMOTE_PORT, else the board's port + 1); `tailscale serve`
   points at it.
-- `src/guest_port.rs`: the guest port (picked by the system at each start, never saved): the only port a Gemini or Grok
-  chat guest can reach from inside its wall (`provider::wall`); it answers only requests with an Ask pass.
 - `src/cf_gate.rs`: the Cloudflare gate port (CKANBAN_CF_PORT, else the board's port + 2), the only port `cloudflared`
   may point at; it listens only while `cloudflare.json` is ready and lets a request reach the board only with a valid
   Cloudflare Access login (`src/outside/cloudflare/`: the settings file and the RS256 token check).

@@ -1904,24 +1904,20 @@ Run facts the contract tests pin down (`test/contract/runs-*.test.ts`):
   same and still has it, else started fresh (one status line says so); a resume the AI no longer has is retried once
   fresh. A second mention of a working guest waits (`queued`) and runs next; a fourth waiting one is refused (429).
   The guest runs on its AI's own provider (board model and effort for a plain AI; a teammate's AI, model, effort and
-  prompt), with only the board's tool server and an Ask pass on this ticket (`CKANBAN_ASK`), read only (no edits, no
-  commands) in Planning, Backlog or on a main ticket, for at most 30 minutes. The ticket's AI gets each new answer
+  prompt), with an Ask pass on this ticket (`CKANBAN_ASK`), for at most 30 minutes. The ticket's AI gets each new answer
   (up to 1500 characters) and the guest's changed files once, as a `<ckanban-context note="Guests">` block with the
   user's next message (a steer, a new run's prompt, or the prompt of a work run), never with a message the board or
   another ticket sends (a huddle's wake, a follow-up). `notePending` turns false when the ticket's AI has read that
   message: a run that dies before, a Stop or a restart keeps it for the next one. A guest's answer never wakes it.
-  A guest has the freedom of a normal run on its AI (Leo, 2026-12-16) but for three rules: it never saves or publishes
-  (the git guard), never changes other tickets or the board, and only reads where the ticket can't take edits. Its
-  commands reach the internet and write anywhere (home caches, tool folders) but other tickets' copies of the folder,
-  the project's folder when it works in a copy, the board's data folder and program, git's settings, shell start-up
-  files, ssh, the AIs' own folders, login jobs and any `.git` (`guest::Fence`), and reach none of this Mac's own
-  servers (the board's ports, the board browsers' DevTools), also from a program that detached itself (Codex's
-  network proxy and Claude Code's sandbox proxy, which refuse this Mac's own addresses; `provider::wall` for Gemini
-  and Grok on a Mac, whose board tools call a port of their own that takes only requests with a pass). Its ssh
-  keys, saved git passwords and GitHub sign-in are closed to it. Other tickets' files and chats are closed to it as well: of the board's data folder it reads
-  only its own ticket's folder (a Codex too old for such limits ends with "this Codex can't keep a chat guest to its
-  limits. Update Codex, then ask again."). Also, a request without the pass from a program a guest (or an `ask_ticket` answer) started, such as `curl` in its shell, is
-  refused with 403 while it works (`guard::from_guest`), reads included, whatever headers it carries, and the `ckanban` command refuses a guest everything but
+  A guest runs as its AI would run as the ticket's own AI (Leo, 2026-12-16): the same rights, sandbox setting,
+  network, folders, saved keys and tool servers (the user's own too) as a run of that ticket, and where the ticket's
+  own AI may not edit (Planning, Backlog, a main ticket) the guest may not either. Board browsers and Claude in Chrome
+  stay out. Two rules on top: it never saves to version history or pushes (git hooks in `<data folder>/guest-hooks`
+  refuse branch, tag, stash and HEAD changes and every push, while `git fetch` and `git clone` work; Claude and Gemini
+  are also refused git saves and `gh pr create`, `gh pr merge` and `gh release create` before they run), and its board
+  tools read only its own ticket: a request without the pass from a program a guest (or an `ask_ticket` answer)
+  started, such as `curl` in its shell, is refused with 403 while it works (`guard::from_guest`), reads included,
+  whatever headers it carries, and the `ckanban` command refuses a guest everything but
   `ticket show` of its own ticket. A Claude guest's cost is a
   `kind: "guest"` line of the ticket's `side-spend.jsonl`.
 - What a run did (`test/contract/run-steps.test.ts`, `rust/board/crates/base/src/runs/run_steps.rs`): when a run ends, the board

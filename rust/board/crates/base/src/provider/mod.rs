@@ -10,7 +10,6 @@ pub mod catalog;
 pub mod choice;
 pub mod clean;
 pub mod guest;
-pub mod wall;
 pub mod claude;
 pub mod history;
 pub mod registry;
@@ -280,7 +279,19 @@ pub struct Identity {
     pub ask: Option<String>,
 }
 
+/// The `<board>/<ticket>` of an Ask pass (`<board>/<ticket>/<secret>`).
+pub fn ask_ticket(pass: &str) -> Option<String> {
+    let mut p = pass.splitn(3, '/');
+    let (board, id) = (p.next()?, p.next()?);
+    (!board.is_empty() && !id.is_empty()).then(|| format!("{board}/{id}"))
+}
+
 impl Identity {
+    /// The ticket a run's own temp folder is named after (`runs::run_temp`): its ticket, or a chat guest's (its pass).
+    pub fn temp_ticket(&self) -> Option<String> {
+        self.ticket.clone().or_else(|| self.ask.as_deref().and_then(ask_ticket))
+    }
+
     /// The identity as environment variables (`RUN_IDENTITY_ENV`), only those set.
     pub fn vars(&self) -> Vec<(&'static str, String)> {
         [("CKANBAN_OUTPUT_DIR", &self.output_dir), ("CKANBAN_TICKET", &self.ticket), ("CKANBAN_HUDDLE_AGENT", &self.huddle_agent), ("CKANBAN_FRONTDESK", &self.frontdesk), ("CKANBAN_QUICK_CHAT", &self.quick_chat), ("CKANBAN_ASK", &self.ask)]
@@ -331,7 +342,8 @@ pub struct RunSetup {
     pub no_edit: bool,
     /// Can't run commands either (ask_ticket's answer: read only).
     pub no_commands: bool,
-    /// A chat guest: never saves to version history or pushes, and writes only in cwd (with `no_edit`: nowhere).
+    /// A chat guest (`guest.rs`): otherwise the same as a run of its ticket on its AI, but never saves to version
+    /// history, pushes or publishes with `gh`.
     pub guest: bool,
     /// The tool servers it gets; None: none at all (ask_ticket).
     pub tools: Option<BoardTools>,

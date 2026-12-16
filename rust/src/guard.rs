@@ -394,7 +394,8 @@ async fn outside_board_check(peer_port: u16, own_pid: u32, limit: Duration) -> O
 /// Such a run may use the board only with its Ask pass, but `curl` in its shell sends none. No caller found: on this
 /// Mac's own port (`local`) it counts as a guest, since a program that closed its sending side can't be found; on the
 /// phone's it doesn't (that caller is Tailscale's, a root process). A look that is too slow twice counts as one.
-/// It can't see a program that detached itself from the run into a group of its own: the AI's sandbox holds that one.
+/// It can't see a program that detached itself from the run into a group of its own (a guest runs as the ticket's own
+/// AI would, with no sandbox of the board's around it: Leo, 2026-12-16).
 pub async fn from_guest(peer_port: u16, runs: Vec<u32>, local: bool) -> bool {
     if peer_port == 0 || runs.is_empty() {
         return false;

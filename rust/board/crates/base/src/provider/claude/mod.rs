@@ -72,9 +72,9 @@ pub fn run_args(s: &RunSetup) -> Vec<String> {
     if s.no_commands {
         disallowed.push("Bash".into());
     }
-    // A chat guest keeps its edits but never saves to version history, pushes or uses `gh`. Prefix rules are one
-    // layer, not a wall (`sh -c`, a script file): its sandbox (`guest::claude_settings`), the git hook of
-    // `guest::run_env` and the guest run's own check after its turn are the others.
+    // A chat guest runs as the ticket's own Claude would, but never saves to version history, pushes or publishes
+    // with `gh`. Prefix rules are one layer, not a wall (`sh -c`, a script file): the git hooks of `guest::run_env`
+    // and the guest run's own check after its turn are the others.
     if s.guest {
         disallowed.extend(super::guest::claude_denied());
     }
@@ -91,8 +91,6 @@ pub fn run_args(s: &RunSetup) -> Vec<String> {
         Some(Conversation::New(id)) => (id.clone(), false),
         None => (String::new(), false),
     };
-    let root = ckanban_core::DataDir::from_env().root;
-    let own = if s.guest { super::guest::own_ticket(s, &root) } else { None };
     runner::build_args(&BuildArgs {
         session_id,
         resume,
@@ -104,17 +102,15 @@ pub fn run_args(s: &RunSetup) -> Vec<String> {
         effort: s.effort.clone(),
         ultracode: s.features.ultracode,
         no_chrome: !s.features.chrome,
-        settings: if s.guest { Some(super::guest::claude_settings(narrow.settings, &s.cwd, &super::guest::hidden(s), &super::guest::fence(s), own.as_deref())) } else { narrow.settings },
+        settings: narrow.settings,
         tools: narrow.tools,
-        // A guest gets only the board's tool servers, none of the user's own.
-        strict_mcp: narrow.only_board_tools || s.guest,
-        folder_only: s.guest.then(|| super::guest::claude_allowed(own.as_deref())),
+        strict_mcp: narrow.only_board_tools,
     })
 }
 
 /// `chatEnv`: a run's environment added to the daemon's: the saved keys, the connectors switch, then its
 /// identity (the board's variables win). The artifacts switch is added by `start` only (the context check has none).
-/// A chat guest gets no saved keys and the git guard instead (`guest::run_env`).
+/// A chat guest gets git's guest hooks on top (`guest::run_env`).
 pub fn run_env(s: &RunSetup) -> BTreeMap<String, String> {
     let connectors = connectors::board_connector_options(s.board.get("claudeAiConnectors"));
     let mut env = super::guest::run_env(s);
@@ -363,32 +359,37 @@ mod tests {
     }
 
     #[test]
-    fn a_guest_keeps_edits_but_never_saves_or_pushes() {
+    fn a_guest_never_saves_pushes_or_publishes() {
         let s = RunSetup { no_edit: false, guest: true, ..setup() };
         let a = run_args(&s);
         let i = a.iter().position(|x| x == "--disallowedTools").unwrap();
         let denied: Vec<&str> = a[i + 1].split(',').collect();
-        for r in ["Bash(git commit:*)", "Bash(git push:*)", "Bash(git -c:*)", "Bash(gh:*)", "Bash(git branch:*)", "Bash(git stash:*)"] {
+        for r in ["Bash(git commit:*)", "Bash(git push:*)", "Bash(git -c:*)", "Bash(gh pr create:*)", "Bash(git branch:*)", "Bash(git stash:*)"] {
             assert!(denied.contains(&r), "{r} in {denied:?}");
         }
         assert!(!denied.contains(&"Edit") && !denied.contains(&"Write") && !denied.contains(&"Bash"), "{denied:?}");
-        assert!(a.contains(&"--strict-mcp-config".to_string()));
-        // Its file tools change only the folder by themselves, its commands run in Claude Code's sandbox, off the network.
-        let after = |f: &str| a[a.iter().position(|x| x == f).unwrap() + 1].clone();
-        assert_eq!(after("--permission-mode"), "acceptEdits");
-        assert!(after("--allowedTools").split(',').any(|t| t == "Bash") && !after("--allowedTools").contains("Write"));
-        let set: Value = serde_json::from_str(&after("--settings")).unwrap();
-        for (k, v) in [("enabled", true), ("autoAllowBashIfSandboxed", true), ("allowUnsandboxedCommands", false)] {
-            assert_eq!(set["sandbox"][k], v, "{k}");
-        }
-        // Nothing in version history is written, and neither the board's data nor other chats are read.
-        assert!(!set["sandbox"]["filesystem"]["denyWrite"].as_array().unwrap().is_empty());
-        assert!(!set["sandbox"]["filesystem"]["denyRead"].as_array().unwrap().is_empty());
-        assert_eq!(set["permissions"]["blockFileToolReadsOutsideWorkingDirectories"], true);
-        assert!(!after("--allowedTools").split(',').any(|t| t == "Read"));
         // Not a guest: none of it.
         let a = run_args(&RunSetup { no_edit: false, ..setup() });
-        assert!(!a.iter().any(|x| x.contains("git commit") || x.contains("sandbox") || x == "acceptEdits") && !a.contains(&"--strict-mcp-config".to_string()));
+        assert!(!a.iter().any(|x| x.contains("git commit")));
+    }
+
+    /// Leo, 2026-12-16: a chat guest runs as the ticket's own AI would on Claude: no sandbox, the same permission mode,
+    /// tool servers (the user's own too) and settings; only the commands that save, push or publish are refused.
+    #[test]
+    fn a_guest_runs_like_a_normal_run_of_its_ticket() {
+        for normal in [RunSetup { no_edit: false, ..setup() }, RunSetup { no_edit: false, planning: true, ..setup() }, setup()] {
+            let n = run_args(&normal);
+            let g = run_args(&RunSetup { guest: true, ..normal.clone() });
+            let after = |a: &[String], f: &str| a.iter().position(|x| x == f).map(|i| a[i + 1].clone());
+            for f in ["--permission-mode", "--settings", "--allowedTools", "--mcp-config", "--model"] {
+                assert_eq!(after(&g, f), after(&n, f), "{f}");
+            }
+            assert_eq!(g.contains(&"--strict-mcp-config".to_string()), n.contains(&"--strict-mcp-config".to_string()));
+            let denied = after(&g, "--disallowedTools").unwrap();
+            for r in after(&n, "--disallowedTools").unwrap().split(',') {
+                assert!(denied.split(',').any(|d| d == r), "{r}");
+            }
+        }
     }
 
     #[test]
