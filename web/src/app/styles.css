@@ -4729,6 +4729,8 @@ button.hd-mode:disabled { cursor: default; }
 .hd-look-name { display: flex; gap: var(--sp-2); align-items: center; font-size: var(--fs-sm); }
 .hd-look-row small { font-size: var(--fs-xs); color: var(--muted); }
 .hd-look-row small.warn { font-weight: 600; }
+.hd-look-empty { display: flex; align-items: center; gap: var(--sp-3); min-height: var(--tap); margin: 0; font-size: var(--fs-xs); color: var(--muted); }
+.hd-look-ok { display: inline-flex; flex: none; color: var(--ok); }
 .hd-new-chip { background: var(--info-soft); color: var(--info); border-radius: var(--r-pill); padding: 0 var(--sp-2h); font-size: var(--fs-2xs); font-weight: 700; }
 .hd-everyone {
   display: flex; align-items: center; gap: var(--sp-2); min-height: var(--tap); width: 100%; padding: 0; border: 0; background: none; font: inherit;
