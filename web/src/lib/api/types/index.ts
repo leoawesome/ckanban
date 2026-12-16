@@ -13,3 +13,4 @@ export * from "./settings";
 export * from "./ticket";
 export * from "./usage";
 export * from "./recap";
+export * from "./guests";

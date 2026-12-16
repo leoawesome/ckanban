@@ -227,7 +227,9 @@ impl CfGate {
             let deadline: Deadline = Arc::new(Mutex::new(None));
             let stream = Guarded { inner: stream, stop, deadline: deadline.clone(), sleep: None };
             tokio::spawn(async move {
+                let cleared = crate::board_mode::Cleared::default();
                 let svc = service_fn(move |mut req: hyper::Request<hyper::body::Incoming>| {
+                    req.extensions_mut().insert(cleared.clone());
                     crate::web::normalize_target(&mut req);
                     let (me, deadline) = (me.clone(), deadline.clone());
                     async move { Ok::<_, std::convert::Infallible>(me.handle(req, peer, &deadline).await) }

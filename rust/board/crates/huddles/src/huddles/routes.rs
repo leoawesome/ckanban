@@ -298,6 +298,15 @@ fn route(hs: &Huddles, r: &Req, ais: &[crate::provider::choice::AiInfo]) -> Out 
         let h = hs.mark_seen(slug, &hid, seq)?;
         return Ok((200, hs.view(slug, &h)));
     }
+    if m == "POST" && action == Some("twins") && handle.is_none() {
+        let b = body(r)?;
+        let seat = text_of(&b, "handle").unwrap_or_default();
+        if seat.trim().is_empty() {
+            return Err(Fail::new(400, "handle is required: the seat to add a twin of"));
+        }
+        let (twin, created, p) = hs.add_twin(slug, &hid, &me, &seat, text_of(&b, "provider").as_deref())?;
+        return Ok((201, json!({ "twin": twin, "created": created, "added": no_token(&p), "huddle": view(hs)? })));
+    }
     if m == "POST" && action == Some("teammates") && handle.is_none() {
         let b = body(r)?;
         return Ok((201, Value::Object(hs.propose_teammate(slug, &hid, &me, &b)?)));

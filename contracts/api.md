@@ -990,7 +990,7 @@ for an unknown board.
 | GET | `/api/profiles` | | 200 `(Profile & {pathExists, running})[]` | |
 | POST | `/api/profiles` | `{name, path, baseBranch?, model?, effort?, ultracode?, provider?, codexModel?, codexEffort?, geminiModel?, geminiEffort?, grokModel?, grokEffort?, folderTurns?, workspace?: "worktree"\|"folder"}`; `~` expands | 201 `Profile` | 400 name, 400 not a directory, 400 effort, 400 provider/codexModel/codexEffort, 400 folder used by another board, 400 workspace |
 | GET | `/api/profiles/:slug` | | 200 `Profile` | 404 |
-| PATCH | `/api/profiles/:slug` | any of `name, path, baseBranch, model, mainModel, taskModels, provider, huddleProvider, frontDeskProvider, helperProvider, codexModel, codexEffort, geminiModel, geminiEffort, grokModel, grokEffort, freshChatTokens, chrome, browsers, checkinOfferDismissed, effort, ultracode, copyFiles, setupCommand, cleanupCommand, doneCheck, autoHuddles, keepAwake, folderTurns, lessUsed, runCapUsd, artifacts, workspace, claudeAiConnectors, stallMinutes, setupDetected` | 200 `Profile` | 400 validation; 403 `chrome`/`browsers` from a run or huddle, `browsers` user only; 403 `runCapUsd` or `doneCheck` from a run; a changed `frontDeskProvider` user only (403); 400 `frontDeskProvider` or `helperProvider` `"codex"`/`"grok"` |
+| PATCH | `/api/profiles/:slug` | any of `name, path, baseBranch, model, mainModel, taskModels, provider, huddleProvider, frontDeskProvider, helperProvider, codexModel, codexEffort, geminiModel, geminiEffort, grokModel, grokEffort, freshChatTokens, chrome, browsers, checkinOfferDismissed, effort, ultracode, copyFiles, setupCommand, cleanupCommand, doneCheck, autoHuddles, twinReviewers, keepAwake, folderTurns, lessUsed, runCapUsd, artifacts, workspace, claudeAiConnectors, stallMinutes, setupDetected` | 200 `Profile` | 400 validation; 403 `chrome`/`browsers` from a run or huddle, `browsers` user only; 403 `runCapUsd` or `doneCheck` from a run; a changed `frontDeskProvider` user only (403); 400 `frontDeskProvider` or `helperProvider` `"codex"`/`"grok"` |
 | DELETE | `/api/profiles/:slug` | | 204 | 409 board has running tickets |
 | POST | `/api/profiles/:slug/detect-setup` | body ignored | 200 `SetupDetection` | |
 | POST | `/api/profiles/:slug/detect-check` | body ignored | 200 `{command, from}`: the done check the board suggests for the folder (`npm test`/`bun run test`/`pnpm test`/`yarn test` for a `test` script in package.json, `cargo test`, `go test ./...`, `pytest` or `uv run pytest`/`poetry run pytest`), `{command: "", from: null}` when none | |
@@ -1368,6 +1368,7 @@ are `HuddleView` (huddle.ts); participant objects never include their `token`.
 | POST | `/huddles/:hid/status` | `{status, reason?, lessons?}` | 200 the caller's participant | `HuddleError` |
 | POST | `/huddles/:hid/close-request` | `{reason?}` | 200 `HuddleView` | `HuddleError` |
 | POST | `/huddles/:hid/participants` | participants to add | 201 `{added, huddle}` | `HuddleError` |
+| POST | `/huddles/:hid/twins` | `{handle, provider?}` (the seat to copy; the AI, default the first other AI that can run and has no twin of this seat here yet, so two calls without it add two twins: send `provider` to make a repeated tap safe, as the page does) | 201 `{twin, created, added, huddle}` | 400 no handle, bad provider, @main, a ticket session, a twin, a one-off seat or the seat's own AI; 403 not the user, @main or a lead; 404 no such seat; 409 the AI can't run, no other AI can run, Claude's budget spent, that twin already sits here, full (helpers only); see "Huddles: twin reviewers" |
 | PATCH | `/huddles/:hid/participants/:handle` | `{mode}` | 200 `HuddleView` | `HuddleError` |
 | POST | `/huddles/:hid/participants/:handle/stop` | user only | 200 `HuddleView` | 403 |
 | POST | `/huddles/:hid/participants/:handle/restart` | user only | 200 `HuddleView` | 403 |
@@ -1522,6 +1523,89 @@ A running huddle with one fallen-back, one waiting and one paused seat (other fi
 Checked by `test/contract/huddle-seat-ai.test.ts` (a Codex helper on its GPT model and effort, a Claude helper's
 effort, the Claude-only cap, a gallery default and a hand-picked seat falling back, a paused host with @main, the
 wake after the reset) and the unit tests in `seat_ai.rs` (waits, the stall rule, pauses, model notes).
+
+### Huddles: twin reviewers ("Second opinion")
+
+A **twin** is the same teammate on another AI, for a second opinion in a review. One tap on a helper's seat in a
+running huddle adds its twin as a new seat (`POST /huddles/:hid/twins`); the summary then marks what both found.
+Code: `huddles/twins.rs` (seat, refusals, the automatic one), `Team::twin` in `team/store.rs` (save and reuse).
+
+- **Saved once, reused after:** the twin is a saved teammate with `twinOf` = the copied teammate's name. The first tap
+  makes it: name `<name>-<ai>` (`reviewer-codex`; a number added when another teammate has that name:
+  `reviewer-codex-2`), the same prompt, mode, workspace, lead and canEdit, the same level (this board or all boards),
+  `provider` = that AI with `model: null` (its default) and the effort closest to the copied one's, `providerPicked:
+  true`, and **no `gallery` link** (a squad seat naming a gallery entry is filled by the teammate made from it edited
+  last, so a twin must never take @reviewer's seat). A later tap, in any huddle, reuses the teammate with that `twinOf`
+  on that AI. Two taps at once still make one (under the team's write lock). The twin's prompt is a copy: later edits
+  of the copied teammate's prompt don't reach it.
+- **Same face:** a new twin gets the copied teammate's saved look (`avatars.json`, as `PUT /api/avatars/:name`) when it
+  has one. A teammate with no saved look shows the screen's default; then the screen saves the look it shows for the
+  twin (`PUT /api/avatars/<twin>`), as the gallery add does.
+- **Rename:** renaming a teammate (`POST /huddle-presets/:name/rename`) moves `twinOf` in its twins at the same levels
+  as the squads; the twin keeps its own name.
+- **The seat:** the twin joins as a helper like any added seat (its teammate's AI, model and effort; the copied seat's
+  `focus`), with `twinOf` = **the copied seat's handle**, and one line in the huddle: "Added @reviewer-codex, a twin of
+  @reviewer on Codex." It starts at once in a live huddle. A full huddle grows by one for the user and for an
+  automatic review; a helper (lead or @main) is told to ask the user.
+- **Refused** (plain `error`): the seat is @main, another ticket's session or a person; it is a twin itself; it is a
+  one-off seat (no saved teammate); the asked AI is the seat's own, can't run ("Codex can't run now: Codex isn't
+  signed in."), or is Claude after the huddle's Claude budget is spent; no other AI can run ("No other AI can run now,
+  so @reviewer can't have a twin. Codex: ..."); that twin already sits in this huddle.
+- **Spend:** a twin on Claude counts in the huddle's Claude-only cap like any Claude helper (`costUsd` per participant;
+  a seat added midway is counted from its first run). A twin on another AI runs on the user's plan.
+
+**Which AIs to offer (the web):** each helper in `HuddleView.participants` has `twin: {of, can, why, seated}`: `of` =
+the seat it is a twin of (null for others), `can` / `why` = whether this seat can have a twin at all and why not (in
+plain words), `seated` = the AIs its twins in this huddle already run on. The AIs and whether each can run come from
+`GET /teammate-gallery` `ais` (`canRun`, `why`, `atLimit`, `resetAt`). Offer first the first AI in that list's order
+that `canRun`, isn't the seat's `ai.saved.provider` and isn't in `seated` (the route's default when `provider` is left
+out); list the rest greyed with their `why`. Find the twin's own seat by `twinOf`.
+
+```json
+POST /api/profiles/b/huddles/h_x/twins  {"handle": "reviewer"}
+201 {
+  "created": true,
+  "twin": { "name": "reviewer-codex", "twinOf": "reviewer", "provider": "codex", "model": null, "effort": "xhigh",
+            "providerPicked": true, "gallery": null, "prompt": "...", "mode": "tagged", "workspace": "shared",
+            "lead": false, "canEdit": false, "source": "board", "builtin": false, "about": "..." },
+  "added": { "handle": "reviewer-codex", "preset": "reviewer-codex", "twinOf": "reviewer", "kind": "agent",
+             "savedAi": { "provider": "codex", "model": null, "effort": "xhigh", "picked": true, "from": "teammate" } },
+  "huddle": { "participants": [
+    { "handle": "reviewer", "kind": "agent", "twin": { "of": null, "can": true, "why": null, "seated": ["codex"] } },
+    { "handle": "reviewer-codex", "kind": "agent", "twinOf": "reviewer",
+      "twin": { "of": "reviewer", "can": false, "why": "@reviewer-codex is a twin of @reviewer; a twin has no twin of its own", "seated": [] } }
+  ] }
+}
+```
+
+**"Both found" in the summary:** whoever writes the summary is told, while a seat and its twin are both in the huddle,
+to compare their findings and give each pair a part with exactly these headings, in this order (a finding keeps its
+`[MUST|SHOULD|COULD]` tag; "None." under an empty heading):
+
+```markdown
+### Both found: @reviewer and @reviewer-codex
+- [MUST] src/a.ts:12 - ...
+### Only @reviewer
+- [SHOULD] ...
+### Only @reviewer-codex
+None.
+```
+
+The screen finds the parts by these headings (`### Both found: @a and @b`, `### Only @a`) and draws both faces on
+"Both found". Who writes it: the host (its "You host this huddle" steps), else @main: a one-reviewer review
+(`Reviewer: x`) has no host or lead, so the ticket's own run, woken with the findings (the auto-huddle prompt), writes
+the summary and compares. Rule text: `prompts/huddle.rs` `both_found_rule`; the roster line says "twin of @reviewer".
+The board's own fallback summary (a huddle closed with none) doesn't compare.
+
+**Automations: "Second opinion: add a twin of each reviewer on another AI"** is the board setting `twinReviewers`
+(`profile.json`, `PATCH /api/profiles/:slug {twinReviewers: true|false}`, missing = off), next to `autoHuddles`. When
+on, each automatic review (`POST /huddles/auto`, the one-seat `Reviewer: x` path included; not a huddle the user asked
+for in the chat) gives each reviewer seat (a teammate's seat that isn't a lead or the host) a twin on the first other
+AI that can run, reusing a saved twin. With no other AI that can run there is no twin and one note: "Second opinion is
+on, but no other AI can run now, so @security has no twin in this review. Codex: ...".
+
+Checked by `test/contract/huddle-twins.test.ts`, `team_store.rs` (twins: reuse, two taps, no gallery link, taken name,
+rename) and `prompts/huddle.rs` unit tests (the summary rule for @main and the host).
 
 ## Tickets: list, create, read, change, delete
 
@@ -1719,7 +1803,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
-| POST | `/chat` | `{text, fresh?, keep?}` | 202 `TicketView` (the user's own message, not a run's, huddle's or outside session's, closes the chat's newest open Connect box as `connectCards[uuid] = {state: "carried", service, at}`, as in a quick chat; while a run works, the message is in `queued` and steers it; `/model` and `/effort` only set the ticket and its `notice`; from outside the board (see `x-ckanban-source`) also an `outsideIn` mark, newest 30) | 400 no text, 403 run rights, 409 loop or conflict, 500 other refusals (see Quirks) |
+| POST | `/chat` | `{text, fresh?, keep?}` | 202 `TicketView` (the user's message naming a guest, `@codex` or a teammate, goes to that guest only and adds `guestTurn: <id>`: see "Chat guests" below; a fourth message waiting for one busy guest is 429; the user's own message, not a run's, huddle's or outside session's, closes the chat's newest open Connect box as `connectCards[uuid] = {state: "carried", service, at}`, as in a quick chat; while a run works, the message is in `queued` and steers it; `/model` and `/effort` only set the ticket and its `notice`; from outside the board (see `x-ckanban-source`) also an `outsideIn` mark, newest 30) | 400 no text, 403 run rights, 409 loop or conflict, 500 other refusals (see Quirks) |
 | POST | `/queued/:msgId` | body ignored | 202 `TicketView` (sends a message left unsent by Stop now; a message waiting for the turn of an AI without `steer` (Gemini, Grok): Send now, the turn ends early (ACP `session/cancel`) and the message starts the next one) | 404, 409 |
 | PATCH | `/queued/:msgId` | `{text}` | 200 `TicketView` | 400, 404, 409 |
 | DELETE | `/queued/:msgId` | | 200 `TicketView` | 404, 409 |
@@ -1741,6 +1825,8 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 | GET | `/rewind-undo` | query `files=0` | 200 `{available, blocked, messages, files, filesSaved}` | 403 run header |
 | POST | `/rewind-undo` | `{files?}`; user only | 200 `undoRewind()` result | 403, 409 |
 | GET | `/run-steps` | | 200 `{runs}`: what the ticket's last 10 runs that used a tool did, newest first (see "What a run did" below) | |
+| GET | `/guests` | | 200 `{guests: GuestDesk[], turns: GuestTurn[] (each with `answer`: string or null), readOnly, readOnlyWhy}`: this ticket's chat guests and its last 30 guest turns (see "Chat guests" below). A turn left `working` or `queued` by an earlier daemon shows as `cut`. Reads only this ticket | 404 |
+| GET | `/guest-options` | | 200 `{ais: [{id, handle, name, canRun, why, resetAt, model, effort, modelLabel}], teammates: [{name, handle, ai, aiName, model, effort, modelLabel, canRun, why, about, avatar, builtin}], guests: GuestDesk[], readOnly, readOnlyWhy}`: who the @ picker offers on this ticket (`why`: "Codex is not signed in", "Codex is at its limit till 16:00"; `readOnlyWhy`: "read only in Planning", "read only in Backlog", "read only here: this ticket plans the work, and its tasks change the files") | 404 |
 | POST | `/run-steps/seen` | `{}`; user only (no run or huddle header, and the browser check or the phone gate passes) | 200 the ticket's view, with `runSteps.unseen` 0 | 403 not the user, 404 unknown ticket |
 | GET | `/run-undo` | | 200 `{runs}`: the ticket's runs that edited a plain folder in place, oldest first (see "Undo a run" below) | |
 | POST | `/run-undo/:undoId/undo` | `{}`; user only (no run or huddle header, and the browser check or the phone gate passes) | 200 `{run, done: string[], kept: [{path, why}]}` | 403 not the user, 404 unknown run, 410 too old (pruned), 409 a run edits the folder now, already undone, or the folder is held |
@@ -1770,6 +1856,46 @@ Run facts the contract tests pin down (`test/contract/runs-*.test.ts`):
 - Runs that edit the board's folder in place (a plain folder, or `workspace: "folder"`) run at the same time; a card shares the folder when a run of its own piece of work (its own run, or a run of a task under it) edits it in place while a run of another piece of work does too; then it has `folderShare: {others, offer, pending, path?}` (`others`: how many other cards' work edits the folder; `offer`: the newest sharing card, on a folder with no version history; `pending`: a request to turn version history on waits for these runs to end; `path` is set when `offer` or `pending`), else null. Every view carries the field. A card that isn't on the board (a hidden task) has null; its card above shows it. Each run start and end sends the affected cards again. With the profile's `folderTurns: true` they wait for each other instead (`folderWait`): one at a time per folder; a main ticket's view has `taskFolderWait: true` when a task of it with no card of its own waits so. A run edits the folder in place when its ticket has no copy of its own and the run may change project files: never a main ticket's own run (its tasks do the changes), nor a Planning chat's except a tool ticket's. The pill, `folderTurns` and `POST /api/version-history` all use this rule.
 - `dontTouch` and `dontTouchCheck` (the removed "Don't touch" list) are retired: a POST or PATCH that still sends `dontTouch`, of any type, succeeds and the field is ignored; old ticket files that hold either field load and run as before, and the fields are never read.
 - `sameFiles` ("Same files as N tickets"): `{others: [{id, title, status, files, moreFiles, inFolder: true}]}` on a ticket in `in_progress` or `review` whose run edits the board's one shared folder in place (a board without version history, or whose tickets work in the project folder) at the same time as another such run, when both runs have edited a file in common, else null; every view carries the field. Each run is compared by the files its current run has edited so far (its Edit, Write and NotebookEdit calls, as paths inside the folder; files outside the folder left out), every run on its own (tasks of one feature included). Copies of the folder (`worktree`) never get it: their overlapping changes are fitted together when they land. `others` lists the other tickets with their shared files sorted, the first 8 in `files` and the count of the rest in `moreFiles`. The board works it out in the background, never on a request: once a minute, a few seconds after a run ends, and a few seconds after a ticket listed in another card's `others` leaves `in_progress` and `review` (at most one pass every 10 s); it runs no git. An entry lasts only while both runs go on: the pass after a run ends drops it. A card whose `sameFiles` changed is sent again as `ticket.updated`. Between passes the view leaves out any other ticket no longer in `in_progress` or `review` (its `status` is the current one), and is null when none is left.
+- Chat guests (`test/contract/chat-guest.test.ts`, `rust/board/crates/runloop/src/runloop/guest.rs`): a `POST /chat`
+  the user typed (no run, huddle, agent or outside-session header; not a `/` command) whose text mentions `@codex`,
+  `@gemini`, `@grok`, `@claude` or a teammate by name goes to that guest only: 202 with the ticket view plus
+  `guestTurn: <turn id>`; nothing is queued, steered or started on the ticket and its AI, conversation and model stay.
+  Mentions in code spans or fences, emails (`a@b.com`), `@scope/pkg`, `@main` and unknown names don't count (an
+  unknown name is a normal message). One guest per message: the first that names an AI or a teammate (an AI's name
+  always means the AI); the turn's `notice` says "Only @codex was asked; mention @gemini in its own message." when it
+  named more. A teammate can't be saved or renamed to `codex`, `gemini`, `grok` or `claude` (400). The guest's turn
+  stub is in the ticket's `guestTurns` (newest 30) before it runs: `{id, key, kind: "ai"|"teammate", ai, model,
+  effort, modelLabel, teammate, avatar, askedBy: "user", at, text, status: "queued"|"working"|"done"|"failed"|"cut",
+  statusLine, activity?, notice, startedAt, endedAt, readOnly, readOnlyWhy, plan (not Claude: on the user's plan),
+  resumed, midTurn, avoided: [{path, how}] (the ticket AI's files changed this turn when the guest began, at most 30),
+  avoidedMore, files: [{path, how: "added"|"changed"|"deleted", both?}] (what changed during the guest's turn, at most
+  30; none when it only read; `both: true`, listed first: the ticket's AI had changed the file in its own turn too, so
+  one may have written over the other), moreFiles, savedToHistory, bothWorked (the ticket's AI worked at the same time,
+  so some of `files` may be its own), costUsd? (Claude only), notePending, noteAt, hasAnswer}`; the answer body is a line of
+  `guest-turns.jsonl`. `statusLine` while it works: "Codex is answering. Claude is mid-turn and changed 2 files, so
+  Codex leaves those alone."; done: "Claude gets Codex's answer with your next message." (plus "Codex saved to version
+  history; the board did not undo it." when HEAD or a ref moved, and "Claude had also changed a.ts in its turn: check
+  that no change was lost." for `both` files); an AI that can't run fails at once with "Codex is not
+  signed in, so Codex didn't answer." and nothing starts. Each guest keeps its own conversation on the ticket in
+  `guests[key]` (`{key, kind, ai, teammate, label, model, effort, sessionId, sessionStarted, firstAt, lastTurnStartMs,
+  lastTurnEndMs, lastChatAt, lastTitle, lastStatus, headAtEnd, turns}`), resumed on its next mention when its AI is the
+  same and still has it, else started fresh (one status line says so); a resume the AI no longer has is retried once
+  fresh. A second mention of a working guest waits (`queued`) and runs next; a fourth waiting one is refused (429).
+  The guest runs on its AI's own provider (board model and effort for a plain AI; a teammate's AI, model, effort and
+  prompt), with only the board's tool server and an Ask pass on this ticket (`CKANBAN_ASK`), read only (no edits, no
+  commands) in Planning, Backlog or on a main ticket, for at most 30 minutes. The ticket's AI gets each new answer
+  (up to 1500 characters) and the guest's changed files once, as a `<ckanban-context note="Guests">` block with the
+  user's next message (a steer, a new run's prompt, or the prompt of a work run), never with a message the board or
+  another ticket sends (a huddle's wake, a follow-up). `notePending` turns false when the ticket's AI has read that
+  message: a run that dies before, a Stop or a restart keeps it for the next one. A guest's answer never wakes it.
+  A guest's commands have no network, so they reach neither the internet nor the board (Codex's and Claude Code's own
+  sandbox; `provider::wall` for Gemini and Grok on a Mac, whose board tools call a port of their own that takes only
+  requests with a pass). Other tickets' files and chats are closed to it as well: of the board's data folder it reads
+  only its own ticket's folder (a Codex too old for such limits ends with "this Codex can't keep a chat guest to its
+  limits. Update Codex, then ask again."). Also, a request without the pass from a program a guest (or an `ask_ticket` answer) started, such as `curl` in its shell, is
+  refused with 403 while it works (`guard::from_guest`), reads included, whatever headers it carries, and the `ckanban` command refuses a guest everything but
+  `ticket show` of its own ticket. A Claude guest's cost is a
+  `kind: "guest"` line of the ticket's `side-spend.jsonl`.
 - What a run did (`test/contract/run-steps.test.ts`, `rust/board/crates/base/src/runs/run_steps.rs`): when a run ends, the board
   reads that run's own tool calls (never the whole log) and, if it used any tool, saves to the ticket's
   `run-steps.json` an entry `{run, at, root, risky: [{kind, label, command, failed?}], riskyCount, changed: string[],

@@ -25,6 +25,7 @@ fn roster_lines(h: &Huddle) -> String {
                 if h.host() == Some(p.handle.as_str()) { ", host (runs the huddle)" } else { "" },
                 if p.lead { ", lead" } else { "" },
                 if p.kind == "agent" && p.can_edit { ", changes files (hands them in)" } else { "" },
+                some_text(&p.twin_of).map(|t| format!(", twin of @{t} (the same job on another AI)")).unwrap_or_default(),
                 ", ",
                 p.mode,
                 " mode",
@@ -93,6 +94,34 @@ pub fn host_description(text: &str) -> String {
 /// System prompt of a huddle agent's run (`huddleAgentSystemPrompt`). `summary`: None gives Bun's default
 /// (`outputs/huddles/<id>/summary.md`).
 #[allow(clippy::too_many_arguments)]
+/// The pairs of a seat and its twin (the same teammate on another AI): (seat, twin).
+pub fn twin_pairs(h: &Huddle) -> Vec<(String, String)> {
+    h.participants.iter().filter_map(|p| some_text(&p.twin_of).map(|of| (of.to_string(), p.handle.clone()))).collect()
+}
+
+/// How whoever writes the summary marks what a seat and its twin found ("" without twins). The headings are fixed so
+/// the board's screen can draw both faces: `### Both found: @a and @b`, `### Only @a`, `### Only @b`.
+pub fn both_found_rule(h: &Huddle) -> String {
+    let pairs = twin_pairs(h);
+    if pairs.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("\nTwins: ");
+    out.push_str(&pairs.iter().map(|(a, b)| format!("@{b} is a twin of @{a}")).collect::<Vec<_>>().join(", "));
+    out.push_str(" (the same job on another AI, for a second opinion). Compare their findings: in the summary, give each pair a part with exactly these headings, in this order, and put a finding under \"Both found\" when both reported the same problem, even in other words (keep each finding's [MUST|SHOULD|COULD] tag); write \"None.\" under an empty heading:");
+    for (a, b) in &pairs {
+        out.push_str(&format!("\n### Both found: @{a} and @{b}\n### Only @{a}\n### Only @{b}"));
+    }
+    out.push_str("\nPut the same grouping in your report to @main. Other findings go in the summary as usual.");
+    out
+}
+
+/// `both_found_rule` as its own lines for @main's prompts ("" without twins).
+fn summary_twins(h: &Huddle) -> String {
+    let r = both_found_rule(h);
+    if r.is_empty() { r } else { format!("{}\n", r.trim_start()) }
+}
+
 pub fn huddle_agent_system_prompt(
     h: &Huddle,
     p: &HuddleParticipant,
@@ -226,6 +255,7 @@ fn host_section(h: &Huddle, summary: &str, host: &Ticket) -> String {
         "## You host this huddle\nYou run the room, so @main (the ticket's own session, which holds the ticket's whole context) keeps its turns for the ticket. @main sleeps until someone tags it.\n- Start by giving each helper one clear task: one post that tags each helper with what to do, what to report and that it reports to you. Keep the goal and the decisions in the pinned brief (`huddle_brief`) and the findings list current (`huddle_findings`).\n- Chase helpers that go quiet or drift from their task. The board sends you, not @main, the idle watchdog, the notes about tags that woke nobody, blocked helpers and the budget warnings.\n- Hand-ins come to you: check each one (read its files, run what helps), then accept or reject it with `huddle_review_changes`, with a reason when you reject. Accepted files land in the ticket's folder.\n- Tag @main only for a decision that needs the ticket's context (what the ticket wants, a trade-off the brief doesn't settle) or when the work is finished. Never for progress, small questions or single hand-ins.\n- Before you tag @main, pin one consolidated report (in the brief, or the findings list kept current) so @main reads it in one place.\n- When the work is finished: write the summary to ",
         summary,
         " (what was decided, the findings and their state, the hand-ins accepted and rejected, what is left to do), pin the consolidated report, then tag @main once with it (MUST first, the hand-ins you accepted, what @main should do) and set status done with that post. Don't call `huddle_close`: after acting on your report, @main closes the huddle or asks the user to.\n- If you stop, get blocked or fail, @main runs the huddle until you are back.",
+        both_found_rule(h),
         squad_host_rules(h, host),
     )
 }
@@ -340,6 +370,7 @@ pub fn huddle_main_prompt(h: &Huddle, p: &HuddleParticipant, digest: &str, commi
                 "\n",
                 DIGEST_RULE,
                 " Don't post only to acknowledge, and tag only who must act.\nIf you were in the middle of work, carry on with it afterwards and keep following the instructions you were given for that run, including how to end it. Otherwise just act on these messages and end your turn.)\n",
+                if coordinator { summary_twins(h) } else { String::new() },
                 huddle_tools(h),
             ),
             &[("huddle", h.id.clone())],
@@ -382,6 +413,7 @@ fn plan_review_main_prompt(h: &Huddle, p: &HuddleParticipant, digest: &str) -> S
                 " and ask the user to close the huddle with `huddle_close`.\n",
                 DIGEST_RULE,
                 " Don't post only to acknowledge, and tag only who must act.)\n",
+                summary_twins(h),
                 huddle_tools(h),
             ),
             &[("huddle", h.id.clone())],
@@ -434,6 +466,7 @@ fn auto_huddle_main_prompt(h: &Huddle, digest: &str, committed: bool) -> String 
                 ", close the huddle with `huddle_close` (an auto huddle closes at once), and end with the result line. List the SHOULD and COULD findings in the summary.\n- The huddle stopped at its budget with MUST findings open: do NOT land; end with status \"blocked\" and say how many MUST findings are open.\n",
                 DIGEST_RULE,
                 " Don't post only to acknowledge.)\n",
+                summary_twins(h),
                 huddle_tools(h),
                 "\n\n",
                 RESULT_RULE,
@@ -476,4 +509,50 @@ pub fn auto_huddle_stopped_prompt(h: &Huddle, why: &str, open: usize) -> String 
         ),
         &[("huddle", h.id.clone())],
     )
+}
+
+#[cfg(test)]
+mod twin_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn huddle(v: serde_json::Value) -> Huddle {
+        serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn a_one_reviewer_review_with_a_twin_asks_main_to_compare_under_fixed_headings() {
+        let h = huddle(json!({
+            "id": "h_1", "auto": { "reason": "guard change" },
+            "participants": [
+                { "handle": "you", "kind": "human" },
+                { "handle": "main", "kind": "ticket-main", "lead": true, "mode": "monitor" },
+                { "handle": "security", "kind": "agent", "role": "@security", "mode": "tagged" },
+                { "handle": "security-codex", "kind": "agent", "role": "@security-codex", "mode": "tagged", "twinOf": "security" }
+            ]
+        }));
+        let main = h.participants[1].clone();
+        let text = huddle_main_prompt(&h, &main, "", true, false);
+        assert!(text.contains("@security-codex is a twin of @security"), "{text}");
+        assert!(text.contains("### Both found: @security and @security-codex\n### Only @security\n### Only @security-codex"), "{text}");
+        assert!(text.contains("- @security-codex: @security-codex, twin of @security (the same job on another AI)"), "{text}");
+        // Without a twin nothing is added.
+        let plain = huddle(json!({ "id": "h_2", "auto": { "reason": "x" }, "participants": [{ "handle": "main", "kind": "ticket-main" }, { "handle": "qa", "kind": "agent" }] }));
+        assert!(!huddle_main_prompt(&plain, &plain.participants[0], "", true, false).contains("Both found"));
+    }
+
+    #[test]
+    fn the_host_compares_in_its_summary() {
+        let h = huddle(json!({
+            "id": "h_3", "host": "qa-lead",
+            "participants": [
+                { "handle": "qa-lead", "kind": "agent", "lead": true },
+                { "handle": "reviewer", "kind": "agent" },
+                { "handle": "reviewer-gemini", "kind": "agent", "twinOf": "reviewer" }
+            ]
+        }));
+        let host = Ticket::default();
+        let text = host_section(&h, "outputs/s.md", &host);
+        assert!(text.contains("### Both found: @reviewer and @reviewer-gemini"), "{text}");
+    }
 }

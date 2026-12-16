@@ -13,11 +13,17 @@
 //! writes and shell writes outside its sandbox itself, without asking. Both settings are sent on `thread/resume` too,
 //! and each `turn/start` names its sandbox again (`turn_sandbox`: the network stays on outside a work run, as a main
 //! ticket on Claude reads pull requests), so a thread a Planning chat started never keeps its old rights in a work
-//! run, and a work run's never carries over to a limited one. The board's own tool servers are marked pre-approved
+//! run, and a work run's never carries over to a limited one. A chat guest (`RunSetup::guest`, `Rights::Folder`) gets no
+//! `sandbox` but a permissions profile of its own (`guest_profile`): the run's folder as the only writable place, never
+//! its version history (a ticket copy's lies outside it), no network, and neither the board's data nor other chats to
+//! read. A guest that may only read (`ReadOnly { network: false }`) writes nothing at all. The board's own tool servers are marked pre-approved
 //! (`BOARD_TOOLS_APPROVAL`): under "never" Codex refuses any tool call it would have asked about.
+
+use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
+use crate::provider::guest::{Hidden, spellings};
 use crate::provider::{BoardTools, Identity, RunSetup};
 use crate::provider::run::RUN_IDENTITY_ENV;
 
@@ -40,8 +46,11 @@ pub enum Rights {
     Full,
     /// Only the ticket's outputs folder (and the run's own temp folder when `own_temp`): Planning, main tickets.
     Outputs { dir: String, own_temp: bool },
-    /// Nothing (a read-only answer, or no outputs folder to write).
-    ReadOnly,
+    /// Only the run's folder `dir` (and its own temp folder when `own_temp`), no network: a chat guest.
+    Folder { dir: String, own_temp: bool },
+    /// Nothing (a read-only answer, or no outputs folder to write). `network`: off for a chat guest that only reads, so
+    /// its commands reach neither the internet nor the board's own port.
+    ReadOnly { network: bool },
 }
 
 impl Rights {
@@ -49,20 +58,52 @@ impl Rights {
     pub fn may_edit(&self) -> bool {
         matches!(self, Rights::Full)
     }
+
+    /// A chat guest's: kept by `guest_profile`, not by a sandbox setting.
+    fn guest(&self) -> bool {
+        matches!(self, Rights::Folder { .. } | Rights::ReadOnly { network: false })
+    }
 }
 
 /// A run's rights. `own_temp`: the board made the run a temp folder of its own (its `TMPDIR`).
 pub fn rights(s: &RunSetup, own_temp: bool) -> Rights {
-    if s.no_commands {
-        return Rights::ReadOnly;
+    // A guest in a run that may not edit (Planning, Backlog) gets nothing writable, not the outputs folder.
+    if s.no_commands || (s.guest && (s.planning || s.no_edit)) {
+        return Rights::ReadOnly { network: !s.guest };
+    }
+    if s.guest {
+        return Rights::Folder { dir: s.cwd.to_string_lossy().into_owned(), own_temp };
     }
     if !(s.planning || s.no_edit) {
         return Rights::Full;
     }
     match s.identity.output_dir.as_deref().map(str::trim) {
         Some(d) if d.starts_with('/') => Rights::Outputs { dir: d.to_string(), own_temp },
-        _ => Rights::ReadOnly,
+        _ => Rights::ReadOnly { network: true },
     }
+}
+
+/// The name of a chat guest's permissions in Codex's settings.
+pub const GUEST_PROFILE: &str = "guest";
+
+/// A chat guest's permissions as Codex starts with them (`-c permissions.guest=... -c default_permissions="guest"`), in
+/// place of the sandbox other runs get: that one can't keep a folder from being read. Reads everything but `hidden`,
+/// writes only the run's folder (nothing when it only reads) and never a `.git` in it (git runs programs its settings
+/// name, and the board runs git there), no network, no temp folder but the run's own (`temp`). Codex keeps globs for "deny" only, so a
+/// repository inside the folder keeps its history to itself: a guest can't run git in there.
+pub fn guest_profile(r: &Rights, hidden: &Hidden, temp: Option<&str>) -> String {
+    let mut fs: Vec<(String, &str)> = vec![(":root".into(), "read")];
+    if let Rights::Folder { dir, .. } = r {
+        for d in spellings(Path::new(dir)) {
+            fs.extend([(d.clone(), "write"), (format!("{d}/.git"), "read"), (format!("{d}/*/**/.git"), "deny"), (format!("{d}/*/**/.git/**"), "deny")]);
+        }
+        fs.extend(temp.into_iter().flat_map(|t| spellings(Path::new(t))).map(|t| (t, "write")));
+    }
+    let writes: Vec<String> = fs.iter().filter(|(_, a)| *a == "write").map(|(p, _)| p.clone()).collect();
+    fs.extend(hidden.deny.iter().flat_map(|p| spellings(p)).map(|p| (p, "deny")));
+    fs.extend(hidden.allow.iter().flat_map(|p| spellings(p)).filter(|p| !writes.contains(p)).map(|p| (p, "read")));
+    let fs: Vec<String> = fs.into_iter().map(|(p, a)| format!("{}=\"{a}\"", Value::String(p))).collect();
+    format!("{{filesystem={{{}}},network={{enabled=false}}}}", fs.join(","))
 }
 
 /// The folder Codex works in: the outputs folder for a run that may write only there, else the run's folder.
@@ -74,6 +115,11 @@ pub fn thread_cwd(s: &RunSetup, r: &Rights) -> String {
 }
 
 /// What the AI is told when it works in the outputs folder instead of the project folder.
+/// What a chat guest is told about its sandbox.
+fn folder_note(dir: &str) -> String {
+    format!("This run can change files only inside {dir}. The network is off, so installs, downloads and pushes fail; saving to version history is the ticket's own AI's job.")
+}
+
 fn outputs_note(project: &str, dir: &str) -> String {
     format!("The project folder is {project}: read it there (start commands with `cd {project}` or use full paths), but don't try to change it, this run can't. Your working folder is this ticket's outputs folder {dir}, the only place this run can write (notes, mockups, reports).")
 }
@@ -148,8 +194,8 @@ pub fn mcp_servers(tools: &BoardTools, identity: &Identity, planning: bool, daem
 pub fn thread_params(s: &RunSetup, r: &Rights, resume: Option<&str>, daemon: &Map<String, Value>) -> Value {
     let sandbox = match r {
         Rights::Full => "danger-full-access",
-        Rights::Outputs { .. } => "workspace-write",
-        Rights::ReadOnly => "read-only",
+        Rights::Outputs { .. } | Rights::Folder { .. } => "workspace-write",
+        Rights::ReadOnly { .. } => "read-only",
     };
     let mut config = Map::new();
     // No tool servers at all (a read-only answer): only the user's own from config.toml, which a board run doesn't
@@ -169,16 +215,24 @@ pub fn thread_params(s: &RunSetup, r: &Rights, resume: Option<&str>, daemon: &Ma
     // The board's saved keys reach the run's shell commands as in Claude runs (Codex drops *KEY*/*TOKEN* names by
     // default).
     config.insert("shell_environment_policy".into(), json!({ "inherit": "all", "ignore_default_excludes": true }));
-    if let Rights::Outputs { own_temp, .. } = r {
-        // The same rights as `turn_sandbox` gives each turn, for anything Codex runs before the first one.
-        config.insert("sandbox_workspace_write".into(), json!({ "writable_roots": [], "network_access": true, "exclude_slash_tmp": true, "exclude_tmpdir_env_var": !own_temp }));
+    // The same rights as `turn_sandbox` gives each turn, for anything Codex runs before the first one.
+    match r {
+        Rights::Outputs { own_temp, .. } => {
+            config.insert("sandbox_workspace_write".into(), json!({ "writable_roots": [], "network_access": true, "exclude_slash_tmp": true, "exclude_tmpdir_env_var": !own_temp }));
+        }
+        _ => {}
     }
     let mut p = json!({
         "cwd": thread_cwd(s, r),
         "approvalPolicy": "never",
-        "sandbox": sandbox,
         "config": config,
     });
+    // Codex takes one or the other.
+    if r.guest() {
+        p["permissions"] = GUEST_PROFILE.into();
+    } else {
+        p["sandbox"] = sandbox.into();
+    }
     if let Some(m) = s.model.as_deref().filter(|m| !m.is_empty()) {
         p["model"] = m.into();
     }
@@ -189,6 +243,7 @@ pub fn thread_params(s: &RunSetup, r: &Rights, resume: Option<&str>, daemon: &Ma
     }
     let note = match r {
         Rights::Outputs { dir, .. } => Some(outputs_note(&s.cwd.to_string_lossy(), dir)),
+        Rights::Folder { dir, .. } => Some(folder_note(dir)),
         _ => None,
     };
     let own = s.instructions.as_deref().filter(|i| !i.is_empty());
@@ -218,13 +273,18 @@ pub fn turn_sandbox(r: &Rights) -> Value {
     match r {
         Rights::Full => json!({ "type": "dangerFullAccess" }),
         Rights::Outputs { own_temp, .. } => json!({ "type": "workspaceWrite", "writableRoots": [], "networkAccess": true, "excludeSlashTmp": true, "excludeTmpdirEnvVar": !own_temp }),
-        Rights::ReadOnly => json!({ "type": "readOnly", "networkAccess": true }),
+        Rights::Folder { .. } => Value::Null,
+        Rights::ReadOnly { network } => json!({ "type": "readOnly", "networkAccess": network }),
     }
 }
 
 /// `turn/start`'s params.
 pub fn turn_params(thread: &str, text: &str, effort: Option<&str>, r: &Rights) -> Value {
-    let mut p = json!({ "threadId": thread, "input": input(text), "summary": "concise", "approvalPolicy": "never", "sandboxPolicy": turn_sandbox(r) });
+    let mut p = json!({ "threadId": thread, "input": input(text), "summary": "concise", "approvalPolicy": "never" });
+    // A guest's turns keep its thread's permissions: Codex takes one or the other.
+    if !r.guest() {
+        p["sandboxPolicy"] = turn_sandbox(r);
+    }
     if let Some(e) = effort.filter(|e| !e.is_empty()) {
         p["effort"] = e.into();
     }
@@ -358,9 +418,9 @@ mod tests {
         assert_eq!(thread_params(&ro, &rights(&ro, false), None, &Map::new())["config"]["mcp_servers"]["ckanban"]["disabled_tools"], json!(["start_huddle", "test_automation_script"]));
         // No outputs folder: nothing writable.
         s.identity.output_dir = None;
-        assert_eq!(rights(&s, true), Rights::ReadOnly);
+        assert_eq!(rights(&s, true), Rights::ReadOnly { network: true });
         s.identity.output_dir = Some("relative".into());
-        assert_eq!(rights(&s, true), Rights::ReadOnly);
+        assert_eq!(rights(&s, true), Rights::ReadOnly { network: true });
     }
 
     #[test]
@@ -369,7 +429,7 @@ mod tests {
         s.no_commands = true;
         s.planning = true;
         let r = rights(&s, true);
-        assert_eq!(r, Rights::ReadOnly);
+        assert_eq!(r, Rights::ReadOnly { network: true });
         let p = thread_params(&s, &r, None, &Map::new());
         assert_eq!(p["sandbox"], "read-only");
         assert_eq!(p["cwd"], "/w");
@@ -381,6 +441,37 @@ mod tests {
         let w = rights(&setup(), true);
         assert!(w.may_edit());
         assert_eq!(thread_params(&setup(), &w, None, &Map::new())["cwd"], "/w");
+    }
+
+    #[test]
+    fn a_guest_writes_only_its_folder_with_the_network_off() {
+        let s = RunSetup { guest: true, instructions: Some("Help.".into()), ..setup() };
+        let r = rights(&s, false);
+        assert_eq!(r, Rights::Folder { dir: "/w".into(), own_temp: false });
+        assert!(!r.may_edit(), "asks for more than the sandbox are declined");
+        let p = thread_params(&s, &r, None, &Map::new());
+        assert_eq!(p["permissions"], GUEST_PROFILE);
+        assert!(p.get("sandbox").is_none() && p["config"].get("sandbox_workspace_write").is_none(), "Codex takes one or the other");
+        assert_eq!(p["cwd"], "/w");
+        assert_eq!(p["approvalPolicy"], "never");
+        let i = p["developerInstructions"].as_str().unwrap();
+        assert!(i.starts_with("Help.\n\nThis run can change files only inside /w."), "{i}");
+        assert!(turn_params("th1", "x", None, &r).get("sandboxPolicy").is_none());
+        let hidden = Hidden { deny: vec!["/d".into(), "/c".into()], allow: vec!["/d/own".into(), "/w".into()] };
+        assert_eq!(
+            guest_profile(&r, &hidden, None),
+            r#"{filesystem={":root"="read","/w"="write","/w/.git"="read","/w/*/**/.git"="deny","/w/*/**/.git/**"="deny","/d"="deny","/c"="deny","/d/own"="read"},network={enabled=false}}"#
+        );
+        assert!(guest_profile(&r, &hidden, Some("/t")).contains(r#""/t"="write""#));
+        for m in ["item/commandExecution/requestApproval", "item/fileChange/requestApproval"] {
+            assert_eq!(answer(m, &json!({}), !r.may_edit(), false, &board()).unwrap()["decision"], "decline");
+        }
+        // A guest where nothing may change (Planning, Backlog): read only, and no network for its commands either.
+let ro = rights(&RunSetup { no_edit: true, no_commands: true, ..s.clone() }, false);
+        assert_eq!(guest_profile(&ro, &hidden, None), r#"{filesystem={":root"="read","/d"="deny","/c"="deny","/d/own"="read","/w"="read"},network={enabled=false}}"#);
+        assert_eq!(rights(&RunSetup { planning: true, ..s.clone() }, false), Rights::ReadOnly { network: false });
+        assert_eq!(rights(&RunSetup { no_edit: true, ..s.clone() }, false), Rights::ReadOnly { network: false });
+        assert_eq!(rights(&RunSetup { no_commands: true, ..s }, false), Rights::ReadOnly { network: false });
     }
 
     fn board() -> Vec<String> {

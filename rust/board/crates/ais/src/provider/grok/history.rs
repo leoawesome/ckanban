@@ -82,6 +82,11 @@ impl ChatHistory for GrokHistory {
         find_transcript(&projects_dir(), id)
     }
 
+    /// By the session itself: Grok writes the readable transcript later, and a guest's run ends before that.
+    fn guest_kept(&self, id: &str, ticket: &Path) -> bool {
+        valid_id(id) && ticket.join(super::GUEST_HOME).join("agent-host/sessions").join(id).join("session.sqlite").is_file()
+    }
+
     fn files(&self, folder: Option<&Path>) -> Arc<dyn HistoryFiles> {
         Arc::new(GrokFiles { projects: folder.map(Path::to_path_buf).unwrap_or_else(projects_dir) })
     }

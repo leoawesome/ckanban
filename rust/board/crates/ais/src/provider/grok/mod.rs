@@ -34,7 +34,11 @@ use serde_json::{Value, json};
 
 use super::acp::dialect::{Dialect, ID_EFFORTS, ToolsStart, find_program, probe_output, reset_in, split_effort};
 use super::acp::usage::{self, Poll as UsagePoll};
-use super::{ChatHistory, CopyChat, LimitHit, ModelChoice, Setup};
+use super::wall::{self, Own};
+use super::{ChatHistory, CopyChat, LimitHit, ModelChoice, RunSetup, Setup};
+
+/// A chat guest's own `GROK_HOME`, in its ticket's folder.
+const GUEST_HOME: &str = "guest-grok";
 
 /// Grok's reasoning levels, lowest first.
 pub const EFFORTS: [&str; 4] = ID_EFFORTS;
@@ -247,6 +251,24 @@ impl Dialect for GrokDialect {
 
     fn run_env(&self) -> Vec<(&'static str, &'static str)> {
         RUN_ENV.to_vec()
+    }
+
+    fn own(&self, _s: &RunSetup, own: Option<&Path>) -> Own {
+        let g = ckanban_core::home::home_dir().join(".grok");
+        // Its agent host runs on a Node it unpacks into `runtime/<hash>` once per version: the ones there stay as they
+        // are, a new version can still unpack.
+        let runtime = g.join("runtime");
+        let keep = std::fs::read_dir(&runtime).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()).collect();
+        let programs = vec![(runtime.clone(), "[0-9a-f]+/(node/bin/node|deno/bin/deno)")];
+        let auth = format!("^{}/[^/]*auth\\.json[^/]*$", wall::escaped(&wall::real(&g)));
+        // A Grok home of its own in its ticket's folder (about 15 MB), so the conversations of every other ticket stay
+        // closed to Grok itself too; only the sign-in and the unpacked runtime are shared.
+        let Some(home) = own.map(|d| d.join(GUEST_HOME)) else {
+            return Own { write: vec![g.clone()], keep, programs, private: vec![g], ..Default::default() };
+        };
+        let _ = std::fs::create_dir_all(&home);
+        let env = [("GROK_HOME", &home), ("GROK_AUTH_PATH", &g.join("auth.json"))].map(|(k, p)| (k.to_string(), p.to_string_lossy().into_owned())).to_vec();
+        Own { write: vec![home.clone(), runtime], keep, programs, private: vec![home], private_files: vec![auth], env, ..Default::default() }
     }
 
     fn auth_method(&self, init: &Value) -> Option<String> {

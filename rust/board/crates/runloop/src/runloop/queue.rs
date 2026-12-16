@@ -1,6 +1,7 @@
 //! The message queue (`src/board/board-queue.ts`): steering a live run, messages Claude hasn't read yet, sending,
 //! editing and discarding a held message, a repeated form answer, and the Planning interview's start.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
@@ -82,7 +83,20 @@ impl RunLoop {
             localize_attachments(&crate::prompts::chat::steer_prompt(text_in), &dir)
         };
         let Some(h) = handle else { return false };
+        // The user's own message carries what chat guests answered since this AI last heard from them (once).
+        let user_msg = slash.is_none() && !b("peer") && !b("hostWake") && !b("followUp") && !b("fromPlanner") && !b("nudge");
+        let sent: HashSet<String> = run.st.lock().guest_notes.iter().flat_map(|(_, ids)| ids.iter().cloned()).collect();
+        let guests = if user_msg { self.guest_notes(&run.slug, &run.id, &sent) } else { None };
+        let text = match &guests {
+            Some((note, _)) => format!("{text}\n\n{note}"),
+            None => text,
+        };
+        // Known as sent before it goes out, so its echo (`delivered`) always finds it.
+        if let Some((_, ids)) = &guests {
+            run.st.lock().guest_notes.push((Some(id.clone()), ids.clone()));
+        }
         if !h.send(&text, slash.as_deref() == Some("local")) {
+            run.st.lock().guest_notes.retain(|(m, _)| m.as_deref() != Some(id.as_str()));
             return false;
         }
         if slash.as_deref() == Some("local") {
@@ -101,15 +115,25 @@ impl RunLoop {
         true
     }
 
-    /// `delivered`: Claude echoed a user message back: it has read it, so it leaves the queue.
+    /// `delivered`: Claude echoed a user message back: it has read it, so it leaves the queue, and the chat guests'
+    /// answers it carried count as delivered.
     pub(super) fn delivered(&self, run: &Arc<ActiveRun>, text: &str) {
-        let msg = {
+        let (msg, notes) = {
             let mut st = run.st.lock();
-            match st.in_flight.iter().position(|(_, sent)| sent == text) {
-                Some(i) => Some(st.in_flight.remove(i).0),
-                None => st.prompt_msg_id.take(),
-            }
+            let (msg, carrier) = match st.in_flight.iter().position(|(_, sent)| sent == text) {
+                Some(i) => {
+                    let m = st.in_flight.remove(i).0;
+                    (Some(m.clone()), Some(m))
+                }
+                None => (st.prompt_msg_id.take(), None),
+            };
+            let (read, left): (Vec<_>, Vec<_>) = std::mem::take(&mut st.guest_notes).into_iter().partition(|(m, _)| *m == carrier);
+            st.guest_notes = left;
+            (msg, read.into_iter().flat_map(|(_, ids)| ids).collect::<Vec<String>>())
         };
+        if !notes.is_empty() {
+            self.mark_guest_notes(&run.slug, &run.id, &notes);
+        }
         if let Some(m) = msg {
             self.drop_queued(&run.slug, &run.id, &[m]);
         }

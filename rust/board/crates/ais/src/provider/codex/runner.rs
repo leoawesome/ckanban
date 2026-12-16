@@ -410,6 +410,10 @@ impl Run {
                     }
                     return self.fail_now(e);
                 }
+                // A Codex that doesn't know permissions would start without any limit.
+                if self.s.guest && result.pointer("/activePermissionProfile/id").and_then(Value::as_str) != Some(rpc::GUEST_PROFILE) {
+                    return self.fail_now(TOO_OLD_FOR_GUESTS.into());
+                }
                 if self.held_since.take().is_some() {
                     // The wait is over: the card's line goes back to the usual one.
                     self.emit(live_line("Codex is thinking…"));
@@ -773,7 +777,38 @@ pub(crate) fn plugins_off() -> Vec<String> {
     PLUGINS_OFF.iter().flat_map(|id| ["-c".to_string(), format!("plugins.{id}.enabled=false")]).collect()
 }
 
+/// What a chat guest on a Codex without permission profiles ends with.
+const TOO_OLD_FOR_GUESTS: &str = "this Codex can't keep a chat guest to its limits. Update Codex, then ask again.";
+
+/// How long Codex may take to list its tool servers.
+const LIST_WAIT: Duration = Duration::from_secs(20);
+
+/// What a chat guest's Codex starts with: no plugins, no ChatGPT apps and none of the user's own tool servers (they run
+/// outside Codex's sandbox, some run any code), so only the board's. Err: Codex couldn't say which servers it has.
+async fn guest_only(bin: &str, cwd: &std::path::Path) -> Result<Vec<String>, String> {
+    let mut off: Vec<String> = ["features.plugins=false", "features.apps=false"].iter().flat_map(|c| ["-c".to_string(), c.to_string()]).collect();
+    let list = tokio::process::Command::new(bin).args(["mcp", "list", "--json"]).args(&off).current_dir(cwd).stdin(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true).output();
+    let out = tokio::time::timeout(LIST_WAIT, list).await.map_err(|_| "it took too long")?.map_err(|e| e.to_string())?;
+    let servers: Vec<Value> = serde_json::from_slice(&out.stdout).map_err(|_| "its answer can't be read")?;
+    for name in servers.iter().filter_map(|s| s.get("name").and_then(Value::as_str)).filter(|n| *n != rpc::BOARD_SERVER) {
+        // Codex takes only these in a server's name; another one couldn't be switched off here.
+        if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+            return Err(format!("the tool server \"{name}\" can't be switched off"));
+        }
+        off.extend(["-c".to_string(), format!("mcp_servers.{name}.enabled=false")]);
+    }
+    Ok(off)
+}
+
 async fn run(bin: String, s: RunSetup, w: RunWatch, ctl: Arc<Ctl>) -> RunOutput {
+    let own_tools = if s.guest {
+        match guest_only(&bin, &s.cwd).await {
+            Ok(a) => a,
+            Err(e) => return RunOutput { code: -1, stderr: format!("Codex couldn't list its tool servers, which a guest must not use: {e}"), events: Vec::new() },
+        }
+    } else {
+        Vec::new()
+    };
     let path_now = std::env::var("PATH").unwrap_or_default();
     let mut cmd = tokio::process::Command::new(&bin);
     let temp = match s.identity.ticket.as_deref() {
@@ -781,7 +816,8 @@ async fn run(bin: String, s: RunSetup, w: RunWatch, ctl: Arc<Ctl>) -> RunOutput 
         _ => None,
     };
     let env = inherited_env(std::env::vars().map(|(k, v)| if k == "PATH" { (k, super::path_for_runs(&v)) } else { (k, v) }));
-    cmd.arg("app-server").args(plugins_off()).current_dir(&s.cwd).env_clear().envs(env).envs(&s.env);
+    // A chat guest gets none of the saved keys and the git guard (`guest::run_env`).
+    cmd.arg("app-server").args(plugins_off()).args(own_tools).current_dir(&s.cwd).env_clear().envs(env).envs(crate::provider::guest::run_env(&s));
     if !s.env.contains_key("PATH") && path_now.is_empty() {
         cmd.env("PATH", super::path_for_runs(""));
     }
@@ -798,9 +834,17 @@ async fn run(bin: String, s: RunSetup, w: RunWatch, ctl: Arc<Ctl>) -> RunOutput 
     let rights = rpc::rights(&s, temp.is_some());
     // The outputs folder is the thread's folder for an outputs-only run: it must exist (else nothing is writable).
     let rights = match &rights {
-        rpc::Rights::Outputs { dir, .. } if std::fs::create_dir_all(dir).is_err() => rpc::Rights::ReadOnly,
+        rpc::Rights::Outputs { dir, .. } if std::fs::create_dir_all(dir).is_err() => rpc::Rights::ReadOnly { network: true },
         _ => rights,
     };
+    if s.guest {
+        let t = temp.as_ref().map(|t| t.path().to_string_lossy().into_owned());
+        let (setup, r) = (s.clone(), rights.clone());
+        match tokio::task::spawn_blocking(move || rpc::guest_profile(&r, &crate::provider::guest::hidden(&setup), t.as_deref())).await {
+            Ok(p) => cmd.args(["-c", &format!("permissions.{}={p}", rpc::GUEST_PROFILE), "-c", &format!("default_permissions=\"{}\"", rpc::GUEST_PROFILE)]),
+            Err(e) => return RunOutput { code: -1, stderr: format!("failed to set the guest's limits: {e}"), events: Vec::new() },
+        };
+    }
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0).kill_on_drop(false);
     let mut child = match cmd.spawn() {
         Ok(c) => c,
@@ -827,6 +871,7 @@ async fn run(bin: String, s: RunSetup, w: RunWatch, ctl: Arc<Ctl>) -> RunOutput 
     });
     let keep_ms = s.keep_open_ms;
     let daemon = rpc::daemon_vars(std::env::vars());
+    let guest = s.guest;
     if s.prompt.is_none() {
         // Nothing to say: the thread starts (or resumes) and the run ends.
         ctl.shared.lock().open = false;
@@ -914,7 +959,8 @@ async fn run(bin: String, s: RunSetup, w: RunWatch, ctl: Arc<Ctl>) -> RunOutput 
             _ = tokio::time::sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => r.fire_timers().await,
         }
     }
-    if r.stopping {
+    // A guest's turn is over when its agent ends: nothing it started works on in the folder.
+    if r.stopping || guest {
         sweep_run(&r.tree, &r.tag).await;
     }
     let stderr = stderr_task.await.unwrap_or_default();

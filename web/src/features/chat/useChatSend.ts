@@ -88,7 +88,8 @@ export function useChatSend({
       const r = await api.chat(slug, ticket.id, t, how);
       // Steering or waiting for a slot: the server queue now shows it. A reply it started keeps its plain bubble while the
       // board holds it until Claude reads it. /clear and /model: the board ran them, nothing reaches the session.
-      if ((r.queued?.some((q) => q.text === t) && (steer || !r.running)) || messageCommand(t, commands)?.source === "board") setPending((ps) => ps.filter((p) => p.text !== t));
+      // A message to a chat guest (@codex, @teammate): only the guest gets it, and its turn shows the user's line.
+      if (r.guestTurn || (r.queued?.some((q) => q.text === t) && (steer || !r.running)) || messageCommand(t, commands)?.source === "board") setPending((ps) => ps.filter((p) => p.text !== t));
     } catch (e: any) {
       setPending((ps) => ps.filter((p) => p.text !== t));
       if (fromBox) setDraft(t);

@@ -2,7 +2,7 @@
 //! its events, then what the card shows when it ends (the result line, a failure, a stop, a cap, a usage limit, a
 //! passing API error retried once, a lost session started over once, a stall restarted in the same session).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -264,6 +264,19 @@ impl RunLoop {
             }
             // A run editing a folder without version history in place: a snapshot first, so it can be undone.
             let undo = if self.shutting_down() { None } else { self.undo_begin(&slug, &id, prep.run_no, session.in_place, session.repo, prep.refine).await };
+            // Where this turn began, for a chat guest that asks what the ticket's AI changed in it (`guest.rs`): the time,
+            // and in a folder with version history its HEAD (one cheap look; nothing more in a plain folder).
+            let head = if matches!(session.repo, RepoKind::Plain) {
+                None
+            } else {
+                let r = crate::git::cmd::run(&["git", "rev-parse", "HEAD"], &session.dir, &[], Some(std::time::Duration::from_secs(15))).await;
+                r.ok().then(|| r.out().to_string()).filter(|h| !h.is_empty())
+            };
+            {
+                let mut st = run.st.lock();
+                st.turn_started_ms = self.now();
+                st.head_at_start = head;
+            }
             // A board with a done check: how the folder looks now, to tell afterwards whether this run changed it.
             let check_mark = if done_check::command(&prep.profile).is_some() { Some(done_check::mark(&session.dir).await) } else { None };
             // A main ticket with tasks: its tasks merge into its copy while it runs, so only its own edits count (a
@@ -760,6 +773,8 @@ impl RunLoop {
                 None => note,
             });
         };
+        // A new process: notes sent to the one before and never read go out again.
+        run.st.lock().guest_notes.clear();
         let chrome_note = browsers.as_ref().and_then(|b| b.note.clone());
         if browsers.as_ref().is_some_and(|b| b.no_chrome) {
             prep.prompt = crate::prompts::rules::without_chrome_rule(&prep.prompt);
@@ -802,6 +817,14 @@ impl RunLoop {
             if !resumed && let Some(notes) = self.take_status_notes(&slug, &id) {
                 prep.prompt.push_str("\n\n");
                 prep.prompt.push_str(&notes);
+            }
+            // What chat guests (@codex, @reviewer) answered and changed since this AI last heard from the user: with
+            // the user's message or the start of work, never with a message the board or another ticket sent (a
+            // huddle's wake, a follow-up), as `steer` does.
+            if !resumed && slash.is_none() && chat.as_ref().is_none_or(|c| c.user) && let Some((notes, ids)) = self.guest_notes(&slug, &id, &HashSet::new()) {
+                prep.prompt.push_str("\n\n");
+                prep.prompt.push_str(&notes);
+                run.st.lock().guest_notes.push((None, ids));
             }
         }
         let t = self.get(&slug, &id)?;

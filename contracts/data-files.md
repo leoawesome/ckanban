@@ -82,6 +82,8 @@ it listed).
       comments.jsonl                CORE
       activity.jsonl                CORE   (or activity.jsonl.gz once compressed)
       side-spend.jsonl              CORE
+      guest-turns.jsonl             CORE   (chat guests' answers)
+      guest-grok/                          (a Grok guest's own GROK_HOME; Grok writes it)
       help.json                     CORE
       run-undo.json                 CORE   (runs that can be undone: plain folders only)
       run-steps.json                CORE   (what each of the last 10 runs did: commands worth a look, files)
@@ -543,11 +545,24 @@ Fix it.
 ### `tickets/<id>/side-spend.jsonl`
 
 - **Format:** JSONL, compact `{ at, kind, costUsd }` per line; `kind` is `simplify`, `help-recap`, `help-changes`,
-  `learn`, `link` or `squad`. Only calls that cost something are written.
+  `learn`, `link`, `squad` or `guest` (a Claude chat guest's turn). Only calls that cost something are written.
 - **Writer:** `addSideSpend` (`side-call.ts`, append). **Reader:** mtime/size cache. **Tier:** CORE (spend).
 
 ```json
 {"at":"2026-11-15T09:05:00.000Z","kind":"simplify","costUsd":0.0031}
+```
+
+### `tickets/<id>/guest-turns.jsonl`
+
+- **Format:** JSONL, compact `{ id, at, answer }` per line: a chat guest's answer (`id`: its turn in the ticket's
+  `guestTurns`; `answer`: at most 6000 characters). The turn stubs and the guests' kept conversations are the ticket's
+  `guestTurns` and `guests` front matter fields (`ticket.schema.json`).
+- **Writer:** `runloop/guest.rs` (append under the board's ticket lock, in the same change as its stub; past 2 MB the
+  file is rewritten with only the answers of turns `guestTurns` still lists). **Reader:** `GET .../guests` and the note
+  to the ticket's AI read its last 1 MB. **Tier:** CORE (shown in chat).
+
+```json
+{"id":"g_mj8x2k1a3f9c2","at":"2026-12-16T14:15:02.000Z","answer":"I changed paging.ts so Next stops at the last page."}
 ```
 
 ### `tickets/<id>/help.json`
@@ -777,7 +792,7 @@ chat.
 
 | Path | Format | Writer | Outside edits |
 | --- | --- | --- | --- |
-| `huddle-presets.json`, `profiles/<slug>/huddle-presets.json` | JSON array, pretty +nl, of the user's teammates `{ name, prompt, provider, model, effort, providerPicked, gallery, mode, workspace, lead, canEdit, addedBy, addedAt }` (`team/presets.rs`; plus `updatedAt`, and `galleryPrompt` while the prompt is its gallery entry's word for word, see the schema): `provider` the teammate's AI (`claude`, `codex`, `gemini`, `grok`; null only for `main` and older entries), `model` and `effort` in that AI's own names (null: its default; a save checks both against what the AI lists), `providerPicked` true when the user picked the AI by hand, `gallery` the built-in entry it was made from, `addedBy` `review`/`squad` (with `addedAt`) when added by itself (a squad, roster or auto review that named a gallery entry the board lacked), `updatedAt` the time of its last save or rename (a squad seat naming a gallery entry is filled by the teammate made from it edited last; missing in older entries). No label: the old `role` is dropped. Global then board, merged over built-ins; built-ins are the gallery (`GET /teammate-gallery`), not teammates, and the Team list leaves out the ones the user never changed. Saving at `global` also removes the board's own entry of that name (the board file can become `[]`); the same for templates. Schema: `schemas/huddle-presets.schema.json` | the Team store's save (atomic) | every read; bad entries and repeated names dropped and each entry rebuilt by `cleanPresets` (unknown fields and `role` are lost on the next save; an unknown `provider` or `addedBy` reads as none). An entry with no `provider` is read (not written) as Claude when its model is a Claude one and Claude can run, else as the gallery's AI with that AI's default model and the closest effort |
+| `huddle-presets.json`, `profiles/<slug>/huddle-presets.json` | JSON array, pretty +nl, of the user's teammates `{ name, prompt, provider, model, effort, providerPicked, gallery, mode, workspace, lead, canEdit, addedBy, addedAt }` (`team/presets.rs`; plus `updatedAt`, and `galleryPrompt` while the prompt is its gallery entry's word for word, see the schema): `provider` the teammate's AI (`claude`, `codex`, `gemini`, `grok`; null only for `main` and older entries), `model` and `effort` in that AI's own names (null: its default; a save checks both against what the AI lists), `providerPicked` true when the user picked the AI by hand, `gallery` the built-in entry it was made from, `addedBy` `review`/`squad` (with `addedAt`) when added by itself (a squad, roster or auto review that named a gallery entry the board lacked), `updatedAt` the time of its last save or rename (a squad seat naming a gallery entry is filled by the teammate made from it edited last; missing in older entries), `twinOf` only on a twin (the same teammate on another AI, made from a huddle seat): the name of the teammate it copies. No label: the old `role` is dropped. Global then board, merged over built-ins; built-ins are the gallery (`GET /teammate-gallery`), not teammates, and the Team list leaves out the ones the user never changed. Saving at `global` also removes the board's own entry of that name (the board file can become `[]`); the same for templates. Schema: `schemas/huddle-presets.schema.json` | the Team store's save (atomic) | every read; bad entries and repeated names dropped and each entry rebuilt by `cleanPresets` (unknown fields and `role` are lost on the next save; an unknown `provider` or `addedBy` reads as none). An entry with no `provider` is read (not written) as Claude when its model is a Claude one and Claude can run, else as the gallery's AI with that AI's default model and the closest effort |
 | `huddle-templates.json`, `profiles/<slug>/huddle-templates.json` | JSON array, pretty +nl, of `HuddleTemplate` `{ name, label, description, roster, rounds, maxCostUsd, report, hostRules }` (`huddle-templates.ts`); older files may lack `hostRules` (reads as `""`). Squads name teammates only: no model per seat (a seat `model` in an older file still loads and is dropped on the next save; a huddle ignores it). A seat may pin its teammate with `teammate`. Renaming a teammate rewrites the seats that name it (`POST /huddle-presets/:name/rename`). Schema: `schemas/huddle-templates.schema.json` | `Store.saveHuddleTemplates` (atomic) | every read; bad entries and repeated names dropped and top-level fields rebuilt by `cleanTemplates` |
 | `huddle-notes/<role>.md` (general), `profiles/<slug>/huddle-notes/<role>.md` (this repo) | Markdown: `# Huddle notes: role <role>, all repos` (or `all roles` / `this repo`), a `<!-- Newest first. ... -->` line, a blank line, then `- <text> <!-- from @qa-1, 2026-11-10, huddle h_abc -->` or `<!-- by you, 2026-11-10 -->` per note; the date and huddle parts are left out when the note has none (`- <text> <!-- by you -->`). The file ends with one newline. `<role>` is `_all` or a preset name | `Store.writeHuddleNotes`, `Learner` (atomic) | every read |
 | `profiles/<slug>/learned-rules.md` | Markdown: `# Lessons learned on this board`, a `<!-- ... -->` line, a blank line, then `- <text> <!-- by you, 2026-11-10 -->` lines; a line's comment may end with `, for runs with you` or `, for all runs` (its tag, set when the lesson is learned or by the hourly sort pass). The date is when the lesson was saved or last confirmed (the latest correction that matched it), and the file is newest first by it: a confirmed lesson moves to the top, a merge keeps the newest merged lesson's place and date. Every run on the board gets the first 30 (`RULES_CAP`; a board with more is tidied back under it within the hour), except that an unattended tool ticket skips the `for runs with you` ones. Deleted when empty | `Learner.put` (atomic) | every read |

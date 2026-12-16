@@ -100,6 +100,9 @@ pub struct RunSt {
     /// Queued messages written to this claude process (id, the text it was given), in order.
     pub in_flight: Vec<(String, String)>,
     pub prompt_msg_id: Option<String>,
+    /// Chat guests' answers sent to this process and not read yet: the message that carries them (None: the prompt)
+    /// and their turn ids (`guest.rs`). Marked as delivered once the AI read that message; dropped with the process.
+    pub guest_notes: Vec<(Option<String>, Vec<String>)>,
     /// Reply text streaming in right now.
     pub draft: String,
     pub status_eligible: bool,
@@ -122,6 +125,10 @@ pub struct RunSt {
     pub chrome_possible: bool,
     /// This attempt called a Claude in Chrome tool.
     pub called_chrome: bool,
+    /// When this run's turn began (ms), for a chat guest's "changed this turn" list (`guest.rs`); 0: not yet.
+    pub turn_started_ms: f64,
+    /// HEAD when this run's turn began (None: a plain folder, or no commit yet).
+    pub head_at_start: Option<String>,
 }
 
 pub struct ActiveRun {
@@ -297,6 +304,10 @@ pub struct RunLoop {
     pub(super) mac_only: std::sync::OnceLock<MacOnly>,
     /// `/api/providers`' kept probe (each AI installed and signed in), for the hand-off (set by board mode).
     pub(super) catalog: std::sync::OnceLock<Arc<crate::provider::catalog::Catalog>>,
+    /// The board's teammates, for chat guests (`@reviewer`); set by board mode.
+    pub(super) team: std::sync::OnceLock<Arc<crate::team::Team>>,
+    /// Chat guests working or waiting, by `<board>/<ticket>/<guest>` (`guest.rs`).
+    pub(super) guest_jobs: Mutex<HashMap<String, super::guest::Slot>>,
 }
 
 /// A notice only on this Mac: (title, body, board, ticket a click opens).
@@ -395,6 +406,8 @@ impl RunLoop {
             schedules: std::sync::OnceLock::new(),
             mac_only: std::sync::OnceLock::new(),
             catalog: std::sync::OnceLock::new(),
+            team: std::sync::OnceLock::new(),
+            guest_jobs: Mutex::new(HashMap::new()),
         })
     }
 
@@ -426,6 +439,10 @@ impl RunLoop {
     /// R6's view of the board (the ticket writes), for the PR routes; set by board mode.
     pub fn set_ops(&self, ops: Arc<dyn crate::git::ops::BoardOps>) {
         let _ = self.ops.set(ops);
+    }
+    /// The board's teammates, set by board mode: a chat message naming one (`@reviewer`) asks it as a guest.
+    pub fn set_team(&self, t: Arc<crate::team::Team>) {
+        let _ = self.team.set(t);
     }
     /// R12's recall, set by board mode once the extras exist.
     pub fn set_recall(&self, f: Recall) {

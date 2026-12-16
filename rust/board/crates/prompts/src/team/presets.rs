@@ -17,6 +17,14 @@ pub const ADDED_BY: [&str; 2] = ["review", "squad"];
 
 /// The coordinator's preset: the host ticket's own session.
 pub const MAIN_PRESET: &str = "main";
+
+/// Why a teammate can't take `name`: it is an AI's own name, which `@codex` (etc.) in a ticket chat already means
+/// (the chat guest asks that AI itself). None: the name is free of that rule.
+pub fn ai_name_taken(name: &str) -> Option<String> {
+    let ai = crate::provider::choice::ai_id(name)?;
+    let shown = crate::provider::provider_name(ai);
+    Some(format!("\"{name}\" is {shown}'s own name: @{name} in a ticket chat asks {shown} itself. Pick another name for this teammate, such as \"{name}-helper\"."))
+}
 /// Preset names that would clash with special handles.
 const RESERVED_NAMES: [&str; 4] = ["you", "all", "system", "current"];
 const MAX_NAME: usize = 24;
@@ -186,6 +194,8 @@ pub fn preset_from_input(input: Option<&Value>, base: Option<&Obj>) -> Result<Ob
         return Err(format!("addedBy must be one of {}, or null", ADDED_BY.join(", ")));
     }
     let added_at = if added_by.is_null() { Value::Null } else { kept("addedAt")? };
+    // A twin (the same teammate on another AI, added from a huddle seat): the name of the teammate it copies.
+    let twin_of = kept("twinOf")?.as_str().map(preset_name).filter(|t| !t.is_empty());
     let mut out = Obj::new();
     out.insert("name".into(), Value::from(name));
     out.insert("prompt".into(), Value::from(prompt));
@@ -200,6 +210,10 @@ pub fn preset_from_input(input: Option<&Value>, base: Option<&Obj>) -> Result<Ob
     out.insert("canEdit".into(), Value::Bool(can_edit));
     out.insert("addedBy".into(), added_by);
     out.insert("addedAt".into(), added_at);
+    // Only twins carry it, so other teammates' files stay as they were.
+    if let Some(t) = twin_of {
+        out.insert("twinOf".into(), Value::from(t));
+    }
     Ok(out)
 }
 
@@ -214,6 +228,9 @@ pub fn input_name(input: Option<&Value>) -> String {
 /// refuse is never saved.
 pub fn save_preset(list: &[Obj], input: Option<&Value>, lower: &[Obj], ais: &[AiInfo]) -> Result<(Vec<Obj>, Obj), String> {
     let name = input_name(input);
+    if let Some(e) = ai_name_taken(&name) {
+        return Err(e);
+    }
     let base = layers::find(list, &name).or_else(|| layers::find(lower, &name));
     let mut preset = preset_from_input(input, base)?;
     let given = jsv::obj_like(input).unwrap_or_default();
@@ -280,7 +297,7 @@ pub fn clean_presets(v: Option<&Value>) -> Vec<Obj> {
             if !o.get("addedBy").and_then(Value::as_str).is_some_and(|a| ADDED_BY.contains(&a)) {
                 o.remove("addedBy");
             }
-            for k in ["model", "effort", "gallery", "addedAt"] {
+            for k in ["model", "effort", "gallery", "addedAt", "twinOf"] {
                 if o.get(k).is_some_and(|v| !v.is_string()) {
                     o.remove(k);
                 }
@@ -399,5 +416,22 @@ pub fn first_sentence(prompt: &str) -> String {
     match first.char_indices().nth(140) {
         Some((i, _)) => format!("{}…", first[..i].trim_end()),
         None => first.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod guest_name_tests {
+    use super::*;
+
+    #[test]
+    fn a_teammate_cant_take_an_ais_name() {
+        let input = serde_json::json!({ "name": "Codex", "prompt": "x" });
+        let e = save_preset(&[], Some(&input), &[], &[]).unwrap_err();
+        assert!(e.contains("\"codex\" is Codex's own name: @codex in a ticket chat asks Codex itself"), "{e}");
+        for n in ["gemini", "grok", "claude"] {
+            assert!(ai_name_taken(n).is_some(), "{n}");
+        }
+        assert!(ai_name_taken("reviewer").is_none());
+        assert!(ai_name_taken("codex-helper").is_none());
     }
 }

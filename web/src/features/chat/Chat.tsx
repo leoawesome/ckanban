@@ -70,6 +70,8 @@ import { gapOf, jumpAfterScroll, stickAfterScroll } from "./chatFollow";
 import { useChatFollow } from "../../hooks/useChatFollow";
 import { StallActions, stallWait } from "../../components/StallActions";
 import { useSnippetPicker } from "../board/SnippetPicker";
+import { GuestDesk, GuestPartView, guestParts, useGuests } from "./GuestTurn";
+import { withMention } from "./guestText";
 import { useSlashCommands, useSlashPicker } from "../../components/SlashPicker";
 import { filesByReply, STATUS_FILES } from "../files/fileCards";
 
@@ -177,7 +179,9 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // Unsent text survives closing the drawer, switching tickets and reloads.
   const [draft, setDraft] = usePersistentState(draftKey(slug, ticket.id), () => "", (v) => !v.trim(), (v) => typeof v === "string");
   const images = useImagePaste(setDraft);
-  const snippets = useSnippetPicker({ slug, ref: composer, setValue: setDraft });
+  // Typing `@` lists other AIs and teammates who can answer here (chat guests), then the snippets.
+  const guests = useGuests(slug, ticket);
+  const snippets = useSnippetPicker({ slug, ref: composer, setValue: setDraft, lead: guests.lead });
   const commands = useSlashCommands(slug, ticket.id);
   const simpler = useSimpler(slug, ticket.id, claude);
   const slash = useSlashPicker({ commands: caps.slashCommands ? commands : [], ref: composer, setValue: setDraft });
@@ -845,6 +849,9 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const notesAt = placeByTime(feature.status?.saved?.notes ?? [], blockAts, page, ready);
   const resultsAt = placeByTime(ticket.results ?? [], blockAts, page, ready);
   const undoAt = placeByTime(runUndo.runs, blockAts, page, ready);
+  // Chat guests (@codex, @teammate): the user's line and status while it works, then its answer where it came.
+  const guestAt = placeByTime(guestParts(guests.turns), blockAts, page, ready);
+  const guestView = (i: number) => guestAt.get(i)?.map((p) => <GuestPartView key={`${p.turn.id}-${p.part}`} p={p} ticketAi={claude} load={guests.answers} />);
   const undoCards = (i: number) => undoAt.get(i)?.map((r) => (
     <Turn key={r.id} start={false} avatar={null} className="no-av">
       <RunUndoCard slug={slug} ticketId={ticket.id} run={r} onChange={runUndo.set} />
@@ -1229,6 +1236,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
               {ideasView(i)}
               {shapeView(i)}
               {sideView(i)}
+              {guestView(i)}
               {i === dividerAt && divider}
               {layout[i].divider && <TimeDivider label={layout[i].divider!} />}
               {/* Drawn again only when its deps change (see blockDeps). */}
@@ -1251,6 +1259,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         {ideasView(blocks.length)}
         {shapeView(blocks.length)}
         {sideView(blocks.length)}
+        {guestView(blocks.length)}
         {help && <HelpPending help={help} />}
         {/* Replies sent while Claude wasn't working are part of the timeline: plain bubbles, before Claude's reply. */}
         {pending.filter((p) => !p.steer).map((p, i) => {
@@ -1428,6 +1437,15 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       )}
       {docked && dockLine && <DockedLive {...dockLine} onTap={toLive} />}
       <AccountLine slug={slug} ticket={ticket} onError={onError} />
+      <GuestDesk ticket={ticket} max={phone ? 5 : 8} onPick={(h) => {
+        setDraft((d) => withMention(d, h));
+        requestAnimationFrame(() => {
+          const el = composer.current;
+          if (!el) return;
+          el.focus();
+          el.setSelectionRange(el.value.length, el.value.length);
+        });
+      }} />
       <div className="composer">
         <textarea ref={composer} rows={phone ? 1 : 2} value={draft} disabled={stopping} className={images.dragOver ? "drop-target" : undefined} {...images.handlers}
           aria-label={running && caps.steer ? `Steer ${claude}` : `Message ${claude}`} aria-describedby={images.error ? "chat-attach-error" : undefined}

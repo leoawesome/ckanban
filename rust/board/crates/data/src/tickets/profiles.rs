@@ -361,7 +361,7 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
         }
         set(&mut next, "doneCheck", js_trim(&js_string(Some(v), "")).into());
     }
-    for k in ["autoHuddles", "keepAwake", "folderTurns", "lessUsed"] {
+    for k in ["autoHuddles", "keepAwake", "folderTurns", "lessUsed", "twinReviewers"] {
         if let Some(v) = b.get(k) {
             set(&mut next, k, truthy(Some(v)).into());
         }

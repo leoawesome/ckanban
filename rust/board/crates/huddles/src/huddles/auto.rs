@@ -212,6 +212,9 @@ impl Agents {
                 w.remove(slug);
             }
         }
+        // Second opinion on: each reviewer seat gets a twin on another AI (the board setting `twinReviewers`).
+        h.add_auto_twins(slug, s(&huddle, "id"));
+        let huddle = h.get(slug, s(&huddle, "id")).unwrap_or(huddle);
         let a = json!({ "state": "live", "reason": reason, "trigger": trigger, "template": label, "at": s(&huddle, "createdAt"), "huddleId": s(&huddle, "id") });
         self.set_auto_huddle(h, slug, host_id, a, Obj::new());
         let what = if template.is_empty() { "custom roster".to_string() } else { template.clone() };

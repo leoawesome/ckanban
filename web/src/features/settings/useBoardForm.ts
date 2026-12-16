@@ -78,6 +78,7 @@ export function useBoardForm(profile: Profile | null) {
   const [effort, setEffort] = useState(profile?.effort === "ultracode" ? "xhigh" : profile?.effort ?? "");
   const [ultracode, setUltracode] = useState(!!profile?.ultracode || profile?.effort === "ultracode");
   const [autoHuddles, setAutoHuddles] = useState(profile?.autoHuddles !== false);
+  const [twinReviewers, setTwinReviewers] = useState(profile?.twinReviewers === true);
   const [keepAwake, setKeepAwake] = useState(profile?.keepAwake !== false);
   const [folderTurns, setFolderTurns] = useState(!!profile?.folderTurns);
   const [capText, setCapText] = useState(capInputText(profile?.runCapUsd));
@@ -171,7 +172,7 @@ export function useBoardForm(profile: Profile | null) {
 
   /** Board settings' save: every field, as the one-column form sent it. */
   const updateBody = (p: Profile): Partial<Profile> => ({
-    name, path, model: model || null, effort: effort || null, ultracode, autoHuddles, keepAwake, folderTurns, runCapUsd: cap || null, artifacts, stallMinutes, workspace,
+    name, path, model: model || null, effort: effort || null, ultracode, autoHuddles, twinReviewers, keepAwake, folderTurns, runCapUsd: cap || null, artifacts, stallMinutes, workspace,
     mainModel: mainModel || null, taskModels: taskModelsOf(taskPicks),
     provider: boardAi === "claude" ? null : boardAi,
     ...Object.fromEntries(HELPER_PICKS.map(({ key }) => [key, helperAis[key] === "claude" ? null : helperAis[key]])),
@@ -200,7 +201,7 @@ export function useBoardForm(profile: Profile | null) {
 
   const fields = boardFields({
     name, path, keepAwake, boardAi, model, effort, ultracode, mainModel, aiDefaults, helperAis, taskPicks, workspace, folderTurns,
-    copyFiles: copyFilesNow, setupCommand, cleanupCommand, detected, doneCheck, autoHuddles, reviewText, capText, stallText,
+    copyFiles: copyFilesNow, setupCommand, cleanupCommand, detected, doneCheck, autoHuddles, twinReviewers, reviewText, capText, stallText,
     freshText, artifacts, connectorMode, keepConnectors,
   });
   const [opened, setOpened] = useState(fields);
@@ -220,7 +221,7 @@ export function useBoardForm(profile: Profile | null) {
     model, setModel, effort, setEffort, ultracode, setUltracode, claudeModel, mainModel, setMainModel,
     taskPicks, taskPicksDefault, setTaskAi, setTaskPick, resetTaskPicks,
     boardAi, setBoardAi, aiDefaults, setAiDefaults, helperAis, setHelperAis,
-    freshText, setFreshText, freshError, autoHuddles, setAutoHuddles, keepAwake, setKeepAwake, folderTurns, setFolderTurns,
+    freshText, setFreshText, freshError, autoHuddles, setAutoHuddles, twinReviewers, setTwinReviewers, keepAwake, setKeepAwake, folderTurns, setFolderTurns,
     capText, setCapText, cap, capError, artifacts, setArtifacts, connectorMode, setConnectorMode, keepConnectors, setKeepConnectors,
     workspace, setWorkspace, repo, setRepo, noHistory, shownWorkspace,
     stallText, setStallText, stallError, reviewText, setReviewText, reviewError,

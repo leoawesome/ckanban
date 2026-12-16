@@ -161,6 +161,40 @@ const SKIP: [&str; 9] = ["node_modules", "dist", "build", "out", "target", "vend
 /// in is missed, and only the run's own edit tools tell.
 const MAX_SCAN: usize = 20_000;
 
+/// Files changed since `since` in a plain folder, as paths relative to `dir` with whether each is new (made after
+/// `since`), for a chat guest's "changed this turn" list (`guest.rs`). Blocking: the same bounded walk as
+/// `changed_since` (same skipped folders). Shortcut while folders are small enough: past `MAX_SCAN` entries a change
+/// deeper in is missed, so the list can be short in a big folder.
+pub fn files_changed_since(dir: &Path, since: SystemTime) -> Vec<(String, bool)> {
+    let mut out = Vec::new();
+    let mut stack: Vec<PathBuf> = vec![dir.to_path_buf()];
+    let mut seen = 0usize;
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            seen += 1;
+            if seen > MAX_SCAN {
+                return out;
+            }
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            let Ok(ft) = e.file_type() else { continue };
+            if ft.is_dir() {
+                if !name.starts_with('.') && !SKIP.contains(&name.as_ref()) {
+                    stack.push(e.path());
+                }
+                continue;
+            }
+            let Ok(m) = e.metadata() else { continue };
+            if m.modified().ok().is_some_and(|t| t >= since) {
+                let rel = e.path().strip_prefix(dir).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| name.to_string());
+                out.push((rel, m.created().ok().is_some_and(|c| c >= since)));
+            }
+        }
+    }
+    out
+}
+
 /// Any file changed since `since` (blocking: a bounded walk, newest first not needed).
 fn changed_since(dir: &Path, since: SystemTime) -> bool {
     let mut stack: Vec<PathBuf> = vec![dir.to_path_buf()];

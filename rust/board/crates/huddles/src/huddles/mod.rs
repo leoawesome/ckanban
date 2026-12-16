@@ -14,6 +14,8 @@
 //! - `seat_ai`: a helper seat's AI, model and effort: saved against now, fallback, waits and pauses (pure rules); `seats`
 //!   applies them to helper runs (wait and pause timers).
 //! - `start`: how far each live huddle is when its host ticket's work starts (`live_for_start`).
+//! - `twins`: a twin of a helper's seat on another AI (`POST /huddles/:hid/twins`), and the Second opinion setting
+//!   for automatic reviews.
 //! - `routes`: `/api/profiles/:p/huddles...`.
 
 pub mod agents;
@@ -29,6 +31,7 @@ mod seats;
 pub mod service;
 pub mod session;
 pub mod start;
+pub mod twins;
 pub use ckanban_board_runloop::huddles::workspace;
 
 pub use agents::{AgentOptions, Agents};

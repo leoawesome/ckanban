@@ -35,6 +35,9 @@ pub trait Dialect: Send + Sync + 'static {
     fn run_env(&self) -> Vec<(&'static str, &'static str)> {
         Vec::new()
     }
+    /// The agent's own folders, for a chat guest's wall (`provider::wall`): what it writes, and what in there a guest
+    /// may not change. `s`: its run; `own`: its ticket's folder. Blocking (a few stats and folder listings).
+    fn own(&self, s: &crate::provider::RunSetup, own: Option<&std::path::Path>) -> crate::provider::wall::Own;
     /// The `authenticate` method to call after `initialize` (its answer, `init`); None: the agent needs none (Gemini).
     fn auth_method(&self, _init: &Value) -> Option<String> {
         None

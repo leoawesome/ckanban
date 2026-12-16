@@ -35,6 +35,7 @@ pub fn runloop_wanted(method: &str, rest: &[&str]) -> bool {
             | ("POST", ["workflow", _, "stop"])
             | ("GET", ["run-undo"])
             | ("GET", ["run-steps"])
+            | ("GET", ["guests" | "guest-options"])
             | ("POST", ["run-steps", "seen"])
             | ("POST", ["run-undo", _, "undo" | "redo"])
             | ("POST", ["done-check"])

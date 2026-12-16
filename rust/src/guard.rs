@@ -264,6 +264,12 @@ pub fn forwarded_for(headers: &HeaderMap) -> Option<std::net::IpAddr> {
     Some(ip.to_canonical())
 }
 
+/// A phone-port request that came through Tailscale from this Mac itself: a program here asking for the board by its
+/// tailnet name, whom the caller check can't see (it finds Tailscale).
+pub fn from_this_mac(headers: &HeaderMap) -> bool {
+    forwarded_for(headers).is_some_and(|v| v.is_loopback() || v.is_unspecified() || own_addrs().contains(&v))
+}
+
 /// Every address on this Mac's network interfaces (the Tailscale one included).
 fn own_addrs() -> Vec<std::net::IpAddr> {
     let mut addrs = Vec::new();
@@ -381,6 +387,46 @@ async fn outside_board_check(peer_port: u16, own_pid: u32, limit: Duration) -> O
     }
     let parents = parents(limit).await?;
     Some(pids.iter().all(|p| !descends_from(*p, own_pid, &parents)))
+}
+
+/// Whether the caller on `peer_port` is a process of one of the runs in `runs` (the pids of chat guests and ask_ticket
+/// answers alive now): the run itself, a program it started, or one left in its process group after its shell ended.
+/// Such a run may use the board only with its Ask pass, but `curl` in its shell sends none. No caller found: on this
+/// Mac's own port (`local`) it counts as a guest, since a program that closed its sending side can't be found; on the
+/// phone's it doesn't (that caller is Tailscale's, a root process). A look that is too slow twice counts as one.
+/// It can't see a program that detached itself from the run into a group of its own: the AI's sandbox holds that one.
+pub async fn from_guest(peer_port: u16, runs: Vec<u32>, local: bool) -> bool {
+    if peer_port == 0 || runs.is_empty() {
+        return false;
+    }
+    let runs = &runs;
+    !with_slow_retry("chat guest check", |limit| async move {
+        let pids = caller_pids(peer_port, limit).await?;
+        if pids.is_empty() {
+            return Some(!local);
+        }
+        let (parents, groups) = parents_and_groups(limit).await?;
+        Some(!pids.iter().any(|p| of_runs(*p, runs, &parents, &groups)))
+    })
+    .await
+}
+
+/// `pid` is one of `runs`, below one, or in its process group (each run starts as the leader of its own).
+pub fn of_runs(pid: u32, runs: &[u32], parents: &HashMap<u32, u32>, groups: &HashMap<u32, u32>) -> bool {
+    runs.iter().any(|r| descends_from(pid, *r, parents) || groups.get(&pid) == Some(r))
+}
+
+/// pid -> parent pid and pid -> process group for every process (Linux: parents only).
+async fn parents_and_groups(limit: Duration) -> Option<(HashMap<u32, u32>, HashMap<u32, u32>)> {
+    if cfg!(target_os = "linux") {
+        return Some((parents(limit).await?, HashMap::new()));
+    }
+    let ps = run_tool(&[PS, "-A", "-o", "pid=,ppid=,pgid="], limit).await?;
+    let groups = ps.lines().filter_map(|l| {
+        let mut w = l.split_whitespace();
+        Some((w.next()?.parse().ok()?, w.nth(1)?.parse().ok()?))
+    });
+    Some((parent_map(&ps), groups.collect()))
 }
 
 /// The pids on the caller's end of 127.0.0.1:<peer_port>: lsof on a Mac, /proc on Linux (crate::procs). None when
@@ -557,6 +603,41 @@ mod tests {
         let _ = nc.kill().await;
     }
 
+    /// A guest's shell calls the port with a program of its own: it is found below the run, and by the run's group once
+    /// the shell in between is gone. Another program's call is not the guest's.
+    #[tokio::test]
+    async fn a_guests_shell_is_recognised_by_its_run() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let call = |script: String| {
+            tokio::process::Command::new("/bin/sh").args(["-c", &script]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).process_group(0).kill_on_drop(true).spawn().unwrap()
+        };
+        let mut guest = call(format!("/usr/bin/nc 127.0.0.1 {port}; true"));
+        let (_a, peer) = listener.accept().await.unwrap();
+        let mut other = call("read x".into());
+        assert!(from_guest(peer.port(), vec![guest.id().unwrap()], true).await);
+        assert!(from_guest(peer.port(), vec![other.id().unwrap(), guest.id().unwrap()], true).await);
+        assert!(!from_guest(peer.port(), vec![other.id().unwrap()], true).await, "not that run's");
+        assert!(!from_guest(peer.port(), vec![], true).await, "no guest works");
+        assert!(!from_guest(0, vec![guest.id().unwrap()], true).await, "a replayed request");
+        // One that closed its sending side isn't found any more.
+        let half = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let (_h, gone) = listener.accept().await.unwrap();
+        half.shutdown(std::net::Shutdown::Write).unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(from_guest(gone.port(), vec![other.id().unwrap()], true).await, "nobody found on this Mac's port");
+        assert!(!from_guest(gone.port(), vec![other.id().unwrap()], false).await, "nobody found on the phone's");
+        let _ = guest.kill().await;
+        let _ = other.kill().await;
+
+        let parents = HashMap::from([(10, 5), (11, 10), (12, 1), (13, 1)]);
+        let groups = HashMap::from([(10, 10), (11, 11), (12, 10), (13, 13)]);
+        assert!(of_runs(11, &[10], &parents, &groups), "below the run in a group of its own");
+        assert!(of_runs(12, &[10], &parents, &groups), "its shell ended, the group stays");
+        assert!(!of_runs(13, &[10], &parents, &groups));
+        assert!(!of_runs(5, &[10], &parents, &groups), "the daemon above it");
+    }
+
     fn h(pairs: &[(&'static str, &'static str)]) -> HeaderMap {
         let mut m = HeaderMap::new();
         for (k, v) in pairs {
@@ -630,6 +711,8 @@ tcp4       0      0  127.0.0.1.7778         *.*                    LISTEN       
     #[test]
     fn the_visitor_address_is_one_address_or_nothing() {
         assert_eq!(forwarded_for(&h(&[("x-forwarded-for", "100.64.1.2")])), Some("100.64.1.2".parse().unwrap()));
+        // A program on this Mac asking by the tailnet name, not the phone.
+        assert!(from_this_mac(&h(&[("x-forwarded-for", "127.0.0.1")])) && !from_this_mac(&h(&[("x-forwarded-for", "100.64.1.2")])) && !from_this_mac(&h(&[])));
         assert_eq!(forwarded_for(&h(&[("x-forwarded-for", " fd7a:115c:a1e0::1 ")])), Some("fd7a:115c:a1e0::1".parse().unwrap()));
         assert_eq!(forwarded_for(&h(&[("x-forwarded-for", "::ffff:100.64.1.2")])), Some("100.64.1.2".parse().unwrap()));
         assert_eq!(forwarded_for(&h(&[])), None);

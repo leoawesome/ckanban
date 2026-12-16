@@ -91,7 +91,7 @@ const opened: BoardValues = {
   taskPicks: TASK_ROWS.map((r) => ({ ...KIND_DEFAULTS[r.kinds[0]], provider: "" })),
   workspace: "worktree", folderTurns: false, copyFiles: [".env", ".env.local"], setupCommand: "npm ci", cleanupCommand: "",
   detected: { at: "2026-12-10T10:00:00Z", copyFiles: [".env"], setupCommand: "npm ci", setupFrom: ["package-lock.json"] },
-  doneCheck: "", autoHuddles: true, reviewText: "400", capText: "", stallText: "20", freshText: "",
+  doneCheck: "", autoHuddles: true, twinReviewers: false, reviewText: "400", capText: "", stallText: "20", freshText: "",
   artifacts: true, connectorMode: "some", keepConnectors: ["Gmail", "Slack"],
 };
 const count = (now: Partial<BoardValues>) => changes(boardFields(opened), boardFields({ ...opened, ...now }));
@@ -115,6 +115,10 @@ describe("unsaved count", () => {
   test("Detect again with a new result counts in Where tickets work, even with the same files and command", () => {
     const again = { ...opened.detected!, at: "2026-12-12T09:00:00Z" };
     expect(count({ detected: again })).toEqual({ count: 1, sections: ["work"] });
+  });
+
+  test("the Second opinion switch counts in Checks and limits", () => {
+    expect(count({ twinReviewers: true })).toEqual({ count: 1, sections: ["checks"] });
   });
 
   test("files and connectors ticked again in another order are no change", () => {

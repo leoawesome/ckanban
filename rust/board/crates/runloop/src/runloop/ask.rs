@@ -107,6 +107,12 @@ fn read_prompt(asker: (&str, &str), target: (&str, &str), ai: &str, grok: bool, 
 }
 
 impl RunLoop {
+    /// The process ids of the runs that may use the board only with an Ask pass: chat guests and ask_ticket answers
+    /// alive now (a handful). The daemon refuses their requests without the pass.
+    pub fn ask_pids(&self) -> Vec<u32> {
+        self.asks.lock().iter().filter_map(|(h, _)| h.pid()).collect()
+    }
+
     /// `askTicket`. Blocking; the answering run goes on in the background.
     pub fn ask_ticket(&self, slug: &str, asker_id: &str, target_id: &str, question: &str) -> Result<String, String> {
         let asker = self.get(slug, asker_id);

@@ -11,6 +11,7 @@
 // update_status call through `call_mcp_tool`), SHELL (a `run_command`; without --dangerously-skip-permissions it asks
 // first, and runs only when allowed), EDIT (asks to write /etc/fake-agy.txt when it may not skip asking), SLEEP (a
 // `sleep 300` that waits to be cancelled), LIMIT (the prompt fails with agy's quota words, resetting in 2 hours),
+// RUN-FILE <path> (runs that shell script and answers with what it printed),
 // RESULT-DONE (the answer ends with a done result line), THINK (a thought in two chunks first), TOOLS-WAIT (as Grok: its
 // tool servers start first, `_x.ai/mcp/init_progress` 0 then 1 of 2, then `_x.ai/mcp_initialized`). The answer is "Done: <message>".
 // Started as Grok (`grok --no-auto-update agent [--always-approve] stdio`, `grok --no-auto-update whoami|models`) it
@@ -19,7 +20,8 @@
 // (allow_always offered first) unless --always-approve, usage in the answer's `_meta.usage`, `_x.ai/*` notifications,
 // "Path not found." for a lost session, and the monthly limit words for LIMIT. `usage --json` prints each program's
 // plan usage.
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 const argv = process.argv.slice(2);
@@ -61,6 +63,13 @@ if (argv[0] === "models") {
 }
 
 const skip = argv.includes(grok ? "--always-approve" : "--dangerously-skip-permissions");
+/** With a Grok home of its own (a chat guest's), the session as Grok keeps it, so the board finds it again. */
+const keep = (id: string) => {
+  if (!grok || !process.env.GROK_HOME) return;
+  const dir = join(process.env.GROK_HOME, "agent-host", "sessions", id);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "session.sqlite"), "");
+};
 let authed = !grok;
 let effort = "high";
 const send = (m: unknown) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...(m as object) }) + "\n");
@@ -155,6 +164,9 @@ async function prompt(id: unknown, sessionId: string, text: string) {
   }
   const typed = text.split("\n\n<ckanban-context")[0].split("\n")[0];
   let words = `Done: ${typed}`;
+  // A command the real agent would run in its shell, with the agent's own environment and limits.
+  const script = /RUN-FILE (\S+)/.exec(text)?.[1];
+  if (script) words = await new Response(Bun.spawn(["/bin/sh", script], { stdout: "pipe", stderr: "ignore" }).stdout).text();
   if (text.includes("RESULT-DONE")) words += '\nCKANBAN_RESULT: {"status":"done","prUrl":null,"summary":"fake agy done"}';
   update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: words.slice(0, 5) }, messageId: `step-${step}` });
   update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: words.slice(5) }, messageId: `step-${step}` });
@@ -190,7 +202,11 @@ rl.on("line", (line) => {
       break;
     case "session/new":
       if (state.signedOut || !authed) send({ id: m.id, error: { code: -32000, message: "Authentication required" } });
-      else send({ id: m.id, result: { sessionId: crypto.randomUUID(), models: models() } });
+      else {
+        const id = crypto.randomUUID();
+        keep(id);
+        send({ id: m.id, result: { sessionId: id, models: models() } });
+      }
       break;
     case "session/resume":
       model = grok ? model : "gemini-fake-high";

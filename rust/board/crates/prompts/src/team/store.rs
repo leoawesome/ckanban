@@ -279,6 +279,90 @@ impl Team {
         Ok(json!({ "teammate": saved, "scope": level.name(), "where": place }))
     }
 
+    // ---- twins ----
+
+    /// The twin of teammate `of` on AI `ai` (the same teammate on another AI, for a second opinion in a review): the
+    /// saved one when there is one (a teammate with `twinOf` = `of` on that AI), else a new one made now: name
+    /// `<of>-<ai>` (a number added when another teammate has that name), the same prompt, mode, workspace, lead,
+    /// canEdit and level (board or all boards), that AI with its default model and the effort closest to `of`'s, no
+    /// gallery link (a squad seat naming a gallery entry must never be filled by a twin). Answers the twin as lists show
+    /// it and whether it was made now. Under the team's write lock, so two taps at once make one twin.
+    pub fn twin(&self, slug: &str, of: &str, ai: &str) -> Result<(Obj, bool), Fail> {
+        let ais = self.ais();
+        let _w = WRITES.lock();
+        self.twin_locked(slug, of, ai, &ais)
+    }
+
+    fn twin_locked(&self, slug: &str, of: &str, ai: &str, ais: &[AiInfo]) -> Result<(Obj, bool), Fail> {
+        self.need_board(slug)?;
+        let Some(ai) = choice::ai_id(ai) else {
+            return Err(Fail::new(400, format!("provider must be one of {}", crate::provider::PROVIDER_IDS.join(", "))));
+        };
+        let of = preset_name(of);
+        if of == presets::MAIN_PRESET {
+            return Err(Fail::new(400, "@main is the host ticket's own session; it has no twin"));
+        }
+        let own = self.own_teammates(slug);
+        let Some(orig) = own.iter().find(|p| p["name"] == of.as_str()) else {
+            return Err(Fail::new(404, format!("no teammate \"{of}\": only a saved teammate can have a twin")));
+        };
+        if let Some(t) = orig.get("twinOf").and_then(Value::as_str) {
+            return Err(Fail::new(400, format!("@{of} is a twin of @{t}; a twin has no twin of its own")));
+        }
+        let mut shown_orig = orig.clone();
+        ai::resolve(&mut shown_orig, ais);
+        if shown_orig.get("provider").and_then(Value::as_str) == Some(ai) {
+            return Err(Fail::new(400, format!("@{of} already runs on {}; pick another AI for its twin", crate::provider::provider_name(ai))));
+        }
+        if let Some(t) = twin_in(&own, &of, ai) {
+            return Ok((Self::shown(t.clone(), ais), false));
+        }
+        let mut taken: Vec<String> = layers::names(&self.teammates(slug));
+        taken.extend(["you", "all", "system", "current"].iter().map(|s| s.to_string()));
+        let name = gallery::free_name(&preset_name(&format!("{of}-{ai}")), &taken);
+        let level = if orig.get("source").and_then(Value::as_str) == Some("global") { Level::Global } else { Level::Board };
+        let offered = ais.iter().find(|a| a.id == ai).map(|i| i.efforts(None)).unwrap_or_default();
+        let effort = choice::closest_effort(orig.get("effort").and_then(Value::as_str), &offered);
+        let input = json!({
+            "name": name,
+            "prompt": orig.get("prompt").cloned().unwrap_or(Value::Null),
+            "provider": ai,
+            "model": null,
+            "effort": effort,
+            "providerPicked": true,
+            "gallery": null,
+            "mode": orig.get("mode").cloned().unwrap_or(Value::Null),
+            "workspace": orig.get("workspace").cloned().unwrap_or(Value::Null),
+            "lead": orig.get("lead").cloned().unwrap_or(Value::Bool(false)),
+            "canEdit": orig.get("canEdit").cloned().unwrap_or(Value::Bool(false)),
+            "twinOf": of,
+        });
+        let saved = self.save_preset_locked(slug, Some(&input), Some(&Value::from(level.name())), ais)?;
+        Ok((saved, true))
+    }
+
+    /// The rename step for twins: every twin of `old` (`twinOf`) at the levels a rename reaches now names `new`; the
+    /// twin keeps its own name. `levels`: (board slug or None for all boards) as the squads step walks them.
+    fn rename_twin_links(&self, levels: &[Option<String>], old: &str, new: &str) -> Result<(), Fail> {
+        for board in levels {
+            let list = self.level_presets(board.as_deref());
+            if !list.iter().any(|p| p.get("twinOf").and_then(Value::as_str) == Some(old)) {
+                continue;
+            }
+            let next: Vec<Obj> = list
+                .into_iter()
+                .map(|mut p| {
+                    if p.get("twinOf").and_then(Value::as_str) == Some(old) {
+                        p.insert("twinOf".into(), Value::from(new));
+                    }
+                    p
+                })
+                .collect();
+            self.write_list(&self.level_file(board.as_deref(), "huddle-presets.json"), &next)?;
+        }
+        Ok(())
+    }
+
     // ---- squad seats ----
 
     /// The user's own teammates (global and this board's), without built-ins and @main: who fills squad seats.
@@ -358,6 +442,9 @@ impl Team {
         if old == presets::MAIN_PRESET {
             return Err(Fail::new(400, "@main is the host ticket's own session; it can't be renamed"));
         }
+        if let Some(e) = presets::ai_name_taken(&new) {
+            return Err(Fail::new(400, e));
+        }
         let source = self.own_teammates(slug).into_iter().find(|p| p["name"] == old.as_str()).and_then(|p| p.get("source").and_then(Value::as_str).map(String::from));
         let Some(source) = source else { return Err(Fail::new(404, format!("no teammate \"{old}\""))) };
         let lvl = Self::level_of(level, Some(source.as_str()))?;
@@ -383,7 +470,8 @@ impl Team {
             .map(|mut p| {
                 if p["name"] == old.as_str() {
                     // An old changed built-in is linked to its gallery entry by its name only: keep the link.
-                    if jsv::nullish(p.get("gallery")) && gallery::entry(&old).is_some() {
+                    // A twin has no such link (`gallery::made_from`).
+                    if jsv::nullish(p.get("gallery")) && jsv::nullish(p.get("twinOf")) && gallery::entry(&old).is_some() {
                         p.insert("gallery".into(), Value::from(old.clone()));
                     }
                     p.insert("name".into(), Value::from(new.clone()));
@@ -402,6 +490,14 @@ impl Team {
         } else {
             levels.push((slug.to_string(), Some(slug.to_string())));
         }
+        // Twins follow the teammate they copy (`twinOf`), at the same levels; a board with its own teammate of the
+        // old name keeps its twins pointing at that one.
+        let twin_levels: Vec<Option<String>> = levels
+            .iter()
+            .filter(|(_, b)| lvl != Level::Global || b.as_deref().is_none_or(|b| layers::find(&self.level_presets(Some(b)), &old).is_none()))
+            .map(|(_, b)| b.clone())
+            .collect();
+        self.rename_twin_links(&twin_levels, &old, &new)?;
         let mut squads: Vec<Value> = Vec::new();
         // The boards whose schedules see it: the same boards as the squads (not one with its own teammate of the name).
         let mut boards: Vec<String> = Vec::new();
@@ -748,6 +844,11 @@ impl Team {
         write_text(&self.notes_file(slug, &r, scope), text.as_bytes(), Replace::Atomic, false).map_err(|e| Fail::new(500, e.to_string()))?;
         Ok(self.read_notes(slug, &r, scope))
     }
+}
+
+/// The twin of `of` on `ai` among `teammates`: the one with `twinOf` = `of` whose saved AI is `ai`.
+pub fn twin_in<'a>(teammates: &'a [Obj], of: &str, ai: &str) -> Option<&'a Obj> {
+    teammates.iter().find(|t| t.get("twinOf").and_then(Value::as_str) == Some(of) && t.get("provider").and_then(Value::as_str) == Some(ai))
 }
 
 /// What makes a notes file's line a duplicate: a note's text as `note_text` writes it, else the line itself.

@@ -495,6 +495,8 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     team.set_ticket_cards(Arc::new(ckanban_board::tickets::wiring::SquadCards { tickets: core.tickets.clone() }));
     // Teammates and the gallery: which AI can run, and each AI's models and efforts, from the hand-off's readiness.
     team.set_ais(runs.clone());
+    // Chat guests: a ticket chat message naming a teammate (@reviewer) asks it.
+    runs.set_team(team.clone());
     // R12: the learner watches tickets settle; new tickets get a parent suggestion.
     let extras = ckanban_board::extras::Extras::new(&core, ckanban_board::extras::side_caller());
     extras.start();
@@ -855,6 +857,10 @@ pub enum Own {
     Update,
 }
 
+
+/// On a request, the runs its connection was already looked up against and isn't one of (`guard::Cleared`): set by the
+/// listeners, one per connection, so a page pays for the lookup once and not on every read.
+pub type Cleared = Arc<parking_lot::Mutex<Vec<u32>>>;
 
 /// Which own route a request is, if any.
 pub fn own_route(method: &Method, path: &str) -> Option<Own> {
@@ -1514,7 +1520,7 @@ impl BoardMode {
         passes::json_answer(status, v, &self.secrets())
     }
 
-    fn error(&self, status: StatusCode, msg: &str) -> Response<Body> {
+    pub fn error(&self, status: StatusCode, msg: &str) -> Response<Body> {
         self.json_at(status, &json!({ "error": msg }))
     }
 
@@ -1586,6 +1592,30 @@ impl BoardMode {
         res
     }
 
+    /// Whether a request without a pass comes from a run that must use one (chat guests and ask_ticket answers), such as
+    /// `curl` in a guest's shell: it would count as the user, and even a read would show it other tickets. Costs a
+    /// process lookup, so only while such a run works, and once per connection and run.
+    async fn called_by_guest(&self, req: &Request<Incoming>, peer: SocketAddr, via: Listener) -> bool {
+        let runs = self.runs.ask_pids();
+        if runs.is_empty() {
+            return false;
+        }
+        let cleared = req.extensions().get::<Cleared>();
+        if let Some(c) = cleared {
+            let c = c.lock();
+            if runs.iter().all(|r| c.contains(r)) {
+                return false;
+            }
+        }
+        if crate::guard::from_guest(peer.port(), runs.clone(), via == Listener::Local).await || (via == Listener::Remote && crate::guard::from_this_mac(req.headers())) {
+            return true;
+        }
+        if let Some(c) = cleared {
+            *c.lock() = runs;
+        }
+        false
+    }
+
     async fn route(self: &Arc<Self>, req: Request<Incoming>, peer: SocketAddr, via: Listener, native: &Native, web: &Web) -> Response<Body> {
         // 2. The gate.
         let remote = self.remote.active();
@@ -1620,6 +1650,8 @@ impl BoardMode {
             if let Err(why) = ckanban_board::runloop::ask::ask_gate(req.method().as_str(), req.uri().path(), &pass, other) {
                 return self.error(StatusCode::FORBIDDEN, &why);
             }
+        } else if self.called_by_guest(&req, peer, via).await {
+            return self.error(StatusCode::FORBIDDEN, "a guest in a ticket chat can't use the board this way: it may only read its own ticket, with its board tools");
         }
         // 2a'. A remote agent's tool calls (the daemon's own `/mcp` endpoint, `crate::remote_agents`): its name is taken
         // only with this daemon's pass on this Mac's port, and only for the routes its allowed tools use.

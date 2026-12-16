@@ -12,6 +12,8 @@ interface ParticipantLike {
   statusReason?: string | null;
   lastActivity?: string | null;
   error?: string | null;
+  /** A twin seat: the seat it copies. */
+  twinOf?: string | null;
   costUsd?: number;
 }
 interface EntryLike { preset?: string; role?: string; count?: number; handle?: string }
@@ -96,8 +98,9 @@ export function handleInitials(handle: string): string {
 }
 
 /** The role shown after a roster handle ("Researcher"); null when it only repeats the handle. Humans read "human". */
-export function participantRole(p: Pick<ParticipantLike, "handle" | "role" | "kind">): string | null {
+export function participantRole(p: Pick<ParticipantLike, "handle" | "role" | "kind" | "twinOf">): string | null {
   if (p.kind === "human") return "human";
+  if (p.twinOf) return `twin of @${p.twinOf}`;
   const role = p.role?.trim();
   return role && handleBase(role) !== handleBase(p.handle) ? role : null;
 }

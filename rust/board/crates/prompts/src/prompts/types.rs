@@ -378,6 +378,8 @@ pub struct HuddleParticipant {
     pub copy: Option<HelperCopy>,
     pub status: String,
     pub kind: String,
+    /// A twin's seat: the handle of the seat it copies (the same teammate on another AI).
+    pub twin_of: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

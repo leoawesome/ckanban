@@ -16,6 +16,7 @@
 //! Every request the agent sends is answered at once (`rpc::answer`: permission asks by the run's rights).
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -31,8 +32,13 @@ use super::rpc;
 use super::translate::Translator;
 use crate::provider::codex::runner::{RUN_TAG_ENV, descendants, kill_group, new_tag, sweep_run};
 use crate::provider::run::{Cmd, Ctl, RunHandle, RunOutput, exit_code, inherited_env};
+use crate::provider::guest;
+use crate::provider::wall::{self, Wall};
 use crate::provider::{Conversation, RunSetup, RunWatch};
 use crate::runs::js;
+
+/// Where a board tool server finds the daemon.
+const PORT_ENV: &str = "CKANBAN_PORT";
 
 /// How long the agent may take to answer the handshake, the session's start (its tool servers start first) and the
 /// model's choice.
@@ -298,6 +304,10 @@ impl Run {
                     params["toolCall"] = self.d.permission_call(call);
                 }
                 let answer = rpc::answer(&m, &params, &self.rights);
+                // A guest's refusal shows in the run log and on the card's live line with its reason.
+                if let Some(why) = rpc::guest_reason(&answer) {
+                    self.emit(crate::provider::clean::note_event(&format!("Refused: {why}")));
+                }
                 self.send(rpc::reply(&id, answer));
             }
             (Some(m), None) => {
@@ -504,15 +514,50 @@ pub fn path_for_runs(base: &str, extra: &[String]) -> String {
 
 async fn run(d: Arc<dyn Dialect>, program: String, mut s: RunSetup, w: RunWatch, ctl: Arc<Ctl>) -> RunOutput {
     let extra = d.extra_path();
-    let mut cmd = tokio::process::Command::new(&program);
+    let rights = rpc::rights(&s);
+    let args = d.args(rights == rpc::Rights::Full);
+    // A chat guest's agent starts inside the wall (`provider::wall`): its commands write only in the folder and reach
+    // neither the internet nor the board; its board tools call the guest port.
+    let mut own_env = Vec::new();
+    let walled = if s.guest {
+        let (d, a, s) = (d.clone(), args.clone(), s.clone());
+        let mut wall = Wall {
+            program: PathBuf::from(&program),
+            own: Default::default(),
+            folder: s.cwd.clone(),
+            read_only: rights == rpc::Rights::ReadOnly,
+            tools: s.tools.as_ref().and_then(|t| t.ckanban.first()).map(PathBuf::from),
+            data: ckanban_core::DataDir::from_env().root,
+            hidden: Default::default(),
+        };
+        let started = tokio::task::spawn_blocking(move || {
+            wall.hidden = guest::hidden(&s);
+            wall.own = d.own(&s, guest::own_ticket(&s, &wall.data).as_deref());
+            (wall.own.env.clone(), wall.command(&a))
+        });
+        match started.await {
+            Ok((env, c)) => {
+                own_env = env;
+                c
+            }
+            // Never without the wall by accident.
+            Err(e) => return RunOutput { code: -1, stderr: format!("failed to set the guest's limits: {e}"), events: Vec::new() },
+        }
+    } else {
+        None
+    };
+    let guest_port = walled.as_ref().and_then(|_| wall::ports()).map(|p| p.guest.to_string());
+    let (start, args) = walled.unwrap_or_else(|| (program.clone(), args));
+    let mut cmd = tokio::process::Command::new(&start);
     let temp = match s.identity.ticket.as_deref() {
         Some(t) if !s.env.contains_key("TMPDIR") => crate::runs::run_temp::RunTemp::make(t),
         _ => None,
     };
     let path_now = std::env::var("PATH").unwrap_or_default();
     let env = inherited_env(std::env::vars().map(|(k, v)| if k == "PATH" { (k, path_for_runs(&v, &extra)) } else { (k, v) }));
-    let rights = rpc::rights(&s);
-    cmd.args(d.args(rights == rpc::Rights::Full)).current_dir(&s.cwd).env_clear().envs(env).envs(d.env()).envs(&s.env).envs(d.run_env());
+    // A chat guest gets none of the saved keys and the git guard (`guest::run_env`); it starts without the agent's
+    // skip-permissions switch, so its asks reach `rpc::permitted`.
+    cmd.args(args).current_dir(&s.cwd).env_clear().envs(env).envs(d.env()).envs(guest::run_env(&s)).envs(d.run_env()).envs(own_env);
     if !s.env.contains_key("PATH") && path_now.is_empty() {
         cmd.env("PATH", path_for_runs("", &extra));
     }
@@ -522,6 +567,9 @@ async fn run(d: Arc<dyn Dialect>, program: String, mut s: RunSetup, w: RunWatch,
     }
     if let Some(t) = &temp {
         cmd.env("TMPDIR", t.path());
+    }
+    if let Some(p) = &guest_port {
+        cmd.env(PORT_ENV, p);
     }
     let tag = new_tag();
     cmd.env(RUN_TAG_ENV, &tag);
@@ -550,7 +598,12 @@ async fn run(d: Arc<dyn Dialect>, program: String, mut s: RunSetup, w: RunWatch,
         }
     });
     let keep_ms = s.keep_open_ms;
-    let daemon = rpc::daemon_vars(std::env::vars());
+    let mut daemon = rpc::daemon_vars(std::env::vars());
+    if let Some(p) = &guest_port {
+        daemon.retain(|(k, _)| k != PORT_ENV);
+        daemon.push((PORT_ENV.into(), p.clone()));
+    }
+    let guest = s.guest;
     if s.prompt.is_none() {
         ctl.shared.lock().open = false;
     }
@@ -639,7 +692,8 @@ async fn run(d: Arc<dyn Dialect>, program: String, mut s: RunSetup, w: RunWatch,
     // A message still streaming when the agent ended (it crashed mid-answer) is kept.
     let rest = r.tr.flush();
     r.emit_all(rest);
-    if r.stopping {
+    // A guest's turn is over when its agent ends: nothing it started works on in the folder.
+    if r.stopping || guest {
         sweep_run(&r.tree, &r.tag).await;
     }
     let stderr = stderr_task.await.unwrap_or_default();

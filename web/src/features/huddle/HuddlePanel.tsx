@@ -42,6 +42,7 @@ import { savedText } from "../team/teammateText";
 import { FaceStack, HelperFace } from "../helper/HelperFace";
 import { participantMood } from "../avatar/avatarMood";
 import { enterSends } from "../../lib/enterSends";
+import { SummaryMarkdown } from "./BothFound";
 import { FaceStrip, HuddleTable, NeedsLook, SeatFace, SeatSheet, TABLE_MIN_W, useSeats, useWidth } from "./HuddleTable";
 import { aiBylines, aiName, aiNote, aiSplit } from "./runningSeatText";
 import { useProviders } from "../../hooks/useProviders";
@@ -529,7 +530,7 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
         {showLearnings && <Learnings slug={slug} huddle={h} onClose={() => setLearningsOpen(false)} onError={onError} onOpenTeam={onOpenTeam} />}
       </div>
       {seatP && (
-        <SeatSheet h={h} p={seatP} onClose={() => setSeatOpen(null)}
+        <SeatSheet slug={slug} h={h} p={seatP} onClose={() => setSeatOpen(null)}
           onMessage={(handle) => { setPrefill((x) => ({ handle, n: (x?.n ?? 0) + 1 })); if (phone) setPane("chat"); }}
           onOpenTeammate={onOpenTeam ? (name) => onOpenTeam({ action: "open", name }) : undefined}
           onWork={(handle) => setViewing(handle)} onOpenChat={onOpenChat} />
@@ -863,7 +864,7 @@ function Message({ m, p, handles, forYou, byline, byHandle, closed }: {
         </div>
         <div className="hd-bubble">
           {m.kind === "finding" && <span className="hd-finding-tag"><WarnIcon size={12} /> Finding</span>}
-          <Markdown text={m.text} handles={handles} />
+          <SummaryMarkdown text={m.text} handles={handles} people={byHandle ? [...byHandle.values()] : null} />
         </div>
       </div>
     </div>

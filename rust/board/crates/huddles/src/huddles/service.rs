@@ -495,6 +495,7 @@ impl Huddles {
                 v.insert("running".into(), running.into());
                 if s(p, "kind") == "agent" {
                     v.insert("ai".into(), super::seat_ai::view(p, None, &clock));
+                    v.insert("twin".into(), super::twins::twin_view(h, p));
                 }
                 let live = if running { runner.turn_cost(slug, s(h, "id"), s(p, "handle")) } else { 0.0 };
                 if live > 0.0 {
@@ -888,7 +889,7 @@ impl Huddles {
         Ok(m)
     }
 
-    fn handles(h: &Obj) -> Vec<String> {
+    pub(super) fn handles(h: &Obj) -> Vec<String> {
         participants(h).iter().map(|p| s(p, "handle").to_string()).collect()
     }
 
@@ -899,7 +900,7 @@ impl Huddles {
         Ok(())
     }
 
-    fn preset_map(&self, slug: &str) -> Vec<Obj> {
+    pub(super) fn preset_map(&self, slug: &str) -> Vec<Obj> {
         self.team.presets(slug)
     }
 
@@ -938,7 +939,7 @@ impl Huddles {
     }
 
     /// `expand`: participants made from one roster entry, with handles not in `taken`.
-    fn expand(&self, e: &Obj, taken: &[String], presets: &[Obj], grant: bool, read_only: bool, ais: &[crate::provider::choice::AiInfo]) -> Vec<Obj> {
+    pub(super) fn expand(&self, e: &Obj, taken: &[String], presets: &[Obj], grant: bool, read_only: bool, ais: &[crate::provider::choice::AiInfo]) -> Vec<Obj> {
         let t = |k: &str| e.get(k).and_then(Value::as_str).map(js::trim).filter(|x| !x.is_empty());
         let preset = t("preset").and_then(|n| presets.iter().find(|p| s(p, "name") == n));
         let count = e.get("count").and_then(Value::as_f64).unwrap_or(1.0) as usize;

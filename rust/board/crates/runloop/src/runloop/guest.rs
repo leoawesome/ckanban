@@ -1,0 +1,1715 @@
+//! The chat guest: a message the user types in a ticket chat that names `@codex`, `@gemini`, `@grok`, `@claude` (a
+//! fresh Claude outside this chat) or a teammate (`@reviewer`) goes to that guest instead of the ticket's own AI. The
+//! guest reads the ticket, its chat and files, may change files, and answers as its own chat message. The ticket's own
+//! AI, conversation and model never change, and nothing reaches it until the user's next message (the note,
+//! `guest_notes`).
+//!
+//! - One guest per message: the first mention that names an AI or teammate (`pick_guest`); `@main` and unknown names
+//!   are ordinary words. A teammate can't be saved with an AI's name (`team::presets::ai_name_taken`); an old one
+//!   with such a name loses to the AI.
+//! - What the ticket keeps: `guestTurns` (the newest `TURNS_KEEP` turn stubs, the user's line written before the run
+//!   starts) and `guests` (the desk: one entry per guest with its own conversation), both in the ticket file and only
+//!   written through `tickets.update_with` (merged by id or key inside the closure); answer bodies are lines of
+//!   `<ticket dir>/guest-turns.jsonl`.
+//! - Each guest keeps one conversation per ticket (the huddle helper's shape): resumed when it exists on the same AI,
+//!   else a fresh one with the full context and one status line saying so; a resume the AI no longer has is retried
+//!   once fresh. A guest's conversation is never the ticket's own and never another guest's.
+//! - The run: the named AI's own provider (never the ticket's), the board's model and effort for that AI (a teammate:
+//!   its own AI, model, effort and prompt), board tools only through an Ask pass on this ticket (`ask_gate`), read only
+//!   in Planning, Backlog or on a main ticket, and always `RunSetup.guest` (the provider layer keeps it in its folder
+//!   and away from version history, the network and the board). 30 minutes at most. A second mention of the same guest waits and runs next (at
+//!   most `QUEUE_MAX` waiting); different guests run side by side.
+//! - While the ticket's AI is mid-turn, the guest is told which files that turn changed and asked to leave them alone.
+//!   Nothing waits and nothing is locked. A file of those that changed again during the guest's turn is in its list
+//!   with `both: true`, and the chat line and the note say so: neither change may be lost silently.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, UNIX_EPOCH};
+
+use serde_json::{Map, Value, json};
+
+use super::ask_pass::{drop_pass, new_pass};
+use super::board::{RunError, RunLoop, obj, ts};
+use crate::index::ticket::Tk;
+use crate::provider::choice::{self, AiInfo};
+use crate::provider::{BoardTools, CLAUDE, Conversation, Features, Identity, Narrow, RunSetup, RunWatch, provider_name};
+use crate::runs::js;
+use crate::team::ai::{RunOn, Saved, ai_label, run_on, saved_for};
+
+/// A guest's answer is stopped after this long.
+pub const GUEST_TIMEOUT_MS: u64 = 30 * 60_000;
+/// Turn stubs a ticket keeps (`guestTurns`).
+pub const TURNS_KEEP: usize = 30;
+/// Messages that may wait for one busy guest; one more is refused.
+pub const QUEUE_MAX: usize = 3;
+/// An answer is cut after this many characters (with "…").
+pub const ANSWER_MAX: usize = 6000;
+/// The note to the ticket's AI carries at most this much of an answer.
+pub const NOTE_MAX: usize = 1500;
+/// File names listed (mid-turn files, a guest's changes), then "and N more".
+pub const FILES_MAX: usize = 30;
+/// Chat entries a prompt carries at most, each cut to `DIGEST_CLIP` characters.
+const DIGEST_MAX: usize = 20;
+const DIGEST_CLIP: usize = 600;
+/// The user's line kept in the stub.
+const TEXT_MAX: usize = 4000;
+/// Live status writes at most this often.
+const STATUS_THROTTLE_MS: f64 = super::rules::ACTIVITY_THROTTLE_MS as f64;
+/// The answers file in the ticket's folder.
+pub const TURNS_FILE: &str = "guest-turns.jsonl";
+/// Past this size the answers file is rewritten with only the answers of turns the ticket still keeps.
+const TURNS_FILE_COMPACT: u64 = 2 * 1024 * 1024;
+/// A read of the answers file reads at most its last this many bytes (the kept turns' answers fit well inside).
+const TURNS_FILE_TAIL: u64 = 1024 * 1024;
+
+// ---- mentions ----
+
+/// The `@names` in a message, lowercased, first seen first, each once. Code spans and fenced code are skipped; a name
+/// right after a letter, digit, `@`, `.`, `/` or `-` is not a mention (an email such as a@b.com), nor one followed by
+/// `/` or `@` (`@types/node`). Pure.
+pub fn parse_mentions(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut fence = false;
+    for line in text.split('\n') {
+        let t = line.trim_start();
+        if t.starts_with("```") || t.starts_with("~~~") {
+            fence = !fence;
+            continue;
+        }
+        if !fence {
+            scan(&without_code_spans(line), &mut out);
+        }
+    }
+    out
+}
+
+/// The line with each closed code span (a run of backticks up to the next run of the same length) blanked.
+fn without_code_spans(line: &str) -> String {
+    let c: Vec<char> = line.chars().collect();
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0;
+    while i < c.len() {
+        if c[i] != '`' {
+            out.push(c[i]);
+            i += 1;
+            continue;
+        }
+        let mut n = 0;
+        while i + n < c.len() && c[i + n] == '`' {
+            n += 1;
+        }
+        // Look for the closing run of exactly n backticks.
+        let mut j = i + n;
+        let mut close = None;
+        while j < c.len() {
+            if c[j] == '`' {
+                let mut m = 0;
+                while j + m < c.len() && c[j + m] == '`' {
+                    m += 1;
+                }
+                if m == n {
+                    close = Some(j + m);
+                    break;
+                }
+                j += m;
+            } else {
+                j += 1;
+            }
+        }
+        match close {
+            Some(end) => {
+                out.push(' ');
+                i = end;
+            }
+            None => {
+                out.extend(std::iter::repeat_n('`', n));
+                i += n;
+            }
+        }
+    }
+    out
+}
+
+fn scan(s: &str, out: &mut Vec<String>) {
+    let c: Vec<char> = s.chars().collect();
+    for i in 0..c.len() {
+        if c[i] != '@' {
+            continue;
+        }
+        if i > 0 && (c[i - 1].is_alphanumeric() || matches!(c[i - 1], '_' | '@' | '.' | '/' | '-')) {
+            continue;
+        }
+        let mut j = i + 1;
+        let mut name = String::new();
+        if j < c.len() && c[j].is_ascii_alphanumeric() {
+            while j < c.len() && (c[j].is_ascii_alphanumeric() || matches!(c[j], '_' | '-')) {
+                name.push(c[j].to_ascii_lowercase());
+                j += 1;
+            }
+        }
+        if j < c.len() && matches!(c[j], '/' | '@') {
+            continue;
+        }
+        let name = name.trim_end_matches(['-', '_']).to_string();
+        if !name.is_empty() && !out.contains(&name) {
+            out.push(name);
+        }
+    }
+}
+
+/// Who a mention names.
+#[derive(Debug, Clone, PartialEq)]
+pub enum GuestWho {
+    /// An AI by its id (`codex`): the board's model and effort for it.
+    Ai(&'static str),
+    /// A teammate by name: its own AI, model, effort and prompt.
+    Teammate(String),
+}
+
+/// The guest a message asks.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pick {
+    /// The desk key and handle: the AI id or the teammate's name.
+    pub key: String,
+    pub who: GuestWho,
+    /// The other guests it named, which were not asked.
+    pub others: Vec<String>,
+}
+
+impl Pick {
+    /// "Only @codex was asked; mention @gemini in its own message." when the message named more than one guest.
+    pub fn notice(&self) -> Option<String> {
+        let o: Vec<String> = self.others.iter().map(|n| format!("@{n}")).collect();
+        match o.len() {
+            0 => None,
+            1 => Some(format!("Only @{} was asked; mention {} in its own message.", self.key, o[0])),
+            _ => Some(format!("Only @{} was asked; mention {} and {} each in its own message.", self.key, o[..o.len() - 1].join(", "), o[o.len() - 1])),
+        }
+    }
+}
+
+/// The guest among `names` (as `parse_mentions` gives them): the first that names an AI or a teammate (`teammate`
+/// says whether the board has one by that name). `@main` and unknown names never are. Pure.
+pub fn pick_guest(names: &[String], teammate: impl Fn(&str) -> bool) -> Option<Pick> {
+    let mut found: Vec<(String, GuestWho)> = Vec::new();
+    for n in names {
+        if n == crate::team::presets::MAIN_PRESET {
+            continue;
+        }
+        // An AI's own name always means the AI, even if an old teammate has it.
+        let who = match choice::ai_id(n) {
+            Some(ai) => GuestWho::Ai(ai),
+            None if teammate(n) => GuestWho::Teammate(n.clone()),
+            None => continue,
+        };
+        found.push((n.clone(), who));
+    }
+    let mut it = found.into_iter();
+    let (key, who) = it.next()?;
+    Some(Pick { key, who, others: it.map(|(n, _)| n).collect() })
+}
+
+// ---- files changed in a turn ----
+
+/// How a file changed.
+pub type How = &'static str;
+
+/// A folder's version history state at a moment: HEAD, every ref (hashed) and the paths with changes then, and how.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Snap {
+    pub git: bool,
+    pub head: Option<String>,
+    pub refs: Option<u64>,
+    pub dirty: HashMap<String, How>,
+}
+
+/// Never a program the folder's own settings name (a file watcher, a hook): a guest may have worked there.
+fn git(dir: &Path, args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new("git").args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C"]).arg(dir).args(args).env("GIT_OPTIONAL_LOCKS", "0").stdin(std::process::Stdio::null()).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn toplevel(dir: &Path) -> Option<PathBuf> {
+    git(dir, &["rev-parse", "--show-toplevel"]).map(|s| PathBuf::from(s.trim())).filter(|p| !p.as_os_str().is_empty())
+}
+
+/// `git status --porcelain -z` as (path, how).
+fn porcelain(dir: &Path) -> Vec<(String, How)> {
+    let Some(out) = git(dir, &["status", "--porcelain=v1", "-z", "--untracked-files=all"]) else { return Vec::new() };
+    let mut list = Vec::new();
+    let mut parts = out.split('\0');
+    while let Some(e) = parts.next() {
+        if e.len() < 4 {
+            continue;
+        }
+        let (x, y) = (e.as_bytes()[0], e.as_bytes()[1]);
+        let path = e[3..].to_string();
+        // A rename or copy names where it came from next.
+        if matches!(x, b'R' | b'C') {
+            parts.next();
+        }
+        let how = if x == b'?' || x == b'A' || matches!(x, b'R' | b'C') {
+            "added"
+        } else if x == b'D' || y == b'D' {
+            "deleted"
+        } else {
+            "changed"
+        };
+        list.push((path, how));
+    }
+    list
+}
+
+fn hash(s: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    s.hash(&mut h);
+    h.finish()
+}
+
+/// The folder's version history now (blocking). `with_dirty`: also the paths with changes (one `git status`).
+pub fn snap(dir: &Path, with_dirty: bool) -> Snap {
+    let Some(_) = toplevel(dir) else { return Snap::default() };
+    let head = git(dir, &["rev-parse", "HEAD"]).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let refs = git(dir, &["for-each-ref", "--format=%(objectname) %(refname)"]).map(|s| hash(&s));
+    let dirty = if with_dirty { porcelain(dir).into_iter().collect() } else { HashMap::new() };
+    Snap { git: true, head, refs, dirty }
+}
+
+/// Paths a status look stats at most for their time: past it the rest are left out (a folder with thousands of new
+/// files is rare; the list says "and N more" anyway).
+const STAT_MAX: usize = 2000;
+
+/// The files changed in `dir` since `since_ms` (blocking), sorted by path. Version history: what was saved since
+/// `head` plus the changed paths whose file is newer than `since_ms`. With `before` (the changed paths at `since_ms`)
+/// also a path deleted since then, and one that had unsaved changes then and has none now without being saved (its
+/// changes were thrown away, or a new file was deleted). A plain folder: the bounded walk of
+/// `done_check::files_changed_since` (it misses changes past its cap in a big folder).
+pub fn turn_files(dir: &Path, since_ms: f64, head: Option<&str>, before: Option<&HashMap<String, How>>) -> Vec<(String, How)> {
+    let since = UNIX_EPOCH + Duration::from_millis(since_ms.max(0.0) as u64);
+    let mut out: HashMap<String, How> = HashMap::new();
+    if let Some(top) = toplevel(dir) {
+        if let Some(h) = head
+            && let Some(diff) = git(dir, &["diff", "--name-status", "-z", h, "HEAD"])
+        {
+            let mut parts = diff.split('\0').filter(|s| !s.is_empty());
+            while let Some(st) = parts.next() {
+                let how = match st.as_bytes().first() {
+                    Some(b'A') => "added",
+                    Some(b'D') => "deleted",
+                    _ => "changed",
+                };
+                if st.starts_with('R') || st.starts_with('C') {
+                    parts.next();
+                }
+                if let Some(p) = parts.next() {
+                    out.insert(p.to_string(), how);
+                }
+            }
+        }
+        let mut stats = 0usize;
+        let now = porcelain(dir);
+        if let Some(b) = before {
+            let still: HashSet<&str> = now.iter().map(|(p, _)| p.as_str()).collect();
+            for (p, was) in b {
+                if !still.contains(p.as_str()) && !out.contains_key(p) {
+                    let there = top.join(p).symlink_metadata().is_ok();
+                    out.insert(p.clone(), if there { if *was == "deleted" { "added" } else { "changed" } } else { "deleted" });
+                }
+            }
+        }
+        for (p, how) in now {
+            if how == "deleted" {
+                if before.is_some_and(|b| b.get(&p) != Some(&"deleted")) {
+                    out.insert(p, how);
+                }
+                continue;
+            }
+            stats += 1;
+            if stats > STAT_MAX {
+                break;
+            }
+            let newer = std::fs::symlink_metadata(top.join(&p)).ok().and_then(|m| m.modified().ok()).is_some_and(|m| m >= since);
+            if newer {
+                out.entry(p).or_insert(how);
+            }
+        }
+    } else {
+        for (p, new) in super::done_check::files_changed_since(dir, since) {
+            out.insert(p, if new { "added" } else { "changed" });
+        }
+    }
+    let mut list: Vec<(String, How)> = out.into_iter().collect();
+    list.sort();
+    list
+}
+
+/// "a.ts, b.ts and 3 more" (at most `FILES_MAX` names).
+pub fn names_line(paths: &[String]) -> String {
+    let shown: Vec<&str> = paths.iter().take(FILES_MAX).map(String::as_str).collect();
+    let more = paths.len().saturating_sub(FILES_MAX);
+    let mut s = shown.join(", ");
+    if more > 0 {
+        s.push_str(&format!(" and {more} more"));
+    }
+    s
+}
+
+fn files_json(list: &[(String, How)]) -> (Value, usize) {
+    files_json_both(list, &HashSet::new())
+}
+
+/// The files a guest's turn lists out of those changed during it, and the ones among them the ticket's AI had changed in
+/// its own turn when the guest began (`avoided`). A guest that only reads changes nothing: what changed meanwhile is the
+/// ticket's AI's own.
+pub fn guest_files(files: Vec<(String, How)>, avoided: &[String], read_only: bool) -> (Vec<(String, How)>, Vec<String>) {
+    if read_only {
+        return (Vec::new(), Vec::new());
+    }
+    let both = files.iter().filter(|(p, _)| avoided.contains(p)).map(|(p, _)| p.clone()).collect();
+    (files, both)
+}
+
+/// `files_json` with `both: true` on the paths in `both` (listed first, so the cut never drops one for another).
+fn files_json_both(list: &[(String, How)], both: &HashSet<String>) -> (Value, usize) {
+    let (first, rest): (Vec<_>, Vec<_>) = list.iter().partition(|(p, _)| both.contains(p));
+    let shown: Vec<Value> = first
+        .into_iter()
+        .map(|(p, h)| json!({ "path": p, "how": h, "both": true }))
+        .chain(rest.into_iter().map(|(p, h)| json!({ "path": p, "how": h })))
+        .take(FILES_MAX)
+        .collect();
+    (Value::Array(shown), list.len().saturating_sub(FILES_MAX))
+}
+
+/// The chat line's warning about files the ticket's AI had changed in its turn and that changed again during the
+/// guest's: "Claude had also changed a.ts in its turn: check that no change was lost."
+pub fn both_line(ticket_ai: &str, both: &[String]) -> String {
+    format!("{ticket_ai} had also changed {} in its turn: check that no change was lost.", names_line(both))
+}
+
+// ---- texts ----
+
+fn clip(s: &str, n: usize) -> String {
+    let s = js::trim(s);
+    if js::len16(s) > n { format!("{}…", js::head16(s, n - 1)) } else { s.to_string() }
+}
+
+/// The guest as status lines name it: "Codex", or "@reviewer" for a teammate.
+pub fn who_name(p: &Pick) -> String {
+    match &p.who {
+        GuestWho::Ai(ai) => provider_name(ai).to_string(),
+        GuestWho::Teammate(n) => format!("@{n}"),
+    }
+}
+
+/// "Codex is not signed in", "Codex is at its limit till 16:00": why `ai` can't answer now.
+pub fn cant_run_words(ais: &[AiInfo], ai: &str, now: f64) -> String {
+    let name = provider_name(ai);
+    match ais.iter().find(|a| a.id == ai) {
+        Some(i) if i.ready && i.at_limit => match i.reset_at.as_deref().and_then(ckanban_core::time::parse_date).filter(|r| *r > now) {
+            Some(r) => format!("{name} is at its limit till {}", super::limit::clock_time(r, now)),
+            None => format!("{name} is at its usage limit"),
+        },
+        Some(i) => i.why.as_deref().map(|w| js::trim(w).trim_end_matches('.').to_string()).filter(|w| !w.is_empty()).unwrap_or_else(|| format!("{name} is not signed in")),
+        None => format!("{name} isn't set up on this board"),
+    }
+}
+
+/// Why a guest may only read here (None: it may change files): Planning, Backlog, or a main ticket.
+pub fn read_only_why(t: &Tk) -> Option<String> {
+    match t.status.as_str() {
+        "planning" => Some("read only in Planning".into()),
+        "backlog" => Some("read only in Backlog".into()),
+        // A main ticket's own AI doesn't edit either: its tasks do.
+        _ if !crate::prompts::rules::run_changes_files(t.main, t.tool, false) => Some("read only here: this ticket plans the work, and its tasks change the files".into()),
+        _ => None,
+    }
+}
+
+fn column(status: &str) -> String {
+    let s = status.replace('_', " ");
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
+/// The instructions a guest runs with (its system prompt on top of its AI's own).
+#[allow(clippy::too_many_arguments)]
+pub fn guest_instructions(handle: &str, ticket: (&str, &str), ticket_ai: &str, dir: &str, read_only: Option<&str>, teammate_prompt: Option<&str>) -> String {
+    let (id, title) = ticket;
+    let mut s = format!(
+        "You are @{handle}, a guest the user asked into the chat of ticket {id} \"{title}\" on their ckanban board. The ticket has its own AI ({ticket_ai}), which keeps working on it; you are not that AI and you don't take over its work. Your answer goes into the ticket chat as your own message, and {ticket_ai} reads it with the user's next message.\n\n# How to work\n- Answer the user's message in plain words, as long as it needs. Don't write a CKANBAN_RESULT line.\n- Read the ticket with the board tools: get_ticket (id: \"{id}\") for its description, column and comments; search_chat (ticket: \"{id}\") and read_chat for its chat. They only read this one ticket.\n- The ticket's files are in {dir}.\n"
+    );
+    match read_only {
+        Some(why) => s.push_str(&format!("- You only read here ({why}): read and answer. Don't change any file and don't run commands.\n")),
+        None => s.push_str(
+            "- You may change files in that folder when the user asks for it, and only there. List every file you changed in your answer.\n- Never save to version history or send changes anywhere: no git commit, push, merge, rebase, reset, stash, tag or new branch, and no pull requests. The ticket's own AI saves the work.\n- Commands that need the internet may fail here; if one does, say so instead of working around it.\n",
+        ),
+    }
+    s.push_str("- Never move, create, start, stop or change tickets, and don't send messages to other tickets. Their files and chats are closed to you.\n");
+    if let Some(p) = teammate_prompt.map(js::trim).filter(|p| !p.is_empty()) {
+        s.push_str(&format!("\n# Your role (@{handle})\n{p}\n"));
+    }
+    s
+}
+
+/// One chat entry as a prompt line: "- You (14:02): text" / "- Claude: text".
+fn entry_line(e: &Value, ticket_ai: &str, now: f64) -> Option<String> {
+    if e.get("kind").and_then(Value::as_str) != Some("text") {
+        return None;
+    }
+    let raw = e.get("text").and_then(Value::as_str).unwrap_or("");
+    let text = strip_context(raw);
+    let text = js::squash_ws(&text);
+    if js::trim(&text).is_empty() {
+        return None;
+    }
+    let who = if e.get("role").and_then(Value::as_str) == Some("user") { "The user" } else { ticket_ai };
+    let at = e.get("at").and_then(Value::as_str).and_then(ckanban_core::time::parse_date).map(|t| format!(" ({})", super::limit::clock_time(t, now))).unwrap_or_default();
+    Some(format!("- {who}{at}: {}", clip(&text, DIGEST_CLIP)))
+}
+
+/// The text without the board's hidden `<ckanban-context ...>...</ckanban-context>` blocks.
+fn strip_context(s: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(i) = rest.find("<ckanban-context") {
+        out.push_str(&rest[..i]);
+        match rest[i..].find("</ckanban-context>") {
+            Some(j) => rest = &rest[i + j + "</ckanban-context>".len()..],
+            None => {
+                rest = "";
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The ticket chat's text entries newer than `after` (an ISO time; None: all), the last `DIGEST_MAX`, as prompt lines,
+/// and the newest entry's time.
+fn chat_digest(entries: &[Value], after: Option<&str>, ticket_ai: &str, now: f64) -> (Vec<String>, Option<String>) {
+    let after_ms = after.and_then(ckanban_core::time::parse_date);
+    let newer: Vec<&Value> = entries
+        .iter()
+        .filter(|e| after_ms.is_none_or(|a| e.get("at").and_then(Value::as_str).and_then(ckanban_core::time::parse_date).is_some_and(|t| t > a)))
+        .collect();
+    let lines: Vec<String> = newer.iter().filter_map(|e| entry_line(e, ticket_ai, now)).collect();
+    let cut = lines.len().saturating_sub(DIGEST_MAX);
+    let newest = entries.iter().rev().find_map(|e| e.get("at").and_then(Value::as_str)).map(str::to_string);
+    (lines[cut..].to_vec(), newest)
+}
+
+/// What the guest is told about the ticket's AI mid-turn.
+pub fn mid_turn_note(ticket_ai: &str, files: &[String]) -> String {
+    if files.is_empty() {
+        format!("{ticket_ai}, the ticket's own AI, is mid-turn right now and hasn't changed a file in this turn yet. Stay away from the files it is working on; if you must change one it touches, say so plainly in your answer.")
+    } else {
+        format!(
+            "{ticket_ai}, the ticket's own AI, is mid-turn right now and has changed these files in this turn: {}. Leave those files alone; if you have to change one of them, say so plainly in your answer.",
+            names_line(files)
+        )
+    }
+}
+
+/// The status line while a guest works: "Codex is answering. Claude is mid-turn and changed 2 files, so Codex leaves
+/// those alone."
+pub fn working_line(who: &str, ticket_ai: &str, mid: Option<usize>, read_only: Option<&str>, starts: Option<&str>) -> String {
+    let mut s = match read_only {
+        Some(why) => format!("{who} is answering ({why})."),
+        None => format!("{who} is answering."),
+    };
+    match (mid, read_only) {
+        (Some(0), None) => s.push_str(&format!(" {ticket_ai} is mid-turn, so {who} stays away from what it works on.")),
+        (Some(n), None) => s.push_str(&format!(" {ticket_ai} is mid-turn and changed {n} file{}, so {who} leaves those alone.", if n == 1 { "" } else { "s" })),
+        _ => {}
+    }
+    if let Some(x) = starts {
+        s.push(' ');
+        s.push_str(x);
+    }
+    s
+}
+
+// ---- the ticket's records ----
+
+/// A guest waiting or working, in memory (`RunLoop::guest_jobs`).
+#[derive(Default)]
+pub struct Slot {
+    /// The turn running now.
+    pub current: Option<String>,
+    pub queue: VecDeque<Job>,
+}
+
+/// A message to a guest, as it waits for its turn.
+#[derive(Clone)]
+pub struct Job {
+    pub turn: String,
+    pub pick: Pick,
+    pub text: String,
+    pub at_ms: f64,
+}
+
+fn new_turn_id(now: f64) -> String {
+    let mut b = [0u8; 3];
+    let _ = getrandom::fill(&mut b);
+    format!("g_{}{}", base36(now.max(0.0) as u64), b.iter().map(|x| format!("{x:02x}")).collect::<String>())
+}
+
+fn base36(mut n: u64) -> String {
+    let digits = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    let mut out = Vec::new();
+    loop {
+        out.push(digits[(n % 36) as usize]);
+        n /= 36;
+        if n == 0 {
+            break;
+        }
+    }
+    out.reverse();
+    String::from_utf8(out).unwrap_or_default()
+}
+
+fn turns_of(meta: &Map<String, Value>) -> Vec<Value> {
+    meta.get("guestTurns").and_then(Value::as_array).cloned().unwrap_or_default()
+}
+
+fn desk_of(meta: &Map<String, Value>) -> Map<String, Value> {
+    meta.get("guests").and_then(Value::as_object).cloned().unwrap_or_default()
+}
+
+/// The ticket's `guestTurns` with `stub` added (or merged into the turn of the same id), the newest `TURNS_KEEP`.
+pub fn with_turn(mut turns: Vec<Value>, stub: &Map<String, Value>) -> Vec<Value> {
+    let id = stub.get("id").and_then(Value::as_str).unwrap_or("");
+    match turns.iter_mut().find(|t| t.get("id").and_then(Value::as_str) == Some(id)) {
+        Some(Value::Object(t)) => {
+            for (k, v) in stub {
+                t.insert(k.clone(), v.clone());
+            }
+        }
+        _ => turns.push(Value::Object(stub.clone())),
+    }
+    let cut = turns.len().saturating_sub(TURNS_KEEP);
+    turns.split_off(cut)
+}
+
+/// The desk with `patch` merged into guest `key`'s entry.
+pub fn with_desk(mut desk: Map<String, Value>, key: &str, patch: &Map<String, Value>) -> Map<String, Value> {
+    let mut e = desk.get(key).and_then(Value::as_object).cloned().unwrap_or_default();
+    for (k, v) in patch {
+        e.insert(k.clone(), v.clone());
+    }
+    e.insert("key".into(), Value::from(key));
+    desk.insert(key.into(), Value::Object(e));
+    desk
+}
+
+impl RunLoop {
+    /// Writes a turn stub (merged by id), the guest's desk entry (merged by key) and an answer line, in one change
+    /// under the board's lock. Blocking.
+    fn guest_write(&self, slug: &str, id: &str, stub: Map<String, Value>, desk: Option<(&str, Map<String, Value>)>, answer: Option<String>) -> Result<(), RunError> {
+        let file = self.tickets.ticket_dir(slug, id).join(TURNS_FILE);
+        let key = desk.as_ref().map(|(k, _)| k.to_string());
+        let dpatch = desk.map(|(_, d)| d);
+        self.tickets
+            .update_with(slug, id, move |meta| {
+                let turns = with_turn(turns_of(meta), &stub);
+                if let Some(a) = answer {
+                    let line = js::stringify(&json!({ "id": stub.get("id").cloned().unwrap_or(Value::Null), "at": crate::tickets::writer::now(), "answer": a }));
+                    ckanban_core::jsonl::append_line(&file, &line).map_err(|e| (500, format!("couldn't keep the guest's answer: {e}")))?;
+                    compact_answers(&file, &turns);
+                }
+                let mut p = obj(json!({ "guestTurns": turns }));
+                if let (Some(k), Some(d)) = (key, dpatch) {
+                    p.insert("guests".into(), Value::Object(with_desk(desk_of(meta), &k, &d)));
+                }
+                Ok(p)
+            })
+            .map(|_| ())
+            .map_err(RunError::from)
+    }
+
+    /// Changes one turn stub (by id) if the ticket still has it. Blocking; a failed write is only logged.
+    fn guest_patch(&self, slug: &str, id: &str, turn: &str, mut patch: Map<String, Value>, desk: Option<(&str, Map<String, Value>)>, answer: Option<String>) {
+        patch.insert("id".into(), Value::from(turn));
+        if let Err(e) = self.guest_write(slug, id, patch, desk, answer) {
+            eprintln!("[guest] {slug}/{id} {turn}: {}", e.message);
+        }
+    }
+
+    /// The guest a message the user typed asks, if it names one (blocking: reads the board's teammate files).
+    pub fn guest_pick(&self, slug: &str, text: &str) -> Option<Pick> {
+        let names = parse_mentions(text);
+        if names.is_empty() {
+            return None;
+        }
+        let needs_team = names.iter().any(|n| choice::ai_id(n).is_none() && n != crate::team::presets::MAIN_PRESET);
+        let presets = if needs_team { self.team.get().map(|t| t.presets(slug)) } else { None };
+        pick_guest(&names, |n| presets.as_ref().is_some_and(|l| l.iter().any(|p| p.get("name").and_then(Value::as_str) == Some(n))))
+    }
+
+    /// The teammate `name` with its AI settled, or None.
+    fn teammate_of(&self, slug: &str, name: &str) -> Option<Map<String, Value>> {
+        self.team.get()?.resolved_presets(slug).into_iter().find(|p| p.get("name").and_then(Value::as_str) == Some(name))
+    }
+
+    /// What `pick` is saved with and runs on now.
+    fn guest_ai(&self, slug: &str, pick: &Pick, ais: &[AiInfo], profile: Option<&Map<String, Value>>) -> (Saved, RunOn, Option<String>, Option<Map<String, Value>>) {
+        let (saved, preset) = match &pick.who {
+            GuestWho::Ai(ai) => (Saved { provider: ai, model: None, effort: None, picked: true, from: "gallery" }, None),
+            GuestWho::Teammate(n) => {
+                let p = self.teammate_of(slug, n);
+                (saved_for(p.as_ref(), ais), p)
+            }
+        };
+        let (on, note) = run_on(saved.provider, &saved, profile, ais, &pick.key);
+        (saved, on, note, preset)
+    }
+
+    /// The user's message to a guest: its turn stub is written first (with the user's line), then the guest runs in
+    /// the background, or waits behind its own earlier message. Ok: the turn's id. Nothing reaches the ticket's own
+    /// AI. Blocking.
+    pub fn ask_guest(&self, slug: &str, id: &str, text: &str, pick: Pick) -> Result<String, RunError> {
+        let t = self.get(slug, id).ok_or_else(|| RunError { status: 404, message: format!("ticket {id} not found") })?;
+        let profile = self.profile(slug);
+        let ais = self.ai_infos();
+        let now = self.now();
+        let (_, on, _, preset) = self.guest_ai(slug, &pick, &ais, profile.as_ref());
+        let who = who_name(&pick);
+        let turn = new_turn_id(now);
+        let read_only = read_only_why(&t);
+        let mut stub = obj(json!({
+            "id": turn,
+            "key": pick.key,
+            "kind": if matches!(pick.who, GuestWho::Ai(_)) { "ai" } else { "teammate" },
+            "ai": on.ai,
+            "model": on.model,
+            "effort": on.effort,
+            "modelLabel": ai_label(&ais, on.ai, on.model.as_deref()),
+            "teammate": match &pick.who { GuestWho::Teammate(n) => Value::from(n.clone()), _ => Value::Null },
+            "avatar": preset.as_ref().and_then(|p| p.get("avatar")).cloned().unwrap_or(Value::Null),
+            "askedBy": "user",
+            "at": ckanban_core::time::iso(now),
+            "text": clip(text, TEXT_MAX),
+            "readOnly": read_only.is_some(),
+            "readOnlyWhy": read_only,
+            "plan": on.ai != CLAUDE,
+            "notice": pick.notice(),
+        }));
+        let job = Job { turn: turn.clone(), pick: pick.clone(), text: text.to_string(), at_ms: now };
+        // Can't run now: the turn fails at once and nothing starts.
+        if !choice::can_run(&ais, on.ai) || self.providers.get(on.ai).is_none() {
+            let words = if self.providers.get(on.ai).is_none() { format!("{} isn't available on this board", provider_name(on.ai)) } else { cant_run_words(&ais, on.ai, now) };
+            stub.insert("status".into(), "failed".into());
+            stub.insert("statusLine".into(), Value::from(format!("{words}, so {who} didn't answer.")));
+            stub.insert("endedAt".into(), Value::from(ckanban_core::time::iso(now)));
+            self.guest_write(slug, id, stub, None, None)?;
+            return Ok(turn);
+        }
+        let full = format!("{slug}/{id}/{}", pick.key);
+        // The stub is written under the jobs lock, so the running turn never looks for a waiting turn not written yet
+        // (this lock is taken before the board's, never after).
+        let mut jobs = self.guest_jobs.lock();
+        let slot = jobs.entry(full.clone()).or_default();
+        if slot.current.is_some() {
+            if slot.queue.len() >= QUEUE_MAX {
+                return Err(RunError { status: 429, message: format!("@{} already has {QUEUE_MAX} messages waiting; ask again once it answers.", pick.key) });
+            }
+            stub.insert("status".into(), "queued".into());
+            stub.insert("statusLine".into(), Value::from(format!("Waits for {who} to finish its answer, then goes next.")));
+            self.guest_write(slug, id, stub, None, None)?;
+            slot.queue.push_back(job);
+            return Ok(turn);
+        }
+        stub.insert("status".into(), "working".into());
+        stub.insert("statusLine".into(), Value::from(format!("{who} is starting.")));
+        if let Err(e) = self.guest_write(slug, id, stub, None, None) {
+            if slot.queue.is_empty() {
+                jobs.remove(&full);
+            }
+            return Err(e);
+        }
+        slot.current = Some(turn.clone());
+        drop(jobs);
+        let me = self.arc();
+        let (s, i) = (slug.to_string(), id.to_string());
+        self.rt.spawn(async move { me.guest_worker(s, i, full, job).await });
+        Ok(turn)
+    }
+
+    /// Runs a guest's turns one after another until none waits.
+    async fn guest_worker(self: Arc<Self>, slug: String, id: String, full: String, first: Job) {
+        let mut job = first;
+        loop {
+            self.clone().guest_turn(&slug, &id, &job).await;
+            let next = {
+                let mut jobs = self.guest_jobs.lock();
+                let next = jobs.get_mut(&full).and_then(|s| s.queue.pop_front());
+                match &next {
+                    Some(j) => {
+                        if let Some(s) = jobs.get_mut(&full) {
+                            s.current = Some(j.turn.clone());
+                        }
+                    }
+                    None => {
+                        jobs.remove(&full);
+                    }
+                }
+                next
+            };
+            match next {
+                Some(j) if !self.shutting_down() => job = j,
+                _ => {
+                    // A restart waiting for quiet looks again (`busy_boards` lists guests).
+                    let me = self.clone();
+                    let _ = tokio::task::spawn_blocking(move || me.restart_work_changed()).await;
+                    return;
+                }
+            }
+        }
+    }
+
+    /// The turns of this ticket's guests working or waiting in this process.
+    fn guest_live(&self, slug: &str, id: &str) -> HashSet<String> {
+        let pre = format!("{slug}/{id}/");
+        self.guest_jobs.lock().iter().filter(|(k, _)| k.starts_with(&pre)).flat_map(|(_, s)| s.current.iter().cloned().chain(s.queue.iter().map(|j| j.turn.clone()))).collect()
+    }
+
+    /// One guest turn, from its start to its answer.
+    async fn guest_turn(self: Arc<Self>, slug: &str, id: &str, job: &Job) {
+        let (sl, i2) = (slug.to_string(), id.to_string());
+        let me = self.clone();
+        let Ok(Some(t)) = tokio::task::spawn_blocking(move || me.get(&sl, &i2)).await else { return };
+        let pick = job.pick.clone();
+        let who = who_name(&pick);
+        let fail = |me: &Arc<RunLoop>, line: String| {
+            let (me, s, i, turn) = (me.clone(), slug.to_string(), id.to_string(), job.turn.clone());
+            async move {
+                let _ = tokio::task::spawn_blocking(move || {
+                    let now = me.now();
+                    me.guest_patch(&s, &i, &turn, obj(json!({ "status": "failed", "statusLine": line, "endedAt": ckanban_core::time::iso(now) })), None, None);
+                })
+                .await;
+            }
+        };
+        let me = self.clone();
+        let (sl, p2) = (slug.to_string(), pick.clone());
+        let Ok((profile, ais, (_, on, model_note, preset))) = tokio::task::spawn_blocking(move || {
+            let profile = me.profile(&sl);
+            let ais = me.ai_infos();
+            let ai = me.guest_ai(&sl, &p2, &ais, profile.as_ref());
+            (profile, ais, ai)
+        })
+        .await
+        else {
+            return;
+        };
+        let now = self.now();
+        if !choice::can_run(&ais, on.ai) {
+            fail(&self, format!("{}, so {who} didn't answer.", cant_run_words(&ais, on.ai, now))).await;
+            return;
+        }
+        let Some(provider) = self.providers.get(on.ai) else {
+            fail(&self, format!("{} isn't available on this board, so {who} didn't answer.", provider_name(on.ai))).await;
+            return;
+        };
+        let dir = ts(&t, "workdir").or_else(|| ts(&t, "worktree")).map(str::to_string).or_else(|| profile.as_ref().and_then(|p| p.get("path")).and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
+        if dir.is_empty() || !Path::new(&dir).exists() {
+            fail(&self, format!("The ticket's folder is missing, so {who} can't read it.")).await;
+            return;
+        }
+        let dirp = PathBuf::from(&dir);
+        let read_only = read_only_why(&t);
+        let ticket_ai_id = self.tickets.provider_of(slug, &t, profile.as_ref());
+        let ticket_ai = provider_name(&ticket_ai_id).to_string();
+        // The ticket's AI mid-turn: what it changed in this turn so far.
+        let mid = self.run_of(slug, id).map(|r| {
+            let st = r.st.lock();
+            (st.turn_started_ms, st.head_at_start.clone())
+        });
+        let avoided: Option<Vec<String>> = match mid.clone() {
+            Some((since, head)) if since > 0.0 => {
+                let d = dirp.clone();
+                Some(tokio::task::spawn_blocking(move || turn_files(&d, since, head.as_deref(), None).into_iter().map(|(p, _)| p).collect()).await.unwrap_or_default())
+            }
+            Some(_) => Some(Vec::new()),
+            None => None,
+        };
+        // Where this guest's own turn begins.
+        let start_ms = self.now();
+        let d = dirp.clone();
+        let start = tokio::task::spawn_blocking(move || snap(&d, true)).await.unwrap_or_default();
+        // Its kept conversation on this ticket.
+        let desk = t.get("guests").and_then(|g| g.get(&pick.key)).and_then(Value::as_object).cloned().unwrap_or_default();
+        let dstr = |k: &str| desk.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
+        let started = desk.get("sessionStarted") == Some(&Value::Bool(true));
+        let conv_ai = dstr("ai");
+        let switched = started && conv_ai.as_deref().is_some_and(|c| c != on.ai);
+        let session_id = dstr("sessionId").filter(|_| !switched && started).unwrap_or_else(crate::git::landing::random_uuid);
+        let resume = if !switched && started {
+            let (p, sid, own) = (provider.clone(), session_id.clone(), self.tickets.ticket_dir(slug, id));
+            tokio::task::spawn_blocking(move || p.history().guest_kept(&sid, &own)).await.unwrap_or(false)
+        } else {
+            false
+        };
+        let fresh_why = if switched {
+            Some(format!("@{} now runs on {}, so it starts a new conversation.", pick.key, provider_name(on.ai)))
+        } else if started && !resume {
+            Some(format!("{who}'s earlier conversation is gone, so it starts fresh."))
+        } else {
+            None
+        };
+        // What it reads: the chat, and on a resume only what changed since its last turn.
+        let (me, sid) = (self.clone(), t.s("sessionId").filter(|s| !s.is_empty()).map(str::to_string));
+        let entries = match sid {
+            Some(s) => tokio::task::spawn_blocking(move || me.sessions.entries(&s)).await.unwrap_or_default(),
+            None => Vec::new(),
+        };
+        let since_files: Vec<String> = match (resume, desk.get("lastTurnEndMs").and_then(Value::as_f64)) {
+            (true, Some(end)) => {
+                let (d, h) = (dirp.clone(), dstr("headAtEnd"));
+                tokio::task::spawn_blocking(move || turn_files(&d, end, h.as_deref(), None).into_iter().map(|(p, _)| p).collect()).await.unwrap_or_default()
+            }
+            _ => Vec::new(),
+        };
+        let ctx = PromptCtx {
+            t: &t,
+            ticket_ai: &ticket_ai,
+            job,
+            who: &who,
+            now: self.now(),
+            entries: &entries,
+            desk: &desk,
+            since_files: &since_files,
+            mid: avoided.as_deref(),
+            model_note: model_note.as_deref(),
+            fresh_why: fresh_why.as_deref(),
+        };
+        let fresh_prompt = full_prompt(&ctx);
+        let prompt = if resume { delta_prompt(&ctx) } else { fresh_prompt.clone() };
+        let newest_chat = chat_digest(&entries, None, &ticket_ai, self.now()).1;
+        let mut status = working_line(&who, &ticket_ai, avoided.as_ref().map(Vec::len), read_only.as_deref(), fresh_why.as_deref());
+        let (avoid_json, avoid_more) = files_json(&avoided.clone().unwrap_or_default().into_iter().map(|p| (p, "changed")).collect::<Vec<_>>());
+        let kind = if matches!(pick.who, GuestWho::Ai(_)) { "ai" } else { "teammate" };
+        let desk_patch = obj(json!({
+            "kind": kind,
+            "ai": on.ai,
+            "teammate": match &pick.who { GuestWho::Teammate(n) => Value::from(n.clone()), _ => Value::Null },
+            "label": ai_label(&ais, on.ai, on.model.as_deref()),
+            "model": on.model,
+            "effort": on.effort,
+            "sessionId": session_id,
+            "sessionStarted": resume,
+            "firstAt": dstr("firstAt").unwrap_or_else(|| ckanban_core::time::iso(start_ms)),
+            "lastTurnStartMs": start_ms,
+        }));
+        {
+            let me = self.clone();
+            let (s, i, turn, key) = (slug.to_string(), id.to_string(), job.turn.clone(), pick.key.clone());
+            let p = obj(json!({
+                "status": "working", "statusLine": status.clone(), "startedAt": ckanban_core::time::iso(start_ms), "ai": on.ai, "model": on.model, "effort": on.effort,
+                "modelLabel": ai_label(&ais, on.ai, on.model.as_deref()), "readOnly": read_only.is_some(), "readOnlyWhy": read_only, "plan": on.ai != CLAUDE,
+                "resumed": resume, "midTurn": avoided.is_some(), "avoided": if avoided.is_some() { avoid_json } else { Value::Null }, "avoidedMore": avoid_more,
+            }));
+            let _ = tokio::task::spawn_blocking(move || me.guest_patch(&s, &i, &turn, p, Some((&key, desk_patch)), None)).await;
+        }
+        let instructions = guest_instructions(
+            &pick.key,
+            (&t.id, &t.title),
+            &ticket_ai,
+            &dir,
+            read_only.as_deref(),
+            preset.as_ref().and_then(|p| p.get("prompt")).and_then(Value::as_str),
+        );
+        let claude = on.ai == CLAUDE;
+        let cap = if claude { super::prompt::run_cap_for(&t, profile.as_ref()) } else { None };
+        let account = if claude { self.claude_login().and_then(|c| c.account()) } else { None };
+        // The run, once more fresh when the AI no longer has the conversation it was asked to resume.
+        let mut attempt = (if resume { Conversation::Resume(session_id.clone()) } else { Conversation::New(session_id.clone()) }, prompt);
+        let mut retried = false;
+        let (out, timed_out, stopped, conv_id, conv_started) = loop {
+            let pass = new_pass(slug, id);
+            let setup = RunSetup {
+                cwd: dirp.clone(),
+                conversation: Some(attempt.0.clone()),
+                prompt: Some(attempt.1.clone()),
+                instructions: Some(instructions.clone()),
+                model: on.model.clone(),
+                effort: on.effort.clone(),
+                no_edit: read_only.is_some(),
+                no_commands: read_only.is_some(),
+                // Only the board's own tool server, and through the Ask pass only reads of this ticket.
+                tools: Some(BoardTools { servers: Default::default(), ckanban: self.opts.mcp_argv.clone() }),
+                narrow: Some(Narrow { only_board_tools: true, ..Default::default() }),
+                identity: Identity { ask: Some(pass.clone()), ..Default::default() },
+                features: Features::default(),
+                cap_usd: cap,
+                account: account.clone(),
+                guest: true,
+                ..Default::default()
+            };
+            let r = self.clone().guest_run(slug, id, job, &who, provider.clone(), setup, &status).await;
+            drop_pass(&pass);
+            let Some((out, timed_out, stopped, conv_id, conv_started)) = r else { return };
+            let resumed = matches!(attempt.0, Conversation::Resume(_));
+            // The error as the ticket's own runs read it (`once.rs`): its stderr, else its last words.
+            let error = if js::trim(&out.stderr).is_empty() { js::trim(&provider.final_text(&out.events)).to_string() } else { js::trim(&out.stderr).to_string() };
+            if resumed && !retried && !timed_out && !stopped && out.code != 0 && provider.conversation_missing(&error, &out.events) {
+                retried = true;
+                let line = format!("{who}'s earlier conversation is gone, so it starts fresh.");
+                let s2 = working_line(&who, &ticket_ai, avoided.as_ref().map(Vec::len), read_only.as_deref(), Some(&line));
+                status = s2.clone();
+                let fresh_id = crate::git::landing::random_uuid();
+                let (me, s, i, turn, key) = (self.clone(), slug.to_string(), id.to_string(), job.turn.clone(), pick.key.clone());
+                let d = obj(json!({ "sessionId": fresh_id, "sessionStarted": false }));
+                let _ = tokio::task::spawn_blocking(move || me.guest_patch(&s, &i, &turn, obj(json!({ "statusLine": s2, "resumed": false })), Some((&key, d)), None)).await;
+                attempt = (Conversation::New(fresh_id), fresh_prompt.clone());
+                continue;
+            }
+            break (out, timed_out, stopped, conv_id, conv_started);
+        };
+        if self.shutting_down() {
+            return;
+        }
+        let session_now = conv_id.unwrap_or_else(|| match &attempt.0 {
+            Conversation::Resume(s) | Conversation::New(s) => s.clone(),
+            #[allow(unreachable_patterns)]
+            _ => session_id.clone(),
+        });
+        let answer_raw = js::trim(&super::text::result_body(&provider.final_text(&out.events))).to_string();
+        let answer = if answer_raw.is_empty() { String::new() } else { clip(&answer_raw, ANSWER_MAX) };
+        let end_ms = self.now();
+        // What changed in its turn. A file the ticket's AI had changed too stays in the list, marked: either one may
+        // have written over the other.
+        let (d, st2) = (dirp.clone(), start.clone());
+        let (files, end) = tokio::task::spawn_blocking(move || (turn_files(&d, start_ms, st2.head.as_deref(), Some(&st2.dirty)), snap(&d, false))).await.unwrap_or_default();
+        let (files, both) = guest_files(files, avoided.as_deref().unwrap_or(&[]), read_only.is_some());
+        let moved = start.git && (start.head != end.head || start.refs != end.refs);
+        let ticket_busy = mid.is_some() || self.run_of(slug, id).is_some();
+        let saved_line = moved.then(|| {
+            if ticket_busy {
+                format!("Version history changed while {who} worked ({who} or {ticket_ai} saved to it); the board did not undo it.")
+            } else {
+                format!("{who} saved to version history; the board did not undo it.")
+            }
+        });
+        let hit = if stopped || timed_out { None } else { provider.limit(&out.events, if out.code != 0 { &out.stderr } else { "" }) };
+        let (state, mut line) = if timed_out {
+            ("failed", format!("{who} didn't answer within {} minutes, so the board stopped it.", GUEST_TIMEOUT_MS / 60_000))
+        } else if stopped {
+            ("failed", format!("{who} was stopped before it answered."))
+        } else if hit.is_some() {
+            ("failed", format!("{} hit its usage limit, so {who} didn't answer.", provider_name(on.ai)))
+        } else if out.code != 0 && answer.is_empty() {
+            let tail: Vec<&str> = out.stderr.trim().lines().collect();
+            let tail = tail[tail.len().saturating_sub(2)..].join(" ");
+            ("failed", if tail.is_empty() { format!("{who}'s run failed ({}).", provider.exit_words(out.code)) } else { format!("{who}'s run failed: {}", clip(&tail, 300)) })
+        } else if answer.is_empty() {
+            ("failed", format!("{who} ended without an answer."))
+        } else {
+            ("done", format!("{ticket_ai} gets {who}'s answer with your next message."))
+        };
+        if let Some(s) = &saved_line {
+            line.push(' ');
+            line.push_str(s);
+        }
+        if !both.is_empty() {
+            line.push(' ');
+            line.push_str(&both_line(&ticket_ai, &both));
+        }
+        // A Claude guest's dollars go to the ticket's side spend; other AIs run on the user's plan.
+        let cost = if claude {
+            out.events.iter().rev().find(|e| e.get("type").and_then(Value::as_str) == Some("result")).and_then(|e| e.get("total_cost_usd")).and_then(Value::as_f64).filter(|c| c.is_finite() && *c > 0.0)
+        } else {
+            None
+        };
+        let (fj, more) = files_json_both(&files, &both.iter().cloned().collect());
+        let note_pending = state == "done" || !files.is_empty() || moved;
+        let mut stub = obj(json!({
+            "status": state, "statusLine": line, "endedAt": ckanban_core::time::iso(end_ms), "files": fj, "moreFiles": more,
+            "savedToHistory": moved, "bothWorked": ticket_busy, "notePending": note_pending, "hasAnswer": !answer.is_empty(),
+        }));
+        if let Some(c) = cost {
+            stub.insert("costUsd".into(), ckanban_core::jsnum::num(c));
+        }
+        let mut dp = obj(json!({
+            "ai": on.ai, "sessionId": session_now, "sessionStarted": conv_started, "lastTurnStartMs": start_ms, "lastTurnEndMs": end_ms,
+            "lastTitle": t.title, "lastStatus": t.status, "headAtEnd": end.head,
+            "turns": desk.get("turns").and_then(Value::as_u64).unwrap_or(0) + 1,
+        }));
+        if let Some(n) = newest_chat {
+            dp.insert("lastChatAt".into(), Value::from(n));
+        }
+        let me = self.clone();
+        let (s, i, turn, key) = (slug.to_string(), id.to_string(), job.turn.clone(), pick.key.clone());
+        let side = ckanban_core::DataDir::new(self.root.clone()).side_spend_path(slug, id);
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Some(c) = cost
+                && let Err(e) = crate::runs::side_call::add_side_spend(&side, "guest", c, None)
+            {
+                eprintln!("[guest] {s}/{i}: couldn't record the spend: {e}");
+            }
+            me.guest_patch(&s, &i, &turn, stub, Some((&key, dp)), (!answer.is_empty()).then_some(answer));
+        })
+        .await;
+    }
+
+    /// Starts one run of a guest and waits for it (at most `GUEST_TIMEOUT_MS`): (its output, timed out, stopped, the
+    /// conversation id its AI reported, whether its conversation started). None: the board is shutting down.
+    #[allow(clippy::too_many_arguments)]
+    async fn guest_run(
+        self: Arc<Self>,
+        slug: &str,
+        id: &str,
+        job: &Job,
+        who: &str,
+        provider: Arc<dyn crate::provider::Provider>,
+        setup: RunSetup,
+        status: &str,
+    ) -> Option<(Arc<crate::provider::RunOutput>, bool, bool, Option<String>, bool)> {
+        let resumed = matches!(setup.conversation, Some(Conversation::Resume(_)));
+        let asked_id = match &setup.conversation {
+            Some(Conversation::Resume(s) | Conversation::New(s)) => Some(s.clone()),
+            _ => None,
+        };
+        let started = Arc::new(parking_lot::Mutex::new((resumed, None::<String>)));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Map<String, Value>>();
+        let writer = {
+            let (me, s, i, turn, key) = (self.clone(), slug.to_string(), id.to_string(), job.turn.clone(), job.pick.key.clone());
+            tokio::spawn(async move {
+                while let Some(p) = rx.recv().await {
+                    let (me, s, i, turn, key) = (me.clone(), s.clone(), i.clone(), turn.clone(), key.clone());
+                    let _ = tokio::task::spawn_blocking(move || {
+                        // A desk change (`sessionStarted`) or a stub change (`activity`).
+                        if p.contains_key("sessionStarted") {
+                            let mut d = p.clone();
+                            d.remove("activity");
+                            me.guest_patch(&s, &i, &turn, Map::new(), Some((&key, d)), None);
+                        } else {
+                            me.guest_patch(&s, &i, &turn, p, None, None);
+                        }
+                    })
+                    .await;
+                }
+            })
+        };
+        let mut last_write = 0.0;
+        let on_event: crate::provider::OnEvent = {
+            let (started, tx, pv, status) = (started.clone(), tx.clone(), provider.clone(), status.to_string());
+            Box::new(move |ev: &Value| {
+                let ty = ev.get("type").and_then(Value::as_str).unwrap_or("");
+                if ty == "stream_event" {
+                    return;
+                }
+                let init = ty == "system" && ev.get("subtype").and_then(Value::as_str) == Some("init");
+                if init {
+                    let mut st = started.lock();
+                    if !st.0 || st.1.is_none() {
+                        st.0 = true;
+                        let mut p = obj(json!({ "sessionStarted": true }));
+                        if let Some(cid) = pv.conversation_id(std::slice::from_ref(ev)).filter(|c| Some(c) != asked_id.as_ref()) {
+                            st.1 = Some(cid.clone());
+                            p.insert("sessionId".into(), Value::from(cid));
+                        }
+                        let _ = tx.send(p);
+                    }
+                }
+                // The live line: what it does now, at most once per throttle interval.
+                let now = ckanban_core::time::now_ms();
+                if now - last_write >= STATUS_THROTTLE_MS
+                    && let Some(l) = crate::runs::activity::summarize_event(ev, false)
+                {
+                    last_write = now;
+                    let _ = tx.send(obj(json!({ "statusLine": status, "activity": clip(&l, 200) })));
+                }
+            })
+        };
+        let handle = Arc::new(provider.start(setup, RunWatch { on_event, on_waiting: None, stall_ms: 0, on_stall: None }));
+        let cut: super::board::CutOff = {
+            let (me, s, i, key, who) = (self.clone(), slug.to_string(), id.to_string(), job.pick.key.clone(), who.to_string());
+            Arc::new(move || me.guest_cut(&s, &i, &key, &who))
+        };
+        self.asks.lock().push((handle.clone(), cut));
+        let out = tokio::select! {
+            o = handle.wait() => Some(o),
+            _ = tokio::time::sleep(Duration::from_millis(GUEST_TIMEOUT_MS)) => None,
+        };
+        let timed_out = out.is_none();
+        if timed_out {
+            handle.stop();
+        }
+        let out = handle.wait().await;
+        self.asks.lock().retain(|(h, _)| !Arc::ptr_eq(h, &handle));
+        drop(tx);
+        let _ = writer.await;
+        if self.shutting_down() {
+            return None;
+        }
+        let stopped = !timed_out && handle.stopped();
+        let (conv_started, conv_id) = started.lock().clone();
+        Some((out, timed_out, stopped, conv_id, conv_started))
+    }
+
+    /// A restart cut a guest off: its working and waiting turns say so (blocking).
+    fn guest_cut(&self, slug: &str, id: &str, key: &str, who: &str) {
+        let now = ckanban_core::time::iso(self.now());
+        let line = format!("The board restarted before {who} answered. Ask again if you still need it.");
+        let (k, l) = (key.to_string(), line);
+        let r = self.tickets.update_with(slug, id, move |meta| {
+            let turns: Vec<Value> = turns_of(meta)
+                .into_iter()
+                .map(|mut t| {
+                    let mine = t.get("key").and_then(Value::as_str) == Some(k.as_str()) && matches!(t.get("status").and_then(Value::as_str), Some("working" | "queued"));
+                    if mine && let Value::Object(m) = &mut t {
+                        m.insert("status".into(), "cut".into());
+                        m.insert("statusLine".into(), Value::from(l.clone()));
+                        m.insert("endedAt".into(), Value::from(now.clone()));
+                    }
+                    t
+                })
+                .collect();
+            Ok(obj(json!({ "guestTurns": turns })))
+        });
+        if let Err((_, e)) = r {
+            eprintln!("[guest] {slug}/{id}: {e}");
+        }
+    }
+
+    // ---- what the screens read ----
+
+    /// `GET .../guests`: this ticket's desk and its last turns with their answers. A turn left working or waiting by
+    /// an earlier run of the daemon shows as cut. Blocking: reads this one ticket's file and answers file.
+    pub fn guests_view(&self, slug: &str, id: &str) -> Result<Value, RunError> {
+        let t = self.get(slug, id).ok_or_else(|| RunError { status: 404, message: format!("ticket {id} not found") })?;
+        let live = self.guest_live(slug, id);
+        let answers = read_answers(&self.tickets.ticket_dir(slug, id).join(TURNS_FILE));
+        let turns: Vec<Value> = turns_of(&t.json)
+            .into_iter()
+            .map(|mut x| {
+                let tid = x.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                if let Value::Object(m) = &mut x {
+                    if matches!(m.get("status").and_then(Value::as_str), Some("working" | "queued")) && !live.contains(&tid) {
+                        m.insert("status".into(), "cut".into());
+                        m.insert("statusLine".into(), Value::from("The board restarted before this answer came. Ask again if you still need it."));
+                    }
+                    m.insert("answer".into(), answers.get(&tid).cloned().map(Value::from).unwrap_or(Value::Null));
+                }
+                x
+            })
+            .collect();
+        let desk: Vec<Value> = desk_of(&t.json).into_values().collect();
+        let ro = read_only_why(&t);
+        Ok(json!({ "guests": desk, "turns": turns, "readOnly": ro.is_some(), "readOnlyWhy": ro }))
+    }
+
+    /// `GET .../guest-options`: who the @ picker offers on this ticket: every AI (can it run, why not, the model and
+    /// effort it would use) and every teammate (its AI and model, can it run, about), and the guests already here.
+    /// Blocking: one look at the AIs and the teammate files; no other ticket is read.
+    pub fn guest_options(&self, slug: &str, id: &str) -> Result<Value, RunError> {
+        let t = self.get(slug, id).ok_or_else(|| RunError { status: 404, message: format!("ticket {id} not found") })?;
+        let profile = self.profile(slug);
+        let ais = self.ai_infos();
+        let now = self.now();
+        let ai_list: Vec<Value> = crate::provider::PROVIDER_IDS
+            .iter()
+            .map(|ai| {
+                let saved = Saved { provider: ai, model: None, effort: None, picked: true, from: "gallery" };
+                let (on, _) = run_on(ai, &saved, profile.as_ref(), &ais, ai);
+                let info = ais.iter().find(|a| a.id == *ai);
+                let can = choice::can_run(&ais, ai) && self.providers.get(ai).is_some();
+                json!({
+                    "id": ai, "handle": ai, "name": provider_name(ai), "canRun": can,
+                    "why": if can { Value::Null } else { Value::from(cant_run_words(&ais, ai, now)) },
+                    "resetAt": info.filter(|i| i.at_limit).and_then(|i| i.reset_at.clone()),
+                    "model": on.model, "effort": on.effort, "modelLabel": ai_label(&ais, ai, on.model.as_deref()),
+                })
+            })
+            .collect();
+        let teammates: Vec<Value> = self
+            .team
+            .get()
+            .map(|tm| tm.resolved_presets(slug))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|p| {
+                let n = p.get("name").and_then(Value::as_str).unwrap_or("");
+                !n.is_empty() && n != crate::team::presets::MAIN_PRESET && choice::ai_id(n).is_none()
+            })
+            .map(|p| {
+                let name = p.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+                let saved = saved_for(Some(&p), &ais);
+                let (on, _) = run_on(saved.provider, &saved, profile.as_ref(), &ais, &name);
+                let can = choice::can_run(&ais, on.ai) && self.providers.get(on.ai).is_some();
+                json!({
+                    "name": name, "handle": name, "ai": on.ai, "aiName": provider_name(on.ai), "model": on.model, "effort": on.effort,
+                    "modelLabel": ai_label(&ais, on.ai, on.model.as_deref()), "canRun": can,
+                    "why": if can { Value::Null } else { Value::from(cant_run_words(&ais, on.ai, now)) },
+                    "about": p.get("about").cloned().unwrap_or(Value::Null), "avatar": p.get("avatar").cloned().unwrap_or(Value::Null),
+                    "builtin": p.get("source").and_then(Value::as_str) == Some("builtin"),
+                })
+            })
+            .collect();
+        let desk: Vec<Value> = desk_of(&t.json).into_values().collect();
+        let ro = read_only_why(&t);
+        Ok(json!({ "ais": ai_list, "teammates": teammates, "guests": desk, "readOnly": ro.is_some(), "readOnlyWhy": ro }))
+    }
+
+    // ---- the note to the ticket's AI ----
+
+    /// The guests' answers the ticket's AI hasn't had yet, as one hidden block, and the turns it covers (None:
+    /// nothing new). `sent`: turns already in a message its AI hasn't read yet. Blocking: reads the ticket and its
+    /// answers file. They stay pending until the AI read the message that carries them (`delivered` in `queue.rs` marks
+    /// them), so a run that fails to start, a Stop or a restart loses none.
+    pub(super) fn guest_notes(&self, slug: &str, id: &str, sent: &HashSet<String>) -> Option<(String, Vec<String>)> {
+        let t = self.get(slug, id)?;
+        let pending: Vec<Value> = turns_of(&t.json)
+            .into_iter()
+            .filter(|x| x.get("notePending") == Some(&Value::Bool(true)) && !x.get("id").and_then(Value::as_str).is_some_and(|i| sent.contains(i)))
+            .collect();
+        if pending.is_empty() {
+            return None;
+        }
+        let answers = read_answers(&self.tickets.ticket_dir(slug, id).join(TURNS_FILE));
+        let now = self.now();
+        let mut ids = Vec::new();
+        let mut parts = Vec::new();
+        for x in &pending {
+            let tid = x.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+            parts.push(note_part(x, answers.get(&tid).map(String::as_str), now));
+            ids.push(tid);
+        }
+        let body = format!(
+            "# Guests in this chat\nWhile you worked or waited, the user asked other AIs in this ticket's chat. They are guests: they don't take over your work. What they said and changed:\n\n{}\n\nTake their answers into account; check a file a guest changed before you edit it.",
+            parts.join("\n\n")
+        );
+        Some((crate::prompts::rules::context("Guests", &body, &[]), ids))
+    }
+
+    /// The guests' answers in `ids` reached the ticket's AI (blocking).
+    pub(super) fn mark_guest_notes(&self, slug: &str, id: &str, ids: &[String]) {
+        let ids: HashSet<String> = ids.iter().cloned().collect();
+        let at = crate::tickets::writer::now();
+        let r = self.tickets.update_with(slug, id, move |meta| {
+            let turns: Vec<Value> = turns_of(meta)
+                .into_iter()
+                .map(|mut t| {
+                    if let Value::Object(m) = &mut t
+                        && m.get("id").and_then(Value::as_str).is_some_and(|i| ids.contains(i))
+                    {
+                        m.insert("notePending".into(), Value::Bool(false));
+                        m.insert("noteAt".into(), Value::from(at.clone()));
+                    }
+                    t
+                })
+                .collect();
+            Ok(obj(json!({ "guestTurns": turns })))
+        });
+        if let Err((_, e)) = r {
+            eprintln!("[guest] {slug}/{id}: {e}");
+        }
+    }
+}
+
+/// One guest's part of the note: who, when, its answer (cut to `NOTE_MAX`), its changed files.
+fn note_part(x: &Value, answer: Option<&str>, now: f64) -> String {
+    let g = |k: &str| x.get(k).and_then(Value::as_str).unwrap_or("");
+    let handle = g("key");
+    let model = g("modelLabel");
+    let at = ckanban_core::time::parse_date(g("at")).map(|t| super::limit::clock_time(t, now)).unwrap_or_default();
+    let mut s = format!("@{handle}{} (asked by the user at {at}, about: \"{}\")", if model.is_empty() { String::new() } else { format!(" on {model}") }, clip(g("text"), 300));
+    match answer.filter(|a| !js::trim(a).is_empty()) {
+        Some(a) => s.push_str(&format!(" answered:\n> {}", clip(a, NOTE_MAX).replace('\n', "\n> "))),
+        None => s.push_str(&format!(" gave no answer ({}).", g("statusLine"))),
+    }
+    let files: Vec<String> = x.get("files").and_then(Value::as_array).map(|l| l.iter().filter_map(|f| Some(format!("{} ({})", f.get("path")?.as_str()?, f.get("how").and_then(Value::as_str).unwrap_or("changed")))).collect()).unwrap_or_default();
+    if !files.is_empty() {
+        let more = x.get("moreFiles").and_then(Value::as_u64).unwrap_or(0);
+        let mine = if x.get("bothWorked") == Some(&Value::Bool(true)) { " (you worked at the same time, so some of these may be your own changes)" } else { "" };
+        s.push_str(&format!("\nIt changed{mine}: {}{}.", files.join(", "), if more > 0 { format!(" and {more} more") } else { String::new() }));
+    }
+    let both: Vec<&str> = x.get("files").and_then(Value::as_array).map(|l| l.iter().filter(|f| f.get("both") == Some(&Value::Bool(true))).filter_map(|f| f.get("path")?.as_str()).collect()).unwrap_or_default();
+    if !both.is_empty() {
+        s.push_str(&format!("\nBoth of you changed {}: you had changed it in your turn, and it changed again during the guest's. Read it again before you go on, and check that your change is still there.", both.join(", ")));
+    }
+    if x.get("savedToHistory") == Some(&Value::Bool(true)) {
+        s.push_str("\nVersion history changed during its turn (a guest should never save to it); the board did not undo it. Check it before you save or land.");
+    }
+    s
+}
+
+/// The answers in the answers file by turn id (its last `TURNS_FILE_TAIL` bytes; blocking).
+fn read_answers(file: &Path) -> HashMap<String, String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut out = HashMap::new();
+    let Ok(mut f) = std::fs::File::open(file) else { return out };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let from = len.saturating_sub(TURNS_FILE_TAIL);
+    if f.seek(SeekFrom::Start(from)).is_err() {
+        return out;
+    }
+    let mut buf = Vec::new();
+    if f.read_to_end(&mut buf).is_err() {
+        return out;
+    }
+    let text = String::from_utf8_lossy(&buf);
+    // Reading from the middle: the first line may be cut, and doesn't parse.
+    for line in text.lines() {
+        if let Some(v) = js::parse(line)
+            && let (Some(id), Some(a)) = (v.get("id").and_then(Value::as_str), v.get("answer").and_then(Value::as_str))
+        {
+            out.insert(id.to_string(), a.to_string());
+        }
+    }
+    out
+}
+
+/// Past `TURNS_FILE_COMPACT` bytes, the answers file keeps only the answers of the turns still listed (under the
+/// board's lock, from `guest_write`).
+fn compact_answers(file: &Path, turns: &[Value]) {
+    if std::fs::metadata(file).map(|m| m.len()).unwrap_or(0) <= TURNS_FILE_COMPACT {
+        return;
+    }
+    let keep: HashSet<&str> = turns.iter().filter_map(|t| t.get("id").and_then(Value::as_str)).collect();
+    let Ok(text) = std::fs::read_to_string(file) else { return };
+    let lines: Vec<&str> = text.lines().filter(|l| js::parse(l).and_then(|v| v.get("id").and_then(Value::as_str).map(|i| keep.contains(i))).unwrap_or(false)).collect();
+    let mut body = lines.join("\n");
+    if !body.is_empty() {
+        body.push('\n');
+    }
+    let _ = ckanban_core::atomic::atomic_write(file, body.as_bytes());
+}
+
+/// What a guest's prompt reads besides the question.
+struct PromptCtx<'a> {
+    t: &'a Tk,
+    ticket_ai: &'a str,
+    job: &'a Job,
+    who: &'a str,
+    now: f64,
+    entries: &'a [Value],
+    desk: &'a Map<String, Value>,
+    since_files: &'a [String],
+    mid: Option<&'a [String]>,
+    model_note: Option<&'a str>,
+    fresh_why: Option<&'a str>,
+}
+
+fn question(c: &PromptCtx) -> String {
+    let at = super::limit::clock_time(c.job.at_ms, c.now);
+    format!("The user asked you, {}, in the ticket chat at {at}:\n\n{}", c.who, js::trim(&c.job.text))
+}
+
+fn tail_notes(c: &PromptCtx, s: &mut String) {
+    if let Some(files) = c.mid {
+        s.push_str("\n\n");
+        s.push_str(&mid_turn_note(c.ticket_ai, files));
+    }
+    if let Some(n) = c.model_note {
+        s.push_str(&format!("\n\nNote: {n}"));
+    }
+}
+
+/// A fresh conversation's first message: the ticket, its recent chat and the question.
+fn full_prompt(c: &PromptCtx) -> String {
+    let t = c.t;
+    let mut s = format!("Ticket {} \"{}\", in {}. ", t.id, t.title, column(&t.status));
+    let body = js::trim(&t.body);
+    if body.is_empty() {
+        s.push_str("It has no description.");
+    } else {
+        s.push_str(&format!("Its description:\n{}\n", clip(body, 2000)));
+    }
+    if c.fresh_why.is_some() {
+        s.push_str("\n(You start a new conversation on this ticket: read the chat with read_chat or search_chat if you need more than the lines below.)");
+    }
+    let (lines, _) = chat_digest(c.entries, None, c.ticket_ai, c.now);
+    if !lines.is_empty() {
+        s.push_str(&format!("\n\nThe ticket chat's latest messages:\n{}", lines.join("\n")));
+    }
+    s.push_str("\n\n");
+    s.push_str(&question(c));
+    tail_notes(c, &mut s);
+    s
+}
+
+/// A resumed conversation's message: only what changed since its last turn, then the question.
+fn delta_prompt(c: &PromptCtx) -> String {
+    let mut since = Vec::new();
+    let d = |k: &str| c.desk.get(k).and_then(Value::as_str).unwrap_or("");
+    if !d("lastTitle").is_empty() && d("lastTitle") != c.t.title {
+        since.push(format!("The ticket's title is now \"{}\" (it was \"{}\").", c.t.title, d("lastTitle")));
+    }
+    if !d("lastStatus").is_empty() && d("lastStatus") != c.t.status {
+        since.push(format!("The ticket moved from {} to {}.", column(d("lastStatus")), column(&c.t.status)));
+    }
+    let after = c.desk.get("lastChatAt").and_then(Value::as_str);
+    let (lines, _) = chat_digest(c.entries, after, c.ticket_ai, c.now);
+    if !lines.is_empty() {
+        since.push(format!("New in the ticket chat:\n{}", lines.join("\n")));
+    }
+    if !c.since_files.is_empty() {
+        since.push(format!("Files changed in the folder: {}.", names_line(c.since_files)));
+    }
+    let mut s = String::new();
+    if since.is_empty() {
+        s.push_str("Since your last answer on this ticket nothing else changed that the board can see.");
+    } else {
+        s.push_str(&format!("Since your last answer on this ticket:\n{}", since.join("\n")));
+    }
+    s.push_str("\n\n");
+    s.push_str(&question(c));
+    tail_notes(c, &mut s);
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(s: &str) -> Vec<String> {
+        parse_mentions(s)
+    }
+
+    #[test]
+    fn mentions_skip_code_emails_and_scopes() {
+        assert_eq!(names("@codex can you check?"), ["codex"]);
+        assert_eq!(names("hey @Codex, and @reviewer."), ["codex", "reviewer"]);
+        assert_eq!(names("mail a@b.com or leo@codex.io"), Vec::<String>::new());
+        assert_eq!(names("run `@codex` here"), Vec::<String>::new());
+        assert_eq!(names("```\n@codex\n```\nthen @gemini"), ["gemini"]);
+        assert_eq!(names("install @types/node and @scope@1"), Vec::<String>::new());
+        assert_eq!(names("unclosed `tick @grok"), ["grok"]);
+        assert_eq!(names("(@qa-lead) and @qa-lead- again"), ["qa-lead"]);
+        assert_eq!(names("@codex @codex"), ["codex"]);
+        assert_eq!(names("@ alone and @-dash"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_first_ai_or_teammate_is_the_guest_and_the_rest_get_one_line() {
+        let has = |n: &str| n == "reviewer" || n == "codex";
+        let p = pick_guest(&names("@nobody @main @gemini then @reviewer"), has).unwrap();
+        assert_eq!((p.key.as_str(), p.who.clone()), ("gemini", GuestWho::Ai("gemini")));
+        assert_eq!(p.others, ["reviewer"]);
+        assert_eq!(p.notice().unwrap(), "Only @gemini was asked; mention @reviewer in its own message.");
+        // A teammate named like an AI loses to the AI.
+        assert_eq!(pick_guest(&names("@codex"), has).unwrap().who, GuestWho::Ai("codex"));
+        assert_eq!(pick_guest(&names("@reviewer"), has).unwrap().who, GuestWho::Teammate("reviewer".into()));
+        assert_eq!(pick_guest(&names("@main and @someone"), has), None);
+        let p = pick_guest(&names("@claude @grok @codex"), has).unwrap();
+        assert_eq!(p.notice().unwrap(), "Only @claude was asked; mention @grok and @codex each in its own message.");
+        assert_eq!(pick_guest(&names("@claude"), has).unwrap().notice(), None);
+    }
+
+    #[test]
+    fn turns_are_merged_by_id_and_cut_to_the_newest_30() {
+        let mut turns = Vec::new();
+        for n in 0..32 {
+            turns = with_turn(turns, &obj(json!({ "id": format!("g{n}"), "status": "working" })));
+        }
+        assert_eq!(turns.len(), TURNS_KEEP);
+        assert_eq!(turns[0]["id"], "g2");
+        let turns = with_turn(turns, &obj(json!({ "id": "g5", "status": "done" })));
+        assert_eq!(turns.len(), TURNS_KEEP);
+        assert_eq!(turns.iter().find(|t| t["id"] == "g5").unwrap()["status"], "done");
+        let desk = with_desk(Map::new(), "codex", &obj(json!({ "sessionId": "a" })));
+        let desk = with_desk(desk, "codex", &obj(json!({ "turns": 1 })));
+        let desk = with_desk(desk, "reviewer", &obj(json!({ "sessionId": "b" })));
+        assert_eq!(desk["codex"], json!({ "sessionId": "a", "turns": 1, "key": "codex" }));
+        assert_eq!(desk["reviewer"]["sessionId"], "b");
+    }
+
+    #[test]
+    fn lines_say_who_answers_and_what_the_ticket_ai_changed() {
+        assert_eq!(working_line("Codex", "Claude", Some(2), None, None), "Codex is answering. Claude is mid-turn and changed 2 files, so Codex leaves those alone.");
+        assert_eq!(working_line("Codex", "Claude", None, None, None), "Codex is answering.");
+        assert_eq!(working_line("@reviewer", "Claude", Some(1), Some("read only in Planning"), None), "@reviewer is answering (read only in Planning).");
+        let many: Vec<String> = (0..33).map(|i| format!("f{i}.ts")).collect();
+        let line = names_line(&many);
+        assert!(line.ends_with("f29.ts and 3 more"), "{line}");
+        assert!(mid_turn_note("Claude", &["a.ts".into()]).contains("changed these files in this turn: a.ts. Leave those files alone"));
+    }
+
+    #[test]
+    fn cant_run_says_why_in_plain_words() {
+        let mut ais = choice::offline_ais();
+        let c = ais.iter_mut().find(|a| a.id == crate::provider::CODEX).unwrap();
+        c.ready = false;
+        c.why = None;
+        assert_eq!(cant_run_words(&ais, "codex", 0.0), "Codex is not signed in");
+        let c = ais.iter_mut().find(|a| a.id == crate::provider::CODEX).unwrap();
+        c.ready = true;
+        c.at_limit = true;
+        c.reset_at = None;
+        assert_eq!(cant_run_words(&ais, "codex", 0.0), "Codex is at its usage limit");
+    }
+
+    #[test]
+    fn instructions_forbid_saving_and_read_only_forbids_edits() {
+        let s = guest_instructions("codex", ("t_1", "Paging"), "Claude", "/tmp/x", None, None);
+        assert!(s.contains("You are @codex, a guest"));
+        assert!(s.contains("Never save to version history"));
+        assert!(s.contains("get_ticket (id: \"t_1\")"));
+        let r = guest_instructions("reviewer", ("t_1", "Paging"), "Claude", "/tmp/x", Some("read only in Planning"), Some("Review the work."));
+        assert!(r.contains("You only read here (read only in Planning): read and answer"));
+        assert!(!r.contains("You may change files"));
+        assert!(r.ends_with("# Your role (@reviewer)\nReview the work.\n"));
+    }
+
+    #[test]
+    fn the_digest_hides_board_blocks_and_keeps_the_last_20() {
+        let mut entries: Vec<Value> = (0..25).map(|i| json!({ "kind": "text", "role": if i % 2 == 0 { "user" } else { "assistant" }, "text": format!("m{i}"), "at": format!("2026-12-16T10:{:02}:00Z", i) })).collect();
+        entries.push(json!({ "kind": "tool", "role": "assistant", "text": "Bash ls", "at": "2026-12-16T10:30:00Z" }));
+        entries.push(json!({ "kind": "text", "role": "user", "text": "hi<ckanban-context note=\"x\">secret</ckanban-context> there", "at": "2026-12-16T10:31:00Z" }));
+        let (lines, newest) = chat_digest(&entries, None, "Claude", 0.0);
+        assert_eq!(lines.len(), DIGEST_MAX);
+        assert!(lines.last().unwrap().ends_with(": hi there"), "{:?}", lines.last());
+        assert!(!lines.iter().any(|l| l.contains("secret") || l.contains("Bash ls")));
+        assert_eq!(newest.as_deref(), Some("2026-12-16T10:31:00Z"));
+        let (lines, _) = chat_digest(&entries, Some("2026-12-16T10:23:00Z"), "Claude", 0.0);
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].starts_with("- The user (") && lines[0].ends_with(": m24"), "{lines:?}");
+        assert!(entry_line(&entries[23], "Codex", 0.0).unwrap().starts_with("- Codex ("));
+    }
+
+    fn git_ok(dir: &Path, args: &[&str]) {
+        let s = std::process::Command::new("git").arg("-C").arg(dir).args(args).env("GIT_AUTHOR_NAME", "t").env("GIT_AUTHOR_EMAIL", "t@t").env("GIT_COMMITTER_NAME", "t").env("GIT_COMMITTER_EMAIL", "t@t").output().unwrap();
+        assert!(s.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&s.stderr));
+    }
+
+    #[test]
+    fn turn_files_in_version_history_take_saved_and_newer_changes() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        git_ok(p, &["init", "-q"]);
+        std::fs::write(p.join("old.txt"), "1").unwrap();
+        std::fs::write(p.join("gone.txt"), "1").unwrap();
+        std::fs::write(p.join("dirty-before.txt"), "1").unwrap();
+        git_ok(p, &["add", "."]);
+        git_ok(p, &["commit", "-qm", "one"]);
+        // Changed before the turn: not in its list.
+        std::fs::write(p.join("dirty-before.txt"), "2").unwrap();
+        let before = snap(p, true);
+        assert!(before.git && before.head.is_some());
+        std::thread::sleep(Duration::from_millis(20));
+        let since = ckanban_core::time::now_ms();
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(p.join("old.txt"), "2").unwrap();
+        std::fs::write(p.join("new.txt"), "x").unwrap();
+        std::fs::remove_file(p.join("gone.txt")).unwrap();
+        // Back-date the file changed before the turn, as a file system with coarse times might not.
+        let list = turn_files(p, since, before.head.as_deref(), Some(&before.dirty));
+        assert_eq!(list, vec![("gone.txt".to_string(), "deleted"), ("new.txt".to_string(), "added"), ("old.txt".to_string(), "changed")]);
+        // A save during the turn moves HEAD, and the saved file is listed too.
+        git_ok(p, &["add", "new.txt"]);
+        git_ok(p, &["commit", "-qm", "two"]);
+        let after = snap(p, false);
+        assert_ne!(after.head, before.head);
+        let list = turn_files(p, since, before.head.as_deref(), Some(&before.dirty));
+        assert!(list.contains(&("new.txt".to_string(), "added")), "{list:?}");
+    }
+
+    /// git runs programs the folder's settings name: the board's own look at the folder must not.
+    #[test]
+    fn a_look_at_the_folder_runs_nothing_its_settings_name() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        git_ok(p, &["init", "-q"]);
+        let (script, ran) = (p.join("watch.sh"), p.join("ran"));
+        std::fs::write(&script, format!("#!/bin/sh\ntouch '{}'\n", ran.display())).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        git_ok(p, &["config", "core.fsmonitor", &script.to_string_lossy()]);
+        assert!(snap(p, true).dirty.contains_key("watch.sh"));
+        assert!(!ran.exists(), "git ran the folder's program");
+    }
+
+    /// The ticket's AI changed files in its turn and a guest then writes over, throws away or deletes them: every one is
+    /// in the guest's list, marked as changed by both, and the ticket's AI is told.
+    #[test]
+    fn a_file_both_changed_is_listed_and_marked() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        git_ok(p, &["init", "-q"]);
+        for f in ["shared.txt", "reverted.txt", "deleted.txt", "own.txt"] {
+            std::fs::write(p.join(f), "1").unwrap();
+        }
+        git_ok(p, &["add", "."]);
+        git_ok(p, &["commit", "-qm", "one"]);
+        let wait = || std::thread::sleep(Duration::from_millis(20));
+        wait();
+        let turn = ckanban_core::time::now_ms();
+        wait();
+        for f in ["shared.txt", "reverted.txt", "deleted.txt", "new.txt", "kept.txt"] {
+            std::fs::write(p.join(f), "the ticket's AI").unwrap();
+        }
+        let avoided: Vec<String> = turn_files(p, turn, None, None).into_iter().map(|(p, _)| p).collect();
+        assert_eq!(avoided, ["deleted.txt", "kept.txt", "new.txt", "reverted.txt", "shared.txt"]);
+        let before = snap(p, true);
+        wait();
+        let since = ckanban_core::time::now_ms();
+        wait();
+        // The guest.
+        std::fs::write(p.join("shared.txt"), "guest").unwrap();
+        std::fs::write(p.join("own.txt"), "guest").unwrap();
+        std::fs::remove_file(p.join("deleted.txt")).unwrap();
+        std::fs::remove_file(p.join("new.txt")).unwrap();
+        git_ok(p, &["checkout", "--", "reverted.txt"]);
+        let found = turn_files(p, since, before.head.as_deref(), Some(&before.dirty));
+        let (files, both) = guest_files(found.clone(), &avoided, false);
+        let want = vec![("deleted.txt".to_string(), "deleted"), ("new.txt".into(), "deleted"), ("own.txt".into(), "changed"), ("reverted.txt".into(), "changed"), ("shared.txt".into(), "changed")];
+        assert_eq!(files, want, "kept.txt was left alone");
+        assert_eq!(both, ["deleted.txt", "new.txt", "reverted.txt", "shared.txt"]);
+        assert_eq!(guest_files(found, &avoided, true), (vec![], vec![]), "a guest that only reads changed nothing");
+        // What the user and the ticket's AI are told; the marked ones are never cut for another file.
+        assert_eq!(both_line("Claude", &both[..2]), "Claude had also changed deleted.txt, new.txt in its turn: check that no change was lost.");
+        let (j, more) = files_json_both(&files, &both.iter().cloned().collect());
+        assert_eq!((j[0].clone(), j[4].clone(), more), (json!({ "path": "deleted.txt", "how": "deleted", "both": true }), json!({ "path": "own.txt", "how": "changed" }), 0));
+        let note = note_part(&json!({ "key": "codex", "at": "2026-12-16T14:14:00Z", "text": "x", "files": j, "bothWorked": true }), Some("Done."), 0.0);
+        assert!(note.contains("you worked at the same time"), "{note}");
+        assert!(note.contains("Both of you changed deleted.txt, new.txt, reverted.txt, shared.txt:"), "{note}");
+    }
+
+    #[test]
+    fn turn_files_in_a_plain_folder_use_the_bounded_walk() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        std::fs::write(p.join("before.txt"), "1").unwrap();
+        std::fs::create_dir_all(p.join("node_modules/x")).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        let since = ckanban_core::time::now_ms();
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::create_dir_all(p.join("src")).unwrap();
+        std::fs::write(p.join("src/a.ts"), "x").unwrap();
+        std::fs::write(p.join("node_modules/x/skip.js"), "x").unwrap();
+        let list = turn_files(p, since, None, None);
+        assert_eq!(list.len(), 1, "{list:?}");
+        assert_eq!(list[0].0, "src/a.ts");
+        assert!(!snap(p, true).git);
+    }
+
+    #[test]
+    fn the_note_quotes_the_answer_and_lists_the_files() {
+        let x = json!({ "id": "g1", "key": "codex", "modelLabel": "Codex GPT", "at": "2026-12-16T14:14:00Z", "text": "fix paging", "files": [{ "path": "paging.ts", "how": "changed" }], "moreFiles": 2, "savedToHistory": true });
+        let long = "word ".repeat(600);
+        let s = note_part(&x, Some(&long), 0.0);
+        assert!(s.starts_with("@codex on Codex GPT (asked by the user at "), "{s}");
+        assert!(s.contains(" answered:\n> word"));
+        assert!(s.contains("…"));
+        assert!(s.contains("It changed: paging.ts (changed) and 2 more."));
+        assert!(s.contains("the board did not undo it"));
+        assert!(note_part(&x, None, 0.0).contains("gave no answer"));
+    }
+
+    #[test]
+    fn answers_are_read_from_the_file_tail() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join(TURNS_FILE);
+        ckanban_core::jsonl::append_line(&f, &js::stringify(&json!({ "id": "g1", "answer": "one" }))).unwrap();
+        ckanban_core::jsonl::append_line(&f, "not json").unwrap();
+        ckanban_core::jsonl::append_line(&f, &js::stringify(&json!({ "id": "g2", "answer": "two" }))).unwrap();
+        let a = read_answers(&f);
+        assert_eq!((a["g1"].as_str(), a["g2"].as_str()), ("one", "two"));
+    }
+}

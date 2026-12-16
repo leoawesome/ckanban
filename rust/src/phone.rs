@@ -30,7 +30,9 @@ pub async fn serve(listener: TcpListener, web: Arc<Web>, native: Arc<Native>, bo
         let _ = stream.set_nodelay(true);
         let (web, native, board) = (web.clone(), native.clone(), board.clone());
         tokio::spawn(async move {
+            let cleared = crate::board_mode::Cleared::default();
             let svc = service_fn(move |mut req: hyper::Request<hyper::body::Incoming>| {
+                req.extensions_mut().insert(cleared.clone());
                 crate::web::normalize_target(&mut req);
                 let (web, native, board) = (web.clone(), native.clone(), board.clone());
                 async move { Ok::<_, std::convert::Infallible>(board.handle(req, peer, Listener::Remote, &native, &web).await) }

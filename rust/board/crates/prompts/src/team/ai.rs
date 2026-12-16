@@ -7,11 +7,11 @@
 //! - On read (`resolve`): an old teammate with no AI is Claude when its model is a Claude one and Claude can run,
 //!   otherwise it follows the gallery rule; nothing is written back.
 
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 
 use super::jsv::Obj;
 use super::presets::MAIN_PRESET;
-use crate::provider::CLAUDE;
+use crate::provider::{CLAUDE, provider_name};
 use crate::provider::choice::{self, AiInfo};
 
 /// Where the board's AI states come from: the run loop's readiness (`RunLoop::ai_infos`) in the server. Blocking.
@@ -107,6 +107,113 @@ pub fn resolve(p: &mut Obj, ais: &[AiInfo]) {
     p.insert("providerPicked".into(), Value::Bool(false));
     fit(p, ai, ais, false, false);
 }
+
+// ---- What a teammate (or a plain AI) runs on: shared by huddle seats and chat guests ----
+
+fn trimmed<'a>(o: &'a Obj, k: &str) -> Option<&'a str> {
+    o.get(k).and_then(Value::as_str).map(str::trim).filter(|x| !x.is_empty())
+}
+
+fn info<'a>(ais: &'a [AiInfo], id: &str) -> Option<&'a AiInfo> {
+    ais.iter().find(|a| a.id == id)
+}
+
+/// The seat's saved AI, model and effort (`savedAi`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Saved {
+    pub provider: &'static str,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    /// The user picked this AI by hand (the teammate's `providerPicked`).
+    pub picked: bool,
+    /// Where it came from: "teammate" or "gallery" (a one-off seat).
+    pub from: &'static str,
+}
+
+impl Saved {
+    pub fn to_json(&self) -> Value {
+        json!({ "provider": self.provider, "model": self.model, "effort": self.effort, "picked": self.picked, "from": self.from })
+    }
+}
+
+/// The saved AI of a seat made from teammate `preset` (resolved: its AI settled); None: a one-off seat. A roster
+/// entry's own model is ignored (seats name teammates only).
+pub fn saved_for(preset: Option<&Obj>, ais: &[AiInfo]) -> Saved {
+    if let Some(p) = preset
+        && let Some(ai) = trimmed(p, "provider").and_then(choice::ai_id)
+    {
+        let get = |k: &str| trimmed(p, k).map(str::to_string);
+        return Saved { provider: ai, model: get("model"), effort: get("effort"), picked: matches!(p.get("providerPicked"), Some(Value::Bool(true))), from: "teammate" };
+    }
+    Saved { provider: choice::gallery_ai(ais), model: None, effort: None, picked: false, from: "gallery" }
+}
+
+/// What a run uses.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunOn {
+    pub ai: &'static str,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+impl RunOn {
+    pub fn to_json(&self) -> Value {
+        json!({ "provider": self.ai, "model": self.model, "effort": self.effort })
+    }
+}
+
+/// "Claude Opus", "Codex GPT-6.1 Sol" (no model named: the AI's default model, else just "Claude").
+pub fn ai_label(ais: &[AiInfo], ai: &str, model: Option<&str>) -> String {
+    let name = provider_name(ai);
+    let Some(m) = model.or_else(|| info(ais, ai).and_then(AiInfo::default_model).map(|d| d.id.as_str())) else { return name.to_string() };
+    let label = info(ais, ai).and_then(|i| i.model(m)).map(|x| x.label.clone()).unwrap_or_else(|| m.to_string());
+    // One plain form for every AI's model ("GPT-6.1 Sol"); a Claude id is left as Claude names it.
+    let label = if ai == CLAUDE { label } else { crate::provider::catalog::plain_model_name(&label) };
+    if label.to_lowercase().starts_with(&name.to_lowercase()) { label } else { format!("{name} {label}") }
+}
+
+/// The model and effort a run on `ai` uses: the saved ones on the saved AI (a model it no longer lists becomes its
+/// default, with a note; an effort it doesn't offer, the closest it does), the board's on another AI with the closest
+/// effort to the saved one. No model named: the board's model for that AI (Claude: the board's `model`).
+pub fn run_on(ai: &'static str, saved: &Saved, profile: Option<&Map<String, Value>>, ais: &[AiInfo], handle: &str) -> (RunOn, Option<String>) {
+    let i = info(ais, ai);
+    let board = || -> (Option<String>, Option<String>) {
+        if ai == CLAUDE {
+            (profile.and_then(|p| p.get("model")).and_then(Value::as_str).filter(|m| !m.is_empty()).map(str::to_string), None)
+        } else {
+            crate::provider::board_model(profile, ai)
+        }
+    };
+    let mut note = None;
+    let (mut model, mut effort) = if ai == saved.provider { (saved.model.clone(), saved.effort.clone()) } else { (None, saved.effort.clone()) };
+    if let (Some(m), Some(i)) = (model.clone(), i)
+        && !i.models.is_empty()
+        && !i.knows_model(&m)
+    {
+        let to = i.default_model().map(|d| d.id.clone());
+        note = Some(format!(
+            "@{handle}: {} no longer lists the model \"{m}\", so it runs on {} (its default).",
+            provider_name(ai),
+            to.as_deref().map(|t| ai_label(ais, ai, Some(t))).unwrap_or_else(|| format!("{}'s default model", provider_name(ai)))
+        ));
+        model = to;
+    }
+    let (bm, be) = board();
+    if model.is_none() && (ai != saved.provider || saved.model.is_none()) {
+        model = bm;
+    }
+    if effort.is_none() {
+        effort = be;
+    }
+    if let (Some(e), Some(i)) = (effort.clone(), i) {
+        let offered = i.efforts(model.as_deref());
+        if !offered.is_empty() && !offered.iter().any(|o| *o == e) {
+            effort = choice::closest_effort(Some(&e), &offered);
+        }
+    }
+    (RunOn { ai, model, effort }, note)
+}
+
 
 #[cfg(test)]
 mod tests {

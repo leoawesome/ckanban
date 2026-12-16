@@ -123,6 +123,9 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
         }
         ["run-undo"] => Ok(Reply::Json(200, runs.run_undo_list(slug, id))),
         ["run-steps"] => Ok(Reply::Json(200, runs.run_steps_list(slug, id))),
+        // Chat guests (`guest.rs`): this ticket's desk and turns, and who the @ picker offers here.
+        ["guests"] => Ok(Reply::Json(200, runs.guests_view(slug, id).map_err(err)?)),
+        ["guest-options"] => Ok(Reply::Json(200, runs.guest_options(slug, id).map_err(err)?)),
         ["run-steps", "seen"] => {
             // The user's click only: a run or a huddle helper can't hide the steps worth a look.
             if req.not_user() || req.huddle || !(req.user)() {
@@ -376,6 +379,21 @@ fn chat(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str) -> Res
     } else {
         None
     };
+    // The user's own typed message that names a guest (@codex, @reviewer): it goes to that guest only. Nothing reaches
+    // the ticket's AI: no queued message, no steer, no run, and its AI, conversation and model stay as they are.
+    let users_own = sender.is_none() && r.agent.is_none() && req.agent.is_none() && req.run.is_none() && !req.not_user() && !req.huddle && outside.is_none();
+    if users_own
+        && !text.starts_with('/')
+        && let Some(pick) = runs.guest_pick(slug, &text)
+    {
+        let turn = runs.ask_guest(slug, id, &text, pick).map_err(err)?;
+        let now = runs.tickets.get(slug, id).unwrap_or(target);
+        let mut v = w.view_pub(slug, &now);
+        if let Value::Object(m) = &mut v {
+            m.insert("guestTurn".into(), Value::from(turn));
+        }
+        return Ok(Reply::Json(202, v));
+    }
     // qid: the id its queued message gets, named here so the mark points at exactly that message (dropped with it
     // on Discard, skipped by the chat page while it waits or is left unsent).
     let qid = outside.as_ref().map(|_| super::board::uuid());

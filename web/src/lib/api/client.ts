@@ -18,6 +18,7 @@ import type { Health, Profile, RepoKind, SetupDetection, Snippet, SnippetInput, 
 import type { BrowsersState, ChromeProfile, ChromeProfileSite, CopiedLogin, CopyLoginsResult, DeviceView, LoginHealth } from "./types/browsers";
 import type { DiskSpace, FreeUp, RestartState, UpdateInstall, VersionInfo } from "./types/disk";
 import type { ProviderInfo } from "./types/providers";
+import type { GuestOptions, GuestsView } from "./types/guests";
 import type { ProviderId } from "../models";
 import type { ClaudeAccountsState } from "./types/claudeAccounts";
 import type { ClaudeSignInState } from "./types/claudeSignin";
@@ -276,6 +277,9 @@ export const api = {
   postHuddle: (slug: string, id: string, text: string) => req<HuddleMessage>("POST", `${hud(slug, id)}/messages`, { text }),
   addHuddleParticipants: (slug: string, id: string, entry: RosterEntry) =>
     req<{ added: HuddleParticipant[]; huddle: Huddle }>("POST", `${hud(slug, id)}/participants`, entry),
+  /** "Also ask <AI>": adds a twin of a helper's seat on another AI (`provider` left out: the first other AI that can run). */
+  addHuddleTwin: (slug: string, id: string, handle: string, provider?: ProviderId) =>
+    req<{ twin: HuddlePreset; created: boolean; added: HuddleParticipant; huddle: Huddle }>("POST", `${hud(slug, id)}/twins`, provider ? { handle, provider } : { handle }),
   setHuddleMode: (slug: string, id: string, handle: string, mode: HuddleMode) =>
     req<Huddle>("PATCH", `${hud(slug, id)}/participants/${encodeURIComponent(handle)}`, { mode }),
   stopHuddleParticipant: (slug: string, id: string, handle: string) =>
@@ -471,7 +475,7 @@ export const api = {
   /** fresh: "Send in a fresh chat" (the old chat stays visible, Claude no longer sees it). */
   /** `fresh`: "Send in a fresh chat". `keep`: "Send anyway" on an old chat, so the server keeps it (no automatic fresh chat). */
   chat: (slug: string, id: string, text: string, opts: { fresh?: boolean; keep?: boolean } = {}) =>
-    req<Ticket>("POST", `${t(slug, id)}/chat`, { text, ...(opts.fresh ? { fresh: true } : {}), ...(opts.keep ? { keep: true } : {}) }),
+    req<Ticket & { guestTurn?: string }>("POST", `${t(slug, id)}/chat`, { text, ...(opts.fresh ? { fresh: true } : {}), ...(opts.keep ? { keep: true } : {}) }),
   sendQueued: (slug: string, id: string, msgId: string) => req<Ticket>("POST", `${t(slug, id)}/queued/${msgId}`),
   discardQueued: (slug: string, id: string, msgId: string) => req<Ticket>("DELETE", `${t(slug, id)}/queued/${msgId}`),
   editQueued: (slug: string, id: string, msgId: string, text: string) => req<Ticket>("PATCH", `${t(slug, id)}/queued/${msgId}`, { text }),
@@ -497,6 +501,10 @@ export const api = {
   /** Undo rewind: the chat, and with files the project files, come back as they were just before the last rewind. */
   undoRewind: (slug: string, id: string, files = true) => req<UndoRewindResult>("POST", `${t(slug, id)}/rewind-undo`, { files }),
   /** What the ticket's last runs did (newest first): commands worth a look and the files they touched. */
+  /** This ticket's chat guests and their last 30 turns with answers (reads only this ticket). */
+  guests: (slug: string, id: string) => req<GuestsView>("GET", `${t(slug, id)}/guests`),
+  /** Who the @ picker offers on this ticket: AIs, teammates, whether guests only read here. */
+  guestOptions: (slug: string, id: string) => req<GuestOptions>("GET", `${t(slug, id)}/guest-options`),
   runSteps: (slug: string, id: string) => req<{ runs: RunStepsEntry[] }>("GET", `${t(slug, id)}/run-steps`),
   /** Undo a run: the ticket's runs that edited a folder without version history in place, oldest first. */
   runUndoList: (slug: string, id: string) => req<{ runs: RunUndo[] }>("GET", `${t(slug, id)}/run-undo`),

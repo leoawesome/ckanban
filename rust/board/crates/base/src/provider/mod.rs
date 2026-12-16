@@ -9,6 +9,8 @@
 pub mod catalog;
 pub mod choice;
 pub mod clean;
+pub mod guest;
+pub mod wall;
 pub mod claude;
 pub mod history;
 pub mod registry;
@@ -329,6 +331,8 @@ pub struct RunSetup {
     pub no_edit: bool,
     /// Can't run commands either (ask_ticket's answer: read only).
     pub no_commands: bool,
+    /// A chat guest: never saves to version history or pushes, and writes only in cwd (with `no_edit`: nowhere).
+    pub guest: bool,
     /// The tool servers it gets; None: none at all (ask_ticket).
     pub tools: Option<BoardTools>,
     /// Narrower rights (the Telegram front desk).

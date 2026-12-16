@@ -234,3 +234,18 @@ fn the_last_answer_is_timed_by_the_transcripts_last_change() {
     // Read whole, as the chat search reads it, nothing changes.
     assert_eq!(parse_transcript(TRANSCRIPT).last_message["at"], "2026-12-10T20:04:13Z");
 }
+
+/// A chat guest's Gemini writes only its own folder: the shared cache folders hold programs the user runs later. The
+/// conversations already there are closed to it, but for the one it resumes.
+#[test]
+fn a_guest_writes_only_geminis_own_folder_and_reads_no_other_conversation() {
+    let own = GeminiDialect::new("agy").own(&RunSetup::default(), None);
+    assert_eq!(own.write, vec![ckanban_core::home::home_dir().join(".gemini")]);
+    let t = tempfile::tempdir().unwrap();
+    for f in ["brain/0c3831d0-16b7-41bd-ba06-529df33a0624", "brain/e1fac750-a12e-437d-a8cd-5be62c45a6f4", "conversations/10643b32-6fa5-4d67-811f-445ac7f4b244.db"] {
+        std::fs::create_dir_all(t.path().join(f)).unwrap();
+    }
+    let dir = wall::escaped(&wall::real(t.path()));
+    assert_eq!(other_conversations(t.path(), Some("e1fac750-a12e-437d-a8cd-5be62c45a6f4")), Some(format!("^{dir}/(annotations|brain|conversations|implicit)/(0c3831d0|10643b32)")));
+    assert_eq!(other_conversations(&t.path().join("none"), None), None);
+}

@@ -80,6 +80,7 @@
         "preset": { "type": ["string", "null"] },
         "prompt": { "type": "string", "description": "Empty for @you and invited ticket mains." },
         "focus": { "type": "string" },
+        "twinOf": { "type": "string", "description": "A twin's seat: the handle of the seat it copies (POST /huddles/:hid/twins)." },
         "model": { "type": ["string", "null"] },
         "mode": { "enum": ["tagged", "monitor"] },
         "lead": { "type": "boolean" },

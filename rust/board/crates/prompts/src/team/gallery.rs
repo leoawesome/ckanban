@@ -110,8 +110,12 @@ pub fn list(teammates: &[Obj], ais: &[AiInfo], profile: Option<&Map<String, Valu
 }
 
 /// The gallery entry a teammate was made from: its `gallery`, else its own name when that is an entry (an old
-/// built-in the user changed).
+/// built-in the user changed). A twin (`twinOf`) never counts, whatever its name: it is a copy of a teammate, so it
+/// must not fill a gallery entry or a squad's seat.
 pub fn made_from(t: &Obj) -> Option<&str> {
+    if t.get("twinOf").and_then(Value::as_str).is_some_and(|o| !o.is_empty()) {
+        return None;
+    }
     let g = t.get("gallery").and_then(Value::as_str).filter(|g| !g.is_empty());
     let n = t.get("name").and_then(Value::as_str);
     g.or_else(|| n.filter(|n| entry(n).is_some()))

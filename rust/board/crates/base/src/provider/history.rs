@@ -262,6 +262,11 @@ impl HistoryFiles for Combined {
 pub trait ChatHistory: Send + Sync {
     /// The stored transcript of a conversation, if any. Blocking (looks on disk).
     fn transcript(&self, id: &str) -> Option<PathBuf>;
+    /// Whether a chat guest's conversation is still there to resume; an AI may keep it in its ticket's folder (`ticket`:
+    /// Grok). Blocking.
+    fn guest_kept(&self, id: &str, _ticket: &Path) -> bool {
+        self.transcript(id).is_some()
+    }
     /// The conversations folder (`folder`, else the provider's own) for the chat view, cards and search.
     fn files(&self, folder: Option<&Path>) -> Arc<dyn HistoryFiles>;
 }

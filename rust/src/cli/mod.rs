@@ -147,6 +147,13 @@ pub fn run(argv: &[String]) -> Option<u8> {
     let cmd = argv.first().map(String::as_str);
     let rest = argv.get(1..).unwrap_or(&[]);
     let client = || http::Client { port: board_port() };
+    // A chat guest's shell (its Ask pass in the environment): reading its ticket and the version, nothing else. Without
+    // this `ckanban restart` or `update` would go around the daemon, which refuses the guest's requests itself.
+    let guest = std::env::var(ckanban_board::runloop::ask::ASK_ENV).is_ok_and(|v| !v.is_empty());
+    if guest && !matches!(cmd, Some("ticket" | "tickets" | "--version" | "-v" | "version")) {
+        eprintln!("{}", board::GUEST_READS);
+        return Some(1);
+    }
     Some(match cmd {
         Some("dev" | "start") => return None,
         Some("install") if LINUX => systemd::install(),

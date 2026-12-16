@@ -23,6 +23,16 @@ export function replaceQuery(value: string, start: number, end: number, text: st
   return { value: value.slice(0, start) + text + value.slice(end), caret: start + text.length };
 }
 
+/**
+ * What Enter or Tab does while the `@` list is open: "pick" the marked row; "hold" the key when every listed row is
+ * greyed (Enter would send the half-typed `@gro` to the ticket's own AI and start a run; Esc closes the list, then
+ * Enter sends); "pass" it on when nothing is listed, and Tab when nothing can be picked.
+ */
+export function listKey(key: "Enter" | "Tab", listed: number, pickable: number): "pick" | "hold" | "pass" {
+  if (pickable > 0) return "pick";
+  return listed > 0 && key === "Enter" ? "hold" : "pass";
+}
+
 export function firstLine(text: string): string {
   return text.trim().split("\n")[0] ?? "";
 }

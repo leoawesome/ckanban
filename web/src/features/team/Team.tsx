@@ -330,6 +330,7 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
                         <span className="tm-line">
                           <span className="tm-name mono">@{p.name}</span>
                           {addedLately(p) && <span className="tm-chip new">New</span>}
+                          {p.twinOf && <span className="tm-chip twin" title={`The same prompt as @${p.twinOf}, on another AI`}>twin of @{p.twinOf}</span>}
                           {chip && <span className={`tm-chip ${chip.tone}`}>{chip.text}</span>}
                         </span>
                         {(p.about ?? firstSentence(p.prompt)) && <span className="tm-about">{p.about ?? firstSentence(p.prompt)}</span>}
@@ -371,7 +372,8 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
             ) : cur ? (
               <TeammateEditor key={`${cur.name}/${cur.source}/${cur.provider}/${cur.model}/${cur.effort}`} slug={slug} boardName={boardName} initial={draftOf(cur)} isNew={false}
                 scope={cur.source === "board" ? "board" : "global"} current={cur} ais={gallery?.ais ?? null} taken={presets?.map((p) => p.name) ?? []}
-                from={cur.gallery && cur.gallery !== cur.name ? `Made from the gallery's ${cur.gallery}` : undefined}
+                from={cur.twinOf ? `Twin of @${cur.twinOf}: its prompt was copied from @${cur.twinOf} for a second opinion on another AI. Later changes to @${cur.twinOf} don't reach it.`
+                  : cur.gallery && cur.gallery !== cur.name ? `Made from the gallery's ${cur.gallery}` : undefined}
                 onAvatar={() => editAvatar(cur.name)} onDirty={setEditDirty}
                 onDelete={cur.source !== "builtin" ? () => { setErr(null); setConfirmDelete(cur); } : undefined}
                 // A rename moves its notes on the server: reload them so the Learned row follows.

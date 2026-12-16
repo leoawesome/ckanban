@@ -36,6 +36,8 @@ export interface HuddlePreset extends LayerInfo {
   /** An automatic review or a squad added it by itself (with when); null: the user did. */
   addedBy?: "review" | "squad" | null;
   addedAt?: string | null;
+  /** A twin: the teammate it is a copy of, on another AI (made by "Also ask <AI>" in a review). */
+  twinOf?: string | null;
   /** When it was last saved or renamed. */
   updatedAt?: string | null;
   /** The first sentence of the prompt (computed by the server for lists). */
@@ -227,6 +229,11 @@ export interface HuddleParticipant {
   provider?: ProviderId | null;
   /** A helper's AI: saved against now, and why they differ (agents only; contracts/api.md "Huddles: a helper's AI"). */
   ai?: SeatAi | null;
+  /** A twin seat: the handle of the seat it copies (contracts/api.md "Huddles: twin reviewers"). */
+  twinOf?: string | null;
+  /** Helpers: whether this seat can have a twin (`can`, `why`), the seat it is a twin of (`of`), and the AIs its twins
+   *  here already run on (`seated`). Older daemons leave it out. */
+  twin?: { of: string | null; can: boolean; why: string | null; seated: string[] } | null;
 }
 
 /** What a helper runs on (null model or effort: the board's for that AI). */

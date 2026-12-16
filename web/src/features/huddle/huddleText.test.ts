@@ -5,7 +5,7 @@ import {
 } from "./huddleText";
 import { mergeSteps, modelLabel, sessionMeta, sessionState, shortSession, toolIcon } from "../chat/sessionText";
 
-type P = { handle: string; role: string; kind: string; mode: string; status: string; statusReason?: string | null; lastActivity?: string | null; error?: string | null };
+type P = { handle: string; role: string; kind: string; mode: string; status: string; statusReason?: string | null; lastActivity?: string | null; error?: string | null; twinOf?: string | null };
 type H = { id: string; hostTicket: string; status: string; createdAt: string; participants: P[] };
 
 const p = (handle: string, x: Partial<P> = {}): P => ({ handle, role: handle, mode: "tagged", status: "idle", kind: "agent", ...x });
@@ -277,6 +277,7 @@ test("participantRole: the role unless it only repeats the handle; humans read h
   expect(participantRole(p("qa-1", { role: "QA-1" }))).toBeNull();
   expect(participantRole(p("main", { role: "" }))).toBeNull();
   expect(participantRole(p("you", { kind: "human" }))).toBe("human");
+  expect(participantRole(p("reviewer-codex", { role: "reviewer", twinOf: "reviewer" }))).toBe("twin of @reviewer");
 });
 
 test("clampSideWidth: 240-520px, and the feed keeps 280px", () => {

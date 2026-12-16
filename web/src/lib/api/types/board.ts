@@ -67,6 +67,8 @@ export interface Profile {
   setupDetected?: SetupDetection | null;
   /** Unattended runs start a review huddle themselves before landing important or risky work. Missing: on. */
   autoHuddles?: boolean;
+  /** "Second opinion": each automatic review also gets a twin of each reviewer on another AI. Missing: off. */
+  twinReviewers?: boolean;
   /** While this board has work going, the daemon keeps the Mac from idle sleep. Missing: on. */
   keepAwake?: boolean;
   /** Tickets that change the board's folder in place take turns (one at a time). Missing: off, they run at the same time. */

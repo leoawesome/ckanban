@@ -179,6 +179,16 @@
       "required": ["at", "text"],
       "properties": { "at": { "type": "string" }, "text": { "type": "string" } }
     },
+    "guestTurns": {
+      "type": "array",
+      "description": "Chat guests' turns (@codex, @gemini, @grok, @claude or a teammate asked in the ticket chat), oldest first, the newest 30 (rust runloop/guest.rs; contracts/api.md 'Chat guests'). Written before the guest runs (the user's line in text); the answer body is in guest-turns.jsonl.",
+      "items": { "type": "object", "additionalProperties": true, "required": ["id", "key", "status"], "properties": { "id": { "type": "string" }, "key": { "type": "string" }, "kind": { "enum": ["ai", "teammate"] }, "ai": { "type": "string" }, "at": { "type": "string" }, "text": { "type": "string" }, "status": { "enum": ["queued", "working", "done", "failed", "cut"] }, "statusLine": { "type": "string" }, "files": { "type": "array", "items": { "type": "object", "required": ["path", "how"], "properties": { "path": { "type": "string" }, "how": { "enum": ["added", "changed", "deleted"] }, "both": { "type": "boolean" } } } }, "bothWorked": { "type": "boolean" }, "notePending": { "type": "boolean" } } }
+    },
+    "guests": {
+      "type": "object",
+      "description": "The ticket's chat guests by key (an AI id or a teammate name): each keeps its own conversation on this ticket (sessionId, sessionStarted, ai), never the ticket's own (rust runloop/guest.rs).",
+      "additionalProperties": { "type": "object", "additionalProperties": true, "required": ["key"], "properties": { "key": { "type": "string" }, "ai": { "type": "string" }, "sessionId": { "type": "string" }, "sessionStarted": { "type": "boolean" }, "lastTurnEndMs": { "type": "number" }, "lastChatAt": { "type": "string" } } }
+    },
     "tryIts": {
       "type": "array",
       "description": "Every run's tryIt entry, oldest first, the newest 20 (the chat shows each where it happened).",

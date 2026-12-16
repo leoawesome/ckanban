@@ -10,3 +10,8 @@ Components are PascalCase `.tsx`, the rest camelCase. Unit tests sit next to the
 - Each seat: face with the AI it runs on now (badge), the model, one status line. Needs a look: fallen back, waiting or paused, new from the gallery, waiting on you. Only those show in the "Needs a look" list beside the chat; the full list (mode, stop, restart) folds under "Everyone" on a desktop and stays in People on a phone.
 - A tap opens the face sheet (`SeatSheet`, a Modal): Saved against Now, why, Open teammate, Its work, Message. No AI picker.
 - AI notes in the chat (limit, pause, "It reads this at", back on, added from the gallery) are tinted pills with the seat's face; a byline names the AI only while a seat runs on another AI than its saved one. The bar counts helpers per AI when they differ: Claude against the budget, the others "on your plan".
+
+## Twin reviewers ("Second opinion")
+- The face sheet of a helper the server allows a twin for (`twin.can`) has "Also ask <AI>" (the first other AI that can run) and "Another AI…" (the rest, greyed with why). One tap calls `POST /huddles/:hid/twins`; a new twin with no saved look gets the face the screen shows (`copyLookToTwin`). Words and which AI comes first: `twinText.ts`.
+- A twin seat says "twin of @x" (role line, table plate, sheet).
+- A summary with the server's headings (`### Both found: @a and @b`, `### Only @a`) shows grouped with faces (`BothFound.tsx`), in the huddle chat and in Outputs (`huddles/<hid>/summary.md`); others render as plain Markdown.

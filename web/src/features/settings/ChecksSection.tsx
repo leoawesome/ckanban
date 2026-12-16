@@ -40,6 +40,8 @@ export function ChecksSection({ f, slug, shown, otherNames }: {
         </Row>
         <SwitchRow label="Auto huddles" checked={f.autoHuddles} onChange={f.setAutoHuddles}
           help={`While you're away, ⭐ important or risky work gets a review huddle before it lands (budget ${pctAndDollars(DEFAULT_BUDGET, planRate)}).`} />
+        <SwitchRow label="Second opinion: add a twin of each reviewer on another AI" checked={f.twinReviewers} onChange={f.setTwinReviewers}
+          help="Each automatic review also asks the same reviewer on another AI that can run (Codex, Gemini or Grok when it runs on Claude). The summary puts what both found first. Twins on another AI run on that AI's plan." />
         <Row label="Warn about big changes" error={f.reviewError}
           help="The card shows how many lines you'd have to review, with a button to split the rest into tasks. Lock files and generated files aren't counted. 0: off.">
           {(ids) => <UnitInput ids={ids} value={f.reviewText} onChange={f.setReviewText} after="lines" invalid={!!f.reviewError} />}

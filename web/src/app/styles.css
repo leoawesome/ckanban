@@ -3755,6 +3755,51 @@ label.acct-srow { cursor: pointer; }
 .conv-msg.command-output .conv-head b { color: var(--muted); }
 .snippet-empty { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-3) var(--sp-3h); font-size: var(--fs-sm); }
 .snippet-empty span { color: var(--muted); }
+/* Chat guests (@codex, @teammate; features/chat/GuestTurn.tsx). The @ picker: other AIs, teammates, then snippets. */
+.guest-pop { max-height: 400px; }
+.guest-pop-head { font-size: var(--fs-2xs); font-weight: 700; color: var(--muted); padding: var(--sp-3) var(--sp-3) var(--sp-2); text-transform: uppercase; letter-spacing: 0.04em; }
+.guest-pop-note { font-size: var(--fs-xs); color: var(--muted); background: var(--surface-2); border-radius: var(--r-sm); padding: var(--sp-3) var(--sp-3h); margin-bottom: var(--sp-2); }
+.guest-pop .snippet-item.guest-item { flex-direction: row; align-items: center; gap: var(--sp-3h); min-height: var(--tap); padding: var(--sp-2) var(--sp-3); }
+.guest-item-face { flex: none; display: inline-flex; }
+.guest-item-text { display: flex; flex-direction: column; min-width: 0; }
+.guest-item-text > b { font-family: var(--mono); font-size: var(--fs-sm); font-weight: 600; }
+.guest-item-text > span { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.guest-pop .snippet-item.guest-item.off { opacity: 0.5; cursor: not-allowed; }
+/* The guest's turn: the status line while it works, its answer with a blue left edge, the note for the ticket's AI. */
+.chat-log > .chat-note.guest-status { display: flex; align-items: center; gap: var(--sp-3); text-align: left; padding: var(--sp-2) var(--sp-4) var(--sp-2) var(--sp-2); max-width: 94%; }
+.guest-status-face { flex: none; display: inline-flex; }
+.guest-status-text { display: flex; flex-direction: column; min-width: 0; }
+.guest-status-activity { font-family: var(--mono); font-size: var(--fs-2xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.guest-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--info); animation: hd-pulse 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .guest-dot { animation: none; } }
+.chat-log .turn > .turn-av.guest-av { display: inline-flex; background: none; }
+.chat-log .guest-turn .guest-bubble {
+  align-self: flex-start; max-width: min(92%, 72ch); background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--info);
+  border-radius: var(--r-md); padding: var(--sp-3) var(--sp-4); font-size: var(--fs-md); line-height: 1.55;
+}
+.chat-log .guest-turn .guest-bubble .md > :first-child { margin-top: 0; }
+.chat-log .guest-turn .guest-bubble .md > :last-child { margin-bottom: 0; }
+.chat-log .guest-turn .guest-bubble .md :not(pre) > code { background: var(--info-soft); border-color: transparent; }
+.guest-chips { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-3); }
+/* A file the guest changed: a small label, not a button (a .chip grows to a tap target on phones). */
+.guest-chip { display: inline-flex; align-items: center; max-width: 100%; min-width: 0; padding: var(--sp-1) var(--sp-3); border-radius: var(--r-pill); background: var(--surface-2); color: var(--text); font-size: var(--fs-xs); line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A long path gives way in its folder part, with "…"; the file name stays. */
+.guest-chip > s { display: inherit; min-width: 0; }
+.guest-chip-dir { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.guest-chip-name { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.guest-retry { flex: none; min-height: var(--tap); }
+.guest-chip.ok { background: var(--ok-soft); color: var(--ok); font-weight: 600; }
+.guest-chip.plan { background: var(--info-soft); color: var(--info); font-weight: 600; }
+.guest-notes { margin-top: var(--sp-3); font-size: var(--fs-xs); color: var(--muted); display: flex; flex-direction: column; gap: var(--sp-1); }
+/* The desk: faces of the guests that joined, just above the message box; one row, never a sideways scroll. */
+.guest-desk { display: flex; align-items: center; gap: var(--sp-1); padding: 0 var(--sp-2); overflow: hidden; flex-wrap: nowrap; }
+.guest-desk-label { font-size: var(--fs-xs); color: var(--muted); margin-right: var(--sp-2); flex: none; }
+.guest-desk-face { flex: none; width: var(--tap); height: var(--tap); display: inline-grid; place-items: center; padding: 0; border: 0; background: none; border-radius: 50%; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.guest-desk-face:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (hover: hover) { .guest-desk-face:hover { background: var(--surface-2); } }
+.guest-desk-face:active { background: var(--surface-2); opacity: 0.8; }
+.guest-pop .snippet-item.guest-item:not(.off):active { background: var(--accent-soft); }
+.guest-desk-more { flex: none; font-size: var(--fs-xs); color: var(--muted); }
 @media (max-width: 640px) {
   .snippets { flex-direction: column; }
   .snippet-names { width: auto; border-right: 0; border-bottom: 1px solid var(--border); max-height: 160px; }
@@ -3860,6 +3905,7 @@ label.acct-srow { cursor: pointer; }
 .tm-chip { font-size: var(--fs-2xs); padding: var(--sp-1) var(--sp-2h); border-radius: var(--r-pill); background: var(--surface-2); color: var(--muted); white-space: nowrap; }
 .tm-row.sel .tm-chip:not(.warn) { background: var(--surface); }
 .tm-chip.warn { background: var(--warn-soft); color: var(--warn); }
+.tm-chip.twin { background: var(--info-soft); color: var(--info); }
 .tm-stats { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .tm-detail { flex: 1; min-width: 0; overflow: auto; }
 .tm-pane { padding: var(--sp-4) var(--sp-5) var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-3h); }
@@ -4718,6 +4764,34 @@ button.hd-mode:disabled { cursor: default; }
 .hd-fs-plan, .hd-fs-hint { margin: 0; }
 .hd-fs-actions { display: flex; gap: var(--sp-3); flex-wrap: wrap; }
 .hd-fs-actions .btn { flex: 1 1 auto; justify-content: center; min-height: var(--tap); }
+/* "Also ask <AI>": a twin of the seat on another AI (HuddleTable TwinActions) */
+.hd-seat-twin { font-size: var(--fs-2xs); color: var(--info); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hd-fs-twin { margin: 0; border-radius: var(--r-sm); padding: var(--sp-3); background: var(--info-soft); }
+.hd-twin { display: flex; flex-direction: column; gap: var(--sp-3); }
+.hd-twin > .btn { display: flex; align-items: center; justify-content: center; min-height: var(--tap); gap: var(--sp-2h); width: 100%; }
+.hd-twin-hint, .hd-twin-added { margin: 0; }
+.hd-twin-added { border-radius: var(--r-sm); padding: var(--sp-3); background: var(--ok-soft); }
+.hd-twin-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
+.hd-twin-ai { display: flex; align-items: center; gap: var(--sp-3); width: 100%; min-height: var(--tap); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); color: var(--text); text-align: left; cursor: pointer; }
+.hd-twin-ai:hover:not(:disabled) { border-color: var(--accent); }
+.hd-twin-ai:active:not(:disabled) { background: var(--surface-2); }
+.hd-twin-ai:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hd-twin-ai:disabled { cursor: default; opacity: 0.6; }
+.hd-twin-ai-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.hd-twin-ai-text small { color: var(--muted); }
+/* "Both found" in a huddle summary (BothFound.tsx) */
+.hd-bf { display: flex; flex-direction: column; gap: var(--sp-3); margin: var(--sp-3) 0; }
+.hd-bf-part { border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-3) var(--sp-4); background: var(--surface); color: var(--text); min-width: 0; }
+.hd-bf-part.both { border-color: color-mix(in srgb, var(--ok) 45%, var(--border)); }
+.hd-bf-head { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-3); }
+.hd-bf-faces { display: inline-flex; }
+.hd-bf-faces > * + * { margin-left: calc(-1 * var(--sp-3)); }
+.hd-bf-chip { font-size: var(--fs-xs); font-weight: 600; padding: var(--sp-1) var(--sp-3); border-radius: var(--r-pill); background: var(--surface-2); color: var(--muted); white-space: nowrap; }
+.hd-bf-chip.both { background: var(--ok-soft); color: var(--ok); }
+.hd-bf-body { margin-top: var(--sp-2); overflow-wrap: anywhere; }
+.hd-bf-body > :first-child { margin-top: 0; }
+.hd-bf-body > :last-child { margin-bottom: 0; }
+.hd-bf-none { margin: var(--sp-2) 0 0; }
 @media (max-width: 900px) { .hd-session { width: auto; border-left: 0; border-top: 1px solid var(--border); max-height: 55%; } }
 
 

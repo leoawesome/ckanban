@@ -136,6 +136,7 @@ fn run_case(group: &str, c: &Value) -> Value {
                 tools: more.get("tools").map(strs),
                 strict_mcp: more.get("strictMcp").and_then(Value::as_bool).unwrap_or(false),
                 no_chrome: more.get("noChrome").and_then(Value::as_bool).unwrap_or(false),
+                folder_only: None,
             };
             json!(runner::build_args(&o))
         }

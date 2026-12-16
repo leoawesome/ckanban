@@ -1,0 +1,202 @@
+// Chat guests in the ticket chat (@codex, @gemini, @grok, @claude or a teammate): their faces, the guest's turn (the
+// user's line, the short status line while it works, its answer as its own message with file chips and notes, the
+// line saying the ticket's AI gets it), the desk of guests that joined, and the data behind them. Words: guestText.ts.
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, onReconnect, type GuestOptions, type GuestTurn, type Ticket } from "../../lib/api";
+import { AvatarFace, useAvatar } from "../avatar/AvatarFace";
+import { TeammateAvatar } from "../team/Team";
+import type { Lead, LeadRow } from "../board/SnippetPicker";
+import { Markdown } from "./Transcript";
+import { Turn } from "./ConvTurn";
+import { fullTime, timeAgo } from "../../lib/time";
+import { aiName, answerState, deskFaces, fileChips, guestName, guestRows, guestTurnsKey, modelOnly, noteLine, pathParts, readOnlyLine, turnNotes, workingWords } from "./guestText";
+
+/** How long the picker's list of who can join is reused before it is asked for again. */
+const OPTIONS_FRESH_MS = 30_000;
+
+/** A guest's face: an AI's own look (Codex's owl…), or the teammate's face with its AI as a badge. Decorative. */
+export function GuestFace({ kind, ai, name, size }: { kind: "ai" | "teammate"; ai: string; name: string; size: number }) {
+  return kind === "teammate" ? <TeammateAvatar name={name} ai={ai} size={size} /> : <AiFace ai={ai} size={size} />;
+}
+function AiFace({ ai, size }: { ai: string; size: number }) {
+  return <AvatarFace look={useAvatar(ai)} size={size} flat />;
+}
+
+/**
+ * The guests of one ticket: its turns (the live stubs from the ticket view, each with its answer from GET .../guests,
+ * fetched again only when a turn is added or changes state, or on "Try again" after a failed load) and the @ picker's options (fetched when an `@` opens,
+ * reused for 30 s).
+ */
+export function useGuests(slug: string, ticket: Ticket) {
+  const stubs = ticket.guestTurns ?? [];
+  const key = guestTurnsKey(stubs);
+  const [answers, setAnswers] = useState<Map<string, string | null>>(new Map());
+  // Whether the answers of this `key` came, or the last try failed: an answer not here yet is never "no answer".
+  const [got, setGot] = useState<{ key: string; ok: boolean } | null>(null);
+  const [reload, setReload] = useState(0);
+  const retry = useCallback(() => { setGot(null); setReload((n) => n + 1); }, []);
+  useEffect(() => onReconnect(() => setReload((n) => n + 1)), []);
+  useEffect(() => {
+    if (!key) return;
+    let live = true;
+    api.guests(slug, ticket.id).then((v) => {
+      if (!live) return;
+      setAnswers(new Map(v.turns.map((t) => [t.id, t.answer ?? null])));
+      setGot({ key, ok: true });
+    }).catch(() => { if (live) setGot({ key, ok: false }); });
+    return () => { live = false; };
+  }, [slug, ticket.id, key, reload]);
+  const turns: GuestTurn[] = stubs.map((t) => ({ ...t, answer: answers.get(t.id) ?? null }));
+
+  const [options, setOptions] = useState<GuestOptions | null>(null);
+  const [loading, setLoading] = useState(false);
+  const fetched = useRef<{ at: number; id: string } | null>(null);
+  const want = useCallback(() => {
+    const f = fetched.current;
+    if (f && f.id === `${slug}/${ticket.id}` && Date.now() - f.at < OPTIONS_FRESH_MS) return;
+    fetched.current = { at: Date.now(), id: `${slug}/${ticket.id}` };
+    setLoading(true);
+    api.guestOptions(slug, ticket.id).then(setOptions).catch(() => { fetched.current = null; }).finally(() => setLoading(false));
+  }, [slug, ticket.id]);
+  // The picker's rows before the snippets: other AIs, then teammates; one that can't run is greyed with its reason.
+  const lead: Lead = {
+    want,
+    loading: loading && !options,
+    note: options ? readOnlyLine(options.readOnly, options.readOnlyWhy) : null,
+    rows: (q) => {
+      const r = guestRows(options, q);
+      const row = (g: (typeof r.ais)[number], group: string): LeadRow => ({
+        key: `${g.kind}-${g.handle}`, group, title: `@${g.handle}`, sub: g.sub, insert: `@${g.handle} `, off: g.off,
+        face: <span className="guest-item-face"><GuestFace kind={g.kind} ai={g.ai} name={g.handle} size={32} /></span>,
+      });
+      return [...r.ais.map((g) => row(g, "Ask another AI")), ...r.teammates.map((g) => row(g, "Teammates"))];
+    },
+  };
+  const here = got?.key === key ? got : null;
+  return { turns, lead, answers: { got: here?.ok === true, err: here?.ok === false, retry } };
+}
+
+/** Where a guest turn's parts go in the chat by time: the ask (with its status line while it works) and the answer. */
+export type GuestPart = { at: string; part: "ask" | "answer"; turn: GuestTurn };
+export function guestParts(turns: readonly GuestTurn[]): GuestPart[] {
+  const out: GuestPart[] = [];
+  for (const t of turns) {
+    out.push({ at: t.at, part: "ask", turn: t });
+    if (t.status !== "queued" && t.status !== "working") out.push({ at: t.endedAt && t.endedAt > t.at ? t.endedAt : t.at, part: "answer", turn: t });
+  }
+  return out.sort((a, b) => a.at.localeCompare(b.at));
+}
+
+const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+
+/** How far the answers of a ticket's guests are loaded, and a new try. */
+export type AnswersLoad = { got: boolean; err: boolean; retry: () => void };
+
+/** The files a guest changed, as chips: the count, the first paths, "and N more". Null when it changed none. */
+function FileChips({ t }: { t: GuestTurn }) {
+  const chips = fileChips(t.files, t.moreFiles ?? 0);
+  if (!chips.total) return null;
+  return (
+    <>
+      <span className="guest-chip ok">Changed {chips.total} file{chips.total === 1 ? "" : "s"}</span>
+      {chips.shown.map((f) => {
+        const { dir, name } = pathParts(f.path);
+        const text = <><span className="guest-chip-dir">{dir}</span><span className="guest-chip-name">{name}</span></>;
+        return <span key={f.path} className="guest-chip" title={`${f.path} (${f.how})`}>{f.how === "deleted" ? <s>{text}</s> : text}</span>;
+      })}
+      {chips.more > 0 && <span className="guest-chip">and {chips.more} more</span>}
+    </>
+  );
+}
+
+/** One part of a guest turn. ticketAi: the ticket's own AI's name, for the line saying it gets the answer. */
+export function GuestPartView({ p, ticketAi, load }: { p: GuestPart; ticketAi: string; load: AnswersLoad }) {
+  const t = p.turn;
+  const who = guestName(t);
+  const face = (size: number) => <GuestFace kind={t.kind} ai={t.ai} name={t.teammate || t.key} size={size} />;
+  if (p.part === "ask") {
+    const busy = t.status === "queued" || t.status === "working";
+    return (
+      <>
+        <div className="me-wrap guest-ask">
+          <div className="conv-msg user"><Markdown text={t.text} handles={[t.key]} /></div>
+          <div className="me-meta">To @{t.key} · <time dateTime={t.at} title={fullTime(t.at)}>{timeAgo(t.at)}</time></div>
+        </div>
+        {busy && (
+          <div className="chat-note guest-status" role="status">
+            <span className="guest-status-face" aria-hidden>{face(22)}</span>
+            <span className="guest-status-text">
+              <span>{workingWords(t)}</span>
+              {t.status === "working" && t.activity && <span className="guest-status-activity">{t.activity}</span>}
+            </span>
+            {t.status === "working" && <span className="guest-dot" aria-hidden />}
+          </div>
+        )}
+      </>
+    );
+  }
+  const notes = turnNotes(t, ticketAi);
+  const note = noteLine(t, ticketAi);
+  const model = modelOnly(t.modelLabel, t.ai);
+  const changed = !!(t.files?.length || t.moreFiles);
+  const state = answerState(t, load.got, load.err);
+  // No answer here: one grey line with the guest's face says why (failed, cut, it ended silent, or its answer isn't
+  // loaded), with the files it changed all the same and whether the ticket's AI hears of them.
+  if (state !== "shown") {
+    const words = state === "loading" ? `Loading ${who}'s answer…` : state === "failed" ? `${who}'s answer couldn't be loaded.` : notes.join(" ") || `${who} gave no answer.`;
+    return (
+      <>
+        <div className="chat-note guest-status guest-fail" role={state === "none" ? undefined : "status"}>
+          <span className="guest-status-face" aria-hidden>{face(22)}</span>
+          <span className="guest-status-text">
+            <span>{words}</span>
+            {changed && <span className="guest-chips"><FileChips t={t} /></span>}
+          </span>
+          {state === "failed" && <button type="button" className="btn guest-retry" onClick={load.retry}>Try again</button>}
+        </div>
+        {note && <div className="chat-note guest-handover">{note}</div>}
+      </>
+    );
+  }
+  const at = t.endedAt ?? t.at;
+  return (
+    <>
+      <Turn start avatar={<span className="turn-av guest-av" aria-hidden>{face(28)}</span>} name={who} className="guest-turn"
+        sub={<>asked by you{model ? ` · ${model}` : ""} · <time dateTime={at} title={fullTime(at)}>{clock(at)}</time></>}>
+        <div className="guest-bubble">
+          <Markdown text={t.answer ?? ""} />
+          {(changed || t.plan) && (
+            <div className="guest-chips">
+              <FileChips t={t} />
+              {t.plan && <span className="guest-chip plan" title={`${who} ran on your own ${aiName(t.ai)} plan`}>on your plan</span>}
+            </div>
+          )}
+          {notes.length > 0 && <div className="guest-notes">{notes.map((n) => <div key={n}>{n}</div>)}</div>}
+        </div>
+      </Turn>
+      {note && <div className="chat-note guest-handover">{note}</div>}
+    </>
+  );
+}
+
+/**
+ * The guests that joined this ticket, near the message box: each face with its AI badge; a tap puts its @mention in
+ * the box and focuses it. One row; past what fits, "+N".
+ */
+export function GuestDesk({ ticket, max, onPick }: { ticket: Ticket; max: number; onPick: (handle: string) => void }) {
+  const faces = deskFaces(ticket.guests);
+  if (!faces.length) return null;
+  const shown = faces.slice(0, max);
+  return (
+    <div className="guest-desk" role="group" aria-label="Guests in this chat">
+      <span className="guest-desk-label">Guests</span>
+      {shown.map((g) => (
+        <button key={g.key} type="button" className="guest-desk-face" onClick={() => onPick(g.key)}
+          aria-label={`Ask @${g.key} again`} title={`Ask @${g.key} (${g.name}) again`}>
+          <GuestFace kind={g.kind} ai={g.ai} name={g.key} size={28} />
+        </button>
+      ))}
+      {faces.length > shown.length && <span className="guest-desk-more">+{faces.length - shown.length}</span>}
+    </div>
+  );
+}

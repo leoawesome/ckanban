@@ -4,7 +4,6 @@ import { api, copy, isArtifactLink, safeHref, subscribe, type OutputFile, type T
 import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, CopyIcon, ExternalIcon, FileCodeIcon, FileIcon, FileImageIcon, FileTextIcon, LinkIcon } from "../../components/icons";
 import { fullTime, timeAgo } from "../../lib/time";
 import { useNow } from "../../hooks/useNow";
-import { Markdown } from "../chat/Transcript";
 import { baseName, BINARY, dragFile, HTML, IMAGE, MARKDOWN } from "../../lib/share";
 import { ShareMenu } from "./ShareMenu";
 import { useLayer } from "../../lib/layers";
@@ -14,6 +13,7 @@ import { PdfView } from "./PdfView";
 import { browserStore } from "../../lib/drafts";
 import { type FormPreview, isPicked, pickFromPreview, previewOptions, flipTo } from "../ticket/formPreview";
 import { findOutput } from "./outputFind";
+import { OutputMarkdown } from "../huddle/BothFound";
 
 function kb(n: number): string {
   return n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`;
@@ -406,7 +406,7 @@ export function Outputs({ slug, ticket, onCount, focus, onOpenFile, from = null,
       ) : kind === "binary" ? binaryNote
         : text === null ? <div className="muted">Loading…</div>
         : text.slice(0, 8000).includes("\0") ? binaryNote
-        : open && MARKDOWN.test(open) ? <Markdown text={text} />
+        : open && MARKDOWN.test(open) ? <OutputMarkdown slug={slug} name={open} text={text} />
         : <pre>{text.length > 200_000 ? text.slice(0, 200_000) + "\n…(truncated)" : text}</pre>}
       </div>
       {formAt >= 0 && from && (() => {

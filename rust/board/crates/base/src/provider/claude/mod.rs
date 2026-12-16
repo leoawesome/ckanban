@@ -72,6 +72,12 @@ pub fn run_args(s: &RunSetup) -> Vec<String> {
     if s.no_commands {
         disallowed.push("Bash".into());
     }
+    // A chat guest keeps its edits but never saves to version history, pushes or uses `gh`. Prefix rules are one
+    // layer, not a wall (`sh -c`, a script file): its sandbox (`guest::claude_settings`), the git hook of
+    // `guest::run_env` and the guest run's own check after its turn are the others.
+    if s.guest {
+        disallowed.extend(super::guest::claude_denied());
+    }
     disallowed.extend(connectors.disallowed);
     for t in &s.hide_tools {
         if !disallowed.contains(t) {
@@ -85,6 +91,8 @@ pub fn run_args(s: &RunSetup) -> Vec<String> {
         Some(Conversation::New(id)) => (id.clone(), false),
         None => (String::new(), false),
     };
+    let root = ckanban_core::DataDir::from_env().root;
+    let own = if s.guest { super::guest::own_ticket(s, &root) } else { None };
     runner::build_args(&BuildArgs {
         session_id,
         resume,
@@ -96,17 +104,20 @@ pub fn run_args(s: &RunSetup) -> Vec<String> {
         effort: s.effort.clone(),
         ultracode: s.features.ultracode,
         no_chrome: !s.features.chrome,
-        settings: narrow.settings,
+        settings: if s.guest { Some(super::guest::claude_settings(narrow.settings, &s.cwd, &super::guest::hidden(s), own.as_deref())) } else { narrow.settings },
         tools: narrow.tools,
-        strict_mcp: narrow.only_board_tools,
+        // A guest gets only the board's tool servers, none of the user's own.
+        strict_mcp: narrow.only_board_tools || s.guest,
+        folder_only: s.guest.then(|| super::guest::claude_allowed(own.as_deref())),
     })
 }
 
 /// `chatEnv`: a run's environment added to the daemon's: the saved keys, the connectors switch, then its
 /// identity (the board's variables win). The artifacts switch is added by `start` only (the context check has none).
+/// A chat guest gets no saved keys and the git guard instead (`guest::run_env`).
 pub fn run_env(s: &RunSetup) -> BTreeMap<String, String> {
     let connectors = connectors::board_connector_options(s.board.get("claudeAiConnectors"));
-    let mut env = s.env.clone();
+    let mut env = super::guest::run_env(s);
     env.extend(connectors.env);
     for (k, v) in s.identity.vars() {
         env.insert(k.into(), v);
@@ -349,6 +360,35 @@ mod tests {
         assert_eq!(env.get("CKANBAN_OUTPUT_DIR").map(String::as_str), Some("/o"));
         assert_eq!(env.get("KEY").map(String::as_str), Some("v"));
         assert!(!env.contains_key(runner::ARTIFACT_ENV));
+    }
+
+    #[test]
+    fn a_guest_keeps_edits_but_never_saves_or_pushes() {
+        let s = RunSetup { no_edit: false, guest: true, ..setup() };
+        let a = run_args(&s);
+        let i = a.iter().position(|x| x == "--disallowedTools").unwrap();
+        let denied: Vec<&str> = a[i + 1].split(',').collect();
+        for r in ["Bash(git commit:*)", "Bash(git push:*)", "Bash(git -c:*)", "Bash(gh:*)", "Bash(git branch:*)", "Bash(git stash:*)"] {
+            assert!(denied.contains(&r), "{r} in {denied:?}");
+        }
+        assert!(!denied.contains(&"Edit") && !denied.contains(&"Write") && !denied.contains(&"Bash"), "{denied:?}");
+        assert!(a.contains(&"--strict-mcp-config".to_string()));
+        // Its file tools change only the folder by themselves, its commands run in Claude Code's sandbox, off the network.
+        let after = |f: &str| a[a.iter().position(|x| x == f).unwrap() + 1].clone();
+        assert_eq!(after("--permission-mode"), "acceptEdits");
+        assert!(after("--allowedTools").split(',').any(|t| t == "Bash") && !after("--allowedTools").contains("Write"));
+        let set: Value = serde_json::from_str(&after("--settings")).unwrap();
+        for (k, v) in [("enabled", true), ("autoAllowBashIfSandboxed", true), ("allowUnsandboxedCommands", false)] {
+            assert_eq!(set["sandbox"][k], v, "{k}");
+        }
+        // Nothing in version history is written, and neither the board's data nor other chats are read.
+        assert!(!set["sandbox"]["filesystem"]["denyWrite"].as_array().unwrap().is_empty());
+        assert!(!set["sandbox"]["filesystem"]["denyRead"].as_array().unwrap().is_empty());
+        assert_eq!(set["permissions"]["blockFileToolReadsOutsideWorkingDirectories"], true);
+        assert!(!after("--allowedTools").split(',').any(|t| t == "Read"));
+        // Not a guest: none of it.
+        let a = run_args(&RunSetup { no_edit: false, ..setup() });
+        assert!(!a.iter().any(|x| x.contains("git commit") || x.contains("sandbox") || x == "acceptEdits") && !a.contains(&"--strict-mcp-config".to_string()));
     }
 
     #[test]

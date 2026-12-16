@@ -30,6 +30,15 @@ fn run_profile() -> Option<String> {
     env(RUN_ENV).and_then(|v| v.split('/').next().map(str::to_string)).filter(|s| !s.is_empty())
 }
 
+/// The Ask pass of a chat guest or an ask_ticket answer (`CKANBAN_ASK` = "<board>/<ticket>/<secret>"), sent with every
+/// request (`http::Client`): the daemon lets it read that one ticket only.
+fn ask_pass() -> Option<String> {
+    env(ckanban_board::runloop::ask::ASK_ENV).filter(|v| !v.is_empty())
+}
+
+/// What a chat guest hears from every command but `ticket show`.
+pub const GUEST_READS: &str = "a guest in a ticket chat can only read its own ticket (ckanban ticket show <id>); ask the user to make this change on the board.";
+
 fn assert_can_change() -> R<()> {
     match env(RUN_ENV).filter(|v| !v.is_empty()) {
         Some(v) => Err(format!(
@@ -239,6 +248,10 @@ fn list_profiles(c: &Client) -> R<Vec<Value>> {
 }
 
 fn board(c: &Client, p: &Parsed, explicit: Option<String>) -> R<String> {
+    // A guest's pass reads one ticket, not the list of boards: its board is the pass's.
+    if let Some(slug) = ask_pass().and_then(|v| v.split('/').next().map(str::to_string)).filter(|s| !s.is_empty()) {
+        return Ok(slug);
+    }
     let explicit = explicit.or_else(|| p.str("profile").map(str::to_string)).or_else(run_profile);
     resolve_profile(&list_profiles(c)?, explicit)
 }
@@ -271,6 +284,9 @@ pub fn ticket(argv: &[String], c: &Client) -> R<()> {
     let rest: Vec<&str> = p.positional.iter().skip(2).map(String::as_str).collect();
     let json = p.on("json");
     let print = |data: &Value, text: String| out(&if json { pretty(data) } else { text });
+    if ask_pass().is_some() && action != "show" {
+        return Err(GUEST_READS.into());
+    }
     const KNOWN: [&str; 13] = ["list", "show", "create", "update", "move", "chat", "comment", "stop", "delete", "report-bug", "setup", "take-device", "release-device"];
     if !KNOWN.contains(&action) {
         return Err(format!("usage:\n{TICKET_USAGE}"));

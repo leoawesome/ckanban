@@ -236,6 +236,8 @@ impl RunLoop {
             let st = self.state.lock();
             st.runs.values().map(|r| r.slug.clone()).chain(st.ending.iter().cloned()).collect()
         };
+        // Chat guests answering or waiting (`guest.rs`): a quiet restart waits for them too.
+        out.extend(self.guest_jobs.lock().keys().filter_map(|k| k.split('/').next().map(str::to_string)));
         let fs: Vec<_> = self.restart_busy.lock().clone();
         for f in fs {
             out.extend(f());

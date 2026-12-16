@@ -228,6 +228,18 @@ export async function moveLook(from: string, to: string): Promise<void> {
 }
 
 /**
+ * A twin was just made ("Also ask Codex"): it wears the face of the seat it copies. The server copies a saved look;
+ * when the copied teammate had none, this saves the look the screen shows for it under the twin's name. Leaves a look
+ * the twin already has. Waits for the saved choices first; a failed save throws.
+ */
+export async function copyLookToTwin(from: AvatarWho, twin: string): Promise<void> {
+  await loadAvatars(true);
+  const cur = saved ?? {};
+  if (cleanAvatarLook(cur[avatarKey(twin)]).animal) return;
+  await saveAvatar(twin, avatarFor(from, cur));
+}
+
+/**
  * A teammate was deleted (or its gallery add undone): its saved look goes too, unless a teammate in `left` (the list
  * the delete answered with) still has the name. Waits for the saved choices first; a failed delete throws.
  */

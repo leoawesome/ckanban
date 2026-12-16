@@ -31,6 +31,11 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 
 const log = (x: unknown) => process.env.FAKE_CODEX_LOG && appendFileSync(process.env.FAKE_CODEX_LOG, JSON.stringify(x) + "\n");
+// `codex mcp list --json`: the user's own tool servers (FAKE_CODEX_MCP, names with commas between).
+if (process.argv[2] === "mcp") {
+  console.log(JSON.stringify((process.env.FAKE_CODEX_MCP ?? "").split(",").filter(Boolean).map((name) => ({ name, enabled: true }))));
+  process.exit(0);
+}
 if (process.env.FAKE_CODEX_ARGV) appendFileSync(process.env.FAKE_CODEX_ARGV, JSON.stringify({ argv: process.argv.slice(2) }) + "\n");
 const state = process.env.FAKE_CODEX_STATE && existsSync(process.env.FAKE_CODEX_STATE) ? JSON.parse(readFileSync(process.env.FAKE_CODEX_STATE, "utf8")) : {};
 const send = (m: unknown) => process.stdout.write(JSON.stringify(m) + "\n");
@@ -172,7 +177,7 @@ async function runTurn(text: string) {
 function threadReply(id: string, params: any) {
   threadId = id;
   if (params?.model) model = params.model;
-  return { thread: { id, cwd: params?.cwd ?? process.cwd(), path: `/tmp/rollout-${id}.jsonl`, status: { type: "idle" }, turns: [] }, model, reasoningEffort: "medium", approvalPolicy: params?.approvalPolicy, sandbox: { type: params?.sandbox } };
+  return { thread: { id, cwd: params?.cwd ?? process.cwd(), path: `/tmp/rollout-${id}.jsonl`, status: { type: "idle" }, turns: [] }, model, reasoningEffort: "medium", approvalPolicy: params?.approvalPolicy, sandbox: { type: params?.sandbox }, activePermissionProfile: params?.permissions ? { id: params.permissions, extends: null } : null };
 }
 
 const rl = createInterface({ input: process.stdin });

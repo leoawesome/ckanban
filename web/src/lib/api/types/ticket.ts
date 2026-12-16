@@ -8,6 +8,7 @@ import type { TicketKind } from "../../../features/family/family";
 import type { PrAutoFix, PrStatus, TicketPr } from "../../../features/ticket/prText";
 import type { BrowserPick, TicketDevices } from "./browsers";
 import type { PlanUsed } from "./usage";
+import type { GuestDesk, GuestTurn } from "./guests";
 import type { ConnectCard, QueuedMessage, SessionSummary } from "./chat";
 import type { ResultCard, ShareJob, ShareLink, TicketLink } from "./files";
 import type { Attention, HelperRuleCardState } from "./helper";
@@ -371,6 +372,10 @@ export interface Ticket {
   tryIt?: TryIt | null;
   /** Every run's thing to try, oldest first, the newest 20 (the chat shows each where it happened). */
   tryIts?: TryIt[];
+  /** Messages the user sent to chat guests (@codex, @teammate), newest 30; their answers come from GET .../guests. */
+  guestTurns?: GuestTurn[];
+  /** The guests that joined this ticket, by key (AI id or teammate name). */
+  guests?: Record<string, GuestDesk> | null;
   /** Changes runs left alone because the ticket didn't ask for them, oldest first, the newest 30 (contracts: ideas). */
   ideas?: Idea[];
   /** The user's answer to each idea, by its id: made into a Backlog ticket, or dismissed. */
