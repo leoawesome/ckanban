@@ -1,7 +1,15 @@
 #!/bin/bash
-# Release build of the Rust server (rust/target/release/ckanban-rs), signed on macOS with a fixed local certificate.
+# Build of the Rust server at rust/target/release/ckanban-rs (the path launchd runs), signed on macOS with a fixed local
+# certificate.
 #
-#   scripts/build-rust.sh [extra cargo args]     e.g. scripts/build-rust.sh --locked
+#   scripts/build-rust.sh [extra cargo args]          light build (cargo profile `local`), e.g. scripts/build-rust.sh --locked
+#   scripts/build-rust.sh --full [extra cargo args]   the full release build (opt-level 3, thin LTO), as a release ships
+#
+# The light build is what landings on main run: the `local` profile in rust/Cargo.toml (release without the link-time
+# pass, incremental), so a one-line change rebuilds in well under a minute instead of 5 to 15. cargo writes it to
+# rust/target/local/ckanban-rs; it is signed there under a temporary name and moved onto rust/target/release/ckanban-rs
+# in one step, so the running daemon's file is never half written. Published releases never use this script: they
+# come from `bun scripts/build-bin.ts` (cargo build --release), which keeps the full settings.
 #
 # Why the signing: the linker only gives the binary an ad-hoc signature, and macOS privacy settings (Desktop,
 # Documents, ...) remember an ad-hoc binary by its exact code hash. Every build then looks like a new app and macOS asks
@@ -16,7 +24,14 @@
 #   CARGO                  the cargo command (default ~/.cargo/bin/cargo, else cargo on PATH)
 #   CKANBAN_SIGN_IDENTITY  the certificate name (default "ckanban local signing")
 #   CKANBAN_SIGN=0         skip signing
+#   CKANBAN_FULL_BUILD=1   same as --full (for callers that run this script without arguments, e.g. bun run speedcheck)
 set -u
+
+FULL="${CKANBAN_FULL_BUILD:-0}"
+ARGS=()
+for a in "$@"; do
+  if [ "$a" = "--full" ]; then FULL=1; else ARGS+=("$a"); fi
+done
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 BIN="$REPO/rust/target/release/ckanban-rs"
@@ -70,22 +85,24 @@ EOF
   return 1
 }
 
+# sign <file>
 sign() {
+  local file="$1"
   [ "$(uname -s)" = "Darwin" ] || return 0
   [ "${CKANBAN_SIGN:-1}" = "0" ] && return 0
   if ! have_identity; then
     printf 'build-rust: creating the local signing certificate "%s" (once per Mac)...\n' "$IDENTITY"
     if ! command -v openssl >/dev/null 2>&1 || ! create_identity || ! have_identity; then
-      warn "couldn't create the signing certificate \"$IDENTITY\"; $BIN keeps its ad-hoc signature, so macOS may ask for folder access again after each build."
+      warn "couldn't create the signing certificate \"$IDENTITY\"; $file keeps its ad-hoc signature, so macOS may ask for folder access again after each build."
       return 0
     fi
   fi
-  if /usr/bin/codesign --force --sign "$IDENTITY" --identifier "$IDENTIFIER" "$BIN"; then
+  if /usr/bin/codesign --force --sign "$IDENTITY" --identifier "$IDENTIFIER" "$file"; then
     printf 'build-rust: signed %s as %s with "%s"\n' "$BIN" "$IDENTIFIER" "$IDENTITY"
   else
     warn "codesign failed; $BIN keeps its ad-hoc signature, so macOS may ask for folder access again after each build."
     # A failed --force can leave the file unsigned; put the ad-hoc signature back so it still runs.
-    /usr/bin/codesign --force --sign - "$BIN" >/dev/null 2>&1 || true
+    /usr/bin/codesign --force --sign - "$file" >/dev/null 2>&1 || true
   fi
   return 0
 }
@@ -124,8 +141,24 @@ write_stamp() {
   printf '%s\n' "$SOURCE_BEFORE" >"$STAMP.tmp" && mv -f "$STAMP.tmp" "$STAMP"
 }
 
-(cd "$REPO/rust" && "$CARGO" build --release "$@") || exit $?
-[ -f "$BIN" ] || exit 0  # e.g. `--help` or a build of another package only
-sign
+# ${ARGS[@]+...}: bash 3.2 (macOS) treats an empty array as unset under set -u.
+if [ "$FULL" = "1" ]; then
+  printf 'build-rust: full release build (opt-level 3, thin LTO)\n'
+  (cd "$REPO/rust" && "$CARGO" build --release ${ARGS[@]+"${ARGS[@]}"}) || exit $?
+  [ -f "$BIN" ] || exit 0  # e.g. `--help` or a build of another package only
+  sign "$BIN"
+else
+  printf 'build-rust: light build (profile local; scripts/build-rust.sh --full for the release settings)\n'
+  (cd "$REPO/rust" && "$CARGO" build --profile local ${ARGS[@]+"${ARGS[@]}"}) || exit $?
+  # Another package, or `--help`: nothing of ours to move.
+  case " ${ARGS[*]-} " in *" -p "* | *" --package"* | *" -h "* | *" --help "*) exit 0 ;; esac
+  LOCAL_BIN="$REPO/rust/target/local/ckanban-rs"
+  [ -f "$LOCAL_BIN" ] || exit 0
+  mkdir -p "$(dirname "$BIN")" || exit 1
+  # A copy (not a hard link) so the next build, which rewrites target/local in place, never touches the running file.
+  cp -f "$LOCAL_BIN" "$BIN.new" || exit 1
+  sign "$BIN.new"
+  mv -f "$BIN.new" "$BIN" || exit 1
+fi
 # Only a plain build of the server (extra args like --locked are fine; a feature or another package isn't).
-case " $* " in *" --features"* | *" -p "* | *" --package"*) ;; *) write_stamp ;; esac
+case " ${ARGS[*]-} " in *" --features"* | *" -p "* | *" --package"*) ;; *) write_stamp ;; esac

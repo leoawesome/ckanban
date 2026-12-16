@@ -161,3 +161,26 @@ lto = "thin"
 [profile.dev]
 debug = "line-tables-only"
 incremental = true
+
+# The light build scripts/build-rust.sh makes for Leo's own board (landings on main run it; `--full` gives the release
+# settings above). The release profile's link-time pass (thin LTO) redoes the whole server on every change, so the
+# crate split saved nothing there and a landing took 5 to 15 minutes. Here our own crates build incrementally and link
+# without that pass. Published releases (bun scripts/build-bin.ts, cargo build --release) never use this profile.
+# Measured 2026-12-16 on Leo's Mac (10 cores, load 8-80 from other tickets), `cargo build`, one-line change:
+#   board crate (runloop): release 108 s -> local 6 s (opt-level 1: 8 s); rust/core: local 8 s (opt-level 1: 14 s).
+#   From an empty build folder: release 4m08s (libraries from sccache), local 2m44s (9m41s the very first time, when
+#   no library was cached for this profile yet). Binary: release 56.6 MB, local 55.7 MB.
+# bun run speedcheck (10,000 tickets): every step passes with both, and the light build is within noise of the full one
+# (e.g. Open the Done column 170 vs 226 ms, a 6,250-entry chat 169 vs 145 ms, first load 346 vs 303 ms, at load 24 vs
+# 8). opt-level 1 for everything was more than 20% slower on some steps (Done column 215 vs 149 ms, loading all Done
+# pages 86 vs 67 s), so our crates use 2 and the libraries 3.
+[profile.local]
+inherits = "release"
+lto = false
+incremental = true
+codegen-units = 256
+opt-level = 2
+
+# Libraries (everything not ours) at full speed: they never change, so this costs only the first build.
+[profile.local.package."*"]
+opt-level = 3
