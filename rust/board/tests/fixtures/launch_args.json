@@ -63,39 +63,6 @@
     ]
   },
   {
-    "label": "front desk quick chat (Telegram): narrowed tools, strict MCP, deny rules, its cap",
-    "value": [
-      "-p",
-      "--input-format",
-      "stream-json",
-      "--output-format",
-      "stream-json",
-      "--verbose",
-      "--replay-user-messages",
-      "--include-partial-messages",
-      "--permission-mode",
-      "bypassPermissions",
-      "--disallowedTools",
-      "Bash,Monitor,Edit,Write,NotebookEdit,Task,Agent,EnterWorktree,ExitWorktree,SendMessage,ListAgents,RemoteTrigger,PublishPlugin,PushNotification,DesignSync,TaskStop,mcp__claude-in-chrome,mcp__ckanban__test_automation_script,Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
-      "--session-id",
-      "s-desk",
-      "--settings",
-      "{\"permissions\":{\"deny\":[\"Read(**/.env*)\",\"Read(//**/.env*)\",\"Read(**/.ssh/**)\",\"Read(//**/.ssh/**)\",\"Read(//**/.dev.vars)\",\"Read(//**/.mcp.json)\",\"Read(//**/*.pem)\",\"Read(//**/*.key)\",\"Read(~/.claude-kanban/*.json)\",\"Read(~/.claude-kanban/profiles/*/board-tools.json)\",\"Read(//data/root/*.json)\",\"Read(//data/root/profiles/*/board-tools.json)\",\"Read(~/.aws/**)\",\"Read(~/.config/gh/**)\",\"Read(~/.netrc)\",\"Read(~/.git-credentials)\",\"Read(~/.npmrc)\",\"Read(~/.claude.json)\",\"Read(~/.claude/.credentials.json)\",\"Read(~/.claude/settings*.json)\",\"Read(~/.docker/config.json)\"]},\"skillOverrides\":{\"code-review\":\"user-invocable-only\",\"security-review\":\"user-invocable-only\",\"simplify\":\"user-invocable-only\",\"ponytail-review\":\"user-invocable-only\",\"docs\":\"user-invocable-only\",\"deep-research\":\"user-invocable-only\",\"computer-use\":\"user-invocable-only\",\"built-in-browser\":\"user-invocable-only\",\"claude-in-chrome\":\"user-invocable-only\",\"artifact-emulator\":\"user-invocable-only\",\"update-config\":\"user-invocable-only\",\"claude-approvals\":\"user-invocable-only\",\"schedule\":\"user-invocable-only\",\"loop\":\"user-invocable-only\",\"run\":\"user-invocable-only\",\"workflow-authoring\":\"user-invocable-only\"}}",
-      "--tools",
-      "Read,Grep,Glob,WebSearch,WebFetch,ToolSearch",
-      "--strict-mcp-config",
-      "--mcp-config",
-      "{}",
-      "--append-system-prompt",
-      "note",
-      "--max-budget-usd",
-      "4.37",
-      "--chrome",
-      "--permission-prompt-tool",
-      "stdio"
-    ]
-  },
-  {
     "label": "huddle helper that can't edit, its board browser in place of Claude in Chrome",
     "value": [
       "-p",
@@ -260,10 +227,6 @@
       [
         "CKANBAN_OUTPUT_DIR",
         "/out"
-      ],
-      [
-        "CKANBAN_FRONTDESK",
-        "1"
       ],
       [
         "CKANBAN_PORT",

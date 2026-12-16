@@ -20,25 +20,19 @@ pub const QUICK_CHAT_HEADER: &str = "x-ckanban-quick-chat";
 pub const HUDDLE_AGENT_ENV: &str = "CKANBAN_HUDDLE_AGENT";
 pub const HUDDLE_HEADER: &str = "x-ckanban-huddle-agent";
 pub const SOURCE_HEADER: &str = "x-ckanban-source";
-pub const FRONT_DESK_ENV: &str = "CKANBAN_FRONTDESK";
-pub const FRONT_DESK_HEADER: &str = "x-ckanban-frontdesk";
 /// A remote agent's name (percent-encoded), on every request its tool calls make (`crate::remote_agents`): the board
 /// shows what it made or said as that agent's.
 pub const AGENT_HEADER: &str = ckanban_board::tickets::routes::AGENT_HEADER;
 /// An ask_ticket answer's pass (`ckanban_board::runloop::ask`): its tools read one ticket and nothing else.
 pub const ASK_ENV: &str = ckanban_board::runloop::ask::ASK_ENV;
 pub const ASK_HEADER: &str = ckanban_board::runloop::ask::ASK_HEADER;
-/// The daemon held a Telegram front desk request for the user's Confirm tap (src/helper/frontdesk-id.ts).
-const CONFIRM_STATUS: u16 = 202;
 /// Comments get_ticket prints at a time (COMMENTS_PAGE).
 pub const COMMENTS_PAGE: u32 = 50;
 
-/// A tool's failure: its message becomes an error result. Confirm is the front desk's held request: not an error,
-/// its message says what happens next (ConfirmPending).
+/// A tool's failure: its message becomes an error result.
 #[derive(Debug, Clone)]
 pub enum Fail {
     Msg(String),
-    Confirm(String),
 }
 
 impl Fail {
@@ -47,7 +41,7 @@ impl Fail {
     }
     pub fn text(&self) -> &str {
         match self {
-            Fail::Msg(m) | Fail::Confirm(m) => m,
+            Fail::Msg(m) => m,
         }
     }
 }
@@ -69,8 +63,7 @@ pub struct Caller {
 pub struct Client {
     http: HyperClient<HttpConnector, Full<Bytes>>,
     base: String,
-    /// CKANBAN_FRONTDESK and CKANBAN_QUICK_CHAT of this process, sent on every request.
-    front_desk: Option<String>,
+    /// CKANBAN_QUICK_CHAT of this process, sent on every request.
     quick_chat: Option<String>,
     /// CKANBAN_ASK, sent on every request: the daemon then lets it read only its one ticket.
     ask: Option<String>,
@@ -88,7 +81,6 @@ impl Client {
             http: HyperClient::builder(TokioExecutor::new()).build(connector),
             // 127.0.0.1, not localhost: the daemon only listens on IPv4 and checks the Host header.
             base: format!("http://127.0.0.1:{port}"),
-            front_desk: env.get(FRONT_DESK_ENV).map(str::to_string),
             quick_chat: env.get(QUICK_CHAT_ENV).map(str::to_string),
             ask: env.get(ASK_ENV).map(str::to_string),
             agent: None,
@@ -112,9 +104,6 @@ impl Client {
         let mut b = Request::builder().method(method).uri(format!("{}{}", self.base, path));
         if let Some((ty, _)) = &body {
             b = b.header("content-type", *ty);
-        }
-        if let Some(fd) = &self.front_desk {
-            b = b.header(FRONT_DESK_HEADER, fd);
         }
         if let Some(qc) = &self.quick_chat {
             b = b.header(QUICK_CHAT_HEADER, qc);
@@ -144,11 +133,6 @@ impl Client {
                 Some(Value::Null) | None => format!("{method} {path} failed: {status}"),
                 Some(e) => super::js::show(Some(e)),
             }));
-        }
-        if status == CONFIRM_STATUS {
-            if let Some(c) = data.get("confirmation").and_then(Value::as_str) {
-                return Err(Fail::Confirm(c.to_string()));
-            }
         }
         Ok(data)
     }
@@ -290,7 +274,7 @@ impl Client {
         self.req("PATCH", &Self::t(slug, Some(id)), Some(patch), Self::by(run)).await
     }
     /// `cancel`: the waiting jobs to cancel with it ("all" or comma-separated job ids); None keeps them all. Sent in
-    /// the body, which a held front desk request keeps for its Confirm (the query isn't).
+    /// the body.
     pub async fn delete_ticket(&self, slug: &str, id: &str, cancel: Option<&str>) -> R<Value> {
         let body = cancel.map(|c| json!({ "cancelJobs": c }));
         self.req("DELETE", &Self::t(slug, Some(id)), body.as_ref(), vec![]).await
@@ -328,9 +312,6 @@ impl Client {
     pub async fn release_devices(&self, slug: &str, id: &str, names: Option<&[String]>, run: Option<&str>) -> R<Value> {
         let names = names.unwrap_or(&[]);
         self.req("POST", &format!("{}/devices", Self::t(slug, Some(id))), Some(&json!({ "action": "release", "names": names })), Self::by(run)).await
-    }
-    pub async fn send_telegram_file(&self, path: &str, caption: &str) -> R<Value> {
-        self.req("POST", "/api/telegram/front-desk/file", Some(&json!({ "path": path, "caption": caption })), vec![]).await
     }
     /// send_file from a ticket's own run or chat: the file goes into that ticket's chat (`runloop/send_file.rs`).
     pub async fn send_ticket_file(&self, slug: &str, id: &str, path: &str, run: Option<&str>) -> R<Value> {

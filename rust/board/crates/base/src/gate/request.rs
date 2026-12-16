@@ -14,8 +14,6 @@ pub const LOCAL_HOSTS: [&str; 2] = ["localhost", "127.0.0.1"];
 pub const LISTENER_HEADER: &str = "x-ckanban-listener";
 /// `LOGIN_HEADER`: the visitor's Tailscale login, set by `tailscale serve` (which drops any copy the client sent).
 pub const LOGIN_HEADER: &str = "tailscale-user-login";
-/// `FRONT_DESK_HEADER` in `src/core/env.ts`: a request from the Telegram front desk.
-pub const FRONT_DESK_HEADER: &str = "x-ckanban-frontdesk";
 /// `RUN_HEADER` and `HUDDLE_HEADER` in `src/core/env.ts`: sent by board runs and huddle helpers.
 pub const RUN_HEADER: &str = "x-ckanban-run";
 pub const HUDDLE_HEADER: &str = "x-ckanban-huddle-agent";

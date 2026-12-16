@@ -6,7 +6,7 @@
 //!   call off; each call keeps the run's hold on the browser (a paused run never lets go for being idle).
 //! - "Open window" opens the browser's own window at the sign-in page even while the paused run holds it (only runs
 //!   that aren't paused keep it shut). "Done, carry on" ends the wait: the run's tools reload its page and go on.
-//! - After `PAUSE_NOTIFY_MS` the user is told once (the board's notify path: phone, Telegram, the Mac). After
+//! - After `PAUSE_NOTIFY_MS` the user is told once (the board's notify path: phone, the Mac). After
 //!   `PAUSE_LIMIT_MS` the pause ends and the run is told to stop as needing the user; a run still holding it
 //!   `PAUSE_GRACE_MS` later is stopped by the board (`PauseHooks::expired`), so a pause always ends.
 //! - Only the site's name and the browser are logged, never the page's address or contents.

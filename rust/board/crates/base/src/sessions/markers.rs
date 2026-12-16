@@ -227,7 +227,7 @@ static SENT_FILE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// What the ticket chat shows for a send_file call that posted a file (its answer ends with the board link line):
-/// the caption, then the file as a photo or a file card. None for the front desk's answer, a refusal or another tool.
+/// the caption, then the file as a photo or a file card. None for a refusal or another tool.
 pub fn sent_file_text(name: &str, input: &Value, result: &str) -> Option<String> {
     if !is_send_file(name) {
         return None;

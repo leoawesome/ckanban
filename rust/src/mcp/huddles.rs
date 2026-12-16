@@ -604,9 +604,15 @@ fn obj(v: &Value) -> Map<String, Value> {
 /// What propose_teammate can check when the board's AIs can't be read: the AI is one the board knows and the effort
 /// one of that AI's effort names (the model waits for the user's save, which checks it).
 fn offline_choice_check(input: &Value) -> Result<(), String> {
-    let p = presets::preset_from_input(Some(input), None)?;
+    let mut p = presets::preset_from_input(Some(input), None)?;
+    ai::settle_account(&mut p, &obj(input), &claude_accounts())?;
     let Some(ai) = p.get("provider").and_then(Value::as_str) else { return Ok(()) };
     ckanban_board::provider::choice::check_choice(None, ai, None, p.get("effort").and_then(Value::as_str))
+}
+
+/// The Claude accounts on this Mac (a small file), for a teammate's `account`.
+fn claude_accounts() -> ckanban_core::claude_accounts::Accounts {
+    ckanban_core::claude_accounts::Accounts::load(&ckanban_core::DataDir::from_env().root)
 }
 
 /// The AIs a gallery answer lists (`GET /teammate-gallery` `ais`).
@@ -708,7 +714,7 @@ async fn propose_teammate(a: &Value, cx: &Ctx) -> R<String> {
         return err(format!("{e}. Fix it and call propose_teammate again."));
     }
     // The AI, model and effort are checked against what this board's AIs have now, as the save will check them.
-    if ["provider", "model", "effort"].iter().any(|k| get(&input, k).is_some_and(|v| !v.is_null())) {
+    if ["provider", "model", "effort", "account"].iter().any(|k| get(&input, k).is_some_and(|v| !v.is_null())) {
         let g = match cx.slug(a).await {
             Ok(slug) => cx.client.teammate_gallery(&slug).await.ok(),
             Err(_) => None,
@@ -716,7 +722,10 @@ async fn propose_teammate(a: &Value, cx: &Ctx) -> R<String> {
         let checked = match g {
             Some(g) => {
                 let given = obj(&input);
-                presets::preset_from_input(Some(&input), None).and_then(|mut p| ai::settle(&mut p, None, &given, &ais_of(&g)))
+                presets::preset_from_input(Some(&input), None).and_then(|mut p| {
+                    ai::settle(&mut p, None, &given, &ais_of(&g))?;
+                    ai::settle_account(&mut p, &given, &claude_accounts())
+                })
             }
             None => offline_choice_check(&input),
         };

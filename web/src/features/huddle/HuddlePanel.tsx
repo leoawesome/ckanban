@@ -43,8 +43,8 @@ import { FaceStack, HelperFace } from "../helper/HelperFace";
 import { participantMood } from "../avatar/avatarMood";
 import { enterSends } from "../../lib/enterSends";
 import { SummaryMarkdown } from "./BothFound";
-import { FaceStrip, HuddleTable, NeedsLook, SeatFace, SeatSheet, TABLE_MIN_W, useSeats, useWidth } from "./HuddleTable";
-import { aiBylines, aiName, aiNote, aiSplit } from "./runningSeatText";
+import { FaceStrip, HuddleTable, NeedsLook, SeatFace, SeatSheet, TABLE_MIN_W, useSeatAccounts, useSeats, useWidth } from "./HuddleTable";
+import { aiBylines, aiName, aiNote, aiSplit, seatChoiceText } from "./runningSeatText";
 import { useProviders } from "../../hooks/useProviders";
 
 const clock = (iso: string) => {
@@ -1243,6 +1243,8 @@ function Roster({ slug, huddle: h, onError, viewing, onView, onFold }: {
   const rate = huddlePlan(h, 0, h.maxCostUsd ?? DEFAULT_BUDGET, usePlanRate()).rate;
   const ps = [...h.participants.filter((p) => p.kind !== "human"), ...h.participants.filter((p) => p.kind === "human")];
   const fail = (e: Error) => onError(e.message);
+  const providers = useProviders();
+  const accounts = useSeatAccounts();
   const setMode = (p: HuddleParticipant, mode: HuddleMode) => p.mode !== mode && api.setHuddleMode(slug, h.id, p.handle, mode).catch(fail);
   // Rows showing their details (role, status, mode, size, stop); each row is one line until its ⌄ is tapped.
   const [more, setMore] = useState<Set<string>>(() => new Set());
@@ -1287,6 +1289,8 @@ function Roster({ slug, huddle: h, onError, viewing, onView, onFold }: {
                 <button className="link-btn hd-redo" title={h.status === "live" ? `Restart @${p.handle}: it wakes now with what it hasn't read` : `Restart @${p.handle} when the huddle resumes`}
                   onClick={() => api.restartHuddleParticipant(slug, h.id, p.handle).catch(fail)}>restart</button>
               )}
+              {/* What it runs on now: "Claude · account B · Opus · high" (the account only with two or more). */}
+              {!human && (() => { const runs = seatChoiceText(p, providers, accounts, false); return runs ? <span className="hd-p-runs">{runs}</span> : null; })()}
             </div>
             <span className="hd-p-cost" title={human ? undefined : `How much of your 5-hour window @${p.handle} used in this huddle${p.liveCostUsd
               ? `. It is in the middle of a turn: every step re-reads the whole conversation, so this climbs while @${p.handle} works and settles when the turn ends`

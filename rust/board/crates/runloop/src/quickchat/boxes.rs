@@ -1,7 +1,8 @@
 //! A quick chat's key box (`ask_keys`) and Connect box (`ask_connection`) answers, like a ticket's `key_card` and
 //! `connect_card` (`tickets/routes.rs`): Save keeps the keys for the chat's board (the same store), Connected or Skip
 //! is recorded, the answer is kept on the chat (`keyCards`, `connectCards`, so the box stays answered after a reload)
-//! and the chat carries on by itself with a short message in a new run. Never for the Telegram front desk.
+//! and the chat carries on by itself with a short message in a new run. Never for a chat an older ckanban's Telegram
+//! front desk made.
 
 use serde_json::{Map, Value, json};
 
@@ -28,7 +29,7 @@ impl Drop for Answering<'_> {
 }
 
 impl QuickChats {
-    /// The checks both answers make: a box id, a normal chat (not the front desk, not made into a ticket) and the box
+    /// The checks both answers make: a box id, a normal chat (not an old front desk chat, not made into a ticket) and the box
     /// not answered yet (`field` on the chat).
     fn box_checks<'a>(&'a self, slug: &str, id: &str, uuid: &str, field: &str, what: &str) -> Result<(Answering<'a>, Map<String, Value>), ChatError> {
         if uuid.is_empty() || uuid.encode_utf16().count() > 200 {
@@ -41,7 +42,7 @@ impl QuickChats {
         let guard = Answering(self, flight);
         let c = self.get_or_404(slug, id)?;
         if js::truthy(c.get("frontDesk")) {
-            return fail(403, format!("The Telegram front desk can't show a {what}."));
+            return fail(403, format!("This chat came from Telegram, which ckanban no longer has: it can't show a {what}."));
         }
         if js::truthy(c.get("ticketId")) || self.making.lock().contains(&format!("{slug}/{id}")) {
             return fail(409, "This chat became a ticket. Continue it in the ticket's chat.");

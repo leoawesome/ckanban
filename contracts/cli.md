@@ -48,7 +48,6 @@ There is no auth token for local requests. The client adds these headers when th
 | Header | Value from | Sent on |
 |---|---|---|
 | `content-type: application/json` | always when there is a body | every request with a body |
-| `x-ckanban-frontdesk` | env `CKANBAN_FRONTDESK` | every request |
 | `x-ckanban-quick-chat` | env `CKANBAN_QUICK_CHAT` | every request |
 | `x-ckanban-run` | env `CKANBAN_TICKET` (`<slug>/<ticket id>`) | calls that pass `run` (most changing calls from MCP tools; `ticket setup`, `take-device`, `release-device` from the CLI) |
 | `x-ckanban-source: mcp` | constant | huddle, huddle preset, schedule run and job calls (`as()` in client.ts) |
@@ -61,8 +60,7 @@ There is no auth token for local requests. The client adds these headers when th
 - `fetch` throws (daemon down, refused): error text `ckanban daemon not running, run \`ckanban install\` or \`ckanban dev\`` (constant `DAEMON_DOWN`).
 - Status 204: result is `undefined`.
 - Non-2xx: error text is the JSON body's `error` field, else `<METHOD> <path> failed: <status>`.
-- Status 202 with a string `confirmation` field: a `ConfirmPending` error (subclass of `ClientError`) carrying that text. Only happens for Telegram front desk callers. In the CLI this is printed to stderr with exit 1 like any other error; in MCP it is returned as a normal (non-error) tool result.
-- "Long" calls (setup, take-device, merge-into-main, land, automation-call, loops/test, telegram file) pass `timeout: false` to Bun's fetch so they can wait minutes.
+- "Long" calls (setup, take-device, merge-into-main, land, automation-call, loops/test) pass `timeout: false` to Bun's fetch so they can wait minutes.
 
 ### Errors and exit codes
 
@@ -227,7 +225,7 @@ Restart waiting: N runs are active. New work keeps starting; the board restarts 
 3. `watchdog` only: gave up earlier, or the restart marker is under 2 minutes old: nothing. Otherwise it reloads once the board has been down for 3 minutes across runs (and 3 minutes after the last reload), at most 3 reloads in a row. A gap of over 3 minutes since the last run that found it down (the Mac slept) restarts the 3 minutes. Still down 3 minutes after the third: it gives up (`gaveUp`), shows one macOS notification (`osascript`, title `ckanban`: `The board couldn't restart itself after 3 tries. Run ckanban fix or restart your Mac.`) and waits for the board to answer for 5 minutes or for `fix`.
    A reload uses the plist in `launchctl print`'s `path = ...` (else `~/Library/LaunchAgents/<label>.plist`); a missing file is a failed reload with no bootout. Otherwise `bootout`, a wait of up to 42 s for the job to be gone (`launchctl kill SIGKILL` after 36 s: the daemon's shutdown may take 35 s), then `bootstrap` up to 5 times. Then it removes the restart marker (the daemon wrote it as the bootout stopped it). Bootstrap failing with the job not loaded sets `unloadedByWatchdog`.
 4. `fix` reloads at once (no wait, no marker check), resets the give-up, prints `The board isn't answering: <why>. Reloading it...`, then waits up to 20 s: `Done: the board is back at http://localhost:<port>.` (exit 0), or `Reloaded, but the board isn't answering yet. Check again in a minute; if it stays down, restart your Mac. Log: <root>/daemon.log` (exit 1). Reload failing: `macOS refused to start the board (<launchctl bootstrap exit N | its launchd file <path> is missing>). Restart your Mac, then run ckanban fix again. Log: <log>` (exit 1).
-5. Every reload and giving up appends a line `ckanban watchdog <local time>: ...` to `<root>/daemon.log` and queues a notice (with date and time, e.g. `Sat 5 Dec at 14:05`): `reload` only when bootstrap worked, else `reload-failed`. When the daemon starts it sends the queued notices as one helper message (the helper's channels: this Mac, phones, the web address, Telegram) and deletes the file; after a `gave-up` only it and later notices are told.
+5. Every reload and giving up appends a line `ckanban watchdog <local time>: ...` to `<root>/daemon.log` and queues a notice (with date and time, e.g. `Sat 5 Dec at 14:05`): `reload` only when bootstrap worked, else `reload-failed`. When the daemon starts it sends the queued notices as one helper message (the helper's channels: this Mac, phones, the web address) and deletes the file; after a `gave-up` only it and later notices are told.
 6. Setting up the watchdog job (`ensure_watchdog` in `launchd.rs`): `fix` (after its check) and the daemon at start (only when `launchctl print` of its own job shows its pid or its parent's, i.e. launchd runs it; off the async threads) write `io.ckanban.watchdog.plist` when it is missing or differs (program: the daemon plist's `ProgramArguments[0]` when it is a `ckanban-rs`, else this binary; the daemon's `PATH` and `HOME`; output to the daemon's `<root>/daemon.log`) and load it (bootout, wait, bootstrap) when it was written or isn't loaded. The daemon's own plist is only read, never written. No daemon plist: nothing. Failure: `fix` warns on stderr `Couldn't set up the watchdog that restarts the board when macOS can't (<reason>); the board works without it.`; the daemon logs it.
 
 ### `ckanban open`
@@ -590,7 +588,7 @@ when the folder already holds 50. The files are written into a new hidden folder
 into place. Inside a board run (`CKANBAN_TICKET` set) it follows `install_look`'s run rules (`rust/src/looks/who.rs`):
 the run's ticket has the `look` tag and one "Look folder: `<id>`" line naming this id, `<folder>` is the run's own
 `<root>/profiles/<board>/tickets/<ticket>/outputs/look/`, and `--replace` only for a ticket that changes or updates
-that look ("Change the look …", "The look …"). In a board chat, front desk, ask_ticket answer or huddle helper (their
+that look ("Change the look …", "The look …"). In a board chat, ask_ticket answer or huddle helper (their
 variables set, no run) it is refused. Without any board variable (the user's own terminal) any folder works.
 
 - Success: stdout `Installed the look "<name>" (kit <n>) in <path>. Open the board's Looks list and press Use.`
@@ -687,7 +685,6 @@ Internal, not in the usage text: the board passes it in a run's `--mcp-config`. 
 | `CKANBAN_HOME` | all | data root (default `~/.claude-kanban`): `config.json`, `remote.json`, `daemon.log`, `artifact-helper/` |
 | `CKANBAN_TICKET` | ticket, mcp tools | `<slug>/<ticket id>` of the board run this process is in: picks the profile, makes changing commands refuse, sent as `x-ckanban-run` |
 | `CKANBAN_HUDDLE_AGENT` | mcp tools | huddle participant identity (`<huddle>/<handle>/<token>`), sent as `x-ckanban-huddle-agent` |
-| `CKANBAN_FRONTDESK` | every BoardClient request | Telegram front desk identity, sent as `x-ckanban-frontdesk`; the daemon may answer 202 with a confirmation |
 | `CKANBAN_QUICK_CHAT` | every BoardClient request | quick chat identity, sent as `x-ckanban-quick-chat` |
 | `CKANBAN_CALL_TOKEN` | `call` | automation check script token (required) |
 | `CKANBAN_CLAUDE_BIN` | artifact, mcp install/uninstall/status, MCP artifact tools | Claude Code binary (default `claude`) |
@@ -722,7 +719,7 @@ From a full grep of `process.env` and env-object reads under `src/`:
 | `CKANBAN_NO_LOG_COMPRESS` | any non-empty value turns off the background run log compression job |
 | `CKANBAN_SNAPSHOT_LIMIT_MS` | how long saving the folder before a message may take (default 2000 ms); tests raise it |
 | `CKANBAN_UNDO_SAVE_LIMIT_MS` | how long saving the folder before a rewind may take (default 60000 ms) |
-| `CKANBAN_TICKET`, `CKANBAN_HUDDLE_AGENT`, `CKANBAN_OUTPUT_DIR`, `CKANBAN_FRONTDESK` | run identity vars: removed from the env children inherit (`inheritedEnv`), then set per run by the daemon (`CKANBAN_TICKET=<slug>/<id>`, `CKANBAN_OUTPUT_DIR=<ticket outputs>`, huddle agent `<hid>/<handle>/<token>`, front desk `<slug>/<id>/<token>`); `CKANBAN_QUICK_CHAT=<slug>/<chat id>` is set for quick chat runs. Terminals opened by the board drop `CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`, `CKANBAN_TICKET` |
+| `CKANBAN_TICKET`, `CKANBAN_HUDDLE_AGENT`, `CKANBAN_OUTPUT_DIR` | run identity vars: removed from the env children inherit (`inheritedEnv`), then set per run by the daemon (`CKANBAN_TICKET=<slug>/<id>`, `CKANBAN_OUTPUT_DIR=<ticket outputs>`, huddle agent `<hid>/<handle>/<token>`); `CKANBAN_QUICK_CHAT=<slug>/<chat id>` is set for quick chat runs. Terminals opened by the board drop `CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`, `CKANBAN_TICKET` |
 | `CLAUDE_CONFIG_DIR` | Claude Code config folder (default `~/.claude`): `projects/` session files, usage, forks, commands; `.claude.json` is `$CLAUDE_CONFIG_DIR/.claude.json` else `~/.claude.json` |
 | `CODEX_HOME` | Codex config folder for MCP registration (default `~/.codex`) |
 | `HOME` | `~` expansion in paths typed in the UI; board browser Chrome lookup |
@@ -776,7 +773,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `notify_user` | GET `{t}/{own}`, POST `{t}/{own}/notify` | message the user (phone, browser, webhook, Mac banner or helper) |
 | `take_devices` | POST `{t}/{own}/devices` `{action:"take"}` (long) | take shared devices, waits up to about 4 min |
 | `release_devices` | POST `{t}/{own}/devices` `{action:"release"}` | let go of devices |
-| `send_file` | in a ticket's run or chat POST `{t}/{own}/send-file` `{path}`; in the Telegram front desk POST `/api/telegram/front-desk/file` (long) | show the user a file: in a ticket's run or chat it posts into that ticket's own chat (answer ends with the board link line `[name](/api/attachments/<file>)`, `![name](...)` for a photo, which the chat shows with the call's `caption`); in the front desk it goes to the user's Telegram; elsewhere refused with the reason and the file's path |
+| `send_file` | in a ticket's run or chat POST `{t}/{own}/send-file` `{path}` | show the user a file: in a ticket's run or chat it posts into that ticket's own chat (answer ends with the board link line `[name](/api/attachments/<file>)`, `![name](...)` for a photo, which the chat shows with the call's `caption`); elsewhere refused with the reason and the file's path |
 | `report_bug` | POST `/api/bug-report` | file a ckanban bug on GitHub (source `ai`) |
 | `list_schedules` | GET `{p}/schedules` | list schedules |
 | `create_schedule` | POST `{p}/schedules`, GET `/api/cron/preview?expr=` | create a cron schedule and show its next runs |
@@ -791,16 +788,16 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `run_job_now` | POST `{p}/jobs/{id}/run` | run a job now |
 | `propose_helper_rule` | GET `{t}/{own}` (in a run) | card: suggest a line for the helper's notes; refused outside a run |
 | `ask_questions` | GET `{t}/{own}` (in a run); GET `/api/attachments/{name}/info` per board photo link, POST `/api/attachments` per local photo | form: ask the user questions in the ticket chat; a question's `images` (at most 8: board image links, or absolute paths of png/jpg/gif/webp files, which are checked and copied into the attachments before the answer) add one `Photo saved: <path> -> /api/attachments/<name>` line each to the answer |
-| `ask_keys` | GET `{t}/{own}`, GET `/api/passes` | form: ask the user for keys (secrets) the work needs, in a ticket's chat (GET `{t}/{own}` there) or a normal quick chat; refused for the Telegram front desk |
-| `ask_connection` | GET `{t}/{own}`, GET `/api/mcp` | box: ask the user to connect one of Claude's tools, in a ticket's chat or a normal quick chat (not the front desk); no box when it is connected, unknown or has no sign-in |
+| `ask_keys` | GET `{t}/{own}`, GET `/api/passes` | form: ask the user for keys (secrets) the work needs, in a ticket's chat (GET `{t}/{own}` there) or a quick chat |
+| `ask_connection` | GET `{t}/{own}`, GET `/api/mcp` | box: ask the user to connect one of Claude's tools, in a ticket's chat or a quick chat; no box when it is connected, unknown or has no sign-in |
 | `propose_ticket` | none | card: improved title and description for this ticket (`oneSession`: starting it runs the small job as one session) |
 | `propose_branch` | none | card: start a branch ticket from this chat |
 | `propose_delete` | GET `{t}?scope=ids&ids=...`, GET `{p}/jobs?scheduledBy=...` | card: ask the user to delete tickets; the answer lists their waiting jobs |
 | `propose_automation` | none | card: an automation (check script) to save |
-| `propose_teammate` | GET `{p}/teammate-gallery` (checks a given AI, model and effort), POST `{h}/teammates` (hid `current`) | propose a teammate; a model or effort its AI doesn't have is refused with that AI's list; waits under the huddle's Learnings |
+| `propose_teammate` | GET `{p}/teammate-gallery` (checks a given AI, model and effort), POST `{h}/teammates` (hid `current`) | propose a teammate; a model or effort its AI doesn't have is refused with that AI's list, and a Claude account only with Claude and when it exists; waits under the huddle's Learnings |
 | `propose_squad` | GET `{p}/huddle-presets`, POST `{h}/squads` | propose a huddle squad; waits under Learnings |
 | `propose_huddle` | GET `{t}/{own}`, GET `{p}/huddle-presets`, GET `{p}/huddle-templates` (validation only) | card: propose a huddle to the user |
-| `backup_file` | none (GET `/api/profiles` only outside a run or quick chat) | copy a file into the board's private folder before changing it (a quick chat's: its own board); refused for the Telegram front desk |
+| `backup_file` | none (GET `/api/profiles` only outside a run or quick chat) | copy a file into the board's private folder before changing it (a quick chat's: its own board) |
 | `list_connections` | GET `/api/passes`, GET `/api/mcp`, GET `/api/profiles` | list services connected for automations and Claude Code's MCP servers |
 | `connection_tools` | GET `/api/passes`, GET `/api/passes/{id}/tools` | list one connection's tools |
 | `test_automation_script` | POST `{p}/loops/test` (long) | trial run of an unsaved check script |
@@ -816,12 +813,12 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `huddle_hand_in` | POST `{h}/hand-ins` | hand in changes made in your own copy |
 | `huddle_review_changes` | POST `{h}/hand-ins/{id}/accept` or `/reject` | accept or reject a hand-in |
 | `huddle_allow_changes` | POST `{h}/participants/{handle}/allow-changes` | let a helper change files |
-| `list_huddle_presets` | GET `{p}/huddle-presets`, GET `{p}/huddle-templates`, GET `{p}/teammate-gallery` | list the teammates (with AI, model, effort and gallery link), the gallery (the AI new ones get and why, who fills each entry), every AI with its models and efforts, and the squads |
+| `list_huddle_presets` | GET `{p}/huddle-presets`, GET `{p}/huddle-templates`, GET `{p}/teammate-gallery` | list the teammates (with AI, model, effort, Claude account and gallery link), the gallery (the AI new ones get and why, who fills each entry), every AI with its models and efforts, and the squads |
 | `save_huddle_preset` | POST `{p}/huddle-presets` | save a role preset |
 | `delete_huddle_preset` | DELETE `{p}/huddle-presets/{name}[?scope=board\|global]` | delete or reset a preset |
 | `read_artifact` | none (local Claude Code helper session) | read a claude.ai artifact's HTML |
 | `publish_artifact` | none (writes the page under `CKANBAN_OUTPUT_DIR`, local helper session) | publish an HTML page as a claude.ai artifact |
-| `install_look` | none (local files: `<root>/looks/`, checked as `ckanban look install`) | install a look; in a board run only from its own `<root>/profiles/<board>/tickets/<id>/outputs/look/` (`from` refused) and only the run's own look ticket's look (`look` tag, its "Look folder" id, `replace` only for a change or update ticket); in the user's own session (`outside_source`) from `from` (a full path); refused for huddle helpers, quick chats, the front desk, ask_ticket answers and remote agents |
+| `install_look` | none (local files: `<root>/looks/`, checked as `ckanban look install`) | install a look; in a board run only from its own `<root>/profiles/<board>/tickets/<id>/outputs/look/` (`from` refused) and only the run's own look ticket's look (`look` tag, its "Look folder" id, `replace` only for a change or update ticket); in the user's own session (`outside_source`) from `from` (a full path); refused for huddle helpers, quick chats, ask_ticket answers and remote agents |
 
 74 tools in total (the table above lists every one). Huddle, huddle preset, schedule run and job calls carry `x-ckanban-source: mcp` plus `x-ckanban-run` / `x-ckanban-huddle-agent` when set; most other changing calls carry `x-ckanban-run` when in a run.
 
@@ -868,7 +865,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `propose_ticket` | `title`* string, `description`* string, `important` boolean, `partOf` string, `oneSession` boolean | yes |
 | `propose_branch` | `reason` string | yes |
 | `propose_delete` | `ids`* string[], `reason`* string, `cancelJobs` boolean\|array | yes |
-| `propose_teammate` | `name`* string, `prompt`* string, `provider` string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `mode` string (tagged\|monitor), `lead` boolean, `canEdit` boolean, `workspace` string (shared\|own), `why`* string | yes |
+| `propose_teammate` | `name`* string, `prompt`* string, `provider` string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `account` string, `mode` string (tagged\|monitor), `lead` boolean, `canEdit` boolean, `workspace` string (shared\|own), `why`* string | yes |
 | `propose_squad` | `name`* string, `label` string, `description` string, `hostRules` string, `roster`* object[], `rounds` integer\|null, `maxCostUsd` number\|null, `report` string, `why`* string | yes |
 | `list_connections` | `profile` string | yes |
 | `connection_tools` | `name`* string, `profile` string | yes |
@@ -888,7 +885,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `propose_huddle` | `roster` object[], `squad` string, `template` string, `topic` string, `reason` string, `maxCostUsd` number | yes |
 | `start_huddle` | `trigger`* string (security\|data\|payments\|important\|asked\|user), `reason`* string, `squad` string, `template` string, `topic` string, `roster` object[], `maxCostUsd` number, `profile` string |  |
 | `list_huddle_presets` | `profile` string | yes |
-| `save_huddle_preset` | `name`* string, `prompt`* string, `provider` string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `mode` string (tagged\|monitor), `lead` boolean, `canEdit` boolean, `workspace` string (shared\|own), `scope` string (board\|global), `profile` string |  |
+| `save_huddle_preset` | `name`* string, `prompt`* string, `provider` string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `account` string, `mode` string (tagged\|monitor), `lead` boolean, `canEdit` boolean, `workspace` string (shared\|own), `scope` string (board\|global), `profile` string |  |
 | `delete_huddle_preset` | `name`* string, `scope` string (board\|global), `profile` string |  |
 | `read_artifact` | `url`* string | yes |
 | `publish_artifact` | `html`* string, `url` string, `title` string | yes |

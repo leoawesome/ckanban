@@ -46,7 +46,7 @@ export const unordered = (xs: string[]) => [...xs].sort();
 export interface BoardValues {
   name: string; path: string; keepAwake: boolean;
   boardAi: ProviderId; model: string; effort: string; ultracode: boolean; mainModel: string; aiDefaults: Record<string, { model: string; effort: string }>; taskPicks: ModelPick[];
-  /** Which AI runs the board's helpers (huddleProvider, frontDeskProvider, helperProvider). */ helperAis: Record<string, ProviderId>;
+  /** Which AI runs the board's helpers (huddleProvider, helperProvider). */ helperAis: Record<string, ProviderId>;
   workspace: string; folderTurns: boolean; copyFiles: string[]; setupCommand: string; cleanupCommand: string; /** Detect again's result (SetupDetection), compared as a whole. */ detected: unknown;
   doneCheck: string; autoHuddles: boolean; /** Second opinion (twin reviewers). */ twinReviewers: boolean; reviewText: string; capText: string; stallText: string; freshText: string;
   artifacts: boolean; connectorMode: "all" | "none" | "some"; keepConnectors: string[];

@@ -117,9 +117,9 @@ it listed).
   connections-moved.json  connections-unshareable.json                                            STATE (the connection list)
   board.lock  rust-board  rust-board-status.json                                                  STATE (who owns the board)
   devices.json  browsers.json  board-browsers.json  browsers/<id>/                                CORE
-  spend-days.json  telegram-spend.json  telegram-desk-spend.json  helper-spend.jsonl  usage-windows.json   CORE (history)
+  spend-days.json  helper-spend.jsonl  usage-windows.json                                       CORE (history)
   plan-windows.json                                                                               CORE (history, plan %)
-  messages.json  waits.json  helper-state.json  telegram-*.json  claude-signin.json                STATE
+  messages.json  waits.json  helper-state.json  claude-signin.json                                 STATE
   session-summaries.json  usage-last.json  mcp-seen.json  claude-ai-connectors.json  chat-index/<sessionId>.json
   claude-commands.json  model-versions.json  automation-bin/ckanban                               CACHE
   last-update.json                                                                                STATE (last update)
@@ -209,8 +209,6 @@ browsers.json
 board-browsers.json
 browsers/**
 spend-days.json
-telegram-spend.json
-telegram-desk-spend.json
 helper-spend.jsonl
 usage-windows.json
 plan-windows.json
@@ -223,7 +221,6 @@ waits.json
 waits.json.corrupt-<ms>
 helper-state.json
 version-history-pending.json
-telegram-*.json
 session-summaries.json
 chat-index/<file>                 # chat search: each session's messages ({format, v, msgs}); safe to delete
 usage-last.json
@@ -279,7 +276,6 @@ usage), then checks every one against its schema and its write style (pretty or 
 | `floating-ais.json` | `floating-ais.schema.json` | yes |
 | `notify.json`, `push.json`, `remote.json`, `automation-passes.json`, `helper.json` | `notify`, `push`, `remote`, `automation-passes`, `helper-settings` `.schema.json` | yes |
 | `spend-days.json` | `spend-days.schema.json` | yes (a huddle agent's cost) |
-| `telegram-spend.json`, `telegram-desk-spend.json` | `spend-by-day.schema.json` | no: needs a Telegram bot |
 | `usage-windows.json`, `usage-last.json` | `usage-windows.schema.json`, `usage-last.schema.json` | yes (a local fake of Anthropic) |
 | `waits.json` | `waits.schema.json` | yes |
 | `version-history-pending.json` | `version-history-pending.schema.json` | yes (`runs-git.test.ts`) |
@@ -292,7 +288,7 @@ Saved files with no schema or check yet, and why: `remote-agents.json` and `remo
 `.key-backups/` (raw file copies written by the `ckanban mcp` process's `backup_file` tool, not by the daemon), `outputs/` files other than `status.json` (made by runs or the
 board on events the test doesn't cause), `browsers.json`, `board-browsers.json` and `browsers/` (start Chrome),
 `helper-spend.jsonl`, `messages.json` and `helper-state.json` (the helper's first check waits a minute and needs a
-real Claude answer), and the `telegram-*.json` files (they need a paired Telegram bot; `helper.test.ts` pairs one against a fake Bot API, but `data-files.test.ts` doesn't). Caches (`simplified.json`,
+real Claude answer). Caches (`simplified.json`,
 `context.json`, `session-summaries.json`, `mcp-seen.json` and the others in "Caches") have no schema: a port may
 rebuild them in its own format; `usage-last.json` is the exception because the Bun daemon and the Rust front share
 it.
@@ -623,12 +619,14 @@ Fix it.
 ### `chats/<id>.json`
 
 - **Format:** JSON object, pretty +nl. **Type:** `QuickChat` (`src/chat/quickchat.ts`): `{ id, sessionId, title,
-  firstMessage, createdAt, updatedAt, started, ticketId, error, ai?, provider?, earlierSessions?, pending?, interrupted?,
-  frontDesk?, rewindUndo?, keyCards?, connectCards? }`. `ai`: the AI the chat runs on (`claude:<account id>`, `codex`,
-  `gemini`, `grok`; missing on chats made before it, which count as `claude:default`); `provider`: the AI its current
-  conversation is on (missing for Claude); never `ai` on a front desk chat. `keyCards` and `connectCards` (by box entry uuid) are the key and Connect box answers,
+  firstMessage, createdAt, updatedAt, started, ticketId, error, accountBlock?, ai?, provider?, earlierSessions?, pending?, interrupted?,
+  frontDesk? (only on a chat an older version's Telegram front desk saved), rewindUndo?, keyCards?, connectCards? }`.
+  `ai`: the AI the chat runs on (`claude:<account id>`, `codex`, `gemini`, `grok`; missing on chats made before it, which
+  count as `claude:default`); `provider`: the AI its current conversation is on (missing for Claude).
+  `keyCards` and `connectCards` (by box entry uuid) are the key and Connect box answers,
   shaped like a ticket's (`{saved, self?, at}`, `{state, service, at}`; `state` is `connected`, `skipped` or `carried`, a
-  box closed by a message the user sent while it was open), never on a front desk chat. The box's resume message waits in
+  box closed by a message the user sent while it was open), never on a chat with `frontDesk`. ckanban no longer has
+  Telegram: such a chat still loads and shows, but refuses to run, to become a ticket or to show a box. The box's resume message waits in
   `pending` as a hidden board block (`<ckanban-context ... hidden="resume">`).
   Always set at creation: `id`, `sessionId` (a random UUID), `title` (or null), `firstMessage`, `createdAt`,
   `updatedAt`, `started: false`, `ticketId: null`, `error: null`. A fork (`QuickChats.fork`) starts with
@@ -797,7 +795,7 @@ chat.
 
 | Path | Format | Writer | Outside edits |
 | --- | --- | --- | --- |
-| `huddle-presets.json`, `profiles/<slug>/huddle-presets.json` | JSON array, pretty +nl, of the user's teammates `{ name, prompt, provider, model, effort, providerPicked, gallery, mode, workspace, lead, canEdit, addedBy, addedAt }` (`team/presets.rs`; plus `updatedAt`, and `galleryPrompt` while the prompt is its gallery entry's word for word, see the schema): `provider` the teammate's AI (`claude`, `codex`, `gemini`, `grok`; null only for `main` and older entries), `model` and `effort` in that AI's own names (null: its default; a save checks both against what the AI lists), `providerPicked` true when the user picked the AI by hand, `gallery` the built-in entry it was made from, `addedBy` `review`/`squad` (with `addedAt`) when added by itself (a squad, roster or auto review that named a gallery entry the board lacked), `updatedAt` the time of its last save or rename (a squad seat naming a gallery entry is filled by the teammate made from it edited last; missing in older entries), `twinOf` only on a twin (the same teammate on another AI, made from a huddle seat): the name of the teammate it copies. No label: the old `role` is dropped. Global then board, merged over built-ins; built-ins are the gallery (`GET /teammate-gallery`), not teammates, and the Team list leaves out the ones the user never changed. Saving at `global` also removes the board's own entry of that name (the board file can become `[]`); the same for templates. Schema: `schemas/huddle-presets.schema.json` | the Team store's save (atomic) | every read; bad entries and repeated names dropped and each entry rebuilt by `cleanPresets` (unknown fields and `role` are lost on the next save; an unknown `provider` or `addedBy` reads as none). An entry with no `provider` is read (not written) as Claude when its model is a Claude one and Claude can run, else as the gallery's AI with that AI's default model and the closest effort |
+| `huddle-presets.json`, `profiles/<slug>/huddle-presets.json` | JSON array, pretty +nl, of the user's teammates `{ name, prompt, provider, model, effort, providerPicked, gallery, mode, workspace, lead, canEdit, addedBy, addedAt }` (`team/presets.rs`; plus `updatedAt`, and `galleryPrompt` while the prompt is its gallery entry's word for word, see the schema): `provider` the teammate's AI (`claude`, `codex`, `gemini`, `grok`; null only for `main` and older entries), `model` and `effort` in that AI's own names (null: its default; a save checks both against what the AI lists), `providerPicked` true when the user picked the AI by hand, `gallery` the built-in entry it was made from, `addedBy` `review`/`squad` (with `addedAt`) when added by itself (a squad, roster or auto review that named a gallery entry the board lacked), `updatedAt` the time of its last save or rename (a squad seat naming a gallery entry is filled by the teammate made from it edited last; missing in older entries), `twinOf` only on a twin (the same teammate on another AI, made from a huddle seat): the name of the teammate it copies, `account` only on a Claude teammate pinned to one Claude account (its id in `claude-accounts.json`; missing: any account). No label: the old `role` is dropped. Global then board, merged over built-ins; built-ins are the gallery (`GET /teammate-gallery`), not teammates, and the Team list leaves out the ones the user never changed. Saving at `global` also removes the board's own entry of that name (the board file can become `[]`); the same for templates. Schema: `schemas/huddle-presets.schema.json` | the Team store's save (atomic) | every read; bad entries and repeated names dropped and each entry rebuilt by `cleanPresets` (unknown fields and `role` are lost on the next save; an unknown `provider` or `addedBy` reads as none). An entry with no `provider` is read (not written) as Claude when its model is a Claude one and Claude can run, else as the gallery's AI with that AI's default model and the closest effort |
 | `huddle-templates.json`, `profiles/<slug>/huddle-templates.json` | JSON array, pretty +nl, of `HuddleTemplate` `{ name, label, description, roster, rounds, maxCostUsd, report, hostRules }` (`huddle-templates.ts`); older files may lack `hostRules` (reads as `""`). Squads name teammates only: no model per seat (a seat `model` in an older file still loads and is dropped on the next save; a huddle ignores it). A seat may pin its teammate with `teammate`. Renaming a teammate rewrites the seats that name it (`POST /huddle-presets/:name/rename`). Schema: `schemas/huddle-templates.schema.json` | `Store.saveHuddleTemplates` (atomic) | every read; bad entries and repeated names dropped and top-level fields rebuilt by `cleanTemplates` |
 | `huddle-notes/<role>.md` (general), `profiles/<slug>/huddle-notes/<role>.md` (this repo) | Markdown: `# Huddle notes: role <role>, all repos` (or `all roles` / `this repo`), a `<!-- Newest first. ... -->` line, a blank line, then `- <text> <!-- from @qa-1, 2026-11-10, huddle h_abc -->` or `<!-- by you, 2026-11-10 -->` per note; the date and huddle parts are left out when the note has none (`- <text> <!-- by you -->`). The file ends with one newline. `<role>` is `_all` or a preset name | `Store.writeHuddleNotes`, `Learner` (atomic) | every read |
 | `profiles/<slug>/learned-rules.md` | Markdown: `# Lessons learned on this board`, a `<!-- ... -->` line, a blank line, then `- <text> <!-- by you, 2026-11-10 -->` lines; a line's comment may end with `, for runs with you` or `, for all runs` (its tag, set when the lesson is learned or by the hourly sort pass). The date is when the lesson was saved or last confirmed (the latest correction that matched it), and the file is newest first by it: a confirmed lesson moves to the top, a merge keeps the newest merged lesson's place and date. Every run on the board gets the first 30 (`RULES_CAP`; a board with more is tidied back under it within the hour), except that an unattended tool ticket skips the `for runs with you` ones. Deleted when empty | `Learner.put` (atomic) | every read |
@@ -815,7 +813,7 @@ All CORE.
 
 | Path | Format | Writer, write style | Outside edits | Secrets |
 | --- | --- | --- | --- | --- |
-| `notify.json` | JSON object, pretty +nl, `NotifySettings` (`notify.ts`) incl. `telegram: TelegramSettings` | `writeNotifySettings`, fixed-tmp, `0600` + chmod | every read | yes (bot token, webhook URL) |
+| `notify.json` | JSON object, pretty +nl, `NotifySettings` (`notify.ts`); a `telegram` part an older version saved (with its bot token) is never read into the settings, and each save copies it back into the file unchanged, so nothing of the user's is lost (`write_notify` in `notify_settings.rs`) | `writeNotifySettings`, fixed-tmp, `0600` + chmod | every read | yes (webhook URL; an old bot token) |
 | `push.json` | JSON object, pretty +nl, `PushFile` `{ vapid: { publicKey, privateKey }, devices, dropped? }` (`push.ts`); VAPID keys made on first read | `PushService.write`, fixed-tmp, `0600` on create | every read | yes |
 | `remote.json` | JSON object, pretty +nl, `RemoteConfig` `{ enabled, host, allowedLogin, updatedAt }` (`remote.ts`); turning phone access off writes `enabled: false` and keeps the file (it is removed only when it can't be read). Schema: `schemas/remote.schema.json` | `RemoteAccess.write` (daemon and CLI), fixed-tmp | mtime | no |
 | `cloudflare.json` | JSON object, pretty +nl, mode 0600, `CfSettings` (`rust/src/outside/cloudflare/settings.rs`): `{ enabled, stage, teamDomain, aud, allowedEmails, hostname, tunnelId, tunnelName, accountId, zoneId, zoneName, dnsRecordId, appId, policyId, mcpAppId, mcpPolicyId, mcpError, error, errorStage, needsYou, updatedAt }`; every field optional (a setup stopped half way reads); `stage`: "" not started, the id of the step the setup is at (`key`, `domain`, `zeroTrust`, `cloudflared`, `tunnel`, `address`, `login`, `connector`), `"done"` when it finished. `tunnelId`, `dnsRecordId`, `appId`, `policyId`, `mcpAppId`, `mcpPolicyId` are only ever things the board made (turning off removes exactly these; `mcpAppId`/`mcpPolicyId`: the Access app on `<host>/mcp` and its bypass policy, made only while a remote agent in `remote-agents.json` is active and removed when none is; `mcpError` why they couldn't be made or removed). `error`/`errorStage`/`needsYou`: why the setup stopped (`errorStage: "off"`: turning off left something in Cloudflare). No secrets | the Cloudflare setup only (the gate never writes it), `.json.tmp` then rename | mtime + size | no |
@@ -869,8 +867,6 @@ Which look is in use is kept in each browser (localStorage), not here.
 | Path | Format | Writer | Notes |
 | --- | --- | --- | --- |
 | `spend-days.json` | compact JSON +nl: `{ "YYYY-MM-DD": { <slug>: usd } }`, huddle agents' spend, last 60 days | `addHuddleSpend` (`spend.ts`), atomic, read-modify-write | every read |
-| `telegram-spend.json` | compact JSON +nl: `{ "YYYY-MM-DD": usd }`, last 60 days | `addTelegramSpend`, atomic | every read |
-| `telegram-desk-spend.json` | same shape (front desk; also added to `telegram-spend.json`) | `addDeskSpend`, atomic | every read |
 | `helper-spend.jsonl` | JSONL `{ at, kind: "helper", costUsd }` | `addSideSpend` from `helper/runner.ts`, append | mtime/size cache |
 | `usage-windows.json` | compact JSON array of `{ start, end, utilization, seenAt }`, sorted by `end`, last 500, no final newline | `recordWindow` (`ticket-usage.ts`), atomic | every read |
 | `plan-windows.json` | compact JSON, no final newline: `{ version: 1, plans: { claude: { fiveHour: Win[], week: Win[] } } }`, `Win = { start, end, resetsAt, utilization, seenAt, machineUsd, seenMachineUsd, sessions: { <session id>: usd } }` (this Mac's Claude Code cost in the window, all and up to `seenAt`, and per session ≥ $0.001; null until the transcript index covered the whole window), sorted by `start`. Parts never overlap: when the plan reports another window (a different Claude account, an early reset) the new one starts at its own start or the last check of the one before, whichever is later, and the one before ends there; coming back to a window adds a part with the same `resetsAt` (missing: `end`), and its parts share `utilization` and `seenAt`. 5-hour windows kept 21 days, weekly 10 weeks, except windows with a session of an open ticket (In progress, Review, running, or in an open feature), kept up to 180 days. Started from `usage-windows.json`'s 5-hour windows when missing (that file is left as is) | the plan meter's background job (`extras/plan.rs`), the only writer, atomic, only when changed | at start |
@@ -891,11 +887,7 @@ Read once and held in memory; the daemon's next save overwrites outside edits.
 | `waits.json` | JSON (indent 1) +nl `{ version: 1, records, notifyUserAt, firstSummaryPending? }`; unreadable file renamed `waits.json.corrupt-<ms>` | `WaitStore.save` (`helper/waits.ts`), fixed-tmp |
 | `helper-state.json` | JSON (indent 1) +nl `RunnerState` (`helper/runner.ts`) | atomic |
 | `version-history-pending.json` | pretty JSON +nl `{ <folder path>: { at, tickets: [{ board, id }] } }`: "Turn on version history" asked while tickets edit the folder; removed when empty | `git/pending.rs`, atomic |
-| `telegram-links.json` | compact JSON +nl `{ version: 1, links }` | `helper/tgstores.ts`, fixed-tmp, `0600` on create |
-| `telegram-pending.json` | compact JSON +nl `{ version: 1, actions }` | same |
-| `telegram-updates.json` | compact JSON +nl `{ bot, items, seen }` | same |
-| `telegram-offset.json` | compact JSON +nl `{ bot, offset }` | `helper/telegram.ts`, fixed-tmp |
-| `telegram-frontdesk.json` | compact JSON +nl `DeskState` without `token` | `helper/frontdesk.ts`, atomic |
+| `telegram-*.json` (`telegram-spend.json`, `telegram-desk-spend.json`, `-links`, `-pending`, `-updates`, `-offset`, `-frontdesk`) | left from older versions, which had Telegram; ckanban no longer reads, writes or deletes them | none |
 | `board.lock` | empty; an exclusive `flock` held for as long as a daemon owns the board (macOS `O_EXLOCK` in Bun) | `ckanban-rs dev` (`rust/board/crates/base/src/lock.rs`) takes it before loading the board and exits without it (waiting up to 5 s); Bun's daemon took the same lock before P4 |
 | `rust-board` | `on` (whitespace around it ignored) turns the Rust board on when `CKANBAN_RUST_BOARD` is unset; anything else, or no file, is off | the Rust trial's switch; nothing reads it since P4 (the Rust board is the only board) |
 | `rust-shadow.log` | text, one line per difference: `<iso> GET <route> scope=<scope>: <ids, "missing in Rust", "extra in Rust", "order differs", or "<id> [<fields>]">`; never ticket text | the Rust trial's shadow mode (`CKANBAN_RUST_SHADOW=1`), removed in P4; nothing writes it now |

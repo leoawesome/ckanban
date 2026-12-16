@@ -26,6 +26,7 @@ pub mod files;
 pub mod model;
 pub mod output_copies;
 pub mod routes;
+pub mod seat_account;
 pub mod seat_ai;
 mod seats;
 pub mod service;

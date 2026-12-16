@@ -6,7 +6,7 @@
 //!   web/src/features/looks/lookTicket.ts writes them), or when it is the ticket that made the look and the look is
 //!   still exactly what it installed (`MARK`), so a later message on the same ticket can improve its own look;
 //! - the user's own Claude session or terminal (no board variable at all): any folder, as before;
-//! - anything else the board started (quick chats, the Telegram front desk, ask_ticket answers, huddle helpers): no
+//! - anything else the board started (quick chats, ask_ticket answers, huddle helpers): no
 //!   install at all.
 //!
 //! This guards against a run or chat being talked into writing someone else's look; it is no sandbox (a run can write
@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 /// A board run's claude process ("<board>/<ticket id>"); same name as `crate::mcp::client::RUN_ENV`.
 pub const RUN_ENV: &str = "CKANBAN_TICKET";
 /// Variables a session the board started carries (`crate::mcp::Ctx::outside_source` checks the same list).
-pub const BOARD_ENVS: [&str; 6] = [RUN_ENV, "CKANBAN_QUICK_CHAT", "CKANBAN_FRONTDESK", "CKANBAN_HUDDLE_AGENT", "CKANBAN_OUTPUT_DIR", ckanban_board::runloop::ask::ASK_ENV];
+pub const BOARD_ENVS: [&str; 5] = [RUN_ENV, "CKANBAN_QUICK_CHAT", "CKANBAN_HUDDLE_AGENT", "CKANBAN_OUTPUT_DIR", ckanban_board::runloop::ask::ASK_ENV];
 const HUDDLE_AGENT_ENV: &str = "CKANBAN_HUDDLE_AGENT";
 
 /// The tag every look ticket carries (`LOOK_TAG` in lookTicket.ts).
@@ -32,7 +32,7 @@ pub enum Caller {
     Run { board: String, ticket: String },
     /// The user's own session or terminal.
     Outside,
-    /// A chat, front desk, ask_ticket answer or huddle helper the board started.
+    /// A chat, ask_ticket answer or huddle helper the board started.
     Board,
 }
 

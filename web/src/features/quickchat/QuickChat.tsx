@@ -147,7 +147,7 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, ai, ais, f
         if (!cs) return cs;
         const rest = cs.filter((c) => c.id !== e.id);
         // Only this AI's chats (one moved to another AI leaves the list).
-        return e.chat && !e.chat.frontDesk && chatAiId(e.chat) === ai ? [e.chat, ...rest].sort(newestFirst) : rest;
+        return e.chat && chatAiId(e.chat) === ai ? [e.chat, ...rest].sort(newestFirst) : rest;
       });
     } else if (e.type === "chat.activity" && e.profile === slug) {
       setChats((cs) => cs?.map((c) => (c.id === e.id ? { ...c, activity: e.activity } : c)) ?? cs);
@@ -837,10 +837,10 @@ function ChatThread({ slug, ai, name, chat, phone, makeBar, onCreated, onMoved, 
   // The ring around the avatar of the turn Claude works in.
   useWorkingRing(scroller, running || !!live);
   const closed = !!chat?.ticketId;
-  // Key and Connect boxes (ask_keys, ask_connection) as in a ticket's chat; the Telegram front desk never shows one.
+  // Key and Connect boxes (ask_keys, ask_connection) as in a ticket's chat.
   // Once the chat became a ticket only answered boxes stay (as their answered line): an open one is answered in the
   // ticket's chat, and this chat would refuse it.
-  const showBox = (e: SessionEntry) => !!id && !chat?.frontDesk && !!(e.keys || e.connect)
+  const showBox = (e: SessionEntry) => !!id && !!(e.keys || e.connect)
     && (!closed || !!(e.keys && chat?.keyCards?.[e.uuid]) || !!(e.connect && chat?.connectCards?.[e.uuid]));
 
   return (

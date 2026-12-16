@@ -44,8 +44,6 @@ export interface QuickChat {
   ai?: string;
   /** A reply that couldn't start because its Claude account is out, signed out or gone; `unsent` the message it would have sent. Cleared by the next message. */
   accountBlock?: (AccountBlock & { unsent: string }) | null;
-  /** Set on a Telegram front desk chat: no key or Connect boxes there. */
-  frontDesk?: unknown;
   /** Key boxes (ask_keys) answered, by entry uuid: the names saved, or self for "I'll do it myself". */
   keyCards?: Record<string, { saved: string[]; self?: boolean; at: string }>;
   /** Connect boxes (ask_connection) answered, by entry uuid: connected, or skipped by the user. */

@@ -1,7 +1,8 @@
-import { useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { ACCEPT, PHOTO_ACCEPT } from "../lib/attachText";
 import type { MenuItem } from "../app/HeaderMenu";
-import { ImageIcon, PaperclipIcon, PlusIcon } from "./icons";
+import { CropIcon, ImageIcon, PaperclipIcon, PlusIcon } from "./icons";
+import { api } from "../lib/api";
 import type { useImagePaste } from "../lib/imagePaste";
 import { MoreSheet } from "../app/PhoneNav";
 import { usePhone } from "../hooks/usePhone";
@@ -80,6 +81,34 @@ export function ImagePickButton({ images, target, disabled, className = "", merg
         <PaperclipIcon /> <span className="image-pick-label">Attach</span>
       </button>
       {input(file, ACCEPT)}
+      <ScreenshotButton images={images} target={target} disabled={disabled} className={className} />
     </>
+  );
+}
+
+const SHOT = "Screenshot part of the screen";
+
+/**
+ * Next to Attach on a desktop: the Mac's crosshair, and the dragged region lands in the box like a pasted image.
+ * Shown only where the server can take one (the board opened on the Mac it runs on); phones never get it.
+ */
+function ScreenshotButton({ images, target, disabled, className }: {
+  images: ReturnType<typeof useImagePaste>;
+  target: RefObject<HTMLTextAreaElement>;
+  disabled?: boolean;
+  className: string;
+}) {
+  const [available, setAvailable] = useState(false);
+  useEffect(() => {
+    let live = true;
+    api.screenshotAvailable().then((a) => live && setAvailable(a));
+    return () => { live = false; };
+  }, []);
+  if (!available) return null;
+  return (
+    <button type="button" className={`btn small image-pick shot-pick ${className}`} disabled={disabled}
+      aria-label={SHOT} title={SHOT} onClick={() => target.current && images.shoot(target.current)}>
+      <CropIcon />
+    </button>
   );
 }

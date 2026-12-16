@@ -3,8 +3,9 @@
 //! next to the old `model`; each one missing means today's behaviour (board's AI, Claude on either account), and a
 //! schedule that never set them keeps its file as it was (`strip_unset`).
 //!
-//! - `teammate` set: the others are null; each fire takes the teammate's AI, model and effort as they are then, and
-//!   the run gets the teammate's prompt as its instructions. A teammate that no longer exists: the schedule doesn't
+//! - `teammate` set: provider, model and effort are null; each fire takes the teammate's AI, model, effort and Claude
+//!   account as they are then, and the run gets the teammate's prompt as its instructions. The schedule's own
+//!   `account` wins over the teammate's (used only while the teammate runs on Claude). A teammate that no longer exists: the schedule doesn't
 //!   fire ("Didn't run: @x no longer exists") and its list row says `teammateGone`.
 //! - `account` (a Claude account id from `claude-accounts.json`, "default" is A): every run of its tickets on that
 //!   account, never switched (`accountPin` on the ticket). Only with Claude.
@@ -65,7 +66,14 @@ pub fn check(input: &Obj, base: Option<&Obj>, model: Option<String>, ais: &[AiIn
         if touched("teammate") && !teammates.iter().any(|n| *n == tm) {
             return Err(format!("There is no teammate @{tm} on this board. Pick one from the Team tab, or leave teammate empty to pick an AI."));
         }
-        return Ok(RunsOn { teammate: Some(tm), ..Default::default() });
+        // An account of the schedule's own wins over the teammate's ("Only A" runs a teammate pinned to B on A).
+        let account = field(input, base, "account");
+        if let Some(a) = account.as_deref().filter(|_| touched("account"))
+            && accounts.get(a).is_none()
+        {
+            return Err(format!("There is no Claude account \"{a}\". Use {}, or leave account empty for either account.", accounts_text(accounts)));
+        }
+        return Ok(RunsOn { teammate: Some(tm), account, ..Default::default() });
     }
     let provider = field(input, base, "provider").map(|p| p.to_lowercase());
     let ai = match provider.as_deref() {
@@ -137,6 +145,12 @@ pub fn find<'a>(teammates: &'a [Obj], name: &str) -> Option<&'a Obj> {
     teammates.iter().find(|p| p.get("name").and_then(Value::as_str) == Some(name))
 }
 
+/// A teammate's Claude account (`account`), when it runs on Claude and picked one.
+pub fn teammate_account(p: &Obj) -> Option<String> {
+    let (ai, _, _) = teammate_ai(p);
+    (ai == CLAUDE).then(|| p.get("account").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)).flatten()
+}
+
 /// A settled teammate's AI, model and effort.
 pub fn teammate_ai(p: &Obj) -> (String, Option<String>, Option<String>) {
     let s = |k: &str| p.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
@@ -172,9 +186,13 @@ mod tests {
     }
 
     #[test]
-    fn a_teammate_nulls_the_ai_fields() {
+    fn a_teammate_nulls_the_ai_fields_but_keeps_the_account() {
         let r = check(&o(json!({ "teammate": "@designer", "provider": "codex", "account": "b" })), None, Some("opus".into()), &ais(), &two_accounts(), &team()).unwrap();
-        assert_eq!(r, RunsOn { teammate: Some("designer".into()), ..Default::default() });
+        assert_eq!(r, RunsOn { teammate: Some("designer".into()), account: Some("b".into()), ..Default::default() });
+        let e = check(&o(json!({ "teammate": "designer", "account": "z" })), None, None, &ais(), &two_accounts(), &team()).unwrap_err();
+        assert!(e.starts_with("There is no Claude account \"z\""), "{e}");
+        let r = check(&o(json!({ "teammate": "designer" })), None, None, &ais(), &two_accounts(), &team()).unwrap();
+        assert_eq!(r.account, None);
     }
 
     #[test]

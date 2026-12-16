@@ -59,7 +59,7 @@ pub fn mcp_config(tools: &BoardTools) -> String {
 }
 
 /// `chatArgs`: a run's flags. Its own limits first (Planning, no edits, no commands), then the claude.ai connectors
-/// the board turned off, then a narrowed run's (the front desk).
+/// the board turned off, then a narrowed run's (ask_ticket's chat reader).
 pub fn run_args(s: &RunSetup) -> Vec<String> {
     let connectors = connectors::board_connector_options(s.board.get("claudeAiConnectors"));
     let mut disallowed = Vec::new();

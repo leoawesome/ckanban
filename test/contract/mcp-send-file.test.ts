@@ -124,7 +124,7 @@ describe("send_file outside a ticket", () => {
   test("the user's own Claude gets the reason and what to do instead", async () => {
     const r = await user.call("send_file", { path: "/etc/hosts" });
     expect(r.isError).toBe(true);
-    expect(r.text).toContain("send_file works in the Telegram front desk, a ticket's run and a ticket's chat");
+    expect(r.text).toContain("send_file works in a ticket's run and a ticket's chat");
     expect(r.text).toContain("/etc/hosts");
   });
 });

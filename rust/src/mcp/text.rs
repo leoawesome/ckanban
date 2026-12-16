@@ -340,16 +340,14 @@ pub fn message_result_text(r: &Value) -> String {
     format!("Sent to {}. It is logged on the ticket.{skipped}{failed}", wher.join(", "))
 }
 
-/// An urgent notify_user's answer: where the board sent it, or why not, and the Telegram backup.
+/// An urgent notify_user's answer: where the board sent it, or why not.
 fn urgent_result_text(r: &Value) -> String {
     if s(r, "reason") == Some("night") {
         return format!("Held until {} (night): the user didn't allow urgent alerts at night, so it goes out when the night ends. It is logged on the ticket.", sh(r, "heldUntilClock"));
     }
-    let backup = get(r, "telegramBackup").filter(|b| b.is_object()).map(|b| b.get("inMin").and_then(Value::as_f64).unwrap_or(0.0));
     if !t(r, "delivered") {
         let why = if t(r, "error") { sh(r, "error") } else { "no phone set up (no phone push, webhook or Mac banner)".into() };
-        let tg = if backup.is_some() { " The Telegram backup goes out now instead." } else { "" };
-        return format!("Not sent: {why}.{tg} It is logged on the ticket.");
+        return format!("Not sent: {why}. It is logged on the ticket.");
     }
     let n = |k: &str| get(r, k).and_then(Value::as_f64).unwrap_or(0.0);
     let mut wher: Vec<String> = Vec::new();
@@ -366,17 +364,12 @@ fn urgent_result_text(r: &Value) -> String {
         wher.push("the webhook".into());
     }
     let places = match wher.len() {
-        0 => "Telegram".to_string(),
+        0 => "the user's devices".to_string(),
         1 => wher.remove(0),
         k => format!("{} and {}", wher[..k - 1].join(", "), wher[k - 1]),
     };
-    let tg = match backup {
-        Some(m) if m > 0.0 => format!("; Telegram backup in {m} minutes if unopened"),
-        Some(_) => "; Telegram backup sent now (no phone got it)".into(),
-        None => String::new(),
-    };
     let failed = if t(r, "error") { format!(" One channel failed: {}.", sh(r, "error")) } else { String::new() };
-    format!("Sent to {places}{tg}. It is logged on the ticket.{failed}")
+    format!("Sent to {places}. It is logged on the ticket.{failed}")
 }
 
 #[cfg(test)]
@@ -386,14 +379,12 @@ mod tests {
 
     #[test]
     fn urgent_answers_say_where_it_went_or_why_not() {
-        let sent = json!({ "urgent": true, "delivered": true, "phones": 1, "macBrowser": 0, "banner": true, "webhook": false, "error": null, "telegramBackup": { "inMin": 10 } });
-        assert_eq!(message_result_text(&sent), "Sent to 1 phone and the Mac banner; Telegram backup in 10 minutes if unopened. It is logged on the ticket.");
-        let no_tg = json!({ "urgent": true, "delivered": true, "phones": 2, "banner": false, "webhook": true, "error": null, "telegramBackup": null });
-        assert_eq!(message_result_text(&no_tg), "Sent to 2 phones and the webhook. It is logged on the ticket.");
-        let none = json!({ "urgent": true, "delivered": false, "phones": 0, "banner": false, "webhook": false, "error": null, "telegramBackup": null });
+        let sent = json!({ "urgent": true, "delivered": true, "phones": 1, "macBrowser": 0, "banner": true, "webhook": false, "error": null });
+        assert_eq!(message_result_text(&sent), "Sent to 1 phone and the Mac banner. It is logged on the ticket.");
+        let two = json!({ "urgent": true, "delivered": true, "phones": 2, "banner": false, "webhook": true, "error": null });
+        assert_eq!(message_result_text(&two), "Sent to 2 phones and the webhook. It is logged on the ticket.");
+        let none = json!({ "urgent": true, "delivered": false, "phones": 0, "banner": false, "webhook": false, "error": null });
         assert_eq!(message_result_text(&none), "Not sent: no phone set up (no phone push, webhook or Mac banner). It is logged on the ticket.");
-        let tg_now = json!({ "urgent": true, "delivered": false, "error": null, "telegramBackup": { "inMin": 0 } });
-        assert_eq!(message_result_text(&tg_now), "Not sent: no phone set up (no phone push, webhook or Mac banner). The Telegram backup goes out now instead. It is logged on the ticket.");
         let night = json!({ "urgent": true, "delivered": false, "reason": "night", "heldUntilClock": "07:00" });
         assert_eq!(message_result_text(&night), "Held until 07:00 (night): the user didn't allow urgent alerts at night, so it goes out when the night ends. It is logged on the ticket.");
     }

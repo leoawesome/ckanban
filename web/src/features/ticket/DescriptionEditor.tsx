@@ -79,7 +79,7 @@ export function DescriptionEditor({ slug, ticketId, value, setValue, images, inp
         <div className="desc-editor-foot">
           <span><kbd>@</kbd> snippet</span>
           <span><kbd>/</kbd> skill</span>
-          {images && <span>{images.uploading ? "Uploading…" : "Paste or drop files"}</span>}
+          {images && <span className="desc-editor-hint">{images.uploading ? "Uploading…" : "Paste or drop files"}</span>}
           {images && <ImagePickButton images={images} target={inputRef} className="desc-editor-pick" />}
           {tools}
         </div>

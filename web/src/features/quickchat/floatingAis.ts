@@ -4,7 +4,7 @@ import { DEFAULT_CHAT_AI, type FloatingAi } from "../../lib/api/types/floatingAi
 import { botName, type NamedBot, type SavedAvatars } from "../avatar/avatarLook";
 
 /** What these rules read of a quick chat (its full type pulls in code only a browser has). */
-export interface ChatLike { id: string; ai?: string | null; running: boolean; frontDesk?: unknown }
+export interface ChatLike { id: string; ai?: string | null; running: boolean }
 
 /** The AI a chat runs on: its `ai`, or Claude A for every chat made before chats had one. */
 export const chatAiId = (c: Pick<ChatLike, "ai">): string => c.ai || DEFAULT_CHAT_AI;
@@ -81,7 +81,7 @@ export function foldFaces<T>(list: T[], fit: number): { shown: T[]; folded: T[] 
 export function replyLanded(running: Map<string, boolean>, chat: ChatLike, openAi: string | null): string | null {
   const was = running.get(chat.id) ?? false;
   running.set(chat.id, chat.running);
-  if (chat.frontDesk || !was || chat.running) return null;
+  if (!was || chat.running) return null;
   const ai = chatAiId(chat);
   return ai === openAi ? null : ai;
 }

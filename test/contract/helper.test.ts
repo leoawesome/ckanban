@@ -1,20 +1,17 @@
 // Outside-in contract: what waits on the user and how the board tells them. The helper's status, settings and
 // feedback; notification settings and the test send; the messages the board sent (list, one, read, read all); a
-// ticket's own Claude notifying the user; phone push devices; the Telegram refusals. See contracts/api.md
-// ("Notifications, messages, helper, push, Telegram") and contracts/data-files.md.
+// ticket's own Claude notifying the user; phone push devices; an old Telegram part in notify.json, kept and unused. See
+// contracts/api.md ("Notifications, messages, helper, push") and contracts/data-files.md.
 //
 // Nothing leaves this Mac: the webhook is a local fake (plain http, which the settings allow), phone push goes to a
 // local https fake with a self-signed certificate (the daemon gets NODE_TLS_REJECT_UNAUTHORIZED=0 for it), the Mac
-// banner is a stub `osascript` that writes down its arguments, and Telegram talks to a local fake Bot API
-// (CKANBAN_TELEGRAM_URL). The helper is switched off first, so each wait is sent at once (with the helper on, its side
-// call to Claude decides, which the fake Claude can't answer).
+// banner is a stub `osascript` that writes down its arguments. The helper is switched off first, so each wait is sent
+// at once (with the helper on, its side call to Claude decides, which the fake Claude can't answer).
 //
-// User-only actions go through the phone access listener (phone.ts); remote.json is seeded as on. Pairing Telegram is
-// only for the user's browser on this Mac: those requests come from a stand-in browser (bun started through a link
-// named "Google Chrome", which is what the daemon's browser check looks at).
+// User-only actions go through the phone access listener (phone.ts); remote.json is seeded as on.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createECDH, randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Daemon, startDaemon, until } from "./daemon";
@@ -54,70 +51,6 @@ const pushFake = Bun.serve({
   },
 });
 
-// The local fake Telegram Bot API: every call, and the updates the next getUpdates returns.
-const TOKEN = "123456789:AAHfakeFAKEfakeFAKEfakeFAKEfake_1234";
-const CHAT = 4242;
-const tgCalls: { method: string; body: any }[] = [];
-let tgUpdates: any[] = [];
-let tgNextId = 1000;
-let tgUpdateId = 1;
-const telegram = Bun.serve({
-  hostname: "127.0.0.1",
-  port: 0,
-  idleTimeout: 60,
-  fetch: async (req) => {
-    const m = /^\/bot([^/]+)\/(\w+)$/.exec(new URL(req.url).pathname);
-    if (!m || m[1] !== TOKEN) return Response.json({ ok: false, error_code: 401, description: "Unauthorized" }, { status: 401 });
-    const method = m[2];
-    const body: any = (req.headers.get("content-type") ?? "").includes("json") ? await req.json() : {};
-    tgCalls.push({ method, body });
-    let result: unknown = true;
-    if (method === "getMe") result = { id: 1, is_bot: true, username: "ck_contract_bot" };
-    else if (method === "getUpdates") {
-      // A short long poll: up to a second for something to arrive.
-      for (let i = 0; i < 20 && !tgUpdates.length; i++) await Bun.sleep(50);
-      result = tgUpdates.filter((u) => u.update_id >= (body.offset ?? 0));
-      tgUpdates = [];
-    } else if (method === "sendMessage" || method === "sendDocument") result = { message_id: tgNextId++, chat: { id: body.chat_id }, date: Math.floor(Date.now() / 1000) };
-    return Response.json({ ok: true, result });
-  },
-});
-const tgSent = () => tgCalls.filter((c) => c.method === "sendMessage").map((c) => c.body);
-const tgUser = { id: CHAT, is_bot: false, first_name: "Owner", username: "owner" };
-/** A message the user sends the bot (replyTo: the bot's message it answers). */
-function tgSay(text: string, replyTo?: number) {
-  const id = tgUpdateId++;
-  tgUpdates.push({ update_id: id, message: { message_id: 50 + id, date: Math.floor(Date.now() / 1000), chat: { id: CHAT, type: "private" }, from: tgUser, text,
-    ...(replyTo ? { reply_to_message: { message_id: replyTo, chat: { id: CHAT, type: "private" } } } : {}) } });
-}
-/** The user taps a button (callback data) on the bot's message. */
-function tgTap(data: string, messageId: number) {
-  const id = tgUpdateId++;
-  tgUpdates.push({ update_id: id, callback_query: { id: `cq${id}`, from: tgUser, data, message: { message_id: messageId, chat: { id: CHAT, type: "private" } } } });
-}
-/** The message id the fake handed out for a sent message (ids are given in order from 1000). */
-const msgIdOf = (body: any): number => 1000 + tgCalls.filter((c) => c.method === "sendMessage" || c.method === "sendDocument").findIndex((c) => c.body === body);
-/** The buttons' callback data on a sent message. */
-const buttons = (b: any): string[] => (b.reply_markup?.inline_keyboard ?? []).flat().map((x: any) => x.callback_data).filter(Boolean);
-
-/** A request from a stand-in for the user's browser on this Mac (see the top of the file). */
-async function asBrowser(method: string, path: string, body?: unknown): Promise<{ status: number; data: any }> {
-  const script = `const r = await fetch(${JSON.stringify(d.url + path)}, { method: ${JSON.stringify(method)}, headers: { origin: ${JSON.stringify(d.url)}, "content-type": "application/json" }, body: ${JSON.stringify(body === undefined ? undefined : JSON.stringify(body))} });
-process.stdout.write(JSON.stringify({ status: r.status, text: await r.text() }));`;
-  const run = Bun.spawn([browserBin, "-e", script], { stdout: "pipe", stderr: "pipe" });
-  const out = await new Response(run.stdout).text();
-  await run.exited;
-  const r = JSON.parse(out);
-  let data: any = null;
-  try {
-    data = JSON.parse(r.text);
-  } catch {}
-  return { status: r.status, data };
-}
-const browserDir = mkdtempSync(join(tmpdir(), "ck-contract-browser-"));
-const browserBin = join(browserDir, "Google Chrome");
-symlinkSync(process.execPath, browserBin);
-
 /** A browser's push subscription: a real P-256 key and auth secret (the board encrypts to them). */
 function subscription(name: string) {
   const ecdh = createECDH("prime256v1");
@@ -151,7 +84,7 @@ beforeAll(async () => {
   const logDir = mkdtempSync(join(tmpdir(), "ck-contract-banner-"));
   bannerLog = join(logDir, "osascript.jsonl");
   d = await startDaemon({
-    env: { NODE_TLS_REJECT_UNAUTHORIZED: "0", FAKE_PLAN_FILE: join(logDir, "plan.json"), CKANBAN_TELEGRAM_URL: `http://127.0.0.1:${telegram.port}` },
+    env: { NODE_TLS_REJECT_UNAUTHORIZED: "0", FAKE_PLAN_FILE: join(logDir, "plan.json") },
     // The Mac banner: osascript -e 'display notification ...'; written down, never shown.
     stubs: { osascript: `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(bannerLog)}, JSON.stringify(process.argv.slice(2)) + "\\n");\n` },
     before: ({ home }) => {
@@ -203,8 +136,6 @@ afterAll(async () => {
   stream.abort();
   await d?.stop();
   webhook.stop(true);
-  telegram.stop(true);
-  rmSync(browserDir, { recursive: true, force: true });
   pushFake.stop(true);
   rmSync(certDir, { recursive: true, force: true });
 }, 30_000);
@@ -219,21 +150,20 @@ describe("refusals", () => {
     }
   });
 
-  test("changing settings, the helper and Telegram is for the user only", async () => {
+  test("changing settings and the helper is for the user only; the Telegram routes are gone", async () => {
     // A program on this Mac (no browser) is refused, with or without an Origin.
     for (const [path, b] of [["/api/notify", { mac: false }], ["/api/helper/settings", { night: true }], ["/api/helper/feedback", { text: "x" }],
-      ["/api/notify/telegram/pair", {}], ["/api/notify/telegram/unpair", {}], ["/api/helper/notice-seen", {}]] as const) {
+      ["/api/helper/notice-seen", {}]] as const) {
       const bare = await d.api("POST", path, b);
       expect({ path, status: bare.status }).toEqual({ path, status: 403 });
       expect(bare.data.error).toContain("for the user only");
     }
     // With the board's Origin but not from a browser (the daemon looks at the program on the other end): still refused.
     expect((await d.api("POST", "/api/notify", { mac: false }, { origin: d.url })).status).toBe(403);
-    // Pairing Telegram is only from this Mac, never from the phone.
-    const fromPhone = await phone(d, "POST", "/api/notify/telegram/pair", {});
-    expect(fromPhone.status).toBe(403);
-    // The front desk's file route needs its own header.
-    expect((await d.api("POST", "/api/telegram/front-desk/file", { path: "/etc/hosts" })).status).toBe(403);
+    // Telegram was removed: its pairing and front desk routes are not found, from the phone too.
+    for (const path of ["/api/notify/telegram/pair", "/api/notify/telegram/unpair", "/api/telegram/front-desk/file"]) {
+      expect({ path, status: (await phone(d, "POST", path, {})).status }).toEqual({ path, status: 404 });
+    }
   });
 });
 
@@ -243,10 +173,9 @@ describe("settings", () => {
     expect(r.status).toBe(200);
     expect(r.data).toMatchObject({ webhookUrl: "", format: "auto", mac: true, helper: true, push: true, webhookOn: true, local: true, phoneReady: false });
     expect(r.data.kinds).toMatchObject({ questions: true, blocked: true, reply: false, message: true });
-    // The token is never in an answer; an unpaired, unset bot.
-    expect(r.data.telegram.token).toBeUndefined();
-    expect(r.data.telegram).toMatchObject({ on: false, paired: false, tokenSet: false, tokenMasked: "", status: "no-token" });
-    expect(Array.isArray(r.data.channels)).toBe(true);
+    // No Telegram: the channels are the Mac banner, phone push and the webhook.
+    expect(r.data.telegram).toBeUndefined();
+    expect(r.data.channels.map((c: any) => c.name).sort()).toEqual(["mac", "push", "webhook"]);
     // From the phone, `local` is false.
     expect((await phone(d, "GET", "/api/notify")).data.local).toBe(false);
   });
@@ -270,19 +199,24 @@ describe("settings", () => {
     const badUrl = await phone(d, "POST", "/api/notify", { webhookUrl: "ftp://example.com/x" });
     expect(badUrl.status).toBe(400);
     expect(badUrl.data.error).toBe("webhook URL must start with https:// or http://");
-    const badToken = await phone(d, "POST", "/api/notify", { telegram: { token: "not a token" } });
-    expect(badToken.status).toBe(400);
-    expect(badToken.data.error).toContain("doesn't look like a bot token");
-    // The typed text is never echoed back.
-    expect(badToken.text).not.toContain("not a token");
     expect(readFileSync(join(d.home, "notify.json"), "utf8")).toBe(before);
   });
 
-  test("Telegram unpair with nothing paired answers the state", async () => {
-    const r = await phone(d, "POST", "/api/notify/telegram/unpair", {});
-    ok(r, 200, "unpair");
-    expect(r.data.telegram).toMatchObject({ paired: false, status: "no-token" });
-    expect(r.data.local).toBe(false);
+  test("an old Telegram part in notify.json loads, is never shown or used, and stays in the file", async () => {
+    const file = join(d.home, "notify.json");
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    const old = { on: true, token: "123456789:AAHfakeFAKEfakeFAKEfakeFAKEfake_1234", chatId: 4242, chatName: "Owner", takeMessages: true, frontDesk: SLUG };
+    writeFileSync(file, JSON.stringify({ ...saved, telegram: old }, null, 2) + "\n", { mode: 0o600 });
+    const r = await d.api("GET", "/api/notify");
+    expect(r.status).toBe(200);
+    expect(r.data.telegram).toBeUndefined();
+    expect(r.text).not.toContain("AAHfake");
+    expect(r.data.channels.map((c: any) => c.name)).not.toContain("telegram");
+    // A Telegram part sent with a change is ignored; the one in the file is kept as it was.
+    const changed = await phone(d, "POST", "/api/notify", { telegram: { token: "x" }, format: "json" });
+    ok(changed, 200, "settings with an old telegram part");
+    expect(changed.data.telegram).toBeUndefined();
+    expect(JSON.parse(readFileSync(file, "utf8")).telegram).toEqual(old);
   });
 });
 
@@ -689,131 +623,5 @@ describe("phone push", () => {
     expect(sent.data.error).toContain("no longer accepts notifications");
     const after = (await d.api("GET", "/api/push")).data;
     expect(after.devices.find((x: any) => x.id === r.data.id)).toBeUndefined();
-  });
-});
-
-describe("Telegram (a local fake Bot API)", () => {
-  let alertId = 0;
-
-  test("a bot token from the user's browser on this Mac (not the phone); the token is never shown", async () => {
-    const fromPhone = await phone(d, "POST", "/api/notify", { telegram: { token: TOKEN } });
-    expect(fromPhone.status).toBe(403);
-    expect(fromPhone.data.error).toBe("Pair Telegram from the Mac.");
-    // Pairing needs a token first.
-    expect((await asBrowser("POST", "/api/notify/telegram/pair", { board: SLUG })).status).toBe(400);
-    const r = await asBrowser("POST", "/api/notify", { telegram: { token: TOKEN } });
-    expect(r.status).toBe(200);
-    expect(JSON.stringify(r.data)).not.toContain(TOKEN);
-    expect(r.data.telegram).toMatchObject({ tokenSet: true, paired: false });
-    expect(r.data.telegram.tokenMasked).not.toBe("");
-    expect(JSON.parse(readFileSync(join(d.home, "notify.json"), "utf8")).telegram.token).toBe(TOKEN);
-  });
-
-  test("pair: a code for the user's browser on this Mac, sent to the bot from the user's chat", async () => {
-    const r = await asBrowser("POST", "/api/notify/telegram/pair", { board: SLUG });
-    expect(r.status).toBe(200);
-    expect(r.data.code).toMatch(/^\d{6}$/);
-    expect(Date.parse(r.data.expiresAt)).toBeGreaterThan(Date.now());
-    // The state shows a pairing going on, never its code.
-    expect(r.data.state.telegram.pairing).toEqual({ expiresAt: r.data.expiresAt });
-    expect(JSON.stringify(r.data.state)).not.toContain(r.data.code);
-
-    // A wrong code first, then the right one.
-    tgSay("000000" === r.data.code ? "111111" : "000000");
-    await until(() => tgSent().some((b) => b.chat_id === CHAT && String(b.text).includes("doesn't match")), 15_000, "the wrong-code answer");
-    tgSay(r.data.code);
-    await until(() => tgSent().some((b) => b.chat_id === CHAT && String(b.text).startsWith("Paired")), 15_000, "the Paired message");
-    const state = (await d.api("GET", "/api/notify")).data.telegram;
-    expect(state).toMatchObject({ paired: true, on: true, chatName: "Owner (@owner)", botName: "@ck_contract_bot", status: "ok", frontDesk: SLUG, pairing: null });
-    const saved = JSON.parse(readFileSync(join(d.home, "notify.json"), "utf8")).telegram;
-    expect(saved).toMatchObject({ on: true, chatId: CHAT, chatName: "Owner (@owner)", takeMessages: true, frontDesk: SLUG });
-    expect(typeof saved.pairedAt).toBe("string");
-    expect(schemaProblems("notify.schema.json", JSON.parse(readFileSync(join(d.home, "notify.json"), "utf8")))).toEqual([]);
-  }, 40_000);
-
-  test("/waiting in: the bot answers with what waits on the user", async () => {
-    const n = tgSent().length;
-    tgSay("/waiting");
-    const reply = await until(() => tgSent().slice(n).find((b) => b.chat_id === CHAT), 15_000, "the /waiting answer");
-    expect(reply.text).toContain("Pick a colour");
-  });
-
-  test("an urgent alert out; a reply to it in goes to that ticket's chat after the Send tap", async () => {
-    const t = (await d.api("POST", p("/tickets"), { title: "Deploy waits" })).data;
-    const n = tgSent().length;
-    const r = await d.api("POST", p(`/tickets/${t.id}/notify`), { message: "Approve the deploy?", urgent: true }, { [RUN]: `${SLUG}/${t.id}` });
-    ok(r, 200, "urgent notify");
-    // Telegram is a backup: not in the first send. This test Mac has no phone with push on, so the one backup goes
-    // out on the board's next safety-net tick.
-    expect(r.data).toMatchObject({ delivered: true, webhook: true, error: null });
-    expect(r.data.telegram).toBeUndefined();
-    const alert = await until(() => tgCalls.filter((c) => c.method === "sendMessage").slice(n).find((c) => String(c.body.text).includes("Approve the deploy?")), 15_000, "the alert in Telegram");
-    expect(alert.body.chat_id).toBe(CHAT);
-    expect(String(alert.body.text)).toContain("Your phone didn't get this urgent alert, so it comes here.");
-    alertId = msgIdOf(alert.body);
-    // Stop reminders / Not urgent buttons on an urgent alert, with the stored message's id.
-    const gotIt = buttons(alert.body).find((x) => /^g:m_/.test(x))!;
-    expect(buttons(alert.body)).toContain(`n:${gotIt.slice(2)}`);
-
-    const m = tgSent().length;
-    tgSay("Yes, ship it", alertId);
-    const card = await until(() => tgSent().slice(m).find((b) => buttons(b).some((x) => /^p:\w+:y$/.test(x))), 15_000, "the Send card");
-    expect(String(card.text)).toContain("Deploy waits");
-    // Message ids are handed out in order: the card's is the one for its sendMessage.
-    tgTap(buttons(card).find((x) => x.endsWith(":y"))!, msgIdOf(card));
-    await until(() => tgCalls.some((c) => c.method === "answerCallbackQuery"), 15_000, "the tap answered");
-    const conv = await until(async () => {
-      const r = await d.api("GET", p(`/tickets/${t.id}/conversation`));
-      return r.data.entries.some((e: any) => e.role === "user" && String(e.text).includes("Yes, ship it")) ? r.data : null;
-    }, 20_000, "the reply in the ticket's chat");
-    expect(conv.entries.length).toBeGreaterThan(0);
-
-    // Got it on the alert: the tap is answered and the stored message marked.
-    const a = tgCalls.filter((c) => c.method === "answerCallbackQuery").length;
-    tgTap(gotIt, alertId);
-    await until(() => tgCalls.filter((c) => c.method === "answerCallbackQuery").length > a, 15_000, "the Got it tap answered");
-    const msg = await until(async () => (await d.api("GET", `/api/messages/${gotIt.slice(2)}`)).data?.tapped, 10_000, "the message marked");
-    expect(msg.how).toBe("got-it");
-  }, 60_000);
-
-  test("the front desk: a message in, its answer out, and a held change runs only after Confirm", async () => {
-    const t = (await d.api("POST", p("/tickets"), { title: "Move me" })).data;
-    const n = tgSent().length;
-    tgSay("Hello desk, what is on the board?");
-    // The front desk is a quick chat on the paired board; its Claude (the fake) gets CKANBAN_FRONTDESK.
-    const args = await until(() => {
-      try {
-        return readFileSync(d.env.FAKE_ARGS_FILE, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).find((a) => a.frontDesk);
-      } catch {
-        return null;
-      }
-    }, 20_000, "the front desk's run");
-    const desk: string = args.frontDesk;
-    expect(desk).toMatch(new RegExp(`^${SLUG}/[^/]+/[^/]+$`));
-    // Its answer goes back to the chat.
-    await until(() => tgSent().slice(n).some((b) => b.chat_id === CHAT && String(b.text).includes("Work complete")), 20_000, "the desk's answer");
-
-    // A change from the desk is held: 202 and a Confirm card in Telegram; the ticket doesn't move yet.
-    const bad = await d.api("PATCH", p(`/tickets/${t.id}`), { status: "ready" }, { "x-ckanban-frontdesk": `${SLUG}/nope/nope` });
-    expect(bad.status).toBe(403);
-    const m = tgSent().length;
-    const held = await d.api("PATCH", p(`/tickets/${t.id}`), { status: "ready" }, { "x-ckanban-frontdesk": desk });
-    expect(held.status).toBe(202);
-    expect(held.data.confirmation).toStartWith("Sent for confirmation");
-    const card = await until(() => tgSent().slice(m).find((b) => buttons(b).some((x) => /^p:\w+:y$/.test(x))), 10_000, "the Confirm card");
-    expect(String(card.text)).toContain("Move me");
-    expect((await d.api("GET", p(`/tickets/${t.id}`))).data.status).toBe("backlog");
-    // Reads pass straight through.
-    expect((await d.api("GET", p(`/tickets/${t.id}`), undefined, { "x-ckanban-frontdesk": desk })).status).toBe(200);
-
-    tgTap(buttons(card).find((x) => x.endsWith(":y"))!, msgIdOf(card));
-    await until(async () => (await d.api("GET", p(`/tickets/${t.id}`))).data.status !== "backlog", 15_000, "the move after Confirm");
-  }, 90_000);
-
-  test("unpair forgets the chat", async () => {
-    const r = await phone(d, "POST", "/api/notify/telegram/unpair", {});
-    ok(r, 200, "unpair");
-    expect(r.data.telegram).toMatchObject({ paired: false });
-    expect(JSON.parse(readFileSync(join(d.home, "notify.json"), "utf8")).telegram.chatId).toBeNull();
   });
 });

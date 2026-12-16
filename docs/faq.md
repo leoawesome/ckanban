@@ -38,7 +38,7 @@ Your code and prompts go to Anthropic through your own Claude Code, the same as 
 
 ### What is only sent when I turn it on?
 
-Notifications to a phone go through the browser's own push service (Apple, Google or Mozilla), encrypted, and only to devices where you turned them on. A webhook or ntfy address gets a short message only if you set one. Telegram gets urgent alerts (and the messages you send it) only after you pair a bot from the Mac; *Unpair* stops it at once. claude.ai artifacts (off by default), MCP connections you add, and bug reports (you see and can untick everything before it is filed on GitHub) also only happen when you use them. Automations you set up contact the services you connect, on their timer, and with *Ask Claude first* each new item's text goes to Claude.
+Notifications to a phone go through the browser's own push service (Apple, Google or Mozilla), encrypted, and only to devices where you turned them on. A webhook or ntfy address gets a short message only if you set one. claude.ai artifacts (off by default), MCP connections you add, and bug reports (you see and can untick everything before it is filed on GitHub) also only happen when you use them. Automations you set up contact the services you connect, on their timer, and with *Ask Claude first* each new item's text goes to Claude.
 
 ### What does it cost?
 

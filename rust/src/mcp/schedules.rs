@@ -2,7 +2,7 @@
 
 use serde_json::{Map, Value, json};
 
-use super::client::{FRONT_DESK_ENV, HUDDLE_AGENT_ENV, QUICK_CHAT_ENV, R, err};
+use super::client::{HUDDLE_AGENT_ENV, QUICK_CHAT_ENV, R, err};
 use super::js::{self, arr, get, s, sh, t};
 use super::tickets::parse_mode;
 use super::{Ctx, hidden_tool, opt_str, req_str, tags_list};
@@ -267,12 +267,6 @@ async fn delete_schedule(a: &Value, cx: &Ctx) -> R<String> {
         return err("huddle participants can't delete schedules; ask @main");
     }
     let in_run = cx.run_env().is_some();
-    // The front desk's request is held for the user's Confirm tap in Telegram (the daemon's answer says what to say).
-    if !in_run && cx.env.get(FRONT_DESK_ENV).is_some() {
-        let slug = cx.slug(a).await?;
-        cx.client.delete_schedule(&slug, id, None).await?;
-        return Ok(format!("Deleted schedule {id}."));
-    }
     // A quick chat shows no cards, and the daemon refuses its deletes.
     if !in_run && cx.env.get(QUICK_CHAT_ENV).is_some() {
         return err(QUICK_CHAT_NO_DELETE);

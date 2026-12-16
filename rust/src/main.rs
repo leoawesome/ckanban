@@ -20,6 +20,7 @@ mod passes;
 mod phone;
 mod remote_agents;
 mod routes;
+mod screenshot;
 mod self_update;
 mod settings;
 mod web;
@@ -169,8 +170,6 @@ async fn dev(parent: Option<i32>) -> u8 {
     board.connect_outside(notify.clone());
     let native = routes::Native::new(root.clone(), public_port, notify);
     board.start_plan(native.clone());
-    // P1c: Telegram and the front desk (held requests are replayed through these routes).
-    board.connect_telegram();
     // Up again: a restart is over (the watchdog's marker), and what the watchdog did while the board was down is told.
     cli::watchdog::clear_restart_mark(&root);
     board.send_watchdog_notices();

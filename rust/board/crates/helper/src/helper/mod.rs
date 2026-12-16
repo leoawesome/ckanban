@@ -1,15 +1,14 @@
 //! The helper in Rust (P1a, P1b, `src/helper/`): what waits on the user and how they hear of it. Rust owns its files
 //! in board mode: `waits.json`, `messages.json`, `helper-state.json`, `helper.json`, `push.json`, and is the only
-//! writer of `notify.json` (the satellite sends its Telegram saves through `/api/internal/notify-write`).
+//! writer of `notify.json`.
 //!
 //! - `watch`: which tickets wait on the user (the Notifier's watching half) and notify_user.
 //! - `core`: wait records, the message store, the routing switch, direct sends, digests and night holds.
 //! - `runner`: the helper's wakes (a side call), its decisions carried out, reminders, summaries, taps, status.
 //! - `decide`, `summary`, `settings`, `text`, `local`: the pure rules, checked against Bun's answers.
 //! - `waits`, `messages`, `notify_settings`, `push`: the files.
-//! - `channels`, `webpush`: sending (the Mac banner, phone push, ntfy or a JSON address); Telegram through the
-//!   satellite until P1c.
-//! - `notify`: Settings' notifications (the view, changes, the test sends, Telegram pairing asked of the satellite).
+//! - `channels`, `webpush`: sending (the Mac banner, phone push, ntfy or a JSON address).
+//! - `notify`: Settings' notifications (the view, changes, the test sends).
 //! - `routes`: `/api/messages...`, `/api/helper...`, `/api/notify...`, `/api/push...`, a ticket's `POST .../notify`.
 
 pub mod alerts;
@@ -73,7 +72,7 @@ impl Default for Timing {
 }
 
 impl Helper {
-    /// `on_closed`: records just closed (the satellite's Telegram edits their alerts until P1c).
+    /// `on_closed`: records just closed.
     pub fn new(root: &Path, board: Arc<dyn HelperBoard>, sender: Arc<dyn Sender>, side: SideFn, bus: Arc<Bus>, on_closed: Option<waits::Closed>) -> Arc<Helper> {
         let now: Arc<dyn Fn() -> f64 + Send + Sync> = Arc::new(ckanban_core::time::now_ms);
         Self::with_clock(root, board, sender, side, bus, on_closed, now)
@@ -176,83 +175,6 @@ impl Helper {
                 }
                 tokio::time::sleep(ALERTS_SETTLE).await;
             }
-        })
-    }
-
-    /// Telegram's and the board's taps from the satellite (`helper-action`): a short reply for the user.
-    pub fn action(&self, b: &Value) -> Value {
-        let s = |k: &str| b.get(k).and_then(Value::as_str).unwrap_or("");
-        let id = s("messageId");
-        let text = match s("action") {
-            "got-it" => HelperRunner::tap_text(self.runner.got_it(id, None)),
-            "not-urgent" => HelperRunner::tap_text(self.runner.not_urgent(id, None)),
-            "night" => HelperRunner::tap_text(self.runner.night_answer(id, b.get("allow") == Some(&Value::Bool(true))).map(|t| json!({ "text": t }))),
-            "night-after" => return json!({ "text": self.runner.night_after(id) }),
-            "waiting" => self.core.waiting_text(),
-            other => return json!({ "error": format!("unknown helper action {other}") }),
-        };
-        json!({ "text": text })
-    }
-}
-
-impl Helper {
-    /// The satellite's calls about the helper (`/api/internal/<name>`); None when the name isn't one of them.
-    /// - `helper-action`: Stop reminders, Not urgent, the night answer, /waiting from Telegram.
-    /// - `notify-write`: the satellite's Telegram fields (pairing, /lock, the briefing), merged into notify.json here;
-    ///   switching the helper off or on does what Bun's `switched` does.
-    /// - `wait-seen`: the front desk showed these waits in its chat (`seenInChatAt`).
-    /// - `helper-send-message`: a message the satellite sends itself (the Settings test), stored here, sent there.
-    pub async fn internal(&self, name: &str, b: &Value) -> Option<(u16, Value)> {
-        Some(match name {
-            "helper-action" => (200, self.action(b)),
-            "notify-write" => {
-                // `telegram`: the satellite's Telegram save (pairing, /lock, the briefing) merged into the file as it
-                // is now; `settings`: a whole file (older satellites).
-                let _g = self.core.notify_write.lock();
-                let before = self.core.settings();
-                let next = match (b.get("telegram").and_then(Value::as_object), b.get("settings").filter(|s| s.is_object())) {
-                    (Some(patch), _) => match notify_settings::merge_telegram(&before, patch) {
-                        Ok(n) => n,
-                        Err(e) => return Some((400, json!({ "error": e }))),
-                    },
-                    // Read like the file (an address that isn't http(s) refused).
-                    (None, Some(s)) => match notify_settings::normalize_from_file(s) {
-                        Ok(n) => n,
-                        Err(e) => return Some((400, json!({ "error": e }))),
-                    },
-                    _ => return Some((400, json!({ "error": "telegram or settings is required" }))),
-                };
-                if let Err(e) = notify_settings::write_notify(&self.core.root, &next) {
-                    return Some((500, json!({ "error": format!("can't write notify.json: {e}") })));
-                }
-                let after = notify_settings::helper_on(&next);
-                if notify_settings::helper_on(&before) != after {
-                    let core = self.core.clone();
-                    tokio::spawn(async move { core.switched(after).await });
-                }
-                (200, json!({ "ok": true }))
-            }
-            "wait-seen" => {
-                let at = b.get("at").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| ckanban_core::time::iso((self.core.now)()));
-                let keys: Vec<String> = b.get("keys").and_then(Value::as_array).map(|a| a.iter().filter_map(|k| k.as_str().map(str::to_string)).collect()).unwrap_or_default();
-                let mut st = self.core.lock();
-                for k in &keys {
-                    st.waits.update(k, vec![("seenInChatAt", at.clone().into())]);
-                }
-                (200, json!({ "ok": true }))
-            }
-            "helper-send-message" => {
-                let m = b.get("message").cloned().unwrap_or(Value::Null);
-                let s = |k: &str| m.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-                let mut nm = messages::NewMessage::new(&s("level"), s("oneLine"), s("text"));
-                nm.why = m.get("why").and_then(Value::as_str).map(str::to_string);
-                nm.items = m.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
-                let mut fields = b.get("out").and_then(Value::as_object).cloned().unwrap_or_default();
-                let url = fields.remove("url").and_then(|u| u.as_str().map(str::to_string));
-                let (message, results) = self.core.send(nm, core::OutBody { fields, url }, None).await;
-                (200, json!({ "message": message, "results": results }))
-            }
-            _ => return None,
         })
     }
 }

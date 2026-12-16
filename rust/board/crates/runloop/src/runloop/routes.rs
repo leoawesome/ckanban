@@ -371,7 +371,7 @@ fn chat(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str) -> Res
     // "Send anyway" on an old chat: the user chose to keep it, so no automatic fresh chat for this message.
     let keep = b.get("keep") == Some(&Value::Bool(true)) && sender.is_none() && !req.not_user();
     let waited = !runs.is_running(slug, id) && crate::index::attention::user_wait_reason(&target, target.s("sessionId").filter(|s| !s.is_empty()).and_then(|s| runs.sessions.summary(s)).as_ref()).is_some();
-    // A Claude session outside the board (the MCP server with no run, quick chat, front desk or huddle agent): sent
+    // A Claude session outside the board (the MCP server with no run, quick chat or huddle agent): sent
     // to Claude exactly like the user's message; only the chat page labels it, from a mark kept beside it.
     // A remote agent's message (its key, through the board's web address) is labelled with its own name.
     let outside: Option<String> = if sender.is_none() && req.run.is_none() && !req.huddle {

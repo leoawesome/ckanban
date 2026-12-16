@@ -20,7 +20,7 @@ pub struct Req<'a> {
     pub run: Option<String>,
     pub huddle: bool,
     pub quick_chat: bool,
-    /// A front desk request the user confirmed in Telegram (it acts as the user).
+    /// A request the user confirmed (it acts as the user).
     pub confirmed: bool,
     /// On the phone access listener.
     pub phone: bool,

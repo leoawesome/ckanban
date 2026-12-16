@@ -113,3 +113,56 @@ test("aiNote tints limit, pause, back-on and gallery lines and names their faces
   ]) expect(aiNote(text, hs)).toEqual({ tone: "warn", who: ["qa"] });
   expect(aiNote("@qa joined", hs)).toBeNull();
 });
+
+describe("Claude account words", () => {
+  const two = [{ id: "default", name: "A" }, { id: "b", name: "B" }];
+  const onB = (x: Partial<SeatAi> = {}) => ai({
+    saved: { provider: "claude", model: "opus", effort: "high", picked: true, from: "teammate", account: "b" },
+    now: { provider: "claude", model: "opus", effort: "high", account: "b" }, onPlan: false, ...x,
+  });
+  test("a Claude seat names its account with two accounts, and none with one", async () => {
+    const { seatChoiceText } = await import("./runningSeatText");
+    expect(seatChoiceText(p({ ai: onB(), account: "b" }), providers, two, false)).toBe("Claude · account B · Opus · high");
+    expect(seatChoiceText(p({ ai: onB(), account: "b" }), providers, [two[0]], false)).toBe("Claude · Opus · high");
+    expect(seatChoiceText(p({ ai: onB(), account: "b" }), providers, null)).toBe("Claude · Opus");
+    expect(choiceText({ provider: "codex", model: "gpt-6.3-astra", effort: null, account: "b" }, providers, true, two)).toBe("Codex · GPT-6.3 Astra");
+  });
+  test("@main names the account its ticket ran on", async () => {
+    const { seatChoiceText } = await import("./runningSeatText");
+    expect(seatChoiceText(p({ handle: "main", kind: "ticket-main", provider: "claude", account: "default" }), providers, two)).toBe("Claude · account A");
+    expect(seatChoiceText(p({ handle: "main", kind: "ticket-main", provider: "claude", account: "default" }), providers, [two[0]])).toBe("Claude");
+  });
+  test("before its first run a seat shows its teammate's pick", async () => {
+    const { seatChoiceText } = await import("./runningSeatText");
+    const fresh = onB({ now: { provider: "claude", model: "opus", effort: "high", account: null } });
+    expect(seatChoiceText(p({ ai: fresh, account: null }), providers, two)).toBe("Claude · account B · Opus");
+  });
+  test("moved to another account: the account it really ran on, in the strip, the sheet and the why", async () => {
+    const { seatChoiceText } = await import("./runningSeatText");
+    const moved = onB({ state: "fallback", now: { provider: "claude", model: "opus", effort: "high", account: "default" },
+      reason: "Claude account B hit its usage limit", line: "Claude account B hit its usage limit. On account A for the rest of this huddle." });
+    const seat = p({ status: "done", ai: moved, account: "default" });
+    expect(seatChoiceText(seat, providers, two)).toBe("Claude · account A · Opus");
+    expect(seatView(seat, { closed: false, waitingOnYou: false, accounts: two })).toMatchObject({ flag: "fallback", short: "on A" });
+    const t = sheetText(seat, providers, clock, two);
+    expect(t.rows).toEqual([["Saved", "Claude · account B · Opus · high"], ["Now", "Claude · account A · Opus · high"]]);
+    expect(t.why).toBe("Claude account B hit its usage limit, so @qa is on account A for the rest of this huddle. Its next huddle starts on account B again.");
+  });
+  test("waiting for its picked account names the account", () => {
+    const waiting = onB({ state: "waiting", until: "2026-12-16T06:20:00Z", reason: "Claude account B hit its usage limit" });
+    expect(seatView(p({ status: "paused", ai: waiting }), { closed: false, waitingOnYou: false, clock, accounts: two }).status).toBe("waits for account B till 14:20");
+    expect(sheetText(p({ status: "paused", ai: waiting }), providers, clock, two).why).toContain("You picked account B for @qa");
+  });
+  test("a teammate on any account shows one Runs on row with the account it got", () => {
+    const any = onB({ saved: { provider: "claude", model: "opus", effort: "high", picked: false, from: "teammate", account: null },
+      now: { provider: "claude", model: "opus", effort: "high", account: "default" } });
+    expect(sheetText(p({ ai: any, account: "default" }), providers, clock, two).rows[0]).toEqual(["Runs on", "Claude · account A · Opus · high"]);
+  });
+});
+
+test("@main with no AI listed but an account: its ticket ran on Claude", async () => {
+  const { seatChoiceText } = await import("./runningSeatText");
+  const two = [{ id: "default", name: "A" }, { id: "b", name: "B" }];
+  expect(seatChoiceText(p({ handle: "main", kind: "ticket-main", account: "default" }), providers, two)).toBe("Claude · account A");
+  expect(seatChoiceText(p({ handle: "main", kind: "ticket-main", account: null }), providers, two)).toBeNull();
+});

@@ -60,6 +60,7 @@ export const RUST_AREAS: [area: string, tests: string[]][] = [
   ["rust/src/mcp/", ["mcp", "connections", "passes", "cli-", "run-plan"]],
   ["rust/src/cli/", ["cli-"]],
   ["rust/src/looks/", ["looks"]],
+  ["rust/src/screenshot.rs", ["screenshot"]],
 ];
 /**
  * Rust code every area shares (crate wiring, routing, the data folder code in rust/core, build files): a change runs

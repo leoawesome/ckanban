@@ -91,8 +91,8 @@ re-runs them all.
 - `connect-box.test.ts`: the ask_connection box in a ticket chat (`connect-cards`): user only, answered once, and the
   next run's message saying the service is connected or skipped.
 - `quickchat-boxes.test.ts`: the key box and Connect box in a quick chat (`chats/:cid/key-cards`, `connect-cards`): user
-  only, never a front desk chat, answered once, the answer kept on the chat, and the chat's next run with the key in
-  its environment; `ask_keys` through `ckanban mcp` in a quick chat and its refusal for the front desk.
+  only, never a chat saved by the removed Telegram front desk, answered once, the answer kept on the chat, and the
+  chat's next run with the key in its environment; `ask_keys` through `ckanban mcp` in a quick chat.
 - `mcp.test.ts`: `ckanban mcp` started as its own program (`mcp.ts`; `MCP_CMD` is the contract CLI plus `mcp`, and
   `CKANBAN_CONTRACT_MCP`, a JSON array, overrides it): the handshake and JSON-RPC errors, `tools/list` against the
   "Tool arguments" table in `cli.md` (names, order, argument names, types, required, enums, read-only hints), and calls
@@ -160,10 +160,8 @@ re-runs them all.
   its summary, the budget stop, resume, and `huddle.*` events (tokens never leave `huddles/<id>.json`).
 - `helper.test.ts`: what waits on the user (inbox, cards, the webhook send), notify settings and `notify.json`, the
   helper's status, settings and feedback, messages pages and buttons, a ticket's own notify, phone push against a
-  local https fake push service, and Telegram (token, pairing, `/waiting`, an urgent alert and its buttons, a reply
-  into a ticket's chat, the front desk with a held move and its Confirm) against a local fake Bot API
-  (`CKANBAN_TELEGRAM_URL`). Nothing reaches a real service; a `Google Chrome` symlink to bun passes the daemon's
-  browser check for the routes only the Mac's browser may use.
+  local https fake push service, and an old Telegram part in `notify.json` (loaded, never shown or used, kept in the
+  file; the Telegram routes are gone). Nothing reaches a real service.
 - `huddle-team.test.ts`: brief, status, adding participants, mode, stop and restart one, invite, seen, close request,
   learnings, an auto huddle started from a work run (fake Claude in `call` mode), `learned`, role notes and
   `/api/team-usage`.
@@ -175,7 +173,7 @@ To test another server: build it and run
 `CKANBAN_CONTRACT_DAEMON='["/path/to/server","dev"]' bun test test/contract` (add `CKANBAN_CONTRACT_CLI` if the CLI
 moves too, and `CKANBAN_CONTRACT_MCP` for the MCP server). The server must take its port from `CKANBAN_PORT`, its data folder from `CKANBAN_HOME`, the Claude
 program from `CKANBAN_CLAUDE_BIN`, the Claude config folder from `CLAUDE_CONFIG_DIR`, and honour `CKANBAN_USAGE_URL`
-`CKANBAN_NO_KEYCHAIN` (see "Plan usage" in `api.md`), `CKANBAN_TELEGRAM_URL` (see "Notifications" in `api.md`) and
+`CKANBAN_NO_KEYCHAIN` (see "Plan usage" in `api.md`) and
 `CKANBAN_TICK_MS` (the period of the timers that fire schedules, jobs, automations and follow-ups; see "Work the board
 starts by itself" in `api.md`).
 

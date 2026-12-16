@@ -1,8 +1,8 @@
 // Outside-in contract: the daemon's own routes (contracts/api.md "System"): health, version (against a local stand-in
 // for GitHub's releases API, CKANBAN_RELEASES_URL), Claude Code's defaults and projects, the cron preview, the debug
-// profile's "this Mac only" check, the JSON-only rule for changes and the Telegram front desk's identity check in
-// front of them; the same routes from the phone access listener. `POST /api/pick-folder` opens the Mac's folder
-// chooser, so only its refusal is tested. Imports nothing from src/.
+// profile's "this Mac only" check, the JSON-only rule for changes in front of them (a leftover header from the removed
+// Telegram front desk changes nothing); the same routes from the phone access listener. `POST /api/pick-folder` opens
+// the Mac's folder chooser, so only its refusal is tested. Imports nothing from src/.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -136,15 +136,14 @@ test("changes need a JSON body; the board's Host and Origin come first", async (
   expect((await d.api("GET", "/api/health", undefined, { host: "evil.example" })).status).toBe(403);
 });
 
-test("the Telegram front desk's identity is checked before these routes too", async () => {
-  for (const path of ["/api/health", "/api/version", "/api/cron/preview?expr=@daily"]) {
+test("the removed Telegram front desk's header changes nothing: the routes answer as without it", async () => {
+  for (const path of ["/api/health", "/api/cron/preview?expr=@daily"]) {
     const r = await d.api("GET", path, undefined, { "x-ckanban-frontdesk": `${SLUG}/nope/nope` });
-    expect({ path, status: r.status }).toEqual({ path, status: 403 });
-    expect(r.data.error).toMatch(/front desk identity isn't valid/);
+    expect({ path, status: r.status }).toEqual({ path, status: 200 });
   }
-  const both = await d.api("GET", "/api/health", undefined, { "x-ckanban-frontdesk": `${SLUG}/nope/nope`, "x-ckanban-run": `${SLUG}/t_x` });
-  expect(both.status).toBe(403);
-  expect(both.data.error).toBe("a board run can't also be the front desk");
+  // A change still needs the JSON type, header or not.
+  const r = await fetch(`${d.url}/api/pick-folder`, { method: "POST", headers: { "x-ckanban-frontdesk": `${SLUG}/nope/nope`, "content-type": "text/plain" }, body: "x" });
+  expect(r.status).toBe(415);
 });
 
 test("from the phone: refused while phone access is off, answered with the listener's mark while on", async () => {

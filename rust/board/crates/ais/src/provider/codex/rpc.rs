@@ -158,7 +158,7 @@ pub fn thread_params(s: &RunSetup, r: &Rights, resume: Option<&str>, daemon: &Ma
     // add to; with tools, the board's plus the user's own (as Claude runs keep theirs).
     if let Some(tools) = &s.tools {
         let mut servers = mcp_servers(tools, &s.identity, s.planning, daemon);
-        // A read-only run with the board's tools (the Telegram front desk) can't run a check script through them.
+        // A read-only run with the board's tools can't run a check script through them.
         if s.no_commands
             && let Some(own) = servers.get_mut(BOARD_SERVER)
         {
@@ -359,7 +359,7 @@ mod tests {
         let mut s = setup();
         s.planning = true;
         assert_eq!(thread_params(&s, &rights(&s, false), None, &Map::new())["config"]["mcp_servers"]["ckanban"]["disabled_tools"], json!(["start_huddle"]));
-        // A read-only run with the board's tools (the Telegram front desk on Codex): no script runner either.
+        // A read-only run with the board's tools on Codex: no script runner either.
         let ro = RunSetup { no_commands: true, ..s.clone() };
         assert_eq!(thread_params(&ro, &rights(&ro, false), None, &Map::new())["config"]["mcp_servers"]["ckanban"]["disabled_tools"], json!(["start_huddle", "test_automation_script"]));
         // No outputs folder: nothing writable.

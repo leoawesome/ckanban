@@ -1,5 +1,5 @@
-import { LoadState, SavedNote, SecretInput, useSavedFlash } from "../../components/formParts";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { LoadState, SavedNote, useSavedFlash } from "../../components/formParts";
+import { useEffect, useState, type ReactNode } from "react";
 import { api, type ChannelState, type NotifyKind, type NotifyPatch, type NotifyState } from "../../lib/api";
 import { helperApi, setHelperStatus, spendLine, useHelper, type FeedbackLine } from "./helper";
 import { HelperStatusLine, PracticeAlert } from "../chat/Messages";
@@ -14,7 +14,6 @@ import { Select } from "../../components/Select";
 import { timeAgo } from "../../lib/time";
 import { toast } from "../../components/toast";
 import { usePhone } from "../../hooks/usePhone";
-import { aboutPct, pctAndDollars } from "../../lib/plan";
 import { usePlanRate } from "../../hooks/usePlanTotals";
 import { machine } from "../../lib/host";
 
@@ -44,9 +43,6 @@ function Switch({ on, label, onChange, disabled }: { on: boolean; label: string;
 }
 
 /** One channel row: a dot (green when it can reach you), its name, one plain line and the switch; setup below when open. */
-/** What Telegram gets: summaries and other routine messages skip it (helper/channels.ts telegramTakes). */
-const TELEGRAM_URGENT_ONLY = "Telegram is a backup: one message if you haven't opened an urgent alert within 10 minutes.";
-
 function ChannelRow({ ch, title, detail, onToggle, children }: {
   ch: ChannelState | undefined; title: string; detail?: string; onToggle: (on: boolean) => void; children?: ReactNode;
 }) {
@@ -68,7 +64,7 @@ function ChannelRow({ ch, title, detail, onToggle, children }: {
 
 /**
  * Header menu → Notifications: a list on the left (desktop) or its own screen (phone) of the helper, the channels it
- * reaches you on (This Mac, phone push, ntfy, Telegram; a JSON web address under More), my night with Focus mode, what
+ * reaches you on (This Mac, phone push, ntfy; a JSON web address under More), my night with Focus mode, what
  * the helper knows about you, and More (its model, message format, kinds). Picking one shows its settings on the right
  * (desktop) or on a screen with a back arrow (phone), like the Automations window. Every switch saves at once.
  */
@@ -108,7 +104,7 @@ export function NotificationsDialog({ profile, onClose, start }: {
       const next = await api.setNotify(patch);
       setState(next);
       saved.flash();
-      if ("helper" in patch || "push" in patch || "webhookOn" in patch || "mac" in patch || patch.telegram) {
+      if ("helper" in patch || "push" in patch || "webhookOn" in patch || "mac" in patch) {
         void helperApi.status().then(setHelperStatus, () => {});
       }
       return true;
@@ -153,7 +149,6 @@ export function NotificationsDialog({ profile, onClose, start }: {
     chItem("mac", `This ${machine()}`),
     chItem("push", "Phone push"),
     chItem("webhook", json ? "Web address" : "ntfy", "ntfy"),
-    chItem("telegram", "Telegram"),
     { id: "night", title: "My night", sub: status ? `Quiet ${status.night.start} to ${status.night.end} · Focus mode` : "Quiet hours and Focus mode", tone: "none" },
     { id: "recap", title: "When I come back", sub: recapSub(recapIsOn), tone: recapIsOn ? "ok" : "" },
     { id: "sounds", title: "Sounds on this device", sub: soundsSummary(), tone: soundsOn() ? "ok" : "" },
@@ -222,20 +217,6 @@ export function NotificationsDialog({ profile, onClose, start }: {
                   )}
                   {!json && <div className="hs-warn small">{state.ntfyWarning}</div>}
                 </>
-              )}
-            </ChannelRow>
-          </section>
-        );
-      case "telegram":
-        return (
-          <section className="hs-card ch-list">
-            <ChannelRow ch={ch("telegram")} title="Telegram" detail={`${TELEGRAM_URGENT_ONLY} ${state.telegram.paired ? ch("telegram")?.detail ?? "" : "It comes with Stop reminders and Not urgent buttons. Reply to it to answer that ticket."}`.trim()}
-              onToggle={(on) => void save({ telegram: { on } })}>
-              {state.telegram.on && <TelegramSetup state={state} profile={profile} onState={setState} onError={setError} />}
-              {state.telegram.on && (
-                <div className="small muted">
-                  Messages pass through Telegram's servers, and bot chats aren't end-to-end encrypted: Telegram can read them. Leave Telegram off if your tickets hold private things.
-                </div>
               )}
             </ChannelRow>
           </section>
@@ -347,198 +328,9 @@ export function NotificationsDialog({ profile, onClose, start }: {
   );
 }
 
-export type Pane = "helper" | "mac" | "push" | "ntfy" | "telegram" | "night" | "recap" | "sounds" | "knows" | "more";
+export type Pane = "helper" | "mac" | "push" | "ntfy" | "night" | "recap" | "sounds" | "knows" | "more";
 /** One row in the Notifications list: tone "none" = no dot (a settings page, not a channel). */
 type PaneItem = { id: Pane; title: string; sub: string; tone: "ok" | "blocked" | "" | "none" };
-
-/** Telegram: BotFather steps, the bot key, then the 6-digit pairing code the user sends to the bot. */
-function TelegramSetup({ state, profile, onState, onError }: { state: NotifyState; profile: string | null; onState: (s: NotifyState) => void; onError: (e: string | null) => void }) {
-  const t = state.telegram;
-  // Phone access: turning messages back on and pairing are for this Mac only (the server refuses them too).
-  const mac = state.local !== false;
-  const [token, setToken] = useState("");
-  const [code, setCode] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [cap, setCap] = useState(String(t.deskCapUsd));
-  useEffect(() => setCap(String(t.deskCapUsd)), [t.deskCapUsd]);
-  // The desk limit stays in dollars (shown with its plan % beside it); what Telegram used shows as plan % only.
-  const rate = usePlanRate();
-  const deskAbout = aboutPct(Number(cap) || 0, rate);
-  const spentAbout = aboutPct(t.spentToday, rate);
-  const poll = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  // While a code is shown, look every 3 s whether the bot got it.
-  useEffect(() => {
-    if (!code) return;
-    poll.current = setInterval(() => {
-      void api.notify().then((s) => {
-        onState(s);
-        if (s.telegram.paired) {
-          setCode(null);
-          toast(`Paired with ${s.telegram.chatName ?? "your Telegram"}`, { tone: "ok" });
-        } else if (!s.telegram.pairing) setCode(null);
-      }, () => {});
-    }, 3000);
-    return () => { if (poll.current) clearInterval(poll.current); };
-  }, [code]);
-
-  const run = async (fn: () => Promise<void>) => {
-    if (busy) return;
-    setBusy(true);
-    onError(null);
-    try {
-      await fn();
-    } catch (e) {
-      onError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  const saveToken = () => run(async () => {
-    const s = await api.setNotify({ telegram: { token: token.trim(), on: true } });
-    setToken("");
-    onState(s);
-    const r = await api.telegramPair(profile);
-    onState(r.state);
-    setCode(r.code);
-  });
-  const pair = () => run(async () => {
-    const r = await api.telegramPair(profile);
-    onState(r.state);
-    setCode(r.code);
-  });
-  const unpair = () => run(async () => onState(await api.telegramUnpair()));
-  const forget = () => run(async () => {
-    setCode(null);
-    onState(await api.setNotify({ telegram: { token: "" } }));
-  });
-
-  if (t.paired && t.tokenSet) {
-    const setTaking = (on: boolean) => run(async () => onState(await api.setNotify({ telegram: { takeMessages: on } })));
-    return (
-      <div className="tg-setup tg-paired">
-        <div className="ch-head tg-row">
-          <div className="grow">
-            <div className="small">Paired with <b>{t.chatName ?? "your chat"}</b>{t.botName ? <> through {t.botName}</> : null}</div>
-            <div className="muted small">Messages from this chat can answer tickets and start work.</div>
-          </div>
-          <span className={`tg-state small${t.takeMessages ? " ok" : ""}`}>{t.takeMessages ? "On" : t.lockedAt ? "Locked" : "Paused"}</span>
-        </div>
-        {t.error && <div className="form-error small" role="alert">{t.error}</div>}
-        <div className="ch-head tg-row">
-          <div className="grow">
-            <div className="small">Take messages from Telegram</div>
-            <div className="muted small">
-              {t.lockedAt && !t.takeMessages
-                ? <>Locked from Telegram {timeAgo(t.lockedAt)}. Alerts still arrive. {mac ? "Turn it on to take messages again." : `Turn this back on from the ${machine()}.`}</>
-                : !t.takeMessages && !mac ? `Off: alerts still arrive, but your messages are ignored. Turn this back on from the ${machine()}.`
-                : "Off: alerts still arrive, but your messages are ignored."}
-            </div>
-          </div>
-          <Switch on={t.takeMessages} label="Take messages from Telegram" disabled={busy || (!mac && !t.takeMessages)} onChange={(on) => void setTaking(on)} />
-        </div>
-        <div className="ch-head tg-row">
-          <div className="grow">
-            <div className="small">Ask before sending typed answers</div>
-            <div className="muted small">Shows Send / Cancel before a typed reply goes to a ticket.</div>
-          </div>
-          <Switch on={t.askTyped} label="Ask before sending typed answers" disabled={busy}
-            onChange={(on) => void run(async () => onState(await api.setNotify({ telegram: { askTyped: on } })))} />
-        </div>
-        <div className="ch-head tg-row">
-          <div className="grow">
-            <div className="small">Front desk limit a day</div>
-            <div className="muted small">
-              Used today: {pctAndDollars(t.deskSpentToday, rate)}.{deskAbout ? ` The limit is ${deskAbout} of a 5-hour window.` : ""} Past the limit it pauses until tomorrow and says so; alerts still come.
-            </div>
-          </div>
-          <label className="tg-cap">
-            $<input className="input" type="number" inputMode="decimal" min={0} max={100} step={0.5} value={cap} disabled={busy} aria-label="Front desk limit a day, in dollars"
-              onChange={(e) => setCap(e.target.value)}
-              onBlur={() => {
-                const v = Number(cap);
-                if (cap.trim() === "" || !Number.isFinite(v) || v < 0) return setCap(String(t.deskCapUsd));
-                if (v !== t.deskCapUsd) void run(async () => onState(await api.setNotify({ telegram: { deskCapUsd: v } })));
-              }} />
-          </label>
-        </div>
-        <div className="ch-head tg-row">
-          <div className="grow">
-            <div className="small">Used from Telegram today</div>
-            <div className="muted small">Front desk and work started from Telegram.</div>
-          </div>
-          <b className="tg-spent" title="Share of your 5-hour window">{spentAbout ?? "–"}</b>
-        </div>
-        {t.boards.length > 1 && (
-          <div className="ch-head tg-row">
-            <div className="grow">
-              <div className="small">Front desk lives on</div>
-              <div className="muted small">Messages that aren't replies to an alert go to its Ask tab. It can reach every board.</div>
-            </div>
-            <select className="tg-desk" aria-label="Front desk lives on" value={t.frontDesk ?? ""} disabled={busy}
-              onChange={(e) => void run(async () => onState(await api.setNotify({ telegram: { frontDesk: e.target.value } })))}>
-              {t.boards.map((b) => <option key={b.slug} value={b.slug}>{b.name}</option>)}
-            </select>
-          </div>
-        )}
-        <div className="ch-head tg-row hs-stack">
-          <div className="grow">
-            <div className="small">Lost your phone?</div>
-            <div className="muted small">Unpair stops everything at once. Also turn on Telegram's passcode.</div>
-          </div>
-          <div className="tg-actions">
-            <button type="button" className="btn small" disabled={busy || !t.takeMessages} onClick={() => void setTaking(false)}>{t.takeMessages ? "Pause" : "Paused"}</button>
-            <button type="button" className="btn small tg-unpair" disabled={busy} onClick={() => void unpair()}>Unpair</button>
-          </div>
-        </div>
-        <div className="small muted">Reply to an alert in Telegram to answer that ticket; anything else goes to the front desk, which asks you to Confirm before it starts, stops or moves work. Send /lock there to stop taking messages from your phone.</div>
-        <button type="button" className="link-btn small tg-forget" disabled={busy} onClick={() => void forget()}>Remove the bot</button>
-      </div>
-    );
-  }
-  if (!mac) {
-    return (
-      <div className="tg-setup">
-        <div className="small">Pair Telegram from the {machine()}.</div>
-        {t.error && <div className="form-error small" role="alert">{t.error}</div>}
-        {t.tokenSet && <button type="button" className="link-btn small" disabled={busy} onClick={() => void forget()}>Remove the key</button>}
-      </div>
-    );
-  }
-  return (
-    <div className="tg-setup">
-      <b className="small">Set it up (about 3 minutes)</b>
-      <ol className="tg-steps small">
-        <li>In Telegram, search for <b>@BotFather</b> and send <code>/newbot</code>.</li>
-        <li>
-          Pick a name. BotFather gives you a long key. Paste it here:
-          <div className="hs-inline">
-            <SecretInput value={token} onChange={(e) => setToken(e.target.value)}
-              placeholder={t.tokenSet ? `Key ${t.tokenMasked}` : "Paste the bot key"} aria-label="Bot key from BotFather" />
-            <button type="button" className="btn small primary" disabled={busy || !token.trim()} onClick={() => void saveToken()}>Save</button>
-          </div>
-        </li>
-        <li>
-          Open your new bot in Telegram and send it this code:
-          {code ? (
-            <div className="tg-code-row">
-              <span className="tg-code">{code.slice(0, 3)} {code.slice(3)}</span>
-              <span className="muted small"><span className="spinner" /> Waiting for your code… it works for 10 minutes.</span>
-            </div>
-          ) : (
-            <div className="hs-inline">
-              <button type="button" className="btn small" disabled={busy || !t.tokenSet} onClick={() => void pair()}>Show a pairing code</button>
-              {!t.tokenSet && <span className="muted small">Save the key first.</span>}
-            </div>
-          )}
-        </li>
-      </ol>
-      {t.pairError && <div className="form-error small" role="alert">{t.pairError}</div>}
-      {t.error && <div className="form-error small" role="alert">{t.error}</div>}
-      {t.tokenSet && <button type="button" className="link-btn small" disabled={busy} onClick={() => void forget()}>Remove the key</button>}
-    </div>
-  );
-}
 
 /** My night: quiet hours (the Mac's time zone) and whether the helper may wake you when harm grows while you sleep. */
 function NightSection() {

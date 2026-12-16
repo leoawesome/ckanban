@@ -108,10 +108,6 @@ impl RunLoop {
         if !b("peer") && !b("fromPlanner") && !b("hostWake") && !b("followUp") && slash.is_none() {
             st.user_steered = true;
         }
-        if js::truthy(msg.get("telegram")) && st.telegram_from.is_none() {
-            let spent = st.spend.clone().map(|s| super::once::spent_with(&s)).unwrap_or(0.0);
-            st.telegram_from = Some(spent);
-        }
         true
     }
 
