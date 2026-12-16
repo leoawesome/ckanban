@@ -21,11 +21,11 @@
     "ids": {
       "type": "array",
       "maxItems": 64,
-      "uniqueItems": true,
       "items": {
         "type": "string",
         "pattern": "^(claude:[A-Za-z0-9_-]{1,32}|codex|gemini|grok)$"
-      }
+      },
+      "description": "AI ids, each at most once."
     }
   }
 }

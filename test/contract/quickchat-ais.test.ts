@@ -3,7 +3,7 @@
 // none counts as Claude A; a Claude chat runs on its own account and is refused, with an offer of another account,
 // when that one is out of usage; Codex chats get full access. The user is the owner's phone (phone.ts).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Daemon, startDaemon, until } from "./daemon";
 import { readJsonl } from "./files";
@@ -18,8 +18,9 @@ const floatingFile = () => join(d.home, "floating-ais.json");
 
 beforeAll(async () => {
   d = await startDaemon({
-    env: { FAKE_ENV_KEYS: "CLAUDE_CONFIG_DIR", FAKE_ENV_PREFIXES: "CKANBAN_QUICK_CHAT" },
-    before: ({ home }) => {
+    // FAKE_TRANSCRIPT: replies are saved in the transcript, so a chat's next reply resumes its conversation.
+    env: { FAKE_ENV_KEYS: "CLAUDE_CONFIG_DIR", FAKE_ENV_PREFIXES: "CKANBAN_QUICK_CHAT", FAKE_TRANSCRIPT: "1" },
+    before: ({ home, claudeDir }) => {
       writeRemoteJson(home, true);
       // Three Claude accounts: B is out of usage for three hours, C is signed in (its credentials file; the test
       // daemon never reads the Keychain).
@@ -28,6 +29,9 @@ beforeAll(async () => {
       for (const id of ["b", "c"]) {
         mkdirSync(join(home, "claude-accounts", id), { recursive: true });
         writeFileSync(join(home, "claude-accounts", id, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "x" } }));
+        // History is shared with A's folder, as adding an account on the board links it.
+        mkdirSync(join(claudeDir, "projects"), { recursive: true });
+        symlinkSync(join(claudeDir, "projects"), join(home, "claude-accounts", id, "projects"));
       }
     },
   });
@@ -39,7 +43,8 @@ afterAll(async () => {
 }, 30_000);
 
 const calls = (): any[] => (existsSync(d.env.FAKE_ARGS_FILE) ? readJsonl(d.env.FAKE_ARGS_FILE) : []);
-const runsOf = (id: string) => calls().filter((c) => !c.side && (c.env?.CKANBAN_QUICK_CHAT ?? "") === `${SLUG}/${id}`);
+// Replies only: not the Context panel's check after each reply (`-p /context`).
+const runsOf = (id: string) => calls().filter((c) => !c.side && !c.args.includes("/context") && (c.env?.CKANBAN_QUICK_CHAT ?? "") === `${SLUG}/${id}`);
 const idle = (id: string, n = 1) => until(async () => {
   const c = (await d.api("GET", `${base}/${id}`)).data;
   return c && !c.running && runsOf(id).length >= n ? c : null;
@@ -48,7 +53,8 @@ const chatFiles = () => (existsSync(chatsDir()) ? readdirSync(chatsDir()).filter
 
 describe("floating AIs", () => {
   test("a run, a huddle helper or a remote agent can't read or change them", async () => {
-    for (const h of [{ "x-ckanban-run": `${SLUG}/t_1` }, { "x-ckanban-huddle-agent": "h_1" }]) {
+    const callers: Record<string, string>[] = [{ "x-ckanban-run": `${SLUG}/t_1` }, { "x-ckanban-huddle-agent": "h_1" }];
+    for (const h of callers) {
       expect((await d.api("GET", "/api/floating-ais", undefined, h)).status).toBe(403);
       expect((await d.api("PUT", "/api/floating-ais", { off: ["codex"] }, h)).status).toBe(403);
     }
