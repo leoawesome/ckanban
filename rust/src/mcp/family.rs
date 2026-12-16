@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use serde_json::{Map, Value, json};
 
 use super::client::{R, err};
-use super::js::{self, arr, get, s, sh, t, trim};
+use super::js::{self, arr, get, sh, t, trim};
 use super::text::bug_report_text;
 use super::{Ctx, opt_str, req_str};
 
@@ -51,24 +51,17 @@ async fn land_milestone(a: &Value, cx: &Ctx) -> R<String> {
     Ok(sh(&cx.client.land_milestone(&slug, me, req_str(a, "summary")?, cx.run_env()).await?, "message"))
 }
 
-/// send_file: the Telegram front desk sends to the user's Telegram; a ticket's own run or chat posts into that
-/// ticket's chat (the ticket is the run's own, never an argument); elsewhere it says why and what to do instead.
+/// send_file: a ticket's own run or chat posts into that ticket's chat (the ticket is the run's own, never an
+/// argument); elsewhere it says why and what to do instead.
 async fn send_file(a: &Value, cx: &Ctx) -> R<String> {
-    if !cx.front_desk() {
-        return send_to_ticket_chat(a, cx).await;
-    }
-    let r = cx.client.send_telegram_file(req_str(a, "path")?, s(a, "caption").unwrap_or("")).await?;
-    let bytes = get(&r, "bytes").and_then(Value::as_f64).unwrap_or(f64::NAN);
-    // Math.max(1, Math.round(bytes / 1024)): JS rounds halves up.
-    let kb = (bytes / 1024.0 + 0.5).floor().max(1.0);
-    Ok(format!("Sent {} ({} KB) to the user's Telegram.", sh(&r, "sent"), js::num_str(kb)))
+    send_to_ticket_chat(a, cx).await
 }
 
 async fn send_to_ticket_chat(a: &Value, cx: &Ctx) -> R<String> {
     let path = req_str(a, "path")?;
     let (Some(slug), Some(id)) = (cx.run_profile(), cx.run_ticket()) else {
         return err(format!(
-            "send_file works in the Telegram front desk, a ticket's run and a ticket's chat, where the user reads what you send. This session is none of those: tell the user where the file is instead ({path})."
+            "send_file works in a ticket's run and a ticket's chat, where the user reads what you send. This session is none of those: tell the user where the file is instead ({path})."
         ));
     };
     if cx.env.get(super::client::HUDDLE_AGENT_ENV).is_some() {

@@ -1,25 +1,17 @@
 //! Golden of the `claude` command lines the board builds from pure functions, for the launches the daemon-level
 //! golden (`test/contract/launch-golden.test.ts`) can't start on demand: the side call's variants (plain, a model with
-//! a JSON schema, a reading call in a folder), the Telegram front desk's narrowed quick chat, a run without Claude in
+//! a JSON schema, a reading call in a folder), a run without Claude in
 //! Chrome, ultracode with a cap, the context check's arguments, and the environment filters for runs and side calls.
 //! Compared with `tests/fixtures/launch_args.json`; to record again after a change that is meant to change a command
 //! line: `CKANBAN_GOLDEN_UPDATE=1 cargo test -p ckanban-board-helper --test all launch_args::`.
-
-use std::path::Path;
 
 use ckanban_board_helper::chat::context::context_args;
 use ckanban_board_helper::chat::explain::HELP_MODEL;
 use ckanban_board_helper::runs::runner::{self, BuildArgs, NO_EDIT_TOOLS};
 use ckanban_board_helper::runs::side_call::{READ_TOOLS, SideCallInput, helper_env, side_call_args};
-use ckanban_board_helper::telegram::desk::{DESK_DISALLOWED, DESK_TOOLS};
-use ckanban_board_helper::telegram::text::desk_deny_rules;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 const GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/launch_args.json");
-
-fn strings(v: &[&str]) -> Vec<String> {
-    v.iter().map(|s| s.to_string()).collect()
-}
 
 fn env_list(v: Vec<(String, String)>) -> Value {
     Value::Array(v.into_iter().map(|(k, x)| json!([k, x])).collect())
@@ -39,7 +31,6 @@ fn cases() -> Vec<(&'static str, Value)> {
         effort: Some("high".into()),
         ..Default::default()
     });
-    let desk_settings: Map<String, Value> = json!({ "permissions": { "deny": desk_deny_rules(Path::new("/data/root")) } }).as_object().cloned().unwrap();
     let parent_env = vec![
         ("PATH".to_string(), "/usr/bin".to_string()),
         ("CLAUDECODE".into(), "1".into()),
@@ -49,7 +40,6 @@ fn cases() -> Vec<(&'static str, Value)> {
         ("CKANBAN_TICKET".into(), "kb/t_1".into()),
         ("CKANBAN_HUDDLE_AGENT".into(), "h/x/y".into()),
         ("CKANBAN_OUTPUT_DIR".into(), "/out".into()),
-        ("CKANBAN_FRONTDESK".into(), "1".into()),
         ("CKANBAN_PORT".into(), "4000".into()),
     ];
     vec![
@@ -68,21 +58,6 @@ fn cases() -> Vec<(&'static str, Value)> {
                 cwd: Some("/work".into()),
                 ..Default::default()
             }),
-        ),
-        (
-            "front desk quick chat (Telegram): narrowed tools, strict MCP, deny rules, its cap",
-            json!(runner::build_args(&BuildArgs {
-                session_id: "s-desk".into(),
-                resume: false,
-                disallowed: strings(&DESK_DISALLOWED),
-                mcp: Some("{}".into()),
-                system_prompt: Some("note".into()),
-                max_budget_usd: Some(4.37),
-                settings: Some(desk_settings),
-                tools: Some(strings(&DESK_TOOLS)),
-                strict_mcp: true,
-                ..Default::default()
-            })),
         ),
         (
             "huddle helper that can't edit, its board browser in place of Claude in Chrome",

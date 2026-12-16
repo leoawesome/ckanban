@@ -7,7 +7,7 @@
 //! - `GET /api/profiles/:p/shell[?ticket=<id>]`: the Terminal panel's WebSocket.
 //!
 //! Before each, the checks Bun's server makes first (`requestRefusal`: the Host, the Origin of a change; then a JSON
-//! content type for POST, PATCH and PUT). Requests from the Telegram front desk are left to Bun's gate.
+//! content type for POST, PATCH and PUT).
 
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
@@ -36,7 +36,6 @@ pub type Body = BoxBody<Bytes, hyper::Error>;
 
 const RUN_HEADER: &str = "x-ckanban-run";
 const HUDDLE_HEADER: &str = "x-ckanban-huddle-agent";
-const FRONT_DESK_HEADER: &str = "x-ckanban-frontdesk";
 const LOCAL_HOSTS: [&str; 2] = ["localhost", "127.0.0.1"];
 /// Larger request bodies are refused (Bun's own limit is far above anything these routes take).
 const MAX_BODY: usize = 1024 * 1024;
@@ -66,8 +65,8 @@ fn parts(path: &str) -> Option<Vec<String>> {
 }
 
 /// Whether Rust answers this request in board mode.
-pub fn owns(method: &Method, path: &str, headers: &HeaderMap) -> bool {
-    if headers.contains_key(FRONT_DESK_HEADER) || !path.starts_with("/api/") {
+pub fn owns(method: &Method, path: &str, _headers: &HeaderMap) -> bool {
+    if !path.starts_with("/api/") {
         return false;
     }
     let Some(p) = parts(path) else { return false };
@@ -732,9 +731,6 @@ mod tests {
         assert!(!owns(&Method::GET, "/api/profiles/b/tickets/t_1/devices", &none));
         assert!(!owns(&Method::GET, "/api/devicesx", &none));
         assert!(!owns(&Method::GET, "/api/profiles/b/tickets", &none));
-        let mut desk = HeaderMap::new();
-        desk.insert(FRONT_DESK_HEADER, HeaderValue::from_static("c1"));
-        assert!(!owns(&Method::GET, "/api/devices", &desk));
         assert_eq!(parts("/api//browsers/dev%3Ahome.2").unwrap(), ["browsers", "dev:home.2"]);
         assert_eq!(accept_key(b"dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
         assert_eq!(query_param("cols=5000&rows=0&ticket=..%2Fx", "ticket").as_deref(), Some("../x"));

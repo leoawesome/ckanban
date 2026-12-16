@@ -189,7 +189,7 @@ export function levelTone(level: MessageLevel, held?: boolean, practice?: boolea
   return "plain";
 }
 
-const CHANNEL_WORDS: Record<string, string> = { push: "Phone", webhook: "ntfy", telegram: "Telegram" };
+const CHANNEL_WORDS: Record<string, string> = { push: "Phone", webhook: "ntfy" };
 export const channelWord = (name: string) => (name === "mac" ? `This ${machine()}` : CHANNEL_WORDS[name] ?? name);
 
 /** "2:10" in the Mac's clock, "Yesterday 4:00 pm"-style days are made by dayLabel. */
@@ -313,7 +313,7 @@ export function handledWord(how: AlertHow, practice?: boolean): string {
     case "removed": return "Ticket removed";
     // A ticketless alert (like "Browser logged out") or a practice alert that timed out.
     case "expired": return practice ? "Practice ended" : "Ended after a day";
-    // The ticket stopped waiting by itself (a sign-in pause ended, a question was answered): as Details and Telegram say.
+    // The ticket stopped waiting by itself (a sign-in pause ended, a question was answered): as Details says.
     default: return practice ? "Practice ended" : "No longer waiting";
   }
 }

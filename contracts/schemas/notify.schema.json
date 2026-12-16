@@ -2,10 +2,10 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://ckanban.dev/contracts/schemas/notify.schema.json",
   "title": "NotifySettings",
-  "description": "notify.json (data folder root): how \"needs you\" notifications reach the user. Type NotifySettings in src/helper/notify.ts, telegram is TelegramSettings in src/helper/telegram.ts. Written by writeNotifySettings (pretty JSON, 2-space indent, final newline, fixed notify.json.tmp then rename, mode 0600 plus chmod); read by readNotifySettings on every use, which fills anything missing or invalid from DEFAULT_NOTIFY, so the daemon always writes every key below. Holds secrets: telegram.token (bot token) and webhookUrl (an ntfy topic URL is a read secret). Every unknown key is dropped on the next write (normalizeSettings); a port may do the same.",
+  "description": "notify.json (data folder root): how \"needs you\" notifications reach the user. Type NotifySettings in src/helper/notify.ts. Written by writeNotifySettings (pretty JSON, 2-space indent, final newline, fixed notify.json.tmp then rename, mode 0600 plus chmod); read by readNotifySettings on every use, which fills anything missing or invalid from DEFAULT_NOTIFY, so the daemon always writes every key below. Holds secrets: webhookUrl (an ntfy topic URL is a read secret) and, in a file an older version wrote, telegram.token. Every unknown key is dropped on the next write (normalizeSettings), except telegram: ckanban no longer has Telegram, never reads that part into its settings and copies it back unchanged on each write (write_notify in rust/board/crates/helper/src/helper/notify_settings.rs), so an old file loads and nothing of it is lost.",
   "type": "object",
   "additionalProperties": true,
-  "required": ["webhookUrl", "format", "mac", "kinds", "helper", "push", "webhookOn", "telegram"],
+  "required": ["webhookUrl", "format", "mac", "kinds", "helper", "push", "webhookOn"],
   "properties": {
     "webhookUrl": { "type": "string", "description": "Empty: no webhook. Else an http(s) URL, trimmed. Secret." },
     "format": { "enum": ["auto", "ntfy", "json"], "description": "auto: ntfy when the URL's host has \"ntfy\" in it, else JSON." },
@@ -36,7 +36,7 @@
   "$defs": {
     "TelegramSettings": {
       "type": "object",
-      "description": "TelegramSettings (src/helper/telegram.ts). frontDesk, briefedAt and deskCapUsd are optional in the type but written by the current daemon (DEFAULT_TELEGRAM has them).",
+      "description": "Left from older versions, which had Telegram (src/helper/telegram.ts before it was removed): only in a file such a version wrote, kept as it was and never used.",
       "additionalProperties": true,
       "required": ["on", "token", "chatId", "chatName", "pairedAt", "askTyped", "takeMessages", "lockedAt"],
       "properties": {

@@ -3,7 +3,7 @@ name = "ckanban-board-helper"
 version.workspace = true
 edition.workspace = true
 publish = false
-description = "The helper (waits, messages, notifications, push) and Telegram; part of ckanban-board (see rust/board/README.md)"
+description = "The helper (waits, messages, notifications, push); part of ckanban-board (see rust/board/README.md)"
 
 [dependencies]
 ckanban-core.workspace = true

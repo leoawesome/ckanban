@@ -51,12 +51,11 @@ bytes, images, the event stream, an HTML OAuth page, the WebSocket).
      `https://<tailnet host>`.
 2. Paths not starting with `/api/` serve the web UI: a built file from the web folder (or the embedded assets of the
    binary), else `index.html` (SPA fallback). No UI built: 404 text `UI not built. Run: bun run build:web`.
-3. Front desk gate (see header `x-ckanban-frontdesk` below).
-4. `/api/attachments/...` is handled next (uploads are raw bytes).
-5. Every POST, PATCH or PUT must send `content-type: application/json` (parameters ignored), else
+3. `/api/attachments/...` is handled next (uploads are raw bytes).
+4. Every POST, PATCH or PUT must send `content-type: application/json` (parameters ignored), else
    `415 {"error":"content-type must be application/json"}`. This applies even when the route reads no body.
    DELETE and GET bodies are never checked.
-6. Route matching. No match: `404 {"error":"not found"}`.
+5. Route matching. No match: `404 {"error":"not found"}`.
 
 **Error shape.** `{"error": "<text>"}`, sometimes with extra fields:
 - `confirm`: on a 409 from the "work at the same time" check (values `huddle-open` or `run-active`); the UI asks the
@@ -88,23 +87,15 @@ masked (`***`) before `gh issue create` or the fallback link. Other ticket.md fi
 |---|---|---|
 | `x-ckanban-run` (`RUN_HEADER`) | `<board slug>/<ticket id>` | The caller is a board run or chat of that ticket (sent by the MCP tools inside runs). Many user-only actions refuse it (403). For ticket changes, "run rights" decide what it may touch (see below). Schedule and job edits are credited to that ticket. |
 | `x-ckanban-huddle-agent` (`HUDDLE_HEADER`) | the agent's huddle token | The caller is a huddle participant. Used by huddle routes to identify the sender; most board changes refuse it. |
-| `x-ckanban-source` (`SOURCE_HEADER`) | `ui`, `mcp`, `outside` or `outside:<MCP client name>` | Where the request comes from. `ui` turns on the "work at the same time" 409 (with `confirm`) on ticket PATCH and huddle start. Recorded on huddle posts (`HuddleSource`; anything else is `none`). `outside...` is sent by the MCP server's `chat_ticket` when no board run, quick chat, front desk, huddle agent or ask_ticket fork (`CKANBAN_OUTPUT_DIR`) started it (a Claude session outside the board); on ticket `POST .../chat` without `x-ckanban-run` or `x-ckanban-huddle-agent` it adds a mark to the ticket's `outsideIn` (name `Claude Code` for `claude-code`, `Claude desktop` for `claude-ai`, else `Claude`) and the queued message's `outside: {host}` (the mark's `qid` is that message's id; discarding it removes the mark, sending it again after a Stop sets the mark's `at` to then, and once it leaves the queue the mark gets `out`, when it did). The text Claude gets is unchanged. |
+| `x-ckanban-source` (`SOURCE_HEADER`) | `ui`, `mcp`, `outside` or `outside:<MCP client name>` | Where the request comes from. `ui` turns on the "work at the same time" 409 (with `confirm`) on ticket PATCH and huddle start. Recorded on huddle posts (`HuddleSource`; anything else is `none`). `outside...` is sent by the MCP server's `chat_ticket` when no board run, quick chat, huddle agent or ask_ticket fork (`CKANBAN_OUTPUT_DIR`) started it (a Claude session outside the board); on ticket `POST .../chat` without `x-ckanban-run` or `x-ckanban-huddle-agent` it adds a mark to the ticket's `outsideIn` (name `Claude Code` for `claude-code`, `Claude desktop` for `claude-ai`, else `Claude`) and the queued message's `outside: {host}` (the mark's `qid` is that message's id; discarding it removes the mark, sending it again after a Stop sets the mark's `at` to then, and once it leaves the queue the mark gets `out`, when it did). The text Claude gets is unchanged. |
 | `x-ckanban-quick-chat` (`QUICK_CHAT_HEADER`) | `<board>/<chat id>` | Sent by tools inside a quick chat run. Only used to refuse schedule deletes. |
-| `x-ckanban-frontdesk` (`FRONT_DESK_HEADER`) | `<board>/<chat id>/<secret>` | The Telegram front desk. See below. |
 | `tailscale-user-login` | Tailscale login | Remote listener only: must match the allowed login. |
 | `x-file-name` | percent-encoded file name | Attachment upload: the original file name. |
 | `origin` | page origin | Needed by user-only actions and the WebSocket (see below). |
 | `x-ckanban-listener` (response) | `remote` | Set on every response of the remote listener. |
 
-**Front desk header.** When `x-ckanban-frontdesk` is present:
-- With `x-ckanban-run` or `x-ckanban-huddle-agent` too: `403`.
-- `POST /api/telegram/front-desk/file` is answered here (see Notifications).
-- Otherwise the request is passed to the front desk gate. Its answer, when it holds the request, is returned as is:
-  `202 {"confirmation": "..."}` when an action that starts, stops or moves work was held for a Confirm tap in
-  Telegram; `403` for an unknown identity, Telegram not taking messages, or a new main ticket; `404` for an unknown
-  board, ticket or schedule; `409` when Telegram can't be reached; `400` for an empty chat message. Requests the gate
-  doesn't hold continue normally. After the user taps Confirm, the daemon replays the request internally as the user.
-- Without the header, `/api/telegram/front-desk/file` answers `403`.
+**Old front desk header.** ckanban no longer has Telegram or its front desk. A request that still sends
+`x-ckanban-frontdesk` (from an older `ckanban` client) is handled exactly as one without it: the header means nothing.
 
 **User-only check (`userOnly`).** Actions marked "user only" are refused with 403 when the request has
 `x-ckanban-run` or `x-ckanban-huddle-agent`, or has no `Origin` header. On the remote listener the caller's end of the
@@ -207,7 +198,7 @@ The upgrade needs an `Origin` equal to the board's own origin (local) or the tai
 | POST | `/api/debug/profile` | query `seconds` (default 15, 1 to 120) | 200 `{file, hot: [{fn, where, selfMs, totalMs}]}`: the report in `<data>/debug/` (Bun: a `.cpuprofile`; the Rust board: a macOS `sample` report, `totalMs` = `selfMs`) | 403 with `x-ckanban-run`, Host not localhost/127.0.0.1, Host on the remote port or the phone access listener; 500 a profile is already being taken |
 | GET | `/api/events` | | event stream (above) | |
 | GET | `/api/version` | | 200 `{version, latest, updateAvailable, url, install, justUpdated, host}` (update.ts): GitHub's latest release, asked at most every 6 hours. `install` is Update now's state (`UpdateInstall`, below); `justUpdated` is `{from, to, at}` (`at` ISO) when this daemon is the version the last update installed (from the board or `ckanban update`, `last-update.json`) at most 7 days ago, else null: the page shows "You're on v`to`" once per `at`. `host` is `"mac"` or `"linux"`, the computer the board runs on (the page calls it "Mac" or "computer"). **Test hook:** `CKANBAN_RELEASES_URL` replaces GitHub's releases address | |
-| POST | `/api/update` | body ignored; the user only (as `/api/restart/now`: the user's browser on this Mac or their phone through phone access) | 202 `UpdateInstall` with `state: "downloading"`, `alreadyRunning: false`: Update now started in the background (`rust/src/self_update.rs`, the same steps as `ckanban update`): the latest release's binary for this Mac's chip is downloaded and checked against the release's `SHA256SUMS`, its signature and that it starts and reports the release's version, then swapped in for the running binary, and a quiet restart is asked for (as `POST /api/restart`). Progress: `install` of `GET /api/version` and the `update.updated` event. 200 `UpdateInstall` with `alreadyRunning: true` when one is downloading or checking, or is installed and waits for the restart (single flight: nothing new starts) | 403 `{error}` not the user (a run, script, other program or a front desk replay); 409 `{error}` a build from source ("dev"): `This board runs from source, so it can't update itself from the board. …` |
+| POST | `/api/update` | body ignored; the user only (as `/api/restart/now`: the user's browser on this Mac or their phone through phone access) | 202 `UpdateInstall` with `state: "downloading"`, `alreadyRunning: false`: Update now started in the background (`rust/src/self_update.rs`, the same steps as `ckanban update`): the latest release's binary for this Mac's chip is downloaded and checked against the release's `SHA256SUMS`, its signature and that it starts and reports the release's version, then swapped in for the running binary, and a quiet restart is asked for (as `POST /api/restart`). Progress: `install` of `GET /api/version` and the `update.updated` event. 200 `UpdateInstall` with `alreadyRunning: true` when one is downloading or checking, or is installed and waits for the restart (single flight: nothing new starts) | 403 `{error}` not the user (a run, script or other program); 409 `{error}` a build from source ("dev"): `This board runs from source, so it can't update itself from the board. …` |
 | GET | `/api/usage` | query `fresh=1` asks Anthropic now (still at most one call a minute) | 200 `UsageView` (usage-cache.ts), see "Plan usage" below | |
 | GET | `/api/spend` | | 200 `SpendIndex.recent()` (spend.ts): `{ day, costUsd, boards }`, see "Today's spend" below | |
 | GET | `/api/plan` | | 200 `{plans: {claude: {fiveHour, week}}, working, fetchedAt, error?, stale?}`, each window `{utilization, resetsAt, pctPerUsd}`, see "Plan %" below | |
@@ -489,7 +480,7 @@ AI agents elsewhere (first Grok, through xAI's remote MCP tool) use the board's 
 - The tools call the board's own API from the daemon with `x-ckanban-agent: <the agent's name, percent-encoded>`, the
   daemon's own per-start pass in `x-ckanban-agent-pass`, and no header of the caller. On any listener, a request with
   either header is 403 unless it is on this Mac's listener with exactly one of each, the right pass, none of the
-  run, huddle, quick chat, ask_ticket or front desk headers, and one of the routes those tools use (GET profiles,
+  run, huddle, quick chat or ask_ticket headers, and one of the routes those tools use (GET profiles,
   tickets, a ticket, its family and comments, chat search and read, schedules, a schedule's history, jobs; POST a
   ticket; PATCH a ticket; POST a ticket's stop, comments and chat). The board treats the agent like a
   board run for every "the user's call, not a run's" check (it can't delete tickets, change caps, models or browsers,
@@ -589,7 +580,7 @@ data-files.md (`board-browsers.json`, one-time setup); a new install starts with
   after the run was told stops the run. `url` is kept without its query or fragment. A paused run doesn't keep the browser's
   window shut: open (and `sign-in-pause/open`) opens it at once when only paused runs hold it (a hidden Chrome is
   closed and started with the window; the run's tab is opened again when it carries on). After 2 minutes the user is
-  told once (an urgent notice on every channel that is on, Telegram included, linking to the ticket); after 30
+  told once (an urgent notice on every channel that is on, linking to the ticket); after 30
   minutes the pause runs out and the run is told to stop as blocked; a run still holding it 3 minutes later is stopped
   by the board with a note. The run's end clears its pause. Only the site's name is logged, never the address.
 - Open window routing (open and sign-in take `{url?, plain?}`; `plain` not a boolean or null: 400): `plain: true`, or
@@ -733,26 +724,23 @@ time of the last grant). A ticket's run takes and lets go with `POST .../tickets
 - `x-ckanban-run` must be exactly `<slug>/<id>` of this ticket and no huddle header, else 403; `action` other than
   take or release 400.
 
-## Notifications, messages, helper, push, Telegram
+## Notifications, messages, helper, push
 
 All `/api/notify`, `/api/messages`, `/api/helper` and `/api/push` routes answer 403 to `x-ckanban-run`. Adding or
 removing a phone push device is the user's own (their browser on this Mac, or the phone through phone access), like
 changing the notification settings: a program that added its own address would get every message.
 
-The Telegram Bot API address is `https://api.telegram.org` unless `CKANBAN_TELEGRAM_URL` is set (a trailing `/` is
-dropped): a test hook that points the daemon at a local fake Bot API, never set on a real Mac. The public Telegram state
-in `Notifier.state()` (`telegram`) is `{paired, tokenSet, tokenMasked ("set ...1234"), status ("no-token", "ok"...),
-botName ("@name"), chatName, frontDesk, pairing: {expiresAt} | null, pairError}`, never the token or `chatId`; pairing
-from a board sets `frontDesk` to that board.
+The channels are this Mac's banner, phone push and the webhook (`mac`, `push`, `webhook`). ckanban no longer has
+Telegram: `Notifier.state()` has no `telegram` part, a `telegram` part sent to `POST /api/notify` (an older page) is
+ignored, and an old `telegram` part in `notify.json` is kept in the file as it was and never used (see
+`data-files.md`). The Telegram routes (`/api/notify/telegram/pair`, `/api/notify/telegram/unpair`,
+`/api/telegram/front-desk/file`) are gone: 404.
 
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
 | GET | `/api/notify` | | 200 `Notifier.state()` plus `local` | |
-| POST | `/api/notify` | settings patch (`Notifier.update`); user only | 200 new state plus `local` | 403 user only or Mac-only setting from the phone (`MacOnlyError`; a `telegram.token` change from the phone answers `Pair Telegram from the Mac.`), 400 invalid (the typed token is never echoed) |
+| POST | `/api/notify` | settings patch (`Notifier.update`); user only | 200 new state plus `local` | 403 user only, 400 invalid |
 | POST | `/api/notify/test` | `{profile?}` | 200 `Notifier.test()` result plus `state`; the test is saved in `messages.json` with level `"test"` | |
-| POST | `/api/notify/telegram/pair` | `{board?}`; user only; local only | 200 `telegramPair()` result (pairing code) plus `state` | 403, 400 |
-| POST | `/api/notify/telegram/unpair` | user only | 200 state plus `local` | 403 |
-| POST | `/api/telegram/front-desk/file` | header `x-ckanban-frontdesk`; `{path, caption?}` | status and body from `FrontDesk.sendFile` | 403 without the header or with a run/huddle header |
 | GET | `/api/messages` | query `tab` (`needs`\|`all`\|`summaries`\|`quiet`, default all), `limit` (1..100, default 30), `beforeAt`+`beforeId` or `afterAt`+`afterId` | 200 `{rows, hasMore, needs, unread}`; `needs` is a number; `unread` is the open-alert count (in every `/api/messages` answer); rows are `{id, at, level, oneLine, readAt, needsYou?, held?, practice?}` (no ticket id) | |
 | GET | `/api/messages/alerts` | query `count=1`: only the number | 200 `{open, waiting: [card], handled: [row]}`, see below; with `count=1` 200 `{open}` (no rows, no board names: the bell's first number) | |
 | POST | `/api/messages/read-all` | body ignored | 200 `{marked, unread}` | |
@@ -790,7 +778,7 @@ deleted (`removed`). A sign-in alert (a task waited 2 minutes in a sign-in pause
 two alerts (kind `message`, told `direct`), message item `{key, board, boardName, ticketId, title}` and a top-level
 `signIn: {browserId, browserName, site}` on the message (and on its card). It is sent only while the pause still waits.
 When that browser's pause ends (Done, carry on; the 30-minute stop; its run ends) it settles as `stopped` (record
-closed `cleared`: "No longer waiting" on Alerts, Details and Telegram), or `opened` when the ticket is opened. Alerts
+closed `cleared`: "No longer waiting" on Alerts and Details), or `opened` when the ticket is opened. Alerts
 from before per-browser keys (`<board>/<ticket>|signin`) settle once the ticket waits on no sign-in. Older sign-in
 alerts still have `items: []` and no `signIn`, and stay alerts about no ticket.
 - card, newest first: `{id (newest message), firstId, key (null unless one ticket), at (first message), lastAt,
@@ -801,7 +789,7 @@ alerts still have `items: []` and no `signIn`, and stay alerts about no ticket.
   ticketId, title, how, at, practice?}`. `how`: `got-it`, `not-urgent`, `opened` (ticket opened or its message wait
   closed by opening), `stopped` (answered, moved, done, cleared, or its wait record gone), `expired` (a practice
   alert or an alert about no ticket that ended by time, or a practice alert ended by a newer one), `removed` (ticket deleted or gone); `at` when it stopped (the earlier of the tap and the last ticket to stop).
-- Summary and digest taps (phone push, ntfy Click, Telegram Open) open `#/<board>` when all their tickets are on
+- Summary and digest taps (phone push, ntfy Click) open `#/<board>` when all their tickets are on
   one board, else `#/`; urgent alerts and reminders open their ticket, other messages their page.
 
 ## Avatars
@@ -891,7 +879,7 @@ The user's looks: folders in `<data>/looks/<id>/`, each with `look.json` (`{name
   says why not (Slack: its server only lets in apps a workspace admin approves; a host in
   `connections-unshareable.json`; a project's `.mcp.json`; the board's own `ckanban`); `sharedAs` the connection with
   the same address (or made from it).
-- Runs and connections: at a run's start (a ticket's run, a huddle helper, a quick chat that isn't the front desk)
+- Runs and connections: at a run's start (a ticket's run, a huddle helper, a quick chat)
   the board mints a claim (32 random bytes, in memory only) for the connections on for the run's AI and board that
   are `connected` (a `pending` or `needs_reconnect` one is left out and doesn't hide its claude.ai twin), and adds one tool server each to the run's tool servers: `ckanban-rs connection-mcp --id <id>
   --claim <secret>` (cli.md), named by the connection's `slug` (`<slug>-ckanban` when Claude's own settings use that name, then `-2`, `-3`... on
@@ -992,7 +980,7 @@ for an unknown board.
 | GET | `/api/profiles` | | 200 `(Profile & {pathExists, running})[]` | |
 | POST | `/api/profiles` | `{name, path, baseBranch?, model?, effort?, ultracode?, provider?, codexModel?, codexEffort?, geminiModel?, geminiEffort?, grokModel?, grokEffort?, folderTurns?, workspace?: "worktree"\|"folder"}`; `~` expands | 201 `Profile` | 400 name, 400 not a directory, 400 effort, 400 provider/codexModel/codexEffort, 400 folder used by another board, 400 workspace |
 | GET | `/api/profiles/:slug` | | 200 `Profile` | 404 |
-| PATCH | `/api/profiles/:slug` | any of `name, path, baseBranch, model, mainModel, taskModels, provider, huddleProvider, frontDeskProvider, helperProvider, codexModel, codexEffort, geminiModel, geminiEffort, grokModel, grokEffort, freshChatTokens, chrome, browsers, checkinOfferDismissed, effort, ultracode, copyFiles, setupCommand, cleanupCommand, doneCheck, autoHuddles, twinReviewers, keepAwake, folderTurns, lessUsed, runCapUsd, artifacts, workspace, claudeAiConnectors, stallMinutes, setupDetected` | 200 `Profile` | 400 validation; 403 `chrome`/`browsers` from a run or huddle, `browsers` user only; 403 `runCapUsd` or `doneCheck` from a run; a changed `frontDeskProvider` user only (403); 400 `frontDeskProvider` or `helperProvider` `"codex"`/`"grok"` |
+| PATCH | `/api/profiles/:slug` | any of `name, path, baseBranch, model, mainModel, taskModels, provider, huddleProvider, helperProvider, codexModel, codexEffort, geminiModel, geminiEffort, grokModel, grokEffort, freshChatTokens, chrome, browsers, checkinOfferDismissed, effort, ultracode, copyFiles, setupCommand, cleanupCommand, doneCheck, autoHuddles, twinReviewers, keepAwake, folderTurns, lessUsed, runCapUsd, artifacts, workspace, claudeAiConnectors, stallMinutes, setupDetected` | 200 `Profile` | 400 validation; 403 `chrome`/`browsers` from a run or huddle, `browsers` user only; 403 `runCapUsd` or `doneCheck` from a run; a changed `frontDeskProvider` user only (403); 400 `frontDeskProvider` or `helperProvider` `"codex"`/`"grok"` |
 | DELETE | `/api/profiles/:slug` | | 204 | 409 board has running tickets |
 | POST | `/api/profiles/:slug/detect-setup` | body ignored | 200 `SetupDetection` | |
 | POST | `/api/profiles/:slug/detect-check` | body ignored | 200 `{command, from}`: the done check the board suggests for the folder (`npm test`/`bun run test`/`pnpm test`/`yarn test` for a `test` script in package.json, `cargo test`, `go test ./...`, `pytest` or `uv run pytest`/`poetry run pytest`), `{command: "", from: null}` when none | |
@@ -1031,18 +1019,18 @@ a browser: ...`.
 | POST | `/chats/:cid/context` | user only | 200 fresh context usage | 403, 409 |
 | POST | `/chats/:cid/messages` | `{text}`; user only | 200 send result | 403, 400 empty, 413 too long, 409 the chat became a ticket, is being made into one or is being rewound |
 | POST | `/chats/:cid/stop` | user only | 200 `QuickChatView` | 403 |
-| POST | `/chats/:cid/ticket` | `{partOf?}`; user only | 201 `{ticket: TicketView, chat}` | 403, 400 bad or unknown `partOf`, 409 already a ticket, Claude still replying, no message yet, or the front desk's chat |
+| POST | `/chats/:cid/ticket` | `{partOf?}`; user only | 201 `{ticket: TicketView, chat}` | 403, 400 bad or unknown `partOf`, 409 already a ticket, Claude still replying, no message yet, or a chat saved by the old Telegram front desk |
 | GET | `/chats/:cid/conversation` | query `limit` (1..500, default 100), `before` (index) | 200 `{entries: SessionEntry[], start, total}` | |
 | GET | `/chats/:cid/simplified` | | 200 saved plain-words versions | |
 | POST | `/chats/:cid/simplify` | `{uuid}`; user only | 200 simplified text | 403, 404 message, `SimplifyError` |
 | GET | `/chats/:cid/rewind` | query `uuid` | 200 `{blocked, files: null, filesReason: "quick-chat"}` | 404 not rewindable |
-| POST | `/chats/:cid/rewind` | `{uuid}`; user only | 200 `QuickChats.rewind()` result | 403, 404 not a message it can rewind to (or the conversation file is missing), 409 blocked, 400 the cut failed |
+| POST | `/chats/:cid/rewind` | `{uuid}`; user only | 200 `QuickChats.rewind()` result | 403, 404 not a message it can rewind to (or the conversation file is missing), 409 blocked (also a chat saved by the old Telegram front desk), 400 the cut failed |
 | GET | `/chats/:cid/rewind-undo` | | 200 `{available, blocked, messages, files: 0, filesSaved: false}` | |
 | POST | `/chats/:cid/rewind-undo` | user only | 200 undo result | 403, `QuickChatError` |
-| POST | `/chats/:cid/fork` | `{uuid}`; user only | 201 `{id, text, chat}` | 403, 404 not a message it can fork from, 409 blocked, 400 the copy failed |
+| POST | `/chats/:cid/fork` | `{uuid}`; user only | 201 `{id, text, chat}` | 403, 404 not a message it can fork from, 409 blocked (also a chat saved by the old Telegram front desk), 400 the copy failed |
 | GET | `/chats/:cid/tool/:toolUseId` | | 200 tool call detail | 404 |
-| POST | `/chats/:cid/key-cards/:uuid` | `{keys: {NAME: value}}` or `{self: true}`; user only | 202 `QuickChatView` with `keyCards[uuid] = {saved, self?, at}`; only names the box asked for are saved, for the chat's board (the same store as a ticket's key box); the chat carries on in a new run with a message naming the keys (never a value) | 403 user only or a front desk chat, 400 no key or no box id, 404 box gone, 409 in flight, already answered, the chat became a ticket, or saved but not delivered |
-| POST | `/chats/:cid/connect-cards/:uuid` | `{state: "connected"\|"skipped"}`; user only | 202 `QuickChatView` with `connectCards[uuid] = {state, service, at}`; the chat carries on in a new run saying the service is connected or skipped (a hidden board message, see below) | 403 user only or a front desk chat, 400 bad state or no box id, 404 box gone, 409 in flight, already answered (`...: you carried on in the chat` when the box was closed by a message) or the chat became a ticket |
+| POST | `/chats/:cid/key-cards/:uuid` | `{keys: {NAME: value}}` or `{self: true}`; user only | 202 `QuickChatView` with `keyCards[uuid] = {saved, self?, at}`; only names the box asked for are saved, for the chat's board (the same store as a ticket's key box); the chat carries on in a new run with a message naming the keys (never a value) | 403 user only or a chat saved by the old Telegram front desk, 400 no key or no box id, 404 box gone, 409 in flight, already answered, the chat became a ticket, or saved but not delivered |
+| POST | `/chats/:cid/connect-cards/:uuid` | `{state: "connected"\|"skipped"}`; user only | 202 `QuickChatView` with `connectCards[uuid] = {state, service, at}`; the chat carries on in a new run saying the service is connected or skipped (a hidden board message, see below) | 403 user only or a chat saved by the old Telegram front desk, 400 bad state or no box id, 404 box gone, 409 in flight, already answered (`...: you carried on in the chat` when the box was closed by a message) or the chat became a ticket |
 
 A key box or Connect box in a quick chat is a conversation entry with `keys` (`{keys: [{envName, label, help?,
 createUrl?}], reason, replace}`) or `connect` (`{service, reason}`), its `uuid` the tool call's id, as in a ticket's
@@ -1051,8 +1039,10 @@ counts. When the user sends a message (`POST /chats/:cid/messages`) while the ch
 the box closes: `connectCards[uuid] = {state: "carried", service, at}`, Claude is told nothing, and a later answer to it
 is refused (409), so a sign-in that finishes afterwards (another tab, the phone) can't resume Claude late; a box being
 answered at that moment is left to that answer, and key boxes stay open. The resume message is the board's, never shown as the user's: it is a board block `<ckanban-context note="..." hidden="resume">text</ckanban-context>` (Claude reads the text; the conversation parser drops any `<ckanban-context ... hidden="...">` block from a user message, and a message that is only such blocks gives no entry, so chat views, search, counts and quick replies never see it). A normal quick chat's runs get the board's saved keys as environment variables (the board's own and the chat's
-fixed variables win) and their names in the run note; the Telegram front desk's chats get neither, and `ask_keys`,
-`ask_connection` and `backup_file` refuse there.
+fixed variables win) and their names in the run note. ckanban no longer has Telegram: a chat an older version's
+Telegram front desk saved (chat field `frontDesk`) still loads and shows, but refuses to run (`This chat came from
+Telegram, which ckanban no longer has, so nothing was run. Start a new chat.`), to become a ticket, to show a box, or
+to be rewound, undone or forked (409, and `blocked` on the rewind and rewind-undo previews).
 
 ## Schedules
 
@@ -1126,7 +1116,7 @@ says which Chrome a run uses if it needs one: it doesn't make a ticket need Chro
 | GET | `/schedules/:sid/history` | | 200 `ScheduleHistoryEntry[]` | `ScheduleError` |
 | POST | `/schedules/:sid/run` | body ignored | 200 `{entry, schedule}` | 403 huddle agent, 403 run from another board, 404 run ticket, `ScheduleError` |
 
-Who may delete a schedule: a request replayed after a Telegram Confirm; with an `Origin`, the user-only check; without
+Who may delete a schedule: with an `Origin`, the user-only check; without
 one, a program on this Mac the daemon did not start (the user's own terminal or Claude).
 
 Firing by itself (see "Work the board starts by itself" for when the daemon looks): a due one first gets its next `nextRunAt` saved, then fires: a ticket in `in_progress` (title with `{date}`/`{time}` filled
@@ -1694,7 +1684,7 @@ cancels only the listed jobs that are waiting jobs of the tickets it deletes and
 ticket's job, one that already ran), so a delete never cancels another ticket's job. Only an id that is no job on
 the board refuses the whole delete (400, nothing deleted). Each cancelled job is saved `cancelled` with `result.message` "cancelled because you
 chose to when deleting \"<ticket title>\"" ("its main ticket chose to" with `changedBy` when a main ticket's run deletes
-its tool ticket). A command job whose ticket was deleted and that fails sends the user a notification like a failed run (every channel that is on: the Mac, phone push, a JSON address, Telegram; only while "failed" alerts are on; a tap opens the board), since there is no ticket to comment on. Without `cancelJobs` nothing is cancelled. A `propose_delete` card's chat entry is `deletion: { ids,
+its tool ticket). A command job whose ticket was deleted and that fails sends the user a notification like a failed run (every channel that is on: the Mac, phone push, a JSON address; only while "failed" alerts are on; a tap opens the board), since there is no ticket to comment on. Without `cancelJobs` nothing is cancelled. A `propose_delete` card's chat entry is `deletion: { ids,
 reason, cancelJobs? }`: `cancelJobs` (true or job ids) only when Claude proposed cancelling them too; the card looks
 up the waiting jobs itself and only the user's click cancels anything.
 
@@ -1751,16 +1741,14 @@ for an AI other than Claude; a note `Handed off from Claude to Codex (Claude's u
 - The old chat in the conversation view: see `GET /conversation` (one `handoff` entry, `?earlier=<n>`). Chat
   search, tool and subagent details still read it.
 
-**The board's helpers.** The board settings `huddleProvider`, `frontDeskProvider` and `helperProvider` pick the AI
-of its huddle helpers, its Telegram front desk and its short helper answers (side calls); each is an AI id or
+**The board's helpers.** The board settings `huddleProvider` and `helperProvider` pick the AI
+of its huddle helpers and its short helper answers (side calls); each is an AI id or
 null/`""` (saved as null; anything else 400 as above). Null means Claude, except for `huddleProvider`, where it means
 the first AI that can run (Claude, Codex, Gemini, Grok; see "Teammates: AI, model and effort"). A huddle helper runs on
 its teammate's own AI, model and effort and saves the AI it runs on as the participant's `provider` (see "Huddles: a
-helper's AI"); `huddleProvider` is the AI a helper falls back to when its own can't run. A front desk chat on another AI than its
-saved one (chat field `provider`, missing for Claude) carries on in a new conversation; on Gemini it runs read only
-(no file changes, no commands, no web fetch, no secret files) with only the board's tools and never
-`test_automation_script`. Changing `frontDeskProvider` is user only (403 from a run, a huddle or a script, in create
-and PATCH; sending the saved value again is fine). `frontDeskProvider` and `helperProvider` refuse `"codex"` and
+helper's AI"); `huddleProvider` is the AI a helper falls back to when its own can't run. The old `frontDeskProvider` (the AI of the
+removed Telegram front desk) is ignored when sent; a saved one stays in `profile.json`, unused. `helperProvider`
+refuses `"codex"` and
 `"grok"` (400: both take outside text, and Codex runs shell commands with the network on even read only, Grok runs
 commands without asking); a saved one reads as Claude. A side call on Gemini is one short read-only run with no tools,
 on the board's model and effort for it, costing nothing on the board's dollar ledgers. A huddle helper on another AI
@@ -2109,7 +2097,6 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 - Request bodies passed whole to a manager (MCP server definitions, snippets, pass creation, huddle presets, templates,
   roster entries, helper and notification settings patches, board browser `input`) are named by method only, for the
   same reason.
-- Front desk hold rules (`heldKind` in `helper/frontdesk.ts`): which requests are held is that module's logic.
 - Static web UI serving: not an API.
 
 ## Quirks
@@ -2144,7 +2131,6 @@ Prefix `/api/profiles/:slug/tickets/:id`.
   other devices count too: two tickets each waiting for a different device are told 1 and 2.
 - `/api/notify` POST reads the body before the user-only check: invalid JSON gives 400 even for a refused caller.
 - `PUT /api/avatars/claude/name` (and `codex/name`, `gemini/name`, `grok/name`) only matches with PUT; other methods on that path fall through to 404.
-- `/api/telegram/front-desk/file` reads its body without the JSON content-type rule (it is answered before that check).
 - `POST /api/profiles` with a JSON body of `null` throws a TypeError and answers 500 instead of 400; the same for
   `POST /api/bug-report`, `POST .../tickets` and other routes that read `b.<field>` without a null guard.
 - `GET /api/passes/oauth/callback` answers HTML, not JSON, for both success and service errors; only the remote
@@ -2166,6 +2152,5 @@ Prefix `/api/profiles/:slug/tickets/:id`.
   for old clients.
 - The `x-ckanban-source` header only matters for the 409 "confirm" checks and huddle message source; a run that also
   sends `x-ckanban-run` never gets the confirm 409.
-- A front desk request held for Confirm answers 202 `{confirmation}` instead of the route's own result.
 - On the phone access listener the user-only check passes for any caller with the tailnet Host and the owner's login;
   both are in `remote.json`, so a local program can pose as the user while phone access is on (t_20261115_v0ip).

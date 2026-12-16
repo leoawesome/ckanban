@@ -1,8 +1,7 @@
-//! `ckanban-board-helper`: the helper (waits, messages, notifications, push) and Telegram with its front desk
+//! `ckanban-board-helper`: the helper (waits, messages, notifications, push)
 //! (rust/board/README.md has the map).
 
 pub mod helper; // P1a
-pub mod telegram; // P1c
 
 // Lower crates' modules at their usual paths, so `crate::provider::...` works here as everywhere.
 pub use ckanban_board_runloop::cat;

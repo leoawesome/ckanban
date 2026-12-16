@@ -510,12 +510,7 @@ impl Watcher {
             let key = rs(&rec, "key").to_string();
             // An open record with this text from before (passed to the helper, untold): told now, by this send.
             st.waits.mark_told(std::slice::from_ref(&key), "direct", None);
-            let mut patch = vec![("from", Value::from(id))];
-            // Same words again after the first alert's Telegram backup went (or was skipped): this alert gets its own.
-            if rec.get("telegramBackup").is_some_and(|p| p.get("sentAt").is_some_and(|x| !x.is_null()) || p.get("skipped").is_some_and(|x| !x.is_null())) {
-                patch.push(("telegramBackup", Value::Null));
-            }
-            st.waits.update(&key, patch);
+            st.waits.update(&key, vec![("from", Value::from(id))]);
             key
         });
         if let Some(k) = &rec_key {
@@ -532,11 +527,8 @@ impl Watcher {
             out = out.with("urgent", true).with("everyDevice", true);
         }
         let (message, results) = self.core.send(m, out, None).await;
-        let mut backup = Value::Null;
         if let Some(k) = &rec_key {
             self.core.lock().waits.update(k, vec![("messageId", message.get("id").cloned().unwrap_or(Value::Null))]);
-            // Telegram gets only its one backup of this alert, later (or at once when push didn't reach a phone).
-            self.core.plan_telegram_backup(std::slice::from_ref(k), rs(&message, "id"), &results);
             let used = results.iter().find(|r| r.get("ok") == Some(&Value::Bool(true))).and_then(|r| r.get("channel").and_then(Value::as_str));
             // With the helper on, its timer fires reminders until the user opens the ticket (helper off: none, as before).
             if let Some(used) = used
@@ -544,20 +536,16 @@ impl Watcher {
             {
                 self.core.plan_direct_reminders(k, rs(&message, "id"), used, &settings);
             }
-            if let Some(plan) = self.core.lock().waits.get(k).and_then(|r| r.get("telegramBackup")).filter(|p| p.is_object()).cloned() {
-                let due = plan.get("dueAt").and_then(Value::as_str).and_then(ckanban_core::time::parse_date).unwrap_or(now);
-                backup = json!({ "dueAt": plan.get("dueAt").cloned().unwrap_or(Value::Null), "inMin": ckanban_core::jsnum::num(((due - now) / 60_000.0).round().max(0.0)) });
-            }
         }
         let find = |c: &str| results.iter().find(|r| r.get("channel").and_then(Value::as_str) == Some(c));
         let ok = |r: Option<&Value>| r.is_some_and(|r| r.get("ok") == Some(&Value::Bool(true)));
         let numf = |r: Option<&Value>, k: &str| r.and_then(|r| r.get(k)).and_then(Value::as_f64).unwrap_or(0.0);
-        let (hook, push, mac, tg) = (find("webhook"), find("push"), find("mac"), find("telegram"));
+        let (hook, push, mac) = (find("webhook"), find("push"), find("mac"));
         let banner = ok(mac) && mac.and_then(|m| m.get("devices")).is_none_or(Value::is_null);
         let error = first_error(&results);
         let devices = numf(push, "devices") + numf(mac, "devices");
         let on_screen = numf(push, "onScreen") + numf(mac, "onScreen");
-        let delivered = banner || ok(hook) || devices > 0.0 || ok(tg);
+        let delivered = banner || ok(hook) || devices > 0.0;
         let phones = numf(push, "devices");
         if urgent {
             let wher = urgent_places(phones, numf(mac, "devices"), banner, ok(hook));
@@ -572,7 +560,6 @@ impl Watcher {
             v.insert("urgent".into(), true.into());
             v.insert("phones".into(), ckanban_core::jsnum::num(phones));
             v.insert("macBrowser".into(), ckanban_core::jsnum::num(numf(mac, "devices")));
-            v.insert("telegramBackup".into(), backup);
         }
         v.insert("delivered".into(), delivered.into());
         v.insert("devices".into(), ckanban_core::jsnum::num(devices));
@@ -580,9 +567,6 @@ impl Watcher {
         v.insert("webhook".into(), ok(hook).into());
         v.insert("banner".into(), banner.into());
         v.insert("error".into(), error.clone().map(Value::String).unwrap_or(Value::Null));
-        if let Some(ok) = tg.and_then(|t| t.get("ok")) {
-            v.insert("telegram".into(), ok.clone());
-        }
         let reason = if delivered {
             Value::Null
         } else if on_screen > 0.0 {
@@ -612,7 +596,7 @@ impl Watcher {
     }
 
     /// A task has waited 2 minutes in a sign-in pause: its tab in a board browser reached a site's sign-in page and it
-    /// waits for the user (every channel that is on, Telegram included). A click opens the ticket, where the banner has
+    /// waits for the user (every channel that is on). A click opens the ticket, where the banner has
     /// "Open window" and "Done, carry on". None: sent; Some: the first channel error.
     ///
     /// It is an alert about its task, like an urgent notify_user: a wait record `<slug>/<id>|signin:<browserId>` (one

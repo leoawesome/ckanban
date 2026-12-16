@@ -7,8 +7,8 @@
 //! one chat file's read and write (a few KB), so two changes of one chat never lose one, as in Bun's single thread.
 //! File work runs on blocking threads; a run's callbacks only queue events and append one log line.
 //!
-//! Not here yet, each marked `STAND-IN` below: board browsers for the runs (R9: none), the Telegram front desk's
-//! hooks (R13/P1: a front desk chat refuses to run, as Bun does when the front desk isn't plugged in).
+//! Not here yet, each marked `STAND-IN` below: board browsers for the runs (R9: none). A chat an older ckanban's
+//! Telegram front desk made (`frontDesk` in its file; Telegram was removed) refuses to run.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -27,7 +27,7 @@ use super::index::{CHAT_PAGE, Chat, ChatIndex};
 use super::text::{self, CONTINUE_TEXT, Draft, DraftTracker, MESSAGE_MAX, TITLE_MAX};
 use crate::bus::Bus;
 use crate::runs::activity::summarize_event;
-use crate::provider::{BoardTools, Conversation, Features, Identity, Narrow, OnEvent, Provider, RunHandle, RunSetup, RunWatch};
+use crate::provider::{BoardTools, Conversation, Features, Identity, OnEvent, Provider, RunHandle, RunSetup, RunWatch};
 use crate::runs::js as rjs;
 use crate::sessions::js;
 
@@ -41,6 +41,8 @@ const BOARD_TOOLS_FILE: &str = "board-tools.json";
 const SERVER_NAME: &str = "ckanban";
 /// How long Delete and a shutdown wait for a stopped reply.
 const STOP_WAIT: Duration = Duration::from_secs(6);
+/// Why a chat an older ckanban's Telegram front desk made doesn't run (Telegram was removed).
+pub const FRONT_DESK_GONE: &str = "This chat came from Telegram, which ckanban no longer has, so nothing was run. Start a new chat.";
 
 /// `QuickChatError`: an answer's status and message.
 #[derive(Debug, Clone, PartialEq)]
@@ -108,7 +110,6 @@ struct RunState {
     draft_gen: u64,
     draft_timer: bool,
     last_activity: f64,
-    unbilled: Unbilled,
 }
 
 struct ActiveChat {
@@ -123,80 +124,12 @@ struct ActiveChat {
 /// Called after each run of a chat ends, with the board and the chat id.
 pub type RunEnded = Arc<dyn Fn(&str, &str) + Send + Sync>;
 
-/// What a hook narrows for one chat's run (`RunLimits`).
-#[derive(Clone, Debug, Default)]
-pub struct RunLimits {
-    /// More tools the run can't use.
-    pub disallowed: Vec<String>,
-    /// More --settings (permission deny rules).
-    pub settings: Option<Map<String, Value>>,
-    /// The only built-in tools the run gets (--tools).
-    pub tools: Option<Vec<String>>,
-    /// Only the board's MCP servers (--strict-mcp-config).
-    pub strict_mcp: bool,
-    /// --max-budget-usd for the run.
-    pub max_budget_usd: Option<f64>,
-}
-
-/// The Telegram front desk's hooks (`QuickChatHooks`, P1c): env, note and narrower rights for a chat's run, every
-/// result line, and what a run that ended without one cost.
-pub trait ChatHooks: Send + Sync {
-    fn env(&self, slug: &str, c: &Map<String, Value>) -> Option<BTreeMap<String, String>>;
-    fn note(&self, slug: &str, c: &Map<String, Value>) -> Option<String>;
-    /// Narrower rights, or None for a normal chat; Err: no run starts (the front desk's cap is spent).
-    fn limits(&self, slug: &str, c: &Map<String, Value>) -> Result<Option<RunLimits>, String>;
-    fn on_result(&self, slug: &str, c: &Map<String, Value>, ev: &Value);
-    fn on_unbilled(&self, slug: &str, c: &Map<String, Value>, cost_usd: f64, started: bool);
-}
-
-/// `UnbilledUsage`: what the model calls since the last result line cost, from their usage records.
-#[derive(Default)]
-struct Unbilled {
-    calls: Vec<(String, f64)>,
-    began: bool,
-}
-
-impl Unbilled {
-    fn feed(&mut self, ev: &Value) {
-        let ty = ev.get("type").and_then(Value::as_str).unwrap_or("");
-        if ty == "result" {
-            self.calls.clear();
-            self.began = false;
-            return;
-        }
-        if ty == "system" && ev.get("subtype").and_then(Value::as_str) == Some("init") {
-            self.began = true;
-        }
-        let m = if ty == "assistant" {
-            ev.get("message")
-        } else if ty == "stream_event" && ev.get("event").and_then(|e| e.get("type")).and_then(Value::as_str) == Some("message_start") {
-            ev.get("event").and_then(|e| e.get("message"))
-        } else {
-            None
-        };
-        let Some(m) = m else { return };
-        let Some(usage) = m.get("usage").filter(|u| js::truthy(Some(*u))) else { return };
-        self.began = true;
-        let id = m.get("id").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| format!("#{}", self.calls.len()));
-        let model = m.get("model").map(rjs::to_string).unwrap_or_default();
-        let cost = crate::provider::claude::prices::message_cost(&model, usage);
-        match self.calls.iter_mut().find(|(k, _)| *k == id) {
-            Some((_, c)) => *c = c.max(cost),
-            None => self.calls.push((id, cost)),
-        }
-    }
-
-    fn open(&self) -> (f64, bool) {
-        (self.calls.iter().map(|(_, c)| c).sum(), self.began || !self.calls.is_empty())
-    }
-}
-
 pub struct QuickChats {
     dir: DataDir,
     bus: Arc<Bus>,
     /// The AI its chats run on (Claude Code as `opts.claude_bin`).
     provider: Arc<dyn Provider>,
-    /// Every AI, for a front desk chat on the AI its board picks (`frontDeskProvider`).
+    /// Every AI (a chat whose conversation is on another AI carries on in a new one on Claude).
     providers: crate::provider::Providers,
     opts: QuickChatOptions,
     rt: tokio::runtime::Handle,
@@ -217,12 +150,10 @@ pub struct QuickChats {
     run_ended: Mutex<Vec<RunEnded>>,
     /// Say it simpler and the Context panel (R7b), for the routes.
     pub extras: std::sync::OnceLock<Weak<crate::chat::extras::ChatExtras>>,
-    /// The Telegram front desk's hooks (P1c).
-    hooks: Mutex<Option<Arc<dyn ChatHooks>>>,
     /// The board's saved keys as a run's environment (board mode sets it; none by default).
     key_env: std::sync::OnceLock<crate::runloop::board::KeyEnv>,
-    /// The ckanban connection list for runs (board mode sets it): a normal chat's run gets the connections on for its
-    /// AI and board, never the front desk.
+    /// The ckanban connection list for runs (board mode sets it): a chat's run gets the connections on for its AI and
+    /// board.
     connections: std::sync::OnceLock<Arc<crate::runs::connections::Connections>>,
     /// Whether a board's list has one of the user's own Chromes (board mode sets it): Claude in Chrome only then.
     chrome_on: std::sync::OnceLock<Arc<dyn Fn(&str) -> bool + Send + Sync>>,
@@ -232,11 +163,6 @@ pub struct QuickChats {
     mask_json: std::sync::OnceLock<crate::tickets::writer::TextMask>,
     /// Key and Connect boxes being answered right now (`slug/id/box`).
     pub(crate) answering: Mutex<HashSet<String>>,
-}
-
-/// The AI a chat's runs use: a front desk chat's board pick (`frontDeskProvider`), else Claude.
-fn chat_ai(profile: &Map<String, Value>, c: &Map<String, Value>) -> &'static str {
-    if js::truthy(c.get("frontDesk")) { crate::provider::board_pick(Some(profile), crate::provider::FRONT_DESK_AI) } else { crate::provider::CLAUDE }
 }
 
 fn key(slug: &str, id: &str) -> String {
@@ -292,7 +218,6 @@ impl QuickChats {
                 draft_seq: AtomicU64::new(0),
                 run_ended: Mutex::new(Vec::new()),
                 extras: std::sync::OnceLock::new(),
-                hooks: Mutex::new(None),
                 key_env: std::sync::OnceLock::new(),
                 connections: std::sync::OnceLock::new(),
                 chrome_on: std::sync::OnceLock::new(),
@@ -305,11 +230,6 @@ impl QuickChats {
 
     fn arc(&self) -> Arc<Self> {
         self.me.upgrade().expect("quick chats alive")
-    }
-
-    /// The Telegram front desk plugs in (env, prompt, rights and result hooks).
-    pub fn set_hooks(&self, h: Arc<dyn ChatHooks>) {
-        *self.hooks.lock() = Some(h);
     }
 
     /// Board mode plugs in the ckanban connection list for runs.
@@ -332,10 +252,6 @@ impl QuickChats {
     /// Board mode plugs in how saved keys are hidden in the chat's run log.
     pub fn set_mask(&self, mask: crate::tickets::writer::TextMask) {
         let _ = self.mask_json.set(mask);
-    }
-
-    fn hooks(&self) -> Option<Arc<dyn ChatHooks>> {
-        self.hooks.lock().clone()
     }
 
     /// R7a plugs the restart gate in here.
@@ -519,21 +435,16 @@ impl QuickChats {
     /// `send`: a message in a new chat (id None), to a reply in progress, or as a new reply in the same conversation.
     /// Blocking (file reads and writes).
     pub fn send(&self, slug: &str, id: Option<&str>, text_in: &str) -> Result<Value, ChatError> {
-        self.send_init(slug, id, text_in, None, None)
-    }
-
-    /// `send(slug, id, text, init)`: a new chat gets `init`'s title and front desk mark (the Telegram front desk).
-    pub fn send_init(&self, slug: &str, id: Option<&str>, text_in: &str, init_title: Option<String>, init_desk: Option<Value>) -> Result<Value, ChatError> {
-        self.send_with(slug, id, text_in, init_title, init_desk, false)
+        self.send_with(slug, id, text_in, false)
     }
 
     /// `send` to an existing chat for a new run: a reply in progress doesn't read it, the run after it does (a key
     /// box's or Connect box's answer: a key saved or a tool connected now reaches only runs that start afterwards).
     pub(crate) fn send_next_run(&self, slug: &str, id: &str, text_in: &str) -> Result<Value, ChatError> {
-        self.send_with(slug, Some(id), text_in, None, None, true)
+        self.send_with(slug, Some(id), text_in, true)
     }
 
-    fn send_with(&self, slug: &str, id: Option<&str>, text_in: &str, init_title: Option<String>, init_desk: Option<Value>, next_run: bool) -> Result<Value, ChatError> {
+    fn send_with(&self, slug: &str, id: Option<&str>, text_in: &str, next_run: bool) -> Result<Value, ChatError> {
         let Some(profile) = self.profile(slug) else { return fail(404, format!("board {slug} not found")) };
         let msg = js::trim(text_in).to_string();
         if msg.is_empty() {
@@ -547,14 +458,10 @@ impl QuickChats {
         let mut c: Map<String, Value> = match id {
             None => {
                 let v = json!({
-                    "id": new_id(), "sessionId": text::random_uuid(), "title": init_title, "firstMessage": msg, "createdAt": at,
+                    "id": new_id(), "sessionId": text::random_uuid(), "title": null, "firstMessage": msg, "createdAt": at,
                     "updatedAt": at, "started": false, "ticketId": null, "error": null,
                 });
-                let mut m = v.as_object().cloned().unwrap_or_default();
-                if let Some(d) = init_desk.filter(|d| js::truthy(Some(d))) {
-                    m.insert("frontDesk".into(), d);
-                }
-                m
+                v.as_object().cloned().unwrap_or_default()
             }
             Some(id) => {
                 let c = self.get_or_404(slug, id)?;
@@ -622,7 +529,6 @@ impl QuickChats {
                 draft_gen: 0,
                 draft_timer: false,
                 last_activity: 0.0,
-                unbilled: Unbilled::default(),
             }),
             done,
         });
@@ -644,9 +550,8 @@ impl QuickChats {
     fn execute(self: Arc<Self>, run: Arc<ActiveChat>, profile: Map<String, Value>, c: Chat, healed: bool) -> futures_util::future::BoxFuture<'static, Result<(), String>> {
         Box::pin(async move {
             let (slug, id) = (run.slug.clone(), run.id.clone());
-            // A front desk chat runs on the AI its board picks; every other chat on Claude. A chat whose conversation is
-            // on another AI than that (the setting changed) carries on in a new conversation.
-            let ai = chat_ai(&profile, &c);
+            // A chat runs on Claude. A chat whose conversation is on another AI carries on in a new conversation.
+            let ai = crate::provider::CLAUDE;
             let mut c = c;
             if c.get("provider").and_then(Value::as_str).unwrap_or(crate::provider::CLAUDE) != ai {
                 let me = self.clone();
@@ -687,19 +592,10 @@ impl QuickChats {
                 }
             }
             let mut setup = self.run_setup(&slug, &profile, &c, resume)?;
-            if ai != crate::provider::CLAUDE {
-                // Another AI can't take the front desk's narrow tool list and deny rules (Claude's own settings): it runs
-                // read only (no file changes, no commands) with only the board's tools, on the board's model for it.
-                setup.no_edit = true;
-                setup.no_commands = true;
-                (setup.model, setup.effort) = crate::provider::board_model(Some(&profile), ai);
-            }
             setup.cwd = PathBuf::from(profile.get("path").and_then(Value::as_str).unwrap_or("."));
-            // A normal chat (never the front desk) gets the ckanban connections on for its AI and board, under a claim
-            // that ends with this reply's run.
+            // The chat gets the ckanban connections on for its AI and board, under a claim that ends with this reply's run.
             let conn_key = format!("chat:{slug}/{id}");
-            let desk = setup.narrow.is_some() || js::truthy(c.get("frontDesk"));
-            if let (false, Some(conns)) = (desk, self.connections.get().cloned()) {
+            if let Some(conns) = self.connections.get().cloned() {
                 let (sl, k) = (slug.clone(), conn_key.clone());
                 let got = tokio::task::spawn_blocking(move || conns.for_run(&sl, ai, &k)).await.unwrap_or_default();
                 if let Some(tools) = setup.tools.as_mut() {
@@ -721,7 +617,6 @@ impl QuickChats {
                 None => run.prompt.clone(),
             };
             setup.prompt = Some(text::localize_attachments(&prompt, &self.attachments_dir()));
-            run.state.lock().unbilled = Unbilled::default();
             let me = self.clone();
             let r = run.clone();
             let (ev_provider, mut ev_session) = (provider.clone(), (ai != crate::provider::CLAUDE).then(|| sid.clone()));
@@ -746,12 +641,6 @@ impl QuickChats {
             let out = handle.wait().await;
             if let Some(conns) = self.connections.get() {
                 conns.release(&conn_key);
-            }
-            // Stopped, crashed or cut off before its result line: what it spent is still spent (the front desk's cap).
-            let (cost, began) = run.state.lock().unbilled.open();
-            if began && let Some(h) = self.hooks() {
-                let cur = self.get(&slug, &id).map(|x| (*x).clone()).unwrap_or_else(|| (*c).clone());
-                h.on_unbilled(&slug, &cur, cost, began);
             }
             let draft = {
                 let mut st = run.state.lock();
@@ -820,7 +709,6 @@ impl QuickChats {
         let (slug, id) = (&run.slug, &run.id);
         let ty = ev.get("type").and_then(Value::as_str).unwrap_or("");
         let mut st = run.state.lock();
-        st.unbilled.feed(ev);
         match st.draft.feed(ev) {
             Draft::Cleared => {
                 st.draft_gen += 1;
@@ -859,15 +747,6 @@ impl QuickChats {
         // Every event, like a ticket's run log: result lines carry the cost today's spend adds up, the rest is the chat
         // as the board keeps it, shown when Claude's own file is gone (`sessions::log_chat`).
         self.append_log(slug, id, ev);
-        if ty == "result" {
-            if let Some(h) = self.hooks() {
-                drop(st);
-                if let Some(c) = self.get(slug, id) {
-                    h.on_result(slug, &c, ev);
-                }
-                st = run.state.lock();
-            }
-        }
         if let Some(sum) = summarize_event(ev, false)
             && !st.stop_requested
         {
@@ -889,7 +768,7 @@ impl QuickChats {
     }
 
     /// `contextSpec` (the Context panel): the chat's run flags and environment, or None without a saved session;
-    /// Err when the chat can't run (a front desk chat without the front desk). Blocking.
+    /// Err when the chat can't run (one an older ckanban's Telegram front desk made). Blocking.
     pub fn context_spec(&self, slug: &str, id: &str) -> Result<Option<crate::chat::context::ContextSpec>, String> {
         let (Some(c), Some(profile)) = (self.get(slug, id), self.profile(slug)) else { return Ok(None) };
         let sid = s(&c, "sessionId").unwrap_or("").to_string();
@@ -907,28 +786,18 @@ impl QuickChats {
 
     /// The run a message of the chat starts (`runSetup`), without its folder and message.
     fn run_setup(&self, slug: &str, profile: &Map<String, Value>, c: &Map<String, Value>, resume: bool) -> Result<RunSetup, String> {
-        let hooks = self.hooks();
-        let mut extra_env = hooks.as_ref().and_then(|h| h.env(slug, c)).unwrap_or_default();
-        let extra_note = hooks.as_ref().and_then(|h| h.note(slug, c)).filter(|n| !n.is_empty());
-        let limits = match &hooks {
-            Some(h) => h.limits(slug, c)?,
-            None => None,
-        };
-        // A front desk chat never runs with a normal chat's rights (shell, file edits), even without the front desk.
-        if js::truthy(c.get("frontDesk")) && limits.is_none() {
-            return Err("The Telegram front desk isn't set up on this board right now, so nothing was run.".into());
+        // A chat an older ckanban's Telegram front desk made took outside text: it never runs with a chat's rights.
+        if js::truthy(c.get("frontDesk")) {
+            return Err(FRONT_DESK_GONE.into());
         }
-        // A normal chat gets the board's saved keys first (read for each run, so a key saved meanwhile reaches the next
-        // reply); the board's own variables and the chat's fixed ones win. The Telegram front desk gets none.
-        let desk = limits.is_some() || js::truthy(c.get("frontDesk"));
-        let mut env = match (desk, self.key_env.get()) {
-            (false, Some(f)) => f(slug),
-            _ => BTreeMap::new(),
+        // The board's saved keys first (read for each run, so a key saved meanwhile reaches the next reply); the board's
+        // own variables and the chat's fixed ones win.
+        let mut env = match self.key_env.get() {
+            Some(f) => f(slug),
+            None => BTreeMap::new(),
         };
-        let key_names: Option<Vec<String>> = (!desk).then(|| env.keys().cloned().collect());
+        let key_names: Vec<String> = env.keys().cloned().collect();
         env.extend(self.opts.env.clone());
-        let frontdesk = extra_env.remove("CKANBAN_FRONTDESK");
-        env.extend(extra_env);
         let tools = match &self.opts.mcp {
             Some(f) => f(slug),
             None => self.tool_set(slug),
@@ -939,26 +808,18 @@ impl QuickChats {
             _ => None,
         };
         let mut note = text::quick_chat_note(profile.get("name").unwrap_or(&Value::Null), slug, profile.get("path").unwrap_or(&Value::Null));
-        if let Some(names) = &key_names {
-            note = format!("{note} {}", text::quick_chat_keys_note(names));
-        }
+        note = format!("{note} {}", text::quick_chat_keys_note(&key_names));
         let sid = s(c, "sessionId").unwrap_or("").to_string();
         Ok(RunSetup {
             conversation: Some(if resume { Conversation::Resume(sid) } else { Conversation::New(sid) }),
-            instructions: Some(match extra_note {
-                Some(n) => format!("{note}\n\n{n}"),
-                None => note,
-            }),
+            instructions: Some(note),
             model: profile.get("model").and_then(Value::as_str).map(str::to_string),
             effort,
             tools: Some(tools),
-            narrow: limits.as_ref().map(|l| Narrow { tools: l.tools.clone(), denied: l.disallowed.clone(), only_board_tools: l.strict_mcp, settings: l.settings.clone() }),
-            identity: Identity { frontdesk, quick_chat: Some(format!("{slug}/{}", s(c, "id").unwrap_or(""))), ..Default::default() },
+            identity: Identity { quick_chat: Some(format!("{slug}/{}", s(c, "id").unwrap_or(""))), ..Default::default() },
             env,
             board: profile.clone(),
-            // The Telegram front desk (limits) runs narrowed to its own tools: no artifact tools there.
-            features: Features { chrome: self.chrome_on.get().is_none_or(|f| f(slug)), artifacts: limits.is_none() && crate::provider::artifacts_on(Some(profile)), ultracode: false },
-            cap_usd: limits.as_ref().and_then(|l| l.max_budget_usd),
+            features: Features { chrome: self.chrome_on.get().is_none_or(|f| f(slug)), artifacts: crate::provider::artifacts_on(Some(profile)), ultracode: false },
             ..Default::default()
         })
     }
@@ -1160,23 +1021,7 @@ mod tests {
     const SLUG: &str = "kb";
     const SECRET: &str = "sk_test_VALUE_9f8e7d6c";
 
-    /// Answers the front desk's chats like the Telegram front desk does: its own variable and narrower rights.
-    struct Desk;
-    impl ChatHooks for Desk {
-        fn env(&self, slug: &str, c: &Map<String, Value>) -> Option<BTreeMap<String, String>> {
-            js::truthy(c.get("frontDesk")).then(|| BTreeMap::from([("CKANBAN_FRONTDESK".to_string(), format!("{slug}/x/secret"))]))
-        }
-        fn note(&self, _: &str, _: &Map<String, Value>) -> Option<String> {
-            None
-        }
-        fn limits(&self, _: &str, c: &Map<String, Value>) -> Result<Option<RunLimits>, String> {
-            Ok(js::truthy(c.get("frontDesk")).then(RunLimits::default))
-        }
-        fn on_result(&self, _: &str, _: &Map<String, Value>, _: &Value) {}
-        fn on_unbilled(&self, _: &str, _: &Map<String, Value>, _: f64, _: bool) {}
-    }
-
-    fn chats(dir: &Path, desk: bool) -> Arc<QuickChats> {
+    fn chats(dir: &Path) -> Arc<QuickChats> {
         let p = dir.join("profiles").join(SLUG);
         std::fs::create_dir_all(&p).unwrap();
         std::fs::write(p.join("profile.json"), json!({ "slug": SLUG, "name": "KB", "path": dir, "createdAt": "2026-12-07T00:00:00.000Z" }).to_string()).unwrap();
@@ -1192,9 +1037,6 @@ mod tests {
             }),
             Arc::new(|_, keys| Ok(keys.iter().map(|(n, _, _)| n.clone()).collect())),
         );
-        if desk {
-            c.set_hooks(Arc::new(Desk));
-        }
         c
     }
 
@@ -1215,9 +1057,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_normal_chat_gets_the_saved_keys_and_their_names_never_the_front_desk() {
+    async fn a_chat_gets_the_saved_keys_and_their_names_and_an_old_front_desk_chat_never_runs() {
         let dir = tempfile::tempdir().unwrap();
-        let c = chats(dir.path(), true);
+        let c = chats(dir.path());
         chat(&c, "a1", false);
         chat(&c, "d1", true);
         let spec = c.context_spec(SLUG, "a1").unwrap().unwrap();
@@ -1231,12 +1073,9 @@ mod tests {
         assert!(note.contains("this chat carries on by itself once it is connected"), "{note}");
         assert!(!note.contains("tool ticket"), "{note}");
         assert!(note.contains("this chat's next reply (and every later run on this board) gets it"), "{note}");
-        // The front desk: no keys, no names, no box rules.
-        let spec = c.context_spec(SLUG, "d1").unwrap().unwrap();
-        assert!(!spec.env.contains_key("POSTHOG_PERSONAL_API_KEY"));
-        assert_eq!(spec.env.get("CKANBAN_FRONTDESK").map(String::as_str), Some("kb/x/secret"));
-        let note = note_of(&spec.args);
-        assert!(!note.contains("POSTHOG") && !note.contains("ask_keys") && !note.contains("ask_connection"), "{note}");
+        // A chat saved by an older ckanban's Telegram front desk still loads, and never runs.
+        assert!(c.get(SLUG, "d1").is_some());
+        assert_eq!(c.context_spec(SLUG, "d1").unwrap_err(), FRONT_DESK_GONE);
     }
 
     #[tokio::test]
@@ -1262,14 +1101,14 @@ mod tests {
     #[tokio::test]
     async fn box_answers_are_checked_saved_on_the_chat_and_resume_it() {
         let dir = tempfile::tempdir().unwrap();
-        let c = chats(dir.path(), true);
+        let c = chats(dir.path());
         chat(&c, "a1", false);
         chat(&c, "d1", true);
         // Hold the resume message as a restart would, so no run starts in the test.
         c.shutting_down.store(true, Ordering::SeqCst);
         let e = entries();
         let keys = json!({ "keys": { "SENTRY_AUTH_TOKEN": "v-123", "NOT_ASKED": "zzz" } });
-        assert_eq!(c.answer_key_box(SLUG, "d1", "tu_keys", &keys, &e).unwrap_err().status, 403, "never the front desk");
+        assert_eq!(c.answer_key_box(SLUG, "d1", "tu_keys", &keys, &e).unwrap_err().status, 403, "never an old front desk chat");
         assert_eq!(c.answer_key_box(SLUG, "nope", "tu_keys", &keys, &e).unwrap_err().status, 404);
         assert_eq!(c.answer_key_box(SLUG, "a1", "tu_none", &keys, &e).unwrap_err().status, 404);
         assert_eq!(c.answer_key_box(SLUG, "a1", "", &keys, &e).unwrap_err().status, 400);
@@ -1306,7 +1145,7 @@ mod tests {
     #[tokio::test]
     async fn a_message_while_the_connect_box_waits_closes_it_and_a_late_answer_is_refused() {
         let dir = tempfile::tempdir().unwrap();
-        let c = chats(dir.path(), true);
+        let c = chats(dir.path());
         chat(&c, "a1", false);
         c.shutting_down.store(true, Ordering::SeqCst);
         let e = entries();

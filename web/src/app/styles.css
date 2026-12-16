@@ -2075,9 +2075,6 @@ button.pg-head:hover, .pg-fold:hover, .pg-kid-btn:hover { background: var(--surf
 /* The user's bubble: soft accent tint, normal text colour (readable in light and dark, links too). */
 .conv-msg.user { background: var(--accent-soft); color: var(--text); border-radius: var(--r-md) var(--r-md) var(--r-sm) var(--r-md); padding: var(--sp-3h) var(--sp-5); max-width: 80%; align-self: flex-end; font-size: var(--fs-lg); line-height: 1.55; }
 .conv-msg.user .conv-head { display: none; }
-/* A message that came from Telegram, or a reply sent back there. */
-.tg-mark { display: inline-block; margin-top: var(--sp-2); padding: var(--sp-1) var(--sp-3); border-radius: var(--r-sm); background: var(--info-soft); color: var(--info); font-size: var(--fs-xs); line-height: 1.6; }
-.conv-msg.user .tg-mark { display: block; width: fit-content; margin-left: auto; }
 /* Messages from other sessions (huddles): neither the user nor this ticket's own reply. */
 .conv-msg.peer { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-3) var(--sp-5); max-width: 86%; font-size: var(--fs-md); }
 .conv-msg.peer.in { align-self: flex-start; border-left: 3px solid var(--accent); }
@@ -6914,24 +6911,6 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
 .helper-settings .hs-more > :is(.hs-more-row, .form-section, .notify-kinds) { margin-top: var(--sp-3h); }
 .helper-settings .hs-more > .notify-kinds + .muted { display: block; margin-top: var(--sp-3); }
 .helper-settings .hs-sep { margin-top: var(--sp-2); }
-.helper-settings .tg-steps { margin: var(--sp-2) 0; padding-left: var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-3); }
-.helper-settings .tg-code-row { display: flex; align-items: center; gap: var(--sp-3h); flex-wrap: wrap; margin-top: var(--sp-2h); }
-.helper-settings .tg-code { font-family: var(--mono); font-size: var(--fs-xl); font-weight: 700; letter-spacing: 0.08em; padding: var(--sp-2) var(--sp-4); border-radius: var(--r-sm); background: var(--surface-2); }
-.helper-settings .tg-setup { display: flex; flex-direction: column; gap: var(--sp-2h); }
-/* Paired Telegram (Settings · Telegram): rows split by a line, each a title, a muted hint and its control. */
-.helper-settings .tg-paired { gap: 0; }
-.helper-settings .tg-paired > .tg-row { padding: var(--sp-3) 0; border-top: 1px solid var(--border); }
-.helper-settings .tg-paired > .tg-row:first-child { border-top: 0; padding-top: 0; }
-.helper-settings .tg-paired > .tg-row + :not(.tg-row) { border-top: 1px solid var(--border); padding-top: var(--sp-3); }
-.helper-settings .tg-paired > .form-error { margin: var(--sp-2) 0; }
-.helper-settings .tg-state { font-weight: 600; color: var(--warn); flex: none; }
-.helper-settings .tg-state.ok { color: var(--ok); }
-.helper-settings .tg-spent { flex: none; font-variant-numeric: tabular-nums; }
-.helper-settings .tg-cap { flex: none; display: inline-flex; align-items: center; gap: var(--sp-2); }
-.helper-settings .tg-cap > .input { width: 72px; font-variant-numeric: tabular-nums; }
-.helper-settings .tg-actions { display: flex; gap: var(--sp-2h); flex: none; }
-.helper-settings .btn.tg-unpair { color: var(--err); }
-.helper-settings .tg-forget { align-self: flex-start; margin-top: var(--sp-2h); }
 .helper-notice { flex-wrap: wrap; }
 .helper-settings .ch-head > .select { flex: 0 0 auto; width: auto; max-width: 280px; }
 .helper-settings .ch-head > .grow { flex: 1 1 200px; }
@@ -6959,11 +6938,9 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
   .helper-settings .hs-time { max-width: none; padding-left: var(--sp-3); padding-right: var(--sp-2h); }
   .helper-settings .hs-stack > .select { flex: 1 1 100%; max-width: none; }
   .helper-settings .hs-stack > .select .select-trigger { width: 100%; }
-  .helper-settings .tg-actions { flex: 1 1 100%; }
   .helper-settings .hs-sound-ctl { flex: 1 1 100%; }
   .helper-settings .hs-sound-ctl > .select { flex: 1 1 auto; width: auto; min-width: 0; }
   .helper-settings .hs-sound-ctl > .btn { min-height: var(--tap); min-width: var(--tap); }
-  .helper-settings .tg-actions .btn { flex: 1 1 0; min-height: var(--tap); }
 }
 
 /* Notifications window (NotificationsDialog.tsx): the Automations layout, a list of settings and the picked one. */

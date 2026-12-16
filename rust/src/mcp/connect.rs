@@ -19,8 +19,6 @@ pub async fn run(name: &str, a: &Value, cx: &Ctx) -> Option<R<String>> {
 }
 
 const NO_BOX: &str = "ask_connection works only in a board ticket's chat or a quick chat, where the user sees the box. Tell the user which service to connect and that they can do it in Connections (the ⋯ menu).";
-/// ask_connection in the Telegram front desk: no box there.
-const DESK_NO_BOX: &str = "The Telegram front desk can't show a Connect box. Tell the user which service to connect and that they can do it on the board, in Connections (the ⋯ menu).";
 
 /// TOOL_NO_CONNECT: ask_connection inside a tool ticket's run.
 fn tool_no_box(service: &str) -> String {
@@ -151,7 +149,7 @@ pub fn connection_reply(conns: &[Value], service: &str, board: &str) -> Option<S
 }
 
 async fn ask_connection(a: &Value, cx: &Ctx) -> R<String> {
-    let (board, ticket) = super::keys::box_place(cx, DESK_NO_BOX, NO_BOX)?;
+    let (board, ticket) = super::keys::box_place(cx, NO_BOX)?;
     let (service, _reason) = match connect_ask(a) {
         Ok(x) => x,
         Err(m) => return err(format!("{m}. Fix it and call ask_connection again.")),

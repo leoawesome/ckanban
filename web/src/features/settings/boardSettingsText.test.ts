@@ -86,7 +86,7 @@ describe("account rows", () => {
 const opened: BoardValues = {
   name: "app", path: "/tmp/app", keepAwake: true,
   boardAi: "claude", model: "", effort: "", ultracode: false, mainModel: "",
-  helperAis: { huddleProvider: "claude", frontDeskProvider: "claude", helperProvider: "claude" },
+  helperAis: { huddleProvider: "claude", helperProvider: "claude" },
   aiDefaults: { codex: { model: "", effort: "" }, gemini: { model: "", effort: "" }, grok: { model: "", effort: "" } },
   taskPicks: TASK_ROWS.map((r) => ({ ...KIND_DEFAULTS[r.kinds[0]], provider: "" })),
   workspace: "worktree", folderTurns: false, copyFiles: [".env", ".env.local"], setupCommand: "npm ci", cleanupCommand: "",

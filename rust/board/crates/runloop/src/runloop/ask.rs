@@ -65,7 +65,7 @@ use super::ask_pass::{drop_pass, new_pass};
 
 
 /// The daemon's gate for a request that carries an Ask pass (`x-ckanban-ask`), before any route: Err refuses it
-/// (403). It must be a live pass, sent alone (no run, huddle, quick chat or front desk header: `other_identity`), and
+/// (403). It must be a live pass, sent alone (no run, huddle or quick chat header: `other_identity`), and
 /// a read of its own ticket: the ticket, its comments, its family, or chat search and read (whose route checks the
 /// chat is that ticket's, `sessions::routes` `reach`). `path` is as sent (percent-encoded).
 pub fn ask_gate(method: &str, path: &str, pass: &str, other_identity: bool) -> Result<(), String> {

@@ -92,16 +92,16 @@ pub fn conversation_provider(t: &Map<String, Value>) -> Option<&str> {
     saved.or_else(|| started.then_some(CLAUDE))
 }
 
-/// The board settings that pick the AI of the board's own helpers (Settings, AI): huddle helpers, the Telegram front
-/// desk and short helper answers (side calls: naming, linker, learner, Say it simpler, Help me understand...). Missing,
-/// null or unknown: Claude, except `huddleProvider`, where it means the first AI that can run (`choice::huddle_ai`).
+/// The board settings that pick the AI of the board's own helpers (Settings, AI): huddle helpers and short helper
+/// answers (side calls: naming, linker, learner, Say it simpler, Help me understand...). Missing, null or unknown:
+/// Claude, except `huddleProvider`, where it means the first AI that can run (`choice::huddle_ai`). A
+/// `frontDeskProvider` an older ckanban saved (Telegram was removed) stays in profile.json, unused.
 pub const HUDDLE_AI: &str = "huddleProvider";
-pub const FRONT_DESK_AI: &str = "frontDeskProvider";
 pub const HELPER_AI: &str = "helperProvider";
-pub const HELPER_AI_KEYS: [&str; 3] = [HUDDLE_AI, FRONT_DESK_AI, HELPER_AI];
+pub const HELPER_AI_KEYS: [&str; 2] = [HUDDLE_AI, HELPER_AI];
 
-/// AIs the front desk and short helper answers can't run on: both take outside text (Telegram messages, emails,
-/// issues, chat replies), so they must not run shell commands. Codex runs read-only shell commands with the network on
+/// AIs short helper answers can't run on: they take outside text (emails, issues, chat replies), so they must not run
+/// shell commands. Codex runs read-only shell commands with the network on
 /// even in its read-only sandbox (it could read a secret file and send it out), and Grok runs commands without asking.
 pub const NO_OUTSIDE_TEXT: [&str; 2] = [CODEX, GROK];
 
@@ -111,7 +111,6 @@ pub fn pick_refusal(key: &str, id: &str) -> Option<String> {
         return None;
     }
     let what = match key {
-        FRONT_DESK_AI => "the Telegram front desk",
         HELPER_AI => "short helper answers",
         _ => return None,
     };
@@ -138,7 +137,7 @@ pub fn board_model(profile: Option<&Map<String, Value>>, ai: &str) -> (Option<St
 }
 
 /// The provider runs use: Claude Code as `bin` (`CKANBAN_CLAUDE_BIN`, else `claude`). Board parts that stay Claude
-/// (Telegram, huddle helpers, ask_ticket, side calls) use it directly; ticket runs pick through `Providers`.
+/// (huddle helpers, ask_ticket, side calls) use it directly; ticket runs pick through `Providers`.
 pub fn for_bin(bin: impl Into<String>) -> std::sync::Arc<dyn Provider> {
     std::sync::Arc::new(claude::ClaudeProvider::new(bin))
 }
@@ -271,7 +270,6 @@ pub struct Identity {
     /// The folder the run writes its outputs to.
     pub output_dir: Option<String>,
     pub huddle_agent: Option<String>,
-    pub frontdesk: Option<String>,
     /// `<board>/<chat>` of a quick chat (`CKANBAN_QUICK_CHAT`): the board's tools know they run in one.
     pub quick_chat: Option<String>,
     /// An ask_ticket answer's pass (`CKANBAN_ASK=<board>/<target>/<secret>`, `runloop/ask.rs`): its board tools may
@@ -294,7 +292,7 @@ impl Identity {
 
     /// The identity as environment variables (`RUN_IDENTITY_ENV`), only those set.
     pub fn vars(&self) -> Vec<(&'static str, String)> {
-        [("CKANBAN_OUTPUT_DIR", &self.output_dir), ("CKANBAN_TICKET", &self.ticket), ("CKANBAN_HUDDLE_AGENT", &self.huddle_agent), ("CKANBAN_FRONTDESK", &self.frontdesk), ("CKANBAN_QUICK_CHAT", &self.quick_chat), ("CKANBAN_ASK", &self.ask)]
+        [("CKANBAN_OUTPUT_DIR", &self.output_dir), ("CKANBAN_TICKET", &self.ticket), ("CKANBAN_HUDDLE_AGENT", &self.huddle_agent), ("CKANBAN_QUICK_CHAT", &self.quick_chat), ("CKANBAN_ASK", &self.ask)]
             .into_iter()
             .filter_map(|(k, v)| v.clone().map(|v| (k, v)))
             .collect()
@@ -347,7 +345,7 @@ pub struct RunSetup {
     pub guest: bool,
     /// The tool servers it gets; None: none at all (ask_ticket).
     pub tools: Option<BoardTools>,
-    /// Narrower rights (the Telegram front desk).
+    /// Narrower rights (ask_ticket's chat reader).
     pub narrow: Option<Narrow>,
     pub identity: Identity,
     /// More environment (the board's saved keys).
@@ -371,8 +369,7 @@ pub struct RunSetup {
     pub hide_tools: Vec<String>,
 }
 
-/// A run with narrower rights than a chat's (the Telegram front desk). Tool names are the provider's own (Claude's
-/// today: the front desk's rules are written for Claude Code).
+/// A run with narrower rights than a chat's (ask_ticket's chat reader). Tool names are the provider's own.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Narrow {
     /// The only built-in tools it gets.

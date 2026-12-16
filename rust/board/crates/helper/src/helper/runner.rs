@@ -22,7 +22,7 @@ use super::core::{HelperCore, HelperSink, OutBody, Reason};
 use super::decide::{self, CheckContext, CheckedDecision, CheckedSend, ItemState, REMIND_MAX_MIN, REMIND_MAX_STEPS, summary_allowed_at, urgent_refusal, you_said};
 use super::local;
 use super::messages::{self, Msg, NewMessage};
-use super::notify_settings::{CHANNEL_NAMES, channel_enabled, enabled};
+use super::notify_settings::{CHANNEL_NAMES, enabled};
 use super::settings::{HelperSettings, HelperSettingsStore, Night, in_night, morning_digest_at, night_allowed, night_answer_text, night_end, night_question};
 use super::summary::{SummaryBuild, SummaryInput, build_summary, week_recap_line, week_start};
 use super::text::{self, ASK_PREFIX, NEXT_PREFIX, NO_REMINDERS, clock_ms, clock_time, cut, cut1, direct_label, kept_quiet_line, label, reminder_body, reminder_count, step_chain, stopped_why, summary_line};
@@ -192,10 +192,9 @@ impl HelperRunner {
         self.core.plugged(&self.core.settings())
     }
 
-    /// The channels alerts and reminders go out on. Never Telegram: it is a backup the board sends itself, once, when
-    /// an urgent alert goes unopened (`HelperCore::telegram_backups`).
+    /// The channels alerts and reminders go out on.
     fn on_channels(&self) -> Vec<String> {
-        enabled(&self.core.settings()).into_iter().filter(|c| c != "telegram").collect()
+        enabled(&self.core.settings())
     }
 
     // ---------- waits arriving ----------
@@ -309,7 +308,6 @@ impl HelperRunner {
         self.maintain();
         self.send_held().await;
         self.practice_reminder().await;
-        self.practice_backup().await;
         self.night_notice().await;
         self.ask_about_night_wake().await;
         if let Some(due) = self.due_at()
@@ -933,7 +931,6 @@ impl HelperRunner {
             self.core.lock().waits.unclaim(&claims);
             eprintln!("helper: urgent alert {id} reached no channel ({}); it stays untold", text::failures(&results));
         }
-        self.core.plan_telegram_backup(&keys, &id, &results);
         {
             let mut st = self.core.lock();
             for k in &keys {
@@ -1299,7 +1296,7 @@ impl HelperRunner {
             "Hi, I'm the helper. I now sit in front of your ckanban notifications: routine things come grouped in a summary, and only urgent ones interrupt you, repeating until you act.".to_string(),
             "Tap any message to read it in full. If you got this, this channel works.".into(),
             format!("My night is {} to {}; change it in Settings. Alerts need this Mac on and awake; a closed lid means no alerts.", s.night.start, s.night.end),
-            "ntfy can get through Focus if you allow the ntfy app in that Focus; for Telegram, allow Telegram in your Focus (not guaranteed).".into(),
+            "ntfy can get through Focus if you allow the ntfy app in that Focus.".into(),
             "Want to see what an urgent alert looks like? Open this message on the board and tap Try a pretend urgent alert.".into(),
         ];
         if s.night_opt_in.is_none() {
@@ -1404,7 +1401,7 @@ impl HelperRunner {
         self.changed();
     }
 
-    /// Yes / Not at night (Telegram's buttons): saves the user's choice.
+    /// Yes / Not at night: saves the user's choice.
     pub fn night_answer(&self, _message_id: &str, allow: bool) -> Result<String, HelperError> {
         let cur = self.settings.get();
         if let Some(chose) = cur.night_opt_in {
@@ -1450,18 +1447,7 @@ impl HelperRunner {
         self.st_set("practice", json!({ "messageId": id, "dueAt": due, "reminderId": null }));
         self.changed();
         let out = self.out(&message, "Practice alert", one_line, &text, true, &format!("urgent-{id}")).with("practice", true);
-        let results = self.core.deliver(&message, &out, None, None).await;
-        // Telegram's one backup, as for a real alert: in 10 minutes unless tapped, at once when push didn't get through.
-        let settings = self.core.settings();
-        if channel_enabled(&settings, "telegram") {
-            let after = if super::core::push_reached(&results, &settings) { super::core::TELEGRAM_BACKUP_MS } else { 0.0 };
-            let mut p = self.st_get("practice");
-            if p.get("messageId").and_then(Value::as_str) == Some(id.as_str()) {
-                p["telegramDueAt"] = iso(now + after).into();
-                self.st_set("practice", p);
-                self.save();
-            }
-        }
+        self.core.deliver(&message, &out, None, None).await;
         Ok(json!({ "messageId": id }))
     }
 
@@ -1488,27 +1474,6 @@ impl HelperRunner {
         self.save();
         let out = self.out(&message, "Practice alert", &one_line, &text, true, &format!("urgent-{}", rs(&orig, "id"))).with("practice", true);
         self.core.deliver(&message, &out, None, None).await;
-        self.changed();
-    }
-
-    /// The practice alert's one Telegram backup, when it is due and the practice alert wasn't tapped.
-    async fn practice_backup(&self) {
-        let p = self.st_get("practice");
-        let due = ms_of(p.get("telegramDueAt"));
-        if !due.is_finite() || due > self.now() || p.get("telegramSentAt").and_then(Value::as_str).is_some() {
-            return;
-        }
-        let mut np = p.clone();
-        np["telegramSentAt"] = iso(self.now()).into();
-        self.st_set("practice", np);
-        self.save();
-        let Some(orig) = p.get("messageId").and_then(Value::as_str).and_then(|id| self.core.message(id)) else { return };
-        if crate::runs::js::truthy(orig.get("tapped")) {
-            return;
-        }
-        let text = [format!("Not opened after {} minutes, so here it is once on Telegram.", (super::core::TELEGRAM_BACKUP_MS / 60_000.0) as u64), reminder_body(rs(&orig, "text"))].join("\n\n");
-        let out = self.out(&orig, "Practice alert", rs(&orig, "oneLine"), &text, true, &format!("urgent-{}", rs(&orig, "id"))).with("practice", true).with("telegramBackup", true);
-        self.core.deliver(&orig, &out, Some(&["telegram".to_string()]), None).await;
         self.changed();
     }
 
@@ -1587,7 +1552,7 @@ impl HelperRunner {
         }
     }
 
-    /// A tap from Telegram or the board's buttons, as a short reply (`tap`).
+    /// A tap from the board's buttons, as a short reply (`tap`).
     pub fn tap_text(r: Result<Value, HelperError>) -> String {
         match r {
             Ok(v) => v.get("text").and_then(Value::as_str).unwrap_or("").to_string(),

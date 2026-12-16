@@ -170,8 +170,7 @@ fn paths_of(call: &Value) -> Vec<String> {
     v
 }
 
-/// Files a read-only run never reads: keys, tokens and the board's own settings (its Telegram bot token), as the
-/// Claude front desk's deny rules (`telegram::text::desk_deny_rules`).
+/// Files a read-only run never reads: keys, tokens and the board's own settings (an old saved bot token among them).
 pub fn secret_path(p: &str) -> bool {
     // Case doesn't count (macOS ignores it), nor do `.` and `..` segments.
     let home = std::env::var("HOME").unwrap_or_default().to_lowercase();
@@ -231,7 +230,7 @@ pub fn permitted(call: &Value, r: &Rights) -> bool {
     match r {
         Rights::Full => true,
         // Reads and searches outside secret files, no web fetch (a read-only run may take outside text: it must not
-        // send what it read anywhere), and the board's own tools (the Telegram front desk's) except the one that runs a
+        // send what it read anywhere), and the board's own tools except the one that runs a
         // script. A call that carries a command is never a board tool call, whatever server name it claims.
         Rights::ReadOnly => {
             (matches!(kind, "read" | "search" | "think") && !paths_of(call).iter().any(|p| secret_path(p)))
@@ -361,7 +360,7 @@ mod tests {
         let huddle = json!({ "toolCall": { "kind": "execute", "rawInput": { "ServerName": "ckanban", "ToolName": "start_huddle" } }, "options": [{ "optionId": "allow", "kind": "allow_once" }, { "optionId": "deny", "kind": "reject_once" }] });
         assert_eq!(pick(&huddle, &Rights::Outputs { dir: Some("/o".into()), planning: true }), "deny");
         assert_eq!(pick(&huddle, &main), "allow");
-        // A read-only run (the Telegram front desk on Gemini) may use the board's tools, never the script runner or
+        // A read-only run on Gemini may use the board's tools, never the script runner or
         // another server's.
         let tool = |server: &str, name: &str| json!({ "toolCall": { "kind": "execute", "rawInput": { "ServerName": server, "ToolName": name } }, "options": huddle["options"] });
         assert_eq!(pick(&tool("ckanban", "create_ticket"), &Rights::ReadOnly), "allow");
@@ -372,7 +371,7 @@ mod tests {
         assert_eq!(pick(&forged, &Rights::ReadOnly), "deny");
         assert_eq!(pick(&ask("fetch", "https://example.com"), &Rights::ReadOnly), "deny");
         assert_eq!(pick(&ask("read", "/w/.env.local"), &Rights::ReadOnly), "deny");
-        assert_eq!(pick(&ask("read", "~/.claude-kanban/telegram.json"), &Rights::ReadOnly), "deny");
+        assert_eq!(pick(&ask("read", "~/.claude-kanban/notify.json"), &Rights::ReadOnly), "deny");
         assert_eq!(pick(&ask("read", "/w/src/main.rs"), &Rights::ReadOnly), "allow");
         assert_eq!(pick(&ask("read", "/w/.ENV"), &Rights::ReadOnly), "deny");
         assert_eq!(pick(&ask("read", "~/p/../.SSH/id_rsa"), &Rights::ReadOnly), "deny");

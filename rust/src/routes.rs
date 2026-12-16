@@ -1,7 +1,6 @@
 //! The routes `ckanban-rs` answers itself: `GET /api/usage` (`?fresh=1` is the Refresh button) and `GET /api/spend`
 //! with `ckanban-core` (step 3 of the trial), the board's passes and keys (passes.rs) and `GET /api/agents`
-//! (agents.rs). Everything else, these paths with any other method or spelling, and every request from the Telegram
-//! front desk, is given back to the caller (board_mode.rs), whose last stop is web.rs.
+//! (agents.rs). Everything else, and these paths with any other method or spelling, is given back to the caller (board_mode.rs), whose last stop is web.rs.
 //!
 //! Before any of them, the checks Bun's server makes first: `requestRefusal` in `src/api/context.ts` (Host, and the
 //! Origin of a change; 403 `forbidden` as plain text), then a JSON content type for POST, PATCH and PUT (415). Usage
@@ -22,8 +21,6 @@ use crate::agents::Agents;
 use crate::passes::{self, Outcome, Passes};
 use crate::web::{Body, plain, wants_upgrade};
 
-/// The Telegram front desk's header (`FRONT_DESK_HEADER` in `src/core/env.ts`): its requests go through Bun's gate.
-const FRONT_DESK_HEADER: &str = "x-ckanban-frontdesk";
 /// `LOCAL_HOSTS` in `src/api/context.ts`.
 const LOCAL_HOSTS: [&str; 2] = ["localhost", "127.0.0.1"];
 
@@ -118,7 +115,7 @@ impl Native {
 /// Which native route a request is, if any. Only the exact paths: `/api/usage/` and other spellings Bun also
 /// accepts still reach Bun, which answers from the same files.
 pub fn route_of(method: &Method, path: &str, query: Option<&str>, headers: &HeaderMap) -> Option<Route> {
-    if headers.contains_key(FRONT_DESK_HEADER) || wants_upgrade(headers) {
+    if wants_upgrade(headers) {
         return None;
     }
     if let Some(r) = passes::route_of(method, path) {
@@ -215,13 +212,11 @@ mod tests {
         assert_eq!(route_of(&Method::GET, "/api/usage/", None, &none), None);
         assert_eq!(route_of(&Method::GET, "/api/spending", None, &none), None);
         assert_eq!(route_of(&Method::GET, "/api/team-usage", None, &none), None);
-        assert_eq!(route_of(&Method::GET, "/api/usage", None, &h(&[("x-ckanban-frontdesk", "c1")])), None);
         assert_eq!(route_of(&Method::GET, "/api/usage", None, &h(&[("connection", "upgrade"), ("upgrade", "websocket")])), None);
         assert_eq!(route_of(&Method::GET, "/api/agents", None, &none), Some(Route::Agents));
         assert_eq!(route_of(&Method::POST, "/api/agents/claude/install", None, &none), None);
         assert_eq!(route_of(&Method::GET, "/api/agents/", None, &none), None);
         assert_eq!(route_of(&Method::PATCH, "/api/passes/x1", None, &none), Some(Route::Passes(passes::Route::Replace("x1".into()))));
-        assert_eq!(route_of(&Method::POST, "/api/passes", None, &h(&[("x-ckanban-frontdesk", "c1")])), None);
         assert_eq!(route_of(&Method::GET, "/api/mcp", None, &none), None);
         assert_eq!(route_of(&Method::GET, "/api/remote", None, &none), None);
     }

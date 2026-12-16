@@ -8,7 +8,7 @@
 pub use ckanban_board_base::{activity, api, bus, dryrun, events, gate, lock, mode, runs};
 pub use ckanban_board_browsers::browsers;
 pub use ckanban_board_data::{core, families, git, index};
-pub use ckanban_board_helper::{helper, telegram};
+pub use ckanban_board_helper::helper;
 pub use ckanban_board_huddles::huddles;
 pub use ckanban_board_prompts::{prompts, team};
 pub use ckanban_board_runloop::{chat, quickchat, runloop};

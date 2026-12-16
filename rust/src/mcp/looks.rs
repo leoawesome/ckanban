@@ -33,7 +33,7 @@ async fn install_look(a: &Value, cx: &Ctx) -> R<String> {
             Err(e) => return err(format!("Nothing was installed: {e}")),
         }
     } else if cx.outside_source().is_none() {
-        // Quick chats, the front desk, ask_ticket answers and remote agents: not the user's own session.
+        // Quick chats, ask_ticket answers and remote agents: not the user's own session.
         return err(format!("Nothing was installed: {}", who::BOARD_REFUSAL));
     } else {
         match opt_str(a, "from") {
@@ -73,7 +73,7 @@ mod tests {
     /// `who` keeps its own copy of the board's variable names (the client module is private to mcp).
     #[test]
     fn who_knows_every_board_variable() {
-        let want = [client::RUN_ENV, client::QUICK_CHAT_ENV, client::FRONT_DESK_ENV, client::HUDDLE_AGENT_ENV, super::super::OUTPUT_DIR_ENV, client::ASK_ENV];
+        let want = [client::RUN_ENV, client::QUICK_CHAT_ENV, client::HUDDLE_AGENT_ENV, super::super::OUTPUT_DIR_ENV, client::ASK_ENV];
         assert_eq!(crate::looks::who::BOARD_ENVS, want);
         assert_eq!(crate::looks::who::RUN_ENV, client::RUN_ENV);
     }

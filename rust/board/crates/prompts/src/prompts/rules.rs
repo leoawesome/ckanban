@@ -573,7 +573,7 @@ pub static QUICK_CHAT_KEYS_RULE: LazyLock<String> =
 /// `CONNECT_RULE` for a quick chat: the chat carries on by itself, and there are no tool tickets.
 pub static QUICK_CHAT_CONNECT_RULE: LazyLock<String> = LazyLock::new(|| cat!(CONNECT_RULE, " You don't need to come back: this chat carries on by itself once it is connected."));
 
-/// What a normal quick chat (not the Telegram front desk) is told about keys, connections and plain words.
+/// What a quick chat is told about keys, connections and plain words.
 pub static QUICK_CHAT_PLAIN_WORDS: LazyLock<String> = LazyLock::new(|| cat!(NOT_TECHNICAL, " ", *QUICK_CHAT_KEYS_RULE, " ", *QUICK_CHAT_CONNECT_RULE));
 
 /// The folder has commits to branch from, snapshot and land.
@@ -804,8 +804,8 @@ pub fn interview_later() -> String {
 pub const FILE_LINK_RULE: &str = "When you point the user to a file, write its path in backticks: the board turns paths of files that exist into a link that opens the file, also on a phone.";
 
 /// send_file in a ticket's run or chat: the file shows in that ticket's own chat. Planners may write it into steps
-/// only for those places (and the Telegram front desk); elsewhere it is refused.
-pub const SEND_FILE_RULE: &str = "To show the user a file right in this ticket's chat (a PDF to check, a photo), call send_file with its path in the outputs folder or this ticket's folder: it shows there as a photo or a file card they open, also on a phone. send_file works only in a ticket's run, a ticket's chat and the Telegram front desk, so only plan a step like \"show the file in the ticket chat (send_file)\" for those.";
+/// only for those places; elsewhere it is refused.
+pub const SEND_FILE_RULE: &str = "To show the user a file right in this ticket's chat (a PDF to check, a photo), call send_file with its path in the outputs folder or this ticket's folder: it shows there as a photo or a file card they open, also on a phone. send_file works only in a ticket's run and a ticket's chat, so only plan a step like \"show the file in the ticket chat (send_file)\" for those.";
 
 pub fn review_file_rule(output_dir: &str) -> String {
     format!("When you ask the user to read or review a file, also copy it into {output_dir} (keep the original where it is) and say it is in the Outputs tab. {FILE_LINK_RULE} {SEND_FILE_RULE}")

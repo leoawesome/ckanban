@@ -1,8 +1,8 @@
 // Outside-in contract: the key box (ask_keys) and Connect box (ask_connection) in a quick chat, and their answer routes
 // `POST /api/profiles/:p/chats/:cid/key-cards/:uuid` and `.../connect-cards/:uuid` (contracts/api.md, "Quick chats"):
-// user only, never a front desk chat, answered once, the answer kept on the chat, and the chat carrying on by itself in a
-// new run that has the saved key in its environment. Also: `ask_keys` through `ckanban mcp` in a quick chat and its
-// refusal for the Telegram front desk.
+// user only, never a chat an older ckanban's Telegram front desk made, answered once, the answer kept on the chat, and
+// the chat carrying on by itself in a new run that has the saved key in its environment. Also: `ask_keys` through
+// `ckanban mcp` in a quick chat.
 //
 // User-only routes refuse this test process on the local port, so the user's answers go through phone access (phone.ts).
 import { afterAll, beforeAll, expect, test } from "bun:test";
@@ -147,7 +147,7 @@ test("the Connect box in a quick chat: a message the user sends while it waits c
   await idle(id);
 });
 
-test("a front desk chat has no boxes: its answers are refused", async () => {
+test("a chat saved by the old Telegram front desk has no boxes: its answers are refused", async () => {
   const chats = join(d.home, "profiles", SLUG, "chats");
   mkdirSync(chats, { recursive: true });
   const at = new Date().toISOString();
@@ -157,13 +157,12 @@ test("a front desk chat has no boxes: its answers are refused", async () => {
   }, null, 2) + "\n");
   const k = await phone(d, "POST", `${base}/desk1/key-cards/tu_keys`, { keys: { SENTRY_AUTH_TOKEN: KEY } });
   expect(k.status).toBe(403);
-  expect(k.data.error).toContain("front desk");
+  expect(k.data.error).toContain("came from Telegram, which ckanban no longer has");
   expect((await phone(d, "POST", `${base}/desk1/connect-cards/tu_connect`, { state: "connected" })).status).toBe(403);
 });
 
-test("ask_keys works in a quick chat and is refused for the Telegram front desk", async () => {
+test("ask_keys works in a quick chat", async () => {
   const quick = await startMcp(d, { env: { CKANBAN_QUICK_CHAT: `${SLUG}/abc1` } });
-  const desk = await startMcp(d, { env: { CKANBAN_QUICK_CHAT: `${SLUG}/desk1`, CKANBAN_FRONTDESK: `${SLUG}/desk1/secret` } });
   try {
     const ask = { keys: [{ envName: "NEW_TOKEN", label: "New token" }], reason: "to call the API" };
     const a = await quick.call("ask_keys", ask);
@@ -173,17 +172,8 @@ test("ask_keys works in a quick chat and is refused for the Telegram front desk"
     const saved = await quick.call("ask_keys", { keys: [{ envName: "SENTRY_AUTH_TOKEN", label: "Sentry" }], reason: "r" });
     expect(saved.isError).toBe(true);
     expect(saved.text).toStartWith("No box shown.");
-    const b = await desk.call("ask_keys", ask);
-    expect(b.isError).toBe(true);
-    expect(b.text).toContain("The Telegram front desk can't show a key box");
-    const c = await desk.call("ask_connection", { service: "claude.ai Gmail", reason: "To read mail." });
-    expect(c.isError).toBe(true);
-    expect(c.text).toContain("The Telegram front desk can't show a Connect box");
-    const f = await desk.call("backup_file", { path: "/tmp/x.env" });
-    expect(f.isError).toBe(true);
   } finally {
     await quick.close();
-    await desk.close();
   }
 });
 

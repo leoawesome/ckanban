@@ -718,10 +718,10 @@ function ChatThread({ slug, chat, phone, makeBar, onCreated, onForked, onOpenTic
   // The ring around the avatar of the turn Claude works in.
   useWorkingRing(scroller, running || !!live);
   const closed = !!chat?.ticketId;
-  // Key and Connect boxes (ask_keys, ask_connection) as in a ticket's chat; the Telegram front desk never shows one.
+  // Key and Connect boxes (ask_keys, ask_connection) as in a ticket's chat.
   // Once the chat became a ticket only answered boxes stay (as their answered line): an open one is answered in the
   // ticket's chat, and this chat would refuse it.
-  const showBox = (e: SessionEntry) => !!id && !chat?.frontDesk && !!(e.keys || e.connect)
+  const showBox = (e: SessionEntry) => !!id && !!(e.keys || e.connect)
     && (!closed || !!(e.keys && chat?.keyCards?.[e.uuid]) || !!(e.connect && chat?.connectCards?.[e.uuid]));
 
   return (

@@ -348,14 +348,14 @@ mod tests {
     fn checks_a_decision() {
         let mut items = HashMap::new();
         items.insert("a".to_string(), ItemState { open: true, ..Default::default() });
-        let ch = vec!["mac".to_string(), "webhook".into(), "push".into(), "telegram".into()];
+        let ch = vec!["mac".to_string(), "webhook".into(), "push".into(), "sms".into()];
         let on = vec!["mac".to_string(), "push".into()];
         let night = Night { start: "00:00".into(), end: "00:00".into() };
         let c = CheckContext { now: 0.0, items: &items, channels: &ch, on: &on, night: &night, night_opt_in: None, feedback: &[] };
-        let raw = json!({ "sends": [{ "level": "urgent", "oneLine": "x", "why": "y", "itemKeys": ["a", "b"], "escalation": [{ "channel": "telegram", "afterMin": 1 }] }], "nextWakeIn": 0, "notes": "", "log": "l" });
+        let raw = json!({ "sends": [{ "level": "urgent", "oneLine": "x", "why": "y", "itemKeys": ["a", "b"], "escalation": [{ "channel": "sms", "afterMin": 1 }] }], "nextWakeIn": 0, "notes": "", "log": "l" });
         let d = check_decision(&raw, &c).unwrap();
         assert_eq!(d.sends[0].steps, vec![CheckedStep { channel: "mac".into(), after_min: 0.0 }]);
-        assert_eq!(d.fixes, vec!["dropped item \"b\" (not waiting)", "first step moved from minute 1 to 0", "telegram is off: step goes to mac", "next wake 0 min moved to 1 min"]);
+        assert_eq!(d.fixes, vec!["dropped item \"b\" (not waiting)", "first step moved from minute 1 to 0", "sms is off: step goes to mac", "next wake 0 min moved to 1 min"]);
         assert_eq!(d.next_wake_at, 60_000.0);
     }
 }

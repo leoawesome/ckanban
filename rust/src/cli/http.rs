@@ -66,8 +66,8 @@ impl Client {
         if body.is_some() {
             headers.push(("content-type".into(), "application/json".into()));
         }
-        // The Telegram front desk's and quick chat's runs, chat guests and ask_ticket answers say who they are.
-        for (env, header) in [("CKANBAN_FRONTDESK", "x-ckanban-frontdesk"), ("CKANBAN_QUICK_CHAT", "x-ckanban-quick-chat"), (ckanban_board::runloop::ask::ASK_ENV, ckanban_board::runloop::ask::ASK_HEADER)] {
+        // Quick chat's runs, chat guests and ask_ticket answers say who they are.
+        for (env, header) in [("CKANBAN_QUICK_CHAT", "x-ckanban-quick-chat"), (ckanban_board::runloop::ask::ASK_ENV, ckanban_board::runloop::ask::ASK_HEADER)] {
             if let Some(v) = std::env::var(env).ok().filter(|v| !v.is_empty()) {
                 headers.push((header.into(), v));
             }
@@ -87,11 +87,6 @@ impl Client {
                 Some(e) if !e.is_null() => js_str(Some(e)),
                 _ => format!("{method} {path} failed: {}", res.status),
             });
-        }
-        if res.status == 202 {
-            if let Some(Value::String(c)) = data.get("confirmation") {
-                return Err(c.clone());
-            }
         }
         Ok(data)
     }

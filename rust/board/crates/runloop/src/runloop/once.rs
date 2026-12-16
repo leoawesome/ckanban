@@ -10,7 +10,7 @@ use futures_util::future::BoxFuture;
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
-use super::board::{ActiveRun, RunLoop, RunSpend, now_iso, obj, queued_of, ts};
+use super::board::{ActiveRun, RunLoop, RunSpend, now_iso, obj, ts};
 use super::prompt::{RunBrowsers, auto_huddles_on, comment, follow_up_place, prompt_ticket, run_cap_for};
 use super::rules;
 use super::done_check;
@@ -500,7 +500,7 @@ impl RunLoop {
             self.patch_quiet(slug, id, obj(json!({ "doneChecks": done_check::with_entry(list, entry("failed", Some(&res))), "lastActivity": "The check failed, Claude is fixing it…" })));
             return Some(done_check::failure_prompt(&cmd, try_no, res.exit_code, res.timed_out, &res.output));
         }
-        // Back to the user: Review, blocked (the Inbox, alerts and Telegram take it from there).
+        // Back to the user: Review, blocked (the Inbox and alerts take it from there).
         let text = format!("The done check failed {try_no} times ({how}), so the ticket came back to you: {cmd}");
         self.note(slug, id, &text);
         let mut p = end.base.clone();
@@ -835,16 +835,7 @@ impl RunLoop {
             self.patch_quiet(&slug, &id, obj(json!({ "capNextUsd": null })));
         }
         let spend = Arc::new(Mutex::new(RunSpend::default()));
-        let prompt_msg = {
-            let mut st = run.st.lock();
-            st.spend = Some(spend.clone());
-            st.prompt_msg_id.clone()
-        };
-        if let Some(pid) = &prompt_msg
-            && queued_of(&t).iter().any(|m| m.get("id").and_then(Value::as_str) == Some(pid) && js::truthy(m.get("telegram")))
-        {
-            run.st.lock().telegram_from = Some(0.0);
-        }
+        run.st.lock().spend = Some(spend.clone());
         if !resumed {
             let kind = if prep.refine {
                 "planning"
@@ -1264,12 +1255,6 @@ impl RunLoop {
     fn finish(&self, run: &Arc<ActiveRun>, session: &Session, prep: Prep, out: &RunOutput, handle: &RunHandle, live: Arc<Mutex<Live>>, spend: Arc<Mutex<RunSpend>>, cap: Option<f64>, started_at: &str, healed: bool) -> Next {
         let (slug, id) = (run.slug.as_str(), run.id.as_str());
         run.st.lock().spend = None;
-        let telegram_from = run.st.lock().telegram_from;
-        if let Some(from) = telegram_from {
-            let spent = spent_with(&spend) - from;
-            super::text::add_telegram_spend(&self.root, spent, self.now());
-            run.st.lock().telegram_from = Some(0.0);
-        }
         let draft = {
             let mut l = live.lock();
             l.draft_gen += 1;
@@ -1292,15 +1277,6 @@ impl RunLoop {
             let st = run.st.lock();
             (st.stop_requested, st.restart_requested, st.workflow_cap_hit, st.chat.clone(), st.target_status.clone())
         };
-        if !(handle.stopped() && restart_requested && !stop_requested) {
-            let sat = self.satellite.clone();
-            let (s2, i2, text) = (slug.to_string(), id.to_string(), (self.opts.mask)(&crate::sessions::text::strip_replies(&final_text).0));
-            self.rt.spawn(async move {
-                if let Err(e) = sat.turn_ended(&s2, &i2, &text).await {
-                    eprintln!("[board] turnEnded {s2}/{i2}: {e}");
-                }
-            });
-        }
         let mut result: Option<RunResult> = parse_result(&final_text).or_else(|| provider.turn_texts(&out.events).iter().filter_map(|t| parse_result(t)).next_back());
         let started = session.existed || crate::provider::transcript(provider.id(), &session.session_id).is_some() || provider.conversation_started(&out.events);
         let refine = prep.refine;

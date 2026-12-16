@@ -256,7 +256,6 @@ async fn run(sc: &Value, n: usize) -> Vec<String> {
             "pinged" => h.unwrap().runner.should_have_pinged(&s(&st["board"]), &s(&st["ticketId"])).unwrap(),
             "status" => h.unwrap().runner.status().await,
             "awake" => h.unwrap().runner.wants_awake().into(),
-            "waiting" => h.unwrap().core.waiting_text().into(),
             "dueAt" => h.unwrap().runner.due_at().map(ckanban_core::jsnum::num).unwrap_or(Value::Null),
             other => panic!("unknown op {other}"),
         };

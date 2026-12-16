@@ -8,9 +8,9 @@ and runs the tests. The last commit with Bun's server is fca356b2 (see "Way back
 
 - `src/main.rs`: the commands' entry; `dev`: settings, the board (`board_mode::prepare`), the two listeners, signals
   and the stop (runs are stopped and marked so the next start resumes them).
-- `src/board_mode.rs` (and `board_mode/tg.rs`): the board for this start and every request's route, in Bun's order
+- `src/board_mode.rs`: the board for this start and every request's route, in Bun's order
   (`route()` and `api()` of Bun's `src/api/server.ts`): the gate (Host, the Origin of a change; on the phone access
-  listener phone access on, the tailnet host, the owner's login), the Telegram front desk's gate, the system routes,
+  listener phone access on, the tailnet host, the owner's login), the system routes,
   the outside services, the board's routes, then the native routes below, then the web page (`src/web.rs`).
 - `src/web.rs`: the last stop. Any path outside `/api/` is a file of the build in `web/dist` with Bun's content type,
   else `index.html` (the UI routes itself), else the hint to run `bun run build:web`. An `/api/` path no route took
@@ -161,8 +161,7 @@ a project folder outside the real repo (a daemon on the real data folder sweeps 
 
 Ported from `src/integrations/` and the routes of `src/api/connections.ts`, `remote.ts`, `passes.ts` and
 `system.ts`. `outside/routes.rs` takes them after the request gate, on both
-listeners (the owner's phone is the user after its gate, as in Bun), then the Telegram front desk's gate and the
-JSON-only rule, as Bun's `api()`. JSON answers are masked with the saved keys.
+listeners (the owner's phone is the user after its gate, as in Bun), then the JSON-only rule, as Bun's `api()`. JSON answers are masked with the saved keys.
 - `mcp/`: the Connections window's MCP servers (`claude mcp list|get|add|remove|add-json|login|logout`, the probe
   session, sign-ins on a pseudo-terminal, board-only tools in `board-tools.json`, `mcp-seen.json`,
   `claude-ai-connectors.json` and the runs' connector list), refreshed at start and every 10 minutes; `mcp.updated`
@@ -178,6 +177,6 @@ JSON-only rule, as Bun's `api()`. JSON answers are masked with the saved keys.
 - `bugreport.rs`: `POST /api/bug-report/draft` and `POST /api/bug-report` (`gh issue create`, the prefilled link
   when gh can't).
 - `edge.rs`: the board's `api::Satellite` (the name is from when Bun was its satellite): pass calls, the Share
-  menu's publishing (`ckanban_board::git::publish`, which runs this binary's `artifact publish-output`), Telegram's
-  turn end and the front desk's gate, all answered here.
+  menu's publishing (`ckanban_board::git::publish`, which runs this binary's `artifact publish-output`), answered
+  here.
 
