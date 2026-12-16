@@ -842,6 +842,8 @@ pub enum Own {
     Providers,
     /// `POST /api/providers/refresh`: Check again (probes every AI now).
     ProvidersRefresh,
+    /// `GET`/`PUT /api/floating-ais`: the AIs on this Mac and which float as chats (the user only, app wide).
+    FloatingAis,
     PickFolder,
     /// `GET`/`POST /api/restart` (R7a: the restart gate; POST restarts once no run is active).
     Restart,
@@ -879,6 +881,7 @@ pub fn own_route(method: &Method, path: &str) -> Option<Own> {
         ("claude", Some("defaults")) if get => Own::ClaudeDefaults,
         ("providers", None) if get && parts.len() == 1 => Own::Providers,
         ("providers", Some("refresh")) if post && parts.len() == 2 => Own::ProvidersRefresh,
+        ("floating-ais", None) if (get || *method == Method::PUT) && parts.len() == 1 => Own::FloatingAis,
         ("pick-folder", _) if post => Own::PickFolder,
         ("restart", None) if (get || post) && parts.len() == 1 => Own::Restart,
         ("restart", Some("now")) if post && parts.len() == 2 => Own::RestartNow,
@@ -1803,6 +1806,9 @@ impl BoardMode {
         let claude = outside::claude_signin::ClaudeSignIn::new(outside::claude_signin::Options::new(), self.root.clone(), emit.clone());
         // Whether Claude is signed in, for the AI list, the hand-off, the gallery and huddles.
         self.catalog.set_claude_login(Arc::new(outside::claude_signin::CanRun(claude.clone())));
+        // Each Claude account's sign-in as last checked, for a quick chat pinned to its account.
+        let c2 = claude.clone();
+        self.chats.set_account_signed_in(Arc::new(move |id: &str| c2.accounts.account_signed_in(id)));
         let cloudflare = self.cloudflare_setup();
         let o = Arc::new(Outside { mcp: mcp.clone(), signin, phone: phone.clone(), agents, bugs, claude: claude.clone(), cloudflare });
         if self.outside.set(o).is_ok() {
@@ -2093,6 +2099,42 @@ impl BoardMode {
                     o.claude.check_now().await;
                 }
                 let v = if matches!(own, Own::ProvidersRefresh) { self.catalog.refresh(usage).await } else { self.catalog.list(usage).await };
+                self.json_at(StatusCode::OK, &v)
+            }
+            Own::FloatingAis => {
+                let put = parts.method == Method::PUT;
+                // The user's own page only: a board run, a huddle helper, a remote agent or another program never reads
+                // or changes it (a change also needs the user's own browser or phone).
+                if request::has(h, RUN_HEADER) || request::has(h, HUDDLE_HEADER) || h.contains_key(write_routes::AGENT_HEADER) {
+                    return self.error(StatusCode::FORBIDDEN, &guard::refusal("The floating AIs"));
+                }
+                if put && !self.is_owner(h, via, peer_port).await {
+                    return self.error(StatusCode::FORBIDDEN, &guard::refusal("Changing the floating AIs"));
+                }
+                let ais = crate::floating_ais::on_this_mac(&self.catalog, &self.root).await;
+                let root = self.root.clone();
+                let choice = if put {
+                    let b = match read_body(body).await {
+                        Ok(bytes) => match std::str::from_utf8(&bytes).ok().and_then(js::parse) {
+                            Some(v) => v,
+                            None => return self.error(StatusCode::BAD_REQUEST, "invalid JSON body"),
+                        },
+                        Err(e) => return self.error(StatusCode::PAYLOAD_TOO_LARGE, &e),
+                    };
+                    let listed = crate::floating_ais::ids(&ais);
+                    match tokio::task::spawn_blocking(move || ckanban_core::floating_ais::put(&root, &b, &listed)).await {
+                        Ok(Ok(c)) => c,
+                        Ok(Err((status, why))) => return self.error(StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST), &why),
+                        Err(_) => return self.error(StatusCode::INTERNAL_SERVER_ERROR, "save failed"),
+                    }
+                } else {
+                    tokio::task::spawn_blocking(move || ckanban_core::floating_ais::Choice::load(&root)).await.unwrap_or_default()
+                };
+                let v = crate::floating_ais::answer(ais, &choice);
+                if put {
+                    // Every open page (other browsers, the phone) follows the change.
+                    self.core.bus.emit_json(json!({ "type": "floating-ais.updated", "ais": v["ais"] }));
+                }
                 self.json_at(StatusCode::OK, &v)
             }
             Own::PickFolder => self.json_at(StatusCode::OK, &system::pick_folder().await),

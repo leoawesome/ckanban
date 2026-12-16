@@ -8,6 +8,7 @@ mod artifact;
 mod board_mode;
 mod cf_gate;
 mod cli;
+mod floating_ais;
 mod guard;
 mod js;
 mod looks;

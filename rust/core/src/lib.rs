@@ -7,6 +7,7 @@
 pub mod atomic;
 pub mod claude_accounts;
 pub mod datafile;
+pub mod floating_ais;
 pub mod home;
 pub mod host;
 pub mod procs;

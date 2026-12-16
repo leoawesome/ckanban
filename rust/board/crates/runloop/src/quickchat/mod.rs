@@ -5,9 +5,11 @@
 //! - `text`: titles, the run note, attachment paths, live drafts, "session missing" (checked against Bun's fixtures).
 //! - `index`: the chat list, newest first, kept between lists; pages for "Load older".
 //! - `service`: `QuickChats` (send, runs on the run engine of R3, stop, rename, delete, shutdown and recover).
+//! - `ai`: a chat's AI (`ai`: a Claude account, Codex, Gemini or Grok), and why a Claude account can't reply now.
 //! - `boxes`: answers to a chat's key box and Connect box (saved on the chat as `keyCards` / `connectCards`).
 //! - `routes`: the HTTP routes in board mode.
 
+pub mod ai;
 pub mod boxes;
 pub mod index;
 pub mod routes;

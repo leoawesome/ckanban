@@ -908,6 +908,9 @@ impl ckanban_board::provider::catalog::ClaudeLogin for CanRun {
     fn check_soon(&self) {
         self.0.check_soon();
     }
+    fn account_signed_in(&self, id: &str) -> Option<bool> {
+        self.0.accounts.account_signed_in(id)
+    }
 }
 
 #[cfg(test)]
