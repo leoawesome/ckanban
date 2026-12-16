@@ -179,7 +179,8 @@ async fn a_teammate_schedule_runs_as_the_teammate_and_stops_when_it_is_gone() {
     let e = create(&b, json!({ "teammate": "@ghost" })).await.unwrap_err();
     assert_eq!(e.0, 400);
     let sc = create(&b, json!({ "teammate": "@designer", "provider": "gemini", "account": "default", "model": "opus", "skipIfRunning": false })).await.unwrap();
-    assert_eq!((sc["teammate"].as_str(), sc.get("provider"), sc.get("account"), &sc["model"]), (Some("designer"), None, None, &Value::Null));
+    // The schedule's own account stays (it wins over the teammate's while the teammate is on Claude).
+    assert_eq!((sc["teammate"].as_str(), sc.get("provider"), sc["account"].as_str(), &sc["model"]), (Some("designer"), None, Some("default"), &Value::Null));
     let sid = sc["id"].as_str().unwrap().to_string();
     let (_, t) = fire(&b, &sid).await;
     let t = t.unwrap();
@@ -205,6 +206,25 @@ async fn a_teammate_schedule_runs_as_the_teammate_and_stops_when_it_is_gone() {
     let s = b.s.clone();
     let id2 = sid.clone();
     tokio::task::spawn_blocking(move || s.update_schedule("b", &id2, &o(json!({ "enabled": false })), &Value::from("user")).unwrap()).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_teammate_on_b_runs_on_b_unless_the_schedule_picks_its_own_account() {
+    let b = board();
+    two_accounts(&b, None);
+    b.team.save_preset("b", Some(&json!({ "name": "rev", "prompt": "You review.", "provider": "claude", "account": "b" })), Some(&json!("board"))).unwrap();
+    let either = create(&b, json!({ "teammate": "rev", "skipIfRunning": false })).await.unwrap();
+    let (_, t) = fire(&b, either["id"].as_str().unwrap()).await;
+    assert_eq!(t.unwrap().s("accountPin"), Some("b"));
+    let only_a = create(&b, json!({ "teammate": "rev", "account": "default", "skipIfRunning": false })).await.unwrap();
+    let (_, t) = fire(&b, only_a["id"].as_str().unwrap()).await;
+    assert_eq!(t.unwrap().s("accountPin"), Some("default"));
+    let row = b.s.list_schedule_rows("b").into_iter().find(|r| r["id"] == either["id"]).unwrap();
+    assert_eq!(row["teammateAi"]["account"], "b");
+    // The teammate moved to Codex: no account on its tickets.
+    b.team.save_preset("b", Some(&json!({ "name": "rev", "provider": "codex" })), Some(&json!("board"))).unwrap();
+    let (_, t) = fire(&b, either["id"].as_str().unwrap()).await;
+    assert_eq!(t.unwrap().get("accountPin"), None);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

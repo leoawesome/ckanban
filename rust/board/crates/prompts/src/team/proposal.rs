@@ -28,8 +28,8 @@ pub fn teammate_proposal(input: Option<&Value>) -> Result<Obj, String> {
     if let Some(role) = jsv::str_of(f("role")).map(js::trim).filter(|r| !r.is_empty()) {
         out.insert("role".into(), Value::from(role));
     }
-    // The AI, model and effort it runs on (left out: the gallery's when the user saves it).
-    for k in ["provider", "model", "effort"] {
+    // The AI, model, effort and Claude account it runs on (left out: the gallery's when the user saves it).
+    for k in ["provider", "model", "effort", "account"] {
         if let Some(m) = f(k) {
             let v = m.as_str().map(js::trim).filter(|s| !s.is_empty());
             out.insert(k.into(), v.map(Value::from).unwrap_or(Value::Null));
