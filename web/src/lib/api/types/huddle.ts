@@ -29,6 +29,8 @@ export interface HuddlePreset extends LayerInfo {
   /** That AI's model and effort, in its own names; null: the AI's default. */
   model: string | null;
   effort?: string | null;
+  /** Claude only: the Claude account its helper runs use ("default" = A, "b" = B); null: any with usage left. */
+  account?: string | null;
   /** The user picked the AI by hand (false: it came from the gallery's default). */
   providerPicked?: boolean;
   /** The gallery entry it was made from (e.g. "designer"); null: made from scratch. */
@@ -229,6 +231,9 @@ export interface HuddleParticipant {
   provider?: ProviderId | null;
   /** A helper's AI: saved against now, and why they differ (agents only; contracts/api.md "Huddles: a helper's AI"). */
   ai?: SeatAi | null;
+  /** The Claude account this seat's current or last run used (helpers and @main); null off Claude, before the first
+   *  run, or (@main) with one account. */
+  account?: string | null;
   /** A twin seat: the handle of the seat it copies (contracts/api.md "Huddles: twin reviewers"). */
   twinOf?: string | null;
   /** "second-opinion": a twin the Second opinion switch added (not a tap on Also ask). */
@@ -243,6 +248,8 @@ export interface SeatChoice {
   provider: ProviderId;
   model: string | null;
   effort: string | null;
+  /** Claude only: saved = the teammate's account (null: any), now = the one its run uses (null off Claude). */
+  account?: string | null;
 }
 
 /** A helper's AI in a running huddle (the server's `seat_ai::view`). */

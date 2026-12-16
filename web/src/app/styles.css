@@ -4014,6 +4014,10 @@ button.ro-card:hover { background: var(--surface-2); }
 .ro-mate-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
 .ro-mate-text small { font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
 .ro-acct { margin: 0 var(--sp-3) var(--sp-2); }
+.ro-acct-block { margin: 0 var(--sp-3) var(--sp-3); }
+.ro-acct-block .ro-acct { margin: 0; }
+.ro-acct-hint { margin-top: var(--sp-2); }
+.ro-cols .ro-acct-block { margin: 0 0 var(--sp-4); }
 /* The schedules list: who runs it, with the face, at the start of the muted line. */
 .sched-who { display: inline-flex; align-items: center; gap: var(--sp-2); vertical-align: middle; }
 .tme-runs.open .ro-card { border-color: var(--accent); border-radius: var(--r-md) var(--r-md) 0 0; }

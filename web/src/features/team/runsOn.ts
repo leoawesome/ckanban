@@ -166,3 +166,26 @@ export const accountName = (id: string, accounts: AccountName[] | null | undefin
 /** The teammate's own AI, model and effort (a teammate with no AI set runs on Claude). */
 export const teammateRuns = (t: Pick<TeammateOption, "provider" | "model" | "effort">): RunsOn =>
   ({ provider: t.provider ?? "claude", model: t.model ?? null, effort: t.effort ?? null });
+
+/** Account words show only with two or more Claude accounts. */
+export const severalAccounts = (accounts: AccountName[] | null | undefined): accounts is AccountName[] => (accounts?.length ?? 0) > 1;
+
+/** The teammate's account on its Runs on row: "only B"; null with one account or when it takes any with usage left. */
+export function teammateAccountWords(account: string | null | undefined, accounts: AccountName[] | null | undefined): string | null {
+  return account && severalAccounts(accounts) ? `only ${accountName(account, accounts)}` : null;
+}
+
+/**
+ * The line under a teammate's account choice: what happens when the picked account runs out, and (when it isn't the
+ * account Chrome's extension is paired with) that it can't use Claude in Chrome there. null for "Any with usage left".
+ * "If B runs out, @reviewer waits when B is back within 30 minutes, else moves to A with one note. On B it can't use Claude in Chrome."
+ */
+export function teammateAccountHint(handle: string, account: string | null, accounts: AccountName[] | null | undefined, chrome: string | null | undefined): string | null {
+  if (!account || !severalAccounts(accounts)) return null;
+  const name = accountName(account, accounts);
+  const others = accounts.filter((a) => a.id !== account);
+  const other = others.length === 1 ? others[0].name : "another account";
+  const who = handle ? `@${handle}` : "it";
+  const run = `If ${name} runs out, ${who} waits when ${name} is back within 30 minutes, else moves to ${other} with one note.`;
+  return chrome && chrome !== account ? `${run} On ${name} it can't use Claude in Chrome.` : run;
+}
