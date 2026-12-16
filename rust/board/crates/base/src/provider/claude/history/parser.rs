@@ -315,7 +315,9 @@ impl SessionParser {
         if queued && attachment.and_then(|a| a.get("commandMode")).and_then(Value::as_str) == Some("prompt") {
             let prompt = attachment.and_then(|a| a.get("prompt")).unwrap_or(&Value::Null);
             if let Some(u) = markers::user_text(prompt) {
-                let e = Self::peer_entry(&u, &uuid, &at);
+                let mut e = Self::peer_entry(&u, &uuid, &at);
+                // Sent while the run worked (steer): it never closes that run's questions form (`closes_form`).
+                e.insert("steer".into(), Value::Bool(true));
                 self.push(e);
             }
             return;
@@ -658,20 +660,22 @@ fn uuids(entries: &[&Value], key: &str) -> Value {
     Value::Array(entries.iter().filter(|e| truthy(e.get(key))).map(|e| e.get("uuid").cloned().unwrap_or(Value::Null)).collect())
 }
 
+/// A user message that answers what came before it; board updates, huddle messages and an automation's items don't.
+fn answers(e: &Value) -> bool {
+    str_at(e, "role") == Some("user") && str_at(e, "kind") == Some("text") && !truthy(e.get("huddleId")) && !truthy(e.get("peer").and_then(|p| p.get("automation")))
+}
+
+/// Whether a message closes the questions form above it (the page's `formStates` in `questionForms.ts` decides the
+/// same): one sent while the run still worked (`steer`) only when it is the form's answers ("My answers:").
+pub fn closes_form(e: &Value) -> bool {
+    answers(e) && (!truthy(e.get("steer")) || str_at(e, "text").is_some_and(|t| t.trim_start().starts_with("My answers:\n")))
+}
+
 pub fn pending_since(entries: &[Value]) -> Obj {
-    let mut last_user: isize = -1;
-    for (i, e) in entries.iter().enumerate() {
-        if str_at(e, "role") == Some("user")
-            && str_at(e, "kind") == Some("text")
-            && !truthy(e.get("huddleId"))
-            && !truthy(e.get("peer").and_then(|p| p.get("automation")))
-        {
-            last_user = i as isize;
-        }
-    }
-    let after: Vec<&Value> = entries[(last_user + 1) as usize..].iter().collect();
+    let last = |f: fn(&Value) -> bool| entries.iter().rposition(f).map_or(0, |i| i + 1);
+    let after: Vec<&Value> = entries[last(answers)..].iter().collect();
     let all: Vec<&Value> = entries.iter().collect();
-    let form = after.iter().rev().find(|e| truthy(e.get("questions")));
+    let form = entries[last(closes_form)..].iter().rev().find(|e| truthy(e.get("questions")));
     let open_form = form.and_then(|f| f.get("questions")).cloned().unwrap_or_else(|| json!([]));
     let mut o = Obj::new();
     let count = open_form.as_array().map(Vec::len).unwrap_or(0);
@@ -758,6 +762,37 @@ mod tests {
         assert_eq!(pending_since(&[entry("u", "user", json!({}))]).get("pendingConnects"), None);
         let quiet = json!({"uuid": "c3", "role": "assistant", "kind": "text", "text": "", "at": "", "connect": {"service": "claude.ai Gmail", "reason": "r"}});
         assert_eq!(last_message(&[quiet])["text"], json!("Asked to connect claude.ai Gmail"));
+    }
+
+    // Bug t_20261215_xdgw: a note the user sent while the run still worked (`queued_command`, written after the form)
+    // closed the run's form, so the page said "Replied in chat instead" and Claude was never told.
+    #[test]
+    fn a_message_sent_mid_run_leaves_the_runs_form_open() {
+        let qs = json!([{ "question": "Which avatar?", "options": [{ "label": "Old" }, { "label": "New" }] }]);
+        let queued = |uuid: &str, text: &str| json!({ "type": "attachment", "uuid": uuid, "timestamp": "2026-12-15T16:12:59Z", "attachment": { "type": "queued_command", "commandMode": "prompt", "prompt": [{ "type": "text", "text": format!("{text}\n\n<ckanban-context note=\"\">\n(Sent from the kanban board's ticket chat while you were working. Take it into account and carry on.)\n</ckanban-context>") }] } });
+        let typed = |uuid: &str, text: &str| json!({ "type": "user", "uuid": uuid, "timestamp": "2026-12-15T16:20:00Z", "message": { "role": "user", "content": text } });
+        let head = vec![
+            typed("u0", "Plan the teammates"),
+            json!({ "type": "assistant", "uuid": "a1", "timestamp": "2026-12-15T16:12:00Z", "message": { "role": "assistant", "content": [{ "type": "tool_use", "id": "q1", "name": "mcp__ckanban__ask_questions", "input": { "questions": qs } }] } }),
+            json!({ "type": "user", "uuid": "r1", "timestamp": "2026-12-15T16:12:01Z", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "q1", "content": [{ "type": "text", "text": "Shown to the user as a form." }] }] } }),
+            queued("s1", "Don't forget the avatar we had, reuse it."),
+        ];
+        let parse = |lines: &[Value]| parse_session(&format!("{}\n", lines.iter().map(Value::to_string).collect::<Vec<_>>().join("\n")));
+        let p = parse(&head);
+        let steer = p.entries.iter().find(|e| e["uuid"] == json!("s1")).expect("the mid-run message is in the chat");
+        assert_eq!(steer["steer"], json!(true), "{steer:?}");
+        assert_eq!(p.pending["openQuestions"], json!(1), "{:?}", p.pending);
+        assert_eq!(p.pending["openForm"][0]["question"], json!("Which avatar?"));
+        // The form's answers sent mid-run still answer it.
+        let mut answered = head.clone();
+        answered.push(queued("s2", "My answers:\n1. Which avatar? Old"));
+        assert_eq!(parse(&answered).pending["openQuestions"], json!(0));
+        // A message typed after the run ended still closes it (the run tells Claude with form_skipped_note).
+        let mut after = head.clone();
+        after.push(typed("u1", "Why two avatars?"));
+        let p = parse(&after);
+        assert_eq!(p.pending["openQuestions"], json!(0));
+        assert_eq!(p.entries.iter().find(|e| e["uuid"] == json!("u1")).unwrap().get("steer"), None);
     }
 
     #[test]

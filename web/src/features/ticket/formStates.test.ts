@@ -27,3 +27,14 @@ test("a form asked again after a typed reply is open", () => {
   expect(s.get(0)).toEqual({ state: "replied", by: 1 });
   expect(s.get(2)).toEqual({ state: "open", key: "f2" });
 });
+
+// Bug t_20261215_xdgw: a note sent while Claude's run was still working (a "steer", written into the chat after the
+// form) closed that run's form as "Replied in chat instead". Only a message typed after the run ends replies.
+test("a message sent while the run still worked leaves its form open", () => {
+  const steer = (text: string) => ({ ...user(text), uuid: "s", steer: true });
+  expect(formStates([form("f"), steer("Don't forget the avatar we had, reuse it.")]).get(0)).toEqual({ state: "open", key: "f" });
+  // The form's answers still answer it, also when they went in mid-run.
+  expect(formStates([form("f"), steer(answers)]).get(0)).toEqual({ state: "answered", by: 1 });
+  // A message typed after the run ended still replies instead of answering.
+  expect(formStates([form("f"), steer("Reuse the avatar."), user("Why 4?")]).get(0)).toEqual({ state: "replied", by: 2 });
+});
