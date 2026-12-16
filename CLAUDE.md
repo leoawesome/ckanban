@@ -6,7 +6,7 @@ Local kanban web UI (Rust server, CLI and MCP server `ckanban-rs` in `rust/`, Re
 
 Each folder has a short `README.md`; read it before changing code there. Unit tests sit next to the file they test.
 - `rust/`: the server and CLI `ckanban-rs` (`dev`/`start` is the daemon launchd runs, `mcp` the stdio MCP server, every other `ckanban` command); a build from source serves the web page from `web/dist`, a release build (`scripts/build-bin.ts`) carries it inside the binary ([README](rust/README.md)).
-- `rust/board/`: the board, runs and chat, the helper (waits, messages, notifications, push), Telegram and the front desk, schedules, huddles, browsers and devices, split into crates by folder (`rust/board/crates/<crate>/src/<module>/`, e.g. `crates/runloop/src/runloop/`); the README has the crate map and where new code goes ([README](rust/board/README.md)).
+- `rust/board/`: the board, runs and chat, the helper (waits, messages, notifications, push), schedules, huddles, browsers and devices, split into crates by folder (`rust/board/crates/<crate>/src/<module>/`, e.g. `crates/runloop/src/runloop/`); the README has the crate map and where new code goes ([README](rust/board/README.md)).
 - `rust/core/`: usage, spend and the data folder, files read and written byte for byte as Bun did ([README](rust/core/README.md)).
 - `rust/src/outside/`: MCP servers and sign-ins, passes, phone access, agents, bug reports; `rust/src/mcp/`: the MCP tools; `rust/src/cli/`: the commands.
 - `src/cli.ts`: only hands every `ckanban` command to `rust/target/release/ckanban-rs`, so an old launchd file or MCP registration that runs `bun src/cli.ts` keeps working. The Bun server code is in version history: fca356b2 is the last commit before P4.

@@ -20,6 +20,8 @@ use crate::tickets::writer::block;
 /// mode builds it from the ticket writes and the run loop's link-session.
 pub type MakeTicket = Arc<dyn Fn(&str, &str, &str, Option<&str>, &str, &Map<String, Value>) -> Result<Value, (u16, String)> + Send + Sync>;
 
+const FRONT_DESK_REWIND: &str = "This chat came from Telegram, which ckanban no longer has, so it can't be rewound or forked. Start a new chat.";
+
 const REWINDING: &str = "The chat is being rewound, undone or forked right now. Try again in a moment.";
 
 fn key(slug: &str, id: &str) -> String {
@@ -68,6 +70,11 @@ impl QuickChats {
         }
         if js::truthy(c.get("ticketId")) {
             return Some("This chat became a ticket. Continue it in the ticket's chat.".into());
+        }
+        // An older ckanban's Telegram front desk chat never runs again: a rewind or a fork (a new chat without
+        // `frontDesk`) would let it run with a normal quick chat's rights.
+        if js::truthy(c.get("frontDesk")) {
+            return Some(FRONT_DESK_REWIND.into());
         }
         if self.making.lock().contains(&k) {
             return Some("This chat is being made into a ticket.".into());

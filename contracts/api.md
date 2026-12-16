@@ -1022,10 +1022,10 @@ a browser: ...`.
 | GET | `/chats/:cid/simplified` | | 200 saved plain-words versions | |
 | POST | `/chats/:cid/simplify` | `{uuid}`; user only | 200 simplified text | 403, 404 message, `SimplifyError` |
 | GET | `/chats/:cid/rewind` | query `uuid` | 200 `{blocked, files: null, filesReason: "quick-chat"}` | 404 not rewindable |
-| POST | `/chats/:cid/rewind` | `{uuid}`; user only | 200 `QuickChats.rewind()` result | 403, 404 not a message it can rewind to (or the conversation file is missing), 409 blocked, 400 the cut failed |
+| POST | `/chats/:cid/rewind` | `{uuid}`; user only | 200 `QuickChats.rewind()` result | 403, 404 not a message it can rewind to (or the conversation file is missing), 409 blocked (also a chat saved by the old Telegram front desk), 400 the cut failed |
 | GET | `/chats/:cid/rewind-undo` | | 200 `{available, blocked, messages, files: 0, filesSaved: false}` | |
 | POST | `/chats/:cid/rewind-undo` | user only | 200 undo result | 403, `QuickChatError` |
-| POST | `/chats/:cid/fork` | `{uuid}`; user only | 201 `{id, text, chat}` | 403, 404 not a message it can fork from, 409 blocked, 400 the copy failed |
+| POST | `/chats/:cid/fork` | `{uuid}`; user only | 201 `{id, text, chat}` | 403, 404 not a message it can fork from, 409 blocked (also a chat saved by the old Telegram front desk), 400 the copy failed |
 | GET | `/chats/:cid/tool/:toolUseId` | | 200 tool call detail | 404 |
 | POST | `/chats/:cid/key-cards/:uuid` | `{keys: {NAME: value}}` or `{self: true}`; user only | 202 `QuickChatView` with `keyCards[uuid] = {saved, self?, at}`; only names the box asked for are saved, for the chat's board (the same store as a ticket's key box); the chat carries on in a new run with a message naming the keys (never a value) | 403 user only or a chat saved by the old Telegram front desk, 400 no key or no box id, 404 box gone, 409 in flight, already answered, the chat became a ticket, or saved but not delivered |
 | POST | `/chats/:cid/connect-cards/:uuid` | `{state: "connected"\|"skipped"}`; user only | 202 `QuickChatView` with `connectCards[uuid] = {state, service, at}`; the chat carries on in a new run saying the service is connected or skipped (a hidden board message, see below) | 403 user only or a chat saved by the old Telegram front desk, 400 bad state or no box id, 404 box gone, 409 in flight, already answered (`...: you carried on in the chat` when the box was closed by a message) or the chat became a ticket |
@@ -1039,7 +1039,8 @@ is refused (409), so a sign-in that finishes afterwards (another tab, the phone)
 answered at that moment is left to that answer, and key boxes stay open. The resume message is the board's, never shown as the user's: it is a board block `<ckanban-context note="..." hidden="resume">text</ckanban-context>` (Claude reads the text; the conversation parser drops any `<ckanban-context ... hidden="...">` block from a user message, and a message that is only such blocks gives no entry, so chat views, search, counts and quick replies never see it). A normal quick chat's runs get the board's saved keys as environment variables (the board's own and the chat's
 fixed variables win) and their names in the run note. ckanban no longer has Telegram: a chat an older version's
 Telegram front desk saved (chat field `frontDesk`) still loads and shows, but refuses to run (`This chat came from
-Telegram, which ckanban no longer has, so nothing was run. Start a new chat.`), to become a ticket, or to show a box.
+Telegram, which ckanban no longer has, so nothing was run. Start a new chat.`), to become a ticket, to show a box, or
+to be rewound, undone or forked (409, and `blocked` on the rewind and rewind-undo previews).
 
 ## Schedules
 
