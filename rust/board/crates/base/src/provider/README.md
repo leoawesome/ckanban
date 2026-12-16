@@ -72,7 +72,7 @@ and `rust/board/crates/helper/tests/all/launch_args.rs`).
 
 Every run the board starts: ticket runs (work runs, chats and Planning chats, main tickets, tool ticket steps,
 done-check and stall resumes, retries, Stop, messages sent mid-run, stopping one background task, Keep waiting, the
-take-over check), quick chats and the Telegram front desk (`quickchat/`), huddle helpers (`huddles/agents.rs`),
+take-over check), quick chats (`quickchat/`), huddle helpers (`huddles/agents.rs`),
 ask_ticket (`runloop/ask.rs`: a Claude target with `fork`, `start`, then `discard` of the copy; a Codex, Gemini or
 Grok target with a fresh Claude run that reads its chat through the board's tools, see `Identity::ask`), and every side call (naming, linker,
 learner, helper, Say it simpler, Help me understand, Ask Claude first: `extras::side_caller()`). The health check uses
@@ -80,20 +80,17 @@ learner, helper, Say it simpler, Help me understand, Ask Claude first: `extras::
 search and huddle viewer read conversations through `chat_files()`. `for_bin`/`from_env` and `chat_files` in `mod.rs`
 are the places that pick the provider.
 
-**The board's helpers** (Settings, AI, "The board's helpers"): the board settings `huddleProvider`, `frontDeskProvider`
+**The board's helpers** (Settings, AI, "The board's helpers"): the board settings `huddleProvider`
 and `helperProvider` (`HELPER_AI_KEYS`, read with `board_pick`; missing or null: Claude) pick the AI of its huddle
 helpers (`huddles/agents.rs`: the participant saves it as `provider` and keeps it once its conversation started; an
-AI that picks its own ids has its id saved as the participant's `sessionId` at `init`), its Telegram front desk
-(`quickchat/service.rs` `chat_ai`: the chat saves `provider` and starts a new conversation when the pick changed; on
-another AI it runs `no_edit` + `no_commands` with only the board's tools, since `Narrow` is Claude's own settings) and
-its side calls (`extras::side_caller`: by `SideCallInput::board`; a call without a board, like the global helper's,
-stays Claude). The front desk and side calls take outside text, so they never run on Codex (read-only shell commands
+AI that picks its own ids has its id saved as the participant's `sessionId` at `init`) and its side calls (`extras::side_caller`: by `SideCallInput::board`; a call without a board, like the global helper's,
+stays Claude). Side calls take outside text, so they never run on Codex (read-only shell commands
 with the network on) or Grok (commands without asking): `NO_OUTSIDE_TEXT`, `pick_refusal`. On Gemini the ACP
 `Rights::ReadOnly` answers allow reads outside secret files (`acp::rpc::secret_path`), no web fetch, and the board's
 own tools. A huddle helper on another AI has no steps in its session view yet (`stepsNote`). Another AI uses the board's model and effort for it (`board_model`).
 
 `RunSetup` covers what those runs differ in: `planning`, `no_edit`, `no_commands` (ask_ticket: read only),
-`tools: None` (ask_ticket's fork: no tool servers), `narrow` (the front desk and ask_ticket's chat reader: only some
+`tools: None` (ask_ticket's fork: no tool servers), `narrow` (ask_ticket's chat reader: only some
 built-in tools, only the board's servers, more denied tools, provider settings), `keep_open_ms` (a huddle helper in
 monitor mode), `Identity::quick_chat`, and `Identity::ask` (`CKANBAN_ASK=<board>/<target>/<secret>`: ask_ticket's
 reader of a non-Claude chat; its board tools list only search_chat, read_chat, get_ticket and get_family, and the

@@ -336,9 +336,9 @@ describe("looks: installing one (ckanban look install, install_look)", () => {
     }
   });
 
-  test("chats, the front desk and ask_ticket answers can't name a folder; the user's own Claude can", async () => {
+  test("chats and ask_ticket answers can't name a folder; the user's own Claude can", async () => {
     const dir = src("chat");
-    const envs: Record<string, string>[] = [{ CKANBAN_QUICK_CHAT: "looks/c1" }, { CKANBAN_QUICK_CHAT: "looks/c1", CKANBAN_FRONTDESK: "looks/c1/s" }, { CKANBAN_OUTPUT_DIR: join(d.home, "out") }];
+    const envs: Record<string, string>[] = [{ CKANBAN_QUICK_CHAT: "looks/c1" }, { CKANBAN_OUTPUT_DIR: join(d.home, "out") }];
     for (const env of envs) {
       const m = await startMcp(d, { env });
       try {

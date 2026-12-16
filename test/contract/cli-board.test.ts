@@ -238,23 +238,20 @@ describe("argument errors", () => {
 });
 
 describe("HTTP errors and identity headers", () => {
-  test("daemon down, an error field, a bare status, and a 202 confirmation", async () => {
+  test("daemon down, an error field and a bare status", async () => {
     const down = await sb.run(["ticket", "list"], { cwd: projA, env: { CKANBAN_PORT: "9" } });
     expect(down).toEqual({ code: 1, stdout: "", stderr: "ckanban daemon not running, run `ckanban install` or `ckanban dev`\n" });
     serve(() => ({ status: 409, json: { error: "ticket is running" } }));
     expect((await run(["ticket", "move", ID, "done"])).stderr).toBe("ticket is running\n");
     serve(() => ({ status: 500, text: "oops" }));
     expect((await run(["ticket", "stop", ID])).stderr).toBe(`POST /api/profiles/alpha/tickets/${ID}/stop failed: 500\n`);
-    serve(() => ({ status: 202, json: { confirmation: "Asked the user to confirm in Telegram." } }));
-    expect(await run(["ticket", "stop", ID])).toEqual({ code: 1, stdout: "", stderr: "Asked the user to confirm in Telegram.\n" });
   });
 
-  test("CKANBAN_FRONTDESK and CKANBAN_QUICK_CHAT go on every request", async () => {
+  test("CKANBAN_QUICK_CHAT goes on every request", async () => {
     serve(() => ({ json: { tickets: [], total: 0, doneLeft: 0, next: null } }));
-    await run(["ticket", "list"], { env: { CKANBAN_FRONTDESK: "alpha/t1/tok", CKANBAN_QUICK_CHAT: "alpha/q1" } });
+    await run(["ticket", "list"], { env: { CKANBAN_QUICK_CHAT: "alpha/q1" } });
     expect(fb.seen).toHaveLength(2);
     for (const s of fb.seen) {
-      expect(s.headers["x-ckanban-frontdesk"]).toBe("alpha/t1/tok");
       expect(s.headers["x-ckanban-quick-chat"]).toBe("alpha/q1");
       expect(s.headers.origin).toBeUndefined();
     }

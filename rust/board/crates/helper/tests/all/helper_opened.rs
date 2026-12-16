@@ -160,7 +160,8 @@ impl Rig {
         self.messages().iter().map(|m| m.get("text").and_then(Value::as_str).unwrap_or("").to_string()).collect()
     }
 
-    /// An urgent review wait on t2, alerted on push now, then reminders on Telegram at +10 and push at +25 minutes.
+    /// An urgent review wait on t2, alerted on push now, then reminders at +10 (a "telegram" step an AI might still name,
+    /// never on since Telegram was removed, so it goes to the next channel) and push at +25 minutes.
     async fn urgent_alert(&self) -> Msg {
         let w = NewWait { board: "p".into(), ticket_id: "t2".into(), kind: "review".into(), identity: "review".into(), question: "Check the quote".into(), label: "Review".into(), since: "2026-11-29T03:30:00.000Z".into(), urgent: true, why: Some("client waits".into()) };
         self.h.core.route(w).await;

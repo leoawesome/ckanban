@@ -324,7 +324,7 @@ describe("family group", () => {
     const chat = await outside.call("chat_ticket", { id, message: "please start" });
     expect(chat.text).toStartWith(`Sent to ${id}. `);
     await until(async () => (await ticket(id)).status !== "backlog", 15_000, "the chat to start a run");
-    // No board run, quick chat or front desk: a Claude session outside the board, marked beside the message.
+    // No board run or quick chat: a Claude session outside the board, marked beside the message.
     const marks = (await ticket(id)).outsideIn;
     expect(marks).toHaveLength(1);
     expect(marks[0]).toMatchObject({ at: expect.any(String), text: "please start", host: "Claude" });
@@ -386,11 +386,11 @@ describe("family group", () => {
     expect(r.text).toMatch(/https:\/\/github\.com\/\S+\/issues\/new\?title=Contract\+bug/);
   });
 
-  test("run-only and front-desk-only tools refuse elsewhere", async () => {
+  test("run-only tools refuse elsewhere", async () => {
     expect((await user.call("ask_ticket", { id: host, question: "q" })).text).toBe("ask_ticket works inside a board run (the answer comes back to that run's ticket)");
     expect((await user.call("merge_into_main")).text).toBe("merge_into_main works inside a tool ticket's board run");
     expect((await user.call("land_milestone", { summary: "s" })).text).toBe("land_milestone works inside the main ticket's board run");
-    expect((await user.call("send_file", { path: "/etc/hosts" })).text).toBe("send_file works in the Telegram front desk, a ticket's run and a ticket's chat, where the user reads what you send. This session is none of those: tell the user where the file is instead (/etc/hosts).");
+    expect((await user.call("send_file", { path: "/etc/hosts" })).text).toBe("send_file works in a ticket's run and a ticket's chat, where the user reads what you send. This session is none of those: tell the user where the file is instead (/etc/hosts).");
     // A main ticket's run has no main ticket to merge into.
     expect((await run.call("merge_into_main")).text).toBe("only a tool ticket merges into its main ticket's copy");
   });
