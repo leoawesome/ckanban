@@ -2036,6 +2036,7 @@ impl BoardMode {
     /// An own route after the gate: the front desk's gate and the JSON-only rule first, as Bun's `api()` does.
     async fn own(self: &Arc<Self>, own: Own, req: Request<Body>, via: Listener, peer_port: u16) -> Response<Body> {
         let (parts, body) = req.into_parts();
+        let mut body = Some(body);
         let h = &parts.headers;
         if let Some(desk) = request::header_text(h, FRONT_DESK_HEADER) {
             if request::has(h, RUN_HEADER) || request::has(h, HUDDLE_HEADER) {
@@ -2043,7 +2044,7 @@ impl BoardMode {
             }
             let mut b = Value::Null;
             if parts.method != Method::GET && parts.method != Method::HEAD {
-                match read_body(body).await {
+                match read_body(body.take().expect("the body is read once")).await {
                     Ok(bytes) => b = js::parse(&String::from_utf8_lossy(&bytes)).unwrap_or(Value::Null),
                     Err(e) => return self.error(StatusCode::BAD_REQUEST, &e),
                 }
@@ -2114,6 +2115,8 @@ impl BoardMode {
                 let ais = crate::floating_ais::on_this_mac(&self.catalog, &self.root).await;
                 let root = self.root.clone();
                 let choice = if put {
+                    // A front desk request already had its body read: it is never the user's own change.
+                    let Some(body) = body.take() else { return self.error(StatusCode::FORBIDDEN, &guard::refusal("Changing the floating AIs")) };
                     let b = match read_body(body).await {
                         Ok(bytes) => match std::str::from_utf8(&bytes).ok().and_then(js::parse) {
                             Some(v) => v,

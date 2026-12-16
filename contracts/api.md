@@ -813,6 +813,39 @@ alerts still have `items: []` and no `signIn`, and stay alerts about no ticket.
 
 Each bot (`claude`, `you` or a teammate in handle form: lowercase letters, digits and dashes, at most 64 characters) has one look: `animal` is one of `penguin, lion, tiger, fox, panda, owl, cat, bear, rabbit, koala, frog, dog` and `tile` one of `black, white, cream, sky, navy, teal, forest, mint, sand, coral, violet` (both lists in the picker's order). Values must match exactly: lowercase, no trimming, strings only. A PUT replaces that bot's look with the valid fields it sends and drops everything else (unknown fields, the old cartoon fields `face, color, hair, hairColor, hat, accessory, eyes, detail, background`, unknown animals or tiles); it answers 400 when nothing valid is left. Both fields are optional: a missing one means that bot's default, which the browser fills in. `name` is only kept on `claude`, `codex`, `gemini` and `grok` and only set through `/api/avatars/<claude|codex|gemini|grok>/name`; a PUT or DELETE of that bot keeps it. Reads clean the file the same way, so an old cartoon entry reads as nothing (and Claude's as only its name) until the next save writes the clean set. Rule: `rust/board/crates/data/src/tickets/files.rs`; schema `schemas/avatars.schema.json`.
 
+## Floating AIs
+
+The AIs that float as chats in the corner of every board (the same on every board, browser and phone), from
+`rust/src/floating_ais.rs` and `ckanban_core::floating_ais`. Nothing is probed on a request: installed and signed in
+come from `/api/providers`' kept probe (only a request before the board's first probe waits for it), each Claude
+account's sign-in from the board's background check, the accounts from `claude-accounts.json`.
+
+| Method | Path | Request | Success | Errors |
+|---|---|---|---|---|
+| GET | `/api/floating-ais` | | 200 `{ais: FloatingAi[]}` | 403 run, huddle or remote agent header |
+| PUT | `/api/floating-ais` | `{off?: string[], order?: string[]}`; user only (`userOnly`: the user's own browser on this Mac or their phone) | 200 `{ais}` as GET; event `floating-ais.updated` `{ais}` | 403 run, huddle or remote agent header, or not the user; 400 invalid JSON, a body that isn't an object, a list that isn't a list of AI ids (each `claude:<account id>`, `codex`, `gemini` or `grok`), over 64 ids; 415 not JSON |
+
+`FloatingAi`: `{id, kind, name, account, letter, installed, signedIn, floating}`. `id` is the AI id: `claude:<account
+id>` (one per Claude account, `claude:default` is A), `codex`, `gemini`, `grok`; `kind` `claude`, `codex`, `gemini` or
+`grok`; `name` "Claude A", "Claude B"... for Claude accounts (the account letter; the user's Claude bot name is the
+page's to add), else "Codex", "Gemini", "Grok"; `account` and `letter` the Claude account's id and letter (null for the
+others); `installed` always true (only installed AIs are listed: with Claude not installed no Claude account is);
+`signedIn` true, false or null (not known yet); `floating` false only when the id is in the saved `off`. Order: the
+saved `order` first, then the rest in the default order (Claude accounts in their list order, then codex, gemini,
+grok). A new AI or account floats with no step.
+
+A PUT changes only the lists it sends (a list left out or null stays). Ids of AIs not on this Mac now keep their saved
+choice: a sent `off` keeps the saved off ids that aren't listed now, a sent `order` is followed by the saved ids it left
+out. Ids repeated in a list count once. Example answer:
+
+```json
+{"ais": [
+  {"id": "claude:b", "kind": "claude", "name": "Claude B", "account": "b", "letter": "B", "installed": true, "signedIn": true, "floating": true},
+  {"id": "claude:default", "kind": "claude", "name": "Claude A", "account": "default", "letter": "A", "installed": true, "signedIn": true, "floating": true},
+  {"id": "codex", "kind": "codex", "name": "Codex", "account": null, "letter": null, "installed": true, "signedIn": true, "floating": false}
+]}
+```
+
 ## Looks
 
 | Method | Path | Request | Success | Errors |
@@ -1020,14 +1053,14 @@ a browser: ...`.
 
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
-| GET | `/chats` | query `limit?`, `before?` | no `limit`: 200 `QuickChatView[]`; with `limit`: 200 `{chats, next}` | |
-| POST | `/chats` | `{text}`; user only | 201 `QuickChats.send()` result (new chat) | 403, 400 empty message, 413 message too long |
+| GET | `/chats` | query `limit?`, `before?`, `ai?` (only the chats on that AI) | no `limit`: 200 `QuickChatView[]`; with `limit`: 200 `{chats, next}` | |
+| POST | `/chats` | `{text, ai?}`; user only | 201 `QuickChats.send()` result (new chat, with `ai` when sent) | 403, 400 empty message, 400 `ai` not a string or not an AI on this Mac (`unknown AI: ...`), 409 `AccountBlock` (no chat is made), 413 message too long |
 | GET | `/chats/:cid` | | 200 `QuickChatView` | 404 |
-| PATCH | `/chats/:cid` | `{title}`; user only | 200 renamed chat | 403 |
+| PATCH | `/chats/:cid` | `{title}` and/or `{ai}`; user only | 200 the chat (`QuickChatView`) | 403, 400 `ai` unknown or not a string, 400 `ai` on a front desk chat |
 | DELETE | `/chats/:cid` | user only | 204 | 403 |
 | GET | `/chats/:cid/context` | | 200 cached context usage (`ContextUsage.view`) | |
 | POST | `/chats/:cid/context` | user only | 200 fresh context usage | 403, 409 |
-| POST | `/chats/:cid/messages` | `{text}`; user only | 200 send result | 403, 400 empty, 413 too long, 409 the chat became a ticket, is being made into one or is being rewound |
+| POST | `/chats/:cid/messages` | `{text}`; user only | 200 send result | 403, 400 empty, 413 too long, 409 the chat became a ticket, is being made into one or is being rewound, 409 `AccountBlock` (nothing is sent or saved) |
 | POST | `/chats/:cid/stop` | user only | 200 `QuickChatView` | 403 |
 | POST | `/chats/:cid/ticket` | `{partOf?}`; user only | 201 `{ticket: TicketView, chat}` | 403, 400 bad or unknown `partOf`, 409 already a ticket, Claude still replying, no message yet, or the front desk's chat |
 | GET | `/chats/:cid/conversation` | query `limit` (1..500, default 100), `before` (index) | 200 `{entries: SessionEntry[], start, total}` | |
@@ -1041,6 +1074,36 @@ a browser: ...`.
 | GET | `/chats/:cid/tool/:toolUseId` | | 200 tool call detail | 404 |
 | POST | `/chats/:cid/key-cards/:uuid` | `{keys: {NAME: value}}` or `{self: true}`; user only | 202 `QuickChatView` with `keyCards[uuid] = {saved, self?, at}`; only names the box asked for are saved, for the chat's board (the same store as a ticket's key box); the chat carries on in a new run with a message naming the keys (never a value) | 403 user only or a front desk chat, 400 no key or no box id, 404 box gone, 409 in flight, already answered, the chat became a ticket, or saved but not delivered |
 | POST | `/chats/:cid/connect-cards/:uuid` | `{state: "connected"\|"skipped"}`; user only | 202 `QuickChatView` with `connectCards[uuid] = {state, service, at}`; the chat carries on in a new run saying the service is connected or skipped (a hidden board message, see below) | 403 user only or a front desk chat, 400 bad state or no box id, 404 box gone, 409 in flight, already answered (`...: you carried on in the chat` when the box was closed by a message) or the chat became a ticket |
+
+Each chat runs on one AI, its `ai`: `claude:<account id>` (a Claude account, ids from `claude-accounts.json`;
+`claude:default` is A), `codex`, `gemini` or `grok`. A chat with no `ai` (every chat made before it) counts as
+`claude:default`, for `?ai=` and for running. `?ai=` filters the kept chat list in memory (an exact match on that id;
+the pages and `next` work as without it). A Claude chat runs on its own account, never the one new runs use (Claude in
+Chrome is off on an account that isn't Chrome's). Codex, Gemini and Grok chats get the same access as a Claude chat
+(read and change files and run commands in the board's folder, the board's connections and keys) on the board's model
+for that AI (`codexModel`/`codexEffort`, ...). A front desk chat (`frontDesk`) ignores `ai`: it keeps the board's front
+desk pick and its narrow rights (on another AI than Claude: no file changes, no commands, only the board's tools).
+
+PATCH `{ai}` changes the AI of the chat's next replies (also while one is under way: that reply keeps its AI). Another
+Claude account carries on in the same conversation (Claude's history is shared between accounts). Another kind of AI
+starts a fresh conversation at the next reply: the old one is listed in `earlierSessions` (`{sessionId, endedAt}`), so
+the conversation still shows it, followed by a "Fresh chat from here." note. `{title}` renames as before; a body with
+neither `ai` nor `title` clears the title (as before).
+
+`AccountBlock` (409): a new chat or a message (when no reply is under way, never on a front desk chat) on a Claude
+account that is out of usage (a run hit its limit and it hasn't reset, or its saved usage says a window is full), signed
+out (as the board's background check last saw it; not checked yet: asked now) or no longer on the list:
+
+```json
+{"error": "Claude B is out of usage until 17:00.", "code": "account-out", "ai": "claude:b",
+ "until": "2026-12-16T17:00:00.000Z",
+ "offer": {"ai": "claude:default", "account": "default", "letter": "A", "name": "Claude A"}}
+```
+
+`code` is `account-out`, `account-signed-out` ("Claude B is signed out.") or `account-gone` ("Claude C isn't on this
+Mac anymore."); `until` only for `account-out` (null when not known); `offer` the account new runs use when it has usage
+left and is signed in, else the first such account in list order, else null. "Continue on A": PATCH `{ai: offer.ai}`,
+then send the message again (for a new chat: POST it again with `ai: offer.ai`).
 
 A key box or Connect box in a quick chat is a conversation entry with `keys` (`{keys: [{envName, label, help?,
 createUrl?}], reason, replace}`) or `connect` (`{service, reason}`), its `uuid` the tool call's id, as in a ticket's

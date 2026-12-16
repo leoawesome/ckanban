@@ -25,6 +25,7 @@ server and no proxy: the `ckanban-rs` front server in `rust/` calls it (`src/rou
 | `yaml_write.rs`, `yaml_read.rs` | `YAML.stringify` / `YAML.parse` of the `yaml` package (v2, core schema), for ticket front matter |
 | `ticket.rs` | `parseTicket`, `serializeTicket`, `withoutAddOn`, `createTicket`'s field order, `updateTicket`'s merge, the corrupt-ticket placeholder |
 | `layout.rs` | Every data file's path, the id checks, `newTicketId` |
+| `floating_ais.rs` | new in Rust: `floating-ais.json`, the user's floating AI chats (switched off, order), app wide |
 | `json_dir.rs` (`JsonDir`) | `src/core/json-dir.ts`: a folder of JSON files cached by mtime and size, live entries re-stat'ed |
 
 How the server uses it: `UsageCache::for_daemon(&DataDir::from_env(), UsageClient::from_env())` and

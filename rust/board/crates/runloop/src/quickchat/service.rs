@@ -253,6 +253,23 @@ fn chat_ai(profile: &Map<String, Value>, c: &Map<String, Value>, list: &Accounts
     }
 }
 
+/// What a chat's run on AI `ai` (and Claude `account`) changes in its setup. Another AI can't take the front desk's
+/// narrow tool list and deny rules (Claude's own settings): a front desk chat on it runs read only (no file changes, no
+/// commands) with only the board's tools. A normal chat on it gets the same access a Claude chat has. Both on the
+/// board's model for that AI. A normal Claude chat runs on its own account, not the one new runs use (Claude in Chrome
+/// then only on Chrome's account); the front desk keeps the account new runs use.
+fn fit_to_ai(setup: &mut RunSetup, profile: &Map<String, Value>, ai: &str, account: Option<String>, desk: bool) {
+    if ai != crate::provider::CLAUDE {
+        if desk {
+            setup.no_edit = true;
+            setup.no_commands = true;
+        }
+        (setup.model, setup.effort) = crate::provider::board_model(Some(profile), ai);
+    } else if !desk {
+        setup.account = account;
+    }
+}
+
 fn key(slug: &str, id: &str) -> String {
     format!("{slug}/{id}")
 }
@@ -796,19 +813,7 @@ impl QuickChats {
             }
             let mut setup = self.run_setup(&slug, &profile, &c, resume)?;
             let desk = setup.narrow.is_some() || js::truthy(c.get("frontDesk"));
-            if ai != crate::provider::CLAUDE {
-                // Another AI can't take the front desk's narrow tool list and deny rules (Claude's own settings): a front
-                // desk chat on it runs read only (no file changes, no commands) with only the board's tools. A normal
-                // chat gets the same access a Claude chat has. Both on the board's model for that AI.
-                if desk {
-                    setup.no_edit = true;
-                    setup.no_commands = true;
-                }
-                (setup.model, setup.effort) = crate::provider::board_model(Some(&profile), ai);
-            } else if !desk {
-                // A Claude chat runs on its own account, not the one new runs use (Claude in Chrome only on Chrome's).
-                setup.account = account;
-            }
+            fit_to_ai(&mut setup, &profile, ai, account, desk);
             setup.cwd = PathBuf::from(profile.get("path").and_then(Value::as_str).unwrap_or("."));
             // A normal chat (never the front desk) gets the ckanban connections on for its AI and board, under a claim
             // that ends with this reply's run.
@@ -1355,6 +1360,42 @@ mod tests {
         assert_eq!(spec.env.get("CKANBAN_FRONTDESK").map(String::as_str), Some("kb/x/secret"));
         let note = note_of(&spec.args);
         assert!(!note.contains("POSTHOG") && !note.contains("ask_keys") && !note.contains("ask_connection"), "{note}");
+    }
+
+    #[test]
+    fn front_desk_chats_stay_read_only_on_another_ai_and_normal_chats_get_full_access() {
+        let profile = json!({ "geminiModel": "gemini-x", "codexModel": "gpt-y", "codexEffort": "low" }).as_object().cloned().unwrap();
+        // The front desk on another AI: read only, on the board's model for it, never a pinned account.
+        let mut s = RunSetup { narrow: Some(Narrow::default()), ..Default::default() };
+        fit_to_ai(&mut s, &profile, crate::provider::GEMINI, None, true);
+        assert!(s.no_edit && s.no_commands);
+        assert_eq!(s.model.as_deref(), Some("gemini-x"));
+        // The front desk on Claude: as before (its narrow rights come from its hooks), on the account new runs use.
+        let mut s = RunSetup::default();
+        fit_to_ai(&mut s, &profile, crate::provider::CLAUDE, Some("b".into()), true);
+        assert!(!s.no_edit && !s.no_commands && s.account.is_none());
+        // A normal chat on Codex: the same access a Claude chat has, on the board's Codex model.
+        let mut s = RunSetup::default();
+        fit_to_ai(&mut s, &profile, crate::provider::CODEX, None, false);
+        assert!(!s.no_edit && !s.no_commands);
+        assert_eq!((s.model.as_deref(), s.effort.as_deref()), (Some("gpt-y"), Some("low")));
+        // A normal Claude chat: on its own account.
+        let mut s = RunSetup::default();
+        fit_to_ai(&mut s, &profile, crate::provider::CLAUDE, Some("b".into()), false);
+        assert_eq!(s.account.as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn a_chat_runs_on_its_own_ai_and_old_chats_on_claude_a() {
+        let list = Accounts::from_json(&json!({ "accounts": [{ "id": "default", "name": "A" }, { "id": "b", "name": "B" }], "active": "b" }));
+        let profile = json!({ "frontDeskProvider": "gemini" }).as_object().cloned().unwrap();
+        let c = |v: Value| v.as_object().cloned().unwrap();
+        assert_eq!(chat_ai(&profile, &c(json!({})), &list), ("claude", Some("default".into())), "an old chat: Claude A, not the account new runs use");
+        assert_eq!(chat_ai(&profile, &c(json!({ "ai": "claude:b" })), &list), ("claude", Some("b".into())));
+        assert_eq!(chat_ai(&profile, &c(json!({ "ai": "codex" })), &list), ("codex", None));
+        assert_eq!(chat_ai(&profile, &c(json!({ "ai": "claude:gone" })), &list), ("claude", None));
+        // The front desk keeps its board's pick whatever `ai` says.
+        assert_eq!(chat_ai(&profile, &c(json!({ "frontDesk": { "chatId": 1 }, "ai": "codex" })), &list), ("gemini", None));
     }
 
     #[tokio::test]
