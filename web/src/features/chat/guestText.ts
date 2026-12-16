@@ -159,8 +159,9 @@ export function turnNotes(t: GuestTurn, ticketAi = "The ticket's AI"): string[] 
  * guest alone, or "the guest or the ticket's AI" when both were working.
  */
 function savedNote(t: GuestTurn, ticketAi: string): string {
-  const m = /[^.]*version history[^.]*\./i.exec(t.statusLine ?? "");
-  if (m) return m[0].trim();
+  // Sentences end at a "." before a space or the end, so a name with a dot ("dr.who") stays whole.
+  const m = (t.statusLine ?? "").split(/(?<=\.)\s+/).find((s) => /version history/i.test(s));
+  if (m) return m.trim();
   const who = guestName(t);
   return t.bothWorked
     ? `Version history changed while ${who} worked (${who} or ${ticketAi} saved to it); the board did not undo it.`

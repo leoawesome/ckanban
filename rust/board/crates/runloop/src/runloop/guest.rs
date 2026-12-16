@@ -273,14 +273,15 @@ fn hash(s: &str) -> u64 {
 pub fn snap(dir: &Path, with_dirty: bool) -> Snap {
     let Some(_) = toplevel(dir) else { return Snap::default() };
     let head = git(dir, &["rev-parse", "HEAD"]).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-    // Only what a guest in this folder could move: its branch (by name, so a switch counts) and the stash. Other
-    // copies' branches, tags and the board's own refs are shared by the whole repository and move on their own.
+    // Only what a guest in this folder could move: its branch (by name, so a switch counts). Other copies' branches,
+    // tags, the stash and the board's own refs are shared by the whole repository and move on their own (the guest's
+    // git guard refuses a stash anyway).
     let branch = git(dir, &["symbolic-ref", "-q", "HEAD"]).map(|s| s.trim().to_string()).unwrap_or_default();
-    let mut which = vec!["--format=%(objectname) %(refname)", "refs/stash"];
-    if !branch.is_empty() {
-        which.push(&branch);
-    }
-    let refs = git(dir, &[&["for-each-ref"][..], &which].concat()).map(|s| hash(&format!("{branch}\n{s}")));
+    let refs = if branch.is_empty() {
+        Some(hash(""))
+    } else {
+        git(dir, &["for-each-ref", "--format=%(objectname) %(refname)", &branch]).map(|s| hash(&format!("{branch}\n{s}")))
+    };
     let dirty = if with_dirty { porcelain(dir).into_iter().collect() } else { HashMap::new() };
     Snap { git: true, head, refs, dirty }
 }
@@ -443,9 +444,17 @@ pub fn own_edits(events: &[Value], dir: &Path) -> HashSet<String> {
 
 /// Of the files changed in the folder during a guest's turn (`folder`), the guest's own: those its edit tools named
 /// (`own`), and of the rest those the ticket's AI didn't change in the same time (`ticket`: what it saved to version
-/// history and what its edit tools named), so a file only the guest's commands made still shows.
-pub fn guest_own_files(folder: Vec<(String, How)>, own: &HashSet<String>, ticket: &HashSet<String>) -> Vec<(String, How)> {
-    folder.into_iter().filter(|(p, _)| own.contains(p) || !ticket.contains(p)).collect()
+/// history and what its edit tools named), so a file only the guest's commands made still shows. A file the ticket's AI
+/// had changed when the guest began (`avoided`) always stays, so its "both changed" warning shows.
+pub fn guest_own_files(folder: Vec<(String, How)>, own: &HashSet<String>, ticket: &HashSet<String>, avoided: &[String]) -> Vec<(String, How)> {
+    folder.into_iter().filter(|(p, _)| own.contains(p) || avoided.contains(p) || !ticket.contains(p)).collect()
+}
+
+/// Whether the ticket's AI worked during a guest's turn that began at `start_ms`: its run was on when the guest began
+/// (`at_start`) or ended (`at_end`), or the ticket shows a run started since (`last_run_at`, its `lastRunAt` or
+/// `runStartedAt`), one that began and ended inside the guest's turn.
+pub fn ticket_worked(at_start: bool, at_end: bool, last_run_at: &[Option<&Value>], start_ms: f64) -> bool {
+    at_start || at_end || last_run_at.iter().any(|v| ckanban_core::time::value_ms(*v).is_some_and(|ms| ms >= start_ms))
 }
 
 /// The "saved to version history" line of a guest's turn: the guest when only it was working, "the guest or the
@@ -1061,9 +1070,15 @@ impl RunLoop {
         // have written over the other.
         // Only the guest's own: what its edit tools named, and of the rest what the ticket's AI didn't change meanwhile
         // (its saves, since a guest can't save, and its own edits).
-        let ticket_busy = mid.is_some() || self.run_of(slug, id).is_some();
+        let running = self.run_of(slug, id).is_some();
         let (d, st2, me, own_ev, activity) = (dirp.clone(), start.clone(), self.clone(), out.clone(), self.tickets.ticket_dir(slug, id).join("activity.jsonl"));
-        let (files, end) = tokio::task::spawn_blocking(move || {
+        let (sl, i2, av) = (slug.to_string(), id.to_string(), avoided.clone().unwrap_or_default());
+        let at_start = mid.is_some();
+        let (files, end, ticket_busy) = tokio::task::spawn_blocking(move || {
+            // A ticket run that began and ended inside the guest's turn shows only on the ticket.
+            let now_t = me.get(&sl, &i2);
+            let runs = now_t.as_ref().map(|t| [t.get("lastRunAt"), t.get("runStartedAt")]).unwrap_or([None, None]);
+            let ticket_busy = ticket_worked(at_start, running, &runs, start_ms);
             let folder = turn_files(&d, start_ms, st2.head.as_deref(), Some(&st2.dirty));
             let end = snap(&d, false);
             let own = own_edits(&own_ev.events, &d);
@@ -1074,7 +1089,7 @@ impl RunLoop {
                 Vec::new()
             };
             let ticket = ticket_changes(&d, st2.head.as_deref(), end.head.as_deref(), ticket_busy, edits);
-            (guest_own_files(folder, &own, &ticket), end)
+            (guest_own_files(folder, &own, &ticket, &av), end, ticket_busy)
         })
         .await
         .unwrap_or_default();
@@ -1791,7 +1806,7 @@ mod tests {
         let mut ticket = saved_between(p, before.head.as_deref(), after.head.as_deref());
         ticket.insert("dates.test.ts".into());
         let folder = turn_files(p, since, before.head.as_deref(), Some(&before.dirty));
-        let list = guest_own_files(folder, &own, &ticket);
+        let list = guest_own_files(folder, &own, &ticket, &[]);
         assert_eq!(list, vec![("notes.md".to_string(), "added"), ("paging.ts".to_string(), "changed")]);
         assert_eq!(own, HashSet::from(["paging.ts".to_string()]));
     }
@@ -1815,15 +1830,42 @@ mod tests {
         let after = snap(p, false);
         let folder = turn_files(p, since, before.head.as_deref(), Some(&before.dirty));
         let idle = ticket_changes(p, before.head.as_deref(), after.head.as_deref(), false, Vec::new());
-        assert_eq!(guest_own_files(folder.clone(), &HashSet::new(), &idle), vec![("a.txt".to_string(), "changed")], "the ticket's AI was idle");
+        assert_eq!(guest_own_files(folder.clone(), &HashSet::new(), &idle, &[]), vec![("a.txt".to_string(), "changed")], "the ticket's AI was idle");
         let busy = ticket_changes(p, before.head.as_deref(), after.head.as_deref(), true, vec!["b.txt".into()]);
         assert_eq!(busy, HashSet::from(["a.txt".to_string(), "b.txt".to_string()]));
-        assert!(guest_own_files(folder, &HashSet::new(), &busy).is_empty());
+        assert!(guest_own_files(folder, &HashSet::new(), &busy, &[]).is_empty());
     }
 
-    /// Live check case C: a branch or tag moving elsewhere in the repository is not this folder saving.
+    /// Review: a file the ticket's AI changed before the guest began (`avoided`, so also in its run's edits) and the
+    /// guest then changed by a command stays the guest's, so its "both changed" warning shows.
     #[test]
-    fn only_head_its_branch_and_the_stash_count_as_saving() {
+    fn a_file_the_ticket_ai_changed_before_stays_the_guests() {
+        let folder = vec![("shared.txt".to_string(), "changed"), ("theirs.txt".to_string(), "changed")];
+        let ticket = HashSet::from(["shared.txt".to_string(), "theirs.txt".to_string()]);
+        let avoided = vec!["shared.txt".to_string()];
+        let list = guest_own_files(folder, &HashSet::new(), &ticket, &avoided);
+        assert_eq!(list, vec![("shared.txt".to_string(), "changed")]);
+        let (files, both) = guest_files(list, &avoided, false);
+        assert_eq!((files.len(), both), (1, vec!["shared.txt".to_string()]));
+    }
+
+    /// Review: a ticket run that starts and ends inside the guest's turn is the ticket's AI working.
+    #[test]
+    fn a_short_ticket_run_inside_the_guests_turn_counts_as_working() {
+        let start = ckanban_core::time::parse_date("2026-12-16T10:00:00.000Z").unwrap();
+        let later = json!("2026-12-16T10:01:00.000Z");
+        let earlier = json!("2026-12-16T09:59:00.000Z");
+        assert!(ticket_worked(true, false, &[], start));
+        assert!(ticket_worked(false, true, &[], start));
+        assert!(ticket_worked(false, false, &[Some(&later), None], start), "a run started after the guest began");
+        assert!(ticket_worked(false, false, &[Some(&earlier), Some(&later)], start));
+        assert!(!ticket_worked(false, false, &[Some(&earlier), Some(&Value::Null), None], start), "only runs before the guest began");
+    }
+
+    /// Live check case C: a branch or tag moving elsewhere in the repository is not this folder saving, nor the stash
+    /// (every copy of the repository shares it, and the guest's git guard refuses one).
+    #[test]
+    fn only_head_and_its_branch_count_as_saving() {
         let d = tempfile::tempdir().unwrap();
         let p = d.path();
         git_ok(p, &["init", "-q"]);
@@ -1840,10 +1882,13 @@ mod tests {
         git_ok(p, &["tag", "t1"]);
         let same = snap(p, false);
         assert_eq!((same.head.clone(), same.refs), (before.head.clone(), before.refs), "nothing this folder could move moved");
-        // The stash moves.
+        // Another copy's stash.
         std::fs::write(p.join("a.txt"), "2").unwrap();
         git_ok(p, &["stash", "push", "-q"]);
-        assert_ne!(snap(p, false).refs, before.refs, "a stash counts");
+        assert_eq!(snap(p, false).refs, before.refs, "a stash doesn't count");
+        // This folder's branch moves.
+        git_ok(p, &["commit", "-q", "--allow-empty", "-m", "three"]);
+        assert_ne!(snap(p, false).refs, before.refs, "its branch counts");
     }
 
     /// Live check cases A and C: say who saved only when it could have been the guest.

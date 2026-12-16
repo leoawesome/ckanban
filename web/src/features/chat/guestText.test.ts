@@ -134,3 +134,9 @@ test("live check A: when both AIs worked, the card says either could have saved,
   expect(turnNotes(turn({ status: "cut", savedToHistory: true, bothWorked: true }), "Claude").slice(1)).toEqual([server]);
   expect(turnNotes(turn({ status: "cut", savedToHistory: true, bothWorked: false }), "Claude").slice(1)).toEqual(["Codex saved to version history; the board did not undo it."]);
 });
+
+test("the saved sentence keeps a guest name with a dot whole", () => {
+  const saved = "dr.who saved to version history; the board did not undo it.";
+  const t = turn({ kind: "teammate", teammate: "dr.who", key: "dr.who", savedToHistory: true, statusLine: `Claude gets dr.who's answer with your next message. ${saved}` });
+  expect(turnNotes(t, "Claude")).toEqual([saved]);
+});

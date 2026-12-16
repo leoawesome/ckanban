@@ -1872,9 +1872,11 @@ Run facts the contract tests pin down (`test/contract/runs-*.test.ts`):
   30: of the files changed in the folder meanwhile, those its edit tools named (Edit, Write, Delete, a Codex change's
   every file), and of the rest those the ticket's AI neither saved to version history nor edited in its run; none when
   it only read; `both: true`, listed first: the ticket's AI had changed the file in its own turn too, so
-  one may have written over the other), moreFiles, savedToHistory (HEAD, the folder's current branch or
-  `refs/stash` moved during the turn, and the guest could edit; other branches, tags and refs never count; always false
-  for a guest that only read), bothWorked (the ticket's AI worked at the same time, so it may be the one that saved), costUsd? (Claude only), notePending, noteAt, hasAnswer}`; the answer body is a line of
+  one may have written over the other; such a file always stays listed), moreFiles, savedToHistory (HEAD or the
+  folder's current branch moved during the turn, and the guest could edit; other branches, tags, the stash (shared by
+  every copy of the repository; the guest's git guard refuses one) and other refs never count; always false for a guest
+  that only read), bothWorked (the ticket's AI worked at the same time: its run was on when the guest began or ended, or
+  a run of it started during the guest's turn, so it may be the one that saved), costUsd? (Claude only), notePending, noteAt, hasAnswer}`; the answer body is a line of
   `guest-turns.jsonl`. `statusLine` while it works: "Codex is answering. Claude is mid-turn and changed 2 files, so
   Codex leaves those alone."; done: "Claude gets Codex's answer with your next message." (plus "Codex saved to version
   history; the board did not undo it." when `savedToHistory` and only the guest worked, or "Version history changed
