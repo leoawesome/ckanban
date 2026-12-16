@@ -125,7 +125,7 @@ export function newTicketKey(e: Keys): NewTicketKey | null {
   }
 }
 
-/** ⌘⇧O (Ctrl+Shift+O off Mac) with the Claude chat open: start a new chat, even while typing. */
+/** ⌘⇧O (Ctrl+Shift+O off Mac) with an AI chat window open: start a new chat, even while typing. */
 export function isNewChatKey(e: Keys): boolean {
   return (e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && !e.isComposing && e.key.toLowerCase() === "o";
 }
@@ -158,17 +158,18 @@ export function stepTab<T>(tabs: T[], current: T, delta: number): T | null {
 type PlainKeys = { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; isComposing?: boolean };
 const plain = (e: PlainKeys) => !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing;
 
-/** Focus is inside the floating panel (Terminal, Files, Team) or a phone panel: the board's single keys stay quiet there. */
+/** Focus is inside the floating panel (Terminal, Files, Team), the AI chat window or a phone panel: the board's single
+ *  keys stay quiet there. */
 export function inDock(e: { target: EventTarget | null }): boolean {
   const el = e.target as { closest?: (sel: string) => unknown } | null;
-  return !!el?.closest?.(".side-panels, .phone-panels");
+  return !!el?.closest?.(".side-panels, .ai-chat, .ai-choose, .phone-panels");
 }
 
 /**
  * N, ? and B also work while a ticket panel has the keyboard (not while typing): new ticket, this list, board picker;
- * and F and T open the Files and Team panel beside the ticket.
+ * F and T open the Files and Team panel beside the ticket, and C the first floating AI's chat.
  */
-export type PanelBoardKey = "new" | "shortcuts" | "boards" | "files" | "team";
+export type PanelBoardKey = "new" | "shortcuts" | "boards" | "files" | "team" | "chat";
 export function panelBoardKey(e: PlainKeys): PanelBoardKey | null {
   if (!plain(e)) return null;
   switch (e.key) {
@@ -177,6 +178,7 @@ export function panelBoardKey(e: PlainKeys): PanelBoardKey | null {
     case "b": case "B": return "boards";
     case "f": case "F": return "files";
     case "t": case "T": return "team";
+    case "c": case "C": return "chat";
     default: return null;
   }
 }
@@ -231,7 +233,7 @@ export function listKey(e: PlainKeys & { shiftKey: boolean; code?: string }): Li
 }
 
 /**
- * Single keys in the quick Claude chat (the Claude side panel, computer only), when its keyboard focus isn't in a text box:
+ * Single keys in an AI chat window (computer only), when its keyboard focus isn't in a text box:
  * O new chat, , / K previous chat, . / J next chat, M or / to the message box.
  */
 export type QuickChatKey = "new" | "prev" | "next" | "compose";

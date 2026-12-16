@@ -117,6 +117,10 @@ export function Logo({ size = 22 }: { size?: number }) {
 export const LoopIcon = (p: IconProps) => svg(<path d="M3 8a5 5 0 0 1 8.6-3.4M13 8a5 5 0 0 1-8.6 3.4M11.8 2v3h-3M4.2 14v-3h3" />, p);
 /** Fill the side column with one panel, and back. */
 export const MaximizeIcon = (p: IconProps) => svg(<path d="M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9" />, p);
+/** Minimise (the floating AI chat window). */
+export const MinusIcon = (p: IconProps) => svg(<path d="M3.5 8h9" />, p);
+/** A drag handle (the floating AIs chooser's rows). */
+export const GripIcon = (p: IconProps) => svg(<><circle cx="6" cy="4" r=".6" /><circle cx="10" cy="4" r=".6" /><circle cx="6" cy="8" r=".6" /><circle cx="10" cy="8" r=".6" /><circle cx="6" cy="12" r=".6" /><circle cx="10" cy="12" r=".6" /></>, p);
 export const RestoreIcon = (p: IconProps) => svg(<path d="M13.5 6.5h-4v-4M9.5 6.5L14 2M2.5 9.5h4v4M6.5 9.5L2 14" />, p);
 /** The side panel column (the Panels button). */
 export const PanelsIcon = (p: IconProps) => svg(<><rect x="2" y="2.5" width="12" height="11" rx="1.8" /><path d="M9.5 2.5v11M9.5 8H14" /></>, p);

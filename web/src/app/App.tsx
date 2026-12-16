@@ -6,7 +6,7 @@ import { orderBoards } from "../lib/boardOrder";
 import { useViewportFit } from "../lib/sheet";
 import { markOpened } from "../features/board/cardState";
 import { setLearnedVersions } from "../lib/models";
-import { api, copy, onReconnect, subscribe, waitsForSlot, type Health, type InboxItem, type Job, type McpState, type Profile, type Schedule, type Status, type Ticket } from "../lib/api";
+import { api, copy, DEFAULT_CHAT_AI, onReconnect, subscribe, waitsForSlot, type Health, type InboxItem, type Job, type McpState, type Profile, type Schedule, type Status, type Ticket } from "../lib/api";
 import { avatarColor, avatarLetter } from "../features/avatar/avatar";
 import { BugReportDialog } from "../features/settings/BugReportDialog";
 import { AutomationsDialog } from "../features/schedules/AutomationsDialog";
@@ -16,7 +16,7 @@ import { HeaderMenu, type MenuItem } from "./HeaderMenu";
 import { ThemePicker } from "./ThemePicker";
 import { boardTags, hasTags, parseSearch, tagStyle } from "../features/board/tagText";
 import { TagFilter } from "../features/board/Tags";
-import { AtIcon, BellIcon, BugIcon, CheckIcon, ClockIcon, CloseIcon, CopyIcon, DeviceIcon, DevicesIcon, GlobeIcon, FolderIcon, InboxIcon, SlidersIcon, KeyboardIcon, LinkIcon, LoopIcon, Logo, PlugIcon, PlusIcon, SearchIcon, TeamIcon, TerminalIcon } from "../components/icons";
+import { AtIcon, BellIcon, BugIcon, ChatIcon, CheckIcon, ClockIcon, CloseIcon, CopyIcon, DeviceIcon, DevicesIcon, GlobeIcon, FolderIcon, InboxIcon, SlidersIcon, KeyboardIcon, LinkIcon, LoopIcon, Logo, PlugIcon, PlusIcon, SearchIcon, TeamIcon, TerminalIcon } from "../components/icons";
 import { Inbox, type InboxHelper } from "../features/helper/Inbox";
 import { InboxPage } from "../features/helper/InboxPage";
 import type { SnoozeLength } from "../lib/snooze";
@@ -40,6 +40,11 @@ import { LookArea } from "../features/looks/LookView";
 import { useBoardShowing, useLookChoice } from "../features/looks/lookChoice";
 import { markLeaving } from "../features/ship/shipFx";
 import { QuickChatPane } from "../features/quickchat/QuickChat";
+import { FloatingChats } from "../features/quickchat/FloatingChats";
+import { FloatChooser } from "../features/quickchat/AiPick";
+import { useFloatingAis, useReplyDots } from "../features/quickchat/useFloatingAis";
+import { aiName, firstAi } from "../features/quickchat/floatingAis";
+import { useSavedAvatars } from "../features/avatar/AvatarFace";
 import { usePhone } from "../hooks/usePhone";
 import { StatusPill, UsageBox, type UsageRequest } from "../features/usage/UsagePill";
 import { useUsageAlert } from "../features/usage/PlanUsage";
@@ -96,7 +101,7 @@ import { hashMoved, helperApi, messagesRoute, MESSAGES_HASH, setHelperStatus, ta
 import { backFromMessage, backToBoard, settleMessagesEntry } from "../features/chat/msgNav";
 import { HelperNotice, MessagePage } from "../features/chat/Messages";
 import { AlertsPage } from "../features/chat/Alerts";
-import { LAST_PROFILE, SAMPLE_OFFER, NO_VIA, sameMap, FILTERS, type FilterId, DISMISSED, readDismissed, tildePath, quiet, readLast, checkinOffer } from "./appState";
+import { ASK_AI_KEY, LAST_PROFILE, SAMPLE_OFFER, NO_VIA, sameMap, FILTERS, type FilterId, DISMISSED, readDismissed, tildePath, quiet, readLast, checkinOffer } from "./appState";
 import { parseHash, hashFor, refocusCard } from "./hash";
 import { useInboxActions } from "./useInboxActions";
 import { useCardMoves } from "./useCardMoves";
@@ -218,12 +223,32 @@ export function App() {
     if (panels.state.open === id) return panels.close();
     openPanel(id, id === "team" && learnedNew ? { action: "learned" } : undefined);
   };
+  // The AIs that float as chats (app wide), the chat window open on a computer, the AI the phone's Ask tab talks to.
+  const floatingAis = useFloatingAis();
+  const [aiOpen, setAiOpen] = useState<string | null>(null);
+  const [aiChooser, setAiChooser] = useState(false);
+  // ⋯ "Chat with…": opens the window with its AI switch open.
+  const [aiSwitchRequest, setAiSwitchRequest] = useState(0);
+  const [askAi, setAskAi] = useState<string | null>(() => {
+    try { return localStorage.getItem(ASK_AI_KEY); } catch { return null; }
+  });
+  const pickAskAi = (id: string) => {
+    setAskAi(id);
+    try { localStorage.setItem(ASK_AI_KEY, id); } catch {}
+  };
   /**
-   * Quick chats with an AI (`aiId` like "claude:default" or "codex"; none: the first one): the Ask tab on phones.
-   * On computers it does nothing yet: the floating AI chat task fills it in.
+   * Quick chats with an AI (`aiId` like "claude:default" or "codex"; none: the first floating one, else the first on
+   * this Mac): the Ask tab on phones, its chat window on computers. `pick`: with the AI switch open.
    */
-  const openAiChat = (_aiId?: string) => {
-    if (phoneRef.current) setPhoneTab("ask");
+  const openAiChat = (aiId?: string, pick?: boolean) => {
+    const id = aiId ?? firstAi(floatingAis.ais)?.id ?? DEFAULT_CHAT_AI;
+    if (phoneRef.current) {
+      if (aiId) pickAskAi(aiId);
+      setPhoneTab("ask");
+      return;
+    }
+    setAiOpen(id);
+    if (pick) setAiSwitchRequest(Date.now());
   };
   const [mcp, setMcp] = useState<McpState | null>(null);
   const [connections, setConnections] = useState(false);
@@ -542,7 +567,7 @@ export function App() {
   const {
     live,
   } = useAppKeys({
-    automationsOpen, connections, newTicket, openId, openPanel, profileDialog, profiles, schedulesOpen,
+    automationsOpen, connections, newTicket, openChat: () => openAiChat(), openId, openPanel, profileDialog, profiles, schedulesOpen,
     searchRef, setBoardSwitcher, setCmdCard, setCommandBar, setInboxRequest, setMoveAsk, setNewTicket, setShortcuts,
     slug, switchBoard, tickets,
   });
@@ -658,6 +683,10 @@ export function App() {
   );
 
   const profile = useMemo(() => profiles?.find((p) => p.slug === slug) ?? null, [profiles, slug]);
+  // The phone's Ask tab talks to the AI last picked there while it floats, else the first floating one.
+  const phoneAi = (floatingAis.ais ? floatingAis.ais.find((a) => a.id === askAi && a.floating)?.id ?? firstAi(floatingAis.ais)?.id : askAi) ?? DEFAULT_CHAT_AI;
+  const replyDots = useReplyDots(slug, phone ? (phoneTab === "ask" ? phoneAi : null) : aiOpen);
+  const savedAvatars = useSavedAvatars();
   // The Looks list, with New look on this board and its open look tickets.
   // A look ticket this browser started on another board opens there, the Inbox's way.
   const openLookTicketOn = useCallback((board: string, id: string) => {
@@ -818,7 +847,7 @@ export function App() {
   } = useCardMoves({
     live, loadTickets, setError, setTickets, slug, slugRef, tickets,
   });
-  live.current = { profiles, tickets, markDone, toggleStar, togglePin, inboxCount: inbox.length + snoozed.length };
+  live.current = { openChat: () => openAiChat(), profiles, tickets, markDone, toggleStar, togglePin, inboxCount: inbox.length + snoozed.length };
 
   const mcpAttention = mcp?.servers.filter((s) => s.attention).length ?? 0;
   const scheduleFails = schedules?.filter((s) => s.lastError).length ?? 0;
@@ -861,8 +890,13 @@ export function App() {
     { label: "Terminal", icon: <TerminalIcon size={14} />, onSelect: () => openPanel("terminal") },
     { label: "Files", icon: <FolderIcon size={14} />, separator: true, onSelect: () => openPanel("files") },
   ] : [];
+  const aiItems: MenuItem[] = profile ? [
+    { label: "Chat with…", icon: <ChatIcon size={14} />, hint: phone ? undefined : "C", title: "Chat with any AI on this Mac in this board's folder", onSelect: () => openAiChat(undefined, true) },
+    { label: "Choose floating AIs…", icon: <ChatIcon size={14} />, separator: true, title: "Which AIs float as chats, and their order", onSelect: () => setAiChooser(true) },
+  ] : [];
   const menuItems: MenuItem[] = [
     ...toolItems,
+    ...aiItems,
           ...(profile ? [{
             label: "Schedules", icon: <ClockIcon />, onSelect: () => openSchedules(),
             title: scheduleFails ? `${scheduleFails} schedule${scheduleFails === 1 ? "" : "s"} could not start their last run`
@@ -973,8 +1007,12 @@ export function App() {
       { id: "new", label: "New ticket", keys: ["N"], icon: <PlusIcon size={14} />, run: () => setNewTicket(true) },
       { id: "dock", label: "Open terminal", keys: ["Ctrl", "`"], icon: <TerminalIcon size={14} />, hint: open?.worktree ? "in this ticket's copy" : "in the board folder", run: () => openPanel("terminal") },
       { id: "files", label: "Open files", keys: ["F"], icon: <FolderIcon size={14} />, hint: open?.worktree ? "this ticket's copy" : "browse this folder", run: () => openPanel("files") },
-      // Computers get their quick chat entry back with the floating AI chats (openAiChat does nothing there yet).
-      ...(phone ? [{ id: "chat", label: "Quick AI chat", hint: "the Ask tab", run: () => openAiChat() }] : []),
+      // A chat with any AI on this Mac, floating or not, and the chooser.
+      ...(floatingAis.ais ?? []).map((a) => ({
+        id: `chat-${a.id}`, label: `Chat with ${aiName(a, savedAvatars)}`, icon: <ChatIcon size={14} />, hint: phone ? "the Ask tab" : a.floating ? "floating" : "not floating",
+        ...(firstAi(floatingAis.ais)?.id === a.id && !phone ? { keys: ["C"] } : {}), run: () => openAiChat(a.id),
+      })),
+      { id: "ai-chooser", label: "Choose floating AIs…", icon: <ChatIcon size={14} />, hint: "which AIs float, their order", run: () => setAiChooser(true) },
     ] : []),
     ...(profile ? [
       { id: "team", label: "Open Team", keys: ["T"], icon: <TeamIcon size={14} />, hint: "teammates, squads, huddles", run: () => openPanel("team") },
@@ -1183,7 +1221,8 @@ export function App() {
         </div>
       ) : (
         phone && phoneTab === "ask" ? (
-          <QuickChatPane key={profile.slug} profile={profile} phone onOpenTicket={(id) => openTicket(id)} onBack={() => setPhoneTab("board")} />
+          <QuickChatPane key={`${profile.slug}:${phoneAi}`} profile={profile} phone onOpenTicket={(id) => openTicket(id)} onBack={() => setPhoneTab("board")}
+            ai={phoneAi} ais={floatingAis.ais} fresh={replyDots} onSwitchAi={pickAskAi} onChoose={() => setAiChooser(true)} />
         ) : phone && phoneTab === "inbox" ? (
           <InboxPage {...inboxProps} onSetupPush={() => setNotifications(true)} />
         ) : phone && phoneTab === "team" ? (
@@ -1309,6 +1348,13 @@ export function App() {
         <Suspense fallback={null}>
           <SidePanels key={profile.slug} {...panelProps(profile)} windowWidth={windowWidth} ticketWidth={shownTicketWidth} top={topbarBottom} />
         </Suspense>
+      )}
+      {profile && !phone && (
+        <FloatingChats profile={profile} ais={floatingAis.ais} open={aiOpen} fresh={replyDots} chooser={aiChooser} switchRequest={aiSwitchRequest} rightCover={rightCover}
+          onOpen={setAiOpen} onChooser={setAiChooser} onSave={floatingAis.save} onOpenTicket={(id) => openTicket(id)} />
+      )}
+      {phone && aiChooser && floatingAis.ais && (
+        <FloatChooser ais={floatingAis.ais} phone onSave={floatingAis.save} onClose={() => setAiChooser(false)} />
       )}
       </div>
 

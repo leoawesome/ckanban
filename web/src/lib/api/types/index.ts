@@ -5,6 +5,7 @@ export * from "./claudeSignin";
 export * from "./connections";
 export * from "./disk";
 export * from "./files";
+export * from "./floatingAis";
 export * from "./helper";
 export * from "./huddle";
 export * from "./schedules";

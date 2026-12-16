@@ -2,6 +2,7 @@ import type { AutomationProposal } from "../../../features/schedules/automationT
 import type { ChatCacheInfo } from "../../../features/chat/cacheNote";
 import type { SetupResult } from "./board";
 import type { ConnectAsk, KeysAsk } from "./connections";
+import type { AccountBlock } from "./floatingAis";
 import type { RosterEntry, SquadProposal, TeammateProposal } from "./huddle";
 import type { Handoff, Proposal, Question } from "./ticket";
 
@@ -39,6 +40,10 @@ export interface QuickChat {
   activity: string | null;
   /** Messages waiting for a board restart to finish. */
   waiting: number;
+  /** The AI the chat runs on (`claude:<account id>`, `codex`, `gemini`, `grok`); none: `claude:default`. */
+  ai?: string;
+  /** A reply that couldn't start because its Claude account is out, signed out or gone; `unsent` the message it would have sent. Cleared by the next message. */
+  accountBlock?: (AccountBlock & { unsent: string }) | null;
   /** Set on a Telegram front desk chat: no key or Connect boxes there. */
   frontDesk?: unknown;
   /** Key boxes (ask_keys) answered, by entry uuid: the names saved, or self for "I'll do it myself". */

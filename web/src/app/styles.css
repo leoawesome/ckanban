@@ -227,6 +227,13 @@
   --seat-w: 140px;
   --strip-seat-w: 68px;
   --felt-h: 76px;
+  /* The floating AI chats (FloatingChats.tsx): a face, the chat window and its bigger width, and the room kept above
+     the window (the top bar and the gaps). */
+  --ai-face: 52px;
+  --ai-chat-w: 400px;
+  --ai-chat-h: 620px;
+  --ai-chat-big-w: 680px;
+  --ai-chat-top: 92px;
   /* Motion: hover and exits, menus and chips, dialogs and sheets. Arrivals ease out, exits ease in. */
   --dur-fast: 120ms;
   --dur-base: 180ms;
@@ -242,6 +249,8 @@
   --z-badge: 30;
   --z-panel: 40;
   --z-side-panel: 42;
+  /* The floating AI faces and their chat window: over the panel and the ticket panel, under dialogs and toasts. */
+  --z-ai-float: 44;
   --z-ship: 45;
   --z-modal: 50;
   --z-sheet: 60;
@@ -5015,6 +5024,136 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
 .qc-sheet .qc-row { padding: var(--sp-3h) var(--sp-4); font-size: var(--fs-lg); min-height: 48px; justify-content: center; }
 .qc-sheet .qc-row-meta { font-size: var(--fs-sm); }
 .qc-sheet-new { color: var(--accent-text); font-weight: 600; }
+/* ---- Floating AI chats (features/quickchat/FloatingChats.tsx, AiPick.tsx): a face per floating AI at the bottom
+   right, left of the open panel and ticket panel (--right-cover), and the chat window beside them. Layer --z-ai-float:
+   above the board, the panel and the ticket panel, below dialogs, menus and toasts. ---- */
+.ai-stack {
+  position: fixed; z-index: calc(var(--z-ai-float) + 1); bottom: var(--sp-5);
+  right: min(calc(var(--right-cover, 0px) + var(--sp-5)), calc(100vw - var(--ai-face) - var(--sp-5)));
+  display: flex; flex-direction: column; align-items: center; gap: var(--sp-3h); transition: right var(--dur-base) var(--ease-out);
+}
+.ai-edit {
+  height: 28px; padding: 0 var(--sp-3h); border-radius: var(--r-pill); border: 1px solid var(--border); background: var(--surface); color: var(--muted);
+  font-size: var(--fs-xs); cursor: pointer; box-shadow: var(--shadow-sm); opacity: 0; pointer-events: none; transition: opacity var(--dur-fast);
+}
+.ai-edit:hover { color: var(--text); }
+.ai-edit:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ai-stack:is(:hover, :focus-within, .editing) .ai-edit { opacity: 1; pointer-events: auto; }
+.ai-fab {
+  position: relative; width: var(--ai-face); height: var(--ai-face); padding: 0; border-radius: 50%; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text); box-shadow: var(--shadow-pop); cursor: pointer; display: grid; place-items: center;
+  font-size: var(--fs-md); font-weight: 700; transition: transform var(--dur-fast) var(--ease-out);
+}
+.ai-fab:hover { transform: scale(1.06); }
+.ai-fab:active { transform: scale(0.96); }
+.ai-fab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ai-fab.on { outline: 3px solid var(--accent); outline-offset: 2px; }
+.ai-face-img { position: relative; display: inline-grid; place-items: center; width: var(--av); height: var(--av); flex: none; }
+.ai-face-img > .av { clip-path: circle(50%); }
+.ai-letter {
+  position: absolute; right: -3px; bottom: -3px; min-width: 20px; height: 20px; padding: 0 var(--sp-1); border-radius: var(--r-pill);
+  background: var(--text); color: var(--surface); font-size: var(--fs-2xs); font-weight: 700; line-height: 16px; text-align: center;
+  border: 2px solid var(--bg);
+}
+.ai-menu .ai-letter, .ai-choose .ai-letter, .ai-who .ai-letter, .ai-more-menu .ai-letter { min-width: 16px; height: 16px; line-height: 12px; right: -4px; bottom: -4px; font-size: var(--fs-2xs); }
+.ai-dot { position: absolute; top: 0; right: 0; width: 14px; height: 14px; border-radius: 50%; background: var(--ok); border: 2px solid var(--bg); }
+.ai-tip {
+  position: absolute; right: calc(100% + var(--sp-3)); top: 50%; transform: translateY(-50%); z-index: var(--z-tip); pointer-events: none;
+  padding: var(--sp-2) var(--sp-3); border-radius: var(--r-sm); background: var(--text); color: var(--surface); font-size: var(--fs-xs);
+  font-weight: 600; white-space: nowrap; opacity: 0; visibility: hidden; transition: opacity var(--dur-fast) var(--ease-out), visibility 0s linear var(--dur-fast);
+}
+.ai-fab:is(:hover, :focus-visible) .ai-tip { opacity: 1; visibility: visible; transition: opacity var(--dur-fast) var(--ease-out) var(--dur-base), visibility 0s linear var(--dur-base); }
+.ai-more { background: var(--surface-2); }
+.ai-more-wrap { position: relative; }
+.ai-more-menu { position: absolute; right: calc(100% + var(--sp-3)); bottom: 0; top: auto; left: auto; width: 240px; z-index: var(--z-menu); }
+.ai-menu-row { display: flex; align-items: center; gap: var(--sp-3h); min-height: var(--tap); }
+.ai-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; text-align: left; }
+.ai-row-text b { font-size: var(--fs-md); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ai-row-text small { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* The chat window: beside the faces (at the right edge when none float), the bigger size wider and taller. */
+.ai-chat {
+  position: fixed; z-index: var(--z-ai-float); bottom: var(--sp-5); right: var(--sp-5); width: var(--ai-chat-w);
+  height: min(var(--ai-chat-h), calc(100vh - var(--ai-chat-top)));
+  display: flex; flex-direction: column; overflow: hidden; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md);
+  box-shadow: var(--shadow-panel); animation: fade-in var(--dur-fast) var(--ease-out); transition: right var(--dur-base) var(--ease-out);
+}
+.ai-chat.big { height: calc(100vh - var(--ai-chat-top)); }
+@media (prefers-reduced-motion: reduce) { .ai-stack, .ai-chat, .ai-fab, .ai-tip, .ai-edit { transition: none; animation: none; } }
+.qc-float { flex-direction: column; flex: 1; min-height: 0; position: relative; }
+.qc-float:focus { outline: none; }
+.qc-float-head { display: flex; align-items: center; gap: var(--sp-1); padding: var(--sp-2) var(--sp-2h) var(--sp-2) var(--sp-2); border-bottom: 1px solid var(--border); flex: none; }
+.qc-hbtn { width: 34px; height: 34px; display: inline-grid; place-items: center; color: var(--muted); border-radius: var(--r-sm); flex: none; }
+.qc-hbtn:hover, .qc-hbtn.on { background: var(--surface-2); color: var(--text); }
+.qc-float-head .header-menu .icon-btn { width: 34px; height: 34px; }
+.ai-switch { position: relative; flex: 1; min-width: 0; }
+.ai-who {
+  display: flex; align-items: center; gap: var(--sp-3); width: 100%; min-width: 0; padding: var(--sp-2) var(--sp-2h); border: 0; border-radius: var(--r-sm);
+  background: none; color: inherit; cursor: pointer; text-align: left;
+}
+.ai-who:hover { background: var(--surface-2); }
+.ai-who:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ai-who > svg { color: var(--muted); flex: none; }
+.ai-who-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ai-who-text b { font-size: var(--fs-md); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ai-who-text small { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ai-menu { position: absolute; top: calc(100% + var(--sp-2)); left: 0; right: auto; width: 300px; z-index: var(--z-menu); }
+.ai-menu-head { padding: var(--sp-2h) var(--sp-3h) var(--sp-2); font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
+.ai-menu-check { width: 16px; flex: none; color: var(--accent-text); display: inline-grid; place-items: center; }
+.qc-where {
+  display: flex; align-items: center; gap: var(--sp-2h); padding: var(--sp-2h) var(--sp-3h); border-bottom: 1px solid var(--border);
+  font-size: var(--fs-xs); color: var(--muted); flex: none; min-width: 0;
+}
+.qc-where span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qc-float-body { flex: 1; min-height: 0; display: flex; position: relative; background: var(--chat-bg); }
+.qc-float .qc-thread .chat-log { padding: var(--sp-4) var(--sp-4) var(--sp-3h); }
+.qc-float .qc-thread .composer { margin: 0 var(--sp-3h) var(--sp-3h); }
+.qc-float .qc-thread .undo-bar, .qc-float .qc-make, .qc-float .qc-block { margin: 0 var(--sp-3h) var(--sp-3); }
+.qc-hist { position: absolute; inset: 0; width: auto; border-right: 0; background: var(--surface); z-index: var(--z-raised); padding: var(--sp-3); }
+.qc-hist-head { padding: var(--sp-2) var(--sp-3h) var(--sp-2h); font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
+.banner.inline.qc-block { display: flex; align-items: center; gap: var(--sp-3); margin: 0 max(var(--sp-5), calc((100% - var(--thread-max)) / 2)) var(--sp-3); background: var(--warn-soft); color: var(--text); }
+.qc-block > span:first-child { flex: 1; min-width: 0; }
+.qc-phone .qc-block { margin: 0 var(--sp-3) var(--sp-3); font-size: var(--fs-md); }
+.qc-phone .qc-where { padding: var(--sp-2h) var(--sp-4); }
+
+/* The phone's Ask tab: a chip per floating AI, then Edit. */
+.ai-chips {
+  display: flex; gap: var(--sp-3); padding: var(--sp-3h) var(--sp-4); overflow-x: auto; flex: none; border-bottom: 1px solid var(--border);
+  background: var(--surface); scrollbar-width: none; overscroll-behavior-x: contain;
+}
+.ai-chips::-webkit-scrollbar { display: none; }
+.ai-chip {
+  position: relative; display: inline-flex; align-items: center; gap: var(--sp-3); height: var(--tap); padding: 0 var(--sp-4) 0 var(--sp-2h);
+  border-radius: var(--r-pill); border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: var(--fs-md); flex: none; cursor: pointer;
+}
+.ai-chip:active { background: var(--surface-2); }
+.ai-chip.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+.ai-chip.edit { padding: 0 var(--sp-4); color: var(--muted); }
+.ai-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ai-chip .ai-dot { top: var(--sp-2); right: var(--sp-2h); width: 10px; height: 10px; border-width: 0; }
+.ai-chip-name { white-space: nowrap; }
+
+/* The chooser: every AI with a handle, its face, name and an on/off switch. Computer: a box above the faces. */
+.ai-choose {
+  position: fixed; z-index: var(--z-menu); bottom: calc(var(--sp-5) + 28px + var(--sp-3h));
+  right: min(calc(var(--right-cover, 0px) + var(--sp-5) + var(--ai-face) + var(--sp-5)), calc(100vw - 340px - var(--sp-5)));
+  width: 340px; max-height: calc(100vh - var(--ai-chat-top)); overflow-y: auto; padding: var(--sp-3);
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); box-shadow: var(--shadow-pop);
+}
+.ai-choose-title { margin: var(--sp-2) var(--sp-3) var(--sp-1); font-size: var(--fs-md); font-weight: 600; }
+.ai-choose-lead { margin: 0 var(--sp-3) var(--sp-3); }
+.ai-choose-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
+.ai-choose-row { display: flex; align-items: center; gap: var(--sp-3h); min-height: 52px; padding: var(--sp-2) var(--sp-3); border-radius: var(--r-sm); background: var(--surface); }
+.ai-choose-row.dragging { background: var(--surface-2); box-shadow: var(--shadow-sm); }
+.ai-grip { width: 28px; height: 40px; display: inline-grid; place-items: center; border: 0; background: none; color: var(--muted); cursor: grab; touch-action: none; border-radius: var(--r-sm); flex: none; }
+.ai-grip:active { cursor: grabbing; }
+.ai-grip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ai-choose-foot { margin: var(--sp-3) var(--sp-3) var(--sp-1); padding-top: var(--sp-3); border-top: 1px solid var(--border); font-size: var(--fs-xs); color: var(--muted); }
+.ai-choose-sheet .ai-choose-row { min-height: 56px; }
+.ai-choose-sheet .ai-grip { width: var(--tap); height: var(--tap); }
+.ai-choose-sheet input.switch::before { content: ""; position: absolute; inset: calc((100% - var(--tap)) / 2); }
+.ai-choose-sheet .ai-choose-lead, .ai-choose-sheet .ai-choose-foot { margin-left: var(--sp-5); margin-right: var(--sp-5); }
+.ai-choose-sheet .ai-choose-row { padding-left: var(--sp-2); padding-right: var(--sp-5); }
 
 /* phone layout (≤720px, usePhone.ts): board home + bottom tab bar, one board column at a time, full-screen ticket */
 .phone-only { display: none !important; }
