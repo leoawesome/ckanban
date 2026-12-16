@@ -228,6 +228,8 @@ fn the_message_that_starts_a_turn_can_be_rewound_to() {
     let e = &p.entries;
     assert_eq!((e[0]["rewind"].clone(), e[0]["turnId"].clone()), (json!(true), json!("t1")));
     assert_eq!(e[2].get("rewind"), None);
+    // ...and it doesn't close a questions form the turn asked (bug t_20261215_xdgw); the turn's first message isn't one.
+    assert_eq!((e[2]["steer"].clone(), e[0].get("steer"), e[3].get("steer")), (json!(true), None, None));
     assert_eq!((e[3]["rewind"].clone(), e[3]["turnId"].clone()), (json!(true), json!("t2")));
     // The board's own prompt is never a rewind point.
     assert_eq!(e[4].get("rewind"), None);

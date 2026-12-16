@@ -6664,7 +6664,8 @@
         "dir": "in",
         "ticketId": "t_1",
         "title": "Plan"
-       }
+       },
+       "steer": true
       }
      ],
      "artifacts": [],
@@ -7128,7 +7129,8 @@
        "at": "2026-10-26T10:00:02Z",
        "role": "user",
        "kind": "text",
-       "text": "later"
+       "text": "later",
+       "steer": true
       }
      ],
      "artifacts": [],
@@ -7926,7 +7928,8 @@
        "at": "2026-10-01T02:00:02Z",
        "role": "user",
        "kind": "text",
-       "text": "Is it cron?"
+       "text": "Is it cron?",
+       "steer": true
       },
       {
        "uuid": "a2026-10-01T02:00:04Z",
@@ -15431,7 +15434,8 @@
        "at": "2026-11-13T10:31:00.021Z",
        "role": "user",
        "kind": "text",
-       "text": "also check the tests"
+       "text": "also check the tests",
+       "steer": true
       },
       {
        "uuid": "a22",

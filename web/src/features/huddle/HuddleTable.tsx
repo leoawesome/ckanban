@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { api, type Huddle, type HuddleMessage, type HuddleParticipant } from "../../lib/api";
 import type { ProviderId } from "../../lib/models";
 import { Modal } from "../../components/Modal";
+import { CheckIcon } from "../../components/icons";
 import { AvatarFace, copyLookToTwin, useAvatar } from "../avatar/AvatarFace";
 import { FaceWithAi } from "../avatar/AiBadge";
 import { useTeammateGallery } from "../team/useTeammateGallery";
@@ -198,16 +199,19 @@ function lookLine(s: Seat, providers: ReturnType<typeof useProviders>, accounts:
   }
 }
 
-/** Beside the chat: only the seats that need a look (none: nothing shows). */
+/** Beside the chat: the seats that need a look. It keeps its place while the huddle runs (none: one quiet line) and hides once closed. */
 export function NeedsLook({ h, seats, open, onOpen }: { h: Huddle; seats: Seat[]; open: string | null; onOpen: (handle: string) => void }) {
   const providers = useProviders();
   const accounts = useSeatAccounts();
   const closed = h.status === "closed";
   const list = lookFirst(seats.filter((s) => s.v.flag).map((s) => ({ ...s, flag: s.v.flag })));
-  if (!list.length || closed) return null;
+  if (closed) return null;
   return (
     <section className="hd-look">
       <h3>Needs a look <span className="hd-cap">{list.length}</span></h3>
+      {!list.length && (
+        <p className="hd-look-empty"><span className="hd-look-ok" aria-hidden><CheckIcon size={16} /></span>Nothing needs a look. Every helper runs on its own AI.</p>
+      )}
       {list.map((s) => (
         <button key={s.p.handle} className={`hd-look-row${open === s.p.handle ? " open" : ""}`} onClick={() => onOpen(s.p.handle)} aria-haspopup="dialog">
           <span aria-hidden><SeatFace p={s.p} size={32} closed={closed} /></span>

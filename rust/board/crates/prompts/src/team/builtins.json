@@ -16,7 +16,7 @@
       "lead": false,
       "canEdit": false,
       "workspace": "shared",
-      "prompt": "Review the host ticket's changes (git diff against its base branch) for correctness bugs, risky edge cases, security problems and missing tests. Report concrete findings with file:line and why each one matters; skip style nits.",
+      "prompt": "Review the host ticket's changes (git diff against its base branch) for correctness bugs, risky edge cases, security problems and missing tests. Look out for new or changed code that removes files or folders when the app runs (a cleanup, a sweep, a delete call): name every folder it can reach and say why removing it is safe, or report it. Report concrete findings with file:line and why each one matters; skip style nits.",
       "avatar": {
         "animal": "bear",
         "tile": "sand"

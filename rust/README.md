@@ -120,15 +120,20 @@ bytes), so going back needs no conversion.
 Rust is pinned in `rust-toolchain.toml` (rustup installs it on first use). Use rustup's cargo (`~/.cargo/bin/cargo`).
 
 ```sh
-scripts/build-rust.sh                # release build: rust/target/release/ckanban-rs, signed on macOS (below)
+scripts/build-rust.sh                # light build (profile local): rust/target/release/ckanban-rs, signed on macOS (below)
+scripts/build-rust.sh --full         # the same path with the full release settings (opt-level 3, thin LTO)
 cd rust
 ~/.cargo/bin/cargo test              # unit tests of the server and of core/ (fixtures shared with Bun)
 cd .. && bun run test:contract      # every test/contract test through ckanban-rs (bun run test runs them too)
 ```
 
 Dev and test builds compile our own crates incrementally (`[profile.dev]` in `Cargo.toml`, with the measured times): a
-one-line change rebuilds in about 15-25 s instead of 50-90 s, for about 1.7 GB more in `target/debug`. Release builds
-are unchanged.
+one-line change rebuilds in about 15-25 s instead of 50-90 s, for about 1.7 GB more in `target/debug`.
+
+`scripts/build-rust.sh` (what landings on main run for Leo's board) uses `[profile.local]`: release without the
+link-time pass, incremental, `opt-level = 2` for our crates and 3 for libraries. cargo writes it to `target/local/ckanban-rs`; the script signs a copy
+and moves it onto `target/release/ckanban-rs`, the path launchd runs. `--full` (or `CKANBAN_FULL_BUILD=1`) builds with
+`[profile.release]` instead. The measured times and speed are in the comment above `[profile.local]`.
 
 Published releases are built differently: `bun scripts/build-bin.ts vX.Y.Z [--arch arm64|x64]` builds the web page,
 then `cargo build --release --locked --features embed-web --target <chip>` with `CKANBAN_VERSION` set and no sccache
@@ -137,7 +142,7 @@ then `cargo build --release --locked --features embed-web --target <chip>` with 
 installed binary has no source folder; without the feature the server reads `web/dist` from the folder, so
 `bun run build:web && ckanban restart` keeps working.
 
-Build the release binary with `scripts/build-rust.sh` (extra arguments go to `cargo build --release`), not cargo
+Build the board's binary with `scripts/build-rust.sh` (extra arguments go to `cargo build`), not cargo
 directly. On macOS it signs the binary with a fixed local certificate, "ckanban local signing" (self-signed, made once
 in the login keychain on first use), and the identifier `io.ckanban.rs`. A plain cargo build is only ad-hoc signed, and
 macOS privacy settings remember an ad-hoc binary by its exact hash, so after every build launchd's `ckanban-rs` would
