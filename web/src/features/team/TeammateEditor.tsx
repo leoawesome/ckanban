@@ -11,7 +11,9 @@ import { MODELS, isProviderId, type ProviderId } from "../../lib/models";
 import { TeammateAvatar } from "./Team";
 import { moveLook } from "../avatar/AvatarFace";
 import { RunsOnCard, RunsOnPicker, RunsOnSheet } from "./RunsOnSheet";
-import { aiOf, choiceProblem, goneModel, type RunsOn, type RunsOnAi } from "./runsOn";
+import { AccountRow, type AccountChoice } from "./RunsOnSheet";
+import { aiOf, choiceProblem, goneModel, severalAccounts, teammateAccountHint, teammateAccountWords, type RunsOn, type RunsOnAi } from "./runsOn";
+import { useClaudeAccounts } from "../claudeAccounts/useClaudeAccounts";
 import type { TeammateDraft } from "./teammateText";
 import { editorBlocker, savedNameOf } from "./teamText";
 
@@ -25,6 +27,8 @@ export interface EditorDraft {
   provider: ProviderId | null;
   model: string | null;
   effort: string | null;
+  /** Claude only: the Claude account its runs use (null: any with usage left). */
+  account: string | null;
   mode: "tagged" | "monitor";
   lead: boolean;
   canEdit: boolean;
@@ -36,7 +40,7 @@ export interface EditorDraft {
 /** A saved teammate as the editor starts it. */
 export const draftOf = (p: HuddlePreset): EditorDraft => ({
   name: p.name, prompt: p.prompt, provider: p.name === MAIN ? null : p.provider ?? "claude", model: p.model ?? null, effort: p.effort ?? null,
-  mode: p.mode, lead: p.lead, canEdit: p.canEdit, workspace: p.workspace, gallery: p.gallery ?? null,
+  account: p.name !== MAIN && (p.provider ?? "claude") === "claude" ? p.account ?? null : null, mode: p.mode, lead: p.lead, canEdit: p.canEdit, workspace: p.workspace, gallery: p.gallery ?? null,
 });
 
 /** A proposal card's teammate (Edit first): a Claude model keeps it on Claude, else it starts on the board's default AI. */
@@ -44,7 +48,8 @@ export function draftFromProposal(d: TeammateDraft, fallback: RunsOn): EditorDra
   const claude = !!d.model && (MODELS.includes(d.model.toLowerCase()) || d.model.startsWith("claude-"));
   const own = d.provider && isProviderId(d.provider) ? d.provider : null;
   const runs: RunsOn = own ? { provider: own, model: d.model ?? null, effort: d.effort ?? null } : claude ? { provider: "claude", model: d.model, effort: d.effort ?? null } : fallback;
-  return { name: d.name, prompt: d.prompt, ...runs, mode: d.mode, lead: d.lead, canEdit: d.canEdit, workspace: d.workspace };
+  const account = runs.provider === "claude" ? d.account ?? null : null;
+  return { name: d.name, prompt: d.prompt, ...runs, account, mode: d.mode, lead: d.lead, canEdit: d.canEdit, workspace: d.workspace };
 }
 
 /** Enter in a field must not submit anything around it. */
@@ -90,7 +95,13 @@ export function TeammateEditor({ slug, boardName, initial, isNew, scope: initial
   const [err, setErr] = useState<string | null>(null);
   // Its name on the server: a rename that went through while the save after it failed isn't sent again.
   const [savedName, setSavedName] = useState(initial.name);
-  const set = (patch: Partial<EditorDraft>) => { setDraft((d) => ({ ...d, ...patch })); setErr(null); };
+  const set = (patch: Partial<EditorDraft>) => {
+    // Off Claude, an account means nothing: switching the AI away from Claude clears it.
+    setDraft((d) => { const n = { ...d, ...patch }; return n.provider === "claude" ? n : { ...n, account: null }; });
+    setErr(null);
+  };
+  const accountsState = useClaudeAccounts();
+  const accountList = accountsState?.accounts?.map(({ id, name }) => ({ id, name })) ?? null;
   const dirty = isNew || scope !== initialScope || JSON.stringify(draft) !== JSON.stringify(initial);
   useEffect(() => { onDirty?.(!isNew && dirty); }, [dirty, isNew]);
   const main = !isNew && initial.name === MAIN;
@@ -105,7 +116,7 @@ export function TeammateEditor({ slug, boardName, initial, isNew, scope: initial
     setBusy(true);
     setErr(null);
     try {
-      const { provider, model, effort, gallery, ...fields } = draft;
+      const { provider, model, effort, account, gallery, ...fields } = draft;
       const rest = { ...fields, name: savedNameOf(fields.name) };
       // A new name: rename first (the squads naming it follow, the look moves with it), then save the rest under it.
       const from = savedName;
@@ -115,10 +126,13 @@ export function TeammateEditor({ slug, boardName, initial, isNew, scope: initial
         await moveLook(from, rest.name).catch(() => {});
       }
       const sendRuns = !main && runs && runsChanged;
+      // The account goes with Claude only; null (any with usage left) clears a pick. Unchanged, it isn't sent.
+      const sendAccount = !main && (isNew || account !== initial.account);
       // A gone model the user didn't touch isn't sent back: the server puts the AI's default in its place.
       const body = {
         ...rest,
         ...(sendRuns ? { provider, model: goneModel(aiOf(ais, provider), model) ? null : model, effort } : {}),
+        ...(sendAccount ? { account: provider === "claude" ? account : null } : {}),
         ...(gallery ? { gallery } : {}),
       };
       onSaved(await api.saveHuddlePreset(slug, body, scope), scope);
@@ -170,22 +184,32 @@ export function TeammateEditor({ slug, boardName, initial, isNew, scope: initial
       <TeammateAvatar name="claude" size={40} />
       <span className="ro-card-text"><span className="ro-card-k">Runs on</span><span className="ro-card-v">The ticket's own AI</span></span>
     </div>
-  ) : runs && (
+  ) : runs && (() => {
+    const accountChoice: AccountChoice = {
+      list: accountList, value: draft.account, anyLabel: "Any with usage left", label: true,
+      hint: (id) => teammateAccountHint(draft.name, id, accountList, accountsState?.chrome),
+    };
+    const accountRow = severalAccounts(accountList) && runs.provider === "claude"
+      ? { claude: <AccountRow choice={accountChoice} list={accountList} value={draft.account} onPick={(id) => set({ account: id })} /> }
+      : undefined;
+    return (
     <div className={`tme-runs${runsOpen && !phone ? " open" : ""}`}>
       <RunsOnCard ais={ais} value={runs} open={runsOpen} onOpen={() => setRunsOpen(true)}
+        account={runs.provider === "claude" ? teammateAccountWords(draft.account, accountList) : null}
         action={runsOpen && !phone ? <button type="button" className="btn small" onClick={() => setRunsOpen(false)}>Done</button> : undefined} />
       {runsOpen && !phone && (
         <div className="tme-runs-pick">
-          <RunsOnPicker ais={ais} value={runs} onChange={(v) => set(v)} columns />
+          <RunsOnPicker ais={ais} value={runs} onChange={(v) => set(v)} columns aiExtra={accountRow} />
           {problem && <p className="form-error" role="alert">{problem}</p>}
         </div>
       )}
       {runsOpen && phone && (
         <RunsOnSheet title={`@${draft.name || "new teammate"} runs on`} ais={ais} value={runs} onClose={() => setRunsOpen(false)}
-          onDone={(v) => { set(v); setRunsOpen(false); }} />
+          accounts={accountChoice} onDone={(v, more) => { set({ ...v, account: more.account }); setRunsOpen(false); }} />
       )}
     </div>
-  );
+    );
+  })();
 
   const fields = (
     <div className="tme-main">

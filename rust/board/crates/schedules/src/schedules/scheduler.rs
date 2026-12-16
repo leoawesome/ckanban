@@ -117,7 +117,8 @@ impl Schedules {
             match runs_on::find(&team, tm) {
                 Some(p) => {
                     let (provider, model, effort) = runs_on::teammate_ai(p);
-                    v.insert("teammateAi".into(), json!({ "provider": provider, "model": model, "effort": effort }));
+                    let account = runs_on::teammate_account(p);
+                    v.insert("teammateAi".into(), json!({ "provider": provider, "model": model, "effort": effort, "account": account }));
                 }
                 None => {
                     v.insert("teammateGone".into(), Value::Bool(true));
@@ -496,7 +497,12 @@ impl Schedules {
                 let (provider, model, effort) = runs_on::teammate_ai(p);
                 extra.insert("teammate".into(), tm.into());
                 extra.insert("teammatePrompt".into(), p.get("prompt").cloned().unwrap_or(Value::Null));
-                (Some(provider), model, effort, None)
+                // The schedule's own account ("Only A"), else the teammate's; only while the teammate is on Claude.
+                let own = s.get("account").and_then(Value::as_str).filter(|v| !v.is_empty()).map(str::to_string);
+                // A teammate's account removed since: any account (the teammate's own runs do the same).
+                let theirs = || runs_on::teammate_account(p).filter(|a| ckanban_core::claude_accounts::Accounts::load(&self.d.root).get(a).is_some());
+                let account = if provider == crate::provider::CLAUDE { own.or_else(theirs) } else { None };
+                (Some(provider), model, effort, account)
             }
             None => {
                 let text = |k: &str| s.get(k).and_then(Value::as_str).filter(|v| !v.is_empty()).map(str::to_string);

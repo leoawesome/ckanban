@@ -1062,7 +1062,9 @@ known board), else to the user. History and `pausedBy` look that ticket up on it
 enabled, skipIfRunning, tags, quiet, model, teammate, provider, effort, account, partOf, browsers`. The view is `Schedule` plus `summary` (cron in words), `active`,
 `partOfTitle?`.
 
-**Runs on.** A schedule runs on a teammate or on an AI. `teammate` (a name, `@` optional) sets the others to null; else
+**Runs on.** A schedule runs on a teammate or on an AI. `teammate` (a name, `@` optional) sets `provider`, `model` and
+`effort` to null and keeps `account` (the schedule's own "Only A" / "Only B", which wins over the teammate's; null: the
+teammate's account, if it picked one); else
 `provider` (`claude|codex|gemini|grok`, null = the board's AI), `model`, `effort` (null = the AI's default) and, for
 Claude only, `account` (a Claude account id, `default` is A; null = either account, which switches by itself). Each is
 optional, null or `""` clears it, and missing means today's behaviour; a cleared or unset one isn't written to the file.
@@ -1074,7 +1076,8 @@ gpt-6.1-sol offers the efforts low, medium, high; "max" isn't one of them.`). Cl
 check took. Picking another `provider` without a `model`/`effort` drops ones the new AI doesn't offer. A teammate is
 checked only when the request sets it, so a schedule whose teammate went away can still be edited or paused.
 
-List rows of a teammate schedule add `teammateAi: {provider, model, effort}` (the teammate's AI now), or
+List rows of a teammate schedule add `teammateAi: {provider, model, effort, account}` (the teammate's AI and Claude
+account now; `account` null when it picked none or isn't on Claude), or
 `teammateGone: true` when it no longer exists (no `teammateAi` then).
 
 ```json
@@ -1087,7 +1090,8 @@ What a fire does with it:
 - The ticket gets `provider`, `model` and `effort` (a teammate's as it is then; an `account` alone makes `provider`
   `claude`). A teammate ticket also gets `teammate` (the name, for the card's face) and `teammatePrompt`; every run of
   it gets that prompt as its instructions ("You work this ticket as the teammate @x. Your instructions as @x: ...").
-- `account` set: the ticket gets `accountPin`. Every run uses that account (Claude in Chrome only when it is Chrome's
+- `account` set, or (a teammate schedule with none) the teammate is on Claude and picked an account that still
+  exists: the ticket gets `accountPin`. Every run uses that account (Claude in Chrome only when it is Chrome's
   account); a run cut off by its limit waits for that account's reset and never carries on with another account. The
   user's "Run on B" tap clears the pin. Other tickets keep switching as before.
 - A pinned account at its limit or signed out, or another AI (`provider` not Claude, a teammate's too) at its limit,
@@ -1250,6 +1254,17 @@ when an automatic review or squad added it, with `addedAt`; null when the user d
 @handle (`name`) is the only name, and lists show `about`, the first sentence of the prompt (at most 140 characters,
 computed on read, never stored). `role` in a request is ignored and an old file's `role` is dropped. File fields:
 `schemas/huddle-presets.schema.json`.
+
+- **Claude account** (`account`: a Claude account id from `GET /api/claude-signin/accounts`, `"default"` is A, `"b"`
+  is B; null: any account with usage left, as before): every list, the save answer and `list_huddle_presets` give it
+  (null when none was picked; gallery entries are always null). Only with `provider: "claude"`: a save naming one for
+  another AI is 400 "An account can only be picked for Claude: leave account empty for Codex.", and a save that moves
+  the teammate off Claude without naming one drops it. An id the save names must be a known account, else 400 "There is
+  no Claude account \"z\". Use default (A), b (B), or leave account empty for either account." (the schedule's
+  wording). One removed since stays saved until changed; its runs then use any account. `@main` has none. Helper runs
+  use it as "Huddles: a helper's AI" says; a schedule that runs as the teammate pins its tickets to it unless the
+  schedule picks its own account ("Schedules", Runs on). `save_huddle_preset` and `propose_teammate` take `account`
+  too (checked the same way).
 
 - **Can run**: installed, signed in (the kept `/api/providers` probe) and not at its usage limit (Claude: every Claude
   account out; the others: their plan meters). The same readiness as the hand-off (`RunLoop::ai_states`). **First AI that
@@ -1487,13 +1502,34 @@ the running-huddle screen can show "Saved" against "Now" and a status line. The 
   spent"), the huddle stays live with `claudeCapped: true` and one note tags @you ("■ Claude reached the $5.00 budget
   ($5.02 spent); stopped @reviewer. @gptqa run on your plan and carry on. @you: resume it with more budget to bring
   the Claude helpers back."); resume clears it. With no such helper the huddle stops at the cap as before.
+- **Claude account of the teammate** (`huddles/seat_account.rs`, after the AI is settled on Claude): `ai.saved.account`
+  is the teammate's `account` when it joined (null: any). With 2+ accounts, a helper whose teammate picked one runs on
+  it (its config folder as `CLAUDE_CONFIG_DIR`). When that account is out of usage (its saved mark or numbers, or a
+  limit a helper's run on it hit) or not signed in, the hand-picked rule above applies to the account: it waits only
+  when the account is back within 30 minutes and the huddle has something else going on (`state: "waiting"`,
+  `aiState.account` the id, same timer and hold as an AI wait; note "@reviewer: Claude account B hit its usage limit.
+  Waiting for it until 14:20 (you picked account B for @reviewer); if nothing else is going on meanwhile, it carries on
+  with another account.", then "@reviewer: Claude account B can run again. Back on account B."); otherwise it moves to
+  another account with usage left at once and stays there for the rest of the huddle (participant `acctFallback
+  {from, to, toName, reason, since}`, `ai.state: "fallback"`, `ai.line` "Claude account B hit its usage limit. On
+  account A for the rest of this huddle.") with exactly one note "@reviewer: Claude account B hit its usage limit. On
+  account A for the rest of this huddle.". No @you alert. With no other account that can run, the run uses the account
+  the board's other runs use; when every account is out, Claude itself is at its limit and the AI rules above (paused,
+  or another AI) apply. A limit a run on a picked account hits marks only that account (Claude stays able to run on
+  the other). A helper on an account other than Chrome's (`chrome` in the accounts file) gets no Claude in Chrome
+  (`--no-chrome`, and its prompt says so). Helpers whose teammate picked none run on the account the board's other
+  runs use, as before.
+- **Which account each seat used:** every participant in a `HuddleView` has `account`: for a helper the Claude account
+  its current or last run used (null off Claude or before its first run); for @main (kind `ticket-main`) the one the
+  host ticket's last run used (`claudeAccount.id`, null with one account). `ai.now.account` is the helper's `account`
+  while it is on Claude, else null.
 - The run's AI, model and effort are written to the daemon log ("[huddle] board/h_x @qa runs on codex, model
   gpt-6.1-sol, effort high") and to the participant's `runsOn`.
 - **Each helper message keeps its AI:** a message (not a system line) from a seat with a `runsOn` carries `provider`
   and `model` (null: that AI's default model) from it, as they were when it was posted, so the screen's byline ("on
   Claude Opus") is right on any page of the feed. Messages from before this, and from @main and @you, have neither.
 
-`participants[i].ai` (agents only): `{saved: {provider, model, effort, picked, from}, now: {provider, model, effort},
+`participants[i].ai` (agents only): `{saved: {provider, model, effort, picked, from, account}, now: {provider, model, effort, account},
 state: "saved"|"fallback"|"waiting"|"paused", until, reason, line, onPlan, newFromGallery}`. `now` is `runsOn` (before
 the first run: the saved choice); `line` is the status line for the screen (null when on its saved AI);
 `newFromGallery` is true when its teammate was added from the gallery by itself just before it joined (`galleryNew`).

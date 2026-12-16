@@ -257,13 +257,20 @@ pub fn view(p: &Obj, ais: Option<&[AiInfo]>, clock: &dyn Fn(f64) -> String) -> V
     let list = ais.unwrap_or(&none);
     let saved = saved_of(p, list);
     let st = state_of(p);
-    let kind = st.and_then(|s| text(s, "state")).unwrap_or("saved");
-    let now_v = p.get("runsOn").filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({ "provider": saved.provider, "model": saved.model, "effort": saved.effort }));
+    // Moved to another Claude account for the rest of the huddle (`seat_account`): a fallback too, on the same AI.
+    let acct_moved = p.get("acctFallback").and_then(Value::as_object).filter(|_| st.is_none());
+    let kind = st.and_then(|s| text(s, "state")).unwrap_or(if acct_moved.is_some() { "fallback" } else { "saved" });
+    let mut now_v = p.get("runsOn").filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({ "provider": saved.provider, "model": saved.model, "effort": saved.effort }));
     let now_ai = now_v.get("provider").and_then(Value::as_str).unwrap_or(saved.provider).to_string();
+    // The Claude account: saved = the teammate's pick (null: any), now = the one its run uses (null off Claude).
+    let saved_account = p.get("savedAi").and_then(|v| v.get("account")).filter(|v| v.is_string()).cloned().unwrap_or(Value::Null);
+    let now_account = if now_ai == CLAUDE { p.get("account").filter(|v| v.is_string()).cloned().unwrap_or(Value::Null) } else { Value::Null };
+    now_v["account"] = now_account;
     let until = st.and_then(|s| text(s, "until")).map(str::to_string);
-    let reason = st.and_then(|s| text(s, "reason")).map(str::to_string);
+    let reason = st.or(acct_moved).and_then(|s| text(s, "reason")).map(str::to_string);
     let at = until.as_deref().and_then(ckanban_core::time::parse_date).map(clock);
     let line = match (kind, reason.as_deref()) {
+        ("fallback", Some(r)) if let Some(f) = acct_moved => Some(format!("{r}. On account {} for the rest of this huddle.", text(f, "toName").or_else(|| text(f, "to")).unwrap_or("?"))),
         ("fallback", Some(r)) => Some(format!("{r}. On {} for the rest of this huddle.", provider_name(&now_ai))),
         ("waiting", Some(r)) => Some(format!("{r}. Waiting for it until {}.", at.clone().unwrap_or_default())),
         ("paused", Some(r)) => Some(match &at {
@@ -272,8 +279,10 @@ pub fn view(p: &Obj, ais: Option<&[AiInfo]>, clock: &dyn Fn(f64) -> String) -> V
         }),
         _ => None,
     };
+    let mut saved_v = saved.to_json();
+    saved_v["account"] = saved_account;
     json!({
-        "saved": saved.to_json(),
+        "saved": saved_v,
         "now": now_v,
         "state": kind,
         "until": until,

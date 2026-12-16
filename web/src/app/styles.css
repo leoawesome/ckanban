@@ -4020,6 +4020,10 @@ button.ro-card:hover { background: var(--surface-2); }
 .ro-mate-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
 .ro-mate-text small { font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
 .ro-acct { margin: 0 var(--sp-3) var(--sp-2); }
+.ro-acct-block { margin: 0 var(--sp-3) var(--sp-3); }
+.ro-acct-block .ro-acct { margin: 0; }
+.ro-acct-hint { margin-top: var(--sp-2); }
+.ro-cols .ro-acct-block { margin: 0 0 var(--sp-4); }
 /* The schedules list: who runs it, with the face, at the start of the muted line. */
 .sched-who { display: inline-flex; align-items: center; gap: var(--sp-2); vertical-align: middle; }
 .tme-runs.open .ro-card { border-color: var(--accent); border-radius: var(--r-md) var(--r-md) 0 0; }
@@ -4544,6 +4548,7 @@ button.hd-mode:disabled { cursor: default; }
 .hd-p-face .hd-dot { position: absolute; left: -1px; bottom: -1px; width: 9px; height: 9px; margin: 0; box-shadow: 0 0 0 2px var(--surface); }
 .hd-p-name { grid-column: 2; min-width: 0; overflow-wrap: anywhere; line-height: 1.35; }
 .hd-p-role { color: var(--muted); }
+.hd-p-runs { display: block; font-size: var(--fs-xs); color: var(--muted); }
 .hd-p-more { grid-column: 4; color: var(--muted); }
 .hd-p-detail { grid-column: 2 / -1; display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; padding-bottom: var(--sp-1); }
 .hd-p-pills { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2h); font-size: var(--fs-xs); }
@@ -4679,7 +4684,7 @@ button.hd-mode:disabled { cursor: default; }
   border-radius: var(--r-pill); padding: 0 var(--sp-3); font-weight: 700; font-size: var(--fs-sm); box-shadow: var(--shadow-sm);
 }
 .hd-seat.lead .hd-seat-plate { background: var(--accent-strong); border-color: var(--accent-strong); color: var(--on-accent); }
-.hd-seat-sub { font-size: var(--fs-xs); color: var(--muted); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hd-seat-sub { font-size: var(--fs-xs); color: var(--muted); max-width: 100%; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; text-wrap: balance; }
 .hd-seat-sub.warn { color: var(--warn); font-weight: 600; }
 .hd-seat-st { font-size: var(--fs-xs); font-weight: 600; line-height: 1.3; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :is(.hd-seat-st, .hd-strip-seat small, .hd-look-row small).warn { color: var(--warn); }
