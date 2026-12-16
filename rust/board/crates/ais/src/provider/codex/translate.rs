@@ -9,7 +9,7 @@
 //! | `item/completed` agentMessage | `assistant` with one `text` block (message id = item id), Codex's own commands taken out (`TEXT_RULES`); a `system`/`ai_note` per command with a note |
 //! | `item/completed` reasoning | `assistant` with one `thinking` block (only when it has text) |
 //! | `item/started` commandExecution | `assistant` `tool_use` `Bash` {command} (the shell wrapper taken off) |
-//! | `item/started` fileChange | `assistant` `tool_use` `Write` (add) or `Edit` {file_path, files} |
+//! | `item/started` fileChange | `assistant` `tool_use` `Write` (add) or `Edit` {file_path, files, and `paths` when several} |
 //! | `item/started` mcpToolCall | `assistant` `tool_use` `mcp__<server>__<tool>` {arguments} |
 //! | `item/started` webSearch, imageView, collabAgentToolCall, dynamicToolCall | `tool_use` `WebSearch`, `Read`, `Agent`, its tool name |
 //! | `item/completed` of a tool item | `user` `tool_result` (`is_error` when failed or declined); a `tool_use` first if none was sent |
@@ -69,7 +69,12 @@ pub fn tool_of(item: &Value) -> Option<(String, Value)> {
             let first = changes.first().cloned().unwrap_or(Value::Null);
             let add = first.pointer("/kind/type").and_then(Value::as_str) == Some("add");
             let name = if add && changes.len() == 1 { "Write" } else { "Edit" };
-            (name.into(), json!({ "file_path": s(&first, "path"), "files": changes.len() }))
+            let mut input = json!({ "file_path": s(&first, "path"), "files": changes.len() });
+            // Every file of a change of several, so a guest's card can name them all.
+            if changes.len() > 1 {
+                input["paths"] = changes.iter().map(|c| Value::from(s(c, "path"))).collect();
+            }
+            (name.into(), input)
         }
         "mcpToolCall" => {
             let args = item.get("arguments").filter(|a| a.is_object()).cloned().unwrap_or_else(|| json!({}));
@@ -417,6 +422,10 @@ mod tests {
         let ev = t.notification("item/completed", &json!({ "item": file }));
         assert_eq!(summarize_event(&ev[0], false).as_deref(), Some("Writing a.txt"));
         assert_eq!(ev[1]["message"]["content"][0]["is_error"], true);
+        assert!(ev[0]["message"]["content"][0]["input"].get("paths").is_none(), "one file: file_path only");
+        let two = json!({ "type": "fileChange", "id": "exec-4", "changes": [{ "path": "/w/a.txt", "kind": { "type": "update" } }, { "path": "/w/b.txt", "kind": { "type": "update" } }], "status": "completed" });
+        let ev = t.notification("item/completed", &json!({ "item": two }));
+        assert_eq!(ev[0]["message"]["content"][0]["input"]["paths"], json!(["/w/a.txt", "/w/b.txt"]), "a change of several names every file");
         t.notification("item/completed", &json!({ "item": { "type": "agentMessage", "id": "m2", "text": "Done.\nCKANBAN_RESULT: {}", "phase": "final_answer" } }));
         t.notification("item/completed", &json!({ "item": { "type": "agentMessage", "id": "m3", "text": "later commentary", "phase": "commentary" } }));
         let ev = t.notification("turn/completed", &json!({ "turn": { "id": "u1", "status": "completed", "durationMs": 1200 } }));

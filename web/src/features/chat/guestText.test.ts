@@ -125,3 +125,12 @@ test("a desk face tap puts its mention in front once", () => {
   expect(withMention("fix it", "codex")).toBe("@codex fix it");
   expect(withMention("@codex fix it", "codex")).toBe("@codex fix it");
 });
+
+test("live check A: when both AIs worked, the card says either could have saved, as the server did", () => {
+  const server = "Version history changed while Codex worked (Codex or Claude saved to it); the board did not undo it.";
+  const t = turn({ savedToHistory: true, bothWorked: true, statusLine: `Claude gets Codex's answer with your next message. ${server}` });
+  expect(turnNotes(t, "Claude")).toEqual([server]);
+  // Without the server's words, the card says the same from bothWorked.
+  expect(turnNotes(turn({ status: "cut", savedToHistory: true, bothWorked: true }), "Claude").slice(1)).toEqual([server]);
+  expect(turnNotes(turn({ status: "cut", savedToHistory: true, bothWorked: false }), "Claude").slice(1)).toEqual(["Codex saved to version history; the board did not undo it."]);
+});

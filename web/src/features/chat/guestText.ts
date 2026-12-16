@@ -150,11 +150,21 @@ export function turnNotes(t: GuestTurn, ticketAi = "The ticket's AI"): string[] 
   const said = out.join(" ");
   const both = bothNote(t, ticketAi);
   if (both && !said.includes("check that no change was lost")) out.push(both);
-  if (t.savedToHistory && !/version history/i.test(said)) {
-    const m = /[^.]*version history[^.]*\./.exec(t.statusLine ?? "");
-    out.push(m ? m[0].trim() : `${guestName(t)} saved to version history; the board did not undo it.`);
-  }
+  if (t.savedToHistory && !/version history/i.test(said)) out.push(savedNote(t, ticketAi));
   return out;
+}
+
+/**
+ * Who saved to version history during the turn, as the server says it: its own sentence when it has one, else the
+ * guest alone, or "the guest or the ticket's AI" when both were working.
+ */
+function savedNote(t: GuestTurn, ticketAi: string): string {
+  const m = /[^.]*version history[^.]*\./i.exec(t.statusLine ?? "");
+  if (m) return m[0].trim();
+  const who = guestName(t);
+  return t.bothWorked
+    ? `Version history changed while ${who} worked (${who} or ${ticketAi} saved to it); the board did not undo it.`
+    : `${who} saved to version history; the board did not undo it.`;
 }
 
 /** The line under a finished answer: whether the ticket's AI has it yet. Null when there is nothing to pass on. */

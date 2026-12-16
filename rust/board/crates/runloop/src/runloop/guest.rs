@@ -273,7 +273,14 @@ fn hash(s: &str) -> u64 {
 pub fn snap(dir: &Path, with_dirty: bool) -> Snap {
     let Some(_) = toplevel(dir) else { return Snap::default() };
     let head = git(dir, &["rev-parse", "HEAD"]).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-    let refs = git(dir, &["for-each-ref", "--format=%(objectname) %(refname)"]).map(|s| hash(&s));
+    // Only what a guest in this folder could move: its branch (by name, so a switch counts) and the stash. Other
+    // copies' branches, tags and the board's own refs are shared by the whole repository and move on their own.
+    let branch = git(dir, &["symbolic-ref", "-q", "HEAD"]).map(|s| s.trim().to_string()).unwrap_or_default();
+    let mut which = vec!["--format=%(objectname) %(refname)", "refs/stash"];
+    if !branch.is_empty() {
+        which.push(&branch);
+    }
+    let refs = git(dir, &[&["for-each-ref"][..], &which].concat()).map(|s| hash(&format!("{branch}\n{s}")));
     let dirty = if with_dirty { porcelain(dir).into_iter().collect() } else { HashMap::new() };
     Snap { git: true, head, refs, dirty }
 }
@@ -346,6 +353,26 @@ pub fn turn_files(dir: &Path, since_ms: f64, head: Option<&str>, before: Option<
     list
 }
 
+/// The paths saved between two points of version history.
+pub fn saved_between(dir: &Path, from: Option<&str>, to: Option<&str>) -> HashSet<String> {
+    let (Some(a), Some(b)) = (from, to) else { return HashSet::new() };
+    if a == b {
+        return HashSet::new();
+    }
+    git(dir, &["diff", "--name-only", "--no-renames", "-z", a, b]).map(|o| o.split('\0').filter(|p| !p.is_empty()).map(str::to_string).collect()).unwrap_or_default()
+}
+
+/// What the ticket's AI changed during a guest's turn: what was saved to version history meanwhile and the files its
+/// run's edit tools named (`edits`). Nothing while it was idle (`busy` false): a save then can only be the guest's.
+pub fn ticket_changes(dir: &Path, from: Option<&str>, to: Option<&str>, busy: bool, edits: Vec<String>) -> HashSet<String> {
+    if !busy {
+        return HashSet::new();
+    }
+    let mut out = saved_between(dir, from, to);
+    out.extend(edits);
+    out
+}
+
 /// "a.ts, b.ts and 3 more" (at most `FILES_MAX` names).
 pub fn names_line(paths: &[String]) -> String {
     let shown: Vec<&str> = paths.iter().take(FILES_MAX).map(String::as_str).collect();
@@ -382,6 +409,55 @@ fn files_json_both(list: &[(String, How)], both: &HashSet<String>) -> (Value, us
         .take(FILES_MAX)
         .collect();
     (Value::Array(shown), list.len().saturating_sub(FILES_MAX))
+}
+
+/// The files a guest's own edit tools named (Edit, Write, Delete... as the board's events call them on every AI),
+/// relative to `dir`.
+pub fn own_edits(events: &[Value], dir: &Path) -> HashSet<String> {
+    let real = dir.canonicalize().ok();
+    let rel = |p: &str| -> Option<String> {
+        let path = Path::new(p);
+        let r = if path.is_absolute() {
+            path.strip_prefix(dir).ok().or_else(|| real.as_deref().and_then(|r| path.strip_prefix(r).ok()))?
+        } else {
+            path.strip_prefix("./").unwrap_or(path)
+        };
+        let r = r.to_string_lossy().into_owned();
+        (!r.is_empty() && !r.split('/').any(|c| c == "..")).then_some(r)
+    };
+    let mut out = HashSet::new();
+    for e in events.iter().filter(|e| e.get("type").and_then(Value::as_str) == Some("assistant")) {
+        let Some(content) = e.get("message").and_then(|m| m.get("content")).and_then(Value::as_array) else { continue };
+        for b in content {
+            let edit = b.get("type").and_then(Value::as_str) == Some("tool_use")
+                && matches!(b.get("name").and_then(Value::as_str), Some("Edit" | "Write" | "NotebookEdit" | "MultiEdit" | "Delete"));
+            let Some(input) = b.get("input").filter(|_| edit) else { continue };
+            // One path (`file_path`, `notebook_path`), or every file of a Codex change (`paths`).
+            let one = input.get("file_path").or_else(|| input.get("notebook_path")).and_then(Value::as_str);
+            let many = input.get("paths").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
+            out.extend(one.into_iter().chain(many).filter_map(rel));
+        }
+    }
+    out
+}
+
+/// Of the files changed in the folder during a guest's turn (`folder`), the guest's own: those its edit tools named
+/// (`own`), and of the rest those the ticket's AI didn't change in the same time (`ticket`: what it saved to version
+/// history and what its edit tools named), so a file only the guest's commands made still shows.
+pub fn guest_own_files(folder: Vec<(String, How)>, own: &HashSet<String>, ticket: &HashSet<String>) -> Vec<(String, How)> {
+    folder.into_iter().filter(|(p, _)| own.contains(p) || !ticket.contains(p)).collect()
+}
+
+/// The "saved to version history" line of a guest's turn: the guest when only it was working, "the guest or the
+/// ticket's AI" when both were, nothing when it couldn't have been the guest (one that only reads has no git).
+pub fn saved_words(moved: bool, read_only: bool, busy: bool, who: &str, ticket_ai: &str) -> Option<String> {
+    (moved && !read_only).then(|| {
+        if busy {
+            format!("Version history changed while {who} worked ({who} or {ticket_ai} saved to it); the board did not undo it.")
+        } else {
+            format!("{who} saved to version history; the board did not undo it.")
+        }
+    })
 }
 
 /// The chat line's warning about files the ticket's AI had changed in its turn and that changed again during the
@@ -983,18 +1059,28 @@ impl RunLoop {
         let end_ms = self.now();
         // What changed in its turn. A file the ticket's AI had changed too stays in the list, marked: either one may
         // have written over the other.
-        let (d, st2) = (dirp.clone(), start.clone());
-        let (files, end) = tokio::task::spawn_blocking(move || (turn_files(&d, start_ms, st2.head.as_deref(), Some(&st2.dirty)), snap(&d, false))).await.unwrap_or_default();
-        let (files, both) = guest_files(files, avoided.as_deref().unwrap_or(&[]), read_only.is_some());
-        let moved = start.git && (start.head != end.head || start.refs != end.refs);
+        // Only the guest's own: what its edit tools named, and of the rest what the ticket's AI didn't change meanwhile
+        // (its saves, since a guest can't save, and its own edits).
         let ticket_busy = mid.is_some() || self.run_of(slug, id).is_some();
-        let saved_line = moved.then(|| {
-            if ticket_busy {
-                format!("Version history changed while {who} worked ({who} or {ticket_ai} saved to it); the board did not undo it.")
+        let (d, st2, me, own_ev, activity) = (dirp.clone(), start.clone(), self.clone(), out.clone(), self.tickets.ticket_dir(slug, id).join("activity.jsonl"));
+        let (files, end) = tokio::task::spawn_blocking(move || {
+            let folder = turn_files(&d, start_ms, st2.head.as_deref(), Some(&st2.dirty));
+            let end = snap(&d, false);
+            let own = own_edits(&own_ev.events, &d);
+            let edits = if ticket_busy && activity.exists() {
+                let real = d.canonicalize().ok();
+                crate::git::overlap::relative_files(me.digests.get_now(&activity).current_run_edits(), &d, real.as_deref())
             } else {
-                format!("{who} saved to version history; the board did not undo it.")
-            }
-        });
+                Vec::new()
+            };
+            let ticket = ticket_changes(&d, st2.head.as_deref(), end.head.as_deref(), ticket_busy, edits);
+            (guest_own_files(folder, &own, &ticket), end)
+        })
+        .await
+        .unwrap_or_default();
+        let (files, both) = guest_files(files, avoided.as_deref().unwrap_or(&[]), read_only.is_some());
+        let moved = start.git && (start.head != end.head || start.refs != end.refs) && read_only.is_none();
+        let saved_line = saved_words(moved, read_only.is_some(), ticket_busy, &who, &ticket_ai);
         let hit = if stopped || timed_out { None } else { provider.limit(&out.events, if out.code != 0 { &out.stderr } else { "" }) };
         let (state, mut line) = if timed_out {
             ("failed", format!("{who} didn't answer within {} minutes, so the board stopped it.", GUEST_TIMEOUT_MS / 60_000))
@@ -1669,6 +1755,105 @@ mod tests {
         let note = note_part(&json!({ "key": "codex", "at": "2026-12-16T14:14:00Z", "text": "x", "files": j, "bothWorked": true }), Some("Done."), 0.0);
         assert!(note.contains("you worked at the same time"), "{note}");
         assert!(note.contains("Both of you changed deleted.txt, new.txt, reverted.txt, shared.txt:"), "{note}");
+    }
+
+    /// Live check case A: the ticket's AI saved and wrote files of its own while Codex changed only paging.ts; Codex's
+    /// card must list paging.ts, and a file only Codex's commands made, never the ticket's AI's.
+    #[test]
+    fn a_guests_files_are_its_own_not_the_ticket_ais() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        git_ok(p, &["init", "-q"]);
+        for f in ["paging.ts", "strings.ts"] {
+            std::fs::write(p.join(f), "1").unwrap();
+        }
+        git_ok(p, &["add", "."]);
+        git_ok(p, &["commit", "-qm", "one"]);
+        let before = snap(p, true);
+        std::thread::sleep(Duration::from_millis(20));
+        let since = ckanban_core::time::now_ms();
+        std::thread::sleep(Duration::from_millis(20));
+        // The ticket's AI, meanwhile: saves two files, writes a third.
+        std::fs::write(p.join("strings.ts"), "2").unwrap();
+        std::fs::write(p.join("strings.test.ts"), "2").unwrap();
+        git_ok(p, &["add", "."]);
+        git_ok(p, &["commit", "-qm", "the ticket's AI"]);
+        std::fs::write(p.join("dates.test.ts"), "2").unwrap();
+        // The guest: paging.ts through its edit tool, notes.md through a command.
+        std::fs::write(p.join("paging.ts"), "fixed").unwrap();
+        std::fs::write(p.join("notes.md"), "x").unwrap();
+        let after = snap(p, false);
+        let events = vec![
+            json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "name": "Edit", "input": { "file_path": p.join("paging.ts").to_string_lossy(), "files": 1 } }] } }),
+            json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "name": "Read", "input": { "file_path": p.join("strings.ts").to_string_lossy() } }] } }),
+        ];
+        let own = own_edits(&events, p);
+        let mut ticket = saved_between(p, before.head.as_deref(), after.head.as_deref());
+        ticket.insert("dates.test.ts".into());
+        let folder = turn_files(p, since, before.head.as_deref(), Some(&before.dirty));
+        let list = guest_own_files(folder, &own, &ticket);
+        assert_eq!(list, vec![("notes.md".to_string(), "added"), ("paging.ts".to_string(), "changed")]);
+        assert_eq!(own, HashSet::from(["paging.ts".to_string()]));
+    }
+
+    /// Review: a guest working alone that changes a file by a command and saves it keeps the file on its card (only a
+    /// working ticket AI can have saved it instead).
+    #[test]
+    fn a_save_counts_as_the_ticket_ais_only_while_it_works() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        git_ok(p, &["init", "-q"]);
+        std::fs::write(p.join("a.txt"), "1").unwrap();
+        git_ok(p, &["add", "."]);
+        git_ok(p, &["commit", "-qm", "one"]);
+        let before = snap(p, true);
+        std::thread::sleep(Duration::from_millis(20));
+        let since = ckanban_core::time::now_ms();
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(p.join("a.txt"), "2").unwrap();
+        git_ok(p, &["commit", "-qam", "by a command"]);
+        let after = snap(p, false);
+        let folder = turn_files(p, since, before.head.as_deref(), Some(&before.dirty));
+        let idle = ticket_changes(p, before.head.as_deref(), after.head.as_deref(), false, Vec::new());
+        assert_eq!(guest_own_files(folder.clone(), &HashSet::new(), &idle), vec![("a.txt".to_string(), "changed")], "the ticket's AI was idle");
+        let busy = ticket_changes(p, before.head.as_deref(), after.head.as_deref(), true, vec!["b.txt".into()]);
+        assert_eq!(busy, HashSet::from(["a.txt".to_string(), "b.txt".to_string()]));
+        assert!(guest_own_files(folder, &HashSet::new(), &busy).is_empty());
+    }
+
+    /// Live check case C: a branch or tag moving elsewhere in the repository is not this folder saving.
+    #[test]
+    fn only_head_its_branch_and_the_stash_count_as_saving() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        git_ok(p, &["init", "-q"]);
+        std::fs::write(p.join("a.txt"), "1").unwrap();
+        git_ok(p, &["add", "."]);
+        git_ok(p, &["commit", "-qm", "one"]);
+        git_ok(p, &["branch", "other"]);
+        let before = snap(p, false);
+        // Another copy's branch moves, a tag is made.
+        git_ok(p, &["commit", "-q", "--allow-empty", "-m", "two"]);
+        let two = git(p, &["rev-parse", "HEAD"]).unwrap();
+        git_ok(p, &["reset", "-q", "--hard", "HEAD~1"]);
+        git_ok(p, &["update-ref", "refs/heads/other", two.trim()]);
+        git_ok(p, &["tag", "t1"]);
+        let same = snap(p, false);
+        assert_eq!((same.head.clone(), same.refs), (before.head.clone(), before.refs), "nothing this folder could move moved");
+        // The stash moves.
+        std::fs::write(p.join("a.txt"), "2").unwrap();
+        git_ok(p, &["stash", "push", "-q"]);
+        assert_ne!(snap(p, false).refs, before.refs, "a stash counts");
+    }
+
+    /// Live check cases A and C: say who saved only when it could have been the guest.
+    #[test]
+    fn the_saved_line_names_only_who_could_have_saved() {
+        assert_eq!(saved_words(true, false, false, "Codex", "Claude").as_deref(), Some("Codex saved to version history; the board did not undo it."));
+        assert_eq!(saved_words(true, false, true, "Codex", "Claude").as_deref(), Some("Version history changed while Codex worked (Codex or Claude saved to it); the board did not undo it."));
+        assert_eq!(saved_words(true, true, true, "@reviewer", "Claude"), None, "a guest that only reads can't save");
+        assert_eq!(saved_words(true, true, false, "@reviewer", "Claude"), None);
+        assert_eq!(saved_words(false, false, true, "Codex", "Claude"), None);
     }
 
     #[test]

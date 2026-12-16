@@ -1868,13 +1868,18 @@ Run facts the contract tests pin down (`test/contract/runs-*.test.ts`):
   effort, modelLabel, teammate, avatar, askedBy: "user", at, text, status: "queued"|"working"|"done"|"failed"|"cut",
   statusLine, activity?, notice, startedAt, endedAt, readOnly, readOnlyWhy, plan (not Claude: on the user's plan),
   resumed, midTurn, avoided: [{path, how}] (the ticket AI's files changed this turn when the guest began, at most 30),
-  avoidedMore, files: [{path, how: "added"|"changed"|"deleted", both?}] (what changed during the guest's turn, at most
-  30; none when it only read; `both: true`, listed first: the ticket's AI had changed the file in its own turn too, so
-  one may have written over the other), moreFiles, savedToHistory, bothWorked (the ticket's AI worked at the same time,
-  so some of `files` may be its own), costUsd? (Claude only), notePending, noteAt, hasAnswer}`; the answer body is a line of
+  avoidedMore, files: [{path, how: "added"|"changed"|"deleted", both?}] (the guest's own changes during its turn, at most
+  30: of the files changed in the folder meanwhile, those its edit tools named (Edit, Write, Delete, a Codex change's
+  every file), and of the rest those the ticket's AI neither saved to version history nor edited in its run; none when
+  it only read; `both: true`, listed first: the ticket's AI had changed the file in its own turn too, so
+  one may have written over the other), moreFiles, savedToHistory (HEAD, the folder's current branch or
+  `refs/stash` moved during the turn, and the guest could edit; other branches, tags and refs never count; always false
+  for a guest that only read), bothWorked (the ticket's AI worked at the same time, so it may be the one that saved), costUsd? (Claude only), notePending, noteAt, hasAnswer}`; the answer body is a line of
   `guest-turns.jsonl`. `statusLine` while it works: "Codex is answering. Claude is mid-turn and changed 2 files, so
   Codex leaves those alone."; done: "Claude gets Codex's answer with your next message." (plus "Codex saved to version
-  history; the board did not undo it." when HEAD or a ref moved, and "Claude had also changed a.ts in its turn: check
+  history; the board did not undo it." when `savedToHistory` and only the guest worked, or "Version history changed
+  while Codex worked (Codex or Claude saved to it); the board did not undo it." when `bothWorked`; the card shows the
+  same sentence, and "Claude had also changed a.ts in its turn: check
   that no change was lost." for `both` files); an AI that can't run fails at once with "Codex is not
   signed in, so Codex didn't answer." and nothing starts. Each guest keeps its own conversation on the ticket in
   `guests[key]` (`{key, kind, ai, teammate, label, model, effort, sessionId, sessionStarted, firstAt, lastTurnStartMs,
