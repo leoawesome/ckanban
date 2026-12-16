@@ -143,7 +143,7 @@ describe("Claude account words", () => {
       reason: "Claude account B hit its usage limit", line: "Claude account B hit its usage limit. On account A for the rest of this huddle." });
     const seat = p({ status: "done", ai: moved, account: "default" });
     expect(seatChoiceText(seat, providers, two)).toBe("Claude · account A · Opus");
-    expect(seatView(seat, { closed: false, waitingOnYou: false, accounts: two })).toMatchObject({ flag: "fallback", short: "on account A" });
+    expect(seatView(seat, { closed: false, waitingOnYou: false, accounts: two })).toMatchObject({ flag: "fallback", short: "on A" });
     const t = sheetText(seat, providers, clock, two);
     expect(t.rows).toEqual([["Saved", "Claude · account B · Opus · high"], ["Now", "Claude · account A · Opus · high"]]);
     expect(t.why).toBe("Claude account B hit its usage limit, so @qa is on account A for the rest of this huddle. Its next huddle starts on account B again.");
@@ -158,4 +158,11 @@ describe("Claude account words", () => {
       now: { provider: "claude", model: "opus", effort: "high", account: "default" } });
     expect(sheetText(p({ ai: any, account: "default" }), providers, clock, two).rows[0]).toEqual(["Runs on", "Claude · account A · Opus · high"]);
   });
+});
+
+test("@main with no AI listed but an account: its ticket ran on Claude", async () => {
+  const { seatChoiceText } = await import("./runningSeatText");
+  const two = [{ id: "default", name: "A" }, { id: "b", name: "B" }];
+  expect(seatChoiceText(p({ handle: "main", kind: "ticket-main", account: "default" }), providers, two)).toBe("Claude · account A");
+  expect(seatChoiceText(p({ handle: "main", kind: "ticket-main", account: null }), providers, two)).toBeNull();
 });

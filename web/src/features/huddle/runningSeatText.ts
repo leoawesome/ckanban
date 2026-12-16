@@ -79,7 +79,8 @@ export const accountWait = (ai: SeatAiLike | null | undefined): boolean =>
 export function seatChoiceText(p: Pick<P, "ai" | "account" | "provider">, providers: ProviderInfo[] | null, accounts?: AccountLike[] | null, short = true): string | null {
   const now = nowChoice(p);
   if (now) return choiceText(now, providers, short, accounts);
-  const ai = seatAi(p);
+  // @main has no AI of its own in the list; an account there means the host ticket's last run was on Claude.
+  const ai = seatAi(p) ?? (p.account ? "claude" : null);
   if (!ai) return null;
   const account = ai === "claude" ? accountWord(p.account, accounts) : null;
   return [aiName(ai), account].filter(Boolean).join(" · ");
@@ -118,7 +119,9 @@ export function seatView(p: P, o: { closed: boolean; waitingOnYou: boolean; cloc
   const fallback = ai?.state === "fallback";
   const flag: SeatFlag | null = fallback ? "fallback" : o.waitingOnYou ? "you" : ai?.newFromGallery ? "new" : null;
   const tag = fallback ? { kind: "warn" as const, label: "limit" } : ai?.newFromGallery ? { kind: "new" as const, label: "new" } : null;
-  const fbShort = fallback ? `on ${(accountMoved(ai) && accountWord(nowChoice(p)?.account, o.accounts)) || aiName(ai!.now.provider)}` : null;
+  // The strip's word is short: a move to another Claude account says only its name ("on A"); the sheet says the rest.
+  const movedTo = accountMoved(ai) ? accountWord(nowChoice(p)?.account, o.accounts)?.replace(/^account /, "") : null;
+  const fbShort = fallback ? `on ${movedTo || aiName(ai!.now.provider)}` : null;
   if (o.waitingOnYou) return { handle: p.handle, flag, status: "waiting on you", tone: "q", short: "for you", tag };
   switch (p.status) {
     case "working": {

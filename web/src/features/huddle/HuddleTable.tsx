@@ -68,7 +68,8 @@ export function SeatFace({ p, size, closed }: { p: HuddleParticipant; size: numb
 /** "Codex · Sol" or "Claude · account B · Opus" under a seat (@main: "Claude · account A"); a fallen-back seat says
  *  "now Claude Opus" or "now Claude account A · Opus" (warn). */
 function seatSub(p: HuddleParticipant, providers: ReturnType<typeof useProviders>, accounts: AccountLike[] | null): { text: string; warn: boolean } | null {
-  const text = seatChoiceText(p, providers, accounts);
+  // "account B" stays on one line when the seat's line wraps.
+  const text = seatChoiceText(p, providers, accounts)?.replace(/account (\S+)/g, "account\u00a0$1");
   if (!text) return null;
   return p.ai?.state === "fallback" ? { text: `now ${text.replace(" · ", " ")}`, warn: true } : { text, warn: false };
 }
