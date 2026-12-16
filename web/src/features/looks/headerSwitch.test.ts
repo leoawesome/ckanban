@@ -1,5 +1,5 @@
 // The Board / look switch in a full header keeps its words. A full header (five plan meters, the Restart pill,
-// "N need you", Panels, Browsers, New ticket) used to squeeze the switch to about 40px a button ("B…", "O…") while
+// "N need you", the panel icons, New ticket) used to squeeze the switch to about 40px a button ("B…", "O…") while
 // the usage strip kept its room. Layout needs a real browser engine (happy-dom has none), so this draws the header's
 // markup (copied from the live board, faces cut down to plain boxes) with the app's real styles.css in headless
 // Chrome (scripts/speedcheck/cdp.ts) and measures it. Skipped where no Chrome is installed.
@@ -29,8 +29,7 @@ function header(look: string): string {
 <div class="spacer"></div>
 <div class="inbox"><button class="inbox-pill"><span class="yt-dot pulse"></span> 14 need you<span class="key-hint kh-plain">I</span></button></div>
 <div class="alerts-wrap"><button class="icon-btn alerts-bell" aria-label="Alerts">${icon}</button></div>
-<div class="panels-btn tool-group" role="group"><button class="btn ghost icon-label">${icon}<span class="label">Panels</span></button><button class="btn ghost panels-caret">${icon}</button></div>
-<div class="tool-group browsers-group"><button class="btn ghost icon-label browsers-btn">${icon}<span class="label">Browsers</span></button></div>
+<div class="panel-icons" role="group" aria-label="Panels"><button class="panel-icon" aria-label="Team">${icon}<span class="panel-badge">1</span><span class="panel-tip">Team<kbd>T</kbd></span></button><button class="panel-icon" aria-label="Terminal">${icon}<span class="panel-tip">Terminal<kbd>Ctrl+\`</kbd></span></button><button class="panel-icon" aria-label="Files">${icon}<span class="panel-tip">Files<kbd>F</kbd></span></button><button class="panel-icon" aria-label="Browsers">${icon}<span class="panel-tip panel-tip-end">Browsers</span></button></div>
 <button class="btn ghost phone-only topbar-icon">${icon}</button>
 <button class="btn desktop-only primary">New ticket<span class="key-hint kh-plain">N</span></button>
 <div class="header-menu"><button class="icon-btn more-btn" aria-label="More">${icon}</button></div>

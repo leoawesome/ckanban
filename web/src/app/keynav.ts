@@ -158,7 +158,7 @@ export function stepTab<T>(tabs: T[], current: T, delta: number): T | null {
 type PlainKeys = { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; isComposing?: boolean };
 const plain = (e: PlainKeys) => !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing;
 
-/** Focus is inside the bottom panel (Terminal, Files, Team) or the side chat: the board's single keys stay quiet there. */
+/** Focus is inside the floating panel (Terminal, Files, Team) or a phone panel: the board's single keys stay quiet there. */
 export function inDock(e: { target: EventTarget | null }): boolean {
   const el = e.target as { closest?: (sel: string) => unknown } | null;
   return !!el?.closest?.(".side-panels, .phone-panels");
@@ -166,9 +166,9 @@ export function inDock(e: { target: EventTarget | null }): boolean {
 
 /**
  * N, ? and B also work while a ticket panel has the keyboard (not while typing): new ticket, this list, board picker;
- * and F, C and T open the Files, Claude and Team side panels beside the ticket.
+ * and F and T open the Files and Team panel beside the ticket.
  */
-export type PanelBoardKey = "new" | "shortcuts" | "boards" | "files" | "claude" | "team";
+export type PanelBoardKey = "new" | "shortcuts" | "boards" | "files" | "team";
 export function panelBoardKey(e: PlainKeys): PanelBoardKey | null {
   if (!plain(e)) return null;
   switch (e.key) {
@@ -176,7 +176,6 @@ export function panelBoardKey(e: PlainKeys): PanelBoardKey | null {
     case "?": return "shortcuts";
     case "b": case "B": return "boards";
     case "f": case "F": return "files";
-    case "c": case "C": return "claude";
     case "t": case "T": return "team";
     default: return null;
   }

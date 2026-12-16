@@ -1,51 +1,42 @@
 /**
- * The side panel column's state, kept per board in the browser (SidePanels.tsx): which panels are open and in what
- * order, which are folded, how they share the column's height, the column's width and whether it shows. Pure, so it
- * is tested (test/panelState.test.ts).
+ * The floating panel's state (SidePanels.tsx): which one panel shows over the board (Team, Terminal or Files) and its
+ * width. Only the width is kept per board in the browser; the panel starts closed on every page load. Pure, so it is
+ * tested (panelState.test.ts).
  */
 
-export type PanelId = "terminal" | "files" | "changes" | "team" | "claude";
+export type PanelId = "team" | "terminal" | "files";
 
-export const PANELS: { id: PanelId; label: string; keys?: string }[] = [
+/** The panels in their top bar order. */
+export const PANELS: { id: PanelId; label: string; keys: string }[] = [
+  { id: "team", label: "Team", keys: "T" },
   { id: "terminal", label: "Terminal", keys: "Ctrl+`" },
   { id: "files", label: "Files", keys: "F" },
-  { id: "changes", label: "Changes" },
-  { id: "team", label: "Team", keys: "T" },
-  { id: "claude", label: "Claude", keys: "C" },
 ];
-/** A panel's name; the Claude panel shows the name the user gave Claude (useClaudeName), if given. */
-export const panelLabel = (id: PanelId, claude?: string) => (id === "claude" && claude ? claude : PANELS.find((p) => p.id === id)!.label);
-const isPanel = (v: unknown): v is PanelId => typeof v === "string" && PANELS.some((p) => p.id === v);
+export const panelLabel = (id: PanelId) => PANELS.find((p) => p.id === id)!.label;
 
 export interface PanelsState {
-  /** Open panels, top to bottom. */
-  open: PanelId[];
-  /** The column shows (the Panels button hides it without closing its panels). */
-  shown: boolean;
-  /** Open panels showing only their header. */
-  folded: PanelId[];
-  /** Each panel's share of the column's height (flex-grow); missing: 1. */
-  shares: Partial<Record<PanelId, number>>;
-  /** The column's wanted width; null: the default. */
+  /** The panel showing; null: none. */
+  open: PanelId | null;
+  /** The panel's wanted width; null: the default. */
   width: number | null;
 }
 
-export const NO_PANELS: PanelsState = { open: [], shown: false, folded: [], shares: {}, width: null };
+export const NO_PANELS: PanelsState = { open: null, width: null };
 
 export const panelsKey = (slug: string) => `ckanban.panels.${slug}`;
-/** Set once the old bottom panel and side chat state was moved over (to the first board opened after the upgrade). */
+/** Set once the old bottom panel and side chat keys were removed. */
 export const MIGRATED_KEY = "ckanban.panels.migrated";
-/** The old bottom panel's and side chat's keys, removed by the move. */
+/** The old bottom panel's and side chat's keys. */
 export const OLD_KEYS = [
   "ckanban.dock.open", "ckanban.dock.tab", "ckanban.dock.height",
   ...["terminal", "files", "team", "claude", "huddles"].map((t) => `ckanban.dock.height.${t}`),
   "ckanban.sideChat.open", "ckanban.sideChat.width",
 ];
 
-const MIN_SHARE = 0.05;
-const MAX_SHARE = 20;
-
-/** A saved state, cleaned up (unknown panels, duplicates and broken numbers dropped); null when missing or unreadable. */
+/**
+ * The saved width; null when missing or unreadable. Older saves (a column of several panels, Changes or Claude among
+ * them, folds and height shares) only give their width: everything else is dropped.
+ */
 export function parsePanels(raw: string | null): PanelsState | null {
   if (!raw) return null;
   let v: any;
@@ -55,101 +46,52 @@ export function parsePanels(raw: string | null): PanelsState | null {
     return null;
   }
   if (!v || typeof v !== "object") return null;
-  const open = Array.isArray(v.open) ? [...new Set(v.open.filter(isPanel))] as PanelId[] : [];
-  const folded = Array.isArray(v.folded) ? (v.folded as unknown[]).filter((p): p is PanelId => isPanel(p) && open.includes(p)) : [];
-  const shares: PanelsState["shares"] = {};
-  if (v.shares && typeof v.shares === "object") {
-    for (const [k, n] of Object.entries(v.shares)) {
-      if (isPanel(k) && typeof n === "number" && Number.isFinite(n) && n > 0) shares[k] = Math.min(MAX_SHARE, Math.max(MIN_SHARE, n));
-    }
-  }
   const width = typeof v.width === "number" && Number.isFinite(v.width) && v.width > 0 ? v.width : null;
-  return { open, shown: v.shown === true && open.length > 0, folded: [...new Set(folded)], shares, width };
+  return { open: null, width };
 }
 
-/**
- * The old bottom panel (one item at a time) and the old side chat, as panels in the column: a bottom panel left open
- * on an item opens that item, an open side chat opens Claude, and the chat's width becomes the column's.
- */
-export function migrateOldPanels(get: (key: string) => string | null): PanelsState | null {
-  const open: PanelId[] = [];
-  if (get("ckanban.dock.open") === "1") {
-    const tab = get("ckanban.dock.tab");
-    const id = tab === "huddles" ? "team" : isPanel(tab) ? tab : "terminal";
-    open.push(id);
-  }
-  if (get("ckanban.sideChat.open") === "1" && !open.includes("claude")) open.push("claude");
-  const w = Number(get("ckanban.sideChat.width"));
-  const width = Number.isFinite(w) && w > 0 ? w : null;
-  if (!open.length && width === null) return null;
-  return { ...NO_PANELS, open, shown: open.length > 0, width };
-}
+/** What is saved for a board: the width only (the panel opens closed). */
+export const savedPanels = (s: PanelsState) => JSON.stringify({ width: s.width });
 
 type Storage = { get: (k: string) => string | null; set: (k: string, v: string) => void; remove: (k: string) => void };
 
-/** The board's saved state; the first board read after the upgrade takes over the old bottom panel and side chat once. */
+/** The board's state, always closed; the first read after the upgrade also clears the old bottom panel's keys. */
 export function loadPanels(store: Storage, slug: string): PanelsState {
-  const saved = parsePanels(store.get(panelsKey(slug)));
-  if (store.get(MIGRATED_KEY)) return saved ?? NO_PANELS;
-  const moved = migrateOldPanels(store.get);
-  store.set(MIGRATED_KEY, "1");
-  for (const k of OLD_KEYS) store.remove(k);
-  if (saved) return saved;
-  if (moved) store.set(panelsKey(slug), JSON.stringify(moved));
-  return moved ?? NO_PANELS;
+  if (!store.get(MIGRATED_KEY)) {
+    store.set(MIGRATED_KEY, "1");
+    for (const k of OLD_KEYS) store.remove(k);
+  }
+  return parsePanels(store.get(panelsKey(slug))) ?? NO_PANELS;
 }
 
-/** Opens the panel (at the bottom when it wasn't open), unfolded, and shows the column. */
-export function openPanel(s: PanelsState, id: PanelId): PanelsState {
-  return { ...s, open: s.open.includes(id) ? s.open : [...s.open, id], folded: s.folded.filter((p) => p !== id), shown: true };
-}
+/** Shows this panel in place of the one showing. */
+export const openPanel = (s: PanelsState, id: PanelId): PanelsState => ({ ...s, open: id });
+export const closePanel = (s: PanelsState): PanelsState => ({ ...s, open: null });
+/** A top bar icon: shows its panel, or closes it when it is the one showing. */
+export const togglePanel = (s: PanelsState, id: PanelId): PanelsState => ({ ...s, open: s.open === id ? null : id });
 
-/** Closes the panel; the column hides with its last panel. Its height share is kept for next time. */
-export function closePanel(s: PanelsState, id: PanelId): PanelsState {
-  const open = s.open.filter((p) => p !== id);
-  return { ...s, open, folded: s.folded.filter((p) => p !== id), shown: s.shown && open.length > 0 };
-}
-
-/** A Panels menu checkbox. */
-export const togglePanel = (s: PanelsState, id: PanelId) => (s.open.includes(id) ? closePanel(s, id) : openPanel(s, id));
-
-export function toggleFold(s: PanelsState, id: PanelId): PanelsState {
-  return { ...s, folded: s.folded.includes(id) ? s.folded.filter((p) => p !== id) : [...s.folded, id] };
-}
-
-/** Moves an open panel one place up (-1) or down (1). */
-export function movePanel(s: PanelsState, id: PanelId, dir: -1 | 1): PanelsState {
-  const i = s.open.indexOf(id);
-  const j = i + dir;
-  if (i < 0 || j < 0 || j >= s.open.length) return s;
-  const open = s.open.slice();
-  [open[i], open[j]] = [open[j], open[i]];
-  return { ...s, open };
-}
-
-/** The Panels button: hides the column, or shows it again (only when it has panels). */
-export const toggleColumn = (s: PanelsState): PanelsState => ({ ...s, shown: !s.shown && s.open.length > 0 });
-
-export const shareOf = (s: PanelsState, id: PanelId) => s.shares[id] ?? 1;
+export const PANEL_DEFAULT = 440;
+export const PANEL_MIN = 320;
+export const PANEL_MAX = 900;
+/** The panel leaves at least this much of the window to its left, so the board's edge always shows. */
+export const PANEL_GAP = 48;
 
 /**
- * Dragging the divider between two panels by `delta` px (down: the upper one grows). They share their combined height
- * (`aPx` + `bPx`) and their combined share; neither goes under `minPx`. Returns their new shares.
+ * Where the panel floats: `right` is how far its right edge sits from the window's (the open ticket panel's width, so
+ * it sits just left of it), `width` the wanted width within PANEL_MIN…PANEL_MAX and the room left of the ticket. When
+ * not even PANEL_MIN fits left of the ticket, the panel keeps PANEL_MIN and slides over the ticket's left part.
  */
-export function resizePair(a: number, b: number, aPx: number, bPx: number, delta: number, minPx: number): [number, number] {
-  const total = aPx + bPx;
-  const sum = a + b;
-  if (total <= 0 || sum <= 0) return [a, b];
-  const lo = Math.min(minPx, total / 2);
-  const nextA = Math.min(total - lo, Math.max(lo, aPx + delta));
-  const shareA = (nextA / total) * sum;
-  return [shareA, sum - shareA];
+export function panelPlace(want: number | null, windowWidth: number, ticketWidth: number): { right: number; width: number } {
+  const room = windowWidth - ticketWidth - PANEL_GAP;
+  const max = Math.max(PANEL_MIN, Math.min(PANEL_MAX, room));
+  const w = want !== null && Number.isFinite(want) && want > 0 ? want : PANEL_DEFAULT;
+  const width = Math.round(Math.min(max, Math.max(PANEL_MIN, w)));
+  const right = Math.max(0, Math.min(ticketWidth, windowWidth - width));
+  return { right: Math.round(right), width };
 }
 
-/** The "where" hint in a panel's header: the folder its Terminal or Files work in, or the ticket its Changes are from. */
+/** The "where" hint in a panel's header: the folder its Terminal or Files work in. */
 export function whereHint(id: PanelId, ticket: { worktree: string | null } | null): string {
   if (id === "terminal" || id === "files") return ticket?.worktree ? "ticket copy" : "board folder";
-  if (id === "changes") return ticket ? (ticket.worktree ? "ticket copy" : "board folder") : "";
-  if (id === "claude") return "board folder";
   return "";
 }

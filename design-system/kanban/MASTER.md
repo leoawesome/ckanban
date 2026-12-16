@@ -157,7 +157,7 @@ The 2026-11-15 sweep moved 534 off-scale values (14px, 3px, 5px, 7px, 18px, 9px�
 | none | Columns, done cards, anything inside a dialog |
 | `--shadow-sm` | Resting cards, switch thumb |
 | `--shadow-pop` | Menus, popovers, toasts, dragged card, key hints |
-| `--shadow-panel` | Dialogs, ticket panel, side panels, phone sheets |
+| `--shadow-panel` | Dialogs, ticket panel, the floating panel, phone sheets |
 
 Ring and edge bars (no blur) are not elevation and stay allowed. No change to values.
 
@@ -190,6 +190,7 @@ The draft's proposal (modal 80, toast 100) didn't match the real stacking: menus
 | `--z-raised` | 1 | Sticky heads and footers inside a scroller |
 | `--z-badge` | 30 | Key hint badges over nearby controls (under panels and dialogs) |
 | `--z-panel` | 40 | Ticket panel and its scrim; task sheet and Messages screen are `calc(var(--z-panel) + 5/6/8)` |
+| `--z-side-panel` | 42 | The floating panel (Team, Terminal, Files) over the board and beside the ticket panel, above its scrim |
 | `--z-ship` | 45 | Shipping moment: the flying card, its sparks and the "Feature landed" banner (over the board and ticket panel, under dialogs) |
 | `--z-modal` | 50 | Dialogs (`.overlay`) |
 | `--z-sheet` | 60 | Phone More sheet, key hints bar |
@@ -209,7 +210,9 @@ Small numbers (0 to 7) only order parts inside one component (a resize handle ov
 
 **Columns.** `--surface-2` on `--bg`, `--r-md`, no shadow, header 40px with title `--fs-sm`/700 and count badge. Collapsed column 42px wide (desktop), with the title written vertically and its count. Controls in the header are always visible on touch (no hover-only reveal). Empty column: one short muted line that says what lands there.
 
-**Top bar.** `--surface` with a `--border` bottom line. Desktop: brand, board picker, status pill, spacer, "needs you", the Alerts bell, panels, New ticket (primary), More. Phone: brand, board picker, the Alerts bell, search, New ticket; everything else in More. Status pill is a button, so it is 32px tall on desktop.
+**Top bar.** `--surface` with a `--border` bottom line. Desktop: brand, board picker, status pill, spacer, "needs you", the Alerts bell, the panel icons, New ticket (primary), More. Phone: brand, board picker, the Alerts bell, search, New ticket; everything else in More. Status pill is a button, so it is 32px tall on desktop.
+
+**Panel icons and the floating panel** (`app/PanelButtons.tsx`, `features/chat/SidePanels.tsx`; 2026-12-16, mockup b of the panels redesign). Desktop top bar, after the Alerts bell and a 1px `--border` line: icon-only buttons Team, Terminal, Files, then Browsers, 32px like the bell, borderless, `--muted` icons at 16px, `--surface-2` on hover, `--accent-soft` with `--accent-text` while its panel is open (`aria-pressed`). Hover or focus shows a tip under the icon after `--dur-base` (`--text` on `--surface`, `--fs-xs`/600, `--r-sm`, `--z-tip`) with the name and its key in a `kbd` (Team T, Terminal Ctrl+`, Files F). Team carries its live huddle count as an `--ok` badge (16px, `--r-pill`, 2px `--surface` ring; a dot in `--accent-strong` for new lessons alone) and its name says the count. One panel shows at a time: another icon swaps it, its own icon, its ✕ or Esc closes it. The panel floats over the board on the right (`--z-side-panel`, `--surface`, `--border` left edge, `--shadow-panel`, no scrim: the board keeps its full width and stays clickable), just left of the ticket panel when one is open; header 44px (name `--fs-md`/600, where it works in `--muted` `--fs-xs`, ⋯, ✕ as 32px icon buttons); its left edge drags its width (320 to 900px, saved per board), and it starts closed on each page load. Closing or switching stops nothing (each panel stays mounted, hidden). The app root carries `--right-cover`, the px of the window's right edge the ticket panel and this panel cover, for things floating at the bottom right. Phone: no icons; Team, Terminal and Files open from More, one at a time, full screen.
 
 **Alerts bell** (`AlertsBell.tsx`). An icon button with a `--border` outline: 32px on desktop (like More), 44px on phone. With 0 urgent alerts it is a plain `--muted` bell; while some wait, the outline and icon turn `--err` and a count badge sits on the top-right corner (18px tall, `--r-pill`, `--err` fill, `--surface` text in `--fs-2xs`/700, a 2px `--surface` ring). Its name says the count ("Alerts, 2 waiting"); the badge is `aria-hidden`. On desktop a click toggles a popover (`role=dialog`, `aria-expanded` on the bell) right-aligned under it: `--alerts-pop-w`, max `--alerts-pop-max-h` scrolling inside, `--surface`, `--border`, `--r-md`, `--shadow-pop`. Head "Alerts" (`--fs-md`/600) with "N waiting on you" in `--muted` `--fs-xs`; then the waiting alert cards as flat rows split by `--border` lines (actions under the text); or the "Nothing urgent waits on you" empty state; footer "See all alerts, handled ones too ›" in `--accent-text` to the Alerts page. A click outside or Esc closes it and focus returns to the bell; Open ticket, Details and the footer close it after they move; Got it keeps it open. The bell is `--surface-2` (`--err-soft` while ringing) while open.
 

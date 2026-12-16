@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { afterBackSteps, keptLayers, useBackEntry } from "./backEntry";
 import { GUARD_MS, GUARD_NOTE, startExitGuard } from "./exitGuard";
 import { anyLayerOpen } from "../lib/layers";
@@ -16,7 +16,7 @@ import { HeaderMenu, type MenuItem } from "./HeaderMenu";
 import { ThemePicker } from "./ThemePicker";
 import { boardTags, hasTags, parseSearch, tagStyle } from "../features/board/tagText";
 import { TagFilter } from "../features/board/Tags";
-import { AtIcon, BellIcon, BugIcon, ChatIcon, CheckIcon, ClockIcon, CloseIcon, CopyIcon, DeviceIcon, DevicesIcon, DiffIcon, GlobeIcon, FolderIcon, InboxIcon, PanelsIcon, SlidersIcon, KeyboardIcon, LinkIcon, LoopIcon, Logo, PlugIcon, PlusIcon, SearchIcon, TeamIcon, TerminalIcon } from "../components/icons";
+import { AtIcon, BellIcon, BugIcon, CheckIcon, ClockIcon, CloseIcon, CopyIcon, DeviceIcon, DevicesIcon, GlobeIcon, FolderIcon, InboxIcon, SlidersIcon, KeyboardIcon, LinkIcon, LoopIcon, Logo, PlugIcon, PlusIcon, SearchIcon, TeamIcon, TerminalIcon } from "../components/icons";
 import { Inbox, type InboxHelper } from "../features/helper/Inbox";
 import { InboxPage } from "../features/helper/InboxPage";
 import type { SnoozeLength } from "../lib/snooze";
@@ -77,10 +77,9 @@ import { requestChatJump } from "../features/chatsearch/chatJump";
 import { HintLegend, KeyHint, useHintReveal } from "../components/KeyHint";
 import { teamButtonText } from "../features/huddle/huddleText";
 import { TicketDrawer } from "../features/ticket/TicketDrawer";
-import { clampChatWidth, COLUMN_DEFAULT } from "../features/chat/sideChatLayout";
-import type { PanelId } from "./panelState";
+import { panelPlace, type PanelId } from "./panelState";
 import { usePanels, useWindowWidth } from "../hooks/usePanels";
-import { PanelsButton } from "./PanelsButton";
+import { PanelButtons } from "./PanelButtons";
 import { toast, Toaster } from "../components/toast";
 import { clearArrival, noteServerMove } from "../features/board/arrivals";
 import { SampleOffer } from "../features/board/SampleOffer";
@@ -125,7 +124,7 @@ const panelsModule = (): Promise<PanelsModule> => import("../features/chat/SideP
     sessionStorage.setItem("ckanban.chunkReload", "1");
     location.reload();
   }
-  const Failed = () => <aside className="side-panels sp-failed">Couldn't load the side panels. Reload the page.</aside>;
+  const Failed = () => <aside className="side-panels sp-failed">Couldn't load the panel. Reload the page.</aside>;
   return { default: Failed as unknown as PanelsModule["default"], PhonePanels: Failed as unknown as PanelsModule["PhonePanels"] };
 });
 const SidePanels = lazy(panelsModule);
@@ -139,7 +138,7 @@ export function App() {
   // The board whose tickets are in `tickets`: until it matches the board shown, the list is still loading (not empty).
   const [loadedSlug, setLoadedSlug] = useState<string | null>(null);
   const [health, setHealth] = useState<Health | null>(null);
-  // The side panel column on the right (SidePanels.tsx): Terminal, Files, Changes, Team and Claude, kept per board.
+  // The one panel floating over the board on computers (SidePanels.tsx): Team, Terminal or Files; its width is kept per board.
   const panels = usePanels(slug);
   const [openId, setOpenId] = useState<string | null>(parseHash().ticket);
   // The Messages pages (#/~messages, #/~messages/<id>): shown in place of the board, under the same top bar.
@@ -200,20 +199,32 @@ export function App() {
   // The panel to put the keyboard in, and what the Team panel should show; n makes repeats count.
   const [panelFocus, setPanelFocus] = useState<{ id: PanelId; n: number } | null>(null);
   const [teamRequest, setTeamRequest] = useState<{ team: TeamRequest; n: number } | null>(null);
-  // Phones have no column: the panel shown full screen (PhonePanels), or null.
+  // Phones show the panel full screen instead (PhonePanels), or null.
   const [phonePanel, setPhonePanel] = useState<PanelId | null>(null);
   /**
-   * Opens a panel in the column (shows the column, unfolds the panel) and puts the keyboard in it; on a phone, shows
-   * it full screen. team: what the Team shows (the new-teammate editor, a proposal to edit, a teammate, the huddles).
+   * Shows a panel over the board (in place of the one showing) and puts the keyboard in it; on a phone, shows it full
+   * screen. team: what the Team shows (the new-teammate editor, a proposal to edit, a teammate, the huddles).
    */
   const openPanel = (id: PanelId, team?: TeamRequest) => {
-    panels.open(id);
     if (team) setTeamRequest({ team, n: Date.now() });
     if (phoneRef.current) setPhonePanel(id);
-    else setPanelFocus({ id, n: Date.now() });
+    else {
+      panels.open(id);
+      setPanelFocus({ id, n: Date.now() });
+    }
   };
-  /** The quick chats with Claude: the Ask tab on phones, the Claude panel on computers. */
-  const openChat = () => (phoneRef.current ? setPhoneTab("ask") : openPanel("claude"));
+  /** A top bar panel icon: shows its panel, or closes it when it is the one showing. */
+  const togglePanelIcon = (id: PanelId) => {
+    if (panels.state.open === id) return panels.close();
+    openPanel(id, id === "team" && learnedNew ? { action: "learned" } : undefined);
+  };
+  /**
+   * Quick chats with an AI (`aiId` like "claude:default" or "codex"; none: the first one): the Ask tab on phones.
+   * On computers it does nothing yet: the floating AI chat task fills it in.
+   */
+  const openAiChat = (_aiId?: string) => {
+    if (phoneRef.current) setPhoneTab("ask");
+  };
   const [mcp, setMcp] = useState<McpState | null>(null);
   const [connections, setConnections] = useState(false);
   const [schedules, setSchedules] = useState<Schedule[] | null>(null);
@@ -531,7 +542,7 @@ export function App() {
   const {
     live,
   } = useAppKeys({
-    automationsOpen, connections, newTicket, openChat, openId, openPanel, profileDialog, profiles, schedulesOpen,
+    automationsOpen, connections, newTicket, openId, openPanel, profileDialog, profiles, schedulesOpen,
     searchRef, setBoardSwitcher, setCmdCard, setCommandBar, setInboxRequest, setMoveAsk, setNewTicket, setShortcuts,
     slug, switchBoard, tickets,
   });
@@ -656,16 +667,19 @@ export function App() {
   const looks = useLooksList(profile?.slug, tickets, openCard, profile?.name, openLookTicketOn);
   const ticketsLoaded = !!slug && loadedSlug === slug;
   const open = tickets.find((t) => t.id === openId) ?? null;
-  // The side panel column (computers): the board gets narrower; an open ticket sits between the board and the column
-  // (sideChatLayout.ts: the board gives way first, then hides; the column narrows before the ticket does).
+  // The floating panel (computers) sits just left of the open ticket panel, whose width the drawer reports.
   const windowWidth = useWindowWidth();
-  const columnShown = panels.state.shown && !phone && !!profile;
-  const columnWidth = clampChatWidth(panels.state.width ?? COLUMN_DEFAULT, windowWidth, !!open);
-  // Mounted from the first time it shows, then only hidden, so shells, drafts and scroll survive hiding it.
-  const [columnSeen, setColumnSeen] = useState<string | null>(null);
+  const [ticketWidth, setTicketWidth] = useState(0);
+  const panelOpen = !!panels.state.open && !phone && !!profile;
+  const shownTicketWidth = open && !phone ? ticketWidth : 0;
+  // Mounted from the first time a panel shows, then only hidden, so shells, drafts and scroll survive closing it.
+  const [panelSeen, setPanelSeen] = useState<string | null>(null);
   useEffect(() => {
-    if (columnShown && profile) setColumnSeen(profile.slug);
-  }, [columnShown, profile?.slug]);
+    if (panelOpen && profile) setPanelSeen(profile.slug);
+  }, [panelOpen, profile?.slug]);
+  // How much of the window's right edge the ticket panel and the floating panel cover, in px: things floating at the
+  // bottom right (the AI faces) read it as the CSS custom property --right-cover on the app root and sit left of it.
+  const rightCover = shownTicketWidth + (panelOpen ? panelPlace(panels.state.width, windowWidth, shownTicketWidth).width : 0);
   const topbarRef = useRef<HTMLElement>(null);
   const [topbarBottom, setTopbarBottom] = useState(0);
   useEffect(() => {
@@ -842,7 +856,7 @@ export function App() {
     return next;
   });
 
-  // Phones have no Panels button: Terminal and Files open full screen from More (Changes, Team and Claude from + Add there).
+  // Phones have no panel icons: Terminal and Files open full screen from More (Team is the More sheet's first item).
   const toolItems: MenuItem[] = phone && profile ? [
     { label: "Terminal", icon: <TerminalIcon size={14} />, onSelect: () => openPanel("terminal") },
     { label: "Files", icon: <FolderIcon size={14} />, separator: true, onSelect: () => openPanel("files") },
@@ -898,6 +912,8 @@ export function App() {
         </span>
       ) : null,
     }] : []),
+    // Terminal and Files right after Team, as in the panels mockup (one at a time, full screen).
+    ...toolItems,
     { label: "Search", icon: <SearchIcon />, onSelect: () => setCommandBar(true), title: "Find tickets on every board, actions and boards" },
     browsersItem,
     ...(profile ? [{ label: "Looks", icon: <LooksIcon />, onSelect: looks.openList, title: "Other ways to draw this board" }] : []),
@@ -957,11 +973,8 @@ export function App() {
       { id: "new", label: "New ticket", keys: ["N"], icon: <PlusIcon size={14} />, run: () => setNewTicket(true) },
       { id: "dock", label: "Open terminal", keys: ["Ctrl", "`"], icon: <TerminalIcon size={14} />, hint: open?.worktree ? "in this ticket's copy" : "in the board folder", run: () => openPanel("terminal") },
       { id: "files", label: "Open files", keys: ["F"], icon: <FolderIcon size={14} />, hint: open?.worktree ? "this ticket's copy" : "browse this folder", run: () => openPanel("files") },
-      { id: "changes", label: "Open changes", icon: <DiffIcon size={14} />, hint: open ? "this ticket's changes" : "of the open ticket", run: () => openPanel("changes") },
-      { id: "chat", label: "Quick Claude chat", keys: ["C"], icon: <ChatIcon size={14} />, run: () => openChat() },
-      ...(!phone && panels.state.open.length ? [{
-        id: "panels", label: panels.state.shown ? "Hide the side panels" : "Show the side panels", icon: <PanelsIcon size={14} />, run: () => panels.toggleColumn(),
-      }] : []),
+      // Computers get their quick chat entry back with the floating AI chats (openAiChat does nothing there yet).
+      ...(phone ? [{ id: "chat", label: "Quick AI chat", hint: "the Ask tab", run: () => openAiChat() }] : []),
     ] : []),
     ...(profile ? [
       { id: "team", label: "Open Team", keys: ["T"], icon: <TeamIcon size={14} />, hint: "teammates, squads, huddles", run: () => openPanel("team") },
@@ -1008,7 +1021,8 @@ export function App() {
   return (
     <TicketLinkContext.Provider value={ticketLinks}>
     {/* A phone's Messages pages draw their own header (‹ Board · Messages), so the board's top bar steps aside. */}
-    <div ref={appRef} className={`app${phone && msgRoute ? " msg-route" : ""}${phone && phoneTab === "ask" && !msgRoute ? " ask-route" : ""}`}>
+    <div ref={appRef} className={`app${phone && msgRoute ? " msg-route" : ""}${phone && phoneTab === "ask" && !msgRoute ? " ask-route" : ""}`}
+      style={{ "--right-cover": `${rightCover}px` } as CSSProperties}>
       <HintLegend />
       <header className="topbar" ref={topbarRef}>
         <div className="brand">
@@ -1071,23 +1085,9 @@ export function App() {
             <AlertsBell count={alerts} phone={false} />
           </>
         )}
-        {profile && !phone && (
-          <PanelsButton panels={panels} onOpen={(id) => (id === "team" && learnedNew ? openPanel("team", { action: "learned" }) : openPanel(id))}
-            badges={liveHuddles > 0 || learnedNew > 0 ? {
-              team: (
-                <span className="tab-counts" title={teamButtonText(liveHuddles, learnedNew).title}>
-                  {liveHuddles > 0 && <span className="tab-count ok">{liveHuddles} live</span>}
-                  {learnedNew > 0 && <span className="tab-count">{learnedNew} new</span>}
-                </span>
-              ),
-            } : {}} />
-        )}
         {!phone && (
-          <div className="tool-group browsers-group">
-            <button className="btn ghost icon-label browsers-btn" onClick={() => setBrowsersOpen(true)} title={browsersTitle} aria-label="Browsers">
-              <GlobeIcon /><span className="label" aria-hidden>Browsers</span>
-            </button>
-          </div>
+          <PanelButtons open={profile ? panels.state.open : null} board={!!profile} onToggle={togglePanelIcon}
+            liveHuddles={liveHuddles} learnedNew={learnedNew} onBrowsers={() => setBrowsersOpen(true)} browsersTitle={browsersTitle} />
         )}
         {phone && phoneTab === "board" && profile && boardShowing ? (
           // The Board tab: 🔍 searches and filters this board; a dot says a search or filter is on while the panel is closed.
@@ -1301,13 +1301,13 @@ export function App() {
 
       {phone && profile && phonePanel && (
         <Suspense fallback={null}>
-          <PhonePanels {...panelProps(profile)} shown={phonePanel} onShow={setPhonePanel} />
+          <PhonePanels key={phonePanel} {...panelProps(profile)} shown={phonePanel} onShow={setPhonePanel} />
         </Suspense>
       )}
       </div>
-      {profile && !phone && columnSeen === profile.slug && (
+      {profile && !phone && panelSeen === profile.slug && (
         <Suspense fallback={null}>
-          <SidePanels key={profile.slug} {...panelProps(profile)} width={columnWidth} ticketOpen={!!open} />
+          <SidePanels key={profile.slug} {...panelProps(profile)} windowWidth={windowWidth} ticketWidth={shownTicketWidth} top={topbarBottom} />
         </Suspense>
       )}
       </div>
@@ -1396,7 +1396,7 @@ export function App() {
       {open && profile && <TicketDrawer key={open.id} profile={profile} ticket={open} tickets={tickets} onOpenTicket={openTicket} onClose={closeTicket} moveTo={moveTo}
         jobs={jobs ?? []} onOpenJobs={openSchedules}
         nav={{ prev: prevId, next: nextId, go: stepTicket, afterDone }} slideIn={!stepped.current}
-        beside={columnShown ? { right: columnWidth, top: topbarBottom } : null}
+        onWidth={setTicketWidth} top={panelOpen ? topbarBottom : undefined}
         tabRequest={huddleTab?.id === open.id ? { tab: "huddle", n: huddleTab.n, huddleId: huddleTab.huddleId } : null}
         huddleSeed={huddleSeed?.id === open.id ? { seed: huddleSeed.seed, n: huddleSeed.n } : null}
         onOpenTeam={(r) => openPanel("team", r)} onPin={(on) => pin(open.id, on)} />}
