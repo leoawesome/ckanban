@@ -226,7 +226,7 @@ impl QuickChats {
     fn make_ticket_now(&self, slug: &str, id: &str, part_of: Option<&str>) -> Result<(Value, Value), ChatError> {
         let c = self.get_or_404(slug, id)?;
         if js::truthy(c.get("frontDesk")) {
-            return fail(409, "The Telegram front desk's chat can't become a ticket. Ask it to start the work: it makes a ticket for it.");
+            return fail(409, "This chat came from Telegram, which ckanban no longer has, so it can't become a ticket. Start a new chat.");
         }
         let maker = self.make_ticket.lock().clone();
         let Some(maker) = maker else { return fail(503, "the board is still starting; try again in a moment") };

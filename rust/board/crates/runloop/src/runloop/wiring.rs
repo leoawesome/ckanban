@@ -1,15 +1,14 @@
 //! The run loop plugged into the rest of the Rust board: `api::RunControl` (who runs; `LateRuns` lets the services
 //! made before the loop ask it), R2b's `families::PlanRuns` (plan wakes, dispatch, the Planning interview), the run
 //! half of the ticket writes' `BoardHooks` (`RunHooks`, used by `tickets::wiring::Wired`), and `api::BoardActions`
-//! (what the Bun satellite asks of the board: Telegram messages and marks, comments).
+//! (comments).
 
 use std::sync::{Arc, OnceLock};
 
 use futures_util::future::BoxFuture;
 use serde_json::{Map, Value, json};
 
-use super::board::{RunLoop, now_iso, obj, queued_of};
-use super::rules::TELEGRAM_KEEP;
+use super::board::{RunLoop, now_iso, obj};
 use super::types::{Chat, ChatOptions};
 use crate::api::{BoardActions, Failure, RunControl};
 use crate::families::PlanRuns;
@@ -271,99 +270,14 @@ impl RunHooks {
     }
 }
 
-/// What the Bun satellite asks of the board (`TelegramBoard` and the notifier's comments).
+/// What the board's own parts ask of the run loop (the notifier's comments).
 pub struct RunActions {
     pub runs: Arc<RunLoop>,
 }
 
 impl BoardActions for RunActions {
-    fn chat_from_telegram(&self, slug: &str, id: &str, text: &str, from: Value) -> BoxFuture<'_, Result<bool, Failure>> {
-        let runs = self.runs.clone();
-        let (slug, id, text) = (slug.to_string(), id.to_string(), text.to_string());
-        Box::pin(async move {
-            tokio::task::spawn_blocking(move || runs.chat_from_telegram(&slug, &id, &text, &from)).await.map_err(|e| e.to_string())?
-        })
-    }
-    fn patch_telegram(&self, slug: &str, id: &str, patch: Value) -> Result<(), Failure> {
-        if self.runs.tickets.get(slug, id).is_none() {
-            return Ok(());
-        }
-        let mut p = Map::new();
-        for k in ["telegramIn", "telegramOut", "telegramReport"] {
-            if let Some(v) = patch.get(k) {
-                p.insert(k.into(), v.clone());
-            }
-        }
-        self.runs.patch(slug, id, p).map(|_| ()).map_err(|e| e.message)
-    }
-    fn drop_telegram_queued(&self) -> Result<usize, Failure> {
-        Ok(self.runs.drop_telegram_queued())
-    }
     fn add_comment(&self, slug: &str, id: &str, author: &str, text: &str) -> Result<(), Failure> {
         self.runs.tickets.store_comment(slug, id, author, text, None).map(|_| ()).map_err(|(_, e)| e)
-    }
-}
-
-impl RunLoop {
-    /// `chatFromTelegram`: the user's reply from Telegram, as if typed in the ticket's chat; false when that update
-    /// was already sent.
-    pub fn chat_from_telegram(&self, slug: &str, id: &str, text: &str, from: &Value) -> Result<bool, Failure> {
-        let t = self.get(slug, id).ok_or_else(|| format!("ticket {id} not found"))?;
-        let update = from.get("updateId").cloned().unwrap_or(Value::Null);
-        let seen_in = t.get("telegramIn").and_then(Value::as_array).is_some_and(|a| a.iter().any(|m| m.get("updateId") == Some(&update)));
-        let seen_q = queued_of(&t).iter().any(|m| m.get("telegram").and_then(|g| g.get("updateId")) == Some(&update));
-        if seen_in || seen_q {
-            return Ok(false);
-        }
-        let started_by_user = !self.is_running(slug, id);
-        let tg = from.get("tg").cloned().unwrap_or(Value::Null);
-        let opts = ChatOptions { telegram: Some(json!({ "updateId": update, "tg": tg })), ..Default::default() };
-        let after = self.chat(slug, id, text, opts).map_err(|e| e.message)?;
-        let at = now_iso();
-        let now = self.get(slug, id).unwrap_or(after.clone());
-        let mut list = now.get("telegramIn").and_then(Value::as_array).cloned().unwrap_or_default();
-        let chat_id = from.get("chatId").cloned().unwrap_or(Value::Null);
-        list.push(json!({ "updateId": update, "tg": tg, "chatId": chat_id, "at": at, "text": crate::runs::js::head16(text, 2000), "key": from.get("key").cloned().unwrap_or(Value::Null) }));
-        let keep = list.len().saturating_sub(TELEGRAM_KEEP);
-        self.patch(slug, id, obj(json!({ "telegramIn": list[keep..].to_vec(), "telegramReport": { "tg": tg, "chatId": chat_id, "at": at } }))).map_err(|e| e.message)?;
-        if started_by_user {
-            self.tickets.mark_started_by(slug, id, None);
-        }
-        if !text.starts_with('/') {
-            self.user_replied(slug, id);
-        }
-        if after.tool && !(after.kind.as_deref() == Some("with_you")) {
-            self.families.note_user_message(slug, id, text);
-        }
-        Ok(true)
-    }
-
-    /// `dropTelegramQueued`: messages from Telegram that wait in a queue and no run has been handed yet are dropped.
-    pub fn drop_telegram_queued(&self) -> usize {
-        let mut dropped = 0;
-        for slug in self.boards() {
-            let list = self.tickets.list(&slug);
-            for t in list.tickets.iter() {
-                let run = self.run_of(&slug, &t.id);
-                let held: Vec<String> = run.as_ref().map(|r| {
-                    let st = r.st.lock();
-                    let mut v: Vec<String> = st.in_flight.iter().map(|(m, _)| m.clone()).collect();
-                    v.extend(st.prompt_msg_id.clone());
-                    v
-                }).unwrap_or_default();
-                let drop: Vec<String> = queued_of(t)
-                    .iter()
-                    .filter(|m| crate::runs::js::truthy(m.get("telegram")) && !held.iter().any(|h| m.get("id").and_then(Value::as_str) == Some(h)))
-                    .map(|m| m.get("id").and_then(Value::as_str).unwrap_or("").to_string())
-                    .collect();
-                if drop.is_empty() {
-                    continue;
-                }
-                dropped += drop.len();
-                self.drop_queued(&slug, &t.id, &drop);
-            }
-        }
-        dropped
     }
 }
 

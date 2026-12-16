@@ -1,16 +1,13 @@
 //! The helper plugged into the Rust board (`rust/src/board_mode.rs` makes these): tickets and boards from the index
-//! and the ticket writes, live state through `Live`, links on the phone address when phone access is on, and the
-//! satellite for Telegram until P1c (`helper-send` with only "telegram", and the bot's state and pairing).
+//! and the ticket writes, live state through `Live`, and links on the phone address when phone access is on.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use futures_util::future::BoxFuture;
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use super::board::{Facts, HelperBoard};
-use super::channels::Sender;
+use super::board::HelperBoard;
 use crate::gate::remote::RemoteFile;
 use crate::index::routes::Reads;
 use crate::index::store::BoardList;
@@ -93,64 +90,5 @@ impl HelperBoard for BoardSide {
             Some(r) => crate::gate::request::remote_url(&r.host),
             None => format!("http://localhost:{}", self.port),
         }
-    }
-}
-
-/// Waits up to `secs` for Telegram to run (the helper starts before the server has made it).
-async fn telegram_of(cell: &Arc<std::sync::OnceLock<Arc<crate::telegram::Telegram>>>, secs: u64) -> Option<Arc<crate::telegram::Telegram>> {
-    let mut waited = 0;
-    while cell.get().is_none() && waited < secs * 10 {
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        waited += 1;
-    }
-    cell.get().cloned()
-}
-
-/// P1c: the helper's `telegram` channel, sent by the Rust Telegram. A send while the server is still starting waits
-/// for it, up to two minutes.
-pub struct TelegramSender(pub Arc<std::sync::OnceLock<Arc<crate::telegram::Telegram>>>);
-
-impl Sender for TelegramSender {
-    fn send(&self, out: Value, _targets: Vec<String>) -> BoxFuture<'static, Result<Vec<Value>, String>> {
-        let cell = self.0.clone();
-        Box::pin(async move {
-            let t = telegram_of(&cell, 120).await.ok_or_else(|| "Telegram isn't ready yet".to_string())?;
-            let m = out.as_object().cloned().unwrap_or_default();
-            Ok(vec![t.send(&m).await])
-        })
-    }
-    /// Not asked: the board's own channels know the devices (`Channels::facts`).
-    fn facts(&self) -> BoxFuture<'static, Facts> {
-        Box::pin(async { Facts::default() })
-    }
-}
-
-/// P1c: Telegram's part of Settings, from the Rust Telegram (`telegram-state`, `telegram-pair`, `telegram-unpair`,
-/// `notify-changed`). `telegram-state` waits at most 2 s for it (Settings then shows Telegram from the file), the
-/// others up to 15 s.
-pub struct RustTelegram(pub Arc<std::sync::OnceLock<Arc<crate::telegram::Telegram>>>);
-
-impl super::notify::TelegramSide for RustTelegram {
-    fn call(&self, name: &str, body: Value) -> BoxFuture<'static, Result<(u16, Value), String>> {
-        let (cell, name) = (self.0.clone(), name.to_string());
-        Box::pin(async move {
-            let t = telegram_of(&cell, if name == "telegram-state" { 2 } else { 15 }).await.ok_or_else(|| "Telegram is still starting; try again in a moment".to_string())?;
-            Ok(match name.as_str() {
-                "telegram-state" => (200, json!({ "telegram": t.public() })),
-                "telegram-pair" => match t.pair(body.get("board").and_then(Value::as_str)) {
-                    Ok((code, expires)) => (200, json!({ "code": code, "expiresAt": expires })),
-                    Err((status, e)) => (status, json!({ "error": e })),
-                },
-                "telegram-unpair" => match t.unpair() {
-                    Ok(()) => (200, json!({ "ok": true })),
-                    Err(e) => (503, json!({ "error": e })),
-                },
-                "notify-changed" => {
-                    t.changed(body.get("tokenChanged") == Some(&Value::Bool(true)), body.get("stoppedTaking") == Some(&Value::Bool(true)));
-                    (200, json!({ "ok": true }))
-                }
-                other => (404, json!({ "error": format!("unknown Telegram call {other}") })),
-            })
-        })
     }
 }

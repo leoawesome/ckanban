@@ -122,7 +122,7 @@ pub fn pass() -> &'static str {
 /// Whether a board request may carry a remote agent's name, and whether the route is one its tools use. Called for
 /// every request that has `AGENT_HEADER` or `PASS_HEADER`; Err is the 403's reason.
 /// - Only on this Mac's port (`local`), with exactly one name and this daemon's pass, and none of the board's own
-///   caller headers (a run, a huddle helper, a quick chat, an ask_ticket answer, the front desk).
+///   caller headers (a run, a huddle helper, a quick chat, an ask_ticket answer).
 /// - Only the routes of `crate::mcp::REMOTE_ALLOWED`'s tools.
 pub fn board_gate(local: bool, method: &str, path: &str, h: &hyper::HeaderMap) -> Result<(), &'static str> {
     const NOT_OURS: &str = "x-ckanban-agent is set only by the board's own /mcp endpoint";
@@ -134,7 +134,7 @@ pub fn board_gate(local: bool, method: &str, path: &str, h: &hyper::HeaderMap) -
     if !same(given, pass().as_bytes()) {
         return Err(NOT_OURS);
     }
-    let board = ["x-ckanban-run", "x-ckanban-huddle-agent", "x-ckanban-quick-chat", "x-ckanban-ask", "x-ckanban-frontdesk"];
+    let board = ["x-ckanban-run", "x-ckanban-huddle-agent", "x-ckanban-quick-chat", "x-ckanban-ask"];
     if board.iter().any(|n| h.contains_key(*n)) || h.contains_key(hyper::header::UPGRADE) {
         return Err(NOT_OURS);
     }

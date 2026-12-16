@@ -799,11 +799,11 @@ mod tests {
             result("f1", &format!("Posted quote.pdf (1 KB) in this ticket's chat, where the user can open it.\n[quote.pdf](/api/attachments/{pdf})"), false),
             call("f2", "/x/plan.png", None),
             result("f2", &format!("Posted plan.png (1 KB) in this ticket's chat, where the user can open it.\n![plan.png](/api/attachments/{png})"), false),
-            // A refusal and the front desk's answer show no file.
+            // A refusal and an answer without the board link show no file.
             call("f3", "/etc/hosts", None),
             result("f3", "send_file only posts files from this ticket's own folders", true),
             call("f4", "/x/a.pdf", None),
-            result("f4", "Sent a.pdf (1 KB) to the user's Telegram.", false),
+            result("f4", "Sent a.pdf (1 KB).", false),
         ];
         let raw: String = lines.iter().map(|l| format!("{l}\n")).collect();
         let p = parse_session(&raw);

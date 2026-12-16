@@ -4,7 +4,7 @@
 //! headers are Bun's (`src/api/ticket-files.ts`, `profiles.ts`, `system.ts`).
 //!
 //! Anything unusual goes to the Bun satellite, which answers these routes from the same files: a request that isn't
-//! from this Mac's board page (Bun's request gate decides), the front desk header, a malformed or odd path, a body
+//! from this Mac's board page (Bun's request gate decides), a malformed or odd path, a body
 //! that isn't JSON where Bun would fail in its own way, a corrupt ticket file, publishing to claude.ai. The routes
 //! that change tickets (`merge-into-main`, `land`, `branch`, `setup`, PR routes, `check-pr`) need the board's write
 //! API and run loop and come with R2a/R7a, which call `landing::Git` and `pr`.
@@ -30,7 +30,6 @@ pub type Body = BoxBody<Bytes, hyper::Error>;
 
 /// `RUN_HEADER`: board runs send it.
 const RUN_HEADER: &str = "x-ckanban-run";
-const FRONT_DESK_HEADER: &str = "x-ckanban-frontdesk";
 const LOCAL_HOSTS: [&str; 2] = ["localhost", "127.0.0.1"];
 /// Bodies these routes take are small (a path, a list of paths); a bigger one goes to Bun.
 const BODY_LIMIT: usize = 1 << 20;
@@ -132,11 +131,11 @@ fn header_str<'a>(h: &'a HeaderMap, name: impl hyper::header::AsHeaderName) -> O
     h.get(name).and_then(|v| v.to_str().ok())
 }
 
-/// `requestRefusal` on the local listener passes, and nothing makes Bun's answer special (front desk, repeated
+/// `requestRefusal` on the local listener passes, and nothing makes Bun's answer special (repeated
 /// headers). Otherwise the request goes to Bun, which refuses or answers it.
 fn plain_local(h: &HeaderMap, method: &Method, port: u16) -> bool {
     let repeated = |n: &str| h.get_all(n).iter().count() > 1;
-    if h.contains_key(FRONT_DESK_HEADER) || ["host", "origin", "content-type", RUN_HEADER].into_iter().any(repeated) {
+    if ["host", "origin", "content-type", RUN_HEADER].into_iter().any(repeated) {
         return false;
     }
     let Some(host) = header_str(h, HOST) else { return false };
@@ -763,7 +762,5 @@ mod tests {
         h.append(RUN_HEADER, HeaderValue::from_static("b/t1"));
         assert!(!plain_local(&h, &Method::POST, 7777), "two run headers: Bun joins them");
         h.remove(RUN_HEADER);
-        h.insert(FRONT_DESK_HEADER, HeaderValue::from_static("x"));
-        assert!(!plain_local(&h, &Method::POST, 7777));
     }
 }

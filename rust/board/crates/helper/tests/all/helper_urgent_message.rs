@@ -1,7 +1,6 @@
 //! An urgent notify_user goes out at once, sent by the board itself (helper on or off), on every device (also one
 //! with the board on screen), with no 10-minute gap; the helper counts it as alerted and never sends it again; the
-//! board's own "seen" ping right after the send doesn't close it, a real open later does (no reminders, no Telegram
-//! backup then); at night it waits for the morning unless the user allowed night alerts. A non-urgent message keeps
+//! board's own "seen" ping right after the send doesn't close it, a real open later does (no reminders then); at night it waits for the morning unless the user allowed night alerts. A non-urgent message keeps
 //! the gap, which starts only when a message went out or was handed to the helper.
 
 use std::collections::{HashMap, HashSet};
@@ -23,7 +22,6 @@ use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
 const MIN: u64 = 60_000;
-const TOKEN: &str = "123456789:AAHfakeFAKEfakeFAKEfakeFAKEfake_1234";
 
 struct FakeBoard {
     lists: HashMap<String, Arc<BoardList>>,
@@ -137,7 +135,7 @@ impl Rig {
             hj["nightOptIn"] = opt.into();
         }
         std::fs::write(dir.join("helper.json"), hj.to_string()).unwrap();
-        let settings = json!({ "mac": true, "push": true, "helper": helper, "telegram": { "on": true, "token": TOKEN, "chatId": 42 } });
+        let settings = json!({ "mac": true, "push": true, "helper": helper });
         notify_settings::write_notify(&dir, &notify_settings::normalize_from_file(&settings).unwrap()).unwrap();
         let clock = Arc::new(AtomicU64::new(start as u64));
         let c = clock.clone();
@@ -155,7 +153,7 @@ impl Rig {
             };
             Box::pin(async move { next })
         });
-        let results = Arc::new(Mutex::new(json!({ "mac": { "ok": true }, "push": { "ok": true, "devices": 1 }, "telegram": { "ok": true } }).as_object().unwrap().clone()));
+        let results = Arc::new(Mutex::new(json!({ "mac": { "ok": true }, "push": { "ok": true, "devices": 1 } }).as_object().unwrap().clone()));
         let log = Arc::new(Mutex::new(Vec::new()));
         let h = Helper::with_clock(&dir, board.clone(), Arc::new(FakeSender { results: results.clone(), log: log.clone() }), side, Arc::new(Bus::new()), None, now);
         Rig { h, clock, replies, log, results, board, dir }
@@ -178,8 +176,9 @@ impl Rig {
         self.log.lock().iter().filter(|s| s.out["level"] == json!(level)).cloned().collect()
     }
 
-    fn telegram(&self) -> usize {
-        self.log.lock().iter().filter(|s| s.targets.iter().any(|t| t == "telegram")).count()
+    /// Sends to anything but the Mac and phone push (there is no other channel left, so no backup message).
+    fn other_channels(&self) -> usize {
+        self.log.lock().iter().filter(|s| s.targets.iter().any(|t| t != "mac" && t != "push")).count()
     }
 
     fn record(&self, question: &str) -> Map<String, Value> {
@@ -199,11 +198,10 @@ async fn urgent_goes_out_at_once_even_with_the_board_on_screen_and_the_seen_ping
     assert_eq!(r["delivered"], json!(true), "{r}");
     assert!(r.get("helper").is_none(), "the board sent it, not the helper: {r}");
     assert_eq!(r["phones"], json!(1));
-    assert_eq!(r["telegramBackup"]["inMin"], json!(10), "{r}");
+    assert!(r.get("telegramBackup").is_none(), "{r}");
     let urgent = rig.sends("urgent");
     assert_eq!(urgent.len(), 1, "sent at once, before any helper wake: {:?}", rig.log.lock());
     assert_eq!(urgent[0].out["everyDevice"], json!(true), "devices with the board on screen get it too");
-    assert!(!urgent[0].targets.iter().any(|t| t == "telegram"), "Telegram is only the backup");
     let rec = rig.record("The deploy is broken, approve the rollback");
     assert_eq!(rec["toldVia"], json!("direct"));
     assert!(rec["toldAt"].is_string());
@@ -215,17 +213,17 @@ async fn urgent_goes_out_at_once_even_with_the_board_on_screen_and_the_seen_ping
     let rec = rig.record("The deploy is broken, approve the rollback");
     assert!(rec.get("closedAt").is_none_or(Value::is_null) && rec.get("openedAt").is_none_or(Value::is_null), "{rec:?}");
 
-    // The first reminder still comes from the helper's timer, the Telegram backup at 10 minutes.
+    // The first reminder still comes from the helper's timer, and nothing else goes out at 10 minutes.
     rig.advance(5 * MIN);
     rig.tick().await;
     assert_eq!(rig.sends("reminder").len(), 1, "{:?}", rig.log.lock());
     rig.advance(5 * MIN + 1000);
     rig.tick().await;
-    assert_eq!(rig.telegram(), 1);
+    assert_eq!(rig.other_channels(), 0, "{:?}", rig.log.lock());
 }
 
 #[tokio::test]
-async fn opening_the_task_after_the_send_stops_reminders_and_the_telegram_backup_and_is_logged() {
+async fn opening_the_task_after_the_send_stops_reminders_and_is_logged() {
     let rig = Rig::new("opened", true, None);
     rig.say("Approve the refund", true).await.unwrap();
     rig.advance(2 * MIN);
@@ -238,7 +236,7 @@ async fn opening_the_task_after_the_send_stops_reminders_and_the_telegram_backup
         rig.tick().await;
     }
     assert!(rig.sends("reminder").is_empty(), "{:?}", rig.log.lock());
-    assert_eq!(rig.telegram(), 0);
+    assert_eq!(rig.other_channels(), 0);
 }
 
 #[tokio::test]
@@ -281,7 +279,7 @@ async fn a_refused_or_undelivered_message_does_not_start_the_gap() {
     let long = "x".repeat(300);
     assert_eq!(rig.say(&long, false).await.err().map(|e| e.0), Some(400));
     // Helper off and every channel fails: nothing went out, so no gap.
-    for c in ["mac", "push", "telegram"] {
+    for c in ["mac", "push"] {
         rig.results.lock().insert(c.into(), json!({ "ok": false }));
     }
     let r = rig.say("Short note", false).await.unwrap();
@@ -327,7 +325,7 @@ async fn a_real_open_seconds_after_the_send_counts() {
         rig.tick().await;
     }
     assert!(rig.sends("reminder").is_empty(), "{:?}", rig.log.lock());
-    assert_eq!(rig.telegram(), 0);
+    assert_eq!(rig.other_channels(), 0);
 }
 
 #[tokio::test]
@@ -341,20 +339,9 @@ async fn a_night_held_alert_is_not_closed_by_an_open() {
     assert!(rec.get("closedAt").is_none_or(Value::is_null) && rec.get("openedAt").is_none_or(Value::is_null), "it still goes out in the morning: {rec:?}");
 }
 
-#[tokio::test]
-async fn the_same_words_after_the_backup_went_get_a_backup_of_their_own() {
-    let rig = Rig::new("again-backup", false, None);
-    rig.say("Server down", true).await.unwrap();
-    rig.advance(10 * MIN + 1000);
-    rig.tick().await;
-    assert_eq!(rig.telegram(), 1);
-    let r = rig.say("Server down", true).await.unwrap();
-    assert_eq!(r["telegramBackup"]["inMin"], json!(10), "{r}");
-}
-
 /// A sign-in alert names its task (15 Dec: stored with `items: []`, so the Alerts card couldn't tell which task waits)
 /// and the browser it waits in; it waits on the Alerts page until the pause ends, then moves to Handled as "no longer
-/// waiting" (QA 15 Dec: it closed as "opened", so Alerts said "You opened the ticket" and Telegram "Seen on the Mac").
+/// waiting" (QA 15 Dec: it closed as "opened", so Alerts said "You opened the ticket").
 #[tokio::test]
 async fn a_sign_in_alert_carries_its_task_and_settles_when_the_pause_ends() {
     let rig = Rig::new("sign-in", true, None);
@@ -374,10 +361,10 @@ async fn a_sign_in_alert_carries_its_task_and_settles_when_the_pause_ends() {
     let a = rig.h.core.alerts();
     assert_eq!(a.open, 0, "{:?}", a.to_json());
     assert_eq!(a.handled[0]["ticketId"], json!("t2"));
-    // Not "opened": the user didn't open the ticket. Alerts reads "No longer waiting", and so do Details and Telegram.
+    // Not "opened": the user didn't open the ticket. Alerts reads "No longer waiting", and so do Details.
     assert_eq!(a.handled[0]["how"], json!("stopped"), "{:?}", a.to_json());
     let rec = rig.h.core.lock().waits.get("p/t2|signin:b_1").cloned().expect("the record");
-    assert_eq!(rec.get("closedWhy"), Some(&json!("cleared")), "Telegram's edit reads closedWhy: {rec:?}");
+    assert_eq!(rec.get("closedWhy"), Some(&json!("cleared")), "closedWhy says why: {rec:?}");
     let states = rig.h.core.item_states(&m);
     assert_eq!(states["p/t2|signin:b_1"]["how"], json!("done"), "Details reads \"No longer waiting\": {states:?}");
     // No reminder after it settled.

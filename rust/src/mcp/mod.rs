@@ -57,7 +57,7 @@ find what to do next, or check on, start or steer tickets. Tickets you create la
 Schedules (create_schedule etc.) make the board create and run a ticket on a cron, for work the user wants done regularly; \
 schedule_job runs a ticket or a command once at a set time. Board chats and runs may create, change, pause, resume and run them now on their own judgment; \
 delete_schedule there deletes nothing: in a ticket's chat or run it shows the user a card to confirm (a tool ticket reports it to its main ticket instead), \
-a quick chat can't delete schedules (the user does it in the Schedules window), and the Telegram front desk asks for a Confirm tap. \
+and a quick chat can't delete schedules (the user does it in the Schedules window). \
 ask_questions, propose_ticket, propose_branch, propose_teammate and propose_squad are for the board's ticket chats: they show a form or cards to the user. \
 propose_helper_rule suggests a line for what the helper knows about the user, only when the user asked for that alert rule in a message they typed; the user's Add on its card saves it.";
 
@@ -116,7 +116,7 @@ pub const REMOTE_ALLOWED: [&str; 15] = [
 
 impl Ctx {
     /// A remote agent's context for one request: its own HTTP client to the board (with the agent's name on every
-    /// request, and none of the run, chat or front desk headers, since its environment is empty).
+    /// request, and none of the run or chat headers, since its environment is empty).
     pub fn for_remote(port: u16, caller: crate::remote_agents::Caller) -> Ctx {
         let env = Env(HashMap::new());
         Ctx { client: Client::for_agent(port, &caller.name), cwd: PathBuf::new(), env, client_name: Default::default(), remote: Some(caller), resolved: Default::default() }
@@ -356,8 +356,6 @@ async fn call_tool(name: &str, args: Option<&Value>, ctx: &Ctx) -> String {
     .await;
     match out {
         Ok(t) => result_text(&t, false),
-        // Held for the user's Confirm tap in Telegram (the front desk): not an error, the text says what happens next.
-        Err(Fail::Confirm(m)) => result_text(&m, false),
         Err(Fail::Msg(m)) => result_text(&m, true),
     }
 }
@@ -441,11 +439,11 @@ impl Ctx {
     pub fn run_profile(&self) -> Option<&str> {
         self.run_env().and_then(|v| v.split('/').next()).filter(|s| !s.is_empty())
     }
-    /// A Claude session outside the board: no board run, quick chat, front desk, huddle agent or ask_ticket fork
+    /// A Claude session outside the board: no board run, quick chat, huddle agent or ask_ticket fork
     /// (`CKANBAN_OUTPUT_DIR` alone, `board/crates/runloop/src/runloop/ask.rs`) started this process.
     /// Its `x-ckanban-source` for a chat message: `outside:<client name>` (`outside` when the client gave none).
     pub fn outside_source(&self) -> Option<String> {
-        let board = [RUN_ENV, client::QUICK_CHAT_ENV, client::FRONT_DESK_ENV, client::HUDDLE_AGENT_ENV, OUTPUT_DIR_ENV, client::ASK_ENV].iter().any(|k| self.env.get(k).is_some());
+        let board = [RUN_ENV, client::QUICK_CHAT_ENV, client::HUDDLE_AGENT_ENV, OUTPUT_DIR_ENV, client::ASK_ENV].iter().any(|k| self.env.get(k).is_some());
         // A remote agent's chat messages carry its own name (`client::AGENT_HEADER`).
         if board || self.remote.is_some() {
             return None;
@@ -453,9 +451,9 @@ impl Ctx {
         Some(self.client_name.get().map_or_else(|| "outside".to_string(), |n| format!("outside:{n}")))
     }
     /// A normal quick chat this process runs in (`CKANBAN_QUICK_CHAT` = "<board>/<chat id>", no board run): its board
-    /// and chat. None for the Telegram front desk, whose chats carry `CKANBAN_FRONTDESK` too.
+    /// and chat.
     pub fn quick_chat(&self) -> Option<(&str, &str)> {
-        if self.run_env().is_some() || self.front_desk() {
+        if self.run_env().is_some() {
             return None;
         }
         let (board, id) = self.env.get(client::QUICK_CHAT_ENV)?.split_once('/')?;
@@ -467,10 +465,6 @@ impl Ctx {
         let mut it = self.env.get(client::ASK_ENV)?.splitn(3, '/');
         let (board, id) = (it.next()?, it.next()?);
         (!board.is_empty() && !id.is_empty()).then_some((board, id))
-    }
-    /// The Telegram front desk's run (`CKANBAN_FRONTDESK`).
-    pub fn front_desk(&self) -> bool {
-        self.env.get(client::FRONT_DESK_ENV).is_some()
     }
     pub fn caller(&self) -> client::Caller {
         client::Caller { run: self.run_env().map(str::to_string), agent: self.env.get(client::HUDDLE_AGENT_ENV).map(str::to_string) }
@@ -689,17 +683,13 @@ mod tests {
 
     #[test]
     fn key_and_connect_boxes_show_in_ticket_chats_and_normal_quick_chats_only() {
-        let place = |env: &[(&str, &str)]| keys::box_place(&ctx(env), "desk", "nobox").map_err(|e| e.text().to_string());
+        let place = |env: &[(&str, &str)]| keys::box_place(&ctx(env), "nobox").map_err(|e| e.text().to_string());
         // A normal quick chat: its own board, no ticket.
         let q = ctx(&[(client::QUICK_CHAT_ENV, "kanban/abc123")]);
         assert_eq!(q.quick_chat(), Some(("kanban", "abc123")));
         assert_eq!(place(&[(client::QUICK_CHAT_ENV, "kanban/abc123")]), Ok(("kanban".into(), None)));
         // A ticket's run: its board and ticket.
         assert_eq!(place(&[(RUN_ENV, "kanban/t_1")]), Ok(("kanban".into(), Some("t_1".into()))));
-        // The Telegram front desk (a quick chat with CKANBAN_FRONTDESK too): refused with its own reply.
-        let desk = [(client::QUICK_CHAT_ENV, "kanban/abc123"), (client::FRONT_DESK_ENV, "kanban/abc123/secret")];
-        assert_eq!(ctx(&desk).quick_chat(), None);
-        assert_eq!(place(&desk), Err("desk".into()));
         // Outside the board, a huddle helper, or a malformed chat id: no box.
         assert_eq!(place(&[]), Err("nobox".into()));
         assert_eq!(place(&[(RUN_ENV, "kanban/t_1"), (client::HUDDLE_AGENT_ENV, "h/a")]), Err("nobox".into()));
@@ -722,7 +712,7 @@ mod tests {
         assert_eq!(c.outside_source().as_deref(), Some("outside"));
         c.client_name.set("claude-code".into()).unwrap();
         assert_eq!(c.outside_source().as_deref(), Some("outside:claude-code"));
-        for k in [RUN_ENV, client::QUICK_CHAT_ENV, client::FRONT_DESK_ENV, client::HUDDLE_AGENT_ENV, OUTPUT_DIR_ENV] {
+        for k in [RUN_ENV, client::QUICK_CHAT_ENV, client::HUDDLE_AGENT_ENV, OUTPUT_DIR_ENV] {
             assert_eq!(ctx(&[(k, "kanban/t_1")]).outside_source(), None, "{k}");
         }
     }

@@ -13,7 +13,7 @@
 //! `ckanban_board::gate::edge`); the request gate (`requestRefusal`: Host, the Origin of a change; on the phone access
 //! listener phone access on, the tailnet host and the owner's login), a plain-text 403 as Bun sends it; the system
 //! routes (R13: `health`, `version`, `claude/*`, `pick-folder`, `cron/preview`, `debug/profile`), each after the
-//! Telegram front desk's gate (asked of the satellite) and the JSON-only rule; then the other tasks' routes below; on
+//! JSON-only rule; then the other tasks' routes below; on
 //! this Mac's listener the front's native routes (usage, spend, passes, agents), then Bun; on the phone access
 //! listener Bun, told it is a phone request. Bun checks the gate again on its side.
 //!
@@ -44,7 +44,6 @@ use ckanban_board::events::{self, EventHooks};
 use ckanban_board::gate::remote::RemoteFile;
 use ckanban_board::gate::request::{self, LISTENER_HEADER, Listener, Seen};
 use ckanban_board::gate::{housekeeping, system, update::UpdateChecker};
-use ckanban_board::runs::js;
 use ckanban_board::runs::model_versions::ModelVersions;
 use ckanban_board::schedules::cron;
 use ckanban_board::git::{self, routes::GitRoutes};
@@ -59,7 +58,7 @@ use ckanban_board::huddles::{self as huddle_mod, AgentOptions, Agents, Huddles};
 use ckanban_board::team::{self, Team};
 use ckanban_board::tickets::routes::{self as write_routes, Reply, Writes};
 use ckanban_board::tickets::wiring::{TicketOps, Wired};
-use ckanban_board::runloop::wiring::{RunActions, RunHooks};
+use ckanban_board::runloop::wiring::RunHooks;
 use ckanban_board::runloop::{RunLoop, RunLoopDeps, RunLoopOptions};
 use ckanban_core::time::{iso, now_ms};
 use serde_json::{Value, json};
@@ -69,19 +68,15 @@ use hyper::body::Incoming;
 use hyper::header::{CONTENT_TYPE, HOST, HeaderMap, HeaderValue, ORIGIN};
 use hyper::{Method, Request, Response, StatusCode};
 
-mod tg;
-
 use crate::guard;
 use crate::mask;
 use crate::passes;
-use crate::web::{Body, Web, full, plain, wants_upgrade};
+use crate::web::{Body, Web, plain, wants_upgrade};
 use crate::routes::{Native, json_type, local_host, local_origin, query_param};
 
 /// The largest quick chat request body Rust reads (a message is at most 100,000 characters; Bun takes up to 128 MB).
 const CHAT_BODY_LIMIT: usize = 8 << 20;
 
-/// The Telegram front desk's header: its requests go through Bun's gate (as in routes.rs).
-const FRONT_DESK_HEADER: &str = "x-ckanban-frontdesk";
 const QUICK_CHAT_HEADER: &str = "x-ckanban-quick-chat";
 use ckanban_board::runloop::ask::ASK_HEADER;
 /// How long board mode waits for the data lock (an owner that is stopping lets go in a moment).
@@ -121,8 +116,6 @@ pub struct BoardMode {
     writes: Arc<Writes>,
     /// R7a: the run loop.
     pub runs: Arc<RunLoop>,
-    /// Telegram's marks and queue on the run loop (`api::BoardActions`).
-    actions: Arc<dyn ckanban_board::api::BoardActions>,
     /// Notified when a requested restart may go ahead (no work left, or 2 minutes passed): `dev()` then stops.
     pub exit: Arc<tokio::sync::Notify>,
     /// Keep-awake while boards with "Keep this Mac awake" have work going (`GET /api/awake`).
@@ -157,18 +150,7 @@ pub struct BoardMode {
     publish_run: Arc<OnceLock<ckanban_board::git::publish::PublishRun>>,
     /// P1a, P1b: the helper (what waits on the user, its messages and decisions, and sending them).
     pub helper: Arc<ckanban_board::helper::Helper>,
-    /// P1c: Telegram and the front desk (`connect_telegram`, once the server has its routes).
-    telegram: Arc<OnceLock<Arc<ckanban_board::telegram::Telegram>>>,
-    /// Waits closed before Telegram runs: their alerts are edited once it does.
-    helper_tell: Arc<Mutex<HelperTell>>,
     _lock: BoardLock,
-}
-
-/// What the helper keeps for Telegram until it runs.
-#[derive(Default)]
-struct HelperTell {
-    /// Waits closed before Telegram runs (P1c): their alerts are edited once it does.
-    early_closed: Vec<ckanban_board::helper::waits::Rec>,
 }
 
 /// The board for this start: the data folder's lock, the core and everything that runs on it. Err: it can't start
@@ -187,8 +169,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     services.runs = late_runs.clone();
     let browsers = Browsers::new(root, Arc::new(FileLookup::new(root)), services.sessions.clone());
     services.devices = browsers.clone();
-    // P2: pass calls and publishing are the board's own (`connect_outside`), Telegram's turn end and the front desk's
-    // gate P1c's (`connect_telegram`); nothing goes to Bun since P4.
+    // P2: pass calls and publishing are the board's own (`connect_outside`); nothing goes to Bun since P4.
     let outside_sat = crate::outside::edge::OutsideSatellite::new(Arc::new(ckanban_board::api::StandIn));
     services.satellite = outside_sat.clone();
     // R11a: huddle rooms (their live state goes into every ticket view).
@@ -431,7 +412,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         Some(p) => p.save_board_keys(slug, keys),
         None => Err((503, "the board is still starting; try again in a moment".into())),
     });
-    // Quick chats (not the front desk) get the board's saved keys like ticket runs, and their key boxes save there.
+    // Quick chats get the board's saved keys like ticket runs, and their key boxes save there.
     let chat_key_root = root.to_path_buf();
     chats.set_keys(Arc::new(move |slug: &str| passes::board_key_env(&chat_key_root, slug)), save_keys.clone());
     chats.set_connections(connections.clone());
@@ -522,23 +503,8 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
             });
         }
     }));
-    // P1a, P1b, P1c: the helper. It owns waits.json, messages.json, helper-state.json, helper.json and push.json and
-    // is notify.json's only writer; Telegram and the front desk run here too (`connect_telegram`).
-    let helper_tell: Arc<Mutex<HelperTell>> = Arc::new(Mutex::new(HelperTell::default()));
-    // P1c: waits closed: their Telegram alerts say so and lose their buttons (Rust's Telegram, once it runs; closed
-    // before that at start-up are kept for it).
-    let telegram: Arc<OnceLock<Arc<ckanban_board::telegram::Telegram>>> = Arc::new(OnceLock::new());
-    let (tgc, rt) = (telegram.clone(), tokio::runtime::Handle::current());
-    let early_closed = helper_tell.clone();
-    let on_closed: ckanban_board::helper::waits::Closed = Arc::new(move |recs| match tgc.get() {
-        Some(t) => {
-            let t = t.clone();
-            rt.spawn(async move { t.waits_closed(recs).await });
-        }
-        None => early_closed.lock().unwrap_or_else(|e| e.into_inner()).early_closed.extend(recs),
-    });
-    // P1b, P1c: the board sends itself (the Mac banner, phone push, ntfy or a JSON address, Telegram) and owns
-    // push.json and Telegram's files.
+    // P1a, P1b: the helper. It owns waits.json, messages.json, helper-state.json, helper.json and push.json and is
+    // notify.json's only writer. The board sends itself (the Mac banner, phone push, ntfy or a JSON address).
     let helper_board = Arc::new(ckanban_board::helper::wired::BoardSide { tickets: core.tickets.clone(), reads: core.reads.clone(), sessions: sessions.clone(), root: root.to_path_buf(), port: public_port, remote: RemoteFile::new(root) });
     let clock: Arc<dyn Fn() -> f64 + Send + Sync> = Arc::new(ckanban_core::time::now_ms);
     let http: Arc<dyn ckanban_board::helper::push::Http> = Arc::new(ckanban_board::helper::push::ReqwestHttp::new());
@@ -550,20 +516,15 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         http,
         ckanban_board::helper::channels::mac_banner(),
         Arc::new(move || ckanban_board::helper::board::HelperBoard::base_url(&*hb)),
-        Arc::new(ckanban_board::helper::wired::TelegramSender(telegram.clone())),
         clock,
     );
-    let helper = ckanban_board::helper::Helper::new(root, helper_board, Arc::new(channels.clone()), ckanban_board::extras::side_caller(), core.bus.clone(), Some(on_closed));
-    let notify = ckanban_board::helper::notify::Notify::new(
-        helper.core.clone(),
-        channels.clone(),
-        Arc::new(ckanban_board::helper::wired::RustTelegram(telegram.clone())),
-    );
+    let helper = ckanban_board::helper::Helper::new(root, helper_board, Arc::new(channels.clone()), ckanban_board::extras::side_caller(), core.bus.clone(), None);
+    let notify = ckanban_board::helper::notify::Notify::new(helper.core.clone(), channels.clone());
     let _ = helper.notify.set(notify);
     // A plan done: only on this Mac.
     let (mc, hc) = (channels.clone(), helper.core.clone());
     runs.set_mac_only(Arc::new(move |title: &str, body: &str, slug: &str, id: &str| mc.mac_only(title, body, &hc.link(slug, Some(id)))));
-    // A deleted ticket's failed command job: told like a failed run (phone push, Telegram, the Mac...). The job's
+    // A deleted ticket's failed command job: told like a failed run (phone push, the Mac...). The job's
     // command finishes on a plain thread, so the send goes to this runtime by its handle.
     let (w, rt) = (helper.watch.clone(), tokio::runtime::Handle::current());
     schedules.set_alert(Arc::new(move |title: &str, body: &str, slug: &str| {
@@ -654,7 +615,6 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     core.on_stop("helper", stop);
     let hc = helper.core.clone();
     writes.set_opened(Arc::new(move |slug: &str, id: &str, auto: bool| hc.opened_how(slug, id, auto)));
-    let runs_for_actions = runs.clone();
     Ok(Arc::new(BoardMode {
         core,
         team,
@@ -674,7 +634,6 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         disk,
         writes,
         runs,
-        actions: Arc::new(RunActions { runs: runs_for_actions }),
         exit: Arc::new(tokio::sync::Notify::new()),
         awake,
         passes,
@@ -691,8 +650,6 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         catalog,
         plan_kept: OnceLock::new(),
         helper,
-        telegram,
-        helper_tell,
         outside: OnceLock::new(),
         outside_sat,
         connections,
@@ -929,7 +886,7 @@ impl BoardMode {
     }
 
     /// The user's own browser on this Mac or their phone through phone access (the owner-only rule of Restart now and
-    /// Update now); never a replayed front desk request (`peer_port` 0), a run, a script or another program.
+    /// Update now); never a request with no peer port (0), a run, a script or another program.
     async fn is_owner(&self, h: &HeaderMap, via: Listener, peer_port: u16) -> bool {
         peer_port != 0 && guard::user_on(via, h, peer_port, self.remote_port).await
     }
@@ -946,7 +903,7 @@ impl BoardMode {
     /// bar's rows, the Inbox), worked out on the blocking pool.
     pub async fn answer(&self, req: &Request<Incoming>) -> Option<Response<Body>> {
         let h = req.headers();
-        if h.contains_key(FRONT_DESK_HEADER) || wants_upgrade(h) || h.get_all(HOST).iter().count() > 1 {
+        if wants_upgrade(h) || h.get_all(HOST).iter().count() > 1 {
             return None;
         }
         if req.method() != Method::GET {
@@ -977,8 +934,8 @@ impl BoardMode {
         if !session_routes::wanted(req.method().as_str(), path) {
             return None;
         }
-        // Anything Bun's gate treats specially (the Telegram front desk, odd Host headers) stays with Bun.
-        if h.contains_key(FRONT_DESK_HEADER) || wants_upgrade(h) || h.get_all(HOST).iter().count() > 1 || !local_host(h, self.public_port) {
+        // Anything Bun's gate treats specially (odd Host headers) stays with Bun.
+        if wants_upgrade(h) || h.get_all(HOST).iter().count() > 1 || !local_host(h, self.public_port) {
             return None;
         }
         let r = session_routes::Req {
@@ -1002,10 +959,9 @@ impl BoardMode {
             return Err(req);
         }
         let h = req.headers();
-        // Anything Bun's gate treats specially (the Telegram front desk, odd or doubled headers) stays with Bun, whose
+        // Anything Bun's gate treats specially (odd or doubled headers) stays with Bun, whose
         // gate answers it before any route.
-        if h.contains_key(FRONT_DESK_HEADER)
-            || wants_upgrade(h)
+        if wants_upgrade(h)
             || [HOST, hyper::header::ORIGIN, hyper::header::CONTENT_TYPE].iter().any(|n| h.get_all(n).iter().count() > 1)
             || !local_host(h, self.public_port)
         {
@@ -1061,7 +1017,7 @@ impl BoardMode {
     #[allow(clippy::result_large_err)] // the request goes back whole, as `Native::answer` does
     pub async fn answer_team(&self, req: Request<Incoming>) -> Result<Response<Body>, Request<Incoming>> {
         let h = req.headers();
-        if h.contains_key(FRONT_DESK_HEADER) || wants_upgrade(h) {
+        if wants_upgrade(h) {
             return Err(req);
         }
         let path = req.uri().path();
@@ -1117,7 +1073,7 @@ impl BoardMode {
     #[allow(clippy::result_large_err)]
     pub async fn answer_huddles(&self, req: Request<Incoming>, peer: SocketAddr, via: Listener) -> Result<Response<Body>, Request<Incoming>> {
         let h = req.headers();
-        if h.contains_key(FRONT_DESK_HEADER) || wants_upgrade(h) {
+        if wants_upgrade(h) {
             return Err(req);
         }
         let Some(parts) = req.uri().path().strip_prefix("/api/").and_then(api_parts) else { return Err(req) };
@@ -1185,7 +1141,7 @@ impl BoardMode {
     pub async fn answer_extras(&self, req: Request<Incoming>, peer: SocketAddr, via: Listener, native: &Native) -> Result<Response<Body>, Request<Incoming>> {
         use ckanban_board::extras::routes as xr;
         let h = req.headers();
-        if h.contains_key(FRONT_DESK_HEADER) || wants_upgrade(h) {
+        if wants_upgrade(h) {
             return Err(req);
         }
         let Some(parts) = req.uri().path().strip_prefix("/api/").and_then(api_parts) else { return Err(req) };
@@ -1235,8 +1191,7 @@ impl BoardMode {
     }
 
     /// The schedules, one-time jobs and automations routes and `POST /api/automation-call` (R10,
-    /// `ckanban_board::schedules::routes`). Bun's gate first, as for the team routes; a Telegram front desk request
-    /// goes through the satellite's front desk gate first (as the own routes do).
+    /// `ckanban_board::schedules::routes`). Bun's gate first, as for the team routes.
     #[allow(clippy::result_large_err)]
     pub async fn answer_schedules(&self, req: Request<Incoming>, peer: SocketAddr, via: Listener) -> Result<Response<Body>, Request<Incoming>> {
         use ckanban_board::schedules::routes as sr;
@@ -1260,11 +1215,7 @@ impl BoardMode {
             return Ok(plain(StatusCode::FORBIDDEN, "forbidden"));
         }
         let method = req.method().as_str().to_string();
-        let desk = request::header_text(h, FRONT_DESK_HEADER);
         let (run, huddle) = (request::header_text(h, RUN_HEADER).filter(|v| !v.is_empty()), request::has(h, HUDDLE_HEADER));
-        if desk.is_some() && (run.is_some() || huddle) {
-            return Ok(self.error(StatusCode::FORBIDDEN, "a board run can't also be the front desk"));
-        }
         if matches!(*req.method(), Method::POST | Method::PATCH | Method::PUT) {
             let ctype = joined(h, CONTENT_TYPE.as_str()).unwrap_or_default();
             if crate::js::trim(ctype.split(';').next().unwrap_or("")).to_lowercase() != "application/json" {
@@ -1284,19 +1235,6 @@ impl BoardMode {
         } else {
             Bytes::new()
         };
-        if let Some(desk) = desk {
-            let b = js::parse(&String::from_utf8_lossy(&body)).unwrap_or(Value::Null);
-            let path = format!("/api/{}", parts.join("/"));
-            let ask = json!({ "desk": desk, "method": method, "path": path, "body": b });
-            match self.core.services.satellite.frontdesk_gate(ask).await {
-                Ok(Some(held)) => {
-                    let status = held.get("status").and_then(Value::as_u64).and_then(|s| StatusCode::from_u16(s as u16).ok()).unwrap_or(StatusCode::OK);
-                    return Ok(self.json_at(status, held.get("body").unwrap_or(&Value::Null)));
-                }
-                Ok(None) => {}
-                Err(e) => return Ok(self.error(StatusCode::INTERNAL_SERVER_ERROR, &e)),
-            }
-        }
         // `userOnly` and `isOutsideBoard` look at the caller (the phone that passed its gate is the user).
         let (port, phone, remote_port) = (peer.port(), via.is_phone(), self.remote_port);
         let (uh, oh) = (headers.clone(), headers);
@@ -1325,7 +1263,7 @@ impl BoardMode {
     }
 
     /// The helper's routes (P1a): `/api/messages...`, `/api/helper...`, a ticket's `POST .../notify`, after Bun's Host,
-    /// Origin, JSON type and front desk checks (as the schedules routes). Err gives the request back.
+    /// Origin and JSON type checks (as the schedules routes). Err gives the request back.
     pub async fn answer_helper(&self, req: Request<Incoming>, peer: SocketAddr, via: Listener) -> Result<Response<Body>, Request<Incoming>> {
         use ckanban_board::helper::routes as hr;
         let Some(parts) = req.uri().path().strip_prefix("/api/").and_then(api_parts) else { return Err(req) };
@@ -1347,11 +1285,7 @@ impl BoardMode {
             return Ok(plain(StatusCode::FORBIDDEN, "forbidden"));
         }
         let method = req.method().as_str().to_string();
-        let desk = request::header_text(h, FRONT_DESK_HEADER);
         let (run, huddle) = (request::header_text(h, RUN_HEADER).filter(|v| !v.is_empty()), request::has(h, HUDDLE_HEADER));
-        if desk.is_some() && (run.is_some() || huddle) {
-            return Ok(self.error(StatusCode::FORBIDDEN, "a board run can't also be the front desk"));
-        }
         if matches!(*req.method(), Method::POST | Method::PATCH | Method::PUT) {
             let ctype = joined(h, CONTENT_TYPE.as_str()).unwrap_or_default();
             if crate::js::trim(ctype.split(';').next().unwrap_or("")).to_lowercase() != "application/json" {
@@ -1369,18 +1303,6 @@ impl BoardMode {
         } else {
             Bytes::new()
         };
-        if let Some(desk) = desk {
-            let b = js::parse(&String::from_utf8_lossy(&body)).unwrap_or(Value::Null);
-            let ask = json!({ "desk": desk, "method": method, "path": format!("/api/{}", parts.join("/")), "body": b });
-            match self.core.services.satellite.frontdesk_gate(ask).await {
-                Ok(Some(held)) => {
-                    let status = held.get("status").and_then(Value::as_u64).and_then(|s| StatusCode::from_u16(s as u16).ok()).unwrap_or(StatusCode::OK);
-                    return Ok(self.json_at(status, held.get("body").unwrap_or(&Value::Null)));
-                }
-                Ok(None) => {}
-                Err(e) => return Ok(self.error(StatusCode::INTERNAL_SERVER_ERROR, &e)),
-            }
-        }
         let (port, phone, remote_port) = (peer.port(), via.is_phone(), self.remote_port);
         let user: hr::UserCheck = Arc::new(move |what: String| {
             let headers = headers.clone();
@@ -1433,7 +1355,7 @@ impl BoardMode {
         use http_body_util::{BodyExt, Limited};
         use hyper::header::{CONTENT_TYPE, ORIGIN};
         let h = req.headers();
-        if h.contains_key(FRONT_DESK_HEADER) || wants_upgrade(h) || [HOST, ORIGIN, CONTENT_TYPE].iter().any(|n| h.get_all(n).iter().count() > 1) {
+        if wants_upgrade(h) || [HOST, ORIGIN, CONTENT_TYPE].iter().any(|n| h.get_all(n).iter().count() > 1) {
             return Err(req);
         }
         let mutation = req.method() != Method::GET && req.method() != Method::HEAD;
@@ -1541,8 +1463,7 @@ impl BoardMode {
             || request::has(h, HUDDLE_HEADER)
             || request::has(h, QUICK_CHAT_HEADER)
             || request::has(h, ASK_HEADER)
-            || h.contains_key(write_routes::AGENT_HEADER)
-            || h.contains_key(FRONT_DESK_HEADER);
+            || h.contains_key(write_routes::AGENT_HEADER);
         let cf = self.cf.ready().ok();
         let call = crate::remote_agents::api::Call {
             method: head.method.as_str(),
@@ -1645,7 +1566,7 @@ impl BoardMode {
         // 2a. An ask_ticket answer's pass: only reads of its one ticket, and nothing else it might claim to be.
         if req.headers().contains_key(ASK_HEADER) {
             let h = req.headers();
-            let other = [RUN_HEADER, HUDDLE_HEADER, QUICK_CHAT_HEADER, FRONT_DESK_HEADER].iter().any(|n| h.contains_key(*n)) || h.get_all(ASK_HEADER).iter().count() > 1 || wants_upgrade(h);
+            let other = [RUN_HEADER, HUDDLE_HEADER, QUICK_CHAT_HEADER].iter().any(|n| h.contains_key(*n)) || h.get_all(ASK_HEADER).iter().count() > 1 || wants_upgrade(h);
             let pass = request::header_text(h, ASK_HEADER).unwrap_or_default();
             if let Err(why) = ckanban_board::runloop::ask::ask_gate(req.method().as_str(), req.uri().path(), &pass, other) {
                 return self.error(StatusCode::FORBIDDEN, &why);
@@ -1659,13 +1580,6 @@ impl BoardMode {
             if let Err(why) = crate::remote_agents::board_gate(via == Listener::Local, req.method().as_str(), req.uri().path(), req.headers()) {
                 return self.error(StatusCode::FORBIDDEN, why);
             }
-        }
-        // 2b. The Telegram front desk (P1c): its gate before any route, as in Bun's `api()`.
-        if let Some(desk) = request::header_text(req.headers(), FRONT_DESK_HEADER) {
-            return self.desk_request(desk, req, via).await;
-        }
-        if req.uri().path() == "/api/telegram/front-desk/file" && self.tg().is_some() {
-            return self.error(StatusCode::FORBIDDEN, "send_file only works in the Telegram front desk's chat");
         }
         // Bun's `api()` decodes every path part first (`decodeURIComponent`): a bad escape is its URIError, 400.
         if let Some(rest) = req.uri().path().strip_prefix("/api/")
@@ -1892,7 +1806,7 @@ impl BoardMode {
     }
 
     /// What the watchdog did while the board was down (`ckanban watchdog`/`fix`, cli/watchdog.rs): its queued notices
-    /// sent as one helper message, a moment after start so Telegram is connected, then deleted. A small file
+    /// sent as one helper message, a moment after start, then deleted. A small file
     /// (at most 20 notices).
     pub fn send_watchdog_notices(&self) {
         use ckanban_board::helper::{core::OutBody, messages::NewMessage};
@@ -1933,8 +1847,7 @@ impl BoardMode {
         });
     }
 
-    /// The outside services' routes (P2, `crate::outside`): after the request gate, the Telegram front desk's gate and
-    /// the JSON-only rule, as Bun's `api()` runs them before its routes. Err gives the request back.
+    /// The outside services' routes (P2, `crate::outside`): after the request gate and the JSON-only rule, as Bun's `api()` runs them before its routes. Err gives the request back.
     #[allow(clippy::result_large_err)]
     async fn answer_outside(&self, req: Request<Incoming>, peer: SocketAddr, via: Listener) -> Result<Response<Body>, Request<Incoming>> {
         use crate::outside::{Answer, Call, routes};
@@ -1958,21 +1871,6 @@ impl BoardMode {
         } else {
             Bytes::new()
         };
-        if let Some(desk) = request::header_text(h, FRONT_DESK_HEADER) {
-            if request::has(h, RUN_HEADER) || request::has(h, HUDDLE_HEADER) {
-                return Ok(self.error(StatusCode::FORBIDDEN, "a board run can't also be the front desk"));
-            }
-            let b = if bytes.is_empty() { Value::Null } else { js::parse(&String::from_utf8_lossy(&bytes)).unwrap_or(Value::Null) };
-            let ask = json!({ "desk": desk, "method": method, "path": head.uri.path(), "body": b });
-            match self.core.services.satellite.frontdesk_gate(ask).await {
-                Ok(Some(held)) => {
-                    let status = held.get("status").and_then(Value::as_u64).and_then(|s| StatusCode::from_u16(s as u16).ok()).unwrap_or(StatusCode::OK);
-                    return Ok(self.json_at(status, held.get("body").unwrap_or(&Value::Null)));
-                }
-                Ok(None) => {}
-                Err(e) => return Ok(self.error(StatusCode::INTERNAL_SERVER_ERROR, &e)),
-            }
-        }
         let ctype = request::header_text(h, CONTENT_TYPE.as_str());
         if request::needs_json(&method) && !request::json_type(ctype.as_deref()) {
             return Ok(self.error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "content-type must be application/json"));
@@ -2027,31 +1925,10 @@ impl BoardMode {
         }
     }
 
-    /// An own route after the gate: the front desk's gate and the JSON-only rule first, as Bun's `api()` does.
+    /// An own route after the gate: the JSON-only rule first, as Bun's `api()` does.
     async fn own(self: &Arc<Self>, own: Own, req: Request<Body>, via: Listener, peer_port: u16) -> Response<Body> {
-        let (parts, body) = req.into_parts();
+        let (parts, _body) = req.into_parts();
         let h = &parts.headers;
-        if let Some(desk) = request::header_text(h, FRONT_DESK_HEADER) {
-            if request::has(h, RUN_HEADER) || request::has(h, HUDDLE_HEADER) {
-                return self.error(StatusCode::FORBIDDEN, "a board run can't also be the front desk");
-            }
-            let mut b = Value::Null;
-            if parts.method != Method::GET && parts.method != Method::HEAD {
-                match read_body(body).await {
-                    Ok(bytes) => b = js::parse(&String::from_utf8_lossy(&bytes)).unwrap_or(Value::Null),
-                    Err(e) => return self.error(StatusCode::BAD_REQUEST, &e),
-                }
-            }
-            let ask = json!({ "desk": desk, "method": parts.method.as_str(), "path": parts.uri.path(), "body": b });
-            match self.core.services.satellite.frontdesk_gate(ask).await {
-                Ok(Some(held)) => {
-                    let status = held.get("status").and_then(Value::as_u64).and_then(|s| StatusCode::from_u16(s as u16).ok()).unwrap_or(StatusCode::OK);
-                    return self.json_at(status, held.get("body").unwrap_or(&Value::Null));
-                }
-                Ok(None) => {}
-                Err(e) => return self.error(StatusCode::INTERNAL_SERVER_ERROR, &e),
-            }
-        }
         let ctype = request::header_text(h, CONTENT_TYPE.as_str());
         if request::needs_json(parts.method.as_str()) && !request::json_type(ctype.as_deref()) {
             return self.error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "content-type must be application/json");
@@ -2148,120 +2025,6 @@ impl BoardMode {
                 }
             }
         }
-    }
-
-    /// A held front desk request after the user's Confirm, run as the user (Bun's `replay`: no gate, no front desk
-    /// header): the board's routes as the user who confirmed. The answer is `{status, body}`.
-    async fn replay(self: &Arc<Self>, b: &Value) -> Response<Body> {
-        let method = b.get("method").and_then(Value::as_str).unwrap_or("GET");
-        let path = b.get("path").and_then(Value::as_str).unwrap_or("/");
-        let body = b.get("body").filter(|v| !v.is_null());
-        let Ok(m) = Method::from_bytes(method.as_bytes()) else { return self.json_at(StatusCode::OK, &json!({ "status": 400, "body": { "error": "bad method" } })) };
-        if !path.starts_with('/') {
-            return self.json_at(StatusCode::OK, &json!({ "status": 404, "body": { "error": "not found" } }));
-        }
-        let mut rb = Request::builder().method(m.clone()).uri(path).header("host", format!("127.0.0.1:{}", self.public_port));
-        let bytes = match body {
-            Some(v) => {
-                rb = rb.header("content-type", "application/json");
-                Bytes::from(serde_json::to_vec(v).unwrap_or_default())
-            }
-            None => Bytes::new(),
-        };
-        let Ok(mut req) = rb.body(full(bytes)) else { return self.json_at(StatusCode::OK, &json!({ "status": 404, "body": { "error": "not found" } })) };
-        // The path Bun's `new URL` would route on, as for every other request.
-        crate::web::normalize_target(&mut req);
-        let path = req.uri().path().to_string();
-        let path = path.as_str();
-        let peer = SocketAddr::from(([127, 0, 0, 1], 0));
-        // The board's ticket writes (R2a, and R7a's run routes inside them) run here, as the user who confirmed.
-        if own_route(&m, path).is_none() && write_routes::wanted(m.as_str(), path) {
-            let body = body.map(|v| serde_json::to_vec(v).unwrap_or_default()).unwrap_or_default();
-            let r = write_routes::Req {
-                method: m.as_str().to_string(),
-                path: path.to_string(),
-                query: req.uri().query().unwrap_or("").to_string(),
-                run: None,
-                huddle: false,
-                source: None,
-                agent: None,
-                content_type: "application/json".into(),
-                file_name: None,
-                body,
-                // Bun's replayed request has no Origin, so its user-only checks refuse: a confirmed front desk
-                // request never saves keys, automation cards or helper rules, here either.
-                user: Arc::new(|| false),
-            };
-            let writes = self.writes.clone();
-            let (status, data) = match tokio::task::spawn_blocking(move || writes.answer(&r)).await {
-                Ok(Some(Reply::Json(status, v))) => (status, v),
-                Ok(Some(Reply::Empty(status))) => (status, Value::Null),
-                Ok(Some(Reply::File(..))) | Ok(None) => (404, json!({ "error": "not found" })),
-                Err(e) => (500, json!({ "error": e.to_string() })),
-            };
-            return self.json_at(StatusCode::OK, &json!({ "status": status, "body": data }));
-        }
-        // Schedules, jobs and automations (R10): as the user who confirmed (a schedule's delete goes ahead; user-only
-        // actions still refuse, as Bun's replay has no Origin).
-        if own_route(&m, path).is_none()
-            && let Some(parts) = path.strip_prefix("/api/").and_then(api_parts)
-            && ckanban_board::schedules::routes::claims(&parts)
-        {
-            use ckanban_board::schedules::routes as sr;
-            let body = body.map(|v| serde_json::to_vec(v).unwrap_or_default()).unwrap_or_default();
-            let query = req.uri().query().unwrap_or("").to_string();
-            let method = m.as_str().to_string();
-            let (s, writes) = (self.schedules.clone(), self.writes.clone());
-            let answer = tokio::task::spawn_blocking(move || {
-                let view = |slug: &str, id: &str| writes.view_now_pub(slug, id);
-                let user = |what: &str| -> Result<(), (u16, String)> { Err((403, crate::guard::refusal(what))) };
-                let outside = || false;
-                let r = sr::Req { method: &method, parts: &parts, query: &query, run: None, huddle: false, quick_chat: false, confirmed: true, phone: false, origin: false, body: &body, user: &user, outside: &outside, view: &view };
-                sr::answer(&s, &r)
-            })
-            .await;
-            let (status, data) = match answer {
-                Ok(Some((status, v))) => (status, v.unwrap_or(Value::Null)),
-                Ok(None) => (404, json!({ "error": "not found" })),
-                Err(e) => (500, json!({ "error": e.to_string() })),
-            };
-            return self.json_at(StatusCode::OK, &json!({ "status": status, "body": data }));
-        }
-        // The outside services (P2), as the user who confirmed on this Mac: user-only actions still refuse (Bun's
-        // replay has no Origin).
-        if own_route(&m, path).is_none()
-            && let Some(outside) = self.outside.get()
-            && let Some(parts) = path.strip_prefix("/api/").and_then(api_parts)
-            && crate::outside::routes::claims(m.as_str(), &parts, outside.agents.is_some())
-        {
-            use crate::outside::{Answer, Call};
-            let bytes = body.map(|v| serde_json::to_vec(v).unwrap_or_default()).unwrap_or_default();
-            let query = req.uri().query().unwrap_or("").to_string();
-            let user = |what: &str| -> Result<(), Answer> { Err(Answer::error(403, crate::guard::refusal(what))) };
-            let call = Call { method: m.as_str(), parts: &parts, query: &query, body: &bytes, local: true, from_run: false, user: &user };
-            let (status, data) = match outside.answer(&call).await {
-                Some(Answer::Json(status, v)) => (status, v),
-                Some(Answer::Html(status, page)) => (status, Value::String(page)),
-                Some(Answer::Empty(status)) => (status, Value::Null),
-                None => (404, json!({ "error": "not found" })),
-            };
-            return self.json_at(StatusCode::OK, &json!({ "status": status, "body": data }));
-        }
-        // Everything else through this server's own order: Bun's confirmed mark only ever let a schedule's delete
-        // through, which runs above.
-        let _ = peer;
-        let res = match own_route(&m, path) {
-            // Port 0: a replayed request isn't the user's browser, so user-only own routes refuse it.
-            Some(own) => self.own(own, req, Listener::Local, 0).await,
-            None => self.send_again(req).await,
-        };
-        let status = res.status().as_u16();
-        let text = match res.into_body().collect().await {
-            Ok(c) => c.to_bytes(),
-            Err(_) => Bytes::new(),
-        };
-        let data = serde_json::from_slice::<Value>(&text).unwrap_or(Value::Null);
-        self.json_at(StatusCode::OK, &json!({ "status": status, "body": data }))
     }
 
     /// Plan %: the background job that keeps the plan's window history and the cards' numbers (`extras/plan.rs`),

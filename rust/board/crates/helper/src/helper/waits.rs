@@ -596,7 +596,7 @@ mod tests {
         let mut w = WaitStore::new(&dir, Arc::new(move || c.load(std::sync::atomic::Ordering::SeqCst) as f64));
         let nw = NewWait { board: "p".into(), ticket_id: "t".into(), kind: "review".into(), identity: "review".into(), question: String::new(), label: String::new(), since: String::new(), urgent: true, why: None };
         let key = rs(&w.add(&nw, false, Some("helper")), "key").to_string();
-        w.update(&key, vec![("reminders", json!([{ "channel": "push", "dueAt": "2026-11-29T03:36:00.000Z", "sentAt": "2026-11-29T03:36:00.000Z" }, { "channel": "telegram", "dueAt": "2026-11-29T03:46:00.000Z" }]))]);
+        w.update(&key, vec![("reminders", json!([{ "channel": "push", "dueAt": "2026-11-29T03:36:00.000Z", "sentAt": "2026-11-29T03:36:00.000Z" }, { "channel": "mac", "dueAt": "2026-11-29T03:46:00.000Z" }]))]);
         t.fetch_add(16 * 60_000, std::sync::atomic::Ordering::SeqCst);
         w.opened("p", "t");
         let r = w.get(&key).unwrap().clone();

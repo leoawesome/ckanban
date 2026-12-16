@@ -27,8 +27,8 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-/// One request to an outside route, as the router hands it over: the request gate, the Telegram front desk's gate and
-/// the JSON content type rule are already checked (as Bun's `api()` does before its routes).
+/// One request to an outside route, as the router hands it over: the request gate and the JSON content type rule are
+/// already checked (as Bun's `api()` does before its routes).
 pub struct Call<'a> {
     /// "GET", "POST"...
     pub method: &'a str,

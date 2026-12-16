@@ -29,7 +29,7 @@ use crate::index::ticket::Tk;
 use crate::provider::{Provider, RunHandle};
 use crate::tickets::writer::{Refusal, TextMask, Tickets};
 
-/// What went wrong for the caller: Bun's `ConflictError` is 409, `StillRefused` 410 (never sent: Telegram reads it),
+/// What went wrong for the caller: Bun's `ConflictError` is 409, `StillRefused` 410 (never sent),
 /// any other `Error` 500 unless a route says otherwise.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunError {
@@ -91,8 +91,6 @@ pub struct RunSt {
     pub chat: Option<Chat>,
     pub retried: bool,
     pub spend: Option<Arc<Mutex<RunSpend>>>,
-    /// What the attempt had spent when a Telegram message came in (0: Telegram started it).
-    pub telegram_from: Option<f64>,
     pub restart_requested: bool,
     pub workflow_cap_hit: Option<f64>,
     pub auto_huddle_started: bool,
@@ -1153,7 +1151,6 @@ impl RunLoop {
             st.restart_requested = false;
             st.user_steered = false;
             st.prompt_msg_id = Some(msg_id(&next).to_string());
-            st.telegram_from = None;
             st.in_flight.clear();
             st.handle = None;
         }

@@ -1,44 +1,34 @@
 //! Notification settings (`src/helper/notify.ts` `readNotifySettings`, `normalizeSettings`, `writeNotifySettings`):
-//! `<root>/notify.json`, owner-only (it holds the Telegram bot token). Rust is its only writer in board mode: the
-//! satellite (Settings' Telegram parts until P1c) sends the settings it worked out through `/api/internal/notify-write`.
+//! `<root>/notify.json`, owner-only. Rust is its only writer. A `telegram` part saved by an older ckanban (Telegram was
+//! removed) is read past, never used, and kept on disk as it was when the settings are saved again.
 
 use std::path::Path;
-use std::sync::LazyLock;
 
 use ckanban_core::datafile;
-use regex::Regex;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
-use crate::runs::js::{head16, trim};
+use crate::runs::js::trim;
 
 pub const NOTIFY_KINDS: [&str; 10] = ["stalled", "questions", "proposal", "review", "failed", "limit", "blocked", "huddle", "reply", "message"];
-/// The built-in channels in fallback order (`new Channels([mac, webhook, push, telegram])`).
-pub const CHANNEL_NAMES: [&str; 4] = ["mac", "webhook", "push", "telegram"];
-
-pub static TOKEN_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9]{5,15}:[A-Za-z0-9_-]{30,60}$").expect("token"));
-static DESK_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z0-9][a-z0-9-]{0,63}$").expect("desk"));
+/// The built-in channels in fallback order (`new Channels([mac, webhook, push])`).
+pub const CHANNEL_NAMES: [&str; 3] = ["mac", "webhook", "push"];
 
 pub fn default_notify() -> Value {
     json!({
         "webhookUrl": "", "format": "auto", "mac": true,
         "kinds": { "stalled": true, "questions": true, "proposal": true, "review": true, "failed": true, "limit": true, "blocked": true, "huddle": true, "reply": false, "message": true },
         "helper": true, "push": true, "webhookOn": true,
-        "telegram": { "on": false, "token": "", "chatId": null, "chatName": null, "pairedAt": null, "askTyped": true, "takeMessages": true, "lockedAt": null, "frontDesk": null, "briefedAt": null, "deskCapUsd": 2 },
     })
 }
 
 /// `normalizeSettings(raw, DEFAULT_NOTIFY, true)`: Err on a webhook URL that isn't http(s).
 pub fn normalize_from_file(raw: &Value) -> Result<Value, String> {
-    normalize(raw, &default_notify(), true)
+    normalize(raw, &default_notify())
 }
 
-/// The token error (never echoes what was typed: it may be the token).
-pub const BAD_TOKEN: &str = "That doesn't look like a bot token from BotFather (it looks like 123456789:AAH...). Copy it again.";
-
-/// `normalizeSettings(raw, base, fromFile)`: a partial update merged into `base`. Err on a webhook URL that isn't
-/// http(s) or a Telegram token that isn't one. The paired chat is read only from the file (`from_file`): only pairing
-/// sets it, never the settings API.
-pub fn normalize(raw: &Value, base: &Value, from_file: bool) -> Result<Value, String> {
+/// `normalizeSettings(raw, base)`: a partial update merged into `base`. Err on a webhook URL that isn't http(s). Keys
+/// it doesn't know (an old `telegram` part) are left out.
+pub fn normalize(raw: &Value, base: &Value) -> Result<Value, String> {
     let mut out = base.clone();
     let Some(r) = raw.as_object() else { return Ok(out) };
     let o = out.as_object_mut().expect("object");
@@ -60,61 +50,6 @@ pub fn normalize(raw: &Value, base: &Value, from_file: bool) -> Result<Value, St
             o.insert(k.into(), b.into());
         }
     }
-    if let Some(tg) = r.get("telegram").filter(|t| t.is_object() || t.is_array()) {
-        let t = o.get_mut("telegram").and_then(Value::as_object_mut).expect("telegram");
-        for k in ["on", "askTyped"] {
-            if let Some(b) = tg.get(k).and_then(Value::as_bool) {
-                t.insert(k.into(), b.into());
-            }
-        }
-        if let Some(c) = tg.get("deskCapUsd").and_then(Value::as_f64).filter(|c| c.is_finite() && *c >= 0.0) {
-            t.insert("deskCapUsd".into(), ckanban_core::jsnum::num(100f64.min(crate::helper::decide::js_round(c * 100.0) / 100.0)));
-        }
-        match tg.get("frontDesk") {
-            Some(Value::Null) => {
-                t.insert("frontDesk".into(), Value::Null);
-            }
-            Some(Value::String(d)) if DESK_RE.is_match(d) => {
-                t.insert("frontDesk".into(), d.clone().into());
-            }
-            _ => {}
-        }
-        if let Some(b) = tg.get("takeMessages").and_then(Value::as_bool) {
-            t.insert("takeMessages".into(), b.into());
-            // Turned back on (only Settings on the Mac can): no longer locked.
-            if b && !from_file {
-                t.insert("lockedAt".into(), Value::Null);
-            }
-        }
-        if let Some(Value::String(tok)) = tg.get("token") {
-            let tok = trim(tok).to_string();
-            if from_file {
-                t.insert("token".into(), tok.into());
-            } else if Some(tok.as_str()) != t.get("token").and_then(Value::as_str) {
-                if !tok.is_empty() && !TOKEN_RE.is_match(&tok) {
-                    return Err(BAD_TOKEN.into());
-                }
-                // A new bot (or none) means pairing again.
-                t.insert("token".into(), tok.into());
-                for k in ["chatId", "chatName", "pairedAt"] {
-                    t.insert(k.into(), Value::Null);
-                }
-            }
-        }
-        if from_file {
-            if let Some(id) = tg.get("chatId").and_then(Value::as_f64).filter(|x| x.fract() == 0.0 && x.abs() <= 9_007_199_254_740_991.0) {
-                t.insert("chatId".into(), ckanban_core::jsnum::num(id));
-            }
-            if let Some(Value::String(n)) = tg.get("chatName") {
-                t.insert("chatName".into(), head16(n, 120).into());
-            }
-            for k in ["pairedAt", "lockedAt", "briefedAt"] {
-                if let Some(Value::String(v)) = tg.get(k) {
-                    t.insert(k.into(), v.clone().into());
-                }
-            }
-        }
-    }
     if let Some(kinds) = r.get("kinds").filter(|k| k.is_object() || k.is_array()) {
         let ko = o.get_mut("kinds").and_then(Value::as_object_mut).expect("kinds");
         for k in NOTIFY_KINDS {
@@ -124,24 +59,6 @@ pub fn normalize(raw: &Value, base: &Value, from_file: bool) -> Result<Value, St
         }
     }
     Ok(out)
-}
-
-/// The satellite's Telegram save (`notify-write` with `telegram`): these Telegram fields over the file's, as Bun's
-/// `save(patch)` merges them, then read like the file. Never the token: only Settings here sets it, so a late save
-/// from the satellite can't bring back a token the user changed or removed.
-pub fn merge_telegram(cur: &Value, patch: &Map<String, Value>) -> Result<Value, String> {
-    let mut raw = cur.clone();
-    if let Some(t) = raw.get_mut("telegram").and_then(Value::as_object_mut) {
-        for (k, v) in patch.iter().filter(|(k, _)| k.as_str() != "token") {
-            t.insert(k.clone(), v.clone());
-        }
-    }
-    normalize_from_file(&raw)
-}
-
-/// `maskToken`: "set …AbCd" or "".
-pub fn mask_token(token: &str) -> String {
-    if token.is_empty() { String::new() } else { format!("set …{}", crate::runs::js::tail16(token, 4)) }
 }
 
 /// `isNtfy`: the format says so, or (auto) the address's host has "ntfy" in it.
@@ -160,10 +77,17 @@ pub fn read_notify(root: &Path) -> Value {
     }
 }
 
-/// `writeNotifySettings` (pretty, fixed `.tmp`, 0600).
+/// `writeNotifySettings` (pretty, fixed `.tmp`, 0600). A `telegram` part an older ckanban saved in the file is kept
+/// as it was (unused): the user's saved data is never deleted.
 pub fn write_notify(root: &Path, s: &Value) -> std::io::Result<()> {
+    let file = root.join("notify.json");
+    let old = std::fs::read_to_string(&file).ok().and_then(|t| crate::runs::js::parse(&t)).and_then(|v| v.get("telegram").cloned());
+    let mut s = s.clone();
+    if let (Some(old), Some(o)) = (old, s.as_object_mut()) {
+        o.insert("telegram".into(), old);
+    }
     let _ = std::fs::remove_file(root.join("notify.json.tmp"));
-    datafile::write_json(&root.join("notify.json"), s, datafile::formats::NOTIFY)
+    datafile::write_json(&file, &s, datafile::formats::NOTIFY)
 }
 
 fn b(s: &Value, k: &str) -> bool {
@@ -185,12 +109,6 @@ pub fn channel_enabled(s: &Value, name: &str) -> bool {
         "mac" => b(s, "mac"),
         "push" => b(s, "push"),
         "webhook" => s.get("webhookUrl").and_then(Value::as_str).is_some_and(|u| !u.is_empty()) && b(s, "webhookOn"),
-        "telegram" => {
-            let t = s.get("telegram");
-            t.is_some_and(|t| b(t, "on"))
-                && t.and_then(|t| t.get("token")).and_then(Value::as_str).is_some_and(|tok| TOKEN_RE.is_match(tok))
-                && t.and_then(|t| t.get("chatId")).is_some_and(|c| !c.is_null())
-        }
         _ => false,
     }
 }
@@ -200,37 +118,21 @@ pub fn enabled(s: &Value) -> Vec<String> {
     CHANNEL_NAMES.iter().filter(|c| channel_enabled(s, c)).map(|c| c.to_string()).collect()
 }
 
-/// `telegramTakes`: Telegram is a backup. It gets the one backup message of an urgent alert (`telegramBackup`, see
-/// `HelperCore::telegram_backups`), the Settings test and the night question; never the alert itself, its reminders or
-/// a practice alert's first send.
-pub fn telegram_takes(m: &Map<String, Value>) -> bool {
-    let t = |k: &str| crate::runs::js::truthy(m.get(k));
-    t("telegramBackup") || (m.get("level").and_then(Value::as_str) == Some("test") && !t("practice")) || t("nightAsk")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn a_telegram_save_from_the_satellite_never_sets_the_token() {
-        let mut cur = default_notify();
-        cur["telegram"]["token"] = "".into();
-        let patch = json!({ "token": "123456789:AAHfakeFAKEfakeFAKEfakeFAKEfake_1234", "chatId": 5, "takeMessages": false, "lockedAt": "l" });
-        let next = merge_telegram(&cur, patch.as_object().unwrap()).unwrap();
-        assert_eq!((next["telegram"]["token"].as_str(), next["telegram"]["chatId"].as_i64(), next["telegram"]["lockedAt"].as_str()), (Some(""), Some(5), Some("l")));
-    }
-
-    #[test]
-    fn telegram_takes_only_the_backup_the_test_and_the_night_question() {
-        let m = |v: Value| v.as_object().cloned().unwrap();
-        assert!(!telegram_takes(&m(json!({ "level": "urgent", "urgent": true }))));
-        assert!(!telegram_takes(&m(json!({ "level": "reminder", "urgent": true }))));
-        assert!(!telegram_takes(&m(json!({ "level": "test", "practice": true, "urgent": true }))));
-        assert!(telegram_takes(&m(json!({ "level": "urgent", "urgent": true, "telegramBackup": true }))));
-        assert!(telegram_takes(&m(json!({ "level": "test", "practice": true, "telegramBackup": true }))));
-        assert!(telegram_takes(&m(json!({ "level": "test" }))));
-        assert!(telegram_takes(&m(json!({ "level": "direct", "nightAsk": true }))));
-        assert!(!telegram_takes(&m(json!({ "level": "summary" }))));
+    fn a_file_with_an_old_telegram_part_still_loads_and_telegram_is_never_a_channel() {
+        let d = tempfile::tempdir().unwrap();
+        let tg = json!({ "on": true, "token": "123456789:AAHfakeFAKEfakeFAKEfakeFAKEfake_1234", "chatId": 5, "chatName": "Leo", "frontDesk": "b", "deskCapUsd": 2 });
+        std::fs::write(d.path().join("notify.json"), json!({ "webhookUrl": "https://ntfy.sh/abc", "push": false, "telegram": tg }).to_string()).unwrap();
+        let s = read_notify(d.path());
+        assert_eq!((s["webhookUrl"].as_str(), s["push"].as_bool(), s.get("telegram")), (Some("https://ntfy.sh/abc"), Some(false), None));
+        assert_eq!(enabled(&s), ["mac", "webhook"]);
+        assert!(!channel_enabled(&s, "telegram"));
+        write_notify(d.path(), &s).unwrap();
+        let back: Value = serde_json::from_str(&std::fs::read_to_string(d.path().join("notify.json")).unwrap()).unwrap();
+        assert_eq!(back["telegram"], tg);
     }
 }
