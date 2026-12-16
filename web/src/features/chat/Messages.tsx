@@ -387,7 +387,7 @@ function SummaryBody({ view, states, onOpen }: { view: SummaryView; states?: Rec
 }
 
 function channelLine(s: Message["sends"][number]): string {
-  const name = s.channel === "push" ? "Phone push" : s.channel === "mac" ? `This ${machine()}` : s.channel === "webhook" ? "ntfy" : s.channel === "telegram" ? "Telegram" : s.channel;
+  const name = s.channel === "push" ? "Phone push" : s.channel === "mac" ? `This ${machine()}` : s.channel === "webhook" ? "ntfy" : s.channel;
   if (!s.ok) return `${name}: didn't arrive${s.error ? ` (${s.error})` : ""}`;
   if (s.channel === "push" && s.devices !== undefined) return `${name} to ${s.devices === 1 ? "1 phone" : `${s.devices} phones`}`;
   return name;

@@ -178,7 +178,7 @@ function answerForClaude(q: Pick<Question, "question"> & Partial<Pick<Question, 
   return `${text} (not your pick: ${rec.label.replace(/\s*\n\s*/g, " ").trim()})`;
 }
 
-/** The one chat message a form sends (the board's form and Telegram's both use this). */
+/** The one chat message a form sends (the board's form uses this). */
 export function answersMessage(
   questions: (Pick<Question, "question"> & Partial<Pick<Question, "options" | "multiSelect">>)[],
   answers: Answer[],

@@ -62,14 +62,14 @@ export function useBoardForm(profile: Profile | null) {
   const [boardAi, setBoardAi] = useState<ProviderId>(profile?.provider ?? "claude");
   const [aiDefaults, setAiDefaults] = useState<AiDefaults>(() => Object.fromEntries(OTHER_AIS.map((id) =>
     [id, { model: boardAiModel(profile, id) ?? "", effort: boardAiEffort(profile, id) ?? "" }])) as AiDefaults);
-  // A saved pick the server no longer allows (Codex or Grok for the front desk or short answers) runs as Claude: show
+  // A saved pick the server no longer allows (Codex or Grok for short answers) runs as Claude: show
   // Claude, so the screen says what runs and Save clears it.
   const [helperAis, setHelperAis] = useState<HelperAis>(() => {
     const pick = (key: HelperKey): ProviderId => {
       const v = profile?.[key] ?? "claude";
       return key !== "huddleProvider" && NO_OUTSIDE_TEXT.includes(v) ? "claude" : v;
     };
-    return { huddleProvider: pick("huddleProvider"), frontDeskProvider: pick("frontDeskProvider"), helperProvider: pick("helperProvider") };
+    return { huddleProvider: pick("huddleProvider"), helperProvider: pick("helperProvider") };
   });
   const [freshText, setFreshText] = useState(profile?.freshChatTokens ? String(Math.round(profile.freshChatTokens / 1000)) : "");
   const freshK = freshText.trim() ? Number(freshText) : null;

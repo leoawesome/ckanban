@@ -62,7 +62,7 @@ import { IdeasCard } from "../ideas/IdeasCard";
 import { ideaGroups } from "../ideas/ideasText";
 import { ShapeCard } from "./ShapeCard";
 import { shapeWaiting } from "./shapeText";
-import { fromAutomation, fromTicket, heldSteps, labelOutside, layoutTurns, outsideKey, mergeTurnSteps, placeByTime, plainActivity, splitFolded, stepsSummary, telegramMarks, type TurnLayout } from "./chatTurns";
+import { fromAutomation, fromTicket, heldSteps, labelOutside, layoutTurns, outsideKey, mergeTurnSteps, placeByTime, plainActivity, splitFolded, stepsSummary, type TurnLayout } from "./chatTurns";
 import { AccountLine, DockedLive, NeedsYouBar } from "./ComposerStrip";
 import { dockShown, needsYou } from "./stripRules";
 import { attentionGoal } from "../board/attentionGoal";
@@ -376,8 +376,6 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // Runs that edited a folder without version history in place: their card with Undo, placed at each run's end.
   const runUndo = useRunUndo(slug, ticket.id, ticket.runEndedAt);
   const lastMineAt = useMemo(() => entries.findLast((e) => e.role === "user" && e.kind === "text" && !e.peer)?.at, [entries]);
-  // Messages that came from Telegram, and replies sent back there: a small mark on each.
-  const tgMarks = useMemo(() => telegramMarks(entries, ticket.telegramIn, ticket.telegramOut), [entries, ticket.telegramIn, ticket.telegramOut]);
   // Finished replies still waiting for their saved copy; filtered here so both never show at once.
   const waitingHandoff = useMemo(() => handoff.filter((h) => !saved(entries, h)), [handoff, entries]);
   useEffect(() => {
@@ -612,9 +610,9 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     if (e.kind === "board" || e.commandOutput || e.peer?.automation || e.peer?.outside) return [...base, e];
     if (e.huddleId) return [...base, e, !!onOpenHuddle];
     if (e.peer?.ticketId) return [...base, e, ticketById.get(e.peer.ticketId)?.title];
-    if (e.role === "user") return [...base, e, actionsOff, ticket.title, counts.textAfter[b.index], commands, tgMarks.in.has(e.uuid), b === seenBlock, claude, caps.rewind];
+    if (e.role === "user") return [...base, e, actionsOff, ticket.title, counts.textAfter[b.index], commands, b === seenBlock, claude, caps.rewind];
     const files = cards.get(e.uuid);
-    return [...base, e, simpler.sig(e.uuid), tgMarks.out.has(e.uuid), files ? files.map((f) => `${f.name}:${f.size}`).join("|") : "",
+    return [...base, e, simpler.sig(e.uuid), files ? files.map((f) => `${f.name}:${f.size}`).join("|") : "",
       !!ticket.canCopyFile, !!onOpenOutput];
   };
   /** One block of the conversation; old = copied history of a branched ticket (shown dimmed); l: its place in its turn. */
@@ -708,7 +706,6 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
                   onDone: (r) => latest.current.rewound(r),
                 } : undefined}>
                 <UserText text={e.text} commands={commands} command={e.command} />
-                {tgMarks.in.has(e.uuid) && <span className="tg-mark" title="You sent this from Telegram">via Telegram</span>}
               </UserMessage>
             );
           }
@@ -729,7 +726,6 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           return (
             <Turn key={e.uuid} entry={e.uuid} start={l.start} at={e.at} className={inherited}>
               {!!shown() && <div className="reply-text"><Markdown text={shown()} drafts /></div>}
-              {tgMarks.out.has(e.uuid) && <span className="tg-mark" title="This reply was sent to you in Telegram">sent to Telegram</span>}
               {e.text && replyText(e.text) && (
                 <ReplyActions text={shown} simpler={simplifiable(e) ? simpler.link(e.uuid) : undefined}
                   newest={newest} lastOfTurn={l.lastReply} active={simpler.active(e.uuid)} />

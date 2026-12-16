@@ -9,7 +9,7 @@ export interface SetupFacts {
   folder: boolean;
   /** A ticket of this board has finished a run (it sits in Review or Done). */
   ranTicket: boolean;
-  /** A phone way of reaching the user works: push, Telegram or a web address (null: not checked yet). */
+  /** A phone way of reaching the user works: push or a web address (null: not checked yet). */
   phoneAlerts: boolean | null;
   /** The board was opened from a phone, or this page is open on one (null: not checked yet). */
   phoneOpened: boolean | null;
