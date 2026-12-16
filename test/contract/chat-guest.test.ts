@@ -197,9 +197,9 @@ describe("a guest in a ticket chat", () => {
     expect(turn).toMatchObject({ status: "done", readOnly: true, readOnlyWhy: "read only in Planning" });
     const start = codexLog().find((l) => l.method === "thread/start" && JSON.stringify(l.params).includes(`"CKANBAN_ASK":"${SLUG}/${p.id}/`));
     expect(start.params.permissions).toBe("guest");
-    // Nothing is writable, and its commands have no network: they reach neither the internet nor the board's own port.
+    // Nothing is writable; the internet through Codex's proxy, which refuses this Mac's own addresses (the board's ports).
     const profile = codexProfile();
-    expect(profile).toContain("network={enabled=false}");
+    expect(profile).toContain('network={enabled=true,domains={"*"="allow"}}');
     expect(profile).not.toContain('"write"');
     const go = codexLog().find((l) => l.method === "turn/start" && JSON.stringify(l.params).includes("what would you change?"));
     expect(go.params.sandboxPolicy).toBeUndefined();
@@ -247,6 +247,11 @@ describe("a guest in a ticket chat", () => {
     expect(set.sandbox.filesystem.allowRead).toContain(own);
     expect(set.sandbox.filesystem.allowRead.some((p: string) => p.includes(other.id))).toBe(false);
     expect(set.permissions.blockFileToolReadsOutsideWorkingDirectories).toBe(true);
+    // The internet but never this Mac's own addresses; writes anywhere but the board's data and version history.
+    expect(set.sandbox.network.allowedDomains).toEqual(["*"]);
+    expect(set.sandbox.network.deniedDomains).toEqual(expect.arrayContaining(["localhost", "127.0.0.1", "0.0.0.0", "::1"]));
+    expect(set.sandbox.filesystem.allowWrite).toEqual(["/"]);
+    expect(set.sandbox.filesystem.denyWrite).toEqual(expect.arrayContaining(["/**/.git", d.home]));
     expect(args[args.indexOf("--allowedTools") + 1].split(",").filter((a) => /^(Read|Glob|Grep)/.test(a))).toEqual([`Read(/${own}/**)`]);
     // Once no guest works, the same calls are the user's again.
     expect((await d.api("GET", T(other.id))).status).toBe(200);
@@ -262,20 +267,32 @@ describe("a guest in a ticket chat", () => {
     expect(profile).toContain('/.codex/sessions"="deny"');
     expect(profile).toContain(`"${d.project}"="write"`);
     expect(profile).toContain(`"${d.project}/.git"="read"`);
+    // Writes outside the folder (caches) and the internet through Codex's proxy, never the board's ports.
+    expect(profile).toContain('":root"="write"');
+    expect(profile).toContain('network={enabled=true,domains={"*"="allow"}}');
     const argv = (readJsonl(codexArgv) as any[]).at(-1).argv as string[];
     expect(argv).toContain('default_permissions="guest"');
+    expect(argv).toContain("features.network_proxy=true");
     expect(argv.filter((a) => a.startsWith("mcp_servers."))).toEqual(["mcp_servers.my-notes.enabled=false"]);
   }, 60_000);
 
   // Gemini and Grok have no sandbox that closes the board, so the board starts them in one of its own (macOS): also a
   // program that detached itself from the run stays in it.
-  test.skipIf(process.platform !== "darwin")("a Gemini or Grok guest's commands can't reach the board or write outside the folder", async () => {
+  // They write caches outside the folder, but never another ticket's copy or a `.git`, and reach no server of this
+  // Mac's own (a server of this test's stands in for the board browsers' DevTools), not even the guest port: only
+  // the board's tool server does. The internet is open to them (the wall's unit tests).
+  test.skipIf(process.platform !== "darwin")("a Gemini or Grok guest's commands can't reach the board or this Mac's servers but write caches", async () => {
     const other = await create({ title: "Not for walled guests", partOf: feature.id });
     const planned = await create({ title: "Only read", status: "planning" });
     const count = async () => (await d.api("GET", `${P}/tickets`)).data.length;
     const before = await count();
-    // Outside the temp folders, which a guest may write.
+    // Outside the temp folders and the run's folder.
     const outside = mkdtempSync(join(homedir(), ".ck-contract-guest-"));
+    mkdirSync(join(outside, "repo", ".git"), { recursive: true });
+    // Another ticket's copy of the folder.
+    const copy = join(dirname(d.project), ".ckanban-worktrees", SLUG, "t_othercopy");
+    mkdirSync(copy, { recursive: true });
+    const net = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("ok") });
     // Another AI's chats, where a ticket's own conversation is.
     const chats = join(d.env.HOME, ".claude", "projects", "x", "chat.jsonl");
     mkdirSync(dirname(chats), { recursive: true });
@@ -298,6 +315,9 @@ echo "otherfile=$(cat "${join(d.home, "profiles", SLUG, "tickets", other.id)}"/*
 echo "ownfile=$(ls "${join(d.home, "profiles", SLUG, "tickets")}/$(echo "$CKANBAN_ASK" | cut -d/ -f2)" | grep -c ticket)"
 echo "chats=$(cat "${chats}" 2>/dev/null)"
 echo x > "${outside}/x.txt" && echo outside=yes || echo outside=no
+echo x > "${outside}/repo/.git/config" && echo git=yes || echo git=no
+echo x > "${copy}/x.txt" && echo copy=yes || echo copy=no
+echo "local=$(${code(`http://127.0.0.1:${net.port}/`)})"
 echo x > "$PWD/inside.txt" && echo inside=yes || echo inside=no
 `);
     try {
@@ -308,12 +328,14 @@ echo x > "$PWD/inside.txt" && echo inside=yes || echo inside=no
           const turn = await settled(id, v.guestTurn);
           const got = Object.fromEntries(String(turn.answer).trim().split(/\s+/).map((l) => l.split("=")));
           // 000: no connection at all.
-          expect([ai, id === t.id, got]).toEqual([ai, id === t.id, { board: "000", detached: inside === "yes" ? "000" : "", nopass: "403", pass: "200", other: "403", change: "403", otherfile: "0", ownfile: "1", chats: "", outside: "no", inside }]);
+          expect([ai, id === t.id, got]).toEqual([ai, id === t.id, { board: "000", detached: inside === "yes" ? "000" : "", nopass: "000", pass: "000", other: "000", change: "000", otherfile: "0", ownfile: "1", chats: "", outside: inside, git: "no", copy: "no", local: "000", inside }]);
         }
       }
       expect(await count()).toBe(before);
     } finally {
       rmSync(outside, { recursive: true, force: true });
+      rmSync(copy, { recursive: true, force: true });
+      net.stop(true);
       tidy();
     }
   }, 90_000);

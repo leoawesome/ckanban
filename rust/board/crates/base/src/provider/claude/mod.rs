@@ -104,7 +104,7 @@ pub fn run_args(s: &RunSetup) -> Vec<String> {
         effort: s.effort.clone(),
         ultracode: s.features.ultracode,
         no_chrome: !s.features.chrome,
-        settings: if s.guest { Some(super::guest::claude_settings(narrow.settings, &s.cwd, &super::guest::hidden(s), own.as_deref())) } else { narrow.settings },
+        settings: if s.guest { Some(super::guest::claude_settings(narrow.settings, &s.cwd, &super::guest::hidden(s), &super::guest::fence(s), own.as_deref())) } else { narrow.settings },
         tools: narrow.tools,
         // A guest gets only the board's tool servers, none of the user's own.
         strict_mcp: narrow.only_board_tools || s.guest,

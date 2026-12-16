@@ -1910,9 +1910,15 @@ Run facts the contract tests pin down (`test/contract/runs-*.test.ts`):
   user's next message (a steer, a new run's prompt, or the prompt of a work run), never with a message the board or
   another ticket sends (a huddle's wake, a follow-up). `notePending` turns false when the ticket's AI has read that
   message: a run that dies before, a Stop or a restart keeps it for the next one. A guest's answer never wakes it.
-  A guest's commands have no network, so they reach neither the internet nor the board (Codex's and Claude Code's own
-  sandbox; `provider::wall` for Gemini and Grok on a Mac, whose board tools call a port of their own that takes only
-  requests with a pass). Other tickets' files and chats are closed to it as well: of the board's data folder it reads
+  A guest has the freedom of a normal run on its AI (Leo, 2026-12-16) but for three rules: it never saves or publishes
+  (the git guard), never changes other tickets or the board, and only reads where the ticket can't take edits. Its
+  commands reach the internet and write anywhere (home caches, tool folders) but other tickets' copies of the folder,
+  the project's folder when it works in a copy, the board's data folder and program, git's settings, shell start-up
+  files, ssh, the AIs' own folders, login jobs and any `.git` (`guest::Fence`), and reach none of this Mac's own
+  servers (the board's ports, the board browsers' DevTools), also from a program that detached itself (Codex's
+  network proxy and Claude Code's sandbox proxy, which refuse this Mac's own addresses; `provider::wall` for Gemini
+  and Grok on a Mac, whose board tools call a port of their own that takes only requests with a pass). Its ssh
+  keys, saved git passwords and GitHub sign-in are closed to it. Other tickets' files and chats are closed to it as well: of the board's data folder it reads
   only its own ticket's folder (a Codex too old for such limits ends with "this Codex can't keep a chat guest to its
   limits. Update Codex, then ask again."). Also, a request without the pass from a program a guest (or an `ask_ticket` answer) started, such as `curl` in its shell, is
   refused with 403 while it works (`guard::from_guest`), reads included, whatever headers it carries, and the `ckanban` command refuses a guest everything but

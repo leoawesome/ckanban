@@ -1,6 +1,8 @@
-//! The limits of a chat guest (`RunSetup::guest`): a second AI brought into a ticket chat may change files and run
-//! commands in the run's folder, but never saves to version history (commit, branch, tag, merge, rebase, reset, stash),
-//! pushes, uses GitHub's `gh` or writes outside that folder. Defence in layers, none of them a wall alone:
+//! The limits of a chat guest (`RunSetup::guest`): a second AI brought into a ticket chat has the freedom of a normal run
+//! on its AI (it changes files, runs commands, uses the internet, installs packages into home caches and tool folders),
+//! but never saves to version history (commit, branch, tag, merge, rebase, reset, stash), pushes or uses GitHub's `gh`,
+//! never changes other tickets or the board (`Fence`), never reaches the board's ports, and reads neither other tickets
+//! nor chats (`Hidden`). Leo, 2026-12-16. Defence in layers, none of them a wall alone:
 //!
 //! 1. Every AI (`run_env`): git's settings from the environment point `core.hooksPath` at the board's
 //!    `guest-hooks` folder, whose `reference-transaction` hook refuses any change to branches, tags, remote branches,
@@ -9,12 +11,14 @@
 //!    the environment gives git no way to ask for a password (`GIT_TERMINAL_PROMPT`, `GIT_ASKPASS`, `GIT_SSH_COMMAND`),
 //!    `gh` no token and an empty settings folder, and the run none of the board's saved keys. What slips past:
 //!    `git -c core.hooksPath=/dev/null ...`, `GIT_CONFIG_COUNT=0 git ...`, writing `.git` files by hand.
-//! 2. Per AI, where the provider turns `RunSetup` into its rights. Three limits each: writes only in the folder and never
-//!    in a `.git`, no network, and neither other tickets nor chats to read (`hidden`). Codex: a permissions profile of
-//!    its own (`codex::rpc::guest_profile`) and none of the user's tool servers; Claude: Claude Code's sandbox for
-//!    commands and its file tools kept to the folder (`claude_settings`, `acceptEdits`: a change elsewhere asks, and the
-//!    board says no), with `--disallowedTools` (`claude_denied`); Gemini and Grok: the board's own wall around the whole
-//!    agent (`super::wall`), with the agents' permission answers in front (`refused_command`, edits only in the folder).
+//! 2. Per AI, where the provider turns `RunSetup` into its rights. Three limits each: no writes where `Fence` says nor in
+//!    any `.git`, the internet but never the board's ports, and neither other tickets nor chats to read (`hidden`).
+//!    Codex: a permissions profile of its own (`codex::rpc::guest_profile`: its network proxy, which refuses this Mac's
+//!    own addresses) and none of the user's tool servers; Claude: Claude Code's sandbox for commands (`claude_settings`:
+//!    its proxy with every domain but the loopback names, `LOOPBACK`) and its file tools kept to the folder
+//!    (`acceptEdits`: a change elsewhere asks, and the board says no), with `--disallowedTools` (`claude_denied`);
+//!    Gemini and Grok: the board's own wall around the whole agent (`super::wall`: the board's ports closed), with the
+//!    agents' permission answers in front (`refused_command`, its edit tools only in the folder).
 //! 3. The daemon refuses a request from a guest's process that doesn't carry its pass (`guard::from_guest`), so a guest's
 //!    shell can't act as the user on the board, nor read it as the user does; the `ckanban` command refuses a guest too.
 //! 4. The guest run itself checks HEAD and the refs after its turn (not here).
@@ -35,7 +39,6 @@ pub const NO_SAVING: &str = "A chat guest can't save to version history; the tic
 const NO_GIT_SETTINGS: &str = "A chat guest can't change git's settings to get around its limits.";
 const NO_GH: &str = "A chat guest can't use GitHub's gh tool; the ticket's own AI does that.";
 const NO_BOARD: &str = "A chat guest can't use the ckanban command; it reads its ticket with the board tools.";
-const NO_UPLOAD: &str = "A chat guest can't send data to the internet.";
 
 /// The `reference-transaction` hook: in state `prepared`, any update of a branch, tag, remote branch, the stash or
 /// HEAD makes git abort the whole change before anything is written.
@@ -98,6 +101,8 @@ pub fn guard_env(root: &Path) -> BTreeMap<String, String> {
     env.insert(s("GIT_ASKPASS"), s("/usr/bin/false"));
     env.insert(s("SSH_ASKPASS"), s("/usr/bin/false"));
     env.insert(s("GIT_SSH_COMMAND"), s("false"));
+    // No ssh keys through the user's agent: with the internet on, they would push past the git guard.
+    env.insert(s("SSH_AUTH_SOCK"), String::new());
     env.insert(s("GH_TOKEN"), String::new());
     env.insert(s("GITHUB_TOKEN"), String::new());
     env.insert(s("GH_ENTERPRISE_TOKEN"), String::new());
@@ -122,6 +127,88 @@ pub fn run_env_in(s: &RunSetup, root: &Path) -> BTreeMap<String, String> {
     env
 }
 
+/// The names of this Mac's own addresses Claude Code's sandbox proxy refuses for a guest, so its commands reach the
+/// internet but never the board's ports (which listen on 127.0.0.1 only). The proxy compares addresses, not spellings:
+/// `127.1`, `2130706433`, `0x7f000001` and `[::ffff:7f00:1]` are refused too (tried on Claude Code 2.1.346), and a name
+/// that resolves to one of them it refuses by itself. Its sandbox lets a command connect only to the proxy.
+pub const LOOPBACK: &[&str] = &["localhost", "127.0.0.1", "0.0.0.0", "::1", "::ffff:127.0.0.1"];
+
+/// Where a guest may not write although it may write outside its folder (home caches, tool folders, temp folders):
+/// other tickets' copies of the folder, the project's own folder when the guest's ticket works in a copy (and other
+/// boards' projects), the board's data folder and program, and the settings that would run a guest's program later
+/// outside its limits (git's own settings, which the board's git reads; the AIs' settings, which every later run reads;
+/// login jobs). Every `.git` is closed besides, by each AI's own rule. Never the run's folder or one around it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Fence {
+    /// Closed, none of them the run's folder or around it. The other copies of the folder next to the guest's own are
+    /// listed one by one, as they are at the turn's start (for Claude Code's sandbox, where a closed folder can't be
+    /// opened again inside).
+    pub deny: Vec<PathBuf>,
+    /// The copies folders around the run's folder, closed whole: a sandbox that opens the run's folder again inside a
+    /// closed one (the wall, Codex) closes them so, also a copy made after the turn started.
+    pub around: Vec<PathBuf>,
+}
+
+/// `Fence` of a guest's run. Blocking: reads each board's `profile.json` (a few) and lists the copies of the folder
+/// next to the guest's own (one folder per ticket that has a copy: it grows with the board, but the board trims old
+/// copies, and this runs once per guest turn, as `hidden` does).
+pub fn fence(s: &RunSetup) -> Fence {
+    fence_in(s, &ckanban_core::DataDir::from_env().root, &ckanban_core::home::home_dir(), &ckanban_core::claude_accounts::home_config_dir())
+}
+
+fn fence_in(s: &RunSetup, root: &Path, home: &Path, claude: &Path) -> Fence {
+    let cwd = super::wall::real(&s.cwd);
+    let mut deny = vec![root.to_path_buf()];
+    deny.extend(std::env::current_exe().ok());
+    let boards = std::fs::read_dir(root.join("profiles")).into_iter().flatten().flatten();
+    for b in boards {
+        let Some(project) = std::fs::read(b.path().join("profile.json")).ok().and_then(|t| serde_json::from_slice::<Value>(&t).ok()).and_then(|v| v.get("path")?.as_str().map(PathBuf::from)) else {
+            continue;
+        };
+        let project = super::wall::real(&project);
+        deny.push(project.clone());
+        // Copies of the folder: `<project's parent>/.ckanban-worktrees/<board>/<ticket>` (`git::repo::worktree_dir`).
+        if let Some(parent) = project.parent() {
+            deny.push(parent.join(".ckanban-worktrees"));
+        }
+    }
+    // What runs a program later outside the guest's limits: git's own settings (the board's git reads them), shell
+    // start-up files (every later command), login jobs, ssh's settings, and the AIs' own folders and settings (every
+    // later run reads its hooks, tool servers and plugins there; a guest's own AI writes there itself, outside its
+    // sandbox, or as the wall's `Own` allows). Tool folders stay open (Leo: installs go there).
+    deny.extend([".gitconfig", ".config/git", "Library/LaunchAgents", ".ssh", ".netrc", ".git-credentials", ".config/gh"].map(|p| home.join(p)));
+    deny.extend([".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".bashrc", ".bash_profile", ".bash_login", ".profile"].map(|p| home.join(p)));
+    deny.extend([".claude", ".claude.json", ".codex", ".gemini", ".grok", ".cargo/config.toml", ".cargo/config", ".npmrc", ".bunfig.toml"].map(|p| home.join(p)));
+    deny.push(claude.to_path_buf());
+    // The run's folder or one around it is never closed (its own project when it works there, the data folder for a
+    // run in it). The copies around the guest's own copy are closed one by one instead, a level at a time.
+    let mut out = Vec::new();
+    let mut around = Vec::new();
+    for d in deny {
+        let real = super::wall::real(&d);
+        if !cwd.starts_with(&real) {
+            out.push(d);
+            continue;
+        }
+        if real.file_name().is_none_or(|n| n != ".ckanban-worktrees") {
+            continue;
+        }
+        around.push(real.clone());
+        // `<board>`, then `<ticket>`: what is inside the guest's own copy is its own.
+        let mut at = real;
+        for _ in 0..2 {
+            let Some(next) = cwd.strip_prefix(&at).ok().and_then(|rest| rest.components().next()).map(|c| at.join(c)) else { break };
+            out.extend(std::fs::read_dir(&at).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| *p != next));
+            at = next;
+        }
+    }
+    out.sort();
+    out.dedup();
+    around.sort();
+    around.dedup();
+    Fence { deny: out, around }
+}
+
 /// Claude's `--disallowedTools` rules for a guest (layer 2): git commands that save, push or move branches, git's
 /// own setting and folder switches (`git -c core.hooksPath=/dev/null` would skip the hook) and `gh`. Prefix rules
 /// are one layer, not a wall: `sh -c "git commit"`, a script file or an alias gets past them, which the hook and the
@@ -138,19 +225,25 @@ pub fn claude_denied() -> Vec<String> {
     .collect()
 }
 
-/// The `--settings` of a Claude guest, on top of `more`: Claude Code's sandbox for its commands (the system's own:
-/// only the run's folder and a temp folder writable, no network, the board's port included), with no way to ask for a
-/// command outside it. It lets commands write a ticket copy's history in the project (`git commit` needs that), so that
-/// is taken away (`history_paths`). Where Claude Code has no sandbox it runs without one, and the other layers hold.
+/// The `--settings` of a Claude guest, on top of `more`: Claude Code's sandbox for its commands (the system's own), with
+/// no way to ask for a command outside it. Commands write anywhere but `fence` and every `.git` (also a ticket copy's
+/// history in the project, `history_paths`), and reach the internet through Claude Code's proxy, which refuses
+/// `LOOPBACK`: the sandbox lets a command connect only to that proxy, also one that detached itself, so the board's
+/// ports stay closed (and a connection the proxy makes comes from the guest's own run, which `guard::from_guest`
+/// refuses without its pass). Where Claude Code has no sandbox it runs without one, and the other layers hold.
 ///
 /// What it may not read (`hidden`) is closed to its commands by the sandbox; its file tools read only the run's folder
 /// and its own ticket's (`blockFileToolReadsOutsideWorkingDirectories`; an older Claude Code asks, and the board says no).
-pub fn claude_settings(more: Option<Map<String, Value>>, folder: &Path, hidden: &Hidden, own: Option<&Path>) -> Map<String, Value> {
+pub fn claude_settings(more: Option<Map<String, Value>>, folder: &Path, hidden: &Hidden, fence: &Fence, own: Option<&Path>) -> Map<String, Value> {
     let all = |l: &[PathBuf]| l.iter().flat_map(|p| spellings(p)).collect::<Vec<_>>();
+    let mut deny_write = history_paths(folder);
+    deny_write.push("/**/.git".into());
+    deny_write.extend(all(&fence.deny));
     let mut s = more.unwrap_or_default();
     s.insert("sandbox".into(), json!({
         "enabled": true, "autoAllowBashIfSandboxed": true, "allowUnsandboxedCommands": false,
-        "filesystem": { "denyWrite": history_paths(folder), "denyRead": all(&hidden.deny), "allowRead": all(&hidden.allow) },
+        "network": { "allowedDomains": ["*"], "deniedDomains": LOOPBACK },
+        "filesystem": { "allowWrite": ["/"], "denyWrite": deny_write, "denyRead": all(&hidden.deny), "allowRead": all(&hidden.allow) },
     }));
     s.insert("permissions".into(), json!({ "blockFileToolReadsOutsideWorkingDirectories": true, "blockReadsExemptPaths": own.map(spellings).unwrap_or_default() }));
     s
@@ -221,6 +314,8 @@ pub fn hidden(s: &RunSetup) -> Hidden {
 fn hidden_in(s: &RunSetup, root: &Path, home: &Path, claude: &Path) -> Hidden {
     // The temp folders of other runs too: a guest has none of its own there.
     let mut deny = vec![root.to_path_buf(), crate::runs::run_temp::root()];
+    // Keys that publish without git (ssh, saved passwords, GitHub's sign-in): with the internet on, they would push.
+    deny.extend([".ssh", ".netrc", ".git-credentials", ".config/gh"].map(|p| home.join(p)));
     deny.extend(CHATS.iter().flat_map(|(dir, names)| names.iter().map(move |n| home.join(dir).join(n))));
     if claude != home.join(".claude") {
         deny.extend(CLAUDE_CHATS.iter().map(|n| claude.join(n)));
@@ -307,8 +402,8 @@ const WRAPPERS: &[&str] = &["sudo", "env", "command", "exec", "nohup", "time", "
 
 /// Why a guest may not run this shell command line (layer 2 for the ACP agents): None when it may. Looks at every
 /// simple command, through `sh -c`, `eval`, `$(...)`, `env`, `sudo` and the like. It refuses git commands that save,
-/// push or move branches, git setting switches that would skip the hook (`-c core.hooksPath`, `GIT_CONFIG_*`), `gh`,
-/// and `curl`/`wget` sending data. A command it can't see into (a script file, an alias) gets past it.
+/// push or move branches, git setting switches that would skip the hook (`-c core.hooksPath`, `GIT_CONFIG_*`), `gh`
+/// and the board's own command. A command it can't see into (a script file, an alias) gets past it.
 pub fn refused_command(line: &str) -> Option<&'static str> {
     refused_in(line, 0)
 }
@@ -359,38 +454,8 @@ fn refused_words(words: &[String], depth: usize) -> Option<&'static str> {
         "git" => refused_git(args),
         "gh" => Some(NO_GH),
         "ckanban" | "ckanban-rs" | "launchctl" => Some(NO_BOARD),
-        "curl" => curl_sends(args).then_some(NO_UPLOAD),
-        "wget" => args.iter().any(|a| ["--post-data", "--post-file", "--method", "--body-data", "--body-file"].iter().any(|f| a == f || a.starts_with(&format!("{f}=")))).then_some(NO_UPLOAD),
         _ => None,
     }
-}
-
-/// `curl` with a flag that sends data or uses a method that changes something.
-fn curl_sends(args: &[String]) -> bool {
-    let mut it = args.iter().peekable();
-    while let Some(a) = it.next() {
-        let a = a.as_str();
-        if a.starts_with("--data") || ["--form", "--form-string", "--upload-file", "--json"].contains(&a) || a.starts_with("--json=") || a.starts_with("--form=") {
-            return true;
-        }
-        let method = if a == "-X" || a == "--request" {
-            it.peek().map(|m| m.to_ascii_uppercase())
-        } else if let Some(m) = a.strip_prefix("--request=") {
-            Some(m.to_ascii_uppercase())
-        } else if let Some(m) = a.strip_prefix("-X").filter(|m| !m.is_empty()) {
-            Some(m.to_ascii_uppercase())
-        } else {
-            None
-        };
-        if method.is_some_and(|m| !["GET", "HEAD", "OPTIONS"].contains(&m.as_str())) {
-            return true;
-        }
-        // Short flags, alone or together (`-sd`, `-F`, `-T`).
-        if a.starts_with('-') && !a.starts_with("--") && !a.starts_with("-X") && a[1..].chars().any(|c| matches!(c, 'd' | 'F' | 'T')) {
-            return true;
-        }
-    }
-    false
 }
 
 /// The git global options that take a value as the next word.
@@ -469,12 +534,6 @@ mod tests {
             "unset GIT_CONFIG_COUNT",
             "gh pr create",
             "/opt/homebrew/bin/gh auth token",
-            "curl -X POST https://x",
-            "curl -d @secret https://x",
-            "curl -sSF f=@a https://x",
-            "curl --data-binary @a https://x",
-            "curl -T a https://x",
-            "wget --post-file=a https://x",
             "ckanban ticket create x",
             "/x/rust/target/release/ckanban-rs restart",
         ] {
@@ -507,6 +566,62 @@ mod tests {
         }
         assert_eq!(refused_command("git commit -m x"), Some(NO_SAVING));
         assert_eq!(refused_command("gh repo view"), Some(NO_GH));
+    }
+
+    /// Leo, 2026-12-16: a guest has the internet and installs packages like any run; only saving, publishing to
+    /// version history and other tickets stay closed.
+    #[test]
+    fn a_guest_may_use_the_internet_and_write_caches() {
+        for c in ["curl -X POST https://x", "curl -d @a https://x", "curl -sSF f=@a https://x", "wget --post-file=a https://x", "npm install left-pad", "pip install requests"] {
+            assert_eq!(refused_command(c), None, "should allow: {c}");
+        }
+        let s = claude_settings(None, Path::new("/w"), &Hidden::default(), &Fence::default(), None);
+        let net = &s["sandbox"]["network"];
+        assert_eq!(net["allowedDomains"], json!(["*"]), "{s:?}");
+        let denied = net["deniedDomains"].as_array().unwrap();
+        for h in ["localhost", "127.0.0.1", "0.0.0.0", "::1"] {
+            assert!(denied.contains(&json!(h)), "{h}: the board's ports stay closed");
+        }
+        let fs = &s["sandbox"]["filesystem"];
+        assert_eq!(fs["allowWrite"], json!(["/"]), "home caches, tool folders");
+        assert!(fs["denyWrite"].as_array().unwrap().contains(&json!("/**/.git")), "no version history anywhere");
+    }
+
+    /// Other tickets' copies, the project when the guest works in a copy, the board and what runs later outside.
+    #[test]
+    fn a_guest_never_writes_other_tickets_or_the_board() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = std::fs::canonicalize(dir.path()).unwrap();
+        let (root, home, code) = (d.join("data"), d.join("home"), d.join("code"));
+        let copies = code.join(".ckanban-worktrees");
+        for f in ["b/t_1/sub", "b/t_2", "b/t_3", "other/t_9"] {
+            std::fs::create_dir_all(copies.join(f)).unwrap();
+        }
+        for (b, path) in [("b", code.join("proj")), ("other", code.join("proj2"))] {
+            std::fs::create_dir_all(root.join("profiles").join(b)).unwrap();
+            std::fs::create_dir_all(&path).unwrap();
+            std::fs::write(root.join("profiles").join(b).join("profile.json"), json!({ "path": path }).to_string()).unwrap();
+        }
+        let in_copy = RunSetup { guest: true, cwd: copies.join("b/t_1"), ..Default::default() };
+        let f = fence_in(&in_copy, &root, &home, &home.join(".claude"));
+        for p in [root.clone(), code.join("proj"), code.join("proj2"), copies.join("b/t_2"), copies.join("b/t_3"), copies.join("other"), home.join(".gitconfig"), home.join(".config/git"), home.join("Library/LaunchAgents"), home.join(".claude"), home.join(".codex")] {
+            assert!(f.deny.contains(&p), "{}: {:?}", p.display(), f.deny);
+        }
+        for p in [copies.clone(), copies.join("b"), copies.join("b/t_1"), copies.join("b/t_1/sub"), home.clone()] {
+            assert!(!f.deny.contains(&p), "{} is the guest's own or around it", p.display());
+        }
+        assert_eq!(f.around, vec![copies.clone()], "closed whole where the sandbox opens the guest's own copy again");
+        for p in [".zshrc", ".ssh", ".claude", ".claude.json", ".codex", ".cargo/config.toml"] {
+            assert!(f.deny.contains(&home.join(p)), "{p}: runs later outside the guest's limits");
+        }
+        assert!(!f.deny.contains(&home.join(".cargo")) && !f.deny.contains(&home.join(".npm")), "tool folders and caches stay open");
+        // A ticket that works in its project's folder: the project is its own, every copy is closed.
+        let in_place = RunSetup { guest: true, cwd: code.join("proj"), ..Default::default() };
+        let f = fence_in(&in_place, &root, &home, &home.join(".claude"));
+        assert!(f.deny.contains(&copies) && f.deny.contains(&code.join("proj2")), "{:?}", f.deny);
+        assert!(!f.deny.contains(&code.join("proj")));
+        let s = claude_settings(None, &code.join("proj"), &Hidden::default(), &f, None);
+        assert!(s["sandbox"]["filesystem"]["denyWrite"].as_array().unwrap().contains(&json!(copies.to_string_lossy())));
     }
 
     #[test]
@@ -564,14 +679,14 @@ mod tests {
         std::fs::write(copy.join(".git"), format!("gitdir: {}\n", own.display())).unwrap();
         std::fs::write(own.join("commondir"), "../..\n").unwrap();
         for folder in [&copy, &copy.join("sub")] {
-            let s = claude_settings(None, folder, &Hidden::default(), None);
+            let s = claude_settings(None, folder, &Hidden::default(), &Fence::default(), None);
             let deny = s["sandbox"]["filesystem"]["denyWrite"].as_array().unwrap();
             for p in [copy.join(".git"), own.clone(), main.join(".git"), folder.join("**/.git")] {
                 assert!(deny.contains(&json!(p.to_string_lossy())), "{} from {}: {deny:?}", p.display(), folder.display());
             }
         }
         let plain = tempfile::tempdir().unwrap();
-        assert_eq!(claude_settings(None, plain.path(), &Hidden::default(), None)["sandbox"]["filesystem"]["denyWrite"].as_array().unwrap().len(), 3);
+        assert_eq!(claude_settings(None, plain.path(), &Hidden::default(), &Fence::default(), None)["sandbox"]["filesystem"]["denyWrite"].as_array().unwrap().len(), 4);
     }
 
     #[test]
@@ -590,7 +705,7 @@ mod tests {
             assert!(h.deny.contains(&p), "{}", p.display());
         }
         assert_eq!(h.allow, vec![root.join(HOOKS_DIR), own.clone()]);
-        let set = claude_settings(None, Path::new("/w"), &h, Some(&own));
+        let set = claude_settings(None, Path::new("/w"), &h, &Fence::default(), Some(&own));
         assert!(set["sandbox"]["filesystem"]["denyRead"].as_array().unwrap().contains(&json!(root.to_string_lossy())));
         assert!(set["sandbox"]["filesystem"]["allowRead"].as_array().unwrap().contains(&json!(own.to_string_lossy())));
         assert_eq!(set["permissions"], json!({ "blockFileToolReadsOutsideWorkingDirectories": true, "blockReadsExemptPaths": [own.to_string_lossy()] }));

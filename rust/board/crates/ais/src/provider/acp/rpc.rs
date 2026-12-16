@@ -7,9 +7,10 @@
 //! switch (`Dialect::args`), and any ask that still comes is allowed. A Planning chat or a main ticket (no edits) starts
 //! without it, and each ask is answered by `permission`: reading, commands and tool calls are allowed, a file change
 //! only inside the ticket's outputs folder, a huddle never from a Planning chat; a read-only answer (no commands) gets
-//! reads only. A chat guest (`RunSetup::guest`, `Rights::Folder`) starts without the switch too: edits only inside the
-//! run's folder (never its `.git`), commands except the ones that save to version history, push, change git's settings,
-//! use `gh` or send data out (`guest::refused_command`); a refusal's reason goes into the run log as a note. The agent
+//! reads only. A chat guest (`RunSetup::guest`, `Rights::Folder`) starts without the switch too: its edit tools only
+//! inside the run's folder (never its `.git`), commands except the ones that save to version history, push, change
+//! git's settings or use `gh` (`guest::refused_command`); a refusal's reason goes into the run log as a note. Its
+//! commands write outside the folder and use the internet as the wall lets them (`provider::wall`). The agent
 //! does its own file and shell work (the board offers no `fs/*` or `terminal/*`), and asks only when it wants to:
 //! Grok without `--always-approve` asks before edits but not before commands, so for a guest's commands the wall around
 //! the agent (`provider::wall`) and the git guard in the environment (`guest::run_env`) are the layers that hold.

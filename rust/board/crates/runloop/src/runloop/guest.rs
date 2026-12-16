@@ -17,7 +17,7 @@
 //! - The run: the named AI's own provider (never the ticket's), the board's model and effort for that AI (a teammate:
 //!   its own AI, model, effort and prompt), board tools only through an Ask pass on this ticket (`ask_gate`), read only
 //!   in Planning, Backlog or on a main ticket, and always `RunSetup.guest` (the provider layer keeps it in its folder
-//!   and away from version history, the network and the board). 30 minutes at most. A second mention of the same guest waits and runs next (at
+//!   and away from version history, other tickets and the board's ports; it has the internet). 30 minutes at most. A second mention of the same guest waits and runs next (at
 //!   most `QUEUE_MAX` waiting); different guests run side by side.
 //! - While the ticket's AI is mid-turn, the guest is told which files that turn changed and asked to leave them alone.
 //!   Nothing waits and nothing is locked. A file of those that changed again during the guest's turn is in its list
@@ -530,7 +530,7 @@ pub fn guest_instructions(handle: &str, ticket: (&str, &str), ticket_ai: &str, d
     match read_only {
         Some(why) => s.push_str(&format!("- You only read here ({why}): read and answer. Don't change any file and don't run commands.\n")),
         None => s.push_str(
-            "- You may change files in that folder when the user asks for it, and only there. List every file you changed in your answer.\n- Never save to version history or send changes anywhere: no git commit, push, merge, rebase, reset, stash, tag or new branch, and no pull requests. The ticket's own AI saves the work.\n- Commands that need the internet may fail here; if one does, say so instead of working around it.\n",
+            "- You may change files in that folder when the user asks for it. List every file you changed in your answer.\n- Commands may use the internet, install packages and run tests; caches and tool folders outside the folder are fine. Other tickets' copies of the folder, the project's own folder (when this ticket works in a copy), the board's data folder and version history (.git) can't be changed, and the board itself can't be reached.\n- Never save to version history or send changes anywhere: no git commit, push, merge, rebase, reset, stash, tag or new branch, and no pull requests. The ticket's own AI saves the work.\n",
         ),
     }
     s.push_str("- Never move, create, start, stop or change tickets, and don't send messages to other tickets. Their files and chats are closed to you.\n");

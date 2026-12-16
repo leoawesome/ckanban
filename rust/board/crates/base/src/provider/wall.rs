@@ -1,25 +1,26 @@
 //! The wall around a chat guest whose AI has no sandbox of its own that closes the board (Gemini and Grok): the agent
 //! starts under the Mac's `sandbox-exec`, and everything it starts stays inside, also a program that detaches itself.
 //!
-//! - Writes: only the temp folders, the agent's own folder (not its programs, settings or hooks) and, unless the guest
-//!   only reads, the run's folder, never the board's data folder nor anything in a `.git`: git runs programs its
-//!   settings name, so a change there would have the board's own next `git status` run the guest's program outside.
+//! - Writes: anywhere but `guest::Fence` (other tickets' copies, the project when the guest works in a copy, the board
+//!   and what runs later outside), the agent's programs, settings and hooks, and anything in a `.git` anywhere: git runs
+//!   programs its settings name, so a change there would have the board's own next `git status` run the guest's
+//!   program outside. A guest that only reads writes only the temp folders and the agent's own folder.
 //! - Reading: everything but what `guest::hidden` names (other tickets, chats). The agent's own conversations and sign-in
 //!   only its own programs read (`Own::private`), and those of other tickets not even they (`Own::others`).
-//! - Network: only the agent's own programs, never to the board's ports. The board's tool server reaches one port, the
-//!   guest port (`Ports::guest`), where the daemon takes only requests with an Ask pass. A command has no network at
-//!   all, so `curl` in a guest's shell reaches neither the internet nor the board.
+//! - Network: the internet for the agent and its commands (Leo, 2026-12-16), never this Mac's own servers (also not
+//!   for the agent's own programs, which a command can start) and never the board's ports (`Ports::closed`, on any address). The board's tool server reaches one more port, the guest port (`Ports::guest`), where the daemon
+//!   takes only requests with an Ask pass; nothing else in the wall reaches that one either.
 //! - No way to have another program do it: no new launchd job, no opening apps, no Apple events, no cron.
 //!
-//! What it can't stop: a command that starts the agent's own program (Grok's comes with a Node) uses the internet through
-//! it and reads what the agent may of its own folder, though never the board; a conversation another ticket's Gemini starts
+//! What it can't stop: a command that starts the agent's own program (Grok's comes with a Node) reads what the agent may
+//! of its own folder, though never the board; a conversation another ticket's Gemini starts
 //! while this guest works is not closed to Gemini itself (agy refuses such a file by a rule of its own); an agent that is a script shares its interpreter with the guest's commands, so there
-//! only the board's ports are closed. Without `/usr/bin/sandbox-exec` (Linux) there is no wall, and the other layers of `guest.rs` hold.
+//! its own conversations are open to them. Without `/usr/bin/sandbox-exec` (Linux) there is no wall, and the other layers of `guest.rs` hold.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use super::guest::Hidden;
+use super::guest::{Fence, Hidden};
 
 /// The Mac's program that starts another one inside a profile.
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
@@ -58,7 +59,7 @@ pub struct Own {
     pub others: Vec<String>,
     /// What its run needs in its environment.
     pub env: Vec<(String, String)>,
-    /// Programs it starts itself that use the internet for it: a folder and a regular expression for the rest of the path.
+    /// Programs it starts itself that read its own conversations for it: a folder and a regular expression for the rest of the path.
     pub programs: Vec<(PathBuf, &'static str)>,
 }
 
@@ -75,6 +76,8 @@ pub struct Wall {
     pub data: PathBuf,
     /// What nothing in the wall reads.
     pub hidden: Hidden,
+    /// Where nothing in the wall writes.
+    pub fence: Fence,
 }
 
 /// The path as the kernel sees it (links followed), also for one that doesn't exist yet.
@@ -117,8 +120,17 @@ impl Wall {
         };
         let sub = |x: &Path| format!("(subpath {})", quoted(&real(x)));
 
-        rule("(deny file-write*)".into());
-        rule("(allow file-write* (subpath \"/dev\") (subpath \"/private/tmp\") (subpath \"/private/var/tmp\") (subpath \"/private/var/folders\"))".into());
+        if self.read_only {
+            rule("(deny file-write*)".into());
+            rule("(allow file-write* (subpath \"/dev\") (subpath \"/private/tmp\") (subpath \"/private/var/tmp\") (subpath \"/private/var/folders\"))".into());
+            for d in &self.own.write {
+                rule(format!("(allow file-write* {})", sub(d)));
+            }
+        }
+        for d in self.fence.deny.iter().chain(&self.fence.around) {
+            rule(format!("(deny file-write* {})", sub(d)));
+        }
+        // The agent's own folders, where `Fence` closes the AIs' folders (but its programs, settings and hooks).
         for d in &self.own.write {
             rule(format!("(allow file-write* {})", sub(d)));
         }
@@ -130,8 +142,8 @@ impl Wall {
             rule(format!("(allow file-write* {})", sub(d)));
         }
         rule(format!("({} file-write* (subpath {}))", if self.read_only { "deny" } else { "allow" }, quoted(&folder)));
-        // Also the `.git` of a repository inside it (git looks into those too), and one that isn't there yet.
-        rule(format!("(deny file-write* (regex #\"^{}/(.*/)?\\.git(/.*)?$\"))", escaped(&folder)));
+        // Every `.git`, also one that isn't there yet.
+        rule("(deny file-write* (regex #\"/\\.git(/.*)?$\"))".into());
         rule(format!("(deny file-write* (literal {}))", quoted(&program)));
         let tools = self.tools.as_deref().map(real);
         if let Some(t) = &tools {
@@ -169,14 +181,12 @@ impl Wall {
             rule(format!("(allow file-read-data (require-all (process-path {}) (literal {})))", quoted(t), quoted(&data.join("config.json"))));
         }
 
-        if !script {
-            rule("(deny network-outbound)".into());
-            for p in &programs {
-                rule(format!("(allow network-outbound {p})"));
-            }
-        }
-        for port in &ports.closed {
-            rule(format!("(deny network-outbound (remote tcp \"localhost:{port}\"))"));
+        // This Mac's own servers (the board browsers' DevTools, adb...) are closed to everything in the wall, the
+        // agent's own programs too: a guest's command can start those (Grok's Node) as well.
+        rule("(deny network-outbound (remote ip \"localhost:*\"))".into());
+        // The board's ports (it listens on 127.0.0.1 only) to nothing, on every address all the same.
+        for port in ports.closed.iter().chain([&ports.guest]) {
+            rule(format!("(deny network-outbound (remote tcp \"*:{port}\"))"));
         }
         if let Some(t) = &tools {
             rule(format!("(allow network-outbound (require-all (process-path {}) (remote tcp \"localhost:{}\")))", quoted(t), ports.guest));
@@ -230,6 +240,7 @@ mod tests {
             tools: Some("/usr/bin/curl".into()),
             data: r.join("data"),
             hidden: Default::default(),
+            fence: Fence { deny: vec![r.join("other")], around: vec![] },
         }
     }
 
@@ -255,9 +266,14 @@ mod tests {
             assert!(!touch(&w, f), "{f} was written");
         }
         assert!(!sh(&w, &ports, &format!("mkdir '{}'", r.join("work/new/.git").display())), "a new history folder");
+        std::fs::create_dir_all(r.join("elsewhere/repo/.git")).unwrap();
+        assert!(touch(&w, "elsewhere/cache"), "outside the folder");
+        assert!(!touch(&w, "elsewhere/repo/.git/config"), "a history folder anywhere");
+        assert!(!sh(&w, &ports, &format!("mkdir '{}'", r.join("elsewhere/new/.git").display())), "a new one anywhere");
         assert!(!sh(&w, &ports, &format!("mv '{0}/.git' '{0}/git2'", r.join("work").display())), "the history folder was moved away");
         let ro = wall(r, true);
         assert!(!touch(&ro, "work/b.txt"));
+        assert!(!touch(&ro, "elsewhere/cache2"), "a guest that only reads writes only its agent's own and temp");
         assert!(touch(&ro, "agent/session2.json"));
         assert!(sh(&ro, &ports, &format!("cat '{}'", r.join("work/a.txt").display())), "reading is fine");
         assert!(!sh(&w, &ports, "/bin/launchctl list"), "no launchd");
@@ -293,7 +309,7 @@ mod tests {
 
     /// `nc` plays the agent, `zsh` a program the agent starts for itself, `curl` the board's tool server, `bash` (its /dev/tcp) a guest's command.
     #[test]
-    fn only_the_agent_has_the_network_and_nobody_the_board() {
+    fn everything_has_the_network_and_nobody_the_board() {
         let p = place();
         let listen = || TcpListener::bind("127.0.0.1:0").unwrap();
         let (board, guest, other) = (listen(), listen(), listen());
@@ -302,21 +318,51 @@ mod tests {
         for read_only in [false, true] {
             let w = wall(&p.root, read_only);
             let agent = |port: u16| inside(&w, &ports, &["/usr/bin/nc", "-z", "-w", "2", "127.0.0.1", &port.to_string()]).status.success();
-            assert!(agent(port(&other)), "the agent has its network");
+            assert!(!agent(port(&other)), "nor this Mac's own servers to the agent");
             assert!(!agent(port(&board)), "but not the board");
             let helper = |port: u16| inside(&w, &ports, &["/bin/zsh", "-fc", &format!("zmodload zsh/net/tcp && ztcp 127.0.0.1 {port}")]).status.success();
-            assert!(helper(port(&other)), "the agent's own helper too");
+            assert!(!helper(port(&other)), "nor to its own helper (a command can start it)");
             assert!(!helper(port(&board)));
             let command = |port: u16| sh(&w, &ports, &format!("/bin/bash -c 'exec 3<>/dev/tcp/127.0.0.1/{port}'"));
-            assert!(!command(port(&other)));
+            assert!(!command(port(&other)), "nor this Mac's own servers");
             assert!(!command(port(&board)));
             assert!(!command(port(&guest)));
             // curl ends with 7 when it can't connect; a connection nobody answers ends with 28 (too slow).
             let tools = |port: u16| inside(&w, &ports, &["/usr/bin/curl", "-s", "-m", "1", &format!("http://127.0.0.1:{port}/")]).status.code();
             assert_eq!(tools(port(&guest)), Some(28), "the board's tools reach the guest port");
             assert_eq!(tools(port(&board)), Some(7));
-            assert_eq!(tools(port(&other)), Some(7));
+            assert_eq!(tools(port(&other)), Some(7), "the tool server reaches only the guest port of this Mac's");
         }
+    }
+
+    /// Leo, 2026-12-16: a guest's commands use the internet and write caches outside the folder, never the board.
+    #[test]
+    fn commands_have_the_internet_and_caches_but_not_the_board() {
+        let p = place();
+        let r = &p.root;
+        let listen = |at: &str| TcpListener::bind(format!("{at}:0")).unwrap();
+        let (board, guest, local, net) = (listen("127.0.0.1"), listen("127.0.0.1"), listen("127.0.0.1"), listen("0.0.0.0"));
+        let port = |l: &TcpListener| l.local_addr().unwrap().port();
+        let ports = Ports { closed: vec![port(&board)], guest: port(&guest) };
+        let w = wall(r, false);
+        let command = |ip: &str, port: u16| sh(&w, &ports, &format!("/bin/bash -c 'exec 3<>/dev/tcp/{ip}/{port}'"));
+        // The internet, where this machine has it (checked outside the wall first).
+        let out = |ip: &str, port: u16| std::net::TcpStream::connect_timeout(&format!("{ip}:{port}").parse().unwrap(), std::time::Duration::from_secs(3)).is_ok();
+        if out("1.1.1.1", 443) {
+            assert!(command("1.1.1.1", 443), "a command reaches the internet");
+        }
+        // This Mac's own address on its network counts as its own too.
+        let lan = std::net::UdpSocket::bind("0.0.0.0:0").and_then(|u| u.connect("192.0.2.1:9").and(u.local_addr())).ok().map(|a| a.ip()).filter(|ip| !ip.is_loopback() && !ip.is_unspecified());
+        if let Some(ip) = lan {
+            assert!(!command(&ip.to_string(), port(&net)), "this Mac's own servers on its network address");
+        }
+        assert!(!command("127.0.0.1", port(&net)), "nor this Mac's own servers");
+        assert!(!command("127.0.0.1", port(&local)));
+        assert!(!command("::1", port(&local)));
+        assert!(!command("127.0.0.1", port(&board)), "nor the board");
+        assert!(!command("127.0.0.1", port(&guest)), "nor the guest port");
+        std::fs::create_dir_all(r.join("cache")).unwrap();
+        assert!(sh(&w, &ports, &format!("echo x > '{}'", r.join("cache/pkg").display())), "a cache outside the folder");
     }
 
     /// The whole point of the wall over a look at the process tree: a program that detached itself is still inside.

@@ -99,27 +99,32 @@ monitor mode), `Identity::quick_chat`, and `Identity::ask` (`CKANBAN_ASK=<board>
 reader of a non-Claude chat; its board tools list only search_chat, read_chat, get_ticket and get_family, and the
 daemon's gate, `runloop::ask::ask_gate`, lets a request with the pass only read that one ticket, while its run lives).
 
-`guest` (every chat guest, `guest.rs`): writes only in `cwd`, has no internet in its commands, can't act as the user on the board and never saves to version history or pushes,
-in layers. Every AI: `guest::run_env` drops the board's saved keys and adds git settings from the environment
+`guest` (every chat guest, `guest.rs`): the freedom of a normal run on its AI (the internet, installs into home caches
+and tool folders; Leo, 2026-12-16), but it never saves to version history or pushes, never changes other tickets or the
+board (`guest::Fence`), never reaches the board's ports and can't act as the user on the board, in layers. Every AI: `guest::run_env` drops the board's saved keys and adds git settings from the environment
 (`GIT_CONFIG_COUNT`: `core.hooksPath` = `<data folder>/guest-hooks`, whose `reference-transaction` hook refuses any
 update of branches, tags, remote branches, the stash and HEAD; no saved git passwords; `protocol.allow=never`), no
 password prompts and no `gh` token or settings. A guest with `planning` or `no_edit` is read-only. The system's own
 sandbox holds each AI's commands:
 
 - All of them: `guest::hidden` names what a guest can't read: the board's data folder (but its own ticket's folder),
-  every AI's stored conversations and the temp folders of other runs. Nothing in a `.git` of the folder is written: git
-  runs programs its settings name, and the board runs git there.
+  every AI's stored conversations and the temp folders of other runs. `guest::fence` names where it can't write: other
+  tickets' copies, the project's folder when it works in a copy (and other boards' projects), the data folder, the
+  board's program, git's and the AIs' own settings, login jobs. No `.git` is written: git runs programs its settings
+  name, and the board runs git there (Codex: only the folder's own and those `fence` closes whole).
 - Codex: a permissions profile of its own (`codex::rpc::guest_profile`, `-c permissions.guest=...`), as its plain sandbox
-  can't keep a folder from being read. Without plugins, apps and the user's own tool servers (`codex mcp list`). A Codex
+  can't keep a folder from being read; the internet through its network proxy (`features.network_proxy`), which
+  refuses this Mac's own addresses. Without plugins, apps and the user's own tool servers (`codex mcp list`). A Codex
   that doesn't answer with that profile is too old and the guest ends at once.
-- Claude: Claude Code's sandbox for commands (`guest::claude_settings`), file tools kept to the folder (`acceptEdits`,
+- Claude: Claude Code's sandbox for commands (`guest::claude_settings`; the internet through its proxy, every domain
+  but `guest::LOOPBACK`), file tools kept to the folder (`acceptEdits`,
   `blockFileToolReadsOutsideWorkingDirectories`), `guest::claude_denied` in `--disallowedTools`, `--strict-mcp-config`.
-- Gemini and Grok: `wall.rs`. The whole agent starts under `sandbox-exec`: writes only in `cwd`, the temp folders and
-  the agent's own folder (`Dialect::own`; not its programs, settings or hooks), the network only for the agent's own
-  programs and never to the board's ports. The board's tool server reaches the guest port (`rust/src/guest_port.rs`),
+- Gemini and Grok: `wall.rs`. The whole agent starts under `sandbox-exec`: writes anywhere but `Fence`, any `.git` and
+  the agent's programs, settings or hooks (`Dialect::own`), the internet for everything in it, this Mac's own
+  servers only for the agent's own programs, the board's ports for nothing. The board's tool server reaches the guest port (`rust/src/guest_port.rs`),
   which answers only requests with an Ask pass. On top, `Rights::Folder` (no skip-permissions switch; commands refused
   by `guest::refused_command`, the reason noted in the run log). An update that makes an agent start a new helper
-  program of its own needs that program in `Own::programs`, else it has no network. A Grok guest has a Grok home of its
+  program of its own needs that program in `Own::programs`, else it can't read the agent's own conversations. A Grok guest has a Grok home of its
   own in its ticket's folder (`guest-grok`, about 15 MB; only the sign-in and the runtime are shared, so the user's Grok
   settings don't apply); Gemini has no such setting, so its earlier conversations are closed one by one.
 

@@ -840,8 +840,8 @@ async fn run(bin: String, s: RunSetup, w: RunWatch, ctl: Arc<Ctl>) -> RunOutput 
     if s.guest {
         let t = temp.as_ref().map(|t| t.path().to_string_lossy().into_owned());
         let (setup, r) = (s.clone(), rights.clone());
-        match tokio::task::spawn_blocking(move || rpc::guest_profile(&r, &crate::provider::guest::hidden(&setup), t.as_deref())).await {
-            Ok(p) => cmd.args(["-c", &format!("permissions.{}={p}", rpc::GUEST_PROFILE), "-c", &format!("default_permissions=\"{}\"", rpc::GUEST_PROFILE)]),
+        match tokio::task::spawn_blocking(move || rpc::guest_profile(&r, &crate::provider::guest::hidden(&setup), &crate::provider::guest::fence(&setup), t.as_deref())).await {
+            Ok(p) => cmd.args(["-c", &format!("permissions.{}={p}", rpc::GUEST_PROFILE), "-c", &format!("default_permissions=\"{}\"", rpc::GUEST_PROFILE), "-c", rpc::NETWORK_PROXY_ON]),
             Err(e) => return RunOutput { code: -1, stderr: format!("failed to set the guest's limits: {e}"), events: Vec::new() },
         };
     }

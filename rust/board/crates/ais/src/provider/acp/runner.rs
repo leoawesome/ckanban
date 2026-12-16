@@ -516,8 +516,9 @@ async fn run(d: Arc<dyn Dialect>, program: String, mut s: RunSetup, w: RunWatch,
     let extra = d.extra_path();
     let rights = rpc::rights(&s);
     let args = d.args(rights == rpc::Rights::Full);
-    // A chat guest's agent starts inside the wall (`provider::wall`): its commands write only in the folder and reach
-    // neither the internet nor the board; its board tools call the guest port.
+    // A chat guest's agent starts inside the wall (`provider::wall`): it and its commands have the internet but never
+    // the board's ports, and write anywhere but other tickets, the board and version history; its board tools call
+    // the guest port.
     let mut own_env = Vec::new();
     let walled = if s.guest {
         let (d, a, s) = (d.clone(), args.clone(), s.clone());
@@ -529,9 +530,11 @@ async fn run(d: Arc<dyn Dialect>, program: String, mut s: RunSetup, w: RunWatch,
             tools: s.tools.as_ref().and_then(|t| t.ckanban.first()).map(PathBuf::from),
             data: ckanban_core::DataDir::from_env().root,
             hidden: Default::default(),
+            fence: Default::default(),
         };
         let started = tokio::task::spawn_blocking(move || {
             wall.hidden = guest::hidden(&s);
+            wall.fence = guest::fence(&s);
             wall.own = d.own(&s, guest::own_ticket(&s, &wall.data).as_deref());
             (wall.own.env.clone(), wall.command(&a))
         });

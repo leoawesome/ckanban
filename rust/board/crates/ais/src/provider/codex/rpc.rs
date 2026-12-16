@@ -14,16 +14,17 @@
 //! and each `turn/start` names its sandbox again (`turn_sandbox`: the network stays on outside a work run, as a main
 //! ticket on Claude reads pull requests), so a thread a Planning chat started never keeps its old rights in a work
 //! run, and a work run's never carries over to a limited one. A chat guest (`RunSetup::guest`, `Rights::Folder`) gets no
-//! `sandbox` but a permissions profile of its own (`guest_profile`): the run's folder as the only writable place, never
-//! its version history (a ticket copy's lies outside it), no network, and neither the board's data nor other chats to
-//! read. A guest that may only read (`ReadOnly { network: false }`) writes nothing at all. The board's own tool servers are marked pre-approved
+//! `sandbox` but a permissions profile of its own (`guest_profile`): it writes anywhere but other tickets, the board and
+//! version history (`guest::Fence`), uses the internet through Codex's network proxy (which refuses this Mac's own
+//! addresses, so never the board's ports), and reads neither the board's data nor other chats. A guest that may only
+//! read (`ReadOnly { network: false }`) writes nothing at all. The board's own tool servers are marked pre-approved
 //! (`BOARD_TOOLS_APPROVAL`): under "never" Codex refuses any tool call it would have asked about.
 
 use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
-use crate::provider::guest::{Hidden, spellings};
+use crate::provider::guest::{Fence, Hidden, spellings};
 use crate::provider::{BoardTools, Identity, RunSetup};
 use crate::provider::run::RUN_IDENTITY_ENV;
 
@@ -46,10 +47,10 @@ pub enum Rights {
     Full,
     /// Only the ticket's outputs folder (and the run's own temp folder when `own_temp`): Planning, main tickets.
     Outputs { dir: String, own_temp: bool },
-    /// Only the run's folder `dir` (and its own temp folder when `own_temp`), no network: a chat guest.
+    /// A chat guest that may edit: `guest_profile` keeps it (`dir` is the run's folder).
     Folder { dir: String, own_temp: bool },
-    /// Nothing (a read-only answer, or no outputs folder to write). `network`: off for a chat guest that only reads, so
-    /// its commands reach neither the internet nor the board's own port.
+    /// Nothing (a read-only answer, or no outputs folder to write). `network: false` marks a chat guest that only
+    /// reads, whose network `guest_profile` sets (the internet, never the board's ports).
     ReadOnly { network: bool },
 }
 
@@ -86,25 +87,48 @@ pub fn rights(s: &RunSetup, own_temp: bool) -> Rights {
 /// The name of a chat guest's permissions in Codex's settings.
 pub const GUEST_PROFILE: &str = "guest";
 
-/// A chat guest's permissions as Codex starts with them (`-c permissions.guest=... -c default_permissions="guest"`), in
-/// place of the sandbox other runs get: that one can't keep a folder from being read. Reads everything but `hidden`,
-/// writes only the run's folder (nothing when it only reads) and never a `.git` in it (git runs programs its settings
-/// name, and the board runs git there), no network, no temp folder but the run's own (`temp`). Codex keeps globs for "deny" only, so a
-/// repository inside the folder keeps its history to itself: a guest can't run git in there.
-pub fn guest_profile(r: &Rights, hidden: &Hidden, temp: Option<&str>) -> String {
-    let mut fs: Vec<(String, &str)> = vec![(":root".into(), "read")];
+/// A chat guest's permissions as Codex starts with them (`-c permissions.guest=... -c default_permissions="guest"`, with
+/// `NETWORK_PROXY_ON`), in place of the sandbox other runs get: that one can't keep a folder from being read. Reads
+/// everything but `hidden`; writes anywhere (nothing when it only reads) but `fence`, the `.git` of the run's folder
+/// and any `.git` inside it (git runs programs its settings name, and the board runs git there). The internet through
+/// Codex's network proxy with every domain allowed: the proxy refuses this Mac's own addresses (`allow_local_binding`
+/// stays off), and the sandbox lets a command connect only to it, also one that detached itself (tried on Codex 0.177:
+/// `curl` to 127.0.0.1, `localhost`, the Mac's LAN address and a raw socket all refused). Codex keeps globs for "deny"
+/// only, so a repository inside the folder keeps its history to itself (a guest can't run git in there), and a `.git`
+/// elsewhere (not the project's nor a ticket copy's, which `fence` closes whole) stays writable.
+pub fn guest_profile(r: &Rights, hidden: &Hidden, fence: &Fence, temp: Option<&str>) -> String {
+    let mut fs: Vec<(String, &str)> = vec![(":root".into(), if matches!(r, Rights::Folder { .. }) { "write" } else { "read" })];
     if let Rights::Folder { dir, .. } = r {
         for d in spellings(Path::new(dir)) {
             fs.extend([(d.clone(), "write"), (format!("{d}/.git"), "read"), (format!("{d}/*/**/.git"), "deny"), (format!("{d}/*/**/.git/**"), "deny")]);
         }
         fs.extend(temp.into_iter().flat_map(|t| spellings(Path::new(t))).map(|t| (t, "write")));
+        // The copies folder around the run's folder closed whole: the run's folder, more precise, stays writable.
+        fs.extend(fence.deny.iter().chain(&fence.around).flat_map(|p| spellings(p)).map(|p| (p, "read")));
     }
-    let writes: Vec<String> = fs.iter().filter(|(_, a)| *a == "write").map(|(p, _)| p.clone()).collect();
     fs.extend(hidden.deny.iter().flat_map(|p| spellings(p)).map(|p| (p, "deny")));
-    fs.extend(hidden.allow.iter().flat_map(|p| spellings(p)).filter(|p| !writes.contains(p)).map(|p| (p, "read")));
-    let fs: Vec<String> = fs.into_iter().map(|(p, a)| format!("{}=\"{a}\"", Value::String(p))).collect();
-    format!("{{filesystem={{{}}},network={{enabled=false}}}}", fs.join(","))
+    fs.extend(hidden.allow.iter().flat_map(|p| spellings(p)).map(|p| (p, "read")));
+    // One entry a path (Codex refuses a key twice): the last wins, so `hidden` over `fence` over the folder's own.
+    let mut seen = std::collections::HashSet::new();
+    let mut kept: Vec<(String, &str)> = fs.into_iter().rev().filter(|(p, _)| seen.insert(p.clone())).collect();
+    kept.reverse();
+    // The run's folder and its temp folder stay writable, also where `hidden` lets it read inside the data folder.
+    let writes: Vec<String> = match r {
+        Rights::Folder { dir, .. } => spellings(Path::new(dir)).into_iter().chain(temp.into_iter().flat_map(|t| spellings(Path::new(t)))).collect(),
+        _ => Vec::new(),
+    };
+    for (p, a) in kept.iter_mut() {
+        if writes.contains(p) {
+            *a = "write";
+        }
+    }
+    let fs: Vec<String> = kept.into_iter().map(|(p, a)| format!("{}=\"{a}\"", Value::String(p))).collect();
+    format!("{{filesystem={{{}}},network={{enabled=true,domains={{\"*\"=\"allow\"}}}}}}", fs.join(","))
 }
+
+/// What turns on Codex's network proxy, without which a profile's network has no domain rules (and no refusal of
+/// this Mac's own addresses): passed as `-c` with a guest's profile.
+pub const NETWORK_PROXY_ON: &str = "features.network_proxy=true";
 
 /// The folder Codex works in: the outputs folder for a run that may write only there, else the run's folder.
 pub fn thread_cwd(s: &RunSetup, r: &Rights) -> String {
@@ -117,7 +141,7 @@ pub fn thread_cwd(s: &RunSetup, r: &Rights) -> String {
 /// What the AI is told when it works in the outputs folder instead of the project folder.
 /// What a chat guest is told about its sandbox.
 fn folder_note(dir: &str) -> String {
-    format!("This run can change files only inside {dir}. The network is off, so installs, downloads and pushes fail; saving to version history is the ticket's own AI's job.")
+    format!("Your folder is {dir}. Commands may use the internet (through a proxy: a program that ignores the proxy settings can't connect) and install packages into home caches and tool folders. Other tickets' copies of the folder, the project's own folder, the board's data folder and version history (.git) can't be changed, and this Mac's own servers can't be reached. Saving to version history is the ticket's own AI's job.")
 }
 
 fn outputs_note(project: &str, dir: &str) -> String {
@@ -444,7 +468,7 @@ mod tests {
     }
 
     #[test]
-    fn a_guest_writes_only_its_folder_with_the_network_off() {
+    fn a_guest_writes_but_never_other_tickets_or_history() {
         let s = RunSetup { guest: true, instructions: Some("Help.".into()), ..setup() };
         let r = rights(&s, false);
         assert_eq!(r, Rights::Folder { dir: "/w".into(), own_temp: false });
@@ -455,23 +479,35 @@ mod tests {
         assert_eq!(p["cwd"], "/w");
         assert_eq!(p["approvalPolicy"], "never");
         let i = p["developerInstructions"].as_str().unwrap();
-        assert!(i.starts_with("Help.\n\nThis run can change files only inside /w."), "{i}");
+        assert!(i.starts_with("Help.\n\nYour folder is /w. Commands may use the internet"), "{i}");
         assert!(turn_params("th1", "x", None, &r).get("sandboxPolicy").is_none());
         let hidden = Hidden { deny: vec!["/d".into(), "/c".into()], allow: vec!["/d/own".into(), "/w".into()] };
         assert_eq!(
-            guest_profile(&r, &hidden, None),
-            r#"{filesystem={":root"="read","/w"="write","/w/.git"="read","/w/*/**/.git"="deny","/w/*/**/.git/**"="deny","/d"="deny","/c"="deny","/d/own"="read"},network={enabled=false}}"#
+            guest_profile(&r, &hidden, &Fence { deny: vec!["/d".into(), "/proj".into()], around: vec!["/copies".into()] }, None),
+            r#"{filesystem={":root"="write","/w/.git"="read","/w/*/**/.git"="deny","/w/*/**/.git/**"="deny","/proj"="read","/copies"="read","/d"="deny","/c"="deny","/d/own"="read","/w"="write"},network={enabled=true,domains={"*"="allow"}}}"#
         );
-        assert!(guest_profile(&r, &hidden, Some("/t")).contains(r#""/t"="write""#));
+        assert!(guest_profile(&r, &hidden, &Fence::default(), Some("/t")).contains(r#""/t"="write""#));
         for m in ["item/commandExecution/requestApproval", "item/fileChange/requestApproval"] {
             assert_eq!(answer(m, &json!({}), !r.may_edit(), false, &board()).unwrap()["decision"], "decline");
         }
-        // A guest where nothing may change (Planning, Backlog): read only, and no network for its commands either.
-let ro = rights(&RunSetup { no_edit: true, no_commands: true, ..s.clone() }, false);
-        assert_eq!(guest_profile(&ro, &hidden, None), r#"{filesystem={":root"="read","/d"="deny","/c"="deny","/d/own"="read","/w"="read"},network={enabled=false}}"#);
+        // A guest where nothing may change (Planning, Backlog): read only, the internet as any guest.
+        let ro = rights(&RunSetup { no_edit: true, no_commands: true, ..s.clone() }, false);
+        assert_eq!(guest_profile(&ro, &hidden, &Fence::default(), None), r#"{filesystem={":root"="read","/d"="deny","/c"="deny","/d/own"="read","/w"="read"},network={enabled=true,domains={"*"="allow"}}}"#);
         assert_eq!(rights(&RunSetup { planning: true, ..s.clone() }, false), Rights::ReadOnly { network: false });
         assert_eq!(rights(&RunSetup { no_edit: true, ..s.clone() }, false), Rights::ReadOnly { network: false });
         assert_eq!(rights(&RunSetup { no_commands: true, ..s }, false), Rights::ReadOnly { network: false });
+    }
+
+    /// A guest's commands reach the internet through Codex's own proxy, which refuses this Mac's own addresses.
+    #[test]
+    fn a_guest_has_the_internet_through_codex_proxy() {
+        let s = RunSetup { guest: true, ..setup() };
+        let hidden = Hidden::default();
+        for r in [rights(&s, false), rights(&RunSetup { no_edit: true, no_commands: true, ..s.clone() }, false)] {
+            let p = guest_profile(&r, &hidden, &Fence::default(), None);
+            assert!(p.ends_with(r#"network={enabled=true,domains={"*"="allow"}}}"#), "{p}");
+        }
+        assert!(guest_profile(&rights(&s, false), &hidden, &Fence::default(), None).starts_with(r#"{filesystem={":root"="write""#), "home caches, tool folders");
     }
 
     fn board() -> Vec<String> {
