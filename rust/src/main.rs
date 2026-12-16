@@ -19,6 +19,7 @@ mod passes;
 mod phone;
 mod remote_agents;
 mod routes;
+mod screenshot;
 mod self_update;
 mod settings;
 mod web;

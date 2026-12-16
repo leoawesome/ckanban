@@ -372,6 +372,9 @@ impl RolloutParser {
                             e.insert("rewind".into(), Value::Bool(true));
                             e.insert("turnId".into(), json!(t));
                         }
+                    } else if turn.is_some_and(|t| !t.is_empty()) {
+                        // Sent while the turn ran (turn/steer): it doesn't close the turn's questions form (`closes_form`).
+                        e.insert("steer".into(), Value::Bool(true));
                     }
                     self.push(e);
                 }

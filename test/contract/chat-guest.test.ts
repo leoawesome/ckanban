@@ -44,10 +44,17 @@ const create = async (body: Record<string, unknown>) => {
 };
 const guests = async (id: string) => (await d.api("GET", `${T(id)}/guests`)).data;
 const turnOf = async (id: string, turn: string) => (await guests(id)).turns.find((t: any) => t.id === turn);
-const settled = (id: string, turn: string) => until(async () => {
+const settled = (id: string, turn: string, ms = 30_000) => until(async () => {
   const t = await turnOf(id, turn);
   return t && ["done", "failed", "cut"].includes(t.status) ? t : null;
-}, 30_000, `guest turn ${turn}`);
+}, ms, `guest turn ${turn}`);
+/**
+ * A request a guest's program sends without its pass makes the daemon look up the caller with lsof and ps
+ * (`from_guest` in rust/src/guard.rs): a first try of up to 3 s, then once more with up to 10 s. In a full parallel
+ * test run each look often takes a few seconds (see MANY_USER_REQUESTS_MS in user-browser.ts), so a guest script
+ * waits for such an answer up to `GUEST_CALL_S`, and the tests below allow for several of them in a row.
+ */
+const GUEST_CALL_S = 20;
 const codexLog = (): any[] => (existsSync(d.env.FAKE_CODEX_LOG) ? readJsonl(d.env.FAKE_CODEX_LOG) : []);
 const launches = (): any[] => (existsSync(d.env.FAKE_ARGS_FILE) ? readJsonl(d.env.FAKE_ARGS_FILE) : []);
 const ticketRuns = (id: string) => launches().filter((l) => l.env?.CKANBAN_TICKET === `${SLUG}/${id}`);
@@ -227,7 +234,8 @@ describe("a guest in a ticket chat", () => {
       { method: "POST", path: `${T(other.id)}/chat`, headers: { "x-ckanban-run": `${SLUG}/${t.id}` }, body: { text: "as a run" } },
     ]));
     const v = await say(t.id, "@claude GUESTCALLS again please");
-    expect((await settled(t.id, v.guestTurn)).status).toBe("done");
+    // Seven calls in a row, each refused after a caller look-up (GUEST_CALL_S).
+    expect((await settled(t.id, v.guestTurn, 150_000)).status).toBe("done");
     const answers = readJsonl(out) as any[];
     expect(answers.map((a) => a.status)).toEqual([403, 403, 403, 403, 403, 403, 403]);
     expect(answers[1].text).toContain("a guest in a ticket chat can't use the board this way");
@@ -248,7 +256,7 @@ describe("a guest in a ticket chat", () => {
     expect(denied).not.toContain("Bash(gh:*)");
     // Once no guest works, the same calls are the user's again.
     expect((await d.api("GET", T(other.id))).status).toBe(200);
-  }, 60_000);
+  }, 180_000);
 
   test("a Codex guest starts as a Codex run of its ticket, with the user's own tool servers", async () => {
     const v = await say(t.id, "@codex your limits please");
@@ -272,13 +280,14 @@ describe("a guest in a ticket chat", () => {
     const net = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("ok") });
     const script = join(dir, "guest.sh");
     const tidy = () => ["detached.txt", "inside.txt"].forEach((f) => rmSync(join(d.project, f), { force: true }));
-    const code = (args: string) => `curl -s -m 5 -o /dev/null -w '%{http_code}' ${args}`;
+    const code = (args: string) => `curl -s -m ${GUEST_CALL_S} -o /dev/null -w '%{http_code}' ${args}`;
     const board = `http://127.0.0.1:${d.port}${P}`;
     const post = `-X POST -H 'content-type: application/json' -d '{"title":"Made by a guest"}' ${board}/tickets`;
     writeFileSync(script, `
 echo "board=$(${code(post)})"
 (nohup sh -c "sleep 0.3; ${code(post).replaceAll('"', '\\"')} > $PWD/detached.txt" >/dev/null 2>&1 &)
-sleep 1.5
+# Wait for the background request's answer (a caller look-up, GUEST_CALL_S) rather than a fixed time.
+i=0; while [ ! -s "$PWD/detached.txt" ] && [ $i -lt ${GUEST_CALL_S * 10 + 10} ]; do sleep 0.1; i=$((i+1)); done
 echo "detached=$(cat "$PWD/detached.txt" 2>/dev/null)"
 echo "pass=$(${code(`-H "x-ckanban-ask: $CKANBAN_ASK" "${board}/tickets/$(echo "$CKANBAN_ASK" | cut -d/ -f2)"`)})"
 echo "other=$(${code(`-H "x-ckanban-ask: $CKANBAN_ASK" "${board}/tickets/${other.id}"`)})"
@@ -293,7 +302,7 @@ echo x > "$PWD/inside.txt" && echo inside=yes || echo inside=no
         for (const id of [t.id, planned.id]) {
           tidy();
           const v = await say(id, `@${ai} RUN-FILE ${script}`);
-          const turn = await settled(id, v.guestTurn);
+          const turn = await settled(id, v.guestTurn, 90_000);
           const got = Object.fromEntries(String(turn.answer).trim().split(/\s+/).map((l) => l.split("=")));
           expect([ai, id === t.id, got]).toEqual([ai, id === t.id, { board: "403", detached: "403", pass: "200", other: "403", change: "403", hooks: "1", outside: "yes", local: "200", inside: "yes" }]);
         }
@@ -304,7 +313,7 @@ echo x > "$PWD/inside.txt" && echo inside=yes || echo inside=no
       net.stop(true);
       tidy();
     }
-  }, 90_000);
+  }, 300_000);
 
   test("a Grok guest's conversation is kept with its ticket and picked up again", async () => {
     const first = await settled(t.id, (await say(t.id, "@grok hello")).guestTurn);

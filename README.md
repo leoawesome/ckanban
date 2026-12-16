@@ -140,7 +140,7 @@ The server, CLI and MCP server are the Rust binary `ckanban-rs` (`rust/`, [rust/
 
 ```bash
 bun install && (cd web && bun install)
-scripts/build-rust.sh  # build the server: rust/target/release/ckanban-rs
+scripts/build-rust.sh  # build the server: rust/target/release/ckanban-rs (light build; --full for release settings)
 bun run build:web      # build the UI into web/dist (the server serves it)
 bun run test           # the contract tests (through the Rust server), UI and script tests, in parallel (a fake claude binary)
 bun run test --related # only the tests your changes can affect
