@@ -439,7 +439,7 @@ mod guest_name_tests {
     #[test]
     fn a_teammate_cant_take_an_ais_name() {
         let input = serde_json::json!({ "name": "Codex", "prompt": "x" });
-        let e = save_preset(&[], Some(&input), &[], &[]).unwrap_err();
+        let e = save_preset(&[], Some(&input), &[], &[], &Accounts::default()).unwrap_err();
         assert!(e.contains("\"codex\" is Codex's own name: @codex in a ticket chat asks Codex itself"), "{e}");
         for n in ["gemini", "grok", "claude"] {
             assert!(ai_name_taken(n).is_some(), "{n}");

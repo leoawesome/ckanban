@@ -797,7 +797,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `propose_branch` | none | card: start a branch ticket from this chat |
 | `propose_delete` | GET `{t}?scope=ids&ids=...`, GET `{p}/jobs?scheduledBy=...` | card: ask the user to delete tickets; the answer lists their waiting jobs |
 | `propose_automation` | none | card: an automation (check script) to save |
-| `propose_teammate` | GET `{p}/teammate-gallery` (checks a given AI, model and effort), POST `{h}/teammates` (hid `current`) | propose a teammate; a model or effort its AI doesn't have is refused with that AI's list; waits under the huddle's Learnings |
+| `propose_teammate` | GET `{p}/teammate-gallery` (checks a given AI, model and effort), POST `{h}/teammates` (hid `current`) | propose a teammate; a model or effort its AI doesn't have is refused with that AI's list, and a Claude account only with Claude and when it exists; waits under the huddle's Learnings |
 | `propose_squad` | GET `{p}/huddle-presets`, POST `{h}/squads` | propose a huddle squad; waits under Learnings |
 | `propose_huddle` | GET `{t}/{own}`, GET `{p}/huddle-presets`, GET `{p}/huddle-templates` (validation only) | card: propose a huddle to the user |
 | `backup_file` | none (GET `/api/profiles` only outside a run or quick chat) | copy a file into the board's private folder before changing it (a quick chat's: its own board); refused for the Telegram front desk |
@@ -816,7 +816,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `huddle_hand_in` | POST `{h}/hand-ins` | hand in changes made in your own copy |
 | `huddle_review_changes` | POST `{h}/hand-ins/{id}/accept` or `/reject` | accept or reject a hand-in |
 | `huddle_allow_changes` | POST `{h}/participants/{handle}/allow-changes` | let a helper change files |
-| `list_huddle_presets` | GET `{p}/huddle-presets`, GET `{p}/huddle-templates`, GET `{p}/teammate-gallery` | list the teammates (with AI, model, effort and gallery link), the gallery (the AI new ones get and why, who fills each entry), every AI with its models and efforts, and the squads |
+| `list_huddle_presets` | GET `{p}/huddle-presets`, GET `{p}/huddle-templates`, GET `{p}/teammate-gallery` | list the teammates (with AI, model, effort, Claude account and gallery link), the gallery (the AI new ones get and why, who fills each entry), every AI with its models and efforts, and the squads |
 | `save_huddle_preset` | POST `{p}/huddle-presets` | save a role preset |
 | `delete_huddle_preset` | DELETE `{p}/huddle-presets/{name}[?scope=board\|global]` | delete or reset a preset |
 | `read_artifact` | none (local Claude Code helper session) | read a claude.ai artifact's HTML |
@@ -868,7 +868,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `propose_ticket` | `title`* string, `description`* string, `important` boolean, `partOf` string, `oneSession` boolean | yes |
 | `propose_branch` | `reason` string | yes |
 | `propose_delete` | `ids`* string[], `reason`* string, `cancelJobs` boolean\|array | yes |
-| `propose_teammate` | `name`* string, `prompt`* string, `provider` string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `mode` string (tagged\|monitor), `lead` boolean, `canEdit` boolean, `workspace` string (shared\|own), `why`* string | yes |
+| `propose_teammate` | `name`* string, `prompt`* string, `provider` string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `account` string, `mode` string (tagged\|monitor), `lead` boolean, `canEdit` boolean, `workspace` string (shared\|own), `why`* string | yes |
 | `propose_squad` | `name`* string, `label` string, `description` string, `hostRules` string, `roster`* object[], `rounds` integer\|null, `maxCostUsd` number\|null, `report` string, `why`* string | yes |
 | `list_connections` | `profile` string | yes |
 | `connection_tools` | `name`* string, `profile` string | yes |
@@ -888,7 +888,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `propose_huddle` | `roster` object[], `squad` string, `template` string, `topic` string, `reason` string, `maxCostUsd` number | yes |
 | `start_huddle` | `trigger`* string (security\|data\|payments\|important\|asked\|user), `reason`* string, `squad` string, `template` string, `topic` string, `roster` object[], `maxCostUsd` number, `profile` string |  |
 | `list_huddle_presets` | `profile` string | yes |
-| `save_huddle_preset` | `name`* string, `prompt`* string, `provider` string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `mode` string (tagged\|monitor), `lead` boolean, `canEdit` boolean, `workspace` string (shared\|own), `scope` string (board\|global), `profile` string |  |
+| `save_huddle_preset` | `name`* string, `prompt`* string, `provider` string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `account` string, `mode` string (tagged\|monitor), `lead` boolean, `canEdit` boolean, `workspace` string (shared\|own), `scope` string (board\|global), `profile` string |  |
 | `delete_huddle_preset` | `name`* string, `scope` string (board\|global), `profile` string |  |
 | `read_artifact` | `url`* string | yes |
 | `publish_artifact` | `html`* string, `url` string, `title` string | yes |
