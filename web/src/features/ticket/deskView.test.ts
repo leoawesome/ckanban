@@ -57,7 +57,7 @@ describe("the strip", () => {
     const m = { meeting: { done: 3, total: 4 } };
     expect(view(t, m)).toMatchObject({ title: "@claude waits for the meeting", sub: "3 of 4 done", act: "look", edge: { kind: "waiting" } });
     expect(view(t, { ...m, phone: true }).title).toBe("@claude waits");
-    expect(view(rest(), m)).toMatchObject({ title: "@claude is resting", sub: "Meeting: 3 of 4 done", act: "look" });
+    expect(view(rest(), m)).toMatchObject({ title: "@claude is resting", sub: "Meeting: 3 of 4 done · Credit at 16:00", act: "look" });
     expect(view({ ...t, desk: { who: "claude", state: "idle" } }, { meeting: { done: 0, total: 6, waitUntil: T(16) } }).sub).toBe("The meeting starts at 16:00");
   });
   test("the meeting's answer is back", () => {
@@ -88,7 +88,7 @@ describe("the card", () => {
     expect(card(rest({ state: "pick" }))).toMatchObject({ word: "Who carries on?", warn: true, pick: true });
     expect(card({ status: "review", desk: { who: "qa", state: "need" } })).toMatchObject({ word: "Needs your answer", warn: true });
     expect(card({ status: "review", desk: { who: "qa", state: "done" } })).toMatchObject({ word: "Ready for you", state: "done", warn: false });
-    expect(card({ status: "review", desk: { who: "qa", state: "meeting", meeting: { id: "h", done: 3, total: 4 } } })).toMatchObject({ word: "In a meeting", note: "3 of 4 done" });
+    expect(card({ status: "review", desk: { who: "qa", state: "meeting", meeting: { id: "h", done: 3, total: 4 } } })).toMatchObject({ word: "Waiting for review", note: "3 of 4 done" });
     expect(card({ status: "ready", desk: { who: null, state: "empty" } })).toMatchObject({ who: null, word: "Nobody sits here yet" });
     expect(card({ status: "backlog" })).toMatchObject({ word: "@claude", note: "starts here", edge: null });
   });
@@ -138,4 +138,26 @@ test("a hand-over names the step it went on from", () => {
   expect(stepAt(plan, T(14, 12))).toBe(3);
   expect(stepAt(plan, T(13, 0))).toBeNull();
   expect(stepAt(null, T(14))).toBeNull();
+});
+
+test("waiting before the roster loads, concurrent work and higher priority answers", () => {
+  const meeting = { id: "m", done: 1, total: 3 };
+  const waiting = { status: "review", desk: { who: "qa", state: "meeting" as const, meeting } };
+  expect(view(waiting)).toMatchObject({ state: "meeting", sub: "1 of 3 done", act: null });
+  expect(view(working, { meeting })).toMatchObject({ state: "working", act: "look" });
+  expect(view(waiting, { meeting, need: { detail: "Which?" } })).toMatchObject({ state: "needs", act: "answer" });
+  expect(view({ ...waiting, desk: { who: "qa", state: "need" }, outcome: "failed" }, { found: 2 }).title).toBe("@qa got stuck");
+  for (const restsTill of [null, "invalid"]) {
+    expect(view(rest({ restsTill })).sub).toContain("when its credit is back");
+    expect(cardDesk(rest({ restsTill }), "claude", { now }).note).toBe("");
+  }
+  expect(cardDesk(rest({ state: "pick" }), "claude", { now }).note).toBe("Credit at 16:00");
+  expect(view(rest({ state: "meeting" }), { meeting }).sub).toContain("Credit at 16:00");
+});
+
+test("card only counts reviewers actually working", () => {
+  const desk = { state: "meeting" as const, who: "qa", meeting: { id: "a", done: 2, total: 6 } };
+  const card = (working: number) => cardDesk({ status: "review", desk, huddleLine: { working } }, "claude", { now });
+  expect(card(2).note).toBe("2 reviewing · 2 of 6 done");
+  expect(card(0).note).toBe("2 of 6 done");
 });

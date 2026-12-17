@@ -1,12 +1,14 @@
 // Routine activity lives in the title sheet. Requests stay visible above the conversation.
-import { useEffect, useState } from "react";
-import { NotStarted, type Huddle, type Profile, type Ticket } from "../../lib/api";
+import { createPortal } from "react-dom";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { NotStarted, onReconnect, type MeetingResult, type Huddle, type Profile, type Ticket } from "../../lib/api";
 import { DoorIcon } from "../../components/icons";
 import { useNow } from "../../hooks/useNow";
 import { usePhone } from "../../hooks/usePhone";
 import { ticketProvider } from "../../hooks/useProviders";
 import { useSavedAvatars } from "../avatar/AvatarFace";
 import { deskMate } from "../desk/desk";
+import { MiniDesk, type MiniDeskProps } from "../desk/MiniDesk";
 import { DeskStrip } from "../desk/DeskStrip";
 import { LookIn } from "../huddle/LookIn";
 import { MeetingSheet } from "../huddle/MeetingSheet";
@@ -14,6 +16,7 @@ import { seatsIn } from "../huddle/meetingPeople";
 import { CarrySheet, carryOn } from "./CarrySheet";
 import { DeskSheet } from "./DeskSheet";
 import { SignInSheet } from "./SignInSheet";
+import { nextMotion, type Motion } from "./deskMotion";
 import { deskView, type DeskView } from "./deskView";
 import { useDeskOptions } from "./useDeskOptions";
 
@@ -32,12 +35,14 @@ export interface ChatNeed {
 
 type Sheet = "desk" | "carry" | "meeting" | "look" | "signin";
 
-export function TicketDesk({ renderDetails, closeDetails, slug, profile, ticket, huddle, need, goalLabel, onGoal, model, onOpenMeeting, onStarted, onAsk, onAddMate, onError }: {
+export function TicketDesk({ headerDesk, renderDetails, closeDetails, slug, profile, ticket, huddle, result, need, goalLabel, onGoal, model, onOpenMeeting, onStarted, onAsk, onAddMate, onError }: {
+  headerDesk: HTMLButtonElement | null;
   closeDetails: () => void;
   renderDetails?: (desk: React.ReactNode) => React.ReactNode;
   slug: string; profile: Profile; ticket: Ticket;
   /** The ticket's current meeting (open or just closed). */
   huddle: Huddle | null;
+  result: MeetingResult | null;
   need: ChatNeed | null;
   /** What the ticket waits for when the chat can't say (another tab is open): the button and where it leads. */
   goalLabel: string | null;
@@ -66,7 +71,8 @@ export function TicketDesk({ renderDetails, closeDetails, slug, profile, ticket,
   const rests = d?.state === "rest" || d?.state === "pick";
   // Who else could come matters while someone rests, and in the desk's sheet; nothing is asked for otherwise.
   const { options } = useDeskOptions(slug, ticket, rests || sheet === "desk");
-  const open = huddle && huddle.status !== "closed" ? huddle : null;
+  const round = huddle && !huddle.cancelledAt && (!d?.meeting || d.meeting.id === huddle.id) ? huddle : null;
+  const open = round && round.status !== "closed" ? round : null;
   const inside = open ? seatsIn(open) : [];
   const far = open ? open.progress ?? { done: inside.filter((s) => s.done).length, total: inside.length } : null;
   const v: DeskView = deskView(ticket, ai, {
@@ -112,16 +118,60 @@ export function TicketDesk({ renderDetails, closeDetails, slug, profile, ticket,
       break;
     }
   }
-  // The faces only on a computer, and only while nobody else needs the room.
-  const meeting = v.act === "look" && inside.length ? inside.map((s) => ({ ...deskMate(s.handle, { ai: s.ai, saved }), state: s.done ? "done" as const : s.working ? "working" as const : "plain" as const })) : undefined;
-  const visitors = (d?.visiting ?? []).map((w) => deskMate(w, { ai: ticket.guestTurns?.findLast((t) => (t.teammate || t.key) === w)?.ai, saved }));
+  const meeting = v.act === "look" ? inside.map((s) => ({
+    ...deskMate(s.handle, { ai: s.ai, saved }),
+    state: s.done ? "done" as const : s.working ? "working" as const : s.resting ? "resting" as const : "plain" as const,
+  })) : [];
+  const visits = (d?.visiting ?? []).map(handle => {
+    const turn = ticket.guestTurns?.findLast(t => (t.teammate || t.key) === handle && (t.status === "working" || t.status === "queued"));
+    return { handle, turn: turn?.id, at: Date.parse(turn?.at ?? ""), mate: deskMate(handle, { ai: turn?.ai, saved }) };
+  });
+  // Keyed by board and ticket in TicketDrawer. Only this open copy remembers its previous frame.
+  const previous = useRef<Motion>();
+  const [opened, setOpened] = useState(Date.now);
+  const [expired, setExpired] = useState<string>();
+  useEffect(() => onReconnect(() => {
+    previous.current = undefined;
+    setOpened(Date.now());
+  }), []);
+  const motion = nextMotion(previous.current, {
+    ticket: ticket.id, who: v.who, ready: !!d, state: v.state, visitors: visits,
+    review: open && !open.waitUntil && inside.length ? open.id : undefined,
+    closed: round?.status === "closed" && round.closedAt && Date.parse(round.closedAt) > opened ? round.id : undefined,
+    result: !!(result?.items.length || result?.summary),
+    since: Date.parse((v.state === "meeting" ? open?.createdAt : d?.since ?? ticket.runStartedAt) ?? ""),
+  }, opened, expired);
+  useLayoutEffect(() => { previous.current = motion; });
+  const note = motion.event === "note" ? motion.delivered : undefined;
+  useEffect(() => {
+    if (!note) return;
+    // Return to the current activity once the letter has landed, even with motion disabled.
+    const timer = window.setTimeout(() => setExpired(note), 2500);
+    return () => window.clearTimeout(timer);
+  }, [note]);
+  const visitor = visits.find(x => x.handle === motion.visitor)?.mate;
+  const reviewing = open?.status === "live" && !open.waitUntil ? meeting.filter(m => m.state === "working") : [];
+  const acknowledge = note && (v.state === "plain" || v.state === "done" || v.state === "meeting");
+  const count = result?.items.length ?? 0;
+  const conclusion = count ? `${count} ${count === 1 ? "finding" : "findings"}` : "The summary is ready";
   const urgent = rests || v.state === "needs" || v.act === "signin" || !!huddle?.forYou;
+  const mate = v.who ? deskMate(v.who, { ai, saved }) : null;
+  const scene: MiniDeskProps["scene"] = note ? { kind: "note" } : visitor ? { kind: "visit", visitor }
+    : v.state === "meeting" && reviewing.length ? { kind: "review", specialists: reviewing } : undefined;
   const strip = (
-    <DeskStrip mate={v.who ? deskMate(v.who, { ai, saved }) : null} state={v.state} title={v.title} sub={v.sub} edge={v.edge} visitors={visitors} meeting={meeting}
+    <DeskStrip ticketId={ticket.id} seated={motion.seated} eventId={motion.event} scene={scene}
+      mate={mate} state={v.state} edge={v.edge}
+      title={acknowledge ? `@${v.who} has the review` : v.title}
+      sub={acknowledge ? conclusion : v.sub}
+      visitors={visits.map(x => x.mate)} meeting={meeting} reviewing={reviewing}
       actions={actions} more={more} warn={v.warn} onOpen={v.who ? () => setSheet("desk") : undefined} />
   );
   return (
     <>
+      {headerDesk && mate && !urgent && createPortal(
+        <span key={mate.handle} className={motion.seated ? "dk-sit arrives" : "dk-sit"}>
+          <MiniDesk ticketId={ticket.id} mate={mate} state={v.state} scene={scene} eventId={motion.event} still={!!renderDetails} />
+        </span>, headerDesk)}
       {renderDetails ? renderDetails(strip) : urgent && strip}
       {sheet === "desk" && v.who && (
         <DeskSheet ticket={ticket} view={v} options={options} boardAi={profile.provider} model={model} onAsk={onAsk} onCarry={() => setSheet("carry")}

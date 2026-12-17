@@ -56,7 +56,7 @@ export function DeskFace({ mate, state = "plain", size = 40, ai = true, still = 
 const MOVES: Partial<Record<DeskState, string>> = { working: " working", resting: " dk-doze", choose: " dk-doze" };
 
 /** The corner mark: a spinner, a clock, "!" or a check. `posed`: the flat pose's raised hand already says "needs you". */
-function Mark({ state, posed = false }: { state: DeskState; posed?: boolean }) {
+export function Mark({ state, posed = false }: { state: DeskState; posed?: boolean }) {
   const disc = (cls: string) => <><circle className="dk-m-ring" cx="32" cy="32" r="8.6" /><circle className={cls} cx="32" cy="32" r="7.2" /></>;
   switch (state) {
     case "working": return <g className="dk-mark">{disc("dk-m-work")}<circle className="bd" cx="32" cy="32" r="3.7" fill="none" stroke="#b0502f" strokeWidth="2" strokeDasharray="15 9" strokeLinecap="round" /></g>;

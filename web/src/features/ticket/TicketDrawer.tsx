@@ -66,6 +66,7 @@ import { NeedsField } from "../helper/Needs";
 import { TagEditor } from "../board/Tags";
 import { runSettingsText } from "./RunSettings";
 import { boardTags } from "../board/tagText";
+import { useMeetingResult } from "../huddle/meetingPeople";
 import { useHuddle, members } from "../huddle/huddle";
 import { HuddlePanel } from "../huddle/HuddlePanel";
 import type { HuddleSeed, TeamRequest } from "../team/Team";
@@ -154,6 +155,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const [editing, setEditing] = useState(false);
   const images = useImagePaste(setBody);
   const descCommands = useDescriptionCommands(slug, ticket.id);
+  const [headerDesk, setHeaderDesk] = useState<HTMLButtonElement | null>(null);
   const bodyInput = useRef<HTMLTextAreaElement>(null);
   // Body the current edit started from; the server rejects the save if the file changed meanwhile.
   const [baseBody, setBaseBody] = useState(ticket.body);
@@ -215,7 +217,9 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const ownTasks = useMemo(() => (runsTasks(ticket) ? tasksUnder(featRows, ticket.id) : []), [featRows, ticket]);
   const plan = useMemo(() => planDone(ownTasks), [ownTasks]);
   const tally = useMemo(() => (runsTasks(ticket) ? plan : taskTally(featRows)), [ticket, plan, featRows]);
-  const huddle = huddleState.latest;
+  const latest = huddleState.latest;
+  const huddle = latest?.hostTicket === ticket.id ? latest : null;
+  const meetingResult = useMeetingResult(slug, huddle);
   // What the open chat waits for, as it tells the desk's bar; and the desk's own "ask someone" for the message box.
   const [need, setNeed] = useState<ChatNeed | null>(null);
   const [askRequest, setAskRequest] = useState<{ handle: string; n: number } | null>(null);
@@ -892,7 +896,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
           {/* Row 1: the title (with its status line under it), then the buttons, which line up with the title's first line. */}
           <div className="head-row1">
             {phone && <button className="icon-btn phone-back" onClick={onClose} aria-label="Back to the board"><ChevronLeftIcon size={20} /></button>}
-            {phone && phoneWho}
             {!phone && boardHidden && (
               <button className="btn ghost small icon-label board-back" onClick={onClose} title="The window is too narrow for the board beside this ticket and the side panels: close the ticket to see the board">
                 <ChevronLeftIcon size={14} /> Board
@@ -916,6 +919,9 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                 <KeyHint keys="P" />
               </button>
             )}
+            <button type="button" ref={setHeaderDesk} className="header-desk" aria-label="Ticket details and desk"
+              aria-haspopup="dialog" onClick={() => setSheet("open")} />
+            {phone && phoneWho}
             {/* Desktop: the title box (one line, cut short; the whole title is in its tooltip), its tags and the helper's
                 note; under them the status line: the column pill, the short status and the cost. */}
             {!phone && (
@@ -991,7 +997,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
           {stepsOpen && <RunStepsDialog slug={slug} ticketId={ticket.id} onClose={() => setStepsOpen(false)} />}
         </header>
 
-        <TicketDesk slug={slug} profile={profile} ticket={ticket} huddle={huddle} need={need} goalLabel={goal?.button === REPLY ? "Answer" : goal?.button ?? null} onGoal={goTo}
+        <TicketDesk headerDesk={headerDesk} key={`${slug}/${ticket.id}`} slug={slug} profile={profile} ticket={ticket} huddle={huddle} result={meetingResult} need={need} goalLabel={goal?.button === REPLY ? "Answer" : goal?.button ?? null} onGoal={goTo}
           model={aiModel ? aiModelLabel(ai.id, aiModel, ai.info) : deskModel} onStarted={() => void huddleState.reload()} onError={onError}
           onOpenMeeting={openMeeting} onAsk={(handle) => { openTab("chat"); setAskRequest({ handle, n: Date.now() }); }}
           closeDetails={() => { if (!phone || !editing) setSheet(null); }}
@@ -1070,7 +1076,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                 progress={<ProgressBox key={ticket.id} ticket={ticket} tickets={tickets} tally={tally} onOpenTicket={onOpenTicket}
                   onOpenTasks={tabs.includes("family") ? () => openTab("family") : undefined} />}
                 onOpenTasks={tabs.includes("family") ? () => openTab("family") : undefined}
-                huddle={huddle} onOpenHuddle={() => setTab("huddle")} onOpenTeam={onOpenTeam} help={help}
+                huddle={huddle} meetingResult={meetingResult} onOpenHuddle={() => setTab("huddle")} onOpenTeam={onOpenTeam} help={help}
                 onOpenOutput={openOutput} formRequest={formRequest} onNeed={setNeed} askRequest={askRequest} turnBar={turnBar} />
               </>
             )}
