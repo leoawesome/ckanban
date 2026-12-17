@@ -1,7 +1,6 @@
-import type { Huddle, Ticket } from "../../lib/api";
-
-type Note = NonNullable<Ticket["boardNotes"]>[number];
-type Round = Pick<Huddle, "hostTicket" | "id" | "status" | "summary" | "cancelledAt">;
+// Keep this rule usable without the browser API in board tests.
+type Note = { ticketId: string; huddleId?: string; file?: string };
+type Round = { hostTicket: string; id: string; status: string; summary?: string | null; cancelledAt?: string | null };
 export type Update = { note?: Note } | { round: Round };
 
 // The close line names the intended file even on cancellation. Only the huddle
