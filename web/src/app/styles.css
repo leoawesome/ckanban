@@ -8410,6 +8410,19 @@ button.dk-bench-seat:focus-visible { outline-offset: -2px; }
   .dk-result-acts .btn { flex: 1 1 0; min-height: var(--tap); }
   /* While typing, the keyboard leaves no room for the strip's big buttons: the sheet behind the strip has them too. */
   .drawer-wrap.kb-open .dk-strip-more { display: none; }
+
+  /* Task banners and recipients can outgrow the visible drawer even with a one-line
+     draft. Let the ticket scroll behind the input, keeping the conversation usable. */
+  .drawer-wrap.kb-open .panel:has(.panel-main > .chat) { overflow-y: auto; background: var(--chat-bg); }
+  /* Sticky must reach the panel top even when the banners alone fill a short screen. */
+  .drawer-wrap.kb-open .panel-body:has(.panel-main > .chat),
+  .drawer-wrap.kb-open .panel-main:has(> .chat),
+  .drawer-wrap.kb-open .panel-main > .chat { display: contents; }
+  .drawer-wrap.kb-open .panel-main > .chat > .chat-log { flex: 1 0 calc(2 * var(--tap)); }
+  .drawer-wrap.kb-open .panel-main > .chat > .composer {
+    position: sticky; bottom: 0; z-index: var(--z-badge); flex: none;
+    padding-bottom: var(--sp-3);
+  }
 }
 
 /* Reduced motion: faces are still (.av above), nobody slides or pops. */
