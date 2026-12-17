@@ -62,7 +62,7 @@ import { TaskCard, TaskSheet, TaskTrail, useSheet, WaitingButton } from "../tick
 import { shortNote, waitingItems, type WaitingItem } from "../ticket/taskCards";
 import { useSimpler } from "../ticket/Simpler";
 import { blankReply, replyText, simplifiable } from "../ticket/simplifyText";
-import { ChatBot, ErrorTurn, LIVE_THINKING, LetterAvatar, ReplyActions, ReplyAnnouncer, SendOrStop, StepsLine, TimeDivider, Turn, WorkingRow, useWorkingRing } from "./ConvTurn";
+import { ChatBot, ErrorTurn, LIVE_THINKING, LetterAvatar, TicketReplyMenu, ReplyAnnouncer, SendOrStop, StepsLine, TimeDivider, Turn, WorkingRow, useWorkingRing } from "./ConvTurn";
 import { DoneCheckCard } from "./DoneCheckCard";
 import { TryItCard } from "./TryItCard";
 import { IdeasCard } from "../ideas/IdeasCard";
@@ -689,7 +689,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           if (b.kind === "tools") {
             return (
               <Turn key={b.items[0].uuid} start={l.start} at={b.items[0].at} className={inherited}>
-                <StepsLine items={b.items} live={!old && newest ? stepsLive : false} activity={activity}>
+                <StepsLine compact items={b.items} live={!old && newest ? stepsLive : false} activity={activity}>
                   <ToolRows slug={slug} ticketId={ticket.id} live={running && !old}
                     items={b.items.map((t) => ({ key: t.uuid, label: t.text, toolUseId: t.toolUseId, error: t.error }))} />
                 </StepsLine>
@@ -771,13 +771,13 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           const shown = () => simpler.textFor(e.uuid) ?? replyText(e.text);
           // Only the result line (as after a question form): no empty bubble and lone face.
           if (blankReply(e, !!cards.get(e.uuid)?.length)) return null;
+          const hasActions = !!e.text && !!replyText(e.text);
+          const rewrite = hasActions && simplifiable(e) ? simpler.link(e.uuid) : null;
           return (
-            <Turn key={e.uuid} entry={e.uuid} start={l.start} at={e.at} className={inherited}>
+            <Turn key={e.uuid} entry={e.uuid} start={l.start || hasActions} at={e.at} className={inherited}
+              actions={hasActions && <TicketReplyMenu text={shown} simpler={simpler.active(e.uuid) ? null : rewrite} />}>
               {!!shown() && <div className="reply-text"><Markdown text={shown()} drafts /></div>}
-              {e.text && replyText(e.text) && (
-                <ReplyActions text={shown} simpler={simplifiable(e) ? simpler.link(e.uuid) : undefined}
-                  newest={newest} lastOfTurn={l.lastReply} active={simpler.active(e.uuid)} />
-              )}
+              {simpler.active(e.uuid) && rewrite}
               {e.questions && (
                 <QuestionsForm questions={e.questions} answered={formState(b.index).state === "answered"} answer={answerOf(b.index)}
                   replaced={replacedBy(b.index)} closed={formState(b.index).state === "closed"} replied={formState(b.index).state === "replied"} onClose={() => closeForm(e.uuid)}
@@ -1267,7 +1267,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   ];
   return (
     <ChatBot.Provider value={ai.id}>
-    <div className="chat">
+    <div className="chat ticket-chat">
       {/* Another AI than Claude: one line on what this ticket can't do; a tap opens the reason for each. */}
       {ai.id !== "claude" && <AiNote name={aiName} caps={caps} />}
       {/* A log for screen readers, but quiet: replies are announced once by ReplyAnnouncer, not chunk by chunk. */}
@@ -1541,12 +1541,14 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       )}
       {waitsFor && <p className="dk-reads" role="status"><ClockIcon size={14} aria-hidden />{waitsFor}</p>}
       <div className="composer">
-        <textarea ref={composer} rows={phone ? 1 : 2} value={draft} disabled={stopping} className={images.dragOver ? "drop-target" : undefined} {...images.handlers}
+        <div className="ticket-attach">
+          <ImagePickButton images={images} target={composer} disabled={stopping} merged extra={phone ? plusExtras : undefined} />
+        </div>
+        <textarea ref={composer} rows={1} value={draft} disabled={stopping} className={images.dragOver ? "drop-target" : undefined} {...images.handlers}
           aria-label={running && caps.steer ? `Steer ${sitter}` : `Message ${sitter}`} aria-describedby={images.error ? "chat-attach-error" : undefined}
           onFocus={() => setBoxFocus(true)}
-          placeholder={boxSays ? boxSays : formWaiting && !running ? (phone ? "Or reply here…" : `Or reply to ${sitter} here instead…`) : phone
-            ? running ? (caps.steer ? `Steer ${sitter}…` : `Message ${sitter}…`) : refine ? "Describe your idea…" : `Ask ${sitter}…`
-            : running ? (caps.steer ? `Steer ${sitter}: it reads this at its next step, no restart…` : `Message ${sitter}: it reads this after its current turn…`) : refine ? `Describe your idea or answer ${sitter}…` : `Ask ${sitter} to change or continue something…`}
+          placeholder={boxSays ? boxSays : formWaiting && !running ? (phone ? "Or reply here…" : `Or reply to ${sitter} here instead…`)
+            : running && caps.steer ? `Steer ${sitter}…` : refine && !running ? "Describe your idea…" : `Message ${sitter}`}
           onChange={(e) => setDraft(e.target.value)}
           {...(slash.aria ?? snippets.aria ?? {})}
           onSelect={() => { snippets.handlers.onSelect(); slash.handlers.onSelect(); }}
@@ -1579,13 +1581,10 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
             <button className="btn small" onClick={sendFresh}>Send in a fresh chat</button>
           </div>
         )}
-        {/* Desktop: a row under the text with + (photo, file), the Context ring, the key hints and the round Send/Stop.
-            Phone (mockup B): one row, + on the left of the text field, the round Send/Stop on its right (styles.css
-            lays the row's parts around the text; on a phone + also holds snippet, skill and the old-chat line). */}
+        {/* The grid places these around the field, with desktop hints below. */}
         <div className="composer-foot one-row">
-          <ImagePickButton images={images} target={composer} disabled={stopping} merged extra={phone ? plusExtras : undefined} />
           {/* Claude: the full panel; another AI that reports its tokens: the total only (the old-chat line stays Claude's). */}
-          {(caps.contextPanel || caps.contextTotal) && <ContextChip slug={slug} kind="ticket" id={ticket.id} ai={claude} openRequest={Math.max(contextRequest, contextLocal)} quietBelow={phone ? 80 : undefined} />}
+          {(caps.contextPanel || caps.contextTotal) && <ContextChip slug={slug} kind="ticket" id={ticket.id} ai={claude} openRequest={Math.max(contextRequest, contextLocal)} />}
           {/* The old-chat line only for a big re-read (over 100k tokens); Send still asks for any old chat. */}
           <span className="composer-meta">
             {phone ? null : caps.contextPanel && old && old.tokens > OLD_LINE_MIN_TOKENS ? (
