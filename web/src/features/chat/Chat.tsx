@@ -467,9 +467,12 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
 
   // Opening a ticket whose questions form waits shows the top of that form, not the bottom of the chat (once per ticket).
   const landedOn = useRef<string | null>(null);
+  const previousTail = useRef<string>();
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
+    const newReply = previousTail.current !== newestUuid && entries.at(-1)?.role === "assistant";
+    previousTail.current = newestUuid;
     if (page && landedOn.current !== ticket.id) {
       landedOn.current = ticket.id;
       setJump(null);
@@ -488,6 +491,9 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       el.scrollTop = el.scrollHeight - keepOffset.current;
       keepOffset.current = null;
     } else if (stickToBottom.current && !pressing.current) el.scrollTop = el.scrollHeight;
+    // While reading history, let the observer compare the incoming reply with
+    // the old gap, even when the desk changes in the same render.
+    else if (newReply && !stickToBottom.current) return;
     lastGap.current = gapOf(el);
   }, [page, pending, running, live, waitingHandoff, help?.cards.length, help?.failed]);
   // Back from a form's preview: show that open form (once it is drawn), not the bottom of the chat.
@@ -1270,7 +1276,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       {/* Another AI than Claude: one line on what this ticket can't do; a tap opens the reason for each. */}
       {ai.id !== "claude" && <AiNote name={aiName} caps={caps} />}
       {/* A log for screen readers, but quiet: replies are announced once by ReplyAnnouncer, not chunk by chunk. */}
-      <div className="chat-log" ref={scroller} role="log" aria-live="off" aria-label="Conversation"
+      <div className="chat-log" data-conversation={entries.length ? "" : undefined} ref={scroller} role="log" aria-live="off" aria-label="Conversation"
         onScroll={(e) => {
           const { gap, movedUp } = noteScroll(e.currentTarget);
           setJump((j) => jumpAfterScroll(gap, j, movedUp));

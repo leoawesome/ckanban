@@ -2251,6 +2251,9 @@ button.pg-head:hover, .pg-kid-btn:hover { background: var(--surface-2); }
 
 @media (max-width: 720px) {
   .reply-text { line-height: 1.55; }
+  /* When a short ticket fits, leave its spare room above the conversation
+     so wrapping desk labels don't move the replies away from the composer. */
+  .panel-main .chat-log[data-conversation] { justify-content: safe end; }
   .panel-main .chat-log { padding: var(--sp-5) var(--sp-4) var(--sp-3h); }
   .panel-main .composer { margin: 0 var(--sp-3) var(--sp-3); }
   .turn-name, .me-meta, .steps-line, .time-divider { font-size: var(--fs-sm); }

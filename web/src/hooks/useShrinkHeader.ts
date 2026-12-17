@@ -1,6 +1,14 @@
 import { useEffect, useState, type RefObject } from "react";
 import { isUserScroll, NO_INPUT, shrinkStep, type ShrinkState } from "./shrinkStep";
 
+// A desk resize can scroll the log even just after touch or wheel input.
+// Ignore only that exact destination, never the reader's next movement.
+const deskScroll = new WeakMap<HTMLElement, number>();
+export function scrollForDesk(log: HTMLElement, top: number) {
+  log.scrollTop = top;
+  deskScroll.set(log, log.scrollTop);
+}
+
 /** The feed whose scrolling shrinks the ticket header: the chat log. */
 const FEEDS = ".chat-log";
 /** A scroll counts as the user's when it follows their input by this long (ms). */
@@ -36,6 +44,9 @@ export function useShrinkHeader(root: RefObject<HTMLElement | null>, enabled: bo
       const y = t.scrollTop;
       const dy = y - (last.get(t) ?? y);
       last.set(t, y);
+      const adjusted = deskScroll.get(t);
+      deskScroll.delete(t);
+      if (adjusted === y) return;
       const now = performance.now();
       const next = shrinkStep(state, { y, dy, user: isUserScroll(now, inputAt, settleUntil, INPUT_MS) });
       if (next.slim !== state.slim) {
