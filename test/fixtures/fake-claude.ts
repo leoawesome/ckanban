@@ -30,6 +30,9 @@
 // calls?: [{method, path, body?}] (sent to the board with x-ckanban-run: CKANBAN_TICKET, `{ticket}` standing for its id; each answer appended to
 // <dir>/<name>.out.jsonl as {method, path, status, data}), waitFile?: path (waits until it exists before it ends) }.
 // Side calls (`--output-format json`) never take a step. Every run that takes a step appends {name, cwd, ticket, args, prompt} to <dir>/<name>.runs.jsonl.
+// FAKE_CONTEXT_GATE=<path>: the board's check of how full a chat is (`-p /context`, started by itself after a run) waits
+// until that file exists before it is recorded, and writes <path>.waiting meanwhile (a check that starts late on a busy
+// Mac). With it set, a check ends right after it is recorded, so it never holds up the next one.
 // With --input-format stream-json it reads user messages from stdin like the real CLI: messages that
 // arrive mid-run are picked up at the next step (replayed with --replay-user-messages), later ones
 // get their own turn, and it exits at end of input.
@@ -157,21 +160,29 @@ function drain() {
 }
 
 const first = streamIn ? await nextMessage() : null;
+const gate = process.env.FAKE_CONTEXT_GATE;
+if (gate && args.includes("/context") && !existsSync(gate)) {
+  appendFileSync(`${gate}.waiting`, "1\n");
+  while (!existsSync(gate)) await Bun.sleep(20);
+}
+// Side calls (`--output-format json`, e.g. the context check) never take a step, and are recorded with `side: true`: the
+// context check has its ticket in its environment, so a test looking for the ticket's run would else take it for one.
+const sideCall = args.includes("--output-format") && args[args.indexOf("--output-format") + 1] === "json";
 if (process.env.FAKE_ARGS_FILE) {
   // FAKE_ENV_KEYS / FAKE_ENV_PREFIXES: also records those environment variables (see recordedEnv).
   const env = recordedEnv();
   appendFileSync(process.env.FAKE_ARGS_FILE, JSON.stringify({
     args, cwd: process.cwd(), prompt: first,
+    ...(sideCall ? { side: true } : {}),
     ...(env ? { env } : {}),
   }) + "\n");
 }
+if (gate && args.includes("/context")) process.exit(0);
 type Step = { mode?: string; status?: string; summary?: string; text?: string; tryIt?: string; ideas?: unknown[]; shape?: object; prUrl?: string; noiseKb?: number; files?: Record<string, string>; writes?: Record<string, string>; sh?: string[]; outputs?: Record<string, string>;
   tools?: { name: string; input: Record<string, unknown>; error?: string }[];
   calls?: { method: string; path: string; body?: unknown }[]; waitFile?: string; limitResetInS?: number };
 let scriptName: string | null = null;
 let step: Step | null = null;
-// Side calls (`--output-format json`, e.g. the context check) never take a step.
-const sideCall = args.includes("--output-format") && args[args.indexOf("--output-format") + 1] === "json";
 if (process.env.FAKE_SCRIPT_DIR && process.env.CKANBAN_TICKET && !sideCall) {
   const { readFileSync, writeFileSync } = await import("node:fs");
   const dir = process.env.FAKE_SCRIPT_DIR;
