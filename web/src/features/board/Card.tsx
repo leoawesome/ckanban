@@ -14,7 +14,7 @@ import { accountSwapText, cardAccountLine, chromeLimitLabel, chromeWaitText } fr
 import { DeviceChips } from "../helper/Needs";
 import { SignInPauseChip } from "../browsers/SignInPause";
 import { elapsed, fullTime, plainPreview, timeAgo } from "../../lib/time";
-import { planOf, planPct } from "../../lib/plan";
+import { cardPlan } from "./cardPlan";
 import { useNow } from "../../hooks/useNow";
 import { clearArrival, useArrival } from "./arrivals";
 import { useCardResult } from "./useCardResult";
@@ -287,29 +287,21 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   // A pinned model that is older than the newest of its family, or that Claude said is gone (nothing on Done).
   const modelWarn = ticketModelWarning(ticket);
   const signInChip = signIn && !done && <span className="badge failed sign-in" title={last!.text}>Sign-in needed</span>;
-  // The muted line: "7 of 16 tasks · 6% of 5h · 5m". Steps only part way; the plan's 5-hour share (the feature's on a
-  // main card, helpers included) yellow from 10%, red when the ticket's last run stopped at its cap; the week's share is
-  // in the hover. The run's time while it works, else how long ago it last spoke.
   const workingNames = fc ? familyWorkingNames(fc) : [];
   const used = fc ? fc.plan : ticket.planUsed;
-  // A Codex ticket shows its share of Codex's own plan (from its plan reports); a feature's total stays Claude's.
-  const codexPlan = !fc && ai === "codex";
-  const five = planOf(used, "fiveHour", codexPlan ? "codex" : "claude");
-  const week = planOf(used, "week", codexPlan ? "codex" : "claude");
-  const ran = codexPlan ? five !== null : (fc ? fc.costUsd : ticket.costUsd ?? 0) > 0;
+  const planFact = cardPlan(used, ai);
   const capped = overCap(ticket);
   const facts: { key: string; node: ReactNode }[] = [];
   if (fc && stepsShown(fc)) facts.push({ key: "steps", node: (
     <span title={workingNames.length ? `Working now:\n${workingNames.join("\n")}` : "No task is working now"}>{stepsText(fc)}</span>
   ) });
-  if (five !== null && (five > 0 || ran)) facts.push({ key: "plan", node: (
-    <span className={`card-plan${capped ? " over" : five >= 10 ? " hi" : ""}`}
-      title={codexPlan
-        ? `This ticket used about ${planPct(five)} of your Codex 5-hour window${week !== null ? ` and ${planPct(week)} of its weekly window` : ""}, from Codex's own plan reports.`
-        : `${fc ? "This feature" : "This ticket"} used ${planPct(five)} of your 5-hour plan window${week !== null ? ` and ${planPct(week)} of this week` : ""}${fc ? ", its tasks and huddles included" : ", huddles included"}. Estimated from your teammates' activity on this ${machine()}.${capped ? " Its last run stopped at its spending cap." : ""}`}>
-      {planPct(five)} of 5h
+  if (planFact) facts.push({ key: "plan", node: (
+    <span className={`card-plan${capped ? " over" : planFact.share >= 10 ? " hi" : ""}`}
+      title={`${fc ? "This feature including its tasks" : "This ticket"} used ${planFact.label}${planFact.weekly}. ${ai === "codex" ? "From Codex's own plan reports." : "Estimated from activity including huddles on this " + machine() + "."}${planFact.extra}${capped ? " Its last run stopped at its spending cap." : ""}`}>
+      {planFact.label}
     </span>
   ) });
+
   if (ownWorking && ticket.runStartedAt) facts.push({ key: "time", node: <Elapsed since={ticket.runStartedAt} sep={false} /> });
   else if (lastAt && !working) facts.push({ key: "time", node: <time dateTime={lastAt} title={fullTime(lastAt)}>{timeAgo(lastAt)}</time> });
   // A main ticket's plan runs in the background: its card shows In progress instead, unless it stopped.
@@ -355,8 +347,8 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
       {step && !(combined && ticket.stalled?.minutes) && <span className={`step-age${step.quiet ? " quiet" : ""}`}>{step.quiet ? ` · quiet for ${step.text}` : ` · ${step.text}`}</span>}
     </div>
   ) : null;
-  // Parked and finished cards stay quiet: no line on a plain idea nobody was picked for, nor on Done.
-  const deskShown = !done && (ticket.status !== "backlog" || !!ticket.teammate || !!att || desk.state !== "plain");
+  // Leave the line off an unassigned idea.
+  const deskShown = ticket.status !== "backlog" || !!ticket.teammate || !!att || desk.state !== "plain";
   // What it waits for in full, over the word. A main ticket's "with you" steps count as tasks of its own.
   const attWhy = att?.kind === "limit" ? chromeWaitText(ticket) ?? limitLabel(ticket) : att?.label;
   const runEdge = (working || !!huddleLine) && !att && !pinned;
@@ -391,7 +383,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
       {picking && limit && <CarrySheet slug={limit.slug} ticket={ticket} onClose={() => setPicking(false)} />}
       {showActivity ? (!combined && activity) : last && !signIn && previewShown(boardColumnOf(ticket)) && (
         <div className="card-last" title={last.text}>
-          <span className={`who ${last.role}`}>{lastWho(last, sits)}:</span>{" "}
+          {(!deskShown || !desk.who || lastWho(last, sits) !== sits) && <span className={`who ${last.role}`}>{lastWho(last, sits)}: </span>}
           {plainPreview(last.from === "huddle" ? digestPreview(last.text) : last.text)}
         </div>
       )}

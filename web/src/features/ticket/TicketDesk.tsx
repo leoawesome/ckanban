@@ -8,7 +8,6 @@ import { usePhone } from "../../hooks/usePhone";
 import { ticketProvider } from "../../hooks/useProviders";
 import { useSavedAvatars } from "../avatar/AvatarFace";
 import { deskMate } from "../desk/desk";
-import { type MiniDeskProps } from "../desk/MiniDesk";
 import { DeskStrip } from "../desk/DeskStrip";
 import { LookIn } from "../huddle/LookIn";
 import { MeetingSheet } from "../huddle/MeetingSheet";
@@ -150,17 +149,14 @@ export function TicketDesk({ renderDetails, closeDetails, slug, profile, ticket,
     const timer = window.setTimeout(() => setExpired(note), 2500);
     return () => window.clearTimeout(timer);
   }, [note]);
-  const visitor = visits.find(x => x.handle === motion.visitor)?.mate;
   const reviewing = open?.status === "live" && !open.waitUntil ? meeting.filter(m => m.state === "working") : [];
   const acknowledge = note && (v.state === "plain" || v.state === "done" || v.state === "meeting");
   const count = result?.items.length ?? 0;
   const conclusion = count ? `${count} ${count === 1 ? "finding" : "findings"}` : "The summary is ready";
   const urgent = rests || v.state === "needs" || v.act === "signin" || !!huddle?.forYou;
   const mate = v.who ? deskMate(v.who, { ai, saved }) : null;
-  const scene: MiniDeskProps["scene"] = note ? { kind: "note" } : visitor ? { kind: "visit", visitor }
-    : v.state === "meeting" && reviewing.length ? { kind: "review", specialists: reviewing } : undefined;
   const strip = (
-    <DeskStrip ticketId={ticket.id} seated={motion.seated} eventId={motion.event} scene={scene}
+    <DeskStrip seated={motion.seated}
       mate={mate} state={v.state} edge={v.edge}
       title={acknowledge ? `@${v.who} has the review` : v.title}
       sub={acknowledge ? conclusion : v.sub}

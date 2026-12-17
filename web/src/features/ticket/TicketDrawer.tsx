@@ -51,7 +51,9 @@ import { PrList } from "./PrList";
 import { Select } from "../../components/Select";
 import { phoneStatus, tasksUnderWay, turnReason, turnStep } from "./phoneStatus";
 import { DeskName } from "./DeskName";
-import { deskWho } from "./deskView";
+import { DeskFace } from "../desk/DeskFace";
+import { deskMate } from "../desk/desk";
+import { deskView, deskWho } from "./deskView";
 import { useBotName } from "../avatar/AvatarFace";
 import { ChatBot } from "../chat/ConvTurn";
 import { useProvider } from "../../hooks/useProviders";
@@ -918,6 +920,11 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                 <KeyHint keys="P" />
               </button>
             )}
+            <button type="button" className="icon-btn ticket-face" title={claude} aria-label={`Ticket details and desk for ${claude}`}
+              aria-haspopup="dialog" onClick={() => setSheet("open")}>
+              <DeskFace mate={deskMate(sits, { ai: ai.id, saved: settings.saved })} size={40} ai={false}
+                state={deskView(ticket, ai.id, { phone, now: Date.now(), need: need?.found === null ? need : null, found: need?.found }).state} />
+            </button>
             {phone && phoneWho}
             {/* Desktop: the title box (one line, cut short; the whole title is in its tooltip), its tags and the helper's
                 note; under them the status line: the column pill, the short status and the cost. */}

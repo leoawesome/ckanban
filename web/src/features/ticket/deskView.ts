@@ -209,10 +209,10 @@ export function cardDesk(t: DeskTicket, ai: string, o: { now: number; works?: st
   const edge = (kind: EdgeKind) => (tasks ? { steps: tasks.total, done: tasks.done, kind } : s.steps ? { steps: s.steps, done: s.done, kind } : null);
   const line = (state: DeskState, word: string, note: string, kind: EdgeKind, more: Partial<CardDesk> = {}): CardDesk => ({ who, state, word, note, warn: false, pick: false, edge: edge(kind), ...more });
   if (d.state === "empty") return line("plain", "Nobody sits here yet", "", "idle", { who: null });
-  if (t.status === "done") return line("done", `@${who}`, "", "idle", { edge: null });
+  if (t.status === "done") return line("done", "Done", "", "idle", { edge: null });
   if (working) {
     const quiet = t.stalled?.minutes ? `quiet for ${t.stalled.minutes} min` : "";
-    return line("working", `@${who}`, quiet || (s.steps ? `${s.now} of ${s.steps}` : ""), "working");
+    return line("working", "Working", quiet || (s.steps ? `${s.now} of ${s.steps}` : ""), "working");
   }
   const back = at(d.restsTill, now);
   const far = d.meeting ? (d.meeting.total ? `${d.meeting.done} of ${d.meeting.total} done` : "") : "";
@@ -232,10 +232,10 @@ export function cardDesk(t: DeskTicket, ai: string, o: { now: number; works?: st
     return line("needs", "Needs your answer", a && !PLAIN_ASK.test(a.label) ? midSentence(a.label).replace(/ (steps|tasks) need you$/, " tasks") : "", "needs", { warn: true });
   }
   const files = t.changeSize?.files;
-  if (o.works) return line("working", `@${who}`, o.works, "working");
+  if (o.works) return line("working", "Working", o.works, "working");
   if (d.state === "done") return line("done", "Ready for you", files ? `${files} file${files === 1 ? "" : "s"}` : s.steps ? `${s.done} of ${s.steps}` : "", "idle");
-  if (t.status === "backlog") return line("plain", `@${who}`, "starts here", "idle");
-  return line("plain", `@${who}`, t.status === "ready" ? "starts soon" : t.outcome === "stopped" ? "stopped" : "", "idle");
+  if (t.status === "backlog") return line("plain", "Starts here", "", "idle");
+  return line("plain", t.status === "ready" ? "Starts soon" : t.outcome === "stopped" ? "Stopped" : "Waiting", "", "idle");
 }
 
 /** The message box's placeholder for the desk's state; null: the box's own words (a plan to shape, a form to fill). */

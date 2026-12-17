@@ -5,7 +5,7 @@ import { aiEfforts, aiFixed, aiModelLabel, aiModelOptions, boardAiEffort, boardA
 import type { ProviderId } from "../../lib/models";
 import { providerInfo, ticketProvider, useProviders } from "../../hooks/useProviders";
 import { useSavedAvatars } from "../avatar/AvatarFace";
-import { ChevronDownIcon } from "../../components/icons";
+import { SlidersIcon, ChevronDownIcon } from "../../components/icons";
 import { Select } from "../../components/Select";
 import { allowedText, boardAllowed, BrowserChoiceDialog, ownPicks, picksText, realPicks, useBrowsers } from "../browsers/BrowserChoice";
 import { Modal } from "../../components/Modal";
@@ -61,10 +61,10 @@ export function useTicketSettings(profile: Profile, ticket: Ticket) {
 type Settings = ReturnType<typeof useTicketSettings>;
 
 export function SettingsTrigger({ settings, disabled, onOpen }: { settings: Settings; disabled: boolean; onOpen: () => void }) {
-  const { who, ai, saved, effective } = settings;
+  const { who, effective } = settings;
   const title = `Ticket settings for @${who}, ${effective.text}${disabled ? ", pause to edit" : ""}`;
   return <button type="button" className="header-desk" disabled={disabled} title={title} aria-label={title} aria-haspopup="dialog" onClick={onOpen}>
-    <DeskFace mate={deskMate(who, { ai, saved })} size={32} ai={false} still />
+    <SlidersIcon size={16} aria-hidden />
     <span className="ticket-setting-value">{effective.text}</span>
     {!disabled && <ChevronDownIcon size={14} aria-hidden />}
   </button>;

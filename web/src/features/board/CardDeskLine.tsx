@@ -4,8 +4,7 @@ import { useSavedAvatars } from "../avatar/AvatarFace";
 import { deskMate } from "../desk/desk";
 import { DeskEdge } from "../desk/DeskEdge";
 import { Letter } from "../desk/DeskRoom";
-import { EmptySeat } from "../desk/DeskFace";
-import { MiniDesk } from "../desk/MiniDesk";
+import { DeskFace, EmptySeat } from "../desk/DeskFace";
 import type { CardDesk } from "../ticket/deskView";
 
 interface Props {
@@ -19,10 +18,12 @@ interface Props {
   onPick?: () => void;
 }
 
-function CardSeat({ ticketId, desk: d, ai, onDelivered }: Props) {
+function CardSeat({ desk: d, ai }: Props) {
   const saved = useSavedAvatars();
   const mate = useMemo(() => d.who ? deskMate(d.who, { ai, saved }) : null, [d.who, ai, saved]);
-  return mate ? <MiniDesk small onDelivered={onDelivered} ticketId={ticketId} mate={mate} state={d.state} /> : <EmptySeat size={24} />;
+  return mate ? <span className="card-face" role="img" title={`@${d.who}`} aria-label={`@${d.who}`}>
+    <DeskFace size={28} mate={mate} state={d.state} still={d.state !== "working"} />
+  </span> : <EmptySeat size={24} />;
 }
 
 export function CardDeskLine({ activity, id, title, onPick, ...props }: Props) {
@@ -32,10 +33,10 @@ export function CardDeskLine({ activity, id, title, onPick, ...props }: Props) {
     <>
       {d.state === "working" ? (
         <div className="card-desk card-working" id={id} title={title}>
-          {onDelivered ? (
+          <CardSeat {...props} />
+          {onDelivered && (
             <svg aria-hidden="true" width="16" height="16" viewBox="144 86 50 50" className="card-delivery" onAnimationEnd={onDelivered}><Letter /></svg>
-          ) : <span className="live-dot" aria-hidden="true" />}
-          <b title={d.word}>{d.word}</b>
+          )}
           {(activity || d.note) && <span className="sr-only">Working</span>}
           {d.note && <span className="card-progress" title={d.note}>{d.note}</span>}
           {activity || (!d.note && <span>Working</span>)}

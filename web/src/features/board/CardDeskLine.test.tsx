@@ -7,14 +7,14 @@ import { cardDesk } from "../ticket/deskView";
 const desk = cardDesk({ status: "in_progress", desk: { state: "working", who: "reviewer" } }, "codex", { now: 0 });
 const props = { desk, ticketId: "one", ai: "codex" };
 
-test("a working card keeps the full activity and progress alongside the seated name", () => {
+test("a working card keeps the full activity and progress alongside the seated face", () => {
   const activity = "Checking " + "a very long file name ".repeat(10);
   const html = renderToStaticMarkup(createElement(CardDeskLine, {
     ...props, activity, id: "one-turn", desk: { ...desk, note: "2 of 3", edge: { steps: 3, done: 1, kind: "working" } },
   }));
   expect(html).toContain('id="one-turn"');
-  expect(html).toContain('class="live-dot" aria-hidden="true"');
-  expect(html).toContain("@reviewer");
+  expect(html).toContain('dk-m-work');
+  expect(html).toContain('aria-label="@reviewer"');
   expect(html).toContain("2 of 3");
   expect(html).toContain(activity);
   expect(html).toContain("1 of 3 steps done");

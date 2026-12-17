@@ -110,13 +110,13 @@ describe("the strip", () => {
     const pair = five.slice(1, 3);
     expect(draw(DeskStrip, { ...base, meeting: pair, reviewing: pair })).toContain("@reviewer, @qa are reviewing");
     expect(draw(DeskStrip, { ...base, meeting: pair })).toContain("@reviewer, @qa are in the meeting");
-    expect(html).toContain("md-typing");
+    expect(html).toContain("dk-m-work");
     expect(html).toContain('class="dk-more">+2');
-    expect(html.match(/dk-face/g)).toHaveLength(3); // visitors beside the miniature desk
+    expect(html.match(/dk-face/g)).toHaveLength(4); // seated teammate and three visitors
     const met = draw(DeskStrip, { ...base, visitors: five, meeting: five.slice(0, 2) });
     expect(met).toContain("In the meeting: @codex and @reviewer");
     expect(met).toContain("+3 visiting");
-    expect(met.match(/dk-face/g)).toHaveLength(2);
+    expect(met.match(/dk-face/g)).toHaveLength(3);
   });
   test("the part under the edge only shows when there is something in it", () => {
     expect(draw(DeskStrip, base)).not.toContain("dk-strip-more");

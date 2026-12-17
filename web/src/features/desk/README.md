@@ -11,7 +11,7 @@ its plain name (nameplate only) and the saved looks (`useSavedAvatars()` from `.
 ```tsx
 const saved = useSavedAvatars();
 const mate = deskMate("reviewer", { ai: "codex", saved });
-<DeskStrip ticketId={ticket.id} mate={mate} state="working" title="@reviewer is working" sub="Step 3 of 7, 12 min" edge={{ steps: 7, done: 2 }} onOpen={openDesk} />
+<DeskStrip mate={mate} state="working" title="@reviewer is working" sub="Step 3 of 7, 12 min" edge={{ steps: 7, done: 2 }} onOpen={openDesk} />
 ```
 
 States (`DeskState`): `plain`, `working`, `resting` (carries on by itself), `needs` (waits for the user's answer),
@@ -23,7 +23,7 @@ States (`DeskState`): `plain`, `working`, `resting` (carries on by itself), `nee
 | `EmptySeat` | `DeskFace.tsx` | `size?` (44) | Where nobody sits |
 | `FaceStack` | `DeskFace.tsx` | `mates` (each may have `state`), `size?` (24), `max?`, `still?`, `label?` | Several small faces: visitors, a meeting, who uses a thing. `label` when no words say who they are |
 | `DeskEdge` | `DeskEdge.tsx` | `steps?`, `done?`, `kind?` (`working`, `waiting`, `resting`, `needs`, `idle`), `size?` (`full`, `thin`, `mini`), `still?` | Progress. `thin` on a board card, `mini` (72px) in a row. No steps: plain wood |
-| `DeskStrip` | `DeskStrip.tsx` | `ticketId`, `scene?`, `eventId?`, `seated?`, `reviewing?`, `mate` (null: empty seat), `state?`, `title`, `sub?`, `edge?`, `visitors?`, `meeting?`, `actions?`, `more?`, `warn?`, `onOpen?` | Top of a ticket, desktop and phone. `more` and `warn` only when the user must act |
+| `DeskStrip` | `DeskStrip.tsx` | `seated?`, `reviewing?`, `mate` (null: empty seat), `state?`, `title`, `sub?`, `edge?`, `visitors?`, `meeting?`, `actions?`, `more?`, `warn?`, `onOpen?` | Top of a ticket, desktop and phone. `more` and `warn` only when the user must act |
 | `TeammateRow` | `rows.tsx` | `mate`, `state?`, `does`, `where?`, `quiet?`, `needs?`, `isDefault?`, `selected?`, `onClick?` | The Teammates list |
 | `OptionRow` | `rows.tsx` | `mate?`, `state?`, `title?`, `sub?`, `off?` (the reason it can't be picked), `picked?`, `right?`, `onPick?` | Pickers: "Who carries on?", "Call a meeting". Without `picked` a tap does it; with it, a radio mark |
 | `RadioGroup` | `rows.tsx` | `label`, `className?`, `children` | Round `OptionRow`s that have `picked`: one Tab stop, arrow keys |

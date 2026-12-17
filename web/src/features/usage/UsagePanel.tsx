@@ -89,27 +89,29 @@ interface Row { key: string; label: string; title?: string; at: string | null; f
 
 /** A Codex ticket's Usage tab: its share of Codex's own plan windows, per run, from the plan reports Codex sends. */
 function CodexUsage({ usage }: { usage: TicketUsage }) {
+  const five = detail(usage, "fiveHour", "codex");
   const rows = usage.runs.slice().reverse().map((r, i) => ({
     key: `${r.startedAt}-${i}`, label: RUN_KIND_LABEL[r.kind] ?? r.kind, at: r.startedAt,
     five: planOf(r.plans, "fiveHour", "codex"), week: planOf(r.plans, "week", "codex"),
   }));
+  const hasFive = five?.total != null || rows.some(r => r.five !== null);
   return (
     <div className="ticket-usage">
       <div className="usage-stats usage-plans">
-        <PlanBox d={detail(usage, "fiveHour", "codex")} label="of your Codex 5-hour window" missing={CODEX_MISSING} />
+        {hasFive && <PlanBox d={five} label="of your Codex 5-hour window" missing={CODEX_MISSING} />}
         <PlanBox d={detail(usage, "week", "codex")} label="of your Codex weekly window" missing={CODEX_MISSING} />
       </div>
       <div className="usage-table-wrap">
       <table className="usage-table">
         <thead>
-          <tr><th>Run</th><th>When</th><th className="n" title="Share of your Codex 5-hour window">5-hour</th><th className="n" title="Share of your Codex weekly window">Week</th></tr>
+          <tr><th>Run</th><th>When</th>{hasFive && <th className="n" title="Share of your Codex 5-hour window">5-hour</th>}<th className="n" title="Share of your Codex weekly window">Week</th></tr>
         </thead>
         <tbody>
           {rows.map((r) => (
             <tr key={r.key}>
               <td>{r.label}</td>
               <td title={r.at ? fullTime(r.at) : undefined}>{r.at ? when(r.at) : "–"}</td>
-              <td className="n" title={r.five === null ? CODEX_MISSING : undefined}>{planPct(r.five)}</td>
+              {hasFive && <td className="n" title={r.five === null ? CODEX_MISSING : undefined}>{planPct(r.five)}</td>}
               <td className="n" title={r.week === null ? CODEX_MISSING : undefined}>{planPct(r.week)}</td>
             </tr>
           ))}

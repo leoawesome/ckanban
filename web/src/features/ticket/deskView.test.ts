@@ -83,14 +83,14 @@ describe("the strip", () => {
 describe("the card", () => {
   const card = (t: DeskTicket, x = {}) => cardDesk(t, "claude", { now, ...x });
   test("one word each, and only amber asks for the user", () => {
-    expect(card(working)).toMatchObject({ word: "@claude", note: "3 of 4", warn: false, edge: { steps: 4, done: 2 } });
+    expect(card(working)).toMatchObject({ word: "Working", note: "3 of 4", warn: false, edge: { steps: 4, done: 2 } });
     expect(card(rest())).toMatchObject({ word: "Resting", note: "till 16:00", warn: false, pick: false });
     expect(card(rest({ state: "pick" }))).toMatchObject({ word: "Who carries on?", warn: true, pick: true });
     expect(card({ status: "review", desk: { who: "qa", state: "need" } })).toMatchObject({ word: "Needs your answer", warn: true });
     expect(card({ status: "review", desk: { who: "qa", state: "done" } })).toMatchObject({ word: "Ready for you", state: "done", warn: false });
     expect(card({ status: "review", desk: { who: "qa", state: "meeting", meeting: { id: "h", done: 3, total: 4 } } })).toMatchObject({ word: "Waiting for review", note: "3 of 4 done" });
     expect(card({ status: "ready", desk: { who: null, state: "empty" } })).toMatchObject({ who: null, word: "Nobody sits here yet" });
-    expect(card({ status: "backlog" })).toMatchObject({ word: "@claude", note: "starts here", edge: null });
+    expect(card({ status: "backlog" })).toMatchObject({ word: "Starts here", note: "", edge: null });
   });
   test("what exactly it needs, when that isn't a plain answer", () => {
     const need = (label: string) => card({ status: "review", desk: { who: "qa", state: "need" }, attention: { kind: "questions", label } }).note;

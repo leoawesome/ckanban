@@ -642,6 +642,47 @@ pub fn plans_of(f: impl Fn(Kind) -> Option<f64>) -> Value {
     json!({ PROVIDER: m })
 }
 
+#[derive(Default)]
+struct FamilyPlan {
+    claude: [Option<f64>; 2],
+    codex: [Option<f64>; 2],
+}
+
+impl FamilyPlan {
+    fn add(&mut self, claude: [Option<f64>; 2], codex: Option<[Option<f64>; 2]>) {
+        for (sum, shares) in [(&mut self.claude, claude), (&mut self.codex, codex.unwrap_or_default())] {
+            for (total, value) in sum.iter_mut().zip(shares) {
+                if let Some(v) = value {
+                    *total.get_or_insert(0.0) += v;
+                }
+            }
+        }
+    }
+
+    fn value(self) -> Value {
+        let mut result = plans_of(|k| self.claude[k as usize]);
+        if self.codex.iter().any(Option::is_some) {
+            result["codex"] = super::usage::codex_json(self.codex);
+        } else if self.claude.iter().all(Option::is_none) {
+            return Value::Null;
+        }
+        result
+    }
+}
+
+#[test]
+fn mixed_feature_keeps_codex_windows_separate() {
+    let mut plan = FamilyPlan::default();
+    plan.add([Some(16.0), None], None);
+    plan.add([None; 2], Some([None, Some(6.0)]));
+    plan.add([None; 2], Some([None, Some(1.0)]));
+    let value = plan.value();
+    assert_eq!(value["claude"]["fiveHour"].as_f64(), Some(16.0));
+    assert_eq!(value["codex"]["week"].as_f64(), Some(7.0));
+    assert!(value["codex"]["fiveHour"].is_null());
+}
+
+
 /// Side calls with their times (`side-spend.jsonl`, a small file).
 fn side_entries(file: &Path) -> Vec<(f64, f64)> {
     let Ok(text) = std::fs::read_to_string(file) else { return Vec::new() };
@@ -833,19 +874,16 @@ impl Extras {
         if !ids.iter().any(|x| x == id) {
             ids.push(id.to_string());
         }
-        let mut sum = [None::<f64>; 2];
+        let mut sum = FamilyPlan::default();
         for t in &ids {
             let src = self.plan_sources(slug, t, &huddles);
+            let mut plan = [None; 2];
             for k in Kind::ALL {
-                if let Some(v) = share(&h, k, &src, now).total {
-                    *sum[k as usize].get_or_insert(0.0) += v;
-                }
+                plan[k as usize] = share(&h, k, &src, now).total;
             }
+            sum.add(plan, super::usage::codex_total(&src.runs));
         }
-        if sum.iter().all(Option::is_none) {
-            return Value::Null;
-        }
-        plans_of(|k| sum[k as usize])
+        sum.value()
     }
 
     /// The cards' numbers: every ticket that shows a cost (working, In progress, Review) and the families of open
@@ -902,22 +940,19 @@ impl Extras {
             }
             for m in mains {
                 let id = list.at(m).id.clone();
-                let mut sum = [None::<f64>; 2];
+                let mut sum = FamilyPlan::default();
                 let mut members: Vec<usize> = crate::index::family::family_below(&list, &id);
                 members.push(m);
                 members.sort_unstable();
                 members.dedup();
                 for i in members {
                     if let Some(c) = cards.get(&(slug.clone(), list.at(i).id.clone())) {
-                        for k in 0..2 {
-                            if let Some(v) = c.plan[k] {
-                                *sum[k].get_or_insert(0.0) += v;
-                            }
-                        }
+                        sum.add(c.plan, c.codex);
                     }
                 }
-                if sum.iter().any(Option::is_some) {
-                    families.insert((slug.clone(), id), plans_of(|k| sum[k as usize]));
+                let value = sum.value();
+                if !value.is_null() {
+                    families.insert((slug.clone(), id), value);
                 }
             }
         }

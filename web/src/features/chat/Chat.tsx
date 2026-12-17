@@ -1555,10 +1555,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       <AccountLine slug={slug} ticket={ticket} onError={onError} />
       {waitsFor && <p className="dk-reads" role="status"><ClockIcon size={14} aria-hidden />{waitsFor}</p>}
       <div className="composer">
-        <div className="ticket-attach">
-          <ImagePickButton images={images} target={composer} disabled={stopping} merged extra={phone ? plusExtras : undefined} />
-        </div>
-        <textarea ref={composer} rows={1} value={draft} disabled={stopping} className={images.dragOver ? "drop-target" : undefined} {...images.handlers}
+        <textarea ref={composer} rows={phone ? 1 : 2} value={draft} disabled={stopping} className={images.dragOver ? "drop-target" : undefined} {...images.handlers}
           aria-label={running && caps.steer ? `Steer ${sitter}` : `Message ${sitter}`} aria-describedby={images.error ? "chat-attach-error" : undefined}
           onFocus={() => setBoxFocus(true)}
           placeholder={boxSays ? boxSays : formWaiting && !running ? (phone ? "Or reply here…" : `Or reply to ${sitter} here instead…`)
@@ -1597,20 +1594,15 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         )}
         {/* The grid places these around the field, with desktop hints below. */}
         <div className="composer-foot one-row">
-          {/* Claude: the full panel; another AI that reports its tokens: the total only (the old-chat line stays Claude's). */}
-          {(caps.contextPanel || caps.contextTotal) && <ContextChip slug={slug} kind="ticket" id={ticket.id} ai={claude} openRequest={Math.max(contextRequest, contextLocal)} />}
-          {/* The old-chat line only for a big re-read (over 100k tokens); Send still asks for any old chat. */}
+          <ImagePickButton images={images} target={composer} disabled={stopping} merged extra={phone ? plusExtras : undefined} />
           <span className="composer-meta">
-            {phone ? null : caps.contextPanel && old && old.tokens > OLD_LINE_MIN_TOKENS ? (
+            {!phone && caps.contextPanel && old && old.tokens > OLD_LINE_MIN_TOKENS && (
               <button className="muted small composer-hint composer-old" title={`${old.title} Click to see what fills ${claude}'s memory.`}
                 onClick={() => setContextLocal(Date.now())}>{old.line}</button>
-            ) : (
-              <span className="muted small composer-hint">
-                {refine && `Refine mode: ${claude} won't change files.`}
-                <span className="composer-keys"> Enter to send · Shift+Enter for a new line · Esc to leave the box{queued.some((q) => fromUser(q) && editable(q)) && " · ↑ to edit your queued message"}</span>
-              </span>
             )}
           </span>
+          {(caps.contextPanel || caps.contextTotal) && <ContextChip slug={slug} kind="ticket" id={ticket.id} ai={claude}
+            openRequest={Math.max(contextRequest, contextLocal)} quietBelow={phone ? 80 : undefined} />}
           <span className="composer-actions">
             {/* One round button: Stop while Claude works and the box is empty, Send once there is text. */}
             <SendOrStop running={running} hasDraft={!!draft.trim()} stopping={stopping} onStop={stop} onSend={submit}

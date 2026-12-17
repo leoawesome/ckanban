@@ -4,14 +4,13 @@
 import type { ReactNode } from "react";
 import { ChevronDownIcon, WarnIcon } from "../../components/icons";
 import { DeskEdge, type DeskEdgeProps } from "./DeskEdge";
-import { MiniDesk, type MiniDeskProps } from "./MiniDesk";
-import { EmptySeat, FaceStack } from "./DeskFace";
+import { DeskFace, EmptySeat, FaceStack } from "./DeskFace";
 import { handleList, type DeskMate, type DeskState } from "./desk";
 
 /** --seat and --seat-visit (styles.css), in px: faces draw themselves by size. */
 const SEAT = 44, SEAT_VISIT = 28;
 
-export interface DeskStripProps extends Pick<MiniDeskProps, "ticketId" | "eventId" | "scene"> {
+export interface DeskStripProps {
   seated?: boolean;
   reviewing?: DeskMate[];
   /** Who sits here; null shows an empty seat. */
@@ -36,11 +35,11 @@ export interface DeskStripProps extends Pick<MiniDeskProps, "ticketId" | "eventI
   onOpen?: () => void;
 }
 
-export function DeskStrip({ ticketId, eventId, scene, seated, reviewing = [], mate, state = "plain", title, sub, edge, visitors = [], meeting = [], actions, more, warn, onOpen }: DeskStripProps) {
+export function DeskStrip({ seated, reviewing = [], mate, state = "plain", title, sub, edge, visitors = [], meeting = [], actions, more, warn, onOpen }: DeskStripProps) {
   const who = (
     <>
       {/* key: someone else sitting down plays the small sit-down motion again. */}
-      <span className={seated ? "dk-sit arrives" : "dk-sit"} key={mate?.handle ?? ""}>{mate ? <MiniDesk ticketId={ticketId} mate={mate} state={state} scene={scene} eventId={eventId} /> : <EmptySeat size={SEAT} />}</span>
+      <span className={seated ? "dk-sit arrives" : "dk-sit"} key={mate?.handle ?? ""}>{mate ? <DeskFace mate={mate} state={state} size={40} ai={false} /> : <EmptySeat size={SEAT} />}</span>
       <span className="dk-strip-t">
         <b>{title}{onOpen && mate && <ChevronDownIcon size={12} />}</b>
         {visitors.length > 0 && <People mates={visitors} action="visiting" />}

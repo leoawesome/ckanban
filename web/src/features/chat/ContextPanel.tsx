@@ -114,7 +114,7 @@ export function ContextChip({ slug, kind, id, openRequest = 0, quietBelow, ai = 
         title={report ? `${ai} is holding ${tokenText(report.used)} of ${tokenText(report.window)} in mind for this chat` : `How much ${ai} is holding in mind for this chat`}
         onClick={() => setOpen((v) => !v)}>
         <span className="ctx-ring" aria-hidden style={{ "--p": pct } as React.CSSProperties} />
-        {chipText(view)}
+        {kind !== "ticket" && chipText(view)}
       </button>
       {open && (
         <MenuSheet onClose={() => setOpen(false)}>
