@@ -440,7 +440,9 @@ describe.skipIf(!chromeBin)("Office actions ask the board as before", () => {
   const asks = () => page!.eval<any[]>("window.asks.splice(0)");
   const el = (sel: string) => page!.rect(`document.querySelector(${JSON.stringify(sel)})`);
   /** Wait for what the look asked to arrive (a message comes a moment after the tap), or a short while for none. */
-  const settle = async (type = "") => { await page!.waitFor(`window.asks.some((m) => ${JSON.stringify(type)} === "" ? m.type !== "drag" : m.type === ${JSON.stringify(type)})`, 400); await Bun.sleep(30); };
+  const settle = async (type = "", ms = 400) => { await page!.waitFor(`window.asks.some((m) => ${JSON.stringify(type)} === "" ? m.type !== "drag" : m.type === ${JSON.stringify(type)})`, ms); await Bun.sleep(30); };
+  /** How long `settle` waits for a message that must come. */
+  const ASKED = 10_000;
   const mouse = (type: string, x: number, y: number) => page!.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
 
   test("desktop: open, New ticket, more, books, planners, Start, drag to start, plan and reorder, Alt+arrows, the moved answer", async () => {
@@ -545,9 +547,14 @@ describe.skipIf(!chromeBin)("Office actions ask the board as before", () => {
     await show(390, 844, busyBoard("light"), "actions-phone");
     await asks();
     const touch = (type: string, x?: number, y?: number) => p.send("Input.dispatchTouchEvent", { type, touchPoints: x == null ? [] : [{ x, y }] });
-    const tap = async (sel: string) => { const r = await el(sel); expect(r).not.toBeNull(); await p.tap(r!); await settle(); return (await asks()).filter((m) => m.type !== "drag"); };
-    expect(await tap('.seat[data-id="a2"]')).toEqual([{ type: "open", what: "chat", id: "a2" }]);
-    expect(await tap("#new-ticket")).toEqual([{ type: "new" }]);
+    // Finger down and up go out together: a pause between them in this test would grow on a busy machine, and past the
+    // page's HOLD_MS the press is a hold, which rightly opens nothing.
+    const tap = async (sel: string, ms?: number) => { const r = await el(sel); expect(r).not.toBeNull(); await Promise.all([touch("touchStart", r!.x, r!.y), touch("touchEnd")]); await settle("", ms); return (await asks()).filter((m) => m.type !== "drag"); };
+    // A tap that must ask the board something: still one tap, but its message gets the time a busy machine needs. A tap
+    // that asks nothing comes back empty and fails.
+    const tapAsks = (sel: string) => tap(sel, ASKED);
+    expect(await tapAsks('.seat[data-id="a2"]')).toEqual([{ type: "open", what: "chat", id: "a2" }]);
+    expect(await tapAsks("#new-ticket")).toEqual([{ type: "new" }]);
     // The last table and the shelf scroll clear of the handle.
     await p.eval("scrollTo(0, document.documentElement.scrollHeight)");
     await frames();
@@ -574,38 +581,43 @@ describe.skipIf(!chromeBin)("Office actions ask the board as before", () => {
       .toEqual(["Start now", "Plan first", "Move up (off)", "Move down"]);
     expect(await p.eval<string>("document.activeElement.dataset.id")).toBe("menu-start-bn0");
     await shot("drawer-menu-light", 390, 844, false);
-    expect(await tap('[data-id="menu-down-bn0"]')).toEqual([{ type: "move", id: "bn0", to: "backlog", before: "bn2" }]);
+    expect(await tapAsks('[data-id="menu-down-bn0"]')).toEqual([{ type: "move", id: "bn0", to: "backlog", before: "bn2" }]);
     expect(await has(".menu")).toBe(false);
     await tap('[data-id="dots-bn3"]');
-    expect(await tap('[data-id="menu-plan-bn3"]')).toEqual([{ type: "move", id: "bn3", to: "planning", before: null }]);
+    expect(await tapAsks('[data-id="menu-plan-bn3"]')).toEqual([{ type: "move", id: "bn3", to: "planning", before: null }]);
     await tap('[data-id="dots-bn4"]');
-    expect(await tap('[data-id="menu-up-bn4"]')).toEqual([{ type: "move", id: "bn4", to: "backlog", before: "bn3" }]);
+    expect(await tapAsks('[data-id="menu-up-bn4"]')).toEqual([{ type: "move", id: "bn4", to: "backlog", before: "bn3" }]);
     await tap('[data-id="dots-bn5"]');
-    expect(await tap('[data-id="menu-start-bn5"]')).toEqual([{ type: "move", id: "bn5", to: "ready", before: null }]);
+    expect(await tapAsks('[data-id="menu-start-bn5"]')).toEqual([{ type: "move", id: "bn5", to: "ready", before: null }]);
     // Escape closes a menu, then the drawer.
     await tap('[data-id="dots-bn6"]');
     await p.key("Escape");
     expect(await has(".menu")).toBe(false);
     expect(await p.eval<string>("document.activeElement.dataset.id")).toBe("dots-bn6");
-    expect(await tap('[data-id="go-bn7"]')).toEqual([{ type: "move", id: "bn7", to: "ready", before: null }]);
+    expect(await tapAsks('[data-id="go-bn7"]')).toEqual([{ type: "move", id: "bn7", to: "ready", before: null }]);
 
     // A finger holds a note to pick it up and drops it higher in the list.
     const hold = async (from: string, to: string, ms: number) => {
       const b = await el(to); // scrolls the target into view first
       const a = await el(from);
-      await touch("touchStart", a!.x, a!.y);
-      await Bun.sleep(ms);
+      // A swipe's finger moves at once: its first move goes out with the press, so a busy machine can't make it a hold.
+      const down = touch("touchStart", a!.x, a!.y);
+      if (ms) { await down; await Bun.sleep(ms); }
       for (let i = 1; i <= 10; i++) { await touch("touchMove", a!.x, a!.y + ((b!.y - b!.h / 2 + 4 - a!.y) * i) / 10); await Bun.sleep(20); }
       await touch("touchEnd");
-      await settle("move");
+      await settle("move", ms ? ASKED : 400);
       return (await asks()).filter((m) => m.type === "move");
     };
     expect(await hold('[data-id="note-bn6"]', '[data-note="bn2"]', 450)).toEqual([{ type: "move", id: "bn6", to: "backlog", before: "bn2" }]);
     // No hold: a swipe, nothing moves.
+    await p.eval(`(() => { const b = document.getElementById("drawer-body"); let up = false; window.swipeRested = false;
+      b.addEventListener("touchend", () => { up = true; }); b.addEventListener("scrollend", () => { if (up) window.swipeRested = true; }); })()`);
     expect(await hold('[data-id="note-bn8"]', '[data-note="bn2"]', 0)).toEqual([]);
-    // The swipe scrolled the list; a tap while it still glides only stops it (as on a phone), so wait for it to rest.
-    for (let last = -1, now = 0; last !== now; await Bun.sleep(150)) { last = now; now = await p.eval<number>("document.getElementById('drawer-body').scrollTop"); }
-    expect(await tap('[data-id="note-bn1"]')).toEqual([{ type: "open", what: "ticket", id: "bn1" }]);
+    // The swipe scrolled the list. A tap while it still glides stops it or lands on another note (as on a phone), so
+    // wait for the browser to say the scroll has ended. Where the list stands can't tell: at its end it stops moving
+    // some 400 ms before the glide is over.
+    expect(await p.waitFor("window.swipeRested")).not.toBeNull();
+    expect(await tapAsks('[data-id="note-bn1"]')).toEqual([{ type: "open", what: "ticket", id: "bn1" }]);
     await p.key("Escape");
     expect(await has("#drawer")).toBe(false);
     expect(await p.eval<string>("document.activeElement.id")).toBe("drawer-open");

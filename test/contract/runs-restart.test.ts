@@ -203,8 +203,10 @@ describe("runs cut off by a daemon stop resume after the next start", () => {
     expect(workRuns).toHaveLength(2);
     expect(workRuns[1].args[workRuns[1].args.indexOf("--resume") + 1]).toBe(session);
 
-    const f = await settled(d, FU, fu.id, (x) => x.status === "review" && s.runs("fu").length === 3, WAIT);
-    expect(f.followUpRun ?? null).toBeNull();
+    await settled(d, FU, fu.id, (x) => x.status === "review" && s.runs("fu").length === 3, WAIT);
+    // The card is back in Review a moment before the end of the run clears its follow-up mark (the board frees the
+    // run's devices and checks for a move first), so wait for the mark to go; one that never goes fails here.
+    await until(async () => ((await view(d, FU, fu.id)).followUpRun ?? null) === null, WAIT, "the follow-up mark (followUpRun) to clear");
     expect(comments(fu.id).some((c) => c.text === "Follow-up interrupted by daemon restart; resuming.")).toBe(true);
 
     // Recovery puts the note in the plan's inbox and moves the card to Review; a few seconds later the board wakes the
