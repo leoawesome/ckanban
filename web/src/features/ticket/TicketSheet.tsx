@@ -22,11 +22,12 @@ export function useHelperLine(slug: string, ticketId: string): { line: string; m
  * description), then cost, chat memory, pin, star, alerts, rename and help.
  * `focusMove`: opened by M / "Move to a column…": the keyboard lands on the current column.
  */
-export function TicketSheet({ slug, ticketId, title, details, columns, current, onMove, goal, cost, onCost, onContext, pin, star,
+export function TicketSheet({ slug, ticketId, title, desk, details, columns, current, onMove, goal, cost, onCost, onContext, pin, star,
   help, onHelp, onRename, focusMove, guard, onClose }: {
   slug: string;
   ticketId: string;
   title: string;
+  desk?: ReactNode;
   /** The ticket's details (the old Ticket tab), under Move to. */
   details?: ReactNode;
   columns: { value: string; label: string; hint?: string }[];
@@ -90,6 +91,7 @@ export function TicketSheet({ slug, ticketId, title, details, columns, current, 
   return (
     <Modal title={title} onClose={onClose} className="ticket-sheet" focusDialog guard={guard}>
       <div ref={box} className="ts-body">
+        {desk}
         <div className="ts-label" id="ts-move">Move to</div>
         <div className="ts-cols" role="group" aria-labelledby="ts-move">
           {columns.map((c) => {

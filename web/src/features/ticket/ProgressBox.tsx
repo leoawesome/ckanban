@@ -1,9 +1,5 @@
-// The tasks at work under an opened main ticket, at the top of its chat (desktop and phone). The ticket's own steps are
-// the desk's: its bar on top (the edge is the progress line) and its sheet (TicketDesk.tsx, DeskSheet.tsx). Each task of
-// the feature that runs or waits is a row: its face, "Build: <title>", its plan bar (desktop only) and step, or "waiting"
-// / "Starting…" with no plan yet. A tap unfolds that task's steps with "Open task" (a task with no plan opens on tap);
-// "All tasks" goes to the Tasks tab. The rows scroll inside the box, which has a height limit (lower with the phone
-// keyboard open), and the box folds to its head. Live state only, from the board's ticket list (no fetch).
+// Live task rows at the end of the conversation. The meter counts tasks, while each row
+// shows its own plan steps. Opening a plan grows the conversation itself.
 import { useContext, useId, useMemo, useState } from "react";
 import type { Ticket } from "../../lib/api";
 import { ChevronDownIcon, ChevronRightIcon } from "../../components/icons";
@@ -16,10 +12,10 @@ import { ChatBot, ClaudeFace } from "../chat/ConvTurn";
 import { PlanBar } from "../board/PlanBar";
 import { PlanSteps } from "../board/PlanSteps";
 import { ago } from "../board/runPlan";
-import { stepsWorking, taskName, workingHead, workingLine, workingSum } from "./stepsLive";
+import { stepsWorking, taskName, workingLine } from "./stepsLive";
 
-export function ProgressBox({ ticket, tickets, onOpenTicket, onOpenTasks }: {
-  ticket: Ticket; tickets: Ticket[];
+export function ProgressBox({ ticket, tickets, tally, onOpenTicket, onOpenTasks }: {
+  ticket: Ticket; tickets: Ticket[]; tally: { done: number; total: number };
   onOpenTicket: (id: string) => void;
   /** The Tasks tab, when the ticket has one. */
   onOpenTasks?: () => void;
@@ -34,17 +30,19 @@ export function ProgressBox({ ticket, tickets, onOpenTicket, onOpenTasks }: {
   const lines = useMemo(() => tasks.map(workingLine), [tasks]);
   const now = useNow(tasks.length > 0);
   if (!tasks.length) return null;
-  const sum = workingHead(workingSum(lines), phone);
+  const { done, total } = tally;
   const rowOpen = (id: string) => !!picked[id];
   return (
     <div className="progress-wrap">
       <section className={`progress${folded ? "" : " has-tasks"}`} aria-label="Tasks at work">
         <button type="button" className="pg-head" aria-expanded={!folded} aria-controls={listId} onClick={() => setFolded(!folded)}>
-          <b className="pg-lbl">Tasks at work</b>
-          <span className="pg-cur muted">{sum.steps}</span>
-          <span className="pg-fold-n">{sum.count}</span>
+          <b className="pg-lbl">In progress</b>
+          <span className="pg-total">{total ? `${done} of ${total} tasks done` : "Tasks at work"}</span>
           <ChevronDownIcon size={12} className="pg-fold-chev" aria-hidden />
         </button>
+        {total > 0 && <div className="pg-meter" aria-hidden style={{ "--task-width": `${100 / total}%` } as React.CSSProperties}>
+          <span style={{ width: `${100 * done / total}%` }} />
+        </div>}
         {!folded && (
           <div id={listId} className="pg-tasks">
             <div className="pg-kids" role="list">
@@ -86,7 +84,7 @@ function TaskRow({ t, line, open, now, phone, onToggle, onOpenTicket }: {
           <span className="pg-kid-wait">{t.running ? "Starting…" : "waiting"}</span>
         )}
         {!line && t.running && t.runStartedAt && !phone && <span className="pg-age">{elapsed(t.runStartedAt, now)}</span>}
-        <ChevronRightIcon size={12} className={`pg-kid-chev${plan ? "" : " none"}`} aria-hidden />
+        <ChevronRightIcon size={12} className="pg-kid-chev" aria-hidden />
       </button>
       {plan && open && (
         <div id={bodyId} className="pg-kid-body">

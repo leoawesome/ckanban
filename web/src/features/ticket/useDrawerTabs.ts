@@ -36,18 +36,20 @@ export function useDrawerTabs({
   // its parent's family as if it were its own.
   const hasFamily = children.length > 0 || familySize > 1;
   const tasksTab = runsTasks(ticket) ? hasFamily : !ticket.tool && !parentLink(ticket) && hasFamily;
+  const ticketUsage = useTicketUsage(slug, ticket.id);
+  const usage = ticketUsage.usage;
+  const hasUsage = !!usage?.runs.length;
   const tabs = drawerTabs({
     family: tasksTab,
     changes: !!(ticket.worktree || inFolder) && (!!diffState.diff?.files.length || tabPick === "changes"),
     huddle: huddleState.list.length > 0 || tabPick === "huddle",
-    usage: tabPick === "usage",
+    usage: hasUsage || tabPick === "usage",
   });
   const tab = tabs.includes(tabPick) ? tabPick : "chat";
   // The Tasks tab shows the plan's progress (the feature status) for a feature's top ticket, so the sidebar's Plan row steps aside.
   const whereShown = useMemo(() => isFeature(tickets, ticket), [tickets, ticket]);
   const help = useHelp(slug, ticket, !!diffState.diff?.files.length);
   const [outputCount, setOutputCount] = useState(0);
-  const ticketUsage = useTicketUsage(slug, ticket.id);
   const openTab = (t: typeof tabPick) => {
     setFormRequest(0);
     if (t === "changes") diffState.reload();
@@ -55,7 +57,7 @@ export function useDrawerTabs({
     else if (t === "usage") ticketUsage.reload();
     setTab(t);
   };
-  // The tab row is one Tab stop: ←/→ (Home/End) move between tabs and open them, as tabs do.
+  // On the view selector: ←/→ (Home/End) move between tabs and open them, as tabs do.
   const onTabKey = (e: React.KeyboardEvent<HTMLButtonElement>) => {
     const at = tabs.indexOf(tab);
     const to = e.key === "ArrowRight" ? at + 1 : e.key === "ArrowLeft" ? at - 1 : e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : null;
@@ -64,10 +66,7 @@ export function useDrawerTabs({
     e.stopPropagation();
     const next = tabs[(to + tabs.length) % tabs.length];
     openTab(next);
-    requestAnimationFrame(() => document.getElementById(`ticket-tab-${next}`)?.focus());
   };
-  const usage = ticketUsage.usage;
-  const hasUsage = !!usage?.runs.length;
   useShareNotices(ticket);
   // A file to show when the Outputs tab opens (a mockup clicked in the chat).
   const [outputFocus, setOutputFocus] = useState<string | null>(linked0.file);

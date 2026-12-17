@@ -1,7 +1,5 @@
-// The desk at the top of an open ticket, one row under its title and tabs: who sits here, what is going on, who visits,
-// and the one thing you can do now, with the plan's progress as its edge. It took the place of the usage limit banner,
-// the hand-over block and the guests' row. It draws the shared strip (features/desk) with the words from deskView.ts,
-// and opens the sheets: At this desk, Who carries on, Call a meeting, Look in, Sign in.
+// Routine activity lives in the title sheet. Requests stay visible above the conversation.
+import { createPortal } from "react-dom";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { NotStarted, onReconnect, type MeetingResult, type Huddle, type Profile, type Ticket } from "../../lib/api";
 import { DoorIcon } from "../../components/icons";
@@ -10,6 +8,7 @@ import { usePhone } from "../../hooks/usePhone";
 import { ticketProvider } from "../../hooks/useProviders";
 import { useSavedAvatars } from "../avatar/AvatarFace";
 import { deskMate } from "../desk/desk";
+import { MiniDesk, type MiniDeskProps } from "../desk/MiniDesk";
 import { DeskStrip } from "../desk/DeskStrip";
 import { LookIn } from "../huddle/LookIn";
 import { MeetingSheet } from "../huddle/MeetingSheet";
@@ -36,7 +35,10 @@ export interface ChatNeed {
 
 type Sheet = "desk" | "carry" | "meeting" | "look" | "signin";
 
-export function TicketDesk({ slug, profile, ticket, huddle, result, need, goalLabel, onGoal, model, onOpenMeeting, onStarted, onAsk, onAddMate, onError }: {
+export function TicketDesk({ headerDesk, renderDetails, closeDetails, slug, profile, ticket, huddle, result, need, goalLabel, onGoal, model, onOpenMeeting, onStarted, onAsk, onAddMate, onError }: {
+  headerDesk: HTMLButtonElement | null;
+  closeDetails: () => void;
+  renderDetails?: (desk: React.ReactNode) => React.ReactNode;
   slug: string; profile: Profile; ticket: Ticket;
   /** The ticket's current meeting (open or just closed). */
   huddle: Huddle | null;
@@ -58,7 +60,11 @@ export function TicketDesk({ slug, profile, ticket, huddle, result, need, goalLa
   const now = useNow(true);
   const saved = useSavedAvatars();
   const ai = ticketProvider(ticket, profile);
-  const [sheet, setSheet] = useState<Sheet | null>(null);
+  const [sheet, selectSheet] = useState<Sheet | null>(null);
+  const setSheet = (next: Sheet | null) => {
+    if (next && renderDetails) closeDetails();
+    selectSheet(next);
+  };
   const [busy, setBusy] = useState(false);
   useEffect(() => setSheet(null), [ticket.id]);
   const d = ticket.desk;
@@ -85,7 +91,7 @@ export function TicketDesk({ slug, profile, ticket, huddle, result, need, goalLa
       setBusy(false);
     }
   };
-  const answer = need?.answer ?? onGoal;
+  const answer = () => { closeDetails(); (need?.answer ?? onGoal)(); };
   const answerLabel = need ? need.label : goalLabel;
   const look = () => setSheet("look");
   let actions = null, more = null;
@@ -94,7 +100,7 @@ export function TicketDesk({ slug, profile, ticket, huddle, result, need, goalLa
       actions = <button type="button" className={`btn${phone ? " ghost" : ""}`} aria-label={phone ? "Call a meeting" : undefined} onClick={() => setSheet("meeting")}><DoorIcon size={phone ? 20 : 16} />{!phone && "Call a meeting"}</button>;
       break;
     case "look": actions = <button type="button" className="btn" onClick={look}><DoorIcon size={16} />Look in</button>; break;
-    case "add": actions = onAddMate && <button type="button" className="btn" onClick={onAddMate}>Add one</button>; break;
+    case "add": actions = onAddMate && <button type="button" className="btn" onClick={() => { closeDetails(); onAddMate(); }}>Add one</button>; break;
     case "signin": actions = <button type="button" className="btn primary" onClick={() => setSheet("signin")}>Sign in</button>; break;
     case "carry": actions = <button type="button" className="btn" aria-label="Let someone carry on" onClick={() => setSheet("carry")}>{phone ? "Switch" : "Let someone carry on"}</button>; break;
     case "answer": {
@@ -148,16 +154,25 @@ export function TicketDesk({ slug, profile, ticket, huddle, result, need, goalLa
   const acknowledge = note && (v.state === "plain" || v.state === "done" || v.state === "meeting");
   const count = result?.items.length ?? 0;
   const conclusion = count ? `${count} ${count === 1 ? "finding" : "findings"}` : "The summary is ready";
+  const urgent = rests || v.state === "needs" || v.act === "signin" || !!huddle?.forYou;
+  const mate = v.who ? deskMate(v.who, { ai, saved }) : null;
+  const scene: MiniDeskProps["scene"] = note ? { kind: "note" } : visitor ? { kind: "visit", visitor }
+    : v.state === "meeting" && reviewing.length ? { kind: "review", specialists: reviewing } : undefined;
+  const strip = (
+    <DeskStrip ticketId={ticket.id} seated={motion.seated} eventId={motion.event} scene={scene}
+      mate={mate} state={v.state} edge={v.edge}
+      title={acknowledge ? `@${v.who} has the review` : v.title}
+      sub={acknowledge ? conclusion : v.sub}
+      visitors={visits.map(x => x.mate)} meeting={meeting} reviewing={reviewing}
+      actions={actions} more={more} warn={v.warn} onOpen={v.who ? () => setSheet("desk") : undefined} />
+  );
   return (
     <>
-      <DeskStrip ticketId={ticket.id} seated={motion.seated} eventId={motion.event}
-        scene={note ? { kind: "note" } : visitor ? { kind: "visit", visitor }
-          : v.state === "meeting" && reviewing.length && open?.status === "live" && !open.waitUntil ? { kind: "review", specialists: reviewing } : undefined}
-        mate={v.who ? deskMate(v.who, { ai, saved }) : null} state={v.state} edge={v.edge}
-        title={acknowledge ? `@${v.who} has the review` : v.title}
-        sub={acknowledge ? conclusion : v.sub}
-        visitors={visits.map(x => x.mate)} meeting={meeting} reviewing={reviewing}
-        actions={actions} more={more} warn={v.warn} onOpen={v.who ? () => setSheet("desk") : undefined} />
+      {headerDesk && mate && !urgent && createPortal(
+        <span key={mate.handle} className={motion.seated ? "dk-sit arrives" : "dk-sit"}>
+          <MiniDesk ticketId={ticket.id} mate={mate} state={v.state} scene={scene} eventId={motion.event} still={!!renderDetails} />
+        </span>, headerDesk)}
+      {renderDetails ? renderDetails(strip) : urgent && strip}
       {sheet === "desk" && v.who && (
         <DeskSheet ticket={ticket} view={v} options={options} boardAi={profile.provider} model={model} onAsk={onAsk} onCarry={() => setSheet("carry")}
           onMeeting={() => setSheet("meeting")} onLook={look} onClose={() => setSheet(null)} />
