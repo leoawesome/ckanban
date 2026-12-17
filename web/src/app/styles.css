@@ -5122,11 +5122,13 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .col-tab.on .col-tab-count { color: var(--accent-text); }
   .col-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   /* No column head and no column box: the cards sit on the page (a dragged card still lights up the column). */
-  .board { gap: var(--sp-6); padding-top: 0; }
-  .board > .column { flex: 0 0 100%; }
+  /* Keep bottom space inside the scroller so cards reach the navigation bar. */
+  .board { gap: var(--sp-6); padding-block: 0; }
+  .board > .column { flex: 0 0 100%; border-bottom-width: 0; }
   .board > .column:not(.over) { background: transparent; box-shadow: none; }
   @media (max-width: 370px) { .col-tab-label { font-size: var(--fs-2xs); } }
-  .board > .column > .column-body { padding: var(--sp-4) 0 var(--sp-6); }
+  .board > .column > .column-body { padding: var(--sp-4) 0 var(--sp-6); scrollbar-width: none; }
+  .board > .column > .column-body::-webkit-scrollbar { display: none; }
   .col-filter-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); padding: 0 var(--sp-1); font-size: var(--fs-sm); color: var(--muted); }
   .col-filter-bar .link-btn { min-height: var(--tap); padding: 0 var(--sp-2); font-size: var(--fs-md); }
   .col-empty { display: flex; flex-direction: column; align-items: center; margin-top: calc(var(--sp-7) + var(--sp-6)); padding: 0 var(--sp-7); text-align: center; color: var(--muted); }
@@ -5625,6 +5627,9 @@ a.tk-link:hover { text-decoration-style: solid; }
 @media (min-width: 721px) { .new-ticket-modal:has(.new-ticket-options) textarea { max-height: 104px; } } /* the buttons stay in sight */
 /* "Who starts at the desk" (WhoStarts.tsx): the faces on the desk's edge and what will happen under them. */
 .who-starts { display: flex; flex-direction: column; gap: var(--sp-2); margin: 0 calc(-1 * var(--sp-5)); padding: var(--sp-4) var(--sp-5) 0; border-top: 1px solid var(--border); }
+.who-starts .dk-faces-in { flex-shrink: 1; min-width: 0; }
+.who-starts .dk-pick { flex-shrink: 1; min-width: var(--tap); -webkit-tap-highlight-color: transparent; }
+.who-starts .dk-faces:not(:has([aria-checked="true"])) > .dk-pick .dk-seat { outline: 2px solid var(--accent); outline-offset: 3px; }
 .who-starts .dk-faces { padding-top: var(--sp-3); }
 .who-starts .dk-faces { background-position: 0 var(--sp-6); background-position-y: calc(var(--sp-3) + 18px); }
 .who-says { margin: var(--sp-2) 0 0; min-height: 2.8em; font-size: var(--fs-sm); line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
@@ -8414,6 +8419,19 @@ button.dk-bench-seat:focus-visible { outline-offset: -2px; }
   .dk-result-acts .btn { flex: 1 1 0; min-height: var(--tap); }
   /* While typing, the keyboard leaves no room for the strip's big buttons: the sheet behind the strip has them too. */
   .drawer-wrap.kb-open .dk-strip-more { display: none; }
+
+  /* Task banners and recipients can outgrow the visible drawer even with a one-line
+     draft. Let the ticket scroll behind the input, keeping the conversation usable. */
+  .drawer-wrap.kb-open .panel:has(.panel-main > .chat) { overflow-y: auto; background: var(--chat-bg); }
+  /* Sticky must reach the panel top even when the banners alone fill a short screen. */
+  .drawer-wrap.kb-open .panel-body:has(.panel-main > .chat),
+  .drawer-wrap.kb-open .panel-main:has(> .chat),
+  .drawer-wrap.kb-open .panel-main > .chat { display: contents; }
+  .drawer-wrap.kb-open .panel-main > .chat > .chat-log { flex: 1 0 calc(2 * var(--tap)); }
+  .drawer-wrap.kb-open .panel-main > .chat > .composer {
+    position: sticky; bottom: 0; z-index: var(--z-badge); flex: none;
+    padding-bottom: var(--sp-3);
+  }
 }
 
 /* Reduced motion: faces are still (.av above), nobody slides or pops. */

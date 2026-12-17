@@ -4,18 +4,20 @@
 import { useState } from "react";
 import { Modal } from "../../components/Modal";
 import { usePhone } from "../../hooks/usePhone";
+import type { ProviderId } from "../../lib/models";
 import type { Teammate, Teammates } from "../../lib/api/types/huddle";
 import { useSavedAvatars } from "../avatar/AvatarFace";
 import { deskMate } from "../desk/desk";
 import { EmptySeat } from "../desk/DeskFace";
 import { FaceRow, TeammateRow } from "../desk/rows";
 import { clockTime } from "../usage/limitText";
-import { everyoneRests, faceRow, findMates, restsText, ROW_DESKTOP, ROW_PHONE, startSentence } from "./startWords";
+import { everyoneRests, faceRow, findMates, restsText, ROW_DESKTOP, ROW_PHONE, startsFirst, startSentence } from "./startWords";
 
 const clock = (iso: string) => clockTime(iso);
 
-export function WhoStarts({ mates, only, picked, asks, onPick, onAdd, onSetup }: {
+export function WhoStarts({ mates, boardAi, only, picked, asks, onPick, onAdd, onSetup }: {
   mates: Teammates;
+  boardAi?: ProviderId | null;
   /** Left out of the row: they can't take this ticket (a linked Claude Code chat goes on with a teammate on Claude). */
   only?: (m: Teammate) => boolean;
   picked: Teammate | null;
@@ -40,7 +42,7 @@ export function WhoStarts({ mates, only, picked, asks, onPick, onAdd, onSetup }:
     );
   }
   const face = (m: Teammate) => ({ ...deskMate(m.name, { ai: m.runsOn.ai, name: m.label, saved }), state: m.canWork ? "plain" as const : "resting" as const });
-  const row = faceRow(list, picked, phone ? ROW_PHONE : ROW_DESKTOP);
+  const row = faceRow(list, startsFirst(list, boardAi), phone ? ROW_PHONE : ROW_DESKTOP);
   const says = startSentence(list, picked, clock, asks);
   return (
     <div className="who-starts">
