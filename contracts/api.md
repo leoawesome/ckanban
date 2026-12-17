@@ -508,7 +508,7 @@ AI agents elsewhere (first Grok, through xAI's remote MCP tool) use the board's 
 Board browsers (board-browsers.ts) and named Chromes (chromes.ts) share one view, here called `BrowsersView`: the
 Chromes view (`browsers.json` as saved: `{browsers, listedAt, connected}`), plus `boardBrowsers` (`BoardBrowserView[]`:
 the saved entry plus `state`, `signIn` "Signed in"/"Needs sign-in"/"Not checked", `signInSite`, `checkedAt`, `inUse`
-(runs holding it), `holders` (who holds it: `[{kind: "task"|"huddle", slug, id, title, board}]`, `id` a huddle's host
+(runs holding it), `holders` (who holds it: `[{kind: "task"|"huddle"|"chat", slug, id, title, board}]`, `id` a huddle's host
 ticket, `title` null when the ticket is gone, `board` the board's name or its slug), `windowPending`, `error` (last start or close problem, plain words, or null), `folder`
 (`<data>/browsers/<id>`)), `chrome: {installed, message}` (whether Google Chrome is found: `CKANBAN_CHROME_BIN`, then
 the usual app paths), `ownChrome` (the user allows picking their own Chrome: Claude in Chrome, Claude only; off by
@@ -676,7 +676,10 @@ a ticket's list, by `browsers` or by `chrome` (both 403 for a run, a huddle help
   in Chrome only when its list has one of the user's Chromes or `ask`.
 - Each quick chat reply on any AI uses the board's current browser picks, including on resume. Its browser tools
   take a single browser only if free with nobody waiting. The turn and grant end with that reply, including stops
-  and errors. Chats have no ticket sign-in banner or page history. Ask the user in chat if sign-in is needed.
+  and errors. Personal Chrome requires Claude and the user's opt-in. With only personal Chrome listed
+  and the switch off, even Claude has no browser. No default browser is substituted.
+  Deleting a chat stops its reply and removes its browser screenshots from `chats/<id>/outputs/`.
+  Chats have no ticket sign-in banner or page history. Ask the user in chat if sign-in is needed.
 - `grant` leaves out, and claim, ensure and `take_devices` refuse (403, same words; take checks each name as the device
   queue reads it: a list or `"a,b"`, trimmed, any case), a board browser off the list of
   the run's board, also when the user changed the list mid-run.
@@ -711,6 +714,11 @@ a ticket's list, by `browsers` or by `chrome` (both 403 for a run, a huddle help
 | POST | `/api/devices` | `{name, description?, capacity?}` (upsert) | 200 device list | 403 run/huddle header, `DeviceError` |
 | DELETE | `/api/devices/:name` | | 200 device list | 403, `DeviceError` |
 | POST | `/api/devices/:name/free` | `{profile, id}` | 200 device list | 403, `DeviceError` |
+
+For a quick chat the browser holder uses the chat id and a null title. In device lists, turn owners and
+waiting answers the same chat has `kind: "chat"`, `title: "a quick chat"` and `id: "chat:<id>"`.
+Pass that prefixed id unchanged when freeing it. Freeing ends the turn and that browser hold.
+The reply can take it again only when it is free and nobody is waiting.
 
 Devices (devices.ts): names are 1 to 48 lowercase letters, digits, `.`, `_` and `-`, starting with a letter or digit
 (input is trimmed and lowercased; anything else 400); `capacity` is clamped to 1..50, `description` trimmed and cut at 300 characters. An upsert by the user

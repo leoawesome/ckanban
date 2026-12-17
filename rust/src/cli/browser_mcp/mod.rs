@@ -283,13 +283,14 @@ impl BrowserMcp {
 
     /// Tells the board this run is using the browser (`hold`): the first call holds it for this run (and starts it,
     /// waiting for that), later ones keep the hold from running out while the run works. Sent at most once a
-    /// `TOUCH_EVERY` unless `force`. A board that can't be reached doesn't stop the call; a refusal does.
+    /// `TOUCH_EVERY` unless `force`. Quick chats always require a fresh answer, even on shared browsers.
     async fn hold(&self, force: bool) -> R<()> {
-        let Some(token) = &self.claim else { return Ok(()) };
-        if !force && !self.is_single() && self.claimed_at.lock().expect("claimed").is_some_and(|t| t.elapsed() < TOUCH_EVERY) {
+        let unavailable = || if self.quick_chat { Err("The board could not confirm this chat's browser access.".into()) } else { Ok(()) };
+        let Some(token) = &self.claim else { return unavailable() };
+        if !force && !self.quick_chat && !self.is_single() && self.claimed_at.lock().expect("claimed").is_some_and(|t| t.elapsed() < TOUCH_EVERY) {
             return Ok(());
         }
-        let Ok(c) = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(90)).build() else { return Ok(()) };
+        let Ok(c) = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(90)).build() else { return unavailable() };
         let id = super::http::enc(&self.id);
         let r = c
             .post(format!("http://localhost:{}/api/board-browsers/{id}/claim", self.port))
@@ -297,7 +298,7 @@ impl BrowserMcp {
             .body(stringify(&json!({ "token": token })))
             .send()
             .await;
-        let Ok(r) = r else { return Ok(()) };
+        let Ok(r) = r else { return unavailable() };
         if r.status().is_success() {
             *self.claimed_at.lock().expect("claimed") = Some(Instant::now());
             if let Some(single) = r.text().await.ok().and_then(|t| bjs::parse(&t)).and_then(|v| v.get("single").and_then(Value::as_bool)) {
@@ -866,7 +867,9 @@ impl BrowserMcp {
                 }
                 let r = self.send("Page.captureScreenshot", Value::Object(opts), Some(&s.1)).await?;
                 let data = r.get("data").map(to_string).unwrap_or_default();
-                std::fs::create_dir_all(&self.out).map_err(|e| e.to_string())?;
+                if !self.quick_chat {
+                    std::fs::create_dir_all(&self.out).map_err(|e| e.to_string())?;
+                }
                 let name = if truthy(a.get("filename")) { shot_name(&to_string(&a["filename"])) } else { format!("{}-{}.png", self.id, now_iso().replace([':', '.'], "-")) };
                 let file = self.out.join(name);
                 use base64::Engine;

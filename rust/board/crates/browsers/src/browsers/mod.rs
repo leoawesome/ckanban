@@ -334,7 +334,7 @@ impl Browsers {
             let Some(hs) = b.get_mut("holders").and_then(Value::as_array_mut) else { continue };
             for h in hs.iter_mut() {
                 let (Some(slug), Some(id)) = (h.get("slug").and_then(Value::as_str).map(str::to_string), h.get("id").and_then(Value::as_str).map(str::to_string)) else { continue };
-                let title = self.lookup.ticket(&slug, &id).and_then(|t| t.get("title").cloned()).unwrap_or(Value::Null);
+                let title = if h["kind"] == "chat" { Value::Null } else { self.lookup.ticket(&slug, &id).and_then(|t| t.get("title").cloned()).unwrap_or(Value::Null) };
                 let board = self.lookup.profile(&slug).and_then(|p| p.get("name").cloned()).unwrap_or_else(|| json!(slug));
                 if let Some(o) = h.as_object_mut() {
                     o.insert("title".into(), title);
@@ -359,8 +359,7 @@ impl Browsers {
             }
             let v = views.iter().find(|v| v.device.name == id);
             let used_by = v.and_then(|v| v.using.first()).map(|u| {
-                let mut m = u.to_json();
-                m.insert("title".into(), self.lookup.ticket(&u.slug, &u.id).and_then(|t| t.get("title").cloned()).unwrap_or(Value::Null));
+                let mut m = self.named_device_user(u);
                 m.insert("board".into(), self.lookup.profile(&u.slug).and_then(|p| p.get("name").cloned()).unwrap_or_else(|| json!(u.slug)));
                 Value::Object(m)
             });
@@ -396,12 +395,22 @@ impl Browsers {
         Value::Object(m)
     }
 
+    fn named_device_user(&self, u: &devices::DeviceUser) -> serde_json::Map<String, Value> {
+        let mut m = u.to_json();
+        let title = if u.id.starts_with("chat:") {
+            m.insert("kind".into(), json!("chat"));
+            json!("a quick chat")
+        } else {
+            self.lookup.ticket(&u.slug, &u.id).and_then(|t| t.get("title").cloned()).unwrap_or(Value::Null)
+        };
+        m.insert("title".into(), title);
+        m
+    }
+
     /// `deviceViews`: every device, who uses it and who waits, with each ticket's title and board name.
     pub fn device_views(&self) -> Value {
         let who = |u: &devices::DeviceUser| {
-            let mut m = u.to_json();
-            let title = self.lookup.ticket(&u.slug, &u.id).and_then(|t| t.get("title").cloned()).unwrap_or(Value::Null);
-            m.insert("title".into(), title);
+            let mut m = self.named_device_user(u);
             let board = self.lookup.profile(&u.slug).and_then(|p| p.get("name").cloned()).unwrap_or_else(|| json!(u.slug));
             m.insert("board".into(), board);
             Value::Object(m)

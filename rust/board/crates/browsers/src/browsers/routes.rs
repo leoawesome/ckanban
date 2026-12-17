@@ -430,7 +430,12 @@ impl Browsers {
         if p.len() == 3 && p[2] == "free" && m == Method::POST {
             let b = body_or_empty(req).await?;
             let (slug, id) = (text(field(&b, "profile")), text(field(&b, "id")));
-            self.devices.free(&name, &slug, &id).map_err(de)?;
+            let helpers = self.devices.free(&name, &slug, &id).map_err(de)?;
+            if id.starts_with("chat:") {
+                for lease in helpers {
+                    self.board_browsers.drop_hold(&name, &lease);
+                }
+            }
             // A one-at-a-time board browser of that name: the task's hold on it ends too.
             self.board_browsers.drop_hold(&name, &format!("{slug}/{id}"));
             return ctx.ok(self.device_views());
@@ -506,11 +511,7 @@ impl Browsers {
                     TakeResult::Waiting { names, place, used_by } => {
                         let used: Vec<Value> = used_by
                             .iter()
-                            .map(|u| {
-                                let mut m = u.to_json();
-                                m.insert("title".into(), self.lookup.ticket(&u.slug, &u.id).and_then(|t| t.get("title").cloned()).unwrap_or(Value::Null));
-                                Value::Object(m)
-                            })
+                            .map(|u| Value::Object(self.named_device_user(u)))
                             .collect();
                         json!({ "ok": false, "names": names, "place": place, "usedBy": used })
                     }

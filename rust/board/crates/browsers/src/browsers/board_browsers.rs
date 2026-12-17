@@ -1552,6 +1552,10 @@ impl BoardBrowsers {
             self.save();
         }
         match self.ensure(id).await {
+            // Chrome may have taken long enough to start that the chat stopped or lost its turn.
+            Ok(_) if holder.as_ref().is_some_and(|h| h.kind == "chat") && !self.chat_still_holds(token, id) => {
+                Err(err(403, "This quick chat no longer holds the browser."))
+            }
             Ok(port) => Ok(port),
             Err(e) => {
                 // It couldn't start: this run doesn't hold it (the card shouldn't name a task that can't use it).
@@ -1561,6 +1565,13 @@ impl BoardBrowsers {
                 Err(e)
             }
         }
+    }
+
+    fn chat_still_holds(&self, token: &str, id: &str) -> bool {
+        let s = self.state.lock();
+        s.leases.get(id).is_some_and(|leases| {
+            leases.keys().any(|key| s.grants.get(key).is_some_and(|g| g.token == token))
+        })
     }
 
     /// A run let go of a one-at-a-time browser in the device queue (`release_devices`, or the user's "Free it"): its

@@ -162,3 +162,17 @@ for (const fakeMode of ["slow", "fail"]) {
     }
   }, MANY_USER_REQUESTS_MS);
 }
+
+test("Claude quick chat requires opt-in even when the board only lists personal Chrome", async () => {
+  expect((await user("PATCH", "/api/board-browsers", { ownChrome: true })).status).toBe(200);
+  expect((await user("PATCH", `/api/profiles/${SLUG}`, { browsers: [{ kind: "chrome", id: "dev-work-1" }] })).status).toBe(200);
+  for (const ownChrome of [true, false]) {
+    expect((await user("PATCH", "/api/board-browsers", { ownChrome })).status).toBe(200);
+    const { data: { id } } = await user("POST", base, { text: "hi", ai: "claude" });
+    await idle(id);
+    const run = launches("claude", id)[0]!;
+    expect(browserKeys(run.servers)).toEqual([]);
+    expect(run.prompt).toContain(ownChrome ? "--chrome" : "--no-chrome");
+    if (!ownChrome) expect(run.prompt).toContain("This run has no browser");
+  }
+}, MANY_USER_REQUESTS_MS);

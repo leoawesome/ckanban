@@ -109,6 +109,7 @@ struct RunState {
     later: Vec<String>,
     activity: Option<String>,
     stop_requested: bool,
+    browser_lease: Option<String>,
     draft: DraftTracker,
     /// Bumped to cancel a throttled draft event.
     draft_gen: u64,
@@ -709,6 +710,7 @@ impl QuickChats {
                 later: Vec::new(),
                 activity: Some("Starting…".into()),
                 stop_requested: false,
+                browser_lease: None,
                 draft: DraftTracker::default(),
                 draft_gen: 0,
                 draft_timer: false,
@@ -889,6 +891,18 @@ impl QuickChats {
             if let Some(board) = &runs {
                 let out = self.chats_dir(&slug).join(&id).join("outputs");
                 let browsers = board.provider_browsers(&slug, &id, &lease, &out, ai).await;
+                // Only the daemon creates chat output folders. A screenshot finishing after
+                // deletion must never recreate one. Serialize with deletion and check the chat still exists.
+                if !browsers.servers.is_empty() {
+                    let me = self.arc();
+                    let file = self.file(&slug, &id);
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let _w = me.writes.lock();
+                        if file.is_file() {
+                            let _ = std::fs::create_dir_all(out);
+                        }
+                    }).await;
+                }
                 setup.features.chrome &= !browsers.no_chrome;
                 if let Some(tools) = setup.tools.as_mut() {
                     tools.servers.extend(browsers.servers);
@@ -903,6 +917,7 @@ impl QuickChats {
                     None
                 } else {
                     let h = provider.start(setup, RunWatch { on_event, on_waiting: None, stall_ms: 0, on_stall: None });
+                    st.browser_lease = Some(lease.clone());
                     st.handle = Some(h.clone());
                     Some(h)
                 }
@@ -1268,7 +1283,14 @@ impl QuickChats {
         if let Some(h) = &st.handle {
             h.stop();
         }
+        let lease = st.browser_lease.take();
         drop(st);
+        if let Some(lease) = lease
+            && let Some(board) = self.browser_runs.get().and_then(Weak::upgrade)
+            && let Some(b) = &board.browsers
+        {
+            b.release_lease(&lease);
+        }
         self.emit_activity(slug, id, Some("Stopping…"));
     }
 
@@ -1296,15 +1318,27 @@ impl QuickChats {
         }
         let me = self.arc();
         let (s1, i1) = (slug.to_string(), id.to_string());
-        let _ = tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             let _w = me.writes.lock();
             let file = me.file(&s1, &i1);
+            let dir = me.chats_dir(&s1).join(&i1);
+            if dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+                let outputs = dir.join("outputs");
+                if let Err(e) = std::fs::remove_dir_all(outputs)
+                    && e.kind() != std::io::ErrorKind::NotFound
+                {
+                    return fail(500, "could not delete the chat screenshots");
+                }
+                // Preserve any unrelated files alongside outputs.
+                let _ = std::fs::remove_dir(dir);
+            }
             me.index.wrote(&s1, &i1, || std::fs::remove_file(&file), None).ok();
             for f in [me.activity_path(&s1, &i1), me.simplified_path(&s1, &i1), me.side_spend_path(&s1, &i1), me.context_path(&s1, &i1)] {
                 let _ = std::fs::remove_file(f);
             }
+            Ok(())
         })
-        .await;
+        .await.unwrap_or_else(|_| fail(500, "chat deletion failed"))?;
         self.bus.emit_json(json!({ "type": "chat.updated", "profile": slug, "id": id, "chat": null }));
         Ok(())
     }
