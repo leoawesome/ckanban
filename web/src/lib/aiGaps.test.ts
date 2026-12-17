@@ -18,5 +18,12 @@ test("Claude has no gaps; each gap has a plain reason naming the AI", () => {
   expect(aiGaps(gemini)).toEqual(["rewind", "slashCommands", "artifacts", "browser", "contextPanel"]);
   expect(gapReason("rewind", "Grok")).toBe("Grok can't go back to an earlier message: its program has no way to cut a chat.");
   expect(gapReason("artifacts", "Grok")).toBe("Grok can't publish web pages.");
-  expect(gapReason("browser", "Grok")).toBe("Grok can't drive a browser here; it can read pages and search the web.");
+});
+
+test("browser access depends on what the board provides for the ticket", () => {
+  for (const name of ["Codex", "Gemini", "Grok"]) {
+    expect(gapReason("browser", name)).toBe(
+      `${name} can use a browser if the board provides one for this ticket. It has no browser of its own.`,
+    );
+  }
 });
