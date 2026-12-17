@@ -36,13 +36,14 @@ export function missingPctReason(u: TicketUsage): string {
 }
 
 /** The ticket header chip and the phone sheet's row: "6% of 5-hour · 1.2% of week" (Codex: "2% of Codex 5-hour ·
- *  0% of week"); "Not reported by Gemini" for an AI with no plan numbers; null while both are unknown. */
+ *  0% of week" or "1% of Codex week"); "Not reported by Gemini" for an AI with no plan numbers; null while both are unknown. */
 export function usageChipText(u: TicketUsage, ai: ProviderId = "claude"): string | null {
   const plan = usagePlanOf(ai);
   if (!plan) return `Not reported by ${AI_NAMES[ai]}`;
   const five = ticketPlan(u, "fiveHour", plan);
   const week = ticketPlan(u, "week", plan);
   if (five === null && week === null) return null;
+  if (plan === "codex" && five === null) return `${planPct(week)} of Codex week`;
   return `${planPct(five)} of ${plan === "codex" ? "Codex " : ""}5-hour · ${planPct(week)} of week`;
 }
 
@@ -54,7 +55,10 @@ export function usageChipTitle(u: TicketUsage, ai: ProviderId = "claude"): strin
   const week = ticketPlan(u, "week", plan);
   if (plan === "codex") {
     if (five === null && week === null) return CODEX_MISSING;
-    return `This ticket used about ${planPct(five)} of your Codex 5-hour window and ${planPct(week)} of its weekly window, from Codex's own plan reports. Open the Usage tab for each run.`;
+    const share = five === null
+      ? `${planPct(week)} of your Codex weekly window`
+      : `${planPct(five)} of your Codex 5-hour window and ${planPct(week)} of its weekly window`;
+    return `This ticket used about ${share}, from Codex's own plan reports. Open the Usage tab for each run.`;
   }
   if (five === null && week === null) return missingPctReason(u);
   return `This ticket used ${planPct(five)} of your 5-hour plan window and ${planPct(week)} of your weekly plan, huddles included. Estimated from this ${machine()}'s Claude Code activity. Open the Usage tab for each run.`;

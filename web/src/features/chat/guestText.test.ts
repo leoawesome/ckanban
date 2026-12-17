@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { GuestOptions, GuestTurn } from "../../lib/api/types/guests";
-import { aim, aimedAt, answerState, fileChips, guestRows, guestTurnsKey, noteLine, pathParts, readOnlyLine, shortWhy, turnNotes, workingWords } from "./guestText";
+import { aim, aimedAt, answerState, draftWait, fileChips, guestRows, guestTurnsKey, noteLine, pathParts, readOnlyLine, shortWhy, turnNotes, workingWords } from "./guestText";
 
 const opts: GuestOptions = {
   ais: [
@@ -123,7 +123,7 @@ test("who gets the message: the first known name anywhere, as the server reads i
   for (const none of ["fix it", "", "@nobody hi", "mail a@gemini.com", "`@gemini` in code", "```\n@gemini\n```", "> @gemini said so", "@gemini/pkg", "/model @gemini"]) expect([none, aimedAt(none, known)]).toEqual([none, null]);
 });
 
-test("a tap on a face swaps the @ in front; whoever sits here needs one only when the text names somebody else", () => {
+test("asking a teammate swaps the @ in front; whoever sits here needs one only when the text names somebody else", () => {
   expect(aim("", "hoot", "dev", known)).toBe("@hoot ");
   expect(aim("fix it", "hoot", "dev", known)).toBe("@hoot fix it");
   expect(aim("@codex fix it", "hoot", "dev", known)).toBe("@hoot fix it");
@@ -146,4 +146,17 @@ test("the saved sentence keeps a guest name with a dot whole", () => {
   const saved = "dr.who saved to version history; the board did not undo it.";
   const t = turn({ kind: "teammate", teammate: "dr.who", key: "dr.who", savedToHistory: true, statusLine: `Claude gets dr.who's answer with your next message. ${saved}` });
   expect(turnNotes(t, "Claude")).toEqual([saved]);
+});
+
+test("the wait follows the first known mention for one draft, otherwise the owner", () => {
+  const wait = (text: string) => draftWait(text, "claude", "later", [
+    { who: "reviewer", canWork: false, restsTill: "tomorrow" },
+    { who: "codex", canWork: true, restsTill: null },
+  ], [{ who: "claude" }, { who: "reviewer" }, { who: "codex" }]);
+  expect(wait(" ")).toBeNull();
+  expect(wait("@reviewer check")).toEqual({ who: "reviewer", at: "tomorrow" });
+  expect(wait("@codex check")).toBeNull();
+  expect(wait("continue")).toEqual({ who: "claude", at: "later" });
+  expect(wait("ask @reviewer")).toEqual(wait("@reviewer check"));
+  expect(wait("@claude ask @reviewer")).toEqual(wait("continue"));
 });

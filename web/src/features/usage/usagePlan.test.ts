@@ -27,3 +27,18 @@ test("Gemini and Grok say plainly they don't report plan usage", () => {
   expect(usageChipText(usage(undefined), "grok")).toBe("Not reported by Grok");
   expect(noPlanText("gemini")).toBe("Gemini doesn't report plan usage to the board yet.");
 });
+
+test("weekly-only Codex reports show the actual week in the chip and hover", () => {
+  for (const total of [1, 0, 2.3]) {
+    const u = usage({ claude: { fiveHour: claude, week: claude }, codex: { fiveHour: { total: null }, week: { total } } });
+    expect(usageChipText(u, "codex")).toBe(`${total}% of Codex week`);
+    expect(usageChipTitle(u, "codex")).toContain(`${total}% of your Codex weekly window`);
+    expect(usageChipTitle(u, "codex")).not.toContain("5-hour");
+  }
+});
+
+test("Codex reports a real zero for five hours", () => {
+  const u = usage({ claude: { fiveHour: claude, week: claude }, codex: { fiveHour: { total: 0 }, week: { total: 1 } } });
+  expect(usageChipText(u, "codex")).toBe("0% of Codex 5-hour · 1% of week");
+  expect(usageChipTitle(u, "codex")).toContain("0% of your Codex 5-hour window");
+});

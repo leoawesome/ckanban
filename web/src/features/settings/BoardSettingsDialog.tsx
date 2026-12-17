@@ -39,7 +39,7 @@ export function BoardSettingsDialog({ profile, onClose, onSaved, onDeleted, onMa
   profile: Profile;
   onClose: () => void;
   /** Saved: the window stays open and says so; the board reloads its list of boards. */
-  onSaved: (p: Profile) => void;
+  onSaved: (p: Profile, starterChanged?: boolean) => void;
   onDeleted: () => void;
   /** Close and open the header usage panel's account list (Claude accounts are switched there, for every board). */
   onManageAccounts: () => void;
@@ -62,7 +62,12 @@ export function BoardSettingsDialog({ profile, onClose, onSaved, onDeleted, onMa
   // The board as last saved: the "only when changed" fields (done check, big-change lines) compare against it. The
   // profile prop only catches up once the board reloads its list, so a second save soon after would use stale values.
   const savedProfile = useRef(profile);
-  const ask = useDiscardAsk(f.dirty);
+  const team = useBoardTeammates(profile.slug);
+  const [pick, setPick] = useState<string | null>(null);
+  const starter = pick ?? team.list?.default;
+  const changedStarter = !!pick && pick !== team.list?.default;
+  const dirty = f.dirty || (!f.saving && changedStarter);
+  const ask = useDiscardAsk(dirty);
 
   useEffect(() => {
     api.ticketCount(profile.slug).then((n) => setTicketCount(n.total)).catch(() => {});
@@ -91,14 +96,15 @@ export function BoardSettingsDialog({ profile, onClose, onSaved, onDeleted, onMa
   const back = () => setPhoneOpen(false);
   useBackEntry(phone && phoneOpen, back);
 
-  const n = f.changed.count;
+  const n = f.changed.count + Number(changedStarter);
   const changedSecs = new Set(f.changed.sections);
+  if (changedStarter) changedSecs.add("ai");
   const errSecs = new Set(f.problems.map((p) => p.section));
   const problem = f.problems[0];
   const saved = justSaved && n === 0;
   useEffect(() => { if (n > 0) setJustSaved(false); }, [n]);
   // A save error is about the values as sent: it goes once the form changes, so "Fix … in <section>" shows again.
-  useEffect(() => { f.setErr(null); }, [f.formKey]);
+  useEffect(() => { f.setErr(null); }, [f.formKey, pick]);
   // Phone: the Save bar shows "Saved…" for a moment after a save, then hides (it shows only while something changed).
   useEffect(() => {
     if (!phone || !saved) return;
@@ -112,11 +118,17 @@ export function BoardSettingsDialog({ profile, onClose, onSaved, onDeleted, onMa
     f.setSaving(true);
     f.setErr(null);
     try {
-      const p = await api.updateProfile(profile.slug, f.updateBody(savedProfile.current));
-      savedProfile.current = p;
-      f.markSaved();
+      if (f.changed.count) {
+        savedProfile.current = await api.updateProfile(profile.slug, f.updateBody(savedProfile.current));
+        f.markSaved();
+        onSaved(savedProfile.current);
+      }
+      if (changedStarter) {
+        await team.saveDefault(pick);
+        setPick(null);
+        onSaved(savedProfile.current, true);
+      }
       setJustSaved(true);
-      onSaved(p);
     } catch (err: any) {
       f.setErr(err.message);
     } finally {
@@ -124,11 +136,10 @@ export function BoardSettingsDialog({ profile, onClose, onSaved, onDeleted, onMa
     }
   };
 
-  const team = useBoardTeammates(profile.slug);
   const inUse = aisInUse(list, f);
   const summary: Record<SectionId, string> = {
     general: generalSummary(f.name, f.keepAwake, machine()),
-    ai: aiSummary(team.list?.default ? `@${team.list.default}` : AI_NAMES[f.boardAi], 1 + aiCards(list, f).length),
+    ai: aiSummary(starter ? `@${starter}` : AI_NAMES[f.boardAi], 1 + aiCards(list, f).length),
     work: workSummary(f.shownWorkspace === "folder", f.folderTurns, f.setupCommand),
     checks: checksSummary(f.doneCheck, f.cap),
     tools: toolsSummary(f.artifacts, f.connectorMode, f.keepConnectors.length),
@@ -142,7 +153,7 @@ export function BoardSettingsDialog({ profile, onClose, onSaved, onDeleted, onMa
 
   return (
     <Modal title={detail ? sec.name : "Board settings"} subtitle={<>{profile.name} · <span className="mono">{tildePath(profile.path)}</span></>}
-      onClose={onClose} wide className="auto-modal bset-modal" bare={detail} focusDialog guard={f.dirty} guardKind="changes">
+      onClose={onClose} wide className="auto-modal bset-modal" bare={detail} focusDialog guard={dirty} guardKind="changes">
       <form className="bset-form" onSubmit={save}>
         <div className="bset-wrap">
           <nav ref={side} className="bset-side" aria-label="Settings sections" hidden={detail}>
@@ -174,7 +185,7 @@ export function BoardSettingsDialog({ profile, onClose, onSaved, onDeleted, onMa
                   <h3 className="bset-sec-title">{s.name}</h3>
                   <p className="bset-sec-intro">{s.intro}</p>
                   {s.id === "general" && <GeneralSection f={f} ticketCount={ticketCount} onDelete={() => setConfirmDelete(true)} />}
-                  {s.id === "ai" && <AiSection f={f} team={team} onManageAccounts={() => ask.leave(onManageAccounts)} onOpenTeam={onOpenTeam && ((name) => ask.leave(() => onOpenTeam(name)))} />}
+                  {s.id === "ai" && <AiSection starter={starter} onStarter={setPick} f={f} team={team} onManageAccounts={() => ask.leave(onManageAccounts)} onOpenTeam={onOpenTeam && ((name) => ask.leave(() => onOpenTeam(name)))} />}
                   {s.id === "work" && <WorkSection f={f} />}
                   {s.id === "checks" && <ChecksSection f={f} slug={profile.slug} shown={active === "checks" && (!phone || phoneOpen)} otherNames={orList(inUse.map((id) => AI_NAMES[id]))} />}
                   {s.id === "tools" && <ToolsSection f={f} />}

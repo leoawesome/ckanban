@@ -1472,7 +1472,7 @@ export function App() {
           profile={profile}
           onClose={() => setProfileDialog(null)}
           // The window stays open and says "Saved"; the board list picks up the new name and settings.
-          onSaved={() => { loadProfiles(); }}
+          onSaved={(_, starterChanged) => { if (starterChanged) void reloadMates(); else loadProfiles(); }}
           onManageAccounts={() => {
             setProfileDialog(null);
             // Claude accounts are switched in the header usage panel (the More sheet's usage box on a phone).

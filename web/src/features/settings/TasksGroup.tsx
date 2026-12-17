@@ -23,13 +23,17 @@ import type { BoardForm } from "./useBoardForm";
 const FACE = 24;
 
 /** The board's teammates; null while they load. `failed`: they couldn't be read. */
-export function useBoardTeammates(slug: string): { list: BoardTeammates | null; failed: boolean; load: () => void } {
+export function useBoardTeammates(slug: string): { list: BoardTeammates | null; failed: boolean; load: () => void; saveDefault: (name: string) => Promise<void> } {
   const [state, setState] = useState<{ list: BoardTeammates | null; failed: boolean }>({ list: null, failed: false });
   const load = useCallback(() => {
     api.teammates(slug).then((list) => setState({ list, failed: false })).catch(() => setState((s) => ({ ...s, failed: true })));
   }, [slug]);
   useEffect(load, [load]);
-  return { ...state, load };
+  const saveDefault = async (name: string) => {
+    const list = await api.setDefaultTeammate(slug, name, "board");
+    setState({ list, failed: false });
+  };
+  return { ...state, load, saveDefault };
 }
 
 /** "Resting until 17:00", "Signed out"; null when it can work. */

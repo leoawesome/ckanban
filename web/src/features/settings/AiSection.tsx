@@ -19,7 +19,7 @@ import { usageTone, type UsageResult } from "../usage/usage";
 import { accountsNote, accountWarning, accountWindowsLine } from "./boardSettingsText";
 import { Group, HeadAction, Row, SwitchRow } from "./settingsParts";
 import { TasksGroup, type useBoardTeammates } from "./TasksGroup";
-import { MateRow, SmallJobsRow, smallJob, type OpenTeam } from "./WhoRows";
+import { SmallJobsRow, smallJob, type OpenTeam } from "./WhoRows";
 import type { BoardForm } from "./useBoardForm";
 
 /** Every AI but Claude, in the server's order: the ones with their own board model and effort. */
@@ -137,12 +137,12 @@ function ClaudeAccounts({ aUsage, onManage }: { aUsage: UsageResult | null; onMa
   );
 }
 
-export function AiSection({ f, team, onManageAccounts, onOpenTeam }: {
+export function AiSection({ f, team, starter, onStarter, onManageAccounts, onOpenTeam }: {
+  starter?: string | null; onStarter: (name: string) => void;
   f: BoardForm; team: ReturnType<typeof useBoardTeammates>; onManageAccounts: () => void;
   /** Close the window and open this teammate in Team. */
   onOpenTeam?: OpenTeam;
 }) {
-  const starter = team.list?.teammates.find((m) => m.name === team.list?.default) ?? null;
   const small = smallJob(team.list);
   const list = useProviders();
   useWantUsage();
@@ -182,11 +182,18 @@ export function AiSection({ f, team, onManageAccounts, onOpenTeam }: {
 
   return (
     <>
-      {starter ? (
+      {!!team.list?.teammates.length && (
         <Group title="New tickets start with" foot="A ticket keeps its teammate until you change it there.">
-          <MateRow mate={starter} onOpenTeam={onOpenTeam} />
+          <Row label="Default teammate">
+            <Select ariaLabel="Default teammate" value={starter ?? ""} onChange={onStarter}
+              options={[
+                ...(!team.list.default ? [{ value: "", label: "Use the board AI" }] : []),
+                ...team.list.teammates.map((m) => ({ value: m.name, label: `@${m.name}`, hint: m.why || m.runsOn.aiName })),
+              ]} />
+          </Row>
         </Group>
-      ) : (team.list || team.failed) && (
+      )}
+      {!starter && (team.list || team.failed) && (
         <Group title="New tickets use">
           <div className="bset-row stack">
             <div className="segmented bset-seg wide" role="radiogroup" aria-label="New tickets use" aria-describedby={`${ids}-ai-help`}>
@@ -213,7 +220,7 @@ export function AiSection({ f, team, onManageAccounts, onOpenTeam }: {
         action={<HeadAction onClick={check} disabled={checking} icon={<RefreshIcon size={12} aria-hidden />}>{checking ? "Checking…" : "Check again"}</HeadAction>}>
         {checkErr && <span className="field-error bset-check-err">{checkErr}</span>}
         <div className={`bset-ai-card${boardAi === "claude" ? " def" : ""}`}>
-          <AiHead id="claude" info={claudeInfo} isDefault={boardAi === "claude"} usage={!accounts} />
+          <AiHead id="claude" info={claudeInfo} isDefault={!starter && boardAi === "claude"} usage={!accounts} />
           {accounts && <ClaudeAccounts aUsage={(claudeInfo?.usage as UsageResult | null) ?? null} onManage={onManageAccounts} />}
           <Row label="Model and effort">
             <div className="bset-pair">
@@ -237,7 +244,7 @@ export function AiSection({ f, team, onManageAccounts, onOpenTeam }: {
           const defLabel = info?.models.find((m) => m.id === def)?.label ?? def;
           return (
             <div key={id} className={`bset-ai-card${boardAi === id ? " def" : ""}`}>
-              <AiHead id={id} info={info} isDefault={boardAi === id} />
+              <AiHead id={id} info={info} isDefault={!starter && boardAi === id} />
               <Row label="Model and effort">
                 <div className="bset-pair">
                   <Select ariaLabel={`${name} model`} value={v.model} onChange={(m) => setDefaults(id, { model: m })}

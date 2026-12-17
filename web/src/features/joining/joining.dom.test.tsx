@@ -183,6 +183,55 @@ test("Who starts: an empty seat opens setup, one teammate offers Add, many offer
   expect(went).toEqual(["+setup", "+add", "m20"]);
 });
 
+for (const start of [false, true]) for (const override of [false, true]) {
+  test(`New ticket: ${start ? "start" : "save"} with ${override ? "a one-off pick" : "the board default"}`, async () => {
+    const { NewTicketDialog } = await import("../board/NewTicketDialog");
+    answers["GET /api/profiles/demo/commands"] = []; answers["GET /api/snippets?profile=demo"] = [];
+    providers("claude", "codex");
+    const mates = { default: "codex", needsFirst: false, teammates: [mate("claude", "claude"), mate("codex", "codex", { isDefault: true })] };
+    const created: { teammate?: string; status: string }[] = [];
+    await render(createElement(NewTicketDialog, {
+      slug: "demo", folder: "/", mates, onClose() {}, onAddMate() {}, onSetup() {},
+      async onCreate(input) { created.push(input); },
+    }));
+    await type(document.querySelector<HTMLInputElement>("#new-ticket-title")!, "Test");
+    expect(document.querySelectorAll(".who-starts")).toHaveLength(0);
+    if (override) {
+      await click(button("More options"));
+      await click(button(/@claude$/));
+      await click(button("Fewer options"));
+    }
+    await click(button(start ? /^Create and start/ : /^Save for later/));
+    expect(created).toHaveLength(1);
+    expect(created[0].teammate).toBe(override ? "claude" : undefined);
+    expect(created[0].status).toBe(start ? "planning" : "backlog");
+  });
+}
+
+test("Board settings saves the default for this board only, with Save", async () => {
+  const { BoardSettingsDialog } = await import("../settings/BoardSettingsDialog");
+  providers("claude", "codex");
+  answers["GET /api/plan"] = { plans: { claude: {} } };
+  answers["GET /api/claude-signin/accounts"] = { accounts: [] };
+  const path = "/api/profiles/demo/teammates";
+  const teammates = [mate("claude", "claude", { isDefault: true }), mate("codex", "codex")];
+  answers[`GET ${path}`] = { default: "claude", teammates };
+  answers[`POST ${path}/default`] = { default: "codex", teammates };
+  await render(createElement(BoardSettingsDialog, {
+    profile: { slug: "demo", name: "Demo", path: "/demo" } as import("../../lib/api").Profile,
+    onClose() {}, onSaved() {}, onDeleted() {}, onManageAccounts() {},
+  }));
+  await click(document.querySelector<HTMLElement>('[data-sec="ai"]')!);
+  await click(button("Default teammate"));
+  await click([...document.querySelectorAll<HTMLElement>('[role="option"]')].find(el => el.textContent?.includes("@codex"))!);
+  expect(sent).toEqual([]);
+  expect(document.querySelectorAll(".bset-ai-head .badge.plan").length).toBe(0);
+  await click(button("Save"));
+  expect(sent).toEqual([{ method: "POST", path: path + "/default", body: { name: "codex", scope: "board" } }]);
+  expect(button("Default teammate").textContent).toContain("@codex");
+  expect(button("Save").disabled).toBe(true);
+});
+
 test("New ticket keeps its slots on a pick outside the row and filters linked sessions before ordering", async () => {
   const claude = mate("fox", "claude"), codex = mate("owl", "codex");
   const others = Array.from({ length: 5 }, (_, i) => mate(`m${i}`, "claude", { aiOf: null }));

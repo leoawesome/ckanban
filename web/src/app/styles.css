@@ -675,9 +675,15 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
 .step-age { flex: none; white-space: pre; font-variant-numeric: tabular-nums; }
 .step-age.quiet { color: var(--warn); font-weight: 600; }
 .card.is-quiet .spinner { animation-duration: 2s; }
-/* Whoever sits at the ticket's desk (CardDeskLine.tsx): a small still face, one word and a note; amber only when the user
+/* CardDeskLine.tsx combines activity and progress while working. Other states keep the desk; amber only when the user
    must act. The plan's thin edge sits under it. "Pick" keeps the line's height on a computer. */
 .card-desk { display: flex; align-items: center; gap: var(--sp-3); min-height: 24px; margin-top: var(--sp-3); font-size: var(--fs-xs); color: var(--muted); }
+.card-working { gap: var(--sp-2); white-space: nowrap; }
+.card-working .live-dot { flex: none; color: var(--info); }
+.card-working b, .card-progress { overflow: hidden; text-overflow: ellipsis; }
+.card-working b { max-width: 40%; color: var(--text); font-weight: 600; }
+.card.is-quiet .card-progress { color: var(--warn); font-weight: 600; }
+.card-working .card-activity { flex: 1; min-width: 0; margin: 0; font-size: inherit; }
 .card-desk-t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .card-desk-t b { font-weight: 600; color: var(--text); }
 .card-desk-t span { margin-left: var(--sp-2); }
@@ -1202,7 +1208,7 @@ textarea { resize: vertical; font-size: var(--fs-md); }
 .session-sub { font-size: var(--fs-xs); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-meta { display: flex; gap: var(--sp-2h); align-items: center; flex: none; }
 .live-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.badge .live-dot { animation: hd-pulse 1.6s ease-in-out infinite; }
+.card-working .live-dot, .badge .live-dot { animation: hd-pulse 1.6s ease-in-out infinite; }
 .session-chip {
   display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2h) var(--sp-3h); border-radius: var(--r-sm);
   background: var(--accent-soft); font-size: var(--fs-sm); min-width: 0;
@@ -3282,7 +3288,7 @@ input[aria-invalid="true"] { border-color: var(--err); }
   /* Every loop gets a still version (the rule above would freeze it on its last frame). */
   .run-edge { display: none; }
   .yt-dot.pulse::after { animation: none; transform: none; inset: -2px; background: color-mix(in srgb, currentColor 30%, transparent); }
-  .badge .live-dot, .card-activity, .card-note.fresh, .head-note.fresh, .badge.finish, .finish-icon { animation: none; }
+  .card-working .live-dot, .badge .live-dot, .card-activity, .card-note.fresh, .head-note.fresh, .badge.finish, .finish-icon { animation: none; }
   /* No travel: the arriving card keeps a still outline until it is hovered or opened. */
   .card.just-arrived::after { animation: none; }
   /* A still, full bar: Undo is there, with no countdown motion. */
@@ -8323,11 +8329,8 @@ button.dk-bench-seat:focus-visible { outline-offset: -2px; }
 .dk-done { flex: none; display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); color: var(--ok); }
 .dk-more-form { min-height: var(--sp-7); font-weight: 600; text-align: left; }
 
-/* The message box: a row of faces while typing, and what happens when the one it goes to rests. */
-.dk-ask, .dk-reads { flex: none; margin: 0 max(var(--sp-6), calc((100% - var(--read-max)) / 2)); }
-.dk-ask { padding-bottom: var(--sp-2); --av-ai-ring: var(--chat-bg); animation: pop var(--dur-fast) var(--ease-out); }
-.dk-ask .dk-pick :is(.dk-face, .dk-seat) { box-shadow: 0 0 0 3px var(--chat-bg); }
-.dk-ask .dk-pick[aria-checked="true"] .dk-face { box-shadow: 0 0 0 3px var(--chat-bg), 0 0 0 5px var(--accent); }
+/* The message box: what happens when the one it goes to rests. */
+.dk-reads { flex: none; margin: 0 max(var(--sp-6), calc((100% - var(--read-max)) / 2)); }
 .dk-reads { display: flex; align-items: center; gap: var(--sp-2h); padding: 0 var(--sp-2) var(--sp-2h); font-size: var(--fs-sm); color: var(--muted); }
 .dk-held { flex: none; display: inline-flex; gap: var(--sp-4); }
 .dk-held .link-btn { min-height: var(--sp-7); font-weight: 600; }
@@ -8370,7 +8373,7 @@ button.dk-bench-seat:focus-visible { outline-offset: -2px; }
   .dk-steps-all, .dk-more-form, .dk-held .link-btn, .dk-event .link-btn, .dk-result-more .link-btn { min-height: var(--tap); }
   .dk-field { font-size: var(--fs-md); }
   .dk-field textarea { font-size: var(--fs-lg); }
-  .dk-ask, .dk-reads { margin: 0 var(--sp-3); }
+  .dk-reads { margin: 0 var(--sp-3); }
   .dk-result { margin-left: 0; padding: var(--sp-4); }
   .dk-result-t { font-size: var(--fs-lg); }
   .dk-result-acts .btn { flex: 1 1 0; min-height: var(--tap); }
@@ -8393,7 +8396,7 @@ button.dk-bench-seat:focus-visible { outline-offset: -2px; }
 
 /* Reduced motion: faces are still (.av above), nobody slides or pops. */
 @media (prefers-reduced-motion: reduce) {
-  .dk-sit.arrives, .dk-ask, .dk-edge.working .now { animation: none; }
+  .dk-sit.arrives, .dk-edge.working .now { animation: none; }
   .dk-head, .dk-paw, .dk-pick :is(.dk-face, .dk-seat) { transition: none; }
   .dk-pick:hover :is(.dk-face, .dk-seat) { transform: none; }
 }
@@ -8823,7 +8826,7 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
 .md-card-letter { position: absolute; inset: 0; opacity: 0; }
 @media (prefers-reduced-motion: no-preference) {
   /* A delivery expires even if the card scrolls away mid-flight. */
-  .card .md-frame .md-card-letter { animation: md-card-deliver var(--mini-action) ease-out; animation-play-state: running !important; }
+  .card-delivery, .card .md-frame .md-card-letter { animation: md-card-deliver var(--mini-action) ease-out; animation-play-state: running !important; }
 }
 @keyframes md-card-deliver {
   0% { opacity: 0; transform: translate(8%, -18%); }

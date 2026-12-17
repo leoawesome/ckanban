@@ -162,6 +162,7 @@ export function NewTicketDialog({ slug, folder, profile, mates, knownTags = [], 
         <button type="button" className="link-btn new-ticket-more" aria-expanded={more} onClick={() => setMore((v) => !v)}>{more ? "Fewer options" : "More options"}<ChevronDownIcon size={14} /></button>
         {more && (
           <div className="new-ticket-options">
+            {mates && <WhoStarts mates={mates} boardAi={profile?.provider} only={canTake} picked={picked} asks={asks} onPick={pick} onAdd={onAddMate} onSetup={onSetup} />}
             <ModeToggle value={mode} onChange={setMode} keyHint="⌘I" ai={who} />
             <div className="new-ticket-hint">
               <span className="muted small mode-hint">
@@ -197,9 +198,8 @@ export function NewTicketDialog({ slug, folder, profile, mates, knownTags = [], 
             <button type="button" className="link-btn" onClick={() => setSession(null)}>Remove</button>
           </div>
         )}
-        {mates && <WhoStarts mates={mates} boardAi={profile?.provider} only={canTake} picked={picked} asks={asks} onPick={pick} onAdd={onAddMate} onSetup={onSetup} />}
         <FormError>{err}</FormError>
-        {/* One main button (the line above says what it does) and a quiet "Save for later". */}
+        {/* One main button and a quiet "Save for later". */}
         <div className="form-actions new-ticket-actions">
           {!title.trim() && !busy && <span className="why-off new-ticket-why">Add a title to start</span>}
           <button type="button" className="btn ghost" disabled={busy || !title.trim() || images.uploading} onClick={() => submit("backlog")} title={`Put it in Backlog; nothing runs until you start it (${MOD}S)`}>Save for later<KeyHint keys="⌘S" /></button>

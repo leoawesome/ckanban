@@ -3,8 +3,6 @@ import { CarriedOn, DeskEvent, MeetingEvent, UndoneTurn } from "./DeskEvents";
 import type { ChatNeed } from "../ticket/TicketDesk";
 import { at as clockAt, boxWords, deskView, deskWho } from "../ticket/deskView";
 import { useDeskOptions } from "../ticket/useDeskOptions";
-import { FaceRow } from "../desk/rows";
-import { deskMate } from "../desk/desk";
 import { MeetingResultCard } from "../huddle/MeetingResult";
 import { taskStart, TASK_START_HINT } from "../ticket/taskStart";
 import { finishJump, useChatJump } from "../chatsearch/chatJump";
@@ -27,7 +25,7 @@ import { DeleteCard } from "../../components/DeleteCard";
 import { ScheduleDeleteCard } from "../schedules/ScheduleDeleteCard";
 import { HelperRuleCard } from "../helper/HelperRuleCard";
 import { AgentRows } from "./AgentRow";
-import { useBotName, useSavedAvatars } from "../avatar/AvatarFace";
+import { useBotName } from "../avatar/AvatarFace";
 import { useProvider } from "../../hooks/useProviders";
 import { aiGaps, aiNoteText, gapReason } from "../../lib/aiGaps";
 import type { ProviderCapabilities } from "../../lib/api/types/providers";
@@ -77,7 +75,7 @@ import { useChatFollow } from "../../hooks/useChatFollow";
 import { StallActions, stallWait } from "../../components/StallActions";
 import { useSnippetPicker } from "../board/SnippetPicker";
 import { GuestPartView, guestParts, useGuests } from "./GuestTurn";
-import { aim, aimedAt, type Reach } from "./guestText";
+import { aim, draftWait, type Reach } from "./guestText";
 import { useSlashCommands, useSlashPicker } from "../../components/SlashPicker";
 import { filesByReply, STATUS_FILES } from "../files/fileCards";
 
@@ -201,7 +199,6 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const simpler = useSimpler(slug, ticket.id, claude);
   // Who sits at this ticket's desk, and (while the box is in use) who else the message could go to.
   const sits = deskWho(ticket, ai.id);
-  const savedLooks = useSavedAvatars();
   const [boxFocus, setBoxFocus] = useState(false);
   const boxOn = boxFocus || !!draft.trim();
   const { options: deskOptions } = useDeskOptions(slug, ticket, boxOn);
@@ -1261,22 +1258,9 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     </div>
   );
 
-  // The faces over the box while it is in use: whoever sits here first, then those who know the ticket. Someone who
-  // can't come and has no time for it isn't shown; one who rests is, since a message waits for them.
-  const reach = (deskOptions?.options ?? []).filter((o) => o.canWork || o.restsTill);
-  const named = aimedAt(draft, callers);
-  const asked = reach.some((o) => o.who === named) ? named : null;
   const restsHere = ticket.desk?.state === "rest" || ticket.desk?.state === "pick";
-  const room = phone ? 4 : 6;
-  const shownReach = reach.slice(0, room - 1);
-  if (asked && !shownReach.some((o) => o.who === asked)) shownReach[shownReach.length - 1] = reach.find((o) => o.who === asked)!;
-  const faces = [
-    { ...deskMate(sits, { ai: ai.id, saved: savedLooks }), state: restsHere ? "resting" as const : "plain" as const },
-    ...shownReach.map((o) => ({ ...deskMate(o.who, { ai: o.ai, saved: savedLooks }), state: o.canWork ? "plain" as const : "resting" as const })),
-  ];
-  // What happens to the message when the one it goes to rests: said once there is text (the empty box says it itself).
-  const askedRest = asked ? reach.find((o) => o.who === asked && !o.canWork)?.restsTill ?? null : restsHere ? ticket.desk?.restsTill ?? null : null;
-  const waitsFor = draft.trim() && askedRest ? `@${asked ?? sits} reads this at ${clockAt(askedRest)}` : null;
+  const wait = draftWait(draft, sits, restsHere ? ticket.desk?.restsTill : null, deskOptions?.options ?? [], callers);
+  const waitsFor = wait ? `@${wait.who} reads this at ${clockAt(wait.at)}` : null;
   // The box's own words for the desk's state, unless it shapes a plan, steers a run or stands beside an open form.
   const nowView = deskView(ticket, ai.id, { phone, now: Date.now(), need: asks });
   // Who the box talks to, by its handle (a teammate, or the AI itself).
@@ -1565,13 +1549,6 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       {turnBarShown && !turnBar?.inline && turnBar?.render(barForForm ? () => showOpenForm("start") : null)}
       {docked && dockLine && <DockedLive {...dockLine} onTap={toLive} />}
       <AccountLine slug={slug} ticket={ticket} onError={onError} />
-      {boxOn && deskOptions && deskOptions.options.length > 0 && (
-        // A press on a face keeps the cursor in the box (and a phone's keyboard up).
-        <div className="dk-ask" onMouseDown={(e) => e.preventDefault()}>
-          <FaceRow label="Who gets this message" mates={faces} picked={asked ?? sits} onPick={aimBox}
-            more={faces.length < callers.length ? { label: "All", onClick: () => { if (asked) aimBox(sits); typeTrigger("@"); } } : undefined} />
-        </div>
-      )}
       {waitsFor && <p className="dk-reads" role="status"><ClockIcon size={14} aria-hidden />{waitsFor}</p>}
       <div className="composer">
         <div className="ticket-attach">

@@ -1,5 +1,6 @@
 // Words and order for visitors (@codex, @teammate: "guests" in the code and the API): the @ picker's rows, a visitor's lines, and who the message box talks to.
 // Pure, so the rules are tested (guestText.test.ts); GuestTurn.tsx and useGuests.tsx draw them.
+import type { DeskOption } from "../../lib/api/types/desk";
 import type { GuestFile, GuestOptions, GuestTurn } from "../../lib/api/types/guests";
 import { firstSentence } from "../team/teammateText";
 
@@ -213,6 +214,15 @@ export function aimedAt(draft: string, known: readonly Reach[]): string | null {
     }
   }
   return null;
+}
+
+/** Show the wait for this draft only. A guest mention leaves the owner in place. */
+export function draftWait(draft: string, owner: string, ownerRest: string | null | undefined, options: readonly Pick<DeskOption, "who" | "canWork" | "restsTill">[], callers: readonly Reach[]) {
+  if (!draft.trim()) return null;
+  const asked = aimedAt(draft, callers);
+  if (!asked || asked === owner) return ownerRest ? { who: owner, at: ownerRest } : null;
+  const guest = options.find((o) => o.who === asked);
+  return guest?.restsTill && !guest.canWork ? { who: asked, at: guest.restsTill } : null;
 }
 
 /** The message box turned to `handle`: `@handle ` in front, in place of a known one it started with. For whoever `sits`

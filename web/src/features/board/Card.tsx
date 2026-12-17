@@ -357,6 +357,15 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   const ref = useRef<HTMLElement>(null);
   const onDelivered = useCardResult(ticket, dragging ? undefined : limit?.slug, ref);
   useEffect(() => (moving && ref.current ? watchMotion(ref.current) : undefined), [moving]);
+  // The combined row is already described by -turn. Avoid announcing it twice or repeating the quiet time.
+  const combined = desk.state === "working";
+  const activity = showActivity ? (
+    // Keyed on the text, so each new step fades in instead of swapping.
+    <div key={ticket.lastActivity!} id={a11yId && !combined ? `${a11yId}-line` : undefined} className="card-activity" title={step ? `${ticket.lastActivity!}\n${step.quiet ? "No new step" : "Last step"} ${step.text} ago` : ticket.lastActivity!}>
+      <span className="activity-text">{ticket.lastActivity}</span>
+      {step && !(combined && ticket.stalled?.minutes) && <span className={`step-age${step.quiet ? " quiet" : ""}`}>{step.quiet ? ` · quiet for ${step.text}` : ` · ${step.text}`}</span>}
+    </div>
+  ) : null;
   // Parked and finished cards stay quiet: no line on a plain idea nobody was picked for, nor on Done.
   const deskShown = !done && (ticket.status !== "backlog" || !!ticket.teammate || !!att || desk.state !== "plain");
   // What it waits for in full, over the word. A main ticket's "with you" steps count as tasks of its own.
@@ -389,15 +398,9 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
       {note && (
         <div key={note.text} className={`card-note${note.fresh ? " fresh" : ""}`} title={`${sits}'s note: ${note.text}`}>{note.text}</div>
       )}
-      {deskShown && <CardDeskLine onDelivered={onDelivered} ticketId={ticket.id} desk={desk} ai={ai} id={a11yId && `${a11yId}-turn`} title={att ? attWhy : undefined} onPick={limit && !dragging && desk.pick ? () => setPicking(true) : undefined} />}
+      {deskShown && <CardDeskLine activity={activity} onDelivered={onDelivered} ticketId={ticket.id} desk={desk} ai={ai} id={a11yId && `${a11yId}-turn`} title={att ? attWhy : undefined} onPick={limit && !dragging && desk.pick ? () => setPicking(true) : undefined} />}
       {picking && limit && <CarrySheet slug={limit.slug} ticket={ticket} onClose={() => setPicking(false)} />}
-      {showActivity ? (
-        // Keyed on the text, so each new step fades in instead of swapping.
-        <div key={ticket.lastActivity!} id={a11yId && `${a11yId}-line`} className="card-activity" title={step ? `${ticket.lastActivity!}\n${step.quiet ? "No new step" : "Last step"} ${step.text} ago` : ticket.lastActivity!}>
-          <span className="activity-text">{ticket.lastActivity}</span>
-          {step && <span className={`step-age${step.quiet ? " quiet" : ""}`}>{step.quiet ? ` · quiet for ${step.text}` : ` · ${step.text}`}</span>}
-        </div>
-      ) : last && !signIn && previewShown(boardColumnOf(ticket)) && (
+      {showActivity ? (!combined && activity) : last && !signIn && previewShown(boardColumnOf(ticket)) && (
         <div className="card-last" title={last.text}>
           <span className={`who ${last.role}`}>{lastWho(last, sits)}:</span>{" "}
           {plainPreview(last.from === "huddle" ? digestPreview(last.text) : last.text)}
