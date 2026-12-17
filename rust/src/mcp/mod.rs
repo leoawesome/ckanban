@@ -58,7 +58,7 @@ Schedules (create_schedule etc.) make the board create and run a ticket on a cro
 schedule_job runs a ticket or a command once at a set time. Board chats and runs may create, change, pause, resume and run them now on their own judgment; \
 delete_schedule there deletes nothing: in a ticket's chat or run it shows the user a card to confirm (a tool ticket reports it to its main ticket instead), \
 and a quick chat can't delete schedules (the user does it in the Schedules window). \
-ask_questions, propose_ticket, propose_branch, propose_teammate and propose_squad are for the board's ticket chats: they show a form or cards to the user. \
+For new teammates use create_teammate only on a direct user request or clear approval, never for suggestions. ask_questions, propose_ticket, propose_branch, propose_teammate and propose_squad are for the board's ticket chats: they show a form or cards to the user. \
 propose_helper_rule suggests a line for what the teammate that watches the alerts knows about the user, only when the user asked for that alert rule in a message they typed; the user's Add on its card saves it.";
 
 /// This process's environment; `get` gives only set, non-empty values (JS truthiness of `env[X]`).
@@ -298,6 +298,9 @@ pub async fn handle_message(msg: &Value, ctx: &Ctx) -> Option<String> {
                 ask_tools_list()
             } else if ctx.remote.is_some() {
                 remote_tools_list()
+            } else if !ctx.can_create_teammate() {
+                static LIMITED: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+                LIMITED.get_or_init(|| TOOLS_JSON.lines().filter(|l| l.starts_with('{') && !l.starts_with(r#"{"name":"create_teammate""#)).map(|l| l.trim_end_matches(',')).collect::<Vec<_>>().join(","))
             } else {
                 tools_list()
             }
@@ -427,6 +430,12 @@ fn assert_can_change(env: &Env) -> R<()> {
 pub const OUTPUT_DIR_ENV: &str = "CKANBAN_OUTPUT_DIR";
 
 impl Ctx {
+    fn can_create_teammate(&self) -> bool {
+        self.remote.is_none() && self.env.get(client::ASK_ENV).is_none() && self.env.get(client::HUDDLE_AGENT_ENV).is_none()
+            && (self.outside_source().is_some() || (self.env.get("CKANBAN_TEAM_TOKEN").is_some()
+                && (self.run_ticket().is_some() || self.quick_chat().is_some())))
+    }
+
     /// CKANBAN_TICKET, the board run this process belongs to.
     pub fn run_env(&self) -> Option<&str> {
         self.env.get(RUN_ENV)
@@ -720,8 +729,8 @@ mod tests {
     #[test]
     fn tools_json_is_complete() {
         let list: Vec<Value> = serde_json::from_str(&format!("[{}]", tools_list())).unwrap();
-        assert_eq!(list.len(), 74);
-        assert_eq!(flags().len(), 74);
+        assert_eq!(list.len(), 75);
+        assert_eq!(flags().len(), 75);
         for t in &list {
             assert!(flags().contains_key(t["name"].as_str().unwrap()));
         }

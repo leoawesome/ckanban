@@ -30,6 +30,7 @@ pub async fn run(name: &str, a: &Value, cx: &Ctx) -> Option<R<String>> {
         "huddle_add_participant" => huddle_add_participant(a, cx).await,
         "propose_huddle" => propose_huddle(a, cx).await,
         "start_huddle" => start_huddle(a, cx).await,
+        "create_teammate" => create_teammate(a, cx).await,
         "list_huddle_presets" => list_huddle_presets(a, cx).await,
         "save_huddle_preset" => save_huddle_preset(a, cx).await,
         "propose_teammate" => propose_teammate(a, cx).await,
@@ -757,8 +758,29 @@ async fn list_huddle_presets(a: &Value, cx: &Ctx) -> R<String> {
     Ok(format!("Teammates (huddle presets) on board {slug}:\n{lines}{shelf}{squads}"))
 }
 
+async fn create_teammate(a: &Value, cx: &Ctx) -> R<String> {
+    if !cx.can_create_teammate() {
+        return err("Only a user chat or standalone local MCP session can create teammates.");
+    }
+    let slug = if let Some(board) = cx.run_profile().or_else(|| cx.quick_chat().map(|q| q.0)) {
+        if a.get("profile").is_some_and(|p| p != board) {
+            return err("Create teammates only on this chat's board.");
+        }
+        board.to_owned()
+    } else {
+        cx.slug(a).await?
+    };
+    let result = cx.client.create_teammate(&slug, &without(a, &["profile"]), &cx.caller(), cx.env.get("CKANBAN_TEAM_TOKEN")).await?;
+    let verb = if result["created"] == true { "Created" } else { "Reused" };
+    let p = &result["teammate"];
+    let name = sh(p, "name");
+    Ok(format!("{verb} @{name} on board {slug}. Tag @{name} in chat. Settings: {p}"))
+}
+
 async fn save_huddle_preset(a: &Value, cx: &Ctx) -> R<String> {
-    // Only the user saves teammates; a run proposes one (the daemon refuses runs too).
+    if cx.can_create_teammate() && cx.outside_source().is_none() {
+        return Ok("Nothing was saved. Use create_teammate for an approved new teammate. For edits, use a ticket chat proposal or Team.".into());
+    }
     if cx.env.get(RUN_ENV).is_some() || cx.env.get(HUDDLE_AGENT_ENV).is_some() {
         return Ok(PROPOSE_INSTEAD.into());
     }
@@ -776,6 +798,9 @@ async fn save_huddle_preset(a: &Value, cx: &Ctx) -> R<String> {
 }
 
 async fn propose_teammate(a: &Value, cx: &Ctx) -> R<String> {
+    if floating_chat(cx) && cx.can_create_teammate() {
+        return Ok("Nothing was saved. Suggest in words. Use create_teammate for an approved new teammate. Edit existing teammates in Team.".into());
+    }
     let input = without(a, &["profile"]);
     if let Err(e) = proposal::teammate_proposal(Some(&input)) {
         return err(format!("{e}. Fix it and call propose_teammate again."));

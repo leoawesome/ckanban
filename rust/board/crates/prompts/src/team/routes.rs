@@ -58,7 +58,7 @@ pub fn claims(method: &str, parts: &[String]) -> bool {
 
 /// `GET teammates`, `POST teammates/default` and `POST teammates/first`; the rest under `teammates/` belongs to other parts of the board.
 fn claims_teammates(method: &str, rest: &[String]) -> bool {
-    matches!((method, rest.iter().map(String::as_str).collect::<Vec<_>>().as_slice()), ("GET", ["teammates"]) | ("POST", ["teammates", "default" | "first"]))
+    matches!((method, rest.iter().map(String::as_str).collect::<Vec<_>>().as_slice()), ("GET", ["teammates"]) | ("POST", ["teammates", "default" | "first" | "create"]))
 }
 
 /// `body(req)`: the JSON body, or 400 "invalid JSON body" (an empty body too).
@@ -96,6 +96,17 @@ pub fn answer(team: &Team, call: &Call) -> Answer {
     }
     let m = call.method;
     match p[2].as_str() {
+        "teammates" if m == "POST" && p.get(3).is_some_and(|s| s == "create") => {
+            // board_mode verifies either a live chat pass or the existing user gate.
+            let b = match body(call) {
+                Ok(b) => b,
+                Err(a) => return a,
+            };
+            return match team.create_teammate(slug, &b) {
+                Ok((created, row)) => ok(if created { 201 } else { 200 }, json!({"created": created, "teammate": row})),
+                Err(f) => fail(f),
+            };
+        }
         "huddle-presets" => {
             // The AIs' own teammates (`aiOf`) are in `GET /teammates`; the screens and tools that read this list show
             // the AIs by themselves already.

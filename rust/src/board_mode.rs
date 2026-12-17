@@ -1131,9 +1131,18 @@ impl BoardMode {
         }
         let has = |n: &str| request::has(h, n);
         let from_run = has(RUN_HEADER) || has(HUDDLE_HEADER);
+        let create = method == "POST" && parts.len() == 4 && parts[2] == "teammates" && parts[3] == "create";
+        let chat_create = create && (from_run || has(QUICK_CHAT_HEADER) || has("x-ckanban-team-pass"));
+        if chat_create && (via != Listener::Local || has(HUDDLE_HEADER) || has(ASK_HEADER) || has(write_routes::AGENT_HEADER)
+            || !ckanban_board::runloop::team_pass::matches(
+                &request::header_text(h, "x-ckanban-team-pass").unwrap_or_default(), &parts[1],
+                request::header_text(h, RUN_HEADER).as_deref(), request::header_text(h, QUICK_CHAT_HEADER).as_deref()))
+        {
+            return Ok(self.json(403, &serde_json::json!({"error": "Only a current user chat can create teammates here."}), false));
+        }
         // The teammates and what they remember go into every later run, and who works at all is the user's to say, so a run
         // can't change them by leaving its header out (`from_user`).
-        if mutation && !from_run && !self.from_user(h, peer, via).await {
+        if mutation && !from_run && !chat_create && !self.from_user(h, peer, via).await {
             let what = if teammates::only_user(&method, &parts) {
                 "Deleting teammates or changing who does what"
             } else if parts.get(2).is_some_and(|p| p == "memory" || p == "huddle-notes") {

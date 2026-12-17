@@ -447,6 +447,13 @@ impl Client {
     pub async fn list_huddle_presets(&self, slug: &str) -> R<Value> {
         self.get(&Self::hp(slug, None), vec![]).await
     }
+    pub async fn create_teammate(&self, slug: &str, input: &Value, c: &Caller, pass: Option<&str>) -> R<Value> {
+        let mut headers = Self::as_caller(c);
+        if let Some(pass) = pass {
+            headers.push(("x-ckanban-team-pass", pass.to_owned()));
+        }
+        self.req("POST", &format!("{}/teammates/create", Self::p(slug)), Some(input), headers).await
+    }
     pub async fn save_huddle_preset(&self, slug: &str, preset: &Value, c: &Caller) -> R<Value> {
         self.req("POST", &Self::hp(slug, None), Some(preset), Self::as_caller(c)).await
     }

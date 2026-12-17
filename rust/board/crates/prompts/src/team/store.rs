@@ -256,6 +256,65 @@ impl Team {
         self.save_preset_as(slug, input, level, true)
     }
 
+    /// Chat creation never edits, promotes or shadows a saved teammate. Keep the
+    /// original rows (including fields from other versions) when appending.
+    pub fn create_teammate(&self, slug: &str, input: &Value) -> Result<(bool, Obj), Fail> {
+        self.need_board(slug)?;
+        let fields = ["name", "prompt", "provider", "model", "effort", "account", "mode", "lead", "canEdit", "workspace", "does", "label"];
+        let given = input.as_object().ok_or_else(|| Fail::new(400, "Expected a teammate."))?;
+        if let Some(key) = given.keys().find(|k| !fields.contains(&k.as_str())) {
+            return Err(Fail::new(400, format!("Unsupported teammate field {key}. Creation is for this board only.")));
+        }
+        let name = presets::input_name(Some(input));
+        if presets::is_reserved(&name) || presets::is_builtin(&name) || crate::provider::choice::ai_id(&name).is_some() {
+            return Err(Fail::new(409, format!("@{name} is reserved or built in. Choose another name.")));
+        }
+        let ais = self.ais();
+        let (_, mut new) = presets::save_preset(&[], Some(input), &[], &ais, &Accounts::load(&self.dir.root)).map_err(|e| Fail::new(400, e))?;
+        for key in fields.into_iter().filter(|k| *k != "name") {
+            if let Some(value) = given.get(key).filter(|v| !v.is_null()) {
+                let requested = value.as_str().map(|s| Value::from(s.trim())).unwrap_or_else(|| value.clone());
+                if requested != "" && new.get(key) != Some(&requested) {
+                    return Err(Fail::new(400, format!("Cannot keep the requested {key} with these settings.")));
+                }
+            }
+        }
+        {
+            let _w = WRITES.lock();
+            for scope in [Some(slug), None] {
+                let file = self.level_file(scope, "huddle-presets.json");
+                let rows = super::ai_rows::read_list_strict(&file).map_err(|e| Fail::new(500, e))?;
+                for row in rows.iter().filter(|r| presets::input_name(Some(r)) == name) {
+                    let row = row.as_object().ok_or_else(|| Fail::new(500, "Cannot read the team."))?;
+                    if presets::ai_of(row).is_none() && fields.iter().all(|k| row.get(*k).filter(|v| !v.is_null()) == new.get(*k).filter(|v| !v.is_null())) {
+                        return Ok((false, row.clone()));
+                    }
+                    return Err(Fail::new(409, format!("@{name} already exists with different settings. Nothing changed. Ask which name to use.")));
+                }
+            }
+            new.insert("updatedAt".into(), Value::from(ckanban_core::time::iso(ckanban_core::time::now_ms())));
+            self.add_rows(Some(slug), vec![new.clone()])?;
+        }
+        self.teammate_changed(slug, Level::Board, None);
+        Ok((true, new))
+    }
+
+    /// Saving a lesson as a new role must not overwrite a teammate created
+    /// between the huddle's lookup and the write.
+    pub fn create_lesson_role(&self, slug: &str, input: &Value) -> Result<(), Fail> {
+        let ais = self.ais();
+        let name = presets::input_name(Some(input));
+        {
+            let _w = WRITES.lock();
+            if layers::find(&self.presets(slug), &name).is_some() {
+                return Err(Fail::new(409, format!("a role \"{name}\" already exists; save the lesson to it instead")));
+            }
+            self.save_checked(slug, Some(input), None, &ais, true)?;
+        }
+        self.teammate_changed(slug, Level::Board, None);
+        Ok(())
+    }
+
     fn save_preset_as(&self, slug: &str, input: Option<&Value>, level: Option<&Value>, new: bool) -> Result<Obj, Fail> {
         // The AIs first: the first read waits for their probe, which must not hold up every other team write.
         let ais = self.ais();

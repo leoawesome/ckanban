@@ -814,13 +814,14 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `huddle_review_changes` | POST `{h}/hand-ins/{id}/accept` or `/reject` | accept or reject a hand-in |
 | `huddle_allow_changes` | POST `{h}/participants/{handle}/allow-changes` | let a helper change files |
 | `list_huddle_presets` | GET `{p}/huddle-presets`, GET `{p}/huddle-templates`, GET `{p}/teammate-gallery` | list the teammates (with AI, model, effort, Claude account and gallery link), the gallery (the AI new ones get and why, who fills each entry), every AI with its models and efforts, and the squads |
+| `create_teammate` | POST `{p}/teammates/create` | create only on this board after direct request or clear approval in a user chat or standalone local MCP session |
 | `save_huddle_preset` | POST `{p}/huddle-presets` | save a role preset; in a run or huddle it saves nothing and says to use propose_teammate; in a floating chat nothing is sent and it answers "Nothing was saved: ..." pointing the user to the Team tab |
 | `delete_huddle_preset` | GET `{p}/teammates/{name}/handover`, POST `{p}/teammates/{name}/delete` | delete a teammate; while a job or desk of it has nobody, or it is the default, it changes nothing and lists each with who can take it, to answer in `takers` (and `default`); in a floating chat nothing is sent and it answers "Nothing was deleted: ..." pointing the user to the Team tab |
 | `read_artifact` | none (local Claude Code helper session) | read a claude.ai artifact's HTML |
 | `publish_artifact` | none (writes the page under `CKANBAN_OUTPUT_DIR`, local helper session) | publish an HTML page as a claude.ai artifact |
 | `install_look` | none (local files: `<root>/looks/`, checked as `ckanban look install`) | install a look; in a board run only from its own `<root>/profiles/<board>/tickets/<id>/outputs/look/` (`from` refused) and only the run's own look ticket's look (`look` tag, its "Look folder" id, `replace` only for a change or update ticket); in the user's own session (`outside_source`) from `from` (a full path); refused for huddle helpers, quick chats, ask_ticket answers and remote agents |
 
-74 tools in total (the table above lists every one). Huddle, huddle preset, schedule run and job calls carry `x-ckanban-source: mcp` plus `x-ckanban-run` / `x-ckanban-huddle-agent` when set; most other changing calls carry `x-ckanban-run` when in a run.
+75 tools in total (the table above lists every one). Huddle, huddle preset, schedule run and job calls carry `x-ckanban-source: mcp` plus `x-ckanban-run` / `x-ckanban-huddle-agent` when set; most other changing calls carry `x-ckanban-run` when in a run.
 
 ### Tool arguments (`tools/list`)
 
@@ -885,6 +886,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `propose_huddle` | `roster` object[], `squad` string, `template` string, `topic` string, `reason` string, `maxCostUsd` number | yes |
 | `start_huddle` | `trigger`* string (security\|data\|payments\|important\|asked\|user), `reason`* string, `squad` string, `template` string, `topic` string, `roster` object[], `maxCostUsd` number, `profile` string |  |
 | `list_huddle_presets` | `profile` string | yes |
+| `create_teammate` | `name`* string, `prompt`* string, `provider` string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `account` string, `mode` string (tagged\|monitor), `lead` boolean, `canEdit` boolean, `workspace` string (shared\|own), `profile` string, `does` string, `label` string |  |
 | `save_huddle_preset` | `name`* string, `prompt`* string, `provider` string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `account` string, `mode` string (tagged\|monitor), `lead` boolean, `canEdit` boolean, `workspace` string (shared\|own), `scope` string (board\|global), `profile` string |  |
 | `delete_huddle_preset` | `name`* string, `scope` string (board\|global), `takers` object, `default` string, `profile` string |  |
 | `read_artifact` | `url`* string | yes |

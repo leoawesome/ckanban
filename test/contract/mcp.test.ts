@@ -102,7 +102,7 @@ function argText(name: string, v: any, required: boolean): string {
 
 describe("tools/list", () => {
   test("names, argument schemas and read-only hints match contracts/cli.md", async () => {
-    const r = await user.request("tools/list");
+    const r = await outside.request("tools/list");
     const tools: any[] = r.result.tools;
     const doc = docTools();
     expect(tools.map((t) => t.name)).toEqual(doc.map((t) => t.name));

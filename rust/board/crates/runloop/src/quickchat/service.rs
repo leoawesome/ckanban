@@ -818,6 +818,7 @@ impl QuickChats {
                     c = next;
                 }
             }
+            let _team_pass = crate::runloop::team_pass::TeamPass::issue(&mut setup.identity);
             setup.cwd = PathBuf::from(profile.get("path").and_then(Value::as_str).unwrap_or("."));
             // The chat gets the ckanban connections on for its AI and board, under a claim that ends with this reply's run.
             let conn_key = format!("chat:{slug}/{id}");

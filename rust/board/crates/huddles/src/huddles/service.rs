@@ -2406,12 +2406,9 @@ impl Huddles {
             let p = participant(&h, s(&l, "from")).cloned();
             let name = presets::preset_name(s(&l, "role"));
             let Some(p) = p.filter(|_| !name.is_empty()) else { return fail(400, format!("can't make a role from \"{}\"", s(&l, "role"))) };
-            if self.preset_map(slug).iter().any(|x| s(x, "name") == name) {
-                return fail(409, format!("a role \"{name}\" already exists; save the lesson to it instead"));
-            }
             let input = json!({ "name": name, "role": s(&l, "role"), "prompt": s(&p, "prompt"), "model": p.get("model"), "mode": p.get("mode"),
                 "workspace": p.get("workspace"), "lead": false, "canEdit": p.get("canEdit") });
-            self.team.save_preset(slug, Some(&input), None)?;
+            self.team.create_lesson_role(slug, &input)?;
             role = name;
         }
         let scope = notes::Scope::of(s(&l, "scope")).unwrap_or(notes::Scope::General);
