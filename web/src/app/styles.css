@@ -6461,11 +6461,13 @@ button.fc-chip:hover, button.fc-chip[aria-expanded="true"] { color: var(--text);
   background: color-mix(in srgb, var(--k) 16%, var(--surface)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--k) 45%, transparent);
 }
 .chat-log .turn > .mate-av.turn-av { color: var(--k); font-size: inherit; }
+.mate-av.known { background: none; box-shadow: none; }
 .mate-badge {
-  position: absolute; right: calc(-1 * var(--sp-2)); top: calc(-1 * var(--sp-2)); width: 14px; height: 14px; border-radius: 50%; display: grid; place-items: center;
-  background: var(--err); color: var(--surface); font-size: var(--fs-2xs); font-weight: 700; line-height: 1; box-shadow: 0 0 0 2px var(--chat-bg);
+  position: absolute; right: calc(-1 * var(--sp-2)); bottom: calc(-1 * var(--sp-1)); width: var(--sp-5); height: var(--sp-5);
+  display: grid; place-items: center; border-radius: 50%; background: var(--k); color: var(--surface); box-shadow: 0 0 0 2px var(--surface);
 }
-.mate-badge.ask { background: var(--warn); }
+.result-by { display: block; color: var(--muted); font-size: var(--fs-xs); white-space: normal; overflow-wrap: anywhere; }
+.result-by b { color: var(--k); }
 .mate-turn .turn-name b { color: var(--k); }
 .team-msg, .alert-msg { width: 100%; max-width: 72ch; border-radius: var(--r-bubble); border-bottom-left-radius: var(--r-sm); overflow: hidden; }
 .team-msg { border: 1px solid var(--border); background: var(--surface-2); }

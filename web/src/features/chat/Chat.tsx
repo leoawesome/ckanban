@@ -51,6 +51,7 @@ import { UndoBar, UndoneNote, UserMessage } from "./MessageActions";
 import { SetupRow } from "../../components/SetupRow";
 import { HelpCardView, HelpPending, type HelpState } from "../../app/HelpMenu";
 import { StatusNoteView, useFeatureStatus } from "../ticket/StatusBlock";
+import { authorOf } from "../files/taskResults";
 import { TaskResults } from "../files/ResultCardView";
 import { RunUndoCard, useRunUndo } from "./RunUndoCard";
 import { byIdOf, familyOf, hiddenTool, withYouTool } from "../family/family";
@@ -925,7 +926,9 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const ready = page !== null && (stepTalk.loaded && feature.loaded || sideWaited);
   const helpAt = placeByTime(help?.cards ?? [], blockAts, page, ready);
   const notesAt = placeByTime(feature.status?.saved?.notes ?? [], blockAts, page, ready);
-  const resultsAt = placeByTime(ticket.results ?? [], blockAts, page, ready);
+  const resultsAt = placeByTime((ticket.results ?? []).map((r) => ({
+    ...r, author: authorOf(r.at, ticketById.get(r.ticketId)),
+  })), blockAts, page, ready);
   const undoAt = placeByTime(runUndo.runs, blockAts, page, ready);
   // Chat guests (@codex, @teammate): the user's line and status while it works, then its answer where it came.
   const guestAt = placeByTime(guestParts(guests.turns), blockAts, page, ready);

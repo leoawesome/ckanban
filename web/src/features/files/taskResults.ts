@@ -60,3 +60,19 @@ export function splitResults<T extends Pick<ResultCard, "outcome" | "verdict" | 
   for (const r of rs) (resultBadge(r).tone === "done" ? good : attention).push(r);
   return { good, attention };
 }
+
+type AuthorTicket = {
+  teammate?: string | null;
+  teammateAt?: string | null;
+  provider?: string | null;
+  earlierSessions?: { handoff?: { at: string; from: string; fromTeammate?: string | null } | null }[];
+};
+
+/** The first handoff after the result names the outgoing author, even between teammates on the same AI. */
+export function authorOf(at: string, ticket?: AuthorTicket): string | null {
+  if (!ticket || !at) return null;
+  const next = ticket.earlierSessions?.find((s) => s.handoff && s.handoff.at > at)?.handoff;
+  if (next) return next.fromTeammate || next.from || null;
+  if (ticket.teammateAt && ticket.teammateAt > at) return null;
+  return ticket.teammate || ticket.provider || null;
+}

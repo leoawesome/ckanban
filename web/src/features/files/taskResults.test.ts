@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mateOf, modelLabel, resultBadge, resultMeta, splitResults } from "./taskResults";
+import { authorOf, mateOf, modelLabel, resultBadge, resultMeta, splitResults } from "./taskResults";
 
 test("good results go in the team message; problems are red, questions amber", () => {
   expect(resultBadge({ outcome: "done" })).toEqual({ text: "Done", tone: "done" });
@@ -38,4 +38,25 @@ test("the meta line names the teammate, the model, the cost and the folder files
   expect(resultMeta({ model: null, costUsd: 4.02, folderFiles: 0 })).toBe("");
   expect(resultMeta({ model: null, costUsd: 0, folderFiles: 1 })).toBe("Changed 1 file in your folder");
   expect(resultMeta({})).toBe("");
+});
+
+test("q9dk shows @codex as Tester and keeps the problem warning", () => {
+  const result = { kind: "test", outcome: "done", verdict: "problem" } as const;
+  expect(authorOf("2026-12-17T16:16:26.211Z", { teammate: "codex", provider: "codex" })).toBe("codex");
+  expect(mateOf(result.kind).name).toBe("Tester");
+  expect(resultBadge(result).tone).toBe("fail");
+});
+
+test("result credits the person at the desk then, including same-AI handoffs", () => {
+  const ticket = { teammate: "jo", provider: "codex", earlierSessions: [
+    { handoff: { at: "2026-12-01", from: "claude" } },
+    { handoff: { at: "2026-12-04", from: "codex", fromTeammate: "sam" } },
+  ] };
+  expect(authorOf("2026-11-30", ticket)).toBe("claude");
+  expect(authorOf("2026-12-02", ticket)).toBe("sam");
+  expect(authorOf("2026-12-04", ticket)).toBe("jo");
+  expect(authorOf("2026-12-05", { provider: "codex" })).toBe("codex");
+  expect(authorOf("2026-12-05", { teammate: "jo", teammateAt: "2026-12-06" })).toBeNull();
+  expect(authorOf("2026-12-05", undefined)).toBeNull();
+  expect(authorOf("2026-12-05", {})).toBeNull();
 });

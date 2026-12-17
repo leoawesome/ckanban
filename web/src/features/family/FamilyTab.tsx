@@ -8,7 +8,9 @@ import { useEffect, useMemo, useState } from "react";
 import { api, COLUMNS, type FamilyViewRow, type Profile, type Ticket } from "../../lib/api";
 import { childrenByParent, familyOf, runsTasks, familyState, featureRows, featureTasks, groupsOf, groupSummary, hideableCard, MAX_LEVEL, matchWords, newestFirst, settled, STATE_WORDS, shownState, subFeatureState, type FamilyRow, type FamilyState } from "./family";
 import { ChatBot, ClaudeFace } from "../chat/ConvTurn";
-import { ticketProvider } from "../../hooks/useProviders";
+import { aiModelLabel } from "../../lib/aiModels";
+import { useTeammates } from "../../hooks/useTeammates";
+import { providerInfo, ticketProvider, useProviders } from "../../hooks/useProviders";
 import { familyMood } from "../avatar/avatarMood";
 import { familyText } from "./FamilyPanel";
 import { Modal } from "../../components/Modal";
@@ -102,6 +104,18 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
   useEffect(() => {
     if (!profile.model || !profile.effort) api.claudeDefaults().then(setClaude, () => {});
   }, [profile.model, profile.effort]);
+  const providers = useProviders();
+  const { mates } = useTeammates(slug);
+  const runLabel = (t: Ticket) => {
+    const provider = ticketProvider(t, profile);
+    const info = providerInfo(providers, provider);
+    const who = t.desk?.who ?? t.teammate;
+    const mate = mates?.teammates.find(m => m.name === who && m.runsOn.ai === provider)
+      ?? mates?.teammates.find(m => m.aiOf === provider);
+    const run = resolveRun({ ...t, provider }, profile, claude, info?.models,
+      mate && { ...mate.runsOn, custom: !mate.aiOf });
+    return runText(run, provider !== "claude" && run.model ? aiModelLabel(provider, run.model, info) : undefined);
+  };
   const stateOf = (t: Ticket): FamilyState => familyState(t, view.get(t.id)?.needsYou ?? (!!t.attention && t.attention.kind !== "review"));
   // Folded: groups whose children are all settled, unless the user opened them (and the one holding the opened ticket).
   const [open, setOpen] = useState<Record<string, boolean>>({});
@@ -232,7 +246,7 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
               ? <span className="ft-sum">{plural(featureTasks(featureRows(tickets, t.id)).length, "task")}</span>
               : group
               ? <span className="ft-sum">{groupSummary(inside.filter((k) => taskIds.has(k.id)).map((k) => ({ kind: k.kind, state: stateOf(k) })))}</span>
-              : <span className="ft-model">{[t.kind ? KIND_WORDS[t.kind] : null, runText(resolveRun(t, profile, claude))].filter(Boolean).join(" · ")}</span>}
+              : <span className="ft-model">{[t.kind ? KIND_WORDS[t.kind] : null, runLabel(t)].filter(Boolean).join(" · ")}</span>}
             <span className={`ft-st ${STATE_CLASS[groupState]}`}>{shownState(groupState)}</span>
             {v && cost(r) > 0 && <span className="ft-cost" title="Share of your 5-hour window">{planPct(cost(r))}</span>}
           </span>
@@ -315,7 +329,7 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
         <div className="ft-peek" role={phone ? "dialog" : undefined} aria-label={phone ? peeked.ticket.title : undefined}>
           <h3>{peeked.ticket.title}</h3>
           <div className="muted small">
-            {[groupOf(peeked.ticket.id), runText(resolveRun(peeked.ticket, profile, claude)),
+            {[groupOf(peeked.ticket.id), runLabel(peeked.ticket),
               pv?.finishedAt ? `finished ${timeAgo(pv.finishedAt)}` : peeked.ticket.running ? "working now" : columnLabel(peeked.ticket.status)].filter(Boolean).join(" · ")}
           </div>
           {pv?.summary ? <div className="ft-peek-sum"><Markdown text={pv.summary} /></div> : <p className="muted small">No result yet.</p>}

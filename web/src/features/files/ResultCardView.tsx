@@ -1,5 +1,6 @@
 import { useContext, useState, type ComponentType } from "react";
-import type { ResultCard } from "../../lib/api";
+import { AvatarFace, useAvatar } from "../avatar/AvatarFace";
+import type { ResultCard as Card } from "../../lib/api";
 import { FileLinkContext } from "../../lib/fileLinkContext";
 import { QuestionText } from "../ticket/QuestionText";
 import {
@@ -15,22 +16,29 @@ const MATE_ICON: Record<string, ComponentType<{ size?: number }>> = {
   build: HammerIcon, test: FlaskIcon, review: MagnifierIcon, explore: CompassIcon, fix: WrenchIcon, task: CheckIcon,
 };
 
-/** A teammate's round face; badge: "!" (red) or "?" (amber) on a result that needs the user. */
-function MateFace({ kind, badge, className = "" }: { kind?: string | null; badge?: "!" | "?"; className?: string }) {
-  const m = mateOf(kind);
+type ResultCard = Card & { author: string | null };
+
+function AuthorFace({ author, size }: { author: string; size: number }) {
+  return <AvatarFace look={useAvatar(author)} size={size} />;
+}
+
+function MateFace({ r, turn = false }: { r: ResultCard; turn?: boolean }) {
+  const m = mateOf(r.kind);
   const Icon = MATE_ICON[m.key];
   return (
-    <span className={`mate-av k-${m.key} ${className}`.trim()} aria-hidden>
-      <Icon size={className.includes("turn-av") ? 14 : 12} />
-      {badge && <span className={`mate-badge${badge === "?" ? " ask" : ""}`}>{badge}</span>}
+    <span className={`mate-av k-${m.key}${turn ? " turn-av" : ""}${r.author ? " known" : ""}`} aria-hidden>
+      {r.author ? <>
+        <AuthorFace author={r.author} size={turn ? 36 : 24} />
+        <span className="mate-badge"><Icon size={turn ? 12 : 10} /></span>
+      </> : <Icon size={turn ? 14 : 12} />}
     </span>
   );
 }
 
 /** What an opened result shows under its title: the summary, the meta line and Report · Open task. */
-function ResultBody({ r, who, id, onOpenTicket }: { r: ResultCard; who?: string; id: string; onOpenTicket: (id: string) => void }) {
+function ResultBody({ r, id, onOpenTicket }: { r: ResultCard; id: string; onOpenTicket: (id: string) => void }) {
   const files = useContext(FileLinkContext);
-  const meta = resultMeta(r, who, usePlanRate());
+  const meta = resultMeta(r, undefined, usePlanRate());
   return (
     <div className="result-body" id={id}>
       {r.summary && <QuestionText className="result-summary" text={r.summary} />}
@@ -53,13 +61,16 @@ function TeamRow({ r, onOpenTicket }: { r: ResultCard; onOpenTicket: (id: string
   return (
     <div className={`team-row k-${m.key}${open ? " open" : ""}`}>
       <button type="button" className="result-head" aria-expanded={open} aria-controls={open ? rid(r) : undefined} onClick={() => setOpen((v) => !v)}>
-        <MateFace kind={r.kind} />
-        <span className="sr-only">{m.name}, {badge.text}:</span>
+        <MateFace r={r} />
+        <span className="sr-only">{badge.text}:</span>
         {r.kind === "test" && <span className="result-chip ok" aria-hidden>{badge.text}</span>}
-        <span className="result-title">{r.title}</span>
+        <span className="result-title">
+          <span className="result-by">{r.author && <b>@{r.author} · </b>}{m.name}</span>
+          {r.title}
+        </span>
         <span className="result-chev" aria-hidden><ChevronRightIcon size={14} /></span>
       </button>
-      {open && <ResultBody r={r} who={m.name} id={rid(r)} onOpenTicket={onOpenTicket} />}
+      {open && <ResultBody r={r} id={rid(r)} onOpenTicket={onOpenTicket} />}
     </div>
   );
 }
@@ -72,7 +83,7 @@ function TeamMessage({ results, onOpenTicket }: { results: ResultCard[]; onOpenT
       <div className="team-msg">
         {results.length > 1 && (
           <div className="team-lead">
-            <span className="team-faces" aria-hidden>{results.slice(0, 4).map((r) => <MateFace key={rid(r)} kind={r.kind} />)}</span>
+            <span className="team-faces" aria-hidden>{results.slice(0, 4).map((r) => <MateFace key={rid(r)} r={r} />)}</span>
             {results.length} tasks finished
           </div>
         )}
@@ -94,7 +105,7 @@ function AttentionMessage({ r, seenUntil, onOpenTicket }: { r: ResultCard; seenU
   const badge = resultBadge(r);
   const ask = badge.tone === "ask";
   return (
-    <Turn start at={r.at} name={m.name} avatar={<MateFace kind={r.kind} badge={ask ? "?" : "!"} className="turn-av" />}
+    <Turn start at={r.at} name={r.author ? `@${r.author}` : m.name} sub={r.author && `· ${m.name}`} avatar={<MateFace r={r} turn />}
       className={`mate-turn k-${m.key}`}>
       <div className={`alert-msg ${ask ? "ask" : "bad"}${open ? " open" : ""}`}>
         <button type="button" className="result-head" aria-expanded={open} aria-controls={open ? rid(r) : undefined} onClick={() => setOpen(!open)}>

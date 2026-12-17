@@ -1,5 +1,6 @@
 // Models and efforts the pickers offer, the kinds of task in the board's "Who does tasks" table and how model names
 // read to people. Keep it free of browser imports.
+import type { ProviderModel } from "./api/types/providers";
 import type { TicketKind } from "../features/family/family";
 
 /** Model aliases in every picker. An alias always means Claude Code's newest version of that model. */
@@ -129,23 +130,27 @@ export interface RunPick {
   ultracode: boolean;
 }
 
-/**
- * The model and effort a ticket runs on, in the order the server picks them (board.ts chatArgs, commands.ts runOptions):
- * the ticket's own; for a main ticket the board's Main ticket model; then the board's model and effort; then the model
- * and effort Claude Code itself defaults to (its settings.json, from /api/claude/defaults). What a task's teammate
- * gives it is written onto the ticket when it is made, so it shows as the ticket's own. "ultracode" saved as the effort reads as
- * xhigh with ultracode on.
- */
+/** Mirror runloop/prompt.rs. The desk teammate fills missing fields before board defaults.
+ * Claude's main model wins over its built-in teammate, but not a custom teammate. */
 export function resolveRun(
-  t: { model?: string | null; effort?: string | null; ultracode?: boolean | null; main?: boolean | null },
-  p: { model?: string | null; mainModel?: string | null; effort?: string | null; ultracode?: boolean | null } | null | undefined,
+  t: { provider?: ProviderId | null; model?: string | null; effort?: string | null; ultracode?: boolean | null; main?: boolean | null },
+  p: ({ model?: string | null; mainModel?: string | null; effort?: string | null; ultracode?: boolean | null }
+    & Partial<Record<`${Exclude<ProviderId, "claude">}${"Model" | "Effort"}`, string | null>>) | null | undefined,
   claude?: { model?: string | null; effort?: string | null } | null,
+  models?: ProviderModel[],
+  mate?: { model: string | null; effort: string | null; custom: boolean },
 ): RunPick {
+  const ai = t.provider;
+  if (ai && ai !== "claude") {
+    const model = t.model || mate?.model || p?.[`${ai}Model`] || models?.find(m => m.default)?.id || null;
+    const effort = t.effort || mate?.effort || p?.[`${ai}Effort`] || models?.find(m => m.id === model)?.defaultEffort || null;
+    return { model, effort, ultracode: false };
+  }
   const level = (e: string | null | undefined) => (e === "ultracode" ? "xhigh" : e || null);
   const legacy = (e: string | null | undefined) => (e === "ultracode" ? true : undefined);
   return {
-    model: t.model || (t.main ? p?.mainModel : null) || p?.model || claude?.model || null,
-    effort: level(t.effort) ?? level(p?.effort) ?? level(claude?.effort),
+    model: t.model || (mate?.custom && mate.model) || (t.main && p?.mainModel) || mate?.model || p?.model || claude?.model || null,
+    effort: level(t.effort) ?? level(mate?.effort) ?? level(p?.effort) ?? level(claude?.effort),
     ultracode: t.ultracode ?? legacy(t.effort) ?? p?.ultracode ?? legacy(p?.effort) ?? false,
   };
 }
@@ -163,8 +168,8 @@ export function modelLabel(m: string | null | undefined): string {
 }
 
 /** "Opus 5.5 · medium", "Fable 5.2 · xhigh · ultracode": what a ticket runs on (see resolveRun). */
-export function runText(r: RunPick): string {
-  return [modelLabel(r.model), r.effort ?? "default effort", r.ultracode ? "ultracode" : null].filter(Boolean).join(" · ");
+export function runText(r: RunPick, label = modelLabel(r.model)): string {
+  return [label, r.effort ?? "default effort", r.ultracode ? "ultracode" : null].filter(Boolean).join(" · ");
 }
 
 /** A run on a version that arrived this recently is marked "new version" (the first runs after Claude switched). */
