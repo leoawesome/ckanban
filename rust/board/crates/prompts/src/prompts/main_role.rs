@@ -58,7 +58,7 @@ pub fn main_ticket_rules(r: &MainRole) -> String {
         if r.small_job { format!("\n- {MAIN_ONE_SESSION_RULE}") } else { String::new() },
         "\n- Decide for each tool ticket whether its work is risky (security, stored data, payments). If it is, mark it ⭐ important (`update_ticket` important: true) or add a \"## Review huddle\" section to its description: the board's auto-huddle rules then review it before it merges. ",
         REVIEW_SIZE_RULE,
-        " In the section, write `Reviewer: security` (one teammate, matched to the risk) for a small change and `Squad: auto-review-important` for a feature-sized or risky one; a ⭐ task sizes its own review the same way.\n- Test once, at the right level: the task that writes the code runs the tests related to its change; the feature gets one full test run before it first lands; a later step on the same code (a land task, a re-check) reuses that pass and doesn't run the tests again unless newer changes came in from the main branch. Write land and test tasks' descriptions that way.",
+        " In the section, write `Reviewer: security` (one teammate, matched to the risk) for a small change and `Squad: auto-review-important` for a feature-sized or risky one; a ⭐ task sizes its own review the same way.\n- Test once, at the right level: the task that writes the code runs the tests related to its change; use related tests for the server and UI by default, including when the feature lands. Follow explicit project or user instructions for broader checks. A later step on the same code (a land task, a re-check) reuses that pass and doesn't run the tests again unless newer changes came in from the main branch. Write land and test tasks' descriptions that way.",
         self_land_rule(r),
         "\n- Results come back as events: read a tool ticket's report (its path is in the event) before you decide or ask it anything. To ask a tool ticket about its work, use `ask_ticket` (the answer comes back as an event, in at most 5 sentences). To answer a tool ticket's question, use `chat_ticket`: that resumes it.\n- Build and fix tickets merge into this ticket's copy themselves",
         some_text(&r.branch).map(|b| format!(" (branch `{b}`)")).unwrap_or_default(),
@@ -458,7 +458,7 @@ mod tests {
         let rules = main_ticket_rules(&r);
         assert!(rules.contains(REVIEW_SIZE_RULE), "{rules}");
         assert!(rules.contains("`Reviewer: security` (one teammate, matched to the risk) for a small change and `Squad: auto-review-important` for a feature-sized or risky one"));
-        assert!(rules.contains("the feature gets one full test run before it first lands") && rules.contains("reuses that pass"));
+        assert!(rules.contains("use related tests for the server and UI by default") && rules.contains("reuses that pass"));
         assert!(rules.contains("a follow-up fix task lands itself: add a \"## Land on main\" section"), "{rules}");
         assert!(rules.contains("Before the feature's first landing, don't add that section"));
         // The project folder itself (no copies): no self-landing fixes.

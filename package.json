@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "scripts/build-rust.sh && rust/target/release/ckanban-rs dev",
     "test": "bun scripts/test.ts",
-    "test:timings": "bun scripts/test.ts --update-timings",
+    "test:timings": "bun scripts/test.ts --full --update-timings",
     "test:contract": "bun scripts/test.ts ./test/contract",
     "build:rust": "scripts/build-rust.sh",
     "build:web": "cd web && bun install && bun run build",

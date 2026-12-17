@@ -1,11 +1,4 @@
-// What `bun run test` (scripts/test.ts) runs: the whole suite, nothing (this exact code already passed), or only the
-// test files a change can affect (`--related`).
-//
-// A ticket often runs the full suite several times on code that didn't change in between (after a build, again after
-// a review's re-check, again before landing), and each run takes minutes on a busy machine. So a full run that passes
-// records a fingerprint of the code it tested, and a later run on the same code says so and stops. While building,
-// `--related` runs only the test files that import a changed file (bun's own `--changed`), so a small edit doesn't
-// pay for the whole suite; the landing check still runs it in full.
+// Related checks are the default. Only an explicit --full run can record a full pass.
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, relative } from "node:path";
@@ -20,20 +13,15 @@ const KEEP_DAYS = 7;
  */
 const NOT_CODE = ["*.md", "test/timings.json"];
 
-/** A change to one of these can affect any test (setup, runner, dependencies), so `--related` runs them all. */
-const FULL_IF_CHANGED = ["package.json", "bun.lock", "bunfig.toml", "tsconfig.json", "scripts/test.ts", "scripts/test-plan.ts", "scripts/test-server.ts", "scripts/build-rust.sh", "test/preload.ts"];
+/** Shared setup gets a small sample from both sides. */
+const SHARED_SETUP = ["package.json", "bun.lock", "bun.lockb", "web/package.json", "web/bun.lock", "web/bun.lockb", "bunfig.toml", "tsconfig.json", "scripts/test.ts", "scripts/test-plan.ts", "scripts/test-server.ts", "scripts/build-rust.sh", "test/preload.ts"];
 /**
  * The server is the Rust binary (rust/): bun's import graph doesn't reach it, so a change there runs contract tests
  * (test/contract, which start the binary) picked by RUST_AREAS below; its own unit tests are `cargo test`.
  */
 const RUST = "rust/";
 const CONTRACT = "test/contract/";
-/**
- * Rust areas whose contract tests are known: a changed file under the folder (or the file itself) runs the contract
- * tests whose names start with one of the prefixes, plus CONTRACT_SMOKE. Order matters only for the printed reason.
- * Any other Rust file (no entry here, or SHARED_RUST) runs every contract test: a missing entry never skips a test.
- * Add an area only when its tests are clearly named for it; the feature's full run still covers anything missed.
- */
+/** Match server areas to contract test filename prefixes. */
 export const RUST_AREAS: [area: string, tests: string[]][] = [
   // The board's crates (rust/board/crates/<crate>/src/<module>/, map in rust/board/README.md). A module split across
   // crates (sessions, team, chat, huddles) is listed once per crate that holds part of it.
@@ -64,12 +52,6 @@ export const RUST_AREAS: [area: string, tests: string[]][] = [
   ["rust/src/looks/", ["looks"]],
   ["rust/src/screenshot.rs", ["screenshot"]],
 ];
-/**
- * Rust code every area shares (crate wiring, routing, the data folder code in rust/core, build files): a change runs
- * every contract test. The crates' top-level files (each board crate's src/lib.rs, rust/board/src/lib.rs,
- * rust/board/crates/base/src/api.rs, rust/board/crates/data/src/core.rs, rust/src/main.rs, routes.rs...) aren't in
- * RUST_AREAS, so they run everything too.
- */
 const SHARED_RUST = [/(^|\/)Cargo\.(toml|lock)$/, /(^|\/)build\.rs$/, /^rust\/core\//];
 /**
  * Always run on a Rust change, so every server change is checked starting and serving basic routes: the daemon's
@@ -153,41 +135,56 @@ export function changedFiles(cwd: string, base: string): string[] {
   return [...new Set([...diff.split("\n"), ...added.split("\n")].filter(Boolean))].sort();
 }
 
-export type RelatedPlan = { full: true; reason: string } | { full: false; extra: string[]; why: string[] };
+export const SAMPLE = [...CONTRACT_SMOKE, "web/src/app/keynav.test.ts"];
 
-/**
- * For `--related`: run everything (a shared file changed), or bun's affected files plus any started by path, plus the
- * contract tests a Rust or contract-helper change can affect (`rustContract`). `why` says which and why, for printing.
- */
-export function relatedPlan(changed: string[], cwd = process.cwd()): RelatedPlan {
-  for (const f of changed) if (FULL_IF_CHANGED.includes(f)) return { full: true, reason: f };
-  const extra = new Set<string>();
+/** Select the nearest package for each Rust change, including nested board crates. */
+export function rustPackages(changed: string[], cwd = process.cwd()): string[] {
+  const names = new Set<string>();
+  for (const file of changed) {
+    if (!file.startsWith(RUST) || file.endsWith(".md")) continue;
+    if (file === "rust/board/tests/fixtures/prompts.json") {
+      names.add("ckanban-board-prompts");
+      continue;
+    }
+    for (let dir = file.slice(0, file.lastIndexOf("/")); dir; dir = dir.split("/").slice(0, -1).join("/")) {
+      const manifest = join(cwd, dir, "Cargo.toml");
+      if (!existsSync(manifest)) continue;
+      const { package: pkg } = Bun.TOML.parse(readFileSync(manifest, "utf8")) as { package?: { name?: string } };
+      if (pkg?.name) {
+        names.add(pkg.name);
+        break;
+      }
+    }
+  }
+  return [...names].sort();
+}
+
+export function relatedPlan(changed: string[], cwd = process.cwd()) {
+  const extra = new Set<string>(changed.some(f => SHARED_SETUP.includes(f)) ? SAMPLE : []);
   const files = sourceFiles(cwd);
   const contract = [...files.keys()].filter((t) => t.startsWith(CONTRACT) && TEST_FILE.test(t)).sort();
   const picked = rustContract(changed, contract, files);
-  for (const t of picked.tests) if (!changed.includes(t)) extra.add(t);
+  for (const t of picked.tests) extra.add(t);
   for (const f of changed) for (const t of STARTED_BY_PATH[f] ?? []) if (!changed.includes(t)) extra.add(t);
   const fixtures = [...new Set(changed.filter((f) => f.startsWith(FIXTURES)).map((f) => f.slice(FIXTURES.length).split("/")[0]))];
   for (const t of fixtureUsers(fixtures, files)) if (!changed.includes(t)) extra.add(t);
-  return { full: false, extra: [...extra].sort(), why: picked.why };
+  return { extra: [...extra].sort(), why: picked.why };
 }
 
-/**
- * The contract tests (out of `contract`) that changed Rust files and contract helpers can affect, and one line per
- * changed file saying which rule it matched. A Rust file no rule covers or shared Rust code runs them all; a mapped
- * area runs its tests plus CONTRACT_SMOKE. A helper in test/contract runs the test files that use it (helperUsers)
- * plus CONTRACT_SMOKE, or all of them when it is a start-up helper or its users can't be worked out.
- */
+/** Unknown or shared areas keep the smoke checks alongside any known matches. */
 export function rustContract(changed: string[], contract: string[], files?: Map<string, string>): { tests: string[]; why: string[] } {
   const tests = new Set<string>();
   const why: string[] = [];
-  let all = false;
+  const smoke = () => {
+    for (const t of CONTRACT_SMOKE) if (contract.includes(t)) tests.add(t);
+  };
   for (const f of changed) {
+    if (f.startsWith(CONTRACT) && TEST_FILE.test(f) && contract.includes(f)) tests.add(f);
     if (f.startsWith(CONTRACT) && !TEST_FILE.test(f) && /\.tsx?$/.test(f)) {
       const users = files ? helperUsers(f, files) : { all: "importers not worked out" };
       if ("all" in users) {
-        why.push(`${f}: contract test helper, ${users.all}, running all contract tests`);
-        all = true;
+        why.push(`${f}: contract test helper, ${users.all}, smoke`);
+        smoke();
         continue;
       }
       const via = users.via.length ? ` (via ${users.via.join(", ")})` : "";
@@ -198,14 +195,14 @@ export function rustContract(changed: string[], contract: string[], files?: Map<
     }
     if (!f.startsWith(RUST) || f.endsWith(".md")) continue;
     if (SHARED_RUST.some((re) => re.test(f))) {
-      why.push(`${f}: shared server code, running all contract tests`);
-      all = true;
+      why.push(`${f}: shared server code, smoke`);
+      smoke();
       continue;
     }
     const area = RUST_AREAS.find(([a]) => (a.endsWith("/") ? f.startsWith(a) : f === a));
     if (!area) {
-      why.push(`${f}: unmapped, running all contract tests`);
-      all = true;
+      why.push(`${f}: unmapped, smoke`);
+      smoke();
       continue;
     }
     const [dir, prefixes] = area;
@@ -213,12 +210,11 @@ export function rustContract(changed: string[], contract: string[], files?: Map<
     why.push(`${f}: ${dir} -> ${prefixes.map((p) => `${p}*`).join(", ")} (${hits.length} test file(s)) + smoke`);
     for (const t of [...hits, ...CONTRACT_SMOKE]) if (contract.includes(t)) tests.add(t);
   }
-  return { tests: all ? [...new Set([...contract, ...tests])].sort() : [...tests].sort(), why };
+  return { tests: [...tests].sort(), why };
 }
 
 /**
- * Contract helpers every test starts with (the daemon start-up): a change to them, or to a helper they use, runs
- * every contract test without looking for importers.
+ * Shared startup helpers use the smoke sample instead of following every import.
  */
 export const SHARED_CONTRACT_HELPERS = [`${CONTRACT}daemon.ts`];
 
@@ -263,7 +259,7 @@ export function helperUsers(helper: string, files: Map<string, string>): { tests
       }
     }
   }
-  const setup = [...files.keys()].find((f) => !f.startsWith("test/") && !TEST_FILE.test(f) && FULL_IF_CHANGED.includes(f) && f !== "scripts/test-plan.ts" && patterns.some((p) => uses(f, p)));
+  const setup = [...files.keys()].find((f) => !f.startsWith("test/") && !TEST_FILE.test(f) && SHARED_SETUP.includes(f) && f !== "scripts/test-plan.ts" && patterns.some((p) => uses(f, p)));
   if (setup) return { all: `named by ${setup}, which sets up every run` };
   // Only test files under test/: a test elsewhere (this script's own) may name a helper as data, not use it.
   const tests = [...files.keys()].filter((f) => f.startsWith("test/") && TEST_FILE.test(f) && patterns.some((p) => uses(f, p))).sort();

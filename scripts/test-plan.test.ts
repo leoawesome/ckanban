@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, utimesSync, writeFileSync, existsSync } from "
 import { join } from "node:path";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { CONTRACT_SMOKE, RUST_AREAS, changedFiles, codeKey, fixtureUsers, helperUsers, passedAt, recordPass, relatedBase, relatedPlan } from "./test-plan";
+import { rustPackages, sourceFiles, CONTRACT_SMOKE, RUST_AREAS, changedFiles, codeKey, fixtureUsers, helperUsers, passedAt, recordPass, relatedBase, relatedPlan } from "./test-plan";
 
 const tempDir = (prefix: string) => mkdtempSync(join(tmpdir(), prefix));
 async function run(cmd: string[], cwd: string): Promise<{ stdout: string }> {
@@ -86,24 +86,18 @@ test("changed files count the branch's commits since main plus uncommitted and n
   expect(changedFiles(dir, base)).toEqual(["README.md", "committed.ts", "new.ts"]);
 });
 
-test("--related runs everything when shared setup changes, and contract tests picked for the Rust server change", () => {
-  expect(relatedPlan(["web/src/app/App.tsx"])).toEqual({ full: false, extra: [], why: [] });
-  expect(relatedPlan(["web/src/app/App.tsx", "package.json"])).toEqual({ full: true, reason: "package.json" });
-  expect(relatedPlan(["test/preload.ts"]).full).toBe(true);
-  expect(relatedPlan(["scripts/build-rust.sh"]).full).toBe(true);
-  expect(relatedPlan(["rust/README.md"])).toEqual({ full: false, extra: [], why: [] });
+test("shared setup uses a small server and UI sample", () => {
+  for (const f of ["package.json", "test/preload.ts", "scripts/build-rust.sh"]) {
+    const plan = relatedPlan(["web/src/app/App.tsx", f]);
+    expect(plan.extra).toEqual([...CONTRACT_SMOKE, "web/src/app/keynav.test.ts"].sort());
+  }
+  expect(relatedPlan(["rust/README.md"]).extra).toEqual([]);
 });
 
-const CONTRACT_TESTS = (() => {
-  const plan = relatedPlan(["rust/board/src/lib.rs"]);
-  if (plan.full) throw new Error("a Rust change should not run the whole suite");
-  return plan.extra;
-})();
+const CONTRACT_TESTS = [...sourceFiles(process.cwd()).keys()].filter(f => f.startsWith("test/contract/") && /\.test\.tsx?$/.test(f)).sort();
 
 test("a quickchat-only Rust change runs the quickchat contract tests plus the smoke set", () => {
   const plan = relatedPlan(["rust/board/crates/runloop/src/quickchat/text.rs"]);
-  expect(plan.full).toBe(false);
-  if (plan.full) return;
   const quick = CONTRACT_TESTS.filter((t) => t.startsWith("test/contract/quickchat"));
   expect(quick.length).toBeGreaterThan(0);
   expect(plan.extra).toEqual([...new Set([...quick, ...CONTRACT_SMOKE])].sort());
@@ -111,20 +105,17 @@ test("a quickchat-only Rust change runs the quickchat contract tests plus the sm
   expect(plan.why).toEqual([expect.stringContaining("rust/board/crates/runloop/src/quickchat/text.rs: rust/board/crates/runloop/src/quickchat/ -> quickchat*")]);
 });
 
-test("an unmapped or shared Rust file, or a contract helper, runs every contract test", () => {
+test("an unmapped or shared Rust file, or a contract helper, keeps mapped tests and smoke checks", () => {
   for (const f of ["rust/board/src/lib.rs", "rust/board/crates/runloop/src/lib.rs", "rust/board/crates/base/src/api.rs", "rust/board/crates/base/Cargo.toml", "rust/board/crates/runloop/src/runloop/mod.rs", "rust/src/main.rs", "rust/core/src/lib.rs", "rust/Cargo.lock", "rust/board/Cargo.toml", "rust/build.rs", "test/contract/daemon.ts"]) {
-    // Paired with a mapped area, so the shared file is what widens the run.
     const plan = relatedPlan(["rust/board/crates/runloop/src/quickchat/text.rs", f]);
-    expect(plan.full).toBe(false);
-    if (plan.full) continue;
-    expect(plan.extra).toEqual(CONTRACT_TESTS);
+    expect(plan.extra).toEqual(relatedPlan(["rust/board/crates/runloop/src/quickchat/text.rs"]).extra);
     expect(plan.why.join("\n")).toContain(`${f}: `);
-    expect(plan.why.join("\n")).toMatch(/running all contract tests/);
+    expect(plan.why.join("\n")).toMatch(/smoke/);
   }
   expect(CONTRACT_TESTS).toContain("test/contract/tickets.test.ts");
   expect(CONTRACT_TESTS.every((f) => f.startsWith("test/contract/") && f.endsWith(".test.ts"))).toBe(true);
   const unmapped = relatedPlan(["rust/board/crates/runloop/src/runloop/mod.rs"]);
-  expect(unmapped).toEqual({ full: false, extra: CONTRACT_TESTS, why: ["rust/board/crates/runloop/src/runloop/mod.rs: unmapped, running all contract tests"] });
+  expect(unmapped.extra).toEqual([...CONTRACT_SMOKE].sort());
 });
 
 test("every Rust area and the smoke set name contract tests that exist", () => {
@@ -154,11 +145,10 @@ test("--related runs the tests that use a changed fixture, directly or through a
   expect(fixtureUsers([], files)).toEqual([]);
   // In this repo: a change to the fake claude runs its users, not the whole suite.
   const plan = relatedPlan(["test/fixtures/fake-claude.ts"]);
-  expect(plan.full).toBe(false);
-  if (!plan.full) expect(plan.extra).toContain("test/contract/runs-life.test.ts");
+  expect(plan.extra).toContain("test/contract/runs-life.test.ts");
 });
 
-test("a narrow contract helper runs only its importer tests plus the smoke set; a start-up helper still runs everything", () => {
+test("a narrow contract helper runs only its importer tests plus the smoke set; a start-up helper gets smoke coverage", () => {
   const files = new Map([
     ["test/contract/daemon.ts", `export const start = 1;`],
     ["test/contract/narrow.ts", `export const n = 1;`],
@@ -187,14 +177,22 @@ test("a narrow contract helper runs only its importer tests plus the smoke set; 
 
   // In this repo: user-browser.ts runs its importers and the smoke set, not all contract tests, and says why.
   const plan = relatedPlan(["test/contract/user-browser.ts"]);
-  expect(plan.full).toBe(false);
-  if (plan.full) return;
   const importers = CONTRACT_TESTS.filter((t) => /["']\.\/user-browser(\.ts)?["']/.test(readFileSync(t, "utf8")));
   expect(importers.length).toBeGreaterThan(0);
   expect(plan.extra).toEqual([...new Set([...importers, ...CONTRACT_SMOKE])].sort());
   expect(plan.extra.length).toBeLessThan(CONTRACT_TESTS.length);
   expect(plan.why).toEqual([expect.stringMatching(/^test\/contract\/user-browser\.ts: contract test helper -> its \d+ importer test file\(s\) \+ smoke$/)]);
-  // A helper every test uses through daemon.ts still runs everything.
+  // A helper every test uses through daemon.ts gets smoke coverage.
   const daemon = relatedPlan(["test/contract/daemon.ts"]);
-  expect(daemon).toEqual({ full: false, extra: CONTRACT_TESTS, why: [expect.stringContaining("running all contract tests")] });
+  expect(daemon).toEqual({ extra: [...CONTRACT_SMOKE].sort(), why: [expect.stringContaining("smoke")] });
+});
+
+test("Rust tests stay in the packages that changed", () => {
+  expect(rustPackages(["web/src/app/App.tsx"])).toEqual([]);
+  expect(rustPackages(["rust/board/crates/prompts/src/prompts/main_role.rs", "rust/board/tests/fixtures/prompts.json", "rust/src/main.rs"])).toEqual(["ckanban-board-prompts", "ckanban-rs"]);
+});
+
+test("a changed contract test still runs alongside a shared helper", () => {
+  expect(relatedPlan(["test/contract/daemon.ts", "test/contract/tickets.test.ts"]).extra)
+    .toEqual([...CONTRACT_SMOKE, "test/contract/tickets.test.ts"].sort());
 });

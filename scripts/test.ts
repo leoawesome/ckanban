@@ -8,7 +8,7 @@
 // runs never wait for a slot; they share the cores with the full suites going on. CKANBAN_TEST_WORKERS=<n>
 // sets the worker count by hand. Extra arguments go to `bun test`.
 //
-// A full run (no extra arguments) on code that already passed stops at once and says so (`--force` runs it anyway);
+// A full run (--full) on code that already passed stops at once and says so (`--force` runs it anyway);
 // `--related` runs only the test files a change can affect. See scripts/test-plan.ts. (The 10,000-ticket freeze check
 // is `bun run speedcheck` since P4 removed Bun's daemon.)
 //
@@ -17,44 +17,44 @@
 // build (scripts/build-rust.sh) only in CI or with CKANBAN_TEST_RELEASE=1. It prints which. CKANBAN_TEST_NO_RUST_BUILD=1
 // skips that (the release binary must then be there already). `cargo test` (the Rust unit tests) is separate: see
 // rust/README.md.
-import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { availableParallelism, tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { availableParallelism, homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { changedFiles, codeKey, passedAt, recordPass, relatedBase, relatedPlan } from "./test-plan";
+import { changedFiles, codeKey, passedAt, recordPass, relatedBase, relatedPlan, rustPackages, SAMPLE } from "./test-plan";
 import { chooseServer } from "./test-server";
 
 const cwd = process.cwd();
 let rest = process.argv.slice(2);
 const force = rest.includes("--force") || process.env.CKANBAN_TEST_FORCE === "1";
-const related = rest.includes("--related");
-rest = rest.filter((a) => a !== "--force" && a !== "--related");
-
-// Which runs to make: each is a list of `bun test` arguments (paths or filters).
-// Tests live next to the code they test (web/src/, scripts/) and in test/ (the contract tests of the Rust server and
-// board-wide checks); the full run covers all three folders.
+const full = rest.includes("--full");
+rest = rest.filter(a => !["--force", "--related", "--full"].includes(a));
 const TEST_ROOTS = ["./web/src", "./scripts", "./test"];
-let runs: string[][] = [TEST_ROOTS];
-let full = rest.length === 0;
-if (related && rest.length === 0) {
-  const base = relatedBase(cwd);
-  if (base) {
-    const changed = changedFiles(cwd, base);
-    const plan = relatedPlan(changed);
-    if (plan.full) {
-      console.error(`--related: ${plan.reason} changed, which can affect any test: running them all.`);
-    } else {
-      console.error(`--related: ${changed.length} changed file(s); running only the tests they can affect.`);
-      // Which contract tests (the Rust server's) it picked, one line per changed server file or contract helper.
-      for (const w of plan.why) console.error(`--related:   ${w}`);
-      runs = [[`--changed=${base}`]];
-      if (plan.extra.length) runs.push(plan.extra.map((f) => `./${f}`));
-      full = false;
-    }
-  } else console.error("--related: no version history here; running every test.");
+const runs: string[][] = [];
+let packages: string[] = [];
+if (full) {
+  runs.push(TEST_ROOTS);
+} else if (rest.length) {
+  if (!rest.some(a => !a.startsWith("-"))) throw new Error("Specify a test path or --full with these options.");
+  runs.push([]);
+} else {
+  const base = process.env.CKANBAN_TEST_BASE || relatedBase(cwd);
+  const changed = base ? changedFiles(cwd, base) : [];
+  packages = rustPackages(changed);
+  const plan = changed.length ? relatedPlan(changed) : { extra: SAMPLE, why: ["No changes to compare, using a small server and UI sample."] };
+  for (const reason of plan.why) console.error(reason);
+  // Shared startup code is imported by every contract test. Use the explicit selection for those files.
+  if (base && changed.some(f => !f.startsWith("rust/") && !f.endsWith(".md"))) {
+    runs.push([`--changed=${base}`, "--path-ignore-patterns=**/test/contract/**"]);
+  }
+  if (plan.extra.length) runs.push(plan.extra.map(f => `./${f}`));
+  if (!runs.length && !packages.length) {
+    console.log("No related tests for these files.");
+    process.exit(0);
+  }
 }
 
-// Skip when this exact code already passed the full suite (a related run is covered by that too).
-const code0 = rest.length === 0 ? codeKey(cwd) : null;
+// A Bun pass cannot stand in for the selected Rust package tests.
+const code0 = full && !rest.length ? codeKey(cwd) : null;
 const key = code0;
 const passed = key && !force ? passedAt(key) : null;
 if (passed) {
@@ -117,7 +117,7 @@ function take(): string | null {
 
 // Only the full suite takes a slot: a related or single-file run is a few files, so it starts at once on a share of
 // the cores instead of waiting minutes behind full runs.
-const needsSlot = runs[0] === TEST_ROOTS && !rest.some((a) => !a.startsWith("-"));
+const needsSlot = full;
 let mine = needsSlot ? take() : null;
 if (needsSlot && !mine) {
   console.error(`${slots} other test runs are going on: waiting for one to finish…`);
@@ -136,7 +136,7 @@ if (workers < cores) console.error(`${others > 1 ? `${others} other test runs ar
 // The Rust server the contract tests start (scripts/test-server.ts): reused when rust/ is unchanged, else a quick
 // build; a release build only in CI or with CKANBAN_TEST_RELEASE=1. A server set by hand (CKANBAN_CONTRACT_DAEMON)
 // or CKANBAN_TEST_NO_RUST_BUILD=1 skips this.
-if (process.env.CKANBAN_TEST_NO_RUST_BUILD !== "1" && !process.env.CKANBAN_CONTRACT_DAEMON) {
+if ((full || rest.length || runs.some(run => run.some(f => f.startsWith("./test/contract/")))) && process.env.CKANBAN_TEST_NO_RUST_BUILD !== "1" && !process.env.CKANBAN_CONTRACT_DAEMON) {
   const server = chooseServer(cwd, !!process.env.CI || process.env.CKANBAN_TEST_RELEASE === "1");
   console.error(server.line);
   if (server.exitCode !== 0) {
@@ -152,6 +152,15 @@ if (process.env.CKANBAN_TEST_NO_RUST_BUILD !== "1" && !process.env.CKANBAN_CONTR
 let child: ReturnType<typeof Bun.spawn> | null = null;
 for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(sig, () => child?.kill(sig));
 let code = 0;
+if (packages.length) {
+  console.error("Testing Rust packages:", packages.join(", "));
+  const cargo = join(homedir(), ".cargo/bin/cargo");
+  child = Bun.spawn([existsSync(cargo) ? cargo : "cargo", "test", "--locked", ...packages.flatMap(name => ["-p", name])], {
+    cwd: join(cwd, "rust"), stdio: ["inherit", "inherit", "inherit"],
+  });
+  code = await child.exited;
+  if (code !== 0) process.exit(code);
+}
 for (const target of runs) {
   const args = ["test", ...target, `--parallel=${workers}`, "--timeout=60000", "--timings=test/timings.json", ...rest];
   child = Bun.spawn([process.execPath, ...args], { env: process.env, stdio: ["inherit", "inherit", "inherit"] });
@@ -160,5 +169,5 @@ for (const target of runs) {
 }
 release();
 // Remember the pass only if the code didn't change while the tests ran.
-if (code === 0 && full && key && codeKey(cwd) === code0) recordPass(key);
+if (code === 0 && full && !rest.length && key && codeKey(cwd) === code0) recordPass(key);
 process.exit(code);

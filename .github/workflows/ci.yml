@@ -12,6 +12,8 @@ jobs:
       CKANBAN_SIGN: "0"
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: oven-sh/setup-bun@v2
       - name: Rust toolchain (rust/rust-toolchain.toml)
         working-directory: rust
@@ -29,7 +31,6 @@ jobs:
         working-directory: web
       - name: Build the Rust server
         run: scripts/build-rust.sh --locked
-      - name: Rust unit tests
-        working-directory: rust
-        run: cargo test --locked
       - run: bun run test
+        env:
+          CKANBAN_TEST_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}

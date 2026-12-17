@@ -128,9 +128,7 @@ Rust is pinned in `rust-toolchain.toml` (rustup installs it on first use). Use r
 ```sh
 scripts/build-rust.sh                # light build (profile local): rust/target/release/ckanban-rs, signed on macOS (below)
 scripts/build-rust.sh --full         # the same path with the full release settings (opt-level 3, thin LTO)
-cd rust
-~/.cargo/bin/cargo test              # unit tests of the server and of core/ (fixtures shared with Bun)
-cd .. && bun run test:contract      # every test/contract test through ckanban-rs (bun run test runs them too)
+bun run test                        # related Rust package and contract tests
 ```
 
 Dev and test builds compile our own crates incrementally (`[profile.dev]` in `Cargo.toml`, with the measured times): a

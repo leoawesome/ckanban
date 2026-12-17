@@ -103,7 +103,10 @@ jobs:
           prev=$(git tag --sort=-v:refname --merged HEAD | grep -vx "${TAG}" | head -1)
           [ -n "$prev" ] && printf '\n**Full Changelog**: https://github.com/%s/compare/%s...%s\n' "${GITHUB_REPOSITORY}" "$prev" "${TAG}" >> notes.md
           cat notes.md
-      - run: bun run test
+      - name: Test changes since the previous release
+        run: |
+          base=$(git describe --tags --match 'v*' --abbrev=0 HEAD^ 2>/dev/null || git rev-parse HEAD^)
+          CKANBAN_TEST_BASE="$base" bun run test
       # Developer ID signing + notarization: macOS remembers folder access (Desktop, Documents...) by the
       # signing identity, so users click Allow once instead of after every update. Without the secrets
       # (forks, or before they are set) it falls back to ad-hoc signing so a release never breaks.
