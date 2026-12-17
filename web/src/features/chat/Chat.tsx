@@ -326,7 +326,35 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     setHandoff([]);
     reload();
   }, [reload]);
-  useLayoutEffect(() => autoGrow(composer.current), [draft, phone]);
+  const growDraft = useCallback(() => {
+    const el = composer.current;
+    autoGrow(el, 8, phone ? window.visualViewport?.height : undefined);
+    if (phone && el && document.activeElement === el && el.selectionStart === el.value.length) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [phone]);
+  useLayoutEffect(growDraft, [draft, growDraft]);
+
+  // When the keyboard or draft changes height, bring the recipients back above the
+  // pinned composer. Leave manual scrolling alone between size changes.
+  useLayoutEffect(() => {
+    const panel = composer.current?.closest<HTMLElement>(".panel");
+    const box = composer.current?.closest(".composer");
+    if (!phone || !panel || !box || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (panel.parentElement?.classList.contains("kb-open") && document.activeElement === composer.current) {
+        panel.scrollTop = panel.scrollHeight;
+      }
+    });
+    observer.observe(panel);
+    observer.observe(box);
+    const viewport = window.visualViewport;
+    viewport?.addEventListener("resize", growDraft);
+    return () => {
+      viewport?.removeEventListener("resize", growDraft);
+      observer.disconnect();
+    };
+  }, [phone, growDraft]);
   // The live connection came back (board restart, laptop sleep, a long freeze): updates were missed, so reload.
   useEffect(() => onReconnect(() => void loadTail().catch(() => {})), [loadTail]);
   // While a sent message still says "sending", check the conversation now and then in case its update was missed.

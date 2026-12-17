@@ -14,11 +14,27 @@ test("the default teammate is picked, else the board's AI's own one, else the fi
   expect(startsFirst([])).toBeNull();
 });
 
-test("the row: everyone when they fit, else the first ones with the picked one always in it", () => {
-  const list = ["a", "b", "c", "d", "e"].map((n) => m(n));
-  expect(faceRow(list, list[0], 5)).toEqual({ shown: list, all: false });
-  expect(faceRow(list, list[1], 4).shown.map((x) => x.name)).toEqual(["a", "b", "c", "d"]);
-  expect(faceRow(list, list[4], 4)).toMatchObject({ all: true, shown: [{ name: "e" }, { name: "a" }, { name: "b" }, { name: "c" }] });
+test("New ticket keeps the default and built-ins in fixed slots even after picking from All", () => {
+  const claude = m("fox", { aiOf: "claude", isDefault: true });
+  const codex = m("owl", { aiOf: "codex" });
+  const gemini = m("gemini", { aiOf: "gemini" }), grok = m("grok", { aiOf: "grok" });
+  const qa = m("qa"), reviewer = m("reviewer");
+  const list = [qa, grok, reviewer, gemini, claude, codex];
+  const first = startsFirst(list);
+  expect(faceRow(list, first, 4)).toEqual({ shown: [claude, codex, gemini, grok], all: true });
+  expect(faceRow(list, first, 6)).toEqual({ shown: [claude, codex, gemini, grok, qa, reviewer], all: false });
+  expect(findMates(list, "review")).toEqual([reviewer]);
+});
+
+test("custom defaults, missing AIs and Claude-only choices use just the eligible list", () => {
+  const qa = m("qa", { isDefault: true }), claude = m("claude", { aiOf: "claude" }), other = m("other");
+  expect(faceRow([other, claude, qa], qa, 4).shown).toEqual([qa, claude, other]);
+});
+
+test("New ticket suppresses the browser tap flash and keeps keyboard focus", async () => {
+  const css = await Bun.file(new URL("../../app/styles.css", import.meta.url)).text();
+  expect(css).toMatch(/\.who-starts \.dk-pick\s*\{[^}]*-webkit-tap-highlight-color: transparent/);
+  expect(css).toContain(".dk-pick:focus-visible");
 });
 
 test("the sentence says what will happen", () => {

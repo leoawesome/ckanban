@@ -197,7 +197,7 @@ export function NewTicketDialog({ slug, folder, profile, mates, knownTags = [], 
             <button type="button" className="link-btn" onClick={() => setSession(null)}>Remove</button>
           </div>
         )}
-        {mates && <WhoStarts mates={mates} only={canTake} picked={picked} asks={asks} onPick={pick} onAdd={onAddMate} onSetup={onSetup} />}
+        {mates && <WhoStarts mates={mates} boardAi={profile?.provider} only={canTake} picked={picked} asks={asks} onPick={pick} onAdd={onAddMate} onSetup={onSetup} />}
         <FormError>{err}</FormError>
         {/* One main button (the line above says what it does) and a quiet "Save for later". */}
         <div className="form-actions new-ticket-actions">
