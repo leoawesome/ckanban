@@ -47,6 +47,7 @@ function headphones(animal: AvatarAnimal): string {
 
 /** The animal for a state at a size (px). */
 export function poseMarkup(animal: AvatarAnimal, state: DeskState, size: number): string {
+  if (state === "done") return head(animalMarkup(animal, "done"));
   if (size < POSE_FROM) return state === "resting" || state === "choose" ? eyesClosed(animal) : open(animal);
   switch (state) {
     case "working": return working(animal);

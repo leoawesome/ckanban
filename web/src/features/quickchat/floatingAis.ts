@@ -32,7 +32,8 @@ export function faceMate(ai: Pick<FloatingAi, "id" | "kind" | "teammate" | "name
 export const rests = (ai: Pick<FloatingAi, "canWork" | "restsTill" | "why">): boolean =>
   !ai.canWork && (!!ai.restsTill || /out of usage/.test(ai.why ?? ""));
 
-export const faceState = (ai: Pick<FloatingAi, "canWork" | "restsTill" | "why">): DeskState => (rests(ai) ? "resting" : "plain");
+export const faceState = (ai: Pick<FloatingAi, "canWork" | "restsTill" | "why">, unread = false): DeskState =>
+  unread ? "done" : rests(ai) ? "resting" : "plain";
 
 /** "resting until 17:00", "signed out"...; null when it can answer. */
 export function cantLine(ai: Pick<FloatingAi, "canWork" | "restsTill" | "why" | "signedIn">, now = Date.now()): string | null {

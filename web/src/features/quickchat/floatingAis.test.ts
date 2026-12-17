@@ -109,3 +109,11 @@ test("the chat window never covers the open ticket's message box", () => {
       expect({ width, cover, side, big, faces, clear }).toMatchObject({ clear: true });
     }
 });
+
+test("only the unread face celebrates, then returns to its usual state", () => {
+  const resting = ai("codex", { canWork: false, restsTill: "2026-12-18T17:00:00Z" });
+  expect(faceState(ai("claude"), true)).toBe("done");
+  expect(faceState(ai("claude"), false)).toBe("plain");
+  expect(faceState(resting, true)).toBe("done");
+  expect(faceState(resting, false)).toBe("resting");
+});

@@ -148,7 +148,7 @@ export function FloatingChats({ profile, ais, open, fresh, chooser, switchReques
     return (
       <button key={a.id} data-ai={a.id} className={`ai-fab${open === a.id ? " on" : ""}`} onClick={() => toggle(a.id)} aria-pressed={open === a.id}
         aria-label={[`Chat with ${name}`, ...more].join(", ")}>
-        <ChatFace ai={a} size={50} />
+        <ChatFace ai={a} size={50} unread={dot} />
         {dot && <span className="ai-dot" aria-hidden />}
         <span className="ai-tip" aria-hidden>{[name, ...more].join(" · ")}</span>
       </button>
@@ -172,7 +172,7 @@ export function FloatingChats({ profile, ais, open, fresh, chooser, switchReques
               <div className="inbox-menu ai-more-menu" role="menu" aria-label="More teammates" ref={moreRef}>
                 {folded.map((a) => (
                   <button key={a.id} role="menuitem" className="menu-item ai-menu-row" onClick={() => toggle(a.id)}>
-                    <ChatFace ai={a} size={28} />
+                    <ChatFace ai={a} size={28} unread={fresh.has(a.id)} />
                     <span className="ai-row-text"><b>{aiName(a, saved)}</b>{(fresh.has(a.id) || cantLine(a)) && <small>{[cantLine(a), fresh.has(a.id) ? "new reply" : null].filter(Boolean).join(" · ")}</small>}</span>
                   </button>
                 ))}

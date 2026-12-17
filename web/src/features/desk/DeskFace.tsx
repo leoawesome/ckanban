@@ -24,9 +24,11 @@ export interface DeskFaceProps {
   ai?: boolean;
   /** No blinking, dozing or spinning: board cards and long lists. */
   still?: boolean;
+  /** Hide the corner mark when the caller supplies its own, such as a new reply dot. */
+  showMark?: boolean;
 }
 
-export function DeskFace({ mate, state = "plain", size = 40, ai = true, still = false }: DeskFaceProps) {
+export function DeskFace({ mate, state = "plain", size = 40, ai = true, still = false, showMark = true }: DeskFaceProps) {
   const id = `dkg${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const badge = ai && size >= BADGE_FROM ? badgeLook(mate) : null;
   const shown = FACE_MOODS[state], paused = shown === "paused", mood = paused ? "idle" : shown;
@@ -37,14 +39,14 @@ export function DeskFace({ mate, state = "plain", size = 40, ai = true, still = 
         <span className={`av av3 ${mood}${paused ? " paused" : ""}`}>
           <AvatarTileSvg tile={mate.look.tile} size={size} className="av-body" />
           <span className="av3-clip av-body"><StripImg mood={mood} strip={strip} /></span>
-          {size >= MARK_FROM && <svg viewBox="0 0 40 40" focusable="false"><Mark state={state} /></svg>}
+          {showMark && size >= MARK_FROM && <svg viewBox="0 0 40 40" focusable="false"><Mark state={state} /></svg>}
         </span>
       ) : (
         <svg className={`av${MOVES[state] ?? ""}`} width={size} height={size} viewBox="0 0 40 40" focusable="false">
           <TileFill tile={mate.look.tile} id={id} />
           {/* Fixed artwork built in poses.ts from the known animal and state only. */}
           <g dangerouslySetInnerHTML={{ __html: poseMarkup(mate.look.animal, state, size) }} />
-          {size >= MARK_FROM && <Mark state={state} posed={size >= POSE_FROM} />}
+          {showMark && size >= MARK_FROM && <Mark state={state} posed={size >= POSE_FROM} />}
         </svg>
       )}
       {badge && <span className="av-ai"><AvatarFace look={badge} size={aiBadgeSize(size)} flat /></span>}

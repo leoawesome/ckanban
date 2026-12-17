@@ -8,8 +8,8 @@ import { DeskFace } from "../desk/DeskFace";
 import { aiLine, aiName, cantLine, faceMate, faceState, moveItem, withFloating } from "./floatingAis";
 
 /** A teammate's face as at its desk: the same animal and AI badge, and the clock while it rests. */
-export function ChatFace({ ai, size }: { ai: FloatingAi; size: number }) {
-  return <DeskFace mate={faceMate(ai, useSavedAvatars())} state={faceState(ai)} size={size} />;
+export function ChatFace({ ai, size, unread = false }: { ai: FloatingAi; size: number; unread?: boolean }) {
+  return <DeskFace mate={faceMate(ai, useSavedAvatars())} state={faceState(ai, unread)} showMark={!unread} size={size} />;
 }
 
 /** Closes a popover on Esc (one layer at a time) and on a press outside `root`. */
@@ -115,7 +115,7 @@ export function AiChips({ ais, current, fresh, onPick, onEdit }: {
         return (
           <button key={a.id} className={`ai-chip${a.id === current ? " on" : ""}`} aria-pressed={a.id === current}
             aria-label={said} onClick={() => onPick(a.id)}>
-            <ChatFace ai={a} size={32} />
+            <ChatFace ai={a} size={32} unread={dot} />
             <span className="ai-chip-name">{name}</span>
             {dot && <span className="ai-dot" aria-hidden />}
           </button>
